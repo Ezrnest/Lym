@@ -5,6 +5,14 @@ import lym.proof.plan.*
 
 universe u
 
+private inductive class Application: Type {
+    case arguments(evidence: ProofRef, argument: ProofRef): Application
+}
+
+private fun planFor(application: Application): ProofPlan = when (application) {
+    case Application.arguments(evidence, argument) => ProofPlan.sequence([ProofAction.exactWith(evidence, [argument])])
+}
+
 @tactic
-public fun <A: Type u> applyTo(evidence: ProofRef, argument: ProofRef): ProofPlan #transparent =
-    ProofPlan.sequence([ProofAction.exactWith(evidence, [argument])])
+public fun <A: Type u> applyTo(evidence: ProofRef, argument: ProofRef): ProofPlan =
+    planFor(Application.arguments(evidence, argument))

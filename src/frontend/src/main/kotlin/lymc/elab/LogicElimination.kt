@@ -124,6 +124,7 @@ internal class LogicElimination(
     private val resolve: (LInductiveClass, String, SourceSpan) -> LName,
     private val canAccessConstructor: (LName) -> Boolean,
     private val canAccessField: (LName) -> Boolean,
+    private val canUseEliminator: (LName) -> Boolean,
     private val ghostParametersOf: (LName) -> Set<Int>,
     private val isNominalClass: (LName) -> Boolean,
     private val elaborate: (Expr, LogicScope, LymTerm?) -> LymTerm,
@@ -413,6 +414,8 @@ internal class LogicElimination(
         subject: LymTerm, scope: LogicScope, target: LymTerm, where: SourceSpan, induct: Boolean, charge: () -> Unit,
     ): Pair<List<ScopedProofGoal<LogicScope>>, (List<LymTerm>) -> LymTerm> {
         val family = matchedFamily(scope, kernel.infer(scope.context, subject), where)
+        val recursor = family.family.recursor.recursorName
+        if (!canUseEliminator(recursor)) throw LogicDiagnostic(where, "inaccessible eliminator '$recursor'")
         val mode = if (induct) CaseMode.TACTIC_INDUCTION else CaseMode.TACTIC_CASES
         val branches = if (family.family.constructors.isEmpty()) emptyList() else listOf(
             Branch(null, where) { local, goal, _ -> ScopedProofGoal(local, ProofGoal(local.context, goal)) },

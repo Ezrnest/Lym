@@ -280,12 +280,16 @@ class SourceTacticTest {
                 case off: Token<Flag.low>
                 case on: Token<Flag.high>
             }
+            private inductive class Payload: Type { case box(given: Nat): Payload }
 
             public theorem split(x: Bool): x == x by proof {
                 @casesWith(x) { @exact(refl) }
             }
             private theorem fixedIndex(x: Token<Flag.high>): x == Token.on by proof {
                 @casesWith(x) { @exact(refl) }
+            }
+            private theorem keepOuter<P: Prop>(given: P, value: Payload): P by proof {
+                @casesWith(value) { @assumption() }
             }
             public theorem naturalInduction(P: Nat -> Prop, base: P(Nat.Zero),
                 step: (prior: Nat) -> P(prior) -> P(Nat.Succ(prior)), n: Nat): P(n) by proof {

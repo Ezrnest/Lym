@@ -556,7 +556,7 @@ class LymKernel private constructor(
         }
         val staged = copy()
         staged.environment = checkNotNull(environment.withoutOpaqueDefinitions(signatures))
-        staged.sealedDefinitions = staged.sealedDefinitions.removeAll(signatures.keys)
+        staged.sealedDefinitions = signatures.keys.fold(staged.sealedDefinitions) { sealed, name -> sealed.remove(name) }
         val installed = staged.installPinnedCoreInterface(entries)
         val delta = CheckedEnvironmentDelta.capture(staged.environment, installed)
             ?: throw CoreKernelException("cannot retain the checked implementation dependencies")
@@ -564,11 +564,14 @@ class LymKernel private constructor(
     }
 
     internal fun implementationQueries(implementation: CheckedCoreImplementation): CoreTypeQueries {
+        speculativeTransforms?.active()?.chargeSteps(implementation.delta.declarations.size)
         val staged = copy()
         val base = environment.withoutOpaqueDefinitions(implementation.signatures)
         staged.environment = base?.let { implementation.delta.installIn(it) }
             ?: throw CoreKernelException("compile-time implementation does not match the selected declarations")
-        staged.sealedDefinitions = staged.sealedDefinitions.removeAll(implementation.delta.declarations.keys)
+        staged.sealedDefinitions = implementation.delta.declarations.keys.fold(staged.sealedDefinitions) { sealed, name ->
+            sealed.remove(name)
+        }
         staged.unfoldingTrace = null
         return staged.typeQueries()
     }

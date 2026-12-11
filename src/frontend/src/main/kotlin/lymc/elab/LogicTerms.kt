@@ -295,6 +295,7 @@ internal class LogicTerms(
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     tacticLimits: TacticLimits,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
+    canUseEliminator: (LName) -> Boolean = { true },
 ) {
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
     private data class ElaborationUsage(val parameters: Set<Int>, val recursiveCalls: Set<RecursiveUniverses>, val implicitConversions: Int)
@@ -343,7 +344,7 @@ internal class LogicTerms(
     private var conditionApplications: IdentityHashMap<LymTerm, List<LogicArgument>>? = null
 
     private val elimination =
-        LogicElimination(kernel, ::resolveConstructor, ::canAccessConstructor, visibleNames::contains, ghostParametersOf,
+        LogicElimination(kernel, ::resolveConstructor, ::canAccessConstructor, visibleNames::contains, canUseEliminator, ghostParametersOf,
             isNominalClass, ::expr) { ast, scope ->
             typeTerm(ast, scope)
         }

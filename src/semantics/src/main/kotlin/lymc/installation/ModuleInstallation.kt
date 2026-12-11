@@ -1550,6 +1550,11 @@ class InstallationTransaction internal constructor(
         return findTacticImplementation(name)
     }
 
+    fun canUseEliminator(name: LName): Boolean {
+        ensureOpen()
+        return referenceVisible(name)
+    }
+
     private fun findTacticImplementation(name: LName): CheckedCoreImplementation? =
         tacticImplementations[name] ?: outer?.findTacticImplementation(name) ?: importedTacticImplementations[name]
 

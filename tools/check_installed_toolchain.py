@@ -455,6 +455,8 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
          "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
         ("wrongProofArgument", explicit_tactic, "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
         ("ambiguousMonoid", "monoidFold(addition, values)", "monoidFold(values)", "ambiguous lexical context"),
+        ("hiddenStrategyHelper", "import strategies.applyTo", "import strategies.planFor",
+         "'planFor' is not exported by 'strategies'"),
     ):
         client.write_text(original.replace(valid_call, bad_call, 1), encoding="utf-8")
         _, rejection_times[label] = run(checker, ["check", "--cold", *inputs], project, environment,

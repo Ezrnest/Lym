@@ -22,6 +22,7 @@ import lymc.installation.ScopedProofSearch
 import lymc.core.CoreKernelException
 import lymc.core.CorePositivityException
 import lymc.core.CorePrelude
+import lymc.core.CoreResourceException
 import lymc.core.LName
 import lymc.core.UncheckedRecordClass
 import lymc.frontend.SourceSpan
@@ -846,6 +847,8 @@ internal class ModuleChecker(
             null
         } catch (_: CorePositivityException) {
             null
+        } catch (_: CoreResourceException) {
+            null
         } catch (_: EffectPostconditionException) {
             null
         }
@@ -938,7 +941,7 @@ internal class ModuleChecker(
             install(::poll) { scopes -> replaySteps(scopes, steps, resourceOrigins, quotientFile) }
         } catch (failure: RuntimeException) {
             if (interrupted || (failure !is CoreKernelException && failure !is CorePositivityException &&
-                    failure !is EffectPostconditionException && failure !is LogicDiagnostic)) throw failure
+                    failure !is CoreResourceException && failure !is EffectPostconditionException && failure !is LogicDiagnostic)) throw failure
             val detail = if (failure is LogicDiagnostic) "${failure.span}: ${failure.message}" else failure.message
             request.reject(name, ArtifactRestoreFailure.INSTALLATION, detail)
         }
@@ -1221,7 +1224,7 @@ private fun InstallationTransaction.elaborateSource(
     nominalUpcast = ::queryNominalUpcast, knowsNominalClass = ::knowsNominalClass,
     referenceIdentity = ::queryReferenceIdentity, linkedEntry = ::queryLinkedEntry, nominalLayoutEvidence = ::queryNominalLayoutEvidence,
     runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition,
-    tacticImplementation = ::queryTacticImplementation)
+    tacticImplementation = ::queryTacticImplementation, canUseEliminator = ::canUseEliminator)
 
 private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberProgram, supplied: EffectProofs? = null): EffectProofs? =
     when (item) {
