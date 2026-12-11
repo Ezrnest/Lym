@@ -115,8 +115,11 @@ private fun Stmt.usesSupport(): Boolean = when (this) {
 private fun ProofBlock.usesSupport(): Boolean = statements.any {
     when (it) {
         is ProofStmt.Action -> it.call.usesSupport() ||
-            it.caseBlock?.any { branch -> branch.proof.usesSupport() } == true || it.body?.usesSupport() == true
-        is ProofStmt.When -> it.subject.usesSupport() || it.branches.any { branch -> branch.proof.usesSupport() }
+            it.caseBlock?.any(ProofCaseBranch::usesSupport) == true || it.body?.usesSupport() == true
+        is ProofStmt.When -> it.subject.usesSupport() || it.branches.any(ProofCaseBranch::usesSupport)
         is ProofStmt.Unsupported -> false
     }
 }
+
+private fun ProofCaseBranch.usesSupport(): Boolean =
+    inductionHypothesisTypes.any { it?.usesSupport() == true } || proof.usesSupport()

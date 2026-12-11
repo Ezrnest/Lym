@@ -754,6 +754,7 @@ data class ProofCaseBranch(
     val proof: ProofBlock,
     val span: SourceSpan,
     val inductionHypotheses: List<String> = emptyList(),
+    val inductionHypothesisTypes: List<Expr?> = emptyList(),
 )
 
 internal val builtinProofActionNames = setOf(

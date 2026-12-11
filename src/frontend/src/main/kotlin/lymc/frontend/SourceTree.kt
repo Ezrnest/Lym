@@ -195,7 +195,8 @@ private fun Pattern.freeze(): Pattern = when (this) {
 
 private fun ProofBlock.freeze(): ProofBlock = copy(statements = statements.frozen { it.freeze() })
 private fun ProofCaseBranch.freeze(): ProofCaseBranch = copy(pattern = pattern.freeze(), proof = proof.freeze(),
-    inductionHypotheses = inductionHypotheses.toPersistentList())
+    inductionHypotheses = inductionHypotheses.toPersistentList(),
+    inductionHypothesisTypes = inductionHypothesisTypes.frozen { it?.freeze() })
 
 private fun ProofStmt.freeze(): ProofStmt = when (this) {
     is ProofStmt.Action -> copy(call = call.freeze(), caseBlock = caseBlock?.frozen { it.freeze() }, body = body?.freeze())

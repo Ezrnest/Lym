@@ -2257,14 +2257,16 @@ class Parser private constructor(
             val start = current().span.start
             expectCaseKeyword("proof case branch")
             val pattern = parsePattern()
-            val inductionHypotheses = parseProofCaseInductionHypotheses()
+            val hypotheses = parseProofCaseInductionHypotheses()
+            val annotations = hypotheses.map { it.second }
             expectCaseArrow("proof case branch")
             val proof = parseProofBranchBody()
             branches += ProofCaseBranch(
                 pattern = pattern,
                 proof = proof,
                 span = SourceSpan(start, proof.span.end),
-                inductionHypotheses = inductionHypotheses,
+                inductionHypotheses = hypotheses.map { it.first },
+                inductionHypothesisTypes = annotations.takeIf { types -> types.any { it != null } }.orEmpty(),
             )
             matchSymbol(";")
             matchSymbol(",")
@@ -2298,13 +2300,15 @@ class Parser private constructor(
             }
         }
 
-    private fun parseProofCaseInductionHypotheses(): List<String> {
+    private fun parseProofCaseInductionHypotheses(): List<Pair<String, Expr?>> {
         if (!matchKeyword("with")) return emptyList()
-        val names = mutableListOf<String>()
+        val hypotheses = mutableListOf<Pair<String, Expr?>>()
         do {
-            names += expectIdentifier("induction hypothesis binding")
+            val name = expectIdentifier("induction hypothesis binding")
+            val annotation = if (matchSymbol(":")) parseExpression() else null
+            hypotheses += name to annotation
         } while (matchSymbol(","))
-        return names
+        return hypotheses
     }
 
     private fun expectCaseKeyword(context: String) {

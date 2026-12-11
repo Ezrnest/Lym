@@ -815,6 +815,33 @@ class LexerParserTest {
         assertEquals("n", induction.args.single().render())
         assertEquals(listOf(emptyList(), listOf("pred")), induction.caseBlock.orEmpty().map { (it.pattern as Pattern.Constructor).bindings })
         assertEquals(listOf(emptyList(), listOf("ih")), induction.caseBlock.orEmpty().map { it.inductionHypotheses })
+        assertTrue(induction.caseBlock.orEmpty().all { it.inductionHypothesisTypes.isEmpty() })
+    }
+
+    @Test
+    fun parserKeepsInductionHypothesisAnnotationsInBindingOrder() {
+        val source = SourceFile(
+            "test.lymx",
+            """
+            theorem demo(tree: Tree<Nat>): tree == tree by proof {
+                @induct(tree) {
+                    case Tree.node(label, children) with ordinary,
+                        childrenIH: sumSizes(mapChildren(transform, children)) == sumSizes(children),
+                        localIH: label == label => @exact(refl)
+                }
+            }
+            """.trimIndent(),
+        )
+
+        val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        val theorem = assertIs<ProofDecl>(program.declarations.single())
+        val branch = assertIs<ProofStmt.Action>(theorem.proof.statements.single()).caseBlock.orEmpty().single()
+        assertEquals(listOf("ordinary", "childrenIH", "localIH"), branch.inductionHypotheses)
+        assertEquals(listOf(null, "sumSizes(mapChildren(transform, children)) == sumSizes(children)", "label == label"),
+            branch.inductionHypothesisTypes.map { it?.render() })
+        assertEquals("exact", assertIs<ProofStmt.Action>(branch.proof.statements.single()).name)
     }
 
     @Test
