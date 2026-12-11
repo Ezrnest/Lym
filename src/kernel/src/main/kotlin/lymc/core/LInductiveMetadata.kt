@@ -6,7 +6,9 @@ internal fun LInductiveClass.sameMetadataAs(other: LInductiveClass): Boolean {
     if (declaration != other.declaration ||
         constructors != other.constructors ||
         parameterCount != other.parameterCount ||
-        !recursor.sameMetadataAs(other.recursor)
+        !recursor.sameMetadataAs(other.recursor) ||
+        !(nestedRecursor?.let { ours -> other.nestedRecursor?.let(ours::sameMetadataAs) == true }
+            ?: (other.nestedRecursor == null))
     ) {
         return false
     }
@@ -27,4 +29,5 @@ internal fun CoreRecursor.sameMetadataAs(other: CoreRecursor): Boolean =
         blockInductiveNames == other.blockInductiveNames &&
         constructorCases == other.constructorCases &&
         motiveLevelParameter == other.motiveLevelParameter &&
-        motivePolicy == other.motivePolicy
+        motivePolicy == other.motivePolicy &&
+        nestedSpines == other.nestedSpines

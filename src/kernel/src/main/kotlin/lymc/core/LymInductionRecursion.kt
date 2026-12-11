@@ -11,6 +11,7 @@ class CoreRecursor internal constructor(
     constructorCases: List<CoreRecursorCase>,
     val motiveLevelParameter: Int?,
     val motivePolicy: CoreRecursorMotivePolicy,
+    internal val nestedSpines: List<CoreNestedSpine> = emptyList(),
 ) {
     val blockInductiveNames: List<LName> = java.util.List.copyOf(blockInductiveNames)
     val constructorCases: List<CoreRecursorCase> = java.util.List.copyOf(constructorCases)
@@ -22,16 +23,16 @@ class CoreRecursor internal constructor(
         get() = declaration.universeParameters
 
     val fixedArgumentCount: Int
-        get() = parameterCount + blockInductiveNames.size + constructorCases.size + indexCount + 1
+        get() = targetArgumentOffset + 1
 
     val motiveArgumentOffset: Int
         get() = parameterCount
 
     val caseArgumentOffset: Int
-        get() = motiveArgumentOffset + blockInductiveNames.size
+        get() = motiveArgumentOffset + blockInductiveNames.size + nestedSpines.size
 
     val indexArgumentOffset: Int
-        get() = caseArgumentOffset + constructorCases.size
+        get() = caseArgumentOffset + constructorCases.size + 2 * nestedSpines.size
 
     val targetArgumentOffset: Int
         get() = indexArgumentOffset + indexCount
@@ -75,6 +76,7 @@ data class CoreRecursiveField(
     val inductiveName: LName,
     val indexTerms: List<LymTerm>,
     val higherOrderBinders: List<CoreBinding> = emptyList(),
+    val nestedSpineIndex: Int? = null,
 )
 
 internal data class HeadReduction(
@@ -85,15 +87,11 @@ internal data class HeadReduction(
 
 internal object LymInductionRecursion {
     private const val RECURSOR_NAME_SUFFIX = ".rec"
+    private const val NESTED_RECURSOR_NAME_SUFFIX = ".nestedRec"
 
     fun isRecursorCandidate(name: String): Boolean =
-        name.length > RECURSOR_NAME_SUFFIX.length && name.endsWith(RECURSOR_NAME_SUFFIX)
-
-    fun inductiveNameForRecursorCandidate(recursorCandidateName: LName): LName? {
-        val value = recursorCandidateName.value
-        if (!isRecursorCandidate(value)) return null
-        return LName(value.removeSuffix(RECURSOR_NAME_SUFFIX))
-    }
+        name.length > RECURSOR_NAME_SUFFIX.length && name.endsWith(RECURSOR_NAME_SUFFIX) ||
+            name.length > NESTED_RECURSOR_NAME_SUFFIX.length && name.endsWith(NESTED_RECURSOR_NAME_SUFFIX)
 
     fun reduceRecursorAfterTargetWhnf(
         head: LymTerm.Const,
@@ -162,7 +160,7 @@ internal object LymInductionRecursion {
             visit(
                 buildRecursiveEvidence(
                     head = head,
-                    universeParameters = recursor.universeParameters,
+                    recursor = recursor,
                     prefix = prefix,
                     field = field,
                     recursiveField = recursiveField,
@@ -196,7 +194,7 @@ internal object LymInductionRecursion {
 
     private fun buildRecursiveEvidence(
         head: LymTerm.Const,
-        universeParameters: List<Int>,
+        recursor: CoreRecursor,
         prefix: List<LymTerm>,
         field: LymTerm,
         recursiveField: CoreRecursiveField,
@@ -204,6 +202,8 @@ internal object LymInductionRecursion {
         depth: Int,
         higherOrderArguments: List<LymTerm>,
     ): LymTerm {
+        val universeParameters = recursor.universeParameters
+        recursiveField.nestedSpineIndex?.let { return nestedEvidence(head, prefix, recursor, it, field) }
         if (higherOrderArguments.size == recursiveField.higherOrderBinders.size) {
             val substitutions = ArrayList<LymTerm>(previousConstructorArguments.size + higherOrderArguments.size)
             for (argument in previousConstructorArguments) {
@@ -215,7 +215,8 @@ internal object LymInductionRecursion {
                 recursiveIndices += indexTerm.substituteLevelParams(universeParameters, head.levels).substituteTelescope(substitutions)
             }
             val recursiveTarget = field.shift(depth).apps(higherOrderArguments)
-            val recursiveRecursor = LymTerm.Const(recursiveField.inductiveName.child("rec"), head.levels)
+            val recursiveRecursor = if (recursiveField.inductiveName == recursor.inductiveName) head
+                else LymTerm.Const(recursiveField.inductiveName.child("rec"), head.levels)
             val recursiveArguments = ArrayList<LymTerm>(prefix.size + recursiveIndices.size + 1)
             for (argument in prefix) {
                 recursiveArguments += argument.shift(depth)
@@ -240,7 +241,7 @@ internal object LymInductionRecursion {
         shiftedHigherOrderArguments += bound
         val body = buildRecursiveEvidence(
             head = head,
-            universeParameters = universeParameters,
+            recursor = recursor,
             prefix = prefix,
             field = field,
             recursiveField = recursiveField,
@@ -249,6 +250,30 @@ internal object LymInductionRecursion {
             higherOrderArguments = shiftedHigherOrderArguments,
         )
         return LymTerm.Lam(binder.safeName("arg${higherOrderArguments.size}"), domain, body)
+    }
+
+    private fun nestedEvidence(
+        head: LymTerm.Const, prefix: List<LymTerm>, recursor: CoreRecursor, index: Int, field: LymTerm,
+    ): LymTerm {
+        val spine = recursor.nestedSpines[index].instantiateLevels(recursor.universeParameters, head.levels)
+        val motiveLevel = recursor.motiveLevelParameter?.let { head.levels.last() } ?: PROP_SORT_LEVEL
+        val familyLevels = if (recursor.motiveLevelParameter == null) head.levels else head.levels.dropLast(1)
+        val element = LymTerm.Const(recursor.inductiveName, familyLevels).apps(prefix.take(recursor.parameterCount))
+        val listType = spine.typeOf(element)
+        val motive = prefix[recursor.motiveArgumentOffset + recursor.blockInductiveNames.size + index]
+        val minorStart = recursor.caseArgumentOffset + recursor.constructorCases.size + 2 * index
+        val empty = prefix[minorStart]
+        val combine = prefix[minorStart + 1]
+
+        // The container's recursion visits the actual tail. The nested recursion visits its actual head.
+        val child = bound(2)
+        val childEvidence = head.apps(prefix.map { it.shift(3) } + child)
+        val cons = LymTerm.Lam("child", element, LymTerm.Lam("rest", listType.shift(1),
+            LymTerm.Lam("restEvidence", motive.shift(2).app(bound(0)),
+                combine.shift(3).apps(listOf(child, childEvidence, bound(1), bound(0))))))
+        val cases = if (spine.emptyFirst) listOf(empty, cons) else listOf(cons, empty)
+        val traversal = LymTerm.Const(spine.head.name.child("rec"), spine.head.levels + motiveLevel)
+        return traversal.apps(listOf(element, motive) + cases + field)
     }
 
     fun generatedRecursor(
@@ -269,6 +294,42 @@ internal object LymInductionRecursion {
         }
         return recursors
     }
+
+    fun generatedNestedRecursor(
+        block: UncheckedInductiveBlock,
+        motivePolicy: CoreRecursorMotivePolicy,
+        origin: LDeclarationOrigin,
+        knownFamily: (LName) -> LInductiveClass?,
+    ): CoreRecursor? {
+        val target = block.inductives.singleOrNull() ?: return null
+        if (target.indexCount != 0) return null
+        val spines = linkedMapOf<LymTerm.Const, CoreNestedSpine>()
+        for (constructor in target.constructors) {
+            for ((offset, field) in constructor.telescope.parameters.withIndex()) {
+                if (offset < target.parameterCount) continue
+                val container = nestedContainer(field.type, target, offset) ?: continue
+                if (container in spines) continue
+                val known = knownFamily(container.name) ?: continue
+                val checked = CoreNestedSpine.checked(container, known) ?: continue
+                spines[container] = checked
+            }
+        }
+        if (spines.isEmpty()) return null
+        return CoreRecursorBuilder(block, target, motivePolicy, origin, spines.values.toList()).build()
+    }
+}
+
+private fun nestedContainer(type: LymTerm, family: UncheckedInductive, prefix: Int): LymTerm.Const? {
+    val field = type as? LymTerm.App ?: return null
+    val container = field.function as? LymTerm.Const ?: return null
+    val recursive = field.argument.applicationSpine()
+    val head = recursive.head as? LymTerm.Const ?: return null
+    if (head.name != family.name || head.levels != family.levelArguments ||
+        recursive.arguments.size != family.parameterCount) return null
+    if (recursive.arguments.withIndex().any { (slot, parameter) -> (parameter as? LymTerm.BVar)?.index != prefix - slot - 1 }) {
+        return null
+    }
+    return container
 }
 
 private class CoreRecursorBuilder(
@@ -276,6 +337,7 @@ private class CoreRecursorBuilder(
     private val target: UncheckedInductive,
     private val motivePolicy: CoreRecursorMotivePolicy,
     private val origin: LDeclarationOrigin,
+    private val nestedSpines: List<CoreNestedSpine> = emptyList(),
 ) {
     private val infos: Map<LName, CoreInductiveInfo> =
         LinkedHashMap<LName, CoreInductiveInfo>(block.inductives.size).also { infos ->
@@ -284,7 +346,7 @@ private class CoreRecursorBuilder(
             }
         }
     private val targetInfo = infos.getValue(target.name)
-    private val recursorName = target.name.child("rec")
+    private val recursorName = target.name.child(if (nestedSpines.isEmpty()) "rec" else "nestedRec")
     private val parameterCount = target.parameterCount
     private val indexCount = targetInfo.indexCount
     private val blockNames: List<LName> =
@@ -347,6 +409,7 @@ private class CoreRecursorBuilder(
             constructorCases = constructorCases,
             motiveLevelParameter = motiveLevelParameter,
             motivePolicy = motivePolicy,
+            nestedSpines = nestedSpines,
         )
     }
 
@@ -371,13 +434,24 @@ private class CoreRecursorBuilder(
         motiveIndex: Int,
     ): LymTerm {
         if (motiveIndex == block.inductives.size) {
-            return bindCases(scope, parameterRefs, motiveRefs, caseIndex = 0)
+            return bindNestedMotives(scope, parameterRefs, motiveRefs, index = 0)
         }
         val info = infos.getValue(block.inductives[motiveIndex].name)
         val motiveType = buildMotiveType(scope, parameterRefs, info)
         val motiveName = "motive_${info.inductive.name.value.substringAfterLast('.')}"
         return scope.pi(motiveName, motiveType) { motiveRef ->
             bindMotives(scope, parameterRefs, appendBinder(motiveRefs, motiveRef), motiveIndex + 1)
+        }
+    }
+
+    private fun bindNestedMotives(
+        scope: ScopedTermBuilder, parameterRefs: List<ScopedBinder>, motiveRefs: List<ScopedBinder>, index: Int,
+    ): LymTerm {
+        val spine = nestedSpines.getOrNull(index) ?: return bindCases(scope, parameterRefs, motiveRefs, caseIndex = 0)
+        val element = familyApp(scope, targetInfo, parameterRefs, emptyList())
+        val type = LymTerm.Pi("children", spine.typeOf(element), motiveSort)
+        return scope.pi("childrenMotive$index", type) {
+            bindNestedMotives(scope, parameterRefs, appendBinder(motiveRefs, it), index + 1)
         }
     }
 
@@ -388,13 +462,37 @@ private class CoreRecursorBuilder(
         caseIndex: Int,
     ): LymTerm {
         if (caseIndex == constructorAnalyses.size) {
-            return bindTarget(scope, parameterRefs, motiveRefs)
+            return bindNestedCases(scope, parameterRefs, motiveRefs, index = 0)
         }
         val analysis = constructorAnalyses[caseIndex]
         val caseType = buildCaseType(scope, parameterRefs, motiveRefs, analysis)
         val caseName = "case_${analysis.constructor.name.value.substringAfterLast('.')}"
         return scope.pi(caseName, caseType) {
             bindCases(scope, parameterRefs, motiveRefs, caseIndex + 1)
+        }
+    }
+
+    private fun bindNestedCases(
+        scope: ScopedTermBuilder, parameterRefs: List<ScopedBinder>, motiveRefs: List<ScopedBinder>, index: Int,
+    ): LymTerm {
+        val spine = nestedSpines.getOrNull(index) ?: return bindTarget(scope, parameterRefs, motiveRefs)
+        fun element() = familyApp(scope, targetInfo, parameterRefs, emptyList())
+        fun childrenAt(value: LymTerm) = scope.ref(motiveRefs[blockNames.size + index]).app(value)
+
+        return scope.pi("emptyCase$index", childrenAt(spine.emptyAt(element()))) {
+            val consType = scope.pi("child", element()) { child ->
+                val childEvidence = motiveApp(scope, motiveRefs, target.name, emptyList(), scope.ref(child))
+                scope.pi("childEvidence", childEvidence) {
+                    scope.pi("rest", spine.typeOf(element())) { rest ->
+                        scope.pi("restEvidence", childrenAt(scope.ref(rest))) {
+                            childrenAt(spine.consAt(element(), scope.ref(child), scope.ref(rest)))
+                        }
+                    }
+                }
+            }
+            scope.pi("consCase$index", consType) {
+                bindNestedCases(scope, parameterRefs, motiveRefs, index + 1)
+            }
         }
     }
 
@@ -495,6 +593,9 @@ private class CoreRecursorBuilder(
         fieldRef: ScopedBinder,
         higherOrderRefs: List<ScopedBinder>,
     ): LymTerm {
+        recursiveField.nestedSpineIndex?.let { index ->
+            return scope.ref(motiveRefs[blockNames.size + index]).app(scope.ref(fieldRef))
+        }
         if (higherOrderRefs.size == recursiveField.higherOrderBinders.size) {
             val replacements = concatBinders(previousConstructorRefs, higherOrderRefs)
             val replacementTerms = scopedTerms(scope, replacements)
@@ -592,6 +693,13 @@ private class CoreRecursorBuilder(
         constructorPrefixSize: Int,
         higherOrderBinders: List<CoreBinding>,
     ): CoreRecursiveField? {
+        if (nestedSpines.isNotEmpty() && higherOrderBinders.isEmpty()) {
+            val container = nestedContainer(type, target, constructorPrefixSize)
+            val index = nestedSpines.indexOfFirst { it.head == container }
+            if (index >= 0) {
+                return CoreRecursiveField(fieldOffset, constructorPrefixSize, target.name, emptyList(), nestedSpineIndex = index)
+            }
+        }
         val spine = type.applicationSpine()
         val recursiveName = spine.head.headConst()?.takeIf { it in infos.keys }
         if (recursiveName != null) {

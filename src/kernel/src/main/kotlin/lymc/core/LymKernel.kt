@@ -468,12 +468,16 @@ class LymKernel private constructor(
             motivePolicy,
             LDeclarationOrigin.KERNEL_GENERATED,
         )
+        val nestedRecursor = LymInductionRecursion.generatedNestedRecursor(
+            block, motivePolicy, LDeclarationOrigin.KERNEL_GENERATED, environment::lookupInductive,
+        )
         val projectionDeclarations = mutableMapOf<LName, LDeclaration>()
         val checkedInductives = block.toCheckedInductives(
             origin = LDeclarationOrigin.KERNEL_GENERATED,
             constructorDeclarations = constructorDeclarations,
             recursors = checkedRecursors,
             projectionDeclarations = projectionDeclarations,
+            nestedRecursor = nestedRecursor,
         )
         backcheckGeneratedInductiveDeclarations(
             checkedInductives,
@@ -934,7 +938,7 @@ class LymKernel private constructor(
         val result = mutableMapOf<LName, LDeclaration>()
         checkedInductives.forEach { inductive ->
             result[inductive.declaration.name] = inductive.declaration
-            result[inductive.recursor.declaration.name] = inductive.recursor.declaration
+            inductive.recursors.forEach { result[it.declaration.name] = it.declaration }
         }
         result += constructorDeclarations
         result += projectionDeclarations

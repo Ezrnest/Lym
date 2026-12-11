@@ -78,7 +78,7 @@ private fun LymKernel.projectCore(
         val group = family.recursor.blockInductiveNames
         val first = group.first()
         owner[family.name] = first
-        owner[family.recursor.recursorName] = first
+        family.recursors.forEach { owner[it.recursorName] = first }
         family.constructors.forEach { owner[it.name] = first }
         if (family is LRecordClass) family.projectionNames.forEach { owner[it] = first }
         if (family.name == first) {
@@ -86,6 +86,7 @@ private fun LymKernel.projectCore(
             val references = block.inductives.flatMapTo(mutableSetOf()) { member ->
                 termDependencies(member.type, null) + member.constructors.flatMap { termDependencies(it.type, null) }
             }
+            family.nestedRecursor?.nestedSpines?.mapTo(references) { it.head.name.child("rec") }
             items[first] = Item(CoreInterfaceEntry.Inductives(block), references)
         }
     }

@@ -167,8 +167,10 @@ open class LInductiveClass internal constructor(
     constructors: List<LConstructor>,
     final override val parameterCount: Int = 0,
     val recursor: CoreRecursor,
+    val nestedRecursor: CoreRecursor? = null,
 ) : LInductiveShape {
     final override val constructors: List<LConstructor> = java.util.List.copyOf(constructors)
+    internal val recursors: List<CoreRecursor> get() = listOfNotNull(recursor, nestedRecursor)
 
     final override val name: LName
         get() = declaration.name
@@ -220,11 +222,13 @@ class LRecordClass internal constructor(
     val constructorName: LName,
     fieldNames: List<String>,
     projectionNames: List<LName>,
+    nestedRecursor: CoreRecursor? = null,
 ) : LInductiveClass(
     declaration = declaration,
     constructors = constructors,
     parameterCount = parameterCount,
     recursor = recursor,
+    nestedRecursor = nestedRecursor,
 ) {
     init {
         if (recursor.motivePolicy != CoreRecursorMotivePolicy.LARGE) {
@@ -574,6 +578,7 @@ internal fun UncheckedInductiveBlock.toCheckedInductives(
     constructorDeclarations: Map<LName, LDeclaration>,
     recursors: List<CoreRecursor>,
     projectionDeclarations: MutableMap<LName, LDeclaration>,
+    nestedRecursor: CoreRecursor? = null,
 ): List<LInductiveClass> {
     val recursorsByInductive = LinkedHashMap<LName, CoreRecursor>(recursors.size)
     for (recursor in recursors) {
@@ -602,6 +607,7 @@ internal fun UncheckedInductiveBlock.toCheckedInductives(
             val recursor = recursorsByInductive[inductive.name]
                 ?: throw CoreKernelInternalException("internal kernel error: missing checked recursor for ${inductive.name}")
             val familyDeclaration = inductive.familyDeclaration(origin)
+            val nested = nestedRecursor?.takeIf { it.inductiveName == inductive.name }
             if (inductive is UncheckedRecordClass) {
                 val constructor = inductive.validateRecordShape(recursor)
                 val projectionNames = inductive.projectionNames()
@@ -625,6 +631,7 @@ internal fun UncheckedInductiveBlock.toCheckedInductives(
                         constructorName = constructor.name,
                         fieldNames = inductive.fieldNames,
                         projectionNames = projectionNames,
+                        nestedRecursor = nested,
                     )
                     continue
                 }
@@ -634,6 +641,7 @@ internal fun UncheckedInductiveBlock.toCheckedInductives(
                 constructors = checkedConstructors,
                 parameterCount = inductive.parameterCount,
                 recursor = recursor,
+                nestedRecursor = nested,
             )
         }
     }

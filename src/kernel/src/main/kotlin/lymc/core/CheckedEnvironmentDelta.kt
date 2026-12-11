@@ -73,7 +73,7 @@ internal class CheckedEnvironmentDelta private constructor(
             buildMap {
                 for (family in inductives.values) {
                     put(family.name, family)
-                    put(family.recursor.recursorName, family)
+                    family.recursors.forEach { put(it.recursorName, family) }
                     for (constructor in family.constructors) put(constructor.name, family)
                     if (family is LRecordClass) for (projection in family.projectionNames) put(projection, family)
                 }
@@ -125,10 +125,10 @@ internal class CheckedEnvironmentDelta private constructor(
                 val family = familyMembers[name] ?: continue
                 if (families.putIfAbsent(family.name, family) != null) continue
                 pending.addAll(family.recursor.blockInductiveNames)
-                pending.add(family.recursor.recursorName)
+                pending.addAll(family.recursors.map { it.recursorName })
                 family.constructors.forEach { pending.add(it.name) }
                 if (family is LRecordClass) pending.addAll(family.projectionNames)
-                for (case in family.recursor.constructorCases) for (field in case.recursiveFields) {
+                for (recursor in family.recursors) for (case in recursor.constructorCases) for (field in case.recursiveFields) {
                     for (term in field.higherOrderBinders.map { it.type } + field.indexTerms) {
                         metadata.add(term)
                         pending.addAll(referenceNames(term))
@@ -175,6 +175,10 @@ internal class CheckedEnvironmentDelta private constructor(
             if (additions.allDeclarations().any { declaration ->
                     declaration.proofDependencies.any { !requireDeclaration(it) }
                 }) return null
+            for (family in additions.allInductives()) {
+                val nested = family.nestedRecursor ?: continue
+                if (nested.nestedSpines.any { !requireDeclaration(it.head.name.child("rec")) }) return null
+            }
             fun acceptLiteral(literal: CoreLiteral): Boolean =
                 when (literal) {
                     is CoreLiteral.NatValue -> {
