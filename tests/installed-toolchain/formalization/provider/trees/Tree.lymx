@@ -1,0 +1,70 @@
+package trees
+
+import lym.core.*
+import lym.math.nat.plus
+
+universe u, v
+
+public inductive class Tree<A: Type u>: Type u {
+    case node(label: A, children: List<Tree<A>>): Tree<A>
+}
+
+// These definitions exercise logical computation through the checked eliminators.
+public ghost fun <A: Type u, B: Type v> treeMap(transform: A -> B, tree: Tree<A>): Tree<B> #transparent =
+    Tree.nestedRec.{u, v + 1}<A>(
+        { _: Tree<A> -> Tree<B> },
+        { _: List<Tree<A>> -> List<Tree<B>> },
+        { label, children, mapped -> Tree.node<B>(transform(label), mapped) },
+        List.nil<Tree<B>>,
+        { child, mappedChild, tail, mappedTail -> List.cons<Tree<B>>(mappedChild, mappedTail) },
+        tree)
+
+public ghost fun <A: Type u, B: Type v> mapChildren(transform: A -> B, children: List<Tree<A>>): List<Tree<B>> #transparent =
+    List.rec.{u, v + 1}(Tree<A>, { _: List<Tree<A>> -> List<Tree<B>> }, List.nil<Tree<B>>,
+        { child, tail, mappedTail -> List.cons<Tree<B>>(treeMap(transform, child), mappedTail) }, children)
+
+public ghost fun <A: Type u> treeSize(tree: Tree<A>): Nat #transparent =
+    Tree.nestedRec.{u, 1}<A>(
+        { _: Tree<A> -> Nat },
+        { _: List<Tree<A>> -> Nat },
+        { label, children, childSizes -> Nat.Succ(childSizes) },
+        Nat.Zero,
+        { child, childSize, tail, tailSize -> plus(childSize, tailSize) },
+        tree)
+
+public ghost fun <A: Type u> sumSizes(children: List<Tree<A>>): Nat #transparent =
+    List.rec.{u, 1}(Tree<A>, { _: List<Tree<A>> -> Nat }, Nat.Zero,
+        { child, tail, tailSize -> plus(treeSize(child), tailSize) }, children)
+
+public theorem mapNode<A: Type u, B: Type v>(transform: A -> B, label: A, children: List<Tree<A>>):
+    treeMap(transform, Tree.node<A>(label, children)) ==
+        Tree.node<B>(transform(label), mapChildren(transform, children)) by proof { @exact(refl) }
+
+public theorem sizeNode<A: Type u>(label: A, children: List<Tree<A>>):
+    treeSize(Tree.node<A>(label, children)) == Nat.Succ(sumSizes(children)) by proof { @exact(refl) }
+
+private theorem mapSizeNodeStep<A: Type u, B: Type v>(transform: A -> B, label: A, children: List<Tree<A>>,
+    childrenIH: sumSizes(mapChildren(transform, children)) == sumSizes(children)):
+    treeSize(treeMap(transform, Tree.node<A>(label, children))) == treeSize(Tree.node<A>(label, children)) by proof {
+    @exact(congrArg(Nat.Succ, sumSizes(mapChildren(transform, children)), sumSizes(children), childrenIH))
+}
+
+private theorem mapSizeConsStep<A: Type u, B: Type v>(transform: A -> B, child: Tree<A>,
+    childIH: treeSize(treeMap(transform, child)) == treeSize(child), tail: List<Tree<A>>,
+    tailIH: sumSizes(mapChildren(transform, tail)) == sumSizes(tail)):
+    sumSizes(mapChildren(transform, List.cons<Tree<A>>(child, tail))) == sumSizes(List.cons<Tree<A>>(child, tail)) by proof {
+    @rewrite(childIH)
+    @rewrite(tailIH)
+    @exact(refl)
+}
+
+public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
+    treeSize(treeMap(transform, tree)) == treeSize(tree) by proof {
+    @exact(Tree.nestedRec.{u, 0}<A>(
+        { item: Tree<A> -> treeSize(treeMap(transform, item)) == treeSize(item) },
+        { items: List<Tree<A>> -> sumSizes(mapChildren(transform, items)) == sumSizes(items) },
+        { label, children, childrenIH -> mapSizeNodeStep(transform, label, children, childrenIH) },
+        eqRefl(Nat.Zero),
+        { child, childIH, tail, tailIH -> mapSizeConsStep(transform, child, childIH, tail, tailIH) },
+        tree))
+}

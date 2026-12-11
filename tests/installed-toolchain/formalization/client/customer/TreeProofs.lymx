@@ -1,0 +1,22 @@
+package customer
+
+import lym.core.*
+import trees.*
+
+universe u, v
+
+public theorem mapLeaf<A: Type u, B: Type v>(transform: A -> B, label: A):
+    treeMap(transform, Tree.node<A>(label, List.nil<Tree<A>>)) ==
+        Tree.node<B>(transform(label), List.nil<Tree<B>>) by proof { @exact(refl) }
+
+public theorem sizeLeaf<A: Type u>(label: A):
+    treeSize(Tree.node<A>(label, List.nil<Tree<A>>)) == 1 by proof { @exact(refl) }
+
+public theorem sizeMappedNode<A: Type u, B: Type v>(transform: A -> B, label: A, children: List<Tree<A>>):
+    treeSize(treeMap(transform, Tree.node<A>(label, children))) == Nat.Succ(sumSizes(mapChildren(transform, children))) by proof {
+    @rewrite(mapNode(transform, label, children))
+    @exact(sizeNode(transform(label), mapChildren(transform, children)))
+}
+
+public theorem preservedSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
+    treeSize(treeMap(transform, tree)) == treeSize(tree) by proof { @exact(mapSize(transform, tree)) }
