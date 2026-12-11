@@ -6,7 +6,7 @@ Lym 工具链随附基础数据、逻辑和语法支撑的 Prelude 源码。检�
 
 ## 扩展库
 
-LymStdlib 源码发行包包括 `lym-stdlib.properties` 与 `stdlib/lym` 源码。发布后，将薄接口、JVM 库及其发行记录置于工具链目录内的 `extensions/LymStdlib/<库版本>/`。项目清单用 `dependency stdlib LymStdlib "<库版本>"` 选定该版本。 [发布与版本选择](../implementation/kotlin-library.md#分别发布接口与实现)
+LymStdlib 源码发行包包括 `lym-stdlib.properties` 与 `stdlib/lym` 源码。发布后，将薄接口、JVM 库及其发行记录置于工具链目录内的 `extensions/LymStdlib/<库版本>/`。项目清单用 `dependency stdlib LymStdlib "<库版本>"` 选定该版本。 [LymStdlib 安装说明](https://github.com/Ezrnest/LymStdlib) · [发布与版本选择](../implementation/kotlin-library.md#分别发布接口与实现)
 
 后文标注为 LymStdlib 的路径均相对于其 `stdlib/` 目录。Lym 仓库的测试和示例使用基础发行物和仓库内的源码。
 
@@ -36,10 +36,6 @@ LymStdlib 源码发行包包括 `lym-stdlib.properties` 与 `stdlib/lym` 源码�
 
 数学定义的前提、公理依赖和可计算性由其受检声明确定。
 
-## 组织与检查
+## 组织与信任
 
-[组织原则](organization.md) 规定 package、依赖、bootstrap 和 trusted 包。每条公理独立记录在 trust summary，普通 checked 定义和定理不能隐藏额外信任。
-
-修改基础库源码时运行 `./gradlew buildPrelude`。`./gradlew checkInstalledToolchain` 核对安装资源并生成逐声明证据。 [Prelude 模块](../implementation/logical-bootstrap.md#prelude-模块) · [标准库现场检查](../implementation/stdlib-check.md)
-
-安装版报告区分实际定义、已核验定理及其显式公理。受检状态操作包括普通对象堆和作用域缓冲区。 [作用域缓冲区](scoped-buffers.md)
+[组织原则](organization.md)说明包的所有权和依赖边界。信任摘要列出受检声明依赖的显式公理。 [公理与信任](logic-axioms.md)

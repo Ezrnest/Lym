@@ -19,10 +19,6 @@ The linked reference guides are in Chinese.
 
 ## Optional LymStdlib extension
 
-LymStdlib provides additional algorithms, mathematical results, and applications. It has its own source repository and version. Publish a checked interface and a JVM library with the compiler version you use to consume them. Install the two files and their version descriptor under `extensions/LymStdlib/<version>/` in the toolchain home. In a project manifest, use `dependency stdlib LymStdlib "<version>"` to select the installed version. [Publishing JVM libraries](../implementation/kotlin-library.md#分别发布接口与实现) · [Project manifests](../implementation/project-cli.md) (Chinese)
+LymStdlib provides additional algorithms and mathematical results. It has its own source repository and version. Publish a checked interface and a JVM library with the compiler version you use to consume them. Install the two files and their version descriptor under `extensions/LymStdlib/<version>/` in the toolchain home. In a project manifest, use `dependency stdlib LymStdlib "<version>"` to select the installed version. [LymStdlib setup](https://github.com/Ezrnest/LymStdlib) · [Publishing JVM libraries](../implementation/kotlin-library.md#分别发布接口与实现) · [Project manifests](../implementation/project-cli.md) (Chinese)
 
 The logical interface provides public signatures, contracts, and any published computation equations. A JVM client also needs the matching implementation archive.
-
-## Contributor checks
-
-Use `./gradlew buildPrelude` after changing the bundled Prelude. The `checkInstalledToolchain` task checks the installed sources and collects evidence for each declaration. [Verification tools](../../tools/README.md) (Chinese)

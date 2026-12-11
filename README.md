@@ -8,17 +8,19 @@ Lym 0.1.0 is an alpha for exploring the language, its proof system, and the JVM 
 
 ## Build and install from source
 
-Have JDK 25 and an OpenJDK Valhalla 28 early-access build available. The Gradle wrapper uses JDK 25 for its daemon and selects JDK 28 for compilation. Set `JAVA_HOME` to the JDK 28 installation when running the installed tools. Their launchers enable Java preview features.
-
-From the repository root, replace `/path/to/jdk-28` and run the following in a POSIX shell.
+Install JDK 25 for Gradle and a Valhalla JDK 28 early-access build for compiling and running Lym. From the repository root, replace both JDK paths and run these commands in a POSIX shell. Keep using that shell for the commands below.
 
 ```sh
-export JAVA_HOME=/path/to/jdk-28
-./gradlew :toolchain:installDist :toolchain:installJvmDist :runtime-jvm:installDist
+JDK25=/path/to/jdk-25
+JDK28=/path/to/valhalla-jdk-28
+JAVA_HOME="$JDK25" ./gradlew "-Porg.gradle.java.installations.paths=$JDK25,$JDK28" \
+  :toolchain:installDist :toolchain:installJvmDist :runtime-jvm:installDist
 
-checker=./src/toolchain/build/install/lymc-checker/bin/lymc
-lymc=./src/toolchain/build/install/lymc/bin/lymc
-lym=./src/runtime-jvm/build/install/lym/bin/lym
+export JAVA_HOME="$JDK28"
+LYM_TOOLCHAIN="$PWD/src/toolchain/build/install/lymc"
+checker="$PWD/src/toolchain/build/install/lymc-checker/bin/lymc"
+lymc="$LYM_TOOLCHAIN/bin/lymc"
+lym="$PWD/src/runtime-jvm/build/install/lym/bin/lym"
 mkdir -p build/demo
 ```
 
@@ -71,9 +73,20 @@ public fun main(): Pair<Nat, Bool> #total = (seven(), off())
 
 The launcher prints `result: (7, false)`.
 
+## Run the repository examples
+
+Run the verified loop-based Euclidean algorithm from the repository root.
+
+```sh
+"$lymc" euclid --project examples/math/loop-gcd --jar build/demo/gcd.jar
+"$lym" build/demo/gcd.jar
+```
+
+[More examples](examples/README.en.md)
+
 ## Libraries and trust
 
-Both examples use the bundled Prelude. LymStdlib is maintained separately. A project can select a LymStdlib version published for its toolchain and use its checked logical interface and matching JVM library. [Library guide](doc/stdlib/README.en.md)
+The examples in this repository use the bundled Prelude. To add the optional standard library to a project of your own, install and select a matching LymStdlib release. [LymStdlib setup](https://github.com/Ezrnest/LymStdlib) · [Library guide](doc/stdlib/README.en.md#optional-lymstdlib-extension)
 
 The kernel checks proof terms. Explicit axioms are recorded in the trust summary, including axioms carried by imports. A checked theorem establishes its stated proposition under its assumptions. The compiler independently checks its JVM lowering, and running the resulting code also relies on the Kotlin compiler and the JVM. [Logic and trust (Chinese)](doc/stdlib/logic-axioms.md)
 
@@ -81,7 +94,6 @@ The kernel checks proof terms. Explicit axioms are recorded in the trust summary
 
 - [Language reference and checked contracts (Chinese)](doc/language-reference/README.md)
 - [Projects, commands, and library publication (Chinese)](doc/implementation/project-cli.md)
-- [Runnable examples and mathematical proofs](examples/README.en.md)
 - [Documentation index](doc/README.en.md)
 
 ## License

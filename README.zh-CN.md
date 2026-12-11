@@ -8,17 +8,19 @@ Lym 0.1.0 是面向早期使用者的 alpha 版本，可以试用语言、证明
 
 ## 从源码安装
 
-准备 JDK 25 和 OpenJDK Valhalla 28 早期访问版。Gradle Wrapper 用 JDK 25 启动守护进程，编译任务选用 JDK 28。运行安装后的工具时，将 `JAVA_HOME` 指向 JDK 28。启动脚本会启用 Java 预览功能。
-
-在仓库根目录用 POSIX shell 执行以下命令，先将 `/path/to/jdk-28` 换成本机路径。
+准备 JDK 25 运行 Gradle，以及用于编译和运行 Lym 的 Valhalla JDK 28 早期访问版。在仓库根目录用 POSIX shell 执行以下命令，先替换两个 JDK 路径。后续命令沿用同一个 shell。
 
 ```sh
-export JAVA_HOME=/path/to/jdk-28
-./gradlew :toolchain:installDist :toolchain:installJvmDist :runtime-jvm:installDist
+JDK25=/path/to/jdk-25
+JDK28=/path/to/valhalla-jdk-28
+JAVA_HOME="$JDK25" ./gradlew "-Porg.gradle.java.installations.paths=$JDK25,$JDK28" \
+  :toolchain:installDist :toolchain:installJvmDist :runtime-jvm:installDist
 
-checker=./src/toolchain/build/install/lymc-checker/bin/lymc
-lymc=./src/toolchain/build/install/lymc/bin/lymc
-lym=./src/runtime-jvm/build/install/lym/bin/lym
+export JAVA_HOME="$JDK28"
+LYM_TOOLCHAIN="$PWD/src/toolchain/build/install/lymc"
+checker="$PWD/src/toolchain/build/install/lymc-checker/bin/lymc"
+lymc="$LYM_TOOLCHAIN/bin/lymc"
+lym="$PWD/src/runtime-jvm/build/install/lym/bin/lym"
 mkdir -p build/demo
 ```
 
@@ -69,9 +71,20 @@ public fun main(): Pair<Nat, Bool> #total = (seven(), off())
 
 运行器输出 `result: (7, false)`。
 
+## 运行仓库示例
+
+从仓库根目录运行带正确性证明的欧几里得循环。
+
+```sh
+"$lymc" euclid --project examples/math/loop-gcd --jar build/demo/gcd.jar
+"$lym" build/demo/gcd.jar
+```
+
+[更多示例](examples/README.md)
+
 ## 库与信任边界
 
-上述两个示例仅用随附的 Prelude。LymStdlib 独立维护。项目可以选用为当前工具链发布的 LymStdlib 版本，并使用其受检逻辑接口和配套 JVM 库。 [标准库指南](doc/stdlib/README.md)
+本仓的示例使用随附的 Prelude。要给自己的项目添加可选标准库，请安装与工具链匹配的 LymStdlib 版本，并在项目清单中选择它。 [LymStdlib 安装说明](https://github.com/Ezrnest/LymStdlib) · [标准库指南](doc/stdlib/README.md#扩展库)
 
 内核核验证明项。信任摘要列出显式公理，包括导入带来的公理。受检定理在其前提下确立所陈述的命题。编译器对 JVM 降低做独立核验，运行生成的代码还依赖 Kotlin 编译器和 JVM。 [逻辑与信任](doc/stdlib/logic-axioms.md)
 
@@ -79,7 +92,6 @@ public fun main(): Pair<Nat, Bool> #total = (seven(), off())
 
 - [语言参考与受检契约](doc/language-reference/README.md)
 - [项目、命令行与库发布](doc/implementation/project-cli.md)
-- [可运行的程序与数学证明](examples/README.md)
 - [文档目录](doc/README.md)
 
 ## 许可证
