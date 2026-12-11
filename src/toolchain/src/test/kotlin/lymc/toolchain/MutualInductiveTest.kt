@@ -16,6 +16,94 @@ import org.junit.jupiter.api.io.TempDir
 class MutualInductiveTest {
     @TempDir lateinit var root: Path
 
+    @Test fun inductionInfersResultMotivesForBothImportedFamilies() {
+        val providerRoot = root.resolve("provider")
+        val provider = source("provider/paths/Types.lymx", """
+            package paths
+            universe u
+
+            mutual {
+                public inductive class Start<A: Type u>: Type u {
+                    case stop(item: A): Start<A>
+                    case next(tail: Edge<A>): Start<A>
+                    case skip(tail: Edge<A>): Start<A>
+                }
+                public inductive class Edge<A: Type u>: Type u {
+                    case next(tail: Start<A>): Edge<A>
+                }
+            }
+        """)
+        val archive = root.resolve("paths.lymi")
+        val digest = CompilationSession().use { publisher ->
+            publisher.publishInterface(listOf(provider), listOf(providerRoot), archive).sha256
+        }
+        Files.delete(provider)
+
+        val clientRoot = root.resolve("consumer")
+        val proofs = """
+            package use
+            import lym.core.*
+            import paths.*
+            universe u
+
+            public ghost fun <A: Type u> fromStart(value: Start<A>): Nat #transparent by proof {
+                @induct(value) {
+                    case Start.stop(item) => @exact(Nat.Zero)
+                    case Start.next(tail) with ih => @exact(Nat.Succ(ih))
+                    case Start.skip(tail) with ih => @exact(Nat.Succ(ih))
+                    case Edge.next(tail) with ih => @exact(Nat.Succ(ih))
+                }
+            }
+
+            public ghost fun <A: Type u> fromEdge(value: Edge<A>): Nat #transparent by proof {
+                @induct(value) {
+                    case Edge.next(tail) with ih => @exact(Nat.Succ(ih))
+                    case Start.skip(tail) with ih => @exact(Nat.Succ(ih))
+                    case Start.next(tail) with ih => @exact(Nat.Succ(ih))
+                    case Start.stop(item) => @exact(Nat.Zero)
+                }
+            }
+
+            public theorem traversesFromStart():
+                fromStart(Start.next<Bool>(Edge.next<Bool>(Start.stop<Bool>(true)))) == 2 by proof {
+                @exact(refl)
+            }
+
+            public theorem traversesFromEdge():
+                fromEdge(Edge.next<Bool>(Start.next<Bool>(Edge.next<Bool>(Start.stop<Bool>(true))))) == 3 by proof {
+                @exact(refl)
+            }
+
+            public theorem coversBoth<A: Type u>(startLaw: Start<A> -> Prop, edgeLaw: Edge<A> -> Prop,
+                leaf: (item: A) -> startLaw(Start.stop<A>(item)),
+                startNext: (tail: Edge<A>) -> edgeLaw(tail) -> startLaw(Start.next<A>(tail)),
+                startSkip: (tail: Edge<A>) -> edgeLaw(tail) -> startLaw(Start.skip<A>(tail)),
+                edgeNext: (tail: Start<A>) -> startLaw(tail) -> edgeLaw(Edge.next<A>(tail)),
+                value: Start<A>): startLaw(value) by proof {
+                @induct(value) {
+                    case Start.stop(item) => @exact(leaf(item))
+                    case Start.next(tail) with ih: edgeLaw(tail) => @exact(startNext(tail, ih))
+                    case Start.skip(tail) with ih: edgeLaw(tail) => @exact(startSkip(tail, ih))
+                    case Edge.next(tail) with ih => @exact(edgeNext(tail, ih))
+                }
+            }
+        """.trimIndent()
+        val client = source("consumer/use/Proof.lymx", proofs)
+        val inputs = listOf(LogicLibraryInput(archive, digest))
+        CompilationSession(inputs).use { session ->
+            val checked = session.check(listOf(client), listOf(clientRoot)).modules.single()
+            for (name in listOf(LName("use.traversesFromStart"), LName("use.traversesFromEdge"), LName("use.coversBoth"))) {
+                checked.replay(name)
+                assertEquals(emptySet<LName>(), checked.axiomsOf(name))
+            }
+        }
+
+        client.writeText(proofs.replace("with ih: edgeLaw(tail) => @exact(startSkip", "with ih: tail == tail => @exact(startSkip"))
+        assertFailsWith<LogicDiagnostic> {
+            CompilationSession(inputs).use { it.check(listOf(client), listOf(clientRoot)) }
+        }
+    }
+
     @Test fun mutualFamiliesWithDifferentIndicesEliminateThroughBothPublishedForms() {
         val providerRoot = root.resolve("provider")
         val provider = source("provider/parity/Types.lymx", """
@@ -75,6 +163,45 @@ class MutualInductiveTest {
             val checked = session.check(listOf(client), listOf(root.resolve("consumer"))).modules.single()
             checked.replay(LName("use.traversesBoth"))
             assertEquals(emptySet<LName>(), checked.axiomsOf(LName("use.traversesBoth")))
+        }
+    }
+
+    @Test fun inductionAbstractsTheActualIndexOfATypedRecursiveHypothesis() {
+        val indexed = source("indexed/Types.lymx", """
+            package indexed
+            import lym.core.*
+
+            mutual {
+                public inductive class Left<n: Nat>: Type {
+                    case zero: Left<Nat.Zero>
+                    case more<flag: Bool>(tail: Right<flag>): Left<Nat.Succ(Nat.Zero)>
+                }
+                public inductive class Right<flag: Bool>: Type {
+                    case back<k: Nat>(tail: Left<k>): Right<true>
+                }
+            }
+
+            public theorem coversBoth<n: Nat>(
+                leftLaw: (i: Nat) -> Left<i> -> Prop,
+                rightLaw: (marked: Bool) -> Right<marked> -> Prop,
+                zeroCase: leftLaw(Nat.Zero, Left.zero),
+                leftStep: (flag: Bool) -> (tail: Right<flag>) -> rightLaw(flag, tail) ->
+                    leftLaw(Nat.Succ(Nat.Zero), Left.more<flag>(tail)),
+                rightStep: (k: Nat) -> (tail: Left<k>) -> leftLaw(k, tail) ->
+                    rightLaw(true, Right.back<k>(tail)),
+                value: Left<n>): leftLaw(n, value) by proof {
+                @induct(value) {
+                    case Left.zero => @exact(zeroCase)
+                    case Left.more(flag, tail) with ih: rightLaw(flag, tail) => @exact(leftStep(flag, tail, ih))
+                    case Right.back(k, tail) with ih => @exact(rightStep(k, tail, ih))
+                }
+            }
+        """)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(indexed), listOf(root)).modules.single()
+            val name = LName("indexed.coversBoth")
+            checked.replay(name)
+            assertEquals(emptySet<LName>(), checked.axiomsOf(name))
         }
     }
 
