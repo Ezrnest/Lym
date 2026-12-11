@@ -20,7 +20,7 @@ Bool 证据和数学命题之间的连接来自 checked 反射定理。通过条
 
 局部 `val` 可保留更新前的值。循环中声明的 `#invariant` 须在初始化和回边保持。带 `#decreases` 的 `while` 在每条回边检查下降。有限 `for` 自然耗尽时可使用完整遍历证据。 [循环契约](10-contracts.md#105-循环)
 
-只用于证明的旧值可以用 `ghost val` 冻结。例如，`sumMapped` 保存本轮开始时的剩余项数和累加前的已处理项数，随后用它们证明下降与计数保持。两个快照都不占运行时局部槽。[数组循环源码](../../examples/modules/hybrid-computation/surface/SumMapped.lym)
+只用于证明的值可用 `ghost val` 保存为快照。例如，`sumMapped` 保存本轮开始时的剩余项数及累加前的已处理项数，用于证明下降与计数保持。快照在运行时擦除。 [数组循环示例](../../examples/modules/hybrid-computation/surface/SumMapped.lym)
 
 函数体内 `ghost val` 的类型标注与初值使用绑定所在程序点的同一份堆观察。即使只有类型标注引用了堆，也会冻结它实际使用的观察。后续证明沿用这份冻结证据，类型标注由 Kernel 核验，堆观察随证明擦除。 [快照与重放复验](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
 

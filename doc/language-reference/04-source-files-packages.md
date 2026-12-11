@@ -16,7 +16,7 @@ fun <A: Type u> keep(value: A): A = value
 
 ### 源码后缀
 
-项目可以全用 `.lym`。数学定义、规格、证明与一般程序共用源码检查和核心语义。`.lymx` 适合集中组织全函数、规格和证明。
+项目可以全用 `.lym`。数学定义、规格、证明与一般程序共用源码检查和核心语义。两种后缀按下表检查函数。
 
 | 后缀 | 检查规则 |
 | --- | --- |
@@ -25,7 +25,7 @@ fun <A: Type u> keep(value: A): A = value
 
 `#pure`、`#terminating` 和 `#total` 写在签名之后。`pure`、`terminating` 和 `total` 可作普通标识符。`.lym` 中只写 `#pure` 仍允许异常逸出。显式 `#total` 或 `#nothrow` 可以通过检查函数内部的恢复路径来排除异常逸出。`.lymx` 中使用 `throw`、`#throws` 或 `try/catch` 会受到语法诊断；需要异常处理的包装可写在 `.lym` 中。
 
-普通 `.lym` 入口可以执行直接自递归及对这类函数的直接调用。显式承诺 `#terminating` 或 `#total` 的定义须通过终止检查。普通函数默认允许 `RuntimeException` 逸出，签名可用 `#throws` 扩展错误上界，或用 `#nothrow` 声明无异常保证。 [执行范围](08-effects-purity-termination.md#85-当前边界) · [错误上界](08-effects-purity-termination.md#83-错误类型与调用)
+普通 `.lym` 入口可以执行直接自递归及对这类函数的直接调用。显式承诺 `#terminating` 或 `#total` 的定义须通过终止检查。普通函数默认允许 `RuntimeException` 逸出，签名可用 `#throws` 扩展错误上界，或用 `#nothrow` 声明无异常保证。 [执行范围](08-effects-purity-termination.md#85-普通计算与局部函数) · [错误上界](08-effects-purity-termination.md#83-错误类型与调用)
 
 ## 4.2 包与导入
 
@@ -66,8 +66,6 @@ public fun answer(flag: Bool): Bool #total
 
 调用方可通过展开证明 `model(false) == true`，也可将 `answer(false)` 的实际返回值与公开保证结合。若希望调用方直接引用某个等式，也可以在定义文件中证明并导出定理。通过透明定义引用的辅助函数遵守各自的展开声明。透明性控制逻辑转换，普通调用照常执行已检查的实现。
 
-后续具名契约沿用包、导入别名、可见性与重导出规则，规格阶段与运行依赖由对应的契约构造器和调用接口检查。 [具名规格设计](../roadmap/unified-contract-system.md#具名规格)
-
 ## 4.4 源码根目录
 
 ```text
@@ -75,12 +73,12 @@ lymc examples/modules/verified-index/src/demo/Main.lym --source-root examples/mo
 lym example.jar
 ```
 
-多个源码根目录显式提供给 `check` / `run`。加载器不搜索相邻 worktree。重名歧义、错误包路径、重叠根目录及越界符号链接均报错。每个文件保留其 universe、位置和 trusted package 标记。
+源码检查与编译可显式指定一个或多个源码根。重名歧义、错误包路径、重叠根目录及指向根外的符号链接均为错误。宇宙层级绑定、源位置和 `trusted` 标记以各源文件为单位。
 
 项目的本机模块缓存绑定源码内容、文件身份和实际依赖。完整加载与名称规则见 [源码模块](../implementation/source-modules.md)，缓存边界见 [本机模块工件](../implementation/module-artifacts.md)。
 
 ## 4.5 工具链模块
 
-v0.1.0 的 `module` 是独立构建和发布的库单元，由工具链配置，可以包含多个源码 `package`。文件继续用 `package` 和 `import` 声明归属与引用。`internal` 仍在声明所属的包内可见。
+`module` 是由工具链配置的构建和发布单元，可以包含多个源码包。`package` 声明源文件所属的包，`import` 引入依赖声明。`internal` 的可见性限于声明所属的包。
 
 同一模块内的包可以相互导入公开声明。工具链先确定每个文件的作用域，再按实际声明依赖推进核验。合法的递归声明组按各自的规则检查。跨模块依赖环和无法解析的公开重导出环会报错。Prelude 的发行清单使用同一个模块。 [构建与发布](../implementation/logical-bootstrap.md#会话内模块复用) · [模块设计](../implementation/module-artifacts.md)

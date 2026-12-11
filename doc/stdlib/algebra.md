@@ -20,6 +20,6 @@
 
 折叠数据表示（LymStdlib 的 `lym/math/algebra/fold/operations/Basic.lymx`） 只保存初值和二元运算。投影定理证明任意幺半群与任意输入列表的原折叠等于投影后的折叠。独立构造的表示若初值相等，且二元运算在每对输入上给出相等结果，也可由列表归纳取得同一结论。幺半群的 law 仍用于原接口的代数定理。
 
-`Group`、`Ring` 的标准库层级仍有待实现。语言可用多个父接口组织共同的运算和 law，并允许对接口参数声明符号层级。 [接口 law 与父记录](../implementation/checked-interface-laws.md#父接口记录)
+`Group`、`Ring` 的标准库层级仍有待实现。本库可用独立的接口参数传递运算和规律，接口参数可声明符号层级。 [接口组合](../implementation/checked-interface-laws.md#接口组合)
 
 通用派生定理可将结构值作为显式参数，复用其方法与 law。context 是词法候选，不自动进行全局实例搜索。详见 [接口 law](../implementation/checked-interface-laws.md)。

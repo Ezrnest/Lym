@@ -1,12 +1,10 @@
 # 16. Elaboration 与核心检查
 
-后续契约合成、精化义务及其 lowering 的设计见 [UCS 检查边界](../roadmap/unified-contract-system.md#阶段与工件)。
+定型（elaboration）将源码翻译成带显式实参和证明证据的核心项。翻译须解决全部类型与层级约束，所得项由内核继续检查。
 
 ## 16.1 表示与阶段
 
-`TypeAst` 保留解析结构和位置。前端类型表示处理声明、参数 telescope、层级与构造器；`ETerm` / `ELevel` / `ESymbol` 表达待解约束和显式依赖项。`LymTerm` 是提交 kernel 的核心项，不含未解 term metavariable。
-
-声明索引按实际模块依赖顺序建立。局部上下文记录不可变词法绑定、各路径的可变状态及递归资格。源值的逻辑含义与执行共享身份分别管理。 [实现架构](../implementation/architecture.md)
+声明按实际模块依赖建立检查环境。局部检查上下文区分不可变绑定、各路径所到达的可变状态及递归资格。项的逻辑含义和运行中的求值共享分别处理。 [核心演算](15-lcc-core-calculus.md) · [实现架构](../implementation/architecture.md)
 
 ## 16.2 类型与调用
 
@@ -18,9 +16,9 @@ elaboration 结合综合类型和预期类型，解出普通参数、层级、la
 
 ### 16.2.1 隐式参数与受控转换
 
-当 `b : Box<4>` 时，`index(boxed = b)` 由普通类型统一解出省略的 `n = 4`。普通隐式参数由已给实参和预期类型求解，无法确定时须显式给出。需要数学结构的参数按词法规则合成字典，`requires` 等证明义务按实际参数取得证据。三者最终都产生显式受检的核心项。 [具名调用](07-expressions-statements.md#76-调用) · [字典的选择顺序](13-formal-declarations.md#1385-共享父接口与实例推断)
+当 `b : Box<4>` 时，`index(boxed = b)` 由普通类型统一解出省略的 `n = 4`。普通隐式参数由已给实参和预期类型求解，无法确定时须显式给出。需要数学结构的参数按词法规则合成字典，`requires` 等证明义务按实际参数取得证据。三者最终都产生显式受检的核心项。 [具名调用](07-expressions-statements.md#76-调用) · [字典的选择顺序](13-formal-declarations.md#1385-字典实参的解析)
 
-接口形参用 `out` 声明搜索的输出。例如 `interface SetLike<S: Type, out A: Type>` 在结构类型 `S` 已知后，由唯一实例给出元素类型 `A`。加法接口可同样由操作数类型确定候选及其输出。若候选的输出或实际运算不同，报告歧义。预期结果类型须与选定实例的输出统一。
+词法上下文查找所需的接口类型须由普通类型约束确定。`out` 输出形参和显式启用的实例构造规则不参与源码定型。
 
 源类型的定义模块可以用 `@coercion(role)` 标注公开的归纳记录字段或只读扩展属性。投影随公开类型接口发布，调用者取得类型的接口后即可使用。扩展属性仍按纯全函数检查。标注 `type` 的扩展属性随接口发布透明定义，调用方可以归约载体类型。
 
@@ -59,7 +57,7 @@ fun <G: Type u, K: Type v> applyToMember(
 调用者需要选用额外映射时，可把它包装成 `Coercion<S, T>`。其 `convert` 字段是从 `S` 到 `T` 的纯全函数。例如 `natEmbedding: Coercion<Nat, Int>`，则
 `withContext(natEmbedding) { takeInt(n) }` 可以在该块内把 `n: Nat` 传给接受 `Int` 的函数。查找只读取当前词法作用域中与源类型、目标类型相符的规则。
 
-原有的 `withContext(coercion f)`、`withContext(typeCoercion f)` 和 `withContext(functionCoercion f)` 仍可在当前块显式启用纯全的一元函数。
+`withContext(coercion f)`、`withContext(typeCoercion f)` 和 `withContext(functionCoercion f)` 在块内分别启用值转换、类型转换和调用头转换。`f` 须为纯全的一元函数。
 
 普通检查优先。每个位置最多插入一步，多个定义不等的适用映射报歧义。想明确指定映射时，可以直接写出字段、属性或转换函数。转换保留为受检核心应用，遵守可见性、执行阶段和源码求值顺序，每个源表达式只求值一次。依赖索引之间的搬运仍须提供等式证据。 [等式与搬运](../stdlib/equality-and-transport.md) · [执行阶段](18-erasure-semantics.md)
 
@@ -73,10 +71,8 @@ fun <G: Type u, K: Type v> applyToMember(
 
 ## 16.4 证明装配
 
-proof action 在 `EProofState` 上产生目标变换与 certificate skeleton。所有 proof hole 关闭并解决 wildcard 后，`ECertificateBuilder` 装配完整 `ETerm`，lowering 为 `LymTerm`，最后调用 kernel 检查。失败证明或未解约束不能变成普通运行程序。
+证明动作变换证明目标并构造证据。只有全部子目标关闭、占位项求解且所得核心项通过内核检查后，证据才能用于关闭原目标。 [证明语言](11-proof-language.md)
 
 ## 16.5 Snapshot 与资源
 
-会话复用与当前源码、依赖和基础 checked 环境相匹配的模块增量。单文件检查重新检查当前入口，清单项目也可以复用入口。复用保留已检查定义、别名、定理事实、契约、异常接口、索引与共享元数据。
-
-已安装工具链的清单项目也可从当前账户发布的工件恢复模块。运行和结果认证各有独立的执行状态。 [编译会话](../implementation/compiler-sessions.md#会话边界) · [本机模块工件](../implementation/module-artifacts.md)
+模块检查可复用与本次源码、依赖和检查环境相匹配的已核验定义。复用保留声明类型、定理证据、契约、异常接口、依赖索引和共享信息。 [编译会话](../implementation/compiler-sessions.md#会话边界) · [本机模块工件](../implementation/module-artifacts.md)

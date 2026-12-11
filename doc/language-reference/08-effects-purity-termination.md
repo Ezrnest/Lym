@@ -4,11 +4,6 @@
 
 函数接口可分别承诺三件事。`#pure` 限制可观察的外部状态和效果，允许经检查封闭的私有工作区。`#terminating` 要求在前提成立时有限退出，出口可以是正常值或语言异常。`#nothrow` 约束逸出异常。`#total` 同时要求三项保证，可选的 `.lymx` 函数和裸函数箭头按这一标准检查。 [源码后缀](04-source-files-packages.md#源码后缀)
 
-在 UCS 目标设计中，Effect 是可调用契约的结构化投影。高阶接口可对回调的效果上界参数化，终止等保证仍按实际执行建立。 [效果多态设计](../roadmap/unified-contract-system.md#效果是可参数化的契约投影)
-
-本章给出效果与终止的语言规则。各类回调的源码检查、执行和证明覆盖见工具链支持表。 [当前工具链范围](capabilities.md)
-
-
 无参全函数值写作 `fun(): A #total`，可传入 `{ -> e }` 或符合该签名的具名函数。在工厂返回函数值的情况下，`val f = obtain()` 取得返回的函数，`f()` 才调用它。全函数调用可以用作依赖类型的索引。声明 `#pure #terminating #throws E` 的无参回调有正常和异常两个出口，调用方按真实出口执行后续代码。
 
 ## 8.1 结构递归
@@ -20,17 +15,17 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 }
 ```
 
-使用结构递归时，递归调用必须沿归纳构造器字段下降。参数、索引、层级和 uniform 约束仍需满足；变化的非结构参数和 requires 证明逐次检查。局部别名不能把原输入、外来同类型值或任意计算伪装成更小的构造器字段。
+使用结构递归时，递归调用必须沿归纳构造器字段下降。参数、索引、层级和 uniform 约束仍需满足；变化的非结构参数和 requires 证明逐次检查。只有能追溯到结构上更小的构造器字段的实参可用于证明下降。原实参、外来的同类型值及任意计算结果均不能仅凭别名建立下降。
 
 普通非虚实例方法可以用 `this.method(smaller)` 表达自身的结构递归。调用按普通成员规则选择重载，使用实际求值的接收者，并核对参数的下降证据。只声明 `#nothrow` 时，递归仍可经运行续体执行，该声明没有提供终止保证。
 
-消去器的递归假设表达普通核心递归；源码数据调用有独立激活边界。两次源码调用分别执行，一次调用后保存为 val 则复用该结果。见 [共享](../implementation/checked-source-sharing.md)。
+消去器的递归假设表达核心递归。两次源码调用各自求值。把一次调用的结果绑定为 `val` 后，对绑定的读取复用该结果。 [共享求值](../implementation/checked-source-sharing.md)
 
-`lym.math.nat.recursion` 提供普通 checked 函数 `natStrongRec`。它向步骤函数传入递归回调；对任意计算得到的 `smaller`，调用方须提供 `natLe(Succ(smaller), current)`，才能得到该索引上的依赖结果。库先对自然数上界做结构递归，构造严格序的 `AccessibilityTree`，再调用一般的 `wellFoundedRec`。 `natStrongRecRelated` 从一般的 `wellFoundedRecRelated` 得出。
+`lym.math.nat.recursion` 提供受检函数 `natStrongRec`。它向步骤函数传入递归回调；对任意计算得到的 `smaller`，调用方须提供 `natLe(Succ(smaller), current)`，才能得到该索引上的依赖结果。库先对自然数上界做结构递归，构造严格序的 `AccessibilityTree`，再调用一般的 `wellFoundedRec`。 `natStrongRecRelated` 从一般的 `wellFoundedRecRelated` 得出。
 
 `lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收当前值、该值的 `ghost` 可达性见证和递归步骤。当前值是普通形参，递归步骤可使用它计算。每次调用递归回调都要给出实际两个索引之间的下降证明，返回值可依赖较小索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [用户关系示例](../../examples/fixtures/checked-well-founded-recursion.lym)
 
-普通顶层函数可写 `#decreases (x, relation, witness)`。`x` 是一个值形参，`relation(smaller, current)` 是其类型上的下降命题。载体类型和关系在递归调用间固定，返回类型仍可依赖实际形参。`witness` 在入口处检查为 `AccessibilityTree<A, relation, x>`，当前参考定义沿这棵树取得子树。每个直接自调用用实际实参检查下降及 `#requires`。需要补充下降证据时可在调用前使用 `check { relation(smaller, current) } by proof { ... }`。 [用户关系及递归契约](../../examples/fixtures/checked-well-founded-recursion.lym)
+普通顶层函数可写 `#decreases (x, relation, witness)`。`x` 是一个值形参，`relation(smaller, current)` 是其类型上的下降命题。载体类型和关系在递归调用间固定，返回类型仍可依赖实际形参。`witness` 在入口处检查为 `AccessibilityTree<A, relation, x>`，递归定义沿该见证取得适用于子调用的可达性见证。每个直接自调用用实际实参检查下降及 `#requires`。需要补充下降证据时可在调用前使用 `check { relation(smaller, current) } by proof { ... }`。 [用户关系及递归契约](../../examples/fixtures/checked-well-founded-recursion.lym)
 
 `lym.logic.wellfounded.product` 的 `ProductDecrease` 要求两个分量都下降。给定两个分量在当前值上的 `AccessibilityTree`，`productAccessibility` 构造积关系的见证。 [积关系定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/product/Basic.lymx)
 
@@ -54,7 +49,7 @@ mutual {
 
 组内递归直接点名被调成员并传齐参数。纯函数的组内调用可使用显式结果数据表达错误，核心以 `度量 × 组大小 + 阶段` 作强归纳。有状态成员可以采用不同的参数和依赖结果类型；实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[纯递归下降](../../prelude/lym/math/nat/recursion/PhaseRank.lymx) · [有状态互递归](../../examples/modules/hybrid-computation/surface/MeasuredHeapPeers.lym) · [两次实际子区间调用](../../examples/modules/hybrid-computation/quicksort/src/sortengine/Sort.lym)
 
-固定类参数的 `#nothrow` 虚方法在构造时登记工作体。`this.method(...)` 在当前堆中按接收者身份选中覆写，`super.method(...)` 按词法选择父实现，两种调用共享同一接收者。父实现的动态调用仍可选中该接收者的覆写。承诺终止的虚递归须在实际调用边上检查下降或阶段约束，并保持所声明的读写范围。 · [终止性验收](../roadmap/unified-contract-system.md)
+受检虚槽使用具体的 `#nothrow` 实现和普通位置参数。槽可声明前提、读写范围和终止保证。`this.method(...)` 按实际接收者选择覆写，`super.method(...)` 选择词法父实现，两者使用同一接收者。经父视图调用时，调用方使用公开槽的保证。虚槽不接受 `#decreases`。 [父视图与方法派发](09-state-heap-snapshots.md#普通类的父视图)
 
 通过父视图保存的 `val put = base.put` 绑定当时的接收者。覆写方法可以先计算并保存局部实参，再以 `super.put(advanced, ...)` 调用父实现。该调用沿用原对象，独立客户端可在正常路径使用绑定方法的公开后件，在异常路径观察该对象在抛出前的写入。绑定方法的写权限也随原接收者确定。[提供方、独立客户及反例](../../examples/modules/object-contracts/README.md)
 
@@ -100,13 +95,13 @@ mutual {
 
 带状态的回调可写 `fun(Nat): Unit #nothrow`，加上 `#terminating` 才向调用者保证终止。省略 `#nothrow` 时允许 `RuntimeException` 逸出，`#throws E` 可增加业务错误。结果若依赖实参，可写 `fun(n: Size): Array<Nat, n> #terminating #nothrow`。传入的 lambda 按接口检查，可以写在括号内，也可作为尾随实参。同时声明 `#pure` 和 `#terminating` 的函数在每次调用中封闭自己的私有状态，正常值和声明的错误都可用于接续调用方的计算。
 
-带异常的纯终止函数能为其私有计算发布可归约的成功值或实际异常。投影的证明绑定原工作体、入口堆以及两种出口。若实参或局部闭包捕获已有对象，私有分配须避开它们的身份。对可能在不透明数据中保留的身份，检查器在任意传入堆上核验同一个结果。调用者的处理器仍可读到调用前已有的私有状态。自动生成该投影现覆盖无需安装其他工作体且无外部入口堆前提的函数。其他入口可继续按其公开的计算契约接受检查。
+带异常的纯终止函数能为其私有计算发布可归约的成功值或实际异常。投影的证明绑定原工作体、入口堆以及两种出口。若实参或局部闭包捕获已有对象，私有分配须避开它们的身份。对可能在不透明数据中保留的身份，检查器在任意传入堆上核验同一个结果。调用者的处理器仍可读到调用前已有的私有状态。自动生成该投影的适用范围是无需安装其他工作体且无外部入口堆前提的函数。其他入口可继续按其公开的计算契约接受检查。
 
 若一个纯终止回调接收多个对象，它可以比较任意两个实参、比较实参与捕获、返回比较结果或抛出其中一个对象。调用方可以在处理器中继续比较实际异常与先前保存的对象。传入两个新对象时，证明同时关联两个身份。把同一对象传两次时，两处实参沿用同一关联。捕获界、名称关联和完成证明都在编译时擦除。[多实参与别名](../../examples/modules/hybrid-computation/surface/FreshArguments.lym) · [捕获与转发](../../examples/modules/hybrid-computation/surface/NativeCaptureSupport.lym)
 
 当函数经回调形参承诺终止时，调用方须能提供该句柄的登记凭证。把句柄取别名、连续调用或转发给另一个函数时，凭证随当前登记表的增长传递。在实际调用处，凭证给出每个可达前缀的进展及该次调用的终止证明，两者共同给出正常或异常的有限出口。弱回调不能替代承诺终止的实参。[登记凭证与完成定理](../../prelude/lym/program/semantics/callable/ReceiptCompletion.lymx)
 
-共同执行入口已经能从一次实际完成的执行证明该入口在相同初态和实参下终止。普通局部绑定中的 `fun(Nat): Nat #terminating #nothrow` 还需要一份可以随闭包传递的终止契约。当前编译器在该类型标注处报告缺少受检契约。[入口终止规则](../../prelude/lym/program/semantics/EntryTermination.lymx) · [当前程序逻辑范围](capabilities.md)
+在共同执行模型中，一次实际完成的执行可用于证明该入口在相同初态和实参下终止。赋予闭包 `fun(Nat): Nat #terminating #nothrow` 类型还须有能随该实例传递的终止契约。类型标注本身不能建立这项保证。 [入口终止规则](../../prelude/lym/program/semantics/EntryTermination.lymx)
 
 回调类型中的 `#ensures` 约束本次调用的正常返回值。例如下面的工厂返回一个承诺保留实参的一元闭包。
 
@@ -138,7 +133,7 @@ public fun read(): Nat #nothrow {
 
 工厂的返回值可以继续是工厂。每一层的保证属于本次返回的那个句柄，实例记录当时选中的代码及捕获。调用者可以在最后一层直接声明自己的结果后件，或先用 `check` 核对同一事实。三级与四级工厂共用同一条规则，依赖接口和执行库可分别恢复。若两个形参实际引用同一对象，写入仍反映在原对象上。[普通工厂](../../examples/modules/hybrid-computation/factories/provider/factories/Layers.lym) · [独立客户端](../../examples/modules/hybrid-computation/factories/client/factoryclient/Use.lym)
 
-证明代码也可以用 `closureCall` 指称同一次调用。`SelectedNormalEntry` 记录入口处登记表选中的工作体，`Returns` 给出实际正常返回值与后态，两者共同支持调用方的断言。异常后置条件描述实际逸出的错误及其后态，自动证明 `#ensures throws` 仍待接入。[显式使用入口证据](../../examples/modules/hybrid-computation/src/returnclient/Call.lym) · [跨两次工厂发放的依赖结果证明](../../examples/modules/hybrid-computation/src/returnclient/ClosedWord.lymx) · [错换实例的反例](../../examples/modules/hybrid-computation/rejected/exchangedcallback/Entry.lymx)
+证明代码也可以用 `closureCall` 指称同一次调用。`SelectedNormalEntry` 记录入口处登记表选中的工作体，`Returns` 给出实际正常返回值与后态，两者共同支持调用方的断言。异常后置条件描述实际逸出的错误及其后态。异常后件的可用形式见[异常路径](10-contracts.md#106-异常路径)。[显式使用入口证据](../../examples/modules/hybrid-computation/src/returnclient/Call.lym) · [跨两次工厂发放的依赖结果证明](../../examples/modules/hybrid-computation/src/returnclient/ClosedWord.lymx) · [错换实例的反例](../../examples/modules/hybrid-computation/rejected/exchangedcallback/Entry.lymx)
 
 后置条件可以证明结果中的引用与传入引用相同。例如 `#ensures { result.cell == target }` 允许调用方在正常分支按 `target` 的读写范围检查 `result.cell` 上的访问。用于建立身份的等式须比较引用本身。
 
@@ -146,7 +141,7 @@ public fun read(): Nat #nothrow {
 
 回调可以捕获存放它的对象，并从该对象的可变字段读回句柄进行递归调用。调用时使用读取得到的实例，覆盖字段后，先前保存的句柄仍可调用。要求 `#terminating` 时，还须针对实际选中的递归调用建立终止证据。[自捕获生成器](../../examples/modules/hybrid-computation/src/lowersample/RunGenerator.lym) · [覆盖后调用已保存的实例](../../examples/modules/hybrid-computation/src/lowersample/ReplaceGenerator.lym)
 
-运行时选中的回调可以作为实参、数据字段或递归参数传递。Kotlin 后端以普通函数值调用它，按实际签名传参并接收结果。回调捕获原来的 JVM 引用。正常返回和原生异常都遵循与直接调用相同的写入语义，异常处理器可观察抛出前已完成的写入。需要栈安全的递归控制由递归体处理，普通调用接口使用同步函数类型。
+运行时选中的回调可作为实参、数据字段或递归参数传递。调用按实际签名传递参数并取得结果。闭包保留它所捕获对象的身份，正常返回和抛出遵守与直接调用相同的状态规则。处理器可观察抛出前已完成的写入。
 
 有预期回调类型时，可以绑定接收者的方法。例如 `fun bind(c: Counter): Next #nothrow = select(c).bump` 中，`Next` 为 `fun(): Nat #nothrow`。绑定时先求值 `select(c)`，保存得到的接收者。以后每次调用该闭包都会进入选中的方法，访问同一对象的当前字段。方法的可见性、重载和依赖签名在绑定处检查。要求额外的终止、纯性或访问范围保证时，须为实际方法提供相应证据。
 
@@ -156,19 +151,19 @@ public fun read(): Nat #nothrow {
 
 `#nothrow` 保证满足 `#requires` 的调用没有语言级异常逸出。函数体无逸出路径时可直接建立该保证，例如处理器覆盖全部会逸出的错误。对于已能证明终止且仍有潜在错误的执行，须证明结果满足 `outcome.isOk() == true`。编译器尝试用已有证据关闭目标，也可显式写 `#nothrow by proof { ... }`。在该 proof block 内，`outcome` 是当前参数和前提下的实际 `Result`，其中 `ok` 携带源返回类型的值。显式证明作用域中的形参、类型参数或命名前提不能占用 `outcome`。
 
-普通 `#nothrow` 入口可以完整捕获回调抛出的异常。递归回调先把共享计数从 38 改到 40，再把 40 放进异常对象。处理器从别名和异常对象分别读到 40。编译器为该入口证明，每次完成的执行都正常返回。证明使用本次调用的登记表和退出状态，允许回调持续运行。当前支持同一执行中采用同一内部异常载荷的工作体。[普通递归回调与处理器](../../examples/modules/hybrid-computation/surface/RecursiveArguments.lym) · [入口无异常证明](../../prelude/lym/program/semantics/NormalExits.lymx)
+普通 `#nothrow` 入口可以完整捕获回调抛出的异常。递归回调先把共享计数从 38 改到 40，再把 40 放进异常对象。处理器从别名和异常对象分别读到 40。编译器为该入口证明，每次完成的执行都正常返回。证明使用本次调用的登记表和退出状态，允许回调持续运行。该回调组合要求各工作体在同一执行中使用相同的内部异常载荷类型。[普通递归回调与处理器](../../examples/modules/hybrid-computation/surface/RecursiveArguments.lym) · [入口无异常证明](../../prelude/lym/program/semantics/NormalExits.lymx)
 
 返回回调的工厂可以声明 `#nothrow`。独立编译的调用方可以凭工厂的公开证明转交这个句柄。随后调用句柄时须满足回调自己的异常规格。例如 `make(cell)` 正常交回一个 `Action`，而 `Action` 的调用可以抛出 `Failure`。工厂的终止保证还须证明本次登记能够完成。[工厂源码](../../examples/modules/hybrid-computation/surface/RecoverCallback.lym)
 
 在已检查的终止函数中，实际执行从同一次结果投影成功载荷。遗漏的处理分支、处理器再次抛出和无效证书仍可能留下失败路径，编译器会拒绝错误的 `#nothrow` 保证。 [成功规格](10-contracts.md#106-异常路径) · [降低与认证](../implementation/checked-exceptions.md)
 
-## 8.5 当前边界
+## 8.5 普通计算与局部函数
 
-普通 `.lym` 入口的可继续执行覆盖直接自递归、`while` 和程序回调。具名自递归函数可以按公开签名传给普通回调接口。调用可以跨模块，并支持依赖返回类型和逐次实参前提。成功退出检查 `#ensures`，调用者可在成功路径使用该次返回的事实。若错误逸出，调用者可捕获实际错误并从当时的堆继续执行。类型、证明和全函数拒绝可能发散的调用。
+普通 `.lym` 函数可执行无终止承诺的直接递归、`while` 和回调。具名自递归函数作为回调传递时沿用其公开签名。类型、证明和全函数中的调用须有终止保证。
 
-承诺 `#terminating` 的递归每次检查下降及实际前提。直接调用按公开的纯性和终止性保证检查。接口实现须满足接口方法的保证，调用方按公开接口调用和转换方法值。实例可提供更窄的错误类型，调用者按接口声明处理错误。程序员通过实参或闭包共享对象，调用接续当时的状态。 [接口方法](../implementation/checked-interface-laws.md) · [堆与快照](09-state-heap-snapshots.md)
+通过接口取得的方法值须满足接口的全函数签名。通过类的父视图调用虚方法时，调用方使用公开槽声明的保证。 [接口声明](05-declarations.md#55-接口对象与-context) · [父视图](09-state-heap-snapshots.md#普通类的父视图)
 
-普通计算的块内可声明 `fun local(...)` 或 `mutual { ... }`。名字从声明处到本块末尾可用于直接调用，互递归组的每个工作体都可调用组内成员。调用使用声明处已有的词法值与本次实参，参数和返回仍可依赖前面的值。捕获对象时保留同一对象身份，工作体在调用方的当前堆中读写。局部递归可以发散，异常上界须与所在计算一致。当前语法支持直接调用局部函数。
+普通计算的块内可声明 `fun local(...)` 或 `mutual { ... }`。名字从声明处到本块末尾可用于直接调用，互递归组的每个工作体都可调用组内成员。调用使用声明处已有的词法值与本次实参，参数和返回仍可依赖前面的值。捕获对象时保留同一对象身份，工作体在调用方的当前堆中读写。局部递归可以发散，局部调用的异常上界须与所在计算相容。
 
 ## 8.6 对象的局部访问契约
 
@@ -183,9 +178,9 @@ fun bump(c: Counter): Unit #nothrow #noescape(c)
 }
 ```
 
-`#reads` 和 `#modifies` 声明 `bump` 的访问范围。`#noescape(c)` 约束 `c` 的发布。[读写范围](#87-对象字段的读写范围) · [非逃逸](#89-非逃逸契约) · [私有工作区设计](../roadmap/value-reference-semantics.md#快照冻结与私有工作区)
+`#reads` 和 `#modifies` 声明 `bump` 的访问范围。`#noescape(c)` 约束 `c` 的发布。[读写范围](#87-对象字段的读写范围) · [非逃逸](#89-非逃逸契约)
 
-普通程序创建回调时登记实际工作体和捕获。调用方使用公开保证时，证明与本次调用选中的句柄、实参和堆状态绑定。 [共同执行规则](02-language-layers.md#共同执行规则) · [现行回调和堆证明范围](capabilities.md)
+普通程序创建回调时登记实际工作体和捕获。调用方使用公开保证时，证明与本次调用选中的句柄、实参和堆状态绑定。 [共同执行规则](02-language-layers.md#共同执行规则) · [回调和堆证明范围](capabilities.md)
 
 ## 8.7 对象字段的读写范围
 
@@ -208,9 +203,7 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 直接函数、普通实例方法、有状态虚方法和程序回调可以声明范围。虚方法可用 `this` 或形参命名对象。只访问 `this.count` 时，范围可以只含 `this.count`。即使赋值后恢复原值，该赋值也需要写入许可。覆写的范围必须落在基方法承诺的范围内，形参可改名，位置须对应。槽调用在实参求值后按公开槽范围检查调用方的许可。`super` 调用使用选定父实现的契约。
 
-模块工件将摘要绑定到对应的受检函数体。源码检查跟随控制流核对每次字段访问，参考认证按分配位置和已注册的名义字段视图核对实际请求、后堆及退出值。 [字段证据](../implementation/checked-core-execution.md#保留分配位置的堆视图) · [共同交付要求](../roadmap/README.md#共同交付要求)
-
-普通接口的非纯方法可以声明读写范围，并由类或命名 `object` 实现。方法范围可命名实际参数，也可命名接口中先声明的稳定 `context val`，例如 `#modifies { target.value }`。字典中的受检方法绑定实际实现，调用方从选中的字典取得 `target`，据此核对调用的范围。实现须满足接口范围，公开前提须足以建立实现所需的前提。经过另一个字典调用时，需要证明它的实际访问对象同样在调用方允许的范围内。
+字段访问须按控制流逐次满足相应权限。字段位置由实际对象及字段的声明身份确定，可用于证明请求与出口堆之间的关系。 [对象字段与引用](09-state-heap-snapshots.md#对象字段与引用)
 
 ## 8.8 数组的槽位模型
 
@@ -224,7 +217,7 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 对封闭类对象，若它与每个受保护对象身份均不同，且实际布局的字段与捕获均无法携带引用，便可证明其独立。身份不同可由比较的分支证据证明，也可由互不重叠的类继承关系确定。含引用的字段仍须核对可达关系。
 
-检查保留本次调用中已分配对象的可达关系。局部对象可暂存受保护引用，返回值和外部写入仍须遵守非逃逸约束。闭包返回时同样检查其捕获。访问范围继续由 `#reads` 和 `#modifies` 分别约束。直接调用可按实际实参使用与受检函数体绑定的非逃逸摘要，模块工件恢复核对同一绑定。 [非逃逸设计与后续工作](../roadmap/long-term.md#共享状态的规格与证明)
+检查保留本次调用中已分配对象的可达关系。局部对象可暂存受保护引用，返回值和外部写入仍须遵守非逃逸约束。闭包返回时同样检查其捕获。访问范围继续由 `#reads` 和 `#modifies` 分别约束。直接调用可按实际实参使用被调函数的公开非逃逸保证。
 
 对尚未发布的局部分配，检查器从受检初始化结果记录各可变字段和稳定内容的可达关系。后续写入更新实际选中字段的关系。即使引用来自初始化，只要经实际字段清除后其余字段和稳定捕获均独立，就可发布对象。对外部已可观察对象的写入在发生时接受发布检查。
 
@@ -232,8 +225,4 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 封闭的实例方法可用 `#noescape(this)` 保护实际接收者，也可保护显式对象形参。直接方法调用用实际接收者及实参核对保证。绑定方法时，可通过类型中的 `#noescape(c)` 保留对已绑定接收者 `c` 的承诺。方法值仍携带该引用，返回方法值时须遵守当前调用的非逃逸约束。
 
-有状态虚方法的覆写须按形参位置保留公开的非逃逸条件，`super` 调用使用选定父实现的保证。
-
-带堆请求的引用协议方法可保护实际接收者或对象形参。协议适配核对实际实现的保证。通过协议调用时，调用方可将该保证与方法的前提、后置条件、范围和异常上界一同使用。
-
-发布结构化字典时，检查器核对实际运行字段以及方法值保留的引用。与受保护对象无关的字典仍可返回。如果字典方法保留了该对象作为接收者，返回整个字典也会发布该引用。
+带受检堆计划的虚槽不接受 `#noescape` 子句。

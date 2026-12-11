@@ -13,4 +13,4 @@
 
 The getting-started guide, example index, and library guide are available in both English and Chinese. The detailed language reference and implementation notes are primarily in Chinese. Code, commands, and identifiers use the spelling found in the source.
 
-The specification defines source semantics, and tests check the implementation against it. The example tree includes standalone programs and test fixtures. [Compiler tests](../src) · [Development directions](roadmap/README.md)
+The language reference specifies current semantics, their conditions, and their limits. The roadmap records open design questions, constraints, and criteria for future work. Tests check the implementation, and examples provide reproducible programs and proofs. [Compiler tests](../src) · [Development directions](roadmap/README.md)

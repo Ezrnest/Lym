@@ -18,7 +18,7 @@ lymc link-jvm Client.link "$clientSha" --jvm-library api.jar "$jvmSha" --jar Cli
 lym Client.jar
 ~~~
 
-`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](../roadmap/v043/interfaces.md#泛型运行入口) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L626)
+`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](architecture.md#数据与运行布局) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L626)
 
 JVM 库的签发记录以公开接口身份和各导出的 ABI 为准。客户端由受检导入生成物理调用签名，链接器将它绑定到所选的实现。旧版按闭合工作体的降低摘要发布的 JVM 库需要按当前公开接口重新签发。
 
@@ -26,9 +26,9 @@ JVM 库的签发记录以公开接口身份和各导出的 ABI 为准。客户�
 
 ## 运行布局与跨库调用
 
-独立 JVM 库的归档绑定实际模块接口身份。公开入口的物理签名记录所属类、方法、参数与结果的布局。调用方从受检接口取得签名，链接器核对目标归档的对应实现及传递依赖。目标或接口身份不匹配时，链接在生成应用前失败。[公开运行 ABI](../roadmap/v043/interfaces.md#泛型运行入口)
+独立 JVM 库的归档绑定实际模块接口身份。公开入口的物理签名记录所属类、方法、参数与结果的布局。调用方从受检接口取得签名，链接器核对目标归档的对应实现及传递依赖。目标或接口身份不匹配时，链接在生成应用前失败。[公开运行 ABI](architecture.md#数据与运行布局)
 
-泛型运行类和函数值使用已检查的参数、结果和运行载荷。证明、`ghost` 实参及纯逻辑数据按阶段规则擦除。泛型数组按当前发布约定保持对象身份与别名。[阶段与擦除](../language-reference/18-erasure-semantics.md) · [泛型布局](../roadmap/v043/generic-specialization.md)
+泛型运行类和函数值使用已检查的参数、结果和运行载荷。证明、`ghost` 实参及纯逻辑数据按阶段规则擦除。泛型数组按当前发布约定保持对象身份与别名。[阶段与擦除](../language-reference/18-erasure-semantics.md) · [运行布局](architecture.md#数据与运行布局)
 
 ## Kotlin 调用与重新编译
 

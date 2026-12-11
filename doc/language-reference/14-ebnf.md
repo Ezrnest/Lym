@@ -1,8 +1,6 @@
 # 14. 表层语法骨架
 
-本页概括当前统一源码的结构。具体依赖类型、作用域和证明限制以相应章节为准；以下 EBNF 不表示额外关键字能力。
-
-以下列出内置 `#` 规格的现行写法。重复子句和相互冲突的保证须通过各自的检查。具名规格和契约组合的语法由路线图维护。 [目标语法骨架](../roadmap/unified-contract-system.md#目标语法骨架) · [值与引用候选语法](../roadmap/value-reference-semantics.md#候选语法与待证条件)
+下列 EBNF 描述源码的语法结构。依赖类型、作用域、证明及契约的静态约束由各章规定。重复子句和相互冲突的保证按对应的契约规则检查。 [函数契约](10-contracts.md)
 
 ```text
 Program       ::= PackageDecl? ImportDecl* UniverseDecl* Declaration*
@@ -32,8 +30,14 @@ InductiveField ::= CoercionAnnotation? Visibility? "ghost"? Ident ":" Type
 FunDecl       ::= ("ghost" | OperatorSpec)* "fun" TypeParams? Receiver? Ident Params (":" Type)?
                   (Guarantee | Contract | Decreases | WellFoundedDecreases)*
                   ("=" Expression | Block | ProofBody)
-ClassDecl     ::= "class" Ident TypeParams? "(" (ClassField ("," ClassField)* ","?)? ")"
-ClassField    ::= Visibility? ("ghost"? "val" | "var") Ident ":" Type
+ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," ClassParameter)* ","?)? ")"
+                  (":" Type ("(" CallArguments? ")")?)? ("{" ClassMethod* "}")?
+ClassParameter ::= (Visibility? ("val" | "var"))? Ident ":" Type
+ClassMethod   ::= Visibility? ("open" "override"? | "override")? FunDecl
+InterfaceDecl ::= "ref"? "interface" Ident TypeParams? "{" InterfaceMember+ "}"
+InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
+                    | "theorem" Ident TypeParams? Params ":" Expression)
+ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ProofDecl))* "}"
 WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
 OperatorSpec  ::= "operator" "(" StringLiteral "," Fixity ("," Number)? ")"
 Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"
@@ -57,7 +61,7 @@ NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
                   String String String "assumes" Ident ";"?
 ```
 
-公理要求显式 trusted package。顶层函数需要 checked body，缺省返回类型为 `Unit`。每个函数至多一条 `#decreases`。互递归组的成员必须声明返回类型和 `#decreases { measure }`。带关系的形式用于普通无抛出顶层函数的直接自调用。 [终止性](08-effects-purity-termination.md#81-结构递归) · [声明](05-declarations.md#55-接口对象与-context)
+公理要求显式 `trusted package`。顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。每个函数至多一条 `#decreases`。带度量的互递归组要求各成员都声明自然数度量。带关系的形式用于普通无抛出顶层函数的直接自调用。类、接口及对象的声明限制见相应章节。 [终止性](08-effects-purity-termination.md#81-结构递归) · [类与父视图](09-state-heap-snapshots.md) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
 
 `ghost` 函数修饰符用于顶层声明。一个 `mutual` 组内的函数须采用同一阶段。 [编译期函数](18-erasure-semantics.md#ghost-fun)
 
@@ -86,14 +90,12 @@ CallableParam ::= "ghost"? (Ident ":")? Type
 CallableSpec  ::= "#" ("pure" | "terminating" | "total" | "nothrow") | ThrowsClause | Footprint | NoEscape
                 | "#" "ensures" "throws"? "{" Expression "}"
 TypeParams    ::= "<" TypeParam ("," TypeParam)* ">"
-TypeParam     ::= "out"? Ident (":" Type)?
+TypeParam     ::= Ident (":" Type)?
 Params        ::= "(" (Param ("," Param)*)? ")"
 Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 ```
 
 分组的具名 binder 用于类型位置，命题表达式使用单 binder 逐层书写。返回带规格的函数时，用括号界定它自己的规格，例如 `fun make(): (fun(): Nat #nothrow) #total`。层级在文件 prolog 中声明。显式实例化使用 `f.{u}<A>(x)`。未解的类型或层级参数必须在提交声明前解决。
-
-`out` 可用于普通接口形参，指定实例搜索的输出参数。 [隐式参数](16-elaboration.md#1621-隐式参数与受控转换)
 
 ```text
 Statement     ::= Val | Var | Assignment | Check | Return | "break" | "continue"
@@ -117,10 +119,9 @@ NamedArguments ::= Ident "=" Expression ("," Ident "=" Expression)*
 Throw         ::= "throw" Expression
 Try           ::= "try" Block (Catch ["finally" Block] | "finally" Block)
 Catch         ::= "catch" "{" CaseSeparator* Handler (CaseSeparator* Handler)* CaseSeparator* "}"
-Cast          ::= Expression "as" "?"? Type
 WithContext   ::= "withContext" "(" ContextEntry ("," ContextEntry)* ")" Block
 ContextEntry  ::= (Ident "=")? Expression
-                | ("instance" | "coercion" | "typeCoercion" | "functionCoercion") QualifiedName
+                | ("coercion" | "typeCoercion" | "functionCoercion") QualifiedName
 Handler       ::= "case" Pattern "=>" Expression
 CaseSeparator ::= "," | ";"
 ValueWhen     ::= "when" "(" Expression ")" WhenMotive? "{" (ValueBranch | CaseSeparator)* "}"

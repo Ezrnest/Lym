@@ -26,12 +26,12 @@ lym APP.jar [-- ARGUMENT...]
 
 ## 19.2 Trust summary
 
-公理只能显式声明和导入。summary 保留导入闭包中的实际可信条目，不将整个标准库折叠为一个 trusted 标签。声明可见性不能隐藏公理依赖。
+公理须显式声明和导入。`trustSummary` 按公理列出模块及其导入闭包中的受信条目。公理依赖的记录独立于声明的可见性。
 
-checked theorem 必须有通过 kernel 的证明体；无法生成证书的搜索不成功，不临时创造 theorem、simp 或 arithmetic postulate。
+`theorem` 须有经内核核验的证明体。自动搜索失败时，证明义务保持未完成。
 
-summary 是保守的模块汇总，不声称是每条定理的最小公理依赖集。普通定义的可计算性也必须另行检查：不透明选择或经典决定证据不自动提供运行实现。
+模块级信任摘要是公理依赖的保守汇总。普通定义的可计算性须另行检查。不透明选择和经典决定证据本身不提供运行实现。
 
-## 19.3 现场证据
+## 19.3 检查报告
 
 Prelude 的逐声明 Core 证据由安装版维护验证生成。普通检查报告列出本次源码的结果、信任摘要和所采信的公开接口。 [标准库证据](../implementation/stdlib-check.md) · [声明和证明目标查询](../implementation/declaration-lookup.md)

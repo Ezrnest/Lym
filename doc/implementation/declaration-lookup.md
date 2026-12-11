@@ -8,7 +8,7 @@ lymc lookup mapLookupInsertTarget src/app/Main.lym --source-root src
 lymc lookup api.keep --library api.lymlib "$logicSha"
 ~~~
 
-查询指定源码文件时使用该文件的实际作用域，包括导入别名和本文件的私有声明。项目查询读取其受检公开接口。只有工件时，可通过形式为 `--library FILE SHA256` 的参数选择接口并按完整名称查询。查询公开定理时可以读取它的类型和信任摘要。 [公开接口签发](../roadmap/v043/interfaces.md#导入签发和原子性)
+查询指定源码文件时使用该文件的实际作用域，包括导入别名和本文件的私有声明。项目查询读取其受检公开接口。只有工件时，可通过形式为 `--library FILE SHA256` 的参数选择接口并按完整名称查询。查询公开定理时可以读取它的类型和信任摘要。 [公开接口签发](logical-bootstrap.md#独立发布与无源码导入)
 
 ## 查询证明目标
 

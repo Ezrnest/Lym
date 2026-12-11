@@ -1,22 +1,8 @@
 # 15. 核心演算 LCC
 
-LCC 即 Lym Core Calculus，包含显式证书所需的依赖类型、universe、conversion、等式、归纳族、生成消去器、Prop 消去限制和证明无关性。表层最终生成普通核心项。规则与实现的对应关系见 [kernel 规则](../kernel-rule-spec.md)。
+LCC（Lym Core Calculus）规定核心项的类型和定义相等，以及归纳声明的形成、消去和归约。核心项用显式参数表达依赖和宇宙实例。 [内核规则](../kernel-rule-spec.md)
 
-`LymTerm` 不含 term metavariable；elaboration 使用 ETerm/ELevel/ESymbol，所有 wildcard 解决后才 lowering 并提交 kernel。
-
-后续契约的索引、宇宙和堆世界编码优先用本章的通用规则开展验证。 [统一契约的核心边界](../roadmap/unified-contract-system.md#阶段与工件)
-
-核心设计风格是优雅、简洁、高效：
-
-- 优雅：逻辑能力优先通过声明、常量、应用和 elaboration certificate 组合表达，职责边界清楚，不把 proof action 推理混入 kernel。
-- 简洁：`LymTerm` 只保留 binder、sort、constant、application、let、literal、projection 等少量通用节点；新增逻辑构造默认进入 prelude / 标准库。
-- 高效：kernel 面对较小的 AST 分支和稳定的缓存 key；indexed matching、implicit、metavariable 和 proof search 放在 kernel 外求解，kernel 只复核显式 core term。
-
-`LymKernel.create()` 从空环境启动，`copy()` 复用已有经过检查的环境。`checkDeclaration`、`checkInductive` 与 `checkModule` 接收 unchecked 输入，成功后扩充环境。工具链从普通源码检查 prelude，再把打包的检查增量恢复到空内核。
-
-`LymEnvironment` 是只读快照，提供持久化的声明与归纳族索引。构造器与 recursor 元数据由所属归纳族持有。`LymKernel.importFrom` 合并已经检查的环境并拒绝同名冲突。记录字段及投影类型由内核根据构造器 telescope 推导。`checkDeclaration` 要求定义具有可检查的值，显式公理进入信任报告。内核区分普通已检查声明与自动生成的归纳声明。
-
-内核提供层级、类型、归纳声明和定义相等检查，并根据 recursor 元数据做 ι 归约。生成归纳族和投影后，默认复核其类型。复核失败抛出 `CoreKernelInternalException`，当前内核会话应弃用。`checkTerm` 成功时返回由内核产生的 `CheckSuccess`。类型推断、归约与可转换性查询独立于证明接受。证明策略构造核心项，由 `ECertificateBuilder` 交给内核验证。
+提交内核的核心项须无未解的项或层级占位。源码编译负责隐式实参、索引匹配和证明搜索，并将结果表示为内核可检查的核心项。定义须有可检查的值，显式公理须计入信任摘要。 [源码定型](16-elaboration.md) · [诊断与信任](19-diagnostics-trust-build.md)
 
 ## 15.1 核心语法
 
@@ -163,7 +149,7 @@ fun <A: Type u, B: A -> Type v> pack(first: A, second: B(first)): Sigma<A, B> =
 
 当 `P : Prop` 且 `p`、`q` 都具有类型 `P` 时，kernel 按 `P` 比较这两个证明，结果定义相等。这条转换规则也允许标准库用自反证书证明具名定理 [`proofIrrelevance`](../../prelude/lym/logic/ProofIrrelevance.lymx)。
 
-参考解释器在允许的消去中可以归约证明以识别构造器。编译后的数据执行须能够擦除证明值，消去所需的计算以已检查的事实和实际数据表达。 [Ghost 与执行转换](18-erasure-semantics.md)
+核心归约可在合法的消去中识别证明构造器。编译后的数据执行须能擦除证明值，并以实际数据和已核验事实实现消去所需的计算。 [Ghost 与执行转换](18-erasure-semantics.md)
 
 ## 15.7 Prop 消去限制
 
@@ -192,28 +178,11 @@ Inductive I : params -> indices -> Sort u where
 
 kernel 为每个 checked inductive family 注册消去器 `I.rec`。对于核心 record，还会按字段生成 projection。
 
-以下名称不是 kernel primitive，也不由 kernel 自动注册；它们应作为 `I.rec` 的透明 wrapper 由标准库或 elaboration 派生：
+归纳原理 `I.ind`、分情况原理 `I.cases`、构造器单射性、构造器互异性和无混淆原理均可由库声明或前端借助 `I.rec` 派生。
 
-```text
-I.ind
-I.cases
-constructor injectivity
-constructor disjointness
-no-confusion principle
-```
+`I.rec` 支持单个归纳族和互归纳族、显式参数与索引、直接递归字段、高阶递归字段及带索引的消去目标。严格正的嵌套递归使用弱消去器，嵌套容器的遍历归纳假设须另行建立。Prop 归纳族遵循[按块确定的消去限制](#157-prop-消去限制)。构造器上的计算由生成的 ι 规则决定。
 
-indexed inductive family 的 eliminator 需要处理 constructor result index 与目标 index 的相容性。
-
-- `checkInductive` 注册普通常量 `I.rec`，并保存构造器上 ι 归约所需的元数据。
-- `I.rec` 支持单个归纳族和互归纳族、显式参数与索引、直接递归字段、高阶递归字段及带索引的 motive。严格正的嵌套递归使用弱消去器，嵌套容器的遍历归纳假设须另行建立。
-- Prop 归纳族遵循[按块确定的消去限制](#157-prop-消去限制)；
-- 构造器结果到目标索引的匹配在 kernel 外由 ETerm/ESymbol/约束完成；
-- Kotlin proof DSL 与 `.lym` source proof bridge 中的 `cases`、`induction`、`rewrite` 和 proof-level `when` 都生成 checked certificate；
-- indexed pattern matching 仍可在 checker 层生成 constructor index equality obligation；前端使用 heterogeneous indexed transport、implicit constructor type argument elaboration 和源码层 certificate path 接入 proof bridge。
-
-索引消去需要 heterogeneous index equality transport：当 constructor index 与 target index 只通过显式 equality proof 相连，而不是 definitional equality / unification 可解时，eliminator 还需要生成并检查相应 transport。
-
-checked 源码前端把 `inductive class` 降低为归纳声明并交给 kernel 注册。程序及证明中的匹配借助同一个生成消去器。证明分支的索引细化和矛盾排除仍经核心证书检查。
+程序与证明中的索引匹配都使用生成的消去器。前端核对构造器的结果索引与目标索引，在两者只能通过显式等式相连时，须生成相应的搬运证书。构造器参数推断、索引细化和矛盾排除均须产生可由内核检查的核心项。 [匹配与结构递归](13-formal-declarations.md#136-匹配与结构递归)
 
 示例：
 
@@ -278,7 +247,6 @@ kernel 通过消去器检查递归。前端将源码中的 total 递归、互递
 - 空内核执行通用归纳检查。工具链以 `.lymx` 源码提供 `Bool`、`Unit`、`False`、`Eq` 及其传输。
 - 工具链 prelude 提供 checked 的 `Nat`、`Int`、`Nothing` 和宇宙多态的 `Sigma`；
 - `Option`、`Result`、`Pair`、`List`、`Vec`、`Exists`、`And`、`Or` 和自然数算术及其定理由 checked 源码标准库提供；
-- kernel 需要可信实现的是 general inductive family checker、constructor checker、recursor / eliminator 规则、positivity 和 conversion，而不是为每个基础归纳类型增加专用 `LymTerm` 节点；
 - 受信任的字面量与原生计算规则绑定到已检查的族、构造器及参考定义，审计报告列出实际登记的规则。
 
 证明动作生成核心证明项，由证书检查用的 kernel 调用 `checkTerm` 核验。通过核验的证明项才能关闭证明义务。显式 `axiom` 进入 trust summary。

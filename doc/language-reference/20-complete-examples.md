@@ -1,6 +1,10 @@
 # 20. 程序与证明实例
 
-从仓库根目录安装 v0.1.0 编译器和运行器，检查并运行 Horner 求值示例。示例中的一般性质由源码定理及其前提给出。 [完整数学示例](../../examples/math/README.md)
+## Horner 多项式求值
+
+系数按次数递增排列。`horner([a, …], x)` 把首项 `a` 与递归结果乘以 `x` 后相加，空系数表返回零。定理 `hornerCorrect` 证明，对于任意自然数 `x` 和自然数系数表，Horner 求值等于将各项按对应幂次相加。 [定义与证明](../../examples/math/src/horner/Horner.lym)
+
+从仓库根目录运行以下命令，样例入口返回 `[155, 3, 0]`。
 
 ```sh
 ./gradlew :toolchain:installJvmDist :runtime-jvm:installDist
@@ -9,20 +13,12 @@ src/toolchain/build/install/lymc/bin/lymc horner --project examples/math --jar "
 src/runtime-jvm/build/install/lym/bin/lym "$out/horner.jar"
 ```
 
-## v0.42 历史用例
+## 跨模块安全下标
 
-下列实例保留为迁移与对照用例。运行条件见[历史示例入口](../../examples/README.md#进阶示例)。
+[安全下标项目](../../examples/modules/verified-index/lym.project) 分别定义读取操作、可调用的规格和应用入口。`readFlag` 需要下标有效的证据，可用其返回值规格证明 `first` 和 `second` 两个项目目标的结果分别为 `true` 与 `false`。 [应用源码](../../examples/modules/verified-index/src/demo/Main.lym) · [运行命令](../../examples/README.md#跨模块安全下标)
 
-- [泛型列表反转](../../examples/fixtures/src/examples/prototype/verifiedList/verified-list.lym)：内容反转、长度与往返性质。
-- [带累加器的反转](../../examples/fixtures/src/examples/prototype/verifiedListAccumulator/verified-list-accumulator.lym)：递归变化参数、不变量与算法等价。
-- [安全索引](../../examples/fixtures/daily-safe-index.lym)：真实位置前提、默认分支与内容规格。
-- [归并排序](../../examples/fixtures/daily-natural-sort.lym) 认证闭合入口的排序结果，并覆盖重复值和边界输入。
-- [十进制解析](../../examples/fixtures/src/examples/dailyParseResults/daily-parse-results.lym) 检查首个无效码元的原始位置。
-- [循环倒计时](../../examples/fixtures/verified-loop-core.lym) 核验不变量、下降与完整退出。
+## 异常后置条件
 
-## 跨包程序与宿主实参
+`transfer` 先扣除源账户的金额，再依据 `fail` 决定继续入账或抛出异常。它的 `#ensures throws` 约束异常为传入的 `issue`，源账户已经扣款，目标账户余额保持入口值。`transferOrRollback` 捕获异常后恢复源账户余额。客户端的 `forward` 调用该函数，并以它的契约证明失败时目标账户余额不变。 [提供方](../../examples/modules/hybrid-computation/surface/Transactions.lym) · [客户端](../../examples/modules/hybrid-computation/surface/client/TransactionClient.lym) · [异常路径](10-contracts.md#106-异常路径)
 
-- [四文件安全索引](../../examples/modules/verified-index/src/demo/Main.lym) 使用跨包的前提证据和后置条件。运行时传入 `--source-root examples/modules/verified-index/src`。 [完整命令](../implementation/source-modules.md#四文件已证明程序)
-- [源码入口验证文本](../../examples/fixtures/checked-text-entry.lym) 检查文本实参是否包含首个码元，在成功分支持证读取。空字符串返回 `Option.none`。 [宿主调用](../implementation/checked-core-execution.md#在源码入口验证实参)
-
-其余实例、运行条件和当前边界见 [示例入口](../../examples/README.md) 与 [程序说明](../implementation/proved-programs.md)。
+更多例子见[示例目录](../../examples/README.md)。

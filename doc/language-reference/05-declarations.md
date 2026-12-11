@@ -1,6 +1,6 @@
 # 5. 声明
 
-顶层声明受可见性、package 与源码作用域约束。所有函数和数学定义都进入同一 checked 路径。
+顶层声明受所在包、源文件作用域与可见性规则约束。函数和数学定义均须通过类型检查及各自的声明规则。
 
 ## 5.1 类型与值
 
@@ -32,7 +32,7 @@ fun keep(flag: Bool): Bool
 = flag
 ```
 
-源码函数须提供可检查实现。`.lym` 中的修饰词公开函数保证，`.lymx` 函数按 `total` 检查。泛型、依赖参数、context、requires 与 ensures 都成为普通核心参数或证书。
+源码函数须提供可检查实现。`.lym` 中的规格子句声明函数保证，`.lymx` 函数按 `total` 检查。泛型参数、依赖参数和 `context` 参数可用于签名。`#requires` 和 `#ensures` 分别产生调用前提及返回保证的证明义务。
 
 同一包内的普通顶层函数可以同名，参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
 
@@ -48,11 +48,11 @@ fun <A: Type u> chooseLeft(left: A, right: A): A = left
 fun <A: Type> List<A>.keep(): List<A> = this
 ```
 
-返回类型缺省为 `Unit`。后置条件使用 `result` 引用实际返回值。接收者是带 `this` 首参的普通函数。运算符声明为普通函数附加解析和解析后选择所需的元数据，数学含义仍来自 checked 定义。
+返回类型缺省为 `Unit`。后置条件使用 `result` 引用实际返回值。接收者是带 `this` 首参的普通函数。运算符声明为普通函数附加解析和解析后选择所需的元数据，运算的含义由关联函数的受检定义给出。
 
 运算符声明需写明符号和结合方式。内置符号使用语言固定的优先级，例如 `operator("+", infixl) fun combine(left: A, right: A): A`。自定义符号需提供优先级，例如 `operator("⋆", infixl, 70)`。调用函数时仍用声明中的普通函数名 `combine`。
 
-函数和方法的内置契约写在签名之后。对象规格及具名契约的声明文法由统一设计页维护。 [现行语法](14-ebnf.md) · [具名规格设计](../roadmap/unified-contract-system.md#具名规格)
+函数和方法的内置契约位于签名之后。各子句的适用位置受声明形式约束。 [语法](14-ebnf.md) · [契约](10-contracts.md)
 
 ## 5.3 归纳数据
 
@@ -71,7 +71,7 @@ inductive class Tree<A: Type>: Type {
 
 字段沿用构造器的可见性，也可声明更窄的 `private` 或 `internal`。可见字段的类型须能在同一可见性下表达。显式调用单构造器记录的 `Type.rec` 需要能访问全部字段。字段访问按接收者类型查找。构造器、`Type.rec` 和显式限定声明沿用普通名字解析。同名扩展函数仍由调用语法选择，字段仍按构造器位置保留实际的值和类型依赖。
 
-普通对象使用 `class Counter(val limit: Nat, var value: Nat)` 一类声明。构造器完整初始化所有字段并分配新身份，全为 `val` 的普通类也遵循这一规则。字段类型可依赖此前的稳定字段，可变字段的读写使用当前堆。后续的引用协议及记录更新写法见值与引用设计。 [对象字段与快照](09-state-heap-snapshots.md) · [值与引用声明设计](../roadmap/value-reference-semantics.md#值和引用)
+普通对象使用 `class Counter(val limit: Nat, var value: Nat)` 一类声明。构造器完整初始化所有字段并分配新身份，全为 `val` 的普通类也遵循这一规则。字段类型可依赖此前的稳定字段，可变字段的读写使用当前堆。 [对象字段与快照](09-state-heap-snapshots.md)
 
 ## 5.4 定理与公理
 
@@ -83,8 +83,8 @@ theorem identity<A: Type>(x: A): x == x by proof { @exact(refl) }
 
 ## 5.5 接口、对象与 context
 
-`interface` 声明 `context val` 数据字段、方法和 `theorem` law，`object` 提供相应的 checked 实现。普通接口方法可声明 `#requires`、成功 `#ensures` 和错误上界。方法值携带同一实际接收者的前提证据参数和成功规格，调用方可显式传入前提证据并解包成功值。对象实现通过适配证书满足公开契约。具体方法形式见 [接口契约](../implementation/checked-interface-laws.md#带契约的方法值)。接口的 `theorem` law 字段必须公开，由对象提供 checked 证明。对象的 `theorem` 实现按成员可见性导出，接口投影继续提供接口承诺的证据。派生规律可写成参数为该接口值的普通 theorem。
+普通 `interface` 声明方法签名与定理字段。方法按全函数签名检查，不带默认函数体，不声明前提、后置条件、效果或特殊形参。定理字段声明命题，不带默认证明或 `context` 参数。接口可带类型参数，也可在成员类型或命题中引用前序字段。普通接口不支持继承或 `context val` 字段声明。
 
-context 参数是普通显式结构参数；`withContext` 与 `context val` 提供词法范围内的候选值，不进行全局 instance 搜索。成员选择和运算符解析必须有唯一、可检查的候选。
+命名 `object` 须指定一个具体的接口类型，并为每个成员提供相应的实现或受检证明。记录层级由实际字段的 `Sort` 决定，下限为 `Type`。派生规律可写成以该接口值为参数的普通定理。 [接口与定理字段](13-formal-declarations.md)
 
-固定及符号层级接口均支持依赖前置字段的 law 和多个父接口。单父接口可通过 checked `parent` 字段访问。多条路径到达同一份祖先实现时，共享字段和 law 由同一记录提供。记录层级由实际字段的 Sort 决定，下限为普通 `Type`。 [接口访问](../implementation/interface-accessors.md) · [law 证据](../implementation/checked-interface-laws.md) · [context](13-formal-declarations.md#138-context-参数与-lexical-context)
+`context` 参数和词法上下文提供编译期的局部实例选择。`withContext` 与局部 `context val` 仅在各自作用域内提供候选。成员选择和运算符解析须确定唯一候选。 [上下文参数](13-formal-declarations.md#138-context-参数与-lexical-context)

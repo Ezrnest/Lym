@@ -503,7 +503,7 @@ MIR 从受检 `Index` 布局取得运行期的 `Size` 值，保留其实际接�
 
 普通无度量 `while` 与度量循环共享 SIR 区域和 MIR 循环边。归档保留迭代体候选。安装器在原词法位置逐项核对捕获和初始状态，并在同一次事务内签发迭代体。参考执行用同一代码表登记具名工作体和循环工作体，循环回边传入实际的新状态。JVM 直接按受检循环边生成代码。 [归档重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [参考执行](../../src/reference/src/test/kotlin/lymc/reference/EffectProgramReferenceTest.kt)
 
-普通效果 `for` 和 `while` 共用上述迭代区域。前端按普通调用规则取得遍历视图，保存初始游标，并在循环体入口安排一次 `next(cursor)` 调用和对实际回复的匹配。自然耗尽走循环出口，交付分支把实际后继游标放进循环状态。正常落尾和 `continue` 都使用该游标，`break`、`return`、异常及 `finally` 使用既有控制边。当前普通遍历支持第零层闭合数据的游标、元素和位置，以及变量、通配符和二元组解构。Prelude 的 `Iterator` 通过记录的函数字段取项，`EffectTraversalView` 通过选中的扩展方法取得 `SpecifiedPull`。两者沿用通用调用和擦除。 [源码规则](../language-reference/07-expressions-statements.md#79-有限-for-与解构) · [类型化遍历](../roadmap/v043/interfaces.md#类型化遍历)
+普通效果 `for` 和 `while` 共用上述迭代区域。前端按普通调用规则取得遍历视图，保存初始游标，并在循环体入口安排一次 `next(cursor)` 调用和对实际回复的匹配。自然耗尽走循环出口，交付分支把实际后继游标放进循环状态。正常落尾和 `continue` 都使用该游标，`break`、`return`、异常及 `finally` 使用既有控制边。当前普通遍历支持第零层闭合数据的游标、元素和位置，以及变量、通配符和二元组解构。Prelude 的 `Iterator` 通过记录的函数字段取项，`EffectTraversalView` 通过选中的扩展方法取得 `SpecifiedPull`。两者沿用通用调用和擦除。 [源码规则](../language-reference/07-expressions-statements.md#79-有限-for-与解构) · [类型化遍历](../stdlib/checked-for.md)
 
 参考执行按受检机器复用 `resolveBody` 的依赖签名。每次调用仍从当时的注册表核对实际句柄的边界和签名，并用实际实参构造工作体。恢复续体时复用已受检的函数和回复类型，遇到新类型关系时核对实际回复。运行证书共享步进规则的固定参数和相邻前缀的长度项，由独立的 kernel 核验完整证明及其入口、退出和最终状态。 [调用求值](../../src/semantics/src/main/kotlin/lymc/installation/ComputationMachine.kt) · [运行证书](../../src/semantics/src/main/kotlin/lymc/installation/ComputationExecution.kt)
 
@@ -691,7 +691,7 @@ Prelude 引导资源包含 `RecursiveGroup`。一次原子请求登记两个异�
 
 被调工作体抛出原对象时，安装版的参考执行和独立 JVM 均从捕获对象读回异常前的写入。另一个独立 JVM 用例核对了处理器再次抛出给外层。交换同类型的异常对象或让调用绕过原处理器的候选被拒绝。原样 `setCaught` 用例通过了跨调用的 `#nothrow` 检查，模块签发时因公开 `main` 的 Core 类型引用私有 `Failure` 而拒绝。仅公开 `Cell` 和 `Failure` 的隔离探针保留了原有契约和 `main` 的 `#nothrow`，独立 JVM 两条路径分别返回 `(37, (37, 17))` 和 `(73, (73, 17))`。  · [错误类型规则](../language-reference/08-effects-purity-termination.md#83-错误类型与调用)
 
-签发检查受检源码签名和公开契约中的可见性。原样匿名 `setCaught` 已通过签发。仅加包声明后即可保存构建快照，回归用例删除提供方源码后重放了公开入口及 `setCaught` 的两个字段后件。私有 `Cell` 的用例也可发布并由无源码客户调用，公开接口给出 `main` 的 `Nat` 参数和结果。直接将 `Cell` 写入公开参数类型仍在签发时拒绝。 [签发设计](../roadmap/v043/interfaces.md#导入签发和原子性) · [快照重放复验](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)
+签发检查受检源码签名和公开契约中的可见性。原样匿名 `setCaught` 已通过签发。仅加包声明后即可保存构建快照，回归用例删除提供方源码后重放了公开入口及 `setCaught` 的两个字段后件。私有 `Cell` 的用例也可发布并由无源码客户调用，公开接口给出 `main` 的 `Nat` 参数和结果。直接将 `Cell` 写入公开参数类型仍在签发时拒绝。 [工件的发布与恢复](module-artifacts.md#恢复边界) · [快照重放复验](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)
 
 重放拒绝在普通定理证明中直接引用效果工作体，也拒绝归档调换两个同类型参数的源码标签。词法范围内处理的异常经控制区域携带实际异常对象和已到达的局部值。对应核验检查异常的对象、处理器和续体。原样 `setCaught` 只补包声明即可签发，删除提供方源码后，新客户可以在 `#nothrow` 函数中直接调用公开入口，其受检 Core 计算的异常参数是 `Nothing`。另有两个独立发布的库各自捕获不同的私有异常，同一客户在共享对象上顺序调用两库。组合入口的 Core 正常退出证书通过核验，JVM 实际运行读回了捕获前的写入。 [归档拒绝测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectWorkerReferenceReplayTest.kt) · [公开入口重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt) · [跨库 JVM 复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)
 

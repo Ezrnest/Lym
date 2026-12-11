@@ -2,7 +2,7 @@
 
 proof block 构造普通核心证书。搜索或自动化不能直接把目标标为 proved，也不能临时加入受信 theorem 或 arithmetic postulate。
 
-后续规格语法用 `#` 声明待检查的性质，证明块中的 `@` 动作继续用来构造证据，生成的证书由 kernel 核验。 [`#` 规格设计](../roadmap/unified-contract-system.md#统一规格语法)
+函数契约用 `#` 子句声明。证明块中的 `@` 动作构造证据，由 kernel 核验生成的核心项。 [函数契约](10-contracts.md)
 
 ## 11.1 目标与局部事实
 
@@ -65,19 +65,19 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 ## 11.4 实现边界
 
-v0.1.0 的 `@apply` 和显式规则 `@solve` 共用规则匹配和参数实例化。`@apply` 按声明顺序登记规则中仍缺失的实参。前提在所需实参通过检查后，用这些实际值实例化。`@solve` 通过局部查找和规则搜索补齐这些实参。回溯恢复候选实参，消耗的预算仍计入本次证明，最终提交实际的 Core 证明。
+`@apply` 与显式规则搜索 `@solve` 按相同的匹配规则实例化参数。规则前提在所依赖的实参通过检查后，以这些实际值实例化。回溯恢复候选实参，已消耗的额度仍计入本次证明。
 
-v0.1.0 新检查器支持非泛型的 total `@tactic` 调用，并沿普通调用规则处理 `context`。其他源文件通过普通导入和显式 `#transparent` 方程使用策略，薄接口随已有公开签名保留策略身份。生成器作为编译期定义检查，在当前可见的计算规则和预算内求值 `ProofPlan.sequence`、`ProofPlan.first` 和 `proofStepping`。这些计划支持 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack` 和 `simpOnly`，动作可以嵌套 `ProofAction.sequence` 和 `ProofAction.first`。生成动作和手写动作使用同一份规则匹配和证据构造。失败的备选恢复进入备选时的目标和作用域，消耗的执行预算继续累计。无改写的非空 `simpOnly` 保持原目标。生成的 Core 证明由 kernel 核验。
+用作 `@tactic` 的函数须为非泛型的全函数，`context` 形参依普通调用规则解析。生成器在可见计算规则和调用预算内求值。生成的动作与手写动作使用相同的规则匹配和证据检查。无改写的非空 `simpOnly` 保持原目标。
 
 分步计划支持 `perform`、`focus`、`runPlan`、`matchLocals`、`preview`、`finish` 和 `fail`。固定、分步和尾块计划可由 `sequencePlans`、`firstPlan`、`onGoalPlan`、`allGoals`、`complete` 和 `repeat` 组合，也可作为 `runPlan` 的参数。子计划成功时，父计划读取实际后继目标。子计划普通失败时，父计划从原目标继续。父计划、子计划和块内的嵌套策略共用本次调用的生成、输出和执行额度。
 
 `ProofGoal` 视图和查询返回的 `ProofRef` 在本步续体及本步调度的子计划中有效，下一步须重新读取，即使目标和绑定相同。调用时显式传入的引用可在保留其上下文的后继目标中使用。尚未取得所需实参的依赖前提保留其编号，取得实际证据后才可选中。独立前提可提前求解。
 
-新检查器按顺序保存各目标的作用域和证据构造步骤。规则应用的前提在依赖满足时获得实际命题。关闭当前目标后，引入、改写等动作将证据带回原作用域，规则应用按各实参槽构造原命题的证明。显式公理进入 trust summary。语法组合见 [形式化声明](13-formal-declarations.md)，当前限制见 [语言范围](capabilities.md)。
+每个目标有自己的作用域。引入、改写及规则应用完成的证据须能还原至原目标的作用域，并具有原命题的类型。显式使用的公理计入信任摘要。 [形式化声明](13-formal-declarations.md) · [信任摘要](19-diagnostics-trust-build.md#192-trust-summary)
 
 ## 11.5 自定义 tactic
 
-计划接口支持固定的动作序列和按当前证明状态决策的分步计划。
+计划接口支持固定的动作序列和按证明状态决策的分步计划。动作包括 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack` 和 `simpOnly`。动作可以嵌套在 `ProofAction.sequence` 或 `ProofAction.first` 中。
 
 无参数的 `@tactic` 声明注解将顶层、无接收者的 total 函数登记为可导入的证明入口。`.lym` 用 `#total` 声明这些保证，`.lymx` 的 `fun` 已要求相同保证。函数显式声明 `ProofPlan` 或与之定义相等的返回类型，并检查纯性、终止性和无语言级异常逸出。
 
