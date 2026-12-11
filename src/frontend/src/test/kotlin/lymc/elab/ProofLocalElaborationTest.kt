@@ -374,6 +374,7 @@ class ProofLocalElaborationTest {
                 effectCall = { name -> effect?.takeIf { it.name == name } },
             )) {
                 is DeclarationCandidate.Inductive -> kernel.checkInductive(item.inductive)
+                is DeclarationCandidate.MutualInductives -> error("unexpected mutual inductive group in proof local test")
                 is DeclarationCandidate.Definition -> {
                     kernel.checkDeclaration(item.declaration)
                     item.callSignature?.let { signatures[item.declaration.name] = it }

@@ -6,10 +6,8 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import org.junit.jupiter.api.io.TempDir
 
@@ -51,18 +49,17 @@ class NestedEliminationInterfaceTest {
         val source = """
             package client
             import lym.core.*
+            import trees.Tree
             import trees.Tree.nestedRec as choose
 
             public theorem keepsEntry(): choose.{0, 0}<Nat> == choose.{0, 0}<Nat> by proof { @exact(refl) }
         """.trimIndent()
-        val entry = LName("trees.Tree.nestedRec")
         for (input in listOf(library, local)) CompilationSession(listOf(input)).use { session ->
             consumer.writeText(source)
             val checked = session.check(listOf(consumer), listOf(consumerRoot))
-            val exported = checked.selectExport(entry.value)
-            assertEquals(entry, exported.name)
-            assertFalse(LName("trees.Hidden.nestedRec") in exported.owner.exports)
-            assertFalse(LName("trees.Unavailable.nestedRec") in exported.owner.exports)
+            assertContains(checked.libraryOrigins.keys, "trees.Tree.nestedRec")
+            assertFalse("trees.Hidden.nestedRec" in checked.libraryOrigins)
+            assertFalse("trees.Unavailable.nestedRec" in checked.libraryOrigins)
             val theorem = checked.selectExport("client.keepsEntry")
             theorem.owner.replay(theorem.name)
 

@@ -24,12 +24,15 @@ class MutualInductiveTest {
             universe u
 
             mutual {
+                public inductive class Seed<A: Type u>: Type u {
+                    case value(item: A): Seed<A>
+                }
                 public inductive class Even<A: Type u, n: Nat>: Type u {
-                    case zero(item: A): Even<A, Nat.Zero>
+                    case zero(item: Seed<A>): Even<A, Nat.Zero>
                     case more(tail: Odd<A, true>): Even<A, Nat.Succ(Nat.Zero)>
                 }
                 public inductive class Odd<A: Type u, marked: Bool>: Type u {
-                    case more(tail: Even<A, Nat.Zero>): Odd<A, true>
+                    case more<k: Nat>(tail: Even<A, k>): Odd<A, true>
                 }
             }
         """)
@@ -41,9 +44,10 @@ class MutualInductiveTest {
                 LogicLibraryInput.localSnapshot(local, publisher.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), local)),
             )
         }
-        val core = PublishedLogicLibrary.read(inputs.first()).contents.modules.getValue("parity").surface!!.core
-        val block = core.filterIsInstance<CoreInterfaceEntry.Inductives>().single().block
-        assertEquals(listOf(LName("parity.Even"), LName("parity.Odd")), block.inductives.map { it.name })
+        val surface = PublishedLogicLibrary.read(inputs.first()).contents.modules.getValue("parity").surface!!
+        val block = surface.core.filterIsInstance<CoreInterfaceEntry.Inductives>().single().block
+        assertEquals(listOf(LName("parity.Seed"), LName("parity.Even"), LName("parity.Odd")), block.inductives.map { it.name })
+        assertEquals(2, surface.constructorParameters[LName("parity.Odd.more")])
         Files.delete(provider)
 
         val client = source("consumer/use/Proof.lymx", """
@@ -51,16 +55,19 @@ class MutualInductiveTest {
             import lym.core.*
             import parity.*
 
-            private ghost fun depth(value: Even<Bool, Nat.Succ(Nat.Zero)>): Nat #transparent =
+            public ghost fun depth(value: Even<Bool, Nat.Succ(Nat.Zero)>): Nat #transparent =
                 Even.rec.{0, 1}(Bool,
+                    { s: Seed<Bool> -> Nat },
                     { n: Nat, e: Even<Bool, n> -> Nat },
                     { flag: Bool, o: Odd<Bool, flag> -> Nat },
                     { item -> Nat.Zero },
+                    { item, ih -> Nat.Zero },
                     { tail, ih -> Nat.Succ(ih) },
-                    { tail, ih -> Nat.Succ(ih) },
+                    { k, tail, ih -> Nat.Succ(ih) },
                     Nat.Succ(Nat.Zero), value)
 
-            public theorem traversesBoth(): depth(Even.more<Bool>(Odd.more<Bool>(Even.zero<Bool>(true)))) == 2 by proof {
+            public theorem traversesBoth():
+                depth(Even.more<Bool>(Odd.more<Bool, Nat.Zero>(Even.zero<Bool>(Seed.value<Bool>(true))))) == 2 by proof {
                 @exact(refl)
             }
         """)

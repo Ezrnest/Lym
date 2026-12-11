@@ -667,8 +667,9 @@ internal class ModuleChecker(
                 scope.permissions.map { visible -> sourceFile(visible, scope.declaredNames, decisionReexports) }
             })
             for (scope in scopes) for (file in scope.files) for (symbols in file.declarations) {
-                if (symbols.size > 1) registerConstructorParameters(symbols.first().name,
-                    symbols.associate { it.name to it.implicitParameters })
+                if (symbols.size < 2) continue
+                val authored = symbols.associate { it.name to it.implicitParameters }
+                for (symbol in symbols) registerConstructorParameters(symbol.name, authored)
             }
         }
         return if (bundled) installation.installBundledPrelude(name, checkpoint = poll, build = check)

@@ -60,6 +60,8 @@ v0.1.1 允许满足良构性、字段层级和严格正性要求的归纳族以 
 
 逐条标明客户可依赖的计算方程。树样例中，空孩子节点的 `map(f,node(a,[])) ≡ node(f(a),[])` 和 `size(node(a,[])) ≡ 1` 由 `refl` 核对。对任意孩子列表公开节点的映射与大小方程，供客户重写。一般良基递归按方程的实际前提发布展开定理，例如现有 `wellFoundedRecStep` 适用于构造器形状的可达性见证。验收分别给出定义归约和引用公开定理的源码证明。 [良基递归展开方程](../../../prelude/lym/logic/wellfounded/Accessibility.lymx#L20)
 
+已接通源码互归纳和一层列表形嵌套归纳。互归纳通过各族的显式 `.rec` 使用联合动机和归纳假设。树通过 `Tree.nestedRec` 定义逻辑层的 `treeMap` 和 `treeSize`，并检查任意标签映射的 `mapSize` 证明。独立检查器重放库的证明，拒绝用另一棵树的归纳假设证明当前子树，并在移除库源码后使用公开接口核对节点方程、叶节点归约和客户证明。更一般的嵌套容器、索引嵌套和自动生成互归纳与嵌套归纳动机仍待扩展。 [树的证明](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx) · [独立客户](../../../tests/installed-toolchain/formalization/client/customer/TreeProofs.lymx)
+
 ## 验收
 
 | 场景 | 应接受 | 应拒绝 |

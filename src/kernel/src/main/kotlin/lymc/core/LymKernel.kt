@@ -484,6 +484,12 @@ class LymKernel private constructor(
             projectionDeclarations = projectionDeclarations,
             nestedRecursor = nestedRecursor,
         )
+        if (nestedRecursor != null) {
+            val name = nestedRecursor.recursorName
+            if (name in constructorDeclarations || name in projectionDeclarations || environment.lookup(name) != null) {
+                throw CoreKernelException("nested recursor '$name' conflicts with another declaration")
+            }
+        }
         backcheckGeneratedInductiveDeclarations(
             checkedInductives,
             constructorDeclarations,

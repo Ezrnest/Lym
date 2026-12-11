@@ -1313,9 +1313,16 @@ class InstallationTransaction internal constructor(
                 checkSupportType(entry.declaration.name, entry.declaration.type)
                 entry.declaration.value?.let { checkReferences(it) }
             }
-            is CoreInterfaceEntry.Inductives -> for (family in entry.block.inductives) {
-                checkSupportType(family.name, family.type)
-                for (constructor in family.constructors) checkSupportType(constructor.name, constructor.type)
+            is CoreInterfaceEntry.Inductives -> for (recipe in entry.block.inductives) {
+                checkSupportType(recipe.name, recipe.type)
+                for (constructor in recipe.constructors) checkSupportType(constructor.name, constructor.type)
+                val family = checkNotNull(kernel.environment.lookupInductive(recipe.name))
+                val nested = family.nestedRecursor?.recursorName
+                if (nested != null && nested in publicNames &&
+                    (family.recursor.recursorName !in publicNames || family.constructors.any { it.name !in publicNames } ||
+                        family is LRecordClass && !publicNames.containsAll(family.projectionNames))) {
+                    throw CoreKernelException("published nested recursor '$nested' exposes a private member")
+                }
             }
             is CoreInterfaceEntry.Regenerate -> Unit
         }
@@ -4759,6 +4766,7 @@ class InstallationTransaction internal constructor(
     private fun checkConstructorParameters(name: LName, authored: Map<LName, Int>) {
         val family = kernel.environment.lookupInductive(name)?.takeIf { it.indexCount > 0 } ?: return
         for (case in family.recursor.constructorCases) {
+            if (case.inductiveName != family.name) continue
             val count = authored[case.constructorName] ?: continue
             if (count !in family.parameterCount..family.parameterCount + case.fieldCount ||
                 findGhostParameters(case.constructorName).any { it < count }) {

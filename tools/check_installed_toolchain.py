@@ -470,6 +470,55 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     }
 
 
+def check_nested_tree(checker, maintenance, directory, environment):
+    fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+    project = directory / "nested-tree"
+    provider = project / "provider"
+    client = project / "client"
+    shutil.copytree(fixture / "provider/trees", provider / "trees")
+    (client / "customer").mkdir(parents=True)
+    consumer = client / "customer/TreeProofs.lymx"
+    shutil.copy2(fixture / "client/customer/TreeProofs.lymx", consumer)
+    source = provider / "trees/Tree.lymx"
+    provider_inputs = ["--source-root", str(provider), str(source)]
+    proof, proof_time = run(maintenance, [
+        "replay", "trees.mapSize", "--dependencies", *provider_inputs,
+    ], project, environment)
+    if "replayed trees.mapSize" not in proof or "axioms=[]" not in proof:
+        raise RuntimeError("unexpected nested tree replay output\n" + "\n".join(proof))
+
+    library = project / "Trees.lymlib"
+    published, publish_time = run(checker, [
+        "publish", "--module", "trees", "--output", str(library), *provider_inputs,
+    ], project, environment)
+    digest = receipt(published, "sha256")
+    with source.open("a", encoding="utf-8") as file:
+        file.write("""
+private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<A>, child: Tree<A>,
+    otherIH: treeSize(treeMap(transform, other)) == treeSize(other)):
+    treeSize(treeMap(transform, child)) == treeSize(child) by proof { @exact(otherIH) }
+""")
+    _, rejection_time = run(checker, ["check", "--cold", *provider_inputs], project, environment,
+                            rejection=(source.name, "type mismatch"))
+    shutil.rmtree(provider)
+
+    client_inputs = ["--source-root", str(client), "--library", str(library), digest, str(consumer)]
+    _, check_time = run(checker, ["check", *client_inputs], project, environment)
+    replay, replay_time = run(maintenance, [
+        "replay", "customer.preservedSize", "--dependencies", *client_inputs,
+    ], project, environment)
+    if ("replayed customer.preservedSize" not in replay or "opaque=[trees.mapSize]" not in replay
+            or "axioms=[]" not in replay):
+        raise RuntimeError("unexpected published nested tree replay output\n" + "\n".join(replay))
+    print(f"Installed checker verified nested tree map and size in "
+          f"{proof_time:.2f}s proof replay, {check_time:.2f}s client check, {replay_time:.2f}s client replay")
+    return {
+        "interfaceSha256": digest, "providerReplay": proof, "clientReplay": replay,
+        "seconds": {"providerReplay": proof_time, "publish": publish_time, "wrongChild": rejection_time,
+                    "check": check_time, "clientReplay": replay_time},
+    }
+
+
 def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
          prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
     destination = Path(destination)
@@ -558,6 +607,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected}
         report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, directory, environment)
+        report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

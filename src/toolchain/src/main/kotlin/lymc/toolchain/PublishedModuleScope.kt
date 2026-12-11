@@ -60,13 +60,14 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
                 validDeclarationSpelling(declaration.spelling),
             "declaration '$expected' has inconsistent identity or visibility",
         )
+        val nested = (candidate as? DeclarationCandidate.Inductive)?.optionalNestedRecursorName()
         val partitions = if (candidate is DeclarationCandidate.MutualInductives) {
             val matched = mutualInductiveSlots(candidate, slot)
             format(matched != null, "inconsistent mutual inductive members of '$expected'")
             checkNotNull(matched)
         } else {
             val authoredMembers = slot.drop(1).mapTo(mutableSetOf(), LogicSymbol::name)
-            (candidate as? DeclarationCandidate.Inductive)?.optionalNestedRecursorName()?.let(authoredMembers::remove)
+            if (nested != null) authoredMembers.remove(nested)
             format(authoredMembers == candidate.memberNames(), "incorrect members of '$expected'")
             listOf(slot)
         }
