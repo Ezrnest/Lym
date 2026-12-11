@@ -417,6 +417,47 @@ def check_prelude_arithmetic(compiler, launcher, directory, environment):
     return {"result": expected, "compile": compile_time, "launch": launch_time}
 
 
+def check_published_fold_proof(checker, maintenance, directory, environment):
+    fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+    project = directory / "formalization"
+    provider = project / "provider"
+    consumer = project / "client"
+    shutil.copytree(fixture / "provider", provider)
+    shutil.copytree(fixture / "client", consumer)
+    library = project / "Formalization.lymlib"
+    published, publish_time = run(checker, [
+        "publish", "--module", "formalization", "--source-root", str(provider), "--output", str(library),
+        str(provider / "algebra/Monoid.lymx"), str(provider / "strategies/Apply.lymx"),
+    ], project, environment)
+    digest = receipt(published, "sha256")
+    shutil.rmtree(provider)
+
+    client = consumer / "customer/Fold.lymx"
+    inputs = ["--source-root", str(consumer), "--library", str(library), digest, str(client)]
+    _, check_time = run(checker, ["check", *inputs], project, environment)
+    replay, replay_time = run(maintenance, [
+        "replay", "customer.explicitUniverse", "--dependencies", *inputs,
+    ], project, environment)
+    if "replayed customer.explicitUniverse" not in replay or "opaque=[algebra.monoidFoldAppend]" not in replay:
+        raise RuntimeError("unexpected published fold replay output\n" + "\n".join(replay))
+
+    original = client.read_text(encoding="utf-8")
+    rejection_times = {}
+    for label, bad_call, diagnostic in (
+        ("wrongUniverseArity", "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
+        ("wrongProofArgument", "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
+    ):
+        client.write_text(original.replace("@applyTo.{0}<List<Nat>>(given, suffix)", bad_call), encoding="utf-8")
+        _, rejection_times[label] = run(checker, ["check", "--cold", *inputs], project, environment,
+                                        rejection=(client.name, diagnostic))
+    print(f"Installed checker verified published fold and generic tactics in "
+          f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
+    return {
+        "interfaceSha256": digest, "replay": replay,
+        "seconds": {"publish": publish_time, "check": check_time, "replay": replay_time, **rejection_times},
+    }
+
+
 def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
          prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
     destination = Path(destination)
@@ -504,6 +545,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
                                               opt_in_packages)
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected}
+        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, directory, environment)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

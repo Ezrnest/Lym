@@ -1,0 +1,56 @@
+package algebra
+
+import lym.core.*
+import lym.collections.listAppend
+import lym.math.nat.plus
+import lym.math.nat.plusAssoc
+import lym.math.nat.plusZeroLeft
+import lym.math.nat.plusZeroRight
+
+public interface Semigroup<A: Type> {
+    fun op(left: A, right: A): A
+    theorem associativity(a: A, b: A, c: A): op(op(a, b), c) == op(a, op(b, c))
+}
+
+public interface Monoid<A: Type>: Semigroup<A> {
+    context val identity: A
+    theorem leftUnit(value: A): parent.op(identity, value) == value
+    theorem rightUnit(value: A): parent.op(value, identity) == value
+}
+
+private object Addition: Semigroup<Nat> {
+    fun op(left: Nat, right: Nat): Nat = plus(left, right)
+    theorem associativity(a: Nat, b: Nat, c: Nat): op(op(a, b), c) == op(a, op(b, c))
+        by proof { @exact(plusAssoc(a, b, c)) }
+}
+
+public object NatAddition: Monoid<Nat> {
+    context val parent: Semigroup<Nat> = Addition
+    context val identity: Nat = Nat.Zero
+    theorem leftUnit(value: Nat): parent.op(identity, value) == value by proof { @exact(plusZeroLeft(value)) }
+    theorem rightUnit(value: Nat): parent.op(value, identity) == value by proof { @exact(plusZeroRight(value)) }
+}
+
+public fun <A: Type> monoidFold(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
+    case List.nil => ctx.identity
+    case List.cons(head, tail) => ctx.parent.op(head, monoidFold(ctx, tail))
+}
+
+public theorem monoidFoldAppend<A: Type>(context ctx: Monoid<A>, xs: List<A>): (ys: List<A>) ->
+    monoidFold(ctx, listAppend(xs, ys)) == ctx.parent.op(monoidFold(ctx, xs), monoidFold(ctx, ys)) by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(ys)
+            @exact(eqSym(ctx.parent.op(ctx.identity, monoidFold(ctx, ys)), monoidFold(ctx, ys), ctx.leftUnit(monoidFold(ctx, ys))))
+        }
+        case List.cons(head, tail) with ih => {
+            @intro(ys)
+            @rewrite(ih(ys))
+            @exact(eqSym(
+                ctx.parent.op(ctx.parent.op(head, monoidFold(ctx, tail)), monoidFold(ctx, ys)),
+                ctx.parent.op(head, ctx.parent.op(monoidFold(ctx, tail), monoidFold(ctx, ys))),
+                ctx.parent.associativity(head, monoidFold(ctx, tail), monoidFold(ctx, ys))
+            ))
+        }
+    }
+}

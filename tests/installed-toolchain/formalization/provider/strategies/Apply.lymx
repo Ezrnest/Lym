@@ -1,0 +1,10 @@
+package strategies
+
+import lym.core.*
+import lym.proof.plan.*
+
+universe u
+
+@tactic
+public fun <A: Type u> applyTo(evidence: ProofRef, argument: ProofRef): ProofPlan #transparent =
+    ProofPlan.sequence([ProofAction.exactWith(evidence, [argument])])

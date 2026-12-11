@@ -1,0 +1,26 @@
+package customer
+
+import lym.core.*
+import lym.collections.listAppend
+import algebra.*
+import strategies.applyTo
+
+public theorem inferredUniverse(prefix: List<Nat>, suffix: List<Nat>):
+    monoidFold(NatAddition, listAppend(prefix, suffix)) ==
+        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
+    @have(given, (tail: List<Nat>) -> monoidFold(NatAddition, listAppend(prefix, tail)) ==
+        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
+        @exact(monoidFoldAppend(NatAddition, prefix))
+    }
+    @applyTo<List<Nat>>(given, suffix)
+}
+
+public theorem explicitUniverse(prefix: List<Nat>, suffix: List<Nat>):
+    monoidFold(NatAddition, listAppend(prefix, suffix)) ==
+        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
+    @have(given, (tail: List<Nat>) -> monoidFold(NatAddition, listAppend(prefix, tail)) ==
+        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
+        @exact(monoidFoldAppend(NatAddition, prefix))
+    }
+    @applyTo.{0}<List<Nat>>(given, suffix)
+}

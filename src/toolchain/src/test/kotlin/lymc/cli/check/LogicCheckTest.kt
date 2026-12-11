@@ -150,6 +150,59 @@ class LogicCheckTest {
         }
     }
 
+    @Test fun publishedPolymorphicInductivesKeepTheirEliminationPolicy() {
+        val providerRoot = root.resolve("provider")
+        val provider = source("provider/sorts/Families.lymx", """
+            package sorts
+            universe u
+
+            public inductive class Choice: Sort u {
+                case first: Choice.{u}
+                case second: Choice.{u}
+            }
+
+            public inductive class DataChoice: Sort max(1, u) {
+                case first: DataChoice.{u}
+                case second: DataChoice.{u}
+            }
+        """)
+        val library = root.resolve("sorts.lymlib")
+        val published = run(0, "publish", "--source-root", providerRoot.toString(), "--output", library.toString(), provider)
+        val digest = published.lineSequence().single { it.startsWith("sha256=") }.removePrefix("sha256=")
+        Files.delete(Path.of(provider))
+
+        val clientRoot = root.resolve("consumer")
+        val path = "consumer/client/Match.lymx"
+        val client = source(path, """
+            package client
+            import lym.core.*
+            import sorts.*
+
+            public theorem accepts(choice: Choice.{0}): True by proof {
+                when (choice) { case Choice.first => @exact(True.intro) case Choice.second => @exact(True.intro) }
+            }
+            public fun read(choice: DataChoice.{0}): Bool = when (choice) {
+                case DataChoice.first => true
+                case DataChoice.second => false
+            }
+        """)
+        val input = arrayOf("--source-root", clientRoot.toString(), "--library", library.toString(), digest, client)
+        run(0, "check", *input)
+        assertContains(maintain(0, "replay", "client.accepts", *input), "replayed client.accepts")
+
+        for (level in listOf(0, 1)) {
+            source(path, """
+                package client
+                import sorts.Choice
+                public fun read(choice: Choice.{$level}): Bool = when (choice) {
+                    case Choice.first => true
+                    case Choice.second => false
+                }
+            """)
+            assertContains(run(1, "check", *input), "expected (Pi target : sorts.Choice.{$level}. Prop)")
+        }
+    }
+
     @Test fun checkPreludeSourceRootValidatesOnlyTheListedWorkspaceSources() {
         val prelude = Files.createDirectory(root.resolve("prelude")).toString()
         assertContains(maintain(2, "prelude", "--source-root", prelude, "--source-root", prelude), "at most one")

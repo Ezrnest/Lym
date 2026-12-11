@@ -10,6 +10,7 @@ import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedRecordClass
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.isTypeBinding
 import lymc.core.level
 import lymc.core.normalize
 import lymc.core.prop
