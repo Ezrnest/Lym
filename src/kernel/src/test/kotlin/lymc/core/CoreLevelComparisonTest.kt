@@ -81,6 +81,17 @@ class CoreLevelComparisonTest {
     }
 
     @Test
+    fun structurallyEqualGuardedMaximaAvoidSignEnumeration() {
+        fun guarded(): CoreLevel = (0 until 24).fold(PROP_SORT_LEVEL) { maximum, index ->
+            CoreLevel.Max(maximum, CoreLevel.IMax(universeParam(index), universeParam(index + 24)))
+        }
+        val left = guarded()
+        val right = guarded()
+        assertTrue(left.equivalentTo(right))
+        assertTrue(left.leq(right))
+    }
+
+    @Test
     fun comparisonAgreesWithConcreteParameterAssignments() {
         val bases = listOf(CoreLevel.Fixed(0), CoreLevel.Fixed(1), CoreLevel.Fixed(2), CoreLevel.Param(0), CoreLevel.Param(1))
         val levels = bases + bases.map { CoreLevel.Succ(it) } + bases.flatMap { left ->

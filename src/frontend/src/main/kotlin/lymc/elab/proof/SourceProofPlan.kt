@@ -52,6 +52,7 @@ internal sealed interface SourcePlanAction {
     data class Apply(val rule: SourceRuleEvidence, val arguments: List<Int>) : SourcePlanAction
     data class Rewrite(val reference: Int, val direction: RewriteDirection) : SourcePlanAction
     data class Simplify(val references: List<Int>) : SourcePlanAction
+    data class Eliminate(val subject: Int, val induction: Boolean) : SourcePlanAction
     data class Sequence(val actions: List<SourcePlanAction>) : SourcePlanAction
     data class First(val alternatives: List<List<SourcePlanAction>>) : SourcePlanAction
     data class OnGoal(val position: Int, val actions: List<SourcePlanAction>) : SourcePlanAction
@@ -288,6 +289,8 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
             proofActionName.child("rewrite") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.FORWARD)
             proofActionName.child("rewriteBack") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.BACKWARD)
             proofActionName.child("simpOnly") -> SourcePlanAction.Simplify(references(action.fields.single()))
+            proofActionName.child("cases") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = false)
+            proofActionName.child("induction") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = true)
             proofActionName.child("sequence") -> sequence(action.fields.single(), depth)
             proofActionName.child("first") -> first(action.fields.single(), depth)
             proofActionName.child("onGoal") -> onGoal(action.fields, depth)

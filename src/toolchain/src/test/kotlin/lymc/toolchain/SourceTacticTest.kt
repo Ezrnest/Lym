@@ -210,6 +210,59 @@ class SourceTacticTest {
         }
     }
 
+    @Test fun generatedEliminationOpensTheActualConstructorGoals() {
+        val source = root.resolve("elimination").createDirectories().resolve("Proof.lymx")
+        val authored = """
+            package elimination
+            import lym.core.*
+            import lym.proof.plan.*
+
+            @tactic private fun casesWith(subject: ProofRef, close: ProofPlan): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.cases(subject)]),
+                    ProofPlan.allGoals(ProofPlan.complete(close))])
+
+            @tactic private fun inductionWith(subject: ProofRef, step: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.induction(subject)]),
+                    ProofPlan.allGoals(ProofPlan.complete(ProofPlan.first([
+                        [ProofAction.assumption],
+                        [ProofAction.apply(step), ProofAction.assumption]
+                    ])))])
+
+            private inductive class Flag: Type {
+                case low: Flag
+                case high: Flag
+            }
+            private inductive class Token<flag: Flag>: Type {
+                case off: Token<Flag.low>
+                case on: Token<Flag.high>
+            }
+
+            public theorem split(x: Bool): x == x by proof {
+                @casesWith(x) { @exact(refl) }
+            }
+            private theorem fixedIndex(x: Token<Flag.high>): x == Token.on by proof {
+                @casesWith(x) { @exact(refl) }
+            }
+            public theorem naturalInduction(P: Nat -> Prop, base: P(Nat.Zero),
+                step: (prior: Nat) -> P(prior) -> P(Nat.Succ(prior)), n: Nat): P(n) by proof {
+                @inductionWith(n, step)
+            }
+        """.trimIndent()
+
+        source.writeText(authored)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(source), listOf(root)).modules.single()
+            checked.replay(LName("elimination.split"))
+            checked.replay(LName("elimination.naturalInduction"))
+        }
+
+        source.writeText(authored.replace("ProofAction.induction(subject)", "ProofAction.cases(subject)"))
+        val noHypothesis = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        }
+        assertContains(noHypothesis.message.orEmpty(), "no local evidence proves the goal")
+    }
+
     @Test fun steppingSeesTheReachedGoalAndExpiresReferencesBetweenDecisions() {
         val source = root.resolve("stepping").createDirectories().resolve("Tactics.lymx")
         val authored = """

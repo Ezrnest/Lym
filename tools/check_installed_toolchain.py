@@ -441,20 +441,30 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     if "replayed customer.explicitUniverse" not in replay or "opaque=[algebra.monoidFoldAppend]" not in replay:
         raise RuntimeError("unexpected published fold replay output\n" + "\n".join(replay))
 
+    choices, choices_time = run(maintenance, [
+        "replay", "customer.selectedFoldResults", "--dependencies", *inputs,
+    ], project, environment)
+    if "replayed customer.selectedFoldResults" not in choices or "opaque=[]" not in choices or "axioms=[]" not in choices:
+        raise RuntimeError("unexpected monoid selection replay output\n" + "\n".join(choices))
+
     original = client.read_text(encoding="utf-8")
+    explicit_tactic = "@applyTo.{0}<List<Nat>>(given, suffix)"
     rejection_times = {}
-    for label, bad_call, diagnostic in (
-        ("wrongUniverseArity", "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
-        ("wrongProofArgument", "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
+    for label, valid_call, bad_call, diagnostic in (
+        ("wrongUniverseArity", explicit_tactic,
+         "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
+        ("wrongProofArgument", explicit_tactic, "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
+        ("ambiguousMonoid", "monoidFold(addition, values)", "monoidFold(values)", "ambiguous lexical context"),
     ):
-        client.write_text(original.replace("@applyTo.{0}<List<Nat>>(given, suffix)", bad_call), encoding="utf-8")
+        client.write_text(original.replace(valid_call, bad_call, 1), encoding="utf-8")
         _, rejection_times[label] = run(checker, ["check", "--cold", *inputs], project, environment,
                                         rejection=(client.name, diagnostic))
     print(f"Installed checker verified published fold and generic tactics in "
           f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
     return {
-        "interfaceSha256": digest, "replay": replay,
-        "seconds": {"publish": publish_time, "check": check_time, "replay": replay_time, **rejection_times},
+        "interfaceSha256": digest, "replay": replay, "selectedFoldResults": choices,
+        "seconds": {"publish": publish_time, "check": check_time, "replay": replay_time,
+                    "selectedFoldResults": choices_time, **rejection_times},
     }
 
 

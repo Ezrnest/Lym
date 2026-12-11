@@ -583,6 +583,13 @@ internal class LogicProofScripts(
                 if (action.references.isEmpty()) checkTacticEvidence(open, execution, reflexiveGoal(open.scope, target, span))
                 else simplify(open, action.references.map(::checkedRule), execution) { span }
             }
+            is SourcePlanAction.Eliminate -> {
+                val (goals, assemble) = elimination.tacticCases(evidence(action.subject), open.scope, target, span,
+                    action.induction, execution::spend)
+                open.branch(goals, execution) { proofs ->
+                    assemble(proofs).also { queries.checkTerm(context, it, target) }
+                }
+            }
             is SourcePlanAction.Sequence -> executePlanSequence(open, action.actions, execution, span, reference)
             is SourcePlanAction.First -> firstProgress(action.alternatives, open, execution, span, { span }) { steps ->
                 executePlanSequence(open, steps, execution, span, reference)

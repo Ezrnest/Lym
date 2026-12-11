@@ -77,7 +77,7 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 ## 11.5 自定义 tactic
 
-计划接口支持固定的动作序列和按证明状态决策的分步计划。动作包括 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack` 和 `simpOnly`。动作可以嵌套在 `ProofAction.sequence` 或 `ProofAction.first` 中。
+计划接口支持固定的动作序列和按证明状态决策的分步计划。动作包括 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack`、`simpOnly`、`cases` 和 `induction`。动作可以嵌套在 `ProofAction.sequence` 或 `ProofAction.first` 中。
 
 无参数的 `@tactic` 声明注解将顶层、无接收者的 total 函数登记为可导入的证明入口。`.lym` 用 `#total` 声明这些保证，`.lymx` 的 `fun` 已要求相同保证。函数显式声明 `ProofPlan` 或与之定义相等的返回类型，并检查纯性、终止性和无语言级异常逸出。
 
@@ -146,6 +146,8 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 `ProofStep.preview(rule, resume)` 在当前目标上预览 `apply` 或 `proofRule` 系列动作，使用执行这些动作时相同的匹配和透明展开规则。`Option.some(ProofApplication.matched(...))` 给出推断的实参、待补项目及未定宇宙参数个数。待补项目区分值实参、证明前提和暂不能判断的类型。依赖定义域中尚未补入的实参显示为 `ProofTerm.opaque`。`Option.none` 表示规则无法匹配。实际执行仍用普通动作检查。查询及其 `resume` 在同一步内运行，返回的引用可用于这一步的后续查询和决定。它们随本步结束失效，查询工作计入生成额度，返回的决定计入输出额度。
 
 `ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段在本步可引用时附有本步引用。策略可以据此选择关联的归纳假设。构造器的可见性遵循项视图规则。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
+
+`ProofAction.cases(ref)` 和 `ProofAction.induction(ref)` 用当前作用域中的受检项打开构造器目标。分支按消去器顺序排列，字段、索引细化及随后依赖参数按实际分支上下文实例化。有矛盾证书的不可达分支直接闭合。`induction` 另外使对应的归纳假设可供局部查询及 `assumption` 使用。每个分支关闭后，策略调度器把受检的证明组装到同一个消去器应用中。
 
 ### 子计划和多目标组合
 

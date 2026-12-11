@@ -20,6 +20,8 @@ import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.elab.proof.Equality
+import lymc.elab.proof.ProofGoal
+import lymc.elab.proof.ScopedProofGoal
 import lymc.elab.proof.proveConstructorDisjointness
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.Expr
@@ -152,7 +154,9 @@ internal class LogicElimination(
 
     private data class CaseParameter(val position: Int, val name: String?, val contextDepth: Int?)
 
-    private enum class CaseMode { VALUE, PROOF, INDUCTION, DESTRUCTURE }
+    private enum class CaseMode(val generated: Boolean = false) {
+        VALUE, PROOF, INDUCTION, DESTRUCTURE, TACTIC_CASES(true), TACTIC_INDUCTION(true)
+    }
     private enum class Condition {
         BOOLEAN, PATTERN_GUARD, DECISION;
 
@@ -351,10 +355,11 @@ internal class LogicElimination(
         data class Impossible(val value: PureValue) : CaseBody<Nothing>
     }
 
-    private data class ElaboratedCase<T>(val constructor: LName, val binders: List<LymTerm>, val body: CaseBody<T>)
+    private data class ElaboratedCase<T>(val constructor: LName, val scope: LogicScope, val body: CaseBody<T>)
 
     private data class Elimination<T>(
-        val term: LymTerm,
+        val assemble: ((T) -> LymTerm) -> LymTerm,
+        val core: (T) -> LymTerm,
         val family: LName,
         val universes: List<CoreLevel>,
         val parameters: List<LymTerm>,
@@ -365,8 +370,10 @@ internal class LogicElimination(
         val contradiction: LymTerm? = null,
         val guardProof: LymTerm? = null,
     ) {
-        fun select(subject: LymTerm, outer: LogicScope): LymTerm {
-            val selected = caseParameters.fold(LymTerm.App(term, contradiction ?: subject) as LymTerm) { applied, parameter ->
+        val term: LymTerm get() = assemble(core)
+
+        fun select(subject: LymTerm, outer: LogicScope, materialize: (T) -> LymTerm = core): LymTerm {
+            val selected = caseParameters.fold(LymTerm.App(assemble(materialize), contradiction ?: subject) as LymTerm) { applied, parameter ->
                 LymTerm.App(applied, bound(outer.bindings.lastIndex - parameter.position, parameter.name))
             }
             return guardProof?.let { LymTerm.App(selected, it) } ?: selected
@@ -401,6 +408,28 @@ internal class LogicElimination(
         where: SourceSpan,
         prove: (ProofBlock, LogicScope, LymTerm) -> LymTerm,
     ): LymTerm = proofCases(subject, branches, scope, goal, where, CaseMode.INDUCTION, prove)
+
+    fun tacticCases(
+        subject: LymTerm, scope: LogicScope, target: LymTerm, where: SourceSpan, induct: Boolean, charge: () -> Unit,
+    ): Pair<List<ScopedProofGoal<LogicScope>>, (List<LymTerm>) -> LymTerm> {
+        val family = matchedFamily(scope, kernel.infer(scope.context, subject), where)
+        val mode = if (induct) CaseMode.TACTIC_INDUCTION else CaseMode.TACTIC_CASES
+        val branches = if (family.family.constructors.isEmpty()) emptyList() else listOf(
+            Branch(null, where) { local, goal, _ -> ScopedProofGoal(local, ProofGoal(local.context, goal)) },
+        )
+        val selection = Selection(where, branches, where, mode = mode)
+        val deferred = MatchEmitter<ScopedProofGoal<LogicScope>>(
+            core = { error("a proof goal needs its checked solution") },
+            local = { _, _ -> error("a generated constructor case has no nested patterns") },
+            select = { _, _, _ -> error("a generated constructor case has no nested patterns") },
+        )
+        val plan = match(selection, scope, target, subject, deferred, chargeCase = charge)
+        val goals = plan.cases.mapNotNull { (it.body as? CaseBody.Source)?.value }
+        return goals to { proofs ->
+            val available = proofs.iterator()
+            plan.select(subject, scope) { available.next() }
+        }
+    }
 
     private fun proofCases(
         scrutinee: Expr,
@@ -791,6 +820,7 @@ internal class LogicElimination(
         subject: LymTerm,
         emitter: MatchEmitter<T>,
         split: PatternSplit<T>? = null,
+        chargeCase: () -> Unit = {},
     ): Elimination<T> {
         val subjectType = kernel.infer(scope.context, subject)
         if (selection.condition?.testsBool == true && !kernel.isTypeDefEq(scope.context, subjectType, CorePrelude.boolType())) {
@@ -813,7 +843,7 @@ internal class LogicElimination(
             val empty = matchedFamily(scope, falseType, selection.subjectSpan)
             val absurd = motive(scope, scope.extend(null, falseType), expected.weaken(1),
                 emptyMap(), null, null, emptyList(), selection.span)
-            return cases(selection, scope, empty, absurd, null, emitter, coverage)
+            return cases(selection, scope, empty, absurd, null, emitter, coverage, chargeCase)
                 .copy(contradiction = contradiction)
         }
         val names = annotation?.binders?.map { it.takeUnless { name -> name == "_" } }
@@ -821,9 +851,10 @@ internal class LogicElimination(
         val motiveScope = bindMotive(scope, family, names, annotation?.span ?: selection.span)
         val restrictIndex = family.hasFixedIndex() &&
             (coverage.hasWildcard || coverage.constructorCount < family.family.recursor.constructorCases.size)
-        if (annotation == null && expected != null && selection.mode in setOf(CaseMode.VALUE, CaseMode.PROOF) && restrictIndex) {
+        val restrictMotive = selection.mode == CaseMode.VALUE || selection.mode == CaseMode.PROOF || selection.mode.generated
+        if (annotation == null && expected != null && restrictMotive && restrictIndex) {
             fixedIndexMotive(scope, motiveScope, family, subject, expected, selection.span)?.let {
-                return cases(selection, scope, family, it, null, emitter, coverage)
+                return cases(selection, scope, family, it, null, emitter, coverage, chargeCase)
             }
         }
         val generalized = family.indexBinders(scope.bindings.size, scope::localPosition)
@@ -880,9 +911,9 @@ internal class LogicElimination(
             val goal = (family.indices + subject).fold(motive.term, LymTerm::App)
             val absurd = LymTerm.Lam(null, CorePrelude.falseType(), goal.weaken(1))
             val emptyMotive = Motive(absurd, motive.level, emptyMap(), null, null, caseParameters)
-            return cases(selection, scope, emptyFamily, emptyMotive, null, emitter, coverage).copy(contradiction = contradiction)
+            return cases(selection, scope, emptyFamily, emptyMotive, null, emitter, coverage, chargeCase).copy(contradiction = contradiction)
         }
-        return cases(selection, scope, family, motive, null, emitter, coverage)
+        return cases(selection, scope, family, motive, null, emitter, coverage, chargeCase)
     }
 
     private fun MatchedFamily.hasFixedIndex(): Boolean = indices.singleOrNull()?.let { it !is LymTerm.BVar } == true
@@ -1035,12 +1066,13 @@ internal class LogicElimination(
     ): PureValue {
         val generalized = caseParameters.size + if (guardProof == null) 0 else 1
         val branches = cases.map { case ->
-            val binders = case.binders.dropLast(generalized)
+            val caseBinders = case.scope.bindings.drop(outer.bindings.size).map { it.type }
+            val binders = caseBinders.dropLast(generalized)
             val returned = when (val body = case.body) {
                 is CaseBody.Source -> body.value.sir
                 is CaseBody.Impossible -> body.value.sir
             }
-            val body = if (generalized == 0) returned else SirValue.Lambda(case.binders.takeLast(generalized), returned)
+            val body = if (generalized == 0) returned else SirValue.Lambda(caseBinders.takeLast(generalized), returned)
             SirCase(case.constructor, binders, body)
         }
         val input = contradiction?.let { SirValue.Proof(it) } ?: subject.sir
@@ -1187,12 +1219,30 @@ internal class LogicElimination(
         return LymTerm.Const(recursor.recursorName, levels)
     }
 
-    private inner class RecursorApplication(private val scope: LogicScope, private val span: SourceSpan, head: LymTerm) {
+    private inner class RecursorApplication(
+        private val scope: LogicScope, private val span: SourceSpan, head: LymTerm,
+        private var telescope: LymTerm = kernel.infer(scope.context, head),
+    ) {
         var term: LymTerm = head
             private set
-        private var telescope = kernel.infer(scope.context, term)
 
         fun binder(): LymTerm.Pi = pi(scope.context, telescope, span)
+
+        fun copy() = RecursorApplication(scope, span, term, telescope)
+
+        fun caseDomains(count: Int, charge: () -> Unit): List<LymTerm> {
+            var context = scope.context
+            var remaining = telescope
+            return List(count) { earlier ->
+                charge()
+                val binder = pi(context, remaining, span)
+                // Generated case types depend on the parameters and motives, not on earlier case evidence.
+                val domain = checkNotNull(binder.domain.withoutInnerBinders(earlier))
+                context = context.extend(binder.nameHint, binder.domain)
+                remaining = binder.codomain
+                domain
+            }
+        }
 
         fun apply(argument: LymTerm, binder: LymTerm.Pi = binder(), checkArgument: Boolean = true) {
             if (checkArgument) kernel.checkTerm(scope.context, argument, binder.domain)
@@ -1209,6 +1259,7 @@ internal class LogicElimination(
         structural: StructuralDefinition?,
         emitter: MatchEmitter<T>,
         coverage: ConstructorCoverage<T>,
+        chargeCase: () -> Unit = {},
     ): Elimination<T> {
         val (head, family, parameters, indices) = target
         val recursor = family.recursor
@@ -1221,7 +1272,8 @@ internal class LogicElimination(
         for (parameter in parameters) application.apply(parameter)
         application.apply(motive.term)
         val elaboratedCases = ArrayList<ElaboratedCase<T>>(recursor.constructorCases.size)
-        for (constructor in recursor.constructorCases) {
+        val domains = application.caseDomains(recursor.constructorCases.size, chargeCase)
+        for ((caseIndex, constructor) in recursor.constructorCases.withIndex()) {
             val sourceRows = branches?.explicit?.get(constructor.constructorName).orEmpty()
             val guardedWildcards = branches?.guardedWildcards.orEmpty()
             val matchingRows = split?.byConstructor?.get(constructor.constructorName).orEmpty()
@@ -1247,9 +1299,9 @@ internal class LogicElimination(
             branch?.let { checkHypotheses(it, constructor) }
             val outerDepth = outer.bindings.size
             var scope = outer.enterMatch(constructor.constructorName)
-            val caseBinder = application.binder()
-            var expected = caseBinder.domain
+            var expected = domains[caseIndex]
             fun bind(name: String?, contextDepth: Int? = null, isGhost: Boolean = false) {
+                chargeCase()
                 val binder = pi(scope.context, expected, span)
                 scope = scope.extend(name, binder.domain, isContext = contextDepth != null,
                     contextBinderDepth = contextDepth ?: 0, isGhost = isGhost)
@@ -1264,20 +1316,23 @@ internal class LogicElimination(
             val ghostParameters = ghostParametersOf(constructor.constructorName)
             var hypothesisIndex = 0
             for (offset in 0 until constructor.fieldCount) {
-                if (selection.isLocalBinding && family is LRecordClass) {
+                val projection = (family as? LRecordClass)?.projectionNames?.get(offset)
+                val hiddenField = selection.mode.generated && projection != null && !canAccessField(projection)
+                if (selection.isLocalBinding && projection != null) {
                     val field = pattern?.args?.get(offset)
-                    val projection = family.projectionNames[offset]
                     if (field != null && field !is Pattern.Wildcard && !canAccessField(projection)) {
                         throw LogicDiagnostic(field.span, "inaccessible field '$projection'")
                     }
                 }
                 val fieldPosition = scope.bindings.size
-                val name = caseFieldName(selection, branch, pattern, offset, nested = { field ->
+                val name = if (selection.mode.generated) null else caseFieldName(selection, branch, pattern, offset, nested = { field ->
                     "\$caseField$fieldPosition".also { nested += NestedPattern(it, field) }
                 }) { pi(scope.context, expected, span).nameHint }
                 if (name != null && !fieldNames.add(name)) throw LogicDiagnostic(span, "duplicate pattern binding '$name'")
                 fields += fieldPosition
                 bind(name, isGhost = family.parameterCount + offset in ghostParameters)
+                if (hiddenField) scope = scope.hideBindings(listOf(fieldPosition))
+                else if (selection.mode.generated) scope = scope.withAnonymousProofBinding(fieldPosition)
                 val recursive = recursiveFields[offset] ?: continue
                 if (recursive.inductiveName == family.name && recursive.higherOrderBinders.isEmpty()) {
                     hypotheses[fieldPosition] = scope.bindings.size
@@ -1285,11 +1340,20 @@ internal class LogicElimination(
                 val hypothesisName = hypothesisNames.getOrNull(hypothesisIndex++)
                 if (hypothesisName != null) fieldNames.add(hypothesisName)
                 if (planRows) hypothesisPositions += scope.bindings.size
-                scope = scope.withInductionOrigin(scope.bindings.size, constructor.constructorName, offset, fieldPosition)
+                val inductionPosition = scope.bindings.size
+                if (selection.mode != CaseMode.TACTIC_CASES) {
+                    scope = scope.withInductionOrigin(inductionPosition, constructor.constructorName, offset, fieldPosition)
+                }
                 bind(hypothesisName)
+                scope = when (selection.mode) {
+                    CaseMode.TACTIC_CASES -> scope.hideBindings(listOf(inductionPosition))
+                    CaseMode.TACTIC_INDUCTION -> scope.withAnonymousProofBinding(inductionPosition)
+                    else -> scope
+                }
             }
             val parameterStart = scope.bindings.size
-            val restoreParameters = split != null || selection.mode == CaseMode.VALUE || selection.mode == CaseMode.DESTRUCTURE
+            val restoreParameters = split != null || selection.mode == CaseMode.VALUE || selection.mode == CaseMode.DESTRUCTURE ||
+                selection.mode.generated
             if (restoreParameters) {
                 for (parameter in motive.caseParameters) {
                     bind(parameter.name?.takeUnless { it in fieldNames }, parameter.contextDepth,
@@ -1379,17 +1443,22 @@ internal class LogicElimination(
                     CaseBody.Source(checkNotNull(branch).elaborate(scope, expected, nested))
                 }
             }
-            val term = when (body) {
-                is CaseBody.Impossible -> body.value.term
-                is CaseBody.Source -> emitter.core(body.value)
-            }
-            application.apply(scope.lambda(term, outerDepth), caseBinder)
-            val binders = scope.bindings.drop(outerDepth).map { it.type }
-            elaboratedCases += ElaboratedCase(constructor.constructorName, binders, body)
+            elaboratedCases += ElaboratedCase(constructor.constructorName, scope, body)
         }
-        if (split == null) completePatternCoverage(fallback, selection.branches)
-        for (index in indices) application.apply(index)
-        return Elimination(application.term, family.name, recursorHead.levels, parameters, indices, motive.term, elaboratedCases,
+        if (split == null && !selection.mode.generated) completePatternCoverage(fallback, selection.branches)
+        val assemble: ((T) -> LymTerm) -> LymTerm = { materialize ->
+            val applied = application.copy()
+            for (case in elaboratedCases) {
+                val evidence = when (val body = case.body) {
+                    is CaseBody.Impossible -> body.value.term
+                    is CaseBody.Source -> materialize(body.value)
+                }
+                applied.apply(case.scope.lambda(evidence, outer.bindings.size))
+            }
+            for (index in indices) applied.apply(index)
+            applied.term
+        }
+        return Elimination(assemble, emitter.core, family.name, recursorHead.levels, parameters, indices, motive.term, elaboratedCases,
             motive.caseParameters, guardProof = motive.guard?.proof)
     }
 

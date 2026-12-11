@@ -32,6 +32,7 @@ private class LevelComparison(private val left: CoreLevel, private val right: Co
     fun compare(): Boolean {
         if (right == PROP_SORT_LEVEL) return requirements(left)?.isEmpty() == true
         if (left == PROP_SORT_LEVEL) return requirements(right)?.isEmpty() == true
+        if (sameStructure()) return true
         val splits = ArrayDeque<Int>()
         while (true) {
             val lhs = bounds(left)
@@ -56,6 +57,35 @@ private class LevelComparison(private val left: CoreLevel, private val right: Co
 
     private fun spend() {
         if (remainingWork-- <= 0) throw CoreResourceException("universe comparison exceeded its work limit")
+    }
+
+    private fun sameStructure(): Boolean {
+        val pending = ArrayDeque<Pair<CoreLevel, CoreLevel>>()
+        val compared = IdentityHashMap<CoreLevel, IdentityHashMap<CoreLevel, Boolean>>()
+        pending.addLast(left to right)
+        while (pending.isNotEmpty()) {
+            spend()
+            val (lhs, rhs) = pending.removeLast()
+            if (lhs === rhs) continue
+            if (lhs::class != rhs::class) return false
+            if (compared.getOrPut(lhs) { IdentityHashMap() }.put(rhs, true) != null) continue
+            when (lhs) {
+                is CoreLevel.Fixed -> if (lhs.value != (rhs as CoreLevel.Fixed).value) return false
+                is CoreLevel.Param -> if (lhs.id != (rhs as CoreLevel.Param).id) return false
+                is CoreLevel.Succ -> pending.addLast(lhs.level to (rhs as CoreLevel.Succ).level)
+                is CoreLevel.Max -> {
+                    rhs as CoreLevel.Max
+                    pending.addLast(lhs.left to rhs.left)
+                    pending.addLast(lhs.right to rhs.right)
+                }
+                is CoreLevel.IMax -> {
+                    rhs as CoreLevel.IMax
+                    pending.addLast(lhs.left to rhs.left)
+                    pending.addLast(lhs.right to rhs.right)
+                }
+            }
+        }
+        return true
     }
 
     private fun requirements(level: CoreLevel): Set<Int>? {

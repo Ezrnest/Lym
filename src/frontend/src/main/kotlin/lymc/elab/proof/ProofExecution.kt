@@ -2,12 +2,14 @@ package lymc.elab.proof
 
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreTypeQueries
 import lymc.core.LymTerm
 
 internal data class ProofGoal(val context: CoreContext, val proposition: LymTerm)
+internal data class ScopedProofGoal<S>(val scope: S, val goal: ProofGoal)
 
 /** Identity survives focus changes and dependent goals becoming ready. */
 internal class ProofGoalId
@@ -61,6 +63,17 @@ internal sealed interface ProofProgress<out S> {
             return replace(ProofNode.Applied(active, application, arguments), execution)
         }
 
+        fun branch(
+            goals: List<ScopedProofGoal<S>>, execution: ProofExecution, assemble: (List<LymTerm>) -> LymTerm,
+        ): ProofProgress<S> {
+            if (goals.isEmpty()) return close(assemble(emptyList()), execution)
+            val cases = goals.map { (scope, goal) ->
+                execution.spend()
+                ProofNode.Ready(ProofGoalId(), scope, goal)
+            }
+            return replace(ProofNode.Branched(active, cases.toPersistentList(), cases.size, assemble), execution)
+        }
+
         fun close(proof: LymTerm, execution: ProofExecution): ProofProgress<S> =
             replace(ProofNode.Complete(active.build(proof)), execution)
 
@@ -104,9 +117,58 @@ private sealed interface ProofNode<S> {
     }
 
     class Waiting<S>(val id: ProofGoalId) : ProofNode<S>
+
+    sealed interface Compound<S> : ProofNode<S> {
+        val childCount: Int
+        fun child(index: Int): ProofNode<S>
+        fun replacing(index: Int, result: ProofNode<S>, execution: ProofExecution?): ProofNode<S>
+    }
+
     data class Applied<S>(
         val owner: Ready<S>, val application: InteractiveRuleApplication, val arguments: List<ProofPremise<S>>,
-    ) : ProofNode<S>
+    ) : Compound<S> {
+        override val childCount get() = arguments.size
+        override fun child(index: Int) = arguments[index].node
+
+        override fun replacing(index: Int, result: ProofNode<S>, execution: ProofExecution?): ProofNode<S> {
+            val argument = arguments[index]
+            val remaining = arguments.toMutableList()
+            if (result !is Complete) {
+                remaining[index] = argument.copy(node = result)
+                return copy(arguments = remaining)
+            }
+            val active = checkNotNull(execution)
+            val updated = application.supply(argument.slot, result.evidence, active::spend) ?: rejectApplication()
+            remaining.removeAt(index)
+            if (remaining.isEmpty()) return Complete(owner.build(updated.finish(active::spend) ?: rejectApplication()))
+            for ((position, pending) in remaining.withIndex()) {
+                if (pending.node !is Waiting) continue
+                active.spend()
+                val domain = updated.domain(pending.slot) ?: continue
+                remaining[position] = pending.copy(node = ready(pending.node.id, owner, domain))
+            }
+            return copy(application = updated, arguments = remaining)
+        }
+    }
+
+    data class Branched<S>(
+        val owner: Ready<S>, val cases: PersistentList<ProofNode<S>>, val remaining: Int, val assemble: (List<LymTerm>) -> LymTerm,
+    ) : Compound<S> {
+        override val childCount get() = cases.size
+        override fun child(index: Int) = cases[index]
+
+        override fun replacing(index: Int, result: ProofNode<S>, execution: ProofExecution?): ProofNode<S> {
+            val updated = cases.set(index, result)
+            if (result !is Complete) return copy(cases = updated)
+            if (remaining > 1) return copy(cases = updated, remaining = remaining - 1)
+            val active = checkNotNull(execution)
+            val evidence = updated.map {
+                active.spend()
+                (it as Complete<S>).evidence
+            }
+            return Complete(owner.build(assemble(evidence)))
+        }
+    }
 
     class Complete<S>(val evidence: LymTerm) : ProofNode<S>
 
@@ -120,6 +182,8 @@ private sealed interface ProofNode<S> {
         is Ready -> copy(scope = transform(scope))
         is Applied -> copy(owner = owner.copy(scope = transform(owner.scope)),
             arguments = arguments.map { it.copy(node = it.node.mapScopes(transform)) })
+        is Branched -> copy(owner = owner.copy(scope = transform(owner.scope)),
+            cases = cases.map { it.mapScopes(transform) }.toPersistentList())
         is Waiting, is Complete -> this
     }
 }
@@ -143,8 +207,8 @@ private fun <S> openGoals(root: ProofNode<S>): List<GoalLocation<S>> = buildList
         val goal = pending.removeLast()
         when (val node = goal.node) {
             is ProofNode.Ready, is ProofNode.Waiting -> add(goal)
-            is ProofNode.Applied -> for (index in node.arguments.indices.reversed()) {
-                pending.addLast(GoalLocation(node.arguments[index].node, goal.path.add(index)))
+            is ProofNode.Compound -> for (index in node.childCount - 1 downTo 0) {
+                pending.addLast(GoalLocation(node.child(index), goal.path.add(index)))
             }
             is ProofNode.Complete -> Unit
         }
@@ -154,38 +218,16 @@ private fun <S> openGoals(root: ProofNode<S>): List<GoalLocation<S>> = buildList
 private fun <S> replaceAt(
     root: ProofNode<S>, path: List<Int>, replacement: ProofNode<S>, execution: ProofExecution?,
 ): ProofNode<S> {
-    val ancestors = ArrayList<ProofNode.Applied<S>>(path.size)
+    val ancestors = ArrayList<ProofNode.Compound<S>>(path.size)
     var current = root
     for (index in path) {
-        val parent = current as ProofNode.Applied<S>
+        val parent = current as ProofNode.Compound<S>
         ancestors.add(parent)
-        current = parent.arguments[index].node
+        current = parent.child(index)
     }
     current = replacement
     for (depth in ancestors.indices.reversed()) {
-        val parent = ancestors[depth]
-        val index = path[depth]
-        val argument = parent.arguments[index]
-        current = if (current is ProofNode.Complete) {
-            val active = checkNotNull(execution)
-            val application = parent.application.supply(argument.slot, current.evidence, active::spend) ?: rejectApplication()
-            val remaining = parent.arguments.toMutableList()
-            remaining.removeAt(index)
-            if (remaining.isEmpty()) ProofNode.Complete(parent.owner.build(application.finish(active::spend) ?: rejectApplication()))
-            else {
-                for ((position, pending) in remaining.withIndex()) {
-                    if (pending.node !is ProofNode.Waiting) continue
-                    active.spend()
-                    val domain = application.domain(pending.slot) ?: continue
-                    remaining[position] = pending.copy(node = ready(pending.node.id, parent.owner, domain))
-                }
-                parent.copy(application = application, arguments = remaining)
-            }
-        } else {
-            val arguments = parent.arguments.toMutableList()
-            arguments[index] = argument.copy(node = current)
-            parent.copy(arguments = arguments)
-        }
+        current = ancestors[depth].replacing(path[depth], current, execution)
     }
     return current
 }

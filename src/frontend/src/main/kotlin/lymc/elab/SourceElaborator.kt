@@ -789,6 +789,8 @@ internal data class LogicScope(
 
     fun inductionOrigin(position: Int): ProofInductionOrigin? = proofInductionOrigins[position]
 
+    fun withAnonymousProofBinding(position: Int) = copy(anonymousProofBindings = anonymousProofBindings + position)
+
     fun proofBindingPositions(): List<Int> {
         val lastNames = buildMap {
             for ((position, binding) in bindings.withIndex()) binding.nameHint?.let { put(it, position) }
