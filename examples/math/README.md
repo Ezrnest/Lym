@@ -4,7 +4,7 @@
 
 ## 运行示例
 
-从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。 [从源码安装](../../README.zh-CN.md#从源码安装)
+从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。 [从源码安装](../../doc/getting-started.md#从源码安装)
 
 - [奇数和](src/oddsquares/OddSquares.lym)（`odds`）计算前 `n` 个奇数之和，并用归纳法证明结果等于 `n²`。
 - [Horner 法](src/horner/Horner.lym)（`horner`）递推计算自然数系数多项式的值，并证明结果等于按幂次求和。

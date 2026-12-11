@@ -20,7 +20,7 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 ## 文档和示例
 
-在仓库内运行 `python tools/check_docs.py`，可检查 Markdown 中的本地链接、标题锚点和源码行号。逐字引用的 Lym 示例可在代码块的 `lym` 后标注 `source=相对路径`，命令会比对完整源文件中的对应行。 [快速入门](../README.md)
+在仓库内运行 `python tools/check_docs.py`，可检查 Markdown 中的本地链接、标题锚点和源码行号。逐字引用的 Lym 示例可在代码块的 `lym` 后标注 `source=相对路径`，命令会比对完整源文件中的对应行。 [快速上手](../doc/getting-started.md)
 
 `./gradlew checkInstalledToolchain` 核对三份安装物的版本和许可证，并验证公开命令、独立库和启动行为。 [安装版验证脚本](check_installed_toolchain.py)
 

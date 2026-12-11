@@ -43,6 +43,7 @@
 
 ## 相关文档
 
+- [语言导论](../introduction.md)
 - [标准库](../stdlib/README.md)
 - [实现架构](../implementation/README.md)
 - [路线图](../roadmap/README.md)

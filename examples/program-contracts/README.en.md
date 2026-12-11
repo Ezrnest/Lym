@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. Standalone examples require only the bundled Prelude. [Build and install from source](../../README.md#build-and-install-from-source)
+Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. Standalone examples require only the bundled Prelude. [Build and install from source](../../doc/getting-started.en.md#build-and-install-from-source)
 
 ## Exceptional transactions, generic containers, and a circular list
 
@@ -36,7 +36,7 @@ Use the same commands with the corresponding project and target.
 
 ## Third-party proofs about a published worker
 
-A third party proves theorems about a published program. The client combines those theorems to check record and clear operations on the same receiver.
+A third party proves theorems about a published program. The client combines theorems about receiver equality and preservation of registered closures for a record operation.
 
 To check and run the client, use the interfaces published by the [program provider](user-proofs/provider) and [proof author](user-proofs/proof-author). Set `ACT_INTERFACE` and `LAWS_INTERFACE` to the interface paths and the corresponding `_SHA256` variables to the published digests. Running the client also requires the provider's `ACT_JVM` and `ACT_JVM_SHA256`. [Library publishing guide](../../doc/implementation/kotlin-library.md#分别发布接口与实现)
 

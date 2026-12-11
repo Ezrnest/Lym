@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。示例使用随附的 Prelude，额外的源码依赖放在各示例目录内。 [从源码安装](../README.zh-CN.md#从源码安装)
+从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。示例使用随附的 Prelude，额外的源码依赖放在各示例目录内。 [从源码安装](../doc/getting-started.md#从源码安装)
 
 ## 跨模块安全下标
 

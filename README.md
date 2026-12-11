@@ -2,99 +2,100 @@
 
 [简体中文](README.zh-CN.md)
 
-Lym is a general-purpose programming language with machine-checked proofs. You can write programs with objects, arrays, loops, and exceptions, then add contracts and proofs to the parts that need stronger guarantees. People decide what the program should guarantee. People and AI tools can propose code and proofs, and the kernel checks the proofs.
+**Programming, Mathematics, and Proofs in One Language.**
 
-Lym 0.1.0 is an alpha for exploring the language, its proof system, and the JVM backend. Syntax, diagnostics, and artifact formats can change between versions. Use matching toolchain builds when sharing compiled artifacts.
+Lym is a general-purpose programming language with dependent types and machine-checked proofs. Write software with functions, objects, mutable state, loops, and exceptions. Use types and contracts to say what your code should do, and prove the properties your callers need. Programs, mathematical definitions, and proofs can refer to one another and be shared across modules.
 
-## Build and install from source
+## Why Lym?
 
-Install JDK 25 for Gradle and a Valhalla JDK 28 early-access build for compiling and running Lym. From the repository root, replace both JDK paths and run these commands in a POSIX shell. Keep using that shell for the commands below.
+A sorting routine, its mathematical specification, and its correctness argument often live in different tools. When the routine changes, someone has to check that the argument still applies to the implementation. A caller who needs to know that sorting preserves duplicate elements has to find that guarantee and work out whether it covers the call.
 
-```sh
-JDK25=/path/to/jdk-25
-JDK28=/path/to/valhalla-jdk-28
-JAVA_HOME="$JDK25" ./gradlew "-Porg.gradle.java.installations.paths=$JDK25,$JDK28" \
-  :toolchain:installDist :toolchain:installJvmDist :runtime-jvm:installDist
+Lym lets you state that guarantee about the actual routine and publish it alongside the callable interface. The language brings together the everyday constructs of a general-purpose language, the mathematical vocabulary of a proof assistant, and executable algorithms of the kind used in mathematical computing. You can start with ordinary code and add precision where it matters.
 
-export JAVA_HOME="$JDK28"
-LYM_TOOLCHAIN="$PWD/src/toolchain/build/install/lymc"
-checker="$PWD/src/toolchain/build/install/lymc-checker/bin/lymc"
-lymc="$LYM_TOOLCHAIN/bin/lymc"
-lym="$PWD/src/runtime-jvm/build/install/lym/bin/lym"
-mkdir -p build/demo
+## A Taste of Lym
+
+### A list lookup with an exact result
+
+```lym source=examples/safe-indexing/verified/access/Index.lym
+public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
+    #requires (valid) { listInBounds(xs, index) }
+    #ensures { listAtValue(xs, index, result) } by proof {
+        @exact(listGetAt(xs, index, valid))
+    }
+= listGet(xs, index, valid)
 ```
 
-The lightweight checker handles source and proofs. The JVM compiler also supports `lymc check` and builds executable JARs. The separate `lym` launcher runs those JARs.
+The named precondition supplies evidence that the index is in bounds. The postcondition says the result is the element at that position. The proof establishes that claim for any element type, and callers can use it in their own proofs. [Full source with imports and universe declaration](examples/safe-indexing/verified/access/Index.lym) · [Caller](examples/safe-indexing/demo/Main.lym)
 
-## Check a proof
+### A dependent result from a mutable object
 
-Save this as `build/demo/AddZero.lymx`. The theorem proves `n + 0 = n` for every natural number. The successor case uses the induction hypothesis. The bundled Prelude uses the same proof in [`plusZeroRight`](prelude/lym/math/nat/Arithmetic.lymx).
-
-```lym
-import lym.core.Nat.Zero
-import lym.core.Nat.Succ
-import lym.math.nat.plus
-
-public theorem addZero(n: Nat): plus(n, Zero) == n by proof {
-    @induct(n) {
-        case Zero => @exact(refl)
-        case Succ(k) with ih => {
-            @rewrite(ih)
-            @exact(refl)
-        }
-    }
+```lym source=examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
+public fun <A: Type> generate(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
+    val g = Generator<A>(seed, 0, { k: Nat -> vecReplicate(k, seed) })
+    g.action = following<A>(g)
+    val result = g.action(n)
+    return (result, g.calls)
 }
 ```
 
+`Generator` stores a replaceable function whose return type depends on its argument. For an input `k`, any function stored in the field has result type `Vec<A, k>`. As a result, the first component returned by `generate` has length `n` even though the function is read from mutable state. [Vector and generator definitions](examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym)
+
+### An in-place sort with a checked contract
+
+```lym source=examples/program-contracts/quicksort/sortengine/Sort.lym
+    public fun quicksort(n: Size, a: MutableArray<Nat,n>, lo: Nat, hi: Nat,
+        ordered: natLe(lo,hi), bounded: natLe(hi,n.toNat)): Unit #terminating #nothrow
+        #reads {a[lo ..< hi]} #modifies {a[lo ..< hi]} #decreases { minus(hi,lo) }
+        #ensures { Rearranged(n,old(a.snapshot()),a.snapshot(),lo,hi) }
+        #ensures { SortedBetween(n,a.snapshot(),lo,hi) } {
+```
+
+The caller supplies evidence that `lo ≤ hi ≤ n`. The checked contract restricts array access to the interval and guarantees that it ends up sorted, with the same number of occurrences of each value. It compares snapshots of the same array before and after the call. Other references to that array see the updates. [Implementation and proofs](examples/program-contracts/quicksort/sortengine/Sort.lym) · [Runnable client](examples/program-contracts/quicksort/sortclient/Use.lym)
+
+## Language Highlights
+
+- **Write everyday programs.** Use generics and higher-order functions to share algorithms, and classes, single inheritance, arrays, loops, and exception handling to organize executable code.
+- **Express facts in types.** A type can record a length, a valid index, or the relationship between an argument and a result. Inductive definitions, universe polymorphism, dependent pattern matching, and equality give programs and mathematical proofs a common vocabulary.
+- **Verify incrementally.** Add a precondition, a loop invariant, a bound on state changes, or a full correctness argument where a caller needs one. Ordinary type checks still apply. Static proof obligations must be discharged during checking, and eligible preconditions can be checked at runtime.
+- **Extend proof automation in Lym.** A source-level `@tactic` can inspect a goal and local evidence and propose proof steps. The kernel checks the resulting proof. [Tactic examples](examples/README.en.md#tactics-and-dependent-types)
+- **Compile and share checked code.** Compilation erases proofs and type information that execution does not need. It lowers supported programs to executable JVM code with representations for objects, arrays, and numbers. Libraries can publish checked signatures, contracts, and theorems for independent clients alongside a JVM implementation.
+
+## Our Vision
+
+We want Lym to be a shared environment for mathematics, scientific computing, and reliable software engineering. A researcher could publish an algorithm with a proof of its error bound. An engineer could reuse the algorithm and rely on that bound under its stated assumptions. Symbolic and numerical tools that produce checkable evidence are one direction for this work.
+
+Humans and AI agents could contribute specifications, programs, mathematical results, and proof strategies that others can build on. People still have to decide which guarantees match their needs. The shared basis for accepting a result is its specification and checked evidence.
+
+<a name="build-and-install-from-source"></a>
+<a name="compile-and-run-your-first-program"></a>
+<a name="运行第一个程序"></a>
+
+## Getting Started
+
+[Build the toolchain from source](doc/getting-started.en.md#build-and-install-from-source). Then run these commands in the same shell at the repository root.
+
 ```sh
-"$checker" check build/demo/AddZero.lymx
+out=$(mktemp -d)
+"$lymc" second --project examples/safe-indexing --jar "$out/flags.jar"
+"$lym" "$out/flags.jar"
 ```
 
-<a id="运行第一个程序"></a>
+The launcher prints `result: false`, the second element of the example list. The [Getting Started guide](doc/getting-started.en.md) also walks through checking a theorem and running your own first program.
 
-## Compile and run your first program
+## Project Status
 
-Save this as `build/demo/Main.lym`. The generic `identity` function promises to return its input. Its callers use that contract with both `Nat` and `Bool`.
+Lym **0.1.0** is an alpha with source and proof checking, a bundled Prelude, and JVM compilation, execution, and library publication. Syntax, diagnostics, and artifact formats can change. Use matching toolchain builds when sharing compiled artifacts.
 
-```lym
-package demo
-import lym.core.*
+The JVM toolchain uses an early-access JDK and requires supported runtime representations for the entry point and the code it uses. Source tactics have a bounded planning API. Checked theorems depend on their stated assumptions and imported axioms, and execution also relies on the compiler and host environment. [Supported features and limits (Chinese)](doc/language-reference/capabilities.md) · [Execution and trust](doc/introduction.en.md#execution-and-trust)
 
-public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
-public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
-public fun off(): Bool #total #ensures { result == false } = identity(false)
-public fun main(): Pair<Nat, Bool> #total = (seven(), off())
-```
+## Documentation and Examples
 
-```sh
-"$lymc" --main demo.main --jar build/demo/Main.jar build/demo/Main.lym
-"$lym" build/demo/Main.jar
-```
-
-The launcher prints `result: (7, false)`.
-
-## Run the repository examples
-
-Run the verified loop-based Euclidean algorithm from the repository root.
-
-```sh
-"$lymc" euclid --project examples/math/loop-gcd --jar build/demo/gcd.jar
-"$lym" build/demo/gcd.jar
-```
-
-[More examples](examples/README.en.md)
-
-## Libraries and trust
-
-The examples in this repository use the bundled Prelude. To add the optional standard library to a project of your own, install and select a matching LymStdlib release. [LymStdlib setup](https://github.com/Ezrnest/LymStdlib) · [Library guide](doc/stdlib/README.en.md#optional-lymstdlib-extension)
-
-The kernel checks proof terms. Explicit axioms are recorded in the trust summary, including axioms carried by imports. A checked theorem establishes its stated proposition under its assumptions. The compiler independently checks its JVM lowering, and running the resulting code also relies on the Kotlin compiler and the JVM. [Logic and trust (Chinese)](doc/stdlib/logic-axioms.md)
-
-## Learn more
-
-- [Language reference and checked contracts (Chinese)](doc/language-reference/README.md)
-- [Projects, commands, and library publication (Chinese)](doc/implementation/project-cli.md)
-- [Documentation index](doc/README.en.md)
+- [Introduction](doc/introduction.en.md) explains the language through programs, proofs, and case studies.
+- [Language reference (Chinese)](doc/language-reference/README.md) specifies syntax, types, contracts, and execution semantics.
+- [Examples](examples/README.en.md) collects runnable projects and proof examples.
+- [Library guide](doc/stdlib/README.en.md) covers the bundled Prelude and optional LymStdlib.
+- [Documentation index](doc/README.en.md) links to the CLI, library publication, and implementation guides.
+- [Contributing and verification (Chinese)](AGENTS.md) describes the project conventions and links to the verification tools.
 
 ## License
 

@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。独立运行的示例只依赖随附的 Prelude。 [从源码安装](../../README.zh-CN.md#从源码安装)
+从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。独立运行的示例只依赖随附的 Prelude。 [从源码安装](../../doc/getting-started.md#从源码安装)
 
 ## 异常事务、泛型容器与环形链表
 
@@ -36,7 +36,7 @@ out=$(mktemp -d)
 
 ## 第三方为已发布的工作体证明定理
 
-第三方为已发布的程序证明定理，客户组合这些定理核验同一接收者上的记录和清除操作。
+第三方为已发布的程序证明定理，调用方组合两条关于记录操作的定理，分别使用接收对象相等与已登记闭包得到保留的结论。
 
 核验和运行客户需要[程序提供方](user-proofs/provider)与[证明作者](user-proofs/proof-author)已发布的接口。将 `ACT_INTERFACE`、`LAWS_INTERFACE` 设为接口文件路径，对应的 `_SHA256` 变量设为发布者提供的摘要。运行时还需提供方的 `ACT_JVM` 和 `ACT_JVM_SHA256`。 [库接口与发布指南](../../doc/implementation/kotlin-library.md#分别发布接口与实现)
 

@@ -4,7 +4,7 @@
 
 ## Run the examples
 
-Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. [Build and install from source](../../README.md#build-and-install-from-source)
+Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. [Build and install from source](../../doc/getting-started.en.md#build-and-install-from-source)
 
 - [Odd sums](src/oddsquares/OddSquares.lym) (`odds`) computes the sum of the first `n` odd numbers and proves by induction that it equals `n²`.
 - [Horner's method](src/horner/Horner.lym) (`horner`) evaluates a polynomial with natural-number coefficients and proves that the result equals the power sum.

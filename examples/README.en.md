@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. The examples use the bundled Prelude and include any additional source dependencies in their own directories. [Build and install from source](../README.md#build-and-install-from-source)
+Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. The examples use the bundled Prelude and include any additional source dependencies in their own directories. [Build and install from source](../doc/getting-started.en.md#build-and-install-from-source)
 
 ## Safe indexing across modules
 
