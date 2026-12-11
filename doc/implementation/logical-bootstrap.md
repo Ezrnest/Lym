@@ -215,7 +215,7 @@ Prelude 的 `FreshSwap` 使用同一条部分应用路径，将指定的两个�
 
 随附 Prelude 原样核验 `ExitPrefixFrame` 和 `FreshFieldFrame`。前者在实际出口及后态接续调用栈。后者用入口堆的下一个引用标识新对象，在对象出现后约束指定投影的值，并凭实际正常出口建立完成证据。纯续体映射返回值时，可以保留同一地址和字段观察。 [出口前缀](../../prelude/lym/program/semantics/ExitPrefixFrame.lymx) · [新对象字段保持](../../prelude/lym/program/semantics/FreshFieldFrame.lymx)
 
-原样 `Computation.lymx` 和它经 `String`、`Char`、`UInt16` 引用的依赖已纳入 Prelude 模块。客户端可导入原声明并重放以 `Computation` 为参数的定理，公理摘要为空。为检查原始依赖，顶层值已可在逻辑位置使用，嵌套构造器的不相等由 kernel 核验，结构递归可以显式传入与当前实例定义等价的类型实参。[计算语法](../../prelude/lym/program/computation/Computation.lymx) · [跨包构建用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [冻结用例](../../examples/program-contracts/README.md#异常事务泛型容器与环形链表)
+原样 `Computation.lymx` 和它经 `String`、`Char`、`UInt16` 引用的依赖已纳入 Prelude 模块。客户端可导入原声明并重放以 `Computation` 为参数的定理，公理摘要为空。为检查原始依赖，顶层值已可在逻辑位置使用，嵌套构造器的不相等由 kernel 核验，结构递归可以显式传入与当前实例定义等价的类型实参。[计算语法](../../prelude/lym/program/computation/Computation.lymx) · [跨包构建用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [程序契约示例](../../examples/program-contracts/README.md#异常事务泛型容器与环形链表)
 
 `LinkedCode`、`Registry` 和 `RegistrationBatch` 已按原样纳入发行资源。类型位置把相邻的层级、类型实参和值实参交给同一次调用定型，因此可由 `linkedSpec<S,E,K>(image)` 的实际 `image` 确定宇宙层级。`Registry` 的局部数据绑定在依赖类型中可化简到实际初始化项，运行仍只读取已求值的词法槽位。分组调用保留先执行当前调用、再传入后续实参的次序。已检查定理的应用若仍得到证明类型，后续实参在证明阶段继续检查。原函数的权限、运行轨迹和异常后堆仍待接通。[代码与工作体绑定](../../prelude/lym/program/computation/LinkedCode.lymx) · [登记表](../../prelude/lym/program/semantics/Registry.lymx#L76) · [计算共享](checked-source-sharing.md)
 

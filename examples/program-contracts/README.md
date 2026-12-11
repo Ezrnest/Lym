@@ -1,65 +1,63 @@
 # 程序契约与独立模块
 
-本组示例展示对普通程序编写契约、使用调用的公开保证，以及分别发布程序与证明。每个程序目录都有自己的 `lym.project`。从仓库根目录按[快速入门](../../README.zh-CN.md)安装工具并设置 `$lymc` 和 `$lym`。
+[English](README.en.md)
+
+从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。独立运行的示例只依赖随附的 Prelude。 [从源码安装](../../README.zh-CN.md#从源码安装)
 
 ## 异常事务、泛型容器与环形链表
 
-选一个项目运行。`--project` 指定所在目录，第一项参数是该项目的运行目标。
+按表选择项目目录和运行目标。
+
+| 示例 | 项目目录 | 运行目标 |
+| --- | --- | --- |
+| [异常事务](transactions/lym.project) | `transactions` | `outcomes` 或 `admissions` |
+| [泛型容器](containers/lym.project) | `containers` | `container` |
+| [双向环形链表](ring/lym.project) | `ring` | `ring` |
+| [带前提的绑定虚方法](bound-slot/lym.project) | `bound-slot` | `guarded` 或 `slots` |
 
 ```sh
-examples=examples/program-contracts
+project=examples/program-contracts/transactions
+target=outcomes
 out=$(mktemp -d)
-"$lymc" outcomes --project "$examples/transactions" --jar "$out/transfer.jar"
-"$lym" "$out/transfer.jar"
+"$lymc" check --project "$project"
+"$lymc" "$target" --project "$project" --jar "$out/main.jar"
+"$lym" "$out/main.jar"
 ```
-
-| 项目 | 目标 | 展示内容 |
-| --- | --- | --- |
-| [异常事务](transactions/lym.project) | `outcomes` | `transfer` 分别声明正常与异常退出的契约。正常转账后余额为 `14` 和 `12`。异常路径保留实际异常对象，并区分扣款后抛出及显式回滚。 [契约](transactions/transactions/Transactions.lym) · [客户](transactions/transactionclient/TransactionClient.lym) |
-| [泛型容器](containers/lym.project) | `container` | 客户组合依赖索引、泛型容器的公开规格和字典中的证明，得到 `(1, (false, true))`。 [容器](containers/containerlib/Container.lym) · [客户](containers/containerclient/Main.lym) |
-| [双向环形链表](ring/lym.project) | `ring` | 根据插入后的公开保证证明链表仍成环、备用字段保持原值。客户返回 `true`。 [节点](ring/rings/Nodes.lym) · [客户证明](ring/ringclient/Entry.lymx) |
-| [带前提的绑定虚方法](bound-slot/lym.project) | `guarded` | 通过父类型绑定实际接收者，证明回复等于接收者的 `accepted`，并检查读写范围。返回 `[19, 19, 1, 27, 4]`。 [工作体](bound-slot/virtualcontainer/BoundSlot.lym) · [客户](bound-slot/scoped/BoundSlotClient.lym) |
 
 ### 高阶工厂与生成器
 
-这三个项目以不同的依赖签名演示工厂返回的闭包。使用上面的命令格式，分别选项目和目标。
+沿用上述命令，选择对应的项目和目标。
 
-| 项目 | 目标 | 观察结果 |
+| 示例 | 项目目录 | 运行目标 |
 | --- | --- | --- |
-| [跨层级工厂](universe-factory/lym.project) | `compare` | 同一泛型工厂分别捕获两个层级的值，客户获得 `(11, 29)`。 |
-| [依赖回复](ranked-reply/lym.project) | `sample` | 客户用低层回复中的请求编号构造高层观察，得到 `(29, 7)`。 |
-| [字段中的依赖生成器](dependent-generator/lym.project) | `sample` | 从字段读取闭包并递归生成 `Vec<A,n>`，返回三个 `17` 和调用计数 `4`。 |
+| [跨层级工厂](universe-factory/lym.project) | `universe-factory` | `compare` |
+| [依赖回复](ranked-reply/lym.project) | `ranked-reply` | `sample` |
+| [字段中的依赖生成器](dependent-generator/lym.project) | `dependent-generator` | `sample` |
 
 ## 第三方为已发布的工作体证明定理
 
-[程序提供方](user-proofs/provider)发布 `record` 的公开计算入口。独立[证明作者](user-proofs/proof-author)证明同一接收者的准备过程相同，以及写入保留已登记行。[客户](user-proofs/client)同时使用两份已发布接口，在自己的模块中组合这两条结论，并链接提供方的 JVM 实现。
+核验和运行客户需要[程序提供方](user-proofs/provider)与[证明作者](user-proofs/proof-author)已发布的接口。将 `ACT_INTERFACE`、`LAWS_INTERFACE` 设为接口文件路径，对应的 `_SHA256` 变量设为发布者提供的摘要。运行时还需提供方的 `ACT_JVM` 和 `ACT_JVM_SHA256`。 [库接口与发布指南](../../doc/implementation/kotlin-library.md#分别发布接口与实现)
 
 ```sh
-example=examples/program-contracts/user-proofs
+project=examples/program-contracts/user-proofs/client
+"$lymc" check --project "$project" \
+  --library "$ACT_INTERFACE" "$ACT_INTERFACE_SHA256" \
+  --library "$LAWS_INTERFACE" "$LAWS_INTERFACE_SHA256"
+
 out=$(mktemp -d)
-sha256() {
-  python3 -c 'from hashlib import sha256; from pathlib import Path; import sys; print(sha256(Path(sys.argv[1]).read_bytes()).hexdigest())' "$1"
-}
-"$lymc" publish-jvm --project "$example/provider" --interface "$out/act.lymlib" --jar "$out/act.jar"
-act=$(sha256 "$out/act.lymlib")
-"$lymc" publish --project "$example/proof-author" --library "$out/act.lymlib" "$act" --output "$out/laws.lymlib"
-laws=$(sha256 "$out/laws.lymlib")
-"$lymc" observe --project "$example/client" --library "$out/act.lymlib" "$act" \
-  --library "$out/laws.lymlib" "$laws" --jvm-library "$out/act.jar" "$(sha256 "$out/act.jar")" \
-  --jar "$out/observe.jar"
+"$lymc" observe --project "$project" \
+  --library "$ACT_INTERFACE" "$ACT_INTERFACE_SHA256" \
+  --library "$LAWS_INTERFACE" "$LAWS_INTERFACE_SHA256" \
+  --jvm-library "$ACT_JVM" "$ACT_JVM_SHA256" --jar "$out/observe.jar"
 "$lym" "$out/observe.jar"
 ```
 
-输入 `29` 时，客户对记录操作观察到 `(29, 29)`，对清除操作观察到 `(29, 0)`。
-
 ## 完整契约快排
 
-[快排项目](quicksort/lym.project)使用半开区间对数组原地排序。交换、分区与递归排序各自声明相应的结果与访问范围。客户在同一数组的别名上观察结果，区间外的哨兵值保持不变。
-
 ```sh
+project=examples/program-contracts/quicksort
 out=$(mktemp -d)
-"$lymc" sort --project examples/program-contracts/quicksort --jar "$out/quicksort.jar"
+"$lymc" check --project "$project"
+"$lymc" sort --project "$project" --jar "$out/quicksort.jar"
 "$lym" "$out/quicksort.jar"
 ```
-
-[独立发布和回归验证](../../tests/installed-toolchain/program-contracts/README.md)使用这些展示源码，另行核对删源客户、错误输入和编译产物。
