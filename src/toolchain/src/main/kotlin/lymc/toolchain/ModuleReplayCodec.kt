@@ -125,6 +125,7 @@ internal val DeclarationCandidate.replayName: LName get() = when (this) {
     is DeclarationCandidate.Theorem -> declaration.name
     is DeclarationCandidate.Quotient -> declaration.name
     is DeclarationCandidate.Inductive -> inductive.name
+    is DeclarationCandidate.MutualInductives -> families.first().inductive.name
     is DeclarationCandidate.Program -> definition.name
     is DeclarationCandidate.NominalClass -> name
     is DeclarationCandidate.EffectProgram -> definition.name
@@ -258,6 +259,7 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     EFFECT_REQUIREMENTS, PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
+    MUTUAL_INDUCTIVES,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
@@ -325,11 +327,13 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate) {
         }
         is DeclarationCandidate.Inductive -> {
             writeByte(CandidateTag.INDUCTIVE.ordinal)
-            inductive(value.inductive)
-            values(value.hiddenMembers, ::name)
-            values(value.ghostParameters.entries) { (constructor, positions) ->
-                name(constructor)
-                values(positions, ::writeInt)
+            inductiveCandidate(value)
+        }
+        is DeclarationCandidate.MutualInductives -> {
+            writeByte(CandidateTag.MUTUAL_INDUCTIVES.ordinal)
+            values(value.families) {
+                writeBoolean(it.exported)
+                inductiveCandidate(it)
             }
         }
         is DeclarationCandidate.NominalClass -> {
@@ -395,6 +399,24 @@ private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgr
     }
 }
 
+private fun ReplayWriter.inductiveCandidate(value: DeclarationCandidate.Inductive) {
+    inductive(value.inductive)
+    values(value.hiddenMembers, ::name)
+    values(value.ghostParameters.entries) { (constructor, positions) ->
+        name(constructor)
+        values(positions, ::writeInt)
+    }
+}
+
+private fun ReplayReader.inductiveCandidate(exported: Boolean): DeclarationCandidate.Inductive {
+    val family = inductive()
+    val hidden = uniqueSet(values(::name))
+    val entries = values { name() to uniqueSet(values(::index)) }
+    val ghosts = entries.toMap()
+    format(ghosts.size == entries.size, "duplicate constructor in module replay")
+    return DeclarationCandidate.Inductive(family, exported, hidden, ghosts)
+}
+
 private fun ReplayReader.candidate(): DeclarationCandidate {
     val exported = flag()
     return when (val tag = readTag(CandidateTag.entries)) {
@@ -407,13 +429,11 @@ private fun ReplayReader.candidate(): DeclarationCandidate {
         }
         CandidateTag.THEOREM -> DeclarationCandidate.Theorem(declaration(), exported)
         CandidateTag.QUOTIENT -> DeclarationCandidate.Quotient(declaration(), exported)
-        CandidateTag.INDUCTIVE -> {
-            val family = inductive()
-            val hidden = uniqueSet(values(::name))
-            val entries = values { name() to uniqueSet(values(::index)) }
-            val ghosts = entries.toMap()
-            format(ghosts.size == entries.size, "duplicate constructor in module replay")
-            DeclarationCandidate.Inductive(family, exported, hidden, ghosts)
+        CandidateTag.INDUCTIVE -> inductiveCandidate(exported)
+        CandidateTag.MUTUAL_INDUCTIVES -> {
+            val families = values { inductiveCandidate(flag()) }
+            format(families.size > 1 && families.first().exported == exported, "invalid mutual inductive group in module replay")
+            DeclarationCandidate.MutualInductives(families)
         }
         CandidateTag.NOMINAL_CLASS, CandidateTag.NOMINAL_REFERENCE_PROTOCOL -> {
             val owner = name()

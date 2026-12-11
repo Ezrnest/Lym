@@ -52,22 +52,35 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         seen[step.file][step.declaration] = true
         val candidate = step.candidate
         val declaration = slot.first()
-        val expected = logicDeclarationName(ownerByFile[step.file], checkNotNull(file).origin, declaration.spelling, declaration.visibility)
+        val origin = checkNotNull(file).origin
+        val expected = logicDeclarationName(ownerByFile[step.file], origin, declaration.spelling, declaration.visibility)
         format(
             candidate.replayName == expected && declaration.name == expected &&
                 candidate.exported == (declaration.visibility == Visibility.PUBLIC) &&
                 validDeclarationSpelling(declaration.spelling),
             "declaration '$expected' has inconsistent identity or visibility",
         )
-        val memberNames = candidate.memberNames()
-        format(slot.drop(1).map { it.name }.toSet() == memberNames, "incorrect members of '$expected'")
-        for (symbol in slot.drop(1)) {
-            val suffix = symbol.name.value.removePrefix("${expected.value}.")
-            format(
-                symbol.name == expected.child(suffix) && symbol.spelling == "${declaration.spelling}.$suffix" &&
-                    validDeclarationSpelling(suffix),
-                "member '${symbol.name}' is outside its declaration '$expected'",
-            )
+        val partitions = if (candidate is DeclarationCandidate.MutualInductives) {
+            val matched = mutualInductiveSlots(candidate, slot)
+            format(matched != null, "inconsistent mutual inductive members of '$expected'")
+            checkNotNull(matched)
+        } else {
+            format(slot.drop(1).map { it.name }.toSet() == candidate.memberNames(), "incorrect members of '$expected'")
+            listOf(slot)
+        }
+        for (part in partitions) {
+            val owner = part.first()
+            val ownerName = logicDeclarationName(ownerByFile[step.file], origin, owner.spelling, owner.visibility)
+            format(owner.name == ownerName && validDeclarationSpelling(owner.spelling),
+                "inconsistent declaration identity of '$ownerName'")
+            for (symbol in part.drop(1)) {
+                val suffix = symbol.name.value.removePrefix("${ownerName.value}.")
+                format(
+                    symbol.name == ownerName.child(suffix) && symbol.spelling == "${owner.spelling}.$suffix" &&
+                        validDeclarationSpelling(suffix),
+                    "member '${symbol.name}' is outside its declaration '$ownerName'",
+                )
+            }
         }
         format(slot.all { names.add(it.name) }, "duplicate declared symbol in '$name'")
         if (candidate is DeclarationCandidate.Definition && candidate.declaration.trusted) axioms[step.file].add(expected)
@@ -102,6 +115,36 @@ private fun DeclarationCandidate.memberNames(): Set<LName> = when (this) {
     }
     is DeclarationCandidate.NominalClass -> members.mapTo(mutableSetOf()) { it.name }
     else -> emptySet()
+}
+
+internal fun mutualInductiveSlots(
+    candidate: DeclarationCandidate.MutualInductives, slot: List<LogicSymbol>,
+): List<List<LogicSymbol>>? {
+    if (candidate.families.size < 2) return null
+    var start = 0
+    val partitions = candidate.families.map { family ->
+        if (family.inductive is UncheckedRecordClass) return null
+        val members = family.memberNames()
+        val end = start + members.size + 1
+        if (end > slot.size) return null
+        val part = slot.subList(start, end)
+        val owner = part.first()
+        val recursor = owner.name.child("rec")
+        if (owner.name != family.inductive.name || family.exported != (owner.visibility == Visibility.PUBLIC) ||
+            part.drop(1).mapTo(hashSetOf(), LogicSymbol::name) != members ||
+            part.drop(1).filter { it.visibility != Visibility.PUBLIC && it.name != recursor }
+                .mapTo(hashSetOf(), LogicSymbol::name) != family.hiddenMembers) return null
+        start = end
+        part
+    }
+    if (start != slot.size) return null
+    val commonVisibility = partitions.minOf { part ->
+        val recursor = part.first().name.child("rec")
+        part.filter { it.name != recursor }.minOf { it.visibility }
+    }
+    return partitions.takeIf { group ->
+        group.all { part -> part.single { it.name == part.first().name.child("rec") }.visibility == commonVisibility }
+    }
 }
 
 internal fun matchesNominalMembers(candidate: DeclarationCandidate, slot: List<LogicSymbol>): Boolean {

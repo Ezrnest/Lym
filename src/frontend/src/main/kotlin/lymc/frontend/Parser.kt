@@ -66,7 +66,8 @@ class Parser private constructor(
         }
         while (!check(TokenKind.EOF)) {
             when {
-                checkKeyword("mutual") -> declarations += parseMutualGroup()
+                checkKeyword("mutual") -> if (startsMutualInductives()) declarations += parseMutualInductives()
+                    else declarations += parseMutualGroup()
                 checkNativeBinding() -> {
                     val binding = parseNativeBinding()
                     if (!isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
@@ -220,6 +221,40 @@ class Parser private constructor(
         for ((modifier, span) in parsedModifiers.modifierSpans) {
             diagnostics.error("${modifier.keyword} is only supported on fun declarations, not $target", span)
         }
+    }
+
+    private fun startsMutualInductives(): Boolean {
+        if (!peek(1).isSymbol("{")) return false
+        var offset = 2
+        while (peek(offset).isSymbol(";")) offset++
+        if (peek(offset).text in setOf("public", "private", "internal", "protected")) offset++
+        return peek(offset).isKeyword("inductive")
+    }
+
+    private fun parseMutualInductives(): MutualInductiveDecl {
+        val start = expectKeyword("mutual").span.start
+        expectSymbol("{")
+        val families = mutableListOf<InductiveClassDecl>()
+        while (!check(TokenKind.EOF) && !checkSymbol("}")) {
+            if (matchSymbol(";")) continue
+            val memberStart = current().span.start
+            val visibility = parseVisibility() ?: Visibility.INTERNAL
+            if (!checkKeyword("inductive")) {
+                diagnostics.error("mutual inductive block requires an inductive class declaration", current().span)
+                while (!check(TokenKind.EOF) && !checkSymbol("}") && !checkKeyword("inductive")) {
+                    if (checkSymbol("{")) skipBalanced("{", "}") else advance()
+                }
+                continue
+            }
+            val family = parseInductiveClassDecl(memberStart, visibility)
+            if (family.constructors.any { it.isPrimary }) {
+                diagnostics.error("mutual inductive classes require explicit cases", family.span)
+            }
+            families += family
+        }
+        val span = SourceSpan(start, expectSymbol("}").span.end)
+        if (families.size < 2) diagnostics.error("mutual inductive block requires at least two families", span)
+        return MutualInductiveDecl(families, span)
     }
 
     private fun parseMutualGroup(local: Boolean = false): List<FunDecl> {

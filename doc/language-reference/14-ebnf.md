@@ -7,13 +7,15 @@ Program       ::= PackageDecl? ImportDecl* UniverseDecl* Declaration*
 PackageDecl   ::= "trusted"? "package" QualifiedName
 ImportDecl    ::= "public"? "import" QualifiedName (".*")? ("as" Ident)?
 UniverseDecl  ::= "universe" Ident ("," Ident)*
-Declaration   ::= MutualGroup | NativeBinding | "@" "tactic" Visibility? FunDecl
+Declaration   ::= MutualGroup | MutualInductives | NativeBinding | "@" "tactic" Visibility? FunDecl
                 | "@" "intrinsic" "(" StringLiteral ")" Visibility? FunDecl
                 | QuotientPrimitive
                 | CoercionAnnotation "public" ExtensionVal
                 | Visibility? (TypeAlias | TopVal | FunDecl | ClassDecl | InductiveDecl
                             | InterfaceDecl | ObjectDecl | ProofDecl | RuleGroup | AxiomDecl)
 MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
+MutualInductives ::= "mutual" "{" MutualFamily MutualFamily+ "}"
+MutualFamily  ::= Visibility? "inductive" "class" Ident TypeParams? (":" Type)? "{" InductiveCase* "}" ";"?
 Visibility    ::= "public" | "internal" | "private"
 TypeAlias     ::= "type" Ident Params? "=" Type
 QuotientPrimitive ::= "@" "primitive" "(" "\"quotient\"" ")"

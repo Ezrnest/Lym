@@ -257,13 +257,18 @@ class LymKernel private constructor(
     fun typeQueries(): CoreTypeQueries = CoreTypeQueries(this)
 
     /** A well-formed family signature is available for queries before its constructors are checked. */
-    fun constructorTypeQueries(name: LName, type: LymTerm, universes: List<Int>): CoreTypeQueries {
-        if (environment.lookup(name) != null) throw CoreKernelException("declaration '$name' already exists")
-        val signature = checkedDeclaration(name, type, universeParameters = universes,
-            origin = LDeclarationOrigin.KERNEL_GENERATED)
-        backcheckGeneratedDeclarationType(signature)
+    fun constructorTypeQueries(name: LName, type: LymTerm, universes: List<Int>): CoreTypeQueries =
+        constructorTypeQueries(UncheckedInductiveBlock(listOf(UncheckedInductive(name, type, emptyList(), universes))))
+
+    fun constructorTypeQueries(families: UncheckedInductiveBlock): CoreTypeQueries {
+        val signatures = families.familyDeclarations(LDeclarationOrigin.KERNEL_GENERATED)
+        if (signatures.size != families.inductives.size) throw CoreKernelException("duplicate constructor family signature")
+        for ((name, signature) in signatures) {
+            if (environment.lookup(name) != null) throw CoreKernelException("declaration '$name' already exists")
+            backcheckGeneratedDeclarationType(signature)
+        }
         val queries = copy()
-        queries.provisionalDeclarations = mapOf(name to signature)
+        queries.provisionalDeclarations = signatures
         return queries.typeQueries()
     }
 

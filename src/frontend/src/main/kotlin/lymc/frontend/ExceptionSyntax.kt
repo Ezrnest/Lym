@@ -21,6 +21,7 @@ internal fun Decl.usesExceptionSupport(): Boolean = when (this) {
     is InductiveClassDecl -> typeParams.useSupport() || sort?.usesSupport() == true || constructors.any {
         it.typeParams.useSupport() || it.fields.useSupport() || it.returnType.usesSupport()
     }
+    is MutualInductiveDecl -> families.any { it.usesExceptionSupport() }
     is ClassDecl -> typeParams.useSupport() || constructorParams.useSupport() ||
         parent?.let { it.type.usesSupport() || it.arguments.any { arg -> arg.usesSupport() } } == true ||
         interfaces.any { it.usesSupport() } || members.any {

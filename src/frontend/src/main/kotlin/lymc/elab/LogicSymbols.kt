@@ -138,6 +138,16 @@ fun logicSymbolsByDeclaration(programs: List<Program>): Map<Program, List<List<L
 }
 
 fun logicSymbols(program: Program, decl: Decl): List<LogicSymbol> {
+    if (decl is MutualInductiveDecl) {
+        val recursorVisibility = decl.families.minOf { family ->
+            family.constructors.minOfOrNull { it.visibilityIn(family) } ?: family.visibility
+        }
+        return decl.families.flatMap { logicSymbols(program, it, recursorVisibility) }
+    }
+    return logicSymbols(program, decl, null)
+}
+
+private fun logicSymbols(program: Program, decl: Decl, groupVisibility: Visibility?): List<LogicSymbol> {
     val spelling = when (decl) {
         is ProofDecl -> decl.name
         is AxiomDecl -> decl.name
@@ -222,7 +232,7 @@ fun logicSymbols(program: Program, decl: Decl): List<LogicSymbol> {
         }
         if (decl is InductiveClassDecl) {
             val parameters = decl.inferredParameterCount()
-            val record = decl.recordConstructor(program.packageName)
+            val record = if (groupVisibility == null) decl.recordConstructor(program.packageName) else null
             for (field in record?.fields.orEmpty()) {
                 add(LogicSymbol("$spelling.${field.name}", name.child(field.name), field.fieldVisibilityIn(decl), parameters,
                     recordProjectionOf = name))
@@ -233,7 +243,7 @@ fun logicSymbols(program: Program, decl: Decl): List<LogicSymbol> {
                 add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), parameters + ctor.typeParams.size,
                     parameterNames = labels))
             }
-            val recursorVisibility = minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
+            val recursorVisibility = groupVisibility ?: minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
                 record?.fields?.minOfOrNull { it.fieldVisibilityIn(decl) } ?: visibility)
             add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
         }

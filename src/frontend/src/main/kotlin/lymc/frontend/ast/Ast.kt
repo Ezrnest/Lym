@@ -248,6 +248,8 @@ data class InductiveClassDecl(
     val visibility: Visibility = Visibility.INTERNAL,
 ) : Decl
 
+data class MutualInductiveDecl(val families: List<InductiveClassDecl>, override val span: SourceSpan) : Decl
+
 data class ClassDecl(
     val name: String,
     val typeParams: List<TypeParam>,
@@ -376,6 +378,7 @@ fun Decl.sourceVisibility(): Visibility? = when (this) {
     is FormalInterfaceDecl -> visibility
     is FormalObjectDecl -> visibility
     is InductiveClassDecl -> visibility
+    is MutualInductiveDecl -> null
     is ClassDecl -> visibility
     is UnsupportedDecl -> null
 }
@@ -389,6 +392,7 @@ internal fun Decl.sourceDeclarationName(): String? = when (this) {
     is QuotientDecl -> name
     is RuleGroupDecl -> name
     is InductiveClassDecl -> name
+    is MutualInductiveDecl -> null
     is ClassDecl -> name
     is FormalInterfaceDecl -> name
     is FormalObjectDecl -> name

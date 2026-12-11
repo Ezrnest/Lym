@@ -279,7 +279,7 @@ internal class LogicTerms(
     private val ghostParametersOf: (LName) -> Set<Int>,
     private val isNominalClass: (LName) -> Boolean,
     private val defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
-    private val provisional: LymTerm.Const? = null,
+    private val provisional: Map<LName, LymTerm.Const> = emptyMap(),
     private val pureNominalMember: (LName, String) -> PureNominalMember? = { _, _ -> null },
     private val nominalStableField: (CoreContext, LymTerm, String) -> NominalStableFieldOperand? = { _, _, _ -> null },
     private val nominalUpcast: (CoreContext, LymTerm, LymTerm) -> NominalUpcast? = { _, _, _ -> null },
@@ -509,7 +509,7 @@ internal class LogicTerms(
             (argument is Expr.Name || qualifiedField(spelling, scope, argument.span))) {
             val target = resolve(spelling, argument.span)
             val global = checkedAccessor(target)?.accessor ?: target
-            if (global != totalDefinition?.name && global != provisional?.name) {
+            if (global != totalDefinition?.name && global !in provisional) {
                 val declaration = kernel.environment.lookup(global) ?: throw LogicPendingDeclaration(global, argument.span)
                 return RewriteRule(declaration.type, declaration.universeParameters, spelling) { LymTerm.Const(global, it) }
             }
@@ -1477,8 +1477,8 @@ internal class LogicTerms(
             val others = operands.filterIndexed { index, _ -> index != recursion.subjectOperand }
             return applyChecked(kernel, scope.context, recursion.hypothesis(scope, field), others + requirements)
         }
-        val family = provisional
-        if (!postcondition && family != null && family.name == global) {
+        val family = provisional[global]
+        if (!postcondition && family != null) {
             rejectNamedArguments(labels, where)
             rejectUsing(using)
             val ref = if (levels == null) family else LymTerm.Const(global, levels.map(::levelTerm))

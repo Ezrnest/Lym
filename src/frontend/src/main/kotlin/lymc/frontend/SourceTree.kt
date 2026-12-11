@@ -30,8 +30,8 @@ private fun Decl.freeze(): Decl = when (this) {
         members = members.frozen { it.freeze() })
     is FormalObjectDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, targetType = targetType?.freeze(),
         members = members.frozen { it.freeze() })
-    is InductiveClassDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, sort = sort?.freeze(),
-        constructors = constructors.frozen { it.freeze() })
+    is InductiveClassDecl -> freeze()
+    is MutualInductiveDecl -> copy(families = families.frozen { it.freeze() })
     is ClassDecl -> copy(typeParams = typeParams.frozen { it.freeze() },
         constructor = constructor.frozen { it.copy(parameter = it.parameter.freeze()) },
         parent = parent?.let { it.copy(type = it.type.freeze(), arguments = it.arguments.frozen { arg -> arg.freeze() }) },
@@ -76,6 +76,9 @@ private fun FormalMember.freeze(): FormalMember = when (this) {
 private fun FormalProofMember.freeze(): FormalProofMember =
     copy(typeParams = typeParams.frozen { it.freeze() }, params = params.frozen { it.freeze() },
         proposition = proposition.freeze(), proof = proof?.freeze())
+
+private fun InductiveClassDecl.freeze(): InductiveClassDecl = copy(typeParams = typeParams.frozen { it.freeze() },
+    sort = sort?.freeze(), constructors = constructors.frozen { it.freeze() })
 
 private fun InductiveCaseDecl.freeze(): InductiveCaseDecl = copy(
     typeParams = typeParams.frozen { it.freeze() }, fields = fields.frozen { it.freeze() }, returnType = returnType.freeze(),

@@ -80,6 +80,8 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 `case` 声明写短名，类型确定规范名 `Vec.nil` 和 `Vec.cons`。构造表达式使用类型限定名，也可用逐项显式导入取得短名。这条规则适用于同文件、有预期类型及只有一个显式 `case` 的情形。主构造器声明 `inductive class Point(x: Nat, y: Nat)` 提供 `Point(...)`。
 
+顶层 `mutual { ... }` 可以共同声明两个或多个带显式 `case` 的归纳族。各族共享统一参数序列和层级实参，可声明各自的索引。构造器字段可以正向引用同组的归纳族，归纳族的头部须独立定型。每个族的生成消去器接收全组的返回族和构造器分支，并对跨族递归字段提供相应的归纳假设。组内族和构造器均公开时，各族的消去器也可由独立客户导入。 [互归纳源码及跨包核验](../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)
+
 ## 13.6 匹配与结构递归
 
 值与证明的 when/cases/induct 使用同一消去和转换证书。固定、复合或依赖索引需要实际等式，必要时通过 `eqElim` 生成依赖转换。无法解出约束不构成删除分支的理由。

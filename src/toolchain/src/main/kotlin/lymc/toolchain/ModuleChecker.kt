@@ -24,6 +24,7 @@ import lymc.core.CorePositivityException
 import lymc.core.CorePrelude
 import lymc.core.CoreResourceException
 import lymc.core.LName
+import lymc.core.UncheckedInductiveBlock
 import lymc.core.UncheckedRecordClass
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
@@ -1073,6 +1074,9 @@ private fun List<ModuleReplayStep>.sourceMismatch(files: List<ReplayFileScope>, 
         val candidate = step.candidate
         if (symbol.name != candidate.replayName) return "step ${index + 1} expected '${symbol.name}', found '${candidate.replayName}'"
         if (candidate.exported != (symbol.visibility == Visibility.PUBLIC)) return "step ${index + 1} changes the visibility of '${symbol.name}'"
+        if (candidate is DeclarationCandidate.MutualInductives && mutualInductiveSlots(candidate, slot) == null) {
+            return "step ${index + 1} changes the mutual inductive members of '${symbol.name}'"
+        }
         if (!matchesNominalMembers(candidate, slot)) return "step ${index + 1} changes the nominal members of '${symbol.name}'"
     }
     return null
@@ -1267,6 +1271,12 @@ private fun InstallationTransaction.installCandidate(item: DeclarationCandidate,
             }
         }
         is DeclarationCandidate.Inductive -> inductive(item.inductive, item.exported, item.hiddenMembers, item.ghostParameters)
+        is DeclarationCandidate.MutualInductives -> inductives(
+            UncheckedInductiveBlock(item.families.map { it.inductive }),
+            item.families.filter { it.exported }.mapTo(linkedSetOf()) { it.inductive.name },
+            item.families.flatMapTo(linkedSetOf()) { it.hiddenMembers },
+            item.families.flatMap { it.ghostParameters.entries }.associate { it.key to it.value },
+        )
         is DeclarationCandidate.NominalClass -> {
             check(item.members.isEmpty()) { "nominal members require grouped installation or proof replay" }
             nominalClass(item.name, item.recipe, item.exported)

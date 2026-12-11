@@ -11,6 +11,7 @@ import lymc.core.CoreRecursorMotivePolicy
 import lymc.core.CoreTransparency
 import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
+import lymc.core.LInductiveClass
 import lymc.core.LName
 import lymc.core.LRecordClass
 import lymc.core.LymEnvironment
@@ -4770,20 +4771,36 @@ class InstallationTransaction internal constructor(
         exported: Boolean = true,
         hiddenMembers: Set<LName> = emptySet(),
         ghostParameters: Map<LName, Set<Int>> = emptyMap(),
+    ): Unit = inductives(UncheckedInductiveBlock(listOf(inductive)),
+        if (exported) setOf(inductive.name) else emptySet(), hiddenMembers, ghostParameters)
+
+    fun inductives(
+        block: UncheckedInductiveBlock,
+        exportedFamilies: Set<LName>,
+        hiddenMembers: Set<LName>,
+        ghostParameters: Map<LName, Set<Int>>,
     ): Unit = submit {
-        checkReferences(inductive.type)
-        for (constructor in inductive.constructors) checkReferences(constructor.type)
-        kernel.checkInductiveBlock(UncheckedInductiveBlock(listOf(inductive)), checkpoint)
-        val family = checkNotNull(kernel.environment.lookupInductive(inductive.name))
-        val cases = family.recursor.constructorCases.associateBy { it.constructorName }
+        for (inductive in block.inductives) {
+            checkReferences(inductive.type)
+            for (constructor in inductive.constructors) checkReferences(constructor.type)
+        }
+        kernel.checkInductiveBlock(block, checkpoint)
+        val families = block.inductives.associate { it.name to checkNotNull(kernel.environment.lookupInductive(it.name)) }
+        val cases = families.values.first().recursor.constructorCases.associateBy { it.constructorName }
         for ((constructor, declaredPositions) in ghostParameters) {
             val case = cases[constructor] ?: throw CoreKernelException("ghost fields of unknown constructor '$constructor'")
             val positions = java.util.Set.copyOf(declaredPositions)
-            if (positions.any { it !in family.parameterCount until family.parameterCount + case.fieldCount }) {
+            val parameterCount = families.getValue(case.inductiveName).parameterCount
+            if (positions.any { it !in parameterCount until parameterCount + case.fieldCount }) {
                 throw CoreKernelException("ghost field position outside the checked constructor '$constructor'")
             }
             if (positions.isNotEmpty()) this.ghostParameters[constructor] = positions
         }
+        val exportRecursors = exportedFamilies.containsAll(families.keys) && hiddenMembers.isEmpty()
+        for (family in families.values) registerInductive(family, family.name in exportedFamilies, exportRecursors, hiddenMembers)
+    }
+
+    private fun registerInductive(family: LInductiveClass, exported: Boolean, exportRecursor: Boolean, hiddenMembers: Set<LName>) {
         recordName(family.name, exported)
         for (constructor in family.constructors) recordName(constructor.name, exported && constructor.name !in hiddenMembers)
         if (family is LRecordClass) {
@@ -4794,7 +4811,7 @@ class InstallationTransaction internal constructor(
                 equations.add(accessor.accessor)
             }
         }
-        recordName(family.recursor.recursorName, exported && hiddenMembers.isEmpty())
+        recordName(family.recursor.recursorName, exportRecursor)
     }
 
     /** A class owns a single source binding. The generated Core layout is part of that installation. */
