@@ -45,8 +45,8 @@ public import lym.math.nat.*
 
 | 可见性 | 范围 |
 | --- | --- |
-| `private` | 当前源文件 |
-| `internal` | 当前 package |
+| `private` | 声明所在的源文件 |
+| `internal` | 声明所属的包 |
 | `public` | 可显式导入，也可由 public import 重导出 |
 
 proof block、函数局部和模式分支中的名字具有词法作用域，不使用额外 local 修饰符。普通顶层声明默认 `internal`，`theorem` 默认 `public`。文件内的辅助定理可以写 `private theorem`。

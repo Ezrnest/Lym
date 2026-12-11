@@ -6,4 +6,4 @@
 
 异质依赖同余保留载体和项之间各自的等式前提。参数交换保留独立层级与依赖顺序；不能用同类型的较弱结论替代原性质。
 
-依赖消去和局部上下文的当前边界见 [构造器索引](../implementation/dependent-constructor-indices.md) 与 [局部上下文](../implementation/recursor-local-context.md)。这些回归不构成 Kotlin 实现的形式化验证。
+依赖消去与局部假设的规则见[构造器索引](../implementation/dependent-constructor-indices.md)和[局部上下文](../implementation/recursor-local-context.md)。

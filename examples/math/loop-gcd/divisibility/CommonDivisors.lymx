@@ -1,0 +1,179 @@
+package divisibility
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.*
+import lym.math.nat.*
+
+// Divisibility laws for the loop invariant, adapted from LymStdlib.
+
+public inductive class Divides<divisor: Nat, target: Nat>(
+    factor: Nat,
+    evidence: target == times(divisor, factor)
+) : Prop
+
+private theorem timesOneRightSymm(value: Nat): value == times(value, Succ(Zero)) by proof {
+    @induct(value) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewriteBack(ih)
+            @exact(refl)
+        }
+    }
+}
+
+private theorem dividesRefl(value: Nat): Divides<value, value> by proof {
+    @exact(Divides<value, value>(Succ(Zero), timesOneRightSymm(value)))
+}
+
+private theorem dividesZero(divisor: Nat): Divides<divisor, Zero> by proof {
+    @exact(Divides<divisor, Zero>(Zero, eqSym(times(divisor, Zero), Zero, timesZeroRight(divisor))))
+}
+
+private theorem dividesAdd(divisor: Nat, left: Nat, right: Nat,
+    leftDivides: Divides<divisor, left>, rightDivides: Divides<divisor, right>):
+    Divides<divisor, plus(left, right)> by proof {
+    @destruct(leftDivides, Divides(leftFactor, leftEq))
+    @destruct(rightDivides, Divides(rightFactor, rightEq))
+    @have(sumEq, plus(left, right) == times(divisor, plus(leftFactor, rightFactor))) {
+        @rewrite(leftEq) @rewrite(rightEq) @rewrite(timesPlusRight(divisor, leftFactor, rightFactor))
+        @exact(refl)
+    }
+    @exact(Divides<divisor, plus(left, right)>(plus(leftFactor, rightFactor), sumEq))
+}
+
+private theorem plusRightZeroFromSumZero(left: Nat):
+    (right: Nat) -> plus(left, right) == Zero -> right == Zero by proof {
+    when (left) {
+        case Zero => { @intro(right) @intro(same) @exact(same) }
+        case Succ(previous) => { @intro(right) @intro(impossible) when (impossible) {} }
+    }
+}
+
+private theorem dividesFromFactorSum(divisor: Nat, prefixFactor: Nat):
+    (sumFactor: Nat) -> (rest: Nat) ->
+    plus(times(divisor, prefixFactor), rest) == times(divisor, sumFactor) -> Divides<divisor, rest> by proof {
+    @induct(prefixFactor) {
+        case Zero => {
+            @intro(sumFactor) @intro(rest) @intro(same)
+            @have(restEq, rest == times(divisor, sumFactor)) {
+                @rewriteBack(same) @rewrite(timesZeroRight(divisor)) @exact(refl)
+            }
+            @exact(Divides<divisor, rest>(sumFactor, restEq))
+        }
+        case Succ(previous) with ih => {
+            @intro(sumFactor)
+            when (sumFactor) {
+                case Zero => {
+                    @intro(rest) @intro(same)
+                    @have(sumZero, plus(times(divisor, Succ(previous)), rest) == Zero) {
+                        @rewrite(same) @exact(timesZeroRight(divisor))
+                    }
+                    @have(restZero, rest == Zero) {
+                        @exact(plusRightZeroFromSumZero(times(divisor, Succ(previous)), rest, sumZero))
+                    }
+                    @rewrite(restZero) @exact(dividesZero(divisor))
+                }
+                case Succ(sumPrevious) => {
+                    @intro(rest) @intro(same)
+                    @have(shared, plus(divisor, plus(times(divisor, previous), rest)) ==
+                        plus(divisor, times(divisor, sumPrevious))) {
+                        @rewriteBack(plusAssoc(divisor, times(divisor, previous), rest))
+                        @rewriteBack(timesSuccRight(divisor, previous))
+                        @rewriteBack(timesSuccRight(divisor, sumPrevious))
+                        @exact(same)
+                    }
+                    @exact(ih(sumPrevious, rest, plusCancelPrefix(divisor, plus(times(divisor, previous), rest),
+                        times(divisor, sumPrevious), shared)))
+                }
+            }
+        }
+    }
+}
+
+private theorem dividesAddCancelLeft(divisor: Nat, prefix: Nat, rest: Nat,
+    prefixDivides: Divides<divisor, prefix>, sumDivides: Divides<divisor, plus(prefix, rest)>):
+    Divides<divisor, rest> by proof {
+    @destruct(prefixDivides, Divides(prefixFactor, prefixEq))
+    @destruct(sumDivides, Divides(sumFactor, sumEq))
+    @have(same, plus(times(divisor, prefixFactor), rest) == times(divisor, sumFactor)) {
+        @rewriteBack(prefixEq) @exact(sumEq)
+    }
+    @exact(dividesFromFactorSum(divisor, prefixFactor, sumFactor, rest, same))
+}
+
+private theorem dividesTimesRight(divisor: Nat, value: Nat, dividesValue: Divides<divisor, value>, factor: Nat):
+    Divides<divisor, times(value, factor)> by proof {
+    @induct(factor) {
+        case Zero => { @rewrite(timesZeroRight(value)) @exact(dividesZero(divisor)) }
+        case Succ(previous) with ih => {
+            @rewrite(timesSuccRight(value, previous))
+            @exact(dividesAdd(divisor, value, times(value, previous), dividesValue, ih))
+        }
+    }
+}
+
+public type CommonDivisor(divisor: Nat, left: Nat, right: Nat) =
+    And<Divides<divisor, left>, Divides<divisor, right>>
+
+public type SameCommonDivisors(left: Nat, right: Nat, currentLeft: Nat, currentRight: Nat) =
+    (divisor: Nat) -> Iff<CommonDivisor<divisor, left, right>, CommonDivisor<divisor, currentLeft, currentRight>>
+
+public theorem sameCommonDivisorsRefl(left: Nat, right: Nat): SameCommonDivisors<left, right, left, right> by proof {
+    @intro(divisor)
+    @exact(iffRefl(CommonDivisor(divisor, left, right)))
+}
+
+public theorem sameCommonDivisorsTrans(a: Nat, b: Nat, x: Nat, y: Nat, u: Nat, v: Nat,
+    first: SameCommonDivisors<a, b, x, y>, second: SameCommonDivisors<x, y, u, v>):
+    SameCommonDivisors<a, b, u, v> by proof {
+    @intro(divisor)
+    @destruct(first(divisor), And(firstForward, firstBackward))
+    @destruct(second(divisor), And(secondForward, secondBackward))
+    @exact(And(
+        { common: CommonDivisor<divisor, a, b> -> secondForward(firstForward(common)) },
+        { common: CommonDivisor<divisor, u, v> -> firstBackward(secondBackward(common)) }))
+}
+
+public theorem euclidCommonDivisors(a: Nat, b: Nat, q: Nat, r: Nat,
+    equation: a == plus(times(b, q), r)): SameCommonDivisors<a, b, b, r> by proof {
+    @intro(divisor)
+    @have(forward, CommonDivisor<divisor, a, b> -> CommonDivisor<divisor, b, r>) {
+        @intro(And(dividesA, dividesB))
+        @have(dividesProduct, Divides<divisor, times(b, q)>) {
+            @exact(dividesTimesRight(divisor, b, dividesB, q))
+        }
+        @have(dividesSum, Divides<divisor, plus(times(b, q), r)>) {
+            @rewriteBack(equation) @exact(dividesA)
+        }
+        @exact(And(dividesB, dividesAddCancelLeft(divisor, times(b, q), r, dividesProduct, dividesSum)))
+    }
+    @have(backward, CommonDivisor<divisor, b, r> -> CommonDivisor<divisor, a, b>) {
+        @intro(And(dividesB, dividesR))
+        @have(dividesA, Divides<divisor, a>) {
+            @rewrite(equation)
+            @exact(dividesAdd(divisor, times(b, q), r, dividesTimesRight(divisor, b, dividesB, q), dividesR))
+        }
+        @exact(And(dividesA, dividesB))
+    }
+    @exact(And(forward, backward))
+}
+
+public type IsGcd(gcd: Nat, left: Nat, right: Nat) =
+    And<CommonDivisor<gcd, left, right>, (divisor: Nat) -> CommonDivisor<divisor, left, right> -> Divides<divisor, gcd>>
+
+public theorem gcdFromCommonDivisorsZero(a: Nat, b: Nat, g: Nat, same: SameCommonDivisors<a, b, g, Zero>):
+    IsGcd<g, a, b> by proof {
+    @destruct(same(g), And(toExit, toOriginal))
+    @have(common, CommonDivisor<g, a, b>) {
+        @exact(toOriginal(And(dividesRefl(g), dividesZero(g))))
+    }
+    @have(greatest, (divisor: Nat) -> CommonDivisor<divisor, a, b> -> Divides<divisor, g>) {
+        @intro(divisor) @intro(original)
+        @destruct(same(divisor), And(forward, backward))
+        @destruct(forward(original), And(dividesGcd, dividesAtZero))
+        @exact(dividesGcd)
+    }
+    @exact(And(common, greatest))
+}

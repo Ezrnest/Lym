@@ -1,6 +1,6 @@
 # 数系
 
-## 当前自然数
+## 自然数
 
 `Nat`、`Zero` 和 `Succ` 是通过普通归纳检查建立的基础数据。`plus`、`times`、`minus`、`natEqual` 和 `natLeBool` 在具体操作数上使用登记的运算规则，含变量时展开已检查的参考定义。注册绑定实际声明身份，顺序、整除、阶乘和质数的数学性质通过普通证明核验。 [内核规则](../kernel-rule-spec.md#3-conversion-and-assignability)
 
@@ -54,9 +54,9 @@
 
 对带明确范围前提的 `SignedWord` 运算，程序可用范围定理证明实际 `Result` 成功，再证明匹配并传播该结果的函数为 `#nothrow`。
 
-`wordMulWide` 以输入宽度的两倍表示乘积。它先去掉两边幅值的前导零，再在从低位到高位的位列表上计算。每轮将上一轮的积左移一位，并在当前乘数位为一时加上被乘数的幅值。列表保留全部进位，完成后才补齐到双宽位向量，并检查输出符号位的容量。若任一操作数为零，直接返回双宽零。`wordMulWideSame` 证明含零值短路的实现与通用位列表实现返回相同的 `Result`。负值编码保留从最低位到第一位一的各位，并取反更高位。该过程已证明与取反加一的进位电路等价。 [乘法定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/multiplication/Basic.lymx)
+`wordMulWide` 以输入宽度的两倍表示乘积。它先去掉两边幅值的前导零，再在从低位到高位的位列表上计算。每轮将上一轮的积左移一位，并在当前乘数位为一时加上被乘数的幅值。列表保留全部进位，完成后才补齐到双宽位向量，并检查输出符号位的容量。若任一操作数为零，直接返回双宽零。`wordMulWideSame` 证明含零值短路的实现与通用位列表实现返回相同的 `Result`。负值编码保留从最低位到第一位一的各位，并取反更高位。这个过程等价于取反加一的进位电路。 [乘法定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/multiplication/Basic.lymx)
 
-`wordListMultiplyExact` 证明位列表的无符号值等于输入幅值的自然数乘积。`wordPadBitsExact` 证明当该值小于输出位权时，补位必成功且保持数值。`intMulDifferences` 给出整数乘法对自然数差表示的一致性。原有定宽向量算法及其逐行和完整乘积证明保留用于对照。 位列表规格（LymStdlib 的 `lym/math/int/word/bits/spec/Basic.lymx`） · 补位规格（LymStdlib 的 `lym/math/int/word/bits/spec/Width.lymx`） · 向量算法规格（LymStdlib 的 `lym/math/int/word/spec/multiplication/reference/Arithmetic.lymx`） · [整数乘积](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/product/Basic.lymx)
+`wordListMultiplyExact` 证明位列表的无符号值等于输入幅值的自然数乘积。`wordPadBitsExact` 证明当该值小于输出位权时，补位必成功且保持数值。`intMulDifferences` 给出整数乘法对自然数差表示的一致性。 位列表规格（LymStdlib 的 `lym/math/int/word/bits/spec/Basic.lymx`） · 补位规格（LymStdlib 的 `lym/math/int/word/bits/spec/Width.lymx`） · [整数乘积](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/product/Basic.lymx)
 
 `wordMulWideExact`（LymStdlib 的 `lym/math/int/word/spec/multiplication/WordZeroMultiplication.lymx`） 证明双宽乘法在任意输入位宽上都返回成功，且结果按 `wordInteger` 解释等于数学整数乘积。`wordMulCheckedExact`（LymStdlib 的 `lym/math/int/word/spec/product/Basic.lymx`） 将双宽定理与成功缩窄保持整数值的定理组合，证明定宽乘法成功时返回精确乘积。数学规格使用紧凑的自然数和整数。 [定宽乘法示例](../../tests/fixtures/language/checked-fixed-multiplication.lym)
 
@@ -95,9 +95,3 @@
 `float64TruncateToInt` 对有限值向零取整，并返回是否精确。它将正零和负零都转换成整数零，分别报告 NaN 与带符号无穷。`float64ToIntExact` 要求没有小数部分，遇到小数时返回含截断值的错误。`float64ToNatExact` 再拒绝负整数。目标为任意精度整数，有限结果可超过 64 位。数值转换共用 binary64 舍入与商余计算。 [转换源码](../../prelude/lym/core/Float64Conversions.lymx) [JLS §5.1.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.3)
 
 源码用 `float64FromDecimal(negative, coefficient, exponent)` 构造十进制常量。它直接舍入该符号下的精确值 `coefficient × 10^exponent`。系数范围为 `0 <= coefficient < 10^768`，超出范围返回 `coefficientTooWide`。指数为任意 `Int`。非零值舍入为无穷或零时分别返回带符号的 `overflow` 或 `underflow`。非零次正规数正常返回，零系数按所给符号生成零。举例来说，负的 0.00125 写作 `float64FromDecimal(true, 125, -5)`。 [字面量语法](../language-reference/03-lexical-conventions.md#binary64-常量) · [JLS §3.10.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.2)
-
-## 后续数系
-
-有理数需要精确相等、规范化或 setoid 表示，以及运算封闭性与相应证明。实数需要明确选择 Cauchy、Dedekind 或其他构造，并证明其完备性、嵌入及序/拓扑性质。
-
-这些方向没有由空目录或占位接口宣布完成。若依赖选择、经典原则或商类型，必须有显式信任与计算边界，见 [逻辑公理](logic-axioms.md)。

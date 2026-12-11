@@ -8,12 +8,12 @@ Run from the repository root using the `$lymc` and `$lym` variables from the ins
 
 Choose a project directory and run target from the table.
 
-| Example | Project directory | Run target |
-| --- | --- | --- |
-| [Exceptional transactions](transactions/lym.project) | `transactions` | `outcomes` or `admissions` |
-| [Generic container](containers/lym.project) | `containers` | `container` |
-| [Doubly linked circular list](ring/lym.project) | `ring` | `ring` |
-| [Bound virtual method with a precondition](bound-slot/lym.project) | `bound-slot` | `guarded` or `slots` |
+| Example | Project directory | Run target | Purpose |
+| --- | --- | --- | --- |
+| [Exceptional transactions](transactions/lym.project) | `transactions` | `outcomes` or `admissions` | Checks transfer admission and observes account balances after success, an exception after debit, and explicit rollback. |
+| [Generic container](containers/lym.project) | `containers` | `container` | Uses the container specification and proofs supplied by a policy to check the values written and read back. |
+| [Doubly linked circular list](ring/lym.project) | `ring` | `ring` | Inserts a node, proving that the list remains circular and the spare field keeps its original value. |
+| [Bound virtual method with a precondition](bound-slot/lym.project) | `bound-slot` | `guarded` or `slots` | Binds a virtual method through a parent type and uses the actual receiver's contract to check the result and modification range. |
 
 ```sh
 project=examples/program-contracts/transactions
@@ -28,13 +28,15 @@ out=$(mktemp -d)
 
 Use the same commands with the corresponding project and target.
 
-| Example | Project directory | Run target |
-| --- | --- | --- |
-| [Universe-polymorphic factory](universe-factory/lym.project) | `universe-factory` | `compare` |
-| [Dependent reply](ranked-reply/lym.project) | `ranked-reply` | `sample` |
-| [Dependent generator stored in a field](dependent-generator/lym.project) | `dependent-generator` | `sample` |
+| Example | Project directory | Run target | Purpose |
+| --- | --- | --- | --- |
+| [Universe-polymorphic factory](universe-factory/lym.project) | `universe-factory` | `compare` | Uses one generic factory at two universe levels and calls each closure to recover its captured value. |
+| [Dependent reply](ranked-reply/lym.project) | `ranked-reply` | `sample` | Calls a closure with captured data and proves that the reply contains the request number passed to that call. |
+| [Dependent generator stored in a field](dependent-generator/lym.project) | `dependent-generator` | `sample` | Reads a closure from a field and returns a recursively generated vector of input length `n` together with the call count. |
 
 ## Third-party proofs about a published worker
+
+A third party proves theorems about a published program. The client combines those theorems to check record and clear operations on the same receiver.
 
 To check and run the client, use the interfaces published by the [program provider](user-proofs/provider) and [proof author](user-proofs/proof-author). Set `ACT_INTERFACE` and `LAWS_INTERFACE` to the interface paths and the corresponding `_SHA256` variables to the published digests. Running the client also requires the provider's `ACT_JVM` and `ACT_JVM_SHA256`. [Library publishing guide](../../doc/implementation/kotlin-library.md#分别发布接口与实现)
 
@@ -53,6 +55,8 @@ out=$(mktemp -d)
 ```
 
 ## In-place quicksort with contracts
+
+Sorts a window of a mutable array in place. Swap, partition, and recursion contracts establish order and preserve element multiplicities. The example observes sentinel values outside the window through an array alias.
 
 ```sh
 project=examples/program-contracts/quicksort

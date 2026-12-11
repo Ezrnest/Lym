@@ -1,6 +1,6 @@
 # 条件证据与安全索引
 
-`lym.logic.decidable` 提供一般 Sort 上的 `ite` / `dite`。可执行分支接收显式决定证据；依赖版本把当前条件的证明交给分支。分支类型和实际返回内容均须通过核心检查。
+`lym.logic.decidable` 提供一般 Sort 上的 `ite` / `dite`。两者使用显式判定证据。`dite` 还把所选分支的条件证明传给该分支。分支类型和实际返回内容均须通过核心检查。
 
 ## 标准索引接口
 
@@ -16,7 +16,7 @@
 
 调用可使用已有前提、`if` 分支或遍历提供的事实，也可写 `xs.get(i) using (valid = h)` 显式传证。普通 `.lym` 缺少静态证据时执行边界检查。`[]=` 用于提供 `set` 的容器。不可变列表的单点更新返回新列表。 [调用前提](../language-reference/10-contracts.md#101-requires) · [单点替换](#已知下标的单点替换)
 
-当前数组索引提供带前提的 `get(i)` 和返回 `Option` 的 `getOrNone(i)`。
+数组提供带前提的 `get(i)` 和返回 `Option` 的 `getOrNone(i)`。
 
 例如，下面的 `.lymx` 函数从分支取得 `List.get` 的证据。
 
@@ -28,7 +28,7 @@ public fun read(xs: List<Bool>, i: Size): Option<Bool> =
     if (listInBounds(xs, i.toNat)) Option.some<Bool>(xs[i]) else Option.none<Bool>
 ```
 
-`xs.getOrNone(i)` 命中时返回 `Option.some`，越界时返回 `Option.none`。列表实现每遇到一个非空结点就检查当前下标，命中时返回当前元素，继续时同一次递归消耗一个结点和一个下标单位，到达空列表时返回 `none`。`listGetOrNoneSomeIff` 和 `listGetOrNoneNoneIff` 继续用 `Nat` 表达 `listAtValue` 与越界的规格。
+`xs.getOrNone(i)` 命中时返回 `Option.some`，越界时返回 `Option.none`。列表实现每遇到一个非空结点就检查当前下标，命中时返回当前元素，继续时同一次递归消耗一个结点和一个下标单位，到达空列表时返回 `none`。`listGetOrNoneSomeIff` 和 `listGetOrNoneNoneIff` 用 `Nat` 表达 `listAtValue` 与越界的规格。
 
 需要默认值时可写 `xs.getOrNone(i).getOrElse { _ -> default }`。`getOrElse` 接收 `Unit -> A`，只在 `Option.none` 上以 `unit` 调用一次回调。`Option.some` 直接返回已有元素。
 

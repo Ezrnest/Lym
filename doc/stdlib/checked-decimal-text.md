@@ -20,12 +20,12 @@ Lym 仓库中的十进制示例以 `ParseFailure` 表达失败，覆盖前导零
 
 `lym.text.decimal.scanAsciiDecimalPrefix` 使用 `charDecimalDigit` 实例化同一份扫描实现，从 UTF-16 码元序列的开头读取连续 ASCII 数字。`Option.some` 保存至少一位数字和原余串。通用定理证明数字编码与余串连接后等于输入，余串为空或以非 ASCII 数字开头，并证明每个满足这些条件的非空前缀都能被扫描得到。`Option.none` 恰好表示空输入或首码元无 ASCII 数字编码。
 
-`decimalTokenPrefixValue` 使用已有 `decimalValue` 解释位值。扫描只构造数字序列，不受字长限制。普通 `Nat` 的位值解释适合规格和小规模执行。编译器 lexer 暂未调用该组件，源码数字的 Unicode 兼容规则由接入阶段明确。
+`decimalTokenPrefixValue` 使用 `decimalValue` 解释位值。扫描只构造数字序列，不受字长限制。普通 `Nat` 的位值解释适合规格和小规模执行。该接口扫描库中的 ASCII 十进制文本。源码字面量遵循[十进制整数的词法规则](../language-reference/03-lexical-conventions.md#十进制整数-token)。
 
 `scanAsciiDecimalPrefixLookahead` 证明余串在词法边界截到至多一个码元后，扫描仍返回同一数字序列和截短后的余串。源码调用者可用它证明截短扫描窗口时的结果关系。
 
 ## 十进制数字的二进制幅值
 
-`lym.text.decimal.bits.decimalBits` 将高位在前的 `List<DecimalDigit>` 转换为低位在前的 `List<Bool>`。空序列表示零，输入可含前导零。按高位到低位累积十进制数值。每处理一位数字，就遍历当前二进制幅值一次，用 0 到 9 的进位完成乘十并加上该位。`decimalBitsValue` 对任意数字序列证明输出的二进制位值等于既有的 `decimalValue`。其中 `Nat` 只用于规格和证明，取值的可执行定义用二进制列表表示幅值。
+`lym.text.decimal.bits.decimalBits` 将高位在前的 `List<DecimalDigit>` 转换为低位在前的 `List<Bool>`。空序列表示零，输入可含前导零。按高位到低位累积十进制数值。每处理一位数字，就遍历当前二进制幅值一次，用 0 到 9 的进位完成乘十并加上该位。`decimalBitsValue` 对任意数字序列证明输出的二进制位值等于 `decimalValue` 给出的数值。其中 `Nat` 只用于规格和证明，取值的可执行定义用二进制列表表示幅值。
 
 `lym.text.decimal.token.scanDecimalTokenBits` 将参数化的扫描器与二进制取值组合。成功时返回幅值、已消费的码元数和原余串，`scanDecimalTokenBitsSound` 将它们与同一个词法前缀关联起来。它也证明空结果只发生在没有非空数字前缀时。

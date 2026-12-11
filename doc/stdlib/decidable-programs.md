@@ -1,6 +1,6 @@
 # 带证明的判定与有限量词
 
-显式命题判定接到实际计算：判定函数返回肯定证明或否定证明，程序再从判定结果读取布尔值。列表的存在、全称和唯一存在判定均使用普通结构递归；没有新增公理、kernel 规则或全局 instance search。
+显式命题判定接到实际计算：判定函数返回肯定证明或否定证明，程序再从判定结果读取布尔值。列表的存在、全称和唯一存在判定均使用普通结构递归。
 
 ## 显式判定接口
 
@@ -38,9 +38,9 @@ ListAll<A, xs, P> = (item: A) -> listMember(xs, item) -> P(item)
 ListUnique<A, xs, P> = ExistsUnique<A, { item: A -> And<listMember(xs, item), P(item)> }>
 ```
 
-`listDecideAny` 和 `listDecideAll` 接受 `DecidablePred`；空列表分别返回否定和肯定。12 个定理覆盖空列表、头尾构造/消去及布尔结果与规格的等价。证明里的嵌套 `Exists(item, And(member, property))` 保留依赖字段类型，后续可以继续用 `when (member)` 分情况。
+`listDecideAny` 和 `listDecideAll` 接受 `DecidablePred`；空列表分别返回否定和肯定。对应定理覆盖空列表、头尾构造/消去及布尔结果与规格的等价。证明里的嵌套 `Exists(item, And(member, property))` 保留依赖字段类型，后续可以继续用 `when (member)` 分情况。
 
-`collections/decidable/Unique.lym` 的 `listDecideUnique` 还接受 `DecidableEq`。头元素不满足性质时递归检查尾部；头元素满足时，检查尾部每个满足性质的值是否等于头元素。5 个定理覆盖空列表、两种 cons 情况，以及肯定和否定结果的完整规格。
+`collections/decidable/Unique.lym` 的 `listDecideUnique` 还接受 `DecidableEq`。头元素不满足性质时递归检查尾部；头元素满足时，检查尾部每个满足性质的值是否等于头元素。对应定理覆盖空列表、两种 cons 情况，以及肯定和否定结果的完整规格。
 
 唯一性针对**值**，不是出现次数。因此 `[0,2,2]` 恰有一个非零值，`[0,2,3]` 有两个，空列表和全零列表均没有。接口使用显式判定参数，不引入 choice。唯一性与计算边界见 [唯一存在性](unique-existence.md)。
 

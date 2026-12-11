@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Lym 工具链随附基础数据、逻辑和语法支撑的 Prelude 源码。检查器核验构造性 Prelude，并按源码显式导入签发对应的受信模块。计算库、领域定理和应用示例位于独立的 LymStdlib 仓库。 [Prelude 源码](../../prelude/lym) · [边界与依赖](organization.md) · [受信模块](logic-axioms.md)
+Lym 工具链随附基础数据、逻辑和语法支撑的 Prelude 源码。检查器核验构造性 Prelude，并按源码显式导入签发对应的受信模块。计算库和领域定理位于独立的 LymStdlib 仓库。 [Prelude 源码](../../prelude/lym) · [边界与依赖](organization.md) · [受信模块](logic-axioms.md)
 
 ## 扩展库
 
@@ -10,7 +10,7 @@ LymStdlib 源码发行包包括 `lym-stdlib.properties` 与 `stdlib/lym` 源码�
 
 后文标注为 LymStdlib 的路径均相对于其 `stdlib/` 目录。Lym 仓库的测试和示例使用基础发行物和仓库内的源码。
 
-源码扩展和普通项目采用相同的证明规则。迁移旧库时，若另一文件的 `refl` 曾靠展开函数体成立，可以改用定义文件公开的定理。需要让使用者按定义计算的数学函数可以声明 `#transparent`。这也适用于默认纯且终止的 `.lymx` 文件。 [公开契约与数学方程](../language-reference/04-source-files-packages.md#43-可见性)
+源码扩展和普通项目采用相同的证明规则。跨文件证明可以引用公开定理。需要在其他文件展开定义的纯全函数须声明 `#transparent`，包括 `.lymx` 文件中的函数。 [公开契约与数学方程](../language-reference/04-source-files-packages.md#43-可见性)
 
 ## 日常程序
 
@@ -32,9 +32,9 @@ LymStdlib 源码发行包包括 `lym-stdlib.properties` 与 `stdlib/lym` 源码�
 - [函数与关系](function-and-relation.md)：函数组合、逆、关系与按键比较的证据。
 - [量词与查找](quantifiers-and-search.md)、[唯一存在性](unique-existence.md)、[有界量词与筛选](bounded-quantifiers-and-filter.md)。
 - [条件与安全索引](conditionals-and-indexing.md)、[Result](result-data.md)、[插入排序](verified-insertion-sort.md)。
-- [数系](numbers.md)、[代数](algebra.md) 和 [拓扑](topology.md)：已有接口与后续数学方向。
+- [数系](numbers.md)、[代数](algebra.md)和[拓扑与实数的库范围](topology.md)。
 
-数学定义的原前提、公理依赖和可计算性必须明确。外部数学来源可用于语义参考，不以固定行号、声明条数或迁移快照作为当前库契约。
+数学定义的前提、公理依赖和可计算性由其受检声明确定。
 
 ## 组织与检查
 

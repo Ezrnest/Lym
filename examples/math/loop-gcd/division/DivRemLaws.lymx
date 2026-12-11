@@ -1,0 +1,88 @@
+package division
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.DivRem.quotient
+import lym.math.nat.DivRem.remainder
+import lym.math.nat.compare.*
+import lym.math.nat.divrem.*
+import lym.math.nat.order.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// Laws for the Prelude division operation, adapted from LymStdlib.
+private theorem divRemZeroDecomposition(divisor: Nat): Zero == plus(times(divisor, Zero), Zero) by proof {
+    @rewrite(timesZeroRight(divisor))
+    @exact(refl)
+}
+
+private theorem divRemCarryDecomposition(dividend: Nat, divisor: Nat, quotient: Nat, remainder: Nat,
+    split: dividend == plus(times(divisor, quotient), remainder), equal: Succ(remainder) == divisor):
+    Succ(dividend) == plus(times(divisor, Succ(quotient)), Zero) by proof {
+    @rewrite(split)
+    @rewrite(plusZeroRight(times(divisor, Succ(quotient))))
+    @rewrite(timesSuccRight(divisor, quotient))
+    @rewrite(plusComm(divisor, times(divisor, quotient)))
+    @rewriteBack(plusSuccRight(times(divisor, quotient), remainder))
+    @rewrite(equal)
+    @exact(refl)
+}
+
+private theorem divRemIncrementDecomposition(dividend: Nat, divisor: Nat, quotient: Nat, remainder: Nat,
+    split: dividend == plus(times(divisor, quotient), remainder)):
+    Succ(dividend) == plus(times(divisor, quotient), Succ(remainder)) by proof {
+    @rewrite(split)
+    @rewrite(plusSuccRight(times(divisor, quotient), remainder))
+    @exact(refl)
+}
+
+private fun quotient(dividend: Nat, maximum: Nat): Nat =
+    Pair.first(natDivRemSuccValues(dividend, maximum))
+
+private fun remainder(dividend: Nat, maximum: Nat): Nat =
+    Pair.second(natDivRemSuccValues(dividend, maximum))
+
+private theorem natDivRemSuccDecomposition(dividend: Nat, maximum: Nat):
+    dividend == plus(times(Succ(maximum), Pair.first(natDivRemSuccValues(dividend, maximum))),
+        Pair.second(natDivRemSuccValues(dividend, maximum))) by proof {
+    @induct(dividend) {
+        case Zero => @exact(divRemZeroDecomposition(Succ(maximum)))
+        case Succ(previous) with ih => {
+            when (boolCases(natEqual(Succ(remainder(previous, maximum)), Succ(maximum)))) {
+                case Or.inl(accepted) => {
+                    @rewrite(accepted)
+                    @exact(divRemCarryDecomposition(previous, Succ(maximum), quotient(previous, maximum),
+                        remainder(previous, maximum), ih,
+                        natEqualSound(Succ(remainder(previous, maximum)), Succ(maximum), accepted)))
+                }
+                case Or.inr(rejected) => {
+                    @rewrite(rejected)
+                    @exact(divRemIncrementDecomposition(previous, Succ(maximum), quotient(previous, maximum),
+                        remainder(previous, maximum), ih))
+                }
+            }
+        }
+    }
+}
+
+public theorem divRemDecomposition(dividend: Nat, divisor: Nat):
+    (nonzero: natDivisorNonzero(divisor)) ->
+    dividend == plus(times(divisor, divRem(dividend, divisor).quotient), divRem(dividend, divisor).remainder) by proof {
+    when (divisor) {
+        case Zero => { @intro(nonzero) when (nonzero(eqRefl(Zero))) {} }
+        case Succ(previous) => { @intro(nonzero) @exact(natDivRemSuccDecomposition(dividend, previous)) }
+    }
+}
+
+public theorem divRemRemainderBound(dividend: Nat, divisor: Nat):
+    (nonzero: natDivisorNonzero(divisor)) -> Lt<divRem(dividend, divisor).remainder, divisor> by proof {
+    when (divisor) {
+        case Zero => { @intro(nonzero) when (nonzero(eqRefl(Zero))) {} }
+        case Succ(previous) => {
+            @intro(nonzero)
+            @exact(ltFromLeSucc(Pair.second(natDivRemSuccValues(dividend, previous)), previous,
+                natRemainderBounded(dividend, previous)))
+        }
+    }
+}

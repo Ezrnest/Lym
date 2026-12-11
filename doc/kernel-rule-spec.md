@@ -1,8 +1,6 @@
 # Lym Kernel Rule Spec
 
-本文档把 `LymKernel` 的可信规则边界写成可审计的 judgment spec，并维护规则到实现和测试的对应关系。实现重构时以本文件的 judgment 分组为准。当前 Kotlin prototype 仍由 `LymKernel` class 内部的私有 helper 承载规则；后续若拆分为独立 rule object，必须保持同一 judgment 边界。日志和 context 验证开关由 `LymKernel` 在应用规则时统一处理。转换规则不使用 reduction budget；透明常量展开只在 WHNF 递归中携带 `unfolding` 集合检测 δ 循环。
-
-本文记录当前 kernel 的可信规则。新增基础理论、终止证书、商或外延性规则及其他可信对象时，必须说明并同步规则与对应测试。
+本规范按判断形式定义 `LymKernel` 的可信规则，并列出对应的实现和测试。`LymKernel` 在应用规则时处理日志与上下文验证。转换规则不设归约预算。WHNF 归约在展开透明常量时用 `unfolding` 集合检测 δ 循环。
 
 ## 1. 核心 judgment
 
@@ -32,11 +30,11 @@ env ⊢ universe levels ok
 | App | if `Γ ⊢ f ⇒ Πx:A.B` and `Γ ⊢ a ⇐ A`, then `Γ ⊢ f a ⇒ B[a/x]` | `LymKernel.inferCore`; private `inferApp` helper | beta/app type; non-function application rejection; bad argument rejection |
 | Let | if `Γ ⊢ A sort`, `Γ ⊢ v ⇐ A` and `Γ,x:A ⊢ b ⇒ B`, then `Γ ⊢ let x:A=v; b ⇒ B[v/x]` | `LymKernel.inferCore`; private `inferLet` helper | zeta reduction; explicit let type checking |
 | Literal | `Nat` stores a nonnegative `BigInteger`, `Int` stores a signed `BigInteger`, `UInt16`, `Int32` and `Int64` store machine integers, `Float64` stores canonical binary64 bits, and `String` stores an immutable UTF-16 sequence. Each synthesizes the corresponding checked family registered in the environment | `LymKernel.inferCore`; private `inferLit` helper | distinguish equal `Int` and `Nat` payloads, preserve isolated UTF-16 surrogates, reject literals with no registered family |
-| Proj | if checked projection declaration `Struct.field : Π self:A. B` exists, then `Γ ⊢ proj Struct.field t ⇒ B[t/self]`; record projections are kernel-generated opaque declarations, while current `Proj` carries no universe arguments and therefore only applies directly to monomorphic projection declarations | `LymKernel.inferCore`; private `inferProj` / `projectionApplication` helpers | projection lookup; dependent result substitution; bad target rejection; missing / polymorphic projection rejection |
+| Proj | if checked projection declaration `Struct.field : Π self:A. B` exists, then `Γ ⊢ proj Struct.field t ⇒ B[t/self]`. The kernel generates opaque record projection declarations. `Proj` carries no universe arguments and applies directly to monomorphic projection declarations only | `LymKernel.inferCore`; private `inferProj` / `projectionApplication` helpers | projection lookup; dependent result substitution; bad target rejection; missing / polymorphic projection rejection |
 
 `Eq`、`Eq.refl` 和 `eqElim` 由工具链 prelude 源码声明。`checkInductive` 生成普通常量 `I.rec`，并建立驱动 ι 归约的内核元数据。
 
-`Γ ⊢ A sort` 先推断 `A` 的类型，再用已有 WHNF 归约检查结果是否为 `Sort u`；不能要求推断结果在语法上已经是 Sort。例如递归定义的命题可能具有 `(λ x. Prop) value` 这样的推断类型。Pi、lambda、let、局部上下文、声明、constructor 类型及字段与公开转换入口均按此原则检查，仍先验证原项的类型。singleton Prop 的字段类别也按归约后的 Sort 判断，只有 proof 字段才满足已有 singleton large-elimination 条件。`LymKernelComputedSortTest` 覆盖可归约层级、非法实参、数据冒充类型、向下 universe 转换和超出 family 层级的字段拒绝，以及 proof/data 字段消去边界；归纳 family 的源码 telescope 仍须显式以 Sort 结束。此修正使用现有归约规则，不新增公理或转换原则，也不是 Kotlin 实现正确性的形式化证明。
+`Γ ⊢ A sort` 先推断 `A` 的类型，再将推断结果归约到 WHNF，检查它是否为 `Sort u`。例如，递归定义的命题可能具有 `(λ x. Prop) value` 这样的推断类型。Pi、lambda、let、局部上下文、声明、构造器类型及字段与公开转换入口都先验证原项的类型，再按此规则判断 Sort。单构造器 `Prop` 的字段类别也按归约后的 Sort 判断，只有证明字段满足这类命题的大消去条件。归纳族的声明须显式以 Sort 结束。`LymKernelComputedSortTest` 覆盖可归约层级、非法实参、数据冒充类型、向下层级转换、超出归纳族层级的字段及证明与数据字段的消去边界。
 
 内核从空环境启动。编译器检查工具链 prelude 的 `Quot`、`Eq`、`False`、`Bool`、`Unit`、`Nat`、`Int`、`Nothing` 和宇宙多态的 `Sigma`。数值登记核对归纳族、构造器类型和消去器布局，并绑定实际的已检查声明。内核审计列出启用的原语规则。
 
@@ -44,7 +42,7 @@ env ⊢ universe levels ok
 
 通用 `LccTermScope` 用核心常量和应用构造项，调用者从实际检查环境取得声明。
 
-`LymTerm` 内部不再保留 named free variable 节点。局部变量只通过 de Bruijn index 参与 typing 和 conversion；binder 上的 `nameHint` 只服务 rendering、诊断和调试，不放在 data class 主构造器中，因此不参与自动 `equals` / `hashCode`、context lookup 或语义判断。全局声明引用使用 `LName`，因此 `Const`、checked declaration、inductive、constructor、instance 和 environment lookup 不再把语义名字表达为普通 `String`。
+`LymTerm` 使用 de Bruijn 索引表示局部变量，并以此进行定型、转换和上下文查找。绑定器的 `nameHint` 供显示、诊断和调试使用，位于数据类主构造器之外。全局声明引用使用 `LName`，适用于 `Const`、受检声明、归纳族、构造器、实例及环境查找。
 
 ## 3. Conversion and assignability
 
@@ -90,7 +88,7 @@ Conversion includes function η, proof irrelevance for terms whose expected type
 
 普通等式声明为 `Eq.{u} : (A : Sort u) -> A -> A -> Prop`，层级对应载体的实际 Sort。`eqElim.{u, v}` 的 motive 结果位于 `Sort v`，其透明定义仍由 `Eq.rec` 派生并回检。source equality、index constraint、rewrite/calc、runtime 结果证书与 Kotlin 构造助手统一使用载体的 Sort 层级：`A: Type u` 对应 `u + 1`，证明载体对应 `0`。等式与转换的源码接口见 [等式与依赖值转换](stdlib/equality-and-transport.md)。
 
-固定索引 proof split 需要在依赖应用中使用已有 proof irrelevance。typed conversion 也用于依赖应用参数；例如 `P : Prop, p q : P` 时，`Eq.refl(P, p)` 现在可检查为 `p == q`。`prelude/lym/logic/ProofIrrelevance.lymx` 给出普通 checked 源码接口。这些规则对已检查的命题族统一适用；分支转换仍显式生成 `eqElim`。以上回归不等于 Kotlin 实现的形式化验证。
+固定索引的证明分支在依赖应用中使用证明无关性。内核按实例化后的参数类型检查依赖应用的实参。若 `P : Prop, p q : P`，`Eq.refl(P, p)` 可检查为 `p == q`。`prelude/lym/logic/ProofIrrelevance.lymx` 给出受检源码接口。规则适用于各受检命题族，分支转换显式生成 `eqElim`。
 
 ## 4. Context, declaration, inductive, and universe rules
 

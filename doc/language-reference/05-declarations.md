@@ -71,7 +71,7 @@ inductive class Tree<A: Type>: Type {
 
 字段沿用构造器的可见性，也可声明更窄的 `private` 或 `internal`。可见字段的类型须能在同一可见性下表达。显式调用单构造器记录的 `Type.rec` 需要能访问全部字段。字段访问按接收者类型查找。构造器、`Type.rec` 和显式限定声明沿用普通名字解析。同名扩展函数仍由调用语法选择，字段仍按构造器位置保留实际的值和类型依赖。
 
-普通对象使用 `class Counter(val limit: Nat, var value: Nat)` 一类声明。构造器完整初始化所有字段并分配新身份，全为 `val` 的普通类也遵循这一规则。字段类型可依赖此前的稳定字段，可变字段的读写使用当前堆。 [对象字段与快照](09-state-heap-snapshots.md)
+普通对象使用 `class Counter(val limit: Nat, var value: Nat)` 一类声明。构造器完整初始化所有字段并分配新身份，全为 `val` 的普通类也遵循这一规则。字段类型可依赖前序稳定字段，可变字段的读写使用当前堆。 [对象字段与快照](09-state-heap-snapshots.md)
 
 ## 5.4 定理与公理
 

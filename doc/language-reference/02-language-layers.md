@@ -13,7 +13,7 @@
 
 ## 共同执行规则
 
-一次有状态调用从当前堆和闭包登记表开始。创建闭包时，执行规则核对该站点绑定的代码及当次捕获，追加登记，将新句柄交回等待中的调用者。从字段读出句柄后，调用按该实例的登记行进入实际工作体。实参按其依赖签名代入，返回值属于本次实参决定的原生结果类型。 [程序与完成关系](../../prelude/lym/program/semantics/Program.lymx) · [闭包登记](../../prelude/lym/program/semantics/FactoryMachine.lymx)
+一次有状态调用以入口堆和闭包登记表为初态。创建闭包时，执行规则核对该站点绑定的代码及当次捕获，追加登记，将新句柄交回等待中的调用者。从字段读出句柄后，调用按该实例的登记行进入实际工作体。实参按其依赖签名代入，返回值属于本次实参决定的原生结果类型。 [程序与完成关系](../../prelude/lym/program/semantics/Program.lymx) · [闭包登记](../../prelude/lym/program/semantics/FactoryMachine.lymx)
 
 `Step` 描述包含续体栈的一步执行，`Prefix` 允许观察尚未结束的计算。`Runs` 把同一程序的入口状态、正常值或异常以及实际后态联系起来。正常返回在该后态恢复续体，抛出时最近的处理器在异常发生后的堆中继续。终止保证另需证据。这些关系是高阶契约、字段及数组范围和终止推理的共同依据。 [单步与前缀](../../prelude/lym/program/semantics/SmallStep.lymx) · [完成对应](../../prelude/lym/program/semantics/PrefixCompletion.lymx)
 

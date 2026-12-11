@@ -20,7 +20,7 @@ prelude 的纯模块使用 `.lymx`，其中的 `fun` 按 `total` 检查。带 `#
 
 ## 普通库
 
-v0.1.0 的 LymStdlib 版本安装到 `extensions/LymStdlib/<库版本>/`，由项目清单中的 `dependency stdlib LymStdlib "<库版本>"` 选择已签发的薄接口和 JVM 库。库源码发布时，相对目录对应其包名。工具链已经提供的包名保留给工具链。 [安装版库选择](README.md#扩展库)
+LymStdlib 的各版本分别安装到 `extensions/LymStdlib/<库版本>/`，由项目清单中的 `dependency stdlib LymStdlib "<库版本>"` 选择已签发的薄接口和 JVM 库。库源码发布时，相对目录对应其包名。扩展库不得重新声明工具链保留的包名。 [安装版库选择](README.md#扩展库)
 
 接收者方法、运算符、底层函数及定理从对应的包导入。列表配对与自然数求和从 `lym.collections.aggregates` 导入。向量和列表反转分别从 `lym.collections.vector` 和 `lym.collections.reverse` 导入。整除、阶乘、素数和 GCD 各有独立包。自然数与整数的商余分解及唯一性定理分别由 `lym.math.nat.division` 和 `lym.math.int.division` 提供。`lym.math.nat.gcd` 提供 `natGcd` 及其全称正确性定理 `natGcdCorrect`。文件读写结果类型由 LymStdlib 的 `lym.program.files` 包提供。
 

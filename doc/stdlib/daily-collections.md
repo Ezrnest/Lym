@@ -11,7 +11,7 @@
 
 `option.fold(onNone, onSome)` 接收 `Unit -> B` 和 `A -> B`，`result.fold(onOk, onErr)` 接收 `A -> B` 与 `E -> B`。两种 `fold` 都只调用一次对应分支的回调。
 
-首批源码规律包含映射的长度、恒等与组合，前缀与后缀重建原列表，完整长度处的切分，带索引视图的长度，以及可选值/结果组合的分支、恒等、结合与折叠规律。所有证明经现有 kernel 检查，构造性接口的 trust summary 为空。
+集合定理覆盖映射的长度、恒等与组合，前缀与后缀重建原列表，完整长度处的切分，带索引视图的长度，以及可选值/结果组合的分支、恒等、结合与折叠规律。内核核验这些证明，构造性接口的信任摘要为空。
 
 修改随附的集合源码后运行 `./gradlew buildPrelude`。扩展库的 Result 证明随其源码版本在提供方构建中检查。 [标准库现场检查](../implementation/stdlib-check.md)
 
@@ -31,8 +31,6 @@ Prelude 的 `lym.collections` 定义 `NatRange(start, end)` 和 `SizeRange(start
 
 `natRangeValuesSize` 证明长度为截断差值，`natRangeAt` 证明第 `index` 项等于 `start + index`，`natRangeBounds` 证明每个实际元素满足起点及严格终点界。列表的 `.indices` 提供 `SizeRange`，遍历时使用相同的自然数边界关系。
 
-历史集合回归仍可运行 `./gradlew test --tests lymc.DailyCollectionsTest`。扩展聚合包由提供方按发布版本核验。 [扩展库发布](README.md#扩展库)
-
 ## 不可变映射
 
 `lym.collections.map` 的 `Map<K, V>` 由 `Map.empty` 和 `Map.entry` 组成线性键值链。`mapLookup` 读取首个匹配项，找不到时返回
@@ -49,11 +47,11 @@ Prelude 的 `lym.collections` 定义 `NatRange(start, end)` 和 `SizeRange(start
 
 `lym.collections.map.indexed` 的 `OrderedMap<K, V, order>` 使用持久二叉搜索树。比较记录是映射类型的参数，查询和写入从该记录读取同一比较方法。`KeyOrder` 要求自比较返回相等、比较的相等分支推出键等式、反向比较满足交换规律，以及严格顺序满足传递律。`NatKeyOrder` 为自然数提供完整证书。 比较接口与映射（LymStdlib 的 `lym/collections/map/indexed/Basic.lymx`）
 
-从 `orderedEmpty` 建立映射，使用 `orderedInsert` 更新一条路径。源码把树的构造器限制在定义文件内。`orderedLookupInsertTarget` 证明写入后查询目标键得到新值，`orderedLookupInsertOther` 对带键不等证据的查询证明原值仍在。可保留旧树继续查询。`orderedEntries` 按中序遍历取出键值对。当前插入保留树形，最坏路径可达到当前键数。 [多模块文本聚合](https://github.com/Ezrnest/LymStdlib/blob/main/examples/programs/text-aggregate/aggregate/Main.lym)
+从 `orderedEmpty` 建立映射，使用 `orderedInsert` 更新一条路径。源码把树的构造器限制在定义文件内。`orderedLookupInsertTarget` 证明写入后查询目标键得到新值，`orderedLookupInsertOther` 对带键不等证据的查询证明原值仍在。插入前的映射仍可查询。`orderedEntries` 按中序遍历取出键值对。插入保留树形。最坏情况下，访问路径的长度可达到映射中的键数。
 
 ## 不可变集合
 
 `lym.collections.set` 通过 `Map<K, Unit>` 表示 `Set<K>`。`setEmpty` 构造空集合，`setContains` 查询成员，
-`setInsert` 插入键并保留旧版本。查询与插入使用同一个显式 `DecidableEq<K>`，沿用映射的线性开销。
+`setInsert` 返回插入键后的新集合，原集合继续可用。查询与插入使用同一个显式 `DecidableEq<K>`，沿用映射的线性开销。
 `setContainsEmpty`、`setContainsInsertTarget` 和 `setContainsInsertOther` 分别证明空集合无成员、
 插入后目标键存在、其他键的成员关系保持。再次插入同一个键保持查询结果。

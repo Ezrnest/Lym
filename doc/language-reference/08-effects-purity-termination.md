@@ -23,15 +23,15 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 `lym.math.nat.recursion` 提供受检函数 `natStrongRec`。它向步骤函数传入递归回调；对任意计算得到的 `smaller`，调用方须提供 `natLe(Succ(smaller), current)`，才能得到该索引上的依赖结果。库先对自然数上界做结构递归，构造严格序的 `AccessibilityTree`，再调用一般的 `wellFoundedRec`。 `natStrongRecRelated` 从一般的 `wellFoundedRecRelated` 得出。
 
-`lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收当前值、该值的 `ghost` 可达性见证和递归步骤。当前值是普通形参，递归步骤可使用它计算。每次调用递归回调都要给出实际两个索引之间的下降证明，返回值可依赖较小索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [用户关系示例](../../tests/fixtures/language/checked-well-founded-recursion.lym)
+`lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收索引值 `x`、`x` 的 `ghost` 可达性见证和递归步骤。递归步骤接收每次调用的索引作为普通实参。调用递归回调时须证明子索引相对于本次索引下降，返回值可依赖子索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [用户关系示例](../../tests/fixtures/language/checked-well-founded-recursion.lym)
 
 普通顶层函数可写 `#decreases (x, relation, witness)`。`x` 是一个值形参，`relation(smaller, current)` 是其类型上的下降命题。载体类型和关系在递归调用间固定，返回类型仍可依赖实际形参。`witness` 在入口处检查为 `AccessibilityTree<A, relation, x>`，递归定义沿该见证取得适用于子调用的可达性见证。每个直接自调用用实际实参检查下降及 `#requires`。需要补充下降证据时可在调用前使用 `check { relation(smaller, current) } by proof { ... }`。 [用户关系及递归契约](../../tests/fixtures/language/checked-well-founded-recursion.lym)
 
-`lym.logic.wellfounded.product` 的 `ProductDecrease` 要求两个分量都下降。给定两个分量在当前值上的 `AccessibilityTree`，`productAccessibility` 构造积关系的见证。 [积关系定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/product/Basic.lymx)
+`lym.logic.wellfounded.product` 的 `ProductDecrease` 要求两个分量都下降。给定两个分量各自的 `AccessibilityTree` 见证，`productAccessibility` 构造积关系的见证。 [积关系定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/product/Basic.lymx)
 
 `lym.logic.wellfounded.lexicographic` 的字典序允许首分量下降时任意改变次分量，首分量相等时要求次分量下降。`lexicographicAccessibility` 接受两个分量的可达性树生成器和首分量的等式判定。执行由已检查的等式判定选择分支，关系证明用于核验该分支的下降。 [字典序定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/lexicographic/Basic.lymx)
 
-普通顶层函数可写 `#decreases { measure }`。度量在形参和前提的作用域内检查为 `Nat`。每次直接自调用都用实际实参实例化度量与 `#requires`，证明 `natLe(Succ(子调用度量), 当前调用度量)`。下降证据可来自当前分支的局部事实或 `check`。递归保持类型参数与层级。编译器用源码库的 `natStrongRec` 和等式传输构造核心项。例如，归并排序的两半分别携带长度下降证明。
+普通顶层函数可写 `#decreases { measure }`。度量在形参和前提的作用域内检查为 `Nat`。每次直接自调用都用实际实参实例化度量与 `#requires`，证明 `natLe(Succ(递归调用度量), 调用者度量)`。下降证据可来自调用所在分支的局部事实或 `check`。递归保持类型参数与层级。编译器用源码库的 `natStrongRec` 和等式传输构造核心项。例如，归并排序的两半分别携带长度下降证明。
 
 有状态的直接自递归可以使用结构下降、自然数度量或 `#decreases (x, relation, witness)`。后一种写法允许作者指定记录上的关系，例如按游标 `Pair<Nat,Bool>` 的第一分量下降。入口核验这次实参的可达性见证，每个实际递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。抛出异常时保留此前的写入。 · [完成规则](../../prelude/lym/program/semantics/MeasuredGroup.lymx) · [前缀权限](../../prelude/lym/program/semantics/GroupDataAccess.lymx)
 
@@ -149,7 +149,7 @@ public fun read(): Nat #nothrow {
 
 ## 8.4 无异常保证
 
-`#nothrow` 保证满足 `#requires` 的调用没有语言级异常逸出。函数体无逸出路径时可直接建立该保证，例如处理器覆盖全部会逸出的错误。对于已能证明终止且仍有潜在错误的执行，须证明结果满足 `outcome.isOk() == true`。编译器尝试用已有证据关闭目标，也可显式写 `#nothrow by proof { ... }`。在该 proof block 内，`outcome` 是当前参数和前提下的实际 `Result`，其中 `ok` 携带源返回类型的值。显式证明作用域中的形参、类型参数或命名前提不能占用 `outcome`。
+`#nothrow` 保证满足 `#requires` 的调用没有语言级异常逸出。函数体无逸出路径时可直接建立该保证，例如处理器覆盖全部会逸出的错误。对于已能证明终止且仍有潜在错误的执行，须证明结果满足 `outcome.isOk() == true`。编译器尝试用已有证据关闭目标，也可显式写 `#nothrow by proof { ... }`。在该证明块中，`outcome` 是对应实参与前提证据的实际 `Result`，其中 `ok` 携带源返回类型的值。显式证明作用域中的形参、类型参数或命名前提不能占用 `outcome`。
 
 普通 `#nothrow` 入口可以完整捕获回调抛出的异常。递归回调先把共享计数从 38 改到 40，再把 40 放进异常对象。处理器从别名和异常对象分别读到 40。编译器为该入口证明，每次完成的执行都正常返回。证明使用本次调用的登记表和退出状态，允许回调持续运行。该回调组合要求各工作体在同一执行中使用相同的内部异常载荷类型。[普通递归回调与处理器](../../tests/fixtures/program-contracts/surface/RecursiveArguments.lym) · [入口无异常证明](../../prelude/lym/program/semantics/NormalExits.lymx)
 

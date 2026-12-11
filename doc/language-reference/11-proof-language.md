@@ -145,7 +145,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 
 `ProofStep.preview(rule, resume)` 在当前目标上预览 `apply` 或 `proofRule` 系列动作，使用执行这些动作时相同的匹配和透明展开规则。`Option.some(ProofApplication.matched(...))` 给出推断的实参、待补项目及未定宇宙参数个数。待补项目区分值实参、证明前提和暂不能判断的类型。依赖定义域中尚未补入的实参显示为 `ProofTerm.opaque`。`Option.none` 表示规则无法匹配。实际执行仍用普通动作检查。查询及其 `resume` 在同一步内运行，返回的引用可用于这一步的后续查询和决定。它们随本步结束失效，查询工作计入生成额度，返回的决定计入输出额度。
 
-`ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段仍可引用时附有本步引用。策略可以据此选择关联的归纳假设，构造器的可见性沿用现有项视图。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
+`ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段在本步可引用时附有本步引用。策略可以据此选择关联的归纳假设。构造器的可见性遵循项视图规则。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
 
 ### 子计划和多目标组合
 

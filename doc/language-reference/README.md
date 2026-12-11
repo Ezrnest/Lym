@@ -1,6 +1,6 @@
 # Lym 语言参考手册
 
-本手册规定 Lym 现行的源码语法、类型、证明义务和可观察的执行语义。保证边界与基本概念分别见[第 1 章](01-overview-and-goals.md)和[第 2 章](02-language-layers.md)。核心项的可信判断见 [kernel 规则](../kernel-rule-spec.md)。
+本手册规定 Lym 的源码语法、类型、证明义务和可观察的执行语义。保证边界与基本概念分别见[第 1 章](01-overview-and-goals.md)和[第 2 章](02-language-layers.md)。核心项的可信判断见 [kernel 规则](../kernel-rule-spec.md)。
 
 `.lym` 可承载程序、规格和证明，可选的 `.lymx` 要求函数为 `total`。工具链的支持范围及执行限制见[能力与限制](capabilities.md)。
 

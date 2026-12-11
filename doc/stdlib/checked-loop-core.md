@@ -1,6 +1,6 @@
 # 可执行的 checked 循环核心
 
-`prelude/lym/program/loop/Basic.lymx` 提供同一定义的循环执行与退出证明。所有函数与引理都是普通 checked 源码，依赖既有 `Nat` 结构递归、`Lt`、`Subtype` 和逻辑库；没有新增公理、trusted 声明或 kernel 规则。
+`prelude/lym/program/loop/Basic.lymx` 提供同一定义的循环执行与退出证明。这些构造性定义和引理依赖 `Nat` 的结构递归、`Lt`、`Subtype` 和逻辑库，由内核按普通规则核验。
 
 ## 接口与状态
 

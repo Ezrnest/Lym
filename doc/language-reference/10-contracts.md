@@ -20,7 +20,7 @@ fun keep(flag: Bool): Bool
 
 `#requires (accepted : flag)` 也将证据命名为 `accepted`，匿名形式为 `#requires { flag }`。调用按从左到右的顺序取得实际参数，再按声明顺序建立前提。已有证据时直接使用。
 
-重载已经选定后，才使用本次实际接收者、实参与上下文值实例化并检查所选声明的 `#requires`。前提证明和运行判定都不参与重载排序。所选调用缺少必须的证明时，诊断指向该调用的前提。运行前提失败则按该声明的失败规则处理。 [调用和上下文重载](07-expressions-statements.md#76-调用)
+选定重载后，使用本次实际接收者、实参与上下文值实例化并检查所选声明的 `#requires`。前提证明和运行判定都不参与重载排序。所选调用缺少必须的证明时，诊断指向该调用的前提。运行前提失败则按该声明的失败规则处理。 [调用和上下文重载](07-expressions-statements.md#76-调用)
 
 **在 `.lymx` 文件中，每个调用点都必须在编译时为每条 `#requires` 取得针对实际实参的证据。** 缺少证据时，编译器拒绝该调用。类型与证明中的调用也遵循这条规则。
 
@@ -84,7 +84,7 @@ fun keep(flag: Bool): Bool
 
 对已签发普通后置条件的纯调用，局部值绑定保留关于本次实际结果的证据。证明项 `f.ensures(args)` 使用同一公开签名和前提取得该次调用的后件。 [跨源码包的安全下标](../../examples/safe-indexing/lym.project)
 
-普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。当前自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../tests/fixtures/program-contracts/models/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)
+普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../tests/fixtures/program-contracts/models/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)
 
 `old(e)` 在后置条件中用调用入口解释 `e`。`result` 和 `error` 分别只在对应的退出规格中可用。通过准备堆执行的普通顶层函数可以在后置条件中观察可变字段。`old(c.value)` 从入口堆读取字段，`old(c).value` 从实际退出堆读取入口引用指向的字段。`#ensures throws` 使用异常退出时的堆，包括抛出前完成的写入。编译器用实际请求的应答和完成轨迹生成证书，由内核核验。
 
@@ -102,7 +102,7 @@ fun keep(flag: Bool): Bool
 
 共享对象也可用同一个谓词声明调用前提和两类后置条件。经别名恢复 `Valid(cell.count)` 后，如果实际选中的虚方法只获准写 `cell.visits`，调用方可用公开写范围和实际字段保持证据证明 `Valid(cell.count)` 在正常和异常退出时都成立。方法的公开写范围扩大到包含 `count` 时，调用方须重新证明该条件。
 
-调用后的 `gives (h)` 命名唯一一条已核验的值后置条件。`gives (h : C)` 按本次实参和返回值实例化后的类型唯一选中一条。`val x = f(a) gives (h : Q(x))` 中可用 `x` 或 `result` 引用该次返回值。一次调用同时使用两种子句时写作 `f(a) using (p) gives (h)`。证据名在调用成功后进入当前块，函数照常返回自己的值。
+调用后的 `gives (h)` 命名唯一一条已核验的值后置条件。`gives (h : C)` 按本次实参和返回值实例化后的类型唯一选中一条。`val x = f(a) gives (h : Q(x))` 中可用 `x` 或 `result` 引用该次返回值。一次调用同时使用两种子句时写作 `f(a) using (p) gives (h)`。证据名在调用成功后进入调用所在块的作用域，函数照常返回自己的值。
 
 ## 10.3 局部证明与控制流
 
@@ -141,7 +141,7 @@ while (countdownActive(remaining))
 
 先求值实参，再建立前提证据。较早的实参抛错时，本次前提判定和函数体都未执行。处理器可以使用失败时仍成立的事实和模式绑定的实际错误数据。前提判定失败的路径没有对应的成功证据。若要从错误推出其他性质，需要相应的已证定理。
 
-可失败函数的 `#ensures` 约束每个成功返回值。处理器恢复并返回成功值时也须提交证书。若异常逸出，`#ensures` 对该路径没有成功值可约束。调用方在本次调用成功后可使用相应后置条件，作为当前结果的事实满足后续 `#requires`。
+可失败函数的 `#ensures` 约束每个成功返回值。处理器恢复并返回成功值时也须提交证书。若异常逸出，`#ensures` 对该路径没有成功值可约束。调用方在本次调用成功后可使用相应后置条件，作为该次返回值的证据满足后续 `#requires`。
 
 ```lym
 class Failure() : Exception("failed")
@@ -161,7 +161,7 @@ fun certified(failure: Failure): Bool #nothrow by proof { @exact(refl) }
 
 上例中的一般路径规格由实际结果证明。`recovered(false)` 从处理器取得返回值，若处理器改为返回 `false`，检查会拒绝。`certified` 的 proof block 证明 `outcome.isOk() == true`，其成功值可按正常返回接口在命题中使用。
 
-普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。当前支持非递归直接调用，须有一个覆盖所有公开异常的上界。省略 `#throws` 时使用默认的 `RuntimeException`。命题中的 `error` 具有该上界类型。异常出口须证明命题，可在条款后提供 `by proof { … }`。处理器在接收本次调用的异常时可以使用证据，所捕获的仍是原异常对象。
+普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。异常上界须覆盖所有公开异常。省略 `#throws` 时使用默认的 `RuntimeException`。命题中的 `error` 具有该上界类型。异常出口须证明命题，可在条款后提供 `by proof { … }`。处理器在接收本次调用的异常时可以使用证据，所捕获的仍是原异常对象。
 
 ```lym
 fun reject(message: String): Bool #throws Exception

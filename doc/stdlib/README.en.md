@@ -21,7 +21,7 @@ The linked reference guides are in Chinese.
 
 LymStdlib provides additional algorithms, mathematical results, and applications. It has its own source repository and version. Publish a checked interface and a JVM library with the compiler version you use to consume them. Install the two files and their version descriptor under `extensions/LymStdlib/<version>/` in the toolchain home. In a project manifest, use `dependency stdlib LymStdlib "<version>"` to select the installed version. [Publishing JVM libraries](../implementation/kotlin-library.md#分别发布接口与实现) · [Project manifests](../implementation/project-cli.md) (Chinese)
 
-The logical interface provides public signatures, contracts, and any published computation equations. A JVM client also needs the matching implementation archive. [Example using LymStdlib](../../examples/math/README.en.md#correctness-of-the-euclidean-algorithm)
+The logical interface provides public signatures, contracts, and any published computation equations. A JVM client also needs the matching implementation archive.
 
 ## Contributor checks
 

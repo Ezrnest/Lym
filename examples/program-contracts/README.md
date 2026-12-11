@@ -8,12 +8,12 @@
 
 按表选择项目目录和运行目标。
 
-| 示例 | 项目目录 | 运行目标 |
-| --- | --- | --- |
-| [异常事务](transactions/lym.project) | `transactions` | `outcomes` 或 `admissions` |
-| [泛型容器](containers/lym.project) | `containers` | `container` |
-| [双向环形链表](ring/lym.project) | `ring` | `ring` |
-| [带前提的绑定虚方法](bound-slot/lym.project) | `bound-slot` | `guarded` 或 `slots` |
+| 示例 | 项目目录 | 运行目标 | 用途 |
+| --- | --- | --- | --- |
+| [异常事务](transactions/lym.project) | `transactions` | `outcomes` 或 `admissions` | 检查转账的准入条件，并观察正常完成、扣款后抛出异常及显式回滚时的余额。 |
+| [泛型容器](containers/lym.project) | `containers` | `container` | 调用方用泛型容器的规格和策略携带的证明，核验写入和读回的值。 |
+| [双向环形链表](ring/lym.project) | `ring` | `ring` | 在环中插入节点，证明链表仍成环且备用字段保持原值。 |
+| [带前提的绑定虚方法](bound-slot/lym.project) | `bound-slot` | `guarded` 或 `slots` | 通过父类型绑定虚方法，使用实际接收者的契约检查返回值与修改范围。 |
 
 ```sh
 project=examples/program-contracts/transactions
@@ -28,13 +28,15 @@ out=$(mktemp -d)
 
 沿用上述命令，选择对应的项目和目标。
 
-| 示例 | 项目目录 | 运行目标 |
-| --- | --- | --- |
-| [跨层级工厂](universe-factory/lym.project) | `universe-factory` | `compare` |
-| [依赖回复](ranked-reply/lym.project) | `ranked-reply` | `sample` |
-| [字段中的依赖生成器](dependent-generator/lym.project) | `dependent-generator` | `sample` |
+| 示例 | 项目目录 | 运行目标 | 用途 |
+| --- | --- | --- | --- |
+| [跨层级工厂](universe-factory/lym.project) | `universe-factory` | `compare` | 同一个泛型工厂在两个宇宙层级构造闭包，调用各自的闭包取回它捕获的值。 |
+| [依赖回复](ranked-reply/lym.project) | `ranked-reply` | `sample` | 调用捕获数据的闭包，证明回复里的请求编号等于调用时传入的编号。 |
+| [字段中的依赖生成器](dependent-generator/lym.project) | `dependent-generator` | `sample` | 从字段读取闭包并递归生成向量，返回与输入 `n` 同长度的 `Vec<A,n>` 及调用计数。 |
 
 ## 第三方为已发布的工作体证明定理
+
+第三方为已发布的程序证明定理，客户组合这些定理核验同一接收者上的记录和清除操作。
 
 核验和运行客户需要[程序提供方](user-proofs/provider)与[证明作者](user-proofs/proof-author)已发布的接口。将 `ACT_INTERFACE`、`LAWS_INTERFACE` 设为接口文件路径，对应的 `_SHA256` 变量设为发布者提供的摘要。运行时还需提供方的 `ACT_JVM` 和 `ACT_JVM_SHA256`。 [库接口与发布指南](../../doc/implementation/kotlin-library.md#分别发布接口与实现)
 
@@ -53,6 +55,8 @@ out=$(mktemp -d)
 ```
 
 ## 完整契约快排
+
+在可变数组上原地排序指定区间，组合交换、分区与递归的契约来证明区间内有序且保留元素重数。示例通过数组别名观察区间外的哨兵值。
 
 ```sh
 project=examples/program-contracts/quicksort

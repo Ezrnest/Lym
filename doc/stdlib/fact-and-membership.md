@@ -6,4 +6,4 @@
 
 程序可以选择容器后证明具体成员与实际内容，但命题成员关系不自动给出可执行搜索。涉及判断时应提供显式 Decidable 或 Bool 反射证据，见 [判定程序](decidable-programs.md) 与 [条件索引](conditionals-and-indexing.md)。
 
-定义、归纳载体和定理分别从当前源码取得真实 checked 产物，见 [现场证据](../implementation/stdlib-check.md)。
+检查器分别核验定义、归纳族和定理。 [标准库核验](../implementation/stdlib-check.md)

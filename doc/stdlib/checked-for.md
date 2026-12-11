@@ -14,7 +14,7 @@
 
 `StepLaws` 把纯迭代器的运行游标映到公开的规格状态，以实际取项的分支等式证明交付和完成规律。证明针对从该迭代器起点可达的游标。库可用 `IteratorWithLaws` 提供迭代器和逐项规格，也可用 `TraversalWithLaws` 同时提供有限性证据。 [逐项证据](../../prelude/lym/program/iteration/StepLaws.lymx)
 
-`NatRange` 使用 `TraversalWithLaws` 将逐项规格绑定到 `Nat` 游标。`SizeRange` 使用 `Size` 游标和 `Size` 元素，规格位置由游标的 `.toNat` 给出。列表遍历的游标持有当前位置和剩余列表。文本把 `.units` 交给同一列表遍历。v0.1.0 新链支持 `progress (count, position)` 绑定交付数及当前游标的规格状态，支持 `yield (next, proof)` 取得实际下一规格状态及本次交付的证明。`#invariant` 在初始状态及实际回边分别检查。自然耗尽时，`done (finished)` 的证据也以实际当前位置为索引。每条 `#exits` 都可以描述循环所携局部槽，由自然耗尽和各条 `break` 在实际退出时证明。 [遍历语义](../language-reference/07-expressions-statements.md#按元素取值与回调遍历)
+`NatRange` 使用 `TraversalWithLaws` 将逐项规格绑定到 `Nat` 游标。`SizeRange` 使用 `Size` 游标和 `Size` 元素，规格位置由游标的 `.toNat` 给出。列表遍历的游标持有当前位置和剩余列表。文本把 `.units` 交给同一列表遍历。`progress (count, position)` 绑定交付数及循环头游标的规格状态。`yield (next, proof)` 取得后继规格状态及本次交付的证明。`#invariant` 在初始状态及实际回边分别检查。`done (finished)` 的证据以自然耗尽时的规格位置为索引。每条 `#exits` 都可以描述循环所携局部槽，由自然耗尽和各条 `break` 在实际退出时证明。 [遍历语义](../language-reference/07-expressions-statements.md#按元素取值与回调遍历)
 
 ```lym
 import lym.collections.*
@@ -29,7 +29,7 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 }
 ```
 
-`progress (count, position)` 绑定循环头的交付项数和当前的公开规格状态。循环体看到的 `count` 从零开始，表示本次交付之前的项数。可用 `_` 省略任意字段。元素模式绑定进入本次交付的循环体，支持构造器和嵌套二元组。规格状态由遍历提供。正常落尾和 `continue` 沿实际回边提交递增后的计数，并在实际下一状态检查不变式。穿过 `finally` 时，循环体和清理仍可读取本次的 `count`，回边使用清理完成后实际传递的状态。自然耗尽的出口证明可以读取最终计数。
+`progress (count, position)` 绑定循环头的交付项数和公开规格状态。循环体看到的 `count` 从零开始，表示本次交付之前的项数。可用 `_` 省略任意字段。元素模式绑定进入本次交付的循环体，支持构造器和嵌套二元组。规格状态由遍历提供。正常落尾和 `continue` 沿实际回边提交递增后的计数，并在实际下一状态检查不变式。穿过 `finally` 时，循环体和清理仍可读取本次的 `count`，回边使用清理完成后实际传递的状态。自然耗尽的出口证明可以读取最终计数。
 
 仅被规格或证明读取的计数留在 Core 状态。共用的控制流分析会裁剪该计数的初始化、递增以及在回边、退出边和 `finally` 之间的转发。循环体或清理读取计数来计算运行值时，生成代码保留计算所需的计数。遍历沿用实际游标执行取项。 [局部状态裁剪](../implementation/checked-while.md#执行)
 
@@ -56,17 +56,17 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 
 随附 Prelude 的 `Iterable<S,A,C>` 为输入提供类型化迭代器。`FiniteFor` 和 `SpecFor` 的证据绑定选中的字典、本次迭代器和实际起点。`finiteTraversal`、`iteratorWithLaws` 和 `traversalWithLaws` 可以显式接收这些字典，也可以从词法作用域补齐。`FiniteFor` 参数由 `context ghost` 擦除。 [遍历字典](../../prelude/lym/program/iteration/Iterable.lymx)
 
-`stepWithLaws` 读取本次实际取项，并把交付或完成证明交给相应回调。`runTraversalWithLaws` 让回调交回满足不变式的下一状态或提前退出。不变式以交付计数和模型位置索引。自然耗尽调用完成回调，继续时用实际后继的下降证据执行良基递归。两项均随 Prelude 签发。当前已知运行布局的实例沿普通调用编译。 [遍历辅助函数](../../prelude/lym/program/iteration/TraversalLaws.lymx)
+`stepWithLaws` 读取本次实际取项，并把交付或完成证明交给相应回调。`runTraversalWithLaws` 让回调交回满足不变式的下一状态或提前退出。不变式以交付计数和模型位置索引。自然耗尽调用完成回调，继续时用实际后继的下降证据执行良基递归。两项均由 Prelude 提供。实例具有已知运行布局时，按普通调用规则编译。 [遍历辅助函数](../../prelude/lym/program/iteration/TraversalLaws.lymx)
 
-### 显式打包游标的旧接口
+### 封装游标的遍历接口
 
-旧库源码中的 `SpecifiedIterable<Source, Item>` 返回 `SpecifiedIterator<Item, spec>`。迭代器打包游标类型、初始游标、`model`、后继关系和取项操作。提供方可隐藏游标的构造器，使用方持有 `it.cursor` 类型的句柄。 [打包迭代器](../../prelude/lym/program/iteration/Traversal.lymx)
+`SpecifiedIterable<Source, Item>` 的取迭代器方法返回 `SpecifiedIterator<Item, spec>`。迭代器打包游标类型、初始游标、`model`、后继关系和取项操作。提供方可隐藏游标的构造器，使用方持有 `it.cursor` 类型的句柄。 [打包迭代器](../../prelude/lym/program/iteration/Traversal.lymx)
 
 `SpecifiedFinite<Item, spec, it, start>` 见证从该起点沿指定迭代器推进的可访问性。`SpecifiedTraversal<Item, spec>` 保存迭代器及适用于 `it.initial` 的 `ghost` 终止见证。使用打包游标的泛型代码可以显式传入 `SpecifiedIterable` 和有限性提供函数，也可以在词法 `context` 中提供它们。有限性提供函数接收原输入、本次取得的迭代器及其选择等式。`specifiedFiniteByAccess` 使用该等式将可访问性见证用于实际初始游标。`accessibilityPullback` 通过保持后继关系的映射复用已检查的良基关系。 [源码接口](../../prelude/lym/program/iteration/Traversal.lymx) · [良基递归](../../prelude/lym/logic/wellfounded/Accessibility.lymx)
 
 `SpecifiedIterator` 的 `take(limit)` 另带完成规格，区分底层自然结束和交付上限。`withIndex()` 给每个交付项附加访问序号。带 `SpecifiedFinite` 的 `SpecifiedTraversal` 也可调用 `withIndex()`，组合后的遍历沿用原来的终止证据。
 
-二叉树旧用例的两种遍历顺序共用任务栈。每种顺序分别提供有限性和逐项规律，跨模块调用可以使用本次交付的成员证据。 [二叉树用例](../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx)
+二叉树遍历示例的两种遍历顺序共用任务栈。每种顺序分别提供有限性和逐项规律，跨模块调用可以使用本次交付的成员证据。 [二叉树用例](../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx)
 
 ### prelude 的带规格遍历
 
@@ -78,7 +78,7 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 | `NatRange` | 逐项提供 `start ≤ item < end`、当前项与位置的等式和下一位置。起点不小于终点时为空。耗尽时有 `end ≤ position`。 |
 | `SizeRange` | 交付 `Size`，通过 `.toNat` 提供同样的自然数范围和步进证据。 |
 
-v0.1.0 随附 `listTraversalSpec`、`indexedListTraversalSpec` 和 `sizeRangeTraversalSpec`，自定义视图可以引用这些规格。`List.traversal()`、`List.withIndex()` 和 `String.traversal()` 返回 `TraversalWithLaws`。列表的有限性证据使用实际剩余列表的长度。String 在建立游标时取得 UTF-16 码元列表，此后逐次读取尾部。 [集合遍历规格](../../prelude/lym/program/iteration/CollectionSpecs.lymx) · [列表与文本实现](../../prelude/lym/program/iteration/ListTraversal.lymx) · [类型化 SizeRange](../../prelude/lym/program/iteration/SizeRange.lymx)
+自定义视图可以引用 Prelude 的 `listTraversalSpec`、`indexedListTraversalSpec` 和 `sizeRangeTraversalSpec`。`List.traversal()`、`List.withIndex()` 和 `String.traversal()` 返回 `TraversalWithLaws`。列表的有限性证据使用实际剩余列表的长度。String 在建立游标时取得 UTF-16 码元列表，此后逐次读取尾部。 [集合遍历规格](../../prelude/lym/program/iteration/CollectionSpecs.lymx) · [列表与文本实现](../../prelude/lym/program/iteration/ListTraversal.lymx) · [类型化 SizeRange](../../prelude/lym/program/iteration/SizeRange.lymx)
 
 `.indices` 返回 `SizeRange`。逐项上界与 `listBoundsOfSize` 一起证明列表索引调用的前提。文本索引可用 LymStdlib 的 `lym.text.laws.textBoundsOfLength`。选择导入 `.indices` 为 `.validIndices` 也使用同一规格。
 

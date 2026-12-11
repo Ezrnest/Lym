@@ -78,7 +78,7 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 参数、索引和字段依赖由通用归纳检查处理。构造器、recursor 和返回族的层级不能凭名称特例放行。
 
-`case` 声明写短名，类型确定规范名 `Vec.nil` 和 `Vec.cons`。构造表达式使用类型限定名，也可用逐项显式导入取得短名。这条规则适用于同文件、已有预期类型及只有一个显式 `case` 的声明。主构造器声明 `inductive class Point(x: Nat, y: Nat)` 则提供 `Point(...)`。
+`case` 声明写短名，类型确定规范名 `Vec.nil` 和 `Vec.cons`。构造表达式使用类型限定名，也可用逐项显式导入取得短名。这条规则适用于同文件、有预期类型及只有一个显式 `case` 的情形。主构造器声明 `inductive class Point(x: Nat, y: Nat)` 提供 `Point(...)`。
 
 ## 13.6 匹配与结构递归
 
@@ -99,9 +99,9 @@ fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Resu
 }
 ```
 
-构造器与字段绑定规则用于值 `when`、证明 `when` 和 `@induct`。已有 `@intro` 嵌套解构保留相同的字段绑定约定。
+值 `when`、证明 `when`、`@induct` 和 `@intro` 的嵌套解构使用同一套构造器及字段绑定规则。
 
-嵌套构造子写为 `Constructor(...)`，零字段构造子也写括号，如 `Option.none()` 或 `Zero()`。字段位置的普通裸标识符是变量绑定；不根据大小写或可见全局名字猜测构造子。保留布尔字面量 `true`、`false` 在字段位置仍是 Bool 构造子，也可写成 `true()`、`false()`；它们不能静默成为通配绑定。`unit` 在表达式及模式中均是无需导入的字面量，例如 `case Option.some(unit)` 匹配对应字段中的 `Unit` 值。显式构造器名为 `Unit.unit`。带限定名的嵌套构造子不能省略括号。顶层已有的 `case Option.none` 等零字段形式仍可使用。
+嵌套构造子写为 `Constructor(...)`，零字段构造子也写括号，如 `Option.none()` 或 `Zero()`。字段位置的普通裸标识符绑定变量，大小写和可见全局名字不影响解析。保留的布尔字面量 `true`、`false` 在字段位置匹配 Bool 构造子，也可写成 `true()`、`false()`。`unit` 在表达式及模式中均是无需导入的字面量，例如 `case Option.some(unit)` 匹配对应字段中的 `Unit` 值。显式构造器名为 `Unit.unit`。带限定名的嵌套构造子不能省略括号。顶层的零字段构造子可省略括号，例如 `case Option.none`。
 
 模式短名在当前匹配位置已确定的归纳族中解析。嵌套位置使用外层字段实例化后的类型，同名构造子只在该族内参与选择。每层检查所选构造子的可见性和字段数。模式可以只写可见字段，也可以写出全部字段；省略的隐式字段仍参与核心项的类型依赖和索引精化。隐式字段、`_` 及嵌套中间值不会引入源码可访问的生成名字。
 
@@ -137,7 +137,7 @@ fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Resu
 
 `@induct` 分支的 `with` 名字按实际 recursor 的递归字段顺序绑定归纳假设，字段模式写 `_` 也可以显式命名对应假设。`_` 自身不引入源码变量或归纳假设名字；少写的 `with` 名字不能按可见数据字段重新排序。例如两个递归字段中第一个写 `_` 时，`with leftIH, rightIH` 的第二个名字仍对应第二个递归字段，不能用第一个名字代替它。
 
-函数可用显式 `Nat` 度量证明非结构调用的下降。互递归、高阶字段递归和一般良基递归仍有明确限制。匹配的 subject 每次激活执行一次，只有选中的分支体执行。 [终止性](08-effects-purity-termination.md)
+函数可用显式 `Nat` 度量证明非结构调用的下降。互递归、高阶字段递归和一般良基递归按各自的终止性规则检查。匹配对象每次激活求值一次，只有选中的分支体执行。 [终止性](08-effects-purity-termination.md)
 
 ## 13.7 Proof block
 
