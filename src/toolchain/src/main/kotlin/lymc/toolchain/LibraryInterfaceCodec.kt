@@ -30,8 +30,10 @@ import lymc.sir.NominalParameter
 import lymc.sir.NominalStorage
 import lymc.sir.RecordFieldBinding
 
-/** Only source interface metadata and Core interface terms occur in this section. */
+/** Source interface metadata and separately encoded compile-time Core support. */
 internal object LibraryInterfaceCodec {
+    private const val tacticImplementationVersion = 1
+
     fun encode(surface: PublishedModuleInterface): ByteArray {
         val metadata = BoundedBytes(LogicLibraryCodec.maxBytes)
         val writer = ReplayWriter(metadata)
@@ -116,11 +118,20 @@ internal object LibraryInterfaceCodec {
                 name(theorem)
             }
             val admitted = surface.effects.filter { it.callbackFieldAdmissions.isNotEmpty() }.sortedBy { it.name }
-            if (admitted.isNotEmpty()) values(admitted) { effect ->
+            if (admitted.isNotEmpty() || surface.tacticImplementations.isNotEmpty()) values(admitted) { effect ->
                 name(effect.name)
                 values(effect.callbackFieldAdmissions) { field ->
                     writeInt(field.parameter)
                     nominalField(field.field)
+                }
+            }
+            if (surface.tacticImplementations.isNotEmpty()) {
+                writeInt(tacticImplementationVersion)
+                values(surface.tacticImplementations.toSortedMap().entries) { (entry, implementation) ->
+                    name(entry)
+                    val bytes = CoreInterfaceCodec().encode(implementation)
+                    writeInt(bytes.size)
+                    write(bytes)
                 }
             }
         }
@@ -198,6 +209,15 @@ internal object LibraryInterfaceCodec {
             })
             format(effects.mapTo(hashSetOf()) { it.name }.containsAll(callbackFields.keys) &&
                 callbackFields.values.all { it.isNotEmpty() && it.toSet().size == it.size }, "invalid public callback field admissions")
+            val tacticImplementations = if (available() == 0) emptyMap() else {
+                format(readInt() == tacticImplementationVersion, "unsupported source tactic implementation format")
+                unique(values {
+                    val entry = name()
+                    val implementation = CoreInterfaceCodec().decode(readNBytes(readCount(available())))
+                    format(implementation.isNotEmpty(), "empty implementation for source tactic '$entry'")
+                    entry to implementation
+                }).also { format(it.isNotEmpty(), "empty source tactic implementation section") }
+            }
             // The public source table already carries each constructor's authored generic prefix.
             val constructorParameters = buildMap {
                 for (entry in core.filterIsInstance<CoreInterfaceEntry.Inductives>()) for (family in entry.block.inductives) {
@@ -213,7 +233,7 @@ internal object LibraryInterfaceCodec {
                 callbackFields[effect.name]?.let { effect.copy(callbackFieldAdmissions = it) } ?: effect
             }
             PublishedModuleInterface(core, admittedEffects, signatures, accessors, ghosts, nominalClasses, pureNominalOwners,
-                purePostconditions, constructorParameters)
+                purePostconditions, constructorParameters, tacticImplementations)
         }
     }
 

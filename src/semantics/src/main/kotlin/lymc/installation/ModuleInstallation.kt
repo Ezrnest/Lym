@@ -1,5 +1,6 @@
 package lymc.installation
 
+import lymc.core.CheckedCoreImplementation
 import lymc.core.CoreContext
 import lymc.core.CoreInterfaceEntry
 import lymc.core.CoreInterfaceRegeneration
@@ -27,6 +28,7 @@ import lymc.core.instantiateLevels
 import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
+import lymc.core.projectCoreImplementation
 import lymc.core.projectCoreInterface
 import lymc.core.replayTheoremClosure
 import lymc.core.shareSubterms
@@ -412,6 +414,7 @@ class CheckedModule private constructor(
     private val decisions: Map<LName, CheckedDecision>,
     private val ghostParameters: Map<LName, Set<Int>>,
     private val constructorParameters: Map<LName, Int>,
+    private val tacticImplementations: Map<LName, CheckedCoreImplementation>,
     internal val imports: List<CheckedModule>,
 ) {
     val kernelRules: List<String> get() = checked.environment.primitiveRuleIds
@@ -626,10 +629,26 @@ class CheckedModule private constructor(
         val publicOwned = owned - privateStorage
         val core = checked.projectCoreInterface(publicOwned,
             coreRoots + accessors.map { it.accessor }, checked.selectedInterfaceEquations(publicOwned), regenerateClasses)
+        val publicEntries = core.entries.associateBy { it.providedName() }
+        val tacticReferences = linkedSetOf<LName>()
+        val tacticBodies = buildMap {
+            for ((name, signature) in signatures) {
+                if (signature.tacticReferenceParameters == null || checked.environment.lookup(name)?.value == null) continue
+                val implementation = checked.projectCoreImplementation(publicOwned, name, regenerateClasses)
+                val support = implementation.entries.filter { entry ->
+                    val published = publicEntries[entry.providedName()]
+                    published == null || entry is CoreInterfaceEntry.Definition && published is CoreInterfaceEntry.Signature
+                }
+                if (support.isNotEmpty()) {
+                    put(name, support)
+                    tacticReferences.addAll(implementation.externalReferences)
+                }
+            }
+        }
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
-            constructorParameters = constructorParameters.filterKeys { it in exports })
-        return ModuleInterfaceProjection(surface, core.externalReferences)
+            constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies)
+        return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences)
     }
 
     private fun openEffectExecutionEntry(program: CheckedEffectProgram): CheckedEffectExecutionEntry {
@@ -917,6 +936,9 @@ class CheckedModule private constructor(
                     if (symbol in dependency.exports) put(symbol, signature)
                 }
             }
+            val importedTacticImplementations = buildMap {
+                for (dependency in imports) putAll(dependency.tacticImplementations)
+            }
             val importedGhosts = buildMap { imports.forEach { putAll(it.ghostParameters) } }
             val importedEffects = buildMap {
                 for (dependency in callableImports) for ((symbol, program) in dependency.effectPrograms) {
@@ -938,7 +960,7 @@ class CheckedModule private constructor(
                 explicitAxioms, checkpoint, importedPrograms = importedPrograms, importedAccessors = importedAccessors,
                 importedLogicalSignatures = importedLogicalSignatures, importedGhosts = importedGhosts, importedClasses = importedClasses,
                 importedEffects = importedEffects, importedDecisions = importedDecisions, importedPureCalls = importedPureCalls,
-                bundledPrelude = bundledPrelude)
+                bundledPrelude = bundledPrelude, importedTacticImplementations = importedTacticImplementations)
             try {
                 tx.build()
                 val publication = tx.seal()
@@ -958,7 +980,7 @@ class CheckedModule private constructor(
                     buildMap {
                         for (dependency in imports) putAll(dependency.constructorParameters)
                         putAll(tx.constructorParameters)
-                    }, imports)
+                    }, java.util.Map.copyOf(tx.tacticImplementations), imports)
             } finally {
                 tx.close()
             }
@@ -1154,6 +1176,7 @@ class InstallationTransaction internal constructor(
     private val packageDeclarations: Set<LName>? = null,
     private val decisionReexports: Map<LName, Set<LName>> = emptyMap(),
     private val bundledPrelude: Boolean = outer?.bundledPrelude == true,
+    private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
 ) {
     private val priorEnvironment = kernel.environment
     private val owner = Thread.currentThread()
@@ -1165,6 +1188,7 @@ class InstallationTransaction internal constructor(
     internal val publishedPureCalls = linkedMapOf<LName, ImportedPureCall>()
     internal val effectPrograms = linkedMapOf<LName, EffectCallBinding>()
     internal val logicalSignatures = linkedMapOf<LName, CallableSignature>()
+    internal val tacticImplementations = linkedMapOf<LName, CheckedCoreImplementation>()
     internal val recordAccessors = linkedMapOf<LName, RecordFieldBinding>()
     internal val nominalClasses = linkedMapOf<LName, CheckedNominalClass>()
     private val nominalProjections = mutableMapOf<LName, CheckedNominalClass>()
@@ -1460,6 +1484,21 @@ class InstallationTransaction internal constructor(
             if (constructorParameters != surface.constructorParameters) throw CoreKernelException("invalid published constructor parameters")
         }
         exports.addAll(publicNames)
+        for ((name, entries) in surface.tacticImplementations) {
+            if (name !in publicNames || logicalSignatures[name]?.tacticReferenceParameters == null || entries.isEmpty()) {
+                throw CoreKernelException("invalid implementation for source tactic '$name'")
+            }
+            val implementation = kernel.checkCoreImplementation(entries, imported)
+            if (!implementation.implements(name) && !kernel.hasVisibleEquation(name)) {
+                throw CoreKernelException("compile-time implementation does not supply source tactic '$name'")
+            }
+            val references = implementation.externalReferences
+            val equationSupport by lazy { equationSupport(references) }
+            for (reference in references) {
+                if (!referenceVisible(reference) && reference !in equationSupport) rejectInvisibleReference(reference)
+            }
+            tacticImplementations[name] = implementation
+        }
         for (call in publishedPureCalls.values) {
             val postcondition = call.postcondition ?: continue
             checkPublicReferences(call.name, checkNotNull(kernel.environment.lookup(postcondition)).type)
@@ -1505,6 +1544,14 @@ class InstallationTransaction internal constructor(
         return findPureCallBinding(name)?.signature ?: findEffectProgram(name)?.sourceInterface?.callSignature
             ?: findLogicalSignature(name)
     }
+
+    fun queryTacticImplementation(name: LName): CheckedCoreImplementation? {
+        ensureOpen()
+        return findTacticImplementation(name)
+    }
+
+    private fun findTacticImplementation(name: LName): CheckedCoreImplementation? =
+        tacticImplementations[name] ?: outer?.findTacticImplementation(name) ?: importedTacticImplementations[name]
 
     fun queryPurePostcondition(name: LName): LName? {
         ensureOpen()

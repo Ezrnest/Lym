@@ -1220,7 +1220,8 @@ private fun InstallationTransaction.elaborateSource(
     nominalStableField = member?.let { it::queryStableField } ?: ::queryStableField,
     nominalUpcast = ::queryNominalUpcast, knowsNominalClass = ::knowsNominalClass,
     referenceIdentity = ::queryReferenceIdentity, linkedEntry = ::queryLinkedEntry, nominalLayoutEvidence = ::queryNominalLayoutEvidence,
-    runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition)
+    runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition,
+    tacticImplementation = ::queryTacticImplementation)
 
 private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberProgram, supplied: EffectProofs? = null): EffectProofs? =
     when (item) {

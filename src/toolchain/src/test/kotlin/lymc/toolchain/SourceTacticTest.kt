@@ -9,9 +9,11 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreInterfaceEntry
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.installation.PublishedModuleInterface
 import org.junit.jupiter.api.io.TempDir
 
 class SourceTacticTest {
@@ -101,8 +103,17 @@ class SourceTacticTest {
 
             @tactic public fun closeWith(given: ProofRef): ProofPlan #transparent =
                 ProofPlan.sequence([ProofAction.exact(given)])
-            @tactic public fun opaque(given: ProofRef): ProofPlan =
+            private fun privatePlan(given: ProofRef): ProofPlan =
                 ProofPlan.sequence([ProofAction.exact(given)])
+            @tactic public fun opaque(given: ProofRef): ProofPlan = privatePlan(given)
+
+            private inductive class Stage: Type {
+                case ready(given: ProofRef): Stage
+            }
+            private fun decide(state: Stage, _: ProofGoal): ProofStep<Stage, ProofPlan> = when (state) {
+                case Stage.ready(given) => ProofStep.runPlan<Stage, ProofPlan>(privatePlan(given), state, state)
+            }
+            @tactic public fun stepped(given: ProofRef): ProofPlan = proofStepping(Stage.ready(given), decide)
         """.trimIndent())
         useInModule.writeText("""
             package strategies
@@ -115,14 +126,19 @@ class SourceTacticTest {
             val result = session.publishInterface(listOf(provider, useInModule), listOf(producerRoot), interfaceFile)
             LogicLibraryInput(interfaceFile, result.sha256)
         }
-        val surface = checkNotNull(PublishedLogicLibrary.read(input).contents.modules.getValue("strategies").surface)
+        val contents = PublishedLogicLibrary.read(input).contents
+        val published = contents.modules.getValue("strategies")
+        val surface = checkNotNull(published.surface)
         val tactic = LName("strategies.closeWith")
         val opaque = LName("strategies.opaque")
+        val stepped = LName("strategies.stepped")
         assertEquals(listOf(0), surface.signatures.getValue(tactic).tacticReferenceParameters)
         assertEquals(tactic, surface.core.filterIsInstance<CoreInterfaceEntry.Definition>().single().declaration.name)
         val signatures = surface.core.filterIsInstance<CoreInterfaceEntry.Signature>().associateBy { it.name }
         assertEquals(false, signatures.getValue(opaque).theorem)
         assertEquals(true, signatures.getValue(LName("strategies.internalUse")).theorem)
+        assertEquals(setOf(opaque, stepped), surface.tacticImplementations.keys)
+        assertEquals(true, surface.tacticImplementations.getValue(stepped).any { it is CoreInterfaceEntry.Inductives })
         Files.delete(provider)
         Files.delete(useInModule)
 
@@ -132,17 +148,45 @@ class SourceTacticTest {
             package client
             public import strategies.closeWith as selected
             import strategies.opaque
+            import strategies.stepped
+            import lym.proof.plan.*
             public theorem externalUse(flag: Bool, given: flag == true): flag == true by proof { @selected(given) }
+            public theorem opaqueUse(flag: Bool, given: flag == true): flag == true by proof { @opaque(given) }
+            public theorem steppedUse(flag: Bool, given: flag == true): flag == true by proof { @stepped(given) }
         """.trimIndent()
         consumer.writeText(client)
         CompilationSession(listOf(input)).use { session ->
             val checked = session.check(listOf(consumer), listOf(consumerRoot))
-            checked.modules.single().replay(LName("client.externalUse"))
+            for (name in listOf("client.externalUse", "client.opaqueUse", "client.steppedUse")) {
+                checked.modules.single().replay(LName(name))
+            }
             assertNull(checked.selectExport("client.selected").owner.executableOf(tactic))
 
-            consumer.writeText(client.replace("@selected(given)", "@opaque(given)"))
+            consumer.writeText(client.replace("import strategies.opaque", "import strategies.privatePlan"))
             val hidden = assertFailsWith<IllegalArgumentException> { session.check(listOf(consumer), listOf(consumerRoot)) }
-            assertContains(hidden.message.orEmpty(), "needs a visible equation")
+            assertContains(hidden.message.orEmpty(), "privatePlan")
+
+            consumer.writeText(client + "\n" + """
+                theorem opaqueEquation(given: ProofRef): opaque(given) == ProofPlan.sequence([ProofAction.exact(given)])
+                    by proof { @exact(refl) }
+            """.trimIndent())
+            val equation = assertFailsWith<LogicDiagnostic> { session.check(listOf(consumer), listOf(consumerRoot)) }
+            assertContains(equation.message.orEmpty(), "type mismatch")
+        }
+
+        val thin = PublishedModuleInterface(surface.core, surface.effects, surface.signatures, surface.accessors,
+            surface.ghostParameters, surface.nominalClasses, surface.pureNominalOwners, surface.purePostconditions,
+            surface.constructorParameters)
+        val stripped = root.resolve("without-strategies.lymlib")
+        Files.write(stripped, LogicLibraryCodec.encode(contents.copy(modules = mapOf("strategies" to published.copy(surface = thin)))))
+        consumer.writeText(client)
+        val mismatched = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(LogicLibraryInput(stripped, input.sha256))).use { it.check(listOf(consumer), listOf(consumerRoot)) }
+        }
+        assertContains(mismatched.message.orEmpty(), "SHA-256 does not match")
+        CompilationSession(listOf(LogicLibraryInput(stripped, ArtifactIdentity.file(stripped).hex))).use { session ->
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(consumer), listOf(consumerRoot)) }
+            assertContains(missing.message.orEmpty(), "needs a visible equation or a published compile-time implementation")
         }
     }
 

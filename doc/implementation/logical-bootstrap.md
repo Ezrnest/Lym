@@ -152,6 +152,8 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 薄接口保存本模块导入的公开包。为恢复原始声明而加载的重导出提供方仍保留原声明身份。公开签名、契约与方程的直接外部引用依这些包的公开导出核验。Kernel 保留完整的依赖环境，可展开已授权方程所需的隐藏支持，并传递公理摘要。公理摘要不会赋予客户对隐藏名字的源码访问权。[跨包导入与信任回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
+发布物可附带分开编码的编译期策略实现。每个需要私有实现的公开策略保留其受检 Core 闭包。安装器先装入普通逻辑接口，再在独立作用域内检查实现及与原签名的一致性。签发摘要及依赖失效身份包含编译期策略实现，调用时按已安装的声明及依赖身份打开受预算限制的求值作用域。证书生成后按普通逻辑接口核验和重放。 [发布策略测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
+
 ## 构建与信任边界
 
 | 所有者 | 职责 |

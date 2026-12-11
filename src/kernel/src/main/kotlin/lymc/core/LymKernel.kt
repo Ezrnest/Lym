@@ -540,6 +540,39 @@ class LymKernel private constructor(
         return installed
     }
 
+    /** Validate executable support on a fork. The admitted logical interface stays opaque. */
+    fun checkCoreImplementation(entries: List<CoreInterfaceEntry>, ownedNames: Set<LName>): CheckedCoreImplementation {
+        val signatures = buildMap {
+            for (entry in entries) {
+                val declaration = (entry as? CoreInterfaceEntry.Definition)?.declaration ?: continue
+                if (declaration.trusted) throw CoreKernelException("implementation declares axiom '${declaration.name}'")
+                val signature = environment.lookup(declaration.name) ?: continue
+                if (declaration.name !in ownedNames || signature.kind != LDeclarationKind.IMPORTED_DEFINITION ||
+                    signature.universeParameters != declaration.universeParameters || !signature.type.sameStructure(declaration.type)) {
+                    throw CoreKernelException("implementation of '${declaration.name}' differs from its logical interface")
+                }
+                put(declaration.name, signature)
+            }
+        }
+        val staged = copy()
+        staged.environment = checkNotNull(environment.withoutOpaqueDefinitions(signatures))
+        staged.sealedDefinitions = staged.sealedDefinitions.removeAll(signatures.keys)
+        val installed = staged.installPinnedCoreInterface(entries)
+        val delta = CheckedEnvironmentDelta.capture(staged.environment, installed)
+            ?: throw CoreKernelException("cannot retain the checked implementation dependencies")
+        return CheckedCoreImplementation(delta, signatures)
+    }
+
+    internal fun implementationQueries(implementation: CheckedCoreImplementation): CoreTypeQueries {
+        val staged = copy()
+        val base = environment.withoutOpaqueDefinitions(implementation.signatures)
+        staged.environment = base?.let { implementation.delta.installIn(it) }
+            ?: throw CoreKernelException("compile-time implementation does not match the selected declarations")
+        staged.sealedDefinitions = staged.sealedDefinitions.removeAll(implementation.delta.declarations.keys)
+        staged.unfoldingTrace = null
+        return staged.typeQueries()
+    }
+
     private fun installImportedSignature(signature: CoreInterfaceEntry.Signature) {
         val (name, type, universes, theorem, axioms) = signature
         requireDistinctUniverseParameters(universes, "imported declaration '$name'")

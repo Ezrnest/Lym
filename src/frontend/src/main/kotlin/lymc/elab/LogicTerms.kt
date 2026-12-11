@@ -294,6 +294,7 @@ internal class LogicTerms(
     private val linkedEntry: (LName) -> LName? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     tacticLimits: TacticLimits,
+    private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
 ) {
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
     private data class ElaborationUsage(val parameters: Set<Int>, val recursiveCalls: Set<RecursiveUniverses>, val implicitConversions: Int)
@@ -457,9 +458,10 @@ internal class LogicTerms(
             val expected = parameterSlots.size - if (bodySlot == null) 0 else 1
             throw LogicDiagnostic(call.span, "source tactic '$spelling' expects $expected arguments")
         }
-        if (!kernel.hasVisibleEquation(name)) {
+        val implementation = tacticImplementation(name)
+        if (implementation == null && !kernel.hasVisibleEquation(name)) {
             throw LogicDiagnostic(call.callee.span,
-                "source tactic '$spelling' needs a visible equation. Use #transparent to call it across source files or libraries")
+                "source tactic '$spelling' needs a visible equation or a published compile-time implementation")
         }
         var callScope = scope
         val references = linkedMapOf<Int, LymTerm>()
@@ -486,7 +488,7 @@ internal class LogicTerms(
         if (program.maxLooseBVarIndex >= 0 || program.maxUniverseParameterId >= 0) {
             throw LogicDiagnostic(call.span, "source tactic configuration must be closed; pass symbolic terms through ProofRef")
         }
-        return SourceTacticCall(evaluator.start(program), references, deferred?.first)
+        return SourceTacticCall(evaluator.start(program, implementation), references, deferred?.first, implementation)
     }
 
     /** A lexical context can supply a value whose checked initializer is available at the call site. */

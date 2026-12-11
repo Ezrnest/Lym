@@ -183,6 +183,17 @@ class LymEnvironment private constructor(
             intPrimitives, textPrimitives, nativeOperations, scalars, quotientPrimitives)
     }
 
+    /** A private execution fork can replace only the exact opaque signatures it was checked against. */
+    internal fun withoutOpaqueDefinitions(signatures: Map<LName, LDeclaration>): LymEnvironment? {
+        if (signatures.isEmpty()) return this
+        if (signatures.any { (name, signature) ->
+                lookup(name) !== signature || signature.kind != LDeclarationKind.IMPORTED_DEFINITION
+            }) return null
+        val remaining = declarationsByName.mutate { names -> signatures.keys.forEach(names::remove) }
+        return LymEnvironment(remaining, inductivesByName, recursorsByName, emptyList(), natPrimitives,
+            intPrimitives, textPrimitives, nativeOperations, scalars, quotientPrimitives)
+    }
+
     internal fun appendQuotient(quotient: CoreQuotientPrimitives): LymEnvironment {
         if (quotientPrimitives != null) throw CoreKernelException("a quotient is already registered")
         val next = declarationsByName.mutate { names ->

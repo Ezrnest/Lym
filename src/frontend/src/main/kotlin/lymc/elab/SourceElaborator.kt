@@ -434,6 +434,7 @@ class SourceElaborator(
         referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
         linkedEntry: (LName, LymKernel) -> LName? = { _, _ -> null },
         nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
+        tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
     ): DeclarationCandidate {
         fun termElaborator(
             queries: CoreTypeQueries,
@@ -446,7 +447,7 @@ class SourceElaborator(
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
-                nominalLayoutEvidence = nominalLayoutEvidence, tacticLimits = tacticLimits)
+                nominalLayoutEvidence = nominalLayoutEvidence, tacticLimits = tacticLimits, tacticImplementation = tacticImplementation)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC

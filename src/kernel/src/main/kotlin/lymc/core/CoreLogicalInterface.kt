@@ -22,6 +22,14 @@ data class CoreInterfaceRegeneration(val name: LName, val provides: Set<LName>, 
 
 class CoreInterfaceProjection internal constructor(val entries: List<CoreInterfaceEntry>, val externalReferences: Set<LName>)
 
+/** Checked executable equations bound to the opaque declarations they implement. */
+class CheckedCoreImplementation internal constructor(
+    internal val delta: CheckedEnvironmentDelta, internal val signatures: Map<LName, LDeclaration>,
+) {
+    val externalReferences: Set<LName> get() = delta.requiredDeclarations.mapTo(linkedSetOf()) { it.name }
+    fun implements(name: LName): Boolean = delta.declarations[name]?.kind == LDeclarationKind.CHECKED_DEFINITION
+}
+
 /** Project only the typed support needed by the requested declarations and approved equations. */
 fun LymKernel.projectCoreInterface(
     ownedNames: Set<LName>, roots: Set<LName>, equations: Set<LName>,
@@ -31,6 +39,25 @@ fun LymKernel.projectCoreInterface(
         !selectedInterfaceEquations(ownedNames).containsAll(equations)) {
         throw CoreKernelException("Core interface roots and equations must belong to the checked publication")
     }
+    return projectCore(ownedNames, roots, equations, regenerations)
+}
+
+/** Retain the checked computation reachable from an entry for a separate execution scope. */
+fun LymKernel.projectCoreImplementation(
+    ownedNames: Set<LName>, root: LName, regenerations: List<CoreInterfaceRegeneration>,
+): CoreInterfaceProjection {
+    val equations = ownedNames.filterTo(linkedSetOf()) { name ->
+        environment.lookup(name)?.let {
+            it.kind == LDeclarationKind.CHECKED_DEFINITION && it.transparency == CoreTransparency.TRANSPARENT
+        } == true
+    }
+    if (root !in equations) throw CoreKernelException("'$root' has no checked executable equation")
+    return projectCore(ownedNames, setOf(root), equations, regenerations)
+}
+
+private fun LymKernel.projectCore(
+    ownedNames: Set<LName>, roots: Set<LName>, equations: Set<LName>, regenerations: List<CoreInterfaceRegeneration>,
+): CoreInterfaceProjection {
     val owner = mutableMapOf<LName, LName>()
     for (regeneration in regenerations) {
         if (regeneration.name !in regeneration.provides || regeneration.provides.any { it !in ownedNames || it in owner }) {

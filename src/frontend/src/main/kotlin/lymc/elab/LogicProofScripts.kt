@@ -1,5 +1,6 @@
 package lymc.elab
 
+import lymc.core.CheckedCoreImplementation
 import lymc.core.CoreBinding
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
@@ -48,7 +49,9 @@ import lymc.frontend.ast.ProofStmt
 import lymc.frontend.ast.builtinProofActionNames
 import lymc.frontend.ast.proofArgumentPattern
 
-internal data class SourceTacticCall(val plan: SourcePlan, val references: Map<Int, LymTerm>, val deferred: Int?)
+internal data class SourceTacticCall(
+    val plan: SourcePlan, val references: Map<Int, LymTerm>, val deferred: Int?, val implementation: CheckedCoreImplementation?,
+)
 
 private typealias TacticReference = (Int, CoreContext) -> LymTerm?
 
@@ -360,7 +363,7 @@ internal class LogicProofScripts(
         val tacticExecution = if (activeEvaluator == null) ProofExecution(tacticLimits.execution) else execution
         val tactic = sourceTactic(action, start.scope, evaluator)
         val deferred = tactic.deferred?.let { DeferredProof(it, checkNotNull(action.body), start.scope) }
-        val run = TacticRun(evaluator, tacticExecution, action.span, deferred)
+        val run = TacticRun(evaluator, tacticExecution, action.span, deferred, tactic.implementation)
         executeSourcePlan(start, tactic.plan, run, depth) { index, context ->
             if (context.extends(start.goal.context)) {
                 tactic.references[index]?.weaken(context.size - start.goal.context.size)
@@ -373,14 +376,17 @@ internal class LogicProofScripts(
 
     private data class DeferredProof(val identity: Int, val body: ProofBlock, val scope: LogicScope)
 
-    private data class TacticRun(val evaluator: SourceProofPlan, val execution: ProofExecution, val span: SourceSpan, val deferred: DeferredProof?)
+    private data class TacticRun(
+        val evaluator: SourceProofPlan, val execution: ProofExecution, val span: SourceSpan, val deferred: DeferredProof?,
+        val implementation: CheckedCoreImplementation?,
+    )
 
     private fun executeSourcePlan(
         start: ProofProgress.Open<LogicScope>, plan: SourcePlan, run: TacticRun, depth: Int, reference: TacticReference,
     ): ProofProgress<LogicScope> {
         if (depth > 64) throw CoreKernelException("proof block nesting limit exceeded")
         fun executeChild(open: ProofProgress.Open<LogicScope>, body: LymTerm): ProofProgress<LogicScope> =
-            executeSourcePlan(open, run.evaluator.subplan(body), run, depth + 1, reference)
+            executeSourcePlan(open, run.evaluator.subplan(body, run.implementation), run, depth + 1, reference)
         return when (plan) {
             is SourcePlan.Fixed -> executePlanAction(start, plan.action, run.execution, run.span, reference)
             is SourcePlan.Stepping -> executeStepping(start, plan, run, depth, reference)
@@ -422,7 +428,7 @@ internal class LogicProofScripts(
                 run.execution.spend()
                 run.evaluator.withBudget(plan.limits) {
                     val child = run.copy(execution = run.execution.withLimit(plan.limits.execution))
-                    executeSourcePlan(start, child.evaluator.subplan(plan.plan), child, depth + 1, reference)
+                    executeSourcePlan(start, child.evaluator.subplan(plan.plan, run.implementation), child, depth + 1, reference)
                 }
             }
             is SourcePlan.Deferred -> executeDeferredProof(start, plan.identity, run, depth)
@@ -482,7 +488,7 @@ internal class LogicProofScripts(
             }
             fun evidence(index: Int): LymTerm = tacticEvidence(visible, index, enteredAt, run.span)
             fun charge() = run.evaluator.chargeGeneration(1)
-            val step = run.evaluator.step(plan) {
+            val step = run.evaluator.step(plan, run.implementation) {
                 val projection = view.Step(open) { term ->
                     locals.add(term)
                     run.evaluator.allocateReference().second
@@ -520,7 +526,7 @@ internal class LogicProofScripts(
                 is SourceTacticStep.RunPlan -> {
                     val current = attemptProgress(run.execution, run.span, run.evaluator) {
                         withinGoal(open, run.execution) { selected ->
-                            executeSourcePlan(selected, run.evaluator.subplan(step.plan), run, depth + 1, visible)
+                            executeSourcePlan(selected, run.evaluator.subplan(step.plan, run.implementation), run, depth + 1, visible)
                         }
                     }
                     when (current) {

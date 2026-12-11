@@ -1,5 +1,6 @@
 package lymc.elab.proof
 
+import lymc.core.CheckedCoreImplementation
 import lymc.core.CoreConstructorView
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
@@ -91,6 +92,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
 
     private var active = Quota(queries.normalizationBudget(limits.generation, limits.generation), limits.generation,
         ProofWorkBudget(limits.output, "source tactic output"))
+    private var evaluation = queries
     // Alternatives and nested tactics share these counters, including after a rollback.
     var nextReference = 0
         private set
@@ -147,7 +149,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     private fun token(constructor: LymTerm.Const, index: Int): LymTerm =
         LymTerm.App(constructor, CorePrelude.natLiteral(BigInteger.valueOf(index.toLong())))
 
-    fun start(program: LymTerm): SourcePlan = generate {
+    fun start(program: LymTerm, implementation: CheckedCoreImplementation?): SourcePlan = generate(implementation) {
         val context = CoreContext.empty
         chargeTree(program, active.generation::charge)
         queries.checkTerm(context, program, LymTerm.Const(proofPlanName))
@@ -155,9 +157,22 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     }
 
     /** These terms come from fields of an already checked plan or decision. */
-    fun subplan(program: LymTerm): SourcePlan = generate { decodePlan(program) }
+    fun subplan(program: LymTerm, implementation: CheckedCoreImplementation?): SourcePlan = generate(implementation) {
+        decodePlan(program)
+    }
 
-    private fun <T> generate(work: () -> T): T = generationWork { active.generation.run(work) }
+    private fun <T> generate(implementation: CheckedCoreImplementation?, work: () -> T): T = generationWork {
+        active.generation.run {
+            // The fork inherits the active quota. Source and proof-state queries still use the ordinary scope.
+            val previous = evaluation
+            evaluation = implementation?.let(queries::implementationQueries) ?: queries
+            try {
+                work()
+            } finally {
+                evaluation = previous
+            }
+        }
+    }
 
     private fun decodePlan(program: LymTerm): SourcePlan {
         val plan = variant(proofPlanName, program)
@@ -187,7 +202,9 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
 
     fun chargeGeneration(work: Int) = generationWork { active.generation.charge(work) }
 
-    fun step(plan: SourcePlan.Stepping, enter: () -> SourceStepInput): SourceTacticStep = generate {
+    fun step(
+        plan: SourcePlan.Stepping, implementation: CheckedCoreImplementation?, enter: () -> SourceStepInput,
+    ): SourceTacticStep = generate(implementation) {
         val input = enter()
         queries.checkTerm(CoreContext.empty, input.goal, LymTerm.Const(proofGoalName))
         var decision = checkedDecision(LymTerm.App(LymTerm.App(plan.next, plan.state), input.goal))
@@ -220,7 +237,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
             }
             proofStepName.child("finish") -> SourceTacticStep.Finish
             proofStepName.child("fail") -> {
-                val message = queries.whnf(CoreContext.empty, decision.fields.last()) as? LymTerm.Literal
+                val message = evaluation.whnf(CoreContext.empty, decision.fields.last()) as? LymTerm.Literal
                 SourceTacticStep.Fail((message?.value as? CoreLiteral.TextValue)?.value ?: "source tactic reported failure")
             }
             else -> throw CoreKernelException("source tactic step '${decision.name}' needs its proof execution rule")
@@ -318,7 +335,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     private fun referenceIndex(term: LymTerm): Int = naturalIndex(variant(proofReferenceName, term).fields.single())
 
     private fun naturalInt(term: LymTerm): Int? {
-        val decoded = queries.whnf(CoreContext.empty, term) as? LymTerm.Literal
+        val decoded = evaluation.whnf(CoreContext.empty, term) as? LymTerm.Literal
         val index = (decoded?.value as? CoreLiteral.NatValue)?.value
         return index?.takeIf { it.signum() >= 0 && it.bitLength() <= 31 }?.toInt()
     }
@@ -347,7 +364,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     private fun variant(family: LName, value: LymTerm): CoreConstructorView {
         val recursor = queries.environment.lookupRecursorForInductive(family)
             ?: throw CoreKernelException("source tactics need the checked Prelude declaration '$family'")
-        return queries.constructorView(CoreContext.empty, recursor, value)
+        return evaluation.constructorView(CoreContext.empty, recursor, value)
             ?: throw CoreKernelException("source tactic did not compute a checked '$family' constructor")
     }
 }
