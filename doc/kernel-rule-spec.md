@@ -110,9 +110,9 @@ Conversion includes function η, proof irrelevance for terms whose expected type
 
 The zero test for levels is exact. A positive literal or a successor can never be zero. A parameter must be assigned zero. Zero for `max` requires zero on both operands, and zero for `imax` requires zero on the right operand. For a singleton family at `Prop`, the constructor-prefix field sorts must each be zero under the resulting constraints. The block grants large elimination only when every family meets its applicable condition. These checks happen before the kernel generates signatures, including when a public interface supplies the inductive declaration.
 
-Universe comparison includes two successor bounds for non-negative levels: a positive concrete `k <= succ(u)` reduces to `k - 1 <= u`; a verified `a <= u` implies `a <= succ(u)`. In particular, `1 <= succ(u)` allows ordinary data fields in an indexed family at `Type u`. This does not identify `u` with `succ(u)` or permit downward cumulativity. `CoreLevelComparisonTest` checks positive/negative boundaries and accepted inequalities under bounded concrete assignments; this is regression evidence, not a formal verification of the Kotlin implementation. Source indexed recursion continues to use existing checked recursors, with no data-type-name exception or new axiom.
+`Sort` 和常量的层级实参使用同一比较。两式在所有自然数赋值下满足双向不等式时定义相等。对已知正的右操作数，`imax` 等同于 `max`。如果条件未定，右操作数始终给出下界，`max` 给出上界。只有比较无法由这些界决定时，才对相关层级变量分别考虑零和正两种情况。
 
-`Sort` 和常量的层级实参使用同一比较。若已有规则核验 `u ≤ v` 及 `v ≤ u`，层级值的反对称性给出定义相等。层级取自然数，故 `max(u, v) + 1 = max(u + 1, v + 1)`。比较左侧的后继与右侧的最大值时，可以分别核验这两个分量的上界。堆请求映射因此可以将 `max(u, v)` 作为共同层级，并接受从各来源推导出的等价层级表达式。
+对每个符号条件已经确定的情况，把层级看成常数和若干「层级参数加固定偏移」的最大值。一式始终不大于另一式，当且仅当它在参数各自的最小值处不更大，且每个可无界增长的参数在另一式中都有不小于原偏移的对应项。前一条件检查所有参数最小的赋值，后一条件检查单个参数增大时的上界。由此接受 `1 ≤ u + 1`、`max(u, v) + 1 = max(u + 1, v + 1)` 和 `imax(u, v + 1) = max(u, v + 1)`，并保留右侧可能为零时的区别。分支和遍历有工作量限额，耗尽时报告资源错误。有限赋值测试横向核对接受和拒绝两类结果。 [层级比较](../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt) · [层级测试](../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)
 
 - **Substitution**: app, let, β, ζ, projection/application, and theorem closure tests must exercise de Bruijn substitution.
 - **Weakening**: context validation and local variable tests must exercise shifted binding lookup.

@@ -8,6 +8,7 @@ import kotlin.system.exitProcess
 import lymc.cli.readTacticBudget
 import lymc.elab.LogicDiagnostic
 import lymc.core.CoreKernelException
+import lymc.core.CoreResourceException
 import lymc.core.render
 import lymc.frontend.Diagnostic
 import lymc.frontend.Severity
@@ -246,6 +247,9 @@ internal inline fun logicDiagnostics(reject: (Diagnostic, String) -> Int, action
 } catch (failure: CoreKernelException) {
     val message = failure.message.orEmpty()
     reject(Diagnostic(Severity.ERROR, message, code = "check.kernel"), message)
+} catch (failure: CoreResourceException) {
+    val message = failure.message.orEmpty()
+    reject(Diagnostic(Severity.ERROR, message, code = "check.resource"), message)
 } catch (failure: IOException) {
     val message = failure.message.orEmpty()
     reject(Diagnostic(Severity.ERROR, message, code = "check.input"), "source input: $message")

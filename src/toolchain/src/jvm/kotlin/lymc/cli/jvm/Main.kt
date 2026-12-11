@@ -20,6 +20,7 @@ import lymc.cli.check.runLogic
 import lymc.cli.readTacticBudget
 import lymc.compiler.backend.KotlinBackendException
 import lymc.core.CoreKernelException
+import lymc.core.CoreResourceException
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.erasure.lowerLibraryToMir
@@ -453,6 +454,8 @@ private inline fun compilerDiagnostics(err: PrintStream, action: () -> Int): Int
     } catch (failure: LogicInputError) {
         err.println(failure.message)
     } catch (failure: CoreKernelException) {
+        err.println(failure.message)
+    } catch (failure: CoreResourceException) {
         err.println(failure.message)
     } catch (failure: KotlinBackendException) {
         err.println("compilation error: ${failure.message}")

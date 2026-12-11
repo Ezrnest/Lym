@@ -1,6 +1,7 @@
 package lymc.core
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -53,7 +54,34 @@ class CoreLevelComparisonTest {
     }
 
     @Test
-    fun acceptedComparisonsHoldUnderConcreteParameterAssignments() {
+    fun impredicativeMaximumFollowsTheSignOfItsRightOperand() {
+        val u = universeParam(0)
+        val v = universeParam(1)
+        val w = universeParam(2)
+        val successor = CoreLevel.Succ(v)
+        assertTrue(CoreLevel.IMax(u, successor).equivalentTo(CoreLevel.Max(u, successor)))
+        assertTrue(v.leq(CoreLevel.IMax(u, v)))
+        assertFalse(CoreLevel.Max(u, v).leq(CoreLevel.IMax(u, v)))
+        assertTrue(CoreLevel.IMax(u, CoreLevel.Max(v, w)).equivalentTo(
+            CoreLevel.Max(CoreLevel.IMax(u, v), CoreLevel.IMax(u, w)),
+        ))
+        assertTrue(CoreLevel.IMax(u, CoreLevel.IMax(v, w)).equivalentTo(CoreLevel.IMax(CoreLevel.Max(u, v), w)))
+        assertFalse(CoreLevel.IMax(u, CoreLevel.IMax(v, w)).equivalentTo(CoreLevel.Max(u, CoreLevel.IMax(v, w))))
+    }
+
+    @Test
+    fun independentGuardsCanBeBoundedWithoutConsideringEverySignAssignment() {
+        val u = universeParam(0)
+        val guards = (1..24).map(::universeParam)
+        val upper = (listOf(u) + guards).reduce(CoreLevel::Max)
+        val guarded: List<CoreLevel> = guards.map { CoreLevel.IMax(u, it) }
+        val lower = guarded.reduce(CoreLevel::Max)
+        assertTrue(lower.leq(upper))
+        assertFalse(upper.leq(lower))
+    }
+
+    @Test
+    fun comparisonAgreesWithConcreteParameterAssignments() {
         val bases = listOf(CoreLevel.Fixed(0), CoreLevel.Fixed(1), CoreLevel.Fixed(2), CoreLevel.Param(0), CoreLevel.Param(1))
         val levels = bases + bases.map { CoreLevel.Succ(it) } + bases.flatMap { left ->
             bases.flatMap { right -> listOf(CoreLevel.Max(left, right), CoreLevel.IMax(left, right)) }
@@ -65,10 +93,14 @@ class CoreLevelComparisonTest {
             is CoreLevel.Max -> maxOf(evaluate(level.left, u, v), evaluate(level.right, u, v))
             is CoreLevel.IMax -> evaluate(level.right, u, v).let { if (it == 0) 0 else maxOf(evaluate(level.left, u, v), it) }
         }
-        for (left in levels) for (right in levels) if (left.leq(right)) {
-            for (u in 0..3) for (v in 0..3) {
-                assertTrue(evaluate(left, u, v) <= evaluate(right, u, v), "$left <= $right at u=$u, v=$v")
-            }
+        // After fixing the signs, a minimum is at most 4. Each parameter can also
+        // grow beyond all other terms by taking value 5 while the others are at their minima.
+        val values = listOf(0, 1, 5)
+        for (left in levels) for (right in levels) {
+            val ordered = values.all { u -> values.all { v -> evaluate(left, u, v) <= evaluate(right, u, v) } }
+            val equal = values.all { u -> values.all { v -> evaluate(left, u, v) == evaluate(right, u, v) } }
+            assertEquals(ordered, left.leq(right), "$left <= $right")
+            assertEquals(equal, left.equivalentTo(right), "$left = $right")
         }
     }
 }
