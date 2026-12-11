@@ -60,6 +60,23 @@ fun CoreLevel.max(other: CoreLevel): CoreLevel =
 fun CoreLevel.imax(other: CoreLevel): CoreLevel =
     imaxNormalized(normalize(), other.normalize())
 
+/** A level is zero exactly when all these parameters are zero. Null means it is always positive. */
+internal fun CoreLevel.parametersRequiredForZero(): Set<Int>? {
+    val required = mutableSetOf<Int>()
+    fun collect(level: CoreLevel): Boolean = when (level) {
+        is CoreLevel.Fixed -> level.value == 0
+        is CoreLevel.Param -> {
+            required += level.id
+            true
+        }
+        is CoreLevel.Succ -> false
+        is CoreLevel.Max -> collect(level.left) && collect(level.right)
+        // An impredicative maximum is zero precisely when its right operand is zero.
+        is CoreLevel.IMax -> collect(level.right)
+    }
+    return if (collect(this)) required else null
+}
+
 /** An upper universe for a sort known to be predicative at every instantiation. */
 fun CoreLevel.dataUniverse(): CoreLevel? = when (this) {
     is CoreLevel.Fixed -> if (value == 0) null else level(value - 1)

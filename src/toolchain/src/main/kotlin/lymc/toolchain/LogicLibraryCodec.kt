@@ -20,7 +20,8 @@ import lymc.sir.NominalMemberKind
 internal object LogicLibraryCodec {
     const val maxBytes = 64 * 1024 * 1024
     private const val snapshotVersion = 0x4C594D1E
-    private const val interfaceVersion = 0x4C594D2D
+    // Thin interfaces omit proofs. Require re-signing with the corrected universe-polymorphic elimination rule.
+    private const val interfaceVersion = 0x4C594D2E
 
     fun interfaceIdentity(claim: PublishedLogicModule): ArtifactIdentity {
         check(claim.surface != null)

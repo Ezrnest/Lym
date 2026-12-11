@@ -65,4 +65,83 @@ class PropEliminationTest {
         assertFailsWith<CoreKernelException> { kernel.infer(CoreContext.empty, extract) }
         assertFailsWith<CoreKernelException> { kernel.infer(CoreContext.empty, witness.app(proof)) }
     }
+
+    @Test
+    fun polymorphicRecursorHasOneMotivePolicyAtEveryInstantiation() {
+        val kernel = LymKernel.create()
+        val truth = LName("Elimination.Truth")
+        val evidence = truth.child("intro")
+        kernel.checkInductive(lccInductive(truth.value, prop()) {
+            constructor(evidence.value, LymTerm.Const(truth))
+        })
+
+        val parameter = universeParam(0)
+        val cases = listOf(
+            Triple("Symbolic", parameter, CoreRecursorMotivePolicy.PROP_ONLY),
+            Triple("Impredicative", level(1).imax(parameter), CoreRecursorMotivePolicy.PROP_ONLY),
+            Triple("Positive", level(1).max(parameter), CoreRecursorMotivePolicy.LARGE),
+        )
+        for ((name, resultLevel, policy) in cases) {
+            val family = LName("Elimination.$name")
+            val first = family.child("first")
+            val second = family.child("second")
+            val rec = family.child("rec")
+            val result = LymTerm.Const(family, listOf(parameter))
+            kernel.checkInductive(lccInductive(family.value, sort(resultLevel), universeParameters = listOf(0)) {
+                constructor(first.value, result)
+                constructor(second.value, result)
+            })
+            assertEquals(policy, assertNotNull(kernel.environment.lookupRecursorByName(rec)).motivePolicy)
+
+            for (actual in listOf(level(0), level(2))) {
+                val target = LymTerm.Const(family, listOf(actual))
+                val recLevels = if (policy == CoreRecursorMotivePolicy.LARGE) arrayOf(actual, level(0)) else arrayOf(actual)
+                val propositionResult = lccTerm {
+                    const(rec, *recLevels)(
+                        lam("subject", target) { const(truth) }, const(evidence), const(evidence), const(first, actual),
+                    )
+                }
+                kernel.checkTerm(CoreContext.empty, propositionResult, LymTerm.Const(truth))
+
+                if (policy == CoreRecursorMotivePolicy.PROP_ONLY) {
+                    val dataMotive = lccTerm { lam("subject", target) { prop } }
+                    val invalid = lccTerm { const(rec, actual)(dataMotive, const(truth), const(truth), const(first, actual)) }
+                    assertFailsWith<CoreKernelException> { kernel.infer(CoreContext.empty, invalid) }
+                } else {
+                    val dataResult = lccTerm {
+                        const(rec, actual, level(1))(
+                            lam("subject", target) { prop }, const(truth), const(truth), const(first, actual),
+                        )
+                    }
+                    kernel.checkTerm(CoreContext.empty, dataResult, prop())
+                    assertEquals(LymTerm.Const(truth), kernel.normalize(CoreContext.empty, prop(), dataResult))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun polymorphicSingletonKeepsProjectionWhenItsFieldIsAProofAtZero() {
+        val kernel = LymKernel.create()
+        val family = LName("Elimination.Box")
+        val intro = family.child("intro")
+        val field = family.child("item")
+        val parameter = universeParam(0)
+        kernel.checkInductive(lccInductive(family.value, lccTerm {
+            pi("A", sort(parameter)) { sort(parameter) }
+        }, parameterCount = 1, universeParameters = listOf(0)) {
+            constructor(intro.value, lccTerm {
+                pi("A", sort(parameter)) { pi("item", "A".v) { const(family, parameter)("A".v) } }
+            })
+            record("item")
+        })
+        assertNotNull(kernel.environment.lookup(field))
+        for (actual in listOf(level(0), level(1))) {
+            val context = CoreContext.empty.extend("A", sort(actual)).extend("item", LymTerm.BVar(0))
+            val item = LymTerm.BVar(0)
+            val carrier = LymTerm.BVar(1)
+            val projection = lccTerm { const(field, actual)(carrier, const(intro, actual)(carrier, item)) }
+            kernel.checkTerm(context, projection, carrier)
+        }
+    }
 }

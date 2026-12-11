@@ -938,18 +938,19 @@ class LymKernel private constructor(
     private fun allowsLargeElimination(block: UncheckedInductiveBlock, inductive: UncheckedInductive): Boolean {
         val familySort = inductive.familyTelescope.result as? LymTerm.Sort
             ?: throw CoreKernelException("inductive '${inductive.name}' family type must end in a sort")
-        if (familySort.level.normalize() != PROP_SORT_LEVEL) return true
-        if (inductive.constructors.isEmpty()) return true
-        if (isIdentityLikePropFamily(inductive)) return true
-        if (isSingletonPropFamily(block, inductive)) return true
-        return false
+        val propParameters = familySort.level.parametersRequiredForZero() ?: return true
+        return inductive.constructors.isEmpty() ||
+            isIdentityLikeFamily(inductive) ||
+            isSingletonAtProp(block, inductive, propParameters)
     }
 
-    private fun isSingletonPropFamily(block: UncheckedInductiveBlock, inductive: UncheckedInductive): Boolean {
+    private fun isSingletonAtProp(
+        block: UncheckedInductiveBlock,
+        inductive: UncheckedInductive,
+        propParameters: Set<Int>,
+    ): Boolean {
         if (block.inductives.size != 1) return false
         if (inductive.constructors.size != 1) return false
-        val familySort = inductive.familyTelescope.result as? LymTerm.Sort ?: return false
-        if (familySort.level.normalize() != PROP_SORT_LEVEL) return false
 
         val constructor = inductive.constructors.single()
         val telescope = constructor.telescope
@@ -958,17 +959,16 @@ class LymKernel private constructor(
         for ((index, binder) in telescope.parameters.withIndex()) {
             if (index >= inductive.parameterCount) {
                 val fieldSort = whnfCore(inferCore(context, binder.type)) as? LymTerm.Sort ?: return false
-                if (fieldSort.level.normalize() != PROP_SORT_LEVEL) return false
+                val fieldParameters = fieldSort.level.parametersRequiredForZero() ?: return false
+                if (!propParameters.containsAll(fieldParameters)) return false
             }
             context = context.extend(binder.safeName("field$index"), binder.type)
         }
         return true
     }
 
-    private fun isIdentityLikePropFamily(inductive: UncheckedInductive): Boolean {
+    private fun isIdentityLikeFamily(inductive: UncheckedInductive): Boolean {
         val info = inductive.familyTelescope
-        val familySort = info.result as? LymTerm.Sort ?: return false
-        if (familySort.level.normalize() != PROP_SORT_LEVEL) return false
         if (inductive.parameterCount != 1 || info.parameters.size - inductive.parameterCount != 2) return false
         if (inductive.constructors.size != 1) return false
         val firstIndexDomain = info.parameters[inductive.parameterCount].type
