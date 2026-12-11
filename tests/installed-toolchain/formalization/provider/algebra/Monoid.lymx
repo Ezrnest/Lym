@@ -6,6 +6,9 @@ import lym.math.nat.plus
 import lym.math.nat.plusAssoc
 import lym.math.nat.plusZeroLeft
 import lym.math.nat.plusZeroRight
+import lym.math.nat.times
+import lym.math.nat.timesAssoc
+import lym.math.nat.timesComm
 
 public interface Semigroup<A: Type> {
     fun op(left: A, right: A): A
@@ -18,18 +21,13 @@ public interface Monoid<A: Type>: Semigroup<A> {
     theorem rightUnit(value: A): parent.op(value, identity) == value
 }
 
-private object Addition: Semigroup<Nat> {
-    fun op(left: Nat, right: Nat): Nat = plus(left, right)
-    theorem associativity(a: Nat, b: Nat, c: Nat): op(op(a, b), c) == op(a, op(b, c))
-        by proof { @exact(plusAssoc(a, b, c)) }
-}
+public val NatAddition: Monoid<Nat> #transparent =
+    Monoid.mk<Nat>(Semigroup.mk<Nat>(plus, plusAssoc), Nat.Zero, plusZeroLeft, plusZeroRight)
 
-public object NatAddition: Monoid<Nat> {
-    context val parent: Semigroup<Nat> = Addition
-    context val identity: Nat = Nat.Zero
-    theorem leftUnit(value: Nat): parent.op(identity, value) == value by proof { @exact(plusZeroLeft(value)) }
-    theorem rightUnit(value: Nat): parent.op(value, identity) == value by proof { @exact(plusZeroRight(value)) }
-}
+public val NatMultiplication: Monoid<Nat> #transparent =
+    Monoid.mk<Nat>(Semigroup.mk<Nat>(times, timesAssoc), 1, plusZeroRight, { value: Nat ->
+        eqTrans(times(value, 1), times(1, value), value, timesComm(value, 1), plusZeroRight(value))
+    })
 
 public fun <A: Type> monoidFold(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
     case List.nil => ctx.identity

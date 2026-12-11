@@ -5,6 +5,16 @@ import lym.collections.listAppend
 import algebra.*
 import strategies.applyTo
 
+public val foldChoices: Pair<Nat, Nat> #transparent =
+    withContext(addition = NatAddition, multiplication = NatMultiplication) {
+        val values: List<Nat> = [2, 3]
+        Pair<Nat, Nat>(monoidFold(addition, values), monoidFold(multiplication, values))
+    }
+
+public theorem selectedFoldResults(): foldChoices == Pair<Nat, Nat>(5, 6) by proof {
+    @exact(refl)
+}
+
 public theorem inferredUniverse(prefix: List<Nat>, suffix: List<Nat>):
     monoidFold(NatAddition, listAppend(prefix, suffix)) ==
         NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
