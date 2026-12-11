@@ -67,7 +67,7 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 `@apply` 与显式规则搜索 `@solve` 按相同的匹配规则实例化参数。规则前提在所依赖的实参通过检查后，以这些实际值实例化。回溯恢复候选实参，已消耗的额度仍计入本次证明。
 
-用作 `@tactic` 的函数须为非泛型的全函数，`context` 形参依普通调用规则解析。生成器在可见计算规则和调用预算内求值。生成的动作与手写动作使用相同的规则匹配和证据检查。无改写的非空 `simpOnly` 保持原目标。
+用作 `@tactic` 的函数须为全函数，`context` 形参依普通调用规则解析。生成器在可见计算规则和调用预算内求值。生成的动作与手写动作使用相同的规则匹配和证据检查。无改写的非空 `simpOnly` 保持原目标。
 
 分步计划支持 `perform`、`focus`、`runPlan`、`matchLocals`、`preview`、`finish` 和 `fail`。固定、分步和尾块计划可由 `sequencePlans`、`firstPlan`、`onGoalPlan`、`allGoals`、`complete` 和 `repeat` 组合，也可作为 `runPlan` 的参数。子计划成功时，父计划读取实际后继目标。子计划普通失败时，父计划从原目标继续。父计划、子计划和块内的嵌套策略共用本次调用的生成、输出和执行额度。
 
@@ -104,7 +104,7 @@ theorem finish(flag: Bool, given: flag == true): flag == true by proof {
 
 证明块以 `@closeWith(given)` 直接执行策略。调用也可以传普通配置，例如 `@close(true, given)`。调用支持导入别名、公共重导出以及 `@strategies.close(true, given)` 这样的限定名。`@exact` 等内置短名用于内置动作，同名策略可通过限定名或别名调用。泛型策略可以使用普通类型和层级实参，例如 `@make<Nat>(1)` 和 `@make.{0}<Nat>(1)`。普通代码调用带注解的函数时得到 `ProofPlan` 值，可用于组合其他计划。
 
-实参按声明顺序传入。类型与 `ProofRef` 定义相等的显式值形参可以出现在任意位置，证明器将对应的局部证据或符号项转换为受调用和作用域约束的引用。普通配置须闭合，`context` 形参沿用词法推断和显式传递规则。使用一个引用时，证明器核对所选目标中的绑定身份和类型。策略函数可以保存和传递这些引用。
+实参按声明顺序传入。类型与 `ProofRef` 定义相等的显式值形参可以出现在任意位置，证明器将对应的局部证据或符号项转换为受调用和作用域约束的引用。供策略直接求值的类型、层级和普通配置须闭合，`context` 形参沿用词法推断和显式传递规则。使用一个引用时，证明器核对所选目标中的绑定身份和类型。策略函数可以保存和传递这些引用。
 
 `ProofPlan.sequence` 依次执行动作。`ProofPlan.first` 按顺序尝试备选，撤销失败备选对证明状态的修改。`ProofPlan.onGoal` 在从 1 起算的指定子目标执行动作。通过同名的 `ProofAction.sequence`、`ProofAction.first` 和 `ProofAction.onGoal`，可在动作列表中嵌入这些组合。执行中的证明块最多嵌套 64 层。
 

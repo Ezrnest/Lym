@@ -146,6 +146,70 @@ class SourceTacticTest {
         }
     }
 
+    @Test fun publishedGenericTacticsUseCheckedTypeUniverseAndValueArguments() {
+        val producerRoot = root.resolve("producer")
+        val provider = producerRoot.resolve("strategies").createDirectories().resolve("Apply.lymx")
+        provider.writeText("""
+            package strategies
+            import lym.core.*
+            import lym.proof.plan.*
+
+            universe u
+            @tactic public fun <A: Type u> applyTo(given: ProofRef, argument: ProofRef): ProofPlan #transparent =
+                ProofPlan.sequence([ProofAction.exactWith(given, [argument])])
+
+            @tactic public fun <A: Type u> choose(sample: A, given: ProofRef, body: ProofPlan, context direct: Bool): ProofPlan #transparent =
+                if (direct) ProofPlan.sequence([ProofAction.exact(given)]) else body
+        """.trimIndent())
+        val interfaceFile = root.resolve("strategies.lymlib")
+        val input = CompilationSession().use { session ->
+            val result = session.publishInterface(listOf(provider), listOf(producerRoot), interfaceFile)
+            LogicLibraryInput(interfaceFile, result.sha256)
+        }
+        Files.delete(provider)
+
+        val consumerRoot = root.resolve("consumer")
+        val consumer = consumerRoot.resolve("client").createDirectories().resolve("Proof.lymx")
+        val client = """
+            package client
+            import lym.core.*
+            public import strategies.applyTo as selected
+            import strategies.choose
+
+            public theorem inferredLevel(prefix: List<Nat>, suffix: List<Nat>, given: (tail: List<Nat>) -> tail == prefix):
+                suffix == prefix by proof { @selected<List<Nat>>(given, suffix) }
+            public theorem explicitLevel(prefix: List<Nat>, suffix: List<Nat>, given: (tail: List<Nat>) -> tail == prefix):
+                suffix == prefix by proof { @selected.{0}<List<Nat>>(given, suffix) }
+            public theorem higherLevel(given: (X: Type) -> X == Nat): Bool == Nat by proof {
+                @selected.{1}<Type>(given, Bool)
+            }
+            public theorem explicitContext(given: True): True by proof {
+                @choose<Bool>(false, given, false) { @exact(given) }
+            }
+            public fun implicitContext(given: True): Bool = withContext(true) {
+                check { True } by proof { @choose<Bool>(false, given) { @exact(refl) } }
+                true
+            }
+        """.trimIndent()
+        consumer.writeText(client)
+        CompilationSession(listOf(input)).use { session ->
+            val module = session.check(listOf(consumer), listOf(consumerRoot)).modules.single()
+            for (name in listOf("inferredLevel", "explicitLevel", "higherLevel", "explicitContext")) {
+                module.replay(LName("client.$name"))
+            }
+
+            fun reject(original: String, replacement: String, reason: String) {
+                consumer.writeText(client.replace(original, replacement))
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(consumer), listOf(consumerRoot)) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+            reject("@selected.{0}<List<Nat>>", "@selected.{0, 0}<List<Nat>>", "wrong number of universe arguments")
+            reject("@selected.{1}<Type>", "@selected.{0}<Type>", "type mismatch")
+            reject("@choose<Bool>(false, given, false)", "@choose<Nat>(false, given, false)", "type mismatch")
+            reject("@selected<List<Nat>>(given, suffix)", "@selected<List<Nat>>(given, true)", "type mismatch")
+        }
+    }
+
     @Test fun steppingSeesTheReachedGoalAndExpiresReferencesBetweenDecisions() {
         val source = root.resolve("stepping").createDirectories().resolve("Tactics.lymx")
         val authored = """

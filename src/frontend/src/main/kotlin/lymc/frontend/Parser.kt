@@ -1592,9 +1592,7 @@ class Parser private constructor(
             }
 
             parseTypeApplyPostfix()?.let { args ->
-                val span = SourceSpan(expr.span.start, previousOrCurrent().span.end)
-                val levels = (expr as? Expr.TypeApply)?.takeIf { it.universeArgs != null && it.args.isEmpty() }
-                expr = levels?.copy(args = args, span = span) ?: Expr.TypeApply(expr, args, span)
+                expr = attachTypeArguments(expr, args)
                 continue
             }
 
@@ -1671,6 +1669,12 @@ class Parser private constructor(
     private fun parseUniverseApplication(callee: Expr): Expr.TypeApply {
         val levels = parseUniverseArguments()
         return Expr.TypeApply(callee, emptyList(), SourceSpan(callee.span.start, previousOrCurrent().span.end), levels)
+    }
+
+    private fun attachTypeArguments(callee: Expr, arguments: List<TypeAst>): Expr.TypeApply {
+        val span = SourceSpan(callee.span.start, previousOrCurrent().span.end)
+        val levels = (callee as? Expr.TypeApply)?.takeIf { it.universeArgs != null && it.args.isEmpty() }
+        return levels?.copy(args = arguments, span = span) ?: Expr.TypeApply(callee, arguments, span)
     }
 
     private fun parseUniverseArguments(): List<LevelAst> {
@@ -2156,7 +2160,7 @@ class Parser private constructor(
         var callee: Expr = Expr.Name(name, SourceSpan(nameStart, previousOrCurrent().span.end))
         if (matchSymbol(".")) callee = parseUniverseApplication(callee)
         parseTypeApplyPostfix()?.let { args ->
-            callee = Expr.TypeApply(callee, args, SourceSpan(nameStart, previousOrCurrent().span.end))
+            callee = attachTypeArguments(callee, args)
         }
         if (builtin && callee is Expr.TypeApply) {
             diagnostics.error("@$name does not take type or universe arguments", callee.span)

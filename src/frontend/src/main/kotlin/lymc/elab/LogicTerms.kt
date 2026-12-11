@@ -417,8 +417,9 @@ internal class LogicTerms(
 
     private fun sourceTacticPlan(action: ProofStmt.Action, scope: LogicScope, evaluator: SourceProofPlan): SourceTacticCall {
         val call = action.call
-        val spelling = (call.callee as? Expr.Name)?.value
-            ?: throw LogicDiagnostic(call.callee.span, "this source tactic call needs a named function without explicit type arguments")
+        val applied = call.callee as? Expr.TypeApply
+        val spelling = ((applied?.callee ?: call.callee) as? Expr.Name)?.value
+            ?: throw LogicDiagnostic(call.callee.span, "this source tactic call needs a named function")
         if (scope.local(spelling.substringBefore('.')) != null) {
             throw LogicDiagnostic(call.callee.span, "'$spelling' is not a checked @tactic function")
         }
@@ -427,12 +428,13 @@ internal class LogicTerms(
         val signature = checkedCallable(name)
         val referenceParameters = signature?.tacticReferenceParameters
             ?: throw LogicDiagnostic(call.callee.span, "'$spelling' has no checked @tactic entry")
-        if (signature.genericParameterCount != 0) {
-            throw LogicDiagnostic(call.span, "this source tactic call needs a nongeneric signature")
+        if (applied != null && applied.args.size > signature.genericParameterCount) {
+            throw LogicDiagnostic(applied.span, "wrong number of type arguments for '$spelling'")
         }
+        val valueSlots = signature.genericParameterCount until signature.authoredParameterCount
         val body = action.body
         val bodySlot = body?.let {
-            val final = (0 until signature.explicitParameterCount).lastOrNull { it !in signature.contextParameters }
+            val final = valueSlots.lastOrNull { it !in signature.contextParameters }
             var type = declaration.type
             var telescope = CoreContext.empty
             repeat(final ?: 0) {
@@ -448,8 +450,9 @@ internal class LogicTerms(
         }
         val authoredCount = call.args.size + if (bodySlot == null) 0 else 1
         val contextPlan = contextArgumentPlan(signature, authoredCount, call.span)
-        val parameterSlots = contextPlan?.mapIndexedNotNull { slot, actual -> slot.takeIf { actual != null } }
-            ?: (0 until signature.explicitParameterCount).toList()
+        val parameterSlots = contextPlan?.mapIndexedNotNull { index, actual ->
+            (valueSlots.first + index).takeIf { actual != null }
+        } ?: valueSlots.toList()
         if (authoredCount != parameterSlots.size) {
             val expected = parameterSlots.size - if (bodySlot == null) 0 else 1
             throw LogicDiagnostic(call.span, "source tactic '$spelling' expects $expected arguments")
