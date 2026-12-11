@@ -4,6 +4,8 @@
 
 先按[快速上手](../README.zh-CN.md)构建源码并设置 `lymc` 和 `lym`。以下命令从仓库根目录执行。
 
+独立示例把源码包放在 `lym.project` 旁边。数学示例的主项目将源码限定在 `math/src/`，与同目录下的两个子项目各自检查。
+
 | 想试什么 | 示例 |
 | --- | --- |
 | 通过规格安全读取列表 | [跨模块安全下标](#跨模块安全下标) |
@@ -38,7 +40,7 @@ out=$(mktemp -d)
 
 ## 证明策略与依赖类型
 
-- [分步证明策略](proof-tactics/lym.project)使用源码策略查找列表访问所需的证据，并证明循环按前缀读取元素。目标 `lookup` 返回 `(7, 99)`，`prefix` 返回 `[4, 7]`。
+- [分步证明策略](proof-tactics/lym.project)在列表归纳中查找归纳假设，并为读取前缀时的每次访问构造下标证据。目标 `list-index` 返回 `(7, 99)`，`prefix` 返回 `[4, 7]`。
 - [依赖返回族](dependent-evaluation/lym.project)为表达式求值器指定返回族，按表达式的索引决定返回类型。用 `"$lymc" check --project examples/dependent-evaluation` 检查项目。
 
 ## 进阶示例

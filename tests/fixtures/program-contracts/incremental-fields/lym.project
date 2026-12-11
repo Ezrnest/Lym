@@ -1,2 +1,2 @@
-source src
-run app src/client/Main.lym main
+source .
+run app client/Main.lym main

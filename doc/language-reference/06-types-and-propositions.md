@@ -56,7 +56,7 @@ public fun typeIdentity(): Type 0 = identity.{1}<Type 0>(Bool)
 
 使用符号层级时需显式声明 `universe u`，并写出所用的 `Type u` 或 `Sort u`。`Type*` 和 `Sort*` 不是层级绑定形式。一般 `max` 或 `imax` 方程可能需要调用处显式给出层级。接口、方法和 law 可复用所声明的层级。 [符号层级接口](../implementation/checked-interface-laws.md#符号层级)
 
-示例可参见[宇宙多态列表](../../prelude/lym/core/List.lymx)与[跨层级列表程序](../../tests/fixtures/language/src/examples/prototype/universeList/universe-list.lym)。
+示例可参见[宇宙多态列表](../../prelude/lym/core/List.lymx)与[跨层级列表程序](../../tests/fixtures/language/packages/examples/prototype/universeList/universe-list.lym)。
 
 ## 6.2 基本类型
 
@@ -269,4 +269,4 @@ lift(f, h, mk(a)) ≡ f(a)
 
 prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: A -> A -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
 
-使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../tests/fixtures/language/src/fixture/quotient/Multiset.lymx)
+使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)

@@ -4,6 +4,8 @@
 
 Follow [Getting started](../README.md) to build the tools and set `lymc` and `lym`. Run the commands from the repository root.
 
+Standalone examples put their packages next to `lym.project`. The main math project limits its source root to `math/src/` so its two subprojects can be checked separately.
+
 | What to try | Example |
 | --- | --- |
 | Use a specification to access a list safely | [Safe indexing across modules](#safe-indexing-across-modules) |
@@ -38,7 +40,7 @@ Expected output is `result: [155, 3, 0]`. The math directory also includes an in
 
 ## Tactics and dependent types
 
-- The [stepping-tactic project](proof-tactics/lym.project) uses source tactics to find evidence for list access and to prove that a loop reads elements in prefix order. The `lookup` target returns `(7, 99)` and `prefix` returns `[4, 7]`.
+- The [stepping-tactic project](proof-tactics/lym.project) uses source tactics to find a list induction hypothesis and prove that each access while reading a prefix is in bounds. The `list-index` target returns `(7, 99)` and `prefix` returns `[4, 7]`.
 - The [dependent return family](dependent-evaluation/lym.project) defines an expression evaluator whose return type depends on the expression index. Check it with `"$lymc" check --project examples/dependent-evaluation`.
 
 ## Advanced examples

@@ -84,7 +84,7 @@ val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     inputs.files(preludeSourceRoot.asFileTree.matching {
         include { it.isDirectory || it.name.endsWith(".lym", ignoreCase = true) || it.name.endsWith(".lymx", ignoreCase = true) }
     })
-    inputs.file(layout.projectDirectory.file("examples/math/target/src/euclidtarget/Euclid.lym"))
+    inputs.file(layout.projectDirectory.file("examples/math/loop-gcd/euclidtarget/Euclid.lym"))
     inputs.property("stdlibSourceRelease", stdlibSourceRelease)
     inputs.files(stdlibSourceRelease.map { root ->
         if (root.isEmpty()) files() else fileTree(root) {

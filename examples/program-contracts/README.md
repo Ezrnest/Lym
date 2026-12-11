@@ -15,10 +15,10 @@ out=$(mktemp -d)
 
 | 项目 | 目标 | 展示内容 |
 | --- | --- | --- |
-| [异常事务](transactions/lym.project) | `outcomes` | `transfer` 分别声明正常与异常退出的契约。正常转账后余额为 `14` 和 `12`。异常路径保留实际异常对象，并区分扣款后抛出及显式回滚。 [契约](transactions/src/transactions/Transactions.lym) · [客户](transactions/src/transactionclient/TransactionClient.lym) |
-| [泛型容器](containers/lym.project) | `container` | 客户组合依赖索引、泛型容器的公开规格和字典中的证明，得到 `(1, (false, true))`。 [容器](containers/src/containerlib/Container.lym) · [客户](containers/src/containerclient/Main.lym) |
-| [双向环形链表](ring/lym.project) | `ring` | 根据插入后的公开保证证明链表仍成环、备用字段保持原值。客户返回 `true`。 [节点](ring/src/rings/Nodes.lym) · [客户证明](ring/src/ringclient/Entry.lymx) |
-| [带前提的绑定虚方法](bound-slot/lym.project) | `guarded` | 通过父类型绑定实际接收者，证明回复等于接收者的 `accepted`，并检查读写范围。返回 `[19, 19, 1, 27, 4]`。 [工作体](bound-slot/src/virtualcontainer/BoundSlot.lym) · [客户](bound-slot/src/scoped/BoundSlotClient.lym) |
+| [异常事务](transactions/lym.project) | `outcomes` | `transfer` 分别声明正常与异常退出的契约。正常转账后余额为 `14` 和 `12`。异常路径保留实际异常对象，并区分扣款后抛出及显式回滚。 [契约](transactions/transactions/Transactions.lym) · [客户](transactions/transactionclient/TransactionClient.lym) |
+| [泛型容器](containers/lym.project) | `container` | 客户组合依赖索引、泛型容器的公开规格和字典中的证明，得到 `(1, (false, true))`。 [容器](containers/containerlib/Container.lym) · [客户](containers/containerclient/Main.lym) |
+| [双向环形链表](ring/lym.project) | `ring` | 根据插入后的公开保证证明链表仍成环、备用字段保持原值。客户返回 `true`。 [节点](ring/rings/Nodes.lym) · [客户证明](ring/ringclient/Entry.lymx) |
+| [带前提的绑定虚方法](bound-slot/lym.project) | `guarded` | 通过父类型绑定实际接收者，证明回复等于接收者的 `accepted`，并检查读写范围。返回 `[19, 19, 1, 27, 4]`。 [工作体](bound-slot/virtualcontainer/BoundSlot.lym) · [客户](bound-slot/scoped/BoundSlotClient.lym) |
 
 ### 高阶工厂与生成器
 

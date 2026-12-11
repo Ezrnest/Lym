@@ -63,7 +63,7 @@ NUMBER_THEORY_PROVIDERS = (
     "stdlib/lym/math/nat/division/DivRem.lymx",
     "stdlib/lym/math/nat/gcd/Gcd.lymx",
 )
-EUCLID_CLIENT = Path(__file__).resolve().parents[1] / "examples/math/target/src/euclidtarget/Euclid.lym"
+EUCLID_CLIENT = Path(__file__).resolve().parents[1] / "examples/math/loop-gcd/euclidtarget/Euclid.lym"
 
 OPT_IN_CLIENTS = {
     "lym.logic.choice.typeChoice": """

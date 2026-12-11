@@ -1,2 +1,2 @@
-source src
-run observe src/thirdparty/Main.lym observe
+source .
+run observe thirdparty/Main.lym observe

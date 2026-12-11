@@ -28,9 +28,9 @@ out=$(mktemp -d)
 
 ## Correctness of the Euclidean algorithm
 
-`gcdCorrect` proves that the strongly recursive implementation satisfies `IsGcd<gcd(a, b), a, b>` for all natural numbers `a, b`. The result divides both inputs, and every common divisor divides the result. The proof uses LymStdlib's quotient and remainder theorem `a = bq + r` to show that `(a, b)` and `(b, r)` have the same common divisors, then applies well-founded induction along `gcdStep`. [Full proof](euclid-proof/src/euclidproof/Correctness.lymx)
+`gcdCorrect` proves that the strongly recursive implementation satisfies `IsGcd<gcd(a, b), a, b>` for all natural numbers `a, b`. The result divides both inputs, and every common divisor divides the result. The proof uses LymStdlib's quotient and remainder theorem `a = bq + r` to show that `(a, b)` and `(b, r)` have the same common divisors, then applies well-founded induction along `gcdStep`. [Full proof](euclid-proof/euclidproof/Correctness.lymx)
 
-The loop-based `gcd` declares `#pure #terminating #nothrow` and uses `while` and `%` to update two local natural numbers. The set of common divisors is the loop invariant, the actual remainder proves the decrease, and the same `IsGcd` specification follows on exit. If the loop keeps the original divisor for the next iteration, the actual remainder bound cannot prove a strict decrease for that update. [Loop-based implementation](target/src/euclidtarget/Euclid.lym)
+The loop-based `gcd` declares `#pure #terminating #nothrow` and uses `while` and `%` to update two local natural numbers. The set of common divisors is the loop invariant, the actual remainder proves the decrease, and the same `IsGcd` specification follows on exit. If the loop keeps the original divisor for the next iteration, the actual remainder bound cannot prove a strict decrease for that update. [Loop-based implementation](loop-gcd/euclidtarget/Euclid.lym)
 
 Both project manifests select LymStdlib `0.1.0`. If an interface, JVM library, and version descriptor published with Lym 0.1.0 and containing the number-theory packages are already installed, run `"$lymc" check --project examples/math/euclid-proof` directly. The commands below publish the packages used here in a temporary directory. Place a LymStdlib `0.1.0` source tree alongside Lym. The commands copy its manifest and four number-theory files into the temporary directory. [Release input checksums](../../tools/lym-stdlib-release-inputs.json)
 
@@ -59,7 +59,7 @@ done
 (
   export LYMC_OPTS="${LYMC_OPTS:+$LYMC_OPTS }\"-Dlymc.home=$proof_home\""
   "$lymc" check --project examples/math/euclid-proof
-  "$lymc" euclid --project examples/math/target --jar "$proof_home/euclid.jar"
+  "$lymc" euclid --project examples/math/loop-gcd --jar "$proof_home/euclid.jar"
   "$lym" "$proof_home/euclid.jar"
 )
 ```

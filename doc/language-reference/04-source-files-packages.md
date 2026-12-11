@@ -69,7 +69,7 @@ public fun answer(flag: Bool): Bool #total
 ## 4.4 源码根目录
 
 ```text
-lymc examples/safe-indexing/src/demo/Main.lym --source-root examples/safe-indexing/src --jar example.jar
+lymc examples/safe-indexing/demo/Main.lym --source-root examples/safe-indexing --jar example.jar
 lym example.jar
 ```
 

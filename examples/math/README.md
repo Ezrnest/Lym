@@ -28,9 +28,9 @@ out=$(mktemp -d)
 
 ## 欧几里得算法的全称正确性
 
-`gcdCorrect` 对任意自然数 `a, b` 证明强递归实现满足 `IsGcd<gcd(a, b), a, b>`。返回值整除两个输入，每个公因数都整除返回值。证明用 LymStdlib 的商余分解定理 `a = bq + r` 说明 `(a, b)` 与 `(b, r)` 的公因数集合相同，再沿 `gcdStep` 做良基归纳。 [完整证明](euclid-proof/src/euclidproof/Correctness.lymx)
+`gcdCorrect` 对任意自然数 `a, b` 证明强递归实现满足 `IsGcd<gcd(a, b), a, b>`。返回值整除两个输入，每个公因数都整除返回值。证明用 LymStdlib 的商余分解定理 `a = bq + r` 说明 `(a, b)` 与 `(b, r)` 的公因数集合相同，再沿 `gcdStep` 做良基归纳。 [完整证明](euclid-proof/euclidproof/Correctness.lymx)
 
-纯循环版的 `gcd` 声明 `#pure #terminating #nothrow`，用 `while` 和 `%` 更新两个局部自然数，以公因数集合为循环不变式，用实际余数证明下降，并在退出时推出同一 `IsGcd` 规格。若循环回边仍使用原除数，实际余数的界无法证明该次更新严格下降。 [纯循环版源码](target/src/euclidtarget/Euclid.lym)
+纯循环版的 `gcd` 声明 `#pure #terminating #nothrow`，用 `while` 和 `%` 更新两个局部自然数，以公因数集合为循环不变式，用实际余数证明下降，并在退出时推出同一 `IsGcd` 规格。若循环回边仍使用原除数，实际余数的界无法证明该次更新严格下降。 [纯循环版源码](loop-gcd/euclidtarget/Euclid.lym)
 
 两个项目的清单都选定 LymStdlib `0.1.0`。若已安装用 Lym 0.1.0 发布且包含数论包的接口、JVM 库及版本描述文件，可直接运行 `"$lymc" check --project examples/math/euclid-proof`。也可按下列命令在临时目录发布本例用到的包。准备一个与 Lym 平级的 LymStdlib `0.1.0` 源码目录，命令会把清单和四个数论源文件复制到临时目录。 [发行输入摘要](../../tools/lym-stdlib-release-inputs.json)
 
@@ -59,7 +59,7 @@ done
 (
   export LYMC_OPTS="${LYMC_OPTS:+$LYMC_OPTS }\"-Dlymc.home=$proof_home\""
   "$lymc" check --project examples/math/euclid-proof
-  "$lymc" euclid --project examples/math/target --jar "$proof_home/euclid.jar"
+  "$lymc" euclid --project examples/math/loop-gcd --jar "$proof_home/euclid.jar"
   "$lym" "$proof_home/euclid.jar"
 )
 ```

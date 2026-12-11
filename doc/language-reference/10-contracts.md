@@ -84,7 +84,7 @@ fun keep(flag: Bool): Bool
 
 对已签发普通后置条件的纯调用，局部值绑定保留关于本次实际结果的证据。证明项 `f.ensures(args)` 使用同一公开签名和前提取得该次调用的后件。 [跨源码包的安全下标](../../examples/safe-indexing/lym.project)
 
-普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。当前自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../tests/fixtures/program-contracts/src/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)
+普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。当前自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../tests/fixtures/program-contracts/models/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)
 
 `old(e)` 在后置条件中用调用入口解释 `e`。`result` 和 `error` 分别只在对应的退出规格中可用。通过准备堆执行的普通顶层函数可以在后置条件中观察可变字段。`old(c.value)` 从入口堆读取字段，`old(c).value` 从实际退出堆读取入口引用指向的字段。`#ensures throws` 使用异常退出时的堆，包括抛出前完成的写入。编译器用实际请求的应答和完成轨迹生成证书，由内核核验。
 
@@ -187,11 +187,11 @@ fun recover(message: String): String #nothrow =
 
 ## 10.7 为普通程序发布独立定理
 
-证明模块可以导入已发布的程序，并为该程序的公开计算入口签发定理。命题可以通过 `LinkedComputation` 描述一次运行的实际入口状态、退出状态和登记表。提供方公开 `recordEntry(m,n)`，证明包证明每次完成运行都保留开始时已登记的闭包。该结论使用 `EntryRuns` 与 `RegistryGrowth`。 [公开计算入口](../../examples/program-contracts/user-proofs/provider/src/act/Entries.lymx) · [证明包](../../examples/program-contracts/user-proofs/proof-author/src/laws/Updates.lymx)
+证明模块可以导入已发布的程序，并为该程序的公开计算入口签发定理。命题可以通过 `LinkedComputation` 描述一次运行的实际入口状态、退出状态和登记表。提供方公开 `recordEntry(m,n)`，证明包证明每次完成运行都保留开始时已登记的闭包。该结论使用 `EntryRuns` 与 `RegistryGrowth`。 [公开计算入口](../../examples/program-contracts/user-proofs/provider/act/Entries.lymx) · [证明包](../../examples/program-contracts/user-proofs/proof-author/laws/Updates.lymx)
 
 最终客户导入程序和证明包各自签发的接口，按定理的真实参数应用具名结论。以下定理使用两个实际接收者的等式，并组合准备状态与登记表保持两项保证。
 
-```lym source=../../examples/program-contracts/user-proofs/client/src/thirdparty/Use.lymx
+```lym source=../../examples/program-contracts/user-proofs/client/thirdparty/Use.lymx
 public theorem sameEntryAndGrowth(first: Meter,second: Meter,n: Nat,same: first == second):
     And<SamePreparation(recordEntry(first,n),recordEntry(second,n)),IssuedRowsSurvive(recordEntry(first,n))> by proof {
     @exact(And(sameReceiver(first,second,n,same),issuedRowsSurviveUpdate(first,n)))

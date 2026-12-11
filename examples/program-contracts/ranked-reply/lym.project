@@ -1,2 +1,2 @@
-source src
-run sample src/rankclient/RankedCaptureReplyClient.lym sample
+source .
+run sample rankclient/RankedCaptureReplyClient.lym sample

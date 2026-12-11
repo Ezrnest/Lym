@@ -18,8 +18,7 @@ RANGE_ERROR = "call to 'model.child': callee #modifies is not contained in the c
 
 def verify(compiler, launcher, scratch):
     project = scratch / "source"
-    shutil.copytree(FIXTURES / "src", project / "src")
-    shutil.copyfile(FIXTURES / "lym.project", project / "lym.project")
+    shutil.copytree(FIXTURES, project)
     home = scratch / "home"
     home.mkdir()
     java_options = os.environ.get("JAVA_OPTS", "-Xmx512m")
@@ -59,8 +58,8 @@ def verify(compiler, launcher, scratch):
             if not any(RANGE_ERROR in diagnostic["message"] for diagnostic in diagnostics):
                 raise SystemExit(f"{label}: expected the range obligation at the child call, got {diagnostics}")
 
-    provider = project / "src/model/Model.lym"
-    client = project / "src/client/Main.lym"
+    provider = project / "model/Model.lym"
+    client = project / "client/Main.lym"
     model = provider.read_text()
     main = client.read_text()
     check("empty build cache", True, True)

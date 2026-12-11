@@ -1,2 +1,2 @@
-source src
-run container src/containerclient/Main.lym run
+source .
+run container containerclient/Main.lym run

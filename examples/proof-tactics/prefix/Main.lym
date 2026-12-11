@@ -1,0 +1,63 @@
+package prefix
+
+import strategies.mustClose
+import strategies.tacticWithBudget
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.core.Nat.Zero
+import lym.collections.*
+import lym.math.nat.order.*
+import lym.proof.plan.*
+
+private theorem indexFromPrefix(xs: List<Nat>, index: Nat, limit: Nat,
+    position: natLe(Succ(index), limit), within: natLe(limit, listSize(xs))): listInBounds(xs, index) by proof {
+    @exact(listBoundsOfSize(xs, index, natLeTransitive(Succ(index), limit, listSize(xs), position, within)))
+}
+
+private fun prefixBound(xs: List<Nat>, limit: Nat): Prop #transparent #total = natLe(limit, listSize(xs))
+
+private fun prefixRule(xs: ProofRef, index: ProofRef, matches: List<ProofLocalMatch>): ProofStep<Bool, ProofPlan> #total = when (matches) {
+    case List.cons(ProofLocalMatch.matched(_, List.cons(limit, List.nil())), _) => {
+        val rule = proofRuleWith(indexFromPrefix, [xs, index, limit])
+        ProofStep.preview<Bool, ProofPlan>(rule, { preview: Option<ProofApplication> -> when (preview) {
+            case Option.some(_) => ProofStep.perform<Bool, ProofPlan>(rule, true)
+            case Option.none => ProofStep.fail<Bool, ProofPlan>("the prefix rule does not apply to this goal")
+        } })
+    }
+    case _ => ProofStep.fail<Bool, ProofPlan>("a prefix check needs a bound on the requested length")
+}
+
+private fun prefixStep(xs: ProofRef, index: ProofRef, started: Bool): ProofStep<Bool, ProofPlan> #total = if (started) {
+    ProofStep.perform<Bool, ProofPlan>(ProofAction.assumption, true)
+} else ProofStep.matchLocals<Bool, ProofPlan>(ProofTypePattern.family<List<Nat> -> Nat -> Prop>(prefixBound, [xs]),
+        { matches: List<ProofLocalMatch> -> prefixRule(xs, index, matches) })
+
+@tactic
+private fun provePrefixIndex(xs: ProofRef, index: ProofRef): ProofPlan #total =
+    proofStepping(false, { started: Bool -> { _: ProofGoal -> prefixStep(xs, index, started) } })
+
+private theorem prefixIndex(xs: List<Nat>, index: Nat, limit: Nat,
+    position: natLe(Succ(index), limit), within: natLe(limit, listSize(xs))): listInBounds(xs, index) by proof {
+    @mustClose() {
+        @tacticWithBudget(32000, 4096, 8000) { @provePrefixIndex(xs, index) }
+    }
+}
+
+private fun readPrefixInto(xs: List<Nat>, n: Nat, answer: List<Nat>): List<Nat> #total
+    #requires static (within) { natLe(n, listSize(xs)) }
+= when (n) {
+    case Zero => answer
+    case Succ(previous) => {
+        val valid = prefixIndex(xs, previous, Succ(previous), natLeReflexive(Succ(previous)), within)
+        val value = listGet(xs, previous, valid)
+        val rest = natLeOfSucc(previous, listSize(xs), within)
+        readPrefixInto(xs, previous, List.cons(value, answer)) using (within = rest)
+    }
+}
+
+public fun readPrefix(xs: List<Nat>, n: Nat): List<Nat> #total
+    #requires static (within) { natLe(n, listSize(xs)) }
+= readPrefixInto(xs, n, []) using (within = within)
+
+public fun main(): List<Nat> #total =
+    readPrefix([4, 7, 9], 2) using (within = natLeStep(2, 2, natLeReflexive(2)))

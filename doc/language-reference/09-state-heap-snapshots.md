@@ -35,7 +35,7 @@ public class Vault(private var value: Nat) {
 
 别名、实参、数组元素和闭包捕获可引用同一对象。写入只更新实际接收者的目标字段，其他别名随即观察到更新。绑定方法保存本次求值得到的接收者，之后的调用在该对象上执行。`#reads`、`#modifies` 和 `#noescape` 分别约束读取、写入和对象发布。 [对象字段的读写范围](08-effects-purity-termination.md#87-对象字段的读写范围)
 
-只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/src/rings/Nodes.lym)
+只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/rings/Nodes.lym)
 
 ## 普通类的父视图
 
@@ -47,7 +47,7 @@ public class Vault(private var value: Nat) {
 
 虚槽须有具体工作体，并声明 `#nothrow`。虚槽采用普通位置形参，可声明 `#terminating`、受检前提和访问范围。覆写须保持受检形参与返回类型，并满足继承的终止保证及适用于公开槽的契约检查。抽象类及抽象槽、显式 `#receiverUniverse`、虚槽的 `#decreases` 和 `ghost` / `context` 形参不属于受检类的声明形式。
 
-调用先按静态接收者类型选择公开槽，再按实际对象选择工作体。基类方法中的虚调用同样使用实际对象的工作体。绑定方法保存接收者和该槽的调用要求。调用时按规则求值实参、建立实际入口的前提，并在同一个堆上执行。`super` 直调和名义对象的 `as?` 动态下转不受支持。 [泛型虚槽、覆写与绑定调用](../../examples/program-contracts/bound-slot/src/virtualcontainer/BoundSlot.lym)
+调用先按静态接收者类型选择公开槽，再按实际对象选择工作体。基类方法中的虚调用同样使用实际对象的工作体。绑定方法保存接收者和该槽的调用要求。调用时按规则求值实参、建立实际入口的前提，并在同一个堆上执行。`super` 直调和名义对象的 `as?` 动态下转不受支持。 [泛型虚槽、覆写与绑定调用](../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)
 
 ### 引用协议与身份
 

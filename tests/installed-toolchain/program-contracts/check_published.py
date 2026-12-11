@@ -137,8 +137,8 @@ def main():
     for case in dict.fromkeys(args.case):
         if case == "transactions":
             verify(compiler, runtime, work, case,
-                   {"transactions/Transactions.lym": EXAMPLES / "transactions/src/transactions/Transactions.lym"},
-                   {"transactionclient/TransactionClient.lym": EXAMPLES / "transactions/src/transactionclient/TransactionClient.lym"},
+                   {"transactions/Transactions.lym": EXAMPLES / "transactions/transactions/Transactions.lym"},
+                   {"transactionclient/TransactionClient.lym": EXAMPLES / "transactions/transactionclient/TransactionClient.lym"},
                    {"transactionclient.outcomes": "((false,(14,12)),((true,(19,7)),(true,(14,7))))",
                     "transactionclient.admissions": "(((0,(13,(0,26))),(1,(13,(19,7)))),((1,(13,(19,7))),(2,(13,(14,7)))))"},
                    maintenance=maintenance, rejections=args.rejections, proofs={"transactionclient.forward": [
@@ -146,39 +146,39 @@ def main():
                        "transactionclient.forward.$termination", "transactionclient.forward.$heapPost$0",
                        "transactionclient.forward.$heapPost$1"]})
         elif case == "containers":
-            source = EXAMPLES / "containers/src"
+            source = EXAMPLES / "containers"
             client = sources(source / "containerclient")
-            client.update(sources(FIXTURES / "containers/src/containerclient"))
+            client.update(sources(FIXTURES / "containers/containerclient"))
             verify(compiler, runtime, work, case, sources(source / "containerlib"), client,
                    {"containerclient.run": "(1,(false,true))"}, maintenance=maintenance, rejections=args.rejections,
                    proofs={"containerclient.publish": ["containerclient.publish.$termination",
                                                       "containerclient.publish.$heapPost$0"]})
         elif case == "ring":
-            source = EXAMPLES / "ring/src"
+            source = EXAMPLES / "ring"
             verify(compiler, runtime, work, case, sources(source / "ringmodel") | sources(source / "rings"),
                    sources(source / "ringclient"), {"ringclient.main": "true"}, maintenance=maintenance, rejections=args.rejections,
                    proofs={"ringclient.eliminateInsertion": ["ringclient.eliminateInsertion"],
                            "ringclient.spareSurvives": ["ringclient.spareSurvives"]})
         elif case == "universe-factory":
-            verify(compiler, runtime, work, case, {"upoly/UniverseFactory.lym": EXAMPLES / "universe-factory/src/upoly/UniverseFactory.lym"},
-                   {"higherclient/Client.lym": EXAMPLES / "universe-factory/src/higherclient/UniverseFactoryClient.lym"},
+            verify(compiler, runtime, work, case, {"upoly/UniverseFactory.lym": EXAMPLES / "universe-factory/upoly/UniverseFactory.lym"},
+                   {"higherclient/Client.lym": EXAMPLES / "universe-factory/higherclient/UniverseFactoryClient.lym"},
                    {"higherclient.compare": "(11,29)"}, maintenance=maintenance, rejections=args.rejections,
                    proofs={"higherclient.compare": ["higherclient.compare.$normalExits"]})
         elif case == "ranked-reply":
-            verify(compiler, runtime, work, case, {"rankedcapture/RankedCaptureReply.lym": EXAMPLES / "ranked-reply/src/rankedcapture/RankedCaptureReply.lym"},
-                   {"rankclient/Client.lym": EXAMPLES / "ranked-reply/src/rankclient/RankedCaptureReplyClient.lym"},
+            verify(compiler, runtime, work, case, {"rankedcapture/RankedCaptureReply.lym": EXAMPLES / "ranked-reply/rankedcapture/RankedCaptureReply.lym"},
+                   {"rankclient/Client.lym": EXAMPLES / "ranked-reply/rankclient/RankedCaptureReplyClient.lym"},
                    {"rankclient.sample": "(29,7)"}, maintenance=maintenance, rejections=args.rejections,
                    proofs={"rankclient.receive": ["rankclient.receive.$normalExits", "rankclient.receive.$valuePost$0"]})
         elif case == "dependent-generator":
-            verify(compiler, runtime, work, case, {"dependentgenerator/DependentGenerator.lym": EXAMPLES / "dependent-generator/src/dependentgenerator/DependentGenerator.lym"},
-                   {"generatorclient/Client.lym": EXAMPLES / "dependent-generator/src/generatorclient/DependentGeneratorClient.lym",
+            verify(compiler, runtime, work, case, {"dependentgenerator/DependentGenerator.lym": EXAMPLES / "dependent-generator/dependentgenerator/DependentGenerator.lym"},
+                   {"generatorclient/Client.lym": EXAMPLES / "dependent-generator/generatorclient/DependentGeneratorClient.lym",
                     "generatorclient/Boundaries.lym": FIXTURES / "surface/client/GeneratorBoundaries.lym"},
                    {"generatorclient.sample": "(Vec.cons(17,Vec.cons(17,Vec.cons(17,Vec.nil))),4)",
                     "generatorclient.boundaries": "((Vec.nil,1),(Vec.cons(true,Vec.cons(true,Vec.nil)),3))"},
                    maintenance=maintenance, rejections=args.rejections,
                    proofs={"generatorclient.forward": ["generatorclient.forward.$normalExits"]})
         elif case == "bound-slot":
-            source = EXAMPLES / "bound-slot/src"
+            source = EXAMPLES / "bound-slot"
             verify(compiler, runtime, work, case, {"virtualcontainer/BoundSlot.lym": source / "virtualcontainer/BoundSlot.lym"},
                    {"scoped/Client.lym": source / "scoped/BoundSlotClient.lym"},
                    {"scoped.guarded": "[19,19,1,27,4]", "scoped.slots": "([23,3,23,11,7],(19,1))"},
@@ -187,9 +187,9 @@ def main():
         elif case == "proof-package":
             source = EXAMPLES / "user-proofs"
             verify(compiler, runtime, work, case,
-                   {"act/Meter.lym": source / "provider/src/act/Meter.lym", "act/Entries.lymx": source / "provider/src/act/Entries.lymx"},
-                   sources(source / "client/src/thirdparty"), {"thirdparty.observe": "((29,29),(29,0))"},
-                   proof_package=(sources(source / "proof-author/src/laws"), ("laws.sameReceiver", "laws.issuedRowsSurviveUpdate")),
+                   {"act/Meter.lym": source / "provider/act/Meter.lym", "act/Entries.lymx": source / "provider/act/Entries.lymx"},
+                   sources(source / "client/thirdparty"), {"thirdparty.observe": "((29,29),(29,0))"},
+                   proof_package=(sources(source / "proof-author/laws"), ("laws.sameReceiver", "laws.issuedRowsSurviveUpdate")),
                    maintenance=maintenance, proofs={"thirdparty.sameEntryAndGrowth": ["thirdparty.sameEntryAndGrowth"]},
                    rejections=args.rejections)
 

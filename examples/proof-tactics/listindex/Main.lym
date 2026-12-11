@@ -1,0 +1,53 @@
+package listindex
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.collections.*
+import lym.logic.*
+import lym.proof.plan.*
+
+public fun <A: Type> guardedRead(xs: List<A>, index: Size, fallback: A): A #total = when (xs) {
+    case List.nil => fallback
+    case List.cons(head, tail) => when (index.toNat) {
+        case Zero => head
+        case Succ(previous) => guardedRead(tail, Size(previous), fallback)
+    }
+}
+
+private fun inductionHypothesis(bindings: List<ProofLocal>): Option<ProofRef> #total = when (bindings) {
+    case List.nil => Option.none<ProofRef>
+    case List.cons(binding, rest) => when (binding.origin()) {
+        case ProofLocalOrigin.inductionHypothesis(_, _, _) => Option.some<ProofRef>(binding.reference())
+        case ProofLocalOrigin.ordinary => inductionHypothesis(rest)
+    }
+}
+
+@tactic
+private fun finishReadStep(previous: ProofRef, fallback: ProofRef): ProofPlan #total =
+    proofStepping(unit, { _: Unit -> { goal: ProofGoal -> when (inductionHypothesis(goal.locals())) {
+        case Option.some(ih) => ProofStep.perform<Unit, ProofPlan>(ProofAction.exactWith(ih, [previous, fallback]), unit)
+        case Option.none => ProofStep.fail<Unit, ProofPlan>("this branch needs a list induction hypothesis")
+    } } })
+
+public theorem guardedReadSpec<A: Type>(xs: List<A>):
+    (index: Nat) -> (fallback: A) -> guardedRead(xs, Size(index), fallback) == Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(fallback) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(index)
+            when (index) {
+                case Zero => { @intro(fallback) @exact(refl) }
+                case Succ(previous) => { @intro(fallback) @finishReadStep(previous, fallback) }
+            }
+        }
+    }
+}
+
+public fun <A: Type> atOr(xs: List<A>, index: Size, fallback: A): A #total
+    #ensures { result == Option.getOrElse(List.getOrNone(xs, index), { _: Unit -> fallback }) } by proof {
+        @rewriteBack(sizeFromNatProjection(index))
+        @exact(guardedReadSpec(xs, index.toNat, fallback))
+    }
+= guardedRead(xs, index, fallback)
+
+public fun main(): Pair<Nat, Nat> #total = (atOr([4, 7, 9], 1, 99), atOr([4, 7, 9], 3, 99))

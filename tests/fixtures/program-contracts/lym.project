@@ -1,4 +1,4 @@
-source src
-run immediate src/hybridrun/Immediate.lymx main
-run terminals src/hybridrun/Immediate.lymx terminalCases
-run workers src/lowersample/CountdownGenerator.lym countdownFour
+source models
+run immediate models/hybridrun/Immediate.lymx main
+run terminals models/hybridrun/Immediate.lymx terminalCases
+run workers models/lowersample/CountdownGenerator.lym countdownFour

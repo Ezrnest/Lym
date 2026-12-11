@@ -27,7 +27,7 @@ ASSEMBLY = "sortengine/Assembly.lymx"
 
 
 def source_set(names):
-    return {name: EXAMPLES / "src" / name for name in names}
+    return {name: EXAMPLES / name for name in names}
 
 
 def require_outside_write(report, path, source):
@@ -327,7 +327,7 @@ def check_sorting_publication(compiler, scratch, runtime):
 
     client = "sortclient/Use.lym"
     consumer = root / "consumer"
-    source_project(consumer, {client: EXAMPLES / "src" / client})
+    source_project(consumer, {client: EXAMPLES / client})
     sources = consumer / "src"
     application = root / "client.jar"
     run_timed("cold-compile and link the sort client from published libraries",

@@ -135,17 +135,17 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 
 `ProofStep.perform(action, nextState)` 执行动作并按实际后继目标再次调用 `next`。`ProofStep.focus(position, nextState)` 按当前目标列表的 1 起算位置切换焦点，`goal.position()` 和 `goal.goalCount()` 报告该列表的位置和长度。`ProofStep.finish<State, ProofPlan>` 将剩余目标交还外层证明，`ProofStep.fail<State, ProofPlan>(message)` 使当前尝试失败。目标全部关闭时分步计划结束。由视图取得的引用只在当前步有效，后续步骤从新视图取得引用。
 
-分步计划还可使用 `intro`、`cases(ref)`、`induction(ref)`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查；`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。`ProofPlan.sequencePlans` 和 `ProofPlan.firstPlan` 可组合固定和分步计划。`ProofPlan.onGoalPlan` 在指定目标及其后继上运行，`ProofPlan.complete` 要求关闭所选目标，`ProofPlan.repeat` 在指定次数内重复，遇到普通失败或无进展时交还此前成功更新的状态。列表归纳和循环下标示例可在独立的 Lym 项目中运行。 [分步 tactic 示例项目](../../examples/proof-tactics/lym.project)
+分步计划可使用 `intro`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查。`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。`ProofPlan.sequencePlans` 和 `ProofPlan.firstPlan` 可组合固定和分步计划。`ProofPlan.onGoalPlan` 在指定目标及其后继上运行，`ProofPlan.complete` 要求关闭所选目标，`ProofPlan.repeat` 在指定次数内重复，遇到普通失败或无进展时交还此前成功更新的状态。用证明块中的 `when` 和 `@induct` 展开构造器分支，并可在分支中调用策略。 [分步策略示例](../../examples/proof-tactics/lym.project)
 
 ### 查找证据与预览规则
 
 `ProofStep.matchLocals(pattern, resume)` 按当前目标的局部上下文查找类型匹配的绑定，并把结果按 telescope 顺序交给 `resume`。`ProofTypePattern.goal` 使用当前要求的类型，`sameType(ref)` 使用已检查引用的类型，`closed<T>` 使用闭合类型 `T`。这三种查询使用定义相等。
 
-`ProofTypePattern.family(template, arguments)` 先用显式引用应用已检查的类型函数，再按局部类型的结构匹配余下形参。每条 `ProofLocalMatch.matched` 含绑定的引用和按形参顺序推断出的引用。证明器检查实际实参的依赖类型及实例化后的定义相等。推断不完整的候选会被略过。前缀访问示例用 `prefixBound(xs, limit)` 查找列表长度的上界证据，同时取得该证据中的 `limit`。 [前缀策略](../../examples/proof-tactics/src/examples/tactics/strategies/IndexProofs.lymx)
+`ProofTypePattern.family(template, arguments)` 先用显式引用应用已检查的类型函数，再按局部类型的结构匹配余下形参。每条 `ProofLocalMatch.matched` 含绑定的引用和按形参顺序推断出的引用。证明器检查实际实参的依赖类型及实例化后的定义相等。推断不完整的候选会被略过。前缀访问示例用 `prefixBound(xs, limit)` 查找列表长度的上界证据，同时取得该证据中的 `limit`。 [前缀策略](../../examples/proof-tactics/prefix/Main.lym)
 
 `ProofStep.preview(rule, resume)` 在当前目标上预览 `apply` 或 `proofRule` 系列动作，使用执行这些动作时相同的匹配和透明展开规则。`Option.some(ProofApplication.matched(...))` 给出推断的实参、待补项目及未定宇宙参数个数。待补项目区分值实参、证明前提和暂不能判断的类型。依赖定义域中尚未补入的实参显示为 `ProofTerm.opaque`。`Option.none` 表示规则无法匹配。实际执行仍用普通动作检查。查询及其 `resume` 在同一步内运行，返回的引用可用于这一步的后续查询和决定。它们随本步结束失效，查询工作计入生成额度，返回的决定计入输出额度。
 
-`ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段仍可引用时附有本步引用。策略可以据此选择关联的归纳假设，构造器的可见性沿用现有项视图。 [列表归纳策略](../../examples/proof-tactics/src/examples/tactics/strategies/IndexProofs.lymx)
+`ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段仍可引用时附有本步引用。策略可以据此选择关联的归纳假设，构造器的可见性沿用现有项视图。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
 
 ### 子计划和多目标组合
 
@@ -178,7 +178,7 @@ theorem closeIntroduced(flag: Bool): (given: flag == true) -> flag == true by pr
 }
 ```
 
-策略可以选择、转交或重复执行尾块。每次调度从实际选中的目标重新检查块，因此 `@intro(given)` 引入的前提可供同一块后续步骤使用。块按调用处的词法环境解析名字。尾块可在兄弟目标上运行，共有绑定依据实际上下文身份保留。使用已失效的捕获名时报告错误，即使存在同名的局部绑定或全局声明。`@assumption()` 仍可从选中目标的实际证据中查找。块内引入的源码名字只在块内绑定，实际后继携带的前提可在块外由 `@assumption()` 使用。成功时把实际后继目标交还外层组合。证书与持久工件只保存可独立检查的已检查项。 [组合策略示例项目](../../examples/proof-tactics/src/examples/tactics/strategies/Combinators.lymx)
+策略可以选择、转交或重复执行尾块。每次调度从实际选中的目标重新检查块，因此 `@intro(given)` 引入的前提可供同一块后续步骤使用。块按调用处的词法环境解析名字。尾块可在兄弟目标上运行，共有绑定依据实际上下文身份保留。使用已失效的捕获名时报告错误，即使存在同名的局部绑定或全局声明。`@assumption()` 仍可从选中目标的实际证据中查找。块内引入的源码名字只在块内绑定，实际后继携带的前提可在块外由 `@assumption()` 使用。成功时把实际后继目标交还外层组合。证书与持久工件只保存可独立检查的已检查项。 [组合策略示例项目](../../examples/proof-tactics/strategies/Combinators.lymx)
 
 ### 预算和诊断
 

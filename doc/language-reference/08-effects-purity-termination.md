@@ -47,17 +47,17 @@ mutual {
 }
 ```
 
-组内递归直接点名被调成员并传齐参数。纯函数的组内调用可使用显式结果数据表达错误，核心以 `度量 × 组大小 + 阶段` 作强归纳。有状态成员可以采用不同的参数和依赖结果类型；实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[纯递归下降](../../prelude/lym/math/nat/recursion/PhaseRank.lymx) · [有状态互递归](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym) · [两次实际子区间调用](../../examples/program-contracts/quicksort/src/sortengine/Sort.lym)
+组内递归直接点名被调成员并传齐参数。纯函数的组内调用可使用显式结果数据表达错误，核心以 `度量 × 组大小 + 阶段` 作强归纳。有状态成员可以采用不同的参数和依赖结果类型；实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[纯递归下降](../../prelude/lym/math/nat/recursion/PhaseRank.lymx) · [有状态互递归](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym) · [两次实际子区间调用](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
 
 受检虚槽使用具体的 `#nothrow` 实现和普通位置参数。槽可声明前提、读写范围和终止保证。`this.method(...)` 按实际接收者选择覆写，`super.method(...)` 选择词法父实现，两者使用同一接收者。经父视图调用时，调用方使用公开槽的保证。虚槽不接受 `#decreases`。 [父视图与方法派发](09-state-heap-snapshots.md#普通类的父视图)
 
-通过父视图保存的 `val saved = active.store` 绑定当时的接收者。随后调用 `saved` 时，派发、写入位置及该调用的契约实例化均使用这次保存的接收者。独立客户可以依据公开的范围及后件检查实际调用。[绑定方法与独立客户](../../examples/program-contracts/bound-slot/src/virtualcontainer/BoundSlot.lym)
+通过父视图保存的 `val saved = active.store` 绑定当时的接收者。随后调用 `saved` 时，派发、写入位置及该调用的契约实例化均使用这次保存的接收者。独立客户可以依据公开的范围及后件检查实际调用。[绑定方法与独立客户](../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)
 
 ### 终止见证
 
-在共同执行规则中，对间接递归按自然数归纳时，可以用 `descendingReturns` 证明每个输入均返回指定结果并到达指定后态。后继分支须先给出一段实际执行前缀，到达较小计算、它的入口状态及调用方等待结果的续体。归纳假设给出这次调用的返回值与后态；续体从该状态继续。递归生成器模型的前缀逐步读出槽、进入登记的回调、读取并增加计数器，再把构造结果的续体压栈。普通源码生成器的安装前缀还须证明，实际读回的句柄选择了满足这条归纳规则的工作体。[共同执行的归纳规则](../../prelude/lym/program/semantics/PrefixCompletion.lymx) · [生成器的证明](../../tests/fixtures/program-contracts/src/cycle/Generator.lymx)
+在共同执行规则中，对间接递归按自然数归纳时，可以用 `descendingReturns` 证明每个输入均返回指定结果并到达指定后态。后继分支须先给出一段实际执行前缀，到达较小计算、它的入口状态及调用方等待结果的续体。归纳假设给出这次调用的返回值与后态；续体从该状态继续。递归生成器模型的前缀逐步读出槽、进入登记的回调、读取并增加计数器，再把构造结果的续体压栈。普通源码生成器的安装前缀还须证明，实际读回的句柄选择了满足这条归纳规则的工作体。[共同执行的归纳规则](../../prelude/lym/program/semantics/PrefixCompletion.lymx) · [生成器的证明](../../tests/fixtures/program-contracts/models/cycle/Generator.lymx)
 
-普通 `generate<A>(seed,n)` 的返回证据覆盖全部源码实参及入口表中任意合法的初始登记表和堆。`completedEntryTerminates` 将实际完成的执行与同一链接机器的单步确定性组合，证明从该入口状态出发的每条执行路径都有限。正常返回或异常退出由原执行证据给出。若把这个工作体放进调用方的代码表，公开 `#terminating` 承诺还须覆盖实际选择的代码、登记许可和状态。仅有代码与槽位的对应关系时，登记策略仍可禁止创建闭包。 · [入口终止规则](../../prelude/lym/program/semantics/EntryTermination.lymx) · [登记反例](../../tests/fixtures/program-contracts/src/validityexample/DeniedRegistration.lymx)
+普通 `generate<A>(seed,n)` 的返回证据覆盖全部源码实参及入口表中任意合法的初始登记表和堆。`completedEntryTerminates` 将实际完成的执行与同一链接机器的单步确定性组合，证明从该入口状态出发的每条执行路径都有限。正常返回或异常退出由原执行证据给出。若把这个工作体放进调用方的代码表，公开 `#terminating` 承诺还须覆盖实际选择的代码、登记许可和状态。仅有代码与槽位的对应关系时，登记策略仍可禁止创建闭包。 · [入口终止规则](../../prelude/lym/program/semantics/EntryTermination.lymx) · [登记反例](../../tests/fixtures/program-contracts/models/validityexample/DeniedRegistration.lymx)
 
 `#decreases (x, relation, witness)` 中的见证和 `#decreases { measure }` 中的度量用于编译期终止检查。编译器核验入口见证及每次调用在实际递归实参上的下降证明。编译后的递归按源码顺序求值数据实参，`mutual` 的组内调用进入已检查的成员。参考定义保留度量、见证和子树的计算，用于逻辑归约与核验。若函数体也用同一表达式计算数据，该处按源码求值。 [Ghost 与执行转换](18-erasure-semantics.md)
 
@@ -129,17 +129,17 @@ public fun read(): Nat #nothrow {
 
 形参 `f` 和 `g` 可以各自带有返回保证。在 `both(f,g,n)` 中，`f(n)` 完成后的堆与登记表就是 `g` 的调用起点，`g` 的实参可以使用 `f` 的实际返回值。两个形参可以取自同一次工厂发放，也可以分别捕获两个不同的对象。调用方须为传入的每个实例提供相应的发放依据。普通工厂、带断言的函数和客户端可以分别编译，客户端可从已发布接口核对这些条件。[两次发放与一次复制](../../tests/fixtures/program-contracts/surface/TwoCallbackEntries.lym)
 
-数组闭包先执行 `arr[1] = value` 再返回 `arr[1]` 时，可以声明 `#ensures { result == value }`。检查器将实际工作体与同一堆位置的两次操作核对。写入的回复确定本次访问的有效引用，随后在更新后的堆上读取。调用方可用该实例的返回保证证明 `reply == value`，包括从工件恢复的工厂和调用方。换一个数组或下标，就须另证两次访问之间的关系。仅有请求回复的唯一性无法推出写后读等式。[源码工厂与调用](../../tests/fixtures/program-contracts/surface/SlotReadBack.lym) · [与实际登记和调用相连的证明](../../prelude/lym/program/semantics/LinkedProjectedValue.lymx) · [丢弃写入的确定性解释器](../../tests/fixtures/program-contracts/src/heapcontracts/DiscardedWrite.lymx)
+数组闭包先执行 `arr[1] = value` 再返回 `arr[1]` 时，可以声明 `#ensures { result == value }`。检查器将实际工作体与同一堆位置的两次操作核对。写入的回复确定本次访问的有效引用，随后在更新后的堆上读取。调用方可用该实例的返回保证证明 `reply == value`，包括从工件恢复的工厂和调用方。换一个数组或下标，就须另证两次访问之间的关系。仅有请求回复的唯一性无法推出写后读等式。[源码工厂与调用](../../tests/fixtures/program-contracts/surface/SlotReadBack.lym) · [与实际登记和调用相连的证明](../../prelude/lym/program/semantics/LinkedProjectedValue.lymx) · [丢弃写入的确定性解释器](../../tests/fixtures/program-contracts/models/heapcontracts/DiscardedWrite.lymx)
 
 工厂的返回值可以继续是工厂。每一层的保证属于本次返回的那个句柄，实例记录当时选中的代码及捕获。调用者可以在最后一层直接声明自己的结果后件，或先用 `check` 核对同一事实。三级与四级工厂共用同一条规则，依赖接口和执行库可分别恢复。若两个形参实际引用同一对象，写入仍反映在原对象上。[普通工厂](../../tests/fixtures/program-contracts/factories/provider/factories/Layers.lym) · [独立客户端](../../tests/fixtures/program-contracts/factories/client/factoryclient/Use.lym)
 
-证明代码也可以用 `closureCall` 指称同一次调用。`SelectedNormalEntry` 记录入口处登记表选中的工作体，`Returns` 给出实际正常返回值与后态，两者共同支持调用方的断言。异常后置条件描述实际逸出的错误及其后态。异常后件的可用形式见[异常路径](10-contracts.md#106-异常路径)。[显式使用入口证据](../../tests/fixtures/program-contracts/src/returnclient/Call.lym) · [跨两次工厂发放的依赖结果证明](../../tests/fixtures/program-contracts/src/returnclient/ClosedWord.lymx) · [错换实例的反例](../../tests/fixtures/program-contracts/rejected/exchangedcallback/Entry.lymx)
+证明代码也可以用 `closureCall` 指称同一次调用。`SelectedNormalEntry` 记录入口处登记表选中的工作体，`Returns` 给出实际正常返回值与后态，两者共同支持调用方的断言。异常后置条件描述实际逸出的错误及其后态。异常后件的可用形式见[异常路径](10-contracts.md#106-异常路径)。[显式使用入口证据](../../tests/fixtures/program-contracts/models/returnclient/Call.lym) · [跨两次工厂发放的依赖结果证明](../../tests/fixtures/program-contracts/models/returnclient/ClosedWord.lymx) · [错换实例的反例](../../tests/fixtures/program-contracts/rejected/exchangedcallback/Entry.lymx)
 
 后置条件可以证明结果中的引用与传入引用相同。例如 `#ensures { result.cell == target }` 允许调用方在正常分支按 `target` 的读写范围检查 `result.cell` 上的访问。用于建立身份的等式须比较引用本身。
 
 带共享状态的回调在调用方的当前堆上执行。调用按实际句柄找到工作体和创建时捕获的对象。分配、读取和写入沿用同一堆中的对象身份与字段类型。源码无需标注堆层级。例如，普通类的字段可以保存一个只更新 `Counter` 的回调，调用该字段时，回调写入捕获的原对象。
 
-回调可以捕获存放它的对象，并从该对象的可变字段读回句柄进行递归调用。调用时使用读取得到的实例，覆盖字段后，先前保存的句柄仍可调用。要求 `#terminating` 时，还须针对实际选中的递归调用建立终止证据。[自捕获生成器](../../tests/fixtures/program-contracts/src/lowersample/RunGenerator.lym) · [覆盖后调用已保存的实例](../../tests/fixtures/program-contracts/src/lowersample/ReplaceGenerator.lym)
+回调可以捕获存放它的对象，并从该对象的可变字段读回句柄进行递归调用。调用时使用读取得到的实例，覆盖字段后，先前保存的句柄仍可调用。要求 `#terminating` 时，还须针对实际选中的递归调用建立终止证据。[自捕获生成器](../../tests/fixtures/program-contracts/models/lowersample/RunGenerator.lym) · [覆盖后调用已保存的实例](../../tests/fixtures/program-contracts/models/lowersample/ReplaceGenerator.lym)
 
 运行时选中的回调可作为实参、数据字段或递归参数传递。调用按实际签名传递参数并取得结果。闭包保留它所捕获对象的身份，正常返回和抛出遵守与直接调用相同的状态规则。处理器可观察抛出前已完成的写入。
 

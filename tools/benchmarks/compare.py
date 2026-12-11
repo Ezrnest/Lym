@@ -60,7 +60,8 @@ def tree_digest(root):
 
 
 def checkout_info(root):
-    fixtures = next((path for path in ("tests/fixtures/language/src", "examples/fixtures/src") if (root / path).is_dir()), None)
+    fixture_roots = ("tests/fixtures/language/packages", "tests/fixtures/language/src", "examples/fixtures/src")
+    fixtures = next((path for path in fixture_roots if (root / path).is_dir()), None)
     if fixtures is None or not (root / "prelude").is_dir():
         raise SystemExit(f"Expected prelude/ and a test fixture source directory under {root}")
     info = {"path": str(root), "inputs": {d: tree_digest(root / d) for d in ("prelude", fixtures)}}

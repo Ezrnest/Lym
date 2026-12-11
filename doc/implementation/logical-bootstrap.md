@@ -132,7 +132,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 汇合候选沿受检程序点的控制边查找。请求进入其实际回复的续体，分支进入受检分支体，处理器和清理只进入所属区域。可访问的独立工作体由各自的对应核验处理。[受检控制边](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectPoints.kt)
 
-带 `Nat` 度量的效果自调用沿普通调用流程确定实参及静态前提。对应核验用同一个受检参数包计算子调用度量，并与当前调用的入口度量核对下降证据。完成证明在实际调用到达的注册表内核对所选工作体，用实际入口堆的位置证据解释旧值，再以子调用的返回值、后件和后态进入公共续体。读写权限独立核验每个可达有限前缀，并在调用点检查子调用的读写范围分别包含于父调用的冻结范围。度量、快照和证明都在运行前擦除。当前支持单个递归工作体，互递归组的度量阶段和含冻结字段的递归权限仍待接入。[完成归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [权限归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) · [原地排序](../../examples/program-contracts/quicksort/src/sortengine/Sort.lym)
+带 `Nat` 度量的效果自调用沿普通调用流程确定实参及静态前提。对应核验用同一个受检参数包计算子调用度量，并与当前调用的入口度量核对下降证据。完成证明在实际调用到达的注册表内核对所选工作体，用实际入口堆的位置证据解释旧值，再以子调用的返回值、后件和后态进入公共续体。读写权限独立核验每个可达有限前缀，并在调用点检查子调用的读写范围分别包含于父调用的冻结范围。度量、快照和证明都在运行前擦除。当前支持单个递归工作体，互递归组的度量阶段和含冻结字段的递归权限仍待接入。[完成归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [权限归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) · [原地排序](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
 
 ### 独立发布与无源码导入
 
@@ -489,9 +489,9 @@ MIR 从受检 `Index` 布局取得运行期的 `Size` 值，保留其实际接�
 
 `#reads` 和 `#modifies` 也可冻结 `box.contents[lo..<hi]`。上下界取自入口参数或字面量，安装器核验 `lo ≤ hi ≤ length`，并按每次实际请求证明其下标位于半开区间内。调用方按实际对象和实参核验区间包含。归档同时检查区间合法性和访问权限，保持工作体原有的访问定理接口。定向用例覆盖符号下界、调用方提供较宽区间、越界写后恢复、上界超过数组长度，以及变更归档边界后复用旧证书。符号界限可使用作用域中已有的次序证据，例如 `Index` 的有效性。 [区间证据](../../src/semantics/src/main/kotlin/lymc/installation/FrozenSlotAccess.kt) · [权限与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)
 
-安装版用 3.01 秒将原样 quicksort 的 `sortbag`、`partitionhistory` 和 `sortorder` 发布为一个多包库。移走三份提供方源码后，新进程用 3.07 秒重放 `sortorder.joinSorted` 及其依赖，实际核验 17 份证书，公理摘要与不透明定理列表均为空。该定理合并枢轴两侧已证有序的区间。 [有序性证明](../../examples/program-contracts/quicksort/src/sortorder/PartitionOrder.lymx#L172)
+安装版用 3.01 秒将原样 quicksort 的 `sortbag`、`partitionhistory` 和 `sortorder` 发布为一个多包库。移走三份提供方源码后，新进程用 3.07 秒重放 `sortorder.joinSorted` 及其依赖，实际核验 17 份证书，公理摘要与不透明定理列表均为空。该定理合并枢轴两侧已证有序的区间。 [有序性证明](../../examples/program-contracts/quicksort/sortorder/PartitionOrder.lymx#L172)
 
-普通纯函数写出 `#pure #terminating #nothrow` 时，也走 `#total` 的受检路径。安装版据此发布原样的快排模型 `Endpoint.lym` 和 `Pivot.lym`，用时 2.88 秒。移走两份源码后分别从归档取得 `lastOfInterval` 和 `Pivot` 的签名，公理摘要均为空。 [区间末项](../../examples/program-contracts/quicksort/src/sortmodel/Endpoint.lym) · [枢轴模型](../../examples/program-contracts/quicksort/src/sortmodel/Pivot.lym)
+普通纯函数写出 `#pure #terminating #nothrow` 时，也走 `#total` 的受检路径。安装版据此发布原样的快排模型 `Endpoint.lym` 和 `Pivot.lym`，用时 2.88 秒。移走两份源码后分别从归档取得 `lastOfInterval` 和 `Pivot` 的签名，公理摘要均为空。 [区间末项](../../examples/program-contracts/quicksort/sortmodel/Endpoint.lym) · [枢轴模型](../../examples/program-contracts/quicksort/sortmodel/Pivot.lym)
 
 单独声明 `#pure` 的普通函数定型为效果工作体。`$purity` 约束实际工作体可达前缀中的请求，允许原样抛出调用者提供的异常。`#nothrow` 另行核验。具名登记调用沿用已核验的调用点、实参和登记句柄。调用方的证书要求实际被调工作体提供纯性证据，部署时在同一个代码表和当前登记表中兑现该前提。链接器为取得具名句柄而执行的登记在入口前缀中单独核验，源码工作体仍必须排除所有堆和登记请求。发布工件保留声明和证书，重放依据受检调用点重建命题。 [调用证明](../../src/semantics/src/main/kotlin/lymc/installation/PurityProof.kt) · [部署证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectLinkContracts.kt) · [归档回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectPurityTest.kt)
 

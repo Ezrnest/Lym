@@ -10,7 +10,7 @@
 
 `DecimalDecodeFailure` 记录由有效数字组成的前缀、首个非法码元和准确位置。`NatParseFailure` 另包括空输入。错误的 soundness 与 completeness 定理同时检查失败条件和错误内容，覆盖整个输入。`textToNatOrNone` 通过同一个自然数解析器转换结果，成功值及失败分支有通用定理。
 
-Lym 仓库中的十进制示例以 `ParseFailure` 表达失败，覆盖前导零、空输入、符号、非 ASCII 数字和代理码元的错误位置。 [十进制解析](../../tests/fixtures/language/src/examples/dailyParseResults/daily-parse-results.lym)
+Lym 仓库中的十进制示例以 `ParseFailure` 表达失败，覆盖前导零、空输入、符号、非 ASCII 数字和代理码元的错误位置。 [十进制解析](../../tests/fixtures/language/packages/examples/dailyParseResults/daily-parse-results.lym)
 
 ## 可配置的十进制前缀
 

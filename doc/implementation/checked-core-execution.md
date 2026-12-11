@@ -24,7 +24,7 @@ val outcome = program.interpret("parse", listOf(program.encodeText(input)))
 
 对直接计算的入口，内部测试可用 `certifyCandidate` 核验源码应用与候选值的等式。有状态入口按本次实际出口的类型核对候选值。可能失败的入口沿用该函数的错误接口，普通 `Result.err` 仍按数据返回。`certifyByteChunks` 将内存中的 `List<ByteArray>` 作为 `List<List<UInt8>>`，按实际字节和分块边界认证结果。生产宿主通过已编译产物的字节适配器传入分块。 [宿主调用](project-cli.md#宿主调用) · [分块校验](../stdlib/checked-text.md#分块校验)
 
-直接执行的纯全函数先核对候选值与实际源码应用的等式。请求 `requireExecutionTrace()` 时，检查器按需安装工具链中的纯调用定理，为本次入口及实参构造 `Runs.invoke` 证明。返回值属于实例化后的原生结果族，入口与退出的状态均为单位值。重放时核对定理和应用的传递依赖；更换入口实现，即使本次返回相同也会被拒绝。该证书覆盖外层纯调用，内部调用次数和有状态写入需要各自的执行记录。[纯调用定理](../../prelude/lym/program/semantics/PureCall.lymx) 参考入口 · [依赖向量用例](../../tests/fixtures/language/src/example/generator/DependentReturn.lym)
+直接执行的纯全函数先核对候选值与实际源码应用的等式。请求 `requireExecutionTrace()` 时，检查器按需安装工具链中的纯调用定理，为本次入口及实参构造 `Runs.invoke` 证明。返回值属于实例化后的原生结果族，入口与退出的状态均为单位值。重放时核对定理和应用的传递依赖；更换入口实现，即使本次返回相同也会被拒绝。该证书覆盖外层纯调用，内部调用次数和有状态写入需要各自的执行记录。[纯调用定理](../../prelude/lym/program/semantics/PureCall.lymx) 参考入口 · [依赖向量用例](../../tests/fixtures/language/packages/example/generator/DependentReturn.lym)
 
 带私有分配的具名 `#total` 入口可以同时发布原生值、保留源码分配点的 `LinkedComputation` 和绑定二者的完成定理。参考执行和 JVM 转换读取同一个受检程序。验证器核对实际代码表、入口状态、回调登记表大小的参数以及正常和异常后件。顶层运行还检查外部实参与全新堆相容。若请求单次认证，内核既核对原生源码应用的结果，也可重放这一次执行的真实请求和退出堆。两个都返回 7 的分支中，额外写入 11 再恢复到 7 会留下不同的请求序列，移用另一分支的日志会被拒。
 
@@ -67,7 +67,7 @@ val outcome = program.interpret("parse", listOf(program.encodeText(input)))
 
 内部接口 `certifyHeapRequests` 可把本次执行中每个堆请求与实际回复纳入证书结论 `EntryRequestRun`。请求携带回复的原生类型，列表按发生顺序逆序存放。每一步同时核验原机器的操作和新记录表头；普通调用、异常及处理器沿用同一组 `Runs` 规则。`entryWithRequests` 可以从这份证明导出相同入口、初态和出口的 `EntryRuns`。例如，两次调用可以分别短暂改写不同对象，然后把值恢复为 11。即使最终堆和返回值完全相同，互换写入位置或删去最后一次读取仍会导致重放失败。[请求与回复的规则](../../prelude/lym/program/semantics/EntryRequests.lymx)
 
-普通数组回调依次写入并读回同一槽位时，编译器为该回调发布一条受检规则。规则绑定实际代码、捕获的数组和调用时的有效下标。写请求一经发出就要有该地址的写权限，即使机器无法给出合法回复。在实际堆上有位置证据且该地址可读写时，每次完成都会返回写入值，保留原登记表，并给出更新后的堆。对任意不同下标，规则证明其读数与写前相同。独立客户端可从已核验的发布接口重放这条规则。[普通数组回调](../../tests/fixtures/program-contracts/surface/IndexedSlotReadBack.lym) · [权限与后态](../../prelude/lym/program/semantics/IndexedWorker.lymx) · [无应答的机器](../../tests/fixtures/program-contracts/src/heapcontracts/UnansweredIndexed.lymx)
+普通数组回调依次写入并读回同一槽位时，编译器为该回调发布一条受检规则。规则绑定实际代码、捕获的数组和调用时的有效下标。写请求一经发出就要有该地址的写权限，即使机器无法给出合法回复。在实际堆上有位置证据且该地址可读写时，每次完成都会返回写入值，保留原登记表，并给出更新后的堆。对任意不同下标，规则证明其读数与写前相同。独立客户端可从已核验的发布接口重放这条规则。[普通数组回调](../../tests/fixtures/program-contracts/surface/IndexedSlotReadBack.lym) · [权限与后态](../../prelude/lym/program/semantics/IndexedWorker.lymx) · [无应答的机器](../../tests/fixtures/program-contracts/models/heapcontracts/UnansweredIndexed.lymx)
 
 共同计算的数组模型支持把这条工作体规则用于字段中保存的实例。`issuedIndexedCall` 要求当前登记表从该次发放后的表增长而来，且读回句柄等于该次发放的句柄。`indexedExitKeepsPart` 将完成状态与另一对象的真实位置、字段投影相连。示例中两次发放捕获相同数组和写入值。客户端先后保存两者，从字段取回所选实例并调用；两次均读回 29，兄弟槽位仍为 11，独立对象的计数字段仍为 41。客户端依公开接口编译，发放和字段读回前缀可由配套发行包中的受检实现重放。[客户端](../../tests/fixtures/program-contracts/surface/IndexedFieldClient.lym) · [调用与异对象字段保持](../../prelude/lym/program/semantics/IssuedIndexedCall.lymx)
 
@@ -157,13 +157,13 @@ v0.1.0 的统一安装链接收没有类型形参或成员体的普通类。主�
 
 这三个原型用 Lym 源码表达计算、执行推导及证书的规格。现行工具链的定向验收入口见 [D4 验收对照](../../examples/README.md)。
 
-**闭包的三个层级。** `Reader` 的公开签名为 `(n: Nat) -> Word<n>`，位于第 0 层。实际捕获中有类型 `T`、一个 `T` 值和观察它的纯函数，环境位于第 1 层。解释上界取 1 时，计算语法本身位于第 2 层。程序在空状态创建闭包，以低层签名保存于新分配的堆槽，读出后才调用。`savedReaderReturns` 对任意捕获与实参给出精确结果及终态，`stepPreservesInputs` 和 `reachableProgress` 覆盖该入口的可达游标。[依赖返回原型](../../tests/fixtures/program-contracts/src/rankedcapture/SavedReader.lymx)
+**闭包的三个层级。** `Reader` 的公开签名为 `(n: Nat) -> Word<n>`，位于第 0 层。实际捕获中有类型 `T`、一个 `T` 值和观察它的纯函数，环境位于第 1 层。解释上界取 1 时，计算语法本身位于第 2 层。程序在空状态创建闭包，以低层签名保存于新分配的堆槽，读出后才调用。`savedReaderReturns` 对任意捕获与实参给出精确结果及终态，`stepPreservesInputs` 和 `reachableProgress` 覆盖该入口的可达游标。[依赖返回原型](../../tests/fixtures/program-contracts/models/rankedcapture/SavedReader.lymx)
 
-**互递归组的一次发布。** `GroupSite` 将外部捕获和后续工作体交给同一台已有机器。捕获正常退出后，`GroupEdge.publish` 核对新编号区间、每个新增行的捕获和实际回复，一步交出整组。捕获抛出时将抛出当刻的状态传下去。`groupCompletedPrefix` 与 `groupPrefixCompletion` 双向转换同一出口和状态下的完成证据。`groupSitePreservation` 与 `groupSiteProgress` 分别说明就绪条件沿每个合法步骤保持，以及满足条件的游标可以前进或已完成。[安装前提](../../tests/fixtures/program-contracts/src/recursion/AtomicGroup.lymx) · [单步与完成](../../tests/fixtures/program-contracts/src/recursion/GroupExecution.lymx) · [保持与进展](../../tests/fixtures/program-contracts/src/recursion/GroupSafety.lymx)
+**互递归组的一次发布。** `GroupSite` 将外部捕获和后续工作体交给同一台已有机器。捕获正常退出后，`GroupEdge.publish` 核对新编号区间、每个新增行的捕获和实际回复，一步交出整组。捕获抛出时将抛出当刻的状态传下去。`groupCompletedPrefix` 与 `groupPrefixCompletion` 双向转换同一出口和状态下的完成证据。`groupSitePreservation` 与 `groupSiteProgress` 分别说明就绪条件沿每个合法步骤保持，以及满足条件的游标可以前进或已完成。[安装前提](../../tests/fixtures/program-contracts/models/recursion/AtomicGroup.lymx) · [单步与完成](../../tests/fixtures/program-contracts/models/recursion/GroupExecution.lymx) · [保持与进展](../../tests/fixtures/program-contracts/models/recursion/GroupSafety.lymx)
 
-示例从有一行旧代码的登记表开始。外部捕获先写再读，得到的值由两个异签名成员共同捕获。正常路径实际经过左、右、左三个工作体。异常路径在写后抛出，最终堆保留写入，登记表仍只有旧行。证明整组契约时，`GuardedBody.call` 要求当前调用句柄、实参和实际选中工作体的证据。两个工作体各自给出局部推导后，沿任意有限执行前缀归纳，得到覆盖任意捕获值和两种签名所有实参的部分正确性。具体的 `installedSiteSafe` 直接把这份契约接到捕获读回与安装的后面。生产编译器为顶层和局部静态组生成同一个 `installGroupMembers`，一次安装后才能在续体中取得各成员的句柄。早期准备表示和原子安装在该示例中的入口及后态对应仍有独立证明。 · [组内调用规则](../../prelude/lym/program/semantics/GuardedCalls.lymx) · [成功和异常的具体证明](../../tests/fixtures/program-contracts/src/recursion/MutualInstallation.lymx)
+示例从有一行旧代码的登记表开始。外部捕获先写再读，得到的值由两个异签名成员共同捕获。正常路径实际经过左、右、左三个工作体。异常路径在写后抛出，最终堆保留写入，登记表仍只有旧行。证明整组契约时，`GuardedBody.call` 要求当前调用句柄、实参和实际选中工作体的证据。两个工作体各自给出局部推导后，沿任意有限执行前缀归纳，得到覆盖任意捕获值和两种签名所有实参的部分正确性。具体的 `installedSiteSafe` 直接把这份契约接到捕获读回与安装的后面。生产编译器为顶层和局部静态组生成同一个 `installGroupMembers`，一次安装后才能在续体中取得各成员的句柄。早期准备表示和原子安装在该示例中的入口及后态对应仍有独立证明。 · [组内调用规则](../../prelude/lym/program/semantics/GuardedCalls.lymx) · [成功和异常的具体证明](../../tests/fixtures/program-contracts/models/recursion/MutualInstallation.lymx)
 
-**循环堆与依赖字段。** 程序从空堆分配两个对象，让其 `peer` 字段相互引用。从第二个对象读得第一个对象的别名，经该别名写入整个 `(n, Word<n>)`，从最初保留的引用读回。每次字段访问使用分配身份和声明字段键。`NodeStoreValid` 按物理行检查每条引用的目标在同一世界具有正确类型，遇到环也能构造有限证据。局部保持同时覆盖另一对象的载荷与当前对象的兄弟字段。`Saved` 记录把引用、已登记的闭包、依赖对的列表以及返回引用的原生纯函数放在一起；它的有效性随世界增长保持。这里的存储证明针对给定节点布局，普通用户类型的证明生成留给前端。[别名程序](../../tests/fixtures/program-contracts/src/cyclicheap/AliasedUpdate.lymx) · [逐行有效性与字段保持](../../tests/fixtures/program-contracts/src/cyclicheap/HeapValidity.lymx) · [复合值模型](../../tests/fixtures/program-contracts/src/cyclicheap/Values.lymx)
+**循环堆与依赖字段。** 程序从空堆分配两个对象，让其 `peer` 字段相互引用。从第二个对象读得第一个对象的别名，经该别名写入整个 `(n, Word<n>)`，从最初保留的引用读回。每次字段访问使用分配身份和声明字段键。`NodeStoreValid` 按物理行检查每条引用的目标在同一世界具有正确类型，遇到环也能构造有限证据。局部保持同时覆盖另一对象的载荷与当前对象的兄弟字段。`Saved` 记录把引用、已登记的闭包、依赖对的列表以及返回引用的原生纯函数放在一起；它的有效性随世界增长保持。这里的存储证明针对给定节点布局，普通用户类型的证明生成留给前端。[别名程序](../../tests/fixtures/program-contracts/models/cyclicheap/AliasedUpdate.lymx) · [逐行有效性与字段保持](../../tests/fixtures/program-contracts/models/cyclicheap/HeapValidity.lymx) · [复合值模型](../../tests/fixtures/program-contracts/models/cyclicheap/Values.lymx)
 
 ## 限制
 

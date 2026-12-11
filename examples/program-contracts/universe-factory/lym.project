@@ -1,2 +1,2 @@
-source src
-run compare src/higherclient/UniverseFactoryClient.lym compare
+source .
+run compare higherclient/UniverseFactoryClient.lym compare

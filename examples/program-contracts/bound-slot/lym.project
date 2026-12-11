@@ -1,3 +1,3 @@
-source src
-run guarded src/scoped/BoundSlotClient.lym guarded
-run slots src/scoped/BoundSlotClient.lym slots
+source .
+run guarded scoped/BoundSlotClient.lym guarded
+run slots scoped/BoundSlotClient.lym slots

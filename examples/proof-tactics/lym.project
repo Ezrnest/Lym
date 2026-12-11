@@ -1,3 +1,3 @@
-source src
-run lookup src/examples/tactics/listindex/Main.lym main
-run prefix src/examples/tactics/prefix/Main.lym main
+source .
+run list-index listindex/Main.lym main
+run prefix prefix/Main.lym main

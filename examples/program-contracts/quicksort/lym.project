@@ -1,2 +1,2 @@
-source src
-run sort src/sortclient/Use.lym main
+source .
+run sort sortclient/Use.lym main

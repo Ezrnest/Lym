@@ -21,7 +21,7 @@ stdlib_release=$(cd ../LymStdlib && pwd) &&
   LYM_STDLIB_SOURCE_RELEASE="$stdlib_release" ./gradlew checkInstalledToolchain
 ```
 
-完整发行检查也使用同一个 `LYM_STDLIB_SOURCE_RELEASE` 运行 `releaseCheck`。验收核对清单、提供方和原版 `separate-power` 的文件摘要，签发幂与数论的薄接口和 JVM 库，再移除发布目录及其源码。两个客户使用独立的状态目录，报告须选中同一薄接口文件与模块接口身份。独立运行器核对 `32` 和 `[21, 21, 21, 0, 1]`。身份反例分别检查版本、薄接口摘要、JVM 文件摘要，以及同样导出 `natPow` 但对应另一份接口的有效 JVM 库。 [纯循环版 gcd](../examples/math/target/src/euclidtarget/Euclid.lym)
+完整发行检查也使用同一个 `LYM_STDLIB_SOURCE_RELEASE` 运行 `releaseCheck`。验收核对清单、提供方和原版 `separate-power` 的文件摘要，签发幂与数论的薄接口和 JVM 库，再移除发布目录及其源码。两个客户使用独立的状态目录，报告须选中同一薄接口文件与模块接口身份。独立运行器核对 `32` 和 `[21, 21, 21, 0, 1]`。身份反例分别检查版本、薄接口摘要、JVM 文件摘要，以及同样导出 `natPow` 但对应另一份接口的有效 JVM 库。 [纯循环版 gcd](../examples/math/loop-gcd/euclidtarget/Euclid.lym)
 
 `build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。验收真实库时，确认 `installedLymStdlib.sourceKind` 为 `release`，版本、源码提交及输入摘要与固定记录一致，并核对 `check`、`euclid.check`、`publishedDescriptor` 和 `rejections`。完整 LymStdlib 仍由其发布者按实际版本验收。 [验收固定的扩展库输入](lym-stdlib-release-inputs.json)
 

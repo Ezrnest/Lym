@@ -90,7 +90,7 @@ IR 验证器跟踪数据构造、投影、分支和直接调用产生的布局�
 
 `#pure` 为受检工作体增加请求约束。普通函数即使承诺纯性，也沿用相同的调用目标、实参、控制流和运行表示。只有满足全性要求的计算才进入逻辑归约。具名登记调用的纯性、权限和退出保证从同一受检调用点和登记句柄组合。 [纯性与终止](../language-reference/08-effects-purity-termination.md) · [计算证书](logical-bootstrap.md)
 
-有状态的受检程序使用依赖签名、不透明闭包句柄、当前登记表与实际堆。读出对象字段中的回调后，参考执行按该句柄查找工作体及捕获，返回值按本次实参确定类型。JVM 上，独立工厂的客户端可以把同一个闭包复制到另一字段，更新所捕获的单元后从两个字段读出同一新值。倒序生成器通过对象字段再次进入工作体，在原调用栈上构造结果。虚调用和跨层布局的接入范围按实际入口核验。 [代码名与闭包实例](../language-reference/07-expressions-statements.md#代码名与闭包实例) · [独立工厂](../../tests/fixtures/program-contracts/open-client/README.md) · [倒序生成器](../../tests/fixtures/program-contracts/src/lowersample/CountdownGenerator.lym) · [生产接入条件](../language-reference/capabilities.md)
+有状态的受检程序使用依赖签名、不透明闭包句柄、当前登记表与实际堆。读出对象字段中的回调后，参考执行按该句柄查找工作体及捕获，返回值按本次实参确定类型。JVM 上，独立工厂的客户端可以把同一个闭包复制到另一字段，更新所捕获的单元后从两个字段读出同一新值。倒序生成器通过对象字段再次进入工作体，在原调用栈上构造结果。虚调用和跨层布局的接入范围按实际入口核验。 [代码名与闭包实例](../language-reference/07-expressions-statements.md#代码名与闭包实例) · [独立工厂](../../tests/fixtures/program-contracts/open-client/README.md) · [倒序生成器](../../tests/fixtures/program-contracts/models/lowersample/CountdownGenerator.lym) · [生产接入条件](../language-reference/capabilities.md)
 
 纯 `Nat` 结构递归按编译出的读取指令请求归纳结果。原始数据假设在同一层共享求值结果。源码的递归调用各自激活，可由实际分支跳过。核验器从候选输入、零和后继分支以及实际递归结果的读取重建 `Nat.rec`。当后继分支首先求值前驱且恰好读取一次时，Kotlin 可用 `while` 自底向上推进。其他结构保留当前层的求值顺序。生成的递归代码通过每次调用独立的续体队列推进，包括归纳结果返回闭包后才发出的递归请求。 [源码绑定的计算共享](checked-source-sharing.md)
 
