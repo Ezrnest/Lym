@@ -158,12 +158,12 @@ internal fun logicNameCandidates(bindings: List<LogicNameBinding>?): List<LogicN
     bindings.orEmpty().distinctBy { it.name }
 
 internal fun checkedLexicalCandidates(
-    layers: List<List<LogicNameBinding>>, hasProjection: (LName, LName) -> Boolean,
+    layers: List<List<LogicNameBinding>>, hasFamilyMember: (LName, LName) -> Boolean,
 ): List<LogicNameBinding> {
     for (layer in layers) {
         val checked = layer.filter { candidate ->
-            val owner = candidate.recordProjectionOf
-            owner == null || hasProjection(owner, candidate.name)
+            val owner = candidate.checkedFamilyMemberOf
+            owner == null || hasFamilyMember(owner, candidate.name)
         }
         if (checked.isNotEmpty()) return logicNameCandidates(checked)
     }
@@ -206,8 +206,8 @@ class SourceElaborator(
             bindLogicNames(program.packageName, symbols.filter { it.visibility != Visibility.PRIVATE }), packageNames,
             bindLogicNames(program.packageName, symbols.filter { it.visibility == Visibility.PRIVATE }))
         for (layer in layers) for ((spelling, candidates) in layer) {
-            // An entire bucket of provisional projections can disappear when its records are checked.
-            val shadowed = if (candidates.isNotEmpty() && candidates.all { it.recordProjectionOf != null }) get(spelling).orEmpty()
+            // An entire bucket of provisional members can disappear when its families are checked.
+            val shadowed = if (candidates.isNotEmpty() && candidates.all { it.checkedFamilyMemberOf != null }) get(spelling).orEmpty()
             else emptyList()
             put(spelling, listOf(candidates) + shadowed)
         }
@@ -227,8 +227,8 @@ class SourceElaborator(
     }
 
     /** Candidates for a spelling in this source file after its declarations have been installed. */
-    fun checkedLexicalNames(spelling: String, hasProjection: (LName, LName) -> Boolean): List<LName> =
-        checkedLexicalCandidates(lexicalNames[spelling].orEmpty(), hasProjection).map(LogicNameBinding::name)
+    fun checkedLexicalNames(spelling: String, hasFamilyMember: (LName, LName) -> Boolean): List<LName> =
+        checkedLexicalCandidates(lexicalNames[spelling].orEmpty(), hasFamilyMember).map(LogicNameBinding::name)
 
     private fun qualified(spelling: String): LName = declarations.getValue(spelling)
 
@@ -493,7 +493,9 @@ class SourceElaborator(
                     .mapTo(mutableSetOf()) { qualified(it.name) }
             } else {
                 (declarationSlots[source] ?: logicSymbols(program, source))
-                    .filter { it.visibility != Visibility.PUBLIC && it.name != inductive.name && it.spelling != "${source.name}.rec" }
+                    .filter { it.visibility != Visibility.PUBLIC && it.name != inductive.name && it.spelling != "${source.name}.rec" &&
+                        !(it.checkedFamilyMemberOf == inductive.name && it.name == inductive.name.child("nestedRec") &&
+                            record?.fields.orEmpty().none { field -> field.name == "nestedRec" }) }
                     .mapTo(mutableSetOf(), LogicSymbol::name)
             }
             val ghosts = buildMap {
@@ -536,7 +538,7 @@ class SourceElaborator(
                     val name = qualified(declaration.name)
                     if (declaration.reference) return elaborateReferenceProtocol(declaration, name, terms)
                     val hidden = (declarationSlots[declaration] ?: logicSymbols(program, declaration))
-                        .filter { it.recordProjectionOf == name && it.visibility != Visibility.PUBLIC }
+                        .filter { it.checkedFamilyMemberOf == name && it.visibility != Visibility.PUBLIC }
                         .mapTo(linkedSetOf(), LogicSymbol::name)
                     elaborateInterfaceRecord(declaration, name, terms, kernel, hidden)
                 }

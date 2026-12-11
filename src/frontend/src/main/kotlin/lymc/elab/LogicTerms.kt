@@ -561,9 +561,9 @@ internal class LogicTerms(
         resolveLogicName(name, where, lexicalCandidates(name, where), onLookup)
 
     private fun lexicalCandidates(spelling: String, where: SourceSpan): List<LogicNameBinding> =
-        checkedLexicalCandidates(lexicalNames[spelling].orEmpty()) { owner, projection ->
+        checkedLexicalCandidates(lexicalNames[spelling].orEmpty()) { owner, member ->
             val family = kernel.environment.lookupInductive(owner) ?: throw LogicPendingDeclaration(owner, where)
-            family is LRecordClass && projection in family.projectionNames
+            family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
         }
 
     private fun lexicalCallHead(spelling: String, scope: LogicScope, where: SourceSpan): LexicalCallHead {
@@ -2989,6 +2989,9 @@ internal class LogicTerms(
         expected: LymTerm?,
         genericCount: Int,
     ): PureValue {
+        if (kernel.environment.lookupInductive(recursor.inductiveName)?.nestedRecursor === recursor) {
+            throw LogicDiagnostic(span, "nested elimination requires a logical position")
+        }
         if (recursor.constructorCases.any { ghostParametersOf(it.constructorName).isNotEmpty() }) {
             throw LogicDiagnostic(span, "explicit elimination of ghost fields requires a logical position")
         }
@@ -3082,6 +3085,10 @@ internal class LogicTerms(
         val field = checkedAccessor(resolved)
         field?.let { checkRuntimeField(it, span) }
         val target = field?.accessor ?: if (explicitCall) valueCallee(resolved, spelling, span) else resolved
+        val recursor = kernel.environment.lookupRecursorByName(target)
+        if (recursor != null && kernel.environment.lookupInductive(recursor.inductiveName)?.nestedRecursor === recursor) {
+            throw LogicDiagnostic(span, "nested elimination requires a logical position")
+        }
         val self = totalDefinition
         if (target == self?.name) {
             rejectNamedArguments(labels, span)

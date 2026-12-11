@@ -505,8 +505,10 @@ class CheckedModule private constructor(
     fun hasPropOnlyElimination(family: LName): Boolean =
         checked.environment.lookupInductive(family)?.recursor?.motivePolicy == CoreRecursorMotivePolicy.PROP_ONLY
 
-    fun hasRecordProjection(family: LName, projection: LName): Boolean =
-        (checked.environment.lookupInductive(family) as? LRecordClass)?.projectionNames?.contains(projection) == true
+    fun hasCheckedFamilyMember(owner: LName, member: LName): Boolean {
+        val family = checked.environment.lookupInductive(owner) ?: return false
+        return family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
+    }
 
     fun nominalClassOf(name: LName): CheckedNominalClass? =
         nominalClasses[name]?.takeIf { name in exports }
@@ -4812,6 +4814,7 @@ class InstallationTransaction internal constructor(
             }
         }
         recordName(family.recursor.recursorName, exportRecursor)
+        family.nestedRecursor?.let { recordName(it.recursorName, exportRecursor) }
     }
 
     /** A class owns a single source binding. The generated Core layout is part of that installation. */

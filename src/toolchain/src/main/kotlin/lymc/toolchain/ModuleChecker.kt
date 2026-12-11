@@ -281,7 +281,7 @@ internal class ModuleChecker(
         val elaborator = SourceElaborator(file, scope.imports.getValue(file),
             packageNames = scope.scopes.getValue(packageName).shared,
             declarationSymbols = scope.declarationSymbols.getValue(file))
-        val reference = elaborator.checkedLexicalNames(binding.reference, module::hasRecordProjection).singleOrNull()
+        val reference = elaborator.checkedLexicalNames(binding.reference, module::hasCheckedFamilyMember).singleOrNull()
             ?: reject("native reference '${binding.reference}' must select one visible checked function")
         val executable = complete.values.firstNotNullOfOrNull { it.module.localExecutableOf(reference) } as? CheckedExecutable.Pure
             ?: reject("native reference '${binding.reference}' requires an ordinary checked function with a body")
@@ -443,7 +443,7 @@ internal class ModuleChecker(
             }
         }
         val unavailable = scopes.asSequence().flatMap { it.symbolsByFile.values.asSequence().flatten() }
-            .filter { it.recordProjectionOf?.let(module::hasPropOnlyElimination) == true }
+            .filter { symbol -> symbol.checkedFamilyMemberOf?.let { !module.hasCheckedFamilyMember(it, symbol.name) } == true }
             .mapTo(mutableSetOf(), LogicSymbol::name)
         plan.requireAvailableImports(unavailable)
         check(module.exports == scopes.flatMapTo(mutableSetOf()) { it.publicNames } - unavailable) {
@@ -530,7 +530,7 @@ internal class ModuleChecker(
             declarationSymbols = plan.declarationSymbols.getValue(file))
         fun declaredHere(name: LName) = plan.scopes.values.any { name in it.declaredNames }
         fun importedOwner(name: LName) = complete.values.firstOrNull { name in it.module.exports }?.module
-        val candidates = elab.checkedLexicalNames(query.spelling, module::hasRecordProjection)
+        val candidates = elab.checkedLexicalNames(query.spelling, module::hasCheckedFamilyMember)
         val name = candidates.singleOrNull() ?: throw LogicInputError(if (candidates.isEmpty()) {
             "unknown declaration '${query.spelling}' in source '${query.source}'"
         } else "ambiguous declaration '${query.spelling}' in source '${query.source}': ${candidates.joinToString()}")
@@ -625,9 +625,17 @@ internal class ModuleChecker(
         } catch (failure: LogicDiagnostic) {
             library.reject("cannot install '$name' (${failure.message})")
         }
-        val unavailable = claim.steps.asSequence().mapNotNull { (it.candidate as? DeclarationCandidate.Inductive)?.inductive as? UncheckedRecordClass }
-            .filter { module.hasPropOnlyElimination(it.name) }
-            .flatMap { record -> record.fieldNames.asSequence().map(record.name::child) }.toSet()
+        val unavailable = buildSet {
+            for (step in claim.steps) {
+                val candidate = step.candidate as? DeclarationCandidate.Inductive ?: continue
+                val family = candidate.inductive
+                if (family is UncheckedRecordClass && module.hasPropOnlyElimination(family.name)) {
+                    family.fieldNames.mapTo(this, family.name::child)
+                }
+                val nested = candidate.optionalNestedRecursorName() ?: continue
+                if (!module.hasCheckedFamilyMember(family.name, nested)) add(nested)
+            }
+        }
         if (module.exports != scopes.values.flatMapTo(mutableSetOf()) { it.publicNames } - unavailable) {
             library.reject("public declarations of '$name' differ from its interface")
         }

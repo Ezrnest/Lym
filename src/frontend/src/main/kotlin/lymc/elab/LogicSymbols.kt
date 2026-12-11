@@ -26,7 +26,7 @@ data class LogicNameBinding(
     val receiverLookup: Boolean = member != null,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
-    val recordProjectionOf: LName? = null,
+    val checkedFamilyMemberOf: LName? = null,
 )
 
 data class LogicSymbol(
@@ -38,7 +38,7 @@ data class LogicSymbol(
     val member: ReceiverMember? = null,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
-    val recordProjectionOf: LName? = null,
+    val checkedFamilyMemberOf: LName? = null,
 ) {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -62,7 +62,7 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     for (symbol in symbols) {
         val spelling = symbol.sourceSpelling
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
-            parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf)
+            parameterNames = symbol.parameterNames, checkedFamilyMemberOf = symbol.checkedFamilyMemberOf)
         bindings.getOrPut(spelling, ::mutableListOf).add(binding)
         if (packageName != null) {
             bindings.getOrPut("$packageName.$spelling", ::mutableListOf).add(binding.copy(receiverLookup = false))
@@ -214,7 +214,7 @@ private fun logicSymbols(program: Program, decl: Decl, groupVisibility: Visibili
             }
             for ((field, fieldVisibility) in fields) {
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
-                    recordProjectionOf = name))
+                    checkedFamilyMemberOf = name))
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
                 parameterNames = decl.typeParams.map { it.name } + fields.map { it.first }))
@@ -235,7 +235,7 @@ private fun logicSymbols(program: Program, decl: Decl, groupVisibility: Visibili
             val record = if (groupVisibility == null) decl.recordConstructor(program.packageName) else null
             for (field in record?.fields.orEmpty()) {
                 add(LogicSymbol("$spelling.${field.name}", name.child(field.name), field.fieldVisibilityIn(decl), parameters,
-                    recordProjectionOf = name))
+                    checkedFamilyMemberOf = name))
             }
             for (ctor in decl.constructors) {
                 val suffix = ctor.name.removePrefix("$spelling.")
@@ -246,6 +246,26 @@ private fun logicSymbols(program: Program, decl: Decl, groupVisibility: Visibili
             val recursorVisibility = groupVisibility ?: minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
                 record?.fields?.minOfOrNull { it.fieldVisibilityIn(decl) } ?: visibility)
             add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
+            if (groupVisibility == null && decl.typeParams.size == parameters && decl.hasPotentialNestedField() &&
+                record?.fields.orEmpty().none { it.name == "nestedRec" } &&
+                decl.constructors.none { it.name == "$spelling.nestedRec" }) {
+                add(LogicSymbol("$spelling.nestedRec", name.child("nestedRec"), recursorVisibility, parameters,
+                    checkedFamilyMemberOf = name))
+            }
         }
     }
+}
+
+/** Index only possible source spellings here. The kernel decides whether the checked field admits elimination. */
+private fun InductiveClassDecl.hasPotentialNestedField(): Boolean {
+    fun TypeAst.headName(): String? = when (this) {
+        is TypeAst.Name -> parts.last()
+        is TypeAst.App -> callee.headName()
+        is TypeAst.Field -> name
+        else -> null
+    }
+    return constructors.any { constructor -> constructor.fields.any { field ->
+        val application = field.type as? TypeAst.App
+        application != null && application.headName() != name && application.args.any { it.headName() == name }
+    } }
 }

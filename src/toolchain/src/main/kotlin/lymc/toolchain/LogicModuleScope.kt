@@ -26,12 +26,12 @@ internal data class Export(
     val member: ReceiverMember? = null,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
-    val recordProjectionOf: LName? = null,
+    val checkedFamilyMemberOf: LName? = null,
 ) {
     val includeByPrefix: Boolean get() = member == null || member.kind == ReceiverMemberKind.NOMINAL_METHOD
 
     fun binding() = LogicNameBinding(name, member, operatorName = operatorName, parameterNames = parameterNames,
-        recordProjectionOf = recordProjectionOf)
+        checkedFamilyMemberOf = checkedFamilyMemberOf)
 
     fun reexportedAs(spelling: String): Export = copy(
         explicitOnly = member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
@@ -42,7 +42,7 @@ internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, L
     symbols.filter { it.visibility == Visibility.PUBLIC }
         .groupBy(LogicSymbol::sourceSpelling) {
             Export(it.name, name, member = it.member, operatorName = it.operatorName, parameterNames = it.parameterNames,
-                recordProjectionOf = it.recordProjectionOf)
+                checkedFamilyMemberOf = it.checkedFamilyMemberOf)
         }
 
 internal fun Map<String, List<Export>>.withoutUnavailable(names: Set<LName>): Map<String, List<Export>> =
@@ -96,14 +96,15 @@ internal class LogicModuleScope(
     val decisionReexports: Map<LName, Set<LName>>
 
     init {
-        val projectionNames = declarationSymbols.values.asSequence().flatten().flatten()
-            .filter { it.recordProjectionOf != null }.mapTo(mutableSetOf(), LogicSymbol::name)
-        val claimedProjections = mutableSetOf<LName>()
+        val conditionalNames = declarationSymbols.values.asSequence().flatten().flatten()
+            .filter { it.checkedFamilyMemberOf != null }.mapTo(mutableSetOf(), LogicSymbol::name)
+        val claimedMembers = mutableSetOf<LName>()
         for ((file, slots) in declarationSymbols) {
             for ((declaration, symbols) in file.declarations.zip(slots)) {
-                val conflict = symbols.firstOrNull { it.name in projectionNames && !claimedProjections.add(it.name) }
+                val conflict = symbols.firstOrNull { it.name in conditionalNames && !claimedMembers.add(it.name) }
                 if (conflict != null) {
-                    throw LogicDiagnostic(declaration.span, "declaration '${conflict.name}' conflicts with a record field")
+                    val kind = if (conflict.name.value.endsWith(".nestedRec")) "a generated nested recursor" else "a record field"
+                    throw LogicDiagnostic(declaration.span, "declaration '${conflict.name}' conflicts with $kind")
                 }
             }
         }
@@ -150,7 +151,7 @@ internal class LogicModuleScope(
             for ((spec, provider) in fileImports.getValue(file)) {
                 val candidates = index(provider, spec.span)
                 val direct = candidates[spec.name.removePrefix("$provider.")]
-                if (spec.name != provider && direct?.any { it.recordProjectionOf != null } == true) {
+                if (spec.name != provider && direct?.any { it.checkedFamilyMemberOf != null } == true) {
                     namedImportTargets[spec] = direct.mapTo(mutableSetOf(), Export::name)
                 }
                 val resolved = resolveImport(spec, provider, candidates, Export::explicitOnly, Export::includeByPrefix)
@@ -191,7 +192,9 @@ internal class LogicModuleScope(
         if (unavailable.isEmpty()) return
         for ((spec, targets) in namedImportTargets) {
             if (targets.all { it in unavailable }) {
-                throw LogicDiagnostic(spec.span, "'${spec.name}' has no projection under the checked Prop elimination rule")
+                val reason = if (targets.all { it.value.endsWith(".nestedRec") }) "has no checked nested recursor"
+                else "has no projection under the checked Prop elimination rule"
+                throw LogicDiagnostic(spec.span, "'${spec.name}' $reason")
             }
         }
     }

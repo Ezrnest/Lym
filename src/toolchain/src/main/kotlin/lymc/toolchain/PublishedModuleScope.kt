@@ -65,7 +65,9 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
             format(matched != null, "inconsistent mutual inductive members of '$expected'")
             checkNotNull(matched)
         } else {
-            format(slot.drop(1).map { it.name }.toSet() == candidate.memberNames(), "incorrect members of '$expected'")
+            val authoredMembers = slot.drop(1).mapTo(mutableSetOf(), LogicSymbol::name)
+            (candidate as? DeclarationCandidate.Inductive)?.optionalNestedRecursorName()?.let(authoredMembers::remove)
+            format(authoredMembers == candidate.memberNames(), "incorrect members of '$expected'")
             listOf(slot)
         }
         for (part in partitions) {
@@ -85,7 +87,7 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         format(slot.all { names.add(it.name) }, "duplicate declared symbol in '$name'")
         if (candidate is DeclarationCandidate.Definition && candidate.declaration.trusted) axioms[step.file].add(expected)
         if (candidate is DeclarationCandidate.Inductive) {
-            val hidden = slot.drop(1).filter { it.visibility != Visibility.PUBLIC && it.name != expected.child("rec") }
+            val hidden = slot.drop(1).filter { it.visibility != Visibility.PUBLIC && it.name != expected.child("rec") && it.name != nested }
                 .mapTo(mutableSetOf(), LogicSymbol::name)
             format(candidate.hiddenMembers == hidden, "inconsistent member visibility of '$expected'")
         }
@@ -95,6 +97,16 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         }
     }
     format(files.indices.all { axioms[it] == files[it].explicitAxioms }, "inconsistent explicit axioms in '$name'")
+}
+
+/** Provisional generated names in a local snapshot are checked again against the installed family. */
+internal fun DeclarationCandidate.Inductive.optionalNestedRecursorName(): LName? {
+    val family = inductive
+    val name = family.name.child("nestedRec")
+    return name.takeUnless {
+        (family is UncheckedRecordClass && "nestedRec" in family.fieldNames) ||
+            family.constructors.any { it.name == name }
+    }
 }
 
 /** Use the installed authored binders to check the labels clients will use for named calls. */
