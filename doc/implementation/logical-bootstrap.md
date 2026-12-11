@@ -73,7 +73,7 @@ Prelude 提供带异常类别计数的 `ExceptionCallbackResult` 及其结果投
 
 逻辑、纯函数与效果程序的受检源码签名都记录 `context` 参数的位置，公开接口和本机构建快照保留这一信息。省略实参时，定型按所需类型从最近的适用词法层选择实际值。同层优先精确匹配，定义相等的值合并。LymStdlib 中 `lym.collections.list` 的 `List.contains` 以此选择比较器。具名效果调用、递归组调用和方法调用沿用同一词法选择规则。源码写出的实参按源码顺序求值，随后与已选上下文实参一同按签名顺序用于所选调用和它的前提。绑定方法沿用原接收者。 [重载定型](daily-elaboration.md#集合与接收者)
 
-`withContext` 的普通值条目从左到右在块入口各求值一次。别名及上下文候选在后续条目和块体可见，属于同一个词法层。纯函数和逻辑定义使用已有的 `Let`。效果程序通过现有的顺序求值与续体，将实际回复绑定到块的词法作用域。上下文字段投影、实例构造、用户定义的受控转换及目标类型尚未确定时的候选驱动推断仍待接入。 [列表操作](../../prelude/lym/collections/ListTransforms.lymx) · [词法选择](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt)
+`withContext` 的普通值条目从左到右在块入口各求值一次。别名及上下文候选在后续条目和块体可见，属于同一个词法层。纯函数和逻辑定义使用已有的 `Let`。效果程序通过现有的顺序求值与续体，将实际回复绑定到块的词法作用域。接口值的字段可通过显式投影加入上下文。实例构造和目标类型尚未确定时的候选驱动推断见数学库路线。 [词法选择](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt) · [数学库路线](../roadmap/v0.1.1/math-library.md)
 
 独立检查器从发行清单中的源码一次构建构造性 Prelude。工具链先索引各包声明、公开重导出和文件作用域，再将已解析但尚未核验的声明推迟到其依赖就绪后检查。这个顺序允许 `lym.core` 的基础类型、`lym.math.nat` 的运算与 `lym.core` 的 `Size` 运算交错核验。`Nat` 和 `Int` 在各自的归纳族及构造器核验后登记紧凑字面量规则，重放沿用同一提交次序。所有文件通过后一次签发，包接口保留声明原来的名字、作用域和重导出目标。`--work` 用 `<prelude>` 标记这次模块构建或恢复。 [工具链设计](module-artifacts.md) · [作用域组装](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt)
 

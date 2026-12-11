@@ -184,7 +184,6 @@ internal fun interfaceParentFieldName(count: Int, index: Int): String =
     if (count == 1) interfaceParentFieldName else "\$parent$index"
 
 internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> {
-    if (!reference && parents.size != 1) return members
     return parents.mapIndexed { index, parent ->
         FormalContextValMember(interfaceParentFieldName(parents.size, index), parent, null, parent.span)
     } + members

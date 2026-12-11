@@ -732,6 +732,50 @@ class LogicCheckTest {
         }
     }
 
+    @Test fun checksInterfaceParentAndDependentFields() {
+        val text = """
+            package records
+
+            public interface Operation<A: Type> {
+                fun keep(value: A): A
+                theorem fixed(value: A): keep(value) == value
+            }
+
+            public fun <A: Type> keepWith(value: A, context op: Operation<A>): A #transparent = op.keep(value)
+
+            public interface WithDefault<A: Type>: Operation<A> {
+                context val defaultValue: A
+                theorem defaultFixed(): keepWith(defaultValue) == defaultValue
+            }
+
+            private object KeepNat: Operation<Nat> {
+                fun keep(value: Nat): Nat = value
+                theorem fixed(value: Nat): keep(value) == value by proof { @exact(refl) }
+            }
+
+            public object DefaultNat: WithDefault<Nat> {
+                context val parent: Operation<Nat> = KeepNat
+                context val defaultValue: Nat = 1
+                theorem defaultFixed(): keepWith(defaultValue) == defaultValue by proof {
+                    @exact(parent.fixed(defaultValue))
+                }
+            }
+
+            public theorem projected<A: Type>(box: WithDefault<A>):
+                box.parent.keep(box.defaultValue) == box.defaultValue by proof { @exact(box.defaultFixed) }
+        """
+        val sourcePath = "records/Defaults.lymx"
+        val file = source(sourcePath, text)
+        run(0, "check", file)
+        assertContains(maintain(0, "replay", "records.projected", file), "axioms=[]")
+
+        source(sourcePath, text.replace("WithDefault<A: Type>: Operation<A>", "WithDefault<A: Type>: Nat"))
+        assertContains(run(1, "check", file), "interface parent must be an instance of a checked record")
+
+        source(sourcePath, text.replace("context val defaultValue: A", "context val defaultValue: A = 0"))
+        assertContains(run(1, "check", file), "interface context fields require a type without a default value")
+    }
+
     @Test fun defaultDecisionExportsFollowTheAuthorizingTypeAndCheckArgumentOrder() {
         val text = """
             package tokens

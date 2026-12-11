@@ -34,10 +34,12 @@ ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," Cla
                   (":" Type ("(" CallArguments? ")")?)? ("{" ClassMethod* "}")?
 ClassParameter ::= (Visibility? ("val" | "var"))? Ident ":" Type
 ClassMethod   ::= Visibility? ("open" "override"? | "override")? FunDecl
-InterfaceDecl ::= "ref"? "interface" Ident TypeParams? "{" InterfaceMember+ "}"
+InterfaceDecl ::= ("interface" Ident TypeParams? (":" Type)? | "ref" "interface" Ident)
+                  "{" InterfaceMember* "}"
 InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
-                    | "theorem" Ident TypeParams? Params ":" Expression)
-ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ProofDecl))* "}"
+                    | ContextField | "theorem" Ident TypeParams? Params ":" Expression)
+ContextField  ::= "context" "val" Ident ":" Type
+ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ContextField "=" Expression | ProofDecl))* "}"
 WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
 OperatorSpec  ::= "operator" "(" StringLiteral "," Fixity ("," Number)? ")"
 Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"

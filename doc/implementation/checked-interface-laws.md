@@ -16,7 +16,7 @@
 
 ## 接口组合
 
-普通接口在声明处拒绝父接口列表及 `context val` 成员。可将多个普通接口值作为独立参数使用，在调用处显式提供或用词法上下文引入。 [字典实参的解析](../language-reference/13-formal-declarations.md#1385-字典实参的解析)
+父记录和 `context val` 复用依赖记录的字段和受检访问器。单个父记录占构造器的首个字段，投影名为 `parent`。后序字段使用这个实际父记录的运算和证据。薄接口按普通记录发布构造器、投影及公开签名。 [普通接口源码规则](../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object)
 
 ## 词法上下文
 

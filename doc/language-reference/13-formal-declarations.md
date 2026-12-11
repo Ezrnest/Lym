@@ -169,7 +169,11 @@ fun <A: Type> combine(x: A, context operation: Add<A, A, A>): A = x + x
 
 接口可用显式声明的符号层级，例如 `universe u` 与 `interface KeyOrder<K: Type u>`。对象指定诸如 `KeyOrder.{0}<Nat>` 的实际接口类型。编译器按实例化后的字段与 law 检查对象及成员。
 
-接口的非证明成员须为无默认体的纯全方法签名。law 声明命题，具体 `object` 提供证明。对象指定一个具体接口实例，不带自身的类型形参。已检查的接口也可用 `.mk` 按声明顺序构造字典。接口继承和 `context val` 接口成员不受支持。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+接口方法须为无默认体的纯全函数签名。`context val` 字段声明普通值的类型，不带默认值。后序字段和 law 可通过字段名引用该值，也可在需要同类型的 `context` 实参时按词法规则选用它。law 声明命题，具体 `object` 提供证明。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+
+普通接口可在冒号后指定一个已检查的记录类型作为父记录。父记录作为最先声明的 `context val parent` 字段，通过 `.parent` 读取实际构造时提供的值。客户可通过该字段访问父记录的运算和规律，或将它显式传给其他函数及 `withContext`。
+
+`object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后序成员提供词法候选。`.mk` 按同一字段顺序构造字典。
 
 ### 13.8.3 withContext scope
 

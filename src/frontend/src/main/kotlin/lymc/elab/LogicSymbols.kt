@@ -192,13 +192,14 @@ fun logicSymbols(program: Program, decl: Decl): List<LogicSymbol> {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
             }
         }
-        if (decl is FormalInterfaceDecl && !decl.reference && decl.parents.isEmpty()) {
+        if (decl is FormalInterfaceDecl && !decl.reference) {
             val parameters = decl.typeParams.size
-            val fields = decl.members.mapNotNull { member ->
+            val fields = decl.recordMembers().mapNotNull { member ->
                 when (member) {
                     is FormalFunMember -> member.declaration.name to member.declaration.visibility
                     is FormalProofMember -> member.name to member.visibility
-                    else -> null
+                    is FormalContextValMember -> member.name to member.visibility
+                    is UnsupportedFormalMember -> null
                 }
             }
             for ((field, fieldVisibility) in fields) {

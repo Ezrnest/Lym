@@ -25,10 +25,12 @@ internal fun ContextEntry.coercionRole(): CoercionRole? = when (rule) {
 internal fun contextEntryName(entry: ContextEntry): String =
     entry.name ?: "context at ${entry.span.start.line}:${entry.span.start.column}"
 
-internal fun checkContextEntryType(scope: LogicScope, type: LymTerm, kernel: CoreTypeQueries, span: SourceSpan) {
+internal fun checkContextEntryType(
+    scope: LogicScope, type: LymTerm, kernel: CoreTypeQueries, span: SourceSpan, entry: String = "withContext entry",
+) {
     val sort = kernel.whnf(scope.context, kernel.infer(scope.context, type)) as? LymTerm.Sort
     if (sort?.level?.equivalentTo(PROP_SORT_LEVEL) == true || kernel.isTypeBinding(scope.context, type)) {
-        throw LogicDiagnostic(span, "withContext entry needs an ordinary value")
+        throw LogicDiagnostic(span, "$entry needs an ordinary value")
     }
 }
 

@@ -27,6 +27,7 @@ import lymc.frontend.ast.FunModifier
 import lymc.frontend.ast.UnsupportedFormalMember
 import lymc.frontend.ast.Visibility
 import lymc.frontend.ast.declaredName
+import lymc.frontend.ast.recordMembers
 import lymc.sir.SirFunction
 import lymc.sir.SirValue
 import lymc.sir.NominalClassRecipe
@@ -57,13 +58,17 @@ internal fun elaborateReferenceProtocol(
 internal fun elaborateInterfaceRecord(
     declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms, kernel: LymKernel, hidden: Set<LName>,
 ): DeclarationCandidate.Inductive {
-    if (declaration.parents.isNotEmpty()) throw LogicDiagnostic(declaration.span, "interface inheritance needs checked parent projections")
-    if (declaration.members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
+    if (declaration.parents.size > 1) {
+        throw LogicDiagnostic(declaration.span, "multiple interface parents need explicit shared fields")
+    }
+    val members = declaration.recordMembers()
+    if (members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
     val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList())
+    val queries = kernel.typeQueries()
     var scope = parameters
     var universe = level(1)
     val names = linkedSetOf<String>()
-    for (member in declaration.members) {
+    for ((slot, member) in members.withIndex()) {
         val (field, fieldType) = when (member) {
             is FormalFunMember -> {
                 val method = member.declaration
@@ -83,8 +88,21 @@ internal fun elaborateInterfaceRecord(
                 kernel.checkTerm(local.context, proposition, prop())
                 member.name to local.pi(proposition, scope.bindings.size)
             }
-            is FormalContextValMember ->
-                throw LogicDiagnostic(member.span, "interface context fields need checked lexical context projection")
+            is FormalContextValMember -> {
+                if (member.value != null) {
+                    throw LogicDiagnostic(member.span, "interface context fields require a type without a default value")
+                }
+                val type = terms.typeAnnotation(member.type, scope)
+                checkContextEntryType(scope, type, queries, member.span, "interface context field")
+                if (slot < declaration.parents.size) {
+                    val (owner, arguments) = familyApplication(kernel.whnf(scope.context, type))
+                    val record = owner?.let { kernel.environment.lookupInductive(it.name) as? LRecordClass }
+                    if (record == null || arguments.size != record.parameterCount) {
+                        throw LogicDiagnostic(member.span, "interface parent must be an instance of a checked record")
+                    }
+                }
+                member.name to type
+            }
             is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported interface member")
         }
         if (field == "mk" || field == "rec" || !names.add(field)) {
@@ -93,7 +111,7 @@ internal fun elaborateInterfaceRecord(
         val sort = kernel.whnf(scope.context, kernel.infer(scope.context, fieldType)) as? LymTerm.Sort
             ?: throw LogicDiagnostic(member.span, "interface member '$field' requires a checked type")
         universe = CoreLevel.Max(universe, sort.level).normalize()
-        scope = scope.extend(field, fieldType)
+        scope = scope.extend(field, fieldType, isContext = member is FormalContextValMember)
     }
     val universes = terms.usedUniverses()
     val family = LymTerm.Const(name, universes.map(::universeParam))
@@ -141,8 +159,12 @@ internal fun elaborateInterfaceObject(
             throw LogicDiagnostic(member.span, "object member '$field' has a different type from the checked field of '${record.name}'")
         }
         kernel.checkTerm(before.context, value.term, expected.domain)
-        if (terms.isProofType(before, expected.domain)) erased.add(slot)
+        val proof = terms.isProofType(before, expected.domain)
+        if (proof) erased.add(slot)
         frame.append(field, expected.domain, value)
+        if (member is FormalContextValMember && !proof && !kernel.isTypeBinding(before.context, expected.domain)) {
+            frame.scope = frame.scope.withContextAlias(field, slot)
+        }
         val actual = frame.scope.valueAt(slot)
         pending = expected.codomain.weaken(1, under = 1).instantiateArguments(listOf(actual))
     }
