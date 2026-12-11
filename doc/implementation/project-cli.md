@@ -1,6 +1,6 @@
 # 项目与命令行
 
-在仓库根目录执行以下命令安装 v0.43 编译器和独立运行器。
+在仓库根目录执行以下命令安装 v0.1.0 编译器和独立运行器。
 
 ~~~sh
 ./gradlew :toolchain:installJvmDist :runtime-jvm:installDist

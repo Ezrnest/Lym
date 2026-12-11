@@ -2,7 +2,7 @@
 
 轻量发行包 `lymc-checker` 提供 `lymc` 命令，用于检查与发布逻辑模块，并查询声明和证明目标。完整 JVM 发行包的 `lymc` 共用这些命令。独立检查器依赖 kernel、semantics、frontend 和 toolchain。逻辑声明由 kernel 核验，普通程序还需要 SIR 与受检核心定义的对应检查。 [编译与执行架构](architecture.md)
 
-v0.43 通过实际 JVM 产物核验程序的运行表现。下文中的参考执行与单次运行认证记录属于暂停前的实测。`src/reference` 保留源码与测试，退出发行项目与验收。源码证明、契约、模块签发、对应检查和独立转换核验仍属本版范围。 [版本边界](../language-reference/capabilities.md)
+v0.1.0 通过实际 JVM 产物核验程序的运行表现。下文中的参考执行与单次运行认证记录属于暂停前的实测。`src/reference` 保留源码与测试，退出发行项目与验收。源码证明、契约、模块签发、对应检查和独立转换核验仍属本版范围。 [版本边界](../language-reference/capabilities.md)
 
 ## 构建和使用
 
@@ -136,7 +136,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 ### 独立发布与无源码导入
 
-`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。证明项、内部 Core 工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，然后直接采信发行方签发的契约和定理。`replay` 处理本次从源码获得的证明，依赖报告把用到的外部定理列为可信的不透明前提。v0.43 的外部库没有显式审计入口。
+`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。证明项、内部 Core 工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，然后直接采信发行方签发的契约和定理。`replay` 处理本次从源码获得的证明，依赖报告把用到的外部定理列为可信的不透明前提。v0.1.0 的外部库没有显式审计入口。
 
 ```sh
 lymc publish --output Demo.lymlib Same.lymx
@@ -215,7 +215,7 @@ Prelude 的 `FreshSwap` 使用同一条部分应用路径，将指定的两个�
 
 随附 Prelude 原样核验 `ExitPrefixFrame` 和 `FreshFieldFrame`。前者在实际出口及后态接续调用栈。后者用入口堆的下一个引用标识新对象，在对象出现后约束指定投影的值，并凭实际正常出口建立完成证据。纯续体映射返回值时，可以保留同一地址和字段观察。 [出口前缀](../../prelude/lym/program/semantics/ExitPrefixFrame.lymx) · [新对象字段保持](../../prelude/lym/program/semantics/FreshFieldFrame.lymx)
 
-原样 `Computation.lymx` 和它经 `String`、`Char`、`UInt16` 引用的依赖已纳入 Prelude 模块。客户端可导入原声明并重放以 `Computation` 为参数的定理，公理摘要为空。为检查原始依赖，顶层值已可在逻辑位置使用，嵌套构造器的不相等由 kernel 核验，结构递归可以显式传入与当前实例定义等价的类型实参。[计算语法](../../prelude/lym/program/computation/Computation.lymx) · [跨包构建用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [冻结用例](../../examples/modules/hybrid-computation/README.md#v043-异常事务泛型容器与环形链表)
+原样 `Computation.lymx` 和它经 `String`、`Char`、`UInt16` 引用的依赖已纳入 Prelude 模块。客户端可导入原声明并重放以 `Computation` 为参数的定理，公理摘要为空。为检查原始依赖，顶层值已可在逻辑位置使用，嵌套构造器的不相等由 kernel 核验，结构递归可以显式传入与当前实例定义等价的类型实参。[计算语法](../../prelude/lym/program/computation/Computation.lymx) · [跨包构建用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [冻结用例](../../examples/modules/hybrid-computation/README.md#v010-异常事务泛型容器与环形链表)
 
 `LinkedCode`、`Registry` 和 `RegistrationBatch` 已按原样纳入发行资源。类型位置把相邻的层级、类型实参和值实参交给同一次调用定型，因此可由 `linkedSpec<S,E,K>(image)` 的实际 `image` 确定宇宙层级。`Registry` 的局部数据绑定在依赖类型中可化简到实际初始化项，运行仍只读取已求值的词法槽位。分组调用保留先执行当前调用、再传入后续实参的次序。已检查定理的应用若仍得到证明类型，后续实参在证明阶段继续检查。原函数的权限、运行轨迹和异常后堆仍待接通。[代码与工作体绑定](../../prelude/lym/program/computation/LinkedCode.lymx) · [登记表](../../prelude/lym/program/semantics/Registry.lymx#L76) · [计算共享](checked-source-sharing.md)
 

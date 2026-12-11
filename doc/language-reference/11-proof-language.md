@@ -65,9 +65,9 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 ## 11.4 实现边界
 
-v0.43 的 `@apply` 和显式规则 `@solve` 共用规则匹配和参数实例化。`@apply` 按声明顺序登记规则中仍缺失的实参。前提在所需实参通过检查后，用这些实际值实例化。`@solve` 通过局部查找和规则搜索补齐这些实参。回溯恢复候选实参，消耗的预算仍计入本次证明，最终提交实际的 Core 证明。
+v0.1.0 的 `@apply` 和显式规则 `@solve` 共用规则匹配和参数实例化。`@apply` 按声明顺序登记规则中仍缺失的实参。前提在所需实参通过检查后，用这些实际值实例化。`@solve` 通过局部查找和规则搜索补齐这些实参。回溯恢复候选实参，消耗的预算仍计入本次证明，最终提交实际的 Core 证明。
 
-v0.43 新检查器支持非泛型的 total `@tactic` 调用，并沿普通调用规则处理 `context`。其他源文件通过普通导入和显式 `#transparent` 方程使用策略，薄接口随已有公开签名保留策略身份。生成器作为编译期定义检查，在当前可见的计算规则和预算内求值 `ProofPlan.sequence`、`ProofPlan.first` 和 `proofStepping`。这些计划支持 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack` 和 `simpOnly`，动作可以嵌套 `ProofAction.sequence` 和 `ProofAction.first`。生成动作和手写动作使用同一份规则匹配和证据构造。失败的备选恢复进入备选时的目标和作用域，消耗的执行预算继续累计。无改写的非空 `simpOnly` 保持原目标。生成的 Core 证明由 kernel 核验。
+v0.1.0 新检查器支持非泛型的 total `@tactic` 调用，并沿普通调用规则处理 `context`。其他源文件通过普通导入和显式 `#transparent` 方程使用策略，薄接口随已有公开签名保留策略身份。生成器作为编译期定义检查，在当前可见的计算规则和预算内求值 `ProofPlan.sequence`、`ProofPlan.first` 和 `proofStepping`。这些计划支持 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack` 和 `simpOnly`，动作可以嵌套 `ProofAction.sequence` 和 `ProofAction.first`。生成动作和手写动作使用同一份规则匹配和证据构造。失败的备选恢复进入备选时的目标和作用域，消耗的执行预算继续累计。无改写的非空 `simpOnly` 保持原目标。生成的 Core 证明由 kernel 核验。
 
 分步计划支持 `perform`、`focus`、`runPlan`、`matchLocals`、`preview`、`finish` 和 `fail`。固定、分步和尾块计划可由 `sequencePlans`、`firstPlan`、`onGoalPlan`、`allGoals`、`complete` 和 `repeat` 组合，也可作为 `runPlan` 的参数。子计划成功时，父计划读取实际后继目标。子计划普通失败时，父计划从原目标继续。父计划、子计划和块内的嵌套策略共用本次调用的生成、输出和执行额度。
 

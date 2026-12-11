@@ -29,6 +29,6 @@ python tools/benchmarks/compare.py induction --lym-install "$lym_install" \
 
 ## 随附 Prelude 冷检查
 
-在 macOS 或 Linux 的仓库根目录运行 `./gradlew :measureColdPrelude`。任务复制 v0.43 检查器安装目录，再用构建指定的 Java、512 MiB 堆和隔离的用户目录调用内部 Prelude 检查入口。检查范围是安装包随附清单的全部源码，冷模式关闭本机工件读取和发布。计时从启动检查器到子进程退出。构建、安装目录复制和报告核对在计时之外。
+在 macOS 或 Linux 的仓库根目录运行 `./gradlew :measureColdPrelude`。任务复制 v0.1.0 检查器安装目录，再用构建指定的 Java、512 MiB 堆和隔离的用户目录调用内部 Prelude 检查入口。检查范围是安装包随附清单的全部源码，冷模式关闭本机工件读取和发布。计时从启动检查器到子进程退出。构建、安装目录复制和报告核对在计时之外。
 
 每次运行在 `build/reports/prelude-cold/run-*/` 保存安装快照、检查证据 `prelude.json`、进程指标 `process.json`、诊断、GC 日志和 JFR 采样。进程报告记录安装快照与随附源码清单的摘要，以及墙钟、用户态和内核态 CPU 秒数、峰值常驻内存。检查证据沿用安装版验收的校验规则，核对清单覆盖和实际 Core 证据。

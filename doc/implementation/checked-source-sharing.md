@@ -20,7 +20,7 @@ compiler 另外向 `CheckedCoreProgram` 传递 bind hint 到 use hint 的对应�
 
 `CheckedSourceSharingTest` 通过原生调用接口替换测试程序的 producer，在代表性入口核对其调用参数的顺序和次数。各入口另经 checked 求值并复核结果证书和空 trust summary，覆盖重复引用、未使用绑定、Pair、闭包、回调、泛型实例化、分支、值块、赋值、遍历快照及结构或固定索引递归中的多层别名。
 
-## v0.43 纯全程序的局部绑定
+## v0.1.0 纯全程序的局部绑定
 
 在新的受检纯全程序路径中，外层 Core let 和 SIR let 共同记录严格求值边界。数据局部引用保留 SIR 的词法槽位，并在 Core 中表达为 `let _ : A = #slot in rhs`。引用携带实际生产者的 binder，类型检查按现有 ζ 规则归约至该生产者的初始化项。安装器从相应的 Core 外层 let 取得类型和初始化项，按当前词法深度重建并逐项核对这一引用。即使有两个相同的初始化项，引用也须使用正确的词法槽位。
 

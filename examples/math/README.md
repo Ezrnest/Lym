@@ -1,4 +1,4 @@
-# Lym 0.43 数学示例
+# Lym 0.1.0 数学示例
 
 [English](README.en.md)
 
@@ -32,13 +32,13 @@ out=$(mktemp -d)
 
 纯循环版的 `gcd` 声明 `#pure #terminating #nothrow`，用 `while` 和 `%` 更新两个局部自然数，以公因数集合为循环不变式，用实际余数证明下降，并在退出时推出同一 `IsGcd` 规格。若循环回边仍使用原除数，实际余数的界无法证明该次更新严格下降。 [纯循环版源码](target/src/euclidtarget/Euclid.lym)
 
-两个项目的清单都选定 LymStdlib `0.42.0`。若已安装用 Lym 0.43 发布且包含数论包的接口、JVM 库及版本描述文件，可直接运行 `"$lymc" check --project examples/math/euclid-proof`。也可按下列命令在临时目录发布本例用到的包。准备一个与 Lym 平级的 LymStdlib `0.42.0` 源码目录，命令会把清单和四个数论源文件复制到临时目录。 [发行输入摘要](../../tools/lym-stdlib-release-inputs.json)
+两个项目的清单都选定 LymStdlib `0.1.0`。若已安装用 Lym 0.1.0 发布且包含数论包的接口、JVM 库及版本描述文件，可直接运行 `"$lymc" check --project examples/math/euclid-proof`。也可按下列命令在临时目录发布本例用到的包。准备一个与 Lym 平级的 LymStdlib `0.1.0` 源码目录，命令会把清单和四个数论源文件复制到临时目录。 [发行输入摘要](../../tools/lym-stdlib-release-inputs.json)
 
 ```sh
 stdlib_repo=../LymStdlib
 proof_home=$(mktemp -d)
 stdlib_source="$proof_home/provider"
-release_dir="$proof_home/extensions/LymStdlib/0.42.0"
+release_dir="$proof_home/extensions/LymStdlib/0.1.0"
 mkdir -p "$stdlib_source" "$release_dir"
 cp "$stdlib_repo/lym-stdlib.properties" "$stdlib_source/"
 for file in stdlib/lym/math/nat/divisibility/Divides.lymx \

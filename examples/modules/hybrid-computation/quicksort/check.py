@@ -248,7 +248,7 @@ def jvm_launcher(compiler, runtime):
             return candidate
     installed = shutil.which("lym")
     if installed is None:
-        raise SystemExit("JVM acceptance needs the v0.43 lym launcher; supply --lym PATH")
+        raise SystemExit("JVM acceptance needs the v0.1.0 lym launcher; supply --lym PATH")
     return Path(installed)
 
 
@@ -397,7 +397,7 @@ def check_partition_back_edge(compiler, project, libraries=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lymc", type=Path)
-    parser.add_argument("--lym", type=Path, help="v0.43 JVM launcher for acceptance checks")
+    parser.add_argument("--lym", type=Path, help="v0.1.0 JVM launcher for acceptance checks")
     parser.add_argument("--only", default="sorting-publication",
                         choices=("swap", "ranges", "sorting-publication", "recursive-ranges",
                                  "decrease", "partition-loop", "order"),

@@ -37,4 +37,4 @@ B 的可执行程序连续调用已发布的工厂两次，两次请求来自同
 
 ## 当前验收入口
 
-跨层工厂、依赖回复及基础生成器通过 `check_published.py` 的 `universe-factory`、`ranked-reply` 和 `dependent-generator` 验收。三个客户分别在移除提供方源码后检查、重放和运行。[当前命令](../README.md#v043-异常事务泛型容器与环形链表)
+跨层工厂、依赖回复及基础生成器通过 `check_published.py` 的 `universe-factory`、`ranked-reply` 和 `dependent-generator` 验收。三个客户分别在移除提供方源码后检查、重放和运行。[当前命令](../README.md#v010-异常事务泛型容器与环形链表)

@@ -1,4 +1,4 @@
-# Lym 0.43 math examples
+# Lym 0.1.0 math examples
 
 [简体中文](README.md)
 
@@ -32,13 +32,13 @@ out=$(mktemp -d)
 
 The loop-based `gcd` declares `#pure #terminating #nothrow` and uses `while` and `%` to update two local natural numbers. The set of common divisors is the loop invariant, the actual remainder proves the decrease, and the same `IsGcd` specification follows on exit. If the loop keeps the original divisor for the next iteration, the actual remainder bound cannot prove a strict decrease for that update. [Loop-based implementation](target/src/euclidtarget/Euclid.lym)
 
-Both project manifests select LymStdlib `0.42.0`. If an interface, JVM library, and version descriptor published with Lym 0.43 and containing the number-theory packages are already installed, run `"$lymc" check --project examples/math/euclid-proof` directly. The commands below publish the packages used here in a temporary directory. Place a LymStdlib `0.42.0` source tree alongside Lym. The commands copy its manifest and four number-theory files into the temporary directory. [Release input checksums](../../tools/lym-stdlib-release-inputs.json)
+Both project manifests select LymStdlib `0.1.0`. If an interface, JVM library, and version descriptor published with Lym 0.1.0 and containing the number-theory packages are already installed, run `"$lymc" check --project examples/math/euclid-proof` directly. The commands below publish the packages used here in a temporary directory. Place a LymStdlib `0.1.0` source tree alongside Lym. The commands copy its manifest and four number-theory files into the temporary directory. [Release input checksums](../../tools/lym-stdlib-release-inputs.json)
 
 ```sh
 stdlib_repo=../LymStdlib
 proof_home=$(mktemp -d)
 stdlib_source="$proof_home/provider"
-release_dir="$proof_home/extensions/LymStdlib/0.42.0"
+release_dir="$proof_home/extensions/LymStdlib/0.1.0"
 mkdir -p "$stdlib_source" "$release_dir"
 cp "$stdlib_repo/lym-stdlib.properties" "$stdlib_source/"
 for file in stdlib/lym/math/nat/divisibility/Divides.lymx \

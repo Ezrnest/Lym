@@ -1,6 +1,6 @@
 # 20. 程序与证明实例
 
-从仓库根目录安装 v0.43 编译器和运行器，检查并运行 Horner 求值示例。示例中的一般性质由源码定理及其前提给出。 [完整数学示例](../../examples/math/README.md)
+从仓库根目录安装 v0.1.0 编译器和运行器，检查并运行 Horner 求值示例。示例中的一般性质由源码定理及其前提给出。 [完整数学示例](../../examples/math/README.md)
 
 ```sh
 ./gradlew :toolchain:installJvmDist :runtime-jvm:installDist

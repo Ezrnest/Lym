@@ -1,3 +1,3 @@
 source src
-dependency stdlib LymStdlib "0.42.0"
+dependency stdlib LymStdlib "0.1.0"
 run euclid src/euclidtarget/Euclid.lym main

@@ -1,6 +1,6 @@
 # 已检查程序的执行与结果认证
 
-本文说明实验性的参考执行与单次运行认证设计。公开工具链通过 JVM 运行程序。静态证明与契约仍由内核及其签发流程核验，实际程序执行使用已链接的 JVM 产物。 [v0.43 版本边界](../language-reference/capabilities.md)
+本文说明实验性的参考执行与单次运行认证设计。公开工具链通过 JVM 运行程序。静态证明与契约仍由内核及其签发流程核验，实际程序执行使用已链接的 JVM 产物。 [v0.1.0 版本边界](../language-reference/capabilities.md)
 
 程序、规格和证明使用同一份受检核心定义。内部解释器接受受检入口与按核心绑定顺序提供的实参，返回值或语言错误。内部认证测试可以另外核验候选值的完整等式，或记录并核验实际状态轨迹。公开运行入口 `lym` 启动已编译的 JVM 程序。
 
@@ -99,7 +99,7 @@ val outcome = program.interpret("parse", listOf(program.encodeText(input)))
 
 普通类以原声明类和字段名作为字段键，在分配描述中注册名义字段视图。同类型的兄弟字段以及来自不同声明类的同名字段由各自的键区分。普通类和开放类均发出 `HeapOp.readField` 或 `HeapOp.writeField`，携带实际接收者的分配编号和声明字段键。检查一次读写时，从该编号在当前堆中的分配描述查找字段，核对结果类型，再沿登记的投影读取或更新值。继承视图保留字段键。数组下标和显式类型化投影仍由各自的位置规则解释。 [字段注册](../../prelude/lym/program/heap/ObjectFieldRegistry.lymx) · [请求定义](../../prelude/lym/program/computation/Computation.lymx) · [堆上的读回证明](../../prelude/lym/program/semantics/NominalFieldReadBack.lymx)
 
-v0.43 的统一安装链接收没有类型形参或成员体的普通类。主构造参数使用闭合 `Type` 类型，按是否保存及能否写入区分普通参数、稳定字段和可变字段。父类需为只含稳定字段的开放类。一次声明安装核验名义引用、可变对象体、Prelude 分配描述和字段投影。源码和独立发布工件用同一构造描述重建元数据。纯数据运行布局在准备导出签名时按受检类元数据拒绝名义引用。 [安装实现](../../src/semantics/src/main/kotlin/lymc/installation/NominalClasses.kt) · [运行布局核验](../../src/semantics/src/main/kotlin/lymc/installation/RuntimeDataType.kt)
+v0.1.0 的统一安装链接收没有类型形参或成员体的普通类。主构造参数使用闭合 `Type` 类型，按是否保存及能否写入区分普通参数、稳定字段和可变字段。父类需为只含稳定字段的开放类。一次声明安装核验名义引用、可变对象体、Prelude 分配描述和字段投影。源码和独立发布工件用同一构造描述重建元数据。纯数据运行布局在准备导出签名时按受检类元数据拒绝名义引用。 [安装实现](../../src/semantics/src/main/kotlin/lymc/installation/NominalClasses.kt) · [运行布局核验](../../src/semantics/src/main/kotlin/lymc/installation/RuntimeDataType.kt)
 
 类安装还用本次生成的读写投影核验 `SeparatedObjectFieldLayout`，把证书绑定到实际分配描述。内核逐一核对记录投影与其证明所用的积位置之间的读写等式。独立工件重放时从同一类声明重建该证书。一个字段的类、同类型的兄弟字段及积类型字段共用这一规则。[类布局证书](../../src/semantics/src/main/kotlin/lymc/installation/NominalClasses.kt) · [字段分离定理](../../prelude/lym/program/heap/ObjectProductMemberLayout.lymx)
 

@@ -45,7 +45,7 @@ val installedChecker = installedCheckerHome.file("bin/lymc$launcherSuffix").asFi
 val installedMaintenance = installedCheckerHome.file("libexec/lym-maintenance$launcherSuffix").asFile
 
 tasks.register<Exec>("buildPrelude") {
-    description = "Checks the v0.43 Prelude with the installed logical toolchain."
+    description = "Checks the v0.1.0 Prelude with the installed logical toolchain."
     group = "build"
     dependsOn(":toolchain:installDist")
     environment("JAVA_HOME", previewJava.get().metadata.installationPath.asFile)

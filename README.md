@@ -4,7 +4,7 @@
 
 Lym is a general-purpose programming language with machine-checked proofs. You can write programs with objects, arrays, loops, and exceptions, then add contracts and proofs to the parts that need stronger guarantees. People decide what the program should guarantee. People and AI tools can propose code and proofs, and the kernel checks the proofs.
 
-Lym 0.43 is an alpha for exploring the language, its proof system, and the JVM backend. Syntax, diagnostics, and artifact formats can change between versions. Use matching toolchain builds when sharing compiled artifacts.
+Lym 0.1.0 is an alpha for exploring the language, its proof system, and the JVM backend. Syntax, diagnostics, and artifact formats can change between versions. Use matching toolchain builds when sharing compiled artifacts.
 
 ## Build and install from source
 

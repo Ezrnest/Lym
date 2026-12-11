@@ -2,7 +2,7 @@
 
 本目录用可执行程序和证明检验 Core 的共同执行规则。Program、Heap、Machine 与执行证明使用显式载荷上界，公开句柄保留声明时的层级和依赖签名。 [共同执行](../../../prelude/lym/program/semantics/Program.lymx) · [受检执行实现](../../../doc/implementation/checked-core-execution.md)
 
-使用 v0.43 安装版运行[删源客户](#v043-异常事务泛型容器与环形链表)和[完整契约快排](#完整契约快排)。各用例的证据边界见 [D4 验收对照](README.md)。
+使用 v0.1.0 安装版运行[删源客户](#v010-异常事务泛型容器与环形链表)和[完整契约快排](#完整契约快排)。各用例的证据边界见 [D4 验收对照](README.md)。
 
 | 问题 | 受检构造与观察 |
 | --- | --- |
@@ -36,7 +36,7 @@
 
 单例按完整源码及其证明依赖冷查。每例 Lym 冷编译上限为 180 秒，宿主编译、独立核验与 JVM 运行单列。 [验证口径](../../../doc/implementation/performance-validation.md)
 
-## v0.43 异常事务、泛型容器与环形链表
+## v0.1.0 异常事务、泛型容器与环形链表
 
 在仓库根目录执行以下命令。每组都发布逻辑接口和 JVM 库，核对两个工件的摘要，删除提供方源码，再让另一工作目录中的客户冷查、编译、链接和运行。每个客户必须通过空公理检查。
 
@@ -96,7 +96,7 @@ python3 examples/modules/hybrid-computation/check_published.py \
 
 ## 完整契约快排
 
-在仓库根目录用 v0.43 安装版验收完整快排。
+在仓库根目录用 v0.1.0 安装版验收完整快排。
 
 ```sh
 ./gradlew :toolchain:installJvmDist :runtime-jvm:installDist

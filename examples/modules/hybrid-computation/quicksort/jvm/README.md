@@ -1,4 +1,4 @@
-# v0.43 JVM quicksort
+# v0.1.0 JVM quicksort
 
 `arraysort.sortWindow` sorts a half-open window of a `MutableArray<Nat,n>` in place. Its length and the window bounds may be supplied at run time. The client observes the changes through an alias of the original array.
 

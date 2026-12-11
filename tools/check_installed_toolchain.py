@@ -42,7 +42,7 @@ public fun calculate(): List<Int> #total {
 }
 """
 
-EXTENSION_VERSION = "0.43.0-fixture"
+EXTENSION_VERSION = "0.1.0-fixture"
 EXTENSION_PROVIDER = """package lym.acceptance
 public fun selected(): Nat #total #ensures { result == 9 } = 9
 """

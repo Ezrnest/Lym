@@ -2,7 +2,7 @@
 
 `.lym` 和 `.lymx` 产生相同种类的受检核心声明。普通 `.lym` 函数可编译为允许部分计算的程序，直接自递归和无下降量的 `while` 可以按受检的单步规则执行。声明 `#terminating` 或 `#total` 时需建立终止性，`.lymx` 对函数施加 `total` 要求并限制源码异常语法。 [函数保证](../language-reference/08-effects-purity-termination.md)
 
-编译器绑定受检入口、参数布局和已核验的转换，检查运行数据来源，再降级为 IR 和 Kotlin/JVM。程序编译从单一启动函数追踪可达代码，库发布从其公开运行声明开始。运行器只装载产物及其已绑定的依赖，然后调用生成的 JVM 入口。v0.43 暂停内部参考解释及单次运行认证。 [分层流程图](../language-reference/02-language-layers.md#从源码到执行) · [运行器](../../src/runtime-jvm/src/main/kotlin/lymc/launcher/LymRuntime.kt)
+编译器绑定受检入口、参数布局和已核验的转换，检查运行数据来源，再降级为 IR 和 Kotlin/JVM。程序编译从单一启动函数追踪可达代码，库发布从其公开运行声明开始。运行器只装载产物及其已绑定的依赖，然后调用生成的 JVM 入口。v0.1.0 暂停内部参考解释及单次运行认证。 [分层流程图](../language-reference/02-language-layers.md#从源码到执行) · [运行器](../../src/runtime-jvm/src/main/kotlin/lymc/launcher/LymRuntime.kt)
 
 ## 编译过程中复用什么
 

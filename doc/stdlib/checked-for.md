@@ -14,7 +14,7 @@
 
 `StepLaws` 把纯迭代器的运行游标映到公开的规格状态，以实际取项的分支等式证明交付和完成规律。证明针对从该迭代器起点可达的游标。库可用 `IteratorWithLaws` 提供迭代器和逐项规格，也可用 `TraversalWithLaws` 同时提供有限性证据。 [逐项证据](../../prelude/lym/program/iteration/StepLaws.lymx)
 
-`NatRange` 使用 `TraversalWithLaws` 将逐项规格绑定到 `Nat` 游标。`SizeRange` 使用 `Size` 游标和 `Size` 元素，规格位置由游标的 `.toNat` 给出。列表遍历的游标持有当前位置和剩余列表。文本把 `.units` 交给同一列表遍历。v0.43 新链支持 `progress (count, position)` 绑定交付数及当前游标的规格状态，支持 `yield (next, proof)` 取得实际下一规格状态及本次交付的证明。`#invariant` 在初始状态及实际回边分别检查。自然耗尽时，`done (finished)` 的证据也以实际当前位置为索引。每条 `#exits` 都可以描述循环所携局部槽，由自然耗尽和各条 `break` 在实际退出时证明。 [v0.43 类型化遍历](../roadmap/v043/interfaces.md#类型化遍历)
+`NatRange` 使用 `TraversalWithLaws` 将逐项规格绑定到 `Nat` 游标。`SizeRange` 使用 `Size` 游标和 `Size` 元素，规格位置由游标的 `.toNat` 给出。列表遍历的游标持有当前位置和剩余列表。文本把 `.units` 交给同一列表遍历。v0.1.0 新链支持 `progress (count, position)` 绑定交付数及当前游标的规格状态，支持 `yield (next, proof)` 取得实际下一规格状态及本次交付的证明。`#invariant` 在初始状态及实际回边分别检查。自然耗尽时，`done (finished)` 的证据也以实际当前位置为索引。每条 `#exits` 都可以描述循环所携局部槽，由自然耗尽和各条 `break` 在实际退出时证明。 [v0.1.0 类型化遍历](../roadmap/v043/interfaces.md#类型化遍历)
 
 ```lym
 import lym.collections.*
@@ -78,7 +78,7 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 | `NatRange` | 逐项提供 `start ≤ item < end`、当前项与位置的等式和下一位置。起点不小于终点时为空。耗尽时有 `end ≤ position`。 |
 | `SizeRange` | 交付 `Size`，通过 `.toNat` 提供同样的自然数范围和步进证据。 |
 
-v0.43 随附 `listTraversalSpec`、`indexedListTraversalSpec` 和 `sizeRangeTraversalSpec`，自定义视图可以引用这些规格。`List.traversal()`、`List.withIndex()` 和 `String.traversal()` 返回 `TraversalWithLaws`。列表的有限性证据使用实际剩余列表的长度。String 在建立游标时取得 UTF-16 码元列表，此后逐次读取尾部。 [集合遍历规格](../../prelude/lym/program/iteration/CollectionSpecs.lymx) · [列表与文本实现](../../prelude/lym/program/iteration/ListTraversal.lymx) · [类型化 SizeRange](../../prelude/lym/program/iteration/SizeRange.lymx)
+v0.1.0 随附 `listTraversalSpec`、`indexedListTraversalSpec` 和 `sizeRangeTraversalSpec`，自定义视图可以引用这些规格。`List.traversal()`、`List.withIndex()` 和 `String.traversal()` 返回 `TraversalWithLaws`。列表的有限性证据使用实际剩余列表的长度。String 在建立游标时取得 UTF-16 码元列表，此后逐次读取尾部。 [集合遍历规格](../../prelude/lym/program/iteration/CollectionSpecs.lymx) · [列表与文本实现](../../prelude/lym/program/iteration/ListTraversal.lymx) · [类型化 SizeRange](../../prelude/lym/program/iteration/SizeRange.lymx)
 
 `.indices` 返回 `SizeRange`。逐项上界和 `listBoundsOfSize` 或 `textBoundsOfLength` 一起证明索引调用的前提。选择导入 `.indices` 为 `.validIndices` 也使用同一规格。
 

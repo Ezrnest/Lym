@@ -81,6 +81,6 @@ lym example.jar
 
 ## 4.5 工具链模块
 
-v0.43 的 `module` 是独立构建和发布的库单元，由工具链配置，可以包含多个源码 `package`。文件继续用 `package` 和 `import` 声明归属与引用。`internal` 仍在声明所属的包内可见。
+v0.1.0 的 `module` 是独立构建和发布的库单元，由工具链配置，可以包含多个源码 `package`。文件继续用 `package` 和 `import` 声明归属与引用。`internal` 仍在声明所属的包内可见。
 
 同一模块内的包可以相互导入公开声明。工具链先确定每个文件的作用域，再按实际声明依赖推进核验。合法的递归声明组按各自的规则检查。跨模块依赖环和无法解析的公开重导出环会报错。Prelude 的发行清单使用同一个模块。 [构建与发布](../implementation/logical-bootstrap.md#会话内模块复用) · [模块设计](../implementation/module-artifacts.md)

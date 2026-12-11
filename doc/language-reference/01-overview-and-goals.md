@@ -47,7 +47,7 @@ Lym 也希望逐步用自身实现并验证工具链中规格明确的组件，�
 
 如果排序的规格只说“输出有序”，对每个输入都返回空表也满足它。再要求“输出是输入的一个排列”，就把每个元素及其出现次数也纳入了保证。LymStdlib 的插入排序分别提供这两条定理。有序性定理要求给出顺序关系的传递性，以及比较器两个分支与该关系一致的证据。调用方把排列证明和“是否高优先级”的判定函数交给 `listPermCount`，就能推出排序前后高优先级记录的数量相同。换用另一种排序算法时，只要它也给出排列证明，这段计数推理就可以复用。 [排序规格与排列定理](../stdlib/verified-insertion-sort.md#两个独立规格)
 
-让接收方可以核验代码所承诺的性质，与 Proof-Carrying Code 的思想相通。v0.43 的提供方在构建时检查证明，再签发公开契约和定理，客户按公开接口使用已签发的承诺。语言同时记录这些承诺所依赖的公理和宿主假设。编译转换独立核验候选中间表示与本次受检程序的对应。 [Proof-Carrying Code](https://people.eecs.berkeley.edu/~necula/pcc.html) · [信任摘要](19-diagnostics-trust-build.md#192-trust-summary) · [编译转换核验](../implementation/architecture.md#编译转换核验)
+让接收方可以核验代码所承诺的性质，与 Proof-Carrying Code 的思想相通。v0.1.0 的提供方在构建时检查证明，再签发公开契约和定理，客户按公开接口使用已签发的承诺。语言同时记录这些承诺所依赖的公理和宿主假设。编译转换独立核验候选中间表示与本次受检程序的对应。 [Proof-Carrying Code](https://people.eecs.berkeley.edu/~necula/pcc.html) · [信任摘要](19-diagnostics-trust-build.md#192-trust-summary) · [编译转换核验](../implementation/architecture.md#编译转换核验)
 
 ## 1.4 非目标与边界
 

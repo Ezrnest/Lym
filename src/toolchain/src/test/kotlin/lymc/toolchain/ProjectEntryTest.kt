@@ -22,7 +22,7 @@ class ProjectEntryTest {
     @TempDir lateinit var root: Path
 
     @Test fun selectsThePublishedStandardLibraryContractWithoutSource() {
-        val version = "0.43.0-fixture"
+        val version = "0.1.0-fixture"
         val vendor = root.resolve("vendor")
         source("vendor/lym-stdlib.properties", "name=LymStdlib\nversion=$version")
         val provider = source("vendor/stdlib/lym/acceptance/Selected.lym", """

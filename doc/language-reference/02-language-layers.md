@@ -52,4 +52,4 @@
 
 ## 信任边界
 
-规格定理由 kernel 检查，适用于其量化的输入、写明的前提及公理依赖。独立转换核验检查候选表示与受检定义之间的关系。实际 JVM 产物的行为用独立运行观测，Kotlin 生成器、宿主编译器及 JVM 的可靠性仍属实现边界。v0.43 暂停参考执行及具体输入的单次运行认证。 [可信规则](../kernel-rule-spec.md) · [编译转换核验](../implementation/architecture.md#编译转换核验) · [结果认证](18-erasure-semantics.md#182-结果认证)
+规格定理由 kernel 检查，适用于其量化的输入、写明的前提及公理依赖。独立转换核验检查候选表示与受检定义之间的关系。实际 JVM 产物的行为用独立运行观测，Kotlin 生成器、宿主编译器及 JVM 的可靠性仍属实现边界。v0.1.0 暂停参考执行及具体输入的单次运行认证。 [可信规则](../kernel-rule-spec.md) · [编译转换核验](../implementation/architecture.md#编译转换核验) · [结果认证](18-erasure-semantics.md#182-结果认证)

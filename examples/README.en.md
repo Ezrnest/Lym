@@ -32,7 +32,7 @@ Expected output is `result: [155, 3, 0]`. The math directory also includes an in
 ## Advanced examples
 
 - [In-place quicksort with contracts](modules/hybrid-computation/README.md#完整契约快排) publishes swap, partition, and sort separately, then compiles, links, and runs a client with the providers' source trees removed.
-- [Exceptional transactions, generic containers, and a circular list](modules/hybrid-computation/README.md#v043-异常事务泛型容器与环形链表) demonstrate how clients compose published contracts. The [third-party proof example](modules/hybrid-computation/README.md#第三方为已发布的工作体证明定理) publishes additional theorems about the same public worker.
+- [Exceptional transactions, generic containers, and a circular list](modules/hybrid-computation/README.md#v010-异常事务泛型容器与环形链表) demonstrate how clients compose published contracts. The [third-party proof example](modules/hybrid-computation/README.md#第三方为已发布的工作体证明定理) publishes additional theorems about the same public worker.
 - The [number-theory example](math/README.en.md#correctness-of-the-euclidean-algorithm) uses the optional LymStdlib extension.
 
 The [test fixtures](fixtures/) and several advanced examples include intentionally rejected variants, performance inputs, and support files. Use the entry point listed in the relevant example. When checking a file directly under `fixtures/src/`, point `--source-root` to that directory.
