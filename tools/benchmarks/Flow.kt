@@ -9,6 +9,7 @@ import lymc.launcher.LymRuntime
 
 fun main(args: Array<String>) = CompilerSession().use { session ->
     val repo = Path.of(args[0]).toAbsolutePath()
+    val fixtures = Path.of(args[1])
     val file = SourceFile("Reuse.lym", buildString {
         appendLine("package reuse")
         appendLine("import lym.core.*")
@@ -17,7 +18,7 @@ fun main(args: Array<String>) = CompilerSession().use { session ->
         appendLine("public fun first(x: Int32): Int32 #total = step19(x) + 2")
         appendLine("public fun second(x: Int32): Int32 #total = step19(x) - 2")
     })
-    val compiler = LymCompiler(repoRoot = repo, session = session, library = LibrarySource(repo.resolve("examples/fixtures/src")))
+    val compiler = LymCompiler(repoRoot = repo, session = session, library = LibrarySource(fixtures))
     val check = compiler.check(file)
     val checked = check.requireCheckedProgram()
     val runtime = LymRuntime()

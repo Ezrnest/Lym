@@ -60,13 +60,14 @@ def tree_digest(root):
 
 
 def checkout_info(root):
-    if not (root / "examples/fixtures/src").is_dir() or not (root / "prelude").is_dir():
-        raise SystemExit(f"Expected prelude/ and examples/fixtures/src/ under {root}")
-    info = {"path": str(root), "inputs": {d: tree_digest(root / d) for d in ("prelude", "examples/fixtures/src")}}
+    fixtures = next((path for path in ("tests/fixtures/language/src", "examples/fixtures/src") if (root / path).is_dir()), None)
+    if fixtures is None or not (root / "prelude").is_dir():
+        raise SystemExit(f"Expected prelude/ and a test fixture source directory under {root}")
+    info = {"path": str(root), "inputs": {d: tree_digest(root / d) for d in ("prelude", fixtures)}}
     if (root / ".git").exists():
         info["revision"] = output(["git", "rev-parse", "HEAD"], root)
         info["trackedChanges"] = output(["git", "status", "--porcelain", "--untracked-files=no"], root)
-    return info
+    return info, root / fixtures
 
 
 def jar_with_class(jars, directory, name):
@@ -244,24 +245,23 @@ def main():
         work = Path(tmp)
         commands, cwd = {}, {}
         for label in dict.fromkeys(order):
+            if flow:
+                repo = getattr(args, label.lower() + "_checkout").resolve()
+                checkout, fixture_root = checkout_info(repo)
             if label == "Lean":
                 commands[label], info = build_lean(args.lean_bin, sources[1], work)
             else:
                 install = getattr(args, label.lower() + "_install") if flow else args.lym_install
                 fixture_source = sources[0]
                 if flow:
-                    repo = getattr(args, label.lower() + "_checkout").resolve()
                     revision_fixture = repo / "tools/benchmarks" / fixture_source.name
                     if revision_fixture.is_file():
                         fixture_source = revision_fixture
                 commands[label], info = build_lym(install, fixture_source, java, work / (label + ".jar"), historical_flow=flow)
             cwd[label] = work
             if flow:
-                repo = getattr(args, label.lower() + "_checkout").resolve()
-                info["checkout"] = checkout_info(repo)
-                commands[label].append(repo)
-                if args.group == "local-proof":
-                    commands[label].append(sources[1])
+                info["checkout"] = checkout
+                commands[label].extend([repo, fixture_root if args.group == "flow" else sources[1]])
                 cwd[label] = repo
             elif args.group == "induction":
                 commands[label].append("measure")

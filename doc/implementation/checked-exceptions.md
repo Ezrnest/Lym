@@ -38,4 +38,4 @@ Kotlin 调用签名直接返回成功值。已绑定的 JVM 异常和业务异�
 
 执行器求值同一 checked 定义。内部结果认证由 kernel 核验原入口应用与完整结果的等式，覆盖正常值和逸出错误。解码按已检查的入口接口区分正常值与实际错误载荷。JVM 入口用 `language error` 报告逸出错误并返回非零状态。显式返回 `Result.err` 的普通入口仍按数据结果显示。 [结果认证](checked-core-execution.md)
 
-列表前缀示例在入口验证一次请求长度，再将证据交给内部函数供逐次访问复用。验收区分实际数据访问、索引检查和证明认证。 [列表前缀](../../examples/fixtures/checked-prefix-access.lym)
+列表前缀示例在入口验证一次请求长度，再将证据交给内部函数供逐次访问复用。验收区分实际数据访问、索引检查和证明认证。 [列表前缀](../../tests/fixtures/language/checked-prefix-access.lym)

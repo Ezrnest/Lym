@@ -19,13 +19,13 @@
 
 给定一次已链接入口的完成推导，以及每个原子请求的回复与后态的唯一性，可以证明从实际初态出发，每个可达游标都能继续或已经结束。对持续递归的程序，可在每次进入同一闭包时选取一个检查点。若能从每个检查点走至少一个实际步骤到下一个检查点，就能证明从入口出发的每个有限前缀都有合法后继。[已完成入口的前缀](../../prelude/lym/program/semantics/PrefixEnabled.lymx) · [检查点规则](../../prelude/lym/program/semantics/CheckpointProgress.lymx)
 
-对可重入闭包，检查点记录下一次调用所需的堆、登记表和续体栈。证明须使用从实际字段读回的句柄及其登记项。首轮能够再入不足以证明此后的各个前缀，也不能以尚未发放的句柄证明可调用性。 [检查点规则](../../prelude/lym/program/semantics/CheckpointProgress.lymx) · [发放前调用反例](../../examples/modules/hybrid-computation/rejected/unissuedhandle/WrongEnabled.lymx)
+对可重入闭包，检查点记录下一次调用所需的堆、登记表和续体栈。证明须使用从实际字段读回的句柄及其登记项。首轮能够再入不足以证明此后的各个前缀，也不能以尚未发放的句柄证明可调用性。 [检查点规则](../../prelude/lym/program/semantics/CheckpointProgress.lymx) · [发放前调用反例](../../tests/fixtures/program-contracts/rejected/unissuedhandle/WrongEnabled.lymx)
 
-跨模块调用须在调用方的部署代码表中核对工作体绑定。创建闭包时确定实际捕获，已发放的句柄可凭登记保持的证明在扩张后的登记表中调用。若在空代码表中无法完成调用，「正常返回时成立 `False`」可空泛成立，故后件只可用于满足代码表绑定和调用前提的执行。 [任意部署表上的调用规则](../../prelude/lym/program/semantics/BoundCodeExecution.lymx) · [不同捕获和空表反例](../../examples/modules/hybrid-computation/src/deployed/Call.lymx)
+跨模块调用须在调用方的部署代码表中核对工作体绑定。创建闭包时确定实际捕获，已发放的句柄可凭登记保持的证明在扩张后的登记表中调用。若在空代码表中无法完成调用，「正常返回时成立 `False`」可空泛成立，故后件只可用于满足代码表绑定和调用前提的执行。 [任意部署表上的调用规则](../../prelude/lym/program/semantics/BoundCodeExecution.lymx) · [不同捕获和空表反例](../../tests/fixtures/program-contracts/src/deployed/Call.lymx)
 
 发出请求时即须有访问许可。WLP 要求所有可达状态都能推进或合法退出，并约束每次退出的结果与后态。WP 还要求终止。
 
-闭包工作体的验证条件使用实际请求的回复与后态。顺序绑定接收返回值，异常处理器接收抛出的对象及当时的堆。间接调用使用实际句柄在调用入口满足的公开契约。当每个原子请求在给定入口至多有一个回复和后态时，这些条件蕴含工作体的 WLP。工作体的原生数据层级与证明所用的状态层级可以独立选择。源码契约的自动验证范围见[工具链能力表](capabilities.md)。[结构化验证条件及可靠性](../../prelude/lym/program/semantics/StructuralConditions.lymx) · [异常后重入实例](../../examples/modules/hybrid-computation/src/logicexample/ReenterOnError.lymx)
+闭包工作体的验证条件使用实际请求的回复与后态。顺序绑定接收返回值，异常处理器接收抛出的对象及当时的堆。间接调用使用实际句柄在调用入口满足的公开契约。当每个原子请求在给定入口至多有一个回复和后态时，这些条件蕴含工作体的 WLP。工作体的原生数据层级与证明所用的状态层级可以独立选择。源码契约的自动验证范围见[工具链能力表](capabilities.md)。[结构化验证条件及可靠性](../../prelude/lym/program/semantics/StructuralConditions.lymx) · [异常后重入实例](../../tests/fixtures/program-contracts/src/logicexample/ReenterOnError.lymx)
 
 ## 从源码到执行
 

@@ -56,7 +56,7 @@ public fun typeIdentity(): Type 0 = identity.{1}<Type 0>(Bool)
 
 使用符号层级时需显式声明 `universe u`，并写出所用的 `Type u` 或 `Sort u`。`Type*` 和 `Sort*` 不是层级绑定形式。一般 `max` 或 `imax` 方程可能需要调用处显式给出层级。接口、方法和 law 可复用所声明的层级。 [符号层级接口](../implementation/checked-interface-laws.md#符号层级)
 
-示例可参见[宇宙多态列表](../../prelude/lym/core/List.lymx)与[跨层级列表程序](../../examples/fixtures/src/examples/prototype/universeList/universe-list.lym)。
+示例可参见[宇宙多态列表](../../prelude/lym/core/List.lymx)与[跨层级列表程序](../../tests/fixtures/language/src/examples/prototype/universeList/universe-list.lym)。
 
 ## 6.2 基本类型
 
@@ -148,7 +148,7 @@ refl : x == x
 
 这种表达式在类型或命题位置中构造一个可传给类型族的依赖函数。参数的作用域仅覆盖箭头右侧，右侧按预期值域检查。例如 `Exists<A, P>` 的第二个参数具有类型 `A -> Prop`，因此函数体须为命题。
 
-类型别名中的匿名谓词可引用别名的参数。下例使用 `lower` 约束存在性见证。 [完整示例](../../examples/fixtures/anon-predicate-expected-type.lym)
+类型别名中的匿名谓词可引用别名的参数。下例使用 `lower` 约束存在性见证。 [完整示例](../../tests/fixtures/language/anon-predicate-expected-type.lym)
 
 ```lym
 import lym.core.*
@@ -269,4 +269,4 @@ lift(f, h, mk(a)) ≡ f(a)
 
 prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: A -> A -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
 
-使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../examples/fixtures/src/fixture/quotient/Multiset.lymx)
+使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../tests/fixtures/language/src/fixture/quotient/Multiset.lymx)

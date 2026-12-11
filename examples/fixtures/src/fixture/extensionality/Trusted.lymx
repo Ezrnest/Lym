@@ -1,5 +1,0 @@
-trusted package fixture.extensionality
-
-import lym.logic.Iff
-
-public axiom propExt(P: Prop, Q: Prop, equivalent: Iff<P, Q>): P == Q

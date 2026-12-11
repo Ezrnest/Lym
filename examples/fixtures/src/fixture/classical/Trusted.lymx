@@ -1,5 +1,0 @@
-trusted package fixture.classical
-
-import lym.logic.*
-
-public axiom excludedMiddle(P: Prop): Or<P, Not<P>>

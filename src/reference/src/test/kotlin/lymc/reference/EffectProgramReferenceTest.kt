@@ -359,9 +359,9 @@ class EffectProgramReferenceTest {
     }
 
     @Test fun followsTheActualLoopBackEdgesAndKeepsTheHeapOnAnEarlyException() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isDirectory(it.resolve("examples")) }
-        val fixture = repo.resolve("examples/modules/hybrid-computation/measured-linked-loop")
+        val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/fixtures/program-contracts/measured-linked-loop") }
+            .first { Files.isDirectory(it) }
         val providerRoot = directory.resolve("provider")
         val provider = Files.copy(fixture.resolve("provider/model/Model.lym"),
             Files.createDirectories(providerRoot.resolve("model")).resolve("Model.lym"))

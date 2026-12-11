@@ -9,8 +9,8 @@
 命令行在入口文件后给出源码根，可重复指定多个根：
 
 ```text
-./gradlew run --args="check examples/modules/verified-index/src/demo/Main.lym --source-root examples/modules/verified-index/src"
-lymc examples/modules/verified-index/src/demo/Main.lym --source-root examples/modules/verified-index/src --main main --jar example.jar
+./gradlew run --args="check examples/safe-indexing/src/demo/Main.lym --source-root examples/safe-indexing/src"
+lymc examples/safe-indexing/src/demo/Main.lym --source-root examples/safe-indexing/src --main main --jar example.jar
 lym example.jar
 ```
 
@@ -103,7 +103,7 @@ proof 中可能被动态局部遮蔽的全局候选只作排序偏好，在不�
 
 ## 四文件已证明程序
 
-`examples/modules/verified-index/src` 提供一条完整的调用与证明链：
+`examples/safe-indexing/src` 提供一条完整的调用与证明链：
 
 | 文件 | 作用 |
 | --- | --- |

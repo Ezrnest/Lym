@@ -1,0 +1,16 @@
+package language
+
+public inductive class Tag: Type {
+    case number: Tag
+    case flag: Tag
+}
+
+public fun Value(tag: Tag): Type #total #transparent = when (tag) {
+    case Tag.number => Nat
+    case Tag.flag => Bool
+}
+
+public inductive class Expr<tag: Tag>: Type {
+    case number(value: Nat): Expr<Tag.number>
+    case flag(value: Bool): Expr<Tag.flag>
+}

@@ -1,7 +1,7 @@
 # IntelliJ IDEA 的 Lym 语法高亮
 
 1. 在 IDEA 的 **Settings → Editor → TextMate Bundles** 中点 **+**，选择本目录 `tools/lym-textmate`。
-2. 应用设置，分别打开 [verified-loop-countdown.lym](../../examples/fixtures/verified-loop-countdown.lym) 和 [Main.lymx](../../examples/fixtures/checked-tree-iteration/app/Main.lymx) 查看效果。更新后若编辑器仍显示旧高亮，在同一设置页移除并重新添加该目录。
+2. 应用设置，分别打开 [verified-loop-countdown.lym](../../tests/fixtures/language/verified-loop-countdown.lym) 和 [Main.lymx](../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx) 查看效果。更新后若编辑器仍显示旧高亮，在同一设置页移除并重新添加该目录。
 
 如果设置里找不到 **TextMate Bundles**，到 **Settings → Plugins → Installed** 启用 IDEA 自带的 **TextMate Bundles**。如果 `*.lym` 或 `*.lymx` 已关联到其他文件类型，在 **Editor → File Types** 移除对应关联。
 

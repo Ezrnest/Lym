@@ -1,5 +1,0 @@
-package fixture.operators.text
-
-import lym.text.textConcat
-
-public operator("+", infixl) fun appendText(left: String, right: String): String = textConcat(left, right)

@@ -13,11 +13,11 @@
 
 按实际入口测量源码检查、证明构造、kernel 首检或重放、目标生成及核验、宿主编译、链接和运行。`lymc` 的检查、应用构建、`publish-jvm` 和 `link-jvm` 支持 `--timings`。它按实际经过的阶段写出开始和结果。对于编译期的热点，可用 JFR 采样调用栈、分配与 GC，记录中保留机器、工具链、输入和冷热条件。采样会改变耗时，发布门槛用普通运行。
 
-以同一个受检程序比较构造与核验时，固定实际证明、命题、声明环境和展开权限。分别记录唯一 Core 节点、证书字节、线程累计分配和实际墙钟。JVM 样例另测宿主编译及执行。逐例冷查时，每份完整输入在 180 秒内完成 Lym 检查及需要的转换核验。反例须在指定阶段命中对应义务。 [完整契约快排](../../examples/modules/hybrid-computation/README.md#完整契约快排) · [基准入口](../../tools/benchmarks/README.md)
+以同一个受检程序比较构造与核验时，固定实际证明、命题、声明环境和展开权限。分别记录唯一 Core 节点、证书字节、线程累计分配和实际墙钟。JVM 样例另测宿主编译及执行。逐例冷查时，每份完整输入在 180 秒内完成 Lym 检查及需要的转换核验。反例须在指定阶段命中对应义务。 [完整契约快排](../../examples/program-contracts/README.md#完整契约快排) · [基准入口](../../tools/benchmarks/README.md)
 
 ## 冷热会话
 
-区分新进程空缓存冷查、同一会话复查、只编辑一条声明、跨进程安装工件和独立客户检查。已独立安装的构造性 Prelude 可在同一进程的普通会话之间共享。显式冷查、工作区 Prelude、独立工件和各自的读集观察按实际请求校验。对用户模块记录重做的定型、生成并核验的契约和本地发布次数。更换源码、作用域、工件或依赖后，仍在本次环境核验相关证据。 [会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [跨进程示例](../../examples/modules/hybrid-computation/incremental-fields/README.md)
+区分新进程空缓存冷查、同一会话复查、只编辑一条声明、跨进程安装工件和独立客户检查。已独立安装的构造性 Prelude 可在同一进程的普通会话之间共享。显式冷查、工作区 Prelude、独立工件和各自的读集观察按实际请求校验。对用户模块记录重做的定型、生成并核验的契约和本地发布次数。更换源码、作用域、工件或依赖后，仍在本次环境核验相关证据。 [会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [跨进程示例](../../tests/fixtures/program-contracts/incremental-fields/README.md)
 
 JVM 测试对同一个已核验的正向候选可复用结构断言、代码生成和执行所需的结果。MIR 与 JVM 的独立核验各自在其候选表示上拒绝错误。删源客户必须检查自己的契约，跨库链接须绑定消费者实际使用的实现。 [架构与转换核验](architecture.md#编译转换核验)
 

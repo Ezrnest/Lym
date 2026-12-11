@@ -2549,11 +2549,11 @@ class JvmEffectValidationTest {
     }
 
     @Test fun loopEdgesKeepTheExactOrderedStateInBothTranslations() {
-        val example = Path.of("../../examples/modules/hybrid-computation/measured-linked-loop").toAbsolutePath().normalize()
+        val fixture = Path.of("../../tests/fixtures/program-contracts/measured-linked-loop").toAbsolutePath().normalize()
         val providerRoot = root.resolve("provider")
-        val providerSource = Files.copy(example.resolve("provider/model/Model.lym"),
+        val providerSource = Files.copy(fixture.resolve("provider/model/Model.lym"),
             Files.createDirectories(providerRoot.resolve("model")).resolve("Model.lym"))
-        val clientRoot = example.resolve("client")
+        val clientRoot = fixture.resolve("client")
         val source = clientRoot.resolve("client/Main.lym")
         val compilation = CompilationSession().use {
             it.check(listOf(source, providerSource), listOf(clientRoot, providerRoot))

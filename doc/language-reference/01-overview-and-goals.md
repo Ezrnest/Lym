@@ -31,7 +31,7 @@ Lym 是一门带依赖类型和机器可核验证明的通用程序设计语言�
 
 ### 证明目标与局部证据
 
-证明项须具有目标命题的类型。例如，合法下标的证据 `valid` 可用于证明返回值来自该位置，而 `True.intro` 仅能证明 `True`。`lymc goal` 可显示实际的 `listAtValue` 目标和局部绑定，`lymc lookup` 可查找 `listGetAt`。应用引理后得到的证明项由内核核验。 [安全下标证明](../../examples/modules/verified-index/src/verified/access/Index.lym) · [目标查询](19-diagnostics-trust-build.md)
+证明项须具有目标命题的类型。例如，合法下标的证据 `valid` 可用于证明返回值来自该位置，而 `True.intro` 仅能证明 `True`。`lymc goal` 可显示实际的 `listAtValue` 目标和局部绑定，`lymc lookup` 可查找 `listGetAt`。应用引理后得到的证明项由内核核验。 [安全下标证明](../../examples/safe-indexing/src/verified/access/Index.lym) · [目标查询](19-diagnostics-trust-build.md)
 
 ### 随模块交付的保证
 

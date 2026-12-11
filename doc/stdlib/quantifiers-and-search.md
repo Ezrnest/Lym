@@ -6,4 +6,4 @@
 
 `lym.collections.search` 的列表查找规格覆盖：返回值来自输入并命中谓词、存在命中时有结果、无结果等价于不存在命中，以及返回首个匹配。实现保留顺序与真实内容，不能只证明结果长度或返回类型。
 
-[首匹配程序](../../examples/fixtures/verified-early-search.lym) 在普通控制流中证明与库查找一致。显式判定、唯一结果和筛选组合见 [判定](decidable-programs.md)、[唯一性](unique-existence.md) 和 [稳定筛选](bounded-quantifiers-and-filter.md)。
+[首匹配程序](../../tests/fixtures/language/verified-early-search.lym) 在普通控制流中证明与库查找一致。显式判定、唯一结果和筛选组合见 [判定](decidable-programs.md)、[唯一性](unique-existence.md) 和 [稳定筛选](bounded-quantifiers-and-filter.md)。

@@ -1,0 +1,2 @@
+source src
+run compare src/higherclient/UniverseFactoryClient.lym compare

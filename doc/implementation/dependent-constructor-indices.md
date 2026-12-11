@@ -18,7 +18,7 @@
 
 ## 程序验收
 
-[verified-expression-wrappers.lym](../../examples/fixtures/verified-expression-wrappers.lym) 定义一个小型表达式语言：任意 `Sort u` 上的字面量，以及带源码行号的透明注释节点。索引记录字面量的类型和值。
+[verified-expression-wrappers.lym](../../tests/fixtures/language/verified-expression-wrappers.lym) 定义一个小型表达式语言：任意 `Sort u` 上的字面量，以及带源码行号的透明注释节点。索引记录字面量的类型和值。
 
 - `evaluate` 对表达式结构递归求值；`evaluateSpec` 对任意表达式证明结果等于索引中的值。
 - `stripAnnotations` 递归删除注释；`stripAnnotationsSpec` 证明求值结果不变。

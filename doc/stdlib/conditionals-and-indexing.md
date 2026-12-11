@@ -46,7 +46,7 @@ public fun read(xs: List<Bool>, i: Size): Option<Bool> =
 
 `listReplaceAt` 在 LymStdlib 的 `lym.collections.update` 中定义参考替换，以实际列表的 `listInBounds` 为前提。`lym.collections.update` 的 `replaceAt` 接受 `Size`，在同一实现上提供内容规格。`sameExceptAtTarget` 从 `sameExceptAt` 得到写入位置的新值。`sameExceptAtOther` 在证明读取位置与写入位置不同后，把旧列表上的 `listAtValue` 事实传递到新列表。`sameExceptAtSize` 给出长度保持。需要读取证据时可用 `listAtBounds` 从这些值事实得到当前列表的下标证明。
 
-两个索引示例展示如何建立读取所需的范围与内容证据。 [安全索引](../../examples/fixtures/verified-safe-index.lym) · [函数契约索引](../../examples/fixtures/verified-contract-index.lym)
+两个索引示例展示如何建立读取所需的范围与内容证据。 [安全索引](../../tests/fixtures/language/verified-safe-index.lym) · [函数契约索引](../../tests/fixtures/language/verified-contract-index.lym)
 
 `lym.program.buffer` 的 `bufferWrite<A: Type>` 对当前列表检查一次下标，成功后沿用同一内容规格，失败时抛出带有该下标的 `BufferFailure(index)`。调用方可把这个转换赋给局部槽，处理器则接收失败时实际可见的内容。元素处于更高 universe 的有证据更新可使用 `replaceAt`。
 

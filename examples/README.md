@@ -2,16 +2,23 @@
 
 [English](README.en.md)
 
-先按[快速上手](../README.zh-CN.md)构建源码并设置 `lymc` 和 `lym`。以下命令在仓库根目录执行，只用随附 Prelude。
+先按[快速上手](../README.zh-CN.md)构建源码并设置 `lymc` 和 `lym`。以下命令从仓库根目录执行。
+
+| 想试什么 | 示例 |
+| --- | --- |
+| 通过规格安全读取列表 | [跨模块安全下标](#跨模块安全下标) |
+| 证明数学性质并运行算法 | [数学证明与执行](#数学证明与执行) |
+| 编写证明策略或精确描述依赖结果 | [证明策略与依赖类型](#证明策略与依赖类型) |
+| 分别发布、证明及链接模块 | [进阶示例](#进阶示例) |
 
 ## 跨模块安全下标
 
-[四文件项目](modules/verified-index/lym.project)把访问列表所需的证据和返回值规格跨模块传递。`second` 返回 `false`，`first` 返回 `true`。
+[四文件项目](safe-indexing/lym.project)把访问列表所需的证据和返回值规格跨模块传递。`second` 返回 `false`，`first` 返回 `true`。
 
 ```sh
 out=$(mktemp -d)
-"$lymc" check --project examples/modules/verified-index
-"$lymc" second --project examples/modules/verified-index --jar "$out/flags.jar"
+"$lymc" check --project examples/safe-indexing
+"$lymc" second --project examples/safe-indexing --jar "$out/flags.jar"
 "$lym" "$out/flags.jar"
 ```
 
@@ -29,10 +36,15 @@ out=$(mktemp -d)
 
 预期输出 `result: [155, 3, 0]`。数学目录还有奇数和的归纳证明及欧几里得算法。 [数学示例](math/README.md)
 
+## 证明策略与依赖类型
+
+- [分步证明策略](proof-tactics/lym.project)使用源码策略查找列表访问所需的证据，并证明循环按前缀读取元素。目标 `lookup` 返回 `(7, 99)`，`prefix` 返回 `[4, 7]`。
+- [依赖返回族](dependent-evaluation/lym.project)为表达式求值器指定返回族，按表达式的索引决定返回类型。用 `"$lymc" check --project examples/dependent-evaluation` 检查项目。
+
 ## 进阶示例
 
-- [完整契约快排](modules/hybrid-computation/README.md#完整契约快排)分别发布交换、分区与排序，移走提供方源码后编译、链接并运行客户。
-- [异常事务、泛型容器与环形链表](modules/hybrid-computation/README.md#v010-异常事务泛型容器与环形链表)演示客户如何组合独立库签发的契约。[第三方证明](modules/hybrid-computation/README.md#第三方为已发布的工作体证明定理)演示另一位作者为同一公开工作体签发定理。
+- [完整契约快排](program-contracts/README.md#完整契约快排)在同一数组上组合交换、分区与递归排序的契约，并观察区间外的哨兵值。
+- [异常事务、泛型容器与环形链表](program-contracts/README.md#异常事务泛型容器与环形链表)演示客户如何组合独立库签发的契约。[第三方证明](program-contracts/README.md#第三方为已发布的工作体证明定理)演示另一位作者为同一公开工作体签发定理。
 - [使用 LymStdlib 的数论示例](math/README.md#欧几里得算法的全称正确性)展示可选扩展库及其证明依赖。
 
-[测试夹具](fixtures/) 和部分进阶示例包含用于拒绝检查的变体、性能负载及辅助源码。按示例说明选择对应入口。直接检查 `fixtures/src/` 内的程序时，把 `--source-root` 指向该目录。
+回归用例与验收脚本见[测试目录](../tests/README.md)。

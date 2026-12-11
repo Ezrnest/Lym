@@ -17,4 +17,4 @@
 
 `lym.logic.decidable` 中的 decide 接收显式决定证据；`decideTrueIff`、`decideFalseIff` 连接决定结果与原命题。命题本身的等式另外位于 `lym.logic.bool.extensionality`，依赖显式 `propExt`；构造性 Iff 不需要该原则。
 
-[计算条件程序](../../examples/fixtures/verified-computed-guard.lym) 展示反射、真实调用前提和安全访问的组合。公理与可计算性见 [逻辑边界](logic-axioms.md)。
+[计算条件程序](../../tests/fixtures/language/verified-computed-guard.lym) 展示反射、真实调用前提和安全访问的组合。公理与可计算性见 [逻辑边界](logic-axioms.md)。

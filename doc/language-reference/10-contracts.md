@@ -82,9 +82,9 @@ fun keep(flag: Bool): Bool
 
 `result` 是实际返回值的别名。`#ensures` 针对实际函数体证明，再关闭为可复用 theorem。没有取得证书时不能导出该后置条件。每条正常返回路径都必须满足规格。可失败函数的规则见 [异常路径](#106-异常路径)。
 
-对已签发普通后置条件的纯调用，局部值绑定保留关于本次实际结果的证据。证明项 `f.ensures(args)` 使用同一公开签名和前提取得该次调用的后件。 [跨源码包的安全下标](../../examples/modules/verified-index/lym.project)
+对已签发普通后置条件的纯调用，局部值绑定保留关于本次实际结果的证据。证明项 `f.ensures(args)` 使用同一公开签名和前提取得该次调用的后件。 [跨源码包的安全下标](../../examples/safe-indexing/lym.project)
 
-普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。当前自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../examples/modules/hybrid-computation/src/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)
+普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。当前自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../tests/fixtures/program-contracts/src/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)
 
 `old(e)` 在后置条件中用调用入口解释 `e`。`result` 和 `error` 分别只在对应的退出规格中可用。通过准备堆执行的普通顶层函数可以在后置条件中观察可变字段。`old(c.value)` 从入口堆读取字段，`old(c).value` 从实际退出堆读取入口引用指向的字段。`#ensures throws` 使用异常退出时的堆，包括抛出前完成的写入。编译器用实际请求的应答和完成轨迹生成证书，由内核核验。
 
@@ -116,13 +116,13 @@ fun keep(flag: Bool): Bool
 
 每次递归都按本层的实际实参实例化前提和依赖索引。结构递归须建立子调用的结构下降证据。带 `#decreases` 的直接自调用须按声明证明 `Nat` 度量严格下降或满足给定的良基关系。可在递归前用 `if` 判断新实参，或用 `using` 提交针对新实参的证明。函数自身的后置条件不能在函数体中提前假设。需要归纳的 `#ensures` 使用显式归纳并量化适当参数。 [递归与终止](08-effects-purity-termination.md#81-结构递归)
 
-同一 `mutual` 组的有状态函数可以有不同数量的参数，结果类型可以依赖实参。对带 `#terminating #nothrow`、静态前提和 `Nat` 下降量的成员，编译器先核对实际调用的前提，再按“度量、成员阶段”的字典序证明下降。同一度量下可以进入组中靠后的成员，返回靠前成员时需要更小的度量。调用返回后可以继续访问之前获准的位置。示例的两个成员都给出 `Vec<n>`，改变 `n`、漏掉调用前提或写错回边会产生不同义务。[有状态的异签名互递归](../../examples/modules/hybrid-computation/surface/MeasuredHeapPeers.lym)
+同一 `mutual` 组的有状态函数可以有不同数量的参数，结果类型可以依赖实参。对带 `#terminating #nothrow`、静态前提和 `Nat` 下降量的成员，编译器先核对实际调用的前提，再按“度量、成员阶段”的字典序证明下降。同一度量下可以进入组中靠后的成员，返回靠前成员时需要更小的度量。调用返回后可以继续访问之前获准的位置。示例的两个成员都给出 `Vec<n>`，改变 `n`、漏掉调用前提或写错回边会产生不同义务。[有状态的异签名互递归](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)
 
 同一调用者可在一个堆上依次调用采用不同异常上界的递归组。各组的完成定理须能在调用者的异常类型、当前堆和实际登记表中使用。处理器接收本次逸出的异常及包含已完成写入的堆。独立客户端可使用已发布成员的接口取得该定理，成员的私有工作体可以保持不透明。 [异常类型的解释](../../prelude/lym/program/linking/ExceptionCarriers.lymx)
 
 ## 10.5 循环
 
-以下为 [倒计数示例](../../examples/fixtures/verified-loop-countdown.lym) 的循环头片段。
+以下为 [倒计数示例](../../tests/fixtures/language/verified-loop-countdown.lym) 的循环头片段。
 
 ```lym
 while (countdownActive(remaining))
@@ -133,7 +133,7 @@ while (countdownActive(remaining))
 
 已声明的不变式在初始化和每条回边检查。`while` 参与终止性保证时须有下降量。写出 `#decreases` 时，每条回边都须证明严格下降。`#exits` 把提前退出与自然退出的事实汇合。`break` 穿过 `finally` 时，出口命题使用清理结束后实际传给循环出口的状态。清理可用新的转移替换待恢复的 `break`，此时按新转移检查契约。有限 `for` 的不变式可把状态关联到已处理前缀，自然耗尽时可使用完整遍历的证据。具体限制见 [while](../implementation/checked-while.md) 与 [for](../stdlib/checked-for.md)。
 
-`#invariant { counter.count == current }` 可以把实际堆中的字段与局部变量关联。进入循环时须由该次读取或已有事实建立等式。每条 `continue` 或自然回边须在本轮全部写入后重新建立等式。同时观察同一对象的多个字段时，更新一个字段要保留其他仍被观察的字段。省略下降量的循环也可用这样的不变式证明每个可达前缀安全，`break` 后的语句照常检查。[多个字段](../../examples/modules/hybrid-computation/surface/FramedFieldInvariants.lym) · [可持续运行的循环](../../examples/modules/hybrid-computation/surface/UnmeasuredFieldInvariant.lym)
+`#invariant { counter.count == current }` 可以把实际堆中的字段与局部变量关联。进入循环时须由该次读取或已有事实建立等式。每条 `continue` 或自然回边须在本轮全部写入后重新建立等式。同时观察同一对象的多个字段时，更新一个字段要保留其他仍被观察的字段。省略下降量的循环也可用这样的不变式证明每个可达前缀安全，`break` 后的语句照常检查。[多个字段](../../tests/fixtures/program-contracts/surface/FramedFieldInvariants.lym) · [可持续运行的循环](../../tests/fixtures/program-contracts/surface/UnmeasuredFieldInvariant.lym)
 
 循环只承诺基础安全时，可以省略手写不变量和下降量。函数内新建对象的位置由该次分配建立。若循环退出后读取字段并在 `#ensures` 中约束返回值，证明使用实际退出堆和此时成立的不变量。例如 `countDown` 的 `#ensures { result == 0 }` 对每次正常返回成立，无论有没有声明终止。
 
@@ -179,7 +179,7 @@ fun recover(message: String): String #nothrow =
 
 命题可以读取稳定字段。调用前的实参求值和前提检查各有自己的失败路径。堆前提检查失败时，处理器接收前提抛出的异常。函数体异常的后置条件使用本次进入函数体的堆和实际异常退出堆。
 
-共同执行入口支持在写入一个可变字段后立即抛出异常。普通函数可声明 `#ensures throws { (error == selected) ∧ (cell.count == v) }`。公开定理对每次实际异常退出都成立，使用该次抛出的对象及退出堆中同一字段的值。在直接调用的单一同型处理器入口，第一条匿名 `check` 可以使用这项后件，同时核对捕获的实例和该字段的值。处理器随后写入同一字段时，后续断言须对新状态另行取证。仅声明异常上界的回调仍能传递异常和写入后的堆；其接口只承诺该上界。 [普通源码示例](../../examples/modules/hybrid-computation/surface/RaisedFieldPost.lym)
+共同执行入口支持在写入一个可变字段后立即抛出异常。普通函数可声明 `#ensures throws { (error == selected) ∧ (cell.count == v) }`。公开定理对每次实际异常退出都成立，使用该次抛出的对象及退出堆中同一字段的值。在直接调用的单一同型处理器入口，第一条匿名 `check` 可以使用这项后件，同时核对捕获的实例和该字段的值。处理器随后写入同一字段时，后续断言须对新状态另行取证。仅声明异常上界的回调仍能传递异常和写入后的堆；其接口只承诺该上界。 [普通源码示例](../../tests/fixtures/program-contracts/surface/RaisedFieldPost.lym)
 
 显式返回 `Result` 的普通函数仍以整个返回数据作为 `result`。处理器可以对一次真实的显式结果匹配使用失败定理。例如先绑定实际结果并保持它与验证函数的等式，在错误分支将该等式细化后交给已证定理。失败载荷本身不提供该等式。保守验证失败只证明该次判定失败，不能从单向可靠性反推下标越界。 [异常实现](../implementation/checked-exceptions.md)
 
@@ -187,22 +187,15 @@ fun recover(message: String): String #nothrow =
 
 ## 10.7 为普通程序发布独立定理
 
-证明模块可以导入普通函数，在需要 `LinkedComputation` 的命题参数位置写 `record(m,n)`。这个表达式指向使用对象 `m` 和数值 `n` 的实际程序入口。用户可据此量化开始堆、结束堆和真实运行。例如，下面的定理证明更新计数器后，任意一次完成的运行都保留开始时已登记的闭包。命题 `IssuedRowsSurvive` 的定义使用 `EntryRuns` 与 `RegistryGrowth`。[普通函数](../../examples/modules/hybrid-computation/user-proofs/src/act/Meter.lym) · [完整证明](../../examples/modules/hybrid-computation/user-proofs/src/laws/Updates.lymx)
+证明模块可以导入已发布的程序，并为该程序的公开计算入口签发定理。命题可以通过 `LinkedComputation` 描述一次运行的实际入口状态、退出状态和登记表。提供方公开 `recordEntry(m,n)`，证明包证明每次完成运行都保留开始时已登记的闭包。该结论使用 `EntryRuns` 与 `RegistryGrowth`。 [公开计算入口](../../examples/program-contracts/user-proofs/provider/src/act/Entries.lymx) · [证明包](../../examples/program-contracts/user-proofs/proof-author/src/laws/Updates.lymx)
 
-```lym
-public theorem issuedRowsSurviveUpdate(m: Meter, n: Nat): IssuedRowsSurvive(record(m,n)) by proof {
-    @intro(before) @intro(out) @intro(after) @intro(ran)
-    @exact(runRegistryGrowth(ran))
+最终客户导入程序和证明包各自签发的接口，按定理的真实参数应用具名结论。以下定理使用两个实际接收者的等式，并组合准备状态与登记表保持两项保证。
+
+```lym source=../../examples/program-contracts/user-proofs/client/src/thirdparty/Use.lymx
+public theorem sameEntryAndGrowth(first: Meter,second: Meter,n: Nat,same: first == second):
+    And<SamePreparation(recordEntry(first,n),recordEntry(second,n)),IssuedRowsSurvive(recordEntry(first,n))> by proof {
+    @exact(And(sameReceiver(first,second,n,same),issuedRowsSurviveUpdate(first,n)))
 }
 ```
 
-公开定理检查成功后，结论中直接出现的已发布普通函数入口会获得这条定理的附件。仅出现在前提中的函数不会获得附件。定理的全名区分同一入口上的不同证明。客户导入证明模块后，可以直接使用具名定理，也可以在证明项中用 `attachedTo` 指定所属函数。第二个参数保留作者定理的全部实参和前提。
-
-```lym
-public theorem send(first: Meter,second: Meter,n: Nat,same: first == second):
-    SamePreparation(record(first,n),record(second,n)) by proof {
-    @exact(attachedTo(record,sameReceiver(first,second,n,same)))
-}
-```
-
-此处必须给出这两个实际接收者的等式。同签名的另一函数没有这条附件。可见的同名函数或局部变量 `attachedTo` 按普通名称解析。程序、证明包和最终客户可分别编译，最终客户需导入程序和证明包各自固定的接口。[独立客户](../../examples/modules/hybrid-computation/user-proofs/src/usage/Client.lymx)
+这些结论绑定实际公开计算。改用同签名的 `clearEntry` 时，客户须为新的命题取得证据。 [独立证明项目](../../examples/program-contracts/README.md#第三方为已发布的工作体证明定理)

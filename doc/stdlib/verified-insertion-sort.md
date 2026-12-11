@@ -34,7 +34,7 @@
 
 `lym.collections.sort.mergesort` 的 `listMergeSort` 以 `listSize(input)` 调用 `natStrongRec`。它从每个实际半表的长度下降证据获得递归结果，再用同一个 `listMerge` 归并。返回值 `MergeSorted<A, input, relation>` 绑定了输出列表及其有序性和排列证书。比较器依旧需要与所声明的顺序规律一致。
 
-[日常自然数排序](../../examples/fixtures/daily-natural-sort.lym) 用基础发行物演示归并排序，认证闭合入口的完整结果。
+[日常自然数排序](../../tests/fixtures/language/daily-natural-sort.lym) 用基础发行物演示归并排序，认证闭合入口的完整结果。
 
 配套库的归并排序可从排列证书导出任意布尔谓词的计数保持。把左半表替换成整张输入会因下降证据的类型不符而被拒绝，把单项的实际输出改成空表或重复该项会使排列证书失败。
 

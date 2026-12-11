@@ -60,7 +60,7 @@ Kotlin 风格接收者声明由 parser 转为带 `this` 首参和 extension 元�
 
 ## 日常 API 的运行回归
 
-实例见 [安全索引](../../examples/fixtures/daily-safe-index.lym) 与 [完整程序](proved-programs.md)。
+实例见 [安全索引](../../tests/fixtures/language/daily-safe-index.lym) 与 [完整程序](proved-programs.md)。
 
 ```lym
 public fun main(): String

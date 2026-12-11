@@ -174,7 +174,7 @@ fun eval(tag: Tag, expression: Expr<tag>): Value<tag> =
 
 绑定项按归纳族的索引顺序排列，最后一项绑定被匹配值。类型来自已检查的归纳族，统一参数沿用被匹配值的类型。可用 `_` 忽略任意一项。绑定名的作用域限于 `motive` 的类型表达式。无索引类型只需要最后一项。
 
-整个表达式的类型使用实际索引和值实例化返回族。每个分支使用该构造器的索引和值实例化。固定索引、嵌套模式及可达性证明复用普通值 `when` 的分支计划。计算得到的被匹配值只执行一次。 [跨模块表达式求值](../../examples/modules/dependent-motive/src/interpreter/Evaluate.lym)
+整个表达式的类型使用实际索引和值实例化返回族。每个分支使用该构造器的索引和值实例化。固定索引、嵌套模式及可达性证明复用普通值 `when` 的分支计划。计算得到的被匹配值只执行一次。 [跨模块表达式求值](../../examples/dependent-evaluation/src/interpreter/Evaluate.lym)
 
 省略注解时，已知预期类型可通过绑定身份抽象被匹配值及彼此独立的局部索引。固定、复合或已受统一参数约束的索引沿普通分支的等式与转换处理。没有预期类型时，可综合普通共同结果类型。需要依赖返回族且无法推出时，需写明返回族。
 
@@ -190,9 +190,9 @@ val inc = { x: Nat -> x + 1 }
 
 ### 代码名与闭包实例
 
-同一处 lambda 可以执行多次。每次创建闭包时，它的句柄关联这段代码和当次捕获的环境。传参、赋值、存入字段或从字段读回都会保留原闭包。若捕获的是对象引用，各副本调用时都访问同一对象。例如，工厂的两次调用分别捕获左、右单元。把左回调复制到另一个字段后，更新左单元会同时改变从两个字段调用它的读数，右回调仍读右单元。 [字段复制的源码用例](../../examples/modules/hybrid-computation/open-client/surface/Aliases.lym)
+同一处 lambda 可以执行多次。每次创建闭包时，它的句柄关联这段代码和当次捕获的环境。传参、赋值、存入字段或从字段读回都会保留原闭包。若捕获的是对象引用，各副本调用时都访问同一对象。例如，工厂的两次调用分别捕获左、右单元。把左回调复制到另一个字段后，更新左单元会同时改变从两个字段调用它的读数，右回调仍读右单元。 [字段复制的源码用例](../../tests/fixtures/program-contracts/open-client/surface/Aliases.lym)
 
-上例先从左右单元读出 11 和 29。把左单元写为 47 后，从原字段和复制字段都读出 47，从右字段仍读出 29。普通源码可以依赖这种调用行为和捕获的共享关系。实例句柄的表示、具体编号与不可观察的分配顺序由实现决定。源码不提供闭包句柄的身份比较运算。[工厂与跨模块执行](../../examples/modules/hybrid-computation/open-client/README.md)
+上例先从左右单元读出 11 和 29。把左单元写为 47 后，从原字段和复制字段都读出 47，从右字段仍读出 29。普通源码可以依赖这种调用行为和捕获的共享关系。实例句柄的表示、具体编号与不可观察的分配顺序由实现决定。源码不提供闭包句柄的身份比较运算。[工厂与跨模块执行](../../tests/fixtures/program-contracts/open-client/README.md)
 
 受检代码由模块和声明的全限定名定位，重载另带声明签名。匿名 lambda 由编译器按所属声明和声明内的局部序号命名，例如 `A.makeCallback::<lambda 1>`。同一发布工件在另一进程恢复时，必须定位到同一段受检代码。编辑源码并重新发布后，私有 lambda 可以重新编号。两个模块可以各自使用局部序号 0。
 
@@ -294,7 +294,7 @@ while (countdownActive(remaining))
 }
 ```
 
-普通 `.lym` 函数的 `while` 可以省略 `#decreases`。承诺 `#terminating` 的函数需要自然数下降量。写出 `#decreases { measure }` 时，每条回边都须证明严格下降。已声明的不变式须在初始化和每条回边成立。`#exits` 声明自然退出与 `break` 都须满足的性质。 [完整倒计数](../../examples/fixtures/verified-loop-countdown.lym) · [已检查循环](../implementation/checked-while.md)
+普通 `.lym` 函数的 `while` 可以省略 `#decreases`。承诺 `#terminating` 的函数需要自然数下降量。写出 `#decreases { measure }` 时，每条回边都须证明严格下降。已声明的不变式须在初始化和每条回边成立。`#exits` 声明自然退出与 `break` 都须满足的性质。 [完整倒计数](../../tests/fixtures/language/verified-loop-countdown.lym) · [已检查循环](../implementation/checked-while.md)
 
 ## 7.9 有限 for 与解构
 
@@ -319,7 +319,7 @@ fun second(): Int {
 
 `for (pattern in source)` 求值一次接收者，然后按普通方法调用规则取得 `source.traversal()`。普通函数可消费 `Iterator`，按需接受交付项或耗尽结果。需要证明终止的函数可用 `Traversal` 携带与实际迭代器绑定的有限性证据，也可用 `it.take(limit)` 建立交付数上界。Prelude 为列表、文本和半开范围提供 `TraversalWithLaws`。列表和文本的游标携带当前位置及剩余列表，`NatRange` 和 `SizeRange` 分别使用 `Nat` 和 `Size` 游标。模块可以为自己的类型声明遍历方法。绑定采用构造器模式和二元组模式，循环退出后恢复外层同名绑定。
 
-普通有状态函数在有限区间中可以写入对象并更新多个局部变量。`continue` 将这次写入后的状态交给下一项，`break` 将该点的局部值及堆交给循环后的代码，`return` 交付当时求得的函数结果。具名全函数还可以在源码定理中使用同一循环的原生返回值。[任意初值的四个返回等式](../../examples/modules/hybrid-computation/surface/PrivateRange.lym)
+普通有状态函数在有限区间中可以写入对象并更新多个局部变量。`continue` 将这次写入后的状态交给下一项，`break` 将该点的局部值及堆交给循环后的代码，`return` 交付当时求得的函数结果。具名全函数还可以在源码定理中使用同一循环的原生返回值。[任意初值的四个返回等式](../../tests/fixtures/program-contracts/surface/PrivateRange.lym)
 
 可选的 `progress (count, position)` 在循环不变式、循环体和自然耗尽的出口证明中绑定循环头的交付数及规格状态，`_` 省略对应绑定。`count` 是 `Nat`，首项之前为零。普通落尾和 `continue` 沿实际回边提交递增后的计数，并在实际下一状态检查不变式。逐项及自然完成的证据来自方法的公开规格。 [有限遍历与证据绑定](../stdlib/checked-for.md)
 

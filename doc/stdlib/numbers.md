@@ -58,7 +58,7 @@
 
 `wordListMultiplyExact` 证明位列表的无符号值等于输入幅值的自然数乘积。`wordPadBitsExact` 证明当该值小于输出位权时，补位必成功且保持数值。`intMulDifferences` 给出整数乘法对自然数差表示的一致性。原有定宽向量算法及其逐行和完整乘积证明保留用于对照。 位列表规格（LymStdlib 的 `lym/math/int/word/bits/spec/Basic.lymx`） · 补位规格（LymStdlib 的 `lym/math/int/word/bits/spec/Width.lymx`） · 向量算法规格（LymStdlib 的 `lym/math/int/word/spec/multiplication/reference/Arithmetic.lymx`） · [整数乘积](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/product/Basic.lymx)
 
-`wordMulWideExact`（LymStdlib 的 `lym/math/int/word/spec/multiplication/WordZeroMultiplication.lymx`） 证明双宽乘法在任意输入位宽上都返回成功，且结果按 `wordInteger` 解释等于数学整数乘积。`wordMulCheckedExact`（LymStdlib 的 `lym/math/int/word/spec/product/Basic.lymx`） 将双宽定理与成功缩窄保持整数值的定理组合，证明定宽乘法成功时返回精确乘积。数学规格使用紧凑的自然数和整数。 [定宽乘法示例](../../examples/fixtures/checked-fixed-multiplication.lym)
+`wordMulWideExact`（LymStdlib 的 `lym/math/int/word/spec/multiplication/WordZeroMultiplication.lymx`） 证明双宽乘法在任意输入位宽上都返回成功，且结果按 `wordInteger` 解释等于数学整数乘积。`wordMulCheckedExact`（LymStdlib 的 `lym/math/int/word/spec/product/Basic.lymx`） 将双宽定理与成功缩窄保持整数值的定理组合，证明定宽乘法成功时返回精确乘积。数学规格使用紧凑的自然数和整数。 [定宽乘法示例](../../tests/fixtures/language/checked-fixed-multiplication.lym)
 
 对实际返回的乘法错误，`wordMulCheckedAbove` 证明 `intMul` 的乘积大于等于 `2^width`，`wordMulCheckedBelow` 证明乘积严格小于 `-2^width`。`width` 是目标低位数，符号位单独存放。 乘法错误规格（LymStdlib 的 `lym/math/int/word/spec/product/failure/Basic.lymx`）
 
@@ -70,7 +70,7 @@
 
 `lym.core` 提供 `UInt16`、`Int32` 和 `Int64`。导入 `lym.core.*` 可用同宽加、减、乘、一元取负及数值比较。精确结果模 `2^位宽`，再按无符号或有符号补码解释。源码通过 `uint16ToNat`、`int32ToInt` 和 `int64ToInt` 取得数学值。`*Wraps` 定理连接实际运算与回绕公式，`*Exact` 定理在结果满足范围时给出精确值等式。 [无符号定义](../../prelude/lym/core/UInt16.lymx) · [有符号定义](../../prelude/lym/core/Int32.lymx)
 
-`int32AddChecked`、`int64MultiplyChecked` 等显式接口返回范围内的精确计算结果，超出目标类型上下界时抛出原生 `ArithmeticException`。`UInt16` 的范围为 `0..65535`。扩宽保持数值。缩窄可选保留低位的 `narrowInt64Wrapping`，或可失败的 `narrowInt64Checked`。整数源码字面量按目标位宽检查。 [Java `Math.addExact`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#addExact(int,int)) · [受检恢复示例](../../examples/fixtures/checked-fixed-integers.lym) · [回绕转换](../../prelude/lym/core/WordConversions.lymx) · [抛出溢出的转换](../../prelude/lym/core/WordConversionsChecked.lym)
+`int32AddChecked`、`int64MultiplyChecked` 等显式接口返回范围内的精确计算结果，超出目标类型上下界时抛出原生 `ArithmeticException`。`UInt16` 的范围为 `0..65535`。扩宽保持数值。缩窄可选保留低位的 `narrowInt64Wrapping`，或可失败的 `narrowInt64Checked`。整数源码字面量按目标位宽检查。 [Java `Math.addExact`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#addExact(int,int)) · [受检恢复示例](../../tests/fixtures/language/checked-fixed-integers.lym) · [回绕转换](../../prelude/lym/core/WordConversions.lymx) · [抛出溢出的转换](../../prelude/lym/core/WordConversionsChecked.lym)
 
 `uint16DivRem`、`int32DivRem`、`int64DivRem` 同时返回同宽商余，前提是除数非零。符号规则对齐 JVM，`-7` 除以 `3` 得到 `(-2, -1)`，有符号最小值除以负一得到最小值和零。 [Java 商余规则](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17.2)
 

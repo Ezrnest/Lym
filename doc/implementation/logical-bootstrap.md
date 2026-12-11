@@ -114,7 +114,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 命中后使用当前源码确定模块导入和文件可见性，按已记录的提交次序重放 Core 声明、证明及 SIR。安装器重新核验文件作用域、证明和程序对应，签发新的 `CheckedModule`，省去重新定型和重新求证。整个源码请求成功后，逐个原子发布完整工件。认证、解码或安装失败的工件触发同一入口的源码检查。[恢复与拒绝测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
-修改显式 `#nothrow` 的不透明独立效果工作体时，安装版重新检查提供方。兼容恢复键比较工作体之外的有序源码、依赖身份、受检接口及公理依赖。带有额外异常载体、索引操作、回调正常退出约定、名义类型调用前提或虚派发访问前提的工作体采用完整源码身份。兼容恢复在本次提供方环境中重新核验客户证据，JVM 降级使用重新绑定的工作体。方程、契约、候选或信任变化参与失效判断，声明组按各自的读集复用。[恢复资格和重放](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt) · [双模块复现](../../examples/modules/hybrid-computation/incremental-fields/README.md)
+修改显式 `#nothrow` 的不透明独立效果工作体时，安装版重新检查提供方。兼容恢复键比较工作体之外的有序源码、依赖身份、受检接口及公理依赖。带有额外异常载体、索引操作、回调正常退出约定、名义类型调用前提或虚派发访问前提的工作体采用完整源码身份。兼容恢复在本次提供方环境中重新核验客户证据，JVM 降级使用重新绑定的工作体。方程、契约、候选或信任变化参与失效判断，声明组按各自的读集复用。[恢复资格和重放](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt) · [双模块复现](../../tests/fixtures/program-contracts/incremental-fields/README.md)
 
 目标绑定完成后，提交守卫核对本次读取的源码内容、项目清单、包目录、请求取消状态及会话状态。有暂存缓存工件时，守卫在取得进程间发布锁后运行。过时请求返回重试诊断，过时或取消的请求丢弃暂存记录。成功的请求才更新会话快照，本地缓存工件逐个原子替换，写入失败会记录诊断。[会话提交](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) · [缓存发布](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleReplayCache.kt)
 
@@ -132,7 +132,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 汇合候选沿受检程序点的控制边查找。请求进入其实际回复的续体，分支进入受检分支体，处理器和清理只进入所属区域。可访问的独立工作体由各自的对应核验处理。[受检控制边](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectPoints.kt)
 
-带 `Nat` 度量的效果自调用沿普通调用流程确定实参及静态前提。对应核验用同一个受检参数包计算子调用度量，并与当前调用的入口度量核对下降证据。完成证明在实际调用到达的注册表内核对所选工作体，用实际入口堆的位置证据解释旧值，再以子调用的返回值、后件和后态进入公共续体。读写权限独立核验每个可达有限前缀，并在调用点检查子调用的读写范围分别包含于父调用的冻结范围。度量、快照和证明都在运行前擦除。当前支持单个递归工作体，互递归组的度量阶段和含冻结字段的递归权限仍待接入。[完成归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [权限归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) · [原地排序](../../examples/modules/hybrid-computation/quicksort/src/sortengine/Sort.lym)
+带 `Nat` 度量的效果自调用沿普通调用流程确定实参及静态前提。对应核验用同一个受检参数包计算子调用度量，并与当前调用的入口度量核对下降证据。完成证明在实际调用到达的注册表内核对所选工作体，用实际入口堆的位置证据解释旧值，再以子调用的返回值、后件和后态进入公共续体。读写权限独立核验每个可达有限前缀，并在调用点检查子调用的读写范围分别包含于父调用的冻结范围。度量、快照和证明都在运行前擦除。当前支持单个递归工作体，互递归组的度量阶段和含冻结字段的递归权限仍待接入。[完成归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [权限归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) · [原地排序](../../examples/program-contracts/quicksort/src/sortengine/Sort.lym)
 
 ### 独立发布与无源码导入
 
@@ -215,13 +215,13 @@ Prelude 的 `FreshSwap` 使用同一条部分应用路径，将指定的两个�
 
 随附 Prelude 原样核验 `ExitPrefixFrame` 和 `FreshFieldFrame`。前者在实际出口及后态接续调用栈。后者用入口堆的下一个引用标识新对象，在对象出现后约束指定投影的值，并凭实际正常出口建立完成证据。纯续体映射返回值时，可以保留同一地址和字段观察。 [出口前缀](../../prelude/lym/program/semantics/ExitPrefixFrame.lymx) · [新对象字段保持](../../prelude/lym/program/semantics/FreshFieldFrame.lymx)
 
-原样 `Computation.lymx` 和它经 `String`、`Char`、`UInt16` 引用的依赖已纳入 Prelude 模块。客户端可导入原声明并重放以 `Computation` 为参数的定理，公理摘要为空。为检查原始依赖，顶层值已可在逻辑位置使用，嵌套构造器的不相等由 kernel 核验，结构递归可以显式传入与当前实例定义等价的类型实参。[计算语法](../../prelude/lym/program/computation/Computation.lymx) · [跨包构建用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [冻结用例](../../examples/modules/hybrid-computation/README.md#v010-异常事务泛型容器与环形链表)
+原样 `Computation.lymx` 和它经 `String`、`Char`、`UInt16` 引用的依赖已纳入 Prelude 模块。客户端可导入原声明并重放以 `Computation` 为参数的定理，公理摘要为空。为检查原始依赖，顶层值已可在逻辑位置使用，嵌套构造器的不相等由 kernel 核验，结构递归可以显式传入与当前实例定义等价的类型实参。[计算语法](../../prelude/lym/program/computation/Computation.lymx) · [跨包构建用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [冻结用例](../../examples/program-contracts/README.md#异常事务泛型容器与环形链表)
 
 `LinkedCode`、`Registry` 和 `RegistrationBatch` 已按原样纳入发行资源。类型位置把相邻的层级、类型实参和值实参交给同一次调用定型，因此可由 `linkedSpec<S,E,K>(image)` 的实际 `image` 确定宇宙层级。`Registry` 的局部数据绑定在依赖类型中可化简到实际初始化项，运行仍只读取已求值的词法槽位。分组调用保留先执行当前调用、再传入后续实参的次序。已检查定理的应用若仍得到证明类型，后续实参在证明阶段继续检查。原函数的权限、运行轨迹和异常后堆仍待接通。[代码与工作体绑定](../../prelude/lym/program/computation/LinkedCode.lymx) · [登记表](../../prelude/lym/program/semantics/Registry.lymx#L76) · [计算共享](checked-source-sharing.md)
 
 Prelude 的同一模块已核验原样 `Program.lymx` 和 `SmallStep.lymx`，公开 `Runs`、`Step` 和 `Prefix`。`Runs.handleFailed` 要求处理器取得原异常和受保护计算失败后的堆，`Step.catchError` 在同一个状态中进入处理器。为核对这些定义的源码依赖，函数的尾位置可以进入 `when`、`if` 的分支，普通二元组解构保留一次初始化和两个按位置核对的投影。`ObjectFieldRegistry` 显式导入分支类型所需的 `Not`。实际堆解释、运行认证和源码权限核验仍在推进。[完成关系](../../prelude/lym/program/semantics/Program.lymx#L64) · [单步关系](../../prelude/lym/program/semantics/SmallStep.lymx#L33) · [对象路径](../../prelude/lym/program/heap/ObjectAccess.lymx#L57) · [一次求值的二元组](../../prelude/lym/program/heap/StoreReferences.lymx#L91)
 
-安装版重放了使用失败后态的处理器定理，公理摘要为空。将处理器前提中的失败后态换成入口状态后，同一个规则在证据实参处拒绝。对象分配、句柄世界与异常载荷的受检定义以及代码表扩张已纳入发行。原样登记表增长证明通过后，可以从一条真实的 `Runs` 或 `Prefix` 证据推得登记表增长。[错误旧态反例](../../examples/modules/hybrid-computation/rejected/rolledback/RolledBackHandler.lymx) · [对象计算](../../prelude/lym/program/heap/ObjectComputation.lymx) · [登记表增长](../../prelude/lym/program/semantics/RegistryGrowth.lymx)
+安装版重放了使用失败后态的处理器定理，公理摘要为空。将处理器前提中的失败后态换成入口状态后，同一个规则在证据实参处拒绝。对象分配、句柄世界与异常载荷的受检定义以及代码表扩张已纳入发行。原样登记表增长证明通过后，可以从一条真实的 `Runs` 或 `Prefix` 证据推得登记表增长。[错误旧态反例](../../tests/fixtures/program-contracts/rejected/rolledback/RolledBackHandler.lymx) · [对象计算](../../prelude/lym/program/heap/ObjectComputation.lymx) · [登记表增长](../../prelude/lym/program/semantics/RegistryGrowth.lymx)
 
 同一模块装入 `HeapStep`、`heapMachine` 以及带登记表的入口语义 `EntryRuns`。一次直接以 `Computation` 描述的程序在空堆分配初值 9，写入 37，抛出异常后由处理器读回 37。手工构造的 `Runs` 证明使用实际堆规则，经构建快照重放通过，公理摘要为空。把其中的读证据换成对应写前堆的证据后，内核在该 `HeapStep` 实参处拒绝。[实际堆规则](../../prelude/lym/program/semantics/Heap.lymx#L93) · [入口执行关系](../../prelude/lym/program/semantics/EntryExecution.lymx)
 
@@ -349,7 +349,7 @@ JVM 入口使用原样的 `natEqual` 对相同及相邻的自然数分别返回 
 
 纯全函数的 `ghost val` 保留实际 Core 初始化项，后续依赖类型和证明可以引用该绑定。对应核验核对初始化项并拒绝从普通运行操作数引用该绑定。擦除跳过初始化和运行槽分配，后续普通局部值沿用其声明顺序。 [定型](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) · [擦除回归](../../src/compiler/src/test/kotlin/lymc/translation/validation/CheckedMirTest.kt)
 
-效果工作体用相同的逻辑规则检查不可变 `ghost val`。词法别名保留实际初始化项及阶段，命题类型的绑定可供 `@assumption()` 使用。普通实参和运行目标读取别名时执行阶段检查。仅添加这种绑定和局部证明时，效果图的操作数、执行步骤和局部槽保持原样。安装版可检查原样 `GhostLedger.lym`，其中逻辑列表引用本次已完成的字段读取。 [定向前端回归](../../src/frontend/src/test/kotlin/lymc/elab/ProofLocalElaborationTest.kt) · [源码实例](../../examples/modules/hybrid-computation/surface/GhostLedger.lym)
+效果工作体用相同的逻辑规则检查不可变 `ghost val`。词法别名保留实际初始化项及阶段，命题类型的绑定可供 `@assumption()` 使用。普通实参和运行目标读取别名时执行阶段检查。仅添加这种绑定和局部证明时，效果图的操作数、执行步骤和局部槽保持原样。安装版可检查原样 `GhostLedger.lym`，其中逻辑列表引用本次已完成的字段读取。 [定向前端回归](../../src/frontend/src/test/kotlin/lymc/elab/ProofLocalElaborationTest.kt) · [源码实例](../../tests/fixtures/program-contracts/surface/GhostLedger.lym)
 
 ### 单索引递归的擦除
 
@@ -423,7 +423,7 @@ Prelude 原样的 `minus` 在第二个参数上递归，定向验证了正常差
 
 MIR 的数组读取保留实际接收者和自然数下标。擦除核验分别对照这两个操作数，逻辑上界和合法性证明不占运行槽。JVM 将布尔数组表示为 `boolean[]`，连续的头尾构造可合为一次原生数组构造。若下标来自 `Size.toNat`，JVM 核验后直接使用对应的 `int`，其他自然数下标经受检容量转换。 [MIR 核验](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedMir.kt) · [JVM 核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmReturn.kt)
 
-定向试验使用 Prelude 原样的 `Array`、`readAt` 和 `getIndexed` 声明。客户端通过 `xs.getIndexed(i)` 读取，空数组分支导入随工具链构建的 `falseElim`。位置 0 和 1 的参考证书和经独立运行器启动的 JVM 产物分别得到 `true`、`false`，字节码执行原生布尔数组读。接收者调用和限定形式 `Array.getIndexed(...)` 都取得定理重放结果。位置 2 在严格小于义务处拒绝。将接收者调用的候选下标或直接读取的 MIR 与 JVM 目标 IR 下标从 0 换成同类型的 1，各自通过结构检查，独立转换核验拒绝。把读取声明的后继分支改成总返回头元素，安装器在核对后继计算规则时拒绝原生绑定。[逻辑否定和空类型消去](../../prelude/lym/logic/False.lymx) · [阶段 2 冻结用例](../../examples/modules/verified-index/lym.project)
+定向试验使用 Prelude 原样的 `Array`、`readAt` 和 `getIndexed` 声明。客户端通过 `xs.getIndexed(i)` 读取，空数组分支导入随工具链构建的 `falseElim`。位置 0 和 1 的参考证书和经独立运行器启动的 JVM 产物分别得到 `true`、`false`，字节码执行原生布尔数组读。接收者调用和限定形式 `Array.getIndexed(...)` 都取得定理重放结果。位置 2 在严格小于义务处拒绝。将接收者调用的候选下标或直接读取的 MIR 与 JVM 目标 IR 下标从 0 换成同类型的 1，各自通过结构检查，独立转换核验拒绝。把读取声明的后继分支改成总返回头元素，安装器在核对后继计算规则时拒绝原生绑定。[逻辑否定和空类型消去](../../prelude/lym/logic/False.lymx) · [阶段 2 冻结用例](../../examples/safe-indexing/lym.project)
 
 编译器回归从已核验的原生数组绑定生成 `ReadArray`。将同一个长度为 2 的数组的读取下标由 0 换成同类型常量 1，候选通过 MIR 结构检查，在对照受检操作数时拒绝。JVM 后端回归保留 Prelude 包装入口和调用实参，只把实际数组读的目标操作数换成合法位置 1，目标结构检查通过，独立转换核验拒绝。 [MIR 核验测试](../../src/compiler/src/test/kotlin/lymc/translation/validation/CheckedArrayReadTest.kt) · [JVM 核验测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmArrayReadValidationTest.kt)
 
@@ -433,7 +433,7 @@ MIR 的数组读取保留实际接收者和自然数下标。擦除核验分别�
 
 安装器另对照实际 SIR 核验严格求值。它沿受检调用定位展开 `Size` 后的递归定义，核对空分支直接返回，后继分支先计算头元素再计算尾部，以及位置构造只执行已核对的自然数和记录操作。零长度分支额外执行一个会超出 JVM 容量的 `Size` 构造时，即使 Core 的返回结果与空数组定义等价，也会被拒绝签发。[安装检查](../../src/semantics/src/main/kotlin/lymc/installation/ArrayTabulation.kt) · [严格求值反例](../../src/semantics/src/test/kotlin/lymc/installation/ArrayBindingTest.kt)
 
-临时资源清单加载了 Prelude 原样的 `tabulate`、`tabulateSized` 和相关定义，保留原生标注。由 `Nat` 模式匹配的回调经公开 `tabulate` 构造布尔数组，再用原样的 `getIndexed` 读取。两个合法位置分别取得 `true`、`false` 的参考证书和独立 JVM 结果，证书均无公理依赖。位置 2 在校验 `Index<2>` 的严格小于证据处拒绝。同类型候选将读取位置从 0 换成 1 时，MIR 和 JVM 的独立核验都拒绝。[跨模块下标项目](../../examples/modules/verified-index/lym.project)
+临时资源清单加载了 Prelude 原样的 `tabulate`、`tabulateSized` 和相关定义，保留原生标注。由 `Nat` 模式匹配的回调经公开 `tabulate` 构造布尔数组，再用原样的 `getIndexed` 读取。两个合法位置分别取得 `true`、`false` 的参考证书和独立 JVM 结果，证书均无公理依赖。位置 2 在校验 `Index<2>` 的严格小于证据处拒绝。同类型候选将读取位置从 0 换成 1 时，MIR 和 JVM 的独立核验都拒绝。[跨模块下标项目](../../examples/safe-indexing/lym.project)
 
 另加一次未使用的头元素回调后，普通函数仍通过检查，申请原生绑定时被拒绝。
 
@@ -489,9 +489,9 @@ MIR 从受检 `Index` 布局取得运行期的 `Size` 值，保留其实际接�
 
 `#reads` 和 `#modifies` 也可冻结 `box.contents[lo..<hi]`。上下界取自入口参数或字面量，安装器核验 `lo ≤ hi ≤ length`，并按每次实际请求证明其下标位于半开区间内。调用方按实际对象和实参核验区间包含。归档同时检查区间合法性和访问权限，保持工作体原有的访问定理接口。定向用例覆盖符号下界、调用方提供较宽区间、越界写后恢复、上界超过数组长度，以及变更归档边界后复用旧证书。符号界限可使用作用域中已有的次序证据，例如 `Index` 的有效性。 [区间证据](../../src/semantics/src/main/kotlin/lymc/installation/FrozenSlotAccess.kt) · [权限与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)
 
-安装版用 3.01 秒将原样 quicksort 的 `sortbag`、`partitionhistory` 和 `sortorder` 发布为一个多包库。移走三份提供方源码后，新进程用 3.07 秒重放 `sortorder.joinSorted` 及其依赖，实际核验 17 份证书，公理摘要与不透明定理列表均为空。该定理合并枢轴两侧已证有序的区间。 [有序性证明](../../examples/modules/hybrid-computation/quicksort/src/sortorder/PartitionOrder.lymx#L172)
+安装版用 3.01 秒将原样 quicksort 的 `sortbag`、`partitionhistory` 和 `sortorder` 发布为一个多包库。移走三份提供方源码后，新进程用 3.07 秒重放 `sortorder.joinSorted` 及其依赖，实际核验 17 份证书，公理摘要与不透明定理列表均为空。该定理合并枢轴两侧已证有序的区间。 [有序性证明](../../examples/program-contracts/quicksort/src/sortorder/PartitionOrder.lymx#L172)
 
-普通纯函数写出 `#pure #terminating #nothrow` 时，也走 `#total` 的受检路径。安装版据此发布原样的快排模型 `Endpoint.lym` 和 `Pivot.lym`，用时 2.88 秒。移走两份源码后分别从归档取得 `lastOfInterval` 和 `Pivot` 的签名，公理摘要均为空。 [区间末项](../../examples/modules/hybrid-computation/quicksort/src/sortmodel/Endpoint.lym) · [枢轴模型](../../examples/modules/hybrid-computation/quicksort/src/sortmodel/Pivot.lym)
+普通纯函数写出 `#pure #terminating #nothrow` 时，也走 `#total` 的受检路径。安装版据此发布原样的快排模型 `Endpoint.lym` 和 `Pivot.lym`，用时 2.88 秒。移走两份源码后分别从归档取得 `lastOfInterval` 和 `Pivot` 的签名，公理摘要均为空。 [区间末项](../../examples/program-contracts/quicksort/src/sortmodel/Endpoint.lym) · [枢轴模型](../../examples/program-contracts/quicksort/src/sortmodel/Pivot.lym)
 
 单独声明 `#pure` 的普通函数定型为效果工作体。`$purity` 约束实际工作体可达前缀中的请求，允许原样抛出调用者提供的异常。`#nothrow` 另行核验。具名登记调用沿用已核验的调用点、实参和登记句柄。调用方的证书要求实际被调工作体提供纯性证据，部署时在同一个代码表和当前登记表中兑现该前提。链接器为取得具名句柄而执行的登记在入口前缀中单独核验，源码工作体仍必须排除所有堆和登记请求。发布工件保留声明和证书，重放依据受检调用点重建命题。 [调用证明](../../src/semantics/src/main/kotlin/lymc/installation/PurityProof.kt) · [部署证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectLinkContracts.kt) · [归档回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectPurityTest.kt)
 
@@ -517,7 +517,7 @@ SIR 保留普通表达式里使用的泛型索引。安装器核对它和 Core �
 
 返回 `n` 的定义可以在逻辑中使用。准备只有 `Index<n>` 的通用入口时，参考执行和 JVM 导出共用来源检查，都在 `n` 的运行使用处给出诊断。参考执行和 JVM 后端的回归均使用发行版 Prelude。读取同一个布尔数组的两个合法位置得到 `true`、`false`。两个位置都为 0、经普通实参给通用函数提供上界时，分别得到 1、2。参考结果逐项核验证书，JVM 结果来自实际生成和加载的应用 JAR。 [入口准备测试](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt) · [参考执行测试](../../src/reference/src/test/kotlin/lymc/reference/IndexedReferenceTest.kt) · [JVM 后端测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmArrayReadValidationTest.kt)
 
-特化时已知上界的两次调用也得到 1 和 2。通过局部值传入上界 7 和 11，独立启动的 JVM 产物分别返回 7 和 11。通过依赖记录取得数组并传给通用函数时，参考证书得到长度 2，MIR 从实际数组投影长度并向后传递。后继分支绑定的自然数前驱也可作为另一次调用的运行索引。 [跨模块下标项目](../../examples/modules/verified-index/lym.project)
+特化时已知上界的两次调用也得到 1 和 2。通过局部值传入上界 7 和 11，独立启动的 JVM 产物分别返回 7 和 11。通过依赖记录取得数组并传给通用函数时，参考证书得到长度 2，MIR 从实际数组投影长度并向后传递。后继分支绑定的自然数前驱也可作为另一次调用的运行索引。 [跨模块下标项目](../../examples/safe-indexing/lym.project)
 
 ### 导出并运行纯函数
 
@@ -603,7 +603,7 @@ Prelude 引导资源包含 `RecursiveGroup`。一次原子请求登记两个异�
 
 效果体内的普通值初始化、局部赋值和纯调用共用受检值求值入口。语义对应核验将实际求值项及结果槽与 Core 计算的续体对应。擦除和 JVM 核验据此保留值与局部绑定的顺序。即使后续未读初始化结果，实际执行的初始化仍须进行相应的宿主容量检查。 [归档重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [JVM 绑定核验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)
 
-普通源码的 `while #decreases` 可用多个有类型的局部值贯穿迭代，实际回边须取得严格下降证据。Prelude 的 `measuredComputation` 按 Core 计算语义组合真实的条件、请求、调用和退出。运行层以有序的循环边传递值，JVM 将其生成为直接循环，并在更新任何状态槽前先求值整条边的实参。正常 `break` 携带当前状态，异常处理器从抛出后的堆继续。 [跨库示例](../../examples/modules/hybrid-computation/measured-linked-loop/client/client/Main.lym) · [循环 Core 定义](../../prelude/lym/program/loop/MeasuredComputation.lymx)
+普通源码的 `while #decreases` 可用多个有类型的局部值贯穿迭代，实际回边须取得严格下降证据。Prelude 的 `measuredComputation` 按 Core 计算语义组合真实的条件、请求、调用和退出。运行层以有序的循环边传递值，JVM 将其生成为直接循环，并在更新任何状态槽前先求值整条边的实参。正常 `break` 携带当前状态，异常处理器从抛出后的堆继续。 [跨库示例](../../tests/fixtures/program-contracts/measured-linked-loop/client/client/Main.lym) · [循环 Core 定义](../../prelude/lym/program/loop/MeasuredComputation.lymx)
 
 循环边可以传递具有受检布局的闭合名义引用。引用重绑定及字段写入保留原对象身份，实例实参不同的同类对象仍有各自的受检槽位。中端独立核验所传对象的来源和顺序，JVM 独立核验实际引用槽及控制边。 [运行与拒绝证据](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)
 

@@ -66,7 +66,7 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 
 `SpecifiedIterator` 的 `take(limit)` 另带完成规格，区分底层自然结束和交付上限。`withIndex()` 给每个交付项附加访问序号。带 `SpecifiedFinite` 的 `SpecifiedTraversal` 也可调用 `withIndex()`，组合后的遍历沿用原来的终止证据。
 
-二叉树旧用例的两种遍历顺序共用任务栈。每种顺序分别提供有限性和逐项规律，跨模块调用可以使用本次交付的成员证据。 [二叉树用例](../../examples/fixtures/checked-tree-iteration/app/Main.lymx)
+二叉树旧用例的两种遍历顺序共用任务栈。每种顺序分别提供有限性和逐项规律，跨模块调用可以使用本次交付的成员证据。 [二叉树用例](../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx)
 
 ### prelude 的带规格遍历
 

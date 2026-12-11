@@ -1317,15 +1317,15 @@ class JvmLibraryTest {
     }
 
     @Test fun quicksortMutatesTheClientsWindowThroughThePublishedEntry() {
-        val example = Path.of("../../examples/modules/hybrid-computation/quicksort/jvm").toAbsolutePath().normalize()
+        val fixture = Path.of("../../tests/fixtures/program-contracts/quicksort/jvm").toAbsolutePath().normalize()
         val providerRoot = root.resolve("provider")
-        val provider = Files.copy(example.resolve("provider/arraysort/Sort.lym"),
+        val provider = Files.copy(fixture.resolve("provider/arraysort/Sort.lym"),
             Files.createDirectories(providerRoot.resolve("arraysort")).resolve("Sort.lym"))
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("arraysort.jar"),
             listOf("arraysort.sortWindow"))
         Files.delete(provider)
 
-        val clientRoot = example.resolve("client")
+        val clientRoot = fixture.resolve("client")
         val client = clientRoot.resolve("sortclient/Main.lym")
         val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("sortclient.sample"))

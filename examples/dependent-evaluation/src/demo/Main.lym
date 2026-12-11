@@ -1,0 +1,10 @@
+package demo
+
+import language.*
+import interpreter.*
+
+public theorem numberCertificate():
+    eval(Tag.number, Expr.number(7)) == 7 by proof { @exact(refl) }
+
+public theorem flagCertificate():
+    eval(Tag.flag, Expr.flag(true)) == true by proof { @exact(refl) }

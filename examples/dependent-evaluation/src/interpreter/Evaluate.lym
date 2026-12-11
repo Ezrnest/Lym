@@ -1,0 +1,9 @@
+package interpreter
+
+import language.*
+
+public fun eval(tag: Tag, expression: Expr<tag>): Value<tag> #total #transparent =
+    when (expression) motive (index, _) { Value<index> } {
+        case Expr.number(value) => value
+        case Expr.flag(value) => value
+    }

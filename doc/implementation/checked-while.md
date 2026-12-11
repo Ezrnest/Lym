@@ -2,7 +2,7 @@
 
 普通 `.lym` 的 `fun` 可以用局部 `var`、赋值及 `while` 编写循环。`while` 使用 Bool 条件，允许任意多条 `#invariant { ... }`。承诺终止的循环须提供 `Nat` 类型的 `#decreases { measure }`。`#decreases` 也是[度量递归函数](../language-reference/08-effects-purity-termination.md#81-结构递归)的签名子句。导入 `lym.program.loop.*` 提供经普通源码检查的有限循环核心及其依赖。
 
-证明复用 `check ... by proof`。循环前可准备不变式的初始化证明，循环体可用不可变 `val` 保存旧值，再证明更新后的不变式和严格下降。 [双变量倒计数](../../examples/fixtures/verified-loop-countdown.lym)
+证明复用 `check ... by proof`。循环前可准备不变式的初始化证明，循环体可用不可变 `val` 保存旧值，再证明更新后的不变式和严格下降。 [双变量倒计数](../../tests/fixtures/language/verified-loop-countdown.lym)
 
 ## 状态与证明
 
@@ -64,4 +64,4 @@ v0.1.0 新链为 `while` 和普通 `for` 共用一套不变式检查。用户条
 
 当前范围覆盖固定类型的局部槽、嵌套循环、局部跳转和跨循环层的函数返回，以及普通 `if`、`when` 和 checked 调用。返回属于函数的语句控制流。
 
-[倒计时例子](../../examples/fixtures/verified-loop-countdown.lym) 用局部状态表达循环下降。控制流回归 核验嵌套循环、回边、提前返回与所在分支的证明义务。
+[倒计时例子](../../tests/fixtures/language/verified-loop-countdown.lym) 用局部状态表达循环下降。控制流回归 核验嵌套循环、回边、提前返回与所在分支的证明义务。

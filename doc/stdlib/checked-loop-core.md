@@ -49,6 +49,6 @@ guard 分支使用 `Bool` 的数据消去，并传入各自的等式证据。不
 
 ## 示例与验收
 
-`examples/fixtures/verified-loop-core.lym` 包含一般倒计时结论 `loopCountDownZero(initial)`，以及携带布尔 payload 不变式的产品状态。后者同时证明任意初始计数的最终计数为零、payload 保持不变。示例还包含初始 guard 为假的零次循环、证明状态与高层类型状态。
+`tests/fixtures/language/verified-loop-core.lym` 包含一般倒计时结论 `loopCountDownZero(initial)`，以及携带布尔 payload 不变式的产品状态。后者同时证明任意初始计数的最终计数为零、payload 保持不变。示例还包含初始 guard 为假的零次循环、证明状态与高层类型状态。
 
 `CheckedLoopCoreTest` 对库声明、一般性质、实际执行、独立层级和拒绝路径进行验收；拒绝路径覆盖状态不下降、不变式被破坏、伪造退出证明、错误上界及非法 Prop 到数据消去。

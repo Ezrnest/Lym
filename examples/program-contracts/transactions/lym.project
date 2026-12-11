@@ -1,0 +1,3 @@
+source src
+run outcomes src/transactionclient/TransactionClient.lym outcomes
+run admissions src/transactionclient/TransactionClient.lym admissions
