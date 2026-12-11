@@ -50,20 +50,9 @@ EXTENSION_CLIENT = """package app
 import lym.acceptance.selected
 public fun main(): Nat #total #ensures { result == 9 } = selected()
 """
-EXTENSION_RELEASE_ENV = "LYM_STDLIB_SOURCE_RELEASE"
-EXTENSION_RELEASE_INPUTS = Path(__file__).with_name("lym-stdlib-release-inputs.json")
 EXTENSION_SOURCE_MANIFEST = "lym-stdlib.properties"
 EXTENSION_DESCRIPTOR = "lym-stdlib-release.properties"
 JVM_LIBRARY_RECEIPT = "META-INF/lym/jvm-library.properties"
-POWER_PROVIDER = "stdlib/lym/math/nat/power/Basic.lymx"
-POWER_CLIENT = "examples/programs/separate-power/app/Main.lym"
-NUMBER_THEORY_PROVIDERS = (
-    "stdlib/lym/math/nat/divisibility/Divides.lymx",
-    "stdlib/lym/math/nat/division/Decomposition.lymx",
-    "stdlib/lym/math/nat/division/DivRem.lymx",
-    "stdlib/lym/math/nat/gcd/Gcd.lymx",
-)
-EUCLID_CLIENT = Path(__file__).resolve().parents[1] / "examples/math/loop-gcd/euclidtarget/Euclid.lym"
 
 OPT_IN_CLIENTS = {
     "lym.logic.choice.typeChoice": """
@@ -254,26 +243,11 @@ def properties(data):
     return result
 
 
-def release_sources(release_source):
-    inputs = json.loads(EXTENSION_RELEASE_INPUTS.read_text(encoding="utf-8"))
-    paths = (EXTENSION_SOURCE_MANIFEST, POWER_PROVIDER, *NUMBER_THEORY_PROVIDERS, POWER_CLIENT)
-    if set(paths) != set(inputs["sourceSha256"]):
-        raise RuntimeError("LymStdlib acceptance inputs differ from the pinned release receipt")
-    sources = {}
-    for path in paths:
-        sources[path] = (release_source / path).read_bytes()
-        if hashlib.sha256(sources[path]).hexdigest() != inputs["sourceSha256"][path]:
-            raise RuntimeError(f"LymStdlib acceptance input {path} differs from pinned release {inputs['sourceCommit']}")
-    if properties(sources[EXTENSION_SOURCE_MANIFEST]) != {"name": "LymStdlib", "version": inputs["version"]}:
-        raise RuntimeError("LymStdlib source manifest differs from the pinned release identity")
-    return inputs, sources
-
-
-def publish_extension(compiler, publisher, release_source, publication, providers, entries, version, environment):
+def publish_extension(compiler, publisher, release_source, publication, provider, version, environment):
     publication.mkdir()
     published, elapsed = run(compiler, [
         "publish-jvm", "--stdlib-source", str(release_source), "--interface", str(publication / "LymStdlib.lymlib"),
-        "--jar", str(publication / "LymStdlib.jar"), *entries, *providers,
+        "--jar", str(publication / "LymStdlib.jar"), str(provider),
     ], publisher, environment)
     logical_digest = receipt(published, "interface-sha256")
     executable_digest = receipt(published, "sha256")
@@ -297,78 +271,50 @@ def isolated_home(environment, home):
     return {**environment, "JAVA_OPTS": f'{environment["JAVA_OPTS"]} "-Duser.home={home}"'}
 
 
-def check_installed_extension(checker, compiler, launcher, directory, toolchain_home, environment, opt_in_packages,
-                              release_source):
-    if release_source is None:
-        provider_path = "stdlib/lym/acceptance/Selected.lym"
-        sources = {
-            EXTENSION_SOURCE_MANIFEST: f"name=LymStdlib\nversion={EXTENSION_VERSION}\n".encode(),
-            provider_path: EXTENSION_PROVIDER.encode(),
-        }
-        client = EXTENSION_CLIENT.encode()
-        version = EXTENSION_VERSION
-        source_kind, expected = "fixture", "result: 9"
-        entries = []
-    else:
-        provider_path = POWER_PROVIDER
-        release_inputs, sources = release_sources(release_source)
-        client = sources.pop(POWER_CLIENT)
-        version = release_inputs["version"]
-        source_kind, expected = "release", "result: 32"
-        entries = ["--main", "lym.math.nat.power.natPow"]
-
+def check_installed_extension(checker, compiler, launcher, directory, toolchain_home, environment, opt_in_packages):
     publisher = directory / "extension-publisher"
     publisher.mkdir()
     publisher_environment = isolated_home(environment, publisher / "state")
     source_release = publisher / "vendor"
-    for path, content in sources.items():
-        staged = source_release / path
-        staged.parent.mkdir(parents=True, exist_ok=True)
-        staged.write_bytes(content)
-    provider_sources = {path: hashlib.sha256(source).hexdigest() for path, source in sources.items()
-                        if path != EXTENSION_SOURCE_MANIFEST}
-    providers = [str(source_release / path) for path in provider_sources]
+    provider = source_release / "stdlib/lym/acceptance/Selected.lym"
+    provider.parent.mkdir(parents=True)
+    source_manifest = f"name=LymStdlib\nversion={EXTENSION_VERSION}\n"
+    (source_release / EXTENSION_SOURCE_MANIFEST).write_text(source_manifest, encoding="utf-8")
+    provider.write_text(EXTENSION_PROVIDER, encoding="utf-8")
+
     publication = directory / "published-extension"
     descriptor, module_interface, publish_time = publish_extension(
-        compiler, publisher, source_release, publication, providers, entries, version, publisher_environment,
+        compiler, publisher, source_release, publication, provider, EXTENSION_VERSION, publisher_environment,
     )
     logical_digest = descriptor["interface.sha256"]
-    if release_source is not None:
-        alternate = directory / "alternate-extension"
-        alternate_descriptor, alternate_interface, alternate_time = publish_extension(
-            compiler, publisher, source_release, alternate, providers[:1], entries, version, publisher_environment,
-        )
-        if alternate_interface == module_interface:
-            raise RuntimeError("alternate LymStdlib publication did not produce a different interface")
+    alternate = directory / "alternate-extension"
+    provider.write_text(EXTENSION_PROVIDER + "public fun extra(): Nat #total = 7\n", encoding="utf-8")
+    alternate_descriptor, alternate_interface, alternate_time = publish_extension(
+        compiler, publisher, source_release, alternate, provider, EXTENSION_VERSION, publisher_environment,
+    )
+    if alternate_interface == module_interface:
+        raise RuntimeError("alternate extension did not produce a different public interface")
     shutil.rmtree(publisher)
+
     releases = toolchain_home / "extensions/LymStdlib"
     releases.mkdir(parents=True)
-    installed = publication.rename(releases / version)
-    print(f"Installed LymStdlib {version} ({source_kind}) published in {publish_time:.2f}s")
+    installed = publication.rename(releases / EXTENSION_VERSION)
+    print(f"Installed LymStdlib {EXTENSION_VERSION} fixture published in {publish_time:.2f}s")
 
-    evidence = check_extension_client(checker, compiler, launcher, directory / "extension-client",
-                                      "src/app/Main.lym", client, version, expected, logical_digest,
+    client = directory / "extension-client"
+    evidence = check_extension_client(checker, compiler, launcher, client, "src/app/Main.lym",
+                                      EXTENSION_CLIENT.encode(), EXTENSION_VERSION, "result: 9", logical_digest,
                                       module_interface, environment, opt_in_packages)
     evidence.update({
-        "version": version, "sourceKind": source_kind,
-        "releaseManifestSha256": hashlib.sha256(sources[EXTENSION_SOURCE_MANIFEST]).hexdigest(),
-        "providerSourceSha256": provider_sources[provider_path],
+        "version": EXTENSION_VERSION, "sourceKind": "fixture",
+        "releaseManifestSha256": hashlib.sha256(source_manifest.encode()).hexdigest(),
+        "providerSourceSha256": hashlib.sha256(EXTENSION_PROVIDER.encode()).hexdigest(),
         "interfaceSha256": logical_digest, "jvmSha256": descriptor["jvm.sha256"],
         "moduleInterfaceSha256": module_interface, "publishedDescriptor": descriptor,
+        "rejections": check_extension_rejections(checker, compiler, client, installed, descriptor, alternate,
+                                                  alternate_descriptor, environment),
     })
-    evidence["seconds"]["publish"] = publish_time
-    if release_source is not None:
-        evidence.update({key: release_inputs[key] for key in ("sourceRepository", "sourceCommit")})
-        evidence["providerSources"] = provider_sources
-        evidence["euclid"] = check_extension_client(
-            checker, compiler, launcher, directory / "euclid-client", "src/euclidtarget/Euclid.lym",
-            EUCLID_CLIENT.read_bytes(), version, "result: [21, 21, 21, 0, 1]", logical_digest,
-            module_interface, environment, opt_in_packages,
-        )
-        evidence["rejections"] = check_extension_rejections(
-            checker, compiler, directory / "extension-client", installed, descriptor, alternate, alternate_descriptor, environment,
-        )
-        evidence["seconds"]["publishAlternate"] = alternate_time
+    evidence["seconds"].update(publish=publish_time, publishAlternate=alternate_time)
     return evidence
 
 
@@ -418,7 +364,7 @@ def check_extension_rejections(checker, compiler, project, installed, descriptor
          {"jvm.sha256": "0" * 64}, ("JVM library", "SHA-256 does not match")),
         ("differentJvmPublication", compiler, ["main"],
          {"jvm": "alternate.jar", "jvm.sha256": alternate_descriptor["jvm.sha256"]},
-         ("public interface or ABI differs for 'lym.math.nat.power.natPow'",)),
+         ("public interface or ABI differs for 'lym.acceptance.selected'",)),
     )
     evidence = {}
     try:
@@ -475,8 +421,6 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
          prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
     destination = Path(destination)
     destination.unlink(missing_ok=True)
-    selected_release = os.environ.get(EXTENSION_RELEASE_ENV)
-    release_source = Path(selected_release).resolve(strict=True) if selected_release else None
     manifest = Path(toolchain_manifest).read_bytes()
     license_bytes = Path(distribution_license).read_bytes()
     for role, tool in (("checker", checker), ("compiler", compiler), ("launcher", launcher)):
@@ -557,7 +501,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
             f"{publish_time:.2f}s publish, {export_time:.2f}s compile, {link_time:.2f}s link, {run_time:.2f}s launch"
         )
         extension = check_installed_extension(checker, compiler, launcher, directory, toolchain_home, environment,
-                                              opt_in_packages, release_source)
+                                              opt_in_packages)
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected}
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)

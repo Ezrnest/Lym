@@ -1,3 +1,0 @@
-source .
-dependency algorithms project ..
-dependency stdlib LymStdlib "0.1.0"

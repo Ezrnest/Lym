@@ -30,7 +30,7 @@
 
 `UInt16`、`Int32` 和 `Int64` 的回绕共享任意表示界上的范围、保值和余数定理。无符号上界为 `M` 时，余数模数为 `M + 1`。有符号代表元取自 `[-M-1, M]`，模数为 `2(M+1)`。LymStdlib 的 `lym.math.int.scalar` 提供一般同余定理，并实例化到三个类型的实际构造结果。 [参考定义与范围定理](../../prelude/lym/core/WordReference.lymx)
 
-从 `lym.math.int` 导入的 `divRem(a, b)` 返回 `DivRem<Int>`。`a / b` 取商，`a % b` 取余数。三者使用同一非零除数前提。普通调用据该前提拒绝零除数并抛出 `ArithmeticException`，证明中需要静态证据。`divRemDecomposition` 证明 `a = b*q + r`。`divRemRemainderNonnegative` 和 `divRemRemainderBound` 证明余数非负且严格小于 `intMagnitude(b)`。`divRemUnique` 核对满足这三条规格的商与余数分别等于 `divRem` 的结果。同时导入自然数和整数两个整包时，具名的 `divRem` 可用限定名或导入别名选择，运算符按操作数定型。 [整数商余入口](../../prelude/lym/math/int/EuclideanDivision.lym)
+从 `lym.math.int` 导入的 `divRem(a, b)` 返回 `DivRem<Int>`。`a / b` 取商，`a % b` 取余数。三者使用同一非零除数前提。普通调用据该前提拒绝零除数并抛出 `ArithmeticException`，证明中需要静态证据。LymStdlib 的 `lym.math.int.division` 提供相关定理。`divRemDecomposition` 证明 `a = b*q + r`。`divRemRemainderNonnegative` 和 `divRemRemainderBound` 证明余数非负且严格小于 `intMagnitude(b)`。`divRemUnique` 核对满足这三条规格的商与余数分别等于 `divRem` 的结果。同时导入自然数和整数两个整包时，具名的 `divRem` 可用限定名或导入别名选择，运算符按操作数定型。 [整数商余入口](../../prelude/lym/math/int/EuclideanDivision.lym)
 
 基础函数 `intDivRem` 将商和自然数余数组成 `Pair<Int, Nat>`。`intEuclideanResidue(value, predecessor)` 复用同一正除数计算，模数为 `Succ(predecessor)`。LymStdlib 的 `lym.math.int.residue.intResidueDivRem` 连接任意非零除数的商余与按其绝对值取模，定宽回绕的规格使用同一余数定义。 [基础商余实现](../../prelude/lym/math/int/Division.lymx)
 

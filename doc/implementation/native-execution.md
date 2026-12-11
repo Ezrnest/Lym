@@ -54,4 +54,4 @@ prelude 在直接具有内置实现的参考定义上标记 `@intrinsic`。构�
 
 `Size` 的参考构造器保存一个任意精度的 `Nat`。JVM 原生执行用 32 位整数保存可表示的载荷，物化超出 `Int.MAX_VALUE` 的 `Size` 时报告系统 `Error`。核心项保留相同的构造器和精确自然数值，证书按参考定义核验。运行中对小自然数的算术和数组偏移可直接使用机器整数，数学自然数越出机器整数范围时继续用精确表示。
 
-共同堆的数组模型在参考对象体中保存不可变序列。槽位投影使用受检下标从该序列读取元素，或生成更新了单个槽位的新序列。 [槽位投影](../../prelude/lym/program/array/Slots.lymx) · [共同计算的回调证明](../../prelude/lym/program/semantics/IndexedWorker.lymx)
+共同堆的数组模型在参考对象体中保存不可变序列。LymStdlib 的 `lym.program.array` 提供通用槽位投影，用受检下标读取元素或生成更新了单个槽位的新序列。 [共同计算的回调证明](../../prelude/lym/program/semantics/IndexedWorker.lymx)

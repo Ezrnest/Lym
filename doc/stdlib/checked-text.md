@@ -6,7 +6,7 @@
 
 `value.length`、下标和切片端点使用以码元为单位的 `Size`，`.indices` 返回对应的半开范围。`value[i]` 的前提是 `textInBounds(value, i.toNat)`，读取结果是 `Char`。`value.getOrNone(i)` 返回 `Option<Char>`，越界返回 `Option.none`。`value.substring(start, end)` 需要 `start.toNat ≤ end.toNat ≤ value.length.toNat` 的证据，`.take(count)` 和 `.drop(count)` 按输入长度截断。 [标准索引接口](conditionals-and-indexing.md#标准索引接口)
 
-`value.isEmpty()` 对原生长度判零，紧凑字符串可以直接读取长度。`value.isNotEmpty()` 取同一结果的反值。`Empty.lymx` 证明 `value.isEmpty() == true`、码元序列等于空 List 和 `textLength(value) == Zero` 三者等价，并给出非空判定的对应定理。回归同时检查结果证书和长字符串的判空分配量。 [判空定理](../../prelude/lym/text/Empty.lymx)
+`value.isEmpty()` 对原生长度判零，紧凑字符串可以直接读取长度。`value.isNotEmpty()` 取同一结果的反值。LymStdlib 的 `lym.text.laws` 证明 `value.isEmpty() == true`、码元序列等于空 List 和 `textLength(value) == Zero` 三者等价，并给出非空判定的对应定理。
 
 空白表来自 Unicode 15.1.0 的 `UnicodeData.txt`，SHA-256 为 `2fc713e6a31a87c4850a37fe2caffa4218180fadb5de86b43a143ddb4581fb86`。采用类别 Zs、Zl、Zp，加上 U+0009 至 U+000D 和 U+001C 至 U+001F，共 28 个 BMP 码元。完整码元表在 LymStdlib 的 `lym.text.whitespace`，判定计算使用同一个源码数据。来源为 [UnicodeData 15.1.0](https://www.unicode.org/Public/15.1.0/ucd/UnicodeData.txt)，分类规则参考 [Kotlin isWhitespace](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.text/is-whitespace.html)。
 
@@ -18,7 +18,7 @@
 
 `DSplit.lym` 使用有首段的 `TextParts` 表示拆分结果。单字符分隔保留首尾和连续分隔产生的空段，对任意文本与分隔码元证明 `textJoin(textSplit(value, separator), charToText(separator)) == value`。回归同时检查连续空段的具体结构，并把丢掉空段的实现改动送回通用证明验证。
 
-`Slice.lym` 证明安全字符访问的实际内容，并从 `start <= end <= length` 推导切片长度恰为 `end - start`。`ETrim.lym` 对任意字符谓词证明裁剪结果首尾干净、重复裁剪结果不变，且原输入可分解为全为空白的前缀、输出内容与全为空白的后缀。默认 `textTrim` 将谓词实例化为固定 Unicode 空白判定。
+LymStdlib 的 `lym.text.laws` 还证明安全字符访问的实际内容，并从 `start <= end <= length` 推导切片长度恰为 `end - start`。`ETrim.lymx` 对任意字符谓词证明裁剪结果首尾干净、重复裁剪结果不变，且原输入可分解为全为空白的前缀、输出内容与全为空白的后缀。默认 `textTrim` 将谓词实例化为固定 Unicode 空白判定。
 
 切片内容还满足完整重建规律，原文等于取出的前缀、目标切片和后缀依序拼接。`CSearch.lym` 的独立位置规格要求命中前每个位置均不匹配；它与查询返回该位置等价，并证明返回索引不超过文本长度、对应位置具有精确的前后缀分解，以及返回 none 与不存在任何匹配等价。末尾匹配也与独立的后缀分解规格等价。
 

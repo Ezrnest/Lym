@@ -196,31 +196,21 @@ class CompilationSessionTest {
         }
     }
 
-    @Test fun installsAndReplaysPreludeByteTextAndFileReplyDeclarations() {
+    @Test fun installsCoreDeclarationsWithoutExtensionDeclarations() {
         val checked = CompilationSession().use { it.checkPrelude() }
         val prelude = checked.modules.single()
-        for (name in listOf("lym.core.uint8InRange", "lym.text.textIsEmptyIff", "lym.text.textSubstringLength")) {
-            val theorem = checked.selectExport(name)
-            assertSame(prelude, theorem.owner)
-            assertTrue(theorem.owner.replayDependencies(theorem.name).axioms.isEmpty())
-        }
-        for (name in listOf("lym.program.files.FileReadReply", "lym.program.files.FileWriteReply")) {
-            val declaration = checked.selectExport(name)
-            assertSame(prelude, declaration.owner)
-            assertNotNull(prelude.typeOf(declaration.name))
-        }
-    }
-
-    @Test fun replaysPreludePhaseRanks() {
-        val checked = CompilationSession().use { it.checkPrelude() }
-        val theorems = listOf(
-            "lym.math.nat.recursion.natPhaseRankLessInput",
-            "lym.math.nat.recursion.natPhaseRankLessPhase",
+        val theorem = checked.selectExport("lym.core.uint8InRange")
+        assertSame(prelude, theorem.owner)
+        assertTrue(theorem.owner.replayDependencies(theorem.name).axioms.isEmpty())
+        val formerPreludeDeclarations = listOf(
+            "lym.program.files.FileReadReply",
+            "lym.program.files.FileWriteReply",
+            "lym.text.textIsEmptyIff",
+            "lym.text.textSubstringLength",
+            "lym.collections.listFoldAppend",
         )
-        for (name in theorems) {
-            val theorem = checked.selectExport(name)
-            assertSame(checked.modules.single(), theorem.owner)
-            assertTrue(theorem.owner.replayDependencies(theorem.name).axioms.isEmpty())
+        for (name in formerPreludeDeclarations) {
+            assertNull(prelude.typeOf(LName(name)))
         }
     }
 

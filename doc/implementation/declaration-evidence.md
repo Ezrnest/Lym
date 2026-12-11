@@ -77,6 +77,6 @@ formal function/context value 子记录展示该成员对应的真实产物；�
 |---|---|
 | 已声明的回调正常后件 | 闭包创建点在实际工作体和捕获环境上证明 `LinkedValueLaw`。生成的 `receiveSpecifiedClosure` 将该附件用于本次创建的代码、环境与后件。错误返回值、错误字段和缺少逻辑捕获都能在源码处暴露。正反例 |
 | 结构式 WLP | 客户端按需要将 `checkedStructuralWorker` 应用于公开代码，提供机器、捕获、策略、后件、初态、原子步唯一性及该工作体的结构前提。普通闭包创建省去这次定理实例化，按实际依赖加载结构规则的独立模块。独立例子 `readerWorkerAt` 用实际捕获的值证明返回后件。[源码](../../tests/fixtures/program-contracts/models/deployed/Call.lymx) |
-| 分支、递归、范围与工厂 | 受检定理附于实际代码、分支或工作体。索引读取的权限由本次登记的调用和真实前缀提供，递归返回从实际调用的 `Returns` 及退出堆的字段读取恢复原调用栈。工厂等式绑定实际实现及参数。[范围规则](../../prelude/lym/program/semantics/callable/RegisteredAccess.lymx) · [返回观察](../../prelude/lym/program/semantics/observation/ObservedFieldReturn.lymx) |
+| 分支、递归、范围与工厂 | 受检定理附于实际代码、分支或工作体。索引读取的权限由本次登记的调用和真实前缀提供，递归返回从实际调用的 `Returns` 及退出堆的字段读取恢复原调用栈。工厂等式绑定实际实现及参数。LymStdlib 的 `lym.program.semantics.observation` 提供观察实际返回与字段值的通用定理。 [范围规则](../../prelude/lym/program/semantics/callable/RegisteredAccess.lymx) |
 
 接口从选定的程序和证明出发，沿声明类型与证明依赖收集附件。若涉及同一创建点的实现参数，接口还核对程序与定理实际引用的共同声明。旧工件保留原有 WLP、正常后件、分支、索引和工厂标签的解码方式，恢复时仍须通过工具链与摘要核验。旧正常后件根据其原创建序号定位已发布代码，随后按受检的结论恢复。源码自动化能合成若干已知堆操作和递归形状的证据；其他推导可在库中写为独立定理，显式提供自己的前提。[接口收集](../../src/semantics/src/main/kotlin/lymc/installation/PublishedModuleInterface.kt)

@@ -28,7 +28,7 @@
 
 ## 执行
 
-v0.1.0 的纯全函数按词法顺序把 `var` 和赋值定型为局部值的不同版本。度量 `while` 用同一套状态包与不变式检查产生 Prelude `runCheckedWhileStep` 的一步函数。回边携带实际后继状态及严格下降证据，自然出口携带实际状态和条件为假的证据。返回处可以用这些事实证明该实际结果的 `#ensures`。Core 定义、擦除与 JVM 编译沿用普通纯全函数入口。 [纯循环 gcd](../../examples/math/loop-gcd/euclidtarget/Euclid.lym)
+v0.1.0 的纯全函数按词法顺序把 `var` 和赋值定型为局部值的不同版本。度量 `while` 用同一套状态包与不变式检查产生 Prelude `runCheckedWhileStep` 的一步函数。回边携带实际后继状态及严格下降证据，自然出口携带实际状态和条件为假的证据。返回处可以用这些事实证明该实际结果的 `#ensures`。Core 定义、擦除与 JVM 编译沿用普通纯全函数入口。 [纯循环示例](../../tests/fixtures/language/verified-loop-countdown.lym)
 
 该纯循环入口当前覆盖普通落尾回边和自然退出。循环体的提前转移、给表达式分支外的局部槽赋值，以及显式 `#exits` 仍需接入。
 

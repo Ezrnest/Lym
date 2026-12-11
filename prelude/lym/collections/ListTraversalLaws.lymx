@@ -104,32 +104,6 @@ public theorem listGetOfDrop<A: Type u>(xs: List<A>, index: Nat, head: A, tail: 
     @exact(listAtUnique(xs, index, listGet(xs, index, valid), head, listGetAt(xs, index, valid), at))
 }
 
-private theorem listWithIndexFromAt<A: Type u>(xs: List<A>):
-    (start: Nat) -> (index: Nat) -> (value: A) -> listAtValue(xs, index, value) ->
-    listAtValue.{u}<Pair.{1, u + 1}<Size, A>>(listWithIndexFrom(xs, start), index, Pair.{1, u + 1}<Size, A>(Size(plus(start, index)), value)) by proof {
-    @induct(xs) {
-        case List.nil => { @intro(start) @intro(index) @intro(value) @intro(impossible) when (impossible) {} }
-        case List.cons(head, tail) with ih => {
-            @intro(start) @intro(index) when (index) {
-                case Zero => { @intro(value) @intro(same) @rewrite(plusZeroRight(start)) @rewrite(same) @exact(refl) }
-                case Succ(previous) => {
-                    @intro(value) @intro(at)
-                    @exact(transport.{1, 0}<Nat>(
-                        { position: Nat -> listAtValue.{u}<Pair.{1, u + 1}<Size, A>>(listWithIndexFrom(tail, Succ(start)), previous, Pair.{1, u + 1}<Size, A>(Size(position), value)) },
-                        Succ(plus(start, previous)), plus(start, Succ(previous)),
-                        eqSym(plus(start, Succ(previous)), Succ(plus(start, previous)), plusSuccRight(start, previous)),
-                        ih(Succ(start), previous, value, at)))
-                }
-            }
-        }
-    }
-}
-
-public theorem listToIndexedListAt<A: Type u>(xs: List<A>, index: Nat, value: A, at: listAtValue(xs, index, value)):
-    listAtValue.{u}<Pair.{1, u + 1}<Size, A>>(List.toIndexedList(xs), index, Pair.{1, u + 1}<Size, A>(Size(index), value)) by proof {
-    @exact(listWithIndexFromAt(xs, Zero, index, value, at))
-}
-
 public theorem listStoppedEmpty<A: Type u>(xs: List<A>, stopped: listIsNotEmpty(xs) == false): xs == List.nil<A> by proof {
     when (xs) {
         case List.nil => { @intro(done) @exact(refl) }

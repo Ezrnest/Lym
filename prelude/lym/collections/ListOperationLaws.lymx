@@ -2,9 +2,6 @@ package lym.collections
 
 import lym.core.*
 import lym.logic.*
-import lym.logic.bool.*
-import lym.math.nat.*
-import lym.math.nat.order.*
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
 
@@ -16,65 +13,6 @@ public theorem listMapAppend<A: Type u, B: Type v>(xs: List<A>, ys: List<A>, tra
         case List.nil => @exact(refl)
         case List.cons(head, tail) with ih => { @rewrite(ih) @exact(refl) }
     }
-}
-
-public theorem listFoldAppend<A: Type u, B: Type v>(xs: List<A>):
-    (ys: List<A>) -> (initial: B) -> (step: B -> A -> B) ->
-    List.fold(listAppend(xs, ys), initial, step) == List.fold(ys, List.fold(xs, initial, step), step) by proof {
-    @induct(xs) {
-        case List.nil => { @intro(ys) @intro(initial) @intro(step) @exact(refl) }
-        case List.cons(head, tail) with ih => {
-            @intro(ys) @intro(initial) @intro(step)
-            @exact(ih(ys, step(initial, head), step))
-        }
-    }
-}
-
-public theorem listCountAppend<A: Type u>(xs: List<A>, ys: List<A>, predicate: A -> Bool):
-    List.count(listAppend(xs, ys), predicate) == plus(List.count(xs, predicate), List.count(ys, predicate)) by proof {
-    @induct(xs) {
-        case List.nil => @exact(refl)
-        case List.cons(head, tail) with ih => {
-            when (boolCases(predicate(head))) {
-                case Or.inl(accepted) => { @rewrite(accepted) @rewrite(ih) @exact(refl) }
-                case Or.inr(rejected) => { @rewrite(rejected) @exact(ih) }
-            }
-        }
-    }
-}
-
-public theorem listTakeSuccAt<A: Type u>(xs: List<A>):
-    (index: Nat) -> (valid: listInBounds(xs, index)) ->
-    listTake(xs, Succ(index)) == listAppend(listTake(xs, index), List.cons<A>(listGet(xs, index, valid), List.nil<A>)) by proof {
-    @induct(xs) {
-        case List.nil => { @intro(index) @intro(impossible) when (impossible) {} }
-        case List.cons(head, tail) with ih => {
-            @intro(index) when (index) {
-                case Zero => { @intro(valid) @rewrite(listTakeZero(tail)) @rewrite(listTakeZero(List.cons<A>(head, tail))) @exact(refl) }
-                case Succ(previous) => { @intro(valid) @rewrite(ih(previous, valid)) @exact(refl) }
-            }
-        }
-    }
-}
-
-public theorem listCountSnoc<A: Type u>(xs: List<A>, item: A, predicate: A -> Bool):
-    List.count(listAppend(xs, List.cons<A>(item, List.nil<A>)), predicate) ==
-        when (predicate(item)) { case true => Succ(List.count(xs, predicate)); case false => List.count(xs, predicate) } by proof {
-    @rewrite(listCountAppend(xs, List.cons<A>(item, List.nil<A>), predicate))
-    when (boolCases(predicate(item))) {
-        case Or.inl(accepted) => { @rewrite(accepted) @rewrite(plusSuccRight(List.count(xs, predicate), Zero)) @rewrite(plusZeroRight(List.count(xs, predicate))) @exact(refl) }
-        case Or.inr(rejected) => { @rewrite(rejected) @exact(plusZeroRight(List.count(xs, predicate))) }
-    }
-}
-
-public theorem listCountTakeSucc<A: Type u>(xs: List<A>, index: Nat, valid: listInBounds(xs, index), predicate: A -> Bool):
-    List.count(listTake(xs, Succ(index)), predicate) ==
-        when (predicate(listGet(xs, index, valid))) {
-            case true => Succ(List.count(listTake(xs, index), predicate))
-            case false => List.count(listTake(xs, index), predicate)
-        } by proof {
-    @rewrite(listTakeSuccAt(xs, index, valid))
-    @exact(listCountSnoc(listTake(xs, index), listGet(xs, index, valid), predicate))
 }
 
 public theorem listMapAt<A: Type u, B: Type v>(xs: List<A>, transform: A -> B):

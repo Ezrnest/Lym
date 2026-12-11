@@ -10,7 +10,7 @@
 
 ## 泛型折叠
 
-`lym.math.algebra.fold` 的 `monoidFold(ctx, xs)` 用 `ctx.identity` 和 `ctx.parent.op` 调用通用 `List.fold`。
+`lym.math.algebra.fold` 的 `monoidFold(ctx, xs)` 用 `ctx.identity` 和 `ctx.parent.op` 调用 `lym.collections.list` 的 `List.fold`。
 `monoidFoldFrom` 对列表归纳，利用左右单位律与父记录的结合律，证明以任意 `initial` 开始的折叠
 等于 `ctx.parent.op(initial, monoidFold(ctx, xs))`。`monoidFoldAppend` 再用 `listFoldAppend` 证明对连接列表
 折叠等于先折叠两个列表、再用同一父运算组合结果。

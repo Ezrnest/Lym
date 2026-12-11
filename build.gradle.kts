@@ -65,7 +65,7 @@ tasks.register<Exec>("measureColdPrelude") {
 }
 
 val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
-    description = "Verifies installed Prelude evidence and independent JVM library and LymStdlib clients."
+    description = "Verifies installed Prelude evidence, independent JVM clients, and extension loading."
     group = "verification"
     dependsOn(":toolchain:installDist", ":toolchain:installJvmDist", ":runtime-jvm:installDist")
     val runtime = project(":runtime-jvm").layout.buildDirectory.dir("install/lym").get().asFile
@@ -76,20 +76,11 @@ val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     val sourceManifests = project(":toolchain").layout.projectDirectory.dir("src/main/resources/META-INF")
     val preludeManifest = sourceManifests.file("lym-prelude-sources")
     val optInManifest = sourceManifests.file("lym-opt-in-sources")
-    val stdlibSourceRelease = providers.environmentVariable("LYM_STDLIB_SOURCE_RELEASE").orElse("")
     inputs.file(verifier)
-    inputs.file(layout.projectDirectory.file("tools/lym-stdlib-release-inputs.json"))
     inputs.file(toolchainManifest)
     inputs.file(distributionLicense)
     inputs.files(preludeSourceRoot.asFileTree.matching {
         include { it.isDirectory || it.name.endsWith(".lym", ignoreCase = true) || it.name.endsWith(".lymx", ignoreCase = true) }
-    })
-    inputs.file(layout.projectDirectory.file("examples/math/loop-gcd/euclidtarget/Euclid.lym"))
-    inputs.property("stdlibSourceRelease", stdlibSourceRelease)
-    inputs.files(stdlibSourceRelease.map { root ->
-        if (root.isEmpty()) files() else fileTree(root) {
-            include("lym-stdlib.properties", "stdlib/**", "examples/**")
-        }
     })
     for (manifest in listOf(preludeManifest, optInManifest)) {
         inputs.file(manifest)
@@ -99,7 +90,6 @@ val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     inputs.dir(runtime)
     inputs.property("javaRuntime", previewJava.map { it.metadata.javaRuntimeVersion })
     outputs.file(report)
-    environment("LYM_STDLIB_SOURCE_RELEASE", stdlibSourceRelease.get())
     environment("JAVA_HOME", previewJava.get().metadata.installationPath.asFile)
     environment("JAVA_OPTS", "-Xmx512m")
     commandLine(if (launcherSuffix.isEmpty()) "python3" else "python", verifier.asFile, installedChecker,

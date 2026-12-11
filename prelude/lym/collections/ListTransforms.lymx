@@ -1,74 +1,15 @@
 package lym.collections
 
 import lym.core.*
-import lym.logic.*
-import lym.logic.bool.*
-import lym.math.nat.*
-import lym.math.nat.order.*
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
 
-universe u, v, w
+universe u, v
 
 public fun <A: Type u, B: Type v> List<A>.map(transform: A -> B): List<B> #transparent = when (this) {
     case List.nil => List.nil<B>
     case List.cons(head, tail) => List.cons<B>(transform(head), List.map(tail, transform))
 }
-
-public fun <A: Type u> List<A>.any(predicate: A -> Bool): Bool #transparent = when (this) {
-    case List.nil => false
-    case List.cons(head, tail) => when (predicate(head)) {
-        case true => true
-        case false => List.any(tail, predicate)
-    }
-}
-
-public fun <A: Type u> List<A>.all(predicate: A -> Bool): Bool #transparent = when (this) {
-    case List.nil => true
-    case List.cons(head, tail) => when (predicate(head)) {
-        case true => List.all(tail, predicate)
-        case false => false
-    }
-}
-
-public theorem listAnyConsBool<A: Type u>(head: A, tail: List<A>, predicate: A -> Bool):
-    List.any(List.cons<A>(head, tail), predicate) == boolOr(predicate(head), List.any(tail, predicate)) by proof {
-    @exact(boolOrBranchEquation(predicate(head), List.any(tail, predicate)))
-}
-
-public theorem listAllConsBool<A: Type u>(head: A, tail: List<A>, predicate: A -> Bool):
-    List.all(List.cons<A>(head, tail), predicate) == boolAnd(predicate(head), List.all(tail, predicate)) by proof {
-    @exact(boolAndBranchEquation(predicate(head), List.all(tail, predicate)))
-}
-
-public fun <A: Type u> List<A>.contains(value: A, context equal: A -> A -> Bool): Bool #transparent =
-    List.any(this, { item: A -> equal(item, value) })
-
-public fun <A: Type u> List<A>.count(predicate: A -> Bool): Nat #transparent = when (this) {
-    case List.nil => Zero
-    case List.cons(head, tail) => when (predicate(head)) {
-        case true => Succ(List.count<A>(tail, predicate))
-        case false => List.count<A>(tail, predicate)
-    }
-}
-
-public fun <A: Type u, B: Type v> List<A>.fold(initial: B, step: B -> A -> B): B #transparent = when (this) {
-    case List.nil => initial
-    case List.cons(head, tail) => List.fold(tail, step(initial, head), step)
-}
-
-internal fun <A: Type u> listWithIndexFrom(xs: List<A>, start: Nat): List.{u}<Pair.{1, u + 1}<Size, A>> #transparent = when (xs) {
-    case List.nil => List.nil.{u}<Pair.{1, u + 1}<Size, A>>
-    case List.cons(head, tail) => List.cons.{u}<Pair.{1, u + 1}<Size, A>>(Pair.{1, u + 1}<Size, A>(Size(start), head), listWithIndexFrom(tail, Succ(start)))
-}
-
-public fun <A: Type u> List<A>.toIndexedList(): List.{u}<Pair.{1, u + 1}<Size, A>> #transparent = listWithIndexFrom(this, Zero)
-
-public theorem listMapNil<A: Type u, B: Type v>(transform: A -> B):
-    List.map(List.nil<A>, transform) == List.nil<B> by proof { @exact(refl) }
-
-public theorem listMapCons<A: Type u, B: Type v>(head: A, tail: List<A>, transform: A -> B):
-    List.map(List.cons<A>(head, tail), transform) == List.cons<B>(transform(head), List.map(tail, transform)) by proof { @exact(refl) }
 
 public theorem listMapSize<A: Type u, B: Type v>(xs: List<A>, transform: A -> B):
     listSize(List.map(xs, transform)) == listSize(xs) by proof {
@@ -76,43 +17,4 @@ public theorem listMapSize<A: Type u, B: Type v>(xs: List<A>, transform: A -> B)
         case List.nil => @exact(refl)
         case List.cons(head, tail) with ih => { @rewrite(ih) @exact(refl) }
     }
-}
-
-public theorem listMapIdentity<A: Type u>(xs: List<A>): List.map(xs, { item: A -> item }) == xs by proof {
-    @induct(xs) {
-        case List.nil => @exact(refl)
-        case List.cons(head, tail) with ih => { @rewrite(ih) @exact(refl) }
-    }
-}
-
-public theorem listMapCompose<A: Type u, B: Type v, C: Type w>(xs: List<A>, first: A -> B, second: B -> C):
-    List.map(List.map(xs, first), second) == List.map(xs, { item: A -> second(first(item)) }) by proof {
-    @induct(xs) {
-        case List.nil => @exact(refl)
-        case List.cons(head, tail) with ih => { @rewrite(ih) @exact(refl) }
-    }
-}
-
-public theorem listAnyNil<A: Type u>(predicate: A -> Bool): List.any(List.nil<A>, predicate) == false by proof { @exact(refl) }
-
-public theorem listAllEmpty<A: Type u>(predicate: A -> Bool): List.all(List.nil<A>, predicate) == true by proof { @exact(refl) }
-
-public theorem listCountNil<A: Type u>(predicate: A -> Bool): List.count(List.nil<A>, predicate) == Zero by proof { @exact(refl) }
-
-public theorem listFoldNil<A: Type u, B: Type v>(initial: B, step: B -> A -> B):
-    List.fold(List.nil<A>, initial, step) == initial by proof { @exact(refl) }
-
-public theorem listFoldCons<A: Type u, B: Type v>(head: A, tail: List<A>, initial: B, step: B -> A -> B):
-    List.fold(List.cons<A>(head, tail), initial, step) == List.fold(tail, step(initial, head), step) by proof { @exact(refl) }
-
-private theorem listWithIndexFromSize<A: Type u>(xs: List<A>):
-    (start: Nat) -> listSize(listWithIndexFrom(xs, start)) == listSize(xs) by proof {
-    @induct(xs) {
-        case List.nil => { @intro(start) @exact(refl) }
-        case List.cons(head, tail) with ih => { @intro(start) @rewrite(ih(Succ(start))) @exact(refl) }
-    }
-}
-
-public theorem listToIndexedListSize<A: Type u>(xs: List<A>): listSize(List.toIndexedList(xs)) == listSize(xs) by proof {
-    @exact(listWithIndexFromSize(xs, Zero))
 }

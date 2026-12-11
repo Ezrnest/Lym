@@ -80,9 +80,9 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 
 v0.1.0 随附 `listTraversalSpec`、`indexedListTraversalSpec` 和 `sizeRangeTraversalSpec`，自定义视图可以引用这些规格。`List.traversal()`、`List.withIndex()` 和 `String.traversal()` 返回 `TraversalWithLaws`。列表的有限性证据使用实际剩余列表的长度。String 在建立游标时取得 UTF-16 码元列表，此后逐次读取尾部。 [集合遍历规格](../../prelude/lym/program/iteration/CollectionSpecs.lymx) · [列表与文本实现](../../prelude/lym/program/iteration/ListTraversal.lymx) · [类型化 SizeRange](../../prelude/lym/program/iteration/SizeRange.lymx)
 
-`.indices` 返回 `SizeRange`。逐项上界和 `listBoundsOfSize` 或 `textBoundsOfLength` 一起证明索引调用的前提。选择导入 `.indices` 为 `.validIndices` 也使用同一规格。
+`.indices` 返回 `SizeRange`。逐项上界与 `listBoundsOfSize` 一起证明列表索引调用的前提。文本索引可用 LymStdlib 的 `lym.text.laws.textBoundsOfLength`。选择导入 `.indices` 为 `.validIndices` 也使用同一规格。
 
-列表按下标读取需要沿链表前进。需要顺序读取元素和编号时，用 `for ((index, item) in xs.withIndex())` 单趟前进，`break` 停止消费后续元素。`xs.toIndexedList()` 会构造完整的编号列表，适合后续需要保存或变换这些二元组的场景。
+列表按下标读取需要沿链表前进。需要顺序读取元素和编号时，用 `for ((index, item) in xs.withIndex())` 单趟前进，`break` 停止消费后续元素。LymStdlib 的 `lym.collections.list` 提供 `xs.toIndexedList()`，一次构造完整的编号列表。
 
 ```lym
 import lym.collections.List.get

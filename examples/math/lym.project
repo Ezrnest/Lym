@@ -1,4 +1,3 @@
 source src
-run euclid src/euclid/Euclid.lym main
 run odds src/oddsquares/OddSquares.lym main
 run horner src/horner/Horner.lym main

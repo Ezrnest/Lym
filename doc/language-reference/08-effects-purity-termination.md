@@ -47,7 +47,7 @@ mutual {
 }
 ```
 
-组内递归直接点名被调成员并传齐参数。纯函数的组内调用可使用显式结果数据表达错误，核心以 `度量 × 组大小 + 阶段` 作强归纳。有状态成员可以采用不同的参数和依赖结果类型；实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[纯递归下降](../../prelude/lym/math/nat/recursion/PhaseRank.lymx) · [有状态互递归](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym) · [两次实际子区间调用](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
+组内递归直接点名被调成员并传齐参数。纯函数的组内调用可使用显式结果数据表达错误，核心以 `度量 × 组大小 + 阶段` 作强归纳。有状态成员可以采用不同的参数和依赖结果类型；实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[良基递归](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [有状态互递归](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym) · [两次实际子区间调用](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
 
 受检虚槽使用具体的 `#nothrow` 实现和普通位置参数。槽可声明前提、读写范围和终止保证。`this.method(...)` 按实际接收者选择覆写，`super.method(...)` 选择词法父实现，两者使用同一接收者。经父视图调用时，调用方使用公开槽的保证。虚槽不接受 `#decreases`。 [父视图与方法派发](09-state-heap-snapshots.md#普通类的父视图)
 
@@ -75,7 +75,7 @@ mutual {
 
 普通 `.lym` 的 `#terminating` 函数可以在可证明终止的循环中读写对象。每个有状态被调函数都须提供已检查的终止保证。有限 `for` 可使用 `Traversal`、`TraversalWithLaws` 或 `SpecifiedTraversal`。例如，取项函数已检查为全函数的迭代器可以用 `take(k)` 构造最多交付 `k` 项的有限遍历。
 
-对 `for (i in xs.indices)` 中依赖堆的更新，一轮从上一轮产生的真实堆开始。空数组只执行循环前的计算。某轮写入再抛出时，外层处理器能看到这次写入；后面的元素不会执行。数组长度可由调用者在运行时给出，正常与异常出口都使用实际索引对应的回调。[逐轮执行与异常](../../prelude/lym/program/semantics/traversal/FoldRuns.lymx) · [带位置的有限遍历](../../prelude/lym/program/iteration/TraversalLaws.lymx)
+对 `for (i in xs.indices)` 中依赖堆的更新，一轮从上一轮产生的真实堆开始。空数组只执行循环前的计算。某轮写入再抛出时，外层处理器能看到这次写入；后面的元素不会执行。数组长度可由调用者在运行时给出，正常与异常出口都使用实际索引对应的回调。 [遍历执行测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt#L713) · [带位置的有限遍历](../../prelude/lym/program/iteration/TraversalLaws.lymx)
 
 ## 8.3 错误类型与调用
 
@@ -207,7 +207,7 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 ## 8.8 数组的槽位模型
 
-`arraySlotLens` 以 `Index<n>` 选择槽位。它以长度为 `n` 的不可变数组为内容，提供对该槽位的读取、更新和写后读取证明。`arraySlotOutsideWriteRangePreserved` 证明写入半开区间内的下标时，区间外的槽位保持原值。 [槽位投影](../../prelude/lym/program/array/Slots.lymx) · [共同计算的回调证明](../../prelude/lym/program/semantics/IndexedWorker.lymx)
+LymStdlib 的 `lym.program.array` 提供 `arraySlotLens`，以 `Index<n>` 选择不可变数组的槽位，并提供读取、更新和写后读取证明。`arraySlotOutsideWriteRangePreserved` 证明写入半开区间内的下标时，区间外的槽位保持原值。 [共同计算的回调证明](../../prelude/lym/program/semantics/IndexedWorker.lymx)
 
 ## 8.9 非逃逸契约
 

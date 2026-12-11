@@ -1,3 +1,0 @@
-source .
-dependency stdlib LymStdlib "0.1.0"
-run euclid euclidtarget/Euclid.lym main

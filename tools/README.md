@@ -14,16 +14,9 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。它在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
 
-未设置 `LYM_STDLIB_SOURCE_RELEASE` 时，任务使用 `0.1.0-fixture` 检验扩展发布、版本选择和跨库调用。正式验收核对 [LymStdlib 0.1.0 输入记录](lym-stdlib-release-inputs.json)中的各文件 SHA-256。相邻源码树的验收输入逐文件相符时，可以直接使用它。
+扩展加载使用随测试创建的 `0.1.0-fixture`。验收核对版本选择、签发接口、独立客户和配套 JVM 实现，并检查错误版本、接口摘要、JVM 摘要及不匹配的 JVM 归档。LymStdlib 的实际算法和定理由库仓库验收。
 
-```sh
-stdlib_release=$(cd ../LymStdlib && pwd) &&
-  LYM_STDLIB_SOURCE_RELEASE="$stdlib_release" ./gradlew checkInstalledToolchain
-```
-
-完整发行检查也使用同一个 `LYM_STDLIB_SOURCE_RELEASE` 运行 `releaseCheck`。验收核对清单、提供方和原版 `separate-power` 的文件摘要，签发幂与数论的薄接口和 JVM 库，再移除发布目录及其源码。两个客户使用独立的状态目录，报告须选中同一薄接口文件与模块接口身份。独立运行器核对 `32` 和 `[21, 21, 21, 0, 1]`。身份反例分别检查版本、薄接口摘要、JVM 文件摘要，以及同样导出 `natPow` 但对应另一份接口的有效 JVM 库。 [纯循环版 gcd](../examples/math/loop-gcd/euclidtarget/Euclid.lym)
-
-`build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。验收真实库时，确认 `installedLymStdlib.sourceKind` 为 `release`，版本、源码提交及输入摘要与固定记录一致，并核对 `check`、`euclid.check`、`publishedDescriptor` 和 `rejections`。完整 LymStdlib 仍由其发布者按实际版本验收。 [验收固定的扩展库输入](lym-stdlib-release-inputs.json)
+`build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。
 
 ## 文档和示例
 

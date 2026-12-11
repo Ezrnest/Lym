@@ -73,10 +73,8 @@ lym/math/nat/order/Strict.lymx
 lym/math/nat/order/Subtraction.lymx
 lym/math/nat/divrem/Basic.lymx
 lym/math/nat/divrem/Bounds.lymx
-lym/math/nat/divrem/DivisionLaws.lymx
 lym/math/nat/recursion/Accessibility.lymx
 lym/math/nat/recursion/Basic.lymx
-lym/math/nat/recursion/PhaseRank.lymx
 lym/math/int/Basic.lymx
 lym/math/int/Arithmetic.lymx
 lym/math/int/Division.lymx
@@ -102,9 +100,6 @@ lym/collections/array/index/Equality.lymx
 lym/text/CodeUnit.lymx
 lym/text/Basic.lymx
 lym/text/Methods.lymx
-lym/text/Empty.lymx
-lym/text/Slice.lymx
-lym/program/files/Basic.lymx
 lym/program/identity/Handles.lymx
 lym/program/heap/AllocationTypes.lymx
 lym/program/heap/ObjectLineage.lymx
@@ -124,7 +119,6 @@ lym/program/heap/ObjectAccess.lymx
 lym/program/heap/ObjectFieldFrames.lymx
 lym/program/heap/ObjectFieldLocationGrowth.lymx
 lym/program/heap/ObjectFieldRangeSeparation.lymx
-lym/program/array/Slots.lymx
 lym/program/heap/registry/FieldSelection.lymx
 lym/program/heap/SeparatedObjectFieldLayout.lymx
 lym/program/heap/ObjectProductFields.lymx
@@ -132,8 +126,6 @@ lym/program/heap/ObjectProductLensLaws.lymx
 lym/program/heap/RegisteredObjectMemberLaws.lymx
 lym/program/heap/ObjectProductMemberLayout.lymx
 lym/core/RuntimeException.lymx
-lym/program/MonadOps.lymx
-lym/program/Require.lym
 lym/program/exception/Basic.lymx
 lym/program/heap/ObjectComputation.lymx
 lym/program/heap/ExceptionPayload.lymx
@@ -346,5 +338,3 @@ lym/program/semantics/callable/ReturnedCall.lymx
 lym/program/semantics/callable/ScopedClosure.lymx
 lym/program/semantics/callable/ScopedEntryAccess.lymx
 lym/program/semantics/loop/WitnessRanking.lymx
-lym/program/semantics/observation/ObservedFieldReturn.lymx
-lym/program/semantics/traversal/FoldRuns.lymx

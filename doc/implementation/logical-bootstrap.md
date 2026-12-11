@@ -57,11 +57,11 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance prelude --sourc
 
 构造性 Prelude 包含 `Fact`、`Nonempty`、命题等价与反置的证明，以及从给定 `Decidable` 构造结果的定义与定理。`dec_em` 使用调用者传入的判定。`Exists` 和 `Nonempty` 的主构造器可以照常调用，见证只能通过该族允许的命题消去使用。 [Kernel 消去与投影规则](../kernel-rule-spec.md)
 
-随附 Prelude 原样纳入 `UInt8`、文本空值与切片定理、文件读写结果类型。`UInt8` 使用带范围证明的普通数据定义。文本定理沿用 UTF-16 码元索引，文件结果类型由普通归纳声明提供。 [定向重放与签发](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt)
+`UInt8` 使用带范围证明的普通数据定义，文本原语沿用 UTF-16 码元索引。LymStdlib 的 `lym.text.laws` 提供判空与切片定理，`lym.program.files` 提供文件读写结果类型。 [定向重放与签发](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt)
 
-随附 Prelude 原样签发 `MonadOps`、带异常类别计数的 `ExceptionCallbackResult` 及其结果投影。逻辑代码可用 `interpretNoThrow` 将公开无异常计算嵌入另一异常载体，也可用 `SupportedNative` 中的关系和界限引理描述实际回调结果。这些库声明沿用普通类型检查与证明签发。 [多态运算记录](../../prelude/lym/program/MonadOps.lymx) · [异常回调结果](../../prelude/lym/program/exception/Basic.lymx) · [计算嵌入](../../prelude/lym/program/linking/ExceptionCarriers.lymx) · [回调关系与界限](../../prelude/lym/program/semantics/callable/SupportedNative.lymx)
+Prelude 提供带异常类别计数的 `ExceptionCallbackResult` 及其结果投影。逻辑代码可用 `interpretNoThrow` 将公开无异常计算嵌入另一异常载体，也可用 `SupportedNative` 中的关系和界限引理描述实际回调结果。 [异常回调结果](../../prelude/lym/program/exception/Basic.lymx) · [计算嵌入](../../prelude/lym/program/linking/ExceptionCarriers.lymx) · [回调关系与界限](../../prelude/lym/program/semantics/callable/SupportedNative.lymx)
 
-自然数阶段秩源码已进入同一 Prelude 模块，输入下降和同输入阶段下降定理均可重放。良基递归的原始定义也已签发，位于 `Type` 的 `ghost` 可访问性见证按受检的实际索引规则擦除。 [阶段秩定理](../../prelude/lym/math/nat/recursion/PhaseRank.lymx) · [良基递归定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [擦除规则](#单索引递归的擦除)
+良基递归的 `ghost` 可访问性见证位于 `Type`，按受检的实际索引规则擦除。 [良基递归定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [擦除规则](#单索引递归的擦除)
 
 随附 Prelude 原样签发证明计划及其组合函数、结构化工作体条件和带调用守卫的递归组定理。`checkedStructuralWorker` 和 `guardedGroupWlp` 可重放，公理摘要为空。源码策略调用将使用这份受检计划定义。 [证明计划](../../prelude/lym/proof/plan/Basic.lymx) · [结构化条件](../../prelude/lym/program/semantics/WorkerConditions.lymx) · [递归组定理](../../prelude/lym/program/semantics/GuardedCalls.lymx)
 
@@ -71,7 +71,7 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance prelude --sourc
 
 `resultSuccess` 的错误分支从实际结果的安全证明导出 `False`。对应核验确认空消去使用受检空归纳族及其实际主体。运行特化判定主体为可擦除的 `Prop` 证明后，只保留结果布局，在 MIR 中记录不可达表达式。已饱和的显式消去器在前缀实参也可擦除时共用这一规则。JVM 若到达该表达式，会产生宿主断言失败。空数据族的运行主体需要独立保留求值。 [运行准入](../../src/semantics/src/main/kotlin/lymc/installation/PureExecutionEntry.kt) · [MIR 核验](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedMir.kt)
 
-随附 Prelude 原样纳入 `ListTransforms`、`ListOperationLaws` 和 `ListTraversalLaws`。逻辑、纯函数与效果程序的受检源码签名都记录 `context` 参数的位置，公开接口和本机构建快照保留这一信息。省略实参时，定型按所需类型从最近的适用词法层选择实际值。同层优先精确匹配，定义相等的值合并。由此得到的 `List.contains` 比较器沿现有参数顺序传给运行时。具名效果调用、递归组调用和方法调用沿用同一词法选择规则。源码写出的实参按源码顺序求值，随后与已选上下文实参一同按签名顺序用于所选调用和它的前提。绑定方法沿用原接收者。 [重载定型](daily-elaboration.md#集合与接收者)
+逻辑、纯函数与效果程序的受检源码签名都记录 `context` 参数的位置，公开接口和本机构建快照保留这一信息。省略实参时，定型按所需类型从最近的适用词法层选择实际值。同层优先精确匹配，定义相等的值合并。LymStdlib 中 `lym.collections.list` 的 `List.contains` 以此选择比较器。具名效果调用、递归组调用和方法调用沿用同一词法选择规则。源码写出的实参按源码顺序求值，随后与已选上下文实参一同按签名顺序用于所选调用和它的前提。绑定方法沿用原接收者。 [重载定型](daily-elaboration.md#集合与接收者)
 
 `withContext` 的普通值条目从左到右在块入口各求值一次。别名及上下文候选在后续条目和块体可见，属于同一个词法层。纯函数和逻辑定义使用已有的 `Let`。效果程序通过现有的顺序求值与续体，将实际回复绑定到块的词法作用域。上下文字段投影、实例构造、用户定义的受控转换及目标类型尚未确定时的候选驱动推断仍待接入。 [列表操作](../../prelude/lym/collections/ListTransforms.lymx) · [词法选择](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt)
 
