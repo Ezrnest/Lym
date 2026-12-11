@@ -1,0 +1,8 @@
+package lym.core
+
+universe u
+
+public inductive class Option<A: Type u>: Type u {
+    case none: Option<A>
+    case some(value: A): Option<A>
+}

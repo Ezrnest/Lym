@@ -1,0 +1,80 @@
+package lym.program.semantics.array
+
+import lym.core.*
+import lym.logic.Exists
+import lym.logic.Or
+import lym.logic.Not
+import lym.math.nat.order.natLe
+import lym.math.nat.order.natLeTransitive
+import lym.math.nat.order.natLeSuccIrreflexive
+import lym.program.computation.PlaceAddress
+
+universe u
+
+// A mutable receiver selection grants an address only through a field position in the entry heap.
+public ghost fun <S: Type,W: Sort u> includeSelectedGrant(at: W -> PlaceAddress<S> -> Prop,
+    rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>): Prop #transparent =
+    Or<Exists<W,{ w: W -> at(w,requested) }>,rest(requested)>
+
+public theorem selectedGrantHere<S: Type,W: Sort u>(at: W -> PlaceAddress<S> -> Prop,rest: PlaceAddress<S> -> Prop,
+    requested: PlaceAddress<S>,w: W,held: at(w,requested)): includeSelectedGrant(at,rest,requested) by proof {
+    @exact(Or.inl<Exists<W,{ v: W -> at(v,requested) }>,rest(requested)>(Exists<W,{ v: W -> at(v,requested) }>(w,held)))
+}
+
+public theorem selectedGrantThere<S: Type,W: Sort u>(at: W -> PlaceAddress<S> -> Prop,rest: PlaceAddress<S> -> Prop,
+    requested: PlaceAddress<S>,held: rest(requested)): includeSelectedGrant(at,rest,requested) by proof {
+    @exact(Or.inr<Exists<W,{ v: W -> at(v,requested) }>,rest(requested)>(held))
+}
+
+// Both bounds and the parent address are frozen by the caller before any request.
+public inductive class InsideFrozenSlots<S: Type,parent: PlaceAddress<S>,lo: Nat,hi: Nat,address: PlaceAddress<S>>: Prop {
+    case at(i: Nat,lower: natLe(lo,i),upper: natLe(Nat.Succ(i),hi)): InsideFrozenSlots<S,parent,lo,hi,PlaceAddress.slot<S>(parent,i)>
+}
+
+public ghost fun <S: Type> includeFrozenSlots(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
+    address: PlaceAddress<S>): Prop #transparent = Or<InsideFrozenSlots<S,parent,lo,hi,address>,rest(address)>
+
+public theorem frozenSlotsHere<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
+    i: Nat,lower: natLe(lo,i),upper: natLe(Nat.Succ(i),hi)):
+    includeFrozenSlots(parent,lo,hi,rest,PlaceAddress.slot<S>(parent,i)) by proof {
+    @exact(Or.inl<InsideFrozenSlots<S,parent,lo,hi,PlaceAddress.slot<S>(parent,i)>,rest(PlaceAddress.slot<S>(parent,i))>(
+        InsideFrozenSlots.at<S,parent,lo,hi>(i,lower,upper)))
+}
+
+public theorem frozenSlotsThere<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
+    address: PlaceAddress<S>,remaining: rest(address)): includeFrozenSlots(parent,lo,hi,rest,address) by proof {
+    @exact(Or.inr<InsideFrozenSlots<S,parent,lo,hi,address>,rest(address)>(remaining))
+}
+
+public theorem extendFrozenSlots<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
+    target: PlaceAddress<S> -> Prop,part: (i: Nat) -> natLe(lo,i) -> natLe(Nat.Succ(i),hi) -> target(PlaceAddress.slot<S>(parent,i)),
+    later: (address: PlaceAddress<S>) -> rest(address) -> target(address)):
+    (address: PlaceAddress<S>) -> includeFrozenSlots(parent,lo,hi,rest,address) -> target(address) by proof {
+    @intro(address) @intro(within)
+    when (within) {
+        case Or.inl(inside) => when (inside) { case InsideFrozenSlots.at(i,lower,upper) => @exact(part(i,lower,upper)) }
+        case Or.inr(other) => @exact(later(address,other))
+    }
+}
+
+
+// Exclusion is quantified over every address permitted by the declared interval.
+public type OutsideSlotInterval(lo: Nat,hi: Nat,watched: Nat) =
+    (i: Nat) -> natLe(lo,i) -> natLe(Nat.Succ(i),hi) -> Not<i == watched>
+
+public theorem watchedBeforeSlots(lo: Nat,hi: Nat,j: Nat,before: natLe(Nat.Succ(j),lo)): OutsideSlotInterval(lo,hi,j) by proof {
+    @intro(i) @intro(low) @intro(high) @intro(same)
+    @exact(natLeSuccIrreflexive(j)(subst({ x: Nat -> natLe(Nat.Succ(j),x) },i,j,same,natLeTransitive(Nat.Succ(j))(lo,i,before,low))))
+}
+
+public theorem watchedAfterSlots(lo: Nat,hi: Nat,j: Nat,after: natLe(hi,j)): OutsideSlotInterval(lo,hi,j) by proof {
+    @intro(i) @intro(low) @intro(high) @intro(same)
+    @exact(natLeSuccIrreflexive(j)(subst({ x: Nat -> natLe(Nat.Succ(x),j) },i,j,same,natLeTransitive(Nat.Succ(i))(hi,j,high,after))))
+}
+
+public theorem outsideSubinterval(lo: Nat,hi: Nat,innerLo: Nat,innerHi: Nat,j: Nat,
+    outside: OutsideSlotInterval(lo,hi,j),left: natLe(lo,innerLo),right: natLe(innerHi,hi)):
+    OutsideSlotInterval(innerLo,innerHi,j) by proof {
+    @intro(i) @intro(low) @intro(high)
+    @exact(outside(i,natLeTransitive(lo)(innerLo,i,left,low),natLeTransitive(Nat.Succ(i))(innerHi,hi,high,right)))
+}

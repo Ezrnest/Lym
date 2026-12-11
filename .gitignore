@@ -1,0 +1,6 @@
+.gradle/
+build/
+.idea/
+.kotlin/
+__pycache__/
+.DS_Store

@@ -1,0 +1,146 @@
+package lym.program.semantics.array
+
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.Decidable
+import lym.logic.Exists
+import lym.logic.Not
+import lym.math.nat.compare.natDecidableEq
+import lym.collections.array.index.indexEqOfValue
+import lym.program.heap.StoreLens
+import lym.program.heap.arrayBodySlotLens
+import lym.program.heap.ObjectArrayBody
+import lym.program.identity.Ref
+import lym.program.places.Projection
+import lym.program.semantics.*
+
+universe h
+
+private theorem sameTypedRef<S: Type,W: Type h>(r: Ref<S,W>,t: Ref<S,W>):
+    r.id == t.id -> r == t by proof {
+    @destruct(r,Ref(left))
+    @destruct(t,Ref(right))
+    @intro(same)
+    @exact(congrArg({ id: Nat -> Ref<S,W>(id) },left,right,same))
+}
+
+private theorem equalReceiverIndexedWrite<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,
+    r: Ref<S,W>,t: Ref<S,W>,backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,i: Index<n>,j: Index<n>,v: A,saved: A>(
+    equal: r == t):
+    (wp: RefAt<S,W,b.world,t>) -> (rp: RefAt<S,W,b.world,r>) ->
+    readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved ->
+    Not<i.value.toNat == j.value.toNat> ->
+    readPart<S,W,A,putPart<S,W,A,b,t>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    when (equal) { case Eq.refl(ref) => {
+        @intro(wp) @intro(rp) @intro(was) @intro(apart)
+        @exact(keepReadAcrossIndexedUpdate<S,W,B,A,n,b,ref>(backing,ops,wp,rp,i,j,v,saved,was,apart))
+    } }
+}
+
+// A different index survives even when the two parameters may designate the same array.
+public theorem keepReadAcrossAliasedIndexedUpdate<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,
+    r: Ref<S,W>,t: Ref<S,W>>(backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,
+    wp: RefAt<S,W,b.world,t>,rp: RefAt<S,W,b.world,r>,i: Index<n>,j: Index<n>,v: A,saved: A,
+    was: readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved,
+    apart: Not<i.value.toNat == j.value.toNat>):
+    readPart<S,W,A,putPart<S,W,A,b,t>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    when (natDecidableEq(r.id,t.id)) {
+        case Decidable.isTrue(same) =>
+            @exact(equalReceiverIndexedWrite<S,W,B,A,n,b,r,t,backing,ops,i,j,v,saved>(sameTypedRef(r,t)(same))(
+                wp,rp,was,apart))
+        case Decidable.isFalse(distinct) =>
+            @exact(keepReadAcrossUpdate<S,W,A,W,A,b,r,t>(Projection.indexed<W,B,A,n>(backing,ops,j),rp,
+                Projection.indexed<W,B,A,n>(backing,ops,i),wp,v,saved,was,distinct))
+    }
+}
+
+// If the indices coincide, an indexed store establishes the same fact at any position witness.
+private theorem equalSlotAfterUpdate<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>,
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,j: Index<n>>(same: i == j,v: A):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == v by proof {
+    when (same) { case Eq.refl(k) => {
+        @rewrite(positionUnique(wp,rp))
+        @exact(readUpdatedPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,k),rp,v))
+    } }
+}
+
+private theorem keepReadWhenIndicesAgree<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,j: Index<n>,v: A,saved: A,
+    was: readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved,
+    agree: i == j -> v == saved):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    when (natDecidableEq(i.value.toNat,j.value.toNat)) {
+        case Decidable.isFalse(apart) =>
+            @exact(keepReadAcrossIndexedUpdate<S,W,B,A,n,b,r>(backing,ops,wp,rp,i,j,v,saved,was,apart))
+        case Decidable.isTrue(equal) => @exact({
+            val same = indexEqOfValue<n>(i,j)(equal)
+            val values = agree(same)
+            val after = putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v)
+            eqTrans(readPart<S,W,A,after,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp),v,saved,
+                equalSlotAfterUpdate<S,W,B,A,n,b,r,backing,ops,wp,rp,i,j>(same,v),values)
+        })
+    }
+}
+
+// This rule also covers self-assignment. Both candidate values were read in the very
+// same source heap. Equality of their indices therefore identifies the two replies.
+private theorem keepReadAcrossIndexedCopy<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,j: Index<n>,v: A,saved: A,
+    was: readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved,
+    source: Heap.{h}<S>,sp: RefAt<S,W,source.world,r>,
+    incoming: readPart<S,W,A,source,r>(Projection.indexed<W,B,A,n>(backing,ops,j),sp) == v,
+    original: readPart<S,W,A,source,r>(Projection.indexed<W,B,A,n>(backing,ops,i),sp) == saved):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    @exact(keepReadWhenIndicesAgree<S,W,B,A,n,b,r>(backing,ops,wp,rp,i,j,v,saved,was,{ same: i == j -> {
+        val read = { k: Index<n> -> readPart<S,W,A,source,r>(Projection.indexed<W,B,A,n>(backing,ops,k),sp) }
+        eqTrans(v,read(j),saved,eqSym(read(j),v,incoming),
+            eqTrans(read(j),read(i),saved,congrArg(read,j,i,eqSym(i,j,same)),original))
+    } }))
+}
+
+public theorem keepObservedAcrossIndexedCopy<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,j: Index<n>,v: A,saved: A,
+    was: readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved,
+    source: Heap.{h}<S>,incoming: partHolds(r,Projection.indexed<W,B,A,n>(backing,ops,j),v,source),
+    original: partHolds(r,Projection.indexed<W,B,A,n>(backing,ops,i),saved,source)):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    @destruct(incoming,Exists(at,observed))
+    @exact(keepReadAcrossIndexedCopy<S,W,B,A,n,b,r>(backing,ops,wp,rp,i,j,v,saved,was,source,at,observed,
+        partHoldsRead<S,W,A,r,Projection.indexed<W,B,A,n>(backing,ops,i),saved,source>(original,at)))
+}
+
+
+// Any slot that already has this value keeps it even if the writer selects that same slot.
+public theorem keepObservedAcrossSameValue<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,j: Index<n>,saved: A,
+    was: readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,saved),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    @exact(keepReadWhenIndicesAgree<S,W,B,A,n,b,r>(backing,ops,wp,rp,i,j,saved,saved,was,{ _: i == j -> eqRefl(saved) }))
+}
+
+// Transport the backing update when its written value is described by an equal value.
+public theorem advanceIndexedBacking<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,value: A,saved: B,item: A,was: readPart<S,W,B,b,r>(backing,rp) == saved,agrees: value == item):
+    readPart<S,W,B,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,value),r>(backing,rp)
+        == arrayBodySlotLens(ops,i).write(saved,item) by proof {
+    @exact({
+        val slot = arrayBodySlotLens(ops,i)
+        val after = putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,value)
+        eqTrans(readPart<S,W,B,after,r>(backing,rp),slot.write(saved,value),slot.write(saved,item),
+            advanceComposedProjection<S,W,B,A,b,r>(backing,slot,wp,rp,value,saved,was),
+            congrArg({ newValue: A -> slot.write(saved,newValue) },value,item,agrees))
+    })
+}

@@ -1,0 +1,58 @@
+package examples.verifiedComputedGuard
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public fun <A: Type u> readAt(xs: List<A>, index: Nat): A #total
+    #requires (valid) { listInBounds(xs, index) }
+    #ensures { listAtValue(xs, index, result) } by proof {
+        @exact(listGetAt(xs, index, valid))
+    }
+= listGet(xs, index, valid)
+
+// The Boolean branch supplies an equality; the library proves its logical meaning.
+public fun <A: Type u> readOr(xs: List<A>, index: Nat, fallback: A): A #total
+    #ensures { result == Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }) } by proof {
+        when (listIndexDecision(xs, index)) {
+            case Decidable.isTrue(valid) => {
+                @exact(eqSym(Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }), listGet(xs, index, valid),
+                    congrArg({ value: Option<A> -> Option.getOrElse(value, { _: Unit -> fallback }) },
+                        List.getOrNone(xs, Size(index)), Option.some<A>(listGet(xs, index, valid)), listGetOrNoneValid(xs, index, valid))))
+            }
+            case Decidable.isFalse(invalid) => {
+                @exact(eqSym(Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }), fallback,
+                    congrArg({ value: Option<A> -> Option.getOrElse(value, { _: Unit -> fallback }) },
+                        List.getOrNone(xs, Size(index)), Option.none<A>, listGetOrNoneInvalid(xs, index, invalid))))
+            }
+        }
+    }
+{
+    val decision: Decidable<listInBounds(xs, index)> = listIndexDecision(xs, index)
+    if (decide(decision)) {
+        check { listInBounds(xs, index) } by proof {
+            @have(accepted, decide(decision) == true) { @assumption() }
+            @destruct(decideTrueIff(listInBounds(xs, index), decision), And(forward, backward))
+            @exact(forward(accepted))
+        }
+        return readAt(xs, index)
+    }
+    check { Not<listInBounds(xs, index)> } by proof {
+        @have(rejected, decide(decision) == false) { @assumption() }
+        @destruct(decideFalseIff(listInBounds(xs, index), decision), And(forward, backward))
+        @exact(forward(rejected))
+    }
+    return fallback
+}
+
+public fun flags(): List<Bool> #total = List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>))
+
+public fun main(): Bool #total #ensures { result == false } = readOr(flags(), Succ(Zero), true)
+public fun first(): Bool #total #ensures { result == true } = readOr(flags(), Zero, false)
+public fun pastEnd(): Bool #total #ensures { result == true } = readOr(flags(), Succ(Succ(Zero)), true)
+public fun empty(): Bool #total #ensures { result == false } = readOr(List.nil<Bool>, Zero, false)

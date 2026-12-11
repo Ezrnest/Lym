@@ -1,0 +1,20 @@
+package rankedpost
+import lym.core.*
+
+public class Cell(var visits: Nat)
+
+mutual {
+    public fun walk(c: Cell, n: Nat, wanted: Nat): Nat #terminating #nothrow #decreases { n }
+        #ensures { result == wanted }
+        #ensures { c.visits == wanted } {
+        c.visits = wanted
+        return relay(c,n,wanted)
+    }
+    public fun relay(c: Cell, n: Nat, value: Nat): Nat #terminating #nothrow #decreases { n }
+        #ensures { result == value }
+        #ensures { c.visits == value } = when (n) {
+        case Nat.Zero => { c.visits = value; value }
+        case Nat.Succ(k) => walk(c,k,value)
+    }
+}
+public fun main(): Nat #nothrow = walk(Cell(0),3,29)

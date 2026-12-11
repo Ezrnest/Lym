@@ -1,0 +1,57 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+private theorem followingRow<K: Type>(at: Links(K),x: Row<K>,z: Row<K>,y: Row<K>,rest: List<Row<K>>,
+    proposed: Ring(K,at,x,z,List.cons<Row<K>>(y,rest))): at(y.id,z.id,first(x.id,rest),y.data) by proof {
+    @destruct(proposed,And(_,links)) @destruct(links,And(_,rows)) @destruct(rows,And(_,tail)) @destruct(tail,And(here,_))
+    @exact(here)
+}
+
+public type CompleteLinkGuard(F: Type,B: Type,D: Type,f: Fields<F,B,D>,h: Heap.{0}<Unit>,x: Row<Nat>,z: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>) =
+    Iff<held(h,y.id,f.backward,f.prev(z.id)),Ring(Nat,cell(f,h),x,z,List.cons<Row<Nat>>(y,rest))>
+
+public inductive class OpenRing<F: Type,B: Type,D: Type,f: Fields<F,B,D>,h: Heap.{0}<Unit>,x: Row<Nat>,z: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>>(
+    oldBroken: Not<Ring(Nat,cell(f,h),x,y,rest)>,
+    newBroken: Not<Ring(Nat,cell(f,h),x,z,List.cons<Row<Nat>>(y,rest))>,
+    callbackGuard: CompleteLinkGuard(F,B,D,f,h,x,z,y,rest)
+): Prop
+
+// Neither the original itinerary nor the proposed new itinerary describes the
+// heap after the first write. A callback requiring either cannot re-enter here.
+public theorem ringOpenBetweenWrites<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,u: Heap.{0}<Unit>,
+    x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,z: Row<Nat>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,
+    nextId: (i: Nat) -> (j: Nat) -> f.next(i) == f.next(j) -> i == j,
+    prevId: (i: Nat) -> (j: Nat) -> f.prev(i) == f.prev(j) -> i == j,
+    old: Ring(Nat,cell(f,b),x,y,rest),alloc: AllocationEffect<b,a,z.id,desc,obj>,
+    fw: FieldWrite<F,a,u,x.id,f.forward,f.next(z.id)>):
+    OpenRing<F,B,D,f,u,x,z,y,rest> by proof {
+    @have(allFresh,absent(z.id,List.cons<Row<Nat>>(x,List.cons<Row<Nat>>(y,rest)))) {
+        @exact(transport({ i: Nat -> absent(i,List.cons<Row<Nat>>(x,List.cons<Row<Nat>>(y,rest))) },
+            listSize(b.world.entries),z.id,eqSym(z.id,listSize(b.world.entries),alloc.fresh),outsideOldRing<F,B,D>(f,b,x,y,rest,old)))
+    }
+    @destruct(allFresh,And(zx,tail)) @destruct(tail,And(zy,_))
+    @exact({
+        val atB = selectedRows<Nat>(cell<F,B,D>(f,b),x,y,rest,old)
+        val xy = neighborsDiffer<Nat>(cell<F,B,D>(f,b),x,y,rest,old)
+        val prevAtA = alloc.frame(B,y.id,f.backward,f.prev(x.id),atB.right.backward)
+        val prevAtU = fw.other(B,y.id,f.backward,{ same -> xy(eqSym(y.id,x.id,same)) },f.prev(x.id),prevAtA)
+        val stepF = readKnownNominalField<Unit,F,u,x.id,f.forward>(f.next(z.id),fw.written)
+        val stepB = readKnownNominalField<Unit,B,u,y.id,f.backward>(f.prev(x.id),prevAtU)
+        val invalid: Not<held(u,y.id,f.backward,f.prev(z.id))> = { claimed ->
+            val same = knownNominalFieldRead<Unit,B,u,y.id,f.backward>(f.prev(z.id),f.prev(x.id),u,claimed,stepB).left
+            zx(eqSym(x.id,z.id,prevId(x.id,z.id,same))) }
+        val necessary = { proposed: Ring(Nat,cell(f,u),x,z,List.cons<Row<Nat>>(y,rest)) -> followingRow<Nat>(cell<F,B,D>(f,u),x,z,y,rest,proposed).backward }
+        OpenRing<F,B,D,f,u,x,z,y,rest>({ original ->
+            val row = selectedRows<Nat>(cell<F,B,D>(f,u),x,y,rest,original).left
+            zy(nextId(z.id,y.id,knownNominalFieldRead<Unit,F,u,x.id,f.forward>(f.next(y.id),f.next(z.id),u,row.forward,stepF).left))
+        },{ proposed -> invalid(necessary(proposed)) },
+        And({ claimed -> falseElimProp(Ring(Nat,cell(f,u),x,z,List.cons<Row<Nat>>(y,rest)),invalid(claimed)) },necessary))
+    })
+}

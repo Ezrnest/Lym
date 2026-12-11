@@ -1,0 +1,44 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+private theorem flip<K: Type>(a: K,b: K,apart: Not<a == b>): Not<b == a> by proof {
+    @intro(same) @exact(apart(eqSym(b,a,same)))
+}
+
+// Each receipt refers to the very heap produced by the preceding event. The
+// specification retains every old row in order, even when x is an alias.
+public theorem spliceRing<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,u: Heap.{0}<Unit>,end: Heap.{0}<Unit>,
+    x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,z: Row<Nat>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,
+    old: Ring(Nat,cell(f,b),x,y,rest),alloc: AllocationEffect<b,a,z.id,desc,obj>,
+    fields: InitialLinks<F,B,D,f,desc,obj,x.id,y.id,z.data>,
+    fw: FieldWrite<F,a,u,x.id,f.forward,f.next(z.id)>,bw: FieldWrite<B,u,end,y.id,f.backward,f.prev(z.id)>):
+    Ring(Nat,cell(f,end),x,z,List.cons<Row<Nat>>(y,rest)) by proof {
+    @have(allFresh,absent(z.id,List.cons<Row<Nat>>(x,List.cons<Row<Nat>>(y,rest)))) {
+        @exact(transport({ i: Nat -> absent(i,List.cons<Row<Nat>>(x,List.cons<Row<Nat>>(y,rest))) },
+            listSize(b.world.entries),z.id,eqSym(z.id,listSize(b.world.entries),alloc.fresh),outsideOldRing<F,B,D>(f,b,x,y,rest,old)))
+    }
+    @have(xy,Not<x.id == y.id>) { @exact(neighborsDiffer<Nat>(cell<F,B,D>(f,b),x,y,rest,old)) }
+    @have(zx,Not<z.id == x.id>) { @destruct(allFresh,And(first,_)) @exact(first) }
+    @have(zy,Not<z.id == y.id>) { @destruct(allFresh,And(_,tail)) @destruct(tail,And(second,_)) @exact(second) }
+    @exact({
+        val kept = allocatedCell<F,B,D>(f,b,a,z.id,desc,obj,alloc)
+        val keepForward = otherAfterWrite<F,B,D,F>(f,a,u,x.id,f.forward,f.next(z.id),fw)
+        val keepBack = otherAfterWrite<F,B,D,B>(f,u,end,y.id,f.backward,f.prev(z.id),bw)
+        val newRow = initializedCell<F,B,D>(f,b,a,z.id,desc,obj,alloc,x.id,y.id,z.data,fields)
+        val inserted = keepBack(z.id,x.id,y.id,z.data,zy,keepForward(z.id,x.id,y.id,z.data,zx,newRow))
+        insertAt<Nat>(cell<F,B,D>(f,b),cell<F,B,D>(f,end),x,y,rest,z,old,allFresh,
+            { p,oldX -> keepBack(x.id,p,z.id,x.data,xy,
+                replaceForward<F,B,D>(f,a,u,x.id,p,y.id,x.data,z.id,fw,kept(x.id,p,y.id,x.data,oldX))) },
+            inserted,
+            { n,oldY -> replaceBackward<F,B,D>(f,u,end,y.id,x.id,n,y.data,z.id,bw,
+                keepForward(y.id,x.id,n,y.data,flip<Nat>(x.id,y.id,xy),kept(y.id,x.id,n,y.data,oldY))) },
+            { i,p,n,d,xi,yi,observed -> keepBack(i,p,n,d,flip<Nat>(y.id,i,yi),
+                keepForward(i,p,n,d,flip<Nat>(x.id,i,xi),kept(i,p,n,d,observed))) })
+    })
+}

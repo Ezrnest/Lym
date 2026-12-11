@@ -1,0 +1,108 @@
+package lym.core
+
+import lym.core.Option
+import lym.logic.bool.*
+import lym.math.int.*
+import lym.math.nat.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.natLeBool
+import lym.core.Nat.Succ
+
+private fun sumAtScale(leftSign: Bool, left: Nat, rightSign: Bool, right: Nat, scale: Int): Float64 =
+    if (boolXor(leftSign, rightSign)) {
+        if (natLeBool(right, left)) roundBinary64Ratio(if (leftSign) boolNot(natEqual(left, right)) else false, minus(left, right), 1, scale)
+        else roundBinary64Ratio(rightSign, minus(right, left), 1, scale)
+    } else roundBinary64Ratio(leftSign, plus(left, right), 1, scale)
+
+private fun addFinite(left: Float64Finite, right: Float64Finite, subtract: Bool): Float64 = when (left) {
+    case Float64Finite(leftSign, leftSignificand, leftExponent) => when (right) {
+        case Float64Finite(originalSign, rightSignificand, rightExponent) => {
+            val rightSign = boolXor(originalSign, subtract)
+            when (intSub(leftExponent, rightExponent)) {
+                case Int.NonNeg(shift) => sumAtScale(leftSign, times(leftSignificand, binary64PowerOfTwo(shift)),
+                    rightSign, rightSignificand, rightExponent)
+                case Int.NegSucc(previous) => sumAtScale(leftSign, leftSignificand,
+                    rightSign, times(rightSignificand, binary64PowerOfTwo(Succ(previous))), leftExponent)
+            }
+        }
+    }
+}
+
+private fun addWithSign(left: Float64, right: Float64, subtract: Bool): Float64 =
+    when (float64FiniteParts(left)) {
+        case Option.some(leftFinite) => when (float64FiniteParts(right)) {
+            case Option.some(rightFinite) => addFinite(leftFinite, rightFinite, subtract)
+            case Option.none => when (float64Classify(right)) {
+                case Float64Class.infinite => float64Infinity(boolXor(float64SignBit(right), subtract))
+                case _ => float64NaNValue()
+            }
+        }
+        case Option.none => when (float64Classify(left)) {
+            case Float64Class.infinite => when (float64Classify(right)) {
+                case Float64Class.nan => float64NaNValue()
+                case Float64Class.infinite =>
+                    if (boolXor(float64SignBit(left), boolXor(float64SignBit(right), subtract))) float64NaNValue() else left
+                case _ => left
+            }
+            case _ => float64NaNValue()
+        }
+    }
+
+public operator("+", infixl) fun float64Add(left: Float64, right: Float64): Float64 #transparent = addWithSign(left, right, false)
+
+public operator("-", infixl) fun float64Subtract(left: Float64, right: Float64): Float64 #transparent = addWithSign(left, right, true)
+
+private fun zeroOrNaN(value: Float64): Bool = when (float64Classify(value)) {
+    case Float64Class.zero => true
+    case Float64Class.nan => true
+    case _ => false
+}
+
+private fun multiplyFinite(negative: Bool, left: Float64Finite, right: Float64Finite): Float64 = when (left) {
+    case Float64Finite(_, a, leftScale) => when (right) {
+        case Float64Finite(_, b, rightScale) => roundBinary64Ratio(negative, times(a, b), 1, intAdd(leftScale, rightScale))
+    }
+}
+
+private fun multiplyNonFinite(negative: Bool, left: Float64, right: Float64): Float64 =
+    if (boolOr(zeroOrNaN(left), zeroOrNaN(right))) float64NaNValue() else float64Infinity(negative)
+
+public operator("*", infixl) fun float64Multiply(left: Float64, right: Float64): Float64 #transparent {
+    val negative = boolXor(float64SignBit(left), float64SignBit(right))
+    when (float64FiniteParts(left)) {
+        case Option.some(leftFinite) => when (float64FiniteParts(right)) {
+            case Option.some(rightFinite) => multiplyFinite(negative, leftFinite, rightFinite)
+            case Option.none => multiplyNonFinite(negative, left, right)
+        }
+        case Option.none => multiplyNonFinite(negative, left, right)
+    }
+}
+
+private fun divideFinite(negative: Bool, left: Float64Finite, right: Float64Finite): Float64 = when (left) {
+    case Float64Finite(_, numerator, leftScale) => when (right) {
+        case Float64Finite(_, denominator, rightScale) =>
+            if (natEqual(denominator, 0)) {
+                if (natEqual(numerator, 0)) float64NaNValue() else float64Infinity(negative)
+            } else roundBinary64Ratio(negative, numerator, denominator, intSub(leftScale, rightScale))
+    }
+}
+
+public operator("/", infixl) fun float64Divide(left: Float64, right: Float64): Float64 #transparent {
+    val negative = boolXor(float64SignBit(left), float64SignBit(right))
+    when (float64FiniteParts(left)) {
+        case Option.some(leftFinite) => when (float64FiniteParts(right)) {
+            case Option.some(rightFinite) => divideFinite(negative, leftFinite, rightFinite)
+            case Option.none => when (float64Classify(right)) {
+                case Float64Class.infinite => float64Zero(negative)
+                case _ => float64NaNValue()
+            }
+        }
+        case Option.none => when (float64Classify(left)) {
+            case Float64Class.infinite => when (float64FiniteParts(right)) {
+                case Option.some(_) => float64Infinity(negative)
+                case Option.none => float64NaNValue()
+            }
+            case _ => float64NaNValue()
+        }
+    }
+}

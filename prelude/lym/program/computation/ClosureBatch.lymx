@@ -1,0 +1,11 @@
+package lym.program.computation
+
+import lym.core.List
+import lym.core.Nat
+
+universe h
+
+// Environment types belong to individual declaration sites. All source
+// effects have finished before capture receives the first fresh identity.
+public inductive class ClosureBatch(
+    Capture: Nat -> Type h,slots: List<Nat>,capture: Nat -> (site: Nat) -> Capture(site)): Type (h + 1)

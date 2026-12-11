@@ -1,0 +1,17 @@
+package repeating
+import lym.core.*
+
+public type Action = fun(n: Nat): Nat #nothrow
+
+class Cell(var action: Action)
+
+fun following(g: Cell): Action #nothrow = { n: Nat -> {
+    val again = g.action
+    again(n)
+} }
+
+public fun loop(n: Nat): Nat #nothrow {
+    val g = Cell({ x: Nat -> x })
+    g.action = following(g)
+    return g.action(n)
+}

@@ -1,0 +1,215 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+public ghost fun <S: Type> addressObject(place: PlaceAddress<S>): Nat #transparent = when (place) {
+    case PlaceAddress.whole(id) => id
+    case PlaceAddress.field(id,_,_) => id
+    case PlaceAddress.slot(parent,_) => addressObject(parent)
+}
+
+public ghost fun <S: Type> outsideAddress(id: Nat,p: PlaceAddress<S>): Prop #transparent = Not<id == addressObject(p)>
+
+public type WritesOutsideObject(S: Type,id: Nat,writes: PlaceAddress<S> -> Prop) =
+    (p: PlaceAddress<S>) -> writes(p) -> Not<id == addressObject(p)>
+
+private theorem resolvedObject<S: Type>(id: Nat,path: ProjectionPath): addressObject(resolvePlace<S>(id,path)) == id by proof {
+    @induct(path) {
+        case ProjectionPath.whole => @exact(eqRefl(id))
+        case ProjectionPath.field(owner,name) => @exact(eqRefl(id))
+        case ProjectionPath.slot(parent,index) with ih => @exact(ih)
+    }
+}
+
+public theorem outsideReceiver<S: Type>(observed: Nat,other: Nat,apart: Not<observed == other>,p: PlaceAddress<S>,
+    inside: InsideFrozenReceiver<S,other,p>): Not<observed == addressObject(p)> by proof {
+    @induct(inside) {
+        case InsideFrozenReceiver.whole => @exact(apart)
+        case InsideFrozenReceiver.field(owner,name) => @exact(apart)
+        case InsideFrozenReceiver.slot(parent,i,inner) with ih => @exact(ih)
+    }
+}
+
+private theorem permittedCell<S: Type,A: Type h,T: Type h>(r: Ref<S,A>,reads: PlaceAddress<S> -> Prop,
+    writes: PlaceAddress<S> -> Prop,away: WritesOutsideObject<S,r.id,writes>,op: HeapOp<S,T>):
+    dataAccessAllowed(reads,writes,op) -> avoidsCellWrite(r,op) by proof {
+    when (op) {
+        case HeapOp.write(_,target,_) => { @intro(ok) @exact(away(PlaceAddress.whole<S>(target.id),ok)) }
+        case HeapOp.writeField(_,target,key,_) => { @intro(ok) @exact(away(PlaceAddress.field<S>(target,key.owner,key.field),ok)) }
+        case HeapOp.update(_,_,target,path,_) => {
+            @intro(ok)
+            @exact(transport({ n: Nat -> Not<r.id == n> },addressObject(resolvePlace<S>(target.id,path.path)),target.id,
+                resolvedObject<S>(target.id,path.path),away(resolvePlace<S>(target.id,path.path),ok)))
+        }
+        case _ => { @intro(ok) @exact(True.intro) }
+    }
+}
+
+public type WorkerRun(S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,X>,
+    state: EntryState.{h}<S,E,table>,ex: Exit<E,X>,end: EntryState.{h}<S,E,table>) =
+    Runs<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),X,p,state,ex,end>
+
+public theorem returnedCell<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,X>,
+    state: EntryState.{h}<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    ex: Exit<E,X>,end: EntryState.{h}<S,E,table>,W: Type h,r: Ref<S,W>,saved: W>(
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,state)>,
+    actual: WorkerRun<S,E,X,table,p,state,ex,end>,away: WritesOutsideObject<S,r.id,writes>,
+    held: cellHolds(r,saved,state.heap)): cellHolds(r,saved,end.heap) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val policy = { T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) }
+        val H = { s: St -> cellHolds(r,saved,s.heap) }
+        completionFrame<S,K,spec,E,St,m,X,policy,H,p,state,ex,end>(
+            { T,op,b,y,a,ok,step -> liveStepFramesCell<S,K,spec,tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+                W,T,op,b,y,a>(r,saved,step)(permittedCell(r,reads,writes,away,op)(ok)) },checked,actual,held)
+    })
+}
+
+public theorem returnedPart<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,X>,
+    state: EntryState.{h}<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    ex: Exit<E,X>,end: EntryState.{h}<S,E,table>,W: Type h,P: Type h,r: Ref<S,W>,field: Projection<W,P>,saved: P>(
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,state)>,
+    actual: WorkerRun<S,E,X,table,p,state,ex,end>,away: WritesOutsideObject<S,r.id,writes>,
+    held: partHolds(r,field,saved,state.heap)): partHolds(r,field,saved,end.heap) by proof {
+    @destruct(held, Exists(at,observed))
+    @have(whole,cellHolds(r,readRef<S,W,state.heap.world,r>(at,state.heap.cells),state.heap)) { @exact(Exists(at,eqRefl(readRef<S,W,state.heap.world,r>(at,state.heap.cells)))) }
+    @have(later,cellHolds(r,readRef<S,W,state.heap.world,r>(at,state.heap.cells),end.heap)) {
+        @exact(returnedCell<S,E,X,table,p,state,reads,writes,ex,end,W,r,readRef<S,W,state.heap.world,r>(at,state.heap.cells)>(checked,actual,away,whole))
+    }
+    @destruct(later, Exists(position,same))
+    @exact(partHoldsAt<S,W,P,r,field,saved,end.heap>(position,eqTrans(readPart<S,W,P,end.heap,r>(field,position),
+        readPart<S,W,P,state.heap,r>(field,at),saved,congrArg(projectionLens(field).read,readRef<S,W,end.heap.world,r>(position,end.heap.cells),
+            readRef<S,W,state.heap.world,r>(at,state.heap.cells),same),observed)))
+}
+
+private theorem heapKeepsField<S: Type,P: Type h,id: Nat,key: ObjectFieldKey,saved: P,T: Type h,op: HeapOp<S,T>,
+    before: Heap.{h}<S>,reply: T,after: Heap.{h}<S>>(step: HeapStep<S,T,op,before,reply,after>):
+    avoidsCellWrite(Ref<S,P>(id),op) -> nominalFieldHolds(before,id,nominalFieldView<P>(key),key,saved) ->
+    nominalFieldHolds(after,id,nominalFieldView<P>(key),key,saved) by proof {
+    when (step) {
+        case HeapStep.write(W,b,r,pos,v) => {
+            @intro(apart) @intro(held)
+            @exact(keepNominalFieldAcrossProjection<S,W,W,b,id,nominalFieldView<P>(key),key,r>(
+                Projection.whole<W>,pos,v,saved,held,apart))
+        }
+        case HeapStep.update(W,Q,b,r,path,pos,v) => {
+            @intro(apart) @intro(held)
+            @exact(keepNominalFieldAcrossProjection<S,W,Q,b,id,nominalFieldView<P>(key),key,r>(path,pos,v,saved,held,apart))
+        }
+        case HeapStep.writeField(Q,b,r,k,pos,v) => {
+            @intro(apart) @intro(held)
+            @exact(keepNominalFieldAcrossAllocations<S,b,id,nominalFieldView<P>(key),key,r,nominalFieldView<Q>(k),k>(
+                pos,v,saved,held,apart))
+        }
+        case HeapStep.allocate(W,b,origin,v) => {
+            @intro(ok) @intro(held) @exact(keepNominalFieldAcrossAllocation<S,P,W>(b,id,key,saved,origin,v,held))
+        }
+        case _ => { @intro(ok) @intro(held) @exact(held) }
+    }
+}
+
+private theorem liveKeepsField<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,P: Type h,id: Nat,key: ObjectFieldKey,saved: P,
+    T: Type h,op: HeapOp<S,T>,before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>):
+    avoidsCellWrite(Ref<S,P>(id),op) -> nominalFieldHolds(before.heap,id,nominalFieldView<P>(key),key,saved) ->
+    nominalFieldHolds(after.heap,id,nominalFieldView<P>(key),key,saved) by proof {
+    when (step) {
+        case LiveStep.heap(T,op,reg,b,y,a,atomic) => @exact(heapKeepsField<S,P,id,key,saved,T,op,b,y,a>(atomic))
+        case _ => { @intro(ok) @intro(held) @exact(held) }
+    }
+}
+
+public theorem returnedField<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,X>,
+    state: EntryState.{h}<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    ex: Exit<E,X>,end: EntryState.{h}<S,E,table>,P: Type h,id: Nat,key: ObjectFieldKey,saved: P>(
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,state)>,
+    actual: WorkerRun<S,E,X,table,p,state,ex,end>,away: WritesOutsideObject<S,id,writes>,
+    held: nominalFieldHolds(state.heap,id,nominalFieldView<P>(key),key,saved)):
+    nominalFieldHolds(end.heap,id,nominalFieldView<P>(key),key,saved) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val policy = { T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) }
+        val H = { s: St -> nominalFieldHolds(s.heap,id,nominalFieldView<P>(key),key,saved) }
+        completionFrame<S,K,spec,E,St,m,X,policy,H,p,state,ex,end>(
+            { T,op,b,y,a,ok,step -> liveKeepsField<S,K,spec,tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+                P,id,key,saved,T,op,b,y,a>(step)(permittedCell(Ref<S,P>(id),reads,writes,away,op)(ok)) },checked,actual,held)
+    })
+}
+
+public ghost fun <S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,P: Type h> addNominalExitFrame(
+    post: Exit<E,X> -> EntryState<S,E,table> -> Prop,id: Nat,key: ObjectFieldKey,saved: P,
+    outcome: Exit<E,X>,after: EntryState<S,E,table>): Prop #transparent =
+    And<post(outcome,after),nominalFieldHolds(after.heap,id,nominalFieldView<P>(key),key,saved)>
+
+public theorem addCompletedNominalFrame<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,P: Type h>(
+    p: Computation<S,E,X>,before: EntryState<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,before)>,
+    id: Nat,key: ObjectFieldKey,saved: P,held: nominalFieldHolds(before.heap,id,nominalFieldView<P>(key),key,saved),
+    away: WritesOutsideObject<S,id,writes>,post: Exit<E,X> -> EntryState<S,E,table> -> Prop,
+    completed: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,post)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,
+        addNominalExitFrame<S,E,X,table,P>(post,id,key,saved)) by proof {
+    @destruct(completed,Exists(run,known))
+    @exact(Exists(run,And(known,
+        returnedField<S,E,X,table,p,before,reads,writes,run.outcome,run.after,P,id,key,saved>(checked,run.evidence,away,held))))
+}
+
+public theorem addReachedNominalFrame<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,P: Type h>(
+    p: Computation<S,E,X>,before: EntryState<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,before)>,
+    id: Nat,key: ObjectFieldKey,saved: P,held: nominalFieldHolds(before.heap,id,nominalFieldView<P>(key),key,saved),
+    away: WritesOutsideObject<S,id,writes>,post: Exit<E,X> -> EntryState<S,E,table> -> Prop,
+    exits: ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,post>):
+    ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,
+        addNominalExitFrame<S,E,X,table,P>(post,id,key,saved)> by proof {
+    @intro(outcome) @intro(after) @intro(actual)
+    @exact(And(exits(outcome,after,actual),
+        returnedField<S,E,X,table,p,before,reads,writes,outcome,after,P,id,key,saved>(checked,actual,away,held)))
+}
+
+public theorem openedNominalFrame<S: Type,P: Type h,b: Heap.{h}<S>,id: Nat,key: ObjectFieldKey,saved: P>(
+    at: NominalFieldAt<S,b,id,nominalFieldView<P>(key),key>,held: nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved)):
+    readNominalField(at) == saved by proof {
+    @exact(knownNominalFieldRead<S,P,b,id,key>(saved,readNominalField(at),b,held,HeapStep.readField<S,P>(b,id,key,at)).left)
+}
+
+public theorem linkedWorkerObservedFieldAtExit<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,p: Computation<S,E,X>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,V: Type h,select: V -> Exit<E,X>,P: Type h,id: Nat,key: ObjectFieldKey,saved: P>(
+    first: LinkedWorkerDataAccessFrom<S,E,X,table,base,reads,writes,p,childPre>,
+    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),away: WritesOutsideObject<S,id,writes>,
+    observed: (b: Heap.{h}<S>) -> pre(b) -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved)):
+    LinkedWorkerAtExit<S,E,X,table,base,p,pre,V,select,
+        { _: V,b: Heap.{h}<S> -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved) }> by proof {
+    @intro(at) @intro(grew) @intro(prior) @intro(v) @intro(end) @intro(actual)
+    @exact(returnedField<S,E,X,table,p,at,reads,writes,select(v),end,P,id,key,saved>(
+        first(at,grew,ready(at.heap,prior)),actual,away,observed(at.heap,prior)))
+}
+
+public theorem linkedWorkerReturnedField<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,p: Computation<S,E,X>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,P: Type h,id: Nat,key: ObjectFieldKey,saved: P>(
+    first: LinkedWorkerDataAccessFrom<S,E,X,table,base,reads,writes,p,childPre>,
+    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),away: WritesOutsideObject<S,id,writes>,
+    observed: (b: Heap.{h}<S>) -> pre(b) -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved)):
+    LinkedWorkerReplyPost<S,E,X,table,base,p,pre,
+        { _: X,b: Heap.{h}<S> -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved) }> by proof {
+    @exact(linkedWorkerObservedFieldAtExit<S,E,X,table,base,p,reads,writes,pre,childPre,X,Exit.ok<E,X>,P,id,key,saved>(
+        first,ready,away,observed))
+}

@@ -1,0 +1,72 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.computation.Computation as Program
+import lym.core.*
+import lym.logic.And
+import lym.program.identity.Fn
+
+universe h,w
+
+// All clauses refer to one invocation. The entry state freezes selectors and
+// captures the public precondition; the postcondition can inspect either exit.
+public inductive class CallContract<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
+    requiresEntry: X -> St -> Prop,
+    permits: (arg: X) -> St -> Cursor<S,E,St,B(arg)> -> Prop,
+    ensuresExit: (arg: X) -> St -> Exit<E,B(arg)> -> St -> Prop,
+    requiresTermination: X -> St -> Prop): Type max(h + 1,w)
+
+public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> requiresEntry(
+    contract: CallContract<S,E,St,X,B>,x: X,s: St): Prop #transparent = contract.requiresEntry(x,s)
+
+public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> permits(
+    contract: CallContract<S,E,St,X,B>,x: X,s: St): Cursor<S,E,St,B(x)> -> Prop #transparent = contract.permits(x,s)
+
+public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> ensuresExit(
+    contract: CallContract<S,E,St,X,B>,x: X,s: St): Exit<E,B(x)> -> St -> Prop #transparent = contract.ensuresExit(x,s)
+
+public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> requiresTermination(
+    contract: CallContract<S,E,St,X,B>,x: X,s: St): Prop #transparent = contract.requiresTermination(x,s)
+
+public type FnSatisfies(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>) =
+    (arg: X) -> (entry: St) -> requiresEntry(contract,arg,entry) ->
+        And<ValidFn<S,K,spec,m.registry(entry),X,B,f>,
+            And<Wlp<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),entry,
+                    permits(contract,arg,entry),ensuresExit(contract,arg,entry)>,
+                requiresTermination(contract,arg,entry) ->
+                    Terminates<S,K,spec,E,St,m,B(arg),start(Program.invoke<S,E,X,B>(f,arg),entry)>>>
+
+// A caller can weaken a contract while preserving the actual closure instance.
+// Conditional termination can only be offered at entries covered by the implementation.
+public theorem refineFnContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,
+    impl: CallContract<S,E,St,X,B>,api: CallContract<S,E,St,X,B>>(
+    checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,impl>,
+    admit: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> requiresEntry(impl,x,s),
+    effects: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> (c: Cursor<S,E,St,B(x)>) ->
+        permits(impl,x,s,c) -> permits(api,x,s,c),
+    exits: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> (e: Exit<E,B(x)>) -> (t: St) ->
+        ensuresExit(impl,x,s,e,t) -> ensuresExit(api,x,s,e,t),
+    total: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> requiresTermination(api,x,s) -> requiresTermination(impl,x,s)):
+    FnSatisfies<S,K,spec,E,St,m,X,B,f,api> by proof {
+    @intro(x) @intro(s) @intro(pre)
+    @destruct(checked(x,s,admit(x,s,pre)),And(valid,behavior))
+    @destruct(behavior,And(partial,terminates))
+    @exact(And(valid,And(refineWlp<S,K,spec,E,St,m,B(x),Program.invoke<S,E,X,B>(f,x),s,
+        permits(impl,x,s),ensuresExit(impl,x,s),permits(api,x,s),ensuresExit(api,x,s)>(
+            partial,effects(x,s,pre),exits(x,s,pre)),
+        { promise: requiresTermination(api,x,s) -> terminates(total(x,s,pre,promise)) })))
+}
+
+public theorem callPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>>(
+    checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,arg: X,entry: St,pre: requiresEntry(contract,arg,entry),
+    actual: Completed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),entry>):
+    ensuresExit(contract,arg,entry,actual.outcome,actual.after) by proof {
+    @destruct(checked(arg,entry,pre),And(valid,behavior))
+    @destruct(behavior,And(partial,terminates))
+    @exact(observedPost<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),entry,
+        permits(contract,arg,entry),ensuresExit(contract,arg,entry)>(partial,actual))
+}

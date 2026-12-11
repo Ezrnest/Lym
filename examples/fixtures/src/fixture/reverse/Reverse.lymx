@@ -1,0 +1,74 @@
+package fixture.reverse
+
+import lym.core.*
+import lym.collections.*
+
+universe u
+
+public fun <A: Type u> listReverse(value: List<A>): List<A> #transparent =
+    when (value) {
+        case List.nil => List.nil<A>
+        case List.cons(head, tail) => listAppend<A>(listReverse<A>(tail), List.cons<A>(head, List.nil<A>))
+    }
+
+public theorem listReverseAppend<A: Type u>(xs: List<A>, ys: List<A>):
+    listReverse<A>(listAppend<A>(xs, ys)) == listAppend<A>(listReverse<A>(ys), listReverse<A>(xs)) by proof {
+    @induct(xs) {
+        case List.nil => {
+            @rewrite(listAppendNilRight)
+            @exact(refl)
+        }
+        case List.cons(head, tail) with ih => {
+            @rewrite(ih)
+            @rewrite(listAppendAssoc)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem listReverseInvolution<A: Type u>(xs: List<A>): listReverse<A>(listReverse<A>(xs)) == xs by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => {
+            @rewrite(listReverseAppend)
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public fun <A: Type u> listReverseAcc(value: List<A>, acc: List<A>): List<A> #transparent =
+    when (value) {
+        case List.nil => acc
+        case List.cons(head, tail) => listReverseAcc<A>(tail, List.cons<A>(head, acc))
+    }
+
+public fun <A: Type u> listReverseTail(value: List<A>): List<A> #transparent = listReverseAcc<A>(value, List.nil<A>)
+
+// Quantify the accumulator after the induction subject, so the hypothesis can
+// be applied to the updated accumulator in the recursive branch.
+public theorem listReverseAccSpec<A: Type u>(xs: List<A>):
+    (acc: List<A>) -> listReverseAcc<A>(xs, acc) == listAppend<A>(listReverse<A>(xs), acc) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(acc) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(acc)
+            @rewrite(ih)
+            @rewrite(listAppendAssoc)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem listReverseTailEq<A: Type u>(xs: List<A>): listReverseTail<A>(xs) == listReverse<A>(xs) by proof {
+    @rewrite(listReverseAccSpec)
+    @rewrite(listAppendNilRight)
+    @exact(refl)
+}
+
+public theorem listReverseTailInvolution<A: Type u>(xs: List<A>):
+    listReverseTail<A>(listReverseTail<A>(xs)) == xs by proof {
+    @rewrite(listReverseTailEq)
+    @rewrite(listReverseTailEq)
+    @exact(listReverseInvolution(xs))
+}

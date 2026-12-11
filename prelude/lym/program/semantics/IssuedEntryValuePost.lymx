@@ -1,0 +1,85 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.andLeft
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h
+
+private ghost fun <E: Type,R: Type h,St: Type (h + 1)> normalPost(P: R -> Prop,exit: Exit<E,R>,after: St): Prop #transparent =
+    valueExit(P,{ _: E -> True },exit)
+
+// Every prefix step uses the actual intermediate value and state of its bind.
+private theorem issuePrefixValueExits<E: Type,F: Type h,R: Type h,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>(
+    prefix: IssuePrefix<E,F>,next: F -> Computation<Unit,E,R>,P: R -> Prop,observation: F -> St -> Prop,
+    conclude: (f: F) -> (at: St) -> observation(f,at) -> ExitPost<Unit,K,spec,E,St,m,R,next(f),at,normalPost<E,R,St>(P)>):
+    (before: St) -> atIssueReply<E,F,K,spec,St,m>(prefix,observation)(before) ->
+    ExitPost<Unit,K,spec,E,St,m,R,resumeIssuePrefix(prefix,next),before,normalPost<E,R,St>(P)> by proof {
+    @induct(prefix) {
+        case IssuePrefix.receive(f) => { @intro(before) @intro(reached) @exact(conclude(f,before,reached)) }
+        case IssuePrefix.bind(X,first,tail) with rest => {
+            @intro(before) @intro(reached)
+            @exact(bindExitPost<Unit,K,spec,E,St,m,X,R,first,{ x: X -> resumeIssuePrefix(tail(x),next) },before,normalPost<E,R,St>(P)>(
+                { x,at,returned -> rest(x)(at,reached(x,at,returned)) },{ e,at,raised -> True.intro }))
+        }
+    }
+}
+
+// The remaining computation may use the callback's checked assertion about
+// its actual return. The obligation concerns the final result of the worker.
+public ghost fun <E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,available: CallbackInputs.{h}<E>>
+    issuedValueCondition(calls: IssuedCalls<E,R,K,image,sites,available>,Q: R -> Prop): Prop #transparent =
+    IssuedCalls.rec.{h,h + 1}(E,R,K,image,sites,{ needs: CallbackInputs.{h}<E>,plan: IssuedCalls<E,R,K,image,sites,needs> -> Prop },
+        { supplied,A,B,P,action,rest,body,execute,same,select ->
+            (v: B(body.x)) -> body.assertion(v) -> NormalValueCondition<Unit,E,R,body.next(v),Q> },
+        { supplied,F,A,B,P,prefix,action,observed,next,continueWith -> (f: F) -> continueWith(f) },available,calls)
+
+private theorem checkedIssuedValueExits<E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,available: CallbackInputs.{h}<E>>(
+    calls: IssuedCalls<E,R,K,image,sites,available>,Q: R -> Prop,allowed: CallbackLivePolicy<E,K,image>):
+    (before: CallbackLiveState<E,K,image>) -> issuedObservations(calls,allowed)(before) -> issuedValueCondition(calls,Q) ->
+    ExitPost<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),R,
+        issuedProgram(calls),before,normalPost<E,R,CallbackLiveState<E,K,image>>(Q)> by proof {
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val St = CallbackLiveState<E,K,image>
+        val m = linkedMachine(image,sites,allowed)
+        val post = normalPost<E,R,St>(Q)
+        IssuedCalls.rec.{h,0}(E,R,K,image,sites,{ needs: CallbackInputs.{h}<E>,plan: IssuedCalls<E,R,K,image,sites,needs> ->
+            (before: St) -> issuedObservations(plan,allowed)(before) -> issuedValueCondition(plan,Q) ->
+                ExitPost<Unit,K,spec,E,St,m,R,issuedProgram(plan),before,post> },
+            { supplied,A,B,P,action,rest,body,execute,same,select,before,observed,known -> {
+                val checked = bindExitPost<Unit,K,spec,E,St,m,B(body.x),R,action(body.x),body.next,before,post>(
+                    { v,at,returned,exit,after,run -> {
+                        val holds = andLeft(body.assertion(v),checksObserved<E,R,rest,K,spec,St,m>(body.tail(v))(at),observed(v,at,returned))
+                        valueConditionSound<Unit,K,spec,E,St,m,R,body.next(v),at,exit,after>(run)(Q,{ _: E -> True },known(v,holds))
+                    } },
+                    { e,at,raised -> True.intro })
+                transport({ p: Computation<Unit,E,R> -> ExitPost<Unit,K,spec,E,St,m,R,p,before,post> },
+                    openCallProgram(body),execute,eqSym(execute,openCallProgram(body),same),checked)
+            } },
+            { supplied,F,A,B,P,prefix,action,observe,next,continueWith,before,replies,known ->
+                issuePrefixValueExits<E,F,R,K,spec,St,m>(prefix,{ f: F -> issuedProgram(next(f)) },Q,
+                    { f: F,at: St -> issuedObservations(next(f),allowed)(at) },
+                    { f,at,observed -> continueWith(f)(at,observed,known(f)) })(before,replies) },available,calls)
+    })
+}
+
+public theorem issuedValueEntry<E: Type,R: Type h>(table: List<PublishedCode.{h}<Unit,E>>,program: Computation<Unit,E,R>,
+    calls: IssuedCalls<E,R,CodeKey<Unit,E,table>,tableEntry<Unit,E>(table),tableSite<Unit,E>(table),CallbackInputs.empty.{h}<E>>,
+    same: program == issuedProgram(calls),Q: R -> Prop,known: issuedValueCondition(calls,Q)):
+    EntryValuePost<Unit,E,R,linkEntry<Unit,E,R>(table,program),Q> by proof {
+    @intro(before) @intro(v) @intro(after) @intro(returned)
+    @exact({
+        val K = CodeKey<Unit,E,table>
+        val spec = tableShape<Unit,E>(table)
+        val St = EntryState<Unit,E,table>
+        val m = entryMachine<Unit,E>(table)
+        val exit = Exit.ok<E,R>(v)
+        val run = transport({ p: Computation<Unit,E,R> -> Runs<Unit,K,spec,E,St,m,R,p,before,exit,after> },
+            program,issuedProgram(calls),same,returned)
+        val allowed = entryRegistration.{h}<Unit,E,table>
+        val observed = observeIssuedCalls(calls,allowed,before,True.intro)
+        checkedIssuedValueExits(calls,Q,allowed)(before,observed,known)(exit,after,run)
+    })
+}

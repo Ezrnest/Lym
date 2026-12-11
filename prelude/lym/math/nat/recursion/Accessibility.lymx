@@ -1,0 +1,23 @@
+package lym.math.nat.recursion
+
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.falseElim
+import lym.logic.wellfounded.AccessibilityTree
+import lym.math.nat.order.Lt
+import lym.math.nat.order.natLe
+import lym.math.nat.order.natLeReflexive
+import lym.math.nat.order.natLeTransitive
+
+private fun natAccessibilityBounded(fuel: Nat, current: Nat, bounded: natLe(current, fuel)):
+    AccessibilityTree<Nat, Lt, current> #transparent = when (fuel) {
+    case Zero => AccessibilityTree.step<Nat, Lt, current>({ smaller: Nat, decreased: Lt<smaller, current> ->
+        falseElim<AccessibilityTree<Nat, Lt, smaller>>(natLeTransitive(Succ(smaller), current, Zero, decreased, bounded))
+    })
+    case Succ(previous) => AccessibilityTree.step<Nat, Lt, current>({ smaller: Nat, decreased: Lt<smaller, current> ->
+        natAccessibilityBounded(previous, smaller, natLeTransitive(Succ(smaller), current, Succ(previous), decreased, bounded))
+    })
+}
+
+public fun natAccessibility(value: Nat): AccessibilityTree<Nat, Lt, value> #transparent =
+    natAccessibilityBounded(value, value, natLeReflexive(value))

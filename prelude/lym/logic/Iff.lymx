@@ -1,0 +1,36 @@
+package lym.logic
+
+import lym.core.True
+
+// Checked helpers preserve the proof expression in iff_mpr_iff_true_intro.
+public theorem Iff.mpr(P: Prop, Q: Prop, same: Iff<P, Q>, proofQ: Q): P by proof {
+    @destruct(same, And(forward, backward))
+    @exact(backward(proofQ))
+}
+
+public theorem iff_true_intro(P: Prop, proofP: P): Iff<P, True> by proof {
+    @exact(And<P -> True, True -> P>({ h: P -> True.intro }, { h: True -> proofP }))
+}
+
+// The mathematical alias of iff_congr, proved without propositional extensionality.
+public theorem Iff.iff(a: Prop, b: Prop, c: Prop, d: Prop, ac: Iff<a, c>, bd: Iff<b, d>):
+    Iff<Iff<a, b>, Iff<c, d>> by proof {
+    @destruct(ac, And(toC, toA))
+    @destruct(bd, And(toD, toB))
+    @have(forward, Iff<a, b> -> Iff<c, d>) {
+        @intro(And(aToB, bToA))
+        @exact(And<c -> d, d -> c>(
+            { hc: c -> toD(aToB(toA(hc))) }, { hd: d -> toC(bToA(toB(hd))) }))
+    }
+    @have(backward, Iff<c, d> -> Iff<a, b>) {
+        @intro(And(cToD, dToC))
+        @exact(And<a -> b, b -> a>(
+            { ha: a -> toB(cToD(toC(ha))) }, { hb: b -> toA(dToC(toD(hb))) }))
+    }
+    @exact(And(forward, backward))
+}
+
+public theorem iff_mpr_iff_true_intro(P: Prop, h: P):
+    Iff.mpr(P, True, iff_true_intro(P, h), True.intro) == h by proof {
+    @exact(refl)
+}

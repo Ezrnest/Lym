@@ -1,0 +1,11 @@
+package lym.logic
+
+universe u
+
+// An explicit decision value replaces Lean's instance argument. No global search.
+public inductive class Decidable<P: Prop> : Type {
+    case isTrue(proof: P) : Decidable<P>
+    case isFalse(proof: Not<P>) : Decidable<P>
+}
+
+public type DecidablePred(A: Sort u, P: A -> Prop) = (value: A) -> Decidable<P(value)>

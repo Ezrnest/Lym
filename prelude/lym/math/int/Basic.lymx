@@ -1,0 +1,78 @@
+package lym.math.int
+
+import lym.core.Option
+import lym.core.eqRefl
+import lym.logic.*
+import lym.math.nat.order.natLeBool
+import lym.math.nat.compare.natEqual
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public val intZero: Int #transparent = Int.NonNeg(Zero)
+public val intOne: Int #transparent = Int.NonNeg(Succ(Zero))
+public val intMinusOne: Int #transparent = Int.NegSucc(Zero)
+
+private theorem positiveNotZero(n: Nat): Not<Int.NonNeg(Succ(n)) == Int.NonNeg(Zero)> by proof {
+    @intro(impossible) when (impossible) {}
+}
+
+private theorem negativeNotZero(n: Nat): Not<Int.NegSucc(n) == Int.NonNeg(Zero)> by proof {
+    @intro(impossible) when (impossible) {}
+}
+
+@decisionFor(Eq)
+public fun intZeroDecision(value: Int): Decidable<value == intZero> = when (value) {
+    case Int.NonNeg(n) => when (n) {
+        case Zero => Decidable.isTrue<intZero == intZero>(eqRefl(intZero))
+        case Succ(p) => Decidable.isFalse<Int.NonNeg(Succ(p)) == intZero>(positiveNotZero(p))
+    }
+    case Int.NegSucc(n) => Decidable.isFalse<Int.NegSucc(n) == intZero>(negativeNotZero(n))
+}
+
+public fun natToInt(value: Nat): Int #transparent = Int.NonNeg(value)
+
+public fun Int.toNatOrNone(): Option<Nat> #transparent = when (this) {
+    case Int.NonNeg(magnitude) => Option.some<Nat>(magnitude)
+    case Int.NegSucc(_) => Option.none<Nat>
+}
+
+public fun intIsNegative(value: Int): Bool #transparent = when (value) {
+    case Int.NonNeg(_) => false
+    case Int.NegSucc(_) => true
+}
+
+public operator("<", infix) fun intLess(left: Int, right: Int): Bool #transparent = when (left) {
+    case Int.NonNeg(a) => when (right) {
+        case Int.NonNeg(b) => natLeBool(Succ(a), b)
+        case Int.NegSucc(_) => false
+    }
+    case Int.NegSucc(a) => when (right) {
+        case Int.NonNeg(_) => true
+        case Int.NegSucc(b) => natLeBool(Succ(b), a)
+    }
+}
+
+public operator("<=", infix) fun intLessEqual(left: Int, right: Int): Bool #transparent = when (left) {
+    case Int.NonNeg(a) => when (right) {
+        case Int.NonNeg(b) => natLeBool(a, b)
+        case Int.NegSucc(_) => false
+    }
+    case Int.NegSucc(a) => when (right) {
+        case Int.NonNeg(_) => true
+        case Int.NegSucc(b) => natLeBool(b, a)
+    }
+}
+
+public operator(">", infix) fun intGreater(left: Int, right: Int): Bool #transparent = intLess(right, left)
+public operator(">=", infix) fun intGreaterEqual(left: Int, right: Int): Bool #transparent = intLessEqual(right, left)
+
+public operator("==", infix) fun intEqual(left: Int, right: Int): Bool #transparent = when (left) {
+    case Int.NonNeg(a) => when (right) {
+        case Int.NonNeg(b) => natEqual(a, b)
+        case Int.NegSucc(_) => false
+    }
+    case Int.NegSucc(a) => when (right) {
+        case Int.NonNeg(_) => false
+        case Int.NegSucc(b) => natEqual(a, b)
+    }
+}

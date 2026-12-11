@@ -1,0 +1,53 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.bool.boolAnd
+import lym.logic.bool.boolAndTrueIff
+
+universe u
+
+public fun <A: Type u> listEqualBy(left: List<A>, right: List<A>, equal: A -> A -> Bool): Bool #transparent = when (left) {
+    case List.nil => when (right) {
+        case List.nil => true
+        case List.cons(head, tail) => false
+    }
+    case List.cons(head, tail) => when (right) {
+        case List.nil => false
+        case List.cons(otherHead, otherTail) => boolAnd(equal(head, otherHead), listEqualBy(tail, otherTail, equal))
+    }
+}
+
+public theorem listEqualBySelf<A: Type u>(value: List<A>, equal: A -> A -> Bool, reflexive: (x: A) -> equal(x, x) == true):
+    listEqualBy(value, value, equal) == true by proof {
+    @induct(value) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => { @rewrite(reflexive(head)) @rewrite(ih) @exact(refl) }
+    }
+}
+
+public theorem listEqualBySound<A: Type u>(left: List<A>, equal: A -> A -> Bool,
+    sound: (a: A) -> (b: A) -> equal(a, b) == true -> a == b):
+    (right: List<A>) -> listEqualBy(left, right, equal) == true -> left == right by proof {
+    @induct(left) {
+        case List.nil => {
+            @intro(right) when (right) {
+                case List.nil => { @intro(accepted) @exact(refl) }
+                case List.cons(head, tail) => { @intro(impossible) when (impossible) {} }
+            }
+        }
+        case List.cons(head, tail) with ih => {
+            @intro(right) when (right) {
+                case List.nil => { @intro(impossible) when (impossible) {} }
+                case List.cons(otherHead, otherTail) => {
+                    @intro(accepted)
+                    @destruct(boolAndTrueIff(equal(head, otherHead), listEqualBy(tail, otherTail, equal)), And(forward, backward))
+                    @destruct(forward(accepted), And(headAccepted, tailAccepted))
+                    @rewrite(sound(head, otherHead, headAccepted))
+                    @rewrite(ih(otherTail, tailAccepted))
+                    @exact(refl)
+                }
+            }
+        }
+    }
+}

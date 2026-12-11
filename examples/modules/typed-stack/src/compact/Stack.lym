@@ -1,0 +1,49 @@
+package compact
+
+import bytecode.*
+import machine.execute
+import compactvalues.*
+import lym.core.String
+
+public val numberLayout: Layout #transparent = Layout.cell(Tag.number, Layout.empty)
+public val signedLayout: Layout #transparent = Layout.cell(Tag.signed, numberLayout)
+
+public inductive class CompactResult(stack: Stack<signedLayout>, text: String): Type
+
+private fun relayText(crossings: Nat, value: String): String #total = when (crossings) {
+    case Zero => value
+    case Succ(previous) => relayText(previous, carryText(value))
+}
+
+private fun instructions(number: Nat, signed: Int): Sequence<Layout.empty, signedLayout> #total =
+    Sequence.then<Layout.empty, numberLayout, signedLayout>(Instruction.pushNumber<Layout.empty>(number),
+        Sequence.then<numberLayout, signedLayout, signedLayout>(Instruction.pushSigned<numberLayout>(signed),
+            Sequence.done<signedLayout>))
+
+public fun reference(number: Nat, left: Int, right: Int, payload: String, crossings: Nat,
+    witness: number == number): CompactResult #total {
+    val observed = predecessor(number)
+    val signed = signedSum(left, right)
+    val relayed = relayText(crossings, payload)
+    CompactResult(execute<Layout.empty, signedLayout>(instructions(observed, signed))(Stack.empty), relayed)
+}
+
+public fun direct(number: Nat, left: Int, right: Int, payload: String, crossings: Nat): CompactResult #total {
+    val observed = predecessor(number)
+    val signed = signedSum(left, right)
+    val relayed = relayText(crossings, payload)
+    CompactResult(Stack.push<Tag.signed, numberLayout>(signed,
+        Stack.push<Tag.number, Layout.empty>(observed, Stack.empty)), relayed)
+}
+
+public theorem directAgrees(number: Nat, left: Int, right: Int, payload: String, crossings: Nat,
+    witness: number == number):
+    reference(number, left, right, payload, crossings, witness) == direct(number, left, right, payload, crossings)
+    by proof { @exact(refl) }
+
+public fun unchangedNumber(number: Nat, left: Int, right: Int, payload: String, crossings: Nat): CompactResult #total {
+    val signed = signedSum(left, right)
+    val relayed = relayText(crossings, payload)
+    CompactResult(Stack.push<Tag.signed, numberLayout>(signed,
+        Stack.push<Tag.number, Layout.empty>(number, Stack.empty)), relayed)
+}

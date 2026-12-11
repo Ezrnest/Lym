@@ -1,0 +1,124 @@
+package lymc.toolchain
+
+import lymc.artifact.format
+import lymc.core.LName
+import lymc.core.UncheckedRecordClass
+import lymc.elab.DeclarationCandidate
+import lymc.elab.LogicSymbol
+import lymc.elab.ReceiverMember
+import lymc.elab.ReceiverMemberKind
+import lymc.elab.logicDeclarationName
+import lymc.frontend.ast.Visibility
+import lymc.installation.CheckedModule
+import lymc.sir.NominalMemberKind
+
+/** Thin package tables bind only their own public source identities. */
+internal fun PublishedLogicModule.validateInterfaceSymbols() {
+    val names = mutableSetOf<LName>()
+    val virtualKinds = surface?.effects.orEmpty().mapNotNull { effect -> effect.virtualMethod?.let { effect.name to it.kind } }.toMap()
+    for (pkg in packages.values) {
+        format(pkg.files.size == 1 && pkg.files.single().origin == pkg.name, "invalid interface scope in '${pkg.name}'")
+        for (symbol in pkg.files.single().declarations.flatten()) {
+            val expected = logicDeclarationName(pkg.name, null, symbol.spelling, Visibility.PUBLIC)
+            format(symbol.name == expected && validDeclarationSpelling(symbol.spelling) && names.add(symbol.name),
+                "inconsistent public declaration '${symbol.name}' in '${pkg.name}'")
+            format((symbol.member?.nominalKind ?: NominalMemberKind.FINAL) == (virtualKinds[symbol.name] ?: NominalMemberKind.FINAL),
+                "inconsistent public method kind of '${symbol.name}' in '${pkg.name}'")
+        }
+    }
+}
+
+/** Reconstruct source binding permissions before asking the installer to check archived terms. */
+internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScopes>, externalExports: Set<LName>) {
+    val files = files
+    val ownerByFile = packages.values.flatMap { pkg -> pkg.files.map { pkg.name } }
+    val visibleImports = scopes.values.flatMapTo(externalExports.toMutableSet()) { it.publicNames }
+    for (pkg in packages.values) {
+        format(pkg.files.isNotEmpty(), "missing file scopes in '${pkg.name}'")
+        format(pkg.files.all { visibleImports.containsAll(it.importedNames) },
+            "library file grants an unavailable import in '${pkg.name}'")
+    }
+    format(files.map { it.origin }.distinct().size == files.size, "duplicate file scope in '$name'")
+    format(files.sumOf { it.declarations.size } == steps.size, "incomplete declaration schedule in '$name'")
+    val seen = files.map { BooleanArray(it.declarations.size) }
+    val axioms = files.map { mutableSetOf<LName>() }
+    val names = mutableSetOf<LName>()
+    for (step in steps) {
+        val file = files.getOrNull(step.file)
+        val declarations = file?.declarations?.getOrNull(step.declaration)
+        format(file != null && !declarations.isNullOrEmpty(), "invalid declaration scope in '$name'")
+        val slot = checkNotNull(declarations)
+        format(!seen[step.file][step.declaration], "duplicate declaration schedule entry in '$name'")
+        seen[step.file][step.declaration] = true
+        val candidate = step.candidate
+        val declaration = slot.first()
+        val expected = logicDeclarationName(ownerByFile[step.file], checkNotNull(file).origin, declaration.spelling, declaration.visibility)
+        format(
+            candidate.replayName == expected && declaration.name == expected &&
+                candidate.exported == (declaration.visibility == Visibility.PUBLIC) &&
+                validDeclarationSpelling(declaration.spelling),
+            "declaration '$expected' has inconsistent identity or visibility",
+        )
+        val memberNames = candidate.memberNames()
+        format(slot.drop(1).map { it.name }.toSet() == memberNames, "incorrect members of '$expected'")
+        for (symbol in slot.drop(1)) {
+            val suffix = symbol.name.value.removePrefix("${expected.value}.")
+            format(
+                symbol.name == expected.child(suffix) && symbol.spelling == "${declaration.spelling}.$suffix" &&
+                    validDeclarationSpelling(suffix),
+                "member '${symbol.name}' is outside its declaration '$expected'",
+            )
+        }
+        format(slot.all { names.add(it.name) }, "duplicate declared symbol in '$name'")
+        if (candidate is DeclarationCandidate.Definition && candidate.declaration.trusted) axioms[step.file].add(expected)
+        if (candidate is DeclarationCandidate.Inductive) {
+            val hidden = slot.drop(1).filter { it.visibility != Visibility.PUBLIC && it.name != expected.child("rec") }
+                .mapTo(mutableSetOf(), LogicSymbol::name)
+            format(candidate.hiddenMembers == hidden, "inconsistent member visibility of '$expected'")
+        }
+        format(matchesNominalMembers(candidate, slot), "inconsistent nominal members of '$expected'")
+        if (candidate is DeclarationCandidate.Program) {
+            format(candidate.intrinsic == null, "library program '$expected' uses a reserved native binding")
+        }
+    }
+    format(files.indices.all { axioms[it] == files[it].explicitAxioms }, "inconsistent explicit axioms in '$name'")
+}
+
+/** Use the installed authored binders to check the labels clients will use for named calls. */
+internal fun PublishedLogicModule.validateEffectParameterNames(module: CheckedModule) {
+    for (file in files) for (declaration in file.declarations) for (symbol in declaration) {
+        val signature = module.effectInterfaceOf(symbol.name) ?: continue
+        format(symbol.parameterNames == signature.parameterNames,
+            "parameter names of '${symbol.name}' differ from its checked effect signature")
+    }
+}
+
+private fun DeclarationCandidate.memberNames(): Set<LName> = when (this) {
+    is DeclarationCandidate.Inductive -> buildSet {
+        val family = inductive
+        family.constructors.forEach { add(it.name) }
+        if (family is UncheckedRecordClass) family.fieldNames.forEach { add(family.name.child(it)) }
+        add(family.name.child("rec"))
+    }
+    is DeclarationCandidate.NominalClass -> members.mapTo(mutableSetOf()) { it.name }
+    else -> emptySet()
+}
+
+internal fun matchesNominalMembers(candidate: DeclarationCandidate, slot: List<LogicSymbol>): Boolean {
+    if (candidate !is DeclarationCandidate.NominalClass) return slot.drop(1).none { it.member != null }
+    val members = candidate.members.associateBy { it.name }
+    val owner = slot.first()
+    return members.size == candidate.members.size && members.keys == slot.drop(1).mapTo(mutableSetOf()) { it.name } &&
+        slot.drop(1).all { symbol ->
+            val candidateMember = members.getValue(symbol.name)
+            val member = candidateMember.program
+            member.exported == (symbol.visibility == Visibility.PUBLIC) &&
+                symbol.visibility <= owner.visibility && symbol.visibility != Visibility.PROTECTED &&
+                (symbol.visibility != Visibility.PRIVATE || owner.visibility == Visibility.PRIVATE) &&
+                symbol.member == ReceiverMember(member.valueParameterCount - 1, ReceiverMemberKind.NOMINAL_METHOD, candidateMember.kind) &&
+                symbol.implicitParameters == member.genericParameterCount
+        }
+}
+
+private fun validDeclarationSpelling(name: String): Boolean =
+    name.split('.').all { part -> part.isNotBlank() && part.none { it in "/\\" || it.isISOControl() } }

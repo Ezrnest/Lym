@@ -1,0 +1,27 @@
+package rebound
+
+import lym.program.semantics.*
+import lym.core.*
+
+private fun codeSpec(key: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Nat, { _: Nat -> Signature.{0}(Unit,{ _: Unit -> Nat }) })
+
+// Both states have precisely one row, at ID 0, with identical code and public signature.
+private fun table(changed: Bool): Registry<Unit,Unit,codeSpec> #transparent {
+    val seed: Nat = when (changed) { case true => 29 case false => 11 }
+    return Registry<Unit,Unit,codeSpec>([ClosureEntry<Unit,codeSpec>(Unit.unit,seed)])
+}
+
+// The only purported heap transition writes Unit and replaces capture 11 by 29.
+private inductive class BadStep<X: Type, op: HeapOp<Unit,X>, before: Bool, reply: X, after: Bool>: Prop {
+    case overwrite: BadStep<Unit,HeapOp.write<Unit,Unit>(Ref<Unit,Unit>(0),Unit.unit),false,Unit.unit,true>
+}
+
+private fun badMachine(): Machine<Unit,Unit,codeSpec,Unit,Bool> #transparent =
+    Machine<Unit,Unit,codeSpec,Unit,Bool>(table, { key, env, arg -> Program.done<Unit,Unit,Nat>(env) },
+        { X, op, before, reply, after -> BadStep<X,op,before,reply,after> },
+        { _: Nat -> Option.none<Unit> },
+        { X, op, before, reply, after, step -> when (step) {
+            case BadStep.overwrite => RegistryEffect.write<Unit,Unit,codeSpec,{ _: Nat -> Option.none<Unit> },Unit>(
+                table(false),Ref<Unit,Unit>(0),Unit.unit)
+        } })

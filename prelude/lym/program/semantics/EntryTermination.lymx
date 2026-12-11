@@ -1,0 +1,20 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h
+
+public type EntryTerminates(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>) =
+    Terminates<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+        A,entryCursor(entry,before)>
+
+// Normal and exceptional completion both preclude an infinite path from this exact entry state.
+public theorem completedEntryTerminates<S: Type,E: Type,A: Type h>(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>,
+    outcome: Exit<E,A>,after: EntryState.{h}<S,E,entry.table>,
+    completed: EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,outcome,after>): EntryTerminates<S,E,A,entry,before> by proof {
+    @exact(completedTerminates(liveAtomicUnique<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E>(tableSite<S,E>(entry.table),
+        linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>),completed))
+}

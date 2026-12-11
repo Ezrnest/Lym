@@ -1,0 +1,76 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Not
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.*
+
+universe h
+
+public ghost fun <E: Type,P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h> modifyThenInvoke(
+    r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,callee: Q -> Fn<Unit,A,B>,arg: Q -> A,
+    resume: (q: Q) -> B(arg(q)) -> Computation<Unit,E,R>): Computation<Unit,E,R> #transparent =
+    Computation.perform.{h}<Unit,E,P,R>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->
+        Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(old)),{ _: Unit ->
+            Computation.perform.{h}<Unit,E,Q,R>(HeapOp.readField.{h}<Unit,Q>(r,reader),{ q: Q ->
+                Computation.bind.{h}<Unit,E,B(arg(q)),R>(Computation.invoke.{h}<Unit,E,A,B>(callee(q),arg(q)),resume(q)) }) }) })
+
+public type RegisteredReentryBranch(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,Q: Type h,A: Type h,B: A -> Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    callee: Q -> Fn<Unit,A,B>,arg: Q -> A,resume: (q: Q) -> B(arg(q)) -> Computation<Unit,E,code.shape.sig(env).Ret(x)>) =
+    And<code.worker(env,x) == modifyThenInvoke.{h}<E,P,Q,A,B,code.shape.sig(env).Ret(x)>(r,writer,change,reader,callee,arg,resume),
+        Not<reader == writer>>
+
+public theorem checkedReentryBranch<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,Q: Type h,A: Type h,B: A -> Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    callee: Q -> Fn<Unit,A,B>,arg: Q -> A,resume: (q: Q) -> B(arg(q)) -> Computation<Unit,E,code.shape.sig(env).Ret(x)>>(
+    same: code.worker(env,x) == modifyThenInvoke.{h}<E,P,Q,A,B,code.shape.sig(env).Ret(x)>(r,writer,change,reader,callee,arg,resume),
+    apart: Not<reader == writer>):
+    RegisteredReentryBranch<E,code,env,x,P,Q,A,B,r,writer,change,reader,callee,arg,resume> by proof {
+    @exact(And(same,apart))
+}
+
+// A normal recursive result and its caller continuation use the actual intermediate
+// states. A sibling field is read exactly once, after the update, with its saved value.
+public theorem modifiedInvokeReturns<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h>(
+    table: Registry<Unit,K,spec>,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    at: FieldRecursionContext<P,Q,r,writer,reader>,saved: Q,wasSaved: readNominalField(at.reader) == saved,
+    apart: Not<reader == writer>,callee: Q -> Fn<Unit,A,B>,arg: Q -> A,
+    resume: (q: Q) -> B(arg(q)) -> Computation<Unit,E,R>,value: B(arg(saved)),middle: LiveState<Unit,K,spec>,
+    invoked: Returns<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),B(arg(saved)),
+        Computation.invoke.{h}<Unit,E,A,B>(callee(saved),arg(saved)),LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap),value,middle>,
+    ex: Exit<E,R>,end: LiveState<Unit,K,spec>,continued: Runs<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),
+        R,resume(saved,value),middle,ex,end>):
+    Runs<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R,
+        modifyThenInvoke.{h}<E,P,Q,A,B,R>(r,writer,change,reader,callee,arg,resume),LiveState<Unit,K,spec>(table,at.heap),ex,end> by proof {
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val start = LiveState<Unit,K,spec>(table,at.heap)
+        val old = readNominalField(at.writer)
+        val changed = LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap)
+        val first = HeapOp.readField.{h}<Unit,P>(r,writer)
+        val write = HeapOp.writeField.{h}<Unit,P>(r,writer,change(old))
+        val read = HeapOp.readField.{h}<Unit,Q>(r,reader)
+        val call = { q: Q -> Computation.invoke.{h}<Unit,E,A,B>(callee(q),arg(q)) }
+        val select = { q: Q -> Computation.bind.{h}<Unit,E,B(arg(q)),R>(call(q),resume(q)) }
+        val after = advanceFields<P,Q,r,writer,reader>(change,at)
+        val seen = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,P>(first,table,at.heap,old,at.heap,HeapStep.readField.{h}<Unit,P>(at.heap,r,writer,at.writer))
+        val put = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(write,table,at.heap,Unit.unit,after.heap,
+            HeapStep.writeField.{h}<Unit,P>(at.heap,r,writer,at.writer,change(old)))
+        val kept = eqTrans.{h + 1}<Q>(readNominalField(after.reader),readNominalField(at.reader),saved,modifiedParts<P,Q,r,writer,reader>(at,change,apart).right,wasSaved)
+        val peek = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Q>(read,table,after.heap,saved,after.heap,
+            nominalFieldReadStep<Unit,Q,after.heap,r,reader>(after.reader,saved,kept))
+        val called = Runs.bindOk.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,B(arg(saved)),R>(
+            call(saved),resume(saved),changed,value,middle,ex,end,invoked,continued)
+        val tail = Computation.perform.{h}<Unit,E,Q,R>(read,select)
+        val used = Runs.perform.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Q,R>(read,select,changed,saved,changed,ex,end,peek,called)
+        val next = { v: P -> Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(v)),{ _: Unit -> tail }) }
+        Runs.perform.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,P,R>(first,next,start,old,start,ex,end,seen,
+            Runs.perform.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Unit,R>(write,{ _: Unit -> tail },start,Unit.unit,changed,ex,end,put,used))
+    })
+}

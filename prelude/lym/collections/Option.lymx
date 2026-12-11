@@ -1,0 +1,75 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.*
+
+universe u, v, w
+
+public fun <A: Type u> Option<A>.isSome(): Bool #transparent = when (this) {
+    case Option.none => false
+    case Option.some(item) => true
+}
+
+public fun <A: Type u, B: Type v> Option<A>.map(transform: A -> B): Option<B> #transparent = when (this) {
+    case Option.none => Option.none<B>
+    case Option.some(item) => Option.some<B>(transform(item))
+}
+
+public fun <A: Type u> Option<A>.getOrElse(fallback: Unit -> A): A #transparent = when (this) {
+    case Option.none => fallback(unit)
+    case Option.some(item) => item
+}
+
+public theorem optionIsSomeNone<A: Type u>(): Option.none<A>.isSome() == false by proof { @exact(refl) }
+public theorem optionIsSomeSome<A: Type u>(value: A): Option.some<A>(value).isSome() == true by proof { @exact(refl) }
+public theorem optionGetOrElseNone<A: Type u>(fallback: Unit -> A):
+    Option.getOrElse(Option.none<A>, fallback) == fallback(unit) by proof { @exact(refl) }
+public theorem optionGetOrElseSome<A: Type u>(value: A, fallback: Unit -> A):
+    Option.getOrElse(Option.some<A>(value), fallback) == value by proof { @exact(refl) }
+public theorem optionMapNone<A: Type u, B: Type v>(f: A -> B): Option.map(Option.none<A>, f) == Option.none<B> by proof { @exact(refl) }
+public theorem optionMapSome<A: Type u, B: Type v>(value: A, f: A -> B): Option.map(Option.some<A>(value), f) == Option.some<B>(f(value)) by proof { @exact(refl) }
+
+public theorem optionMapIdentity<A: Type u>(value: Option<A>): Option.map(value, { x: A -> x }) == value by proof {
+    when (value) {
+        case Option.none => @exact(refl)
+        case Option.some(item) => @exact(refl)
+    }
+}
+
+public theorem optionMapCompose<A: Type u, B: Type v, C: Type w>(value: Option<A>, f: A -> B, g: B -> C):
+    Option.map(Option.map(value, f), g) == Option.map(value, { x: A -> g(f(x)) }) by proof {
+    when (value) {
+        case Option.none => @exact(refl)
+        case Option.some(item) => @exact(refl)
+    }
+}
+
+public theorem optionIsSomeIffExists<A: Type u>(value: Option<A>):
+    Iff<value.isSome() == true, Exists<A, { item: A -> value == Option.some<A>(item) }>> by proof {
+    when (value) {
+        case Option.none => {
+            @have(forward, false == true -> Exists<A, { item: A -> Option.none<A> == Option.some<A>(item) }>) {
+                @intro(impossible) when (impossible) {}
+            }
+            @have(backward, Exists<A, { item: A -> Option.none<A> == Option.some<A>(item) }> -> false == true) {
+                @intro(Exists(item, impossible)) when (impossible) {}
+            }
+            @exact(And(forward, backward))
+        }
+        case Option.some(item) => {
+            @have(forward, true == true -> Exists<A, { found: A -> Option.some<A>(item) == Option.some<A>(found) }>) {
+                @intro(equal) @exact(Exists(item, eqRefl(Option.some<A>(item))))
+            }
+            @have(backward, Exists<A, { found: A -> Option.some<A>(item) == Option.some<A>(found) }> -> true == true) {
+                @intro(witness) @exact(refl)
+            }
+            @exact(And(forward, backward))
+        }
+    }
+}
+
+public theorem optionSomeInjective<A: Type u>(left: A, right: A, same: Option.some<A>(left) == Option.some<A>(right)):
+    left == right by proof {
+    @exact(congrArg({ value: Option<A> -> Option.getOrElse(value, { unused: Unit -> left }) },
+        Option.some<A>(left), Option.some<A>(right), same))
+}

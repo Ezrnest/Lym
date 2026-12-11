@@ -1,0 +1,221 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.computation.Computation as Program
+import lym.program.identity.Fn
+
+universe h,w
+
+public fun <S: Type,E: Type,R: Type h,A: Type h,X: Type h> withCaller(local: Stack<S,E,A,X>,caller: Stack<S,E,R,A>): Stack<S,E,R,X> #transparent =
+    when (local) {
+        case Stack.empty => caller
+        case Stack.bind(T,Y,next,rest) => Stack.bind<S,E,R,T,Y>(next,withCaller(rest,caller))
+        case Stack.handle(Y,handler,rest) => Stack.handle<S,E,R,Y>(handler,withCaller(rest,caller))
+    }
+
+public fun <S: Type,E: Type,St: Type w,R: Type h,A: Type h> inCaller(c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): Cursor<S,E,St,R> #transparent =
+    when (c) {
+        case Cursor.active(X,p,k,s) => Cursor.active<S,E,St,R,X>(p,withCaller(k,caller),s)
+        case Cursor.yielded(X,outcome,k,s) => Cursor.yielded<S,E,St,R,X>(outcome,withCaller(k,caller),s)
+    }
+
+public theorem inCallerStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    b: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(caller: Stack<S,E,R,A>,step: Step<S,K,spec,E,St,m,A,b,a>):
+    Step<S,K,spec,E,St,m,R,inCaller(b,caller),inCaller(a,caller)> by proof {
+    when (step) {
+        case Step.done(X,v,k,s) => @exact(Step.done<S,K,spec,E,St,m,R,X>(v,withCaller(k,caller),s))
+        case Step.perform(T,X,op,next,k,s,r,t,accepted) =>
+            @exact(Step.perform<S,K,spec,E,St,m,R,T,X>(op,next,withCaller(k,caller),s,r,t,accepted))
+        case Step.invoke(T,B,f,x,k,s,valid) =>
+            @exact(Step.invoke<S,K,spec,E,St,m,R,T,B>(f,x,withCaller(k,caller),s,valid))
+        case Step.bind(T,X,first,next,k,s) => @exact(Step.bind<S,K,spec,E,St,m,R,T,X>(first,next,withCaller(k,caller),s))
+        case Step.raise(X,err,k,s) => @exact(Step.raise<S,K,spec,E,St,m,R,X>(err,withCaller(k,caller),s))
+        case Step.handle(X,first,handler,k,s) => @exact(Step.handle<S,K,spec,E,St,m,R,X>(first,handler,withCaller(k,caller),s))
+        case Step.resume(T,X,v,next,k,s) => @exact(Step.resume<S,K,spec,E,St,m,R,T,X>(v,next,withCaller(k,caller),s))
+        case Step.unwind(T,X,err,next,k,s) => @exact(Step.unwind<S,K,spec,E,St,m,R,T,X>(err,next,withCaller(k,caller),s))
+        case Step.pass(X,v,handler,k,s) => @exact(Step.pass<S,K,spec,E,St,m,R,X>(v,handler,withCaller(k,caller),s))
+        case Step.catchError(X,err,handler,k,s) => @exact(Step.catchError<S,K,spec,E,St,m,R,X>(err,handler,withCaller(k,caller),s))
+    }
+}
+
+public theorem inCallerRequest<S: Type,E: Type,St: Type w,R: Type h,A: Type h>(p: RequestPolicy.{h,w}<S,St>,
+    c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): requestPermitted(p,c) -> requestPermitted(p,inCaller(c,caller)) by proof {
+    when (c) {
+        case Cursor.active(X,program,k,s) => { @intro(ok) @exact(ok) }
+        case Cursor.yielded(X,outcome,k,s) => { @intro(ok) @exact(ok) }
+    }
+}
+
+// An actual outer step supplies the resources for a local step, if one is needed.
+public theorem inCallerEnabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h>(
+    c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): cursorEnabled(m,inCaller(c,caller)) -> cursorEnabled(m,c) by proof {
+    when (c) {
+        case Cursor.active(X,p,k,s) => { @intro(ready) @exact(ready) }
+        case Cursor.yielded(X,ex,k,s) => { @intro(ready) @exact(ready) }
+    }
+}
+
+private inductive class InCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop,at: Cursor<S,E,St,R>>: Prop {
+    case local(c: Cursor<S,E,St,A>,seen: Reaches<S,K,spec,E,St,m,A,first,c>):
+        InCaller<S,K,spec,E,St,m,R,A,first,caller,P,inCaller(c,caller)>
+    case resumed(c: Cursor<S,E,St,R>,safe: AtEveryPrefix<S,K,spec,E,St,m,R,c,P>):
+        InCaller<S,K,spec,E,St,m,R,A,first,caller,P,c>
+}
+
+private type CallerExit(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop) =
+    (ex: Exit<E,A>) -> (s: St) -> Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,s)> ->
+        AtEveryPrefix<S,K,spec,E,St,m,R,Cursor.yielded<S,E,St,R,A>(ex,caller,s),P>
+
+private theorem advanceLocal<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop,c: Cursor<S,E,St,A>>(
+    unique: atomicUnique(m),resume: CallerExit<S,K,spec,E,St,m,R,A,first,caller,P>,prog: Progress<S,K,spec,E,St,m,A,c>):
+    Reaches<S,K,spec,E,St,m,A,first,c> -> (next: Cursor<S,E,St,R>) -> Step<S,K,spec,E,St,m,R,inCaller(c,caller),next> ->
+        InCaller<S,K,spec,E,St,m,R,A,first,caller,P,next> by proof {
+    when (prog) {
+        case Progress.finalValue(ex,s) => {
+            @intro(seen) @intro(next) @intro(edge)
+            @exact(InCaller.resumed<S,K,spec,E,St,m,R,A,first,caller,P>(next,
+                { end,rest -> resume(ex,s,seen)(end,prependStep(edge,rest)) }))
+        }
+        case Progress.advances(b,a,step) => {
+            @intro(seen) @intro(next) @intro(edge)
+            @rewrite(stepUnique(unique,inCallerStep(caller,step))(next,edge))
+            @exact(InCaller.local<S,K,spec,E,St,m,R,A,first,caller,P>(a,joinPrefixes(seen,singleStep(step))))
+        }
+    }
+}
+
+private theorem advanceCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop,c: Cursor<S,E,St,R>>(
+    unique: atomicUnique(m),resume: CallerExit<S,K,spec,E,St,m,R,A,first,caller,P>,
+    at: InCaller<S,K,spec,E,St,m,R,A,first,caller,P,c>):
+    (next: Cursor<S,E,St,R>) -> Step<S,K,spec,E,St,m,R,c,next> -> InCaller<S,K,spec,E,St,m,R,A,first,caller,P,next> by proof {
+    when (at) {
+        case InCaller.local(t,seen) => {
+            @intro(next) @intro(edge)
+            @have(ready,cursorEnabled(m,t)) { @exact(inCallerEnabled<S,K,spec,E,St,m,R,A>(t,caller)(enabledByStep(edge))) }
+            @exact(advanceLocal(unique,resume,singleStepProgress<S,K,spec,E,St,m,A>(t)(ready))(seen,next,edge))
+        }
+        case InCaller.resumed(t,checked) => {
+            @intro(next) @intro(edge)
+            @exact(InCaller.resumed<S,K,spec,E,St,m,R,A,first,caller,P>(next,
+                { end,rest -> checked(end,prependStep(edge,rest)) }))
+        }
+    }
+}
+
+private theorem factInCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop,c: Cursor<S,E,St,R>>(
+    local: (t: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,t> -> P(inCaller(t,caller)),
+    at: InCaller<S,K,spec,E,St,m,R,A,first,caller,P,c>): P(c) by proof {
+    when (at) {
+        case InCaller.local(t,seen) => @exact(local(t,seen))
+        case InCaller.resumed(t,checked) => @exact(checked(t,reflexivePrefix<S,K,spec,E,St,m,R>(t)))
+    }
+}
+
+// Use only reachable prefixes: a stuck request still has to satisfy P, but
+// the continuation receives facts only from a reached local exit.
+public theorem reusePrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,P: Cursor<S,E,St,R> -> Prop>(caller: Stack<S,E,R,A>,unique: atomicUnique(m),
+    local: (c: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,c> -> P(inCaller(c,caller)),
+    resume: (ex: Exit<E,A>) -> (s: St) -> Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,s)> ->
+        AtEveryPrefix<S,K,spec,E,St,m,R,Cursor.yielded<S,E,St,R,A>(ex,caller,s),P>):
+    AtEveryPrefix<S,K,spec,E,St,m,R,inCaller(first,caller),P> by proof {
+    @intro(end) @intro(reached) @destruct(reached,Exists(n,path))
+    @exact({
+        val inv = { c: Cursor<S,E,St,R> -> InCaller<S,K,spec,E,St,m,R,A,first,caller,P,c> }
+        val step = { b: Cursor<S,E,St,R>,a: Cursor<S,E,St,R>,edge: Step<S,K,spec,E,St,m,R,b,a>,known: inv(b) ->
+            advanceCaller(unique,resume,known)(a,edge) }
+        val start = InCaller.local<S,K,spec,E,St,m,R,A,first,caller,P>(first,reflexivePrefix<S,K,spec,E,St,m,A>(first))
+        factInCaller<S,K,spec,E,St,m,R,A,first,caller,P,end>(local,
+            preservesInvariant<S,K,spec,E,St,m,R,inCaller(first,caller),n,end>(inv,step,path)(start))
+    })
+}
+
+// A finished local run fixes the exact yield at which the outer stack resumes.
+public theorem reuseCompletedPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St,
+    P: Cursor<S,E,St,R> -> Prop>(caller: Stack<S,E,R,A>,unique: atomicUnique(m),
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,
+    local: (c: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,start(p,before),c> -> P(inCaller(c,caller)),
+    suffix: AtEveryPrefix<S,K,spec,E,St,m,R,Cursor.yielded<S,E,St,R,A>(outcome,caller,after),P>):
+    AtEveryPrefix<S,K,spec,E,St,m,R,Cursor.active<S,E,St,R,A>(p,caller,before),P> by proof {
+    @exact({
+        val known = finalCursor<S,E,St,A>(outcome,after)
+        val post = { ex: Exit<E,A>,end: St -> Eq<Cursor<S,E,St,A>,finalCursor<S,E,St,A>(ex,end),known> }
+        val facts = completedPrefixFacts<S,K,spec,E,St,m,A,p,before,outcome,after,post>(unique,run,eqRefl(known))
+        reusePrefix<S,K,spec,E,St,m,R,A,start(p,before),P>(caller,unique,local,
+            { ex,end,reached -> {
+                val actual = finalCursor<S,E,St,A>(ex,end)
+                val same = facts(actual,reached).right
+                transport({ c: Cursor<S,E,St,A> -> AtEveryPrefix<S,K,spec,E,St,m,R,inCaller(c,caller),P> },
+                    known,actual,eqSym(actual,known,same),suffix)
+            } })
+    })
+}
+
+private theorem callerWlpFacts<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop,c: Cursor<S,E,St,A>>(
+    prog: Progress<S,K,spec,E,St,m,A,c>,
+    resume: CallerExit<S,K,spec,E,St,m,R,A,first,caller,{ t: Cursor<S,E,St,R> -> ObligationsAt<S,K,spec,E,St,m,R,permit,post,t> }>):
+    Reaches<S,K,spec,E,St,m,A,first,c> -> permit(inCaller(c,caller)) ->
+        ObligationsAt<S,K,spec,E,St,m,R,permit,post,inCaller(c,caller)> by proof {
+    when (prog) {
+        case Progress.finalValue(ex,s) => {
+            @intro(seen) @intro(ok)
+            @exact({
+                val exit = Cursor.yielded<S,E,St,R,A>(ex,caller,s)
+                resume(ex,s,seen)(exit,reflexivePrefix<S,K,spec,E,St,m,R>(exit))
+            })
+        }
+        case Progress.advances(b,a,step) => {
+            @intro(seen) @intro(ok)
+            @exact({
+                val edge = inCallerStep(caller,step)
+                And(Progress.advances<S,K,spec,E,St,m,R>(inCaller(b,caller),inCaller(a,caller),edge),And(ok,nonfinalPost(post,edge)))
+            })
+        }
+    }
+}
+
+public theorem reuseWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
+    localPermit: Cursor<S,E,St,A> -> Prop,localPost: Exit<E,A> -> St -> Prop,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop,
+    p: Program<S,E,A>,s: St>(caller: Stack<S,E,R,A>,unique: atomicUnique(m),verified: Wlp<S,K,spec,E,St,m,A,p,s,localPermit,localPost>,
+    respect: (c: Cursor<S,E,St,A>) -> localPermit(c) -> permit(inCaller(c,caller)),
+    onExit: (ex: Exit<E,A>) -> (end: St) -> localPost(ex,end) ->
+        CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.yielded<S,E,St,R,A>(ex,caller,end)>):
+    CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.active<S,E,St,R,A>(p,caller,s)> by proof {
+    @destruct(verified,And(safe,exits))
+    @exact({
+        val first = start(p,s)
+        val Q = { c: Cursor<S,E,St,R> -> ObligationsAt<S,K,spec,E,St,m,R,permit,post,c> }
+        val resume = { ex: Exit<E,A>,t: St,run: Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,t)> ->
+            onExit(ex,t,exits(ex,t,prefixCompletion<S,K,spec,E,St,m,A,p,s,ex,t>(run))) }
+        reusePrefix<S,K,spec,E,St,m,R,A,first,Q>(caller,unique,
+            { c,seen -> {
+                val checked = safe(c,seen)
+                callerWlpFacts<S,K,spec,E,St,m,R,A,first,caller,permit,post,c>(checked.left,resume)(seen,respect(c,checked.right))
+            } },resume)
+    })
+}
+
+public theorem useCallContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,
+    X: Type h,B: X -> Type h,f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop>(
+    fOk: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,x: X,s: St,pre: requiresEntry(contract,x,s),
+    caller: Stack<S,E,R,B(x)>,unique: atomicUnique(m),
+    respect: (c: Cursor<S,E,St,B(x)>) -> permits(contract,x,s,c) -> permit(inCaller(c,caller)),
+    onExit: (ex: Exit<E,B(x)>) -> (end: St) -> ensuresExit(contract,x,s,ex,end) ->
+        CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.yielded<S,E,St,R,B(x)>(ex,caller,end)>):
+    CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.active<S,E,St,R,B(x)>(Program.invoke<S,E,X,B>(f,x),caller,s)> by proof {
+    @destruct(fOk(x,s,pre),And(valid,behavior)) @destruct(behavior,And(partial,total))
+    @exact(reuseWlp<S,K,spec,E,St,m,R,B(x),permits(contract,x,s),ensuresExit(contract,x,s),permit,post,Program.invoke<S,E,X,B>(f,x),s>(
+        caller,unique,partial,respect,onExit))
+}

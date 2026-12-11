@@ -1,0 +1,13 @@
+package lym.program.iteration
+
+import lym.core.*
+public import lym.program.control.*
+
+universe u, w
+
+public inductive class Iterator<A: Type u, C: Type w>(
+    initial: C,
+    next: C -> PullResult.{u, w}<A, C>
+): Type max(u, w)
+
+public fun <A: Type u, C: Type w> Iterator.{u, w}<A, C>.traversal(): Iterator.{u, w}<A, C> #transparent = this

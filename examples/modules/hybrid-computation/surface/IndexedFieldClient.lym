@@ -1,0 +1,26 @@
+package indexedfield
+
+import lym.core.*
+import lym.collections.array.*
+import boundedslot.Setter
+import boundedslot.make
+
+public class Saved(var action: Setter)
+public class Counter(var count: Nat)
+
+public fun fieldCall(i: Index<3>, j: Index<3>, firstSelected: Bool): Pair<Nat,Pair<Nat,Nat>> #nothrow {
+    val arr = makeMutableArray<Nat>(3,11)
+    val counter = Counter(41)
+    val first = make(arr,29)
+    val holder = Saved(first)
+    val other = make(arr,29)
+    holder.action = other
+    val alternate = holder.action
+    holder.action = if (firstSelected) first else alternate
+    val call = holder.action
+    val value = call(i)
+    val sibling = arr.getIndexed(j)
+    return Pair(value,Pair(sibling,counter.count))
+}
+
+public fun run(firstSelected: Bool): Pair<Nat,Pair<Nat,Nat>> #nothrow = fieldCall(Index(1,True.intro),Index(2,True.intro),firstSelected)

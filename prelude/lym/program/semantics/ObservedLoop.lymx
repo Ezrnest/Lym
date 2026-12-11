@@ -1,0 +1,72 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.linking.*
+import lym.program.identity.Fn
+
+universe h
+
+// A caller supplies the actual issued handle in its own deployed table. Every later
+// use selects this body with this self capture, including after registry growth.
+public inductive class InstalledWorker<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,self: Fn<S,A,B>,
+    worker: Fn<S,A,B> -> (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
+    valid: (s: EntryState<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,s.table> ->
+        ValidFn<S,CodeKey<S,E,table>,tableShape<S,E>(table),s.table,A,B,self>,
+    selected: (x: A) -> (s: EntryState<S,E,table>) ->
+        (growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,s.table>) ->
+        resolveBody<S,CodeKey<S,E,table>,tableShape<S,E>(table),{ T: Type h -> Computation<S,E,T> },A,B>(
+            s.table,self,entryMachine<S,E>(table).bodies,valid(s,growth),x) == worker(self,x)): Prop
+
+public ghost fun <S: Type,E: Type,X: Type h> observedLoopReady(table: List<PublishedCode.{h}<S,E>>,
+    issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
+    observe: (x: X) -> (heap: Heap.{h}<S>) -> (held: positions(heap)) -> Prop): X -> EntryState<S,E,table> -> Prop #transparent =
+    { x,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
+        Exists<positions(state.heap),observe(x,state.heap)>> }
+
+// A caller can use the typed positions and the field observations at any loop head.
+public theorem observedLoopCases<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
+    issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
+    observe: (x: X) -> (heap: Heap.{h}<S>) -> positions(heap) -> Prop,claim: X -> EntryState<S,E,table> -> Prop,
+    each: (x: X) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> (held: positions(heap)) -> observe(x,heap,held) ->
+        claim(x,LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap))):
+    (x: X) -> (state: EntryState<S,E,table>) -> observedLoopReady<S,E,X>(table,issued,positions,observe)(x,state) -> claim(x,state) by proof {
+    @intro(x) @intro(state)
+    when (state) {
+        case LiveState(reg,heap) => {
+            @intro(ok)
+            @destruct(ok,And(growth,present))
+            @destruct(present,Exists(at,observed))
+            @exact(each(x,reg,heap,growth,at,observed))
+        }
+    }
+}
+
+// The checked iteration receives its typed positions together in the actual heap.
+public theorem observedLoopIteration<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,A: Type h>(
+    issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
+    observe: (x: X) -> (heap: Heap.{h}<S>) -> positions(heap) -> Prop,
+    step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,measure: X -> Nat,
+    post: Exit<E,A> -> EntryState<S,E,table> -> Prop,
+    each: (x: X) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> (held: positions(heap)) -> observe(x,heap,held) ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine(table),
+            LoopStep.{h + 1,h + 1}<X,A>,step(x),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap),
+            measuredIterationPost(measure,observedLoopReady<S,E,X>(table,issued,positions,observe),post,x))):
+    MeasuredIterationPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine(table),
+        X,A,step,measure,observedLoopReady<S,E,X>(table,issued,positions,observe),post> by proof {
+    @intro(x) @intro(state)
+    when (state) {
+        case LiveState(reg,heap) => {
+            @intro(ok)
+            @destruct(ok,And(growth,present))
+            @destruct(present,Exists(at,observed))
+            @exact(each(x,reg,heap,growth,at,observed))
+        }
+    }
+}

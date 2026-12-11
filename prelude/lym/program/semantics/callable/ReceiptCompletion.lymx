@@ -1,0 +1,60 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.wellfounded.AccessibilityTree
+import lym.program.computation.*
+import lym.program.semantics.*
+import lym.program.semantics.callable.CallReceipt
+import lym.program.semantics.callable.requestContract
+import lym.program.semantics.callable.receiptInvocation
+
+universe h,w
+
+private theorem finishOrStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,s: St,at: Cursor<S,E,St,A>>(progress: Progress<S,K,spec,E,St,m,A,at>):
+    Reaches<S,K,spec,E,St,m,A,start(p,s),at> ->
+    ((next: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,at,next> -> HasCompletion(S,K,spec,E,St,m,A,p,s)) ->
+    HasCompletion(S,K,spec,E,St,m,A,p,s) by proof {
+    when (progress) {
+        case Progress.finalValue(out,after) => { @intro(path) @intro(rest)
+            @exact(Exists(Completed<S,K,spec,E,St,m,A,p,s>(out,after,prefixCompletion(path)),True.intro)) }
+        case Progress.advances(before,after,edge) => { @intro(path) @intro(rest) @exact(rest(after,edge)) }
+    }
+}
+
+private theorem finishTree<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,s: St,at: Cursor<S,E,St,A>>(progress: AtEveryPrefix<S,K,spec,E,St,m,A,start(p,s),
+        { c: Cursor<S,E,St,A> -> Progress<S,K,spec,E,St,m,A,c> }>,tree: StepTree<S,K,spec,E,St,m,A,at>):
+    Reaches<S,K,spec,E,St,m,A,start(p,s),at> -> HasCompletion(S,K,spec,E,St,m,A,p,s) by proof {
+    @induct(tree) { case AccessibilityTree.step(current,below) with ih => {
+        @intro(path)
+        @exact(finishOrStep<S,K,spec,E,St,m,A,p,s,current>(progress(current,path))(path,
+            { next,edge -> ih(next,edge,joinPrefixes(path,singleStep(edge))) }))
+    } }
+}
+
+// A termination promise is used only for the handle whose call the receipt selects.
+// Its safe prefixes rule out a stuck leaf of the accessibility tree.
+public theorem receiptCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    call: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,issued: St,
+    receipt: CallReceipt<S,K,spec,E,St,m,X,B,call,ok,failed,True,issued>,x: X,s: St,
+    growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>): HasCompletion(S,K,spec,E,St,m,B(x),call(x),s) by proof {
+    @exact({
+        val contract = requestContract<S,E,St,X,B>({ _: X,b: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(b)> },
+            { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True },
+            { a: X,_: St,out: Exit<E,B(a)>,_: St -> valueExit<E,B(a)>(ok(a),failed(a),out) },{ _: X,_: St -> True })
+        val actual = receiptInvocation<S,K,spec,E,St,m,X,B>(call,contract,receipt,x,s,growth)
+        when (actual.right(True.intro)) { case Exists(tree,_) =>
+            finishTree<S,K,spec,E,St,m,B(x),call(x),s,start(call(x),s)>({ c,path -> actual.left.left(c,path).left },tree)(
+                reflexivePrefix<S,K,spec,E,St,m,B(x)>(start(call(x),s))) }
+    })
+}
+
+public theorem carryCallReceipt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    call: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop,issued: St,
+    receipt: CallReceipt<S,K,spec,E,St,m,X,B,call,ok,failed,demand,issued>,now: St,
+    growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(now)>): CallReceipt<S,K,spec,E,St,m,X,B,call,ok,failed,demand,now> by proof {
+    @destruct(receipt,Exists(raw,established)) @destruct(established,And(calls,checked))
+    @exact(Exists(raw,And(calls,{ x,s,more -> checked(x,s,concatenateGrowth(growth,more)) })))
+}

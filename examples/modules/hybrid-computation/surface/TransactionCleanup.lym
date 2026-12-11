@@ -1,0 +1,117 @@
+package cleanup
+
+import lym.core.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+
+public class Book(var closed: Nat)
+
+public fun closeScope(book: Book, abort: Bool, early: Bool, issue: RuntimeException): Nat
+    #terminating #throws RuntimeException #reads {book.closed} #modifies {book.closed}
+    #ensures { book.closed == Nat.Succ(old(book.closed)) }
+    #ensures throws { (book.closed == Nat.Succ(old(book.closed))) ∧ (error == issue) }
+{
+    try {
+        if (abort) { throw issue }
+        if (early) { return 1 }
+        2
+    } finally { book.closed = Nat.Succ(book.closed) }
+}
+
+// The guard performs one write each time the inner loop tests its condition.
+public fun guardPass(book: Book, active: Bool): Bool #terminating #nothrow
+    #reads {book.closed} #modifies {book.closed}
+    #ensures {result == active} #ensures {book.closed == Nat.Succ(old(book.closed))} {
+    book.closed = Nat.Succ(book.closed)
+    return active
+}
+
+// Count the cleanups that remain, including the iteration that leaves by break.
+public ghost fun advanceCount(n: Nat, start: Nat): Nat #transparent = when(n) {
+    case Nat.Zero => start
+    case Nat.Succ(rest) => advanceCount(rest,Nat.Succ(start))
+}
+
+public ghost fun afterInnerCleanups(active: Bool,inner: Nat,start: Nat): Nat #transparent =
+    if (active) advanceCount(inner,Nat.Succ(start)) else start
+
+public ghost fun afterOuterCleanup(active: Bool,outer: Nat,inner: Nat,after: Nat): Nat #transparent =
+    when(outer) {
+        case Nat.Zero => Nat.Succ(after)
+        case Nat.Succ(rest) => afterOuterCleanup(active,rest,inner,afterInnerCleanups(active,inner,Nat.Succ(after)))
+    }
+
+public ghost fun cleanedCount(active: Bool,outer: Nat,inner: Nat,start: Nat): Nat #transparent =
+    afterOuterCleanup(active,outer,inner,afterInnerCleanups(active,inner,start))
+
+public ghost fun innerGuards(active: Bool,inner: Nat,start: Nat): Nat #transparent =
+    if (active) advanceCount(inner,Nat.Succ(start)) else Nat.Succ(start)
+
+public ghost fun afterGuards(active: Bool,outer: Nat,inner: Nat,after: Nat): Nat #transparent = when (outer) {
+    case Nat.Zero => after
+    case Nat.Succ(rest) => afterGuards(active,rest,inner,innerGuards(active,inner,after))
+}
+
+public ghost fun totalGuards(active: Bool,outer: Nat,inner: Nat,start: Nat): Nat #transparent =
+    afterGuards(active,outer,inner,innerGuards(active,inner,start))
+
+public fun nested(cell: Book, tests: Book, enabled: Bool, outerCount: Nat, innerCount: Nat): Nat #terminating #nothrow
+    #requires static (apart : sameRef(cell,tests) == false)
+    #ensures {cell.closed == cleanedCount(enabled,outerCount,innerCount,old(cell.closed))}
+    #ensures {tests.closed == totalGuards(enabled,outerCount,innerCount,old(tests.closed))} {
+    var outer = outerCount
+    var current = cell.closed
+    ghost val startingTests = tests.closed
+    ghost val allTests = totalGuards(enabled,outerCount,innerCount,startingTests)
+    ghost val target = cleanedCount(enabled,outerCount,innerCount,current)
+    while (true) #decreases {outer} #invariant {cell.closed == current}
+        #invariant { cleanedCount(enabled,outer,innerCount,cell.closed) == target }
+        #invariant { totalGuards(enabled,outer,innerCount,tests.closed) == allTests } {
+        var inner = innerCount
+        var inside = cell.closed
+        while (guardPass(tests,enabled)) #decreases {inner} #invariant {cell.closed == inside}
+            #invariant { afterOuterCleanup(enabled,outer,innerCount,afterInnerCleanups(enabled,inner,cell.closed)) == target }
+            #invariant { afterGuards(enabled,outer,innerCount,innerGuards(enabled,inner,tests.closed)) == allTests } {
+            try {
+                when (inner) {
+                    case Nat.Zero => { break }
+                    case Nat.Succ(rest) => {
+                        check { Lt<rest,inner> } by proof { @exact(ltSucc(rest)) }
+                        inner = rest
+                        continue
+                    }
+                }
+            } finally { inside = Nat.Succ(inside); cell.closed = inside }
+        }
+        try {
+            when (outer) {
+                case Nat.Zero => { break }
+                case Nat.Succ(rest) => {
+                    check { Lt<rest,outer> } by proof { @exact(ltSucc(rest)) }
+                    outer = rest
+                    continue
+                }
+            }
+        } finally { current = Nat.Succ(cell.closed); cell.closed = current }
+    }
+    return cell.closed
+}
+
+public class Issue(): RuntimeException("cleanup")
+
+public fun run(enabled: Bool, outer: Nat, inner: Nat): Pair<Nat,Nat> #nothrow {
+    val cleaned = Book(0)
+    val guards = Book(0)
+    if (sameRef(cleaned,guards)) { return (0,0) }
+    val answer = nested(cleaned,guards,enabled,outer,inner)
+    return (answer,guards.closed)
+}
+
+public fun exit(abort: Bool,early: Bool): Pair<Nat,Nat> #nothrow {
+    val book = Book(17)
+    val issue = Issue()
+    val result = try { closeScope(book,abort,early,issue) } catch {
+        case caught: Exception => if (sameRef(caught,issue)) 3 else 4
+    }
+    return (result,book.closed)
+}

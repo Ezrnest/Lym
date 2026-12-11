@@ -1,0 +1,55 @@
+package lym.program.computation
+
+
+import lym.core.*
+import lym.program.identity.Fn
+
+universe h,k,p
+
+public inductive class Signature(Arg: Type h, Ret: Arg -> Type h): Type (h + 1)
+public inductive class CodeSpec(Env: Type h, sig: Env -> Signature.{h}): Type (h + 1)
+
+public type Bodies(K: Type k, spec: K -> CodeSpec.{h}, P: Type h -> Type p) =
+    (code: K) -> (env: spec(code).Env) -> (arg: spec(code).sig(env).Arg) -> P(spec(code).sig(env).Ret(arg))
+
+// The provider publishes the worker with its dependent telescope. Two owners
+// can both use local ordinal zero, including when their telescopes coincide.
+public inductive class PublishedCode<S: Type,E: Type>(owner: String,ordinal: Nat,shape: CodeSpec.{h},
+    worker: (env: shape.Env) -> (arg: shape.sig(env).Arg) -> Computation<S,E,shape.sig(env).Ret(arg)>): Type (h + 1)
+
+// Keep the declaration identity and the dependent capture and data arguments in the linked image.
+public fun <S: Type,E: Type,F: Type> interpretCodeOutcomes(source: PublishedCode.{h}<S,E>,
+    invoke: (env: source.shape.Env) -> (X: Type h) -> (B: X -> Type h) ->
+        (callee: Fn<S,X,B>) -> (argument: X) -> Computation<S,F,Exit<E,B(argument)>>):
+    PublishedCode.{h}<S,F> #transparent =
+    PublishedCode.{h}<S,F>(source.owner,source.ordinal,
+        CodeSpec.{h}(source.shape.Env,{ env ->
+            Signature.{h}(source.shape.sig(env).Arg,{ arg -> Exit<E,source.shape.sig(env).Ret(arg)> }) }),
+        { env,arg -> interpretCallOutcomes<S,E,F,source.shape.sig(env).Ret(arg)>(source.worker(env,arg),invoke(env)) })
+
+public ghost fun <S: Type,E: Type,K: Type> linkedSpec(image: K -> PublishedCode.{h}<S,E>,key: K): CodeSpec.{h} #transparent =
+    image(key).shape
+
+public ghost fun <S: Type,E: Type,K: Type> linkedBodies(image: K -> PublishedCode.{h}<S,E>):
+    Bodies<K,linkedSpec<S,E,K>(image),{ T: Type h -> Computation<S,E,T> }> #transparent =
+    { key -> image(key).worker }
+
+// The compact index resolves the entire published entry, including its owner,
+// local ordinal, signature and definition. The runtime handle is allocated later.
+public inductive class CodeBinding<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>,slot: Nat>: Prop {
+    case resolved(key: K,index: Nat,selected: sites(index) == Option.some<K>(key)):
+        CodeBinding<S,E,K,image,sites,image(key),index>
+}
+
+public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>> linkedCreation(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env):
+    HeapOp.{h}<S,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>> #transparent =
+    HeapOp.create<S,code.shape.Env,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(slot,env)
+
+public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>> createLinkedClosure(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env):
+    Computation.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>> #transparent =
+    Computation.perform.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>>(
+        linkedCreation<S,E,K,image,sites,code>(slot,binding,env),
+        { f -> Computation.done.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>>(f) })

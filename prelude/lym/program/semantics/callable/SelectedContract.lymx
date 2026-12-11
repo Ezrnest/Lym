@@ -1,0 +1,43 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.identity.Fn
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.computation.Computation as Program
+import lym.program.semantics.*
+
+universe h,w
+
+public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> requestContract(
+    admit: X -> St -> Prop, access: X -> St -> RequestPolicy.{h,w}<S,St>,
+    exit: (x: X) -> St -> Exit<E,B(x)> -> St -> Prop, total: X -> St -> Prop): CallContract<S,E,St,X,B>
+    #transparent = CallContract<S,E,St,X,B>(admit,{ x,s,c -> requestPermitted(access(x,s),c) },exit,total)
+
+// A caller may use this law with an opaque body. The argument, heap and registered
+// closure instance all belong to this invocation, including its exceptional exit.
+public type SelectedWorkerContractAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X,s: St,policy: RequestPolicy.{h,w}<S,St>,
+    post: Exit<E,B(x)> -> St -> Prop,demand: Prop) =
+    Exists<ValidFn<S,K,spec,m.registry(s),X,B,f>,{ valid: ValidFn<S,K,spec,m.registry(s),X,B,f> ->
+        And<RequestWlp<S,K,spec,E,St,m,B(x),policy,post,
+                resolveBody<S,K,spec,{ A: Type h -> Program<S,E,A> },X,B>(m.registry(s),f,m.bodies,valid,x),s>,
+            demand -> HasCompletion(S,K,spec,E,St,m,B(x),
+                resolveBody<S,K,spec,{ A: Type h -> Program<S,E,A> },X,B>(m.registry(s),f,m.bodies,valid,x),s)> }>
+
+public theorem selectedWorkerSatisfies<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(f: Fn<S,X,B>,admit: X -> St -> Prop,
+    access: X -> St -> RequestPolicy.{h,w}<S,St>,exit: (x: X) -> St -> Exit<E,B(x)> -> St -> Prop,
+    total: X -> St -> Prop,unique: atomicUnique(m),
+    checked: (x: X) -> (s: St) -> admit(x,s) -> SelectedWorkerContractAt<S,K,spec,E,St,m,X,B,f,x,s,access(x,s),exit(x,s),total(x,s)>):
+    FnSatisfies<S,K,spec,E,St,m,X,B,f,requestContract<S,E,St,X,B>(admit,access,exit,total)> by proof {
+    @intro(x) @intro(s) @intro(accepted)
+    @destruct(checked(x,s,accepted),Exists(valid,implementation))
+    @destruct(implementation,And(safe,completes))
+    @exact(And(valid,And(invokeWlp<S,K,spec,E,St,m,X,B>(f,x,s,valid,unique,access(x,s),exit(x,s),safe),
+        { required: total(x,s) ->
+            when (invocationCompletion<S,K,spec,E,St,m,X,B>(f,x,s,valid,{ _: Exit<E,B(x)>,_: St -> True },completes(required))) {
+                case Exists(completed,_) => completedTerminates(unique,completed.evidence)
+            } })))
+}

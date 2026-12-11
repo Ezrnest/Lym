@@ -1,0 +1,14 @@
+package proofcapture
+
+import lym.core.*
+
+public inductive class Witness(value: Nat): Type 1
+public type Keep(wanted: Witness) = fun(n: Nat): Nat #nothrow #ensures { (result,wanted.value) == (n,wanted.value) }
+
+public fun make(ghost wanted: Witness): Keep<wanted> #nothrow = { n: Nat -> n }
+
+public fun run(): Pair<Nat,Nat> #nothrow {
+    val first = make(Witness(11))
+    val second = make(Witness(29))
+    return (first(47),second(5))
+}

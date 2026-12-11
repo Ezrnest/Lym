@@ -1,0 +1,32 @@
+package lym.core
+
+import lym.logic.Decidable
+import lym.logic.Not
+import lym.logic.decidable.decidableNot
+import lym.math.int.intZero
+import lym.math.int.intZeroDecision
+
+private fun intNonzeroDecision(value: Int): Decidable<Not<value == intZero>> #total =
+    decidableNot(value == intZero, intZeroDecision(value))
+
+public fun int32DivisorNonzero(divisor: Int32): Prop #transparent #total = Not<int32ToInt(divisor) == intZero>
+
+@decisionFor(int32DivisorNonzero)
+public fun int32DivisorNonzeroDecision(divisor: Int32): Decidable<int32DivisorNonzero(divisor)> #total =
+    intNonzeroDecision(int32ToInt(divisor))
+
+public fun int32DivRem(dividend: Int32, divisor: Int32): Pair<Int32, Int32> #transparent #total
+    #requires (nonzero) { int32DivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero")
+= int32DivRemNonzero(dividend, divisor) using (nonzero)
+
+public fun int64DivisorNonzero(divisor: Int64): Prop #transparent #total = Not<int64ToInt(divisor) == intZero>
+
+@decisionFor(int64DivisorNonzero)
+public fun int64DivisorNonzeroDecision(divisor: Int64): Decidable<int64DivisorNonzero(divisor)> #total =
+    intNonzeroDecision(int64ToInt(divisor))
+
+public fun int64DivRem(dividend: Int64, divisor: Int64): Pair<Int64, Int64> #transparent #total
+    #requires (nonzero) { int64DivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero")
+= int64DivRemNonzero(dividend, divisor) using (nonzero)

@@ -1,0 +1,573 @@
+"""Exercise the installed checker, JVM compiler and launcher in a fresh directory."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from zipfile import BadZipFile, ZipFile
+
+
+IDENTITY = """package installed
+import lym.core.*
+public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
+public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
+public fun off(): Bool #total #ensures { result == false } = identity(false)
+"""
+
+CLIENT = """package client
+import lym.core.*
+import installed.*
+public fun implementation(args: List<String>): Pair<Pair<Nat, Bool>, List<String>> #total = ((seven(), off()), args)
+public fun both(args: List<String>): Pair<Pair<Nat, Bool>, List<String>> #total = implementation(args)
+public theorem same(args: List<String>): both(args) == implementation(args) by proof { @exact(refl) }
+"""
+
+PRELUDE_ARITHMETIC = """package arithmetic
+import lym.core.ArithmeticException
+import lym.math.int.*
+import lym.math.nat.*
+public fun calculate(): List<Int> #total {
+    val natA: Nat = 17
+    val smaller: Nat = 3
+    val a: Int = -7
+    check { natDivisorNonzero(5) } by proof { @intro(impossible) when (impossible) {} }
+    check { intDivisorNonzero(3) } by proof { @intro(impossible) when (impossible) {} }
+    check { intDivisorNonzero(-3) } by proof { @intro(impossible) when (impossible) {} }
+    return [natToInt(natA / 5), natToInt(natA % 5), a / 3, a % 3, a / -3, a % -3, natToInt(smaller - 5)]
+}
+"""
+
+EXTENSION_VERSION = "0.43.0-fixture"
+EXTENSION_PROVIDER = """package lym.acceptance
+public fun selected(): Nat #total #ensures { result == 9 } = 9
+"""
+EXTENSION_CLIENT = """package app
+import lym.acceptance.selected
+public fun main(): Nat #total #ensures { result == 9 } = selected()
+"""
+EXTENSION_RELEASE_ENV = "LYM_STDLIB_SOURCE_RELEASE"
+EXTENSION_RELEASE_INPUTS = Path(__file__).with_name("lym-stdlib-release-inputs.json")
+EXTENSION_SOURCE_MANIFEST = "lym-stdlib.properties"
+EXTENSION_DESCRIPTOR = "lym-stdlib-release.properties"
+JVM_LIBRARY_RECEIPT = "META-INF/lym/jvm-library.properties"
+POWER_PROVIDER = "stdlib/lym/math/nat/power/Basic.lymx"
+POWER_CLIENT = "examples/programs/separate-power/app/Main.lym"
+NUMBER_THEORY_PROVIDERS = (
+    "stdlib/lym/math/nat/divisibility/Divides.lymx",
+    "stdlib/lym/math/nat/division/Decomposition.lymx",
+    "stdlib/lym/math/nat/division/DivRem.lymx",
+    "stdlib/lym/math/nat/gcd/Gcd.lymx",
+)
+EUCLID_CLIENT = Path(__file__).resolve().parents[1] / "examples/math/target/src/euclidtarget/Euclid.lym"
+
+OPT_IN_CLIENTS = {
+    "lym.logic.choice.typeChoice": """
+public theorem selected<P: Prop>(found: Nonempty<P>): P by proof { @exact(typeChoice<P>(found)) }
+""",
+    "lym.logic.classical.excludedMiddle": """
+public theorem selected(p: Prop): Or<p, Not(p)> by proof { @exact(excludedMiddle(p)) }
+""",
+    "lym.logic.extensionality.propExt": """
+public theorem selected(p: Prop, q: Prop, same: Iff<p, q>): p == q by proof { @exact(propExt(p, q, same)) }
+""",
+    "lym.logic.extensionality.function.funExt": """
+public theorem selected(f: Nat -> Nat, g: Nat -> Nat, pointwise: (x: Nat) -> f(x) == g(x)): f == g by proof {
+    @exact(funExt<Nat, { _: Nat -> Nat }>(f, g, pointwise))
+}
+""",
+    "lym.quotient.quotSound": """
+import lym.core.Quot
+import lym.core.quotMk
+public theorem selected(r: Nat -> Nat -> Prop, a: Nat, b: Nat, related: r(a, b)):
+    quotMk<Nat, r>(a) == quotMk<Nat, r>(b) by proof { @exact(quotSound<Nat, r>(a, b, related)) }
+""",
+}
+
+PRELUDE_MANIFEST = "META-INF/lym-prelude-sources"
+OPT_IN_MANIFEST = "META-INF/lym-opt-in-sources"
+SOURCE_MANIFESTS = (PRELUDE_MANIFEST, OPT_IN_MANIFEST)
+RETIRED_ENTRIES = {
+    "lymc/cli/MainKt.class",
+    "lymc/compiler/LymCompiler.class",
+    "lymc/prelude/index.bin",
+}
+RETIRED_PACKAGES = (
+    "lymc/compiler/artifact/", "lymc/compiler/module/", "lymc/expr/", "lymc/reference/", "lymc/source/",
+)
+
+
+def run(tool, arguments, directory, environment, rejection=None):
+    start = time.monotonic()
+    result = subprocess.run(
+        [str(Path(tool).resolve()), *arguments], cwd=directory, env=environment,
+        text=True, capture_output=True, timeout=30,
+    )
+    if rejection is not None:
+        if result.returncode <= 0 or any(part not in result.stdout + result.stderr for part in rejection):
+            raise RuntimeError(f"{Path(tool).name} did not reject {rejection} as expected\n"
+                               f"{result.stdout}{result.stderr}")
+    elif result.returncode:
+        raise RuntimeError(f"{Path(tool).name} exited with status {result.returncode}\n{result.stdout}{result.stderr}")
+    if rejection is None and result.stderr:
+        sys.stderr.write(result.stderr)
+    return result.stdout.splitlines(), time.monotonic() - start
+
+
+def maintenance_tool(checker):
+    checker = Path(checker).resolve()
+    return checker.parent.parent / "libexec" / f"lym-maintenance{checker.suffix}"
+
+
+def check_distribution(tool, role, toolchain_manifest):
+    installation = Path(tool).resolve().parent.parent
+    if (installation / "lym-toolchain.properties").read_bytes() != toolchain_manifest:
+        raise RuntimeError(f"{role} has a different toolchain identity in {installation}")
+    libraries = installation / "lib"
+    bundled_sources = {}
+    for archive in libraries.glob("*.jar"):
+        with ZipFile(archive) as jar:
+            entries = jar.namelist()
+            for entry in entries:
+                if entry in RETIRED_ENTRIES or entry.startswith(RETIRED_PACKAGES):
+                    raise RuntimeError(f"excluded toolchain entry {entry} in {archive}")
+                if role == "checker" and entry.startswith(("lymc/backend/jvm/", "org/jetbrains/kotlin/cli/")):
+                    raise RuntimeError(f"checker contains JVM compiler entry {entry} in {archive}")
+            sources = [entry for entry in entries if entry.startswith("lym/") and entry.endswith((".lym", ".lymx"))]
+            replay = "META-INF/lym-prelude.replay"
+            if sources or replay in entries or any(name in entries for name in SOURCE_MANIFESTS):
+                if role == "launcher" or bundled_sources or any(entries.count(name) != 1 for name in SOURCE_MANIFESTS):
+                    raise RuntimeError(f"unexpected Prelude sources or manifests in {archive}")
+                if entries.count(replay) != 1 or jar.getinfo(replay).file_size <= 32:
+                    raise RuntimeError(f"missing checked Prelude installation inputs in {archive}")
+                bundled_sources = packaged_sources(jar, sources)
+    if role != "launcher" and not bundled_sources:
+        raise RuntimeError(f"{role} has no packaged Prelude source manifests")
+    return bundled_sources
+
+
+def packaged_sources(jar, entries):
+    packages = {}
+    listed = []
+    for name in SOURCE_MANIFESTS:
+        manifest = jar.read(name)
+        paths = [line for line in manifest.decode("utf-8").splitlines() if line.strip()]
+        if not paths:
+            raise RuntimeError(f"empty manifest {name} in {jar.filename}")
+        listed.extend(paths)
+        packages[name] = hashlib.sha256(manifest).hexdigest(), {path: jar.read(path) for path in paths}
+    if len(set(listed)) != len(listed) or sorted(listed) != sorted(entries):
+        raise RuntimeError(f"packaged Prelude sources differ from the disjoint manifests in {jar.filename}")
+    return packages
+
+
+def prelude_source_digest(source):
+    # The checker hashes exact UTF-16 code units, with the most significant byte first.
+    return hashlib.sha256(source.decode("utf-8").encode("utf-16-be")).hexdigest()
+
+
+def check_prelude_sources(packaged, source_root, manifest):
+    digest, sources = packaged
+    if hashlib.sha256(Path(manifest).read_bytes()).hexdigest() != digest:
+        raise RuntimeError(f"installed Prelude manifest differs from {manifest}")
+    root = Path(source_root).resolve(strict=True)
+    for path, expected in sources.items():
+        source = (root / path).resolve(strict=True)
+        if not source.is_relative_to(root):
+            raise RuntimeError(f"Prelude source {path} is outside the release source directory")
+        if source.read_bytes() != expected:
+            raise RuntimeError(f"installed Prelude source {path} differs from the release source")
+
+
+def check_prelude_inventory(source_root, packaged, opt_in):
+    root = Path(source_root).resolve(strict=True)
+    sources = {path.relative_to(root).as_posix() for path in root.rglob("*")
+               if path.is_file() and path.suffix.lower() in {".lym", ".lymx"}}
+    constructive = set(packaged[1])
+    trusted = set(opt_in[1])
+    listed = constructive | trusted
+    overlaps = constructive & trusted
+    if overlaps or listed != sources:
+        raise RuntimeError(f"Prelude source inventory mismatch\n  unlisted: {sorted(sources - listed)}\n"
+                           f"  missing: {sorted(listed - sources)}\n  in both manifests: {sorted(overlaps)}")
+    return {"constructive": len(constructive), "optIn": len(trusted)}
+
+
+def check_prelude_report(report, packaged):
+    digest, sources = packaged
+    files = report["files"]
+    if (
+        report["schemaVersion"] != 2 or report["sourceRoot"] is not None or report["manifestSha256"] != digest
+        or report["manifestSourceCount"] != len(sources) or len(files) != len(sources)
+    ):
+        raise RuntimeError("installed Prelude report does not identify the complete packaged manifest")
+    checked = {}
+    declaration_count = 0
+    for file in files:
+        path = file["source"]
+        if path in checked or file["origin"] != path or file["package"] != path.rsplit("/", 1)[0].replace("/", "."):
+            raise RuntimeError(f"invalid checked Prelude source identity {path}")
+        checked[path] = file["sourceTextSha256"]
+        names = set()
+        for declaration in file["declarations"]:
+            name = declaration["name"]
+            if name in names:
+                raise RuntimeError(f"duplicate Prelude declaration evidence for {name} in {path}")
+            names.add(name)
+            declaration_count += 1
+            core = declaration["core"]
+            if core is None:
+                raise RuntimeError(f"bundled Prelude declaration {name} has no local checked Core evidence")
+            if not core["name"] or not core["type"] or core["trustedAxioms"] != []:
+                raise RuntimeError(f"invalid or trusted Core evidence for bundled Prelude declaration {name}")
+            if core["kind"] not in {"checked_definition", "checked_theorem", "kernel_declaration"}:
+                raise RuntimeError(f"bundled Prelude declaration {name} has no local checked Core evidence")
+            if core["kind"] == "checked_theorem" and core["localProofAvailable"] is not True:
+                raise RuntimeError(f"bundled Prelude theorem {name} has no locally checked proof")
+    if checked != {path: prelude_source_digest(data) for path, data in sources.items()}:
+        raise RuntimeError("accepted Prelude source identities differ from the installed archive")
+    if (
+        report["trustedAxioms"] != [] or report["declarationCount"] != declaration_count
+        or report["coreEvidenceCount"] != declaration_count or declaration_count == 0
+    ):
+        raise RuntimeError("bundled Prelude evidence coverage or trust summary is inconsistent")
+    return report["manifestSourceCount"], declaration_count
+
+
+def receipt(output, key):
+    prefix = f"{key}="
+    values = [line.removeprefix(prefix) for line in output if line.startswith(prefix)]
+    if len(values) != 1 or len(values[0]) != 64 or any(c not in "0123456789abcdef" for c in values[0]):
+        raise RuntimeError(f"missing or invalid {key} in command output\n" + "\n".join(output))
+    return values[0]
+
+
+def properties(data):
+    pairs = [line.split("=", 1) for line in data.decode("ascii").splitlines() if line and not line.startswith("#")]
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise RuntimeError("duplicate publication property")
+    return result
+
+
+def release_sources(release_source):
+    inputs = json.loads(EXTENSION_RELEASE_INPUTS.read_text(encoding="utf-8"))
+    paths = (EXTENSION_SOURCE_MANIFEST, POWER_PROVIDER, *NUMBER_THEORY_PROVIDERS, POWER_CLIENT)
+    if set(paths) != set(inputs["sourceSha256"]):
+        raise RuntimeError("LymStdlib acceptance inputs differ from the pinned release receipt")
+    sources = {}
+    for path in paths:
+        sources[path] = (release_source / path).read_bytes()
+        if hashlib.sha256(sources[path]).hexdigest() != inputs["sourceSha256"][path]:
+            raise RuntimeError(f"LymStdlib acceptance input {path} differs from pinned release {inputs['sourceCommit']}")
+    if properties(sources[EXTENSION_SOURCE_MANIFEST]) != {"name": "LymStdlib", "version": inputs["version"]}:
+        raise RuntimeError("LymStdlib source manifest differs from the pinned release identity")
+    return inputs, sources
+
+
+def publish_extension(compiler, publisher, release_source, publication, providers, entries, version, environment):
+    publication.mkdir()
+    published, elapsed = run(compiler, [
+        "publish-jvm", "--stdlib-source", str(release_source), "--interface", str(publication / "LymStdlib.lymlib"),
+        "--jar", str(publication / "LymStdlib.jar"), *entries, *providers,
+    ], publisher, environment)
+    logical_digest = receipt(published, "interface-sha256")
+    executable_digest = receipt(published, "sha256")
+    descriptor = properties((publication / EXTENSION_DESCRIPTOR).read_bytes())
+    if descriptor != {
+        "name": "LymStdlib", "version": version, "interface": "LymStdlib.lymlib",
+        "interface.sha256": logical_digest, "jvm": "LymStdlib.jar", "jvm.sha256": executable_digest,
+    }:
+        raise RuntimeError("published LymStdlib descriptor does not match the publication receipts")
+    for role in ("interface", "jvm"):
+        if hashlib.sha256((publication / descriptor[role]).read_bytes()).hexdigest() != descriptor[f"{role}.sha256"]:
+            raise RuntimeError(f"published LymStdlib {role} does not match the release descriptor")
+    with ZipFile(publication / descriptor["jvm"]) as jar:
+        # The JVM library binds to the module interface identity, distinct from the archive's file digest.
+        module_interface = receipt(jar.read(JVM_LIBRARY_RECEIPT).decode("ascii").splitlines(), "interface")
+    return descriptor, module_interface, elapsed
+
+
+def isolated_home(environment, home):
+    home.mkdir()
+    return {**environment, "JAVA_OPTS": f'{environment["JAVA_OPTS"]} "-Duser.home={home}"'}
+
+
+def check_installed_extension(checker, compiler, launcher, directory, toolchain_home, environment, opt_in_packages,
+                              release_source):
+    if release_source is None:
+        provider_path = "stdlib/lym/acceptance/Selected.lym"
+        sources = {
+            EXTENSION_SOURCE_MANIFEST: f"name=LymStdlib\nversion={EXTENSION_VERSION}\n".encode(),
+            provider_path: EXTENSION_PROVIDER.encode(),
+        }
+        client = EXTENSION_CLIENT.encode()
+        version = EXTENSION_VERSION
+        source_kind, expected = "fixture", "result: 9"
+        entries = []
+    else:
+        provider_path = POWER_PROVIDER
+        release_inputs, sources = release_sources(release_source)
+        client = sources.pop(POWER_CLIENT)
+        version = release_inputs["version"]
+        source_kind, expected = "release", "result: 32"
+        entries = ["--main", "lym.math.nat.power.natPow"]
+
+    publisher = directory / "extension-publisher"
+    publisher.mkdir()
+    publisher_environment = isolated_home(environment, publisher / "state")
+    source_release = publisher / "vendor"
+    for path, content in sources.items():
+        staged = source_release / path
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_bytes(content)
+    provider_sources = {path: hashlib.sha256(source).hexdigest() for path, source in sources.items()
+                        if path != EXTENSION_SOURCE_MANIFEST}
+    providers = [str(source_release / path) for path in provider_sources]
+    publication = directory / "published-extension"
+    descriptor, module_interface, publish_time = publish_extension(
+        compiler, publisher, source_release, publication, providers, entries, version, publisher_environment,
+    )
+    logical_digest = descriptor["interface.sha256"]
+    if release_source is not None:
+        alternate = directory / "alternate-extension"
+        alternate_descriptor, alternate_interface, alternate_time = publish_extension(
+            compiler, publisher, source_release, alternate, providers[:1], entries, version, publisher_environment,
+        )
+        if alternate_interface == module_interface:
+            raise RuntimeError("alternate LymStdlib publication did not produce a different interface")
+    shutil.rmtree(publisher)
+    releases = toolchain_home / "extensions/LymStdlib"
+    releases.mkdir(parents=True)
+    installed = publication.rename(releases / version)
+    print(f"Installed LymStdlib {version} ({source_kind}) published in {publish_time:.2f}s")
+
+    evidence = check_extension_client(checker, compiler, launcher, directory / "extension-client",
+                                      "src/app/Main.lym", client, version, expected, logical_digest,
+                                      module_interface, environment, opt_in_packages)
+    evidence.update({
+        "version": version, "sourceKind": source_kind,
+        "releaseManifestSha256": hashlib.sha256(sources[EXTENSION_SOURCE_MANIFEST]).hexdigest(),
+        "providerSourceSha256": provider_sources[provider_path],
+        "interfaceSha256": logical_digest, "jvmSha256": descriptor["jvm.sha256"],
+        "moduleInterfaceSha256": module_interface, "publishedDescriptor": descriptor,
+    })
+    evidence["seconds"]["publish"] = publish_time
+    if release_source is not None:
+        evidence.update({key: release_inputs[key] for key in ("sourceRepository", "sourceCommit")})
+        evidence["providerSources"] = provider_sources
+        evidence["euclid"] = check_extension_client(
+            checker, compiler, launcher, directory / "euclid-client", "src/euclidtarget/Euclid.lym",
+            EUCLID_CLIENT.read_bytes(), version, "result: [21, 21, 21, 0, 1]", logical_digest,
+            module_interface, environment, opt_in_packages,
+        )
+        evidence["rejections"] = check_extension_rejections(
+            checker, compiler, directory / "extension-client", installed, descriptor, alternate, alternate_descriptor, environment,
+        )
+        evidence["seconds"]["publishAlternate"] = alternate_time
+    return evidence
+
+
+def check_extension_client(checker, compiler, launcher, project, source_path, client, version, expected, logical_digest,
+                           module_interface, environment, opt_in_packages):
+    source = project / source_path
+    source.parent.mkdir(parents=True)
+    environment = isolated_home(environment, project / "state")
+    source.write_bytes(client)
+    (project / "lym.project").write_text(
+        f'source "src"\nrun main "{source_path}" main\n'
+        f'dependency stdlib LymStdlib "{version}"\n', encoding="utf-8",
+    )
+    checked, check_time = run(checker, ["check", "--project", str(project), "--json"], project, environment)
+    report = json.loads("\n".join(checked))
+    publications = report["trustedInterfacePublications"]
+    if (
+        report["schemaVersion"] != 2 or report["passed"] is not True or report["diagnostics"]
+        or report["trustSummary"]["entries"] or len(publications) != 1
+        or opt_in_packages.intersection(module["module"] for module in report["moduleChecks"])
+        or publications != [{"module": "LymStdlib", "sha256": logical_digest, "interfaceSha256": module_interface}]
+    ):
+        raise RuntimeError(f"{project.name} did not select the published LymStdlib interface")
+    _, compile_time = run(compiler, ["main"], project, environment)
+    output, launch_time = run(launcher, ["main.jar"], project, environment)
+    if [line for line in output if line.startswith("result: ")] != [expected]:
+        raise RuntimeError(f"unexpected {project.name} launch output\n" + "\n".join(output))
+    print(f"Installed LymStdlib {project.name} verified in {check_time:.2f}s check, "
+          f"{compile_time:.2f}s compile and link, {launch_time:.2f}s launch")
+    return {
+        "result": expected, "clientSourceSha256": hashlib.sha256(client).hexdigest(), "check": report,
+        "linkedJarSha256": hashlib.sha256((project / "main.jar").read_bytes()).hexdigest(),
+        "seconds": {"check": check_time, "compileAndLink": compile_time, "launch": launch_time},
+    }
+
+
+def check_extension_rejections(checker, compiler, project, installed, descriptor, alternate, alternate_descriptor, environment):
+    descriptor_file = installed / EXTENSION_DESCRIPTOR
+    descriptor_data = descriptor_file.read_bytes()
+    shutil.copyfile(alternate / alternate_descriptor["jvm"], installed / "alternate.jar")
+    cases = (
+        ("wrongVersion", checker, ["check", "--project", str(project), "--json"],
+         {"version": "0.0.0"}, ("project.extension", "release identity does not match")),
+        ("wrongInterfaceDigest", checker, ["check", "--project", str(project), "--json"],
+         {"interface.sha256": "0" * 64}, ("SHA-256 does not match the requested publication",)),
+        ("wrongJvmDigest", compiler, ["main"],
+         {"jvm.sha256": "0" * 64}, ("JVM library", "SHA-256 does not match")),
+        ("differentJvmPublication", compiler, ["main"],
+         {"jvm": "alternate.jar", "jvm.sha256": alternate_descriptor["jvm.sha256"]},
+         ("public interface or ABI differs for 'lym.math.nat.power.natPow'",)),
+    )
+    evidence = {}
+    try:
+        for name, tool, arguments, changes, rejection in cases:
+            altered = descriptor | changes
+            descriptor_file.write_text("".join(f"{key}={value}\n" for key, value in altered.items()), encoding="ascii")
+            _, elapsed = run(tool, arguments, project, environment, rejection)
+            evidence[name] = {"expectedDiagnostic": " ".join(rejection), "seconds": elapsed}
+    finally:
+        descriptor_file.write_bytes(descriptor_data)
+        (installed / "alternate.jar").unlink()
+    print("Installed LymStdlib rejected the wrong version, interface digest, JVM digest and paired JVM publication")
+    return evidence
+
+
+def check_installed_opt_in(checker, directory, environment, opt_in_packages):
+    tested_packages = {axiom.rsplit(".", 1)[0] for axiom in OPT_IN_CLIENTS}
+    if tested_packages != opt_in_packages:
+        raise RuntimeError("installed opt-in Prelude packages differ from the explicit import checks")
+    reports = {}
+    total = 0
+    for axiom, client in OPT_IN_CLIENTS.items():
+        source = directory / "OptIn.lymx"
+        source.write_text(f"package installed.optin\nimport lym.logic.*\nimport {axiom}\n" + client, encoding="utf-8")
+        checked, elapsed = run(checker, ["check", "--json", source.name], directory, environment)
+        report = json.loads("\n".join(checked))
+        reached = opt_in_packages.intersection(module["module"] for module in report["moduleChecks"])
+        if (
+            report["schemaVersion"] != 2 or report["passed"] is not True or report["diagnostics"]
+            or report["trustSummary"]["entries"] != [{"kind": "axiom", "detail": axiom}]
+            or reached != {axiom.rsplit(".", 1)[0]} or report["trustedInterfacePublications"]
+        ):
+            raise RuntimeError(f"installed checker did not select only the explicitly imported axiom {axiom}")
+        print(f"Installed opt-in Prelude checked {axiom} in {elapsed:.2f}s")
+        reports[axiom] = report
+        total += elapsed
+    return reports, total
+
+
+def check_prelude_arithmetic(compiler, launcher, directory, environment):
+    source = directory / "Arithmetic.lym"
+    source.write_text(PRELUDE_ARITHMETIC, encoding="utf-8")
+    _, compile_time = run(compiler, ["--main", "arithmetic.calculate", "--jar", "Arithmetic.jar", source.name],
+                          directory, environment)
+    output, launch_time = run(launcher, ["Arithmetic.jar"], directory, environment)
+    expected = "result: [3, 2, -3, 2, 3, 2, 0]"
+    if [line for line in output if line.startswith("result: ")] != [expected]:
+        raise RuntimeError("unexpected installed Prelude arithmetic output\n" + "\n".join(output))
+    print(f"Installed Prelude verified arithmetic in {compile_time:.2f}s compile and {launch_time:.2f}s launch")
+    return {"result": expected, "compile": compile_time, "launch": launch_time}
+
+
+def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
+         prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
+    destination = Path(destination)
+    destination.unlink(missing_ok=True)
+    selected_release = os.environ.get(EXTENSION_RELEASE_ENV)
+    release_source = Path(selected_release).resolve(strict=True) if selected_release else None
+    manifest = Path(toolchain_manifest).read_bytes()
+    license_bytes = Path(distribution_license).read_bytes()
+    for role, tool in (("checker", checker), ("compiler", compiler), ("launcher", launcher)):
+        installed_license = Path(tool).resolve().parent.parent / "LICENSE"
+        if not installed_license.is_file() or installed_license.read_bytes() != license_bytes:
+            raise RuntimeError(f"{role} is missing the matching LICENSE at {installed_license}")
+    bundled_sources = check_distribution(checker, "checker", manifest)
+    if bundled_sources != check_distribution(compiler, "compiler", manifest):
+        raise RuntimeError("checker and compiler packages use different Prelude sources")
+    packaged = bundled_sources[PRELUDE_MANIFEST]
+    opt_in = bundled_sources[OPT_IN_MANIFEST]
+    inventory = check_prelude_inventory(prelude_source_root, packaged, opt_in)
+    check_prelude_sources(packaged, prelude_source_root, prelude_manifest)
+    check_prelude_sources(opt_in, prelude_source_root, opt_in_manifest)
+    check_distribution(launcher, "launcher", manifest)
+    opt_in_packages = {path.rsplit("/", 1)[0].replace("/", ".") for path in opt_in[1]}
+    with tempfile.TemporaryDirectory(prefix="lym-installed-toolchain-") as temporary:
+        directory = Path(temporary)
+        provider = directory / "Identity.lym"
+        provider.write_text(IDENTITY, encoding="utf-8")
+        smoke_home = directory / "state"
+        smoke_home.mkdir()
+        toolchain_home = directory / "installation"
+        environment = os.environ.copy()
+        environment["JAVA_OPTS"] = f'{environment.get("JAVA_OPTS", "")} "-Duser.home={smoke_home}" "-Dlymc.home={toolchain_home}"'
+
+        maintenance = maintenance_tool(checker)
+        evidence, prelude_time = run(maintenance, ["prelude", "--cold", "--json"], directory, environment)
+        prelude = json.loads("\n".join(evidence))
+        source_count, core_count = check_prelude_report(prelude, packaged)
+        print(f"Installed Prelude checked {source_count} manifest sources in {prelude_time:.2f}s, "
+              f"with Core evidence for all {core_count} indexed declarations")
+        first_check, _ = run(checker, ["check", "--work", "--json", provider.name], directory, environment)
+        first_report = json.loads("\n".join(first_check))
+        bundled = next(row for row in first_report["moduleChecks"] if row["module"] == "<prelude>")
+        if not bundled["restored"] or bundled["elaborationAttempts"] != 0:
+            raise RuntimeError(f"first installed check did not replay the packaged Prelude: {bundled}")
+        if first_report["trustSummary"]["entries"] or any(row["module"] in opt_in_packages for row in first_report["moduleChecks"]):
+            raise RuntimeError("a client with no opt-in imports loaded trusted Prelude")
+        trusted, trusted_time = check_installed_opt_in(checker, directory, environment, opt_in_packages)
+        report = {
+            "schemaVersion": 2, "prelude": prelude, "preludeSourceInventory": inventory,
+            "optInPrelude": {"manifestSha256": opt_in[0], "checks": trusted},
+            "preludeArithmetic": check_prelude_arithmetic(compiler, launcher, directory, environment),
+            "seconds": {"prelude": prelude_time, "optIn": trusted_time},
+        }
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if prelude_only:
+            destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
+            return
+        proof, proof_time = run(maintenance, ["replay", "installed.identity", "Identity.lym"], directory, environment)
+        if "replayed installed.identity" not in proof or "axioms=[]" not in proof:
+            raise RuntimeError("unexpected identity replay output\n" + "\n".join(proof))
+        publication, publish_time = run(compiler, [
+            "publish-jvm", "--interface", "Identity.lymlib", "--jar", "Identity.jar", provider.name,
+        ], directory, environment)
+        interface_digest = receipt(publication, "interface-sha256")
+        library_digest = receipt(publication, "sha256")
+        provider.unlink()
+        (directory / "Client.lym").write_text(CLIENT, encoding="utf-8")
+        exported, export_time = run(compiler, [
+            "--main", "client.both", "--convert-to", "client.implementation", "--conversion-proof", "client.same",
+            "--library", "Identity.lymlib", interface_digest,
+            "--link-input", "Client.link", "Client.lym",
+        ], directory, environment)
+        if "Execution conversion verified via client.same" not in exported:
+            raise RuntimeError("installed compiler did not select the proven replacement\n" + "\n".join(exported))
+        _, link_time = run(compiler, [
+            "link-jvm", "Client.link", receipt(exported, "sha256"), "--jvm-library", "Identity.jar",
+            library_digest, "--jar", "Client.jar",
+        ], directory, environment)
+        output, run_time = run(launcher, ["Client.jar", "--", "12", "", "--flag", "中文"], directory, environment)
+        expected = 'result: ((7, false), ["12", "", "--flag", "中文"])'
+        if [line for line in output if line.startswith("result: ")] != [expected]:
+            raise RuntimeError("unexpected identity launch output\n" + "\n".join(output))
+        print(
+            f"Installed toolchain verified thin-interface compilation and arguments in {proof_time:.2f}s replay, "
+            f"{publish_time:.2f}s publish, {export_time:.2f}s compile, {link_time:.2f}s link, {run_time:.2f}s launch"
+        )
+        extension = check_installed_extension(checker, compiler, launcher, directory, toolchain_home, environment,
+                                              opt_in_packages, release_source)
+        report["installedLymStdlib"] = extension
+        report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected}
+        report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
+        destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    try:
+        arguments = sys.argv[1:]
+        prelude_only = arguments[:1] == ["--prelude-only"]
+        main(*(arguments[1:] if prelude_only else arguments), prelude_only=prelude_only)
+    except (OSError, RuntimeError, BadZipFile, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"Installed toolchain check failed: {error}")

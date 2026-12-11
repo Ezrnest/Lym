@@ -1,0 +1,41 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.math.nat.order.*
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.identity.*
+import lym.program.semantics.*
+
+// Different nominal fields may use different checked storage packets.
+public inductive class Fields<F: Type,B: Type,D: Type>(
+    forward: ObjectFieldKey, backward: ObjectFieldKey, payload: ObjectFieldKey,
+    next: Nat -> F, prev: Nat -> B, value: Nat -> D,
+    forwardBack: Not<forward == backward>, dataForward: Not<payload == forward>, dataBack: Not<payload == backward>)
+
+public ghost fun <P: Type> held(h: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,value: P): Prop #transparent =
+    nominalFieldHolds(h,id,nominalFieldView<P>(key),key,value)
+
+public inductive class CellAt<F: Type,B: Type,D: Type,f: Fields<F,B,D>,h: Heap.{0}<Unit>,id: Nat,p: Nat,n: Nat,d: Nat>(
+    forward: held(h,id,f.forward,f.next(n)),backward: held(h,id,f.backward,f.prev(p)),data: held(h,id,f.payload,f.value(d))
+): Prop
+
+public ghost fun <F: Type,B: Type,D: Type> cell(f: Fields<F,B,D>,h: Heap.{0}<Unit>,id: Nat,p: Nat,n: Nat,d: Nat): Prop #transparent =
+    CellAt<F,B,D,f,h,id,p,n,d>
+
+public theorem freshFor<P: Type>(h: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,v: P,known: held(h,id,key,v)):
+    Not<listSize(h.world.entries) == id> by proof {
+    @destruct(known,Exists(at,_)) @intro(same)
+    @exact(natLeSuccIrreflexive(id,transport({ n: Nat -> natLe(Nat.Succ(id),n) },
+        listSize(h.world.entries),id,same,storeLocationNumberInBounds<Type,h.world.entries,id,ObjectValue<at.actual>>(at.position.location))))
+}
+
+public theorem outsideOldRing<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,h: Heap.{0}<Unit>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,
+    old: Ring(Nat,cell(f,h),x,y,rest)):
+    absent(listSize(h.world.entries),List.cons<Row<Nat>>(x,List.cons<Row<Nat>>(y,rest))) by proof {
+    @exact(absentFromRing<Nat>(cell<F,B,D>(f,h),listSize(h.world.entries),x,y,rest,old,
+        { id,p,n,d,known -> freshFor<F>(h,id,f.forward,f.next(n),known.forward) }))
+}

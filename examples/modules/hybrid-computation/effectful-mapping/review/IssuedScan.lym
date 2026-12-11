@@ -1,0 +1,49 @@
+package effectscan
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+import effectsum.*
+
+public fun visit(n: Size, xs: MutableArray<Nat,n>, acc: Tally, log: Log, model: Mapper, box: Holder<model>): Nat
+    #terminating #nothrow
+    #reads {xs[0 ..< n],acc.sum,acc.count,log.calls,box.action}
+    #modifies {acc.sum,acc.count,log.last,log.calls,box.action} {
+    val published: Effect(model) = maker(model)
+    box.action = published
+    var rest = n.toNat
+    check { natLe(rest,n.toNat) } by proof { @exact(natLeReflexive(rest)) }
+    while (true) #invariant {box.action == published} #invariant { natLe(rest,n.toNat) } #decreases { rest } {
+        when (rest) {
+            case Zero => {break}
+            case Succ(k) => {
+                check(valid) {Lt<k,n.toNat>} by proof { @assumption() }
+                val i: Index<n> = Index<n>(Size(k),valid)
+                val x = xs.getIndexed(i)
+                val callback = box.action
+                val y = callback(log,x)
+                check(mapped) { y == model(x) } by proof { @assumption() }
+                val total = acc.sum
+                acc.sum = plus(total,y)
+                acc.count = Nat.Succ(acc.count)
+                check {natLe(k,n.toNat)} by proof { @exact(natLeOfSucc(k,n.toNat,valid)) }
+                rest = k
+                continue
+            }
+        }
+    }
+    return acc.sum
+}
+
+public fun run(): List<Nat> #nothrow {
+    val model: Mapper = { x: Nat -> Nat.Succ(x) }
+    val log = Log(2,0,67)
+    val acc = Tally(11,7,23)
+    val box = Holder<model>(maker(model))
+    val xs = makeMutableArray<Nat>(2,3)
+    val last: Index<2> = Index(1,True.intro)
+    xs.setIndexed(last,9)
+    val answer = visit(2,xs,acc,log,model,box)
+    return [answer,acc.count,acc.spare,log.last,log.calls,log.spare,xs.getIndexed(last)]
+}

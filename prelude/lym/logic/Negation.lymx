@@ -1,0 +1,27 @@
+package lym.logic
+
+universe u, v
+
+// The antecedents are independent Sorts; the conclusion is a proposition.
+public theorem Imp.swap<A: Sort u, B: Sort v>(c: Prop): Iff<A -> B -> c, B -> A -> c> by proof {
+    @have(forward, (A -> B -> c) -> B -> A -> c) {
+        @intro(f) @intro(b) @intro(a) @exact(f(a, b))
+    }
+    @have(backward, (B -> A -> c) -> A -> B -> c) {
+        @intro(f) @intro(a) @intro(b) @exact(f(b, a))
+    }
+    @exact(And(forward, backward))
+}
+
+public theorem Iff.not(a: Prop, b: Prop, same: Iff<a, b>): Iff<Not<a>, Not<b>> by proof {
+    @destruct(same, And(toB, toA))
+    @exact(And<Not<a> -> Not<b>, Not<b> -> Not<a>>(
+        { na: Not<a> -> Function.mt(b, a, toA, na) },
+        { nb: Not<b> -> Function.mt(a, b, toB, nb) }
+    ))
+}
+
+public theorem Iff.ne<A: Sort u, B: Sort v>(a: A, b: A, c: B, d: B, same: Iff<a == b, c == d>):
+    Iff<Not<a == b>, Not<c == d>> by proof {
+    @exact(Iff.not(a == b, c == d, same))
+}

@@ -1,0 +1,707 @@
+package lymc.elab
+
+import lymc.core.CoreContext
+import lymc.core.LName
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.bound
+import lymc.core.universeParam
+import lymc.frontend.SourceFile
+import lymc.frontend.ast.Expr
+import lymc.frontend.ast.FunDecl
+import lymc.frontend.ast.render
+import lymc.installation.ModuleInstallation
+import lymc.signature.CallableSignature
+import lymc.sir.SirValue
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class IndexedEliminationTest {
+    @Test
+    fun explicitStructuralUniversesMatchTheFinalDeclarationUniverseOrder() {
+        fun install(recursiveCall: String): List<Int> {
+            val source = parseLogic(SourceFile("RecursiveUniverses.lymx", """
+                package example
+                universe spare, u, v
+                public inductive class Length: Type {
+                    case zero: Length
+                    case succ(rest: Length): Length
+                }
+                public fun <T: Type v> keep(value: Length): Length = value
+                public fun <T: Type u> copy(value: Length): Length = when (value) {
+                    case Length.zero => Length.zero
+                    case Length.succ(rest) => {
+                        val copied = $recursiveCall
+                        keep.{v}<Length>(copied)
+                    }
+                }
+            """.trimIndent()))
+            val elaborator = SourceElaborator(source)
+            val module = ModuleInstallation().install("example") {
+                for (declaration in source.declarations) {
+                    when (val item = elaborator.elaborate(declaration, queryKernel(), ::queryCallable, ::queryRecordAccessor)) {
+                        is DeclarationCandidate.Inductive -> inductive(item.inductive, item.exported, item.hiddenMembers, item.ghostParameters)
+                        is DeclarationCandidate.Program -> program(item.sir, item.definition, item.certificate, item.exported)
+                        else -> error("unexpected declaration in recursive universe test")
+                    }
+                }
+            }
+            return checkNotNull(module.programOf(LName("example.copy"))).sir.universeParameters
+        }
+
+        assertEquals(listOf(1, 2), install("copy.{u,v}<T>(rest)"))
+        assertEquals(listOf(1, 2), install("copy.{max(u,u),v}<T>(rest)"))
+        assertEquals(listOf(1, 2), install("copy<T>(rest)"))
+        for (invalid in listOf("copy.{v,u}<T>(rest)", "copy.{u}<T>(rest)", "copy.{u,v,spare}<T>(rest)")) {
+            val diagnostic = assertFailsWith<LogicDiagnostic> { install(invalid) }
+            assertContains(diagnostic.message.orEmpty(), "structural recursive call must keep its universe arguments")
+        }
+    }
+
+    @Test
+    fun nestedDataMatchDoesNotForwardTheOuterInductionHypothesis() {
+        val source = parseLogic(SourceFile("NestedCases.lymx", """
+            package example
+            public inductive class Tag: Type { case missing: Tag }
+            public inductive class Chain: Type {
+                case empty: Chain
+                case link(value: Tag, tail: Chain): Chain
+            }
+            public fun secondOr(xs: Chain): Tag = when (xs) {
+                case Chain.empty => Tag.missing
+                case Chain.link(_, tail) => when (tail) {
+                    case Chain.empty => Tag.missing
+                    case Chain.link(second, _) => second
+                }
+            }
+        """.trimIndent()))
+        val elaborator = SourceElaborator(source)
+        val module = ModuleInstallation().install("example") {
+            for (declaration in source.declarations) {
+                when (val item = elaborator.elaborate(declaration, queryKernel(), ::queryCallable, ::queryRecordAccessor)) {
+                    is DeclarationCandidate.Inductive -> inductive(item.inductive, item.exported, item.hiddenMembers, item.ghostParameters)
+                    is DeclarationCandidate.Program -> program(item.sir, item.definition, item.certificate, item.exported)
+                    else -> error("unexpected declaration in nested match test")
+                }
+            }
+        }
+        val function = checkNotNull(module.programOf(LName("example.secondOr")))
+        val outer = assertIs<SirValue.Match>(function.sir.returned)
+        val node = LName("example.Chain.link")
+        val inner = assertIs<SirValue.Match>(outer.cases.single { it.constructor == node }.body)
+        assertEquals(SirValue.Local(2), inner.subject)
+        assertEquals(SirValue.Local(4), inner.cases.single { it.constructor == node }.body)
+    }
+
+    @Test
+    fun explicitLevelsAndTypeArgumentsDescribeTheSameApplication() {
+        val source = parseLogic(SourceFile("Levels.lymx", """
+            universe u
+            public inductive class Box<A: Type u>(value: A): Type u
+            public fun <A: Type u> box(a: A): Box.{u}<A> = Box.{u}<A>(a)
+        """.trimIndent()))
+        val call = assertIs<Expr.Call>(assertIs<FunDecl>(source.declarations[1]).body)
+        val callee = assertIs<Expr.TypeApply>(call.callee)
+        assertEquals("Box.{u}<A>", callee.render())
+        val kernel = LymKernel.create()
+        val elaborator = SourceElaborator(source)
+        val inductive = assertIs<DeclarationCandidate.Inductive>(elaborator.elaborate(source.declarations[0], kernel, { null }, { null }))
+        kernel.checkInductive(inductive.inductive)
+        val function = assertIs<DeclarationCandidate.Program>(elaborator.elaborate(source.declarations[1], kernel, { null }, { null }))
+        kernel.checkDeclaration(function.definition)
+        val constructor = assertIs<SirValue.Constructor>(function.sir.returned)
+        assertEquals(listOf(universeParam(0)), constructor.universes)
+        assertEquals(listOf(bound(1)), constructor.genericArguments)
+    }
+
+    @Test
+    fun typePositionCallInfersItsUniverseFromTheFirstValueArgumentGroup() {
+        val source = """
+            universe u,v
+            public inductive class Code(value: Type u): Type (u + 1)
+            public ghost fun <Key: Type> picked(table: Key -> Code.{u}, key: Key): Code.{u} #transparent = table(key)
+            public type Image(Key: Type, image: Key -> Code.{u}) = Key
+            public type Pick(Key: Type, table: Key -> Code.{v}) = Image<Key,picked<Key>(table)>
+            public type Explicit(Key: Type, table: Key -> Code.{v}) = Image<Key,picked.{v}<Key>(table)>
+        """
+        val environment = check(source).environment
+        assertEquals(listOf(1), environment.lookup(LName("Pick"))?.universeParameters)
+        assertEquals(listOf(1), environment.lookup(LName("Explicit"))?.universeParameters)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("picked.{v}", "picked.{u}")) }
+    }
+
+    @Test
+    fun explicitUniverseArgumentsFollowSourceOrderAndSkipUnusedLevels() {
+        val source = """
+            universe unused, u, v
+            public inductive class Flag: Type { case on: Flag }
+            public fun <B: Type v, A: Type u> first(b: B, a: A): B #total #transparent = b
+            public fun specialization(): Type 0 #total #transparent = first.{0, 1}<Type 0, Flag>(Flag, Flag.on)
+        """
+        val kernel = check(source)
+        assertEquals(listOf(1, 2), kernel.environment.lookup(LName("first"))?.universeParameters)
+        assertEquals(emptyList(), kernel.environment.lookup(LName("specialization"))?.universeParameters)
+        assertEquals(LymTerm.Const(LName("Flag")), kernel.whnf(CoreContext.empty, LymTerm.Const(LName("specialization"))))
+        for (replacement in listOf("first.{1, 0}", "first.{0, 1, 0}", "first.{missing, 1}")) {
+            assertFailsWith<LogicDiagnostic> { check(source.replace("first.{0, 1}", replacement)) }
+        }
+    }
+
+    @Test
+    fun sourceUniverseExpressionsRejectInvalidLevelsAtTheirOwnLocation() {
+        val invalid = listOf(
+            "universe u, u\npublic fun id<A: Type u>(value: A): A = value",
+            "public fun bad(): Type -1 = Type 0",
+            "public fun bad(): Type 2147483647 = Type 0",
+            "universe u\npublic fun bad<A: Type max(u,)>(value: A): A = value",
+            "public fun bad(): Type (0 + 2) = Type 0",
+        )
+        for (source in invalid) {
+            val failure = assertFailsWith<LogicDiagnostic> { check(source) }
+            assertEquals("Indexed.lymx", failure.span.sourcePath)
+        }
+    }
+
+    @Test
+    fun explicitEliminatorKeepsTheOperandsAfterTheSubjectInTheSameCall() {
+        val source = parseLogic(SourceFile("Explicit.lymx", """
+            public inductive class Tag: Type {
+                case mark: Tag
+            }
+            public fun choose(subject: Tag, result: Tag): Tag #transparent =
+                Tag.rec.{1}({ _: Tag -> Tag -> Tag }, { value: Tag -> value }, subject, result)
+        """.trimIndent()))
+        val elaborator = SourceElaborator(source)
+        val kernel = LymKernel.create()
+        val inductive = assertIs<DeclarationCandidate.Inductive>(elaborator.elaborate(source.declarations[0], kernel, { null }, { null }))
+        kernel.checkInductive(inductive.inductive)
+        val function = assertIs<DeclarationCandidate.Program>(elaborator.elaborate(source.declarations[1], kernel, { null }, { null }))
+        kernel.checkDeclaration(function.definition)
+        val call = assertIs<SirValue.RecursorCall>(function.sir.returned)
+        assertEquals(LName("Tag.rec"), call.name)
+        assertEquals(4, call.arguments.size)
+        assertIs<SirValue.TypeValue>(call.arguments[0])
+        assertIs<SirValue.Lambda>(call.arguments[1])
+        assertEquals(listOf(SirValue.Local(0), SirValue.Local(1)), call.arguments.drop(2))
+    }
+
+    private fun check(source: String): LymKernel {
+        val program = parseLogic(SourceFile("Indexed.lymx", source.trimIndent()))
+        val elaborator = SourceElaborator(program)
+        val kernel = LymKernel.create()
+        val calls = mutableMapOf<LName, CallableSignature>()
+        for (declaration in program.declarations) {
+            when (val item = elaborator.elaborate(declaration, kernel, calls::get, { null })) {
+                is DeclarationCandidate.Inductive -> kernel.checkInductive(item.inductive)
+                is DeclarationCandidate.Definition -> {
+                    kernel.checkDeclaration(item.declaration)
+                    item.callSignature?.let { calls[item.declaration.name] = it }
+                }
+                is DeclarationCandidate.Program -> {
+                    kernel.checkDeclaration(item.definition)
+                    calls[item.definition.name] = item.sir.callSignature
+                }
+                is DeclarationCandidate.Theorem -> item.declaration.let {
+                    kernel.checkTheorem(it.name, it.type, checkNotNull(it.value), it.universeParameters)
+                }
+                else -> error("unexpected declaration in indexed elimination test")
+            }
+        }
+        return kernel
+    }
+
+    @Test
+    fun anIndexedMatchForwardsDependentLocalsInTelescopeOrder() {
+        val source = parseLogic(SourceFile("DependentLocals.lymx", """
+            public inductive class Stage: Type {
+                case first: Stage
+                case second: Stage
+            }
+            public inductive class Token<stage: Stage>: Type {
+                case first: Token<Stage.first>
+                case second: Token<Stage.second>
+            }
+            public fun <B: Stage -> Type> choose(stage: Stage, subject: Token<stage>, value: B(stage),
+                D: (token: Token<stage>) -> B(stage) -> Type, payload: D(subject, value)): D(subject, value) =
+                when (subject) motive (index, current) { D(current, value) } {
+                case Token.first => payload
+                case Token.second => payload
+            }
+        """.trimIndent()))
+        val elaborator = SourceElaborator(source)
+        val kernel = LymKernel.create()
+        for (declaration in source.declarations.dropLast(1)) {
+            val family = assertIs<DeclarationCandidate.Inductive>(elaborator.elaborate(declaration, kernel, { null }, { null }))
+            kernel.checkInductive(family.inductive)
+        }
+        val candidate = assertIs<DeclarationCandidate.Program>(elaborator.elaborate(source.declarations.last(), kernel, { null }, { null }))
+        kernel.checkDeclaration(candidate.definition)
+        val call = assertIs<SirValue.Apply>(candidate.sir.returned)
+        assertEquals(SirValue.Local(3), call.arguments[0])
+        assertIs<SirValue.TypeValue>(call.arguments[1])
+        assertEquals(SirValue.Local(5), call.arguments[2])
+        val match = assertIs<SirValue.Match>(call.function)
+        for (case in match.cases) {
+            assertTrue(case.binders.isEmpty())
+            val continuation = assertIs<SirValue.Lambda>(case.body)
+            assertEquals(3, continuation.binders.size)
+            assertEquals(SirValue.Local(8), continuation.body)
+        }
+    }
+
+    @Test
+    fun proofCasesIntroduceTheRefinedLocalsBeforeUsingTheirEvidence() {
+        val source = """
+            public inductive class Tag: Type {
+                case mark: Tag
+            }
+            public inductive class Tagged<tag: Tag>: Type {
+                case item: Tagged<Tag.mark>
+            }
+            public theorem keep(tag: Tag, subject: Tagged<tag>, P: Tagged<tag> -> Prop, evidence: P(subject)): P(subject) by proof {
+                when (subject) {
+                    case Tagged.item => { @intro(P) @intro(evidence) @exact(evidence) }
+                }
+            }
+        """
+        assertTrue(check(source).environment.lookup(LName("keep")) != null)
+        val failure = assertFailsWith<LogicDiagnostic> { check(source.replace("@intro(P) @intro(evidence) ", "")) }
+        assertTrue(failure.message.orEmpty().contains("unknown logical name 'evidence'"))
+    }
+
+    @Test
+    fun nestedProofMatchesSkipUnusedRecursorBinders() {
+        val source = """
+            public inductive class Count: Type {
+                case zero: Count
+                case next(previous: Count): Count
+            }
+            public inductive class Empty: Prop {}
+            public inductive class Valid: Prop { case yes: Valid }
+
+            public ghost fun admissible(left: Count, right: Count): Prop #transparent = when (left) {
+                case Count.zero => Valid
+                case Count.next(previous) => when (right) {
+                    case Count.zero => Empty
+                    case Count.next(other) => Valid
+                }
+            }
+            public theorem verified(left: Count, right: Count): admissible(left, right) -> Valid by proof {
+                when (left) {
+                    case Count.zero => { @intro(evidence) @exact(evidence) }
+                    case Count.next(previous) => when (right) {
+                        case Count.zero => { @intro(impossible) when (impossible) {} }
+                        case Count.next(other) => { @intro(evidence) @exact(evidence) }
+                    }
+                }
+            }
+        """
+        assertTrue(check(source).environment.lookup(LName("verified")) != null)
+    }
+
+    @Test
+    fun inductionBindsEachHypothesisToItsRecursiveField() {
+        val source = """
+            public inductive class Tree: Type {
+                case leaf: Tree
+                case fork(left: Tree, right: Tree): Tree
+            }
+            public inductive class Inspected<tree: Tree>: Prop {
+                case leaf: Inspected<Tree.leaf>
+                case fork<left: Tree, right: Tree>(first: Inspected<left>, second: Inspected<right>):
+                    Inspected<Tree.fork(left, right)>
+            }
+            public theorem inspected(tree: Tree): Inspected<tree> by proof {
+                @induct(tree) {
+                    case Tree.leaf => @exact(Inspected.leaf)
+                    case Tree.fork(left, right) with ihLeft, ihRight =>
+                        @exact(Inspected.fork<left, right>(ihLeft, ihRight))
+                }
+            }
+        """
+        assertTrue(check(source).environment.lookup(LName("inspected")) != null)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("(ihLeft, ihRight)", "(ihRight, ihLeft)")) }
+        val excess = assertFailsWith<LogicDiagnostic> { check(source.replace("case Tree.leaf =>", "case Tree.leaf with missing =>")) }
+        assertTrue(excess.message.orEmpty().contains("only 0 induction hypotheses"))
+    }
+
+    @Test
+    fun explicitRecursiveTypeArgumentsMustKeepTheCheckedInstance() {
+        val source = """
+            public inductive class Count: Type {
+                case zero: Count
+                case next(previous: Count): Count
+            }
+            public ghost fun <A: Type> keep(n: Count, value: A): A = when (n) {
+                case Count.zero => value
+                case Count.next(previous) => keep<A>(previous, value)
+            }
+        """
+        assertTrue(check(source).environment.lookup(LName("keep")) != null)
+        val changed = assertFailsWith<LogicDiagnostic> { check(source.replace("keep<A>(", "keep<Count>(")) }
+        assertTrue(changed.message.orEmpty().contains("must keep its type arguments"))
+    }
+
+    @Test
+    fun destructuringRestoresDependentFieldsAndRefinesTheWholeAlias() {
+        val source = """
+            public inductive class Tag: Type {
+                case mark: Tag
+            }
+            public inductive class Packed<P: Tag -> Prop>(tag: Tag, witness: P(tag)): Type
+
+            public theorem read(P: Tag -> Prop, packed: Packed<P>): P(Tag.mark) by proof {
+                @destruct(packed)
+                @destruct(tag)
+                @exact(witness)
+            }
+
+            public theorem useAlias(P: Tag -> Prop, F: Packed<P> -> Prop,
+                use: (box: Packed<P>) -> P(Tag.mark) -> F(box)): (box: Packed<P>) -> F(box) by proof {
+                @intro(whole: Packed(mark(), evidence))
+                @exact(use(whole, evidence))
+            }
+        """
+        val environment = check(source).environment
+        assertTrue(environment.lookup(LName("read")) != null)
+        assertTrue(environment.lookup(LName("useAlias")) != null)
+        val incomplete = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case mark: Tag", "case mark: Tag\n    case other: Tag"))
+        }
+        assertTrue(incomplete.message.orEmpty().contains("single-constructor"))
+    }
+
+    @Test
+    fun structuralRecursionInstantiatesDependentArgumentsAroundTheSubject() {
+        val source = """
+            universe u
+            public inductive class Length: Type {
+                case zero: Length
+                case suc(previous: Length): Length
+            }
+            public inductive class Chain<A: Type u, n: Length>: Type u {
+                case empty: Chain<A, Length.zero>
+                case cons<k: Length>(head: A, tail: Chain<A, k>): Chain<A, Length.suc(k)>
+            }
+            public ghost fun <A: Type u, n: Length> copy(index: Length, witness: Chain<A, index>, xs: Chain<A, n>,
+                finish: Chain<A, n> -> Chain<A, n>): Chain<A, n> #transparent = when (xs) {
+                case Chain.empty => finish(xs)
+                case Chain.cons(k, head, tail) =>
+                    finish(Chain.cons<A, k>(head, copy(k, tail, tail, { rest: Chain<A, k> -> rest })))
+            }
+            public ghost fun input(): Chain<Length, Length.suc(Length.zero)> #transparent =
+                Chain.cons<Length, Length.zero>(Length.zero, Chain.empty<Length>)
+            public ghost fun copied(): Chain<Length, Length.suc(Length.zero)> #transparent =
+                copy(Length.zero, Chain.empty<Length>, input(), { rest: Chain<Length, Length.suc(Length.zero)> -> rest })
+        """
+        val kernel = check(source)
+        val input = LymTerm.Const(LName("input"))
+        val result = LymTerm.Const(LName("copied"))
+        assertTrue(kernel.isDefEq(CoreContext.empty, input, result))
+        assertFailsWith<LogicDiagnostic> { check(source.replace("copy(k, tail, tail,", "copy(index, tail, tail,")) }
+    }
+
+    @Test
+    fun explicitMotiveBindsDependentIndicesInFamilyOrder() {
+        val source = """
+            public inductive class Tag: Type {
+                case plain: Tag
+            }
+            public inductive class Code<t: Tag>: Type {
+                case plain: Code<Tag.plain>
+            }
+            public inductive class Packed<t: Tag, c: Code<t>>: Type {
+                case pack<index: Tag>(code: Code<index>): Packed<index, code>
+            }
+            public ghost fun <t: Tag, c: Code<t>> unpack(value: Packed<t, c>): Code<t> =
+                when (value) motive (index, _, _) { Code<index> } {
+                    case Packed.pack(index, code) => code
+                }
+        """
+        check(source)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("motive (index, _, _)", "motive (index, _)")) }
+        assertFailsWith<LogicDiagnostic> {
+            check(source.replace("=> code", "=> Code.plain"))
+        }
+    }
+
+    @Test
+    fun fixedIndexProofRefinesTheScrutineeInItsGoal() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Length: Type {
+                case zero: Length
+                case next(prior: Length): Length
+            }
+            public inductive class Chain<n: Length>: Type {
+                case empty: Chain<Length.zero>
+                case link<k: Length>(tail: Chain<k>): Chain<Length.next(k)>
+            }
+            public inductive class Position<n: Length>: Type {
+                case last<k: Length>: Position<Length.next(k)>
+            }
+            public theorem split<n: Length>(goal: (size: Length) -> Chain<size> -> Prop,
+                step: (prior: Length) -> (tail: Chain<prior>) -> goal(Length.next(prior),Chain.link<prior>(tail)),
+                value: Chain<Length.next(n)>): goal(Length.next(n),value) by proof {
+                when (value) {
+                    case Chain.link(prior,tail) => @exact(step(prior,tail))
+                }
+            }
+            public theorem splitAtPosition<n: Length>(goal: (size: Length) -> Position<size> -> Chain<size> -> Prop,
+                step: (prior: Length) -> (tail: Chain<prior>) -> goal(Length.next(prior),Position.last<prior>,Chain.link<prior>(tail)),
+                value: Chain<Length.next(n)>): goal(Length.next(n),Position.last<n>,value) by proof {
+                when (value) {
+                    case Chain.link(prior,tail) => @exact(step(prior,tail))
+                }
+            }
+        """
+        val kernel = check(source)
+        assertTrue(kernel.environment.lookup(LName("lym.core.split")) != null)
+        assertTrue(kernel.environment.lookup(LName("lym.core.splitAtPosition")) != null)
+        assertFailsWith<LogicDiagnostic> {
+            check(source.replace("Chain<Length.next(n)>): goal(Length.next(n),value)", "Chain<n>): goal(n,value)"))
+        }
+    }
+
+    @Test
+    fun fixedIndexDefaultsCoverOnlyReachableConstructors() {
+        fun install(rows: String) {
+            installMatches("IndexedDefault.lymx", """
+                package lym.core
+                universe u
+                public inductive class Unit: Type { case unit: Unit }
+                public inductive class False: Prop {}
+                public inductive class Bool: Type { case true: Bool; case false: Bool }
+                public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                    case refl(value: A): Eq<A,value,value>
+                }
+                public inductive class Flag: Type { case low: Flag; case high: Flag }
+                public inductive class Tag<flag: Flag>: Type {
+                    case off: Tag<Flag.low>
+                    case first: Tag<Flag.high>
+                    case second: Tag<Flag.high>
+                }
+                public fun select(tag: Tag<Flag.high>): Flag #transparent = when (tag) {
+                    $rows
+                }
+                public theorem selectsFirst(): select(Tag.first) == Flag.low by proof { @exact(refl) }
+                public theorem selectsSecond(): select(Tag.second) == Flag.high by proof { @exact(refl) }
+            """.trimIndent())
+        }
+
+        install("case Tag.first => Flag.low\ncase _ => Flag.high")
+        install("case Tag.first if false => Flag.high\ncase Tag.first => Flag.low\ncase Tag.second => Flag.high")
+        val redundant = assertFailsWith<LogicDiagnostic> {
+            install("case Tag.first => Flag.low\ncase Tag.second => Flag.high\ncase _ => Flag.low")
+        }
+        assertContains(redundant.message.orEmpty(), "unreachable default '_'")
+        val impossible = assertFailsWith<LogicDiagnostic> {
+            install("case Tag.off => Flag.low\ncase _ => Flag.high")
+        }
+        assertContains(impossible.message.orEmpty(), "constructor case 'lym.core.Tag.off' is unreachable")
+    }
+
+    @Test
+    fun nestedRowsShareTheCheckedConstructorFieldsInValuesAndProofs() {
+        val rows = listOf(
+            "case Packet.pair(Flag.on(), _) => Flag.on",
+            "case Packet.pair(Flag.off(), Flag.on()) => Flag.off",
+            "case Packet.pair(Flag.off(), Flag.off()) => Flag.on",
+        )
+        fun install(rows: List<String>) {
+            installMatches("NestedRows.lymx", """
+                package lym.core
+                universe u
+                public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                    case refl(value: A): Eq<A,value,value>
+                }
+                public inductive class Flag: Type { case off: Flag; case on: Flag }
+                public inductive class Packet: Type { case pair(first: Flag, second: Flag): Packet }
+                public fun select(packet: Packet): Flag #transparent = when (packet) {
+                    ${rows.joinToString("\n")}
+                }
+                public theorem first(): select(Packet.pair(Flag.on,Flag.off)) == Flag.on by proof { @exact(refl) }
+                public theorem second(): select(Packet.pair(Flag.off,Flag.on)) == Flag.off by proof { @exact(refl) }
+                public theorem last(): select(Packet.pair(Flag.off,Flag.off)) == Flag.on by proof { @exact(refl) }
+
+                public inductive class Choice<P: Prop,Q: Prop>: Type {
+                    case left(other: Q,witness: P): Choice<P,Q>
+                    case right(witness: P,other: Q): Choice<P,Q>
+                }
+                public inductive class Wrapped<P: Prop,Q: Prop>: Type {
+                    case wrap(choice: Choice<P,Q>): Wrapped<P,Q>
+                }
+                public theorem extract<P: Prop,Q: Prop>(wrapped: Wrapped<P,Q>): P by proof {
+                    when (wrapped) {
+                        case Wrapped.wrap(Choice.left(_, evidence)) => @exact(evidence)
+                        case Wrapped.wrap(Choice.right(evidence, _)) => @exact(evidence)
+                    }
+                }
+            """.trimIndent())
+        }
+
+        install(rows)
+        install(rows.reversed())
+        val missing = assertFailsWith<LogicDiagnostic> { install(rows.dropLast(1)) }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Flag.off'")
+        val overlap = assertFailsWith<LogicDiagnostic> { install(rows + "case Packet.pair(_, Flag.off()) => Flag.off") }
+        assertContains(overlap.message.orEmpty(), "overlapping or duplicate pattern branches")
+        val redundant = assertFailsWith<LogicDiagnostic> { install(rows + "case _ => Flag.off") }
+        assertContains(redundant.message.orEmpty(), "unreachable default '_'")
+    }
+
+    @Test
+    fun splittingEarlierFieldsRefinesTheFamilyOfLaterFields() {
+        installMatches("DependentRows.lymx", """
+            package lym.core
+            universe u
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Flag: Type { case off: Flag; case on: Flag }
+            public inductive class Low: Type { case absent: Low }
+            public inductive class High: Type { case first: High; case second: High }
+            public fun fieldType(flag: Flag): Type #transparent = when (flag) {
+                case Flag.on => High
+                case Flag.off => Low
+            }
+            public inductive class Packet: Type { case pair(first: Flag, second: fieldType(first)): Packet }
+            public fun select(packet: Packet): Flag #transparent = when (packet) {
+                case Packet.pair(Flag.on(), High.first()) => Flag.on
+                case Packet.pair(Flag.on(), High.second()) => Flag.off
+                case Packet.pair(Flag.off(), Low.absent()) => Flag.off
+            }
+            public theorem first(): select(Packet.pair(Flag.on,High.first)) == Flag.on by proof { @exact(refl) }
+            public theorem other(): select(Packet.pair(Flag.off,Low.absent)) == Flag.off by proof { @exact(refl) }
+        """.trimIndent())
+    }
+
+    @Test
+    fun anAlternativeGuardResumesAtTheNextAuthoredRow() {
+        val rows = listOf(
+            "case Packet.triple(true(), _, flag) | Packet.triple(flag, true(), _) if flag => Outcome.first",
+            "case Packet.triple(_, flag, _) if flag => Outcome.second",
+            "case Packet.empty => Outcome.fallback",
+            "case _ => Outcome.fallback",
+        )
+        fun install(rows: List<String>, observations: String = "") {
+            installMatches("GuardedRows.lymx", """
+                package lym.core
+                universe u
+                public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                    case refl(value: A): Eq<A,value,value>
+                }
+                public inductive class Bool: Type { case true: Bool; case false: Bool }
+                public inductive class Packet: Type {
+                    case triple(first: Bool, second: Bool, third: Bool): Packet
+                    case empty: Packet
+                }
+                public inductive class Outcome: Type {
+                    case first: Outcome; case second: Outcome; case fallback: Outcome
+                }
+                private fun accept(actual: Bool): Outcome #requires { actual == true } = Outcome.first
+                private fun resume(actual: Bool, outer: Bool): Outcome #requires { actual == false } =
+                    if (outer) Outcome.second else Outcome.fallback
+                public fun scoped(packet: Packet, flag: Bool): Outcome #transparent = when (packet) {
+                    case Packet.triple(flag, _, _) if flag => accept(flag)
+                    case Packet.triple(actual, _, _) => resume(actual, flag)
+                    case _ if flag => Outcome.second
+                    case Packet.empty => Outcome.fallback
+                }
+                public fun select(packet: Packet): Outcome #transparent = when (packet) {
+                    ${rows.joinToString("\n")}
+                }
+                $observations
+            """.trimIndent())
+        }
+
+        install(rows, """
+            public theorem first(): select(Packet.triple(true,false,true)) == Outcome.first by proof { @exact(refl) }
+            public theorem next(): select(Packet.triple(true,true,false)) == Outcome.second by proof { @exact(refl) }
+            public theorem neither(): select(Packet.triple(false,false,false)) == Outcome.fallback by proof { @exact(refl) }
+            public theorem originalScope(): scoped(Packet.triple(false,false,false),true) == Outcome.second by proof { @exact(refl) }
+            public theorem wildcardGuard(): scoped(Packet.empty,true) == Outcome.second by proof { @exact(refl) }
+        """.trimIndent())
+        val alwaysAcceptAlternative = listOf(rows.first().replace("if flag", "if true")) + rows.drop(1)
+        install(alwaysAcceptAlternative, """
+            public theorem secondAlternative(): select(Packet.triple(false,true,false)) == Outcome.first by proof { @exact(refl) }
+        """.trimIndent())
+        val exhausted = assertFailsWith<LogicDiagnostic> { install(rows.dropLast(1)) }
+        assertContains(exhausted.message.orEmpty(), "pattern guard can fail without a matching fallback")
+        val overlap = assertFailsWith<LogicDiagnostic> { install(rows.map { it.replace(" if flag", "") }) }
+        assertContains(overlap.message.orEmpty(), "overlapping")
+
+        val shadowed = rows.first().replace("Packet.triple(flag, true(), _)", "Packet.triple(true(), flag, _)")
+        val shadowedAlternative = assertFailsWith<LogicDiagnostic> { install(listOf(shadowed) + rows.drop(1)) }
+        assertContains(shadowedAlternative.message.orEmpty(), "or-pattern alternative is shadowed by an earlier pattern")
+    }
+
+    @Test
+    fun alternativeBindingsAreComparedAfterDependentFieldRefinement() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Bool: Type { case true: Bool; case false: Bool }
+            public inductive class Other: Type { case item: Other }
+            public fun fieldType(flag: Bool): Type #transparent = when (flag) {
+                case true => Bool
+                case false => Bool
+            }
+            public inductive class Packet: Type {
+                case pair(flag: Bool, value: fieldType(flag)): Packet
+            }
+            public fun select(packet: Packet, enabled: Bool): Bool = when (packet) {
+                case Packet.pair(true(), value) | Packet.pair(false(), value) if enabled => true
+                case _ => false
+            }
+            public inductive class Either: Type {
+                case left(tag: Bool, item: fieldType(tag)): Either
+                case right(tag: Bool, item: fieldType(tag)): Either
+            }
+            public fun preserveTag(packet: Either): Bool = when (packet) {
+                case Either.left(tag, item) | Either.right(tag, item) => tag
+            }
+            public inductive class Marker: Type { case left(value: Bool): Marker; case right(value: Bool): Marker }
+            public inductive class Shared: Type { case wrap(tag: Bool, item: fieldType(tag), choose: Marker): Shared }
+            public fun preserveSharedDependency(packet: Shared): Bool = when (packet) {
+                case Shared.wrap(_, item, Marker.left(_)) | Shared.wrap(_, item, Marker.right(_)) => true
+            }
+        """.trimIndent()
+
+        installMatches("DependentAlternatives.lymx", source)
+        val mismatched = assertFailsWith<LogicDiagnostic> {
+            installMatches("DependentAlternatives.lymx", source.replace("case false => Bool", "case false => Other"))
+        }
+        assertContains(mismatched.message.orEmpty(), "or-pattern alternatives must have convertible binding types")
+    }
+
+    private fun installMatches(file: String, text: String) {
+        val source = parseLogic(SourceFile(file, text))
+        val elaborator = SourceElaborator(source)
+        ModuleInstallation().install("lym.core") {
+            for (declaration in source.declarations) {
+                when (val item = elaborator.elaborate(declaration, queryKernel(), ::queryCallable, ::queryRecordAccessor)) {
+                    is DeclarationCandidate.Inductive -> inductive(item.inductive, item.exported, item.hiddenMembers, item.ghostParameters)
+                    is DeclarationCandidate.Definition -> define(item.declaration, item.exported, item.exportEquation,
+                        item.typeAlias, item.callSignature)
+                    is DeclarationCandidate.Program -> program(item.sir, item.definition, item.certificate, item.exported, item.exportEquation)
+                    is DeclarationCandidate.Theorem -> theorem(item.declaration, item.exported)
+                    else -> error("unexpected declaration in match fixture")
+                }
+            }
+        }
+    }
+}

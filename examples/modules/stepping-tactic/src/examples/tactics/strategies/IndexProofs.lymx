@@ -1,0 +1,74 @@
+package examples.tactics.strategies
+
+import lym.core.*
+import lym.collections.*
+import lym.math.nat.order.*
+import lym.proof.plan.*
+import lym.core.Nat.Succ
+
+private fun inductionHypothesis(bindings: List<ProofLocal>): Option<ProofRef> = when (bindings) {
+    case List.nil => Option.none<ProofRef>
+    case List.cons(binding, rest) => when (binding.origin()) {
+        case ProofLocalOrigin.inductionHypothesis(_, _, _) => Option.some<ProofRef>(binding.reference())
+        case ProofLocalOrigin.ordinary => inductionHypothesis(rest)
+    }
+}
+
+private fun readIndex(ih: ProofRef, index: ProofTerm, fallback: ProofRef): ProofStep<Bool, ProofPlan> = when (index) {
+    case ProofTerm.local(reference) =>
+        ProofStep.perform<Bool, ProofPlan>(ProofAction.first([[ProofAction.refl], [ProofAction.cases(reference)]]), true)
+    case ProofTerm.application(_, List.cons(ProofTerm.local(previous), List.nil())) =>
+        ProofStep.perform<Bool, ProofPlan>(ProofAction.exactWith(ih, [previous, fallback]), true)
+    case _ => ProofStep.perform<Bool, ProofPlan>(ProofAction.refl, true)
+}
+
+private fun finishReadBranch(goal: ProofGoal): ProofStep<Bool, ProofPlan> = when (inductionHypothesis(goal.locals())) {
+    case Option.none => ProofStep.perform<Bool, ProofPlan>(ProofAction.refl, true)
+    case Option.some(ih) => when (goal.target()) {
+        case ProofTerm.equality(ProofTerm.application(_, List.cons(_, List.cons(_, List.cons(
+            ProofTerm.application(_, List.cons(index, List.nil())), List.cons(ProofTerm.local(fallback), List.nil()))))), _) =>
+            readIndex(ih, index, fallback)
+        case _ => ProofStep.fail<Bool, ProofPlan>("the list branch needs the index and fallback from its current goal")
+    }
+}
+
+private fun readStep(xs: ProofRef, started: Bool, goal: ProofGoal): ProofStep<Bool, ProofPlan> = if (started) {
+    when (goal.target()) {
+        case ProofTerm.binder(_) => ProofStep.perform<Bool, ProofPlan>(ProofAction.intro, true)
+        case _ => finishReadBranch(goal)
+    }
+} else ProofStep.perform<Bool, ProofPlan>(ProofAction.induction(xs), true)
+
+@tactic
+public fun proveGuardedRead(xs: ProofRef): ProofPlan =
+    proofStepping(false, { started: Bool -> { goal: ProofGoal -> readStep(xs, started, goal) } })
+
+private theorem indexFromPrefix(xs: List<Nat>, index: Nat, limit: Nat,
+    position: natLe(Succ(index), limit), within: natLe(limit, listSize(xs))): listInBounds(xs, index) by proof {
+    @exact(listBoundsOfSize(xs, index, natLeTransitive(Succ(index), limit, listSize(xs), position, within)))
+}
+
+private fun prefixBound(xs: List<Nat>, limit: Nat): Prop #transparent = natLe(limit, listSize(xs))
+
+private fun prefixRule(xs: ProofRef, index: ProofRef, matches: List<ProofLocalMatch>): ProofStep<Bool, ProofPlan> = when (matches) {
+    case List.cons(ProofLocalMatch.matched(_, List.cons(limit, List.nil())), _) => {
+        val rule = proofRuleWith(indexFromPrefix, [xs, index, limit])
+        ProofStep.preview<Bool, ProofPlan>(rule, { preview: Option<ProofApplication> -> when (preview) {
+            case Option.some(_) => ProofStep.perform<Bool, ProofPlan>(rule, true)
+            case Option.none => ProofStep.fail<Bool, ProofPlan>("the prefix rule does not apply to this goal")
+        } })
+    }
+    case _ => ProofStep.fail<Bool, ProofPlan>("a prefix check needs a bound on the requested length")
+}
+
+private fun prefixStep(started: Bool, goal: ProofGoal): ProofStep<Bool, ProofPlan> = if (started) {
+    ProofStep.perform<Bool, ProofPlan>(ProofAction.assumption, true)
+} else when (goal.target()) {
+    case ProofTerm.application(_, List.cons(_, List.cons(ProofTerm.local(xs), List.cons(ProofTerm.local(index), List.nil())))) =>
+        ProofStep.matchLocals<Bool, ProofPlan>(ProofTypePattern.family<List<Nat> -> Nat -> Prop>(prefixBound, [xs]),
+            { matches: List<ProofLocalMatch> -> prefixRule(xs, index, matches) })
+    case _ => ProofStep.fail<Bool, ProofPlan>("a prefix check needs the list and index from its current goal")
+}
+
+@tactic
+public fun provePrefixIndex(): ProofPlan = proofStepping(false, prefixStep)

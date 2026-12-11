@@ -1,0 +1,3 @@
+package lym.core
+
+public inductive class Size(toNat: Nat): Type

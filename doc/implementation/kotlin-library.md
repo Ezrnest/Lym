@@ -1,0 +1,39 @@
+# Kotlin 库编译
+
+## 分别发布接口与实现
+
+只发布逻辑接口时使用 `lymc publish --output FILE SOURCE...`。发布可执行库时，`publish-jvm` 一次写出薄接口和 JVM 库。两者都支持 `--project DIR`。提供方公开受检签名、契约和显式透明的计算方程，默认发行物省去证明项与私有 Core 工作体。
+
+~~~sh
+lymc publish-jvm --interface Api.lymlib --jar api.jar Api.lym
+lymc check Client.lym --library Api.lymlib "$logicSha"
+lymc Client.lym --library Api.lymlib "$logicSha" --jvm-library api.jar "$jvmSha"
+~~~
+
+`logicSha` 和 `jvmSha` 分别取自发布命令输出的 `interface-sha256` 和 `sha256`。以上应用编译直接生成可运行的 `Client.jar`。如需稍后选择库实现，先生成待链接工件，再传入它的 `sha256` 和选中的实现。
+
+~~~sh
+lymc Client.lym --library Api.lymlib "$logicSha" --link-input Client.link
+lymc link-jvm Client.link "$clientSha" --jvm-library api.jar "$jvmSha" --jar Client.jar
+lym Client.jar
+~~~
+
+`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](../roadmap/v043/interfaces.md#泛型运行入口) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L626)
+
+JVM 库的签发记录以公开接口身份和各导出的 ABI 为准。客户端由受检导入生成物理调用签名，链接器将它绑定到所选的实现。旧版按闭合工作体的降低摘要发布的 JVM 库需要按当前公开接口重新签发。
+
+独立客户端可凭薄接口构造公开异常并处理已签发的异常类型。处理器看到提供方抛出的同一对象及抛出前的写入。 [跨库异常复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1896)
+
+## 运行布局与跨库调用
+
+独立 JVM 库的归档绑定实际模块接口身份。公开入口的物理签名记录所属类、方法、参数与结果的布局。调用方从受检接口取得签名，链接器核对目标归档的对应实现及传递依赖。目标或接口身份不匹配时，链接在生成应用前失败。[公开运行 ABI](../roadmap/v043/interfaces.md#泛型运行入口)
+
+泛型运行类和函数值使用已检查的参数、结果和运行载荷。证明、`ghost` 实参及纯逻辑数据按阶段规则擦除。泛型数组按当前发布约定保持对象身份与别名。[阶段与擦除](../language-reference/18-erasure-semantics.md) · [泛型布局](../roadmap/v043/generic-specialization.md)
+
+## Kotlin 调用与重新编译
+
+Kotlin 客户按发布库中的有类型 JVM 入口调用，实际载荷由公开 ABI 确定。Lym 客户可以先用薄接口编译，部署时重新链接兼容实现。当公开接口身份保持一致，已受检的客户调用可以继续使用，运行采用本次链接选择的实现。升级工具链后用源码重新签发不兼容的接口及实现。[替换实现的回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt) · [模块恢复](module-artifacts.md)
+
+## 跨用户目录使用逻辑接口
+
+将薄接口连同文件摘要交给独立客户即可检查公开契约和定理。仅当需要执行时另提供配套 JVM 归档及摘要。独立证明作者还可凭公开计算入口签发自己的定理；消费这些定理的项目导入程序和证明各自的接口。[三方示例](../../examples/modules/hybrid-computation/README.md#第三方为已发布的工作体证明定理)

@@ -1,0 +1,51 @@
+package placeprovider
+
+import lym.program.semantics.*
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.Projection.slot
+import lym.program.places.fieldProjection
+import lym.program.places.rawProjection
+import lym.collections.array.Array
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.Exists
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.ObjectMemberProjection
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectFieldIndexResolved
+import lym.program.heap.ObjectFieldResolution
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.storeIdentityLens
+import lym.program.heap.Location
+
+private ghost fun key(): ObjectFieldKey #transparent = ObjectFieldKey("placeprovider.Buffer","slots")
+private ghost fun member(n: Size): ObjectMemberProjection.{0}<Array<Nat,n>> #transparent =
+    ObjectMemberProjection.{0}<Array<Nat,n>>(Array<Nat,n>,storeIdentityLens<Array<Nat,n>>(),Option.some<ObjectFieldKey>(key()))
+public ghost fun layout(n: Size): ObjectDescription.{0,0} #transparent =
+    ObjectDescription.partitioned.{0,0}(Unit,Unit.unit,{ _: Unit -> Array<Nat,n> },List.nil<ObjectClassView.{0}>,[member(n)])
+private ghost fun view(n: Size): ObjectDescription.{0,0} #transparent =
+    ObjectDescription.fieldView(Unit,Unit.unit,{ _: Unit -> Array<Nat,n> },key())
+public type Buffer(n: Size) = ObjectValue<layout(n)>
+public ghost fun field(n: Size): Projection<Buffer<n>,Array<Nat,n>> #transparent =
+    fieldProjection<layout(n),view(n)>(RegisteredObjectField<layout(n),view(n)>(Nat.Zero,member(n),
+        Location.last<ObjectMemberProjection.{0}<Array<Nat,n>>,List.nil<ObjectMemberProjection.{0}<Array<Nat,n>>>>(member(n)),
+        eqRefl(Array<Nat,n>),ObjectFieldIndexResolved<layout(n),view(n),Nat.Zero,member(n)>(
+            eqRefl(ObjectFieldResolution.found(Nat.Zero)),eqRefl(Option.some<ObjectFieldKey>(key())),
+            Exists<ObjectFieldKey,{ name: ObjectFieldKey -> member(n).key == Option.some<ObjectFieldKey>(name) }>(
+                key(),eqRefl(Option.some<ObjectFieldKey>(key()))))),
+        key(),eqRefl(Option.some<ObjectFieldKey>(key())))
+public ghost fun slot(n: Size,i: Index<n>): Projection<Buffer<n>,Nat> #transparent =
+    Projection.slot<Buffer<n>,Nat,n>(field(n),i)
+
+public inductive class Capture(width: Size,receiver: Ref<Unit,Buffer<width>>): Type
+public ghost fun spec(_: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Capture,{ env ->
+    Signature.{0}(Index<env.width>,{ _: Index<env.width> -> Array<Nat,env.width> }) })
+public ghost fun readField(env: Capture): Program<Unit,Unit,Array<Nat,env.width>> #transparent =
+    Program.perform<Unit,Unit,Array<Nat,env.width>,Array<Nat,env.width>>(HeapOp.inspect<Unit,Buffer<env.width>,Array<Nat,env.width>>(
+        env.receiver,rawProjection(field(env.width))),{ a -> Program.done<Unit,Unit,Array<Nat,env.width>>(a) })
+
+public ghost fun worker(_: Unit,env: Capture,i: Index<env.width>): Program<Unit,Unit,Array<Nat,env.width>> #transparent =
+    Program.perform<Unit,Unit,Unit,Array<Nat,env.width>>(HeapOp.update<Unit,Buffer<env.width>,Nat>(
+        env.receiver,rawProjection(slot(env.width,i)),17),{ u -> readField(env) })

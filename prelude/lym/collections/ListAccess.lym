@@ -1,0 +1,16 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.Decidable
+
+universe u
+
+public fun <A: Type u> listInSizeBounds(xs: List<A>, index: Size): Prop #transparent #total = listInBounds(xs, index.toNat)
+
+@decisionFor(listInSizeBounds)
+public fun <A: Type u> listSizeIndexDecision(xs: List<A>, index: Size): Decidable<listInSizeBounds(xs, index)> #total =
+    listIndexDecision(xs, index.toNat)
+
+public fun <A: Type u> List<A>.get(index: Size): A #transparent #total
+    #requires (valid) { listInSizeBounds(this, index) } =
+    listGet(this, index.toNat, valid)

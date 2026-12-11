@@ -1,0 +1,112 @@
+package lym.core
+
+import lym.core.Option
+import lym.core.Result
+import lym.math.int.*
+import lym.math.nat.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.natLeBool
+import lym.core.Nat.Succ
+
+private fun integerOverflow(): Nat #transparent = binary64PowerOfTwo(1024)
+
+private fun fromIntegerMagnitude(negative: Bool, magnitude: Nat): Float64 =
+    if (natLeBool(integerOverflow(), magnitude)) float64Infinity(negative)
+    else roundBinary64Ratio(negative, magnitude, 1, 0)
+
+public fun float64FromNat(value: Nat): Float64 = fromIntegerMagnitude(false, value)
+
+public fun float64FromInt(value: Int): Float64 = when (value) {
+    case Int.NonNeg(magnitude) => fromIntegerMagnitude(false, magnitude)
+    case Int.NegSucc(previous) => fromIntegerMagnitude(true, Succ(previous))
+}
+
+public inductive class Float64IntegerFailure: Type {
+    case nan: Float64IntegerFailure
+    case infinite(negative: Bool): Float64IntegerFailure
+    case fractional(truncated: Int): Float64IntegerFailure
+    case negative(value: Int): Float64IntegerFailure
+}
+
+public inductive class Float64TruncatedInt(integer: Int, exact: Bool): Type
+
+private fun truncatedInteger(negative: Bool, magnitude: Nat, exact: Bool): Float64TruncatedInt =
+    Float64TruncatedInt(if (negative) intFromDifference(0, magnitude) else intFromDifference(magnitude, 0), exact)
+
+private fun truncateFinite(value: Float64Finite): Float64TruncatedInt = when (value) {
+    case Float64Finite(negative, magnitude, exponent) => when (exponent) {
+        case Int.NonNeg(shift) => truncatedInteger(negative, times(magnitude, binary64PowerOfTwo(shift)), true)
+        case Int.NegSucc(previous) => {
+            val shift = Succ(previous)
+            // A binary64 significand has at most 53 bits.
+            if (natLeBool(53, shift)) Float64TruncatedInt(0, natEqual(magnitude, 0))
+            else when (binary64QuotientBits(53, binary64PowerOfTwo(shift), magnitude)) {
+                case Binary64Quotient(whole, remainder, _) => truncatedInteger(negative, whole, natEqual(remainder, 0))
+            }
+        }
+    }
+}
+
+public fun float64TruncateToInt(value: Float64): Result<Float64TruncatedInt, Float64IntegerFailure> =
+    when (float64FiniteParts(value)) {
+        case Option.some(finite) => Result.ok<Float64TruncatedInt, Float64IntegerFailure>(truncateFinite(finite))
+        case Option.none => Result.err<Float64TruncatedInt, Float64IntegerFailure>(when (float64Classify(value)) {
+            case Float64Class.infinite => Float64IntegerFailure.infinite(float64SignBit(value))
+            case _ => Float64IntegerFailure.nan
+        })
+    }
+
+public fun float64ToIntExact(value: Float64): Result<Int, Float64IntegerFailure> = when (float64TruncateToInt(value)) {
+    case Result.ok(truncated) => when (truncated) {
+        case Float64TruncatedInt(integer, exact) =>
+            if (exact) Result.ok<Int, Float64IntegerFailure>(integer)
+            else Result.err<Int, Float64IntegerFailure>(Float64IntegerFailure.fractional(integer))
+    }
+    case Result.err(error) => Result.err<Int, Float64IntegerFailure>(error)
+}
+
+public fun float64ToNatExact(value: Float64): Result<Nat, Float64IntegerFailure> = when (float64ToIntExact(value)) {
+    case Result.ok(integer) => when (integer) {
+        case Int.NonNeg(magnitude) => Result.ok<Nat, Float64IntegerFailure>(magnitude)
+        case Int.NegSucc(_) => Result.err<Nat, Float64IntegerFailure>(Float64IntegerFailure.negative(integer))
+    }
+    case Result.err(error) => Result.err<Nat, Float64IntegerFailure>(error)
+}
+
+public inductive class Float64DecimalFailure: Type {
+    case coefficientTooWide: Float64DecimalFailure
+    case overflow(negative: Bool): Float64DecimalFailure
+    case underflow(negative: Bool): Float64DecimalFailure
+}
+
+private fun decimalCoefficientLimit(): Nat #transparent = binary64SmallPower(10, 768)
+
+// A nonzero coefficient times 10^309 exceeds binary64. For a coefficient
+// below 10^768, multiplying by 10^-1093 is below half the least subnormal.
+// The remaining exact numerator, denominator and scale shifts fit the 12-place search.
+private fun boundedDecimal(negative: Bool, coefficient: Nat, exponent: Int): Float64 = when (exponent) {
+    case Int.NonNeg(power) => {
+        if (natLeBool(power, 308)) roundBinary64Ratio(negative, times(coefficient, binary64SmallPower(5, power)), 1, exponent)
+        else float64Infinity(negative)
+    }
+    case Int.NegSucc(previous) => {
+        val power = Succ(previous)
+        if (natLeBool(power, 1092)) roundBinary64Ratio(negative, coefficient, binary64SmallPower(5, power), exponent)
+        else float64Zero(negative)
+    }
+}
+
+// Literal-equivalent decimal construction: (-1)^negative × coefficient × 10^exponent.
+public fun float64FromDecimal(negative: Bool, coefficient: Nat, exponent: Int): Result<Float64, Float64DecimalFailure> =
+    if (natLeBool(decimalCoefficientLimit(), coefficient)) {
+        Result.err<Float64, Float64DecimalFailure>(Float64DecimalFailure.coefficientTooWide)
+    } else if (natEqual(coefficient, 0)) {
+        Result.ok<Float64, Float64DecimalFailure>(float64Zero(negative))
+    } else {
+        val rounded = boundedDecimal(negative, coefficient, exponent)
+        when (float64Classify(rounded)) {
+            case Float64Class.infinite => Result.err<Float64, Float64DecimalFailure>(Float64DecimalFailure.overflow(negative))
+            case Float64Class.zero => Result.err<Float64, Float64DecimalFailure>(Float64DecimalFailure.underflow(negative))
+            case _ => Result.ok<Float64, Float64DecimalFailure>(rounded)
+        }
+    }

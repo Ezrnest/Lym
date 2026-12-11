@@ -1,0 +1,99 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+
+universe h,w
+
+public theorem unconstrainedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(program: Computation<S,E,A>,before: St):
+    ExitPost<S,K,spec,E,St,m,A,program,before,{ _: Exit<E,A>,_: St -> True }> by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact(True.intro)
+}
+
+public theorem returnedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(value: A,state: St,holds: post(Exit.ok<E,A>(value),state)):
+    ExitPost<S,K,spec,E,St,m,A,Computation.done<S,E,A>(value),state,post> by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact(observeHead(run)(post,holds))
+}
+
+public theorem raisedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(error: E,state: St,holds: post(Exit.failed<E,A>(error),state)):
+    ExitPost<S,K,spec,E,St,m,A,Computation.raise<S,E,A>(error),state,post> by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact(observeHead(run)(post,holds))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h> bindObservedExitCondition(next: X -> Computation<S,E,A>,
+    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
+    case Exit.ok(value) => ExitPost(S,K,spec,E,St,m,A,next(value),state,post)
+    case Exit.failed(error) => post(Exit.failed<E,A>(error),state)
+}
+
+public theorem bindObservedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,before: St>(
+    prefix: ExitPost(S,K,spec,E,St,m,X,first,before,bindObservedExitCondition<S,K,spec,E,St,m,X,A>(next,post))):
+    ExitPost(S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),before,post) by proof {
+    @exact(bindExitPost<S,K,spec,E,St,m,X,A,first,next,before,post>(
+        { value,after,run -> prefix(Exit.ok<E,X>(value),after,run) },
+        { error,after,run -> prefix(Exit.failed<E,X>(error),after,run) }))
+}
+
+public theorem bindKnownDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop>(
+    value: X,next: X -> Computation<S,E,A>,before: St,tail: ExitPost(S,K,spec,E,St,m,A,next(value),before,post)):
+    ExitPost(S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(Computation.done<S,E,X>(value),next),before,post) by proof {
+    @exact(bindDoneExitPost<S,K,spec,E,St,m,X,A,value,next,before,post>(tail))
+}
+
+public theorem bindObservedDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type,A: Type h,post: Exit<E,A> -> St -> Prop>(
+    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X) -> predicate(observed) -> Computation<S,E,A>,before: St,
+    tail: ExitPost(S,K,spec,E,St,m,A,next(value,witness),before,post)):
+    ExitPost(S,K,spec,E,St,m,A,Computation.bind<S,E,Subtype<X,predicate>,A>(
+        Computation.done<S,E,Subtype<X,predicate>>(Subtype<X,predicate>(value,witness)),
+        { packet -> next(packet.value,packet.property) }),before,post) by proof {
+    @exact(bindKnownDoneExitPost(m = m,post = post,value = Subtype<X,predicate>(value,witness),
+        next = { packet: Subtype<X,predicate> -> next(packet.value,packet.property) },before = before,tail = tail))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h> handleObservedExitCondition(handler: E -> Computation<S,E,A>,
+    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
+    case Exit.ok(value) => post(Exit.ok<E,A>(value),state)
+    case Exit.failed(error) => ExitPost(S,K,spec,E,St,m,A,handler(error),state,post)
+}
+
+public theorem handleObservedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Computation<S,E,A>,handler: E -> Computation<S,E,A>,before: St>(
+    prefix: ExitPost(S,K,spec,E,St,m,A,first,before,handleObservedExitCondition<S,K,spec,E,St,m,A>(handler,post))):
+    ExitPost(S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,handler),before,post) by proof {
+    @exact(handleExitPost<S,K,spec,E,St,m,A,first,handler,before,post>(
+        { value,after,run -> prefix(Exit.ok<E,A>(value),after,run) },
+        { error,after,run -> prefix(Exit.failed<E,A>(error),after,run) }))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine.{h,w}<S,K,spec,E,St>,
+    A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h> cleanupObservedExitCondition(
+    cleanup: (pending: Exit.{h}<E,A>) -> Computation.{h}<S,E,C(pending)>,
+    resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Computation.{h}<S,E,R>,
+    post: Exit.{h}<E,R> -> St -> Prop,pending: Exit.{h}<E,A>,middle: St): Prop #transparent =
+    ExitPost.{h,w}(S,K,spec,E,St,m,C(pending),cleanup(pending),middle,
+        bindObservedExitCondition.{h,w}<S,K,spec,E,St,m,C(pending),R>(resume(pending),post))
+
+public theorem continueAfterCleanupIndexedObservedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h,first: Computation.{h}<S,E,A>,
+    cleanup: (pending: Exit.{h}<E,A>) -> Computation.{h}<S,E,C(pending)>,
+    resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Computation.{h}<S,E,R>,before: St,post: Exit.{h}<E,R> -> St -> Prop>(
+    protected: ExitPost.{h,w}(S,K,spec,E,St,m,A,first,before,
+        { pending: Exit.{h}<E,A>,middle: St -> cleanupObservedExitCondition.{h,w}<S,K,spec,E,St,m,A,C,R>(cleanup,resume,post,pending,middle) })):
+    ExitPost.{h,w}(S,K,spec,E,St,m,R,continueAfterCleanupIndexed.{h}<S,E,A,C,R>(first,cleanup,resume),before,post) by proof {
+    @exact(continueAfterCleanupIndexedExitPost.{h,w}<S,K,spec,E,St,m,A,C,R,first,cleanup,resume,before,post>(
+        { pending,middle,run,value,after,cleaned -> protected(pending,middle,run)(Exit.ok<E,C(pending)>(value),after,cleaned) },
+        { pending,middle,run,error,after,raised -> protected(pending,middle,run)(Exit.failed<E,C(pending)>(error),after,raised) }))
+}

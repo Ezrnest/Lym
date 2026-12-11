@@ -1,0 +1,23 @@
+package structuralpost
+
+import lym.collections.array.Array
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.And
+import lym.program.semantics.*
+import lym.program.computation.PlaceAddress
+import placeclient.*
+import placeprovider.*
+
+// Both permissions are available. The completed call still returns the modified heap.
+private theorem beforeWrite(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,
+    pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,
+    read: reads(fieldAddress(env)),write: writes(slotAddress(env,i)),
+    run: Completed<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,call(env,i),b>):
+    run.after == b by proof {
+    @destruct(observedPost<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,call(env,i),b,
+        { c: Cursor<Unit,Unit,Heap.{0}<Unit>,Array<Nat,env.width>> -> requestPermitted(allowed(reads,writes),c) },
+        { e: Exit<Unit,Array<Nat,env.width>>,s: Heap.{0}<Unit> -> post<env,b>(i,pos,e,s) }>(
+            callbackWlp(env,i,b,pos,reads,writes,read,write),run),And(content,after))
+    @exact(after)
+}

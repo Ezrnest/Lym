@@ -1,0 +1,44 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+universe u
+
+public theorem listInBoundsSize<A: Type u>(xs: List<A>):
+    (index: Nat) -> Iff<listInBounds(xs, index), natLe(Succ(index), listSize(xs))> by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @exact(iffRefl(False)) }
+        case List.cons(head, tail) with ih => {
+            @intro(index) when (index) {
+                case Zero => @exact(iffRefl(True))
+                case Succ(previous) => @exact(ih(previous))
+            }
+        }
+    }
+}
+
+public theorem listBoundsOfSize<A: Type u>(xs: List<A>, index: Nat, valid: natLe(Succ(index), listSize(xs))):
+    listInBounds(xs, index) by proof {
+    @destruct(listInBoundsSize(xs, index), And(toSize, fromSize))
+    @exact(fromSize(valid))
+}
+
+public theorem listSizeOfBounds<A: Type u>(xs: List<A>, index: Nat, valid: listInBounds(xs, index)):
+    natLe(Succ(index), listSize(xs)) by proof {
+    @destruct(listInBoundsSize(xs, index), And(toSize, fromSize))
+    @exact(toSize(valid))
+}
+
+public theorem listBoundsOfIndexBool<A: Type u>(xs: List<A>, index: Nat,
+    accepted: natLeBool(Succ(index), listSize(xs)) == true): listInBounds(xs, index) by proof {
+    @exact(listBoundsOfSize(xs, index, natLeBoolTrue(Succ(index), listSize(xs), accepted)))
+}
+
+public theorem listIndexBoolOfBounds<A: Type u>(xs: List<A>, index: Nat, valid: listInBounds(xs, index)):
+    natLeBool(Succ(index), listSize(xs)) == true by proof {
+    @exact(natLeBoolComplete(Succ(index), listSize(xs), listSizeOfBounds(xs, index, valid)))
+}

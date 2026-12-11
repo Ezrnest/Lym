@@ -1,0 +1,66 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.order.Lt
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.linking.*
+import lym.program.semantics.loop.rankedIterationPost
+import lym.program.semantics.loop.witnessedLoopCompletion
+
+universe h,w
+
+public type RankAt(X: Type h,relation: Nat -> X -> Prop,x: X) = Exists<Nat,{ k: Nat -> relation(k,x) }>
+public type RankAdvance(X: Type h,relation: Nat -> X -> Prop,x: X,y: X) =
+    (n: Nat) -> relation(n,x) -> Exists<Nat,{ k: Nat -> And<Lt<k,n>,relation(k,y)> }>
+
+public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> ghostRankIterationPost(
+    relation: Nat -> X -> Prop,ready: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,x: X,
+    outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<X,A>>,after: St): Prop #transparent = when (outcome) {
+    case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
+    case Exit.ok(reply) => when (reply) {
+        case LoopStep.exit(value) => post(Exit.ok<E,A>(value),after)
+        case LoopStep.next(y) => And<ready(y,after),RankAdvance(X,relation,x,y)>
+    }
+}
+
+private theorem useRank<E: Type,St: Type w,X: Type h,A: Type h>(relation: Nat -> X -> Prop,ready: X -> St -> Prop,
+    post: Exit<E,A> -> St -> Prop,x: X,n: Nat,source: relation(n,x),
+    outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<X,A>>,after: St):
+    ghostRankIterationPost(relation,ready,post,x,outcome,after) ->
+    rankedIterationPost({ k: Nat -> { y: X -> { s: St -> And<ready(y,s),relation(k,y)> } } },post,n,outcome,after) by proof {
+    when (outcome) {
+        case Exit.failed(_) => { @intro(holds) @exact(holds) }
+        case Exit.ok(reply) => when (reply) {
+            case LoopStep.exit(_) => { @intro(holds) @exact(holds) }
+            case LoopStep.next(y) => {
+                @intro(And(live,advance))
+                @have(next,Exists<Nat,{ k: Nat -> And<Lt<k,n>,relation(k,y)> }>) { @exact(advance(n,source)) }
+                @destruct(next,Exists(k,facts)) @destruct(facts,And(less,at))
+                @exact(Exists(k,And(less,And(live,at))))
+            }
+        }
+    }
+}
+
+public theorem ghostRankedLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(step: X -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<X,A>>,
+    repeat: X -> Computation.{h}<S,E,A>,relation: Nat -> X -> Prop,ready: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,ready>,
+    each: (x: X) -> (s: St) -> ready(x,s) -> CompletionPost(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<X,A>,step(x),s,
+        ghostRankIterationPost<E,St,X,A>(relation,ready,post,x)),
+    initial: X,before: St,live: ready(initial,before),first: RankAt(X,relation,initial)):
+    CompletionPost(S,K,spec,E,St,m,A,repeat(initial),before,post) by proof {
+    @destruct(first,Exists(k0,start))
+    @exact({
+        val indexed = { n: Nat -> { x: X -> { s: St -> And<ready(x,s),relation(n,x)> } } }
+        witnessedLoopCompletion(m = m,step = step,repeat = repeat,ready = indexed,post = post,
+            enter = { x,s,admitted,out,after,run -> when (admitted) {
+                case Exists(k,ok) => enter(x,s,ok.left,out,after,run) } },
+            each = { n,x,s,ok -> when (each(x,s,ok.left)) {
+                case Exists(run,holds) => Exists(run,useRank(relation,ready,post,x,n,ok.right,run.outcome,run.after,holds)) } },
+            initial = initial,before = before,admitted = Exists(k0,And(live,start)))
+    })
+}

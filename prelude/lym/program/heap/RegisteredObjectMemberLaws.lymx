@@ -1,0 +1,40 @@
+package lym.program.heap
+
+import lym.core.*
+
+universe u
+
+internal theorem memberReadViewRetainsLaw<Whole: Type u, Read: Type u, Written: Type u, View: Type u>(
+    reader: StoreLens<Whole, Read>, writer: StoreLens<Whole, Written>, same: Read == View):
+    storeLensPreserves(reader, writer) ->
+    storeLensPreserves(transport({ Part: Type u -> StoreLens<Whole, Part> }, Read, View, same, reader), writer)
+by proof {
+    @exact(Eq.rec.{(u + 1) + 1, 0}(Type u,
+        { part: Type u, view: Type u, path: part == view -> (lens: StoreLens<Whole, part>) ->
+            storeLensPreserves(lens, writer) ->
+            storeLensPreserves(transport({ Part: Type u -> StoreLens<Whole, Part> }, part, view, path, lens), writer) },
+        { _: Type u, _, stable -> stable }, Read, View, same)(reader))
+}
+
+internal theorem memberWriteViewRetainsLaw<Whole: Type u, Read: Type u, Written: Type u, View: Type u>(
+    reader: StoreLens<Whole, Read>, writer: StoreLens<Whole, Written>, same: Written == View):
+    storeLensPreserves(reader, writer) ->
+    storeLensPreserves(reader, transport({ Part: Type u -> StoreLens<Whole, Part> }, Written, View, same, writer))
+by proof {
+    @exact(Eq.rec.{(u + 1) + 1, 0}(Type u,
+        { part: Type u, view: Type u, path: part == view -> (lens: StoreLens<Whole, part>) ->
+            storeLensPreserves(reader, lens) ->
+            storeLensPreserves(reader, transport({ Part: Type u -> StoreLens<Whole, Part> }, part, view, path, lens)) },
+        { _: Type u, _, stable -> stable }, Written, View, same)(writer))
+}
+
+internal theorem registeredFieldLensesRetainMemberLaw<actual: ObjectDescription.{u, u}, readView: ObjectDescription.{u, u},
+    writeView: ObjectDescription.{u, u}>(reader: RegisteredObjectField<actual, readView>, writer: RegisteredObjectField<actual, writeView>,
+    stable: storeLensPreserves(reader.projection.lens, writer.projection.lens)):
+    storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(writer))
+by proof {
+    @exact(memberWriteViewRetainsLaw<objectBody(actual), objectBody(readView), writer.projection.Part, objectBody(writeView)>(
+        registeredObjectFieldLens(reader), writer.projection.lens, writer.same)(
+        memberReadViewRetainsLaw<objectBody(actual), reader.projection.Part, writer.projection.Part, objectBody(readView)>(
+            reader.projection.lens, writer.projection.lens, reader.same)(stable)))
+}

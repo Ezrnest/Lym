@@ -1,0 +1,45 @@
+package slotclient
+import lym.core.*
+import lym.collections.array.*
+
+public type Setter = fun(value: Nat): Nat #nothrow
+
+public fun make(arr: MutableArray<Nat,3>): Setter #nothrow = { value: Nat ->
+    arr[1] = value
+    arr[2]
+}
+
+public inductive class High(value: Nat): Type 1
+
+public fun makeHigher(arr: MutableArray<Nat,3>, high: High): Setter #nothrow = { value: Nat ->
+    arr[1] = high.value
+    arr[2]
+}
+
+public fun main(): Pair<Nat,Nat> #nothrow {
+    val arr = makeMutableArray<Nat>(3,11)
+    val put = make(arr)
+    val other = put(29)
+    return Pair(arr[1],other)
+}
+
+public class Aliases(var left: MutableArray<Nat,3>, var right: MutableArray<Nat,3>)
+
+public fun fromField(): Pair<Nat,Nat> #nothrow {
+    val original = makeMutableArray<Nat>(3,11)
+    val independent = makeMutableArray<Nat>(3,41)
+    val fields = Aliases(original,independent)
+    val saved = fields.left
+    val put = make(saved)
+    fields.right = saved
+    val other = put(29)
+    val alias = fields.right
+    return Pair(alias[1],other)
+}
+
+public fun higherCapture(): Pair<Nat,Nat> #nothrow {
+    val arr = makeMutableArray<Nat>(3,13)
+    val put = makeHigher(arr,High(37))
+    val other = put(0)
+    return Pair(arr[1],other)
+}

@@ -1,0 +1,125 @@
+package cyclicheap
+
+import lym.core.*
+import lym.collections.listInBounds
+import lym.collections.listGet
+import lym.program.heap.Location
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.Signature
+import lym.program.semantics.*
+
+public type Address = Ref<Unit,Node>
+public type Reader = Fn<Unit,Unit,{ _: Unit -> Address }>
+public ghost fun readerSpec(_: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Address,{ _ -> Signature.{0}(Unit,{ _: Unit -> Address }) })
+public type World = LiveState<Unit,Unit,readerSpec>
+public type Growth(s: World,t: World) = LiveGrowth<Unit,Unit,readerSpec,s,t>
+public type Model(A: Type) = ValueValidity.{0,1,0}<World,Growth,A>
+
+// A native function must map admissible arguments to admissible dependent
+// results in every future world. This includes the current world by reflexivity.
+public ghost fun <A: Type,B: A -> Type> nativeFunctionModel(arg: Model<A>,result: (x: A) -> Model<B(x)>):
+    Model<(x: A) -> B(x)> #transparent =
+    ValueValidity.{0,1,0}<World,Growth,(x: A) -> B(x)>(
+        { before,f -> (later: World) -> Growth<before,later> -> (x: A) -> arg.admissible(later,x) -> result(x).admissible(later,f(x)) },
+        { before,after,first,f,valid,later,rest,x,ok ->
+            valid(later,concatenateLiveGrowth(first,rest),x,ok) })
+
+private ghost fun unitModel(): Model<Unit> #transparent =
+    ValueValidity.{0,1,0}<World,Growth,Unit>({ _,_ -> True },{ _,_,_,_,ok -> ok })
+private ghost fun boolModel(): Model<Bool> #transparent =
+    ValueValidity.{0,1,0}<World,Growth,Bool>({ _,_ -> True },{ _,_,_,_,ok -> ok })
+public ghost fun addressModel(): Model<Address> #transparent = liveReferenceValidity<Unit,Unit,readerSpec,Node>()
+public ghost fun nativeReaderModel(): Model<Unit -> Address> #transparent =
+    nativeFunctionModel<Unit,{ _: Unit -> Address }>(unitModel(),{ _ -> addressModel() })
+
+// The tag changes the native type of the second component. The registry row
+// for a Reader and the heap location for an Address have distinct obligations.
+public ghost fun Target(tag: Bool): Type #transparent = if (tag) Address else Reader
+public type Tagged = Sigma<Bool,Target>
+private ghost fun targetModel(tag: Bool): Model<Target(tag)> #transparent = when (tag) {
+    case true => addressModel()
+    case false => liveFunctionValidity<Unit,Unit,readerSpec,Unit,{ _: Unit -> Address }>()
+}
+private ghost fun taggedModel(): Model<Tagged> #transparent = dependentPairValidity<World,Growth,Bool,Target>(boolModel(),targetModel)
+public inductive class Saved(read: Unit -> Address,items: List<Tagged>)
+public ghost fun savedModel(): Model<Saved> #transparent =
+    projectedValidity({ v: Saved -> Pair<Unit -> Address,List<Tagged>>(v.read,v.items) },
+        pairValidity(nativeReaderModel(),listValidity(taggedModel())))
+
+public ghost fun row(loc: Address): ClosureEntry<Unit,readerSpec> #transparent = ClosureEntry<Unit,readerSpec>(unit,loc)
+public ghost fun noReaders(): Registry<Unit,Unit,readerSpec> #transparent = Registry<Unit,Unit,readerSpec>([])
+public ghost fun saved(loc: Address): Saved #transparent = Saved({ _: Unit -> loc },
+    [Sigma.intro<Bool,Target>(true,loc),Sigma.intro<Bool,Target>(false,freshFn(noReaders(),row(loc)))])
+public ghost fun withReader(a: Packet,b: Packet): World #transparent =
+    LiveState<Unit,Unit,readerSpec>(extendRegistry(noReaders(),row(nodeRef(left()))),cycleHeap(a,b))
+
+private theorem captureAdmissible(hp: State,loc: Address,at: RefAt<Unit,Node,hp.world,loc>):
+    savedModel().admissible(LiveState<Unit,Unit,readerSpec>(extendRegistry(noReaders(),row(loc)),hp),saved(loc)) by proof {
+    @have(native,nativeReaderModel().admissible(LiveState<Unit,Unit,readerSpec>(extendRegistry(noReaders(),row(loc)),hp),
+        { _: Unit -> loc })) {
+        @intro(later) @intro(growth) @intro(x) @intro(ok)
+        @exact(addressModel().weaken(LiveState<Unit,Unit,readerSpec>(extendRegistry(noReaders(),row(loc)),hp),later,
+            growth,loc,Exists(at,True.intro)))
+    }
+    @have(items,listValidity(taggedModel()).admissible(
+        LiveState<Unit,Unit,readerSpec>(extendRegistry(noReaders(),row(loc)),hp),saved(loc).items)) {
+        @intro(i)
+        when (i) {
+            case Nat.Zero => { @intro(bound) @exact(And(True.intro,Exists(at,True.intro))) }
+            case Nat.Succ(j) => when (j) {
+                case Nat.Zero => { @intro(bound) @exact(And(True.intro,registerFn(noReaders(),row(loc)))) }
+                case Nat.Succ(k) => { @intro(impossible) when (impossible) {} }
+            }
+        }
+    }
+    @exact(And(native,items))
+}
+
+public theorem savedValuesValid(a: Packet,b: Packet,later: World,growth: Growth<withReader(a,b),later>):
+    savedModel().admissible(later,saved(nodeRef(left()))) by proof {
+    @exact(savedModel().weaken(withReader(a,b),later,growth,saved(nodeRef(left())),
+        captureAdmissible(cycleHeap(a,b),nodeRef(left()),leftAt(a,b))))
+}
+
+public ghost fun site(id: Nat): Option<Unit> #transparent = when (id) {
+    case Nat.Zero => Option.some<Unit>(unit)
+    case Nat.Succ(_) => Option.none<Unit>
+}
+public ghost fun captureValid(entry: ClosureEntry<Unit,readerSpec>,s: World): Prop #transparent =
+    validRef(s.heap.world,entry.env)
+
+public theorem registerReader(a: Packet,b: Packet):
+    LiveStep<Unit,Unit,readerSpec,site,captureValid,Reader,
+        HeapOp.create<Unit,Address,Unit,{ _: Unit -> Address }>(0,nodeRef(left())),
+        LiveState<Unit,Unit,readerSpec>(noReaders(),cycleHeap(a,b)),freshFn(noReaders(),row(nodeRef(left()))),withReader(a,b)> by proof {
+    @exact(LiveStep.create<Unit,Unit,readerSpec,site,captureValid>(0,unit,nodeRef(left()),
+        LiveState<Unit,Unit,readerSpec>(noReaders(),cycleHeap(a,b)),eqRefl(Option.some<Unit>(unit)),Exists(leftAt(a,b),True.intro)))
+}
+
+public theorem readerWorldValid(a: Packet,b: Packet):
+    And<HeapValid<withReader(a,b).heap>,(i: Nat) -> (at: listInBounds(withReader(a,b).table.entries,i)) ->
+        captureValid(listGet(withReader(a,b).table.entries,i,at),withReader(a,b))> by proof {
+    @have(all,(i: Nat) -> (at: listInBounds(withReader(a,b).table.entries,i)) ->
+        captureValid(listGet(withReader(a,b).table.entries,i,at),withReader(a,b))) {
+        @intro(i)
+        when (i) {
+            case Nat.Zero => { @intro(at) @exact(Exists(leftAt(a,b),True.intro)) }
+            case Nat.Succ(j) => { @intro(impossible) when (impossible) {} }
+        }
+    }
+    @exact(And(cycleValid(a,b),all))
+}
+
+private theorem noCell(id: Nat,at: Location<Type,List.nil<Type>,id,Node>): False by proof { when (at) {} }
+
+public theorem danglingNativeReaderInvalid(f: Unit -> Address,
+    claimed: nativeReaderModel().admissible(LiveState<Unit,Unit,readerSpec>(noReaders(),empty()),f)): False by proof {
+    @have(result,validRef(empty().world,f(unit))) {
+        @exact(claimed(LiveState<Unit,Unit,readerSpec>(noReaders(),empty()),sameLiveWorld(LiveState<Unit,Unit,readerSpec>(noReaders(),empty())),unit,True.intro))
+    }
+    @destruct(result,Exists(position,_))
+    @exact(noCell(f(unit).id,position.location))
+}

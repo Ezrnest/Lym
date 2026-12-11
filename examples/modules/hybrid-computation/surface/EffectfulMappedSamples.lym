@@ -1,0 +1,44 @@
+package effectsum
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.*
+
+public class Tally(var sum: Nat, var count: Nat, var spare: Nat)
+public type Mapper = fun(n: Nat): Nat #total
+
+public class Log(var last: Nat, var calls: Nat, var spare: Nat)
+public type Effect(map: Mapper) = fun(log: Log, x: Nat): Nat #terminating #nothrow
+    #reads {log.calls} #modifies {log.last,log.calls} #ensures {result == map(x)}
+public class Holder<map: Mapper>(var action: Effect(map))
+public fun maker(map: Mapper): Effect(map) #nothrow #reads {} #modifies {} = { log, x ->
+    log.last = x
+    log.calls = Nat.Succ(log.calls)
+    map(x)
+}
+
+public fun sample(n: Size, xs: MutableArray<Nat,n>, i: Index<n>, acc: Tally,
+    log: Log, model: Mapper, box: Holder<model>): Nat #nothrow {
+    val x = xs.getIndexed(i)
+    val f = box.action
+    val y = f(log,x)
+    check { y == model(x) } by proof { @assumption() }
+    acc.sum = plus(acc.sum,y)
+    acc.count = Nat.Succ(acc.count)
+    return acc.sum
+}
+
+public fun run(): List<Nat> #nothrow {
+    val log = Log(2,0,67)
+    val map: Mapper = { x: Nat -> Nat.Succ(x) }
+    val apply: Effect(map) = maker(map)
+    val box = Holder<map>(apply)
+    val acc = Tally(11,7,23)
+    val a = makeMutableArray<Nat>(2,3)
+    val first: Index<2> = Index(0,True.intro)
+    val last: Index<2> = Index(1,True.intro)
+    a.setIndexed(last,9)
+    sample(2,a,last,acc,log,map,box)
+    val answer = sample(2,a,first,acc,log,map,box)
+    return [answer,acc.count,acc.spare,log.last,log.calls,log.spare,a.getIndexed(first),a.getIndexed(last)]
+}

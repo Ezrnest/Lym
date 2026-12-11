@@ -1,0 +1,154 @@
+package rankedcapture
+
+import lym.core.*
+import lym.program.computation.plainAllocation
+import lym.program.heap.Store
+import lym.program.semantics.*
+import hybridexample.Word
+import hybridexample.copies
+
+// The caller only knows this native, level-zero dependent signature.
+public type Reply(n: Nat) = Word<n>
+public type Reader = Fn.{0,0,0}<Unit,Nat,Reply>
+
+// An actual type, a value of that type, and its observer travel together.
+public inductive class Capture(T: Type, value: T, observe: T -> Nat): Type 1
+public fun digit(env: Capture): Nat #transparent = env.observe(env.value)
+
+public fun description(_: Unit): CodeSpec.{1} #transparent =
+    CodeSpec.{1}(Capture,{ _: Capture -> Signature.{1}(Nat,Reply) })
+private type MachineReader = Fn.{0,1,1}<Unit,Nat,Reply>
+private type Slot = Ref.{0,1}<Unit,Reader>
+public type Row = ClosureEntry<Unit,description>
+private type Table = Registry<Unit,Unit,description>
+public type State = LiveState<Unit,Unit,description>
+
+public fun sites(site: Nat): Option<Unit> #transparent = when (site) {
+    case Nat.Zero => Option.some<Unit>(Unit.unit)
+    case Nat.Succ(_) => Option.none<Unit>
+}
+private fun worker(_: Unit,env: Capture,n: Nat): Program.{1}<Unit,Nothing,Word<n>> #transparent =
+    Program.done.{1}<Unit,Nothing,Word<n>>(copies(n,digit(env)))
+// The worker applies a total observer to its capture. It performs no heap access through T.
+public ghost fun allowed(_: Row,__: State): Prop #transparent = True
+public ghost fun machine(): Machine.{1,2}<Unit,Unit,description,Nothing,State> #transparent =
+    liveMachine.{1}<Unit,Unit,description,Nothing>(sites,worker,allowed)
+
+private fun exposed(issued: MachineReader): Reader #transparent = Fn.{0,0,0}<Unit,Nat,Reply>(issued.id)
+private fun invoke(n: Nat,f: Reader): Program.{1}<Unit,Nothing,Word<n>> #transparent =
+    Program.invoke.{1}<Unit,Nothing,Nat,Reply>(callbackFor.{0,0,1}<Unit,Nat,Reply>(f),n)
+private fun readSlot(n: Nat,slot: Slot): Program.{1}<Unit,Nothing,Word<n>> #transparent =
+    Program.perform.{1}<Unit,Nothing,Reader,Word<n>>(HeapOp.read.{1}<Unit,Reader>(slot),invoke(n))
+private fun storeReader(n: Nat,f: MachineReader): Program.{1}<Unit,Nothing,Word<n>> #transparent =
+    Program.perform.{1}<Unit,Nothing,Slot,Word<n>>(plainAllocation.{1}<Unit,Reader>(exposed(f)),readSlot(n))
+
+// Program.{1} lives in Type 2; its native result family still lives in Type 0.
+public fun client(env: Capture,n: Nat): Program.{1}<Unit,Nothing,Word<n>> #transparent =
+    Program.perform.{1}<Unit,Nothing,MachineReader,Word<n>>(HeapOp.create.{1}<Unit,Capture,Nat,Reply>(0,env),storeReader(n))
+
+private fun table(): Table #transparent = Registry<Unit,Unit,description>([])
+private ghost fun heap(): Heap.{1}<Unit> #transparent =
+    Heap.{1}<Unit>(RefWorld.{0,1}<Unit>([]),emptyAllocationOrigins.{1}(),Store.empty<Type 1,{ T: Type 1 -> T }>)
+public ghost fun initial(): State #transparent = LiveState<Unit,Unit,description>(table(),heap())
+private fun row(env: Capture): Row #transparent = ClosureEntry<Unit,description>(Unit.unit,env)
+private fun issued(env: Capture): MachineReader #transparent = freshFn(table(),row(env))
+private fun registered(env: Capture): Table #transparent = extendRegistry(table(),row(env))
+private ghost fun afterCreate(env: Capture): State #transparent = LiveState<Unit,Unit,description>(registered(env),heap())
+private ghost fun filled(env: Capture): Heap.{1}<Unit> #transparent = allocateCell.{1}<Unit,Reader>(heap(),exposed(issued(env)))
+public ghost fun after(env: Capture): State #transparent = LiveState<Unit,Unit,description>(registered(env),filled(env))
+
+public type ReaderReturns(n: Nat,p: Program.{1}<Unit,Nothing,Word<n>>,before: State,v: Word<n>,end: State) =
+    Returns<Unit,Unit,description,Nothing,State,machine(),Word<n>,p,before,v,end>
+
+private theorem callReturns(env: Capture,n: Nat):
+    ReaderReturns<n,invoke(n,exposed(issued(env))),after(env),copies(n,digit(env)),after(env)> by proof {
+    @exact(Runs.invoke.{1,2}<Unit,Unit,description,Nothing,State,machine(),Nat,Reply>(issued(env),n,after(env),
+        registerFn(table(),row(env)),Exit.ok.{1}<Nothing,Word<n>>(copies(n,digit(env))),after(env),
+        Runs.done.{1,2}<Unit,Unit,description,Nothing,State,machine(),Word<n>>(copies(n,digit(env)),after(env))))
+}
+
+private theorem slotReturns(env: Capture,n: Nat):
+    ReaderReturns<n,readSlot(n,newestRef.{0,1}<Unit,Reader>(heap().world)),after(env),copies(n,digit(env)),after(env)> by proof {
+    @exact({
+        val slot = newestRef.{0,1}<Unit,Reader>(heap().world)
+        val read = HeapOp.read.{1}<Unit,Reader>(slot)
+        val f = exposed(issued(env))
+        Runs.perform.{1,2}<Unit,Unit,description,Nothing,State,machine(),Reader,Word<n>>(read,invoke(n),after(env),
+            f,after(env),Exit.ok.{1}<Nothing,Word<n>>(copies(n,digit(env))),after(env),
+            LiveStep.heap.{1}<Unit,Unit,description,sites,allowed,Reader>(read,registered(env),filled(env),f,filled(env),
+                HeapStep.read.{1}<Unit,Reader>(filled(env),slot,newestPosition.{0,1}<Unit,Reader>(heap().world))),
+            callReturns(env,n))
+    })
+}
+
+private theorem storeReturns(env: Capture,n: Nat):
+    ReaderReturns<n,storeReader(n,issued(env)),afterCreate(env),copies(n,digit(env)),after(env)> by proof {
+    @exact({
+        val f = exposed(issued(env))
+        val allocate = plainAllocation.{1}<Unit,Reader>(f)
+        val slot = newestRef.{0,1}<Unit,Reader>(heap().world)
+        Runs.perform.{1,2}<Unit,Unit,description,Nothing,State,machine(),Slot,Word<n>>(allocate,readSlot(n),afterCreate(env),
+            slot,after(env),Exit.ok.{1}<Nothing,Word<n>>(copies(n,digit(env))),after(env),
+            LiveStep.heap.{1}<Unit,Unit,description,sites,allowed,Slot>(allocate,registered(env),heap(),slot,filled(env),
+                plainAllocationStep.{1}<Unit,Reader>(heap(),f)),slotReturns(env,n))
+    })
+}
+
+public theorem savedReaderReturns(env: Capture,n: Nat):
+    ReaderReturns<n,client(env,n),initial(),copies(n,digit(env)),after(env)> by proof {
+    @exact(Runs.perform.{1,2}<Unit,Unit,description,Nothing,State,machine(),MachineReader,Word<n>>(
+        HeapOp.create.{1}<Unit,Capture,Nat,Reply>(0,env),storeReader(n),initial(),issued(env),afterCreate(env),
+        Exit.ok.{1}<Nothing,Word<n>>(copies(n,digit(env))),after(env),
+        LiveStep.create.{1}<Unit,Unit,description,sites,allowed>(0,Unit.unit,env,initial(),eqRefl(Option.some<Unit>(Unit.unit)),True.intro),
+        storeReturns(env,n)))
+}
+
+public type Position(n: Nat) = Cursor.{1,2}<Unit,Nothing,State,Word<n>>
+public type Path(n: Nat,first: Position<n>,last: Position<n>) =
+    Reaches<Unit,Unit,description,Nothing,State,machine(),Word<n>,first,last>
+public type Inputs(n: Nat,c: Position<n>) = cursorInput.{1}<Unit,Unit,description,Nothing,Word<n>>(sites,allowed,c)
+
+public theorem actualPrefix(env: Capture,n: Nat):
+    Path<n,start(client(env,n),initial()),finalCursor.{1,2}<Unit,Nothing,State,Word<n>>(
+        Exit.ok.{1}<Nothing,Word<n>>(copies(n,digit(env))),after(env))> by proof {
+    @exact(completedPrefix(savedReaderReturns(env,n)))
+}
+
+public theorem runFromPrefix(env: Capture,n: Nat,reply: Word<n>,end: State,
+    path: Path<n,start(client(env,n),initial()),finalCursor.{1,2}<Unit,Nothing,State,Word<n>>(Exit.ok.{1}<Nothing,Word<n>>(reply),end)>):
+    ReaderReturns<n,client(env,n),initial(),reply,end> by proof {
+    @exact(prefixCompletion(path))
+}
+
+// At every reachable request or invocation the actual operands are valid here.
+public theorem inputsAt(env: Capture,n: Nat,c: Position<n>,path: Path<n,start(client(env,n),initial()),c>):
+    Inputs<n,c> by proof {
+    @exact({
+        val unique = liveAtomicUnique<Unit,Unit,description,Nothing>(sites,worker,allowed)
+        val ready = completedPrefixesEnabled(unique,savedReaderReturns(env,n))
+        liveInputFromEnabled<Unit,Unit,description,Nothing,sites,worker,allowed,Word<n>>(c)(ready(c,path))
+    })
+}
+
+public theorem stepPreservesInputs(env: Capture,n: Nat,c: Position<n>,d: Position<n>,
+    path: Path<n,start(client(env,n),initial()),c>,edge: Step<Unit,Unit,description,Nothing,State,machine(),Word<n>,c,d>):
+    Inputs<n,d> by proof {
+    @exact(inputsAt(env,n,d,joinPrefixes(path,singleStep(edge))))
+}
+
+public theorem reachableProgress(env: Capture,n: Nat,c: Position<n>,path: Path<n,start(client(env,n),initial()),c>):
+    Progress<Unit,Unit,description,Nothing,State,machine(),Word<n>,c> by proof {
+    @exact(liveCursorProgress<Unit,Unit,description,Nothing,sites,worker,allowed,Word<n>>(c)(inputsAt(env,n,c,path)))
+}
+
+private fun flagCapture(flag: Bool): Capture #transparent =
+    Capture(Bool,flag,{ seen: Bool -> if (seen) 17 else 5 })
+
+private fun two(): Nat #transparent = 2
+private fun expectedWord(): Word<two()> #transparent = Word.cons<Nat.Succ(Nat.Zero)>(17,Word.cons<Nat.Zero>(17,Word.empty))
+
+// A closed client with a Boolean witness reads the code's captured observer and value.
+private theorem savedTrueReturns():
+    ReaderReturns<two(),client(flagCapture(true),two()),initial(),expectedWord(),after(flagCapture(true))> by proof {
+    @exact(savedReaderReturns(flagCapture(true),2))
+}

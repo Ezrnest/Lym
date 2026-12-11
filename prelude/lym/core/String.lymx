@@ -1,0 +1,3 @@
+package lym.core
+
+public inductive class String(units: List<Char>): Type

@@ -1,0 +1,11 @@
+package lowersample
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+fun repeatInput(g: Generator, n: Nat): Word<n> #nothrow {
+    val old = g.count
+    g.count = Succ(old)
+    g.slot(n)
+}

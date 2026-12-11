@@ -1,0 +1,20 @@
+package dispatch
+
+import lym.collections.*
+import lym.core.*
+import lym.program.exception.*
+import reader.*
+
+private fun <A: Type> confirm(cells: List<A>, index: Nat, value: A, at: listAtValue(cells, index, value)): A #total =
+    value
+
+public fun <A: Type> dispatchRead(receiver: Reader<A>, callback: ReadCallback<A, readerCells(receiver)>, index: Nat): A
+    #throws ReadFailure
+    #requires (live) { listInBounds(receiver.cells, index) }
+= {
+    val issue = ReadFailure()
+    val item = callback(index, issue, live)
+    return when (item) {
+        case Subtype(value, at) => confirm(receiver.cells, index, value, at)
+    }
+}

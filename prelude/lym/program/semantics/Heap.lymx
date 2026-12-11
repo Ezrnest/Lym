@@ -1,0 +1,175 @@
+package lym.program.semantics
+
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectBody
+import lym.program.heap.objectFieldKey
+import lym.program.heap.registeredObjectFieldLens
+import lym.program.heap.ObjectClassView
+import lym.program.heap.nearestClassView
+import lym.program.heap.sourceClassView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+
+import lym.program.places.projectionLens
+import lym.program.places.rawProjection
+import lym.program.places.Projection
+import lym.program.computation.plainAllocation
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+import lym.program.computation.ClosureBatch
+import lym.program.computation.RawProjection
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.identity.Ref
+import lym.program.heap.StoreLens
+import lym.core.*
+import lym.program.heap.Store
+import lym.logic.Exists
+
+universe u
+
+// The world is part of the state, so allocation can change its type description.
+public inductive class Heap<S: Type>(world: RefWorld.{0,u}<S>,
+    origins: AllocationOrigins(world.entries),
+    cells: Store<Type u, { T: Type u -> T }, world.entries>): Type (u + 1)
+
+public ghost fun <S: Type, A: Type u> allocateCellWithOrigin(h: Heap.{u}<S>, origin: AllocationOrigin<A>, value: A): Heap.{u}<S> #transparent =
+    Heap.{u}<S>(addedWorld<S,A>(h.world),
+        Store.extend<Type u,{ T: Type u -> AllocationOrigin<T> },h.world.entries>(A,h.origins,origin),
+        Store.extend<Type u,{ T: Type u -> T },h.world.entries>(A,h.cells,value))
+
+public ghost fun <S: Type, A: Type u> allocateCell(h: Heap.{u}<S>, value: A): Heap.{u}<S> #transparent =
+    allocateCellWithOrigin(h,AllocationOrigin.plain<A>,value)
+
+public ghost fun <S: Type, A: Type u, h: Heap.{u}<S>, r: Ref<S,A>> putCell(at: RefAt<S,A,h.world,r>, value: A):
+    Heap.{u}<S> #transparent = Heap.{u}<S>(h.world, h.origins, writeRef(at,h.cells,value))
+
+public ghost fun <S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>> readPart(
+    path: Projection<W,P>,at: RefAt<S,W,b.world,r>): P #transparent =
+    projectionLens(path).read(readRef(at,b.cells))
+
+public ghost fun <S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>> putPart(
+    path: Projection<W,P>,at: RefAt<S,W,b.world,r>,value: P): Heap.{u}<S> #transparent =
+    putCell<S,W,b,r>(at,projectionLens(path).write(readRef(at,b.cells),value))
+
+// The registered descriptor and typed cell position refer to the same address.
+// The selected member supplies its own checked lens and unique field key.
+public inductive class NominalFieldAt<S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>(
+    actual: ObjectDescription.{u,u},
+    declared: allocationDescription(b.origins,receiver) == Option.some<ObjectDescription.{u,u}>(actual),
+    position: RefAt<S,ObjectValue<actual>,b.world,Ref<S,ObjectValue<actual>>(receiver)>,
+    field: RegisteredObjectField<actual,view>,
+    named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)
+): Type (u + 1)
+
+public type NominalFieldPresent(S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey) =
+    Exists<NominalFieldAt<S,b,receiver,view,key>,{ _: NominalFieldAt<S,b,receiver,view,key> -> True }>
+
+public ghost fun <S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>
+    readNominalField(at: NominalFieldAt<S,b,receiver,view,key>): objectBody(view) #transparent =
+    registeredObjectFieldLens(at.field).read(readRef(at.position,b.cells).body)
+
+public ghost fun <S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>
+    replaceNominalField(at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)): ObjectValue<at.actual> #transparent =
+    ObjectValue<at.actual>(registeredObjectFieldLens(at.field).write(readRef(at.position,b.cells).body,value))
+
+public ghost fun <S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>
+    putNominalField(at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)): Heap.{u}<S> #transparent =
+    putCell<S,ObjectValue<at.actual>,b,Ref<S,ObjectValue<at.actual>>(receiver)>(at.position,replaceNominalField(at,value))
+
+public inductive class VirtualSlotAt<S: Type,Handle: Type u,b: Heap.{u}<S>,receiver: Nat,key: String>(
+    reply: Handle,
+    typed: objectClassViewEvidence<Handle>(allocatedVirtualSlot(b.origins,receiver,key)),
+    present: recoverObjectClassView<Handle>(allocatedVirtualSlot(b.origins,receiver,key))(typed) == Option.some<Handle>(reply)
+): Type u
+
+public type VirtualSlotPresent(S: Type,Handle: Type u,b: Heap.{u}<S>,receiver: Nat,key: String) =
+    Exists<VirtualSlotAt<S,Handle,b,receiver,key>,{ _: VirtualSlotAt<S,Handle,b,receiver,key> -> True }>
+
+// The only constructors specify the actual reply and the resulting store.
+public inductive class HeapStep<S: Type, X: Type u, op: HeapOp<S,X>, before: Heap.{u}<S>,
+    reply: X, after: Heap.{u}<S>>: Prop {
+    case read<A: Type u>(h: Heap.{u}<S>, r: Ref<S,A>, at: RefAt<S,A,h.world,r>):
+        HeapStep<S,A,HeapOp.read<S,A>(r),h,readRef(at,h.cells),h>
+    case write<A: Type u>(h: Heap.{u}<S>, r: Ref<S,A>, at: RefAt<S,A,h.world,r>, value: A):
+        HeapStep<S,Unit,HeapOp.write<S,A>(r,value),h,Unit.unit,putCell<S,A,h,r>(at,value)>
+    case inspect<W: Type u,P: Type u>(h: Heap.{u}<S>,r: Ref<S,W>,path: Projection<W,P>,at: RefAt<S,W,h.world,r>):
+        HeapStep<S,P,HeapOp.inspect<S,W,P>(r,rawProjection(path)),h,readPart<S,W,P,h,r>(path,at),h>
+    case update<W: Type u,P: Type u>(h: Heap.{u}<S>,r: Ref<S,W>,path: Projection<W,P>,at: RefAt<S,W,h.world,r>,value: P):
+        HeapStep<S,Unit,HeapOp.update<S,W,P>(r,rawProjection(path),value),h,Unit.unit,putPart<S,W,P,h,r>(path,at,value)>
+    case readField<P: Type u>(h: Heap.{u}<S>,receiver: Nat,key: ObjectFieldKey,
+        at: NominalFieldAt<S,h,receiver,nominalFieldView<P>(key),key>):
+        HeapStep<S,P,HeapOp.readField<S,P>(receiver,key),h,readNominalField(at),h>
+    case writeField<P: Type u>(h: Heap.{u}<S>,receiver: Nat,key: ObjectFieldKey,
+        at: NominalFieldAt<S,h,receiver,nominalFieldView<P>(key),key>,value: P):
+        HeapStep<S,Unit,HeapOp.writeField<S,P>(receiver,key,value),h,Unit.unit,putNominalField(at,value)>
+    case allocate<A: Type u>(h: Heap.{u}<S>, origin: AllocationOrigin<A>,value: A):
+        HeapStep<S,Ref<S,A>,HeapOp.allocate<S,A>(origin,value),h,newestRef<S,A>(h.world),allocateCellWithOrigin(h,origin,value)>
+    case view<To: Type u>(h: Heap.{u}<S>,source: ObjectDescription.{u,u},r: Ref<S,ObjectValue<source>>,sourceName: String,target: String,
+        declared: nearestClassView(source) == Option.some<ObjectClassView.{u}>(sourceClassView(source,sourceName)),
+        present: allocatedClassView(h.origins,r.id,sourceName) == Option.some<ObjectClassView.{u}>(sourceClassView(source,sourceName)),
+        ev: objectClassViewEvidence<To>(allocatedClassView(h.origins,r.id,target))):
+        HeapStep<S,Option<To>,HeapOp.view<S,To>(source,r,sourceName,target),h,
+            recoverObjectClassView<To>(allocatedClassView(h.origins,r.id,target))(ev),h>
+    case selectVirtual<Handle: Type u>(h: Heap.{u}<S>,receiver: Nat,key: String,at: VirtualSlotAt<S,Handle,h,receiver,key>):
+        HeapStep<S,Handle,HeapOp.selectVirtual<S,Handle>(receiver,key),h,at.reply,h>
+}
+
+public theorem plainAllocationStep<S: Type,T: Type u>(b: Heap.{u}<S>,value: T):
+    HeapStep.{u}<S,Ref.{0,u}<S,T>,plainAllocation.{u}<S,T>(value),b,newestRef.{0,u}<S,T>(b.world),allocateCell.{u}<S,T>(b,value)> by proof {
+    @exact(HeapStep.allocate.{u}<S,T>(b,AllocationOrigin.plain.{u}<T>,value))
+}
+
+public theorem heapRegistryEffect<S: Type,K: Type,spec: K -> CodeSpec.{u},X: Type u,op: HeapOp<S,X>,
+    before: Heap.{u}<S>,reply: X,after: Heap.{u}<S>>(
+    reg: Registry<S,K,spec>,sites: Nat -> Option<K>,step: HeapStep<S,X,op,before,reply,after>):
+    RegistryEffect<S,K,spec,sites,X,op,reg,reply,reg> by proof {
+    when (step) {
+        case HeapStep.read(T,state,r,at) => @exact(RegistryEffect.read<S,K,spec,sites,T>(reg,r,readRef(at,state.cells)))
+        case HeapStep.write(T,state,r,at,value) => @exact(RegistryEffect.write<S,K,spec,sites,T>(reg,r,value))
+        case HeapStep.inspect(W,P,b,r,path,at) => @exact(RegistryEffect.inspect<S,K,spec,sites,W,P>(reg,r,path,readPart<S,W,P,b,r>(path,at)))
+        case HeapStep.update(W,P,b,r,path,at,v) => @exact(RegistryEffect.update<S,K,spec,sites,W,P>(reg,r,path,v))
+        case HeapStep.readField(P,b,receiver,key,at) => @exact(RegistryEffect.readField<S,K,spec,sites,P>(reg,receiver,key,readNominalField(at)))
+        case HeapStep.writeField(P,b,receiver,key,at,v) => @exact(RegistryEffect.writeField<S,K,spec,sites,P>(reg,receiver,key,v))
+        case HeapStep.allocate(T,state,origin,value) => @exact(RegistryEffect.allocate<S,K,spec,sites,T>(reg,origin,value,newestRef<S,T>(state.world)))
+        case HeapStep.view(To,h,source,r,sourceName,target,declared,present,ev) =>
+            @exact(RegistryEffect.view<S,K,spec,sites,To>(reg,source,r,sourceName,target,recoverObjectClassView<To>(allocatedClassView(h.origins,r.id,target))(ev)))
+        case HeapStep.selectVirtual(Handle,h,receiver,key,at) =>
+            @exact(RegistryEffect.selectVirtual<S,K,spec,sites,Handle>(reg,receiver,key,at.reply))
+    }
+}
+
+// A reply to a projected request locates the actual receiver in the input world.
+// Without a reply the pending request remains observable.
+public ghost fun <S: Type,T: Type u> requestLocation(op: HeapOp<S,T>,b: Heap.{u}<S>): Prop #transparent = when (op) {
+    case HeapOp.inspect(W,P,r,path) => validRef(b.world,r)
+    case HeapOp.update(W,P,r,path,v) => validRef(b.world,r)
+    case HeapOp.readField(P,receiver,key) => NominalFieldPresent(S,b,receiver,nominalFieldView<P>(key),key)
+    case HeapOp.writeField(P,receiver,key,v) => NominalFieldPresent(S,b,receiver,nominalFieldView<P>(key),key)
+    case HeapOp.selectVirtual(Handle,receiver,key) => VirtualSlotPresent(S,Handle,b,receiver,key)
+    case _ => True
+}
+
+internal theorem heapRequestLocation<S: Type,T: Type u,op: HeapOp<S,T>,b: Heap.{u}<S>,v: T,k: Heap.{u}<S>>(
+    step: HeapStep<S,T,op,b,v,k>): requestLocation(op,b) by proof {
+    when (step) {
+        case HeapStep.inspect(W,P,hp,r,path,pos) => @exact(Exists<RefAt<S,W,hp.world,r>,{ _: RefAt<S,W,hp.world,r> -> True }>(pos,True.intro))
+        case HeapStep.update(W,P,hp,r,path,pos,value) => @exact(Exists<RefAt<S,W,hp.world,r>,{ _: RefAt<S,W,hp.world,r> -> True }>(pos,True.intro))
+        case HeapStep.readField(P,hp,receiver,key,at) => @exact(Exists(at,True.intro))
+        case HeapStep.writeField(P,hp,receiver,key,at,value) => @exact(Exists(at,True.intro))
+        case HeapStep.selectVirtual(Handle,hp,receiver,key,at) => @exact(Exists(at,True.intro))
+        case _ => @exact(True.intro)
+    }
+}
+
+public ghost fun <S: Type, K: Type, spec: K -> CodeSpec.{u}, E: Type> heapMachine(
+    table: Registry<S,K,spec>, code: Bodies<K,spec,{ A: Type u -> Program<S,E,A> }>):
+    Machine<S,K,spec,E,Heap.{u}<S>> #transparent = Machine<S,K,spec,E,Heap.{u}<S>>(
+        { _ -> table }, code, { X, op, before, reply, after -> HeapStep<S,X,op,before,reply,after> },
+        { _: Nat -> Option.none<K> },
+        { X, op, before, reply, after, step -> heapRegistryEffect(table,{ _: Nat -> Option.none<K> },step) })

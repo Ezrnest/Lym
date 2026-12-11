@@ -1,0 +1,136 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.math.nat.order.Lt
+import lym.program.computation.*
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h,a,b,w
+
+public type LinkedClosureCompletionAt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,handle: ClosureHandle.{a,b}<A,B,F>,
+    x: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    post: Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop) =
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x),before,post)
+
+public theorem linkedClosureInvokeCompletion<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,handle: ClosureHandle.{a,b}<A,B,F>,
+    raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>>(
+    x: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    post: Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    invokes: callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
+    completed: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),before,post)):
+    LinkedClosureCompletionAt.{h,a,b}<S,E,F,A,B,table,handle,x,before,post> by proof {
+    @exact({
+        val source = callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x)
+        val selected = Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)
+        val goal = { program: Computation.{max(max(a,b),h)}<S,E,B(x)> ->
+            CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+                entryMachine<S,E>(table),B(x),program,before,post) }
+        transport(goal,selected,source,eqSym(source,selected,invokes),completed)
+    })
+}
+
+public type LinkedSmallerClosureCompletion(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,handle: ClosureHandle.{a,b}<A,B,F>,
+    base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    ready: A -> EntryState.{max(max(a,b),h)}<S,E,table> -> Type w,
+    post: (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) -> ready(x,before) ->
+        Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,parent: A) =
+    (y: A) -> (at: EntryState.{max(max(a,b),h)}<S,E,table>) -> Lt<measure(y),measure(parent)> ->
+        LinkedCompletionGrowth<S,E,table,base,at> -> (prepared: ready(y,at)) ->
+        LinkedClosureCompletionAt.{h,a,b}<S,E,F,A,B,table,handle,y,at,post(y,at,prepared)>
+
+// Each recursive use consumes readiness at that call's actual entry state.
+public theorem linkedMeasuredClosureCompletion<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,handle: ClosureHandle.{a,b}<A,B,F>,
+    raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+    worker: (x: A) -> Computation.{max(max(a,b),h)}<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
+    measure: A -> Nat,ready: A -> EntryState.{max(max(a,b),h)}<S,E,table> -> Type w,
+    post: (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) -> ready(x,before) ->
+        Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    invokes: (x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
+    selected: SelectedWorkerFrom<S,E,table,A,B,raw,worker,base>,
+    each: (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+        (prepared: ready(x,before)) -> LinkedSmallerClosureCompletion.{h,a,b,w}<S,E,F,A,B,table,handle,base,measure,ready,post,x> ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+            entryMachine<S,E>(table),B(x),worker(x),before,post(x,before,prepared)),
+    initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,growth: LinkedCompletionGrowth<S,E,table,base,before>,
+    prepared: ready(initial,before)):
+    LinkedClosureCompletionAt.{h,a,b}<S,E,F,A,B,table,handle,initial,before,post(initial,before,prepared)> by proof {
+    @exact({
+        val completed = linkedMeasuredWorkerCompletion.{max(max(a,b),h),w}<S,E,table,A,B,raw,worker,base>(
+            measure,ready,post,selected,{ x,at,grew,available,smaller ->
+                each(x,at,grew,available,{ y,reached,less,extension,required ->
+                    linkedClosureInvokeCompletion.{h,a,b}<S,E,F,A,B,table,handle,raw>(y,reached,post(y,reached,required),
+                        invokes(y),smaller(y,reached,less,extension,required)) })
+            },initial,before,growth,prepared)
+        val invoked = linkedWorkerInvokeCompletion.{max(max(a,b),h)}<S,E,table,base,A,B>(
+            raw,worker,initial,selected,before,growth,post(initial,before,prepared),completed)
+        linkedClosureInvokeCompletion.{h,a,b}<S,E,F,A,B,table,handle,raw>(initial,before,post(initial,before,prepared),
+            invokes(initial),invoked)
+    })
+}
+
+public type LinkedMeasuredClosureBodyCompletion(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,measure: A -> Nat,
+    ready: ClosureHandle.{a,b}<A,B,F> -> A -> EntryState.{max(max(a,b),h)}<S,E,table> -> Type w,
+    post: (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
+        ready(wrapped,x,before) -> Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>,base: LinkedRegistry<S,E,table>) =
+    (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
+        LinkedCompletionGrowth<S,E,table,base,before> -> (prepared: ready(wrapped,x,before)) ->
+        LinkedSmallerClosureCompletion.{h,a,b,w}<S,E,F,A,B,table,wrapped,base,measure,ready(wrapped),post(wrapped),x> ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+            entryMachine<S,E>(table),B(x),worker(x),before,post(wrapped,x,before,prepared))
+
+public theorem linkedSelectedMeasuredClosureCompletion<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    ready: ClosureHandle.{a,b}<A,B,F> -> A -> EntryState.{max(max(a,b),h)}<S,E,table> -> Type w,
+    post: (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
+        ready(wrapped,x,before) -> Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop>(
+    wrapped: ClosureHandle.{a,b}<A,B,F>,initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    growth: LinkedCompletionGrowth<S,E,table,base,before>,prepared: ready(wrapped,initial,before),
+    receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,
+        LinkedMeasuredClosureBodyCompletion.{h,a,b,w}<S,E,F,A,B,table,measure,ready,post>,base,wrapped>):
+    LinkedClosureCompletionAt.{h,a,b}<S,E,F,A,B,table,wrapped,initial,before,post(wrapped,initial,before,prepared)> by proof {
+    @exact({
+        val body = LinkedMeasuredClosureBodyCompletion.{h,a,b,w}<S,E,F,A,B,table,measure,ready,post>
+        val conclusion = LinkedClosureCompletionAt.{h,a,b}<S,E,F,A,B,table,wrapped,initial,before,post(wrapped,initial,before,prepared)>
+        withLinkedSelectedClosure.{h,a,b}<S,E,F,A,B,table,body,base,wrapped>(conclusion,receipt,
+            { worker,raw,invokes,selected,law -> linkedMeasuredClosureCompletion.{h,a,b,w}<S,E,F,A,B,table,wrapped,raw,worker,base>(
+                measure,ready(wrapped),post(wrapped),invokes,selected,law(base,RegistryGrowth.same(base),wrapped),
+                initial,before,growth,prepared) })
+    })
+}
+
+public theorem linkedKnownMeasuredClosureFieldInvocation<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    ready: ClosureHandle.{a,b}<A,B,F> -> A -> EntryState.{max(max(a,b),h)}<S,E,table> -> Type w,
+    post: (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
+        ready(wrapped,x,before) -> Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop>(
+    receiver: Nat,key: ObjectFieldKey,wrapped: ClosureHandle.{a,b}<A,B,F>,initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    growth: LinkedCompletionGrowth<S,E,table,base,before>,prepared: ready(wrapped,initial,before),
+    held: nominalFieldHolds(before.heap,receiver,nominalFieldView.{max(max(a,b),h)}<ClosureHandle.{a,b}<A,B,F>>(key),key,wrapped),
+    receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,
+        LinkedMeasuredClosureBodyCompletion.{h,a,b,w}<S,E,F,A,B,table,measure,ready,post>,base,wrapped>):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
+        B(initial),Computation.perform.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>,B(initial)>(
+            HeapOp.readField.{max(max(a,b),h)}<S,ClosureHandle.{a,b}<A,B,F>>(receiver,key),
+            { selected: ClosureHandle.{a,b}<A,B,F> -> callClosureIn.{h,a,b}<S,E,F,A,B>(selected,initial) }),
+        before,post(wrapped,initial,before,prepared)) by proof {
+    @exact({
+        val handleType = ClosureHandle.{a,b}<A,B,F>
+        val next = { selected: handleType -> callClosureIn.{h,a,b}<S,E,F,A,B>(selected,initial) }
+        val completed = linkedSelectedMeasuredClosureCompletion.{h,a,b,w}<S,E,F,A,B,table,base,measure,ready,post>(
+            wrapped,initial,before,growth,prepared,receipt)
+        linkedKnownNominalReadCompletion.{max(max(a,b),h)}<S,E,handleType,B(initial),table>(
+            receiver,key,before,wrapped,held,next,post(wrapped,initial,before,prepared),completed)
+    })
+}

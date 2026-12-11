@@ -1,0 +1,40 @@
+package lym.program.array
+
+import lym.collections.array.*
+import lym.collections.SizeRange
+import lym.core.*
+import lym.logic.And
+import lym.logic.Not
+import lym.math.nat.order.natLe
+import lym.program.heap.StoreLens
+import lym.program.heap.storeLensPreserves
+import lym.core.Nat.Succ
+
+universe u
+
+public ghost fun <A: Type u, n: Size> arraySlotLens(index: Index<n>): StoreLens<Array<A, n>, A> =
+    StoreLens<Array<A, n>, A>(
+        { slots -> Array.getIndexed<A, n>(slots, index) },
+        { slots, value -> Array.updatedIndexed<A, n>(slots, index, value) },
+        { slots, value -> getUpdatedSame(slots, index, value) })
+
+public theorem arraySlotPreserved<A: Type u, n: Size>(reader: Index<n>, writer: Index<n>,
+    different: Not<writer.value.toNat == reader.value.toNat>):
+    storeLensPreserves(arraySlotLens<A, n>(reader), arraySlotLens<A, n>(writer)) by proof {
+    @intro(slots) @intro(value)
+    @exact(getUpdatedOther(slots, writer, reader, value, different))
+}
+
+public fun arraySlotRangeValid(range: SizeRange, length: Size): Prop =
+    And<natLe(range.start.toNat, range.end.toNat), natLe(range.end.toNat, length.toNat)>
+
+public fun arraySlotInRange(range: SizeRange, slot: Nat): Prop =
+    And<natLe(range.start.toNat, slot), natLe(Succ(slot), range.end.toNat)>
+
+public theorem arraySlotOutsideWriteRangePreserved<A: Type u, n: Size>(
+    range: SizeRange, reader: Index<n>, writer: Index<n>,
+    within: arraySlotInRange(range, writer.value.toNat), outside: Not<arraySlotInRange(range, reader.value.toNat)>):
+    storeLensPreserves(arraySlotLens<A, n>(reader), arraySlotLens<A, n>(writer)) by proof {
+    @exact(arraySlotPreserved<A, n>(reader, writer, { same: writer.value.toNat == reader.value.toNat ->
+        outside(transport({ slot: Nat -> arraySlotInRange(range, slot) }, writer.value.toNat, reader.value.toNat, same, within)) }))
+}

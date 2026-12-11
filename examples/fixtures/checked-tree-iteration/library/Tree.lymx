@@ -1,0 +1,213 @@
+package library
+
+import lym.core.*
+import lym.collections.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.logic.wellfounded.*
+import lym.math.nat.compare.natDecidableEq
+import lym.math.nat.order.*
+import lym.math.nat.recursion.*
+import lym.program.iteration.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public inductive class Tree: Type {
+    case empty: Tree
+    case node(left: Tree, key: Nat, right: Tree): Tree
+}
+
+public fun contains(tree: Tree): Nat -> Prop #transparent = when (tree) {
+    case Tree.empty => { key: Nat -> False }
+    case Tree.node(left, key, right) =>
+        { item: Nat -> Or<item == key, Or<contains(left)(item), contains(right)(item)>> }
+}
+
+@decisionFor(contains)
+public fun containsDecision(tree: Tree): (item: Nat) -> Decidable<contains(tree)(item)> = when (tree) {
+    case Tree.empty => { item: Nat -> decidableFalse() }
+    case Tree.node(left, key, right) => { item: Nat ->
+        decidableOr(item == key, Or<contains(left)(item), contains(right)(item)>, natDecidableEq(item, key),
+            decidableOr(contains(left)(item), contains(right)(item), containsDecision(left)(item), containsDecision(right)(item)))
+    }
+}
+
+private inductive class Work<root: Tree>: Type {
+    case visit(branch: Tree, lift: (key: Nat) -> contains(branch)(key) -> contains(root)(key)): Work<root>
+    case emit(key: Nat, member: contains(root)(key)): Work<root>
+}
+
+private type Tasks(root: Tree) = List<Work<root>>
+
+private fun seed(root: Tree): Tasks(root) #transparent =
+    List.cons<Work<root>>(Work.visit<root>(root, { key, proof -> proof }), List.nil<Work<root>>)
+
+private fun <root: Tree> expand(preorder: Bool, left: Tree, key: Nat, right: Tree,
+    lift: (item: Nat) -> contains(Tree.node(left, key, right))(item) -> contains(root)(item), tail: Tasks(root)
+): Tasks(root) = {
+    val first = Work.visit<root>(left, { item: Nat, proof ->
+        lift(item, Or.inr<item == key, Or<contains(left)(item), contains(right)(item)>>(
+            Or.inl<contains(left)(item), contains(right)(item)>(proof)))
+    })
+    val last = Work.visit<root>(right, { item: Nat, proof ->
+        lift(item, Or.inr<item == key, Or<contains(left)(item), contains(right)(item)>>(
+            Or.inr<contains(left)(item), contains(right)(item)>(proof)))
+    })
+    val here = Work.emit<root>(key,
+        lift(key, Or.inl<key == key, Or<contains(left)(key), contains(right)(key)>>(eqRefl(key))))
+    if (preorder) List.cons<Work<root>>(here, List.cons<Work<root>>(first, List.cons<Work<root>>(last, tail)))
+    else List.cons<Work<root>>(first, List.cons<Work<root>>(here, List.cons<Work<root>>(last, tail)))
+}
+
+private fun rankTree(tree: Tree, preorder: Bool, tail: Nat): Nat = when (tree) {
+    case Tree.empty => Succ(tail)
+    case Tree.node(left, key, right) => {
+        val rest = rankTree(right, preorder, tail)
+        if (preorder) Succ(Succ(rankTree(left, preorder, rest))) else Succ(rankTree(left, preorder, Succ(rest)))
+    }
+}
+
+private fun <root: Tree> rankTasks(tasks: Tasks(root), preorder: Bool): Nat = when (tasks) {
+    case List.nil => Zero
+    case List.cons(work, rest) => {
+        val tail = rankTasks<root>(rest, preorder)
+        when (work) {
+            case Work.emit(_, _) => Succ(tail)
+            case Work.visit(branch, _) => rankTree(branch, preorder, tail)
+        }
+    }
+}
+
+// These sequences occur in propositions; the iterator carries the actual task list.
+private fun keysOfTree(tree: Tree, preorder: Bool, tail: List<Nat>): List<Nat> = when (tree) {
+    case Tree.empty => tail
+    case Tree.node(left, key, right) => {
+        val rest = keysOfTree(right, preorder, tail)
+        if (preorder) List.cons<Nat>(key, keysOfTree(left, preorder, rest))
+        else keysOfTree(left, preorder, List.cons<Nat>(key, rest))
+    }
+}
+
+private fun <root: Tree> keysOfTasks(tasks: Tasks(root), preorder: Bool): List<Nat> = when (tasks) {
+    case List.nil => List.nil<Nat>
+    case List.cons(work, rest) => {
+        val tail = keysOfTasks<root>(rest, preorder)
+        when (work) {
+            case Work.emit(key, _) => List.cons<Nat>(key, tail)
+            case Work.visit(branch, _) => keysOfTree(branch, preorder, tail)
+        }
+    }
+}
+
+public fun treeSpec(preorder: Bool, root: Tree): TraversalSpec.{0, 0}<Nat> #transparent =
+    TraversalSpec(Tasks(root), seed(root),
+        { before, key, after -> And<
+            keysOfTasks<root>(before, preorder) == List.cons<Nat>(key, keysOfTasks<root>(after, preorder)), contains(root)(key)> },
+        { at -> keysOfTasks<root>(at, preorder) == List.nil<Nat> })
+
+private fun <root: Tree> model(at: Tasks(root)): Tasks(root) = at
+
+private fun <root: Tree, preorder: Bool> treeSuccessor(next: Tasks(root), current: Tasks(root)): Prop =
+    Lt(rankTasks<root>(next, preorder), rankTasks<root>(current, preorder))
+
+private type TreePull(root: Tree, preorder: Bool, at: Tasks(root)) =
+    SpecifiedPull.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, at>
+
+private fun <root: Tree, preorder: Bool, current: Tasks(root)> widenOrder(at: Tasks(root),
+    same: keysOfTasks<root>(current, preorder) == keysOfTasks<root>(at, preorder),
+    key: Nat, next: Tasks(root), law: treeSpec(preorder, root).yielded(at, key, next)):
+    treeSpec(preorder, root).yielded(current, key, next) = {
+    val before = keysOfTasks<root>(current, preorder)
+    val middle = keysOfTasks<root>(at, preorder)
+    val after = List.cons<Nat>(key, keysOfTasks<root>(next, preorder))
+    val ordered = andLeft(middle == after, contains(root)(key), law)
+    val member = andRight(middle == after, contains(root)(key), law)
+    And(eqTrans(before, middle, after, same, ordered), member)
+}
+
+private fun <root: Tree, preorder: Bool, current: Tasks(root)> widenItem(at: Tasks(root),
+    smaller: treeSuccessor<root, preorder>(at, current),
+    same: keysOfTasks<root>(current, preorder) == keysOfTasks<root>(at, preorder),
+    key: Nat, next: Tasks(root), edge: treeSuccessor<root, preorder>(next, at),
+    law: treeSpec(preorder, root).yielded(at, key, next)): TreePull(root, preorder, current) = {
+    val advance = ltTrans(rankTasks<root>(next, preorder), rankTasks<root>(at, preorder),
+        rankTasks<root>(current, preorder), edge, smaller)
+    SpecifiedPull.item.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, current>(
+        key, next, advance, widenOrder<root, preorder, current>(at, same, key, next, law))
+}
+
+private fun <root: Tree, preorder: Bool, current: Tasks(root)> afterNavigation(at: Tasks(root),
+    smaller: treeSuccessor<root, preorder>(at, current),
+    same: keysOfTasks<root>(current, preorder) == keysOfTasks<root>(at, preorder),
+    actual: TreePull(root, preorder, at)): TreePull(root, preorder, current) = when (actual) {
+    case SpecifiedPull.end(completed) =>
+        SpecifiedPull.end.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, current>(
+            eqTrans(keysOfTasks<root>(current, preorder), keysOfTasks<root>(at, preorder), List.nil<Nat>, same, completed))
+    case SpecifiedPull.item(key, next, edge, law) =>
+        widenItem<root, preorder, current>(at, smaller, same, key, next, edge, law)
+}
+
+private fun <root: Tree> nextKey(preorder: Bool, current: Tasks(root)):
+    TreePull(root, preorder, current) #decreases { rankTasks<root>(current, preorder) } = when (current) {
+    case List.nil =>
+        SpecifiedPull.end.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, current>(
+            eqRefl(List.nil<Nat>))
+    case List.cons(work, rest) => when (work) {
+        case Work.emit(key, member) =>
+            SpecifiedPull.item.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, current>(
+                key, rest, ltSucc(rankTasks<root>(rest, preorder)),
+                And(eqRefl(List.cons<Nat>(key, keysOfTasks<root>(rest, preorder))), member))
+        case Work.visit(branch, lift) => when (branch) {
+            case Tree.empty => {
+                val smaller = ltSucc(rankTasks<root>(rest, preorder))
+                check { treeSuccessor<root, preorder>(rest, current) } by proof { @exact(smaller) }
+                afterNavigation<root, preorder, current>(
+                    rest, smaller, eqRefl(keysOfTasks<root>(rest, preorder)), nextKey<root>(preorder, rest))
+            }
+            case Tree.node(left, key, right) => when (preorder) {
+                case true => {
+                    val pending = expand<root>(true, left, key, right, lift, rest)
+                    val smaller = ltSucc(rankTasks<root>(pending, true))
+                    check { treeSuccessor<root, true>(pending, current) } by proof { @exact(smaller) }
+                    afterNavigation<root, true, current>(
+                        pending, smaller, eqRefl(keysOfTasks<root>(pending, true)), nextKey<root>(true, pending))
+                }
+                case false => {
+                    val pending = expand<root>(false, left, key, right, lift, rest)
+                    val smaller = ltSucc(rankTasks<root>(pending, false))
+                    check { treeSuccessor<root, false>(pending, current) } by proof { @exact(smaller) }
+                    afterNavigation<root, false, current>(
+                        pending, smaller, eqRefl(keysOfTasks<root>(pending, false)), nextKey<root>(false, pending))
+                }
+            }
+        }
+    }
+}
+
+public fun treeIterator(preorder: Bool, root: Tree): SpecifiedIterator.{0, 0, 0}<Nat, treeSpec(preorder, root)> #transparent =
+    SpecifiedIterator.{0, 0, 0}<Nat, treeSpec(preorder, root)>(Tasks(root), seed(root), model<root>,
+        eqRefl(seed(root)), treeSuccessor<root, preorder>, { cursor -> nextKey<root>(preorder, cursor) })
+
+public fun treeOps(preorder: Bool): SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat> #transparent =
+    SpecifiedIterable.mk.{0, 0, 0, 0}<Tree, Nat>({ root -> treeSpec(preorder, root) }, { root -> treeIterator(preorder, root) })
+
+private ghost fun <root: Tree, preorder: Bool> treeAccess(at: Tasks(root)):
+    AccessibilityTree<Tasks(root), treeSuccessor<root, preorder>, at> =
+    accessibilityPullback<Tasks(root), Nat, Lt, treeSuccessor<root, preorder>>(
+        { cursor: Tasks(root) -> rankTasks<root>(cursor, preorder) },
+        { next, current, edge -> edge },
+        at, natAccessibility(rankTasks<root>(at, preorder)))
+
+public ghost fun treeFinite(preorder: Bool):
+    (root: Tree) -> (it: SpecifiedIterator.{0, 0, 0}<Nat, treeSpec(preorder, root)>) ->
+    treeIterator(preorder, root) == it -> SpecifiedFinite.{0, 0, 0}<Nat, treeSpec(preorder, root), it, it.initial> =
+    { root, it, selected ->
+        specifiedFiniteByAccess.{0, 0, 0}<Nat, treeSpec(preorder, root)>({ unused: Unit -> treeIterator(preorder, root) },
+            it, selected, treeAccess<root, preorder>)
+    }
+
+public fun Tree.inOrder(): SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(false, this)> =
+    specifiedTraversal.{0, 0, 0, 0}<Tree, Nat>(this, treeOps(false), treeFinite(false))
+
+public fun Tree.preOrder(): SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(true, this)> =
+    specifiedTraversal.{0, 0, 0, 0}<Tree, Nat>(this, treeOps(true), treeFinite(true))

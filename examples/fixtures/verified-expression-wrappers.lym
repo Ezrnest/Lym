@@ -1,0 +1,61 @@
+package examples.verifiedExpressionWrappers
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+// A tiny expression language: a typed literal, with any number of source annotations.
+public inductive class Meaning: Type (u + 1) {
+    case value<A: Sort u>(value: A): Meaning
+}
+
+public inductive class Expression<meaning: Meaning.{u}>: Type (u + 1) {
+    case literal<A: Sort u>(value: A): Expression<Meaning.value<A>(value)>
+    case annotated<key: Meaning.{u}>(line: Nat, expression: Expression<key>): Expression<key>
+}
+
+public fun <A: Sort u, value: A> evaluate(expression: Expression<Meaning.value<A>(value)>): A #total = when (expression) {
+    case Expression.literal(B, item) => item
+    case Expression.annotated(key, line, inner) => evaluate<A, value>(inner)
+}
+
+public fun <key: Meaning.{u}> stripAnnotations(expression: Expression<key>): Expression<key> #total = when (expression) {
+    case Expression.literal(A, value) => Expression.literal<A>(value)
+    case Expression.annotated(line, inner) => stripAnnotations(inner)
+}
+
+public fun <key: Meaning.{u}> annotationCount(expression: Expression<key>): Nat #total = when (expression) {
+    case Expression.literal(A, value) => Zero
+    case Expression.annotated(line, inner) => Succ(annotationCount(inner))
+}
+
+public theorem evaluateSpec<A: Sort u, value: A>(expression: Expression<Meaning.value<A>(value)>):
+    evaluate(expression) == value by proof {
+    @induct(expression) {
+        case Expression.literal(B, item) => @exact(refl)
+        case Expression.annotated(key, line, inner) with ih => @exact(ih(eqRefl(Meaning.value<A>(value))))
+    }
+}
+
+public theorem stripAnnotationsSpec<A: Sort u, value: A>(expression: Expression<Meaning.value<A>(value)>):
+    evaluate(stripAnnotations(expression)) == evaluate(expression) by proof {
+    @exact(eqTrans(evaluate(stripAnnotations(expression)), value, evaluate(expression),
+        evaluateSpec(stripAnnotations(expression)), eqSym(evaluate(expression), value, evaluateSpec(expression))))
+}
+
+public theorem strippedCount<key: Meaning.{u}>(expression: Expression<key>): annotationCount(stripAnnotations(expression)) == Zero by proof {
+    @induct(expression) {
+        case Expression.literal(A, value) => @exact(refl)
+        case Expression.annotated(line, inner) with ih => @exact(ih)
+    }
+}
+
+public val sample: Expression<Meaning.value<Bool>(true)> =
+    Expression.annotated.{1}<Meaning.value<Bool>(true)>(Succ(Zero),
+        Expression.annotated.{1}<Meaning.value<Bool>(true)>(Succ(Succ(Zero)), Expression.literal<Bool>(true)))
+
+public fun main(): Bool #total = evaluate(stripAnnotations(sample))
+
+public theorem mainSpec(): main() == true by proof { @exact(refl) }

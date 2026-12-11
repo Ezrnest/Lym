@@ -1,0 +1,70 @@
+package lym.program.iteration
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.wellfounded.*
+import lym.math.nat.order.*
+import lym.math.nat.recursion.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u, v, w
+
+public fun <A: Type u> itemLimitSpec(spec: TraversalSpec.{u, v}<A>, limit: Nat): TraversalSpec.{u, v}<A> =
+    TraversalSpec(Pair.{1, v + 1}<Nat, spec.state>, Pair(limit, spec.initial),
+        { before, item, after -> And<before.first == Succ(after.first), spec.yielded(before.second, item, after.second)> },
+        { at -> Or<at.first == Zero, spec.completed(at.second)> })
+
+private inductive class LimitedCursor<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>>(
+    remaining: Nat, cursor: it.cursor
+): Type w
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> budgetModel(
+    current: LimitedCursor<A, spec, it>
+): Pair.{1, v + 1}<Nat, spec.state> = Pair(current.remaining, it.model(current.cursor))
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> budgetRank(current: LimitedCursor<A, spec, it>): Nat =
+    current.remaining
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> budgetDecreases(
+    next: LimitedCursor<A, spec, it>, current: LimitedCursor<A, spec, it>
+): Prop = Lt(next.remaining, current.remaining)
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat> budgetStep(
+    remaining: Nat, current: it.cursor
+): SpecifiedPull.{u, v, w}<A, itemLimitSpec<A>(spec, limit), LimitedCursor<A, spec, it>, budgetModel<A, spec, it>,
+    budgetDecreases<A, spec, it>, LimitedCursor<A, spec, it>(remaining, current)> = when (remaining) {
+    case Zero => SpecifiedPull.end.{u, v, w}<A, itemLimitSpec<A>(spec, limit), LimitedCursor<A, spec, it>, budgetModel<A, spec, it>,
+        budgetDecreases<A, spec, it>, LimitedCursor<A, spec, it>(Zero, current)>(
+        Or.inl<Zero == Zero, spec.completed(it.model(current))>(eqRefl(Zero)))
+    case Succ(previous) => when (it.next(current)) {
+        case SpecifiedPull.end(finished) =>
+            SpecifiedPull.end.{u, v, w}<A, itemLimitSpec<A>(spec, limit), LimitedCursor<A, spec, it>, budgetModel<A, spec, it>,
+                budgetDecreases<A, spec, it>, LimitedCursor<A, spec, it>(Succ(previous), current)>(
+                Or.inr<Succ(previous) == Zero, spec.completed(it.model(current))>(finished))
+        case SpecifiedPull.item(item, next, edge, transition) =>
+            SpecifiedPull.item.{u, v, w}<A, itemLimitSpec<A>(spec, limit), LimitedCursor<A, spec, it>, budgetModel<A, spec, it>,
+                budgetDecreases<A, spec, it>, LimitedCursor<A, spec, it>(Succ(previous), current)>(
+                item, LimitedCursor<A, spec, it>(previous, next), natLeReflexive(Succ(previous)), And(eqRefl(Succ(previous)), transition))
+    }
+}
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>> limitedIterator(it: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat):
+    SpecifiedIterator.{u, v, w}<A, itemLimitSpec<A>(spec, limit)> =
+    SpecifiedIterator.{u, v, w}<A, itemLimitSpec<A>(spec, limit)>(LimitedCursor<A, spec, it>,
+        LimitedCursor<A, spec, it>(limit, it.initial), budgetModel<A, spec, it>,
+        congrArg.{v + 1, v + 1}<spec.state, Pair.{1, v + 1}<Nat, spec.state>>(
+            { at: spec.state -> Pair.{1, v + 1}<Nat, spec.state>(limit, at) },
+            it.model(it.initial), spec.initial, it.initialModel),
+        budgetDecreases<A, spec, it>, { current: LimitedCursor<A, spec, it> ->
+            when (current) { case LimitedCursor(remaining, cursor) => budgetStep<A, spec, it, limit>(remaining, cursor) }
+        })
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedIterator.{u, v, w}<A, spec>.take(limit: Nat):
+    SpecifiedTraversal.{u, v, w}<A, itemLimitSpec<A>(spec, limit)> = {
+    val it = limitedIterator(this, limit)
+    SpecifiedTraversal.{u, v, w}<A, itemLimitSpec<A>(spec, limit)>(it,
+        SpecifiedFinite.{u, v, w}<A, itemLimitSpec<A>(spec, limit), it, it.initial>(
+            accessibilityPullback<LimitedCursor<A, spec, this>, Nat, Lt, budgetDecreases<A, spec, this>>(
+                budgetRank<A, spec, this>, { next, current, edge -> edge }, it.initial, natAccessibility(limit))))
+}

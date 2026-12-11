@@ -1,0 +1,13 @@
+package fixture.operators.nat
+
+import lym.math.nat.*
+import lym.math.nat.order.natLeBool
+import lym.core.Nat.Succ
+
+public operator("+", infixl) fun addNat(left: Nat, right: Nat): Nat #transparent = plus(left, right)
+public operator("-", infixl) fun subtractNat(left: Nat, right: Nat): Nat = minus(left, right)
+public operator("*", infixl) fun multiplyNat(left: Nat, right: Nat): Nat = times(left, right)
+public operator("<", infix) fun lessNat(left: Nat, right: Nat): Bool = natLeBool(Succ(left), right)
+public operator("<=", infix) fun atMostNat(left: Nat, right: Nat): Bool = natLeBool(left, right)
+public operator(">", infix) fun greaterNat(left: Nat, right: Nat): Bool = natLeBool(Succ(right), left)
+public operator(">=", infix) fun atLeastNat(left: Nat, right: Nat): Bool = natLeBool(right, left)

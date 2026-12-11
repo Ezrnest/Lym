@@ -1,0 +1,11 @@
+package replyonly
+
+import cycle.*
+import lym.program.semantics.*
+import lym.core.*
+
+// A post-reply permission cannot authorize a request to an unallocated slot.
+private theorem uncheckedRequest(): RequestSafe<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,
+    protectsSpare(),start(writeSpare(),emptyHeap())> by proof {
+    @exact(everyReplyIsPermitted)
+}

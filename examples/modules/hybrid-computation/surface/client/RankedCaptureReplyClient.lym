@@ -1,0 +1,15 @@
+package rankclient
+
+import lym.core.*
+import rankedcapture.*
+
+public fun receive(n: Nat): Observation<n> #nothrow
+    #ensures {result.reply.request == n} by proof { @exact(result.reply.same) } {
+    val read = make(Elevated(29,11))
+    return packageReply(read,n)
+}
+
+public fun sample(): Pair<Nat,Nat> #nothrow {
+    val received = receive(7)
+    return (received.observed,received.reply.request)
+}

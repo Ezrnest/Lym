@@ -1,0 +1,25 @@
+package returnclient
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+public type Id = fun(n: Nat): Nat #nothrow #ensures { result == n }
+public type Answer(n: Nat) = Nat
+public fun kept(n: Nat,v: Nat): Prop #total #transparent = v == n
+
+public ghost fun call(f: Id,n: Nat): Computation.{0}<Unit,Nothing,Nat> #total #transparent =
+    closureCall.{0,0,0}<Nothing,Nat,Answer>(forgetClosure<Nat,Answer,Nothing,kept>(f),n)
+
+// The same source instance, argument, initial state, native reply and final state
+// occur in both the invocation and the caller's check.
+public ghost fun <K: Type,spec: K -> CodeSpec.{0},St: Type 1,m: Machine<Unit,K,spec,Nothing,St>>
+    checkedReply(f: Id,n: Nat,s: St,r: Nat,t: St,unique: atomicUnique(m),
+        selected: SelectedNormalEntry<Nothing,K,spec,St,m,Nat,call(f,n),s,kept(n)>,
+        actual: Returns<Unit,K,spec,Nothing,St,m,Nat,call(f,n),s,r,t>): Subtype<Nat,kept(n)> #total {
+    check(matches) { r == n } by proof {
+        @exact(normalReturnCheck<Nothing,Nat,call(f,n),kept(n),kept(n)>({ value,holds -> holds })(
+            K,spec,St,m,s,unique,selected,r,t,actual))
+    }
+    return Subtype<Nat,kept(n)>(r,matches)
+}

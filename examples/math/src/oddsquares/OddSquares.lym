@@ -1,0 +1,29 @@
+package oddsquares
+
+import lym.core.*
+import lym.math.nat.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public fun sumOdds(n: Nat): Nat #total #transparent = when (n) {
+    case Zero => 0
+    case Succ(k) => plus(plus(Succ(k), k), sumOdds(k))
+}
+
+public theorem sumOddsIsSquare(n: Nat): sumOdds(n) == times(n, n) by proof {
+    @induct(n) {
+        case Zero => @exact(refl)
+        case Succ(k) with ih => {
+            @have(step, plus(plus(Succ(k), k), sumOdds(k)) == times(Succ(k), Succ(k))) {
+                @rewrite(ih)
+                @rewrite(timesSuccLeft(k, Succ(k)))
+                @rewrite(timesSuccRight(k, k))
+                @rewrite(plusAssoc(Succ(k), k, times(k, k)))
+                @exact(refl)
+            }
+            @exact(step)
+        }
+    }
+}
+
+public fun main(): List<Nat> #total = [sumOdds(0), sumOdds(5), sumOdds(10)]

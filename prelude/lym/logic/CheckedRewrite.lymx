@@ -1,0 +1,13 @@
+package lym.logic
+
+// Ordinary checked functions used by logical rewrite certificates; no new principles.
+public fun rewriteAndMap(a: Prop, b: Prop, c: Prop, d: Prop,
+    left: a -> c, right: b -> d, value: And<a, b>): And<c, d> = when (value) {
+    case And(ha, hb) => And<c, d>(left(ha), right(hb))
+}
+
+public fun rewriteOrMap(a: Prop, b: Prop, c: Prop, d: Prop,
+    left: a -> c, right: b -> d, value: Or<a, b>): Or<c, d> = when (value) {
+    case Or.inl(ha) => Or.inl<c, d>(left(ha))
+    case Or.inr(hb) => Or.inr<c, d>(right(hb))
+}

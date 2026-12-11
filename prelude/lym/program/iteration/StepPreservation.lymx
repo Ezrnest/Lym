@@ -1,0 +1,39 @@
+package lym.program.iteration
+
+import lym.core.*
+import lym.program.control.LoopStep
+
+universe v, x, y, z
+
+// Re-index the invariant proof and pass the same running value forward.
+internal fun <P: Type v, S: Sort x, before: P, after: P, invariant: P -> S -> Prop> moveTraversalState(
+    state: Subtype<S, invariant(before)>, same: before == after
+): Subtype<S, invariant(after)> #transparent = {
+    val value = state.value
+    Subtype<S, invariant(after)>(value,
+        transport({ at: P -> invariant(at, value) }, before, after, same, state.property))
+}
+
+internal fun <Next: Sort x, R: Sort y, Out: Sort z> foldStep(
+    action: LoopStep<Next, R>, advance: Next -> Out, leave: R -> Out
+): Out #transparent = when (action) {
+    case LoopStep.next(state) => advance(state)
+    case LoopStep.exit(result) => leave(result)
+}
+
+public fun <S: Sort x, R: Sort y> loopStepHolds(
+    next: S -> Prop, finished: R -> Prop, action: LoopStep<S, R>
+): Prop #transparent = when (action) {
+    case LoopStep.next(value) => next(value)
+    case LoopStep.exit(result) => finished(result)
+}
+
+internal theorem foldStepPreserves<S: Sort x, R: Sort y>(
+    action: LoopStep<S, R>, next: S -> Prop, finished: R -> Prop, advance: S -> R,
+    resume: (state: S) -> next(state) -> finished(advance(state))
+): loopStepHolds<S, R>(next, finished, action) -> finished(foldStep<S, R, R>(action, advance, { result -> result })) by proof {
+    when (action) {
+        case LoopStep.next(state) => { @intro(valid) @exact(resume(state, valid)) }
+        case LoopStep.exit(result) => { @intro(valid) @exact(valid) }
+    }
+}

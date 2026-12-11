@@ -1,0 +1,29 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.continueCall
+import lym.program.computation.resumeCallValue
+
+universe h,w
+
+// The caller resumes on precisely the outcome and state produced by this invocation.
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h> callCompletionPost(ok: X -> Program<S,E,A>,bad: E -> Program<S,E,A>,
+    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent =
+    CompletionPost(S,K,spec,E,St,m,A,resumeCallValue(ok,bad,outcome),state,post)
+
+public theorem continueCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop,call: Program<S,E,X>,ok: X -> Program<S,E,A>,
+    bad: E -> Program<S,E,A>,before: St>(
+    first: CompletionPost(S,K,spec,E,St,m,X,call,before,callCompletionPost<S,K,spec,E,St,m,X,A>(ok,bad,post))):
+    CompletionPost(S,K,spec,E,St,m,A,continueCall(call,ok,bad),before,post) by proof {
+    @destruct(first,Exists(called,resumed))
+    @destruct(resumed,Exists(rest,holds))
+    @exact(Exists(Completed<S,K,spec,E,St,m,A,continueCall(call,ok,bad),before>(
+        rest.outcome,rest.after,resumeCallExit<S,K,spec,E,St,m,X,A,call,ok,bad,before,
+            called.outcome,called.after,rest.outcome,rest.after>(called.evidence,rest.evidence)),holds))
+}

@@ -1,0 +1,8 @@
+package lym.program.computation
+
+import lym.core.String
+
+universe h
+
+// A view selects an existing receiver slot. Its key fixes the exact type of the required row.
+public inductive class VirtualSlotKey<Plan: Type h>(name: String): Type 0

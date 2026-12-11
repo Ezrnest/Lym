@@ -1,0 +1,72 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+// The result wrapper, the nominal packets, both writes and the initial body
+// remain native to the source class. Only the finite identity sequence is ghost.
+public ghost fun <E: Type,A: Type,F: Type,B: Type,D: Type> spliceProgram(f: Fields<F,B,D>,x: Nat,y: Nat,
+    desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,wrap: Ref<Unit,ObjectValue<desc>> -> A): Computation.{0}<Unit,E,A> #transparent =
+    Computation.perform<Unit,E,Ref<Unit,ObjectValue<desc>>,A>(HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),obj),{ z ->
+        Computation.perform<Unit,E,Unit,A>(HeapOp.writeField<Unit,F>(x,f.forward,f.next(z.id)),{ _ ->
+            Computation.perform<Unit,E,Unit,A>(HeapOp.writeField<Unit,B>(y,f.backward,f.prev(z.id)),{ _ ->
+                Computation.done<Unit,E,A>(wrap(z)) }) }) })
+
+public type OutsideFrame(b: Heap.{0}<Unit>,end: Heap.{0}<Unit>,x: Nat,y: Nat) =
+    (P: Type) -> (id: Nat) -> (key: ObjectFieldKey) -> Not<id == x> -> Not<id == y> -> Preserves(P,b,end,id,key)
+
+// Both intermediate heaps are tied to the same three native requests as the returned node.
+public type SpliceWindow(F: Type,B: Type,D: Type,f: Fields<F,B,D>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,value: Nat,
+    b: Heap.{0}<Unit>,end: Heap.{0}<Unit>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,z: Ref<Unit,ObjectValue<desc>>) =
+    Exists<Heap.{0}<Unit>,{ a: Heap.{0}<Unit> -> Exists<Heap.{0}<Unit>,{ u: Heap.{0}<Unit> ->
+        And<HeapStep<Unit,Ref<Unit,ObjectValue<desc>>,HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),obj),b,z,a>,
+        And<HeapStep<Unit,Unit,HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(z.id)),a,unit,u>,
+        And<HeapStep<Unit,Unit,HeapOp.writeField<Unit,B>(y.id,f.backward,f.prev(z.id)),u,unit,end>,
+        OpenRing<F,B,D,f,u,x,Row<Nat>(z.id,value),y,rest>>>> }> }>
+
+public inductive class RingUpdate<F: Type,B: Type,D: Type,f: Fields<F,B,D>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,value: Nat,
+    b: Heap.{0}<Unit>,end: Heap.{0}<Unit>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,z: Ref<Unit,ObjectValue<desc>>>(
+    fresh: z.id == listSize(b.world.entries),
+    ring: Ring(Nat,cell(f,end),x,Row<Nat>(z.id,value),List.cons<Row<Nat>>(y,rest)),
+    callbackGuard: CompleteLinkGuard(F,B,D,f,end,x,Row<Nat>(z.id,value),y,rest),
+    frame: OutsideFrame(b,end,x.id,y.id),
+    window: SpliceWindow(F,B,D,f,x,y,rest,value,b,end,desc,obj,z)
+): Prop
+
+public type Inserted(A: Type,F: Type,B: Type,D: Type,f: Fields<F,B,D>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,value: Nat,
+    b: Heap.{0}<Unit>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,wrap: Ref<Unit,ObjectValue<desc>> -> A,reply: A,end: Heap.{0}<Unit>) =
+    Exists<Ref<Unit,ObjectValue<desc>>,{ z: Ref<Unit,ObjectValue<desc>> ->
+        And<reply == wrap(z),RingUpdate<F,B,D,f,x,y,rest,value,b,end,desc,obj,z>> }>
+
+private theorem sameUnit(v: Unit): v == unit by proof {
+    when (v) { case Unit.unit => @exact(eqRefl(unit)) }
+}
+
+public theorem spliceCases<E: Type,A: Type,F: Type,B: Type,D: Type>(f: Fields<F,B,D>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,
+    value: Nat,b: Heap.{0}<Unit>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,wrap: Ref<Unit,ObjectValue<desc>> -> A,
+    old: Ring(Nat,cell(f,b),x,y,rest),layouts: nativeHeapLayouts(b),native: SeparatedObjectFieldLayout<desc>,
+    nextId: (i: Nat) -> (j: Nat) -> f.next(i) == f.next(j) -> i == j,
+    prevId: (i: Nat) -> (j: Nat) -> f.prev(i) == f.prev(j) -> i == j,
+    init: InitialLinks<F,B,D,f,desc,obj,x.id,y.id,value>):
+    finiteHeapCases(spliceProgram<E,A,F,B,D>(f,x.id,y.id,desc,obj,wrap),
+        { reply: A,end: Heap.{0}<Unit> -> Inserted(A,F,B,D,f,x,y,rest,value,b,desc,obj,wrap,reply,end) },{ _: E,end: Heap.{0}<Unit> -> False },b) by proof {
+    @exact(And(True.intro,{ z,a,alloc -> And(True.intro,{ one,u,forward -> And(True.intro,{ two,end,backward ->
+        val fw = transport({ r: Unit -> HeapStep<Unit,Unit,HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(z.id)),a,r,u> },one,unit,sameUnit(one),forward)
+        val bw = transport({ r: Unit -> HeapStep<Unit,Unit,HeapOp.writeField<Unit,B>(y.id,f.backward,f.prev(z.id)),u,r,end> },two,unit,sameUnit(two),backward)
+        val effects = spliceEffects<F,B,D>(f,b,a,u,end,x,y,rest,desc,obj,z,old,layouts,native,alloc,fw,bw)
+        val closed = spliceRing<F,B,D>(f,b,a,u,end,x,y,rest,Row<Nat>(z.id,value),desc,obj,old,effects.allocation,init,effects.forward,effects.backward)
+        val broken = ringOpenBetweenWrites<F,B,D>(f,b,a,u,x,y,rest,Row<Nat>(z.id,value),desc,obj,nextId,prevId,old,effects.allocation,effects.forward)
+        val frame: OutsideFrame(b,end,x.id,y.id) = { P,id,key,ix,iy,v,known ->
+            effects.backward.other(P,id,key,iy,v,effects.forward.other(P,id,key,ix,v,effects.allocation.frame(P,id,key,v,known))) }
+        val update = RingUpdate<F,B,D,f,x,y,rest,value,b,end,desc,obj,z>(effects.allocation.fresh,closed,
+            And({ _ -> closed },{ _ -> effects.backward.written }),frame,
+            Exists(a,Exists(u,And(alloc,And(fw,And(bw,broken))))))
+        Exists(z,And(eqRefl(wrap(z)),update))
+    }) }) }))
+}

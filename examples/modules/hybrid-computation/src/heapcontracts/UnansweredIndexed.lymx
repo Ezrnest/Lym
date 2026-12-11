@@ -1,0 +1,28 @@
+package heapcontracts
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h
+
+// A worker reaches its first instruction normally. This interpretation has no atomic replies.
+public ghost fun <E: Type> silent(row: PublishedCode.{h}<Unit,E>): Machine<Unit,Unit,linkedSpec<Unit,E,Unit>({ k: Unit -> row }),E,Unit> #transparent = {
+    val spec = linkedSpec<Unit,E,Unit>({ k: Unit -> row })
+    return Machine<Unit,Unit,spec,E,Unit>({ s -> Registry<Unit,Unit,spec>([]) },linkedBodies<Unit,E,Unit>({ k: Unit -> row }),
+        { T,op,s,reply,t -> False },{ slot -> Option.none<Unit> },{ T,op,s,reply,t,impossible -> falseElim(impossible) })
+}
+
+public theorem noReplyPermitsNoForbiddenWrite<E: Type,row: PublishedCode.{h}<Unit,E>,env: row.shape.Env,x: row.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,row.shape.sig(env).Ret(x)>,value: row.shape.sig(env).Ret(x)>(law: IndexedWorkerLaw<E,row,env,x,p,value>):
+    Not<RequestSafe<Unit,Unit,linkedSpec<Unit,E,Unit>({ k: Unit -> row }),E,Unit,silent(row),row.shape.sig(env).Ret(x),
+        { T: Type h,op: HeapOp<Unit,T>,s: Unit -> dataAccessAllowed({ address: PlaceAddress<Unit> -> True },{ address: PlaceAddress<Unit> -> False },op) },
+        start(row.worker(env,x),Unit.unit)>> by proof {
+    @intro(safe)
+    @exact({
+        val first = start(row.worker(env,x),Unit.unit)
+        val here = reflexivePrefix<Unit,Unit,linkedSpec<Unit,E,Unit>({ k: Unit -> row }),E,Unit,silent(row),row.shape.sig(env).Ret(x)>(first)
+        indexedWriteIssued.{h,0}<E,row,env,x,p,value>(law.left)(Unit,Unit.unit,{ address: PlaceAddress<Unit> -> True },{ address: PlaceAddress<Unit> -> False }).left(safe(first,here))
+    })
+}

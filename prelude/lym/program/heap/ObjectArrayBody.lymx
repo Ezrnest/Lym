@@ -1,0 +1,77 @@
+package lym.program.heap
+
+import lym.collections.array.Array
+import lym.collections.array.Array.getIndexed
+import lym.collections.array.Array.updatedIndexed
+import lym.collections.array.Index
+import lym.collections.array.getUpdatedSame
+import lym.collections.array.getUpdatedOther
+import lym.core.*
+import lym.logic.Not
+
+universe u, v
+
+// Keep the actual backing Type when a request is raised into a larger heap
+// universe. Only the checked Array operation and its widening construct a view.
+public inductive class ObjectArrayBody<Backing: Type u, Element: Type u, length: Size>: Type u {
+    private case indexed(read: Backing -> Index<length> -> Element,
+        write: Backing -> Index<length> -> Element -> Backing,
+        ghost readsWritten: (body: Backing) -> (index: Index<length>) -> (value: Element) ->
+            read(write(body, index, value), index) == value,
+        ghost retainsOther: (body: Backing) -> (index: Index<length>) -> (other: Index<length>) -> (value: Element) ->
+            Not<index.value.toNat == other.value.toNat> ->
+            read(write(body, index, value), other) == read(body, other)): ObjectArrayBody<Backing, Element, length>
+}
+
+public fun <Element: Type u, length: Size> objectArrayBody(): ObjectArrayBody<Array<Element, length>, Element, length> #transparent =
+    ObjectArrayBody.indexed<Array<Element, length>, Element, length>(
+        Array.getIndexed<Element, length>, Array.updatedIndexed<Element, length>,
+        getUpdatedSame<Element, length>, getUpdatedOther<Element, length>)
+
+internal fun <Backing: Type u, Element: Type u, length: Size> readArrayFieldSlot(
+    array: ObjectArrayBody<Backing, Element, length>, body: Backing, at: Index<length>): Element #transparent = when (array) {
+    case ObjectArrayBody.indexed(read, _, _, _) => read(body, at)
+}
+
+internal fun <Backing: Type u, Element: Type u, length: Size> writeArrayFieldSlot(
+    array: ObjectArrayBody<Backing, Element, length>, body: Backing, at: Index<length>, value: Element): Backing #transparent = when (array) {
+    case ObjectArrayBody.indexed(_, write, _, _) => write(body, at, value)
+}
+
+internal theorem objectArrayBodyReadsWritten<Backing: Type u, Element: Type u, length: Size>(
+    array: ObjectArrayBody<Backing, Element, length>, body: Backing, at: Index<length>, value: Element):
+    readArrayFieldSlot(array, writeArrayFieldSlot(array, body, at, value), at) == value by proof {
+    when (array) {
+        case ObjectArrayBody.indexed(_, _, readsWritten, _) => @exact(readsWritten(body, at, value))
+    }
+}
+
+internal theorem objectArrayBodyRetainsOther<Backing: Type u, Element: Type u, length: Size>(
+    array: ObjectArrayBody<Backing, Element, length>, body: Backing, at: Index<length>, other: Index<length>, value: Element,
+    different: Not<at.value.toNat == other.value.toNat>):
+    readArrayFieldSlot(array, writeArrayFieldSlot(array, body, at, value), other) == readArrayFieldSlot(array, body, other) by proof {
+    when (array) {
+        case ObjectArrayBody.indexed(_, _, _, retainsOther) => @exact(retainsOther(body, at, other, value, different))
+    }
+}
+
+public ghost fun <Backing: Type u, Element: Type u, length: Size> arrayBodySlotLens(
+    operations: ObjectArrayBody<Backing,Element,length>, slot: Index<length>): StoreLens<Backing,Element> #transparent =
+    StoreLens<Backing,Element>({ body -> readArrayFieldSlot(operations,body,slot) },
+        { body,value -> writeArrayFieldSlot(operations,body,slot,value) },
+        { body,value -> objectArrayBodyReadsWritten(operations,body,slot,value) })
+
+public theorem arrayBodySlotsSeparate<Backing: Type u, Element: Type u, length: Size>(
+    operations: ObjectArrayBody<Backing,Element,length>, i: Index<length>, j: Index<length>,
+    different: Not<i.value.toNat == j.value.toNat>):
+    storeLensPreserves(arrayBodySlotLens(operations,j),arrayBodySlotLens(operations,i)) by proof {
+    @intro(body) @intro(value) @exact(objectArrayBodyRetainsOther(operations,body,i,j,value,different))
+}
+
+internal fun <Backing: Type u, Element: Type u, length: Size> widenArrayBody(
+    array: ObjectArrayBody<Backing, Element, length>): ObjectArrayBody.{max(u, v)}<Backing, Element, length> #transparent = when (array) {
+    case ObjectArrayBody.indexed(read, write, same, other) => ObjectArrayBody.indexed.{max(u, v)}<Backing, Element, length>(read, write,
+        { body, index, value -> widenStoreEquality.{u, v}<Element, read(write(body, index, value), index), value>(same(body, index, value)) },
+        { body, index, at, value, apart -> widenStoreEquality.{u, v}<Element, read(write(body, index, value), at), read(body, at)>(
+            other(body, index, at, value, apart)) })
+}

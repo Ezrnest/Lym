@@ -1,0 +1,38 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+
+universe h
+
+// Use the published workers for dispatch as well as for relocation. A caller
+// cannot select a second set of bodies after checking the creation site.
+public ghost fun <S: Type,E: Type,K: Type> linkedMachine(image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<S,E,K>(image)> -> LiveState<S,K,linkedSpec<S,E,K>(image)> -> Prop):
+    Machine<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>> #transparent =
+    liveMachine<S,K,linkedSpec<S,E,K>(image),E>(sites,linkedBodies<S,E,K>(image),allowed)
+
+public theorem issueInLinkedMachine<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<S,E,K>(image)> -> LiveState<S,K,linkedSpec<S,E,K>(image)> -> Prop>(
+    key: K,slot: Nat,selected: sites(slot) == Option.some<K>(key),env: image(key).shape.Env,
+    before: LiveState<S,K,linkedSpec<S,E,K>(image)>,
+    valid: allowed(ClosureEntry<K,linkedSpec<S,E,K>(image)>(key,env),before)):
+    Returns<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,linkedMachine(image,sites,allowed),
+        Fn<S,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>,
+        createLinkedClosure<S,E,K,image,sites,image(key)>(slot,CodeBinding.resolved<S,E,K,image,sites>(key,slot,selected),env),before,
+        freshFn(before.table,ClosureEntry<K,linkedSpec<S,E,K>(image)>(key,env)),
+        LiveState<S,K,linkedSpec<S,E,K>(image)>(extendRegistry(before.table,ClosureEntry<K,linkedSpec<S,E,K>(image)>(key,env)),before.heap)> by proof {
+    @exact({
+        val row = ClosureEntry<K,linkedSpec<S,E,K>(image)>(key,env)
+        val result = freshFn(before.table,row)
+        val after = LiveState<S,K,linkedSpec<S,E,K>(image)>(extendRegistry(before.table,row),before.heap)
+        val step = LiveStep.create<S,K,linkedSpec<S,E,K>(image),sites,allowed>(slot,key,env,before,selected,valid)
+        val m = linkedMachine(image,sites,allowed)
+        val F = Fn<S,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>
+        Runs.perform<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,m,F,F>(
+            HeapOp.create.{h}<S,image(key).shape.Env,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(slot,env),
+            { f -> Computation.done.{h}<S,E,F>(f) },before,result,after,Exit.ok.{h}<E,F>(result),after,step,
+            Runs.done.{h,h + 1}<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,m,F>(result,after))
+    })
+}

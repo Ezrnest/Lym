@@ -1,0 +1,8 @@
+package lym.program.iteration
+
+universe u, w
+
+public inductive class PullResult<A: Type u, C: Type w>: Type max(u, w) {
+    case end: PullResult<A, C>
+    case item(item: A, next: C): PullResult<A, C>
+}

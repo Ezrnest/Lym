@@ -1,0 +1,33 @@
+package client
+
+import lym.core.*
+import firstlib.make as fromFirst
+import secondlib.make as fromSecond
+import firstlib.Read as Captured
+import secondlib.Read as Argument
+
+public fun consume(seed: Nat, copy: Captured(seed), right: Argument): Pair<Nat,Nat> #nothrow {
+    val arg = right(29)
+    check { arg == 29 } by proof { @assumption() }
+    val captured = copy(arg)
+    check { captured == seed } by proof { @assumption() }
+    return (arg,captured)
+}
+
+public fun checked(seed: Nat): Pair<Nat,Nat> #nothrow {
+    val left = fromFirst(seed)
+    val right = fromSecond(seed)
+    val copy = left
+    return consume(seed,copy,right)
+}
+
+public fun use(seed: Nat): Pair<Nat,Nat> #nothrow {
+    val left = fromFirst(seed)
+    val right = fromSecond(seed)
+    val copy = left
+    val arg = right(29)
+    val captured = copy(arg)
+    return (arg,captured)
+}
+
+public fun main(): Pair<Nat,Nat> #nothrow = checked(11)

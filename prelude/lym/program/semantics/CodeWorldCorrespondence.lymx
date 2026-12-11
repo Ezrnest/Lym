@@ -1,0 +1,57 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.PublishedCode
+import lym.program.linking.*
+
+universe h,u
+
+public type EntryPosition(S: Type,E: Type,codes: List<PublishedCode.{h}<S,E>>,A: Type h) =
+    Cursor<S,E,EntryState<S,E,codes>,A>
+
+public type EntryTransition(S: Type,E: Type,codes: List<PublishedCode.{h}<S,E>>,A: Type h,
+    before: EntryPosition<S,E,codes,A>,after: EntryPosition<S,E,codes,A>) =
+    Step<S,CodeKey<S,E,codes>,tableShape<S,E>(codes),E,EntryState<S,E,codes>,entryMachine(codes),A,before,after>
+
+public type EntryPath(S: Type,E: Type,codes: List<PublishedCode.{h}<S,E>>,A: Type h,
+    start: EntryPosition<S,E,codes,A>,n: Nat,after: EntryPosition<S,E,codes,A>) =
+    Prefix<S,CodeKey<S,E,codes>,tableShape<S,E>(codes),E,EntryState<S,E,codes>,entryMachine(codes),A,start,n,after>
+
+// The caller chooses the correspondence on typed programs, waiting continuations,
+// and their live states. A matched step may extend the pairing of issued identities.
+public type EntryStepCorrespondence(S: Type,E: Type,source: List<PublishedCode.{h}<S,E>>,
+    target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: W -> W -> Prop,
+    related: W -> Nat -> EntryPosition<S,E,source,A> -> EntryPosition<S,E,target,A> -> Prop) =
+    (world: W) -> (rest: Nat) -> (before: EntryPosition<S,E,source,A>) -> (mapped: EntryPosition<S,E,target,A>) ->
+    related(world,Nat.Succ(rest),before,mapped) -> (after: EntryPosition<S,E,source,A>) -> EntryTransition<S,E,source,A,before,after> ->
+    Exists<W,{ next: W -> Exists<EntryPosition<S,E,target,A>,{ dest: EntryPosition<S,E,target,A> ->
+        And<grows(world,next),And<EntryTransition<S,E,target,A,mapped,dest>,related(next,rest,after,dest)>> }> }>
+
+public theorem replayCorrespondingPrefix<S: Type,E: Type,source: List<PublishedCode.{h}<S,E>>,
+    target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: W -> W -> Prop,
+    related: W -> Nat -> EntryPosition<S,E,source,A> -> EntryPosition<S,E,target,A> -> Prop,
+    before: EntryPosition<S,E,source,A>,n: Nat,after: EntryPosition<S,E,source,A>>(
+    unchanged: (world: W) -> grows(world,world),
+    together: (start: W) -> (middle: W) -> (end: W) -> grows(start,middle) -> grows(middle,end) -> grows(start,end),
+    matches: EntryStepCorrespondence<S,E,source,target,A,W,grows,related>,path: EntryPath<S,E,source,A,before,n,after>):
+    (world: W) -> (mapped: EntryPosition<S,E,target,A>) -> related(world,n,before,mapped) ->
+    Exists<W,{ next: W -> Exists<EntryPosition<S,E,target,A>,{ dest: EntryPosition<S,E,target,A> ->
+        And<grows(world,next),And<EntryPath<S,E,target,A,mapped,n,dest>,related(next,Nat.Zero,after,dest)>> }> }> by proof {
+    @induct(path) {
+        case Prefix.empty(at) => {
+            @intro(world) @intro(mapped) @intro(aligned)
+            @exact(Exists(world,Exists(mapped,And(unchanged(world),And(
+                Prefix.empty<S,CodeKey<S,E,target>,tableShape<S,E>(target),E,EntryState<S,E,target>,entryMachine(target),A>(mapped),aligned)))))
+        }
+        case Prefix.advance(start,mid,end,length,edge,tail) with ih => {
+            @intro(world) @intro(mapped) @intro(aligned)
+            @destruct(matches(world,length,start,mapped,aligned,mid,edge),Exists(next,Exists(mappedMid,And(first,And(step,matched)))))
+            @destruct(ih(next,mappedMid,matched),Exists(last,Exists(mappedEnd,And(rest,And(path,finalMatch)))))
+            @exact(Exists(last,Exists(mappedEnd,And(together(world,next,last,first,rest),And(
+                Prefix.advance<S,CodeKey<S,E,target>,tableShape<S,E>(target),E,EntryState<S,E,target>,entryMachine(target),A>(
+                    mapped,mappedMid,mappedEnd,length,step,path),finalMatch)))))
+        }
+    }
+}

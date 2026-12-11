@@ -1,0 +1,20 @@
+package demo
+
+import bytecode.*
+import machine.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public val numberLayout: Layout #transparent = Layout.cell(Tag.number, Layout.empty)
+public val flagOnNumber: Layout #transparent = Layout.cell(Tag.flag, numberLayout)
+
+public val instructions: Sequence<Layout.empty, numberLayout> =
+    Sequence.then<Layout.empty, numberLayout, numberLayout>(Instruction.pushNumber<Layout.empty>(3),
+        Sequence.then<numberLayout, flagOnNumber, numberLayout>(Instruction.pushFlag<numberLayout>(true),
+            Sequence.then<flagOnNumber, numberLayout, numberLayout>(Instruction.dropFlag<numberLayout>,
+                Sequence.then<numberLayout, numberLayout, numberLayout>(Instruction.increment<Layout.empty>,
+                    Sequence.done<numberLayout>))))
+
+public fun main(): Stack<numberLayout> #total = execute<Layout.empty, numberLayout>(instructions)(Stack.empty)
+
+public theorem declaredStack(): main() == Stack.push<Tag.number, Layout.empty>(Succ(Succ(Succ(Succ(Zero)))), Stack.empty) by proof { @exact(refl) }

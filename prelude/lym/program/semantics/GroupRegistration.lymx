@@ -1,0 +1,59 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Signature
+import lym.program.identity.Fn
+import lym.collections.listSize
+import lym.collections.listGet
+import lym.collections.listInBounds
+import lym.collections.listSizeAppend
+import lym.math.nat.plus
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
+
+universe h
+
+private theorem noRowAtEnd<A: Type h>(rows: List<A>): listInBounds(rows,listSize(rows)) -> False by proof {
+    @induct(rows) {
+        case List.nil => { @intro(pending) @exact(pending) }
+        case List.cons(head,tail) with ih => @exact(ih)
+    }
+}
+
+// A reserved numeric identity alone cannot enter an installed body.
+public theorem nextRegistryIndexPending<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>(
+    reg: Registry<S,K,spec>):
+    ValidFn<S,K,spec,reg,A,B,Fn<S,A,B>(listSize(reg.entries))> -> False by proof {
+    @intro(handle)
+    @exact(noRowAtEnd(reg.entries)(handle.bounds))
+}
+
+// The linker advances the private reservation by one after each real create.
+// This equality holds for any incoming registry, including a nonempty one.
+public theorem nextMemberReservation<S: Type,K: Type,spec: K -> CodeSpec.{h}>(reg: Registry<S,K,spec>,row: ClosureEntry<K,spec>):
+    listSize(extendRegistry(reg,row).entries) == Nat.Succ(listSize(reg.entries)) by proof {
+    @exact({
+        val n = listSize(reg.entries)
+        eqTrans(listSize(extendRegistry(reg,row).entries),plus(n,1),Nat.Succ(n),listSizeAppend(reg.entries,[row]),
+        eqTrans(plus(n,1),Nat.Succ(plus(n,0)),Nat.Succ(n),plusSuccRight(n,0),
+            congrArg({ k: Nat -> Nat.Succ(k) },plus(n,0),n,plusZeroRight(n))))
+    })
+}
+
+// At entry into user code the entire group has been installed. Its earlier
+// members still select their own code and the very same captured environment.
+public theorem selectedGroupMember<S: Type,K: Type,spec: K -> CodeSpec.{h},before: Registry<S,K,spec>,row: ClosureEntry<K,spec>,
+    after: Registry<S,K,spec>>(remaining: RegistryGrowth<S,K,spec,extendRegistry(before,row),after>):
+    (current: ValidFn<S,K,spec,after,entrySignature(row).Arg,entrySignature(row).Ret,freshFn(before,row)>) ->
+    listGet(after.entries,freshFn(before,row).id,current.bounds) == row by proof {
+    @intro(current)
+    @exact({
+        val f = freshFn(before,row)
+        val start = extendRegistry(before,row)
+        val valid = registerFn(before,row)
+        eqTrans(listGet(after.entries,f.id,current.bounds),listGet(start.entries,f.id,valid.bounds),row,
+        selectedAfterGrowth<S,K,spec,start,after,entrySignature(row).Arg,entrySignature(row).Ret,f>(remaining)(valid,current),
+        fnSelectionFresh(before,row))
+    })
+}

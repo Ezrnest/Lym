@@ -1,0 +1,45 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+
+universe h
+
+public ghost fun <S: Type,E: Type,P: Type h,R: Type h> modifyReturning(
+    r: Nat,key: ObjectFieldKey,change: P -> P,answer: P -> R): Computation<S,E,R> #transparent =
+    Computation.perform.{h}<S,E,P,R>(HeapOp.readField.{h}<S,P>(r,key),{ old: P ->
+        Computation.perform.{h}<S,E,Unit,R>(HeapOp.writeField.{h}<S,P>(r,key,change(old)),{ _: Unit -> Computation.done.{h}<S,E,R>(answer(old)) }) })
+
+// The branch describes only its actual program. Field registration is established at execution.
+public type RegisteredFieldBranch(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,r: Nat,key: ObjectFieldKey,change: P -> P,answer: P -> code.shape.sig(env).Ret(x)) =
+    code.worker(env,x) == modifyReturning<Unit,E,P,code.shape.sig(env).Ret(x)>(r,key,change,answer)
+
+public theorem projectedBranchRuns<K: Type,spec: K -> CodeSpec.{h},E: Type,P: Type h,R: Type h>(
+    sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ A: Type h -> Computation<Unit,E,A> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,heap: Heap.{h}<Unit>,r: Nat,key: ObjectFieldKey,
+    pos: NominalFieldAt<Unit,heap,r,nominalFieldView<P>(key),key>,change: P -> P,answer: P -> R):
+    Returns<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R,
+        modifyReturning<Unit,E,P,R>(r,key,change,answer),LiveState<Unit,K,spec>(table,heap),answer(readNominalField(pos)),
+        LiveState<Unit,K,spec>(table,putNominalField(pos,change(readNominalField(pos))))> by proof {
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val start = LiveState<Unit,K,spec>(table,heap)
+        val old = readNominalField(pos)
+        val value = change(old)
+        val after = putNominalField(pos,value)
+        val end = LiveState<Unit,K,spec>(table,after)
+        val read = HeapOp.readField.{h}<Unit,P>(r,key)
+        val write = HeapOp.writeField.{h}<Unit,P>(r,key,value)
+        val written = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(write,table,heap,Unit.unit,after,HeapStep.writeField.{h}<Unit,P>(heap,r,key,pos,value))
+        val seen = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,P>(read,table,heap,old,heap,HeapStep.readField.{h}<Unit,P>(heap,r,key,pos))
+        val next = { v: P -> Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,key,change(v)),
+            { _: Unit -> Computation.done.{h}<Unit,E,R>(answer(v)) }) }
+        val ex = Exit.ok.{h}<E,R>(answer(old))
+        Runs.perform.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,P,R>(read,next,start,old,start,ex,end,seen,
+            Runs.perform.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Unit,R>(write,{ _: Unit -> Computation.done.{h}<Unit,E,R>(answer(old)) },
+                start,Unit.unit,end,ex,end,written,Runs.done.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R>(answer(old),end)))
+    })
+}

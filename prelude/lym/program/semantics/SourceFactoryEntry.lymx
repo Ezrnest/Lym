@@ -1,0 +1,213 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.Fn
+
+universe h,u
+
+public type FactoryReturnsEntry(E: Type,K: Type,spec: K -> CodeSpec.{max(h,u)},St: Type (max(h,u) + 1),m: Machine<Unit,K,spec,E,St>,
+    A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,
+    factory: Computation.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>,before: St) =
+    (f: SpecifiedClosure.{u}<A,B,E,P>) -> (after: St) -> Returns<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>,factory,before,f,after> ->
+        CallbackEntry<E,K,spec,St,m,A,B,
+            { x: A -> closureCall.{h,u,u}<E,A,B>(forgetClosure.{u}<A,B,E,P>(f),x) },P,after>
+
+// A linked provider proves the entry on the interpreter that actually issues
+// the small public handle, for every allowed registration and initial state.
+public type SourceFactoryObservation(E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,
+    K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    first: Computation.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>) =
+    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
+        FactoryReturnsEntry.{h,u}<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+            linkedMachine(image,sites,allowed),A,B,P,first,before>
+
+private theorem witnessedFactoryEntry<E: Type,K: Type,spec: K -> CodeSpec.{max(h,u)},St: Type (max(h,u) + 1),m: Machine<Unit,K,spec,E,St>,
+    A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,
+    factory: Computation.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>,before: St>(
+    unique: atomicUnique(m),f: SpecifiedClosure.{u}<A,B,E,P>,after: St,
+    made: Returns<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>,factory,before,f,after>,
+    admitted: CallbackEntry<E,K,spec,St,m,A,B,{ x: A -> closureCall.{h,u,u}<E,A,B>(forgetClosure.{u}<A,B,E,P>(f),x) },P,after>):
+    FactoryReturnsEntry.{h,u}<E,K,spec,St,m,A,B,P,factory,before> by proof {
+    @intro(result) @intro(end) @intro(actual)
+    @exact({
+        val permit = { c: Cursor.{max(h,u),max(h,u) + 1}<Unit,E,St,SpecifiedClosure.{u}<A,B,E,P>> -> True }
+        val post = { ex: Exit.{max(h,u)}<E,SpecifiedClosure.{u}<A,B,E,P>>,s: St ->
+            exitCondition.{max(h,u),max(h,u) + 1}<E,SpecifiedClosure.{u}<A,B,E,P>,St>(
+                { cb: SpecifiedClosure.{u}<A,B,E,P>,t: St -> CallbackEntry<E,K,spec,St,m,A,B,
+                    { x: A -> closureCall.{h,u,u}<E,A,B>(forgetClosure.{u}<A,B,E,P>(cb),x) },P,t> },
+                { e: E,t: St -> False },ex,s) }
+        val witness = Completed<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>,factory,before>(
+            Exit.ok.{max(h,u)}<E,SpecifiedClosure.{u}<A,B,E,P>>(f),after,made)
+        witnessedWp<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>,factory,before,permit,post>(
+            unique,witness,admitted,{ _,_ -> True.intro }).left.right(Exit.ok.{max(h,u)}<E,SpecifiedClosure.{u}<A,B,E,P>>(result),end,actual)
+    })
+}
+
+public theorem sourceFactoryEntry<E: Type,A: Type u,B: A -> Type u,Img: Type,image: Img -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<Img>,code: PublishedCode.{max(h,u)}<Unit,E>,P: (x: A) -> B(x) -> Prop,
+    K: Type,spec: K -> CodeSpec.{max(h,u)},St: Type (max(h,u) + 1),m: Machine<Unit,K,spec,E,St>>(
+    slot: Nat,binding: CodeBinding<Unit,E,Img,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),law: LinkedValueLaw<E,code,env,
+        transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },Signature.{max(h,u)}(A,B),
+            code.shape.sig(env),eqSym(code.shape.sig(env),Signature.{max(h,u)}(A,B),same),P)>,
+    unique: atomicUnique(m),before: St,issued: Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,after: St,
+    step: m.atomic(Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,transport({ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<Unit,Fn<Unit,sig.Arg,sig.Ret>> },
+        code.shape.sig(env),Signature.{max(h,u)}(A,B),same,linkedCreation.{max(h,u)}<Unit,E,Img,image,sites,code>(slot,binding,env)),before,issued,after),
+    checked: CallbackEntry<E,K,spec,St,m,A,B,{ x: A -> Computation.invoke.{max(h,u)}<Unit,E,A,B>(issued,x) },P,after>):
+    FactoryReturnsEntry.{h,u}<E,K,spec,St,m,A,B,P,specifiedFactory.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same,P,law),before> by proof {
+    @exact({
+        val make = specifiedFactory.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same,P,law)
+        val goal = FactoryReturnsEntry.{h,u}<E,K,spec,St,m,A,B,P,make,before>
+        val linked = receiveLinkedClosure.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same)
+        val request = transport({ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<Unit,Fn<Unit,sig.Arg,sig.Ret>> },
+            code.shape.sig(env),Signature.{max(h,u)}(A,B),same,linkedCreation.{max(h,u)}<Unit,E,Img,image,sites,code>(slot,binding,env))
+        observeSpecifiedFactory.{h,u}<E,A,B,Img,image,sites,code,P,goal>(slot,binding,env,same,law,{ mark,markShape,forgotten ->
+            observeLinkedClosure.{h,u}<E,A,B,Img,image,sites,code,goal>(slot,binding,env,same,{ wrap,wrapShape,native -> {
+                val receivedHandle = wrap(issued)
+                val f = mark(receivedHandle)
+                val wrapped = { g: Fn.{0,max(h,u),max(h,u)}<Unit,A,B> -> Computation.done.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>(wrap(g)) }
+                val marked = { g: ClosureHandle.{u,u}<A,B,E> -> Computation.done.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>(mark(g)) }
+                val one = Computation.perform.{max(h,u)}<Unit,E,Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,ClosureHandle.{u,u}<A,B,E>>(request,wrapped)
+                val first = Runs.perform<Unit,K,spec,E,St,m,Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,ClosureHandle.{u,u}<A,B,E>>(request,wrapped,before,issued,after,
+                    Exit.ok.{max(h,u)}<E,ClosureHandle.{u,u}<A,B,E>>(receivedHandle),after,step,Runs.done<Unit,K,spec,E,St,m,ClosureHandle.{u,u}<A,B,E>>(receivedHandle,after))
+                val receive = transport({ p: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>> ->
+                    Returns<Unit,K,spec,E,St,m,ClosureHandle.{u,u}<A,B,E>,p,before,receivedHandle,after> },one,linked,eqSym(linked,one,wrapShape),first)
+                val sequence = Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,SpecifiedClosure.{u}<A,B,E,P>>(linked,marked)
+                val both = Runs.bindOk<Unit,K,spec,E,St,m,ClosureHandle.{u,u}<A,B,E>,SpecifiedClosure.{u}<A,B,E,P>>(
+                    linked,marked,before,receivedHandle,after,Exit.ok.{max(h,u)}<E,SpecifiedClosure.{u}<A,B,E,P>>(f),after,receive,
+                    Runs.done<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>>(f,after))
+                val creation = transport({ p: Computation.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>> ->
+                    Returns<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>,p,before,f,after> },sequence,make,eqSym(make,sequence,markShape),both)
+                witnessedFactoryEntry.{h,u}<E,K,spec,St,m,A,B,P,make,before>(unique,f,after,creation,{ later,growth,x -> {
+                    val source = closureCall.{h,u,u}<E,A,B>(forgetClosure.{u}<A,B,E,P>(f),x)
+                    val op = Computation.invoke.{max(h,u)}<Unit,E,A,B>(issued,x)
+                    val observe = { g: ClosureHandle.{u,u}<A,B,E> -> closureCall.{h,u,u}<E,A,B>(g,x) }
+                    val call = eqTrans(source,observe(receivedHandle),op,congrArg(observe,forgetClosure.{u}<A,B,E,P>(f),receivedHandle,forgotten(receivedHandle)),native(issued,x))
+                    transport({ p: Computation.{max(h,u)}<Unit,E,B(x)> -> SelectedNormalEntry<E,K,spec,St,m,B(x),p,later,P(x)> },
+                        op,source,eqSym(source,op,call),checked(later,growth,x))
+                } })
+            } })
+        })
+    })
+}
+
+// Only successful factory evaluations enter this rule. Their trace supplies
+// the allocation reply and its exact state, including for restricted machines.
+private theorem factoryEntryFromReplies<E: Type,A: Type u,B: A -> Type u,Img: Type,image: Img -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<Img>,code: PublishedCode.{max(h,u)}<Unit,E>,P: (x: A) -> B(x) -> Prop,
+    K: Type,spec: K -> CodeSpec.{max(h,u)},St: Type (max(h,u) + 1),m: Machine<Unit,K,spec,E,St>>(
+    slot: Nat,binding: CodeBinding<Unit,E,Img,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),law: LinkedValueLaw<E,code,env,
+        transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },Signature.{max(h,u)}(A,B),
+            code.shape.sig(env),eqSym(code.shape.sig(env),Signature.{max(h,u)}(A,B),same),P)>,
+    unique: atomicUnique(m),before: St,
+    nativeEntry: (reply: Fn.{0,max(h,u),max(h,u)}<Unit,A,B>) -> (at: St) -> m.atomic(Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,
+        transport({ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<Unit,Fn<Unit,sig.Arg,sig.Ret>> },code.shape.sig(env),Signature.{max(h,u)}(A,B),same,
+            linkedCreation.{max(h,u)}<Unit,E,Img,image,sites,code>(slot,binding,env)),before,reply,at) ->
+        CallbackEntry<E,K,spec,St,m,A,B,{ x: A -> Computation.invoke.{max(h,u)}<Unit,E,A,B>(reply,x) },P,at>):
+    FactoryReturnsEntry.{h,u}<E,K,spec,St,m,A,B,P,specifiedFactory.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same,P,law),before> by proof {
+    @intro(f) @intro(after) @intro(actual)
+    @exact({
+        val make = specifiedFactory.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same,P,law)
+        val linked = receiveLinkedClosure.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same)
+        val goal = CallbackEntry<E,K,spec,St,m,A,B,{ x: A -> closureCall.{h,u,u}<E,A,B>(forgetClosure.{u}<A,B,E,P>(f),x) },P,after>
+        val request = transport({ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<Unit,Fn<Unit,sig.Arg,sig.Ret>> },
+            code.shape.sig(env),Signature.{max(h,u)}(A,B),same,linkedCreation.{max(h,u)}<Unit,E,Img,image,sites,code>(slot,binding,env))
+        observeSpecifiedFactory.{h,u}<E,A,B,Img,image,sites,code,P,goal>(slot,binding,env,same,law,{ mark,markShape,forgotten ->
+            observeLinkedClosure.{h,u}<E,A,B,Img,image,sites,code,goal>(slot,binding,env,same,{ wrap,wrapShape,native -> {
+                val marked = { g: ClosureHandle.{u,u}<A,B,E> -> Computation.done.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>(mark(g)) }
+                val seq = Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,SpecifiedClosure.{u}<A,B,E,P>>(linked,marked)
+                val full = transport({ p: Computation.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>> ->
+                    Returns<Unit,K,spec,E,St,m,SpecifiedClosure.{u}<A,B,E,P>,p,before,f,after> },make,seq,markShape,actual)
+                observeBindFirst<Unit,K,spec,E,St,m,ClosureHandle.{u,u}<A,B,E>,SpecifiedClosure.{u}<A,B,E,P>,linked,marked,
+                    before,Exit.ok.{max(h,u)}<E,SpecifiedClosure.{u}<A,B,E,P>>(f),after,goal>(full,{ ex,end,first -> {
+                    val wrapped = { g: Fn.{0,max(h,u),max(h,u)}<Unit,A,B> -> Computation.done.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>(wrap(g)) }
+                    val one = Computation.perform.{max(h,u)}<Unit,E,Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,ClosureHandle.{u,u}<A,B,E>>(request,wrapped)
+                    val performed = transport({ p: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>> ->
+                        Runs<Unit,K,spec,E,St,m,ClosureHandle.{u,u}<A,B,E>,p,before,ex,end> },linked,one,wrapShape,first)
+                    observePerformReply<Unit,K,spec,E,St,m,Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,ClosureHandle.{u,u}<A,B,E>,request,wrapped,before,ex,end,goal>(
+                        performed,{ issued,at,step -> sourceFactoryEntry.{h,u}<E,A,B,Img,image,sites,code,P,K,spec,St,m>(
+                            slot,binding,env,same,law,unique,before,issued,at,step,nativeEntry(issued,at,step))(f,after,actual) })
+                } })
+            } })
+        })
+    })
+}
+
+private ghost fun <E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),X: Type h> atomAt(
+    m: Machine<Unit,K,spec,E,St>,op: HeapOp.{h}<Unit,X>,before: St,reply: X,after: St): Prop #transparent =
+    m.atomic(X,op,before,reply,after)
+
+private type NativeIssueAt(E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    sig: Signature.{h},op: HeapOp.{h}<Unit,Fn<Unit,sig.Arg,sig.Ret>>,P: (x: sig.Arg) -> sig.Ret(x) -> Prop,before: St) =
+    (f: Fn<Unit,sig.Arg,sig.Ret>) -> (at: St) -> atomAt<E,K,spec,St,Fn<Unit,sig.Arg,sig.Ret>>(m,op,before,f,at) ->
+        CallbackEntry<E,K,spec,St,m,sig.Arg,sig.Ret,{ x: sig.Arg -> Computation.invoke.{h}<Unit,E,sig.Arg,sig.Ret>(f,x) },P,at>
+
+private theorem transportIssueAt<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,before: St>(
+    from: Signature.{h},to: Signature.{h},same: from == to): (op: HeapOp.{h}<Unit,Fn<Unit,from.Arg,from.Ret>>) ->
+    (P: (x: to.Arg) -> to.Ret(x) -> Prop) -> NativeIssueAt<E,K,spec,St,m,from,op,
+        transport({ sig: Signature.{h} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },to,from,eqSym(from,to,same),P),before> ->
+    NativeIssueAt<E,K,spec,St,m,to,transport({ sig: Signature.{h} -> HeapOp.{h}<Unit,Fn<Unit,sig.Arg,sig.Ret>> },
+        from,to,same,op),P,before> by proof {
+    when (same) { case Eq.refl(shape) => { @intro(op) @intro(P) @intro(holds) @exact(holds) } }
+}
+
+private theorem issueAtResolvedKey<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop>(
+    key: K,slot: Nat,selected: sites(slot) == Option.some<K>(key),env: image(key).shape.Env,
+    P: (x: image(key).shape.sig(env).Arg) -> image(key).shape.sig(env).Ret(x) -> Prop,
+    law: LinkedValueLaw<E,image(key),env,P>,before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>):
+    NativeIssueAt<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        image(key).shape.sig(env),HeapOp.create.{h}<Unit,image(key).shape.Env,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(slot,env),
+        P,before> by proof {
+    @intro(f) @intro(at) @intro(actual)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val m = linkedMachine(image,sites,allowed)
+        val row = ClosureEntry<K,spec>(key,env)
+        val shape = image(key).shape.sig(env)
+        val issued = freshFn(before.table,row)
+        val expected = LiveState<Unit,K,spec>(extendRegistry(before.table,row),before.heap)
+        val seen = createdInstance<Unit,K,spec,sites,allowed>(key,slot,selected,env,before,f,at,actual)
+        val accepted = { g: Fn<Unit,shape.Arg,shape.Ret>,s: LiveState<Unit,K,spec> ->
+            CallbackEntry<E,K,spec,LiveState<Unit,K,spec>,m,shape.Arg,shape.Ret,
+                { x: shape.Arg -> Computation.invoke.{h}<Unit,E,shape.Arg,shape.Ret>(g,x) },P,s> }
+        val original = issuedCallbackEntry<E,K,image,sites,allowed>(key,env,P,law,before)
+        val reached = transport({ s: LiveState<Unit,K,spec> -> accepted(issued,s) },
+            expected,at,eqSym(at,expected,seen.right),original)
+        transport.{h + 1,0}({ g: Fn<Unit,shape.Arg,shape.Ret> -> accepted(g,at) },issued,f,eqSym.{h + 1}(f,issued,seen.left),reached)
+    })
+}
+
+public theorem sourceIssuedEntry<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    code: PublishedCode.{max(h,u)}<Unit,E>,P: (x: A) -> B(x) -> Prop>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>):
+    (env: code.shape.Env) -> (same: code.shape.sig(env) == Signature.{max(h,u)}(A,B)) ->
+    (law: LinkedValueLaw<E,code,env,transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },Signature.{max(h,u)}(A,B),
+        code.shape.sig(env),eqSym(code.shape.sig(env),Signature.{max(h,u)}(A,B),same),P)>) ->
+    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
+        FactoryReturnsEntry.{h,u}<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+            A,B,P,specifiedFactory.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,P,law),before> by proof {
+    when (binding) {
+        case CodeBinding.resolved(key,index,selected) => {
+            @intro(env) @intro(same) @intro(law) @intro(before)
+            @exact({
+                val spec = linkedSpec<Unit,E,K>(image)
+                val m = linkedMachine(image,sites,allowed)
+                val shape = image(key).shape.sig(env)
+                val sourceP = transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },
+                    Signature.{max(h,u)}(A,B),shape,eqSym(shape,Signature.{max(h,u)}(A,B),same),P)
+                val bound = CodeBinding.resolved<Unit,E,K,image,sites>(key,index,selected)
+                val request = linkedCreation.{max(h,u)}<Unit,E,K,image,sites,image(key)>(index,bound,env)
+                val native = issueAtResolvedKey<E,K,image,sites,allowed>(key,index,selected,env,sourceP,law,before)
+                factoryEntryFromReplies.{h,u}<E,A,B,K,image,sites,image(key),P,K,spec,LiveState<Unit,K,spec>,m>(index,bound,env,same,law,
+                    liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),before,
+                    transportIssueAt<E,K,spec,LiveState<Unit,K,spec>,m,before>(shape,Signature.{max(h,u)}(A,B),same)(request,P,native))
+            })
+        }
+    }
+}

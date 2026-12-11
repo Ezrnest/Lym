@@ -1,0 +1,330 @@
+package partitionhistory
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.collections.listAppend
+import lym.collections.array.*
+import lym.collections.array.index.indexEqOfValue
+import lym.logic.*
+import lym.logic.decidable.boolCasesWithEquation
+import lym.logic.decidable.dite
+import lym.logic.decidable.dif_pos
+import lym.math.nat.order.*
+import lym.math.nat.compare.natDecidableEq
+import sortbag.exchanged
+import sortbag.exchangedWithReplies
+import sortbag.outsideExchange
+
+// A missing slot contributes no item. At every physical scan index the finite
+// bounds witness recovers exactly the value of getIndexed on that array.
+private ghost fun <n: Size> slot(xs: Array<Nat,n>,k: Nat): Option<Nat> #transparent =
+    dite<Option<Nat>>(Lt<k,n.toNat>,natLeDecision(Succ(k),n.toNat),
+        { valid: Lt<k,n.toNat> -> Option.some<Nat>(xs.getIndexed(Index<n>(Size(k),valid))) },
+        { _: Not<Lt<k,n.toNat>> -> Option.none<Nat> })
+
+private theorem slotAt<n: Size>(xs: Array<Nat,n>,i: Index<n>): slot(xs,i.value.toNat) == Option.some<Nat>(xs.getIndexed(i)) by proof {
+    @exact(dif_pos(Lt<i.value.toNat,n.toNat>,natLeDecision(Succ(i.value.toNat),n.toNat),
+        { valid: Lt<i.value.toNat,n.toNat> -> Option.some<Nat>(xs.getIndexed(Index<n>(Size(i.value.toNat),valid))) },
+        { _: Not<Lt<i.value.toNat,n.toNat>> -> Option.none<Nat> },i.valid))
+}
+
+private ghost fun appendIf(take: Bool,prior: List<Nat>,x: Nat): List<Nat> #transparent = when (take) {
+    case true => listAppend(prior,[x])
+    case false => prior
+}
+
+private ghost fun push(prior: List<Nat>,item: Option<Nat>,keep: Nat -> Bool): List<Nat> #transparent = when (item) {
+    case Option.none => prior
+    case Option.some(x) => appendIf(keep(x),prior,x)
+}
+
+private ghost fun offer(inside: Bool,prior: List<Nat>,item: Option<Nat>,keep: Nat -> Bool): List<Nat> #transparent =
+    if (inside) push(prior,item,keep) else prior
+
+private theorem skipped(inside: Bool,prior: List<Nat>,item: Option<Nat>,keep: Nat -> Bool,below: inside == false):
+    offer(inside,prior,item,keep) == prior by proof { @rewrite(below) @exact(refl) }
+
+private ghost fun collect(end: Nat,lo: Nat,read: Nat -> Option<Nat>,keep: Nat -> Bool): List<Nat> #transparent = when (end) {
+    case Zero => []
+    case Succ(k) => offer(natLeBool(lo,k),collect(k,lo,read,keep),read(k),keep)
+}
+
+public ghost fun <n: Size> scanPrefix(xs: Array<Nat,n>,lo: Nat,end: Nat): List<Nat> #transparent =
+    collect(end,lo,{ k: Nat -> slot(xs,k) },{ _: Nat -> true })
+
+public ghost fun <n: Size> scanFilter(xs: Array<Nat,n>,lo: Nat,end: Nat,pivot: Nat): List<Nat> #transparent =
+    collect(end,lo,{ k: Nat -> slot(xs,k) },{ x: Nat -> natLeBool(x,pivot) })
+
+public type SameTail(n: Size,original: Array<Nat,n>,current: Array<Nat,n>,r: Nat,hi: Nat) =
+    (i: Index<n>) -> natLe(r,i.value.toNat) -> Lt<i.value.toNat,hi> -> current.getIndexed(i) == original.getIndexed(i)
+
+public type AcceptedScan(n: Size,original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat,accepted: List<Nat>) =
+    And<scanPrefix(current,lo,w) == accepted,And<accepted == scanFilter(original,lo,r,pivot),SameTail(n,original,current,r,hi)>>
+
+public theorem acceptedCurrent<n: Size>(original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat,accepted: List<Nat>,
+    history: AcceptedScan(n,original,current,lo,hi,w,r,pivot,accepted)): scanPrefix(current,lo,w) == accepted by proof { @exact(history.left) }
+
+public theorem acceptedOriginal<n: Size>(original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat,accepted: List<Nat>,
+    history: AcceptedScan(n,original,current,lo,hi,w,r,pivot,accepted)): accepted == scanFilter(original,lo,r,pivot) by proof { @exact(history.right.left) }
+
+public theorem acceptedContents<n: Size>(original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat,accepted: List<Nat>,
+    history: AcceptedScan(n,original,current,lo,hi,w,r,pivot,accepted)): scanPrefix(current,lo,w) == scanFilter(original,lo,r,pivot) by proof {
+    @exact(eqTrans(scanPrefix(current,lo,w),accepted,scanFilter(original,lo,r,pivot),history.left,history.right.left))
+}
+
+private theorem beforeFalse(lo: Nat,k: Nat,strict: Lt<k,lo>): natLeBool(lo,k) == false by proof {
+    @exact(boolCasesWithEquation<natLeBool(lo,k) == false>(natLeBool(lo,k),
+        { yes: natLeBool(lo,k) == true -> falseElim<natLeBool(lo,k) == false>(
+            natLeSuccIrreflexive(k)(natLeTransitive(Succ(k))(lo,k,strict,natLeBoolTrue(lo,k,yes)))) },
+        { no: natLeBool(lo,k) == false -> no }))
+}
+
+private theorem emptyUntil(end: Nat): (lo: Nat) -> (read: Nat -> Option<Nat>) -> (keep: Nat -> Bool) -> natLe(end,lo) ->
+    collect(end,lo,read,keep) == List.nil<Nat> by proof {
+    @induct(end) {
+        case Zero => { @intro(lo) @intro(read) @intro(keep) @intro(lower) @exact(refl) }
+        case Succ(k) with ih => {
+            @intro(lo) @intro(read) @intro(keep) @intro(lower)
+            @exact(eqTrans(collect(Succ(k),lo,read,keep),collect(k,lo,read,keep),List.nil<Nat>,
+                skipped(natLeBool(lo,k),collect(k,lo,read,keep),read(k),keep,beforeFalse(lo,k,lower)),
+                ih(lo,read,keep,natLeOfSucc(k)(lo,lower))))
+        }
+    }
+}
+
+public theorem startAccepted<n: Size>(xs: Array<Nat,n>,lo: Nat,hi: Nat,pivot: Nat):
+    AcceptedScan(n,xs,xs,lo,hi,lo,lo,pivot,List.nil<Nat>) by proof {
+    @exact(And(emptyUntil(lo)(lo,{ k: Nat -> slot(xs,k) },{ _: Nat -> true },natLeReflexive(lo)),
+        And(eqSym(scanFilter(xs,lo,lo,pivot),List.nil<Nat>,emptyUntil(lo)(lo,{ k: Nat -> slot(xs,k) },{ x: Nat -> natLeBool(x,pivot) },natLeReflexive(lo))),
+            { i,l,u -> eqRefl(xs.getIndexed(i)) })))
+}
+
+private theorem offerCongruent(inside: Bool,xs: List<Nat>,ys: List<Nat>,left: Option<Nat>,right: Option<Nat>,keep: Nat -> Bool,
+    earlier: xs == ys,here: left == right): offer(inside,xs,left,keep) == offer(inside,ys,right,keep) by proof {
+    @rewrite(earlier) @rewrite(here) @exact(refl)
+}
+
+private theorem agreeUntil(end: Nat): (lo: Nat) -> (f: Nat -> Option<Nat>) -> (g: Nat -> Option<Nat>) -> (keep: Nat -> Bool) ->
+    ((k: Nat) -> Lt<k,end> -> f(k) == g(k)) -> collect(end,lo,f,keep) == collect(end,lo,g,keep) by proof {
+    @induct(end) {
+        case Zero => { @intro(lo) @intro(f) @intro(g) @intro(keep) @intro(same) @exact(refl) }
+        case Succ(k) with ih => {
+            @intro(lo) @intro(f) @intro(g) @intro(keep) @intro(same)
+            @exact(offerCongruent(natLeBool(lo,k),collect(k,lo,f,keep),collect(k,lo,g,keep),f(k),g(k),keep,
+                ih(lo,f,g,keep,{ j: Nat -> { valid: Lt<j,k> -> same(j,natLeStep(Succ(j))(k,valid)) } }),
+                same(k,natLeReflexive(Succ(k)))))
+        }
+    }
+}
+
+private theorem notSame(a: Nat,b: Nat,strict: Lt<a,b>): Not<b == a> by proof {
+    @intro(same) @exact(natLeSuccIrreflexive(a)(transport({ k: Nat -> Lt<a,k> },b,a,same,strict)))
+}
+
+private theorem exchangedPrefix<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,w: Index<n>,r: Index<n>,
+    order: natLe(w.value.toNat,r.value.toNat),swap: after == exchanged(before,w,r)):
+    scanPrefix(after,lo,w.value.toNat) == scanPrefix(before,lo,w.value.toNat) by proof {
+    @exact(agreeUntil(w.value.toNat)(lo,{ k: Nat -> slot(after,k) },{ k: Nat -> slot(before,k) },{ _: Nat -> true },
+        { k: Nat -> { prior: Lt<k,w.value.toNat> -> {
+            val i = Index<n>(Size(k),natLeTransitive(Succ(k))(w.value.toNat,n.toNat,prior,natLeOfSucc(w.value.toNat)(n.toNat,w.valid)))
+            val same = outsideExchange(before,after,w,r,i,notSame(k,w.value.toNat,prior),
+                notSame(k,r.value.toNat,natLeTransitive(Succ(k))(w.value.toNat,r.value.toNat,prior,order)),swap)
+            eqTrans(slot(after,k),Option.some<Nat>(after.getIndexed(i)),slot(before,k),slotAt(after,i),
+                eqTrans(Option.some<Nat>(after.getIndexed(i)),Option.some<Nat>(before.getIndexed(i)),slot(before,k),
+                    congrArg({ x: Nat -> Option.some<Nat>(x) },after.getIndexed(i),before.getIndexed(i),same),
+                    eqSym(slot(before,k),Option.some<Nat>(before.getIndexed(i)),slotAt(before,i))))
+        } } } ))
+}
+
+private theorem movedToWrite<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,w: Index<n>,r: Index<n>,
+    swap: after == exchanged(before,w,r)): after.getIndexed(w) == before.getIndexed(r) by proof {
+    @rewrite(swap)
+    when (natDecidableEq(w.value.toNat,r.value.toNat)) {
+        case Decidable.isTrue(same) => {
+            @rewrite(indexEqOfValue<n>(w,r)(same))
+            @exact(getUpdatedSame(before.updatedIndexed(r,before.getIndexed(r)),r,before.getIndexed(r)))
+        }
+        case Decidable.isFalse(apart) => @exact({
+            val picked = before.getIndexed(r)
+            val displaced = before.getIndexed(w)
+            val middle = before.updatedIndexed(w,picked)
+            eqTrans(exchanged(before,w,r).getIndexed(w),middle.getIndexed(w),picked,
+                getUpdatedOther(middle,r,w,displaced,{ same: r.value.toNat == w.value.toNat -> apart(eqSym(r.value.toNat,w.value.toNat,same)) }),
+                getUpdatedSame(before,w,picked))
+        })
+    }
+}
+
+private theorem atItem(inside: Bool,prior: List<Nat>,item: Option<Nat>,x: Nat,keep: Nat -> Bool,
+    reached: inside == true,found: item == Option.some<Nat>(x)): offer(inside,prior,item,keep) == appendIf(keep(x),prior,x) by proof {
+    @exact(eqTrans(offer(inside,prior,item,keep),offer(true,prior,item,keep),appendIf(keep(x),prior,x),
+        congrArg({ flag: Bool -> offer(flag,prior,item,keep) },inside,true,reached),
+        offerCongruent(true,prior,prior,item,Option.some<Nat>(x),keep,eqRefl(prior),found)))
+}
+
+private theorem offered(inside: Bool,prior: List<Nat>,item: Option<Nat>,x: Nat,keep: Nat -> Bool,
+    reached: inside == true,found: item == Option.some<Nat>(x),take: keep(x) == true):
+    offer(inside,prior,item,keep) == listAppend(prior,[x]) by proof {
+    @exact(eqTrans(offer(inside,prior,item,keep),appendIf(keep(x),prior,x),listAppend(prior,[x]),
+        atItem(inside,prior,item,x,keep,reached,found),congrArg({ b: Bool -> appendIf(b,prior,x) },keep(x),true,take)))
+}
+
+private theorem omitted(inside: Bool,prior: List<Nat>,item: Option<Nat>,x: Nat,keep: Nat -> Bool,
+    reached: inside == true,found: item == Option.some<Nat>(x),skip: keep(x) == false):
+    offer(inside,prior,item,keep) == prior by proof {
+    @exact(eqTrans(offer(inside,prior,item,keep),appendIf(keep(x),prior,x),prior,
+        atItem(inside,prior,item,x,keep,reached,found),congrArg({ b: Bool -> appendIf(b,prior,x) },keep(x),false,skip)))
+}
+
+private theorem observedSlot<n: Size>(xs: Array<Nat,n>,i: Index<n>,x: Nat,read: xs.getIndexed(i) == x):
+    slot(xs,i.value.toNat) == Option.some<Nat>(x) by proof {
+    @exact(eqTrans(slot(xs,i.value.toNat),Option.some<Nat>(xs.getIndexed(i)),Option.some<Nat>(x),slotAt(xs,i),
+        congrArg({ y: Nat -> Option.some<Nat>(y) },xs.getIndexed(i),x,read)))
+}
+
+private theorem addSame(left: List<Nat>,right: List<Nat>,x: Nat,same: left == right): listAppend(left,[x]) == listAppend(right,[x]) by proof {
+    @exact(congrArg({ xs: List<Nat> -> listAppend(xs,[x]) },left,right,same))
+}
+
+public theorem rejectAccepted<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Index<n>,pivot: Nat,
+    accepted: List<Nat>,x: Nat,low: natLe(lo,r.value.toNat),high: Lt<r.value.toNat,hi>,
+    history: AcceptedScan(n,original,before,lo,hi,w,r.value.toNat,pivot,accepted),
+    read: before.getIndexed(r) == x,skip: natLeBool(x,pivot) == false):
+    AcceptedScan(n,original,before,lo,hi,w,Succ(r.value.toNat),pivot,accepted) by proof {
+    @exact({
+        val originalRead = eqTrans(original.getIndexed(r),before.getIndexed(r),x,
+            eqSym(before.getIndexed(r),original.getIndexed(r),history.right.right(r,natLeReflexive(r.value.toNat),high)),read)
+        val prev = scanFilter(original,lo,r.value.toNat,pivot)
+        val next = scanFilter(original,lo,Succ(r.value.toNat),pivot)
+        val unchanged = omitted(natLeBool(lo,r.value.toNat),prev,slot(original,r.value.toNat),x,{ y: Nat -> natLeBool(y,pivot) },
+            natLeBoolComplete(lo)(r.value.toNat,low),observedSlot(original,r,x,originalRead),skip)
+        And(history.left,And(eqTrans(accepted,prev,next,history.right.left,eqSym(next,prev,unchanged)),
+            { i,l,u -> history.right.right(i,natLeOfSucc(r.value.toNat)(i.value.toNat,l),u) }))
+    })
+}
+
+private theorem differentBelow(a: Nat,b: Nat,strict: Lt<a,b>): Not<a == b> by proof {
+    @intro(same) @exact(notSame(a,b,strict)(eqSym(a,b,same)))
+}
+
+private theorem remainingAfter<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,after: Array<Nat,n>,
+    w: Index<n>,r: Index<n>,hi: Nat,order: natLe(w.value.toNat,r.value.toNat),swap: after == exchanged(before,w,r),
+    previous: SameTail(n,original,before,r.value.toNat,hi)): SameTail(n,original,after,Succ(r.value.toNat),hi) by proof {
+    @intro(i) @intro(later) @intro(high)
+    @exact(eqTrans(after.getIndexed(i),before.getIndexed(i),original.getIndexed(i),
+        outsideExchange(before,after,w,r,i,
+            differentBelow(w.value.toNat,i.value.toNat,natLeTransitive(Succ(w.value.toNat))(Succ(r.value.toNat),i.value.toNat,order,later)),
+            differentBelow(r.value.toNat,i.value.toNat,later),swap),
+        previous(i,natLeOfSucc(r.value.toNat)(i.value.toNat,later),high)))
+}
+
+// The last write is allowed to be at the same index as the first one.
+public theorem acceptAccepted<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,w: Index<n>,r: Index<n>,
+    pivot: Nat,accepted: List<Nat>,first: Nat,second: Nat,lowW: natLe(lo,w.value.toNat),orderWR: natLe(w.value.toNat,r.value.toNat),
+    highR: Lt<r.value.toNat,hi>,history: AcceptedScan(n,original,before,lo,hi,w.value.toNat,r.value.toNat,pivot,accepted),
+    firstRead: before.getIndexed(w) == first,secondRead: before.getIndexed(r) == second,take: natLeBool(second,pivot) == true):
+    AcceptedScan(n,original,before.updatedIndexed(w,second).updatedIndexed(r,first),lo,hi,Succ(w.value.toNat),Succ(r.value.toNat),
+        pivot,listAppend(accepted,[second])) by proof {
+    @exact({
+        val after = before.updatedIndexed(w,second).updatedIndexed(r,first)
+        val swap = exchangedWithReplies(before,w,r,first,second,eqSym(before.getIndexed(w),first,firstRead),eqSym(before.getIndexed(r),second,secondRead))
+        val moved = eqTrans(after.getIndexed(w),before.getIndexed(r),second,movedToWrite(before,after,w,r,swap),secondRead)
+        val oldSlot = eqTrans(original.getIndexed(r),before.getIndexed(r),second,
+            eqSym(before.getIndexed(r),original.getIndexed(r),history.right.right(r,natLeReflexive(r.value.toNat),highR)),secondRead)
+        val earlier = eqTrans(scanPrefix(after,lo,w.value.toNat),scanPrefix(before,lo,w.value.toNat),accepted,
+            exchangedPrefix(before,after,lo,w,r,orderWR,swap),history.left)
+        val prefix = scanPrefix(after,lo,w.value.toNat)
+        val next = scanPrefix(after,lo,Succ(w.value.toNat))
+        val left = offered(natLeBool(lo,w.value.toNat),prefix,slot(after,w.value.toNat),second,{ _: Nat -> true },
+            natLeBoolComplete(lo)(w.value.toNat,lowW),observedSlot(after,w,second,moved),eqRefl(true))
+        val filtered = scanFilter(original,lo,r.value.toNat,pivot)
+        val extended = scanFilter(original,lo,Succ(r.value.toNat),pivot)
+        val right = offered(natLeBool(lo,r.value.toNat),filtered,slot(original,r.value.toNat),second,{ x: Nat -> natLeBool(x,pivot) },
+            natLeBoolComplete(lo)(r.value.toNat,natLeTransitive(lo)(w.value.toNat,r.value.toNat,lowW,orderWR)),
+            observedSlot(original,r,second,oldSlot),take)
+        val appended = listAppend(accepted,[second])
+        And(eqTrans(next,listAppend(prefix,[second]),appended,left,addSame(prefix,accepted,second,earlier)),
+            And(eqTrans(appended,listAppend(filtered,[second]),extended,addSame(accepted,filtered,second,history.right.left),
+                eqSym(extended,listAppend(filtered,[second]),right)),
+                remainingAfter(original,before,after,w,r,hi,orderWR,swap,history.right.right)))
+    })
+}
+
+public type AcceptedPivot(n: Size,original: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,p: Index<n>,last: Index<n>,pivot: Nat,accepted: List<Nat>) =
+    And<scanPrefix(after,lo,p.value.toNat) == accepted,And<accepted == scanFilter(original,lo,last.value.toNat,pivot),after.getIndexed(p) == pivot>>
+
+public theorem finishAccepted<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,w: Index<n>,last: Index<n>,
+    pivot: Nat,accepted: List<Nat>,first: Nat,second: Nat,order: natLe(w.value.toNat,last.value.toNat),atEnd: Succ(last.value.toNat) == hi,
+    history: AcceptedScan(n,original,before,lo,hi,w.value.toNat,last.value.toNat,pivot,accepted),
+    firstRead: before.getIndexed(w) == first,secondRead: before.getIndexed(last) == second,originalPivot: original.getIndexed(last) == pivot):
+    AcceptedPivot(n,original,before.updatedIndexed(w,second).updatedIndexed(last,first),lo,w,last,pivot,accepted) by proof {
+    @exact({
+        val after = before.updatedIndexed(w,second).updatedIndexed(last,first)
+        val swap = exchangedWithReplies(before,w,last,first,second,eqSym(before.getIndexed(w),first,firstRead),eqSym(before.getIndexed(last),second,secondRead))
+        val high = transport({ k: Nat -> Lt<last.value.toNat,k> },Succ(last.value.toNat),hi,atEnd,natLeReflexive(Succ(last.value.toNat)))
+        val saved = history.right.right(last,natLeReflexive(last.value.toNat),high)
+        And(eqTrans(scanPrefix(after,lo,w.value.toNat),scanPrefix(before,lo,w.value.toNat),accepted,exchangedPrefix(before,after,lo,w,last,order,swap),history.left),
+            And(history.right.left,eqTrans(after.getIndexed(w),before.getIndexed(last),pivot,movedToWrite(before,after,w,last,swap),
+                eqTrans(before.getIndexed(last),original.getIndexed(last),pivot,saved,originalPivot))))
+    })
+}
+
+public type FilteredScan(n: Size,original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat) =
+    AcceptedScan(n,original,current,lo,hi,w,r,pivot,scanFilter(original,lo,r,pivot))
+
+public theorem startFiltered<n: Size>(xs: Array<Nat,n>,lo: Nat,hi: Nat,pivot: Nat): FilteredScan(n,xs,xs,lo,hi,lo,lo,pivot) by proof {
+    @exact({
+        val start = startAccepted(xs,lo,hi,pivot)
+        transport({ ys: List<Nat> -> AcceptedScan(n,xs,xs,lo,hi,lo,lo,pivot,ys) },List.nil<Nat>,scanFilter(xs,lo,lo,pivot),start.right.left,start)
+    })
+}
+
+public theorem acceptedAppended<n: Size>(original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,
+    valid: Lt<r,n.toNat>,pivot: Nat,accepted: List<Nat>,x: Nat,low: natLe(lo,r),high: Lt<r,hi>,
+    history: AcceptedScan(n,original,current,lo,hi,w,r,pivot,accepted),read: current.getIndexed(Index<n>(Size(r),valid)) == x,
+    take: natLeBool(x,pivot) == true): listAppend(accepted,[x]) == scanFilter(original,lo,Succ(r),pivot) by proof {
+    @exact({
+        val i = Index<n>(Size(r),valid)
+        val old = eqTrans(original.getIndexed(i),current.getIndexed(i),x,
+            eqSym(current.getIndexed(i),original.getIndexed(i),history.right.right(i,natLeReflexive(r),high)),read)
+        val prev = scanFilter(original,lo,r,pivot)
+        val next = scanFilter(original,lo,Succ(r),pivot)
+        val added = offered(natLeBool(lo,r),prev,slot(original,r),x,{ y: Nat -> natLeBool(y,pivot) },
+            natLeBoolComplete(lo)(r,low),observedSlot(original,i,x,old),take)
+        eqTrans(listAppend(accepted,[x]),listAppend(prev,[x]),next,addSame(accepted,prev,x,history.right.left),
+            eqSym(next,listAppend(prev,[x]),added))
+    })
+}
+
+public theorem rejectedUnchanged<n: Size>(original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,
+    valid: Lt<r,n.toNat>,pivot: Nat,accepted: List<Nat>,x: Nat,low: natLe(lo,r),high: Lt<r,hi>,
+    history: AcceptedScan(n,original,current,lo,hi,w,r,pivot,accepted),read: current.getIndexed(Index<n>(Size(r),valid)) == x,
+    skip: natLeBool(x,pivot) == false): accepted == scanFilter(original,lo,Succ(r),pivot) by proof {
+    @exact(rejectAccepted(original,current,lo,hi,w,Index<n>(Size(r),valid),pivot,accepted,x,low,high,history,read,skip).right.left)
+}
+
+public theorem acceptedFiltered<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,w: Index<n>,r: Index<n>,
+    pivot: Nat,first: Nat,second: Nat,low: natLe(lo,w.value.toNat),order: natLe(w.value.toNat,r.value.toNat),high: Lt<r.value.toNat,hi>,
+    history: FilteredScan(n,original,before,lo,hi,w.value.toNat,r.value.toNat,pivot),
+    leftRead: before.getIndexed(w) == first,rightRead: before.getIndexed(r) == second,take: natLeBool(second,pivot) == true):
+    FilteredScan(n,original,before.updatedIndexed(w,second).updatedIndexed(r,first),lo,hi,Succ(w.value.toNat),Succ(r.value.toNat),pivot) by proof {
+    @exact({
+        val after = before.updatedIndexed(w,second).updatedIndexed(r,first)
+        val prior = scanFilter(original,lo,r.value.toNat,pivot)
+        val moved = acceptAccepted(original,before,lo,hi,w,r,pivot,prior,first,second,low,order,high,history,leftRead,rightRead,take)
+        transport({ ys: List<Nat> -> AcceptedScan(n,original,after,lo,hi,Succ(w.value.toNat),Succ(r.value.toNat),pivot,ys) },
+            listAppend(prior,[second]),scanFilter(original,lo,Succ(r.value.toNat),pivot),moved.right.left,moved)
+    })
+}
+
+public theorem rejectedFiltered<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,valid: Lt<r,n.toNat>,
+    pivot: Nat,x: Nat,low: natLe(lo,r),high: Lt<r,hi>,history: FilteredScan(n,original,before,lo,hi,w,r,pivot),
+    read: before.getIndexed(Index<n>(Size(r),valid)) == x,skip: natLeBool(x,pivot) == false):
+    FilteredScan(n,original,before,lo,hi,w,Succ(r),pivot) by proof {
+    @exact({
+        val prev = scanFilter(original,lo,r,pivot)
+        val next = rejectAccepted(original,before,lo,hi,w,Index<n>(Size(r),valid),pivot,prev,x,low,high,history,read,skip)
+        transport({ ys: List<Nat> -> AcceptedScan(n,original,before,lo,hi,w,Succ(r),pivot,ys) },prev,scanFilter(original,lo,Succ(r),pivot),next.right.left,next)
+    })
+}

@@ -1,0 +1,20 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.linking.*
+
+universe h
+
+public ghost fun <S: Type,E: Type,A: Type h> entryCursor(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
+    Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> #transparent =
+    start(entryProgram(entry,before),before)
+
+public type EntryPrefix(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>,
+    length: Nat,after: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>) =
+    Prefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryCursor(entry,before),length,after>
+
+public type EntryEvery(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>) =
+    AtEveryPrefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,c,P>

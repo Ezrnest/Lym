@@ -1,0 +1,25 @@
+package client
+
+import model.*
+import lym.math.nat.order.*
+
+public class Stop(): RuntimeException("stop")
+
+public fun main(rounds: Nat, stop: Bool, fail: Bool): Pair<Nat, Pair<Nat, Nat>> {
+    val selected = Cell(9)
+    val untouched = Cell(5)
+    val head = Head(selected)
+    val error = Stop()
+    return try {
+        var remaining = rounds
+        var next = prior(remaining)
+        while (natLe(Nat.Succ(next), remaining)) #decreases { remaining } {
+            child(head, remaining)
+            remaining = next
+            next = prior(remaining)
+            if (fail) { throw error }
+            else { if (stop) { break } }
+        }
+        (remaining, (selected.value, untouched.value))
+    } catch { case caught: Stop => (rounds, (selected.value, untouched.value)) }
+}

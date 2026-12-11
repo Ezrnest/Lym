@@ -1,0 +1,102 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Not
+import lym.math.nat.plus
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
+import lym.program.computation.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.nominalFieldView
+
+universe h
+
+public type NominalFieldUpdateAt(S: Type,P: Type h,before: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,
+    key: ObjectFieldKey,change: P -> P) = (old: P) ->
+    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,old) ->
+    nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,change(old))
+
+public type NominalSiblingFrame(S: Type,before: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,written: ObjectFieldKey) =
+    (P: Type h) -> (key: ObjectFieldKey) -> (saved: P) -> Not<key == written> ->
+    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,saved) ->
+    nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,saved)
+
+// The write and every framed field use the descriptor registered for the actual receiver.
+public theorem nominalWriteObservations<S: Type,P: Type h,b: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey,
+    actual: ObjectDescription.{h,h},change: P -> P>(
+    writer: NominalFieldAt<S,b,receiver,nominalFieldView<P>(key),key>,value: P,
+    computed: value == change(readNominalField(writer)),
+    named: RegisteredDescription<S,b,receiver,actual>,layout: SeparatedObjectFieldLayout<actual>):
+    And<NominalFieldUpdateAt<S,P,b,putNominalField(writer,value),receiver,key,change>,
+        NominalSiblingFrame<S,b,putNominalField(writer,value),receiver,key>> by proof {
+    @exact({
+        val view = nominalFieldView<P>(key)
+        val prior = readNominalField(writer)
+        val next = nominalFieldAfterWrite(writer,value,writer)
+        val read = HeapStep.readField<S,P>(b,receiver,key,writer)
+        And({ old,held -> {
+            val same = knownNominalFieldRead<S,P,b,receiver,key>(old,prior,b,held,read).left
+            val written = eqTrans(readNominalField(next),value,change(prior),readWrittenNominalField(writer,value),computed)
+            nominalFieldHoldsAt(next,change(old),eqTrans(readNominalField(next),change(prior),change(old),written,congrArg(change,prior,old,same)))
+        } },{ T,sibling,saved,apart,held ->
+            keepOwnedNominalField<S,b,receiver,actual,nominalFieldView<T>(sibling),sibling,view,key>(
+                writer,value,saved,held,named,layout,apart) })
+    })
+}
+
+public theorem composeNominalFieldUpdates<S: Type,P: Type h,before: Heap.{h}<S>,middle: Heap.{h}<S>,after: Heap.{h}<S>,
+    receiver: Nat,key: ObjectFieldKey,first: P -> P,second: P -> P>(
+    head: NominalFieldUpdateAt<S,P,before,middle,receiver,key,first>,tail: NominalFieldUpdateAt<S,P,middle,after,receiver,key,second>):
+    NominalFieldUpdateAt<S,P,before,after,receiver,key,{ old: P -> second(first(old)) }> by proof {
+    @intro(old) @intro(held)
+    @exact(tail(first(old),head(old,held)))
+}
+
+public theorem composeNominalSiblingFrames<S: Type,before: Heap.{h}<S>,middle: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey>(
+    head: NominalSiblingFrame<S,before,middle,receiver,key>,tail: NominalSiblingFrame<S,middle,after,receiver,key>):
+    NominalSiblingFrame<S,before,after,receiver,key> by proof {
+    @intro(P) @intro(sibling) @intro(saved) @intro(apart) @intro(held)
+    @exact(tail(P,sibling,saved,apart,head(P,sibling,saved,apart,held)))
+}
+
+public ghost fun <P: Type h> iterateFieldUpdate(change: P -> P,steps: Nat,old: P): P #transparent =
+    Nat.rec.{h + 1}({ _: Nat -> P -> P },{ value: P -> value },{ _,prior,value -> prior(change(value)) },steps)(old)
+
+public theorem iteratedSuccUpdates(steps: Nat):
+    (old: Nat) -> iterateFieldUpdate<Nat>(Nat.Succ,steps,old) == plus(old,steps) by proof {
+    @induct(steps) {
+        case Nat.Zero => { @intro(old) @exact(eqSym(plus(old,Nat.Zero),old,plusZeroRight(old))) }
+        case Nat.Succ(n) with ih => {
+            @intro(old)
+            @exact(eqTrans(iterateFieldUpdate<Nat>(Nat.Succ,Nat.Succ(n),old),Nat.Succ(plus(old,n)),plus(old,Nat.Succ(n)),
+                ih(Nat.Succ(old)),eqSym(plus(old,Nat.Succ(n)),Nat.Succ(plus(old,n)),plusSuccRight(old,n))))
+        }
+    }
+}
+
+public theorem countedNominalField<S: Type,before: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey>(
+    n: Nat,old: Nat,held: nominalFieldHolds.{h}(before,receiver,nominalFieldView.{h}<Nat>(key),key,old),
+    observed: NominalFieldUpdateAt.{h}<S,Nat,before,after,receiver,key,{ value: Nat -> iterateFieldUpdate<Nat>(Nat.Succ,Nat.Succ(n),value) }>):
+    nominalFieldHolds.{h}(after,receiver,nominalFieldView.{h}<Nat>(key),key,Nat.Succ(plus(old,n))) by proof {
+    @exact({
+        val actual = iterateFieldUpdate<Nat>(Nat.Succ,Nat.Succ(n),old)
+        val expected = Nat.Succ(plus(old,n))
+        val exact = eqTrans(actual,plus(old,Nat.Succ(n)),expected,iteratedSuccUpdates(Nat.Succ(n))(old),plusSuccRight(old,n))
+        transport({ value: Nat -> nominalFieldHolds.{h}(after,receiver,nominalFieldView.{h}<Nat>(key),key,value) },
+            actual,expected,exact,observed(old,held))
+    })
+}
+
+public type MeasuredResultAt(R: Type h,index: Nat,value: R,expected: R) = value == expected
+
+public ghost fun <S: Type,E: Type,R: Type h,P: Type h,table: List<PublishedCode.{h}<S,E>>> measuredFieldCallPost(
+    receiver: Nat,key: ObjectFieldKey,index: Nat,change: P -> P,expected: R,before: EntryState.{h}<S,E,table>,
+    outcome: Exit<E,R>,after: EntryState.{h}<S,E,table>): Prop #transparent = when (outcome) {
+    case Exit.ok(value) => And<MeasuredResultAt<R,index,value,expected>,
+        And<NominalFieldUpdateAt<S,P,before.heap,after.heap,receiver,key,{ old: P -> iterateFieldUpdate<P>(change,Nat.Succ(index),old) }>,
+            NominalSiblingFrame<S,before.heap,after.heap,receiver,key>>>
+    case Exit.failed(_) => True
+}

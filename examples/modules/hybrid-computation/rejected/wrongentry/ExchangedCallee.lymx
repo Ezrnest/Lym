@@ -1,0 +1,13 @@
+package wrongentry
+
+import lym.program.semantics.*
+import hybridexample.Word
+import storedcall.*
+import lym.core.*
+
+// A proof for row 1 cannot certify a call to row 0, even at the same native signature.
+private theorem exchanged(n: Nat, initial: Nat):
+    Throws<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,call(0,n),
+        heap(initial),raisedDigit(),heap(19)> by proof {
+    @exact(secondCallThrows(n,initial))
+}

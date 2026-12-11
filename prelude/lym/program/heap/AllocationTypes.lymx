@@ -1,0 +1,58 @@
+package lym.program.heap
+
+import lym.collections.array.Array
+import lym.core.*
+
+universe u,v
+
+public inductive class StoreLens<Whole: Type u, Part: Type v>(
+    read: Whole -> Part,
+    write: Whole -> Part -> Whole,
+    readWritten: (whole: Whole) -> (part: Part) -> read(write(whole, part)) == part
+): Type max(u, v)
+
+// Match the original declaring class and field. Two views of an inherited
+// field carry the same key even when the enclosing allocation is different.
+public inductive class ObjectFieldKey(owner: String, field: String): Type
+
+// Projections are part of the allocation description. Their types and lenses
+// survive raising the heap universe, even when a product kept its own levels.
+public inductive class ObjectMemberProjection<Whole: Type u>(
+    Part: Type u, lens: StoreLens<Whole, Part>, key: Option<ObjectFieldKey>
+): Type (u + 1)
+
+public inductive class ObjectClassView(
+    name: String,
+    Metadata: Type u,
+    metadata: Metadata
+): Type (u + 1)
+
+public inductive class ObjectDescription: Type max(u + 1, v + 1) {
+    case intro(Stable: Type u, meta: Stable, Body: Stable -> Type v): ObjectDescription.{u, v}
+    case classified(Stable: Type u, meta: Stable, Body: Stable -> Type v,
+        views: List<ObjectClassView.{u}>): ObjectDescription.{u, v}
+    case fieldView(Stable: Type u, meta: Stable, Body: Stable -> Type v, ghost key: ObjectFieldKey): ObjectDescription.{u, v}
+    case partitioned(Stable: Type u, meta: Stable, Body: Stable -> Type v,
+        views: List<ObjectClassView.{u}>, ghost members: List<ObjectMemberProjection.{v}<Body(meta)>>): ObjectDescription.{u, v}
+    case indexed<Backing: Type v, Element: Type v, length: Size>(
+        ghost access: ObjectArrayBody<Backing,Element,length>): ObjectDescription.{u, v}
+}
+
+public ghost fun <P: Type u> nominalFieldView(key: ObjectFieldKey): ObjectDescription.{u,u} #transparent =
+    ObjectDescription.fieldView.{u,u}(Unit,Unit.unit,{ _: Unit -> P },key)
+
+public fun objectBody(entry: ObjectDescription.{u, v}): Type v #transparent = when (entry) {
+    case ObjectDescription.intro(_, meta, buildBody) => buildBody(meta)
+    case ObjectDescription.classified(_, meta, buildBody, _) => buildBody(meta)
+    case fieldView(_, meta, buildBody, _) => buildBody(meta)
+    case partitioned(_, meta, buildBody, _, _) => buildBody(meta)
+    case indexed(Backing, _, _, _) => Backing
+}
+
+public ghost fun <Element: Type u,length: Size> indexedArrayAccess():
+    ObjectArrayBody.{max(u,v)}<Array.{u}<Element,length>,Element,length> #transparent =
+    widenArrayBody.{u,v}<Array.{u}<Element,length>,Element,length>(objectArrayBody.{u}<Element,length>())
+
+public ghost fun <Element: Type u,length: Size> indexedArrayDescription():
+    ObjectDescription.{max(u,v),max(u,v)} #transparent =
+    ObjectDescription.indexed.{max(u,v),max(u,v)}<Array.{u}<Element,length>,Element,length>(indexedArrayAccess.{u,v}<Element,length>())

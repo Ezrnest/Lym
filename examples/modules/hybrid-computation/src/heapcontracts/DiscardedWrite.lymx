@@ -1,0 +1,77 @@
+package heapcontracts
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.heap.Store
+import lym.program.places.Projection
+import lym.program.places.rawProjection
+import lym.program.semantics.*
+
+private type Cells = Heap.{0}<Unit>
+private type Result(n: Nat) = Nat
+private fun shape(_: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Unit,{ _: Unit -> Signature.{0}(Nat,Result) })
+private ghost fun empty(): Cells #transparent = Heap.{0}<Unit>(RefWorld.{0,0}<Unit>([]),emptyAllocationOrigins.{0}(),Store.empty<Type,{ T: Type -> T }>)
+private ghost fun table(): Registry<Unit,Unit,shape> #transparent = Registry<Unit,Unit,shape>([])
+private fun sites(_: Nat): Option<Unit> #transparent = Option.none<Unit>
+private ghost fun bodies(key: Unit,env: shape(key).Env,x: shape(key).sig(env).Arg): Computation<Unit,Nothing,shape(key).sig(env).Ret(x)> #transparent =
+    Computation.done<Unit,Nothing,Nat>(x)
+
+// This interpretation computes the native reply from the actual input heap,
+// then discards the heap that the operation would have produced.
+private type Discard(X: Type,op: HeapOp<Unit,X>,before: Cells,reply: X,after: Cells) =
+    And<after == before,Exists<Cells,{ candidate: Cells -> HeapStep<Unit,X,op,before,reply,candidate> }>>
+
+private theorem effect(X: Type,op: HeapOp<Unit,X>,before: Cells,reply: X,after: Cells,did: Discard<X,op,before,reply,after>):
+    RegistryEffect<Unit,Unit,shape,sites,X,op,table(),reply,table()> by proof {
+    @destruct(did,And(stays,step))
+    @destruct(step,Exists(candidate,actual))
+    @exact(heapRegistryEffect(table(),sites,actual))
+}
+
+private ghost fun machine(): Machine<Unit,Unit,shape,Nothing,Cells> #transparent =
+    Machine<Unit,Unit,shape,Nothing,Cells>({ _ -> table() },bodies,Discard,sites,effect)
+
+private theorem discardedStepsAreUnique(): atomicUnique(machine()) by proof {
+    @intro(X) @intro(op) @intro(b) @intro(a) @intro(g) @intro(first) @intro(c) @intro(k) @intro(second)
+    @destruct(first,And(left,one))
+    @destruct(second,And(right,two))
+    @destruct(one,Exists(realLeft,didLeft))
+    @destruct(two,Exists(realRight,didRight))
+    @exact(And<a == c,g == k>(heapStepUnique(didLeft)(c,realRight,didRight).left,eqTrans(g,b,k,left,eqSym(k,b,right))))
+}
+
+private ghost fun reference(): Ref<Unit,Nat> #transparent = newestRef<Unit,Nat>(empty().world)
+private ghost fun path(): Projection<Nat,Nat> #transparent = Projection.whole<Nat>
+private ghost fun before(): Cells #transparent = allocateCell<Unit,Nat>(empty(),0)
+private ghost fun worker(env: Unit,n: Nat): Computation<Unit,Nothing,Nat> #transparent =
+    updateThenInspect<Unit,Nothing,Nat,Nat>(reference(),path(),n)
+public ghost fun published(): PublishedCode.{0}<Unit,Nothing> #transparent =
+    PublishedCode.{0}<Unit,Nothing>("heapcontracts.worker",0,shape(Unit.unit),worker)
+public fun expected(n: Nat,v: Nat): Prop #transparent = v == n
+
+private theorem returnsOld(): Returns<Unit,Unit,shape,Nothing,Cells,machine(),Nat,worker(Unit.unit,1),before(),Nat.Zero,before()> by proof {
+    @exact({
+        val b = before()
+        val r = reference()
+        val p = path()
+        val pos = newestPosition<Unit,Nat>(empty().world)
+        val written = putPart<Unit,Nat,Nat,b,r>(p,pos,1)
+        val write = HeapOp.update<Unit,Nat,Nat>(r,rawProjection(p),1)
+        val read = HeapOp.inspect<Unit,Nat,Nat>(r,rawProjection(p))
+        val update: Discard<Unit,write,b,Unit.unit,b> = And(eqRefl(b),Exists(written,HeapStep.update<Unit,Nat,Nat>(b,r,p,pos,1)))
+        val inspect: Discard<Nat,read,b,Nat.Zero,b> = And(eqRefl(b),Exists(b,HeapStep.inspect<Unit,Nat,Nat>(b,r,p,pos)))
+        projectedReplies<Unit,Unit,shape,Nothing,Cells,machine(),Nat,Nat>(r,p,1,b,b,0,b,update,inspect)
+    })
+}
+
+public theorem readBackOnLinkedMachines(): LinkedValueLaw<Nothing,published(),Unit.unit,expected> by proof {
+    @exact(linkedProjectedLaw<Nothing,published(),Unit.unit,expected>({ _: Nat -> Nat },{ _: Nat -> reference() },
+        { _: Nat -> path() },{ n: Nat -> n },{ n: Nat -> eqRefl(worker(Unit.unit,n)) },{ n: Nat -> eqRefl(n) }))
+}
+
+public theorem readBackNeedsHeapSemantics(law: NativeValueLaw<Nothing,published(),Unit.unit,expected>): False by proof {
+    @have(wrong,Nat.Zero == Nat.Succ(Nat.Zero)) { @exact(law(Nat.Succ(Nat.Zero),Unit,shape,Cells,machine(),before(),discardedStepsAreUnique())(Exit.ok<Nothing,Nat>(0),before(),returnsOld())) }
+    when (wrong) {}
+}

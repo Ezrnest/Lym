@@ -1,0 +1,8 @@
+package lym.core
+
+universe u, v
+
+public inductive class Result<A: Type u, E: Type v>: Type max(u, v) {
+    case ok(value: A): Result<A, E>
+    case err(error: E): Result<A, E>
+}

@@ -1,0 +1,36 @@
+package twoslots
+
+import lym.core.*
+import lym.collections.array.*
+import boundedslot.Setter
+import boundedslot.make
+
+public ref interface Seeded {
+    public fun initial(): Nat #total
+}
+public class Holder(var action: Setter, val seed: Nat) : Seeded {
+    public fun initial(): Nat #total = this.seed
+}
+public fun holderView(h: Holder): Seeded #total #transparent = h
+
+public fun applyBoth(h: Holder, left: MutableArray<Nat,3>, right: MutableArray<Nat,3>, i: Index<3>, j: Index<3>): Pair<Nat,Nat>
+    #requires static (apart: sameRef(holderView(h),left) == false)
+    #nothrow #reads {h.action,left[i],right[j]} #modifies {h.action,left[i],right[j]} {
+    h.action = make(left,h.initial())
+    val first = h.action
+    h.action = make(right,29)
+    val a = first(i)
+    val second = h.action
+    val b = second(j)
+    return Pair(a,b)
+}
+
+public fun run(): Pair<Nat,Nat> #nothrow {
+    val left = makeMutableArray<Nat>(3,3)
+    val right = makeMutableArray<Nat>(3,5)
+    val h = Holder(make(right,7),11)
+    val i: Index<3> = Index(0,True.intro)
+    val j: Index<3> = Index(2,True.intro)
+    if (sameRef(holderView(h),left)) { return Pair(0,0) }
+    return applyBoth(h,left,right,i,j)
+}

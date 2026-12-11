@@ -1,0 +1,177 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.plus
+import lym.math.nat.plusZeroRight
+import lym.math.nat.plusSuccRight
+
+private fun repeatWrite(g: Generator,n: Nat,c: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Unit,Word<n>>(HeapOp.write<Unit,Nat>(g.count,Succ(c)),{ _ -> readAndInvoke(g,n) })
+
+// The same typed capture and slot as the terminating generator. This body passes n unchanged.
+public fun repeatBody(recursive: Bool): (g: Capture(recursive)) -> (n: Nat) -> Action<Word<n>> #transparent = when (recursive) {
+    case true => { g: Generator,n: Nat -> Program.perform<Unit,Nat,Nat,Word<n>>(HeapOp.read<Unit,Nat>(g.count),
+        { c -> repeatWrite(g,n,c) }) }
+    case false => { unit: Unit,n: Nat -> worker(false,unit,n) }
+}
+public ghost fun repeatMachine(): Machine<Unit,Bool,definition,Nat,Heap.{0}<Unit>> #transparent =
+    heapMachine<Unit,Bool,definition,Nat>(table(),repeatBody)
+
+public ghost fun repeatCursor(n: Nat,count: Nat,spare: Nat): Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> #transparent =
+    start(generate(n),heap(count,spare,callback(1)))
+
+private inductive class Phase: Type {
+    case readSlot(count: Nat): Phase
+    case enter(count: Nat): Phase
+    case readCount(count: Nat): Phase
+    case writeCount(count: Nat): Phase
+}
+
+private fun tick(p: Phase): Phase #transparent = when (p) {
+    case Phase.readSlot(c) => Phase.enter(c)
+    case Phase.enter(c) => Phase.readCount(c)
+    case Phase.readCount(c) => Phase.writeCount(c)
+    case Phase.writeCount(c) => Phase.readSlot(Succ(c))
+}
+
+private ghost fun position(n: Nat,s: Nat,p: Phase): Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> #transparent = when (p) {
+    case Phase.readSlot(c) => repeatCursor(n,c,s)
+    case Phase.enter(c) => start(invoke(callback(1),n),heap(c,s,callback(1)))
+    case Phase.readCount(c) => start(repeatBody(true,generator(),n),heap(c,s,callback(1)))
+    case Phase.writeCount(c) => start(repeatWrite(generator(),n,c),heap(c,s,callback(1)))
+}
+
+private theorem ticks(n: Nat,s: Nat,p: Phase):
+    Step<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,position(n,s,p),position(n,s,tick(p))> by proof {
+    when (p) {
+        case Phase.readSlot(c) => @exact(Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,Callback,Word<n>>(
+            HeapOp.read<Unit,Callback>(generator().slot),{ f -> invoke(f,n) },Stack.empty<Unit,Nat,Word<n>>,heap(c,s,callback(1)),
+            callback(1),heap(c,s,callback(1)),HeapStep.read<Unit,Callback>(heap(c,s,callback(1)),generator().slot,slotAt())))
+        case Phase.enter(c) => @exact(Step.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,Nat,{ k: Nat -> Word<k> }>(
+            callback(1),n,Stack.empty<Unit,Nat,Word<n>>,heap(c,s,callback(1)),registerFn(initialTable(),captures(generator()))))
+        case Phase.readCount(c) => @exact(Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,Nat,Word<n>>(
+            HeapOp.read<Unit,Nat>(generator().count),{ old -> repeatWrite(generator(),n,old) },Stack.empty<Unit,Nat,Word<n>>,
+            heap(c,s,callback(1)),c,heap(c,s,callback(1)),HeapStep.read<Unit,Nat>(heap(c,s,callback(1)),generator().count,counterAt())))
+        case Phase.writeCount(c) => @exact(Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,Unit,Word<n>>(
+            HeapOp.write<Unit,Nat>(generator().count,Succ(c)),{ _ -> generate(n) },Stack.empty<Unit,Nat,Word<n>>,
+            heap(c,s,callback(1)),Unit.unit,heap(Succ(c),s,callback(1)),
+            HeapStep.write<Unit,Nat>(heap(c,s,callback(1)),generator().count,counterAt(),Succ(c))))
+    }
+}
+
+private theorem beforeTick(n: Nat,s: Nat,p: Phase,end: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>,len: Nat,
+    rest: Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,position(n,s,tick(p)),len,end>):
+    Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,position(n,s,p),Succ(len),end> by proof {
+    @exact(Prefix.advance<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>>(
+        position(n,s,p),position(n,s,tick(p)),end,len,ticks(n,s,p),rest))
+}
+
+private theorem round(n: Nat,c: Nat,s: Nat,length: Nat,end: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>,
+    tail: Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,repeatCursor(n,Succ(c),s),length,end>):
+    Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,repeatCursor(n,c,s),Succ(Succ(Succ(Succ(length)))),end> by proof {
+    @exact(beforeTick(n,s,Phase.readSlot(c),end,Succ(Succ(Succ(length))),
+        beforeTick(n,s,Phase.enter(c),end,Succ(Succ(length)),
+            beforeTick(n,s,Phase.readCount(c),end,Succ(length),beforeTick(n,s,Phase.writeCount(c),end,length,tail)))))
+
+}
+
+public fun roundSteps(rounds: Nat): Nat #transparent = when (rounds) {
+    case Zero => Zero
+    case Succ(k) => Succ(Succ(Succ(Succ(roundSteps(k)))))
+}
+
+// Each four-step prefix reads the installed callback, resolves it, reads the
+// captured counter, and writes it. The next period starts with that updated store.
+public theorem nondecreasingPrefix(rounds: Nat,n: Nat,spare: Nat): (count: Nat) ->
+    Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,
+        repeatCursor(n,count,spare),roundSteps(rounds),repeatCursor(n,plus(count,rounds),spare)> by proof {
+    @induct(rounds) {
+        case Zero => {
+            @intro(count) @rewrite(plusZeroRight(count))
+            @exact(Prefix.empty<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>>(repeatCursor(n,count,spare)))
+        }
+        case Succ(k) with ih => {
+            @intro(count) @rewrite(plusSuccRight(count,k))
+            @exact(round(n,count,spare,roundSteps(k),repeatCursor(n,Succ(plus(count,k)),spare),ih(Succ(count))))
+        }
+    }
+}
+
+
+public theorem noRepeatedTermination(n: Nat,count: Nat,spare: Nat,
+    claimed: Terminates<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,repeatCursor(n,count,spare)>): False by proof {
+    @exact(persistentStepsDoNotTerminate<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,Phase>(
+        { p: Phase -> position(n,spare,p) },tick,{ p -> ticks(n,spare,p) },Phase.readSlot(count),claimed))
+}
+
+public theorem noRepeatedExit(n: Nat,count: Nat,spare: Nat,outcome: Exit<Nat,Word<n>>,after: Heap.{0}<Unit>,
+    claimed: Runs<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,generate(n),heap(count,spare,callback(1)),outcome,after>):
+    False by proof {
+    @exact(noRepeatedTermination(n,count,spare,completedTerminates(heapAtomicUnique<Unit,Bool,definition,Nat>(table(),repeatBody),claimed)))
+}
+
+private type LoopCursor(n: Nat) = Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>
+private type AtPhase(n: Nat,s: Nat,c: LoopCursor<n>) = Exists<Phase,{ p: Phase -> c == position(n,s,p) }>
+
+private theorem phaseSafe(n: Nat,spare: Nat,p: Phase): spareReads(cursorState(position(n,spare,p)),spare) by proof {
+    when (p) {
+        case Phase.readSlot(c) => @exact(generatorHeapSpare(c,spare))
+        case Phase.enter(c) => @exact(generatorHeapSpare(c,spare))
+        case Phase.readCount(c) => @exact(generatorHeapSpare(c,spare))
+        case Phase.writeCount(c) => @exact(generatorHeapSpare(c,spare))
+    }
+}
+
+// The nondecreasing callback preserves the unrelated cell and has a legal
+// next step at every prefix. No unrolling bound appears in its contract.
+public theorem repeatingWlp(n: Nat,count: Nat,spare: Nat):
+    Wlp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,generate(n),heap(count,spare,callback(1)),
+        { c: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> spareReads(cursorState(c),spare) },{ e: Exit<Nat,Word<n>>,s: Heap.{0}<Unit> -> False }> by proof {
+    @have(initial,AtPhase<n,spare,repeatCursor(n,count,spare)>) {
+        @exact(Exists<Phase,{ p: Phase -> repeatCursor(n,count,spare) == position(n,spare,p) }>(
+            Phase.readSlot(count),eqRefl(repeatCursor(n,count,spare))))
+    }
+    @have(maintain,(b: LoopCursor<n>) -> (a: LoopCursor<n>) ->
+        Step<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,b,a> -> AtPhase<n,spare,b> -> AtPhase<n,spare,a>) {
+        @intro(b) @intro(a) @intro(edge) @intro(inv) @destruct(inv,Exists(p,same))
+        @have(real,Step<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,position(n,spare,p),a>) {
+            @rewriteBack(same) @exact(edge)
+        }
+        @exact(Exists<Phase,{ q: Phase -> a == position(n,spare,q) }>(tick(p),
+            stepUnique(heapAtomicUnique<Unit,Bool,definition,Nat>(table(),repeatBody),ticks(n,spare,p))(a,real)))
+    }
+    @have(ready,(c: LoopCursor<n>) -> AtPhase<n,spare,c> ->
+        And<Progress<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,c>,spareReads(cursorState(c),spare)>) {
+        @intro(c) @intro(inv) @destruct(inv,Exists(p,same)) @rewrite(same)
+        @exact(And(Progress.advances<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>>(
+            position(n,spare,p),position(n,spare,tick(p)),ticks(n,spare,p)),phaseSafe(n,spare,p)))
+    }
+    @have(finish,(e: Exit<Nat,Word<n>>) -> (s: Heap.{0}<Unit>) ->
+        AtPhase<n,spare,finalCursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>(e,s)> -> False) {
+        @intro(e) @intro(s) @intro(inv) @destruct(inv,Exists(p,same))
+        @have(edge,Step<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,
+            finalCursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>(e,s),position(n,spare,tick(p))>) {
+            @rewrite(same) @exact(ticks(n,spare,p))
+        }
+        @exact(noStepFromFinal(heapAtomicUnique<Unit,Bool,definition,Nat>(table(),repeatBody),edge))
+    }
+    @exact(invariantWlp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,generate(n),heap(count,spare,callback(1)),
+        { c: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> spareReads(cursorState(c),spare) },{ e: Exit<Nat,Word<n>>,s: Heap.{0}<Unit> -> False }>(
+        { c -> AtPhase<n,spare,c> },initial,maintain,ready,finish))
+}
+
+// This witness uses the four actual transitions and their invariant. The
+// nondecreasing callback has no completion from which to recover progress.
+public theorem repeatingPrefixesEnabled(n: Nat,count: Nat,spare: Nat):
+    AtEveryPrefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,repeatCursor(n,count,spare),
+        { c: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> cursorEnabled(repeatMachine(),c) }> by proof {
+    @destruct(repeatingWlp(n,count,spare),And(safe,exits))
+    @exact(safePrefixesEnabled<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,repeatCursor(n,count,spare),
+        { c: LoopCursor<n> -> spareReads(cursorState(c),spare) }>(safe))
+}

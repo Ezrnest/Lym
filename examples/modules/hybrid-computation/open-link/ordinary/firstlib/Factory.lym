@@ -1,0 +1,6 @@
+package firstlib
+
+import lym.core.*
+
+public type Read(held: Nat) = fun(n: Nat): Nat #nothrow #ensures { result == held }
+public fun make(seed: Nat): Read(seed) #nothrow = { n: Nat -> seed }

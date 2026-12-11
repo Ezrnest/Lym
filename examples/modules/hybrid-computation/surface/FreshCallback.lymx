@@ -1,0 +1,57 @@
+package freshcallback
+
+import lym.collections.listSize
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.*
+import lym.program.exception.*
+import lym.program.identity.Ref
+import lym.program.semantics.*
+import lym.program.semantics.callable.*
+
+public fun <E: Type> handle(out: ExceptionCallbackResult<Nat,E,Nat.Succ(Nat.Zero)>,caught: Nat): Nat #transparent =
+    when (exceptionCallbackOutcome(out)) {
+        case Result.ok(value) => value
+        case Result.err(error) => caught
+    }
+
+// The thrown payload is exactly the argument. Its identity changes with i.
+public fun <E: Type> bump(input: Nat,argument: E): ExceptionCallbackResult<Nat,E,Nat.Succ(Nat.Zero)> #transparent =
+    when (input) {
+        case Nat.Zero => ExceptionCallbackResult.pack<Nat,E,Nat.Succ(Nat.Zero)>(Result.err<Nat,E>(argument))
+        case Nat.Succ(_) => ExceptionCallbackResult.pack<Nat,E,Nat.Succ(Nat.Zero)>(Result.ok<Nat,E>(Nat.Succ(input)))
+    }
+
+public theorem handledBump<E: Type>(input: Nat,argument: Nat -> E,caught: Nat,limit: Nat):
+    FreshObservation<Nat,{ i: Nat -> handle(bump(input,argument(i)),caught) },limit> by proof {
+    when (input) {
+        case Nat.Zero => @exact(constantObservation(caught,limit))
+        case Nat.Succ(n) => @exact(constantObservation(Nat.Succ(Nat.Succ(n)),limit))
+    }
+}
+
+public fun choose(same: Bool): Nat #transparent = if (same) 88 else 77
+
+public theorem handledCapture<S: Type,A: Type>(world: RefWorld.{0,0}<S>,saved: Ref<S,A>,at: RefAt<S,A,world,saved>):
+    FreshObservation<Nat,{ i: Nat -> choose(natEqual(saved.id,i)) },listSize(world.entries)> by proof {
+    @exact(mapObservation({ i: Nat -> natEqual(saved.id,i) },choose,listSize(world.entries),capturedObservation(world,saved,at)))
+}
+
+// A bound that includes an actual captured identity amongst the proposed
+// "fresh" positions cannot be signed, even for this finite, pure observer.
+public theorem capturedBoundMustExcludeTheCapture():
+    Not<FreshObservation<Bool,{ i: Nat -> natEqual(1,i) },Nat.Succ(Nat.Zero)>> by proof {
+    @intro(lie)
+    @have(clash,true == false) { @exact(lie(1,2,natLeReflexive(1),natLeStep(1,1,natLeReflexive(1)))) }
+    when (clash) {}
+}
+
+// The handler has an older reference even though the callback captures nothing.
+public theorem handlerKeepsItsOwnReference(): swapFresh(0,4,7,True.intro,True.intro).move(3) == 3 by proof {
+    @exact(swapFreshFixesPrior(0,4,7,True.intro,True.intro,3,True.intro,True.intro))
+}
+
+public theorem twoCapturesFitTheirActualHeap(): extendNativeCutoff(extendNativeCutoff(0,2),3) == 4 by proof { @exact(refl) }
+
+public theorem aliasedCapturesFitTheirActualHeap(): extendNativeCutoff(extendNativeCutoff(0,3),3) == 4 by proof { @exact(refl) }

@@ -1,0 +1,18 @@
+package recursivefreeze
+import lym.core.*
+import lym.collections.array.*
+
+mutual {
+    public fun readAfter(k: Nat,n: Size,a: MutableArray<Nat,n>,i: Index<n>): Nat
+        #terminating #nothrow #decreases { k }
+        #ensures {a.snapshot() == old(a.snapshot())} = when (k) {
+        case Zero => a.getIndexed(i)
+        case Succ(pred) => {
+            ghost val before = a.snapshot()
+            val found = readAfter(pred,n,a,i)
+            ghost val after = a.snapshot()
+            check(preserved) { after == before }
+            found
+        }
+    }
+}

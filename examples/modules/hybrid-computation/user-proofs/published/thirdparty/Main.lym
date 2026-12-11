@@ -1,0 +1,12 @@
+package thirdparty
+
+import lym.core.*
+import act.*
+
+public fun observe(): Pair<Pair<Nat,Nat>,Pair<Nat,Nat>> #nothrow {
+    val m = Meter(17)
+    val recorded = record(m,29)
+    val afterRecord = m.value
+    val cleared = clear(m,29)
+    return ((recorded,afterRecord),(cleared,m.value))
+}

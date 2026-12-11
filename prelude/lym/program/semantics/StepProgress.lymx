@@ -1,0 +1,125 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.Exit
+import lym.program.identity.*
+import lym.core.*
+
+universe h,w
+
+public inductive class AtomicReady<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,T: Type h,op: HeapOp<S,T>,state: St>: Prop {
+    case ready(reply: T, after: St, evidence: m.atomic(T,op,state,reply,after)): AtomicReady<S,K,spec,E,St,m,T,op,state>
+}
+
+public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,X: Type h>
+    enabled(m: Machine<S,K,spec,E,St>, p: Program<S,E,X>, state: St): Prop #transparent = when (p) {
+        case Program.perform(T,Y,op,next) => AtomicReady<S,K,spec,E,St,m,T,op,state>
+        case Program.invoke(T,B,f,arg) => ValidFn<S,K,spec,m.registry(state),T,B,f>
+        case _ => True
+    }
+
+public inductive class Progress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,c: Cursor<S,E,St,A>>: Prop {
+    case finalValue(outcome: Exit<E,A>, state: St): Progress<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(outcome,state)>
+    case advances(before: Cursor<S,E,St,A>, after: Cursor<S,E,St,A>, step: Step<S,K,spec,E,St,m,A,before,after>):
+        Progress<S,K,spec,E,St,m,A,before>
+}
+
+private theorem advances<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,after: Cursor<S,E,St,A>>(
+    step: Step<S,K,spec,E,St,m,A,before,after>): Progress<S,K,spec,E,St,m,A,before> by proof {
+    @exact(Progress.advances<S,K,spec,E,St,m,A>(before,after,step))
+}
+
+private theorem activeProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,X: Type h>(p: Program<S,E,X>,state: St):
+    (stack: Stack<S,E,A,X>) -> enabled(m,p,state) -> Progress<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(p,stack,state)> by proof {
+    when (p) {
+        case Program.done(Y,v) => { @intro(stack) @intro(ready) @exact(advances(Step.done<S,K,spec,E,St,m,A,Y>(v,stack,state))) }
+        case Program.perform(T,Y,op,next) => {
+            @intro(stack) @intro(ready) @destruct(ready, AtomicReady.ready(reply,after,atomic))
+            @exact(advances(Step.perform<S,K,spec,E,St,m,A,T,Y>(op,next,stack,state,reply,after,atomic)))
+        }
+        case Program.invoke(T,B,f,arg) => {
+            @intro(stack) @intro(valid)
+            @exact(advances(Step.invoke<S,K,spec,E,St,m,A,T,B>(f,arg,stack,state,valid)))
+        }
+        case Program.bind(T,Y,first,next) => {
+            @intro(stack) @intro(ready) @exact(advances(Step.bind<S,K,spec,E,St,m,A,T,Y>(first,next,stack,state)))
+        }
+        case Program.raise(Y,error) => {
+            @intro(stack) @intro(ready) @exact(advances(Step.raise<S,K,spec,E,St,m,A,Y>(error,stack,state)))
+        }
+        case Program.handle(Y,first,handler) => {
+            @intro(stack) @intro(ready) @exact(advances(Step.handle<S,K,spec,E,St,m,A,Y>(first,handler,stack,state)))
+        }
+    }
+}
+
+private theorem yieldedProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,X: Type h>(stack: Stack<S,E,A,X>, state: St):
+    (outcome: Exit<E,X>) -> Progress<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,X>(outcome,stack,state)> by proof {
+    when (stack) {
+        case Stack.empty => { @intro(result) @exact(Progress.finalValue<S,K,spec,E,St,m,A>(result,state)) }
+        case Stack.bind(T,Y,next,rest) => {
+            @intro(exit)
+            when (exit) {
+                case Exit.ok(value) => @exact(advances(Step.resume<S,K,spec,E,St,m,A,T,Y>(value,next,rest,state)))
+                case Exit.failed(error) => @exact(advances(Step.unwind<S,K,spec,E,St,m,A,T,Y>(error,next,rest,state)))
+            }
+        }
+        case Stack.handle(Y,handler,rest) => {
+            @intro(exit)
+            when (exit) {
+                case Exit.ok(value) => @exact(advances(Step.pass<S,K,spec,E,St,m,A,Y>(value,handler,rest,state)))
+                case Exit.failed(error) => @exact(advances(Step.catchError<S,K,spec,E,St,m,A,Y>(error,handler,rest,state)))
+            }
+        }
+    }
+}
+
+public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>
+    cursorEnabled(m: Machine<S,K,spec,E,St>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+        case Cursor.active(X,p,k,state) => enabled(m,p,state)
+        case Cursor.yielded(X,outcome,k,state) => True
+    }
+
+public theorem singleStepProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(c: Cursor<S,E,St,A>): cursorEnabled(m,c) -> Progress<S,K,spec,E,St,m,A,c> by proof {
+    when (c) {
+        case Cursor.active(X,p,k,state) => { @intro(ready) @exact(activeProgress<S,K,spec,E,St,m,A,X>(p,state,k,ready)) }
+        case Cursor.yielded(X,result,k,state) => { @intro(ready) @exact(yieldedProgress<S,K,spec,E,St,m,A,X>(k,state,result)) }
+    }
+}
+
+// Recover resources from the actual step. A call supplies the registration
+// of its own handle. A request supplies its typed reply and resulting state.
+public theorem enabledByStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,b: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(
+    step: Step<S,K,spec,E,St,m,A,b,a>): cursorEnabled(m,b) by proof {
+    when (step) {
+        case Step.done(_,_,_,_) => @exact(True.intro)
+        case Step.raise(_,_,_,_) => @exact(True.intro)
+        case Step.bind(_,_,_,_,_,_) => @exact(True.intro)
+        case Step.handle(_,_,_,_,_) => @exact(True.intro)
+        case Step.perform(T,X,op,next,stack,state,reply,after,atomic) =>
+            @exact(AtomicReady.ready<S,K,spec,E,St,m,T,op,state>(reply,after,atomic))
+        case Step.invoke(T,B,f,arg,stack,state,valid) => @exact(valid)
+        case Step.resume(_,_,_,_,_,_) => @exact(True.intro)
+        case Step.unwind(_,_,_,_,_,_) => @exact(True.intro)
+        case Step.pass(_,_,_,_,_) => @exact(True.intro)
+        case Step.catchError(_,_,_,_,_) => @exact(True.intro)
+    }
+}
+
+public theorem enabledByProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,c: Cursor<S,E,St,A>>(progress: Progress<S,K,spec,E,St,m,A,c>):
+    cursorEnabled(m,c) by proof {
+    when (progress) {
+        case Progress.finalValue(exit,state) => @exact(True.intro)
+        case Progress.advances(b,a,step) => @exact(enabledByStep(step))
+    }
+}

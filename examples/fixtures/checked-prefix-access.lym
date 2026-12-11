@@ -1,0 +1,48 @@
+package examples.checkedPrefixAccess
+
+import lym.program.iteration.*
+import lym.text.*
+import lym.collections.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+public class PrefixFailure(val requested: Nat, val available: Nat)
+    : Exception("requested prefix exceeds the available elements")
+
+private fun acceptsPrefix(xs: List<Nat>, n: Nat): Bool #total = natLeBool(n, listSize(xs))
+
+public fun readPrefix(xs: List<Nat>, n: Nat): List<Nat> #total
+    #requires (within) { natLe(n, listSize(xs)) }
+{
+    var answer: List<Nat> = []
+    for (i in 0..<n) {
+        check { listInBounds(xs, i) } by proof {
+            @have(position, natLe(Succ(i), n)) { @assumption() }
+            @exact(listBoundsOfSize(xs, i, natLeTransitive(Succ(i), n, listSize(xs), position, within)))
+        }
+        val value: Nat = xs[Size(i)]
+        answer = listAppend(answer, [value])
+    }
+    return answer
+}
+
+public fun validatedPrefix(xs: List<Nat>, n: Nat): List<Nat> #throws PrefixFailure {
+    val accepted: Bool = acceptsPrefix(xs, n)
+    if (accepted) {
+        check { natLe(n, listSize(xs)) } by proof {
+            @have(guard, acceptsPrefix(xs, n) == true) { @assumption() }
+            @exact(natLeBoolTrue(n, listSize(xs), guard))
+        }
+        return readPrefix(xs, n)
+    }
+    throw PrefixFailure(n, listSize(xs))
+}
+
+private fun inputList(): List<Nat> #total = [4, 7, 9]
+private fun requestLength(): Nat #total = 2
+
+public fun main(): List<Nat> #throws PrefixFailure = validatedPrefix(inputList(), requestLength())
+public fun emptyPrefix(): List<Nat> #throws PrefixFailure = validatedPrefix([4, 7, 9], 0)
+public fun wholeList(): List<Nat> #throws PrefixFailure = validatedPrefix([4, 7, 9], 3)
+public fun pastEnd(): List<Nat> #throws PrefixFailure = validatedPrefix([4, 7, 9], 4)
+public fun alreadyChecked(): List<Nat> #total = readPrefix([4, 7, 9], 2)

@@ -1,0 +1,22 @@
+package callbacks
+import lym.core.*
+public class Failure(var count: Nat) : Exception("retry")
+public type Action = fun(fail: Bool): Nat #throws Failure
+public fun make(cell: Failure): Action #nothrow = { fail: Bool ->
+    if (fail) { cell.count = 29; throw cell } else cell.count
+}
+public fun run(): Pair<Nat,Pair<Nat,Nat>> #throws Failure {
+    val left = Failure(11)
+    val right = Failure(41)
+    val first = make(left)
+    val copy = first
+    val other = make(right)
+    return try { val ignored = first(true); Pair<Nat,Pair<Nat,Nat>>(0,Pair<Nat,Nat>(0,0)) } catch {
+        case actual: Failure => {
+            val payload = actual.count
+            val fromCopy = copy(false)
+            val fromOther = other(false)
+            Pair<Nat,Pair<Nat,Nat>>(payload,Pair<Nat,Nat>(fromCopy,fromOther))
+        }
+    }
+}

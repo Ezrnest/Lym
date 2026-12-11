@@ -1,0 +1,209 @@
+package lymc.elab
+
+import lymc.core.CoreLevel
+import lymc.core.LName
+import lymc.core.LRecordClass
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.UncheckedConstructor
+import lymc.core.UncheckedDeclaration
+import lymc.core.UncheckedRecordClass
+import lymc.core.bound
+import lymc.core.instantiateArguments
+import lymc.core.level
+import lymc.core.normalize
+import lymc.core.prop
+import lymc.core.sort
+import lymc.core.universeParam
+import lymc.core.weaken
+import lymc.frontend.ast.FormalContextValMember
+import lymc.frontend.ast.FormalFunMember
+import lymc.frontend.ast.FormalInterfaceDecl
+import lymc.frontend.ast.FormalMember
+import lymc.frontend.ast.FormalObjectDecl
+import lymc.frontend.ast.FormalProofMember
+import lymc.frontend.ast.FunDecl
+import lymc.frontend.ast.FunModifier
+import lymc.frontend.ast.UnsupportedFormalMember
+import lymc.frontend.ast.Visibility
+import lymc.frontend.ast.declaredName
+import lymc.sir.SirFunction
+import lymc.sir.SirValue
+import lymc.sir.NominalClassRecipe
+import lymc.sir.ReferenceProtocol
+import lymc.sir.ReferenceProtocolMember
+
+internal fun elaborateReferenceProtocol(
+    declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms,
+): DeclarationCandidate.NominalClass {
+    if (declaration.typeParams.isNotEmpty() || declaration.parents.isNotEmpty()) {
+        throw LogicDiagnostic(declaration.span, "this checked reference protocol fragment requires a non-generic root")
+    }
+    val members = declaration.members.map { member ->
+        val method = (member as? FormalFunMember)?.declaration
+            ?: throw LogicDiagnostic(member.span, "reference protocol member needs a checked pure signature")
+        if (method.body != null || method.proofBody != null || method.typeParams.isNotEmpty() || method.visibility != Visibility.PUBLIC) {
+            throw LogicDiagnostic(method.span, "reference protocol method needs a public signature without a default body or type parameters")
+        }
+        checkInterfaceMethod(method)
+        val scope = terms.bind(LogicScope(), emptyList(), method.params)
+        ReferenceProtocolMember(method.name, scope.pi(terms.typeTerm(method.returnType, scope)))
+    }
+    if (terms.usedUniverses().isNotEmpty()) throw LogicDiagnostic(declaration.span, "reference protocol signatures must have closed universes")
+    return DeclarationCandidate.NominalClass(name, NominalClassRecipe(emptyList(), open = true,
+        referenceProtocol = ReferenceProtocol(members)), declaration.visibility == Visibility.PUBLIC)
+}
+
+internal fun elaborateInterfaceRecord(
+    declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms, kernel: LymKernel, hidden: Set<LName>,
+): DeclarationCandidate.Inductive {
+    if (declaration.parents.isNotEmpty()) throw LogicDiagnostic(declaration.span, "interface inheritance needs checked parent projections")
+    if (declaration.members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
+    val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList())
+    var scope = parameters
+    var universe = level(1)
+    val names = linkedSetOf<String>()
+    for (member in declaration.members) {
+        val (field, fieldType) = when (member) {
+            is FormalFunMember -> {
+                val method = member.declaration
+                if (method.body != null || method.proofBody != null) {
+                    throw LogicDiagnostic(method.span, "interface methods require a signature without a default body")
+                }
+                checkInterfaceMethod(method)
+                val local = terms.bind(scope, method.typeParams, method.params)
+                method.name to local.pi(terms.typeTerm(method.returnType, local), scope.bindings.size)
+            }
+            is FormalProofMember -> {
+                if (member.proof != null || member.params.any { it.isContext }) {
+                    throw LogicDiagnostic(member.span, "interface law requires a proposition without a default proof or context parameters")
+                }
+                val local = terms.bind(scope, member.typeParams, member.params)
+                val proposition = terms.proposition(member.proposition, local)
+                kernel.checkTerm(local.context, proposition, prop())
+                member.name to local.pi(proposition, scope.bindings.size)
+            }
+            is FormalContextValMember ->
+                throw LogicDiagnostic(member.span, "interface context fields need checked lexical context projection")
+            is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported interface member")
+        }
+        if (field == "mk" || field == "rec" || !names.add(field)) {
+            throw LogicDiagnostic(member.span, "interface member '$field' conflicts with another member")
+        }
+        val sort = kernel.whnf(scope.context, kernel.infer(scope.context, fieldType)) as? LymTerm.Sort
+            ?: throw LogicDiagnostic(member.span, "interface member '$field' requires a checked type")
+        universe = CoreLevel.Max(universe, sort.level).normalize()
+        scope = scope.extend(field, fieldType)
+    }
+    val universes = terms.usedUniverses()
+    val family = LymTerm.Const(name, universes.map(::universeParam))
+    val result = parameters.bindings.indices.fold(family as LymTerm) { applied, slot ->
+        LymTerm.App(applied, bound(scope.bindings.lastIndex - slot))
+    }
+    val constructor = UncheckedConstructor(name.child("mk"), scope.pi(result))
+    val record = UncheckedRecordClass(name, parameters.pi(sort(universe)), listOf(constructor), names.toList(),
+        universes, parameters.bindings.size)
+    return DeclarationCandidate.Inductive(record, declaration.visibility == Visibility.PUBLIC, hidden, emptyMap())
+}
+
+/** Methods and laws both populate the checked constructor telescope of this actual interface instance. */
+internal fun elaborateInterfaceObject(
+    declaration: FormalObjectDecl, name: LName, terms: LogicTerms, kernel: LymKernel,
+): DeclarationCandidate.Program {
+    val target = declaration.targetType ?: throw LogicDiagnostic(declaration.span, "object requires a target interface type")
+    if (declaration.typeParams.isNotEmpty()) {
+        throw LogicDiagnostic(declaration.span, "object requires a concrete target interface instance")
+    }
+    val parameters = LogicScope()
+    val result = terms.typeTerm(target, parameters)
+    val (owner, types) = familyApplication(kernel.whnf(parameters.context, result))
+    val record = owner?.let { kernel.environment.lookupInductive(it.name) as? LRecordClass }
+    if (owner == null || record == null || types.size != record.parameterCount) {
+        throw LogicDiagnostic(target.span, "object requires an instance of a checked interface record")
+    }
+    val members = linkedMapOf<String, FormalMember>()
+    for (member in declaration.members) {
+        val spelling = member.declaredName() ?: throw LogicDiagnostic(member.span, "unsupported object member")
+        if (spelling !in record.fieldNames) throw LogicDiagnostic(member.span, "object member '$spelling' is not in '${record.name}'")
+        if (members.putIfAbsent(spelling, member) != null) throw LogicDiagnostic(member.span, "duplicate object member '$spelling'")
+    }
+    val constructor = LymTerm.Const(record.constructorName, owner.levels)
+    var pending = kernel.infer(parameters.context, types.fold(constructor as LymTerm, LymTerm::App))
+    val frame = terms.pureBlockFrame(parameters)
+    val erased = mutableSetOf<Int>()
+    for ((slot, field) in record.fieldNames.withIndex()) {
+        val member = members[field] ?: throw LogicDiagnostic(declaration.span, "object needs an implementation of '$field'")
+        val before = frame.scope
+        val expected = kernel.whnf(before.context, pending) as? LymTerm.Pi
+            ?: throw LogicDiagnostic(member.span, "object member '$field' has no checked interface field")
+        val (authored, value) = elaborateObjectMember(member, before, terms, kernel)
+        if (!kernel.isTypeDefEq(before.context, expected.domain, authored)) {
+            throw LogicDiagnostic(member.span, "object member '$field' has a different type from the checked field of '${record.name}'")
+        }
+        kernel.checkTerm(before.context, value.term, expected.domain)
+        if (terms.isProofType(before, expected.domain)) erased.add(slot)
+        frame.append(field, expected.domain, value)
+        val actual = frame.scope.valueAt(slot)
+        pending = expected.codomain.weaken(1, under = 1).instantiateArguments(listOf(actual))
+    }
+    val size = frame.scope.bindings.size
+    val values = (0 until size).map(frame.scope::valueAt)
+    val static = types.map { it.weaken(size) }
+    val fields = values.mapIndexed { slot, actual -> if (slot in erased) SirValue.Proof(actual) else SirValue.Local(slot) }
+    val construction = PureValue(SirValue.Constructor(record.name, constructor.name, owner.levels, static, fields),
+        (static + values).fold(constructor as LymTerm, LymTerm::App))
+    val value = frame.bindings.foldRight(construction, terms::programLet)
+    val universes = terms.usedUniverses()
+    val sir = SirFunction(name, universes, emptyList(), result, value.sir, 0, isValue = true)
+    val definition = UncheckedDeclaration(name, result, value.term, universeParameters = universes)
+    return DeclarationCandidate.Program(definition, sir, null, declaration.span,
+        declaration.visibility == Visibility.PUBLIC, exportEquation = false, intrinsic = null, decision = null)
+}
+
+private fun elaborateObjectMember(
+    member: FormalMember, scope: LogicScope, terms: LogicTerms, kernel: LymKernel,
+): Pair<LymTerm, PureValue> = when (member) {
+    is FormalFunMember -> {
+        val method = member.declaration
+        checkInterfaceMethod(method)
+        val body = method.body ?: throw LogicDiagnostic(member.span, "object method '${method.name}' needs a program body")
+        val local = terms.bind(scope, method.typeParams, method.params)
+        val result = terms.typeTerm(method.returnType, local)
+        val value = terms.programValue(body, local, result, genericCount = 0, tailPosition = true)
+        val methodType = local.pi(result, scope.bindings.size)
+        val binders = local.bindings.drop(scope.bindings.size).map { it.type }
+        val term = local.lambda(value.term, scope.bindings.size)
+        val implementation = when {
+            terms.isProofType(scope, methodType) -> SirValue.Proof(term)
+            binders.isEmpty() -> value.sir
+            else -> SirValue.Lambda(binders, value.sir)
+        }
+        methodType to PureValue(implementation, term)
+    }
+    is FormalProofMember -> {
+        if (member.params.any { it.isContext }) throw LogicDiagnostic(member.span, "object law requires ordinary parameters")
+        val script = member.proof ?: throw LogicDiagnostic(member.span, "object law '${member.name}' needs a proof")
+        val local = terms.bind(scope, member.typeParams, member.params)
+        val proposition = terms.proposition(member.proposition, local)
+        kernel.checkTerm(local.context, proposition, prop())
+        val proof = local.lambda(terms.prove(script, local, proposition), scope.bindings.size)
+        local.pi(proposition, scope.bindings.size) to PureValue(SirValue.Proof(proof), proof)
+    }
+    is FormalContextValMember -> {
+        val body = member.value ?: throw LogicDiagnostic(member.span, "object field '${member.name}' needs an initializer")
+        val type = terms.typeTerm(member.type, scope)
+        type to terms.programValue(body, scope, type, genericCount = 0)
+    }
+    is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported object member")
+}
+
+private fun checkInterfaceMethod(method: FunDecl) {
+    val totalSignature = method.modifiers.isEmpty() && !method.noThrow || method.isTotal &&
+        method.modifiers.all { it == FunModifier.PURE || it == FunModifier.TERMINATING || it == FunModifier.TOTAL }
+    if (!totalSignature || method.contracts.isNotEmpty() || method.reads != null || method.modifies != null ||
+        method.throwsTypes != null || method.noThrowProof != null || method.hasDecreaseClause || method.noEscape.isNotEmpty() ||
+        method.operatorSpec != null || method.intrinsic != null || method.decisionFor != null || method.tacticAnnotation != null ||
+        method.transparent || method.coercionRoles.isNotEmpty() || method.params.any { it.isContext || it.isGhost }) {
+        throw LogicDiagnostic(method.span, "interface method needs an ordinary total signature without contracts or special parameter slots")
+    }
+}

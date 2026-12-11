@@ -1,0 +1,27 @@
+package mixedrank
+import lym.core.*
+
+public class Cell(var observed: Nat)
+public class Rejected(val serial: Nat): Exception("rejected")
+
+mutual {
+    public fun retry(cell: Cell, n: Nat): Nat #terminating #nothrow #decreases { n } =
+        try { poll(cell,n,true) } catch {
+            case err: Rejected => err.serial
+            case other: Exception => 91
+        }
+    public fun poll(cell: Cell, n: Nat, fail: Bool): Nat #terminating #throws Exception #decreases { n } =
+        when (n) {
+            case Zero => {
+                cell.observed = 12
+                if (fail) { throw Rejected(17) }
+                7
+            }
+            case Succ(k) => retry(cell,k)
+        }
+}
+public fun main(): List<Nat> #nothrow {
+    val cell = Cell(3)
+    val result = retry(cell,2)
+    return [result,cell.observed]
+}

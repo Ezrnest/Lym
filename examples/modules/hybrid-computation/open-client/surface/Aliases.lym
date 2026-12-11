@@ -1,0 +1,32 @@
+package aliascheck
+
+import openprovider.*
+import lym.core.*
+
+public class Box(val callback: fun(n: Nat): Answer<n> #nothrow)
+
+private fun <n: Nat> head(xs: Series<Nat,n>): Option<Nat> #total = when (xs) {
+    case Series.empty => Option.none<Nat>
+    case Series.cons(k,x,rest) => Option.some<Nat>(x)
+}
+
+private fun read(box: Box): Option<Nat> #nothrow = head(box.callback(1).fresh)
+
+public fun main(): List<Option<Nat>> #nothrow {
+    val left = Cell<Nat>(11)
+    val right = Cell<Nat>(29)
+    val original = Box(makeCallback(left,2))
+    val other = Box(makeCallback(right,3))
+    val copy = Box(original.callback)
+    val first = read(original)
+    val second = read(other)
+    left.value = 47
+    return [first,second,read(original),read(copy),read(other)]
+}
+
+public fun savedValues(): List<Option<Nat>> #nothrow {
+    val cell = Cell<Nat>(11)
+    val first = makeCallback(cell,2)
+    val second = makeCallback(cell,3)
+    return [head(first(1).saved),head(second(1).saved)]
+}

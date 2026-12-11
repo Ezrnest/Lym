@@ -1,0 +1,575 @@
+package openclient
+
+import lym.program.computation.plainAllocation
+
+import lym.collections.listAppend
+import lym.collections.listInBounds
+import lym.logic.And
+import lym.math.nat.compare.natSuccInjective
+import lym.program.computation.Bodies
+import lym.program.computation.PublishedCode
+import lym.program.computation.linkedBodies
+import lym.program.linking.*
+import lym.program.semantics.*
+import openprovider.*
+import lym.core.*
+import lym.logic.Exists
+import lym.program.heap.Store
+import lym.program.heap.extendLocation
+
+private type Captured = Capture<LowRef,Nat>
+private type Action(T: Type 1) = Program.{1}<Unit,Unit,T>
+private type High = Heap.{1}<Unit>
+
+private fun dataCell(): LowRef<Nat> #transparent = Ref.{0,0}<Unit,Nat>(0)
+
+// Rebuild just the operation's address, preserving the type of the public handle.
+private fun <T: Type> ambientCell(r: LowRef<T>): Ref.{0,1}<Unit,T> #transparent = referenceFor.{0,1}<Unit,T>(r)
+private fun ambientCall(f: Callback): Fn.{0,1,1}<Unit,Nat,Answer> #transparent = callbackFor.{0,0,1}<Unit,Nat,Answer>(f)
+
+private fun captured(): Captured #transparent = captureSample(dataCell(),4)
+
+private fun catalog(_: Unit): CodeSpec.{1} #transparent =
+    CodeSpec.{1}(Captured,{ env: Captured -> Signature.{1}(Nat,{ n: Nat -> Sample.{0}<Nat,env.count,n> }) })
+
+private fun row(): ClosureEntry<Unit,catalog> #transparent = ClosureEntry<Unit,catalog>(Unit.unit,captured())
+private fun emptyRegistry(): Registry<Unit,Unit,catalog> #transparent = Registry<Unit,Unit,catalog>([])
+private fun priorRow(): ClosureEntry<Unit,catalog> #transparent =
+    ClosureEntry<Unit,catalog>(Unit.unit,Capture<LowRef,Nat>(dataCell(),0,Series.empty<Nat>))
+private fun originalTable(): Registry<Unit,Unit,catalog> #transparent = extendRegistry(emptyRegistry(),priorRow())
+private fun table(): Registry<Unit,Unit,catalog> #transparent = extendRegistry(originalTable(),row())
+// This is the original Ref/Fn universe instance, registered against the same native
+// captured value at the low bound. The higher machine checks its own selected row.
+private fun lowCatalog(_: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Captured,{ env: Captured -> Signature.{0}(Nat,{ n: Nat -> Sample.{0}<Nat,env.count,n> }) })
+private fun lowTable(): Registry<Unit,Unit,lowCatalog> #transparent = Registry<Unit,Unit,lowCatalog>(
+    [ClosureEntry<Unit,lowCatalog>(Unit.unit,priorRow().env)])
+private fun lowRow(): ClosureEntry<Unit,lowCatalog> #transparent = ClosureEntry<Unit,lowCatalog>(Unit.unit,captured())
+private fun publicCallback(): Callback #transparent = freshFn(lowTable(),lowRow())
+
+private theorem lowBinding():
+    ValidFn<Unit,Unit,lowCatalog,extendRegistry(lowTable(),lowRow()),Nat,Answer,publicCallback()> by proof {
+    @exact(registerFn(lowTable(),lowRow()))
+}
+
+private fun <T: Type 1> readCaptured(r: LowRef<Nat>, next: Nat -> Action<T>): Action<T> #transparent =
+    Program.perform.{1}<Unit,Unit,Nat,T>(HeapOp.read.{1}<Unit,Nat>(ambientCell(r)),next)
+
+private fun worker(key: Unit, env: Captured, n: Nat): Action<Sample.{0}<Nat,env.count,n>> #transparent =
+    sampleWorker<Action<Sample.{0}<Nat,env.count,n>>>(env,n,
+        { value -> Program.done.{1}<Unit,Unit,Sample.{0}<Nat,env.count,n>>(value) },
+        { r,next -> readCaptured<Sample.{0}<Nat,env.count,n>>(r,next) })
+
+private ghost fun machine(): Machine<Unit,Unit,catalog,Unit,High> #transparent =
+    heapMachine<Unit,Unit,catalog,Unit>(table(),worker)
+
+// The owner stores a real type and its inhabitant next to the exact low-level callback.
+private inductive class Owner(Kind: Type, item: Kind, callback: Callback): Type 1
+private fun owner(): Owner #transparent = Owner(Bool,true,publicCallback())
+private ghost fun empty(): High #transparent =
+    Heap.{1}<Unit>(RefWorld.{0,1}<Unit>(List.nil<Type 1>),emptyAllocationOrigins.{1}(),Store.empty<Type 1,{ T: Type 1 -> T }>)
+private ghost fun dataHeap(value: Nat): High #transparent = allocateCell.{1}<Unit,Nat>(empty(),value)
+private ghost fun owned(value: Nat): High #transparent = allocateCell.{1}<Unit,Owner>(dataHeap(value),owner())
+
+private fun slot(): Ref.{0,1}<Unit,Owner> #transparent = Ref.{0,1}<Unit,Owner>(1)
+private ghost fun slotAt(value: Nat): RefAt<Unit,Owner,owned(value).world,slot()> #transparent =
+    newestPosition<Unit,Owner>(dataHeap(value).world)
+private ghost fun dataAt(value: Nat): RefAt.{0,1}<Unit,Nat,owned(value).world,ambientCell(dataCell())> #transparent =
+    RefAt.{0,1}<Unit,Nat,owned(value).world,ambientCell(dataCell())>(
+        extendLocation(newestPosition.{0,1}<Unit,Nat>(empty().world).location,Owner))
+
+private fun invoke(f: Callback,n: Nat): Action<Answer<n>> #transparent =
+    Program.invoke.{1}<Unit,Unit,Nat,Answer>(ambientCall(f),n)
+
+private fun readOwner(from: Ref.{0,1}<Unit,Owner>, n: Nat): Action<Answer<n>> #transparent =
+    Program.perform.{1}<Unit,Unit,Owner,Answer<n>>(HeapOp.read.{1}<Unit,Owner>(from),{ object -> invoke(object.callback,n) })
+private fun runStored(n: Nat): Action<Answer<n>> #transparent = readOwner(slot(),n)
+
+private fun desired(n: Nat,current: Nat): Answer<n> #transparent =
+    Sample.{0}<Nat,one(),n>(captured().saved,repeatValue<Nat>(n,current))
+
+private type ProviderRun(K: Type,spec: K -> CodeSpec.{1},reg: Registry<Unit,K,spec>,code: Bodies<K,spec,Action>,
+    n: Nat,p: Action<Answer<n>>,before: High,current: Nat) =
+    Returns<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Answer<n>,p,before,desired(n,current),owned(current)>
+
+private type Succeeds(n: Nat, current: Nat, p: Action<Answer<n>>) =
+    ProviderRun<Unit,catalog,table(),worker,n,p,owned(current),current>
+
+private theorem capturedRead<K: Type,spec: K -> CodeSpec.{1}>(reg: Registry<Unit,K,spec>,code: Bodies<K,spec,Action>,
+    n: Nat,current: Nat,next: Nat -> Action<Answer<n>>,rest: ProviderRun<K,spec,reg,code,n,next(current),owned(current),current>):
+    ProviderRun<K,spec,reg,code,n,readCaptured<Answer<n>>(dataCell(),next),owned(current),current> by proof {
+    @exact(Runs.perform<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Nat,Answer<n>>(
+        HeapOp.read.{1}<Unit,Nat>(ambientCell(dataCell())), next, owned(current),current,owned(current),
+        Exit.ok.{1}<Unit,Answer<n>>(desired(n,current)),owned(current),
+        HeapStep.read.{1}<Unit,Nat>(owned(current),ambientCell(dataCell()),dataAt(current)),rest))
+}
+
+private theorem restoredWorker<K: Type,spec: K -> CodeSpec.{1}>(reg: Registry<Unit,K,spec>,code: Bodies<K,spec,Action>,n: Nat,current: Nat):
+    ProviderRun<K,spec,reg,code,n,worker(Unit.unit,captured(),n),owned(current),current> by proof {
+    @exact(observedFactoryWorker<Action<Answer<n>>>(captured(),n,
+        { value -> Program.done.{1}<Unit,Unit,Answer<n>>(value) },
+        { r,next -> readCaptured<Answer<n>>(r,next) },current,
+        { p: Action<Answer<n>> -> ProviderRun<K,spec,reg,code,n,p,owned(current),current> },
+        { next,rest -> capturedRead<K,spec>(reg,code,n,current,next,rest) },
+        Runs.done<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Answer<n>>(desired(n,current),owned(current))))
+}
+
+private theorem actualInvoke(n: Nat, current: Nat): Succeeds<n,current,invoke(publicCallback(),n)> by proof {
+    @exact(Runs.invoke<Unit,Unit,catalog,Unit,High,machine(),Nat,Answer>(
+        ambientCall(publicCallback()),n,owned(current),
+        registerFn(originalTable(),row()),
+        Exit.ok.{1}<Unit,Answer<n>>(desired(n,current)),owned(current),restoredWorker<Unit,catalog>(table(),worker,n,current)))
+}
+
+// The high native owner and the captured Nat cell have distinct addresses in one store.
+private theorem storedProviderRunsIn<K: Type,spec: K -> CodeSpec.{1}>(reg: Registry<Unit,K,spec>,code: Bodies<K,spec,Action>,
+    n: Nat,current: Nat,called: ProviderRun<K,spec,reg,code,n,invoke(publicCallback(),n),owned(current),current>):
+    ProviderRun<K,spec,reg,code,n,runStored(n),owned(current),current> by proof {
+    @exact(Runs.perform<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Owner,Answer<n>>(
+        HeapOp.read.{1}<Unit,Owner>(slot()),{ object -> invoke(object.callback,n) },owned(current),
+        owner(),owned(current),Exit.ok.{1}<Unit,Answer<n>>(desired(n,current)),owned(current),
+        HeapStep.read.{1}<Unit,Owner>(owned(current),slot(),slotAt(current)),called))
+}
+
+private theorem storedProviderRuns(n: Nat, current: Nat): Succeeds<n,current,runStored(n)> by proof {
+    @exact(storedProviderRunsIn<Unit,catalog>(table(),worker,n,current,actualInvoke(n,current)))
+}
+
+private fun installAndCall(n: Nat): Action<Answer<n>> #transparent =
+    Program.perform.{1}<Unit,Unit,Ref.{0,1}<Unit,Owner>,Answer<n>>(plainAllocation.{1}<Unit,Owner>(owner()),
+        { allocated -> readOwner(allocated,n) })
+
+private theorem allocationKeepsProvider(n: Nat, initial: Nat):
+    Returns<Unit,Unit,catalog,Unit,High,machine(),Answer<n>,installAndCall(n),
+        dataHeap(initial),desired(n,initial),owned(initial)> by proof {
+    @exact(Runs.perform<Unit,Unit,catalog,Unit,High,machine(),Ref.{0,1}<Unit,Owner>,Answer<n>>(
+        plainAllocation.{1}<Unit,Owner>(owner()),{ allocated -> readOwner(allocated,n) },
+        dataHeap(initial),slot(),owned(initial),Exit.ok.{1}<Unit,Answer<n>>(desired(n,initial)),owned(initial),
+        plainAllocationStep.{1}<Unit,Owner>(dataHeap(initial),owner()),storedProviderRuns(n,initial)))
+}
+
+private fun updateThenRead(from: Ref.{0,1}<Unit,Owner>, n: Nat, newValue: Nat): Action<Answer<n>> #transparent =
+    Program.perform.{1}<Unit,Unit,Unit,Answer<n>>(HeapOp.write.{1}<Unit,Nat>(ambientCell(dataCell()),newValue),
+        { _ -> readOwner(from,n) })
+
+private theorem providerSeesWriteIn<K: Type,spec: K -> CodeSpec.{1}>(reg: Registry<Unit,K,spec>,code: Bodies<K,spec,Action>,
+    n: Nat,initial: Nat,newValue: Nat,called: ProviderRun<K,spec,reg,code,n,runStored(n),owned(newValue),newValue>):
+    ProviderRun<K,spec,reg,code,n,updateThenRead(slot(),n,newValue),owned(initial),newValue> by proof {
+    @exact(Runs.perform<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Unit,Answer<n>>(
+        HeapOp.write.{1}<Unit,Nat>(ambientCell(dataCell()),newValue),{ _ -> runStored(n) },
+        owned(initial),Unit.unit,owned(newValue),Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),owned(newValue),
+        HeapStep.write.{1}<Unit,Nat>(owned(initial),ambientCell(dataCell()),dataAt(initial),newValue),called))
+}
+
+private theorem providerSeesWrite(n: Nat, initial: Nat, newValue: Nat):
+    ProviderRun<Unit,catalog,table(),worker,n,updateThenRead(slot(),n,newValue),owned(initial),newValue> by proof {
+    @exact(providerSeesWriteIn<Unit,catalog>(table(),worker,n,initial,newValue,storedProviderRuns(n,newValue)))
+}
+
+// A distinct universe instance of the published body. Here the actual payload is
+// itself a native type; the formerly saved and currently read types may differ.
+private type HighRef(T: Type 1) = Ref.{0,1}<Unit,T>
+private type TypeAnswer(n: Nat) = Sample.{1}<Type,one(),n>
+private fun typeSlot(): HighRef<Type> #transparent = Ref.{0,1}<Unit,Type>(0)
+private fun typeCapture(): Capture<HighRef,Type> #transparent =
+    Capture<HighRef,Type>(typeSlot(),one(),repeatValue<Type>(one(),Nat))
+private ghost fun typeHeap(current: Type): High #transparent = allocateCell.{1}<Unit,Type>(empty(),current)
+private fun typesBody(n: Nat): Action<TypeAnswer<n>> #transparent =
+    sample<HighRef,Type,Action<TypeAnswer<n>>>(typeCapture(),n,
+        { value -> Program.done.{1}<Unit,Unit,TypeAnswer<n>>(value) },
+        { r,next -> Program.perform.{1}<Unit,Unit,Type,TypeAnswer<n>>(HeapOp.read.{1}<Unit,Type>(r),next) })
+private fun typesAnswer(n: Nat, current: Type): TypeAnswer<n> #transparent =
+    Sample.{1}<Type,one(),n>(typeCapture().saved,repeatValue<Type>(n,current))
+private type TypeRun(n: Nat, current: Type, p: Action<TypeAnswer<n>>) =
+    Returns<Unit,Unit,catalog,Unit,High,machine(),TypeAnswer<n>,p,typeHeap(current),typesAnswer(n,current),typeHeap(current)>
+
+private theorem readNativeType(n: Nat, current: Type, next: Type -> Action<TypeAnswer<n>>,
+    rest: TypeRun<n,current,next(current)>):
+    TypeRun<n,current,Program.perform.{1}<Unit,Unit,Type,TypeAnswer<n>>(HeapOp.read.{1}<Unit,Type>(typeSlot()),next)> by proof {
+    @exact(Runs.perform<Unit,Unit,catalog,Unit,High,machine(),Type,TypeAnswer<n>>(
+        HeapOp.read.{1}<Unit,Type>(typeSlot()),next,typeHeap(current),current,typeHeap(current),
+        Exit.ok.{1}<Unit,TypeAnswer<n>>(typesAnswer(n,current)),typeHeap(current),
+        HeapStep.read.{1}<Unit,Type>(typeHeap(current),typeSlot(),newestPosition.{0,1}<Unit,Type>(empty().world)),rest))
+}
+
+private theorem restoredAtSecondUniverse(n: Nat, current: Type): TypeRun<n,current,typesBody(n)> by proof {
+    @exact(observedSample<HighRef,Type,Action<TypeAnswer<n>>>(typeCapture(),n,
+        { value -> Program.done.{1}<Unit,Unit,TypeAnswer<n>>(value) },
+        { r,next -> Program.perform.{1}<Unit,Unit,Type,TypeAnswer<n>>(HeapOp.read.{1}<Unit,Type>(r),next) },
+        current,{ p: Action<TypeAnswer<n>> -> TypeRun<n,current,p> },
+        { next,rest -> readNativeType(n,current,next,rest) },
+        Runs.done<Unit,Unit,catalog,Unit,High,machine(),TypeAnswer<n>>(typesAnswer(n,current),typeHeap(current))))
+}
+
+private type Live = LiveState<Unit,Unit,catalog>
+private type AmbientFn(env: SampleEnv) = Fn.{0,1,1}<Unit,Nat,{ n: Nat -> Sample.{0}<Nat,env.count,n> }>
+private fun sites(site: Nat): Option<Unit> #transparent = when (site) {
+    case Nat.Zero => Option.some<Unit>(Unit.unit)
+    case Nat.Succ(_) => Option.none<Unit>
+}
+
+private fun capturedAddress(env: SampleEnv): LowRef<Nat> #transparent = env.cell
+
+// Capturing must point to a live Nat slot of the high heap, at the published address.
+private ghost fun accepts(entry: ClosureEntry<Unit,catalog>, st: Live): Prop #transparent =
+    Exists<RefAt.{0,1}<Unit,Nat,st.heap.world,ambientCell(capturedAddress(entry.env))>,
+        { _: RefAt.{0,1}<Unit,Nat,st.heap.world,ambientCell(capturedAddress(entry.env))> -> True }>
+private ghost fun running(): Machine<Unit,Unit,catalog,Unit,Live> #transparent =
+    liveMachine<Unit,Unit,catalog,Unit>(sites,worker,accepts)
+
+private fun publicHandle(env: SampleEnv, f: AmbientFn(env)): CapturedFn(env) #transparent =
+    Fn.{0,0,0}<Unit,Nat,{ n: Nat -> Sample.{0}<Nat,env.count,n> }>(f.id)
+private fun createHere(site: Nat, env: SampleEnv, next: CapturedFn(env) -> Action<Callback>): Action<Callback> #transparent =
+    Program.perform.{1}<Unit,Unit,AmbientFn(env),Callback>(
+        HeapOp.create.{1}<Unit,SampleEnv,Nat,{ n: Nat -> Sample.{0}<Nat,env.count,n> }>(site,env),
+        { f -> next(publicHandle(env,f)) })
+private fun factory(): Action<Callback> #transparent =
+    makeCallback<Action<Callback>>(dataCell(),4,createHere,{ f -> Program.done.{1}<Unit,Unit,Callback>(f) })
+
+private fun useReturned(f: Callback,n: Nat,newValue: Nat): Action<Answer<n>> #transparent =
+    Program.perform.{1}<Unit,Unit,Ref.{0,1}<Unit,Owner>,Answer<n>>(plainAllocation.{1}<Unit,Owner>(Owner(Bool,true,f)),
+        { addr -> updateThenRead(addr,n,newValue) })
+
+private ghost fun state(reg: Registry<Unit,Unit,catalog>, h: High): Live #transparent =
+    LiveState<Unit,Unit,catalog>(reg,h)
+
+private theorem createReturns(initial: Nat):
+    Returns<Unit,Unit,catalog,Unit,Live,running(),Callback,factory(),state(originalTable(),dataHeap(initial)),
+        publicCallback(),state(table(),dataHeap(initial))> by proof {
+    @exact(Runs.perform<Unit,Unit,catalog,Unit,Live,running(),AmbientFn(captured()),Callback>(
+        HeapOp.create.{1}<Unit,SampleEnv,Nat,Answer>(sampleWorkerSite(),captured()),
+        { f -> Program.done.{1}<Unit,Unit,Callback>(publicHandle(captured(),f)) },
+        state(originalTable(),dataHeap(initial)),freshFn(originalTable(),row()),state(table(),dataHeap(initial)),
+        Exit.ok.{1}<Unit,Callback>(publicCallback()),state(table(),dataHeap(initial)),
+        LiveStep.create<Unit,Unit,catalog,sites,accepts>(sampleWorkerSite(),Unit.unit,captured(),state(originalTable(),dataHeap(initial)),
+            eqRefl(Option.some<Unit>(Unit.unit)),
+            Exists<RefAt.{0,1}<Unit,Nat,dataHeap(initial).world,ambientCell(dataCell())>,
+                { _: RefAt.{0,1}<Unit,Nat,dataHeap(initial).world,ambientCell(dataCell())> -> True }>(
+                newestPosition.{0,1}<Unit,Nat>(empty().world),True.intro)),
+        Runs.done<Unit,Unit,catalog,Unit,Live,running(),Callback>(publicCallback(),state(table(),dataHeap(initial)))))
+}
+
+private theorem useReturnedRuns<K: Type,spec: K -> CodeSpec.{1}>(reg: Registry<Unit,K,spec>,code: Bodies<K,spec,Action>,
+    n: Nat,initial: Nat,newValue: Nat,
+    observed: ProviderRun<K,spec,reg,code,n,updateThenRead(slot(),n,newValue),owned(initial),newValue>):
+    Returns<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Answer<n>,useReturned(publicCallback(),n,newValue),
+        dataHeap(initial),desired(n,newValue),owned(newValue)> by proof {
+    @exact(Runs.perform<Unit,K,spec,Unit,High,heapMachine<Unit,K,spec,Unit>(reg,code),Ref.{0,1}<Unit,Owner>,Answer<n>>(
+        plainAllocation.{1}<Unit,Owner>(owner()),{ addr -> updateThenRead(addr,n,newValue) },
+        dataHeap(initial),slot(),owned(initial),Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),owned(newValue),
+        plainAllocationStep.{1}<Unit,Owner>(dataHeap(initial),owner()),observed))
+}
+
+// One common execution covers the body in the restored provider, the high caller's
+// waiting frame, actual allocation of the owner, write, read-back and invocation.
+private theorem restoredFactoryReturnsToCaller(n: Nat,initial: Nat,newValue: Nat):
+    Returns<Unit,Unit,catalog,Unit,Live,running(),Answer<n>,
+        Program.bind.{1}<Unit,Unit,Callback,Answer<n>>(factory(),{ f: Callback -> useReturned(f,n,newValue) }),
+        state(originalTable(),dataHeap(initial)),desired(n,newValue),state(table(),owned(newValue))> by proof {
+    @exact(Runs.bindOk<Unit,Unit,catalog,Unit,Live,running(),Callback,Answer<n>>(
+        factory(),{ f -> useReturned(f,n,newValue) },state(originalTable(),dataHeap(initial)),publicCallback(),
+        state(table(),dataHeap(initial)),Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),state(table(),owned(newValue)),
+        createReturns(initial),inLiveHeap(useReturnedRuns(table(),worker,n,initial,newValue,providerSeesWrite(n,initial,newValue)),sites,accepts)))
+}
+
+private ghost fun providerPublication(): PublishedCode.{1}<Unit,Unit> #transparent =
+    PublishedCode.{1}<Unit,Unit>("openprovider.sampleWorker",sampleWorkerSite(),catalog(Unit.unit),worker(Unit.unit))
+private ghost fun laterPublication(): PublishedCode.{1}<Unit,Unit> #transparent =
+    PublishedCode.{1}<Unit,Unit>("openclient.newWorker",sampleWorkerSite(),
+        CodeSpec.{1}(Unit,{ _: Unit -> Signature.{1}(Unit,{ _: Unit -> Unit }) }),
+        { _: Unit,_: Unit -> Program.done.{1}<Unit,Unit,Unit>(Unit.unit) })
+private ghost fun oldCode(): List<PublishedCode.{1}<Unit,Unit>> #transparent = [providerPublication()]
+private ghost fun addedCode(): List<PublishedCode.{1}<Unit,Unit>> #transparent = [laterPublication()]
+private ghost fun newCode(): List<PublishedCode.{1}<Unit,Unit>> #transparent = listAppend(oldCode(),addedCode())
+private type OldKey = CodeKey<Unit,Unit,oldCode()>
+private type NewKey = CodeKey<Unit,Unit,newCode()>
+private ghost fun oldShape(key: OldKey): CodeSpec.{1} #transparent = tableShape<Unit,Unit>(oldCode(),key)
+private ghost fun newShape(key: NewKey): CodeSpec.{1} #transparent = tableShape<Unit,Unit>(newCode(),key)
+private ghost fun providerKey(): OldKey #transparent =
+    Subtype<Nat,{ slot: Nat -> listInBounds(oldCode(),slot) }>(0,True.intro)
+private ghost fun addedKey(): NewKey #transparent =
+    Subtype<Nat,{ slot: Nat -> listInBounds(newCode(),slot) }>(1,True.intro)
+private ghost fun oldCapture(env: SampleEnv): LinkedRow<Unit,Unit,oldCode()> #transparent =
+    ClosureEntry<OldKey,oldShape>(providerKey(),env)
+private ghost fun beforeProvider(): LinkedRegistry<Unit,Unit,oldCode()> #transparent =
+    Registry<Unit,OldKey,oldShape>([oldCapture(priorRow().env)])
+private ghost fun oldClosures(): LinkedRegistry<Unit,Unit,oldCode()> #transparent =
+    extendRegistry(beforeProvider(),oldCapture(captured()))
+private ghost fun retainedClosures(): LinkedRegistry<Unit,Unit,newCode()> #transparent =
+    Registry<Unit,NewKey,newShape>([appendedClosureRow(oldCode(),addedCode(),oldCapture(priorRow().env)),
+        appendedClosureRow(oldCode(),addedCode(),oldCapture(captured()))])
+private ghost fun newClosure(): LinkedRow<Unit,Unit,newCode()> #transparent =
+    ClosureEntry<NewKey,newShape>(addedKey(),Unit.unit)
+private ghost fun grownClosures(): LinkedRegistry<Unit,Unit,newCode()> #transparent =
+    extendRegistry(retainedClosures(),newClosure())
+
+private theorem savedProviderStillHasItsSignature():
+    ValidFn<Unit,NewKey,newShape,retainedClosures(),Nat,Answer,ambientCall(publicCallback())> by proof {
+    @exact(handleAfterCodeAppend<Unit,Unit,oldCode(),addedCode(),oldClosures(),retainedClosures(),
+        Nat,Answer,ambientCall(publicCallback()),ambientCall(publicCallback())>(registerFn(beforeProvider(),oldCapture(captured())),
+        eqRefl(appendedClosureRow(oldCode(),addedCode(),oldCapture(captured())))))
+}
+
+private type ExpandedState = EntryState.{1}<Unit,Unit,newCode()>
+private type PublicHandles = Pair<LowRef<Nat>,Callback>
+private type NewCallback = Fn.{0,1,1}<Unit,Unit,{ _: Unit -> Unit }>
+private ghost fun installedProviderState(initial: Nat): ExpandedState #transparent =
+    LiveState<Unit,NewKey,newShape>(retainedClosures(),dataHeap(initial))
+private ghost fun installedBothState(initial: Nat): ExpandedState #transparent =
+    LiveState<Unit,NewKey,newShape>(grownClosures(),dataHeap(initial))
+private ghost fun extendedWorld(initial: Nat): ExpandedState #transparent =
+    LiveState<Unit,NewKey,newShape>(grownClosures(),owned(initial))
+
+private ghost fun publicHandlesModel():
+    ValueValidity.{0,2,0}<ExpandedState,LiveGrowth<Unit,NewKey,newShape>,PublicHandles> #transparent =
+    projectedValidity({ saved: PublicHandles -> Pair<Ref.{0,1}<Unit,Nat>,Fn.{0,1,1}<Unit,Nat,Answer>>(
+        ambientCell(saved.first),ambientCall(saved.second)) },
+        pairValidity(liveReferenceValidity<Unit,NewKey,newShape,Nat>(),liveFunctionValidity<Unit,NewKey,newShape,Nat,Answer>()))
+
+// The provider's public composite is unchanged. The caller registers a closure
+// from an appended code row, then allocates its high owner in the actual heap.
+private theorem publicHandlesSurviveExtendedWorld(initial: Nat):
+    publicHandlesModel().admissible(extendedWorld(initial),(dataCell(),publicCallback())) by proof {
+    @exact({
+        val sites = tableSite<Unit,Unit>(newCode())
+        val allowed = entryRegistration.{1}<Unit,Unit,newCode()>
+        val before = installedProviderState(initial)
+        val registered = installedBothState(initial)
+        val after = extendedWorld(initial)
+        val request = HeapOp.create.{1}<Unit,Unit,Unit,{ _: Unit -> Unit }>(1,Unit.unit)
+        val allocation = plainAllocation.{1}<Unit,Owner>(owner())
+        val step = LiveStep.create<Unit,NewKey,newShape,sites,allowed>(1,addedKey(),Unit.unit,before,
+            eqRefl(Option.some<NewKey>(addedKey())),True.intro)
+        val allocate = LiveStep.heap<Unit,NewKey,newShape,sites,allowed,Ref.{0,1}<Unit,Owner>>(
+            allocation,grownClosures(),dataHeap(initial),slot(),owned(initial),
+            plainAllocationStep.{1}<Unit,Owner>(dataHeap(initial),owner()))
+        val installed = liveAtomicGrowth<Unit,NewKey,newShape,sites,allowed,NewCallback,request,before,
+            freshFn(retainedClosures(),newClosure()),registered>(step)
+        val allocated = liveAtomicGrowth<Unit,NewKey,newShape,sites,allowed,Ref.{0,1}<Unit,Owner>,allocation,registered,slot(),after>(allocate)
+        val grew = concatenateLiveGrowth<Unit,NewKey,newShape,before,registered,after>(installed,allocated)
+        val address = Exists<RefAt.{0,1}<Unit,Nat,before.heap.world,ambientCell(dataCell())>,
+            { _: RefAt.{0,1}<Unit,Nat,before.heap.world,ambientCell(dataCell())> -> True }>(
+            newestPosition.{0,1}<Unit,Nat>(empty().world),True.intro)
+        val input = And<validRef(before.heap.world,ambientCell(dataCell())),
+            ValidFn<Unit,NewKey,newShape,retainedClosures(),Nat,Answer,ambientCall(publicCallback())>>(
+            address,savedProviderStillHasItsSignature())
+        publicHandlesModel().weaken(before,after,grew,(dataCell(),publicCallback()),input)
+    })
+}
+
+private theorem publishedRowsAreRetained(): RetainedCodeRows<Unit,Unit,oldCode(),addedCode(),oldClosures(),grownClosures()> by proof {
+    @intro(id)
+    when (id) {
+        case Nat.Zero => { @intro(at) @exact(refl) }
+        case Nat.Succ(later) => {
+            when (later) {
+                case Nat.Zero => { @intro(at) @exact(refl) }
+                case Nat.Succ(outside) => { @intro(at) when (at) {} }
+            }
+        }
+    }
+}
+
+private ghost fun oldWorkers(): Bodies<OldKey,oldShape,Action> #transparent =
+    linkedBodies<Unit,Unit,OldKey>(tableEntry<Unit,Unit>(oldCode()))
+
+private theorem providerCallBeforeAppend(n: Nat,current: Nat):
+    ProviderRun<OldKey,oldShape,oldClosures(),oldWorkers(),n,invoke(publicCallback(),n),owned(current),current> by proof {
+    @exact(Runs.invoke<Unit,OldKey,oldShape,Unit,High,heapMachine<Unit,OldKey,oldShape,Unit>(oldClosures(),oldWorkers()),Nat,Answer>(
+        ambientCall(publicCallback()),n,owned(current),registerFn(beforeProvider(),oldCapture(captured())),
+        Exit.ok.{1}<Unit,Answer<n>>(desired(n,current)),owned(current),
+        restoredWorker<OldKey,oldShape>(oldClosures(),oldWorkers(),n,current)))
+}
+
+// Reuse the published worker proof and the caller's write/read-back execution.
+// The final state retains the appended closure and the actual updated heap.
+private theorem restoredProviderAfterAppend(n: Nat,initial: Nat,newValue: Nat):
+    EntryRuns.{1}<Unit,Unit,Answer<n>,linkEntry(newCode(),updateThenRead(slot(),n,newValue)),entryRegistration.{1}<Unit,Unit,newCode()>,
+        extendedWorld(initial),Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),extendedWorld(newValue)> by proof {
+    @exact({
+        val saved = storedProviderRunsIn<OldKey,oldShape>(oldClosures(),oldWorkers(),n,newValue,providerCallBeforeAppend(n,newValue))
+        val original = providerSeesWriteIn<OldKey,oldShape>(oldClosures(),oldWorkers(),n,initial,newValue,saved)
+        runInExtendedCodeTable.{1}<Unit,Unit,oldCode(),addedCode(),oldClosures(),grownClosures(),Answer<n>,
+            updateThenRead(slot(),n,newValue),owned(initial),Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),owned(newValue)>(
+            publishedRowsAreRetained(),original)
+    })
+}
+
+private ghost fun issueAndUse(n: Nat,newValue: Nat): Action<Answer<n>> #transparent =
+    Program.bind.{1}<Unit,Unit,Callback,Answer<n>>(factory(),{ f -> useReturned(f,n,newValue) })
+
+private theorem providerIssuesBeforeAppend(n: Nat,initial: Nat,newValue: Nat):
+    EntryReturned.{1}<Unit,Unit,Answer<n>,linkEntry(oldCode(),issueAndUse(n,newValue)),
+        LiveState<Unit,OldKey,oldShape>(beforeProvider(),dataHeap(initial)),desired(n,newValue),
+        LiveState<Unit,OldKey,oldShape>(oldClosures(),owned(newValue))> by proof {
+    @exact({
+        val before = LiveState<Unit,OldKey,oldShape>(beforeProvider(),dataHeap(initial))
+        val issued = LiveState<Unit,OldKey,oldShape>(oldClosures(),dataHeap(initial))
+        val finish = LiveState<Unit,OldKey,oldShape>(oldClosures(),owned(newValue))
+        val step = entryCreateStep.{1}<Unit,Unit,oldCode()>(providerKey(),sampleWorkerSite(),captured(),before,
+            eqRefl(Option.some<OldKey>(providerKey())))
+        val machine = entryMachine(oldCode())
+        val create = Runs.perform<Unit,OldKey,oldShape,Unit,EntryState<Unit,Unit,oldCode()>,machine,
+            AmbientFn(captured()),Callback>(
+            HeapOp.create.{1}<Unit,SampleEnv,Nat,Answer>(sampleWorkerSite(),captured()),
+            { f -> Program.done.{1}<Unit,Unit,Callback>(publicHandle(captured(),f)) },
+            before,ambientCall(publicCallback()),issued,Exit.ok.{1}<Unit,Callback>(publicCallback()),issued,step,
+            Runs.done<Unit,OldKey,oldShape,Unit,EntryState<Unit,Unit,oldCode()>,machine,Callback>(publicCallback(),issued))
+        val saved = storedProviderRunsIn<OldKey,oldShape>(oldClosures(),oldWorkers(),n,newValue,providerCallBeforeAppend(n,newValue))
+        val observed = providerSeesWriteIn<OldKey,oldShape>(oldClosures(),oldWorkers(),n,initial,newValue,saved)
+        val used = inLiveHeap(useReturnedRuns(oldClosures(),oldWorkers(),n,initial,newValue,observed),
+            tableSite<Unit,Unit>(oldCode()),entryRegistration.{1}<Unit,Unit,oldCode()>)
+        Runs.bindOk<Unit,OldKey,oldShape,Unit,EntryState<Unit,Unit,oldCode()>,machine,Callback,Answer<n>>(
+            factory(),{ f -> useReturned(f,n,newValue) },before,publicCallback(),issued,
+            Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),finish,create,used)
+    })
+}
+
+// Replay includes the actual issue before storing and calling its handle in the high owner.
+private theorem restoredProviderIssuesAfterAppend(n: Nat,initial: Nat,newValue: Nat):
+    EntryReturned.{1}<Unit,Unit,Answer<n>,linkEntry(newCode(),issueAndUse(n,newValue)),
+        LiveState<Unit,NewKey,newShape>(registryWithAppendedCode(oldCode(),addedCode(),beforeProvider()),dataHeap(initial)),
+        desired(n,newValue),LiveState<Unit,NewKey,newShape>(retainedClosures(),owned(newValue))> by proof {
+    @exact(liveRunInAppendedCodeTable.{1}<Unit,Unit,oldCode(),addedCode(),Answer<n>,{ _: Nat -> issueAndUse(n,newValue) },
+        LiveState<Unit,OldKey,oldShape>(beforeProvider(),dataHeap(initial)),Exit.ok.{1}<Unit,Answer<n>>(desired(n,newValue)),
+        LiveState<Unit,OldKey,oldShape>(oldClosures(),owned(newValue))>(providerIssuesBeforeAppend(n,initial,newValue)))
+}
+
+private ghost fun registryBeforeShiftedIssue(): LinkedRegistry<Unit,Unit,newCode()> #transparent =
+    extendRegistry(registryWithAppendedCode(oldCode(),addedCode(),beforeProvider()),newClosure())
+private ghost fun registryAfterShiftedIssue(): LinkedRegistry<Unit,Unit,newCode()> #transparent =
+    extendRegistry(registryBeforeShiftedIssue(),appendedClosureRow(oldCode(),addedCode(),oldCapture(captured())))
+private ghost fun shiftedCallback(): Callback #transparent = Fn.{0,0,0}<Unit,Nat,Answer>(2)
+
+private type OldIssueCursor = EntryPosition.{1}<Unit,Unit,oldCode(),Callback>
+private type NewIssueCursor = EntryPosition.{1}<Unit,Unit,newCode(),Callback>
+private ghost fun oldIssueStart(initial: Nat): OldIssueCursor #transparent =
+    start(factory(),LiveState<Unit,OldKey,oldShape>(beforeProvider(),dataHeap(initial)))
+private ghost fun oldIssueReply(initial: Nat): OldIssueCursor #transparent =
+    start(Program.done.{1}<Unit,Unit,Callback>(publicCallback()),LiveState<Unit,OldKey,oldShape>(oldClosures(),dataHeap(initial)))
+private ghost fun newIssueStart(initial: Nat): NewIssueCursor #transparent =
+    start(factory(),LiveState<Unit,NewKey,newShape>(registryBeforeShiftedIssue(),dataHeap(initial)))
+private ghost fun newIssueReply(initial: Nat): NewIssueCursor #transparent =
+    start(Program.done.{1}<Unit,Unit,Callback>(shiftedCallback()),LiveState<Unit,NewKey,newShape>(registryAfterShiftedIssue(),dataHeap(initial)))
+
+private theorem oldIssueEdge(initial: Nat): EntryTransition.{1}<Unit,Unit,oldCode(),Callback,oldIssueStart(initial),oldIssueReply(initial)> by proof {
+    @exact({
+        val before = LiveState<Unit,OldKey,oldShape>(beforeProvider(),dataHeap(initial))
+        val after = LiveState<Unit,OldKey,oldShape>(oldClosures(),dataHeap(initial))
+        Step.perform<Unit,OldKey,oldShape,Unit,EntryState.{1}<Unit,Unit,oldCode()>,entryMachine(oldCode()),Callback,AmbientFn(captured()),Callback>(
+            HeapOp.create.{1}<Unit,SampleEnv,Nat,Answer>(sampleWorkerSite(),captured()),
+            { f -> Program.done.{1}<Unit,Unit,Callback>(publicHandle(captured(),f)) },Stack.empty.{1}<Unit,Unit,Callback>,
+            before,ambientCall(publicCallback()),after,entryCreateStep.{1}<Unit,Unit,oldCode()>(providerKey(),sampleWorkerSite(),captured(),before,
+                eqRefl(Option.some<OldKey>(providerKey()))))
+    })
+}
+
+private theorem newIssueEdge(initial: Nat): EntryTransition.{1}<Unit,Unit,newCode(),Callback,newIssueStart(initial),newIssueReply(initial)> by proof {
+    @exact({
+        val before = LiveState<Unit,NewKey,newShape>(registryBeforeShiftedIssue(),dataHeap(initial))
+        val after = LiveState<Unit,NewKey,newShape>(registryAfterShiftedIssue(),dataHeap(initial))
+        Step.perform<Unit,NewKey,newShape,Unit,EntryState.{1}<Unit,Unit,newCode()>,entryMachine(newCode()),Callback,AmbientFn(captured()),Callback>(
+            HeapOp.create.{1}<Unit,SampleEnv,Nat,Answer>(sampleWorkerSite(),captured()),
+            { f -> Program.done.{1}<Unit,Unit,Callback>(publicHandle(captured(),f)) },Stack.empty.{1}<Unit,Unit,Callback>,
+            before,ambientCall(shiftedCallback()),after,appendedCreationStep.{1}<Unit,Unit,oldCode(),addedCode(),providerKey()>(
+                before,sampleWorkerSite(),eqRefl(Option.some<OldKey>(providerKey())),captured()))
+    })
+}
+
+// Before issue, identifier zero corresponds to itself. After both genuine registrations,
+// the original fresh identifier one additionally corresponds to identifier two.
+private ghost fun issuePairing(initial: Nat): Bool -> Nat -> OldIssueCursor -> NewIssueCursor -> Prop #transparent =
+    { grown,rest,left,right -> when (grown) {
+        case false => And<Eq<Nat>(rest,Nat.Succ(Nat.Zero)),
+            And<Eq<OldIssueCursor>(left,oldIssueStart(initial)),Eq<NewIssueCursor>(right,newIssueStart(initial))>>
+        case true => And<Eq<Nat>(rest,Nat.Zero),
+            And<Eq<OldIssueCursor>(left,oldIssueReply(initial)),Eq<NewIssueCursor>(right,newIssueReply(initial))>>
+    } }
+
+private type IssueGrowth(before: Bool,after: Bool) = (before == true) -> (after == true)
+
+private theorem matchingIssue(initial: Nat): EntryStepCorrespondence.{1,0}<Unit,Unit,oldCode(),newCode(),Callback,Bool,IssueGrowth,issuePairing(initial)> by proof {
+    @intro(world)
+    when (world) {
+        case false => {
+            @intro(rest) @intro(source) @intro(target) @intro(aligned) @intro(after) @intro(actual)
+            @have(positions,And<Nat.Succ(rest) == Nat.Succ(Nat.Zero),
+                And<source == oldIssueStart(initial),target == newIssueStart(initial)>>) { @exact(aligned) }
+            @exact({
+                val oldStart = oldIssueStart(initial)
+                val newStart = newIssueStart(initial)
+                val newReply = newIssueReply(initial)
+                val oldEdge = transport({ before: OldIssueCursor -> EntryTransition.{1}<Unit,Unit,oldCode(),Callback,before,after> },
+                    source,oldStart,positions.right.left,actual)
+                val newEdge = transport({ before: NewIssueCursor -> EntryTransition.{1}<Unit,Unit,newCode(),Callback,before,newReply> },
+                    newStart,target,eqSym(target,newStart,positions.right.right),newIssueEdge(initial))
+                val same = stepUnique<Unit,OldKey,oldShape,Unit,EntryState.{1}<Unit,Unit,oldCode()>,entryMachine(oldCode()),
+                    Callback,oldStart,oldIssueReply(initial)>(
+                    liveAtomicUnique(tableSite<Unit,Unit>(oldCode()),oldWorkers(),entryRegistration.{1}<Unit,Unit,oldCode()>),
+                    oldIssueEdge(initial))(after,oldEdge)
+                val exhausted = natSuccInjective(rest,Nat.Zero,positions.left)
+                Exists(true,Exists(newReply,And({ _ -> eqRefl(true) },And(newEdge,And(exhausted,And(same,eqRefl(newReply)))))))
+            })
+        }
+        case true => {
+            @intro(rest) @intro(source) @intro(target) @intro(aligned) @intro(after) @intro(actual)
+            @have(positions,And<Nat.Succ(rest) == Nat.Zero,
+                And<source == oldIssueReply(initial),target == newIssueReply(initial)>>) { @exact(aligned) }
+            @destruct(positions,And(impossible,positionsPaired))
+            when (impossible) {}
+        }
+    }
+}
+
+private theorem pairedIssueReply(initial: Nat,world: Bool,at: NewIssueCursor):
+    issuePairing(initial)(world,Nat.Zero,oldIssueReply(initial),at) -> at == newIssueReply(initial) by proof {
+    when (world) {
+        case false => {
+            @intro(aligned)
+            @have(positions,And<Nat.Zero == Nat.Succ(Nat.Zero),
+                And<oldIssueReply(initial) == oldIssueStart(initial),at == newIssueStart(initial)>>) { @exact(aligned) }
+            @destruct(positions,And(impossible,positionsPaired))
+            when (impossible) {}
+        }
+        case true => {
+            @intro(aligned)
+            @have(positions,And<Nat.Zero == Nat.Zero,
+                And<oldIssueReply(initial) == oldIssueReply(initial),at == newIssueReply(initial)>>) { @exact(aligned) }
+            @exact(positions.right.right)
+        }
+    }
+}
+
+private theorem restoredProviderIssuesWithExtraRow(initial: Nat):
+    EntryPath.{1}<Unit,Unit,newCode(),Callback,newIssueStart(initial),Nat.Succ(Nat.Zero),newIssueReply(initial)> by proof {
+    @have(original,EntryPath.{1}<Unit,Unit,oldCode(),Callback,oldIssueStart(initial),Nat.Succ(Nat.Zero),oldIssueReply(initial)>) {
+        @exact(Prefix.advance<Unit,OldKey,oldShape,Unit,EntryState.{1}<Unit,Unit,oldCode()>,entryMachine(oldCode()),Callback>(
+            oldIssueStart(initial),oldIssueReply(initial),oldIssueReply(initial),0,oldIssueEdge(initial),
+            Prefix.empty<Unit,OldKey,oldShape,Unit,EntryState.{1}<Unit,Unit,oldCode()>,entryMachine(oldCode()),Callback>(oldIssueReply(initial))))
+    }
+    @destruct(replayCorrespondingPrefix.{1,0}<Unit,Unit,oldCode(),newCode(),Callback,Bool,IssueGrowth,issuePairing(initial),
+        oldIssueStart(initial),Nat.Succ(Nat.Zero),oldIssueReply(initial)>({ _,present -> present },{ _,_,_,first,second,present -> second(first(present)) },
+        matchingIssue(initial),original)(false,newIssueStart(initial),And(eqRefl(Nat.Succ(Nat.Zero)),
+            And(eqRefl(oldIssueStart(initial)),eqRefl(newIssueStart(initial))))),
+        Exists(world,Exists(at,And(growth,And(path,aligned)))))
+    @exact(transport({ dest: NewIssueCursor ->
+        EntryPath.{1}<Unit,Unit,newCode(),Callback,newIssueStart(initial),Nat.Succ(Nat.Zero),dest> },
+        at,newIssueReply(initial),pairedIssueReply(initial,world,at)(aligned),path))
+}
+
+private theorem shiftedHandleSelectsOriginalWorker(n: Nat):
+    Exists<ValidFn<Unit,NewKey,newShape,registryAfterShiftedIssue(),Nat,Answer,ambientCall(shiftedCallback())>,
+        { selected: ValidFn<Unit,NewKey,newShape,registryAfterShiftedIssue(),Nat,Answer,ambientCall(shiftedCallback())> ->
+            resolveBody<Unit,NewKey,newShape,Action,Nat,Answer>(registryAfterShiftedIssue(),ambientCall(shiftedCallback()),
+                linkedBodies<Unit,Unit,NewKey>(tableEntry<Unit,Unit>(newCode())),selected,n) ==
+            resolveBody<Unit,OldKey,oldShape,Action,Nat,Answer>(oldClosures(),ambientCall(publicCallback()),oldWorkers(),
+                registerFn(beforeProvider(),oldCapture(captured())),n) }> by proof {
+    @exact({
+        val valid = registerFn(beforeProvider(),oldCapture(captured()))
+        val retained = eqRefl(appendedClosureRow(oldCode(),addedCode(),oldCapture(captured())))
+        val current = handleAfterCodeAppend.{1}<Unit,Unit,oldCode(),addedCode(),oldClosures(),registryAfterShiftedIssue(),Nat,Answer,
+            ambientCall(publicCallback()),ambientCall(shiftedCallback())>(valid,retained)
+        Exists(current,selectedBodyAfterCodeAppend.{1}<Unit,Unit,oldCode(),addedCode(),oldClosures(),registryAfterShiftedIssue(),Nat,Answer,
+            ambientCall(publicCallback()),ambientCall(shiftedCallback())>(valid,retained,current,n))
+    })
+}

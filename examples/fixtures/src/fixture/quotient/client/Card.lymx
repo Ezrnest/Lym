@@ -1,0 +1,26 @@
+package fixture.quotient.client
+
+import fixture.quotient.*
+import lym.core.*
+import lym.math.nat.plus
+
+universe u
+
+public operator("+", infixl) fun naturalAdd(a: Nat, b: Nat): Nat #transparent = plus(a, b)
+
+private theorem leftRepresentative<A: Type u>(xs: List<A>, t: Multiset<A>):
+    card(ofList(xs) + t) == (card(ofList(xs)) + card(t)) by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { (q: Multiset<A>) -> card(ofList(xs) + q) == (card(ofList(xs)) + card(q)) },
+        { (ys: List<A>) -> lengthAppend(xs, ys) },
+        t
+    ))
+}
+
+public theorem cardAdd<A: Type u>(s: Multiset<A>, t: Multiset<A>): card(s + t) == (card(s) + card(t)) by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { (q: Multiset<A>) -> card(q + t) == (card(q) + card(t)) },
+        { (xs: List<A>) -> leftRepresentative(xs, t) },
+        s
+    ))
+}

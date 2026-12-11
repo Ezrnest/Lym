@@ -1,0 +1,16 @@
+package indexedclient
+
+import indexed.*
+import lym.core.*
+
+public inductive class Higher(value: Nat): Type 1
+
+public fun main(): Pair<Nat, Nat> #nothrow {
+    val lowIndex: Nat = Nat.Zero
+    val highIndex: Nat = Nat.Succ(lowIndex)
+    val low = make<Nat>(lowIndex, Captured<Nat, lowIndex>(11))
+    val high = make<Higher>(highIndex, Captured<Higher, highIndex>(Higher(29)))
+    val a: Reply<Nat, lowIndex, highIndex> = low(highIndex)
+    val b: Reply<Higher, highIndex, lowIndex> = high(lowIndex)
+    return (a.value, b.value.value)
+}

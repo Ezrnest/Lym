@@ -1,0 +1,2 @@
+source src
+run ring src/ringclient/Main.lym main

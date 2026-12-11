@@ -1,0 +1,74 @@
+package instances
+import lym.core.*
+
+public inductive class Reply<n: Nat>(value: Nat,origin: Nat,ghost same: value == n)
+public type Write = fun(n: Nat): Reply<n> #nothrow
+public fun identity(n: Nat): Reply<n> #nothrow = Reply<n>(n,n,eqRefl(n))
+
+public class Cell(var value: Nat) {
+    public fun put(n: Nat): Reply<n> #nothrow {
+        this.value = n
+        return Reply<n>(n,n,eqRefl(n))
+    }
+}
+
+public open class Slot(var last: Nat) {
+    public open fun store(n: Nat): Reply<n> #nothrow {
+        this.last = n
+        return Reply<n>(n,n,eqRefl(n))
+    }
+}
+
+public class Marked(initial: Nat,var count: Nat): Slot(initial) {
+    public override fun store(n: Nat): Reply<n> #nothrow {
+        this.count = Nat.Succ(this.count)
+        this.last = n
+        return Reply<n>(n,n,eqRefl(n))
+    }
+}
+
+public interface Dictionary {
+    public fun store(n: Nat): Reply<n> #total
+}
+
+public class Tagged(val tag: Nat): Dictionary {
+    public fun store(n: Nat): Reply<n> #total = Reply<n>(n,this.tag,eqRefl(n))
+}
+
+public interface Actions {
+    public context val action: Write
+}
+
+public class Saved(val action: Write): Actions
+
+public fun use(w: Write,n: Nat): Nat #nothrow {
+    val reply = w(n)
+    check {reply.value == n} by proof { @exact(reply.same) }
+    return reply.value
+}
+
+public fun openSlot(dict: Actions,n: Nat): Nat #nothrow = use(dict.action,n)
+public fun make(cell: Cell): Write #nothrow = { n: Nat ->
+    cell.value = n
+    Reply<n>(n,n,eqRefl(n))
+}
+public fun top(): Write #nothrow = identity
+public fun origin(w: Write,n: Nat): Nat #nothrow {
+    val got = w(n)
+    return got.origin
+}
+public fun member(d: Dictionary): Write #nothrow = d.store
+public fun main(): List<Nat> #nothrow {
+    val cell = Cell(3)
+    val marked = Marked(5,0)
+    val lexical = make(cell)
+    val ordinary = top()
+    val bound: Write = cell.put
+    val active: Slot = marked
+    val virtual: Write = active.store
+    val selected = member(Tagged(23))
+    val other = member(Tagged(31))
+    val remembered = Saved(lexical)
+    return [use(lexical,11),use(ordinary,13),use(bound,15),use(virtual,17),use(selected,19),
+        origin(selected,7),origin(other,7),openSlot(remembered,41),cell.value,marked.last,marked.count]
+}

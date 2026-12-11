@@ -1,0 +1,9 @@
+package hybridrejected
+
+import lym.program.semantics.Ref
+import lym.core.Nat
+
+public inductive class PrivateScope: Type { case tag: PrivateScope }
+public inductive class ForeignScope: Type { case tag: ForeignScope }
+
+public fun wrongScope(value: Ref<PrivateScope,Nat>): Ref<ForeignScope,Nat> #transparent = value

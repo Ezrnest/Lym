@@ -1,0 +1,53 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+
+universe h
+
+public ghost fun <E: Type,P: Type h,R: Type h> updateThenRaise(r: Nat,key: ObjectFieldKey,value: P,error: E):
+    Computation.{h}<Unit,E,R> #transparent = Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,key,value),
+        { _: Unit -> Computation.raise.{h}<Unit,E,R>(error) })
+
+public type ProjectedFailureBranch(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,r: Nat,key: ObjectFieldKey,value: P,error: E) =
+    code.worker(env,x) == updateThenRaise.{h}<E,P,code.shape.sig(env).Ret(x)>(r,key,value,error)
+
+// The callee is resolved in the caller's current registry. Failure preserves the completed update.
+public type ProjectedFailureCall(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,r: Nat,key: ObjectFieldKey,value: P,error: E) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) ->
+    (bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>) -> (allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop) ->
+    (table: Registry<Unit,K,spec>) -> (f: Fn<Unit,code.shape.sig(env).Arg,code.shape.sig(env).Ret>) ->
+    (valid: ValidFn<Unit,K,spec,table,code.shape.sig(env).Arg,code.shape.sig(env).Ret,f>) ->
+    (selected: resolveBody(table,f,bodies,valid,x) == code.worker(env,x)) -> (heap: Heap.{h}<Unit>) -> (pos: NominalFieldAt<Unit,heap,r,nominalFieldView<P>(key),key>) ->
+    Runs<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),code.shape.sig(env).Ret(x),
+        Computation.invoke.{h}<Unit,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(f,x),LiveState<Unit,K,spec>(table,heap),
+        Exit.failed.{h}<E,code.shape.sig(env).Ret(x)>(error),LiveState<Unit,K,spec>(table,putNominalField(pos,value))>
+
+public theorem projectedFailureAt<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,r: Nat,key: ObjectFieldKey,value: P,error: E>(branch: ProjectedFailureBranch<E,code,env,x,P,r,key,value,error>):
+    ProjectedFailureCall<E,code,env,x,P,r,key,value,error> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(f) @intro(valid) @intro(selected) @intro(heap) @intro(pos)
+    @exact({
+        val A = code.shape.sig(env).Arg
+        val B = code.shape.sig(env).Ret
+        val R = B(x)
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val start = LiveState<Unit,K,spec>(table,heap)
+        val updated = putNominalField(pos,value)
+        val end = LiveState<Unit,K,spec>(table,updated)
+        val op = HeapOp.writeField.{h}<Unit,P>(r,key,value)
+        val write = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(op,table,heap,Unit.unit,updated,HeapStep.writeField.{h}<Unit,P>(heap,r,key,pos,value))
+        val failed = Exit.failed.{h}<E,R>(error)
+        val source = updateThenRaise.{h}<E,P,R>(r,key,value,error)
+        val executed = Runs.perform.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Unit,R>(op,{ _: Unit -> Computation.raise.{h}<Unit,E,R>(error) },
+            start,Unit.unit,end,failed,end,write,Runs.raise.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R>(error,end))
+        val entered = resolveBody<Unit,K,spec,{ Y: Type h -> Computation<Unit,E,Y> },A,B>(table,f,bodies,valid,x)
+        val same = eqTrans(entered,code.worker(env,x),source,selected,branch)
+        runSelectedInvocation.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,A,B>(f,x,start,valid,source,same,failed,end,executed)
+    })
+}

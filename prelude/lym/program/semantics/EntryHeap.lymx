@@ -1,0 +1,40 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.heap.extendLocation
+import lym.program.identity.Ref
+import lym.program.linking.*
+
+universe h
+
+public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> withEntryHeap(
+    state: EntryState.{h}<S,E,table>,heap: Heap.{h}<S>): EntryState.{h}<S,E,table> #transparent =
+    LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(state.table,heap)
+
+public ghost fun <S: Type,A: Type h> freshHeapPosition(prefix: Heap.{h}<S>):
+    RefAt<S,A,addedWorld<S,A>(prefix.world),newestRef<S,A>(prefix.world)> #transparent =
+    newestPosition<S,A>(prefix.world)
+
+public ghost fun <S: Type,A: Type h,Next: Type h> keepHeapPosition(
+    prefix: Heap.{h}<S>,ref: Ref<S,A>,at: RefAt<S,A,prefix.world,ref>):
+    RefAt<S,A,addedWorld<S,Next>(prefix.world),ref> #transparent =
+    RefAt<S,A,addedWorld<S,Next>(prefix.world),ref>(extendLocation(at.location,Next))
+
+public theorem entryHeapEffect<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
+    registry: Registry<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>,before: Heap.{h}<S>,op: HeapOp.{h}<S,X>,
+    answer: X,after: Heap.{h}<S>,stepped: HeapStep.{h}<S,X,op,before,answer,after>):
+    LiveStep.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),tableSite.{h}<S,E>(table),entryRegistration.{h}<S,E,table>,
+        X,op,LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(registry,before),answer,
+        LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(registry,after)> by proof {
+    @exact(LiveStep.heap.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),tableSite.{h}<S,E>(table),entryRegistration.{h}<S,E,table>,X>(
+        op,registry,before,answer,after,stepped))
+}
+
+public theorem entryHeapAtomicStep<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp<S,X>,before: EntryState.{h}<S,E,table>,answer: X,after: Heap.{h}<S>,
+    stepped: HeapStep<S,X,op,before.heap,answer,after>):
+    EntryAtomicStep.{h}<S,E,X,table,op,before,answer,withEntryHeap<S,E,table>(before,after)> by proof {
+    @destruct(before,LiveState(issued,heap))
+    @exact(entryHeapEffect<S,E,table,X>(issued,heap,op,answer,after,stepped))
+}

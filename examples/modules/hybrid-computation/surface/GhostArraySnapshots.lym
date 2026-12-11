@@ -1,0 +1,22 @@
+package ghostarray
+import lym.core.*
+import lym.collections.array.*
+
+public fun replace(n: Size,a: MutableArray<Nat,n>,i: Index<n>,v: Nat): Nat #terminating #nothrow
+    #reads {a[i]} #modifies {a[i]}
+    #ensures {a.snapshot() == old(a.snapshot()).updatedIndexed(i,v)} {
+    ghost val before = a.snapshot()
+    val x = a.getIndexed(i)
+    check { x == before.getIndexed(i) }
+    a.setIndexed(i,v)
+    ghost val after = a.snapshot()
+    check { after == before.updatedIndexed(i,v) } by proof { @exact(refl) }
+    val y = a.getIndexed(i)
+    check { y == after.getIndexed(i) }
+    return x
+}
+
+public fun main(): Nat #nothrow {
+    val a = MutableArray<Nat,Size(2)>(fill<Nat>(2,7))
+    return replace(2,a,Index(1,True.intro),19)
+}

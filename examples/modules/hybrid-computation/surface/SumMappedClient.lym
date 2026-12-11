@@ -1,0 +1,24 @@
+package rescan
+
+import lym.core.*
+import lym.collections.*
+import lym.collections.array.*
+import summed.*
+
+public fun relay(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapper): Nat
+    #nothrow
+    #ensures { ScanTotal(n,old(values.snapshot()),map,old(acc.sum),result) }
+    #ensures { CountTotal(n,old(acc.count),acc.count) }
+    #ensures { acc.spare == old(acc.spare) } {
+    return sumMapped(n,acc,values,map)
+}
+
+public fun main(): Pair<Nat,Pair<Nat,Nat>> #nothrow {
+    val obj = Tally(7,11,23)
+    val array = makeMutableArray<Nat>(2,4)
+    val last: Index<2> = Index(1,True.intro)
+    array.setIndexed(last,6)
+    val increment: Mapper = { x: Nat -> Nat.Succ(x) }
+    val observed = relay(2,obj,array,increment)
+    return (observed,(obj.count,obj.spare))
+}

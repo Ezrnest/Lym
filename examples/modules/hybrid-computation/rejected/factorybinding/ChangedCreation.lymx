@@ -1,0 +1,32 @@
+package factorybinding
+
+import lym.program.semantics.*
+import lym.core.*
+
+private fun captured(): Nat #transparent = 11
+private fun answer(_: Nat): Type #transparent = Nat
+private fun spec(_: Bool): CodeSpec.{0} #transparent = CodeSpec.{0}(Nat,{ _: Nat -> Signature.{0}(Nat,answer) })
+private fun sites(_: Nat): Option<Bool> #transparent = Option.some<Bool>(false)
+private type T = Registry<Unit,Bool,spec>
+private type F = Fn<Unit,Nat,answer>
+private fun before(): T #transparent = Registry<Unit,Bool,spec>([])
+private fun row(code: Bool,env: Nat): ClosureEntry<Bool,spec> #transparent = ClosureEntry<Bool,spec>(code,env)
+private fun request(env: Nat): HeapOp<Unit,F> #transparent = HeapOp.create<Unit,Nat,Nat,answer>(7,env)
+
+// The two code identities intentionally have exactly the same native signature.
+private theorem wrongCode(): RegistryEffect<Unit,Bool,spec,sites,F,request(11),before(),
+    freshFn(before(),row(true,11)),extendRegistry(before(),row(true,11))> by proof {
+    @exact(RegistryEffect.created<Unit,Bool,spec,sites>(before(),7,true,captured(),eqRefl(Option.some<Bool>(true))))
+}
+
+private theorem wrongCapture(): RegistryEffect<Unit,Bool,spec,sites,F,request(11),before(),
+    freshFn(before(),row(false,11)),extendRegistry(before(),row(false,29))> by proof {
+    @exact(RegistryEffect.created<Unit,Bool,spec,sites>(before(),7,false,captured(),eqRefl(Option.some<Bool>(false))))
+}
+
+private fun other(): Registry<Bool,Bool,spec> #transparent = Registry<Bool,Bool,spec>([])
+
+private theorem wrongScope(): RegistryEffect<Unit,Bool,spec,sites,F,request(11),before(),
+    freshFn(before(),row(false,11)),extendRegistry(before(),row(false,11))> by proof {
+    @exact(RegistryEffect.created<Bool,Bool,spec,sites>(other(),7,false,captured(),eqRefl(Option.some<Bool>(false))))
+}

@@ -1,0 +1,15 @@
+package lym.program.files
+
+import lym.core.String
+
+public inductive class FileReadReply: Type {
+    case loaded(content: String): FileReadReply
+    case failed(detail: String): FileReadReply
+}
+
+public inductive class FileWriteReply: Type {
+    case completed: FileWriteReply
+    case destinationExists(detail: String): FileWriteReply
+    case invalidEncoding(detail: String): FileWriteReply
+    case uncertain(detail: String): FileWriteReply
+}

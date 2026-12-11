@@ -1,0 +1,17 @@
+package lym.program.exception
+
+import lym.core.Result
+
+universe u, v
+
+// A callback carries the checked error-set size in its type. The payload is
+// the same Result used by a direct call, with a separate nominal boundary.
+public inductive class ExceptionCallbackResult<A: Type u, E: Type v, alternatives: Nat>: Type max(u, v) {
+    case pack(outcome: Result<A, E>): ExceptionCallbackResult<A, E, alternatives>
+}
+
+public fun <A: Type u, E: Type v, alternatives: Nat> exceptionCallbackOutcome(
+    value: ExceptionCallbackResult<A, E, alternatives>
+): Result<A, E> #transparent = when (value) {
+    case ExceptionCallbackResult.pack(outcome) => outcome
+}

@@ -1,0 +1,534 @@
+package lym.program.loop
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.logic.falseElim
+import lym.math.nat.order.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.computation.PublishedCode
+import lym.program.computation.PlaceAddress
+import lym.program.control.LoopStep
+import lym.program.identity.Fn
+import lym.program.linking.CodeKey
+import lym.program.linking.linkEntry
+import lym.program.semantics.EntryRuns
+import lym.program.semantics.EntryState
+import lym.program.semantics.CompletionPost
+import lym.program.semantics.ExitPost
+import lym.program.semantics.Heap
+import lym.program.semantics.LinkedRegistry
+import lym.program.semantics.LiveState
+import lym.program.semantics.Machine
+import lym.program.semantics.Registry
+import lym.program.semantics.RegistryGrowth
+import lym.program.semantics.Returns
+import lym.program.semantics.RunPost
+import lym.program.semantics.Throws
+import lym.program.semantics.WorkerDataAccessFrom
+import lym.program.semantics.bindCompletionWithPost
+import lym.program.semantics.bindExitPost
+import lym.program.semantics.checkedWorkerDataAccess
+import lym.program.semantics.doneCompletion
+import lym.program.semantics.entryMachine
+import lym.program.semantics.entryRegistration
+import lym.program.semantics.normalExit
+import lym.program.semantics.requestCondition
+import lym.program.semantics.returnedExitPost
+import lym.program.semantics.tableShape
+import lym.program.semantics.loopIterationPost
+import lym.program.semantics.workerBindAccess
+import lym.program.semantics.workerDataAccessWithEntry
+import lym.program.semantics.WorkerNormalExits
+import lym.program.semantics.checkedWorkerNormalExits
+import lym.program.semantics.workerBindNormal
+import lym.program.semantics.callable.*
+
+universe h,w
+
+private ghost fun <S: Type, E: Type, State: Type h, Result: Type h> resumeMeasured(
+    measure: State -> Nat, current: State,
+    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
+    reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+): Computation.{h}<S,E,Result> #transparent = when (reply) {
+    case LoopStep.next(next) => advance(next.value, next.property)
+    case LoopStep.exit(result) => Computation.done.{h}<S,E,Result>(result)
+}
+
+// The bound justifies structural recursion. The step still runs at zero, where a strict decrease is impossible.
+private ghost fun <S: Type, E: Type, State: Type h, Result: Type h> measuredComputationBound(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    fuel: Nat, current: State, bound: natLe(measure(current), fuel)
+): Computation.{h}<S,E,Result> #transparent = when (fuel) {
+    case Zero => Computation.bind.{h}(step(current), { reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result> ->
+        resumeMeasured<S,E,State,Result>(measure,current,{ next, smaller ->
+            falseElim<Computation.{h}<S,E,Result>>(natLeTransitive(Succ(measure(next)), measure(current), Zero, smaller, bound))
+        },reply)
+    })
+    case Succ(previous) => Computation.bind.{h}(step(current), { reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result> ->
+        resumeMeasured<S,E,State,Result>(measure,current,{ next, smaller ->
+            measuredComputationBound<S,E,State,Result>(measure, step, previous, next,
+                natLeTransitive(Succ(measure(next)), measure(current), Succ(previous), smaller, bound))
+        },reply)
+    })
+}
+
+public ghost fun <S: Type, E: Type, State: Type h, Result: Type h> measuredComputation(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    initial: State
+): Computation.{h}<S,E,Result> #transparent =
+    measuredComputationBound<S,E,State,Result>(measure, step, measure(initial), initial, natLeReflexive(measure(initial)))
+
+private theorem resumeMeasuredPreserves<S: Type, E: Type, State: Type h, Result: Type h>(
+    law: (T: Type h) -> Computation.{h}<S,E,T> -> Prop,
+    doneHolds: (value: Result) -> law(Result,Computation.done.{h}<S,E,Result>(value)),
+    measure: State -> Nat, current: State,
+    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
+    advanceHolds: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> law(Result,advance(next,smaller)),
+    reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+): law(Result,resumeMeasured<S,E,State,Result>(measure,current,advance,reply)) by proof {
+    when (reply) {
+        case LoopStep.next(next) => @exact(advanceHolds(next.value,next.property))
+        case LoopStep.exit(result) => @exact(doneHolds(result))
+    }
+}
+
+private theorem measuredBoundPreserves<S: Type, E: Type, State: Type h, Result: Type h>(
+    law: (T: Type h) -> Computation.{h}<S,E,T> -> Prop,
+    doneHolds: (value: Result) -> law(Result,Computation.done.{h}<S,E,Result>(value)),
+    bindHolds: (T: Type h) -> (first: Computation.{h}<S,E,T>) -> (next: T -> Computation.{h}<S,E,Result>) ->
+        law(T,first) -> ((reply: T) -> law(Result,next(reply))) -> law(Result,Computation.bind.{h}<S,E,T,Result>(first,next)),
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    stepHolds: (current: State) ->
+        law(LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,step(current)),
+    fuel: Nat
+): (current: State) -> (bound: natLe(measure(current),fuel)) ->
+    law(Result,measuredComputationBound<S,E,State,Result>(measure,step,fuel,current,bound)) by proof {
+    @induct(fuel) {
+        case Zero => {
+            @intro(current) @intro(bound)
+            @exact({
+                val Reply = LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+                val advance = { next: State, smaller: Lt<measure(next),measure(current)> ->
+                    falseElim<Computation.{h}<S,E,Result>>(natLeTransitive(Succ(measure(next)),measure(current),Zero,smaller,bound)) }
+                bindHolds(Reply,step(current),{ reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) },
+                    stepHolds(current),{ reply ->
+                        resumeMeasuredPreserves<S,E,State,Result>(law,doneHolds,measure,current,advance,{ next, smaller ->
+                            falseElim(natLeTransitive(Succ(measure(next)),measure(current),Zero,smaller,bound)) },reply) })
+            })
+        }
+        case Succ(previous) with ih => {
+            @intro(current) @intro(bound)
+            @exact({
+                val Reply = LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+                val advance = { next: State, smaller: Lt<measure(next),measure(current)> ->
+                    measuredComputationBound<S,E,State,Result>(measure,step,previous,next,
+                        natLeTransitive(Succ(measure(next)),measure(current),Succ(previous),smaller,bound)) }
+                bindHolds(Reply,step(current),{ reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) },
+                    stepHolds(current),{ reply ->
+                        resumeMeasuredPreserves<S,E,State,Result>(law,doneHolds,measure,current,advance,{ next, smaller ->
+                            ih(next,natLeTransitive(Succ(measure(next)),measure(current),Succ(previous),smaller,bound)) },reply) })
+            })
+        }
+    }
+}
+
+// Each actual iteration completes and preserves readiness at its resulting machine state.
+public theorem measuredComputationCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    ready: St -> Prop,
+    each: (current: State) -> (before: St) -> ready(before) ->
+        CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            step(current),before,
+            { _: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+                after: St -> ready(after) }),
+    initial: State,before: St,admitted: ready(before)):
+    CompletionPost.{h,w}(S,K,spec,E,St,m,Result,measuredComputation.{h}<S,E,State,Result>(measure,step,initial),before,
+        { _: Exit.{h}<E,Result>,after: St -> ready(after) }) by proof {
+    @exact(measuredBoundPreserves.{h}<S,E,State,Result>(
+        { T, program -> (state: St) -> ready(state) ->
+            CompletionPost.{h,w}(S,K,spec,E,St,m,T,program,state,{ _: Exit.{h}<E,T>,after: St -> ready(after) }) },
+        { value,state,valid -> doneCompletion.{h,w}<S,K,spec,E,St,m,Result,{ _: Exit.{h}<E,Result>,after: St -> ready(after) }>(value,state,valid) },
+        { T,first,next,head,tail,state,valid ->
+            bindCompletionWithPost.{h,w}<S,K,spec,E,St,m,T,Result,
+                { _: Exit.{h}<E,T>,after: St -> ready(after) },{ _: Exit.{h}<E,Result>,after: St -> ready(after) },first,next,state>(
+                head(state,valid),{ reply,after,kept -> tail(reply,after,kept) },{ _,_,kept -> kept }) },
+        measure,step,each,measure(initial))(initial,natLeReflexive(measure(initial)))(before,admitted))
+}
+
+// Back edges retain the invariant at their actual next packet and machine state.
+public ghost fun <E: Type,St: Type w,State: Type h,Result: Type h> measuredIterationPost(
+    measure: State -> Nat,current: State,invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    after: St): Prop #transparent = {
+    val Next = Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>
+    return loopIterationPost.{h,w}<E,St,Next,Result>({ next: Next,live: St -> invariant(next.value,live) },post,outcome,after)
+}
+
+private theorem resumeMeasuredWithInvariant<S: Type,E: Type,St: Type w,State: Type h,Result: Type h>(
+    measure: State -> Nat,current: State,invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
+    reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+    after: St,law: Computation.{h}<S,E,Result> -> St -> Prop,
+    returned: (value: Result) -> post(Exit.ok.{h}<E,Result>(value),after) -> law(Computation.done.{h}<S,E,Result>(value),after),
+    later: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> invariant(next,after) ->
+        law(advance(next,smaller),after)):
+    measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post,
+        Exit.ok.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>(reply),after) ->
+    law(resumeMeasured<S,E,State,Result>(measure,current,advance,reply),after) by proof {
+    when (reply) {
+        case LoopStep.exit(value) => {
+            @intro(held)
+            @exact(returned(value,held))
+        }
+        case LoopStep.next(next) => {
+            @intro(held)
+            @exact(later(next.value,next.property,held))
+        }
+    }
+}
+
+private theorem completeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
+    measure: State -> Nat,current: State,
+    first: Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,before: St,
+    completed: CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+        first,before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
+    later: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) ->
+        CompletionPost.{h,w}(S,K,spec,E,St,m,Result,advance(next,smaller),after,post)):
+    CompletionPost.{h,w}(S,K,spec,E,St,m,Result,
+        Computation.bind.{h}(first,{ reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),before,post) by proof {
+    @exact({
+        val Reply = LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+        val resume = { reply: Reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }
+        val known = measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)
+        val law = { program: Computation.{h}<S,E,Result>,at: St -> CompletionPost.{h,w}(S,K,spec,E,St,m,Result,program,at,post) }
+        bindCompletionWithPost.{h,w}<S,K,spec,E,St,m,Reply,Result,known,post,first,resume,before>(completed,
+            { reply,after -> resumeMeasuredWithInvariant<S,E,St,State,Result>(measure,current,invariant,post,advance,reply,after,law,
+                { value,held -> doneCompletion(m = m,post = post,value = value,state = after,holds = held) },
+                { next,smaller,held -> later(next,smaller,after,held) }) },
+            { _,_,held -> held })
+    })
+}
+
+// Completion and exit laws follow the same checked decreases and control transfers.
+private theorem measuredComputationInvariantInduction<S: Type,E: Type,St: Type w,State: Type h,Result: Type h>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    invariant: State -> St -> Prop,law: Computation.{h}<S,E,Result> -> St -> Prop,
+    round: (current: State) -> (advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>) ->
+        (at: St) -> invariant(current,at) ->
+        ((next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) -> law(advance(next,smaller),after)) ->
+        law(Computation.bind.{h}(step(current),{ reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result> ->
+            resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),at),
+    initial: State,before: St,admitted: invariant(initial,before)):
+    law(measuredComputation.{h}<S,E,State,Result>(measure,step,initial),before) by proof {
+    @have(induction,(fuel: Nat) -> (current: State) -> (bound: natLe(measure(current),fuel)) ->
+        (at: St) -> invariant(current,at) ->
+        law(measuredComputationBound<S,E,State,Result>(measure,step,fuel,current,bound),at)) {
+        @intro(fuel)
+        @induct(fuel) {
+            case Zero => {
+                @intro(current) @intro(bound) @intro(at) @intro(holds)
+                @exact({
+                    val blocked = { next: State,smaller: Lt<measure(next),measure(current)> ->
+                        natLeTransitive(Succ(measure(next)),measure(current),Zero,smaller,bound) }
+                    val advance = { next: State,smaller: Lt<measure(next),measure(current)> ->
+                        falseElim<Computation.{h}<S,E,Result>>(blocked(next,smaller)) }
+                    round(current,advance,at,holds,{ next,smaller,_,_ -> falseElim(blocked(next,smaller)) })
+                })
+            }
+            case Succ(previous) with ih => {
+                @intro(current) @intro(bound) @intro(at) @intro(holds)
+                @exact({
+                    val smallerBound = { next: State,smaller: Lt<measure(next),measure(current)> ->
+                        natLeTransitive(Succ(measure(next)),measure(current),Succ(previous),smaller,bound) }
+                    val advance = { next: State,smaller: Lt<measure(next),measure(current)> ->
+                        measuredComputationBound<S,E,State,Result>(measure,step,previous,next,smallerBound(next,smaller)) }
+                    round(current,advance,at,holds,{ next,smaller,after,held -> ih(next,smallerBound(next,smaller))(after,held) })
+                })
+            }
+        }
+    }
+    @exact(induction(measure(initial),initial,natLeReflexive(measure(initial)),before,admitted))
+}
+
+public theorem measuredComputationWithInvariant<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    each: (current: State) -> (before: St) -> invariant(current,before) ->
+        CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            step(current),before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
+    initial: State,before: St,admitted: invariant(initial,before)):
+    CompletionPost.{h,w}(S,K,spec,E,St,m,Result,measuredComputation.{h}<S,E,State,Result>(measure,step,initial),before,post) by proof {
+    @exact(measuredComputationInvariantInduction<S,E,St,State,Result>(measure,step,invariant,
+        { program,at -> CompletionPost.{h,w}(S,K,spec,E,St,m,Result,program,at,post) },
+        { current,advance,at,holds,later -> completeMeasuredIteration<S,K,spec,E,St,m,State,Result>(
+            measure,current,step(current),invariant,post,advance,at,each(current,at,holds),later) },initial,before,admitted))
+}
+
+private theorem observeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
+    measure: State -> Nat,current: State,
+    first: Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,before: St,
+    observed: ExitPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+        first,before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
+    later: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) ->
+        ExitPost.{h,w}(S,K,spec,E,St,m,Result,advance(next,smaller),after,post)):
+    ExitPost.{h,w}(S,K,spec,E,St,m,Result,
+        Computation.bind.{h}(first,{ reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),before,post) by proof {
+    @exact({
+        val Reply = LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+        val resume = { reply: Reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }
+        val law = { program: Computation.{h}<S,E,Result>,at: St -> ExitPost.{h,w}(S,K,spec,E,St,m,Result,program,at,post) }
+        bindExitPost.{h,w}<S,K,spec,E,St,m,Reply,Result,first,resume,before,post>(
+            { reply,after,run -> resumeMeasuredWithInvariant<S,E,St,State,Result>(measure,current,invariant,post,advance,reply,after,law,
+                { value,held -> returnedExitPost(m = m,post = post,value = value,state = after,holds = held) },
+                { next,smaller,held -> later(next,smaller,after,held) })(observed(Exit.ok.{h}<E,Reply>(reply),after,run)) },
+            { error,after,run -> observed(Exit.failed.{h}<E,Reply>(error),after,run) })
+    })
+}
+
+public theorem measuredComputationWithInvariantExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    each: (current: State) -> (before: St) -> invariant(current,before) ->
+        ExitPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            step(current),before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
+    initial: State,before: St,admitted: invariant(initial,before)):
+    ExitPost.{h,w}(S,K,spec,E,St,m,Result,measuredComputation.{h}<S,E,State,Result>(measure,step,initial),before,post) by proof {
+    @exact(measuredComputationInvariantInduction<S,E,St,State,Result>(measure,step,invariant,
+        { program,at -> ExitPost.{h,w}(S,K,spec,E,St,m,Result,program,at,post) },
+        { current,advance,at,holds,later -> observeMeasuredIteration<S,K,spec,E,St,m,State,Result>(
+            measure,current,step(current),invariant,post,advance,at,each(current,at,holds),later) },initial,before,admitted))
+}
+
+// A portable step's proof is valid in every live machine.
+public theorem measuredComputationNormal<S: Type, E: Type, State: Type h, Result: Type h>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    normalStep: (current: State) ->
+        WorkerNormalExits<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,step(current)>,
+    initial: State
+): WorkerNormalExits<S,E,Result,measuredComputation.{h}<S,E,State,Result>(measure,step,initial)> by proof {
+    @exact(measuredBoundPreserves<S,E,State,Result>(
+        { T, program -> WorkerNormalExits<S,E,T,program> },
+        { value -> checkedWorkerNormalExits<S,E,Result,Computation.done.{h}<S,E,Result>(value)>(True.intro) },
+        { T, first, next, head, tail -> workerBindNormal<S,E,Result,T>(first,next,head,tail) },
+        measure,step,normalStep,measure(initial))(initial,natLeReflexive(measure(initial))))
+}
+
+// A step can use linked workers. Its normal-exit law is required from every registry extension of base.
+public theorem measuredComputationLinkedNormal<S: Type, E: Type, State: Type h, Result: Type h>(
+    table: List<PublishedCode.{h}<S,E>>, base: LinkedRegistry<S,E,table>,
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    normalStep: (current: State) ->
+        LinkedWorkerNormalExits<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            table,base,step(current)>,
+    initial: State
+): LinkedWorkerNormalExits<S,E,Result,table,base,measuredComputation.{h}<S,E,State,Result>(measure,step,initial)> by proof {
+    @exact(measuredBoundPreserves<S,E,State,Result>(
+        { T, program -> LinkedWorkerNormalExits<S,E,T,table,base,program> },
+        { value -> linkedWorkerExistingNormal<S,E,Result,table,base,Computation.done.{h}<S,E,Result>(value)>(
+            checkedWorkerNormalExits<S,E,Result,Computation.done.{h}<S,E,Result>(value)>(True.intro)) },
+        { T, first, next, head, tail -> linkedWorkerBindNormal<S,E,Result,table,base,T>(first,next,head,tail) },
+        measure,step,normalStep,measure(initial))(initial,natLeReflexive(measure(initial))))
+}
+
+// Every observed round supplies evidence for the actual next packet or the actual loop exit.
+public theorem measuredComputationLinkedConditionWithInvariantAt<S: Type,E: Type,State: Type h,Result: Type h,
+    table: List<PublishedCode.{h}<S,E>>,P: LinkedNormalCallPolicy.{h}<S,E,table>>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    ready: State -> EntryState.{h}<S,E,table> -> Prop,
+    observed: Exit.{h}<E,Result> -> EntryState.{h}<S,E,table> -> Prop,
+    each: (current: State) -> (before: EntryState.{h}<S,E,table>) -> ready(current,before) ->
+        LinkedWorkerConditionAtObserving.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            table,P,step(current),measuredIterationPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,State,Result>(measure,current,ready,observed),before>,
+    initial: State,before: EntryState.{h}<S,E,table>,held: ready(initial,before)):
+    LinkedWorkerConditionAtObserving.{h}<S,E,Result,table,P,measuredComputation.{h}<S,E,State,Result>(measure,step,initial),observed,before> by proof {
+    @exact({
+        val St = EntryState.{h}<S,E,table>
+        val law = { program: Computation.{h}<S,E,Result>,at: St ->
+            LinkedWorkerConditionAtObserving.{h}<S,E,Result,table,P,program,observed,at> }
+        measuredComputationInvariantInduction<S,E,St,State,Result>(measure,step,ready,law,
+            { current,advance,at,admitted,later -> {
+                val Reply = LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+                val next = { reply: Reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }
+                val known = measuredIterationPost.{h,h + 1}<E,St,State,Result>(measure,current,ready,observed)
+                val accepted = { reply: Reply,after: St -> known(Exit.ok.{h}<E,Reply>(reply),after) }
+                val registry = at.table
+                val same = RegistryGrowth.same.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(registry)
+                linkedConditionBindObservingAt.{h}<S,E,Result,table,registry,P,Reply>(step(current),next,accepted,observed,at,same,each(current,at,admitted),
+                    { reply,after,_,_,proof -> resumeMeasuredWithInvariant<S,E,St,State,Result>(measure,current,ready,observed,advance,reply,after,law,
+                        { value,returned -> linkedConditionDoneObservingAt.{h}<S,E,Result,table,P>(value,observed,after,returned) },
+                        { value,smaller,reached -> later(value,smaller,after,reached) })(proof) })
+            } },initial,before,held)
+    })
+}
+
+// A successful prefix carries readiness to its actual reached state. No existence of a run is required.
+public theorem measuredComputationLinkedConditionAt<S: Type,E: Type,State: Type h,Result: Type h,
+    table: List<PublishedCode.{h}<S,E>>,P: LinkedNormalCallPolicy.{h}<S,E,table>>(
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    ready: EntryState.{h}<S,E,table> -> Prop,
+    each: (current: State) -> (before: EntryState.{h}<S,E,table>) -> ready(before) ->
+        LinkedWorkerConditionAtWith.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            table,P,step(current),
+            { out: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>> -> normalExit.{h}(out) },before>,
+    retained: (T: Type h) -> (first: Computation.{h}<S,E,T>) ->
+        (before: EntryState.{h}<S,E,table>) -> ready(before) -> (value: T) -> (after: EntryState.{h}<S,E,table>) ->
+        EntryRuns.{h}<S,E,T,linkEntry.{h}<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok.{h}<E,T>(value),after> -> ready(after),
+    initial: State,before: EntryState.{h}<S,E,table>,held: ready(before)):
+    LinkedWorkerConditionAtWith.{h}<S,E,Result,table,P,measuredComputation.{h}<S,E,State,Result>(measure,step,initial),
+        { out: Exit.{h}<E,Result> -> normalExit.{h}(out) },before> by proof {
+    @exact({
+        val St = EntryState.{h}<S,E,table>
+        val normal = { out: Exit.{h}<E,Result>,_: St -> normalExit.{h}(out) }
+        val invariant = { _: State,at: St -> ready(at) }
+        measuredComputationLinkedConditionWithInvariantAt.{h}<S,E,State,Result,table,P>(measure,step,invariant,normal,
+            { current,at,admitted -> {
+                val Reply = LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
+                val first = step(current)
+                val known = measuredIterationPost.{h,h + 1}<E,St,State,Result>(measure,current,invariant,normal)
+                val enriched: LinkedWorkerConditionAtObserving.{h}<S,E,Reply,table,P,first,known,at> =
+                    { post,finish -> each(current,at,admitted)(post,{ outcome -> when (outcome) {
+                        case Exit.ok(reply) => when (reply) {
+                            case LoopStep.next(next) => { after,run,_ -> {
+                                val actual: Reply = LoopStep.next(next)
+                                finish(Exit.ok.{h}<E,Reply>(actual),after,run,retained(Reply,first,at,admitted,actual,after,run))
+                            } }
+                            case LoopStep.exit(value) => { after,run,holds ->
+                                finish(Exit.ok.{h}<E,Reply>(LoopStep.exit(value)),after,run,holds) }
+                        }
+                        case Exit.failed(error) => { after,run,impossible -> finish(Exit.failed.{h}<E,Reply>(error),after,run,impossible) }
+                    } }) }
+                enriched
+            } },initial,before,held)
+    })
+}
+
+public theorem measuredComputationRequestCondition<S: Type, E: Type, State: Type h, Result: Type h>(
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    safeStep: (current: State) -> requestCondition(allowed,step(current)),
+    initial: State
+): requestCondition(allowed,measuredComputation.{h}<S,E,State,Result>(measure,step,initial)) by proof {
+    @exact(measuredBoundPreserves<S,E,State,Result>(
+        { T, program -> requestCondition<S,E,T>(allowed,program) },
+        { _ -> True.intro },
+        { _, _, _, head, tail -> And(head,tail) },
+        measure,step,safeStep,measure(initial))(initial,natLeReflexive(measure(initial))))
+}
+
+public theorem measuredComputationLinkedRequests<S: Type, E: Type, State: Type h, Result: Type h>(
+    table: List<PublishedCode.{h}<S,E>>, base: LinkedRegistry<S,E,table>,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    safeStep: (current: State) ->
+        LinkedWorkerRequests<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            table,base,allowed,step(current)>,
+    initial: State
+): LinkedWorkerRequests<S,E,Result,table,base,allowed,measuredComputation.{h}<S,E,State,Result>(measure,step,initial)> by proof {
+    @exact(measuredBoundPreserves<S,E,State,Result>(
+        { T, program -> LinkedWorkerRequests<S,E,T,table,base,allowed,program> },
+        { value -> linkedWorkerExistingRequests<S,E,Result,table,base>(allowed,Computation.done.{h}<S,E,Result>(value),True.intro) },
+        { T, first, next, head, tail -> linkedWorkerBindRequests<S,E,Result,table,base,T>(first,next,allowed,head,tail) },
+        measure,step,safeStep,measure(initial))(initial,natLeReflexive(measure(initial))))
+}
+
+// The bounds are captured outside the loop. Each iteration supplies its law
+// for every starting heap, including the actual heap returned on a back edge.
+public theorem measuredComputationAccess<S: Type, E: Type, State: Type h, Result: Type h>(
+    reads: PlaceAddress<S> -> Prop, writes: PlaceAddress<S> -> Prop,
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    safeStep: (current: State) ->
+        WorkerDataAccessFrom<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            reads,writes,step(current),{ _: Heap.{h}<S> -> True }>,
+    initial: State
+): WorkerDataAccessFrom<S,E,Result,reads,writes,
+    measuredComputation.{h}<S,E,State,Result>(measure,step,initial),{ _: Heap.{h}<S> -> True }> by proof {
+    @exact({
+        val pre = { _: Heap.{h}<S> -> True }
+        measuredBoundPreserves<S,E,State,Result>(
+            { T,p -> WorkerDataAccessFrom<S,E,T,reads,writes,p,pre> },
+            { value -> {
+                val p = Computation.done.{h}<S,E,Result>(value)
+                workerDataAccessWithEntry<S,E,Result,reads,writes,p,pre>(
+                    checkedWorkerDataAccess<S,E,Result,reads,writes,p>(True.intro))
+            } },
+            { T,p,next,first,tail -> workerBindAccess<S,E,Result,T,p,next,reads,writes,pre,pre>(first,{ _,ok -> ok },tail) },
+            measure,step,safeStep,measure(initial))(initial,natLeReflexive(measure(initial)))
+    })
+}
+
+// Each actual normal reply establishes the heap predicate used by the continuation.
+public theorem measuredComputationLinkedAccessFramed<S: Type, E: Type, State: Type h, Result: Type h>(
+    table: List<PublishedCode.{h}<S,E>>, base: LinkedRegistry<S,E,table>,
+    reads: PlaceAddress<S> -> Prop, writes: PlaceAddress<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    safeStep: (current: State) ->
+        LinkedWorkerDataAccessFrom<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            table,base,reads,writes,step(current),pre>,
+    returned: (T: Type h) -> (p: Computation<S,E,T>) ->
+        LinkedWorkerDataAccessFrom<S,E,T,table,base,reads,writes,p,pre> ->
+        LinkedWorkerReplyPost<S,E,T,table,base,p,pre,{ _: T,b: Heap.{h}<S> -> pre(b) }>,
+    initial: State
+): LinkedWorkerDataAccessFrom<S,E,Result,table,base,reads,writes,
+    measuredComputation.{h}<S,E,State,Result>(measure,step,initial),pre> by proof {
+    @exact({
+        measuredBoundPreserves<S,E,State,Result>(
+            { T,p -> LinkedWorkerDataAccessFrom<S,E,T,table,base,reads,writes,p,pre> },
+            { value -> {
+                val p = Computation.done.{h}<S,E,Result>(value)
+                linkedWorkerExistingAccess<S,E,Result,table,base,reads,writes,p,pre>(
+                    workerDataAccessWithEntry<S,E,Result,reads,writes,p,pre>(
+                        checkedWorkerDataAccess<S,E,Result,reads,writes,p>(True.intro)))
+            } },
+            { T,p,next,first,tail -> linkedWorkerBindAccessWithPost<S,E,Result,table,base,T,p,reads,writes,reads,writes,pre,pre,next,
+                { _: T,b: Heap.{h}<S> -> pre(b) }>(first,{ _,ok -> ok },{ _,ok -> ok },{ _,ok -> ok },returned(T,p,first),tail) },
+            measure,step,safeStep,measure(initial))(initial,natLeReflexive(measure(initial)))
+    })
+}
+
+public theorem measuredComputationLinkedAccess<S: Type, E: Type, State: Type h, Result: Type h>(
+    table: List<PublishedCode.{h}<S,E>>, base: LinkedRegistry<S,E,table>,
+    reads: PlaceAddress<S> -> Prop, writes: PlaceAddress<S> -> Prop,
+    measure: State -> Nat,
+    step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
+    safeStep: (current: State) ->
+        LinkedWorkerDataAccessFrom<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
+            table,base,reads,writes,step(current),{ _: Heap.{h}<S> -> True }>,
+    initial: State
+): LinkedWorkerDataAccessFrom<S,E,Result,table,base,reads,writes,
+    measuredComputation.{h}<S,E,State,Result>(measure,step,initial),{ _: Heap.{h}<S> -> True }> by proof {
+    @exact({
+        val pre = { _: Heap.{h}<S> -> True }
+        measuredComputationLinkedAccessFramed<S,E,State,Result>(table,base,reads,writes,pre,measure,step,safeStep,
+            { T,p,_ -> linkedWorkerTrivialReplyPost<S,E,T,table,base,p,pre>() },initial)
+    })
+}

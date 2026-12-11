@@ -1,0 +1,77 @@
+package cycle
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.Not
+import lym.program.heap.Location
+import lym.program.heap.Located
+import lym.program.heap.lookupLocation
+import lym.program.heap.lookupLocationFinds
+
+universe u
+
+// The shape of a request can be inspected on an empty heap, before a reply exists.
+public fun writeSpare(): Action<Unit> #transparent = Program.perform<Unit,Nat,Unit,Unit>(
+    HeapOp.write<Unit,Nat>(generator().spare,9),{ u -> Program.done<Unit,Nat,Unit>(u) })
+
+public theorem unansweredWriteDenied(): Not<RequestSafe<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,
+    protectsSpare(),start(writeSpare(),emptyHeap())>> by proof {
+    @intro(safe)
+    @exact(initialRequest<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,Unit>(
+        protectsSpare(),HeapOp.write<Unit,Nat>(generator().spare,9),{ u -> Program.done<Unit,Nat,Unit>(u) },emptyHeap(),safe)(
+            eqRefl(generator().spare.id)))
+}
+
+private fun <T: Type> writeHasLocation(hp: Heap.{0}<Unit>,op: HeapOp<Unit,T>): Prop #transparent = when (op) {
+    case HeapOp.write(X,r,v) => validRef(hp.world,r)
+    case _ => True
+}
+
+private theorem stepLocatesWrite<T: Type,op: HeapOp<Unit,T>,before: Heap.{0}<Unit>,reply: T,after: Heap.{0}<Unit>>(
+    step: HeapStep<Unit,T,op,before,reply,after>): writeHasLocation(before,op) by proof {
+    when (step) {
+        case HeapStep.read(X,hp,r,at) => @exact(True.intro)
+        case HeapStep.write(X,hp,r,at,value) => @exact(Exists<RefAt<Unit,X,hp.world,r>,{ pos: RefAt<Unit,X,hp.world,r> -> True }>(at,True.intro))
+        case HeapStep.inspect(W,P,hp,r,path,at) => @exact(True.intro)
+        case HeapStep.update(W,P,hp,r,path,at,v) => @exact(True.intro)
+        case HeapStep.view(To,hp,source,r,sourceName,target,declared,present,ev) => @exact(True.intro)
+        case HeapStep.readField(P,hp,receiver,key,at) => @exact(True.intro)
+        case HeapStep.writeField(P,hp,receiver,key,at,value) => @exact(True.intro)
+        case HeapStep.selectVirtual(Handle,hp,receiver,key,at) => @exact(True.intro)
+        case HeapStep.allocate(X,hp,origin,value) => @exact(True.intro)
+    }
+}
+
+private ghost fun <A: Type u> noResult(found: Option<A>): Prop #transparent = when (found) {
+    case Option.none => True
+    case Option.some(_) => False
+}
+
+private theorem noLocation<X: Type>(id: Nat,loc: Location<Type,List.nil<Type>,id,X>): False by proof {
+    @exact(transport({ found: Option<Located<Type,List.nil<Type>,id>> -> noResult(found) },
+        lookupLocation(List.nil<Type>,id),
+        Option.some<Located<Type,List.nil<Type>,id>>(
+            Sigma.intro<Type,{ entry: Type -> Location<Type,List.nil<Type>,id,entry> }>(X,loc)),
+        lookupLocationFinds(loc),True.intro))
+}
+
+public theorem unansweredWriteHasNoReply(reply: Unit,after: Heap.{0}<Unit>,
+    step: HeapStep<Unit,Unit,HeapOp.write<Unit,Nat>(generator().spare,9),emptyHeap(),reply,after>): False by proof {
+    @destruct(stepLocatesWrite(step), Exists(at,ok))
+    @exact(noLocation<Nat>(generator().spare.id,at.location))
+}
+
+// Checking permission only after choosing a legal reply would accept even this forbidden write.
+public theorem everyReplyIsPermitted(reply: Unit,after: Heap.{0}<Unit>,
+    step: HeapStep<Unit,Unit,HeapOp.write<Unit,Nat>(generator().spare,9),emptyHeap(),reply,after>):
+    protectsSpare()(Unit,HeapOp.write<Unit,Nat>(generator().spare,9),emptyHeap()) by proof {
+    @intro(same) @exact(unansweredWriteHasNoReply(reply,after,step))
+}
+
+public theorem forbiddenWriteHasNoStructuralCertificate(post: Exit<Nat,Unit> -> Heap.{0}<Unit> -> Prop):
+    Not<structuralCondition<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit>(protectsSpare(),writeSpare(),post,emptyHeap())> by proof {
+    @intro(condition) @destruct(condition,And(permission,responds))
+    @exact(permission(eqRefl(generator().spare.id)))
+}

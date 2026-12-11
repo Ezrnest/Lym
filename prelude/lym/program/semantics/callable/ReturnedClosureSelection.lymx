@@ -1,0 +1,111 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h, a, b
+
+public type LinkedClosureWorker(S: Type,E: Type,A: Type a,B: A -> Type b) =
+    (x: A) -> Computation.{max(max(a,b),h)}<S,E,B(x)>
+
+// The public handle stays opaque. Its receipt couples its calls to the selected
+// body and any independently proved property of that body.
+public type LinkedClosureWorkerProperty(S: Type,E: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>) =
+    LinkedClosureWorker.{h,a,b}<S,E,A,B> -> LinkedRegistry<S,E,table> -> Prop
+
+public type LinkedSelectedClosureReceipt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    issued: LinkedRegistry<S,E,table>,wrapped: ClosureHandle.{a,b}<A,B,F>) =
+    Exists<LinkedClosureWorker.{h,a,b}<S,E,A,B>,{ worker: LinkedClosureWorker.{h,a,b}<S,E,A,B> ->
+        Exists<Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,{ raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B> -> And<
+            (x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
+            And<SelectedWorkerFrom<S,E,table,A,B,raw,worker,issued>,(at: LinkedRegistry<S,E,table>) ->
+                RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at> -> P(worker,at)>> }> }>
+
+public theorem withLinkedSelectedClosure<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    issued: LinkedRegistry<S,E,table>,wrapped: ClosureHandle.{a,b}<A,B,F>>(
+    conclusion: Prop,receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,issued,wrapped>,
+    next: (worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>) ->
+        (raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>) ->
+        ((x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)) ->
+        SelectedWorkerFrom<S,E,table,A,B,raw,worker,issued> ->
+        ((at: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at> -> P(worker,at)) ->
+        conclusion): conclusion by proof {
+    @destruct(receipt,Exists(worker,rest)) @destruct(rest,Exists(raw,known))
+    @exact(next(worker,raw,known.left,known.right.left,known.right.right))
+}
+
+public theorem carryLinkedSelectedClosure<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    earlier: LinkedRegistry<S,E,table>,later: LinkedRegistry<S,E,table>,wrapped: ClosureHandle.{a,b}<A,B,F>>(
+    receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,earlier,wrapped>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),earlier,later>):
+    LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,later,wrapped> by proof {
+    @destruct(receipt,Exists(worker,body)) @destruct(body,Exists(raw,known))
+    @exact(Exists(worker,Exists(raw,And(known.left,And(
+        { at,more -> known.right.left(at,concatenateGrowth(growth,more)) },
+        { at,more -> known.right.right(at,concatenateGrowth(growth,more)) })))))
+}
+
+public ghost fun <S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>>
+    returnedClosureSelection(outcome: Exit.{max(max(a,b),h)}<E,ClosureHandle.{a,b}<A,B,F>>,
+        after: EntryState.{max(max(a,b),h)}<S,E,table>): Prop #transparent =
+    valueExit.{max(max(a,b),h)}(
+        { f: ClosureHandle.{a,b}<A,B,F> -> LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,after.table,f> },
+        { _: E -> False },outcome)
+
+public type LinkedWorkerReturnsSelectedClosure(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    base: LinkedRegistry<S,E,table>,program: Computation.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>) =
+    (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
+        ClosureHandle.{a,b}<A,B,F>,program,before,returnedClosureSelection.{h,a,b}<S,E,F,A,B,table,P>>
+
+public theorem linkedReturnedSelectedClosureAfterGrowth<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    earlier: LinkedRegistry<S,E,table>,later: LinkedRegistry<S,E,table>,
+    program: Computation.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>>(
+    law: LinkedWorkerReturnsSelectedClosure.{h,a,b}<S,E,F,A,B,table,P,earlier,program>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),earlier,later>):
+    LinkedWorkerReturnsSelectedClosure.{h,a,b}<S,E,F,A,B,table,P,later,program> by proof {
+    @intro(at) @intro(more)
+    @exact(law(at,concatenateGrowth(growth,more)))
+}
+
+public theorem linkedNativeFactoryReturnsSelectedClosure<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    base: LinkedRegistry<S,E,table>,C: Type max(max(a,b),h),owner: String,ordinal: Nat,
+    factory: BoundFactory.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>,
+    worker: C -> LinkedClosureWorker.{h,a,b}<S,E,A,B>>(
+    selection: LinkedFactorySelections.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal,table,factory,worker>,
+    capture: C,checked: (at: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at> -> P(worker(capture),at)):
+    LinkedWorkerReturnsSelectedClosure.{h,a,b}<S,E,F,A,B,table,P,base,
+        Computation.bind.{max(max(a,b),h)}(bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture),
+            { f: ClosureHandle.{a,b}<A,B,F> -> Computation.done.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>(f) })> by proof {
+    @intro(before) @intro(grew)
+    @exact({
+        val Handle = ClosureHandle.{a,b}<A,B,F>
+        val policy = staticLinkedNormalCalls<S,E,table>(noNormalCalls<S>)
+        val observed = returnedClosureSelection.{h,a,b}<S,E,F,A,B,table,P>
+        val next = { f: Handle -> Computation.done.{max(max(a,b),h)}<S,E,Handle>(f) }
+        val make = bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture)
+        val proof = linkedNativeClosureFactoryBindConditionObservingAt.{h,a,b}<S,E,F,Handle,table,base,policy,C,A,B,owner,ordinal,factory,worker>(
+            selection,capture,next,observed,before,grew,{ wrapped,raw,issued,growth,selected,calls,_ -> {
+                val receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,issued,wrapped> =
+                    Exists(worker(capture),Exists(raw,And(calls,And(selected,{ at,more -> checked(at,concatenateGrowth(growth,more)) }))))
+                linkedConditionDoneObservingAt.{max(max(a,b),h)}<S,E,Handle,table,policy>(wrapped,observed,
+                    LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),receipt)
+            } })
+        linkedWorkerExitFromConditionAt.{max(max(a,b),h)}<S,E,Handle,table>(Computation.bind(make,next),observed,before,proof)
+    })
+}

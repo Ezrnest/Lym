@@ -1,0 +1,117 @@
+package fieldgenerator
+
+import hybridexample.Word
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.heap.*
+import lym.program.places.registeredFieldPathsSeparate
+import lym.program.semantics.*
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.fieldProjection
+
+public type Callback = Fn<Unit,Nat,{ n: Nat -> Word<n> }>
+private type Body = Pair<Callback,Nat>
+private type Member = ObjectMemberProjection.{0}<Body>
+private type Description = ObjectDescription.{0,0}
+
+private ghost fun actionKey(): ObjectFieldKey #transparent = ObjectFieldKey("fieldgenerator.Generator","action")
+private ghost fun callsKey(): ObjectFieldKey #transparent = ObjectFieldKey("fieldgenerator.Generator","calls")
+private ghost fun actionMember(): Member #transparent = ObjectMemberProjection.{0}<Body>(
+    Callback,storeFirstLens<Callback,Nat>(),Option.some<ObjectFieldKey>(actionKey()))
+private ghost fun callsMember(): Member #transparent = ObjectMemberProjection.{0}<Body>(
+    Nat,storeSecondLens<Callback,Nat>(),Option.some<ObjectFieldKey>(callsKey()))
+private ghost fun tail(): List<Member> #transparent = [callsMember()]
+public ghost fun shape(): ObjectDescription.{0,0} #transparent =
+    ObjectDescription.partitioned.{0,0}(Unit,unit,{ _: Unit -> Body },List.nil<ObjectClassView.{0}>,[actionMember(),callsMember()])
+private ghost fun actionView(): Description #transparent = ObjectDescription.fieldView(Unit,unit,{ _: Unit -> Callback },actionKey())
+private ghost fun callsView(): Description #transparent = ObjectDescription.fieldView(Unit,unit,{ _: Unit -> Nat },callsKey())
+private ghost fun actionField(): RegisteredObjectField<shape(),actionView()> #transparent =
+    RegisteredObjectField<shape(),actionView()>(1,actionMember(),Location.last<Member,tail()>(actionMember()),
+        eqRefl(Callback),ObjectFieldIndexResolved<shape(),actionView(),Nat.Succ(Nat.Zero),actionMember()>(
+            eqRefl(ObjectFieldResolution.found(1)),eqRefl(Option.some<ObjectFieldKey>(actionKey())),
+            Exists<ObjectFieldKey,{ key: ObjectFieldKey -> actionMember().key == Option.some<ObjectFieldKey>(key) }>(
+                actionKey(),eqRefl(Option.some<ObjectFieldKey>(actionKey())))))
+private ghost fun callsField(): RegisteredObjectField<shape(),callsView()> #transparent =
+    RegisteredObjectField<shape(),callsView()>(0,callsMember(),Location.earlier<Member,tail(),Nat.Zero,callsMember()>(actionMember(),
+        Location.last<Member,List.nil<Member>>(callsMember())),eqRefl(Nat),
+        ObjectFieldIndexResolved<shape(),callsView(),Nat.Zero,callsMember()>(
+            eqRefl(ObjectFieldResolution.found(0)),eqRefl(Option.some<ObjectFieldKey>(callsKey())),
+            Exists<ObjectFieldKey,{ key: ObjectFieldKey -> callsMember().key == Option.some<ObjectFieldKey>(key) }>(
+                callsKey(),eqRefl(Option.some<ObjectFieldKey>(callsKey())))))
+
+private ghost fun actionProduct(): ObjectProductShape.{0} #transparent = ObjectProductShape.leaf(1,Callback)
+private ghost fun callsProduct(): ObjectProductShape.{0} #transparent = ObjectProductShape.leaf(0,Nat)
+private ghost fun product(): ObjectProductShape.{0} #transparent = ObjectProductShape.branch(actionProduct(),callsProduct())
+
+private ghost fun productStorage(body: Body): Body #transparent = body
+
+private ghost fun layout(): SeparatedObjectFieldLayout<shape()> #transparent = {
+    val empty = ObjectProductMemberLayout.empty<Body,product(),productStorage>
+    val last = ObjectProductMemberLayout.located<Body,product(),productStorage,List.nil<Member>>(
+        callsMember(),ObjectProductSlot.right<actionProduct(),callsProduct()>(ObjectProductSlot.leaf<Nat.Zero,Nat>),
+        eqRefl(Nat.Zero),eqRefl(Nat),ObjectProductMemberAgreement(
+            { body -> eqRefl(callsMember().lens.read(body)) },
+            { body,value -> eqRefl(callsMember().lens.write(body,value)) }),empty)
+    val fields = ObjectProductMemberLayout.located<Body,product(),productStorage,tail()>(
+        actionMember(),ObjectProductSlot.left<actionProduct(),callsProduct()>(ObjectProductSlot.leaf<Nat.Succ(Nat.Zero),Callback>),
+        eqRefl(Nat.Succ(Nat.Zero)),eqRefl(Callback),ObjectProductMemberAgreement(
+            { body -> eqRefl(actionMember().lens.read(body)) },
+            { body,value -> eqRefl(actionMember().lens.write(body,value)) }),last)
+    return separatedObjectFieldLayoutFromProduct<shape(),product(),productStorage>(fields)
+}
+private theorem distinct(same: Nat.Succ(Nat.Zero) == Nat.Zero): False by proof { when (same) {} }
+
+public type Whole = ObjectValue<shape()>
+private ghost fun action(): Projection<Whole,Callback> #transparent =
+    fieldProjection<shape(),actionView()>(actionField(),actionKey(),eqRefl(Option.some<ObjectFieldKey>(actionKey())))
+private ghost fun calls(): Projection<Whole,Nat> #transparent =
+    fieldProjection<shape(),callsView()>(callsField(),callsKey(),eqRefl(Option.some<ObjectFieldKey>(callsKey())))
+
+public ghost fun definition(_: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Ref<Unit,Whole>,{ _ -> Signature.{0}(Nat,{ n: Nat -> Word<n> }) })
+public type Table = Registry<Unit,Unit,definition>
+private ghost fun sites(_: Nat): Option<Unit> #transparent = Option.some<Unit>(unit)
+private ghost fun allow(row: ClosureEntry<Unit,definition>,s: LiveState<Unit,Unit,definition>): Prop #transparent = True
+private ghost fun row(r: Ref<Unit,Whole>): ClosureEntry<Unit,definition> #transparent = ClosureEntry<Unit,definition>(unit,r)
+public ghost fun issued(before: Table,r: Ref<Unit,Whole>): Callback #transparent = freshFn(before,row(r))
+public ghost fun afterIssue(before: Table,r: Ref<Unit,Whole>): Table #transparent = extendRegistry(before,row(r))
+
+private ghost fun install(b: Heap.{0}<Unit>,r: Ref<Unit,Whole>,pos: RefAt<Unit,Whole,b.world,r>,f: Callback): Heap.{0}<Unit> #transparent =
+    putPart<Unit,Whole,Callback,b,r>(action(),pos,f)
+
+// Issuance captures the receiver supplied by this heap. Installation and increment target that same allocation.
+public ghost fun observations(before: Table,b: Heap.{0}<Unit>,r: Ref<Unit,Whole>,pos: RefAt<Unit,Whole,b.world,r>,observed: Callback): Prop #transparent = {
+    val f = issued(before,r)
+    val reg = afterIssue(before,r)
+    val installed = install(b,r,pos,f)
+    val old = readPart<Unit,Whole,Nat,b,r>(calls(),pos)
+    return And<LiveStep<Unit,Unit,definition,sites,allow,Callback,HeapOp.create<Unit,Ref<Unit,Whole>,Nat,{ k: Nat -> Word<k> }>(0,r),
+        LiveState<Unit,Unit,definition>(before,b),f,LiveState<Unit,Unit,definition>(reg,b)>,
+        And<updatedReads<Unit,Unit,definition,sites,allow,Whole,Callback,Nat>(reg,b,r,pos,action(),f,calls(),old),
+            updatedReads<Unit,Unit,definition,sites,allow,Whole,Nat,Callback>(reg,installed,r,pos,calls(),Nat.Succ(old),action(),observed)>>
+}
+
+public theorem countKeepsIssuedAction(before: Table,b: Heap.{0}<Unit>,r: Ref<Unit,Whole>,pos: RefAt<Unit,Whole,b.world,r>):
+    observations(before,b,r,pos,issued(before,r)) by proof {
+    @exact({
+        val f = issued(before,r)
+        val reg = afterIssue(before,r)
+        val installed = install(b,r,pos,f)
+        val old = readPart<Unit,Whole,Nat,b,r>(calls(),pos)
+        val actionName = eqRefl(Option.some<ObjectFieldKey>(actionKey()))
+        val callsName = eqRefl(Option.some<ObjectFieldKey>(callsKey()))
+        val keepsCalls = registeredFieldPathsSeparate<shape(),callsView(),actionView()>(layout(),callsField(),callsKey(),callsName,
+            actionField(),actionKey(),actionName,{ same -> distinct(eqSym(Nat.Zero,Nat.Succ(Nat.Zero),same)) })
+        val keepsAction = registeredFieldPathsSeparate<shape(),actionView(),callsView()>(layout(),actionField(),actionKey(),actionName,
+            callsField(),callsKey(),callsName,distinct)
+        val issue = LiveStep.create<Unit,Unit,definition,sites,allow>(0,unit,r,LiveState<Unit,Unit,definition>(before,b),
+            eqRefl(Option.some<Unit>(unit)),True.intro)
+        val installedReads = liveUpdateReads<Unit,Unit,definition,sites,allow,Whole,Callback,Nat>(
+            reg,b,r,pos,action(),f,calls(),old,eqRefl(old),keepsCalls)
+        val countedReads = liveUpdateReads<Unit,Unit,definition,sites,allow,Whole,Nat,Callback>(
+            reg,installed,r,pos,calls(),Nat.Succ(old),action(),f,readUpdatedPart<Unit,Whole,Callback,b,r>(action(),pos,f),keepsAction)
+        And(issue,And(installedReads,countedReads))
+    })
+}

@@ -1,0 +1,20 @@
+package callbacktwins
+import lym.core.*
+
+class Cell<A: Type>(var action: fun(Unit): A #nothrow)
+
+private fun <A: Type> follow(cell: Cell<A>): (fun(Unit): A #nothrow) #nothrow =
+    { _: Unit -> cell.action(unit) }
+
+public fun main(): List<Nat> #nothrow {
+    val left = Cell<Nat>({ _: Unit -> 0 })
+    val right = Cell<Nat>({ _: Unit -> 0 })
+    val tiedLeft = follow<Nat>(left)
+    val tiedRight = follow<Nat>(right)
+    left.action = tiedLeft
+    right.action = tiedRight
+    left.action = { _: Unit -> 7 }
+    val first = tiedLeft(unit)
+    right.action = { _: Unit -> 29 }
+    return [first, tiedRight(unit)]
+}

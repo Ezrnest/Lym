@@ -1,0 +1,14 @@
+package example.generator
+import fixture.vector.*
+import lym.core.*
+
+universe u
+
+private fun <A: Type u> capture(n: Nat, seed: A, values: Vec<A, n>): Bool -> Vec<A, n> #total =
+    { keep: Bool -> if (keep) values else vecReplicate(n, seed) }
+
+public fun generate(n: Nat, seed: Nat, keep: Bool): Vec<Nat, n> #total {
+    val values = vecReplicate(n, Nat.Succ(seed))
+    val selected = capture(n, seed, values)
+    return selected(keep)
+}

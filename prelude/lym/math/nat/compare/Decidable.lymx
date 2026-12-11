@@ -1,0 +1,12 @@
+package lym.math.nat.compare
+
+import lym.logic.*
+import lym.logic.decidable.*
+
+@decisionFor(Eq)
+public fun natDecidableEq(left: Nat, right: Nat): Decidable<left == right> #transparent =
+    decisionOfBool(left == right, natEqual(left, right), natEqualIff(left, right))
+
+public theorem natDecidableEqComputes(left: Nat, right: Nat): decide(natDecidableEq(left, right)) == natEqual(left, right) by proof {
+    @exact(decideOfBool(left == right, natEqual(left, right), natEqualIff(left, right)))
+}

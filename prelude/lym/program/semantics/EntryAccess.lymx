@@ -1,0 +1,558 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Or
+import lym.logic.Exists
+import lym.logic.falseElim
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h,w
+
+public ghost fun <S: Type> includeFrozenPlace(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>): Prop #transparent =
+    Or<requested == place,rest(requested)>
+
+public theorem frozenPlaceHere<S: Type>(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop):
+    includeFrozenPlace(place,rest,place) by proof {
+    @exact(Or.inl<place == place,rest(place)>(eqRefl(place)))
+}
+
+public theorem frozenPlaceThere<S: Type>(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>,inside: rest(requested)):
+    includeFrozenPlace(place,rest,requested) by proof {
+    @exact(Or.inr<requested == place,rest(requested)>(inside))
+}
+
+public type EntryDataAllowed(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>) =
+    requestPermitted({ T: Type h,op: HeapOp<S,T>,_: EntryState.{h}<S,E,entry.table> -> dataAccessAllowed(reads,writes,op) },c)
+
+public type EntryDataBound(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>) =
+    EntryEvery<S,E,A,entry,{ reached: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> ->
+        EntryDataAllowed<S,E,A,entry,reads,writes,reached> },c>
+
+public theorem permittedEntryDataBound<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    post: Exit<E,A> -> EntryState.{h}<S,E,entry.table> -> Prop>(
+    known: EntryWlpAt<S,E,A,entry,before,EntryDataAllowed<S,E,A,entry,reads,writes>,post>):
+    EntryDataBound<S,E,A,entry,reads,writes,entryCursor(entry,before)> by proof {
+    @intro(c) @intro(path) @exact(known.left(c,path).right)
+}
+
+public type EntryObservedAt(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>) =
+    And<EntryDataAllowed<S,E,A,entry,reads,writes,c>,cursorPost<S,E,EntryState.{h}<S,E,entry.table>,A>(
+        { ex: Exit<E,A>,s: EntryState.{h}<S,E,entry.table> -> Q(ex,LiveState.heap<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(s)) },c)>
+
+public theorem observedEntryAccess<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,reads: PlaceAddress<S> -> Prop,
+    writes: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,before: EntryState.{h}<S,E,entry.table>>(
+    known: EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,reads,writes,Q>,entryCursor(entry,before)>):
+    EntryDataBound<S,E,A,entry,reads,writes,entryCursor(entry,before)> by proof {
+    @intro(c) @intro(path) @exact(known(c,path).left)
+}
+
+public theorem observedEntryExit<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,reads: PlaceAddress<S> -> Prop,
+    writes: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,before: EntryState.{h}<S,E,entry.table>>(
+    known: EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,reads,writes,Q>,entryCursor(entry,before)>):
+    EntryExitLawAt<S,E,A,entry,Exit<E,A>,{ ex: Exit<E,A> -> ex },Q,before> by proof {
+    @intro(ex) @intro(after) @intro(run)
+    @exact(known(finalCursor<S,E,EntryState.{h}<S,E,entry.table>,A>(ex,after),completedPrefix(run)).right)
+}
+
+public theorem entryEveryByEquation<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,X: Type h>(
+    actual: Computation<S,E,X>,known: Computation<S,E,X>,stack: Stack<S,E,A,X>,state: EntryState.{h}<S,E,entry.table>,
+    same: actual == known,bound: EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(known,stack,state)>):
+    EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(actual,stack,state)> by proof {
+    @rewrite(same) @exact(bound)
+}
+
+public theorem entryEveryBefore<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,
+    before: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,after: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>>(
+    step: Step<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,before,after>,
+    here: P(before),later: EntryEvery<S,E,A,entry,P,after>):
+    EntryEvery<S,E,A,entry,P,before> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val s = tableShape<S,E>(entry.table)
+        val image = tableEntry<S,E>(entry.table)
+        val sites = tableSite<S,E>(entry.table)
+        val allowed = entryRegistration.{h}<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        beforeCheckedStep<S,K,s,E,EntryState.{h}<S,E,entry.table>,m,A,P,before,after>(
+            liveAtomicUnique<S,K,s,E>(sites,linkedBodies<S,E,K>(image),allowed),step,here,later)
+    })
+}
+
+public theorem entryEveryFinal<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop>(ex: Exit<E,A>,state: EntryState.{h}<S,E,entry.table>,here: P(finalCursor<S,E,EntryState.{h}<S,E,entry.table>,A>(ex,state))):
+    EntryEvery<S,E,A,entry,P,finalCursor<S,E,EntryState.{h}<S,E,entry.table>,A>(ex,state)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val s = tableShape<S,E>(entry.table)
+        val image = tableEntry<S,E>(entry.table)
+        val sites = tableSite<S,E>(entry.table)
+        val allowed = entryRegistration.{h}<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        atFinalPrefix<S,K,s,E,EntryState.{h}<S,E,entry.table>,m,A,P,ex,state>(
+            liveAtomicUnique<S,K,s,E>(sites,linkedBodies<S,E,K>(image),allowed),here)
+    })
+}
+
+public theorem useRequestPosition<S: Type,W: Type h,b: Heap.{h}<S>,r: Ref<S,W>,P: Prop>(
+    withPosition: (pos: RefAt<S,W,b.world,r>) -> P,available: validRef(b.world,r)): P by proof {
+    @destruct(available, Exists(pos,_))
+    @exact(withPosition(pos))
+}
+
+public theorem useRequestNominalField<S: Type,b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,P: Prop>(
+    withField: (at: NominalFieldAt<S,b,receiver,view,key>) -> P,available: NominalFieldPresent<S,b,receiver,view,key>): P by proof {
+    @destruct(available, Exists(at,_))
+    @exact(withField(at))
+}
+
+public theorem entryEveryAtRequest<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,T: Type h,X: Type h>(
+    op: HeapOp<S,T>,next: T -> Computation<S,E,X>,stack: Stack<S,E,A,X>,state: EntryState.{h}<S,E,entry.table>,
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)),
+    located: requestLocation(op,state.heap) -> EntryEvery<S,E,A,entry,P,
+        Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)>):
+    EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)> by proof {
+    @have(continueIfReady,cursorEnabled(entryMachine<S,E>(entry.table),
+        Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)) ->
+        EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)>) {
+        @intro(ready)
+        @destruct(ready, AtomicReady.ready(reply,end,atomic))
+        @exact(located(liveRequestLocation<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,T,op,state,reply,end>(atomic)))
+    }
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val s = tableShape<S,E>(entry.table)
+        val st = EntryState.{h}<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        val c = Cursor.active<S,E,st,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)
+        beforeAnyStep<S,K,s,E,st,m,A,P,c>(here,{ t,edge ->
+            { at,rest -> continueIfReady(enabledByStep(edge))(at,prependStep(edge,rest)) } })
+    })
+}
+
+// A finite prefix either stops at the request or takes an actual atomic step.
+// The continuation may prove its property for every possible reply and heap.
+public theorem entryEveryAfterAtomic<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,T: Type h,X: Type h>(
+    op: HeapOp<S,T>,next: T -> Computation<S,E,X>,stack: Stack<S,E,A,X>,state: EntryState.{h}<S,E,entry.table>,
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)),
+    later: (reply: T) -> (reg: Registry<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>) -> (heap: Heap.{h}<S>) ->
+        LiveStep<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),tableSite<S,E>(entry.table),
+            entryRegistration.{h}<S,E,entry.table>,T,op,state,reply,LiveState<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(reg,heap)> ->
+        EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(next(reply),stack,LiveState(reg,heap))>):
+    EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val st = EntryState.{h}<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(entry.table),
+            linkedBodies<S,E,K>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>)
+        beforeRequestReplies<S,K,spec,E,st,m,A,P,T,X>(op,next,stack,state,unique,here,
+            { reply,after,atomic -> when (after) { case LiveState(reg,heap) => later(reply,reg,heap,atomic) } })
+    })
+}
+
+public theorem entryEveryAfterReply<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,T: Type h,X: Type h>(
+    op: HeapOp<S,T>,next: T -> Computation<S,E,X>,stack: Stack<S,E,A,X>,state: EntryState.{h}<S,E,entry.table>,
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)),
+    later: (reply: T) -> (reg: Registry<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>) -> (heap: Heap.{h}<S>) ->
+        EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(next(reply),stack,LiveState(reg,heap))>):
+    EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)> by proof {
+    @exact(entryEveryAfterAtomic<S,E,A,entry,P,T,X>(op,next,stack,state,here,{ reply,reg,heap,_ -> later(reply,reg,heap) }))
+}
+
+public theorem emptyFrozenPlaces<S: Type>(target: PlaceAddress<S> -> Prop):
+    (address: PlaceAddress<S>) -> False -> target(address) by proof {
+    @intro(address) @intro(impossible) @exact(falseElim<target(address)>(impossible))
+}
+
+public theorem extendFrozenPlace<S: Type>(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop,target: PlaceAddress<S> -> Prop,
+    here: target(place),later: (address: PlaceAddress<S>) -> rest(address) -> target(address)):
+    (address: PlaceAddress<S>) -> includeFrozenPlace(place,rest,address) -> target(address) by proof {
+    @intro(address) @intro(within)
+    when (within) {
+        case Or.inl(same) => { @rewrite(same) @exact(here) }
+        case Or.inr(other) => @exact(later(address,other))
+    }
+}
+
+public theorem widenDataAccess<S: Type,T: Type h>(op: HeapOp<S,T>,r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a)):
+    dataAccessAllowed(r,w,op) -> dataAccessAllowed(reads,writes,op) by proof {
+    when (op) {
+        case HeapOp.read(_,ref) => { @intro(ok) @exact(read(PlaceAddress.whole<S>(ref.id),ok)) }
+        case HeapOp.write(_,ref,_) => { @intro(ok) @exact(write(PlaceAddress.whole<S>(ref.id),ok)) }
+        case HeapOp.inspect(_,_,ref,path) => { @intro(ok) @exact(read(resolvePlace<S>(ref.id,path.path),ok)) }
+        case HeapOp.update(_,_,ref,path,_) => { @intro(ok) @exact(write(resolvePlace<S>(ref.id,path.path),ok)) }
+        case HeapOp.readField(_,receiver,key) => { @intro(ok) @exact(read(PlaceAddress.field<S>(receiver,key.owner,key.field),ok)) }
+        case HeapOp.writeField(_,receiver,key,_) => { @intro(ok) @exact(write(PlaceAddress.field<S>(receiver,key.owner,key.field),ok)) }
+        case _ => { @intro(ok) @exact(True.intro) }
+    }
+}
+
+private theorem activeDataInCaller<S: Type,E: Type,St: Type w,R: Type h,X: Type h,Y: Type h>(
+    p: Computation<S,E,Y>,s: St,caller: Stack<S,E,R,X>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a)):
+    (k: Stack<S,E,X,Y>) ->
+    requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(r,w,op) },Cursor.active<S,E,St,X,Y>(p,k,s)) ->
+    requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) },
+        inCaller(Cursor.active<S,E,St,X,Y>(p,k,s),caller)) by proof {
+    when (p) {
+        case Computation.perform(_,_,op,_) => { @intro(k) @intro(ok) @exact(widenDataAccess(op,r,w,reads,writes,read,write)(ok)) }
+        case _ => { @intro(k) @intro(ok) @exact(True.intro) }
+    }
+}
+
+public theorem dataAccessInCaller<S: Type,E: Type,St: Type w,R: Type h,X: Type h>(c: Cursor<S,E,St,X>,caller: Stack<S,E,R,X>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a)):
+    requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(r,w,op) },c) ->
+    requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) },inCaller(c,caller)) by proof {
+    when (c) {
+        case Cursor.active(Y,p,k,s) => @exact(activeDataInCaller(p,s,caller,r,w,reads,writes,read,write)(k))
+        case Cursor.yielded(_,_,_,_) => { @intro(ok) @exact(True.intro) }
+    }
+}
+
+// A caller that is still waiting for the result has no final postcondition yet.
+private theorem pendingYieldedFrame<S: Type,E: Type,St: Type w,R: Type h,X: Type h,A: Type h>(
+    stack: Stack<S,E,X,A>,s: St,caller: Stack<S,E,R,X>,post: Exit<E,R> -> St -> Prop,
+    pending: (ex: Exit<E,X>) -> cursorPost(post,Cursor.yielded<S,E,St,R,X>(ex,caller,s))):
+    (ex: Exit<E,A>) -> cursorPost(post,inCaller(Cursor.yielded<S,E,St,X,A>(ex,stack,s),caller)) by proof {
+    when (stack) {
+        case Stack.empty => @exact(pending)
+        case Stack.bind(_,_,_,_) => { @intro(ex) @exact(True.intro) }
+        case Stack.handle(_,_,_) => { @intro(ex) @exact(True.intro) }
+    }
+}
+
+private theorem pendingFramePost<S: Type,E: Type,St: Type w,R: Type h,X: Type h>(c: Cursor<S,E,St,X>,
+    caller: Stack<S,E,R,X>,post: Exit<E,R> -> St -> Prop,
+    pending: (s: St) -> (ex: Exit<E,X>) -> cursorPost(post,Cursor.yielded<S,E,St,R,X>(ex,caller,s))):
+    cursorPost(post,inCaller(c,caller)) by proof {
+    when (c) {
+        case Cursor.active(_,_,_,_) => @exact(True.intro)
+        case Cursor.yielded(_,ex,k,s) => @exact(pendingYieldedFrame(k,s,caller,post,pending(s))(ex))
+    }
+}
+
+private theorem resumeObserved<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,R: Type h,X: Type h,
+    m: Machine<S,K,spec,E,LiveState<S,K,spec>>,caller: Stack<S,E,R,X>,P: Cursor<S,E,LiveState<S,K,spec>,R> -> Prop,
+    Q: Exit<E,X> -> Heap.{h}<S> -> Prop,completed: Exit<E,X> -> LiveState<S,K,spec> -> Prop,s: LiveState<S,K,spec>>(
+    normal: (v: X) -> (reg: Registry<S,K,spec>) -> (heap: Heap.{h}<S>) -> Q(Exit.ok<E,X>(v),heap) -> completed(Exit.ok<E,X>(v),LiveState<S,K,spec>(reg,heap)) ->
+        AtEveryPrefix<S,K,spec,E,LiveState<S,K,spec>,m,R,Cursor.yielded<S,E,LiveState<S,K,spec>,R,X>(Exit.ok<E,X>(v),caller,LiveState<S,K,spec>(reg,heap)),P>,
+    failed: (e: E) -> (reg: Registry<S,K,spec>) -> (heap: Heap.{h}<S>) -> Q(Exit.failed<E,X>(e),heap) -> completed(Exit.failed<E,X>(e),LiveState<S,K,spec>(reg,heap)) ->
+        AtEveryPrefix<S,K,spec,E,LiveState<S,K,spec>,m,R,Cursor.yielded<S,E,LiveState<S,K,spec>,R,X>(Exit.failed<E,X>(e),caller,LiveState<S,K,spec>(reg,heap)),P>):
+    (ex: Exit<E,X>) -> Q(ex,s.heap) -> completed(ex,s) ->
+    AtEveryPrefix<S,K,spec,E,LiveState<S,K,spec>,m,R,Cursor.yielded<S,E,LiveState<S,K,spec>,R,X>(ex,caller,s),P> by proof {
+    when (s) {
+        case LiveState(reg,heap) => {
+            @intro(ex)
+            when (ex) {
+                case Exit.ok(value) => { @intro(known) @exact(normal(value,reg,heap,known)) }
+                case Exit.failed(error) => { @intro(known) @exact(failed(error,reg,heap,known)) }
+            }
+        }
+    }
+}
+
+// Use the checked callee without unfolding it. Its permission holds while the
+// caller waits; only the actual exit and heap can supply the continuation facts.
+public theorem entryEveryObservedRunFrame<S: Type,E: Type,R: Type h,entry: LinkedComputation<S,E,R>,
+    X: Type h,first: Computation<S,E,X>,stack: Stack<S,E,R,X>,
+    before: EntryState.{h}<S,E,entry.table>,r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,Q: Exit<E,X> -> Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop>(
+    pending: (s: EntryState.{h}<S,E,entry.table>) -> (ex: Exit<E,X>) -> cursorPost(
+        { v: Exit<E,R>,after: EntryState.{h}<S,E,entry.table> -> post(v,LiveState.heap<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(after)) },
+        Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,s)),
+    known: EntryEvery<S,E,X,linkEntry<S,E,X>(entry.table,first),
+        EntryObservedAt<S,E,X,linkEntry<S,E,X>(entry.table,first),r,w,Q>,start(first,before)>,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
+    normal: (v: X) -> (reg: LinkedRegistry<S,E,entry.table>) -> (heap: Heap.{h}<S>) -> Q(Exit.ok<E,X>(v),heap) ->
+        Runs<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,entryMachine<S,E>(entry.table),
+            X,first,before,Exit.ok<E,X>(v),LiveState<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(reg,heap)> ->
+        EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(Exit.ok<E,X>(v),stack,LiveState<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(reg,heap))>,
+    failed: (e: E) -> (reg: LinkedRegistry<S,E,entry.table>) -> (heap: Heap.{h}<S>) -> Q(Exit.failed<E,X>(e),heap) ->
+        Runs<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,entryMachine<S,E>(entry.table),
+            X,first,before,Exit.failed<E,X>(e),LiveState<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(reg,heap)> ->
+        EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(Exit.failed<E,X>(e),stack,LiveState<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(reg,heap))>):
+    EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+        Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(first,stack,before)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        val initial = start(first,before)
+        val P = EntryObservedAt<S,E,R,entry,reads,writes,post>
+        val afterExit = { ex: Exit<E,R>,after: St -> post(ex,after.heap) }
+        val completed = { ex: Exit<E,X>,s: St -> Runs<S,K,spec,E,St,m,X,first,before,ex,s> }
+        val follow = { ex: Exit<E,X>,s: St,seen: Reaches<S,K,spec,E,St,m,X,initial,finalCursor<S,E,St,X>(ex,s)> ->
+            resumeObserved<S,K,spec,E,R,X,m,stack,P,Q,completed,s>(normal,failed)(ex,known(finalCursor<S,E,St,X>(ex,s),seen).right,
+                prefixCompletion<S,K,spec,E,St,m,X,first,before,ex,s>(seen)) }
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(entry.table),
+            linkedBodies<S,E,K>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>)
+        reusePrefix<S,K,spec,E,St,m,R,X,initial,P>(stack,unique,
+            { c,seen -> And(dataAccessInCaller(c,stack,r,w,reads,writes,read,write)(known(c,seen).left),
+                pendingFramePost(c,stack,afterExit,pending)) },follow)
+    })
+}
+
+public theorem entryEveryObservedFrame<S: Type,E: Type,R: Type h,entry: LinkedComputation<S,E,R>,
+    X: Type h,first: Computation<S,E,X>,stack: Stack<S,E,R,X>,
+    before: EntryState.{h}<S,E,entry.table>,r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,Q: Exit<E,X> -> Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop>(
+    pending: (s: EntryState.{h}<S,E,entry.table>) -> (ex: Exit<E,X>) -> cursorPost(
+        { v: Exit<E,R>,after: EntryState.{h}<S,E,entry.table> -> post(v,LiveState.heap<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table)>(after)) },
+        Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,s)),
+    known: EntryEvery<S,E,X,linkEntry<S,E,X>(entry.table,first),
+        EntryObservedAt<S,E,X,linkEntry<S,E,X>(entry.table,first),r,w,Q>,start(first,before)>,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
+    normal: (v: X) -> (reg: LinkedRegistry<S,E,entry.table>) -> (heap: Heap.{h}<S>) -> Q(Exit.ok<E,X>(v),heap) ->
+        EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(Exit.ok<E,X>(v),stack,LiveState(reg,heap))>,
+    failed: (e: E) -> (reg: LinkedRegistry<S,E,entry.table>) -> (heap: Heap.{h}<S>) -> Q(Exit.failed<E,X>(e),heap) ->
+        EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(Exit.failed<E,X>(e),stack,LiveState(reg,heap))>):
+    EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+        Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(first,stack,before)> by proof {
+    @exact(entryEveryObservedRunFrame<S,E,R,entry,X,first,stack,before,r,w,reads,writes,Q,post>(pending,known,read,write,
+        { v,reg,heap,holds,_ -> normal(v,reg,heap,holds) },{ e,reg,heap,holds,_ -> failed(e,reg,heap,holds) }))
+}
+
+public theorem entryEveryObservedBind<S: Type,E: Type,R: Type h,entry: LinkedComputation<S,E,R>,
+    X: Type h,Y: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,Y>,tail: Stack<S,E,R,Y>,
+    before: EntryState.{h}<S,E,entry.table>,r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,Q: Exit<E,X> -> Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop>(
+    known: EntryEvery<S,E,X,linkEntry<S,E,X>(entry.table,first),
+        EntryObservedAt<S,E,X,linkEntry<S,E,X>(entry.table,first),r,w,Q>,start(first,before)>,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
+    normal: (v: X) -> (reg: LinkedRegistry<S,E,entry.table>) -> (heap: Heap.{h}<S>) -> Q(Exit.ok<E,X>(v),heap) ->
+        EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(Exit.ok<E,X>(v),Stack.bind<S,E,R,X,Y>(next,tail),LiveState(reg,heap))>,
+    failed: (e: E) -> (reg: LinkedRegistry<S,E,entry.table>) -> (heap: Heap.{h}<S>) -> Q(Exit.failed<E,X>(e),heap) ->
+        EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(Exit.failed<E,X>(e),Stack.bind<S,E,R,X,Y>(next,tail),LiveState(reg,heap))>):
+    EntryEvery<S,E,R,entry,EntryObservedAt<S,E,R,entry,reads,writes,post>,
+        Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(first,Stack.bind<S,E,R,X,Y>(next,tail),before)> by proof {
+    @exact(entryEveryObservedFrame<S,E,R,entry,X,first,Stack.bind<S,E,R,X,Y>(next,tail),before,r,w,reads,writes,Q,post>(
+        { _,_ -> True.intro },known,read,write,normal,failed))
+}
+
+// A tail call has the caller's stack. Weaken the permission at every reached
+// request, and transport the postcondition only at an actual empty-stack exit.
+private theorem tailYieldedPost<S: Type,E: Type,St: Type w,A: Type h,X: Type h>(
+    stack: Stack<S,E,A,X>,s: St,Q: Exit<E,A> -> St -> Prop,P: Exit<E,A> -> St -> Prop,
+    finish: (ex: Exit<E,A>) -> Q(ex,s) -> P(ex,s)):
+    (ex: Exit<E,X>) -> cursorPost(Q,Cursor.yielded<S,E,St,A,X>(ex,stack,s)) ->
+    cursorPost(P,Cursor.yielded<S,E,St,A,X>(ex,stack,s)) by proof {
+    when (stack) {
+        case Stack.empty => { @intro(ex) @exact(finish(ex)) }
+        case Stack.bind(_,_,_,_) => { @intro(ex) @intro(ok) @exact(True.intro) }
+        case Stack.handle(_,_,_) => { @intro(ex) @intro(ok) @exact(True.intro) }
+    }
+}
+
+private theorem weakenEntryObservation<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop>(
+    read: (p: PlaceAddress<S>) -> r(p) -> reads(p),write: (p: PlaceAddress<S>) -> w(p) -> writes(p),
+    finish: (ex: Exit<E,A>) -> (after: Heap.{h}<S>) -> Q(ex,after) -> post(ex,after),
+    c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>):
+    EntryObservedAt<S,E,A,entry,r,w,Q,c> -> EntryObservedAt<S,E,A,entry,reads,writes,post,c> by proof {
+    when (c) {
+        case Cursor.active(X,body,k,s) => {
+            @intro(ok)
+            @exact(And(activeDataInCaller<S,E,EntryState.{h}<S,E,entry.table>,A,A,X>(
+                body,s,Stack.empty<S,E,A>,r,w,reads,writes,read,write)(k,ok.left),True.intro))
+        }
+        case Cursor.yielded(X,ex,k,s) => {
+            @intro(ok)
+            @exact({
+                val St = EntryState.{h}<S,E,entry.table>
+                val before = { e: Exit<E,A>,at: St -> Q(e,at.heap) }
+                val after = { e: Exit<E,A>,at: St -> post(e,at.heap) }
+                And(True.intro,tailYieldedPost(k,s,before,after,{ e -> finish(e,s.heap) })(ex,ok.right))
+            })
+        }
+    }
+}
+
+public theorem entryEveryObservedTail<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>>(
+    known: EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,r,w,Q>,c>,
+    read: (p: PlaceAddress<S>) -> r(p) -> reads(p),write: (p: PlaceAddress<S>) -> w(p) -> writes(p),
+    normal: (v: A) -> (after: Heap.{h}<S>) -> Q(Exit.ok<E,A>(v),after) -> post(Exit.ok<E,A>(v),after),
+    failed: (e: E) -> (after: Heap.{h}<S>) -> Q(Exit.failed<E,A>(e),after) -> post(Exit.failed<E,A>(e),after)):
+    EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,reads,writes,post>,c> by proof {
+    @have(finish,(ex: Exit<E,A>) -> (after: Heap.{h}<S>) -> Q(ex,after) -> post(ex,after)) {
+        @intro(ex)
+        when (ex) {
+            case Exit.ok(v) => @exact(normal(v))
+            case Exit.failed(e) => @exact(failed(e))
+        }
+    }
+    @intro(at) @intro(path)
+    @exact(weakenEntryObservation<S,E,A,entry,r,w,Q,reads,writes,post>(read,write,finish,at)(known(at,path)))
+}
+
+public theorem workerBindRequestResume<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,R: Type h,X: Type h,next: X -> Computation<S,E,R>,
+    policy: RequestPolicy.{h,w}<S,St>,end: St>(
+    unique: atomicUnique(m),tail: (v: X) -> RequestSafe<S,K,spec,E,St,m,R,policy,start(next(v),end)>,ex: Exit<E,X>):
+    RequestSafe<S,K,spec,E,St,m,R,policy,Cursor.yielded<S,E,St,R,X>(ex,Stack.bind<S,E,R,X,R>(next,Stack.empty<S,E,R>),end)> by proof {
+    when (ex) {
+        case Exit.ok(value) => @exact({
+            val waiting = Stack.bind<S,E,R,X,R>(next,Stack.empty<S,E,R>)
+            val from = Cursor.yielded<S,E,St,R,X>(Exit.ok<E,X>(value),waiting,end)
+            val permitted = { at: Cursor<S,E,St,R> -> requestPermitted(policy,at) }
+            beforeCheckedStep<S,K,spec,E,St,m,R,permitted,from,start(next(value),end)>(
+                unique,Step.resume<S,K,spec,E,St,m,R,X,R>(value,next,Stack.empty<S,E,R>,end),True.intro,tail(value))
+        })
+        case Exit.failed(error) => @exact({
+            val waiting = Stack.bind<S,E,R,X,R>(next,Stack.empty<S,E,R>)
+            val from = Cursor.yielded<S,E,St,R,X>(Exit.failed<E,X>(error),waiting,end)
+            val failed = Exit.failed<E,R>(error)
+            val permitted = { at: Cursor<S,E,St,R> -> requestPermitted(policy,at) }
+            beforeCheckedStep<S,K,spec,E,St,m,R,permitted,from,finalCursor<S,E,St,R>(failed,end)>(
+                unique,Step.unwind<S,K,spec,E,St,m,R,X,R>(error,next,Stack.empty<S,E,R>,end),True.intro,
+                atFinalPrefix<S,K,spec,E,St,m,R,permitted,failed,end>(unique,True.intro))
+        })
+    }
+}
+
+// Both computations are checked at the same machine and permission bounds.
+// The tail's access proof must hold for the actual reply at any successor heap.
+public theorem workerBindAccess<S: Type,E: Type,R: Type h,X: Type h,p: Computation<S,E,X>,next: X -> Computation<S,E,R>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop>(
+    first: WorkerDataAccessFrom<S,E,X,reads,writes,p,childPre>,
+    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),
+    tail: (v: X) -> WorkerDataAccessFrom<S,E,R,reads,writes,next(v),{ _: Heap.{h}<S> -> True }>):
+    WorkerDataAccessFrom<S,E,R,reads,writes,Computation.bind<S,E,X,R>(p,next),pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before) @intro(prior)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,admission)
+        val unique = liveAtomicUnique<S,K,spec,E>(sites,bodies,admission)
+        val allowed = { T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) }
+        val policy = requestPolicyFor.{h,h + 1}<S,St>(allowed)
+        val P = { at: Cursor<S,E,St,R> -> requestPermitted(policy,at) }
+        val empty = Stack.empty<S,E,R>
+        val waiting = Stack.bind<S,E,R,X,R>(next,empty)
+        val started = Cursor.active<S,E,St,R,X>(p,waiting,before)
+        val firstAllowed = first(K,spec,sites,bodies,admission,before,ready(before.heap,prior))
+        val keep = { a: PlaceAddress<S>,ok: reads(a) -> ok }
+        val write = { a: PlaceAddress<S>,ok: writes(a) -> ok }
+        val follow = { ex: Exit<E,X>,end: St,
+            _: Reaches<S,K,spec,E,St,m,X,start(p,before),finalCursor<S,E,St,X>(ex,end)> ->
+            workerBindRequestResume<S,K,spec,E,St,m,R,X,next,policy,end>(unique,
+                { value -> tail(value)(K,spec,sites,bodies,admission,end,True.intro) },ex) }
+        val running = reusePrefix<S,K,spec,E,St,m,R,X,start(p,before),P>(waiting,unique,
+            { c,seen -> dataAccessInCaller(c,waiting,reads,writes,reads,writes,keep,write)(firstAllowed(c,seen)) },follow)
+        beforeCheckedStep<S,K,spec,E,St,m,R,P,start(Computation.bind<S,E,X,R>(p,next),before),started>(
+            unique,Step.bind<S,K,spec,E,St,m,R,X,R>(p,next,empty,before),True.intro,running)
+    })
+}
+
+public theorem workerHandleAccess<S: Type,E: Type,A: Type h,first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop>(
+    body: WorkerDataAccessFrom<S,E,A,reads,writes,first,pre>,
+    handler: (error: E) -> WorkerDataAccessFrom<S,E,A,reads,writes,recover(error),{ _: Heap.{h}<S> -> True }>):
+    WorkerDataAccessFrom<S,E,A,reads,writes,Computation.handle<S,E,A>(first,recover),pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before) @intro(prior)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,admission)
+        val unique = liveAtomicUnique<S,K,spec,E>(sites,bodies,admission)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) })
+        val permitted = { at: Cursor<S,E,St,A> -> requestPermitted(policy,at) }
+        val empty = Stack.empty<S,E,A>
+        val waiting = Stack.handle<S,E,A,A>(recover,empty)
+        val started = Cursor.active<S,E,St,A,A>(first,waiting,before)
+        val firstAllowed = body(K,spec,sites,bodies,admission,before,prior)
+        val keepRead = { a: PlaceAddress<S>,ok: reads(a) -> ok }
+        val keepWrite = { a: PlaceAddress<S>,ok: writes(a) -> ok }
+        val running = reusePrefix<S,K,spec,E,St,m,A,A,start(first,before),permitted>(waiting,unique,
+            { at,seen -> dataAccessInCaller(at,waiting,reads,writes,reads,writes,keepRead,keepWrite)(firstAllowed(at,seen)) },
+            { out,end,_ -> when (out) {
+                case Exit.ok(value) => {
+                    val returned = Exit.ok<E,A>(value)
+                    val from = Cursor.yielded<S,E,St,A,A>(returned,waiting,end)
+                    beforeCheckedStep<S,K,spec,E,St,m,A,permitted,from,finalCursor<S,E,St,A>(returned,end)>(
+                        unique,Step.pass<S,K,spec,E,St,m,A,A>(value,recover,empty,end),True.intro,
+                        atFinalPrefix<S,K,spec,E,St,m,A,permitted,returned,end>(unique,True.intro))
+                }
+                case Exit.failed(error) => {
+                    val from = Cursor.yielded<S,E,St,A,A>(Exit.failed<E,A>(error),waiting,end)
+                    beforeCheckedStep<S,K,spec,E,St,m,A,permitted,from,start(recover(error),end)>(
+                        unique,Step.catchError<S,K,spec,E,St,m,A,A>(error,recover,empty,end),True.intro,
+                        handler(error)(K,spec,sites,bodies,admission,end,True.intro))
+                }
+            } })
+        beforeCheckedStep<S,K,spec,E,St,m,A,permitted,start(Computation.handle<S,E,A>(first,recover),before),started>(
+            unique,Step.handle<S,K,spec,E,St,m,A,A>(first,recover,empty,before),True.intro,running)
+    })
+}
+
+public theorem workerContinueAfterCleanupIndexedAccess<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h,
+    first: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop>(
+    body: WorkerDataAccessFrom<S,E,A,reads,writes,first,pre>,
+    cleaned: (pending: Exit<E,A>) -> WorkerDataAccessFrom<S,E,C(pending),reads,writes,cleanup(pending),{ _: Heap.{h}<S> -> True }>,
+    resumed: (outcome: Exit<E,A>) -> (reply: C(outcome)) -> dataAccessCondition(reads,writes,resume(outcome,reply))):
+    WorkerDataAccessFrom<S,E,R,reads,writes,continueAfterCleanupIndexed(first,cleanup,resume),pre> by proof {
+    @exact({
+        val X = Exit<E,A>
+        val noFacts = { _: Heap.{h}<S> -> True }
+        val ready = { b: Heap.{h}<S>,ok: pre(b) -> ok }
+        val returned = returnedCallValue<S,E,A>
+        val raised = raisedCallValue<S,E,A>
+        val normal = Computation.bind<S,E,A,X>(first,returned)
+        val normalAccess = workerBindAccess<S,E,X,A,first,returned,reads,writes,pre,pre>(body,ready,{ value: A ->
+            workerDataAccessWithEntry<S,E,X,reads,writes,returned(value),noFacts>(
+                checkedWorkerDataAccess<S,E,X,reads,writes,returned(value)>(True.intro)) })
+        val capture = workerHandleAccess<S,E,X,normal,raised,reads,writes,pre>(normalAccess,{ error: E ->
+            workerDataAccessWithEntry<S,E,X,reads,writes,raised(error),noFacts>(
+                checkedWorkerDataAccess<S,E,X,reads,writes,raised(error)>(True.intro)) })
+        val tail = { outcome: X -> Computation.bind<S,E,C(outcome),R>(cleanup(outcome),resume(outcome)) }
+        workerBindAccess<S,E,R,X,captureCall<S,E,A>(first),tail,reads,writes,pre,pre>(capture,ready,{ outcome: X ->
+            workerBindAccess<S,E,R,C(outcome),cleanup(outcome),resume(outcome),reads,writes,noFacts,noFacts>(
+                cleaned(outcome),{ _,ok -> ok },{ reply: C(outcome) ->
+                    workerDataAccessWithEntry<S,E,R,reads,writes,resume(outcome,reply),noFacts>(
+                        checkedWorkerDataAccess<S,E,R,reads,writes,resume(outcome,reply)>(resumed(outcome,reply))) }) })
+    })
+}
+
+public theorem workerContinueAfterCleanupWithAccess<S: Type,E: Type,A: Type h,C: Type h,R: Type h,
+    first: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: Exit<E,A> -> C -> Computation<S,E,R>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop>(
+    body: WorkerDataAccessFrom<S,E,A,reads,writes,first,pre>,
+    cleaned: (pending: Exit<E,A>) -> WorkerDataAccessFrom<S,E,C,reads,writes,cleanup(pending),{ _: Heap.{h}<S> -> True }>,
+    resumed: (outcome: Exit<E,A>) -> (reply: C) -> dataAccessCondition(reads,writes,resume(outcome,reply))):
+    WorkerDataAccessFrom<S,E,R,reads,writes,continueAfterCleanupWith(first,cleanup,resume),pre> by proof {
+    @exact(workerContinueAfterCleanupIndexedAccess<S,E,A,{ _: Exit<E,A> -> C },R,first,cleanup,resume,reads,writes,pre>(
+        body,cleaned,resumed))
+}

@@ -1,0 +1,53 @@
+package examples.dailyNaturalSort
+
+import lym.core.*
+import lym.collections.*
+import lym.math.nat.*
+import lym.math.nat.order.natLeBool
+
+private fun everyOther(xs: List<Nat>, take: Bool): List<Nat> #total = when (xs) {
+    case List.nil => []
+    case List.cons(head, tail) => if (take) {
+        List.cons<Nat>(head, everyOther(tail, false))
+    } else {
+        everyOther(tail, true)
+    }
+}
+
+private fun merge(left: List<Nat>, right: List<Nat>, remaining: Nat): List<Nat> #total = when (remaining) {
+    case Zero => listAppend(left, right)
+    case Succ(next) => when (left) {
+        case List.nil => right
+        case List.cons(a, restLeft) => when (right) {
+            case List.nil => left
+            case List.cons(b, restRight) => if (natLeBool(a, b)) {
+                List.cons<Nat>(a, merge(restLeft, right, next))
+            } else {
+                List.cons<Nat>(b, merge(left, restRight, next))
+            }
+        }
+    }
+}
+
+private fun sort(xs: List<Nat>, remaining: Nat): List<Nat> #total = when (remaining) {
+    case Zero => xs
+    case Succ(next) => when (xs) {
+        case List.nil => xs
+        case List.cons(head, tail) => when (tail) {
+            case List.nil => xs
+            case List.cons(second, rest) => merge(
+                sort(everyOther(xs, true), next), sort(everyOther(xs, false), next), listSize(xs)
+            )
+        }
+    }
+}
+
+public fun sortNaturals(xs: List<Nat>): List<Nat> #total = sort(xs, listSize(xs))
+
+public fun main(): List<Nat> #total = sortNaturals([3, 1, 2, 1])
+public fun empty(): List<Nat> #total = sortNaturals([])
+public fun ordered(): List<Nat> #total = sortNaturals([0, 1, 2])
+public fun reversed(): List<Nat> #total = sortNaturals([2, 1, 0])
+public fun repeated(): List<Nat> #total = sortNaturals([1, 1, 1])
+
+public theorem mainSpec(): main() == [1, 1, 2, 3] by proof { @exact(refl) }

@@ -1,0 +1,218 @@
+package factoryexample
+
+import lym.program.semantics.*
+import hybridexample.Word
+import hybridexample.copies
+import cycle.Generator
+import cycle.invoke
+import cycle.generator
+import cycle.heap
+import cycle.layout
+import cycle.counterAt
+import cycle.slotAt
+import cycle.blank
+import lym.core.*
+import lym.logic.Exists
+import lym.program.heap.extendLocation
+
+public type State = LiveState<Unit,Key,definition>
+public type Table = Registry<Unit,Key,definition>
+private type Row = ClosureEntry<Key,definition>
+
+private fun environmentOK(key: Key): (env: definition(key).Env) -> State -> Prop #transparent = when (key) {
+    case Key.observe => { cell: Cell, st: State ->
+        Exists<RefAt<Unit,Nat,st.heap.world,cell>,{ _: RefAt<Unit,Nat,st.heap.world,cell> -> True }> }
+    case Key.relay => { _: RelayEnv, _: State -> False }
+    case Key.factory => { _: FactoryEnv, _: State -> False }
+}
+
+private ghost fun allowed(row: Row, st: State): Prop #transparent = environmentOK(row.code,row.env,st)
+public ghost fun machine(): Machine<Unit,Key,definition,Nat,State> #transparent =
+    liveMachine<Unit,Key,definition,Nat>(sites,worker,allowed)
+
+public fun oldRelay(): Relay #transparent = Fn<Unit,Request,Reply>(1)
+public fun oldFactory(): Factory #transparent = Fn<Unit,FactoryRequest,{ _: FactoryRequest -> Callback }>(2)
+private fun fallback(): Callback #transparent = Fn<Unit,Nat,{ n: Nat -> Word<n> }>(0)
+private fun relayEnv(): RelayEnv #transparent = RelayEnv(oldRelay(),oldFactory(),generator())
+private fun factoryEnv(): FactoryEnv #transparent = FactoryEnv(oldFactory(),generator().spare)
+private fun reader(c: Cell): Row #transparent = ClosureEntry<Key,definition>(Key.observe,c)
+
+public fun initialTable(): Table #transparent = Registry<Unit,Key,definition>([
+    reader(generator().spare), ClosureEntry<Key,definition>(Key.relay,relayEnv()),
+    ClosureEntry<Key,definition>(Key.factory,factoryEnv())])
+public fun outerTable(): Table #transparent = extendRegistry(initialTable(),reader(generator().spare))
+public fun finalTable(): Table #transparent = extendRegistry(outerTable(),reader(generator().count))
+public fun escaped(): Callback #transparent = freshFn(outerTable(),reader(generator().count))
+
+private ghost fun at(reg: Table, c: Nat, s: Nat, f: Callback): State #transparent =
+    LiveState<Unit,Key,definition>(reg,heap(c,s,f))
+public ghost fun initial(c: Nat,s: Nat): State #transparent = at(initialTable(),c,s,fallback())
+public ghost fun factoryReturned(c: Nat,s: Nat): State #transparent = at(finalTable(),c,s,fallback())
+public ghost fun finalState(digit: Nat,s: Nat): State #transparent = at(finalTable(),digit,s,escaped())
+
+private ghost fun spareAt(): RefAt<Unit,Nat,layout(),generator().spare> #transparent =
+    RefAt<Unit,Nat,layout(),generator().spare>(extendLocation(
+        newestPosition<Unit,Nat>(addedWorld<Unit,Nat>(blank())).location,Callback))
+
+public type Exits(A: Type,p: Action<A>,before: State,outcome: Exit<Nat,A>,after: State) =
+    Runs<Unit,Key,definition,Nat,State,machine(),A,p,before,outcome,after>
+public type Result(A: Type,p: Action<A>,before: State,value: A,after: State) =
+    Returns<Unit,Key,definition,Nat,State,machine(),A,p,before,value,after>
+
+// The reply is the fresh handle computed from the actual incoming table.
+private theorem creates(reg: Table,h: Heap.{0}<Unit>,cell: Cell,valid: RefAt<Unit,Nat,h.world,cell>):
+    Result<Callback,create(cell),LiveState<Unit,Key,definition>(reg,h),freshFn(reg,reader(cell)),
+        LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h)> by proof {
+    @exact(Runs.perform<Unit,Key,definition,Nat,State,machine(),Callback,Callback>(
+        HeapOp.create<Unit,Cell,Nat,{ n: Nat -> Word<n> }>(0,cell),{ f -> Program.done<Unit,Nat,Callback>(f) },
+        LiveState<Unit,Key,definition>(reg,h),freshFn(reg,reader(cell)),
+        LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h),Exit.ok<Nat,Callback>(freshFn(reg,reader(cell))),
+        LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h),
+        LiveStep.create<Unit,Key,definition,sites,allowed>(0,Key.observe,cell,LiveState<Unit,Key,definition>(reg,h),
+            eqRefl(Option.some<Key>(Key.observe)),
+            Exists<RefAt<Unit,Nat,h.world,cell>,{ _: RefAt<Unit,Nat,h.world,cell> -> True }>(valid,True.intro)),
+        Runs.done<Unit,Key,definition,Nat,State,machine(),Callback>(freshFn(reg,reader(cell)),
+            LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h))))
+}
+
+private fun factoryInitially(): ValidFn<Unit,Key,definition,initialTable(),FactoryRequest,
+    { _: FactoryRequest -> Callback },oldFactory()> #transparent =
+    ValidFn<Unit,Key,definition,initialTable(),FactoryRequest,{ _: FactoryRequest -> Callback },oldFactory()>(
+        True.intro,eqRefl(Signature.{0}(FactoryRequest,{ _: FactoryRequest -> Callback })))
+
+private fun relayInitially(): ValidFn<Unit,Key,definition,initialTable(),Request,Reply,oldRelay()> #transparent =
+    ValidFn<Unit,Key,definition,initialTable(),Request,Reply,oldRelay()>(
+        True.intro,eqRefl(Signature.{0}(Request,Reply)))
+
+private theorem innerReturns(c: Nat,s: Nat):
+    Result<Callback,enterFactory(oldFactory(),FactoryRequest(false,generator().count)),at(outerTable(),c,s,fallback()),
+        escaped(),factoryReturned(c,s)> by proof {
+    @exact(Runs.invoke<Unit,Key,definition,Nat,State,machine(),FactoryRequest,{ _: FactoryRequest -> Callback }>(
+        oldFactory(),FactoryRequest(false,generator().count),at(outerTable(),c,s,fallback()),
+        weakenFn(initialTable(),oldFactory(),factoryInitially(),reader(generator().spare)),
+        Exit.ok<Nat,Callback>(escaped()),factoryReturned(c,s),
+        creates(outerTable(),heap(c,s,fallback()),generator().count,counterAt())))
+}
+
+public theorem nestedFactoryReturns(c: Nat,s: Nat):
+    Result<Callback,enterFactory(oldFactory(),FactoryRequest(true,generator().count)),initial(c,s),
+        escaped(),factoryReturned(c,s)> by proof {
+    @exact(Runs.invoke<Unit,Key,definition,Nat,State,machine(),FactoryRequest,{ _: FactoryRequest -> Callback }>(
+        oldFactory(),FactoryRequest(true,generator().count),initial(c,s),factoryInitially(),
+        Exit.ok<Nat,Callback>(escaped()),factoryReturned(c,s),
+        Runs.bindOk<Unit,Key,definition,Nat,State,machine(),Callback,Callback>(create(generator().spare),
+            { _ -> enterFactory(oldFactory(),FactoryRequest(false,generator().count)) },
+            initial(c,s),freshFn(initialTable(),reader(generator().spare)),at(outerTable(),c,s,fallback()),
+            Exit.ok<Nat,Callback>(escaped()),factoryReturned(c,s),
+            creates(initialTable(),heap(c,s,fallback()),generator().spare,spareAt()),innerReturns(c,s))))
+}
+
+// Lift an existing concrete heap step into the live state and continue on the
+// same registry. Only the create instruction can add a row.
+private theorem heapThen<X: Type,A: Type>(op: HeapOp<Unit,X>,next: X -> Action<A>,reg: Table,
+    before: Heap.{0}<Unit>,reply: X,after: Heap.{0}<Unit>,outcome: Exit<Nat,A>,end: State,
+    step: HeapStep<Unit,X,op,before,reply,after>,
+    rest: Exits<A,next(reply),LiveState<Unit,Key,definition>(reg,after),outcome,end>):
+    Exits<A,Program.perform<Unit,Nat,X,A>(op,next),LiveState<Unit,Key,definition>(reg,before),outcome,end> by proof {
+    @exact(Runs.perform<Unit,Key,definition,Nat,State,machine(),X,A>(op,next,
+        LiveState<Unit,Key,definition>(reg,before),reply,LiveState<Unit,Key,definition>(reg,after),outcome,end,
+        LiveStep.heap<Unit,Key,definition,sites,allowed,X>(op,reg,before,reply,after,step),rest))
+}
+
+private theorem storesAndThrows(q: Request,c: Nat,s: Nat):
+    Exits<Reply(q),storeThenThrow(relayEnv(),q,escaped()),factoryReturned(c,s),
+        Exit.failed<Nat,Reply(q)>(q.digit),finalState(q.digit,s)> by proof {
+    @exact(heapThen<Unit,Reply(q)>(HeapOp.write<Unit,Callback>(generator().slot,escaped()),
+        { _ -> writeDigitAndThrow(relayEnv(),q) },finalTable(),heap(c,s,fallback()),Unit.unit,heap(c,s,escaped()),
+        Exit.failed<Nat,Reply(q)>(q.digit),finalState(q.digit,s),
+        HeapStep.write<Unit,Callback>(heap(c,s,fallback()),generator().slot,slotAt(),escaped()),
+        heapThen<Unit,Reply(q)>(HeapOp.write<Unit,Nat>(generator().count,q.digit),
+            { _ -> Program.raise<Unit,Nat,Reply(q)>(q.digit) },finalTable(),heap(c,s,escaped()),Unit.unit,
+            heap(q.digit,s,escaped()),Exit.failed<Nat,Reply(q)>(q.digit),finalState(q.digit,s),
+            HeapStep.write<Unit,Nat>(heap(c,s,escaped()),generator().count,counterAt(),q.digit),
+            Runs.raise<Unit,Key,definition,Nat,State,machine(),Reply(q)>(q.digit,finalState(q.digit,s)))))
+}
+
+private theorem protectedThrows(q: Request,c: Nat,s: Nat):
+    Exits<Reply(q),protectedCall(relayEnv(),q),initial(c,s),Exit.failed<Nat,Reply(q)>(q.digit),finalState(q.digit,s)> by proof {
+    @exact(Runs.bindOk<Unit,Key,definition,Nat,State,machine(),Callback,Reply(q)>(
+        enterFactory(oldFactory(),FactoryRequest(true,generator().count)),{ f -> storeThenThrow(relayEnv(),q,f) },
+        initial(c,s),escaped(),factoryReturned(c,s),Exit.failed<Nat,Reply(q)>(q.digit),finalState(q.digit,s),
+        nestedFactoryReturns(c,s),storesAndThrows(q,c,s)))
+}
+
+private theorem reads(digit: Nat,s: Nat,n: Nat):
+    Result<Word<n>,observe(generator().count,n),finalState(digit,s),copies(n,digit),finalState(digit,s)> by proof {
+    @exact(heapThen<Nat,Word<n>>(HeapOp.read<Unit,Nat>(generator().count),
+        { x -> Program.done<Unit,Nat,Word<n>>(copies(n,x)) },finalTable(),heap(digit,s,escaped()),digit,heap(digit,s,escaped()),
+        Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s),
+        HeapStep.read<Unit,Nat>(heap(digit,s,escaped()),generator().count,counterAt()),
+        Runs.done<Unit,Key,definition,Nat,State,machine(),Word<n>>(copies(n,digit),finalState(digit,s))))
+}
+
+private theorem invokesEscaped(digit: Nat,s: Nat,n: Nat):
+    Result<Word<n>,invoke(escaped(),n),finalState(digit,s),copies(n,digit),finalState(digit,s)> by proof {
+    @exact(Runs.invoke<Unit,Key,definition,Nat,State,machine(),Nat,{ k: Nat -> Word<k> }>(escaped(),n,finalState(digit,s),
+        registerFn(outerTable(),reader(generator().count)),Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s),
+        reads(digit,s,n)))
+}
+
+private theorem reentry(digit: Nat,s: Nat,n: Nat):
+    Result<Word<n>,enterRelay(oldRelay(),Request(false,n,digit)),finalState(digit,s),copies(n,digit),finalState(digit,s)> by proof {
+    @exact(Runs.invoke<Unit,Key,definition,Nat,State,machine(),Request,Reply>(oldRelay(),Request(false,n,digit),finalState(digit,s),
+        weakenFn(outerTable(),oldRelay(),weakenFn(initialTable(),oldRelay(),relayInitially(),reader(generator().spare)),reader(generator().count)),
+        Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s),
+        heapThen<Callback,Word<n>>(HeapOp.read<Unit,Callback>(generator().slot),{ f -> invoke(f,n) },
+            finalTable(),heap(digit,s,escaped()),escaped(),heap(digit,s,escaped()),Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s),
+            HeapStep.read<Unit,Callback>(heap(digit,s,escaped()),generator().slot,slotAt()),invokesEscaped(digit,s,n))))
+}
+
+// Both rows created while the first relay was waiting survive the exception.
+// The handler uses the original relay; its lookup of the saved callback enters
+// the second new row, which reads the write that preceded the throw.
+public theorem factoryHandlerReenters(n: Nat,c: Nat,s: Nat,digit: Nat):
+    Result<Word<n>,enterRelay(oldRelay(),Request(true,n,digit)),initial(c,s),copies(n,digit),finalState(digit,s)> by proof {
+    @exact(Runs.invoke<Unit,Key,definition,Nat,State,machine(),Request,Reply>(oldRelay(),Request(true,n,digit),initial(c,s),
+        relayInitially(),Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s),
+        Runs.handleFailed<Unit,Key,definition,Nat,State,machine(),Word<n>>(protectedCall(relayEnv(),Request(true,n,digit)),
+            { err -> enterRelay(oldRelay(),Request(false,n,err)) },initial(c,s),digit,finalState(digit,s),
+            Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s),protectedThrows(Request(true,n,digit),c,s),reentry(digit,s,n))))
+}
+
+// Completion corresponds to a finite prefix of the existing heterogeneous stack.
+public theorem factoryPrefix(n: Nat,c: Nat,s: Nat,digit: Nat):
+    Reaches<Unit,Key,definition,Nat,State,machine(),Word<n>,
+        start<Unit,Nat,State,Word<n>>(enterRelay(oldRelay(),Request(true,n,digit)),initial(c,s)),
+        finalCursor<Unit,Nat,State,Word<n>>(Exit.ok<Nat,Word<n>>(copies(n,digit)),finalState(digit,s))> by proof {
+    @exact(completedPrefix(factoryHandlerReenters(n,c,s,digit)))
+}
+
+// The public mathematical representation exposes the numeric ID. An arbitrary
+// observer of that number is not invariant under fresh-name renaming.
+private fun observeNumber(cell: Cell): Action<Nat> #transparent =
+    Program.bind<Unit,Nat,Callback,Nat>(create(cell),{ fresh -> Program.done<Unit,Nat,Nat>(fresh.id) })
+
+private theorem observesFreshNumber(reg: Table,h: Heap.{0}<Unit>,cell: Cell,valid: RefAt<Unit,Nat,h.world,cell>):
+    Result<Nat,observeNumber(cell),LiveState<Unit,Key,definition>(reg,h),freshFn(reg,reader(cell)).id,
+        LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h)> by proof {
+    @exact(Runs.bindOk<Unit,Key,definition,Nat,State,machine(),Callback,Nat>(create(cell),
+        { f -> Program.done<Unit,Nat,Nat>(f.id) },LiveState<Unit,Key,definition>(reg,h),freshFn(reg,reader(cell)),
+        LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h),Exit.ok<Nat,Nat>(freshFn(reg,reader(cell)).id),
+        LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h),creates(reg,h,cell,valid),
+        Runs.done<Unit,Key,definition,Nat,State,machine(),Nat>(freshFn(reg,reader(cell)).id,
+            LiveState<Unit,Key,definition>(extendRegistry(reg,reader(cell)),h))))
+}
+
+private fun three(): Nat #transparent = 3
+private fun four(): Nat #transparent = 4
+
+private theorem withoutExtraRow(c: Nat,s: Nat):
+    Result<Nat,observeNumber(generator().count),initial(c,s),three(),
+        at(extendRegistry(initialTable(),reader(generator().count)),c,s,fallback())> by proof {
+    @exact(observesFreshNumber(initialTable(),heap(c,s,fallback()),generator().count,counterAt()))
+}
+
+private theorem withExtraRow(c: Nat,s: Nat):
+    Result<Nat,observeNumber(generator().count),at(outerTable(),c,s,fallback()),four(),factoryReturned(c,s)> by proof {
+    @exact(observesFreshNumber(outerTable(),heap(c,s,fallback()),generator().count,counterAt()))
+}

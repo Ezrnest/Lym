@@ -1,0 +1,25 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.computation.PublishedCode
+import lym.program.computation.Signature
+
+universe h,w
+
+// Specialize the transformer at the worker published for this lambda. The
+// caller chooses a policy and exit guarantee and must prove the computed premise.
+public type WorkerConditions(S: Type,E: Type,code: PublishedCode.{h}<S,E>) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type w) -> (m: Machine<S,K,spec,E,St>) ->
+    (env: PublishedCode.shape<S,E>(code).Env) -> (arg: PublishedCode.shape<S,E>(code).sig(env).Arg) ->
+    (policy: RequestPolicy.{h,w}<S,St>) -> (post: Exit<E,PublishedCode.shape<S,E>(code).sig(env).Ret(arg)> -> St -> Prop) ->
+    (at: St) -> atomicUnique(m) ->
+    structuralCondition<S,K,spec,E,St,m,PublishedCode.shape<S,E>(code).sig(env).Ret(arg)>(policy,code.worker(env,arg),post,at) ->
+    RequestWlp<S,K,spec,E,St,m,PublishedCode.shape<S,E>(code).sig(env).Ret(arg),policy,post,code.worker(env,arg),at>
+
+public theorem checkedStructuralWorker<S: Type,E: Type>(code: PublishedCode.{h}<S,E>): WorkerConditions.{h,w}<S,E,code> by proof {
+    @intro(K) @intro(spec) @intro(St) @intro(m) @intro(env) @intro(arg)
+    @intro(policy) @intro(post) @intro(at) @intro(unique) @intro(premise)
+    @exact(dischargeStructuralCondition<S,K,spec,E,St,m,PublishedCode.shape<S,E>(code).sig(env).Ret(arg)>(
+        policy,code.worker(env,arg),post,at,unique,premise))
+}

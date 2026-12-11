@@ -1,0 +1,18 @@
+package structuralpermission
+
+import lym.collections.array.Array
+import lym.collections.array.Index
+import lym.core.*
+import lym.program.semantics.*
+import lym.program.computation.PlaceAddress
+import placeclient.*
+import placeprovider.*
+
+// Permission to write a different slot cannot establish the worker's precondition.
+private theorem neighbourWrite(env: Capture,i: Index<env.width>,j: Index<env.width>,b: Heap.{0}<Unit>,
+    pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,
+    read: reads(fieldAddress(env)),neighbour: writes(slotAddress(env,j))):
+    RequestWlp<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,allowed(reads,writes),
+        { e: Exit<Unit,Array<Nat,env.width>>,s: Heap.{0}<Unit> -> post<env,b>(i,pos,e,s) },call(env,i),b> by proof {
+    @exact(callbackWlp(env,i,b,pos,reads,writes,read,neighbour))
+}

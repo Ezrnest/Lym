@@ -1,0 +1,104 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.*
+
+universe u, v, w
+
+public fun <A: Type u, E: Type v> Result<A, E>.isOk(): Bool #transparent = when (this) {
+    case Result.ok(item) => true
+    case Result.err(error) => false
+}
+
+public fun <A: Type u, E: Type v> Result<A, E>.getOrElse(fallback: E -> A): A #transparent = when (this) {
+    case Result.ok(item) => item
+    case Result.err(error) => fallback(error)
+}
+
+public theorem resultIsOkOk<A: Type u, E: Type v>(value: A): Result.ok<A, E>(value).isOk() == true by proof {
+    @exact(refl)
+}
+
+public theorem resultIsOkErr<A: Type u, E: Type v>(error: E): Result.err<A, E>(error).isOk() == false by proof {
+    @exact(refl)
+}
+
+public theorem resultGetOrElseOk<A: Type u, E: Type v>(value: A, fallback: E -> A):
+    Result.getOrElse(Result.ok<A, E>(value), fallback) == value by proof { @exact(refl) }
+
+public theorem resultGetOrElseErr<A: Type u, E: Type v>(error: E, fallback: E -> A):
+    Result.getOrElse(Result.err<A, E>(error), fallback) == fallback(error) by proof { @exact(refl) }
+
+public fun <A: Type u, E: Type v, B: Type w> Result<A, E>.map(transform: A -> B): Result<B, E> #transparent = when (this) {
+    case Result.ok(item) => Result.ok<B, E>(transform(item))
+    case Result.err(error) => Result.err<B, E>(error)
+}
+
+private theorem resultCannotBeFalseAndTrue(impossible: false == true): False by proof {
+    when (impossible) {}
+}
+
+// The caller supplies a proof about this very outcome. The data branch
+// projects the payload directly and does not run a second computation.
+public fun <A: Type u, E: Type v> resultSuccess(value: Result<A, E>, safe: value.isOk() == true): A #transparent =
+    when (value) {
+        case Result.ok(item) => item
+        case Result.err(error) => falseElim<A>(resultCannotBeFalseAndTrue(safe))
+    }
+
+public fun <A: Type u, E: Type v> resultOnSuccess(value: Result<A, E>, property: A -> Prop): Prop #transparent =
+    when (value) {
+        case Result.ok(item) => property(item)
+        case Result.err(error) => True
+    }
+
+public fun <A: Type u, E: Type v, P: A -> Prop> resultForgetProof(value: Result.{u, v}<Subtype<A, P>, E>): Result<A, E> #transparent =
+    Result.map(value, Subtype.value<A, P>)
+
+public fun <A: Type u, E: Type v, P: E -> Prop> resultForgetErrorProof(value: Result.{u, v}<A, Subtype<E, P>>): Result<A, E> =
+    when (value) {
+        case Result.ok(item) => Result.ok<A, E>(item)
+        case Result.err(error) => Result.err<A, E>(Subtype.value(error))
+    }
+
+public theorem resultForgetsProofOnSuccess<A: Type u, E: Type v, P: A -> Prop>(value: Result.{u, v}<Subtype<A, P>, E>):
+    resultOnSuccess(resultForgetProof<A, E, P>(value), P) by proof {
+    when (value) {
+        case Result.ok(item) => @exact(Subtype.property(item))
+        case Result.err(error) => @exact(True.intro)
+    }
+}
+
+public theorem resultMapPreservesOk<A: Type u, E: Type v, B: Type w>(value: Result<A, E>, transform: A -> B):
+    Result.map(value, transform).isOk() == value.isOk() by proof {
+    when (value) {
+        case Result.ok(item) => @exact(refl)
+        case Result.err(error) => @exact(refl)
+    }
+}
+
+public theorem resultSuccessProperty<A: Type u, E: Type v>(value: Result<A, E>, property: A -> Prop):
+    (safe: value.isOk() == true) -> resultOnSuccess(value, property) -> property(resultSuccess(value, safe)) by proof {
+    when (value) {
+        case Result.ok(item) => { @intro(safe) @intro(evidence) @exact(evidence) }
+        case Result.err(error) => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+public theorem resultOnSuccessImplies<A: Type u, E: Type v>(value: Result<A, E>, before: A -> Prop,
+    after: A -> Prop, implication: (item: A) -> before(item) -> after(item)):
+    resultOnSuccess(value, before) -> resultOnSuccess(value, after) by proof {
+    when (value) {
+        case Result.ok(item) => { @intro(evidence) @exact(implication(item, evidence)) }
+        case Result.err(error) => { @intro(evidence) @exact(True.intro) }
+    }
+}
+
+public theorem resultOnSuccessAt<A: Type u, E: Type v>(value: Result<A, E>, property: A -> Prop, item: A,
+    path: value == Result.ok<A, E>(item), evidence: resultOnSuccess(value, property)): property(item) by proof {
+    @have(at, resultOnSuccess(Result.ok<A, E>(item), property)) {
+        @exact(subst({ outcome: Result<A, E> -> resultOnSuccess(outcome, property) },
+            value, Result.ok<A, E>(item), path, evidence))
+    }
+    @exact(at)
+}

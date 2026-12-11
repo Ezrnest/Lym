@@ -1,0 +1,51 @@
+package checked.interfaces
+
+// Independent interface fields are selected by ordinary checked recursors.
+public interface Dispatch<A: Type> {
+    public operator("*", infixl) fun times(left: A, right: A): A #total
+    public fun receive(value: A): A #total
+    public context val initial: A
+}
+
+public object Flags: Dispatch<Bool> {
+    public operator("*", infixl) fun times(left: Bool, right: Bool): Bool #total = right
+    public fun receive(value: Bool): Bool #total = value
+    public context val initial: Bool = false
+}
+
+public fun field(ctx: Dispatch<Bool>): Bool #total = ctx.times(true, false)
+public fun qualified(ctx: Dispatch<Bool>): Bool #total = Dispatch.times<Bool>(ctx, true, false)
+public fun lexical(context ctx: Dispatch<Bool>): Bool #total = true * false
+public fun ordinary(ctx: Dispatch<Bool>): Bool #total = ctx.receive(true)
+public fun stored(ctx: Dispatch<Bool>): Bool #total = ctx.initial
+
+public theorem operationSelection<A: Type>(combine: (left: A) -> (right: A) -> A,
+    receive: (value: A) -> A, initial: A, left: A, right: A):
+    Dispatch.times<A>(Dispatch.mk<A>(combine, receive, initial), left, right) == combine(left, right) by proof {
+    @exact(refl)
+}
+
+public theorem ordinarySelection<A: Type>(combine: (left: A) -> (right: A) -> A,
+    receive: (value: A) -> A, initial: A, item: A):
+    Dispatch.receive<A>(Dispatch.mk<A>(combine, receive, initial), item) == receive(item) by proof {
+    @exact(refl)
+}
+
+public theorem storedSelection<A: Type>(combine: (left: A) -> (right: A) -> A,
+    receive: (value: A) -> A, initial: A, alternative: A):
+    Dispatch.initial<A>(Dispatch.mk<A>(combine, receive, initial)) == initial by proof {
+    @exact(refl)
+}
+
+public theorem reconstruction<A: Type>(ctx: Dispatch<A>):
+    Dispatch.mk<A>(Dispatch.times<A>(ctx), Dispatch.receive<A>(ctx), Dispatch.initial<A>(ctx)) == ctx by proof {
+    when (ctx) {
+        case Dispatch.mk(combine, receive, initial) => @exact(refl)
+    }
+}
+
+public fun main(): Bool #total = field(Flags)
+public fun byName(): Bool #total = qualified(Flags)
+public fun byContext(): Bool #total = lexical(Flags)
+public fun byMethod(): Bool #total = ordinary(Flags)
+public fun byValue(): Bool #total = stored(Flags)

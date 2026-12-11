@@ -1,0 +1,20 @@
+package hybridexample
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public inductive class Word<n: Nat>: Type {
+    case empty: Word<Zero>
+    case cons<k: Nat>(digit: Nat, tail: Word<k>): Word<Succ(k)>
+}
+
+public fun copies(n: Nat, digit: Nat): Word<n> #transparent = when (n) {
+    case Zero => Word.empty
+    case Succ(k) => Word.cons<k>(digit,copies(k,digit))
+}
+
+public fun descending(n: Nat): Word<n> #transparent = when (n) {
+    case Zero => Word.empty
+    case Succ(k) => Word.cons<k>(Succ(k),descending(k))
+}

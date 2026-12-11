@@ -1,0 +1,27 @@
+package lym.logic.decidable
+
+import lym.logic.*
+
+// The executable branch comes from the caller's explicit decision value.
+public fun decidableFact(P: Prop, decision: Decidable<P>): Decidable<Fact<P>> #transparent = when (decision) {
+    case Decidable.isTrue(evidence) => Decidable.isTrue<Fact<P>>(Fact<P>(evidence))
+    case Decidable.isFalse(refutation) => Decidable.isFalse<Fact<P>>({ wrapped: Fact<P> -> refutation(Fact.out(P, wrapped)) })
+}
+
+public theorem decidableFactComputes(P: Prop, decision: Decidable<P>):
+    decide(decidableFact(P, decision)) == decide(decision) by proof {
+    when (decision) {
+        case Decidable.isTrue(evidence) => @exact(refl)
+        case Decidable.isFalse(refutation) => @exact(refl)
+    }
+}
+
+public theorem decidableFactTrueIff(P: Prop, decision: Decidable<P>):
+    Iff<decide(decidableFact(P, decision)) == true, P> by proof {
+    @rewrite(decidableFactComputes(P, decision)) @exact(decideTrueIff(P, decision))
+}
+
+public theorem decidableFactFalseIff(P: Prop, decision: Decidable<P>):
+    Iff<decide(decidableFact(P, decision)) == false, Not<P>> by proof {
+    @rewrite(decidableFactComputes(P, decision)) @exact(decideFalseIff(P, decision))
+}

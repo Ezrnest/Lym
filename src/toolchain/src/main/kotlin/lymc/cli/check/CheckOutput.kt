@@ -1,0 +1,131 @@
+package lymc.cli.check
+
+import java.io.PrintStream
+import java.nio.file.Path
+import lymc.frontend.Diagnostic
+import lymc.frontend.SourceSpan
+import lymc.toolchain.CheckedCompilation
+
+internal fun renderCheckReport(
+    compilation: CheckedCompilation? = null,
+    diagnostic: Diagnostic? = null,
+    includeWork: Boolean = false,
+    dependencyReads: List<String>? = null,
+): String = jsonObject(
+    "schemaVersion" to "2",
+    "stage" to jsonString("check"),
+    "passed" to (diagnostic == null).toString(),
+    "diagnostics" to jsonArray(listOfNotNull(diagnostic?.let {
+        jsonObject("code" to jsonString(it.code), "severity" to jsonString(it.severity.name.lowercase()),
+            "message" to jsonString(it.message), "span" to spanJson(it.span))
+    })),
+    "packages" to jsonArray(compilation?.packages.orEmpty().sortedBy { it.name }.map { pkg ->
+        jsonObject("name" to jsonString(pkg.name), "module" to jsonString(pkg.module.name),
+            "exports" to jsonStrings(pkg.names.keys.sorted()))
+    }),
+    "kernelRules" to jsonStrings(compilation?.modules.orEmpty().flatMap { it.kernelRules }.distinct().sorted()),
+    "trustSummary" to jsonObject(
+        "entries" to trustEntries(compilation?.trustedAxioms().orEmpty()),
+        "executionTargets" to jsonArray(compilation?.nativeTargets.orEmpty().toSortedMap().values.map { target ->
+            jsonObject(
+                "target" to jsonString(target.name),
+                "identity" to jsonString(target.identity),
+                "sourceAxioms" to jsonStrings(target.sourceAxioms.sorted().map { it.value }),
+                "nativeBindings" to jsonArray(target.bindings.sortedBy { it.name }.map { binding ->
+                    jsonObject(
+                        "binding" to jsonString(binding.name),
+                        "assumption" to jsonString(binding.assumption.value),
+                        "reference" to jsonString(binding.reference.name.value),
+                        "entry" to jsonString("${binding.owner}#${binding.method}"),
+                        "candidateDescriptors" to jsonStrings(binding.descriptors),
+                        "artifact" to jsonString(binding.artifact.toString()),
+                        "artifactSha256" to jsonString(binding.sha256),
+                        "span" to spanJson(binding.span),
+                    )
+                }),
+            )
+        }),
+    ),
+    "trustedInterfacePublications" to jsonArray(compilation?.trustedInterfacePublications().orEmpty().map { publication ->
+        jsonObject("module" to jsonString(publication.module), "sha256" to jsonString(publication.sha256),
+            "interfaceSha256" to jsonString(publication.interfaceSha256))
+    }),
+    "moduleChecks" to jsonArray(compilation?.let { moduleChecks(it, includeWork) }.orEmpty()),
+    *listOfNotNull(dependencyReads?.let { "dependencyReads" to jsonStrings(it) }).toTypedArray(),
+)
+
+fun renderJvmPublication(
+    interfaceOutput: Path, interfaceDigest: String, output: Path, digest: String, trustedAxioms: List<String>,
+): String = jsonObject(
+    "schemaVersion" to "2",
+    "stage" to jsonString("publish-jvm"),
+    "passed" to "true",
+    "interface" to jsonString(interfaceOutput.toString()),
+    "interfaceSha256" to jsonString(interfaceDigest),
+    "jar" to jsonString(output.toString()),
+    "sha256" to jsonString(digest),
+    "trustSummary" to jsonObject("entries" to trustEntries(trustedAxioms), "executionTargets" to "[]"),
+)
+
+private fun trustEntries(axioms: List<String>): String = jsonArray(axioms.map {
+    jsonObject("kind" to jsonString("axiom"), "detail" to jsonString(it))
+})
+
+internal fun PrintStream.printCheckedPackages(compilation: CheckedCompilation) {
+    for (pkg in compilation.packages) {
+        println("checked ${pkg.name.ifEmpty { "<root>" }}; exports=${pkg.names.keys.sorted()}; axioms=${pkg.module.trustedAxioms.sorted()}")
+    }
+}
+
+internal fun PrintStream.printCheckWork(compilation: CheckedCompilation) {
+    println("rebuilt=${compilation.rebuiltModules}; reused=${compilation.reusedModules}; " +
+        "restored=${compilation.restoredModules}; published=${compilation.publishedModules}")
+    if (compilation.importedPackages.isNotEmpty()) println("imported=${compilation.importedPackages}")
+    for ((name, work) in compilation.moduleWork.toSortedMap()) {
+        println("work $name: elaborationAttempts=${work.elaborationAttempts}; " +
+            "generatedContractConditions=${work.generatedContractConditions}; cachePublications=${work.cachePublications}; " +
+            "replayedProofGroups=${work.replayedProofGroups}")
+    }
+    for ((name, failure) in compilation.artifactRejections.toSortedMap()) {
+        val detail = failure.detail?.lineSequence()?.joinToString(" ") { it.trim() }
+        println("discarded $name: ${failure.reason}" + (detail?.let { " ($it)" } ?: ""))
+    }
+}
+
+private fun moduleChecks(compilation: CheckedCompilation, includeWork: Boolean): List<String> {
+    val rebuilt = compilation.rebuiltModules.toSet()
+    val reused = compilation.reusedModules.toSet()
+    val restored = compilation.restoredModules.toSet()
+    val published = compilation.publishedModules.toSet()
+    val rejected = compilation.rejectedArtifacts
+    return compilation.moduleWork.toSortedMap().map { (name, work) ->
+        val fields = mutableListOf(
+            "module" to jsonString(name),
+            "rebuilt" to (name in rebuilt).toString(),
+            "reused" to (name in reused).toString(),
+            "restored" to (name in restored).toString(),
+            "published" to (name in published).toString(),
+            "artifactFallback" to (rejected[name]?.name?.lowercase()?.let(::jsonString) ?: "null"),
+        )
+        if (includeWork) fields += listOf(
+            "elaborationAttempts" to work.elaborationAttempts.toString(),
+            "generatedContractConditions" to work.generatedContractConditions.toString(),
+            "cachePublications" to work.cachePublications.toString(),
+            "replayedProofGroups" to work.replayedProofGroups.toString(),
+        )
+        jsonObject(*fields.toTypedArray())
+    }
+}
+
+private fun spanJson(span: SourceSpan?): String = span?.let {
+    jsonObject(
+        "sourcePath" to (it.sourcePath?.let(::jsonString) ?: "null"),
+        "startOffset" to it.start.offset.toString(), "endOffset" to it.end.offset.toString(),
+        "line" to it.start.line.toString(), "column" to it.start.column.toString(),
+        "endLine" to it.end.line.toString(), "endColumn" to it.end.column.toString(),
+    )
+} ?: "null"
+
+private fun jsonArray(values: List<String>): String = values.joinToString(",", "[", "]")
+
+private fun jsonStrings(values: List<String>): String = jsonArray(values.map(::jsonString))

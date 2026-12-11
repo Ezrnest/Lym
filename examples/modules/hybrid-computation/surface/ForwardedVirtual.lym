@@ -1,0 +1,43 @@
+package forward
+import lym.core.*
+
+public type Update = fun(n: Nat): Nat #nothrow
+public class Cell(var value: Nat)
+
+public open class Base(val initial: Update) {
+    public open fun put(n: Nat): Nat #nothrow #requires static { n == 17 } = this.initial(n)
+}
+
+public class Child(val replacement: Update, inherited: Update): Base(inherited) {
+    public override fun put(n: Nat): Nat #nothrow = this.replacement(n)
+}
+
+fun set(cell: Cell, n: Nat): Nat #nothrow {
+    cell.value = n
+    return cell.value
+}
+
+fun addOne(cell: Cell, n: Nat): Nat #nothrow {
+    cell.value = Nat.Succ(n)
+    return cell.value
+}
+
+public fun plain(cell: Cell): Update #nothrow = { n: Nat -> set(cell, n) }
+public fun extra(cell: Cell): Update #nothrow = { n: Nat -> addOne(cell, n) }
+
+public fun use(receiver: Base, n: Nat): Nat #nothrow #requires static (allowed : n == 17) =
+    receiver.put(n) using (allowed)
+
+public fun run(): Pair<Pair<Nat, Nat>, Pair<Nat, Nat>> #nothrow {
+    val left = Cell(0)
+    val right = Cell(0)
+    val leftAlias = left
+    val rightAlias = right
+    val first = Child(extra(left), plain(left))
+    val second = Child(plain(right), extra(right))
+    val firstView: Base = first
+    val secondView: Base = second
+    val a = use(firstView, 17)
+    val b = use(secondView, 17)
+    return ((a, b), (leftAlias.value, rightAlias.value))
+}

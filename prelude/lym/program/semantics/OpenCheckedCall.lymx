@@ -1,0 +1,226 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.andIntro
+import lym.logic.andLeft
+import lym.logic.andRight
+import lym.program.computation.*
+
+universe h,u
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop>
+    specifiedCall(f: SpecifiedClosure.{u}<A,B,E,P>,x: A): Computation.{max(h,u)}<Unit,E,B(x)> #transparent =
+    closureCall.{h,u,u}<E,A,B>(forgetClosure.{u}<A,B,E,P>(f),x)
+
+// The public interface names every actual callee required by the continuation.
+public inductive class CallbackInputs<E: Type>: Type (h + 1) {
+    case empty: CallbackInputs.{h}<E>
+    case use<A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop>(action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>): CallbackInputs.{h}<E>
+}
+
+public type SpecifiedCallbackEntry(E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,
+    K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,at: St) =
+    CallbackEntry<E,K,spec,St,m,A,B,action,P,at>
+
+public ghost fun <E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>
+    inputEntries(inputs: CallbackInputs.{h}<E>,at: St): Prop #transparent = when (inputs) {
+        case CallbackInputs.empty => True
+        case CallbackInputs.use(A,B,P,action,rest) => And<SpecifiedCallbackEntry<E,A,B,P,action,K,spec,St,m,at>,inputEntries<E,K,spec,St,m>(rest,at)>
+    }
+
+private theorem inputsAfterGrowth<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    before: St,after: St>(inputs: CallbackInputs.{h}<E>,growth: RegistryGrowth<Unit,K,spec,m.registry(before),m.registry(after)>):
+    inputEntries<E,K,spec,St,m>(inputs,before) -> inputEntries<E,K,spec,St,m>(inputs,after) by proof {
+    @induct(inputs) {
+        case CallbackInputs.empty => { @intro(entries) @exact(True.intro) }
+        case CallbackInputs.use(A,B,P,action,rest) with ih => {
+            @intro(And(selected,others))
+            @exact(And({ later,extension,x -> selected(later,concatenateGrowth(growth,extension),x) },ih(others)))
+        }
+    }
+}
+
+public theorem inputsAfterRun<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    T: Type h,p: Computation<Unit,E,T>,before: St,ex: Exit<E,T>,after: St>(
+    inputs: CallbackInputs.{h}<E>,run: Runs<Unit,K,spec,E,St,m,T,p,before,ex,after>):
+    inputEntries<E,K,spec,St,m>(inputs,before) -> inputEntries<E,K,spec,St,m>(inputs,after) by proof {
+    @exact(inputsAfterGrowth<E,K,spec,St,m,before,after>(inputs,runRegistryGrowth(run)))
+}
+
+public inductive class CallbackChecks<E: Type,R: Type h,inputs: CallbackInputs.{h}<E>>: Type (h + 1) {
+    case stop(last: Computation<Unit,E,R>): CallbackChecks.{h}<E,R,CallbackInputs.empty.{h}<E>>
+    case call<needs: CallbackInputs.{h}<E>,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>>(
+        ghost sameInputs: needs == CallbackInputs.use.{h}<E,A,B,P>(action,rest),x: A,ghost assertion: B(x) -> Prop,ghost checked: NormalReturnCheck<E,B(x),action(x),P(x),assertion>,
+        tail: (v: B(x)) -> CallbackChecks.{h}<E,R,rest>): CallbackChecks.{h}<E,R,needs>
+}
+
+public ghost fun <E: Type,R: Type h,inputs: CallbackInputs.{h}<E>>
+    checksProgram(checks: CallbackChecks.{h}<E,R,inputs>): Computation<Unit,E,R> #transparent =
+    CallbackChecks.rec.{h,(h + 1) + 1}(E,R,{ needs: CallbackInputs.{h}<E>,plan: CallbackChecks.{h}<E,R,needs> -> Computation<Unit,E,R> },
+        { last -> last },{ needs,A,B,P,action,rest,sameInputs,x,assertion,checked,tail,next -> Computation.bind<Unit,E,B(x),R>(action(x),next) },inputs,checks)
+
+public inductive class OpenCheckedCall<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,
+    action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>,R: Type h>(x: A,next: B(x) -> Computation<Unit,E,R>,ghost assertion: B(x) -> Prop,
+    ghost checked: NormalReturnCheck<E,B(x),action(x),P(x),assertion>,
+    ghost tail: (v: B(x)) -> CallbackChecks.{h}<E,R,rest>,
+    ghost aligned: Eq.{(h + 1) + 1}<(B(x) -> Computation<Unit,E,R>),next,{ v: B(x) -> checksProgram<E,R,rest>(tail(v)) }>): Type (h + 1)
+
+public ghost fun <E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>,R: Type h>
+    openCallProgram(body: OpenCheckedCall<E,A,B,P,action,rest,R>): Computation<Unit,E,R> #transparent =
+    Computation.bind<Unit,E,B(body.x),R>(action(body.x),body.next)
+
+public ghost fun <E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>,R: Type h>
+    openCallChecks(body: OpenCheckedCall<E,A,B,P,action,rest,R>): CallbackChecks.{h}<E,R,CallbackInputs.use.{h}<E,A,B,P>(action,rest)> #transparent =
+    CallbackChecks.call<E,R,CallbackInputs.use.{h}<E,A,B,P>(action,rest),A,B,P,action,rest>(eqRefl(CallbackInputs.use.{h}<E,A,B,P>(action,rest)),body.x,body.assertion,body.checked,body.tail)
+
+public theorem openChecksMatchProgram<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>,R: Type h>(
+    body: OpenCheckedCall<E,A,B,P,action,rest,R>): openCallProgram(body) == checksProgram(openCallChecks(body)) by proof {
+    @exact(congrArg.{(h + 1) + 1,(h + 1) + 1}<(B(body.x) -> Computation<Unit,E,R>),Computation<Unit,E,R>>({ next -> Computation.bind<Unit,E,B(body.x),R>(action(body.x),next) },
+        body.next,{ v: B(body.x) -> checksProgram<E,R,rest>(body.tail(v)) },body.aligned))
+}
+
+public ghost fun <E: Type,R: Type h,inputs: CallbackInputs.{h}<E>,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>
+    checksObserved(checks: CallbackChecks.{h}<E,R,inputs>): St -> Prop #transparent =
+    CallbackChecks.rec.{h,(h + 1) + 1}(E,R,{ needs: CallbackInputs.{h}<E>,plan: CallbackChecks.{h}<E,R,needs> -> St -> Prop },{ last -> { at -> True } },
+        { needs,A,B,P,action,rest,sameInputs,x,assertion,checked,tail,next -> { at: St -> (v: B(x)) -> (middle: St) ->
+            Returns<Unit,K,spec,E,St,m,B(x),action(x),at,v,middle> ->
+            And<assertion(v),next(v)(middle)> } },inputs,checks)
+
+public theorem observeOpenChecks<E: Type,R: Type h,inputs: CallbackInputs.{h}<E>,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>(
+    checks: CallbackChecks.{h}<E,R,inputs>,unique: atomicUnique(m),s: St,entries: inputEntries<E,K,spec,St,m>(inputs,s)):
+    checksObserved<E,R,inputs,K,spec,St,m>(checks)(s) by proof {
+    @exact(CallbackChecks.rec.{h,0}(E,R,{ needs,c -> (at: St) -> inputEntries<E,K,spec,St,m>(needs,at) -> checksObserved<E,R,needs,K,spec,St,m>(c)(at) },
+        { last,at,issued -> True.intro },{ needs,A,B,P,action,rest,sameInputs,x,assertion,checked,tail,next,at,issued,v: B(x),middle: St,
+            returned: Returns<Unit,K,spec,E,St,m,B(x),action(x),at,v,middle> ->
+            {
+            val available = transport({ list: CallbackInputs.{h}<E> -> inputEntries<E,K,spec,St,m>(list,at) },needs,CallbackInputs.use.{h}<E,A,B,P>(action,rest),sameInputs,issued)
+            andIntro(assertion(v),checksObserved<E,R,rest,K,spec,St,m>(tail(v))(middle),
+                checked(K,spec,St,m,at,unique,andLeft(SpecifiedCallbackEntry<E,A,B,P,action,K,spec,St,m,at>,inputEntries<E,K,spec,St,m>(rest,at),available)(
+                    at,RegistryGrowth.same<Unit,K,spec>(m.registry(at)),x),v,middle,returned),
+                next(v)(middle,inputsAfterRun<E,K,spec,St,m,B(x),action(x),at,Exit.ok<E,B(x)>(v),middle>(rest,returned)(
+                    andRight(SpecifiedCallbackEntry<E,A,B,P,action,K,spec,St,m,at>,inputEntries<E,K,spec,St,m>(rest,at),available)))) } },inputs,checks)(s,entries))
+}
+
+public type OpenCallEntry(E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,
+    rest: CallbackInputs.{h}<E>,R: Type h,body: OpenCheckedCall<E,A,B,P,action,rest,R>,K: Type,spec: K -> CodeSpec.{h},
+    St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,s: St) =
+    inputEntries<E,K,spec,St,m>(CallbackInputs.use.{h}<E,A,B,P>(action,rest),s)
+
+public theorem openCallExits<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,
+    rest: CallbackInputs.{h}<E>,R: Type h,body: OpenCheckedCall<E,A,B,P,action,rest,R>,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    s: St,post: Exit<E,R> -> St -> Prop>(entry: OpenCallEntry<E,A,B,P,action,rest,R,body,K,spec,St,m,s>,unique: atomicUnique(m),
+    normal: (v: B(body.x)) -> (at: St) -> Returns<Unit,K,spec,E,St,m,B(body.x),action(body.x),s,v,at> ->
+        body.assertion(v) -> ExitPost<Unit,K,spec,E,St,m,R,body.next(v),at,post>,
+    failed: (e: E) -> (at: St) -> Throws<Unit,K,spec,E,St,m,B(body.x),action(body.x),s,e,at> -> post(Exit.failed<E,R>(e),at)):
+    ExitPost<Unit,K,spec,E,St,m,R,openCallProgram(body),s,post> by proof {
+    @destruct(entry,And(first,others))
+    @exact(normalCallContinuation<E,K,spec,St,m,B(body.x),R,action(body.x),P(body.x),body.assertion,body.next,s,post>(
+        unique,first(s,RegistryGrowth.same<Unit,K,spec>(m.registry(s)),body.x),body.checked,normal,failed))
+}
+
+
+// Projection out of actually supplied entries may copy or reorder an entry.
+// The obligation keeps the full dependent handle and the machine state.
+public type InputSelection(E: Type,available: CallbackInputs.{h}<E>,needed: CallbackInputs.{h}<E>) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) -> (m: Machine<Unit,K,spec,E,St>) ->
+    (at: St) -> inputEntries<E,K,spec,St,m>(available,at) -> inputEntries<E,K,spec,St,m>(needed,at)
+
+public theorem emptySelection<E: Type>(available: CallbackInputs.{h}<E>):
+    InputSelection<E,available,CallbackInputs.empty.{h}<E>> by proof {
+    @intro(K) @intro(spec) @intro(St) @intro(m) @intro(at) @intro(entries) @exact(True.intro)
+}
+
+public type InputLookup(E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,available: CallbackInputs.{h}<E>) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) -> (m: Machine<Unit,K,spec,E,St>) ->
+    (at: St) -> inputEntries<E,K,spec,St,m>(available,at) -> SpecifiedCallbackEntry<E,A,B,P,action,K,spec,St,m,at>
+
+public theorem firstInput<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop>(action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>):
+    InputLookup<E,A,B,P,action,CallbackInputs.use.{h}<E,A,B,P>(action,rest)> by proof {
+    @intro(K) @intro(spec) @intro(St) @intro(m) @intro(at) @intro(And(first,others)) @exact(first)
+}
+
+public theorem laterInput<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,
+    X: Type h,Y: X -> Type h,Q: (x: X) -> Y(x) -> Prop>(other: (x: X) -> Computation.{h}<Unit,E,Y(x)>,rest: CallbackInputs.{h}<E>,
+    selected: InputLookup<E,A,B,P,action,rest>): InputLookup<E,A,B,P,action,CallbackInputs.use.{h}<E,X,Y,Q>(other,rest)> by proof {
+    @intro(K) @intro(spec) @intro(St) @intro(m) @intro(at) @intro(And(first,others))
+    @exact(selected(K,spec,St,m,at,others))
+}
+
+public theorem selectInput<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop>(action: (x: A) -> Computation.{h}<Unit,E,B(x)>,
+    rest: CallbackInputs.{h}<E>,available: CallbackInputs.{h}<E>,first: InputLookup<E,A,B,P,action,available>,others: InputSelection<E,available,rest>):
+    InputSelection<E,available,CallbackInputs.use.{h}<E,A,B,P>(action,rest)> by proof {
+    @intro(K) @intro(spec) @intro(St) @intro(m) @intro(at) @intro(entries)
+    @exact(And(first(K,spec,St,m,at,entries),others(K,spec,St,m,at,entries)))
+}
+
+// The returned carrier F can be a small handle at any universe admitted by the
+// execution. Only the actual dependent call and its evidence enter the client.
+public type IssuedActionObservation(E: Type,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,
+    action: F -> (x: A) -> Computation.{h}<Unit,E,B(x)>,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    first: Computation.{h}<Unit,E,F>) =
+    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> (f: F) -> (after: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
+    Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),F,first,before,f,after> ->
+    CallbackEntry<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        A,B,action(f),P,after>
+
+public theorem directIssueObservation<E: Type,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,
+    action: F -> (x: A) -> Computation<Unit,E,B(x)>,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,first: Computation<Unit,E,F>>(
+    known: IssuedActionObservation<E,F,A,B,P,action,K,image,sites,first>): IssuePrefixObservation<E,F,A,B,P,action,K,image,sites,singleIssue<E,F>(first)> by proof {
+    @intro(allowed) @intro(before) @intro(post) @intro(use) @intro(f) @intro(at) @intro(returned)
+    @exact(use(f,at,known(allowed,before,f,at,returned),runRegistryGrowth(returned)))
+}
+
+// An issue supplies precisely the instance returned by this factory at this point.
+public inductive class IssuedCalls<E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,available: CallbackInputs.{h}<E>>: Type (h + 1) {
+    case run<available: CallbackInputs.{h}<E>,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>>(
+        body: OpenCheckedCall<E,A,B,P,action,rest,R>,execute: Computation<Unit,E,R>,ghost same: execute == openCallProgram(body),
+        ghost select: InputSelection<E,available,CallbackInputs.use.{h}<E,A,B,P>(action,rest)>): IssuedCalls<E,R,K,image,sites,available>
+    case issue<available: CallbackInputs.{h}<E>,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop>(
+        prefix: IssuePrefix<E,F>,action: F -> (x: A) -> Computation.{h}<Unit,E,B(x)>,
+        ghost observed: IssuePrefixObservation<E,F,A,B,P,action,K,image,sites,prefix>,
+        next: (f: F) -> IssuedCalls<E,R,K,image,sites,CallbackInputs.use.{h}<E,A,B,P>(action(f),available)>):
+        IssuedCalls<E,R,K,image,sites,available>
+}
+
+public ghost fun <E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,available: CallbackInputs.{h}<E>>
+    issuedProgram(calls: IssuedCalls<E,R,K,image,sites,available>): Computation<Unit,E,R> #transparent =
+    IssuedCalls.rec.{h,(h + 1) + 1}(E,R,K,image,sites,{ needs: CallbackInputs.{h}<E>,plan: IssuedCalls<E,R,K,image,sites,needs> -> Computation<Unit,E,R> },
+        { supplied,A,B,P,action,rest,body,execute,same,select -> execute },
+        { supplied,F,A,B,P,prefix,action,observed,next,continueWith -> resumeIssuePrefix<E,F,R>(prefix,continueWith) },available,calls)
+
+public ghost fun <E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>> closeSourceCall(
+    program: Computation<Unit,E,R>,ghost checked: IssuedCalls<E,R,K,image,sites,CallbackInputs.empty.{h}<E>>,
+    ghost same: program == issuedProgram(checked)): Computation<Unit,E,R> #transparent = program
+
+public type CallbackLiveState(E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>) =
+    LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>
+public type CallbackLivePolicy(E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>) =
+    ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> CallbackLiveState<E,K,image> -> Prop
+
+// Each factory observation is conditional on the actual Returns of that issue.
+// At the leaf, both the execution equation and the selected entries belong to this client.
+public ghost fun <E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,available: CallbackInputs.{h}<E>>
+    issuedObservations(calls: IssuedCalls<E,R,K,image,sites,available>,allowed: CallbackLivePolicy<E,K,image>): CallbackLiveState<E,K,image> -> Prop #transparent =
+    IssuedCalls.rec.{h,(h + 1) + 1}(E,R,K,image,sites,{ needs: CallbackInputs.{h}<E>,plan: IssuedCalls<E,R,K,image,sites,needs> -> CallbackLiveState<E,K,image> -> Prop },
+        { supplied,A,B,P,action,rest,body,execute,same,select ->
+            checksObserved<E,R,CallbackInputs.use.{h}<E,A,B,P>(action,rest),K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(openCallChecks(body)) },
+        { supplied,F,A,B,P,prefix,action,observed,next,continueWith ->
+            atIssueReply<E,F,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(prefix,continueWith) },available,calls)
+
+public theorem observeIssuedCalls<E: Type,R: Type h,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,available: CallbackInputs.{h}<E>>(
+    calls: IssuedCalls<E,R,K,image,sites,available>,allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,
+    entries: inputEntries<E,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(available,before)):
+    issuedObservations(calls,allowed)(before) by proof {
+    @exact(IssuedCalls.rec.{h,0}(E,R,K,image,sites,{ needs: CallbackInputs.{h}<E>,plan: IssuedCalls<E,R,K,image,sites,needs> -> (at: CallbackLiveState<E,K,image>) ->
+        inputEntries<E,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(needs,at) -> issuedObservations(plan,allowed)(at) },
+        { supplied,A,B,P,action,rest,body,execute,same,select,at,inputs ->
+            observeOpenChecks<E,R,CallbackInputs.use.{h}<E,A,B,P>(action,rest),K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(
+                openCallChecks(body),liveAtomicUnique<Unit,K,linkedSpec<Unit,E,K>(image),E>(sites,linkedBodies<Unit,E,K>(image),allowed),at,
+                select(K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),at,inputs)) },
+        { supplied,F,A,B,P,prefix,action,observed,next,continueWith,at,inputs ->
+            observed(allowed,at,{ f: F,s: CallbackLiveState<E,K,image> -> issuedObservations(next(f),allowed)(s) },
+                { f,s,entry,growth -> continueWith(f)(s,And(entry,inputsAfterGrowth<E,K,linkedSpec<Unit,E,K>(image),
+                    CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),at,s>(supplied,growth)(inputs))) }) },available,calls)(before,entries))
+}

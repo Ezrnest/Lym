@@ -1,0 +1,70 @@
+package lym.program.semantics.loop
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.order.Lt
+import lym.math.nat.recursion.natStrongRec
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.linking.*
+import lym.program.semantics.Completed
+import lym.program.semantics.CompletionPost
+import lym.program.semantics.LoopEntryRule
+import lym.program.semantics.Machine
+import lym.program.semantics.bindCompletionWithPost
+import lym.program.semantics.doneCompletion
+
+universe h,w
+
+// At a backedge only the proof supplies the next rank. Different ranks may be
+// valid for the same actual locals and heap. No rank is an operand of step.
+public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> rankedIterationPost(
+    ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,bound: Nat,
+    outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent = when (outcome) {
+    case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
+    case Exit.ok(reply) => when (reply) {
+        case LoopStep.exit(value) => post(Exit.ok<E,A>(value),after)
+        case LoopStep.next(state) => Exists<Nat,{ smaller: Nat -> And<Lt<smaller,bound>,ready(smaller,state,after)> }>
+    }
+}
+
+private theorem resumeRankedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,repeat: X -> Computation.{h}<S,E,A>,
+    ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,n: Nat,reply: LoopStep.{h+1,h+1}<X,A>,after: St>(
+    previous: (k: Nat) -> Lt<k,n> -> (x: X) -> (s: St) -> ready(k,x,s) -> CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post)):
+    rankedIterationPost(ready,post,n,Exit.ok.{h}<E,LoopStep.{h+1,h+1}<X,A>>(reply),after) ->
+    CompletionPost(S,K,spec,E,St,m,A,continueLoopIteration<S,E,X,A>(repeat,reply),after,post) by proof {
+    when (reply) {
+        case LoopStep.exit(v) => { @intro(holds) @exact(doneCompletion(m = m,post = post,value = v,state = after,holds = holds)) }
+        case LoopStep.next(x) => {
+            @intro(progress) @destruct(progress,Exists(k,facts)) @destruct(facts,And(less,ok))
+            @exact(previous(k,less,x,after,ok))
+        }
+    }
+}
+
+public theorem witnessedLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
+    step: X -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
+    ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,{ x: X -> { s: St -> Exists<Nat,{ k: Nat -> ready(k,x,s) }> } }>,
+    each: (n: Nat) -> (x: X) -> (s: St) -> ready(n,x,s) ->
+        CompletionPost(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<X,A>,step(x),s,rankedIterationPost<E,St,X,A>(ready,post,n)),
+    initial: X,before: St,admitted: Exists<Nat,{ k: Nat -> ready(k,initial,before) }>):
+    CompletionPost(S,K,spec,E,St,m,A,repeat(initial),before,post) by proof {
+    @destruct(admitted,Exists(first,valid))
+    @exact({
+        val claim = { n: Nat -> (x: X) -> (s: St) -> ready(n,x,s) -> CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post) }
+        natStrongRec<claim>({ n,previous -> { x,s,good -> {
+            val round = bindCompletionWithPost(m = m,known = rankedIterationPost<E,St,X,A>(ready,post,n),post = post,
+                first = step(x),next = continueLoopIteration<S,E,X,A>(repeat),before = s,completed = each(n,x,s,good),
+                continues = { reply,after -> resumeRankedReply(m = m,repeat = repeat,ready = ready,post = post,n = n,
+                    reply = reply,after = after,previous = previous) },fails = { error,after,holds -> holds })
+            when (round) {
+                case Exists(run,holds) => Exists(Completed<S,K,spec,E,St,m,A,repeat(x),s>(run.outcome,run.after,
+                    enter(x,s,Exists(n,good),run.outcome,run.after,run.evidence)),holds)
+            }
+        } } },first)(initial,before,valid)
+    })
+}

@@ -1,0 +1,21 @@
+package wrongdeployment
+
+import deployed.*
+import lym.core.*
+import lym.program.linking.boundTableEntry
+import lym.program.semantics.EntryValuePost
+
+private theorem actualCode(): ReaderAt<consumerTable(),Nat.Succ(Nat.Zero)> by proof {
+    @exact(boundTableEntry<Unit,Unit>(consumerTable(),1,True.intro))
+}
+
+// The caller's slot zero has the same signature but a different worker.
+private theorem differentCode(): ReaderAt<consumerTable(),Nat.Zero> by proof {
+    @exact(boundTableEntry<Unit,Unit>(consumerTable(),0,True.intro))
+}
+
+// These two handles share the code at slot one and capture different values.
+private theorem differentCapture(): EntryValuePost<Unit,Unit,Pair<Nat,Nat>,pairEntry(consumerTable(),1,relocated(),11,29),
+    { v: Pair<Nat,Nat> -> v == Pair<Nat,Nat>(29,11) }> by proof {
+    @exact(relocatedPost())
+}

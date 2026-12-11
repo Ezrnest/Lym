@@ -1,0 +1,170 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h,u
+
+public inductive class FieldContract<A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>: Type {
+    private case issued(raw: ClosureHandle<A,B,E>): FieldContract<A,B,E,R,W,policy,P,Q,D>
+}
+
+public fun <A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop> fieldContractHandle(f: FieldContract<A,B,E,R,W,policy,P,Q,D>):
+    ClosureHandle<A,B,E> #transparent = when (f) { case FieldContract.issued(raw) => raw }
+
+public type FieldExitReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h,
+    call: (x: A) -> Computation<S,E,B(x)>,permit: A -> OperationBound.{h}<S>,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,issued: St) =
+    (x: A) -> (s: St) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> ->
+    And<RequestSafe<S,K,spec,E,St,m,B(x),{ T: Type h,op: HeapOp<S,T>,_: St -> permit(x,T,op) },start(call(x),s)>,
+        And<(out: Exit<E,B(x)>) -> (end: St) -> Runs<S,K,spec,E,St,m,B(x),call(x),s,out,end> -> valueExit(P(x),Q(x),out),
+            AtEveryPrefix<S,K,spec,E,St,m,B(x),start(call(x),s),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }> ->
+                HasCompletion(S,K,spec,E,St,m,B(x),call(x),s)>>
+
+public theorem selectedFieldExits<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h>(
+    call: (x: A) -> Computation<S,E,B(x)>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St,
+    selected: IssuedSourceSelection<S,K,spec,E,St,m,A,B,call,worker,issued>,unique: atomicUnique(m),permit: A -> OperationBound.{h}<S>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,access: (x: A) -> boundedWorker(permit(x),worker(x)),
+    exits: (x: A) -> valueCondition(worker(x),P(x),Q(x))): FieldExitReceipt<S,K,spec,E,St,m,A,B,call,permit,P,Q,issued> by proof {
+    @intro(x) @intro(s) @intro(grow)
+    @exact(And(selectedBodyAccess<S,K,spec,E,St,m,A,B>(call,worker,issued,selected,unique,x,s,grow,
+        { T: Type h,op: HeapOp<S,T>,_: St -> permit(x,T,op) },workerRequests<S,K,spec,E,St,m,B(x)>(permit(x),worker(x),access(x),s)),
+        And({ out: Exit<E,B(x)>,end: St,ran: Runs<S,K,spec,E,St,m,B(x),call(x),s,out,end> ->
+            when (selected) { case Exists(raw,held) => when (held) { case And(calls,selects) =>
+                when (selects(s,grow,x)) { case Exists(valid,chosen) => {
+                    val invoke = Computation.invoke<S,E,A,B>(raw,x)
+                    val native = transport({ p: Computation<S,E,B(x)> -> Runs<S,K,spec,E,St,m,B(x),p,s,out,end> },call(x),invoke,calls(x),ran)
+                    valueConditionSound(selectedInvocationRun<S,K,spec,E,St,m,A,B>(raw,x,s,valid,worker(x),chosen,out,end,native))(P(x),Q(x),exits(x))
+                } }
+            } } }, selectedWorkerCompletion<S,K,spec,E,St,m,A,B>(call,worker,issued,selected,permit,access)(x,s,grow))))
+}
+
+public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>
+    receiveFieldContract(slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    access: WorkerFieldPolicy.{h,u}<E,A,B,R,W,policy,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    exits: (x: A) -> valueCondition(alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))(x),P(x),Q(x)),
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    Computation.{max(h,u)}<Unit,E,FieldContract<A,B,E,R,W,policy,P,Q,D>> #transparent =
+    Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,FieldContract<A,B,E,R,W,policy,P,Q,D>>(first,
+        { raw -> Computation.done.{max(h,u)}<Unit,E,FieldContract<A,B,E,R,W,policy,P,Q,D>>(FieldContract.issued<A,B,E,R,W,policy,P,Q,D>(raw)) })
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> fieldContractProperty():
+    ReplyProperty<E,K,image,FieldContract<A,B,E,R,W,policy,P,Q,D>> #transparent = { allowed,f,issued ->
+    FieldExitReceipt<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
+        { x: A -> closureCall.{h,u,u}<E,A,B>(fieldContractHandle<A,B,E,R,W,policy,P,Q,D>(f),x) },
+        { x: A,T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) },P,Q,issued> }
+
+public theorem observeFieldContract<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    access: WorkerFieldPolicy.{h,u}<E,A,B,R,W,policy,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    exits: (x: A) -> valueCondition(alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))(x),P(x),Q(x)),
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    observesResult<E,K,image,sites,FieldContract<A,B,E,R,W,policy,P,Q,D>>(receiveFieldContract.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,policy,P,Q,D,access,exits,first,linked),
+        fieldContractProperty.{h,u}<E,A,B,R,W,policy,P,Q,D,K,image,sites>()) by proof {
+    @intro(allowed) @intro(before) @intro(f) @intro(issued) @intro(received)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = CallbackLiveState<E,K,image>
+        val m = linkedMachine(image,sites,allowed)
+        val raw = ClosureHandle.{u,u}<A,B,E>
+        val public = FieldContract<A,B,E,R,W,policy,P,Q,D>
+        val wrap = { g: raw -> FieldContract.issued<A,B,E,R,W,policy,P,Q,D>(g) }
+        val property = fieldContractProperty.{h,u}<E,A,B,R,W,policy,P,Q,D,K,image,sites>()(allowed)
+        val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
+        val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
+        observeMappedReturn<Unit,K,spec,E,state,m,raw,public>(first,wrap,before,property,{ g,at,got -> {
+            val ran = transport({ p: Computation.{max(h,u)}<Unit,E,raw> -> Returns<Unit,K,spec,E,state,m,raw,p,before,g,at> },first,actual,linked,got)
+            val selected = sourceIssuedSelection.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,allowed,before,g,at,ran)
+            selectedFieldExits<Unit,K,spec,E,state,m,A,B>({ x: A -> closureCall.{h,u,u}<E,A,B>(g,x) },worker,at,selected,
+                liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),
+                { x: A,T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) },P,Q,access,exits)
+        } },f,issued,received)
+    })
+}
+
+public type FieldUseEvidence(E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,f: FieldContract<A,B,E,R,W,policy,P,Q,D>,x: A,
+    actual: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type max(h,u),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop) =
+    (K: Type) -> (image: K -> PublishedCode.{max(h,u)}<Unit,E>) -> (sites: Nat -> Option<K>) ->
+    (allowed: CallbackLivePolicy<E,K,image>) -> (issued: CallbackLiveState<E,K,image>) ->
+    fieldContractProperty.{h,u}<E,A,B,R,W,policy,P,Q,D,K,image,sites>()(allowed,f,issued) ->
+    (at: CallbackLiveState<E,K,image>) -> RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,at.table> ->
+    (v: T) -> (end: CallbackLiveState<E,K,image>) ->
+    Runs<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),actual,at,tag(v),end> -> claim(v)
+
+public theorem fieldContractUseSound<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>(f: FieldContract<A,B,E,R,W,policy,P,Q,D>,x: A,
+    actual: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type max(h,u),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
+    same: actual == closureCall.{h,u,u}<E,A,B>(fieldContractHandle<A,B,E,R,W,policy,P,Q,D>(f),x),
+    derives: (v: T) -> valueExit(P(x),Q(x),tag(v)) -> claim(v)):
+    FieldUseEvidence.{h,u}<E,A,B,R,W,policy,P,Q,D,f,x,actual,T,tag,claim> by proof {
+    @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(issued) @intro(known)
+    @intro(at) @intro(growth) @intro(v) @intro(end) @intro(ran)
+    @exact(derives(v,known(x,at,growth).right.left(tag(v),end,
+        transport({ p: Computation.{max(h,u)}<Unit,E,B(x)> -> Runs<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),p,at,tag(v),end> },
+            actual,closureCall.{h,u,u}<E,A,B>(fieldContractHandle<A,B,E,R,W,policy,P,Q,D>(f),x),same,ran))))
+}
+
+public fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop> fieldContractUse(f: FieldContract<A,B,E,R,W,policy,P,Q,D>,x: A,
+    actual: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type max(h,u),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
+    checked: FieldUseEvidence.{h,u}<E,A,B,R,W,policy,P,Q,D,f,x,actual,T,tag,claim>): Computation.{max(h,u)}<Unit,E,B(x)> #transparent = actual
+
+private theorem exitOnStack<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop,X: Type h>(
+    seen: (out: Exit<E,A>) -> (end: St) -> Runs<S,K,spec,E,St,m,A,p,initial,out,end> -> post(out,end),k: Stack<S,E,A,X>):
+    (out: Exit<E,X>) -> (end: St) -> Reaches<S,K,spec,E,St,m,A,start(p,initial),Cursor.yielded<S,E,St,A,X>(out,k,end)> ->
+        cursorPost(post,Cursor.yielded<S,E,St,A,X>(out,k,end)) by proof {
+    when (k) {
+        case Stack.empty => { @intro(out) @intro(end) @intro(path) @exact(seen(out,end,prefixCompletion(path))) }
+        case Stack.bind(_,_,_,_) => { @intro(out) @intro(end) @intro(path) @exact(True.intro) }
+        case Stack.handle(_,_,_) => { @intro(out) @intro(end) @intro(path) @exact(True.intro) }
+    }
+}
+
+private theorem exitOnPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop>(
+    seen: (out: Exit<E,A>) -> (end: St) -> Runs<S,K,spec,E,St,m,A,p,initial,out,end> -> post(out,end),c: Cursor<S,E,St,A>):
+    Reaches<S,K,spec,E,St,m,A,start(p,initial),c> -> cursorPost(post,c) by proof {
+    when (c) {
+        case Cursor.active(_,_,_,_) => { @intro(path) @exact(True.intro) }
+        case Cursor.yielded(X,out,k,end) => @exact(exitOnStack<S,K,spec,E,St,m,A,p,initial,post,X>(seen,k)(out,end))
+    }
+}
+
+public theorem fieldContractEntry<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>(
+    f: FieldContract<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>,P,Q,D>,table: List<PublishedCode.{max(h,u)}<Unit,E>>,
+    issued: EntryState.{max(h,u)}<Unit,E,table>,s: EntryState.{max(h,u)}<Unit,E,table>,x: A,
+    known: fieldContractProperty.{h,u}<E,A,B,R,W,FieldPayloadPolicy.unrestricted<A>,P,Q,D,CodeKey.{max(h,u)}<Unit,E,table>,tableEntry.{max(h,u)}<Unit,E>(table),tableSite.{max(h,u)}<Unit,E>(table)>()(
+        entryRegistration.{max(h,u)}<Unit,E,table>,f,issued),growth: RegistryGrowth<Unit,CodeKey.{max(h,u)}<Unit,E,table>,tableShape.{max(h,u)}<Unit,E>(table),issued.table,s.table>):
+    EntryEvery.{max(h,u)}<Unit,E,B(x),linkEntry.{max(h,u)}<Unit,E,B(x)>(table,closureCall.{h,u,u}<E,A,B>(fieldContractHandle.{u}<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>,P,Q,D>(f),x)),
+        EntryObservedAt.{max(h,u)}<Unit,E,B(x),linkEntry.{max(h,u)}<Unit,E,B(x)>(table,closureCall.{h,u,u}<E,A,B>(fieldContractHandle.{u}<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>,P,Q,D>(f),x)),R(x),W(x),
+            { out: Exit.{max(h,u)}<E,B(x)>,_: Heap.{max(h,u)}<Unit> -> valueExit(P(x),Q(x),out) }>,
+        start(closureCall.{h,u,u}<E,A,B>(fieldContractHandle.{u}<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>,P,Q,D>(f),x),s)> by proof {
+    @intro(c) @intro(path) @exact({
+        val call = closureCall.{h,u,u}<E,A,B>(fieldContractHandle<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>,P,Q,D>(f),x)
+        val post = { ex: Exit.{max(h,u)}<E,B(x)>,_: EntryState.{max(h,u)}<Unit,E,table> -> valueExit(P(x),Q(x),ex) }
+        val at = known(x,s,growth)
+        And(at.left(c,path),exitOnPrefix<Unit,CodeKey.{max(h,u)}<Unit,E,table>,tableShape.{max(h,u)}<Unit,E>(table),E,EntryState.{max(h,u)}<Unit,E,table>,entryMachine.{max(h,u)}<Unit,E>(table),B(x),call,s,post>(at.right.left,c)(path))
+    })
+}
+
+public theorem fieldReceiptCompletes<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h>(
+    call: (x: A) -> Computation<S,E,B(x)>,permit: A -> OperationBound.{h}<S>,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,issued: St,
+    known: FieldExitReceipt<S,K,spec,E,St,m,A,B,call,permit,P,Q,issued>,x: A,s: St,growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>,
+    enabled: AtEveryPrefix<S,K,spec,E,St,m,B(x),start(call(x),s),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }>):
+    CompletionPost(S,K,spec,E,St,m,B(x),call(x),s,{ out: Exit<E,B(x)>,_: St -> valueExit(P(x),Q(x),out) }) by proof {
+    @destruct(known(x,s,growth).right.right(enabled),Exists(done,_))
+    @exact(Exists(done,known(x,s,growth).right.left(done.outcome,done.after,done.evidence)))
+}

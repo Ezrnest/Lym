@@ -1,0 +1,28 @@
+package twophase
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public inductive class Vec<size: Nat>: Type {
+    case nil: Vec<Zero>
+    case cons<n: Nat>(head: Nat, tail: Vec<n>): Vec<Succ(n)>
+}
+
+mutual {
+    public fun left(n: Nat, enabled: Bool): Vec<n> #terminating #nothrow
+        #requires static { enabled == true } #decreases { n } = right(n, 17, enabled)
+    public fun right(n: Nat, seed: Nat, allowed: Bool): Vec<n> #terminating #nothrow
+        #requires static { allowed == true } #decreases { n } = when (n) {
+            case Zero => Vec.nil
+            case Succ(k) => Vec.cons<k>(seed,left(k, allowed))
+        }
+}
+public fun run(n: Nat): Vec<n> #terminating #nothrow = left(n,true)
+
+public class Cell(var marker: Nat)
+public fun observe(c: Cell,n: Nat,ready: Bool): Vec<n> #terminating #nothrow
+    #requires static { ready == true } {
+    val result = left(n,ready)
+    c.marker = n
+    return result
+}

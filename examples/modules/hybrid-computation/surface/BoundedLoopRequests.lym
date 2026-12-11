@@ -1,0 +1,30 @@
+package boundedloop
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+public fun bump(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,i: Index<n>,rounds: Nat,
+    shape: natLe(lo,hi), fit: natLe(hi,n.toNat),lower: natLe(lo,i.value.toNat),upper: natLe(Nat.Succ(i.value.toNat),hi)): Nat #terminating #nothrow
+    #reads {a[lo ..< hi]} #modifies {a[lo ..< hi]} {
+    var rest = rounds
+    while (true) #decreases {rest} {
+        when (rest) {
+            case Zero => { break }
+            case Succ(k) => {
+                val x = a.getIndexed(i)
+                a.setIndexed(i,Nat.Succ(x))
+                rest = k
+                continue
+            }
+        }
+    }
+    return a.getIndexed(i)
+}
+
+public fun main(): List<Nat> #nothrow {
+    val a = MutableArray<Nat,Size(4)>(fill<Nat>(4,7))
+    val other = a
+    a[0] = 9
+    a[3] = 8
+    val x = bump(4,a,1,3,Index<Size(4)>(2,True.intro),2,True.intro,True.intro,True.intro,True.intro)
+    return [x,other[0],other[1],other[2],other[3]]
+}

@@ -1,0 +1,14 @@
+package lowersample
+
+import hybridexample.Word
+import hybridexample.copies
+import lym.core.*
+
+public fun countdown(initial: Nat, n: Nat, spare: Nat): Pair<Word<n>,Pair<Nat,Nat>> #nothrow {
+    val g = Generator(initial,{ k: Nat -> copies(k,0) },spare)
+    g.slot = makeGenerator(g)
+    val result = g.slot(n)
+    return (result,(g.count,g.spare))
+}
+
+public fun countdownFour(): Pair<Word<4>,Pair<Nat,Nat>> #nothrow = countdown(7,4,17)

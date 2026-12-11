@@ -1,0 +1,19 @@
+package lym.logic
+
+// Mathlib/Logic/Basic.lean, implies: the non-deprecated mathematical declarations.
+public theorem Iff.imp(a: Prop, b: Prop, c: Prop, d: Prop, ac: Iff<a, c>, bd: Iff<b, d>):
+    Iff<a -> b, c -> d> by proof {
+    @destruct(ac, And(toC, toA))
+    @destruct(bd, And(toD, toB))
+    @have(forward, (a -> b) -> c -> d) {
+        @intro(f) @intro(hc) @exact(toD(f(toA(hc))))
+    }
+    @have(backward, (c -> d) -> a -> b) {
+        @intro(f) @intro(ha) @exact(toB(f(toC(ha))))
+    }
+    @exact(And(forward, backward))
+}
+
+public theorem Function.mt(a: Prop, b: Prop, implication: a -> b, negative: Not<b>): Not<a> by proof {
+    @intro(positive) @exact(negative(implication(positive)))
+}

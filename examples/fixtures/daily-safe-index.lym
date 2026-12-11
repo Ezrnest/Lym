@@ -1,0 +1,51 @@
+package examples.dailySafeIndex
+
+import lym.text.*
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.math.nat.order.*
+
+// Generic content, rather than only a successful boundary check.
+public fun <A: Type> at(xs: List<A>, index: Size): A #total
+    #requires (valid) { index < xs.size }
+    #ensures { listAtValue(xs, index.toNat, result) } by proof {
+        @exact(listGetAt(xs, index.toNat, listBoundsOfIndexBool(xs, index.toNat, valid)))
+    }
+= xs[index]
+
+public fun <A: Type> guardedRead(xs: List<A>, index: Size, fallback: A): A #total {
+    if (index < xs.size) { return at(xs, index) }
+    return fallback
+}
+
+public theorem guardedReadSpec<A: Type>(xs: List<A>):
+    (index: Nat) -> (fallback: A) -> guardedRead(xs, Size(index), fallback) == Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(fallback) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(index) @intro(fallback)
+            when (index) {
+                case Zero => @exact(refl)
+                case Succ(previous) => @exact(ih(previous, fallback))
+            }
+        }
+    }
+}
+
+public fun <A: Type> atOr(xs: List<A>, index: Size, fallback: A): A #total
+    #ensures { result == Option.getOrElse(List.getOrNone(xs, index), { _: Unit -> fallback }) } by proof {
+        @rewriteBack(sizeFromNatProjection(index))
+        @exact(guardedReadSpec(xs, index.toNat, fallback))
+    }
+= guardedRead(xs, index, fallback)
+
+public fun main(): Nat #total = at([4, 7, 9], 1)
+public fun first(): String #total = at(["Ada", "林"], 0)
+public fun last(): Nat #total = at([4, 7, 9], 2)
+public fun inside(): Nat #total = atOr([4, 7, 9], 1, 99)
+public fun pastEnd(): Nat #total = atOr([4, 7, 9], 3, 99)
+public fun empty(): Nat #total {
+    val values: List<Nat> = []
+    return atOr(values, 0, 11)
+}

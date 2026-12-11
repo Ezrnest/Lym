@@ -1,0 +1,117 @@
+package lym.core
+
+import lym.core.Option
+import lym.math.int.*
+import lym.math.nat.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.natLeBool
+import lym.core.Nat.Succ
+
+private fun hiddenBit(): Nat #transparent = 4503599627370496
+private fun carriedSignificand(): Nat #transparent = 9007199254740992
+
+private inductive class SelectedPower(remaining: Nat, factor: Nat): Type
+
+// Twelve binary places suffice for every shift below 4096. Factors are squared
+// as the bit weight doubles, so work does not depend on the integer's magnitude.
+private fun selectPower(places: Nat, weight: Nat, factor: Nat, exponent: Nat): SelectedPower =
+    when (places) {
+        case Zero => SelectedPower(exponent, 1)
+        case Succ(remaining) => when (selectPower(remaining, plus(weight, weight), times(factor, factor), exponent)) {
+            case SelectedPower(rest, selected) =>
+                if (natLeBool(weight, rest)) SelectedPower(minus(rest, weight), times(factor, selected))
+                else SelectedPower(rest, selected)
+        }
+    }
+
+internal fun binary64SmallPower(base: Nat, exponent: Nat): Nat = when (selectPower(12, 1, base, exponent)) {
+    case SelectedPower(_, factor) => factor
+}
+
+internal fun binary64PowerOfTwo(exponent: Nat): Nat = binary64SmallPower(2, exponent)
+
+private inductive class LeadingPower(exponent: Nat, scaledDenominator: Nat): Type
+
+private fun leadingPower(places: Nat, step: Nat, factor: Nat, bound: Nat, denominator: Nat): LeadingPower =
+    when (places) {
+        case Zero => LeadingPower(0, denominator)
+        case Succ(remaining) => when (leadingPower(remaining, plus(step, step), times(factor, factor), bound, denominator)) {
+            case LeadingPower(exponent, selected) => {
+                val next = times(selected, factor)
+                if (natLeBool(next, bound)) LeadingPower(plus(exponent, step), next)
+                else LeadingPower(exponent, selected)
+            }
+        }
+    }
+
+private fun ratioLeadingExponent(numerator: Nat, denominator: Nat): Int =
+    if (natLeBool(denominator, numerator)) {
+        when (leadingPower(12, 1, 2, numerator, denominator)) {
+            case LeadingPower(exponent, _) => Int.NonNeg(exponent)
+        }
+    } else {
+        when (leadingPower(12, 1, 2, minus(denominator, 1), numerator)) {
+            case LeadingPower(exponent, _) => Int.NegSucc(exponent)
+        }
+    }
+
+internal inductive class Binary64Quotient(whole: Nat, remainder: Nat, odd: Bool): Type
+
+// After selecting the result scale the quotient is below 2^53.
+internal fun binary64QuotientBits(places: Nat, weight: Nat, numerator: Nat): Binary64Quotient = when (places) {
+    case Zero => Binary64Quotient(0, numerator, false)
+    case Succ(remaining) => when (binary64QuotientBits(remaining, plus(weight, weight), numerator)) {
+        case Binary64Quotient(prefix, remainder, _) => {
+            val shifted = plus(prefix, prefix)
+            if (natLeBool(weight, remainder)) Binary64Quotient(Succ(shifted), minus(remainder, weight), true)
+            else Binary64Quotient(shifted, remainder, false)
+        }
+    }
+}
+
+private fun roundedQuotient(numerator: Nat, denominator: Nat): Nat =
+    when (binary64QuotientBits(53, denominator, numerator)) {
+        case Binary64Quotient(whole, remainder, odd) => {
+            val twice = plus(remainder, remainder)
+            if (natEqual(twice, denominator)) { if (odd) Succ(whole) else whole }
+            else if (natLeBool(denominator, twice)) Succ(whole)
+            else whole
+        }
+    }
+
+private fun roundAtScale(numerator: Nat, denominator: Nat, shift: Int): Nat = when (shift) {
+    case Int.NonNeg(places) => roundedQuotient(times(numerator, binary64PowerOfTwo(places)), denominator)
+    case Int.NegSucc(previous) => roundedQuotient(numerator, times(denominator, binary64PowerOfTwo(Succ(previous))))
+}
+
+private fun encodeRounded(negative: Bool, exponentField: Nat, fraction: Nat): Float64 =
+    when (float64BitsFromFields(negative, exponentField, fraction)) {
+        case Option.some(bits) => float64FromBits(bits)
+        case Option.none => float64NaNValue()
+    }
+
+private fun finishRounding(negative: Bool, exponent: Int, tiny: Bool, significand: Nat): Float64 =
+    if (natEqual(significand, 0)) float64Zero(negative)
+    else if (tiny) {
+        if (natEqual(significand, hiddenBit())) encodeRounded(negative, 1, 0)
+        else encodeRounded(negative, 0, significand)
+    } else {
+        if (natEqual(significand, carriedSignificand())) {
+            if (intLess(exponent, 1023)) encodeRounded(negative, intPositivePart(intAdd(exponent, 1024)), 0)
+            else float64Infinity(negative)
+        } else encodeRounded(negative, intPositivePart(intAdd(exponent, 1023)), minus(significand, hiddenBit()))
+    }
+
+// Perform one roundTiesToEven operation on numerator / denominator × 2^scale.
+internal fun roundBinary64Ratio(negative: Bool, numerator: Nat, denominator: Nat, scale: Int): Float64 =
+    if (natEqual(numerator, 0)) float64Zero(negative)
+    else {
+        val exponent = intAdd(ratioLeadingExponent(numerator, denominator), scale)
+        if (intLess(1023, exponent)) float64Infinity(negative)
+        else if (intLess(exponent, -1075)) float64Zero(negative)
+        else {
+            val tiny = intLess(exponent, -1022)
+            val target: Int = if (tiny) -1074 else intSub(exponent, 52)
+            finishRounding(negative, exponent, tiny, roundAtScale(numerator, denominator, intSub(scale, target)))
+        }
+    }

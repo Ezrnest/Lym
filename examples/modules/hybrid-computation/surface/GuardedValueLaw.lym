@@ -1,0 +1,19 @@
+package guardedlaw
+
+import lym.core.*
+
+public class Failure(var count: Nat) : Exception("callback")
+public type Test = fun(proceed: Bool): Bool #throws Failure #ensures { result == proceed }
+
+public fun make(issue: Failure): Test #nothrow = { proceed: Bool ->
+    if (proceed) true else { issue.count = 29; throw issue }
+}
+
+public fun run(): Pair<Bool,Nat> #throws Failure {
+    val issue = Failure(11)
+    val f = make(issue)
+    val first = f(true)
+    return try { val unused = f(false); (first, 0) } catch {
+        case actual: Failure => (first, actual.count)
+    }
+}

@@ -1,0 +1,39 @@
+package lym.text
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.bool.*
+import lym.collections.*
+import lym.math.nat.compare.*
+import lym.core.Nat.Zero
+
+public theorem textLengthZeroIff(value: String):
+    Iff<textLength(value) == Zero, value.units == List.nil<Char>> by proof {
+    @exact(listSizeZeroIff(value.units))
+}
+
+public theorem textIsEmptyLengthIff(value: String): Iff<value.isEmpty() == true, textLength(value) == Zero> by proof {
+    @exact(natEqualIff(textLength(value), Zero))
+}
+
+public theorem textIsEmptyIff(value: String):
+    Iff<value.isEmpty() == true, value.units == List.nil<Char>> by proof {
+    @destruct(textIsEmptyLengthIff(value), And(emptyToZero, zeroToEmpty))
+    @destruct(textLengthZeroIff(value), And(zeroToNil, nilToZero))
+    @exact(And({ empty: value.isEmpty() == true -> zeroToNil(emptyToZero(empty)) },
+        { nil: value.units == List.nil<Char> -> zeroToEmpty(nilToZero(nil)) }))
+}
+
+public theorem textIsNotEmptyComplement(value: String): Iff<value.isNotEmpty() == true, value.isEmpty() == false> by proof {
+    @exact(boolNotTrueIff(value.isEmpty()))
+}
+
+public theorem textIsNotEmptyIff(value: String):
+    Iff<value.isNotEmpty() == true, Not<value.units == List.nil<Char>>> by proof {
+    @destruct(textIsNotEmptyComplement(value), And(nonemptyToFalse, falseToNonempty))
+    @destruct(natEqualFalseIff(textLength(value), Zero), And(falseToNonzero, nonzeroToFalse))
+    @destruct(Iff.not(textLength(value) == Zero, value.units == List.nil<Char>, textLengthZeroIff(value)),
+        And(nonzeroToCons, consToNonzero))
+    @exact(And({ nonempty: value.isNotEmpty() == true -> nonzeroToCons(falseToNonzero(nonemptyToFalse(nonempty))) },
+        { cons: Not<value.units == List.nil<Char>> -> falseToNonempty(nonzeroToFalse(consToNonzero(cons))) }))
+}

@@ -1,0 +1,6 @@
+package lym.collections.array
+
+import lym.core.*
+import lym.math.nat.order.Lt
+
+public inductive class Index<n: Size>(value: Size, valid: Lt<value.toNat, n.toNat>): Type

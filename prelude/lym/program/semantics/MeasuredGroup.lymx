@@ -1,0 +1,136 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.order.Lt
+import lym.math.nat.recursion.natAccessibility
+import lym.logic.wellfounded.AccessibilityTree
+import lym.logic.wellfounded.wellFoundedRec
+import lym.collections.listSize
+import lym.program.computation.Bodies
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.computation.Signature
+import lym.program.computation.PublishedCode
+import lym.program.linking.*
+import lym.program.identity.Fn
+
+universe h,w,u,v
+
+// The reservation is computed in the incoming registry. Its proof identifies it
+// with the particular row that was actually appended, also in a nonempty registry.
+public theorem reservedMemberValid<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
+    before: Registry<S,K,spec>,row: ClosureEntry<K,spec>,after: Registry<S,K,spec>,
+    grew: RegistryGrowth<S,K,spec,extendRegistry(before,row),after>,id: Nat,same: listSize(before.entries) == id):
+    ValidFn<S,K,spec,after,entrySignature(row).Arg,entrySignature(row).Ret,Fn<S,entrySignature(row).Arg,entrySignature(row).Ret>(id)> by proof {
+    @rewriteBack(same)
+    @exact(validAfterGrowth<S,K,spec,extendRegistry(before,row),after,entrySignature(row).Arg,entrySignature(row).Ret,
+        freshFn(before,row)>(grew)(registerFn(before,row)))
+}
+
+public theorem reservedMemberBody<S: Type,K: Type,spec: K -> CodeSpec.{h},P: Type h -> Type w>(
+    before: Registry<S,K,spec>,row: ClosureEntry<K,spec>,after: Registry<S,K,spec>,
+    grew: RegistryGrowth<S,K,spec,extendRegistry(before,row),after>,id: Nat,same: listSize(before.entries) == id,
+    bodies: Bodies<K,spec,P>,x: entrySignature(row).Arg):
+    (valid: ValidFn<S,K,spec,after,entrySignature(row).Arg,entrySignature(row).Ret,Fn<S,entrySignature(row).Arg,entrySignature(row).Ret>(id)>) ->
+        resolveBody(after,Fn<S,entrySignature(row).Arg,entrySignature(row).Ret>(id),bodies,valid,x) == bodies(row.code,row.env,x) by proof {
+    @rewriteBack(same) @intro(valid)
+    @exact(issuedBodyAfterGrowth<S,K,spec,P>(before,row,after,grew,bodies,x))
+}
+
+// The member index selects the native argument and return families. The handle still has to resolve in the registry
+// at the call site, after any effects of the caller or an earlier callee.
+public inductive class MeasuredGroup<S: Type,E: Type,St: Type w,I: Type u>(
+    sig: I -> Signature.{h},
+    handle: (i: I) -> Fn.{0,h,h}<S,sig(i).Arg,sig(i).Ret>,
+    measure: (i: I) -> sig(i).Arg -> Nat,
+    ready: (i: I) -> sig(i).Arg -> St -> Prop,
+    post: (i: I) -> (x: sig(i).Arg) -> St -> Exit.{h}<E,sig(i).Ret(x)> -> St -> Prop
+): Type max(h + 1,max(w,u))
+
+// The rank type and its accessibility proof are logical inputs. Program signatures,
+// stored handles and machine states have their ordinary representations.
+public inductive class RankedGroup<S: Type,E: Type,St: Type w,I: Type u,R: Type v>(
+    sig: I -> Signature.{h},
+    handle: (i: I) -> Fn.{0,h,h}<S,sig(i).Arg,sig(i).Ret>,
+    measure: (i: I) -> sig(i).Arg -> R,
+    ready: (i: I) -> sig(i).Arg -> St -> Prop,
+    post: (i: I) -> (x: sig(i).Arg) -> St -> Exit.{h}<E,sig(i).Ret(x)> -> St -> Prop
+): Type max(h + 1,max(w,max(u,v)))
+
+public fun <S: Type,E: Type,St: Type w,I: Type u> naturalRankedGroup(g: MeasuredGroup.{h,w,u}<S,E,St,I>):
+    RankedGroup.{h,w,u,0}<S,E,St,I,Nat> #transparent =
+    RankedGroup.{h,w,u,0}<S,E,St,I,Nat>(g.sig,g.handle,g.measure,g.ready,g.post)
+
+public type RankedMemberCompletion(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>,i: I,x: g.sig(i).Arg,s: St) =
+    CompletionPost(S,K,spec,E,St,m,g.sig(i).Ret(x),Computation.invoke<S,E,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x),s,g.post(i,x,s))
+
+public theorem wellFoundedGroupCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>>(
+    order: R -> R -> Prop,
+    located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+        ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
+    each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
+        ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> order(g.measure(j,y),g.measure(i,x)) -> g.ready(j,y,t) ->
+            RankedMemberCompletion(S,K,spec,E,St,m,I,R,g,j,y,t)) ->
+        CompletionPost(S,K,spec,E,St,m,g.sig(i).Ret(x),
+            resolveBody<S,K,spec,{ A: Type h -> Computation<S,E,A> },g.sig(i).Arg,g.sig(i).Ret>(
+                m.registry(s),g.handle(i),m.bodies,located(i,x,s,good),x),s,g.post(i,x,s)),
+    initial: I,arg: g.sig(initial).Arg,before: St,ready: g.ready(initial,arg,before),
+    accessible: AccessibilityTree<R,order,g.measure(initial,arg)>):
+    RankedMemberCompletion(S,K,spec,E,St,m,I,R,g,initial,arg,before) by proof {
+    @exact({
+        val claim = { n: R -> (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.measure(i,x) == n ->
+            g.ready(i,x,s) -> RankedMemberCompletion(S,K,spec,E,St,m,I,R,g,i,x,s) }
+        wellFoundedRec<R,order,claim>(g.measure(initial,arg),accessible,{ n,ih -> { i,x,s,size,good -> {
+            val smaller = { j: I,y: g.sig(j).Arg,t: St,lt: order(g.measure(j,y),g.measure(i,x)),ok: g.ready(j,y,t) ->
+                ih(g.measure(j,y),transport({ bound: R -> order(g.measure(j,y),bound) },g.measure(i,x),n,size,lt))(
+                    j,y,t,eqRefl(g.measure(j,y)),ok) }
+            invocationCompletion(m = m,callee = g.handle(i),arg = x,before = s,valid = located(i,x,s,good),
+                post = g.post(i,x,s),finished = each(i,x,s,good,smaller))
+        } } })(initial,arg,before,eqRefl(g.measure(initial,arg)),ready)
+    })
+}
+
+public type MemberCompletion(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>,i: I,x: g.sig(i).Arg,s: St) =
+    CompletionPost(S,K,spec,E,St,m,g.sig(i).Ret(x),Computation.invoke<S,E,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x),s,g.post(i,x,s))
+
+public theorem measuredGroupCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>>(
+    located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+        ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
+    each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
+        ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> Lt<g.measure(j,y),g.measure(i,x)> -> g.ready(j,y,t) ->
+            MemberCompletion(S,K,spec,E,St,m,I,g,j,y,t)) ->
+        CompletionPost(S,K,spec,E,St,m,g.sig(i).Ret(x),
+            resolveBody<S,K,spec,{ A: Type h -> Computation<S,E,A> },g.sig(i).Arg,g.sig(i).Ret>(
+                m.registry(s),g.handle(i),m.bodies,located(i,x,s,good),x),s,g.post(i,x,s)),
+    initial: I,arg: g.sig(initial).Arg,before: St,ready: g.ready(initial,arg,before)):
+    MemberCompletion(S,K,spec,E,St,m,I,g,initial,arg,before) by proof {
+    @exact(wellFoundedGroupCompletion<S,K,spec,E,St,m,I,Nat,naturalRankedGroup(g)>(Lt,located,each,initial,arg,before,ready,natAccessibility(g.measure(initial,arg))))
+}
+
+
+// Expose the caller's preserved handles and the positions required by this
+// member's own argument, all in the same live state.
+public theorem withMeasuredMemberInputs<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
+    issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),x: X,
+    goal: EntryState<S,E,table> -> Prop,
+    each: (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> positions(heap) ->
+        goal(LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap))):
+    (s: EntryState<S,E,table>) -> measuredEntryReady<S,E,X>(table,issued,positions,x,s) -> goal(s) by proof {
+    @intro(s)
+    when (s) {
+        case LiveState(reg,heap) => {
+            @intro(ok)
+            @destruct(ok,And(growth,present))
+            @destruct(present,Exists(at,_))
+            @exact(each(reg,heap,growth,at))
+        }
+    }
+}

@@ -1,0 +1,45 @@
+package lym.math.int
+
+import lym.math.nat.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// Subtract arbitrary mathematical magnitudes using the checked cancellation definition.
+public fun intFromDifference(positive: Nat, negative: Nat): Int #transparent = when (positive) {
+    case Zero => when (negative) {
+        case Zero => Int.NonNeg(Zero)
+        case Succ(previousNegative) => Int.NegSucc(previousNegative)
+    }
+    case Succ(previousPositive) => when (negative) {
+        case Zero => Int.NonNeg(Succ(previousPositive))
+        case Succ(previousNegative) => intFromDifference(previousPositive, previousNegative)
+    }
+}
+
+public fun intPositivePart(value: Int): Nat #transparent = when (value) {
+    case Int.NonNeg(magnitude) => magnitude
+    case Int.NegSucc(previous) => Zero
+}
+
+public fun intNegativePart(value: Int): Nat #transparent = when (value) {
+    case Int.NonNeg(magnitude) => Zero
+    case Int.NegSucc(previous) => Succ(previous)
+}
+
+public fun intMagnitude(value: Int): Nat #transparent = when (value) {
+    case Int.NonNeg(magnitude) => magnitude
+    case Int.NegSucc(previous) => Succ(previous)
+}
+
+public operator("+", infixl) fun intAdd(left: Int, right: Int): Int #transparent = intFromDifference(
+    plus(intPositivePart(left), intPositivePart(right)), plus(intNegativePart(left), intNegativePart(right)))
+
+public operator("-", prefix) fun intNeg(value: Int): Int #transparent = intFromDifference(intNegativePart(value), intPositivePart(value))
+
+public operator("-", infixl) fun intSub(left: Int, right: Int): Int #transparent = intAdd(left, intNeg(right))
+
+public fun intMultiplyDifferences(p: Nat, n: Nat, q: Nat, m: Nat): Int #transparent =
+    intFromDifference(plus(times(p, q), times(n, m)), plus(times(p, m), times(n, q)))
+
+public operator("*", infixl) fun intMul(left: Int, right: Int): Int #transparent =
+    intMultiplyDifferences(intPositivePart(left), intNegativePart(left), intPositivePart(right), intNegativePart(right))

@@ -1,0 +1,149 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.Store
+import lym.program.heap.Location
+import lym.program.heap.storeRead
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.sourceClassView
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+import lym.program.places.Projection
+import lym.program.places.rawProjection
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h,w
+
+public ghost fun <T: Type h> nativeOriginLayout(origin: AllocationOrigin<T>): Prop #transparent = when (origin) {
+    case AllocationOrigin.plain(_) => True
+    case AllocationOrigin.nominal(actual) => SeparatedObjectFieldLayout<actual>
+}
+
+public ghost fun <S: Type,T: Type h> nativeRequestLayout(op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.allocate(X,origin,value) => nativeOriginLayout(origin)
+    case _ => True
+}
+
+// Every allocation request carries its layout evidence before the heap replies.
+public ghost fun <S: Type,E: Type,A: Type h> nativeFieldLayouts(p: Computation<S,E,A>): Prop #transparent =
+    requestCondition<S,E,A>({ T: Type h,op: HeapOp<S,T> -> nativeRequestLayout(op) },p)
+
+public ghost fun <S: Type,St: Type w> nativeLayoutPolicy(): RequestPolicy.{h,w}<S,St> #transparent =
+    requestPolicyFor.{h,w}<S,St>({ T: Type h,op: HeapOp<S,T> -> nativeRequestLayout(op) })
+
+public ghost fun <world: List<Type h>> nativeOriginLayouts(origins: AllocationOrigins(world)): Prop #transparent =
+    when (origins) {
+        case Store.empty => True
+        case Store.extend(previous,T,prior,origin) => And<nativeOriginLayout<T>(origin),nativeOriginLayouts(prior)>
+    }
+
+public ghost fun <S: Type> nativeHeapLayouts(heap: Heap.{h}<S>): Prop #transparent =
+    nativeOriginLayouts(heap.origins)
+
+// The inner position and its induction hypothesis use the predecessor selected by the store case.
+private theorem earlierOriginLayout<previous: List<Type h>,added: Type h>(origins: AllocationOrigins(List.cons<Type h>(added,previous))):
+    (n: Nat) -> (T: Type h) -> (inner: Location<Type h,previous,n,T>) ->
+    ((prior: AllocationOrigins(previous)) -> nativeOriginLayouts(prior) -> nativeOriginLayout(storeRead(inner,prior))) ->
+    nativeOriginLayouts(origins) -> nativeOriginLayout(storeRead(Location.earlier<Type h,previous,n,T>(added,inner),origins)) by proof {
+    when (origins) {
+        case Store.extend(world,U,prior,fresh) => {
+            @intro(n) @intro(T) @intro(inner) @intro(ih)
+            @intro(layouts) @destruct(layouts,And(here,rest)) @exact(ih(prior,rest))
+        }
+    }
+}
+
+public theorem nativeOriginLayoutAt<world: List<Type h>,n: Nat,T: Type h>(at: Location<Type h,world,n,T>):
+    (origins: AllocationOrigins(world)) -> nativeOriginLayouts(origins) ->
+    nativeOriginLayout(storeRead<Type h,{ X: Type h -> AllocationOrigin<X> },world,n,T>(at,origins)) by proof {
+    @induct(at) {
+        case Location.last(previous,added) => {
+            @intro(origins)
+            when (origins) {
+                case Store.extend(world,U,prior,fresh) => { @intro(layouts) @destruct(layouts,And(here,rest)) @exact(here) }
+            }
+        }
+        case Location.earlier(previous,id,old,added,inner) with ih => {
+            @intro(origins)
+            @exact(earlierOriginLayout<previous,added>(origins)(id,old,inner,ih))
+        }
+    }
+}
+
+public theorem nativeNominalLayoutAt<S: Type,actual: ObjectDescription.{h,h},b: Heap.{h}<S>,r: Ref<S,ObjectValue<actual>>>(
+    pos: RefAt<S,ObjectValue<actual>,b.world,r>,layouts: nativeHeapLayouts(b),
+    named: storeRead<Type h,{ X: Type h -> AllocationOrigin<X> },b.world.entries,r.id,ObjectValue<actual>>(pos.location,b.origins) ==
+        AllocationOrigin.nominal(actual)): SeparatedObjectFieldLayout<actual> by proof {
+    @have(known,nativeOriginLayout(storeRead<Type h,{ X: Type h -> AllocationOrigin<X> },b.world.entries,r.id,ObjectValue<actual>>(pos.location,b.origins))) {
+        @exact(nativeOriginLayoutAt<b.world.entries,r.id,ObjectValue<actual>>(pos.location)(b.origins,layouts))
+    }
+    @exact(transport({ origin: AllocationOrigin<ObjectValue<actual>> -> nativeOriginLayout(origin) },
+        storeRead<Type h,{ X: Type h -> AllocationOrigin<X> },b.world.entries,r.id,ObjectValue<actual>>(pos.location,b.origins),
+        AllocationOrigin.nominal(actual),named,known))
+}
+
+public theorem heapStepLayouts<S: Type,T: Type h,op: HeapOp<S,T>,before: Heap.{h}<S>,reply: T,after: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,before,reply,after>): nativeRequestLayout(op) -> nativeHeapLayouts(before) -> nativeHeapLayouts(after) by proof {
+    when (step) {
+        case HeapStep.allocate(T,b,origin,value) => { @intro(fresh) @intro(prior) @exact(And(fresh,prior)) }
+        case HeapStep.read(T,b,r,at) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.write(T,b,r,at,v) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.inspect(W,P,b,r,path,at) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.update(W,P,b,r,path,at,v) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.readField(_,b,receiver,key,at) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.writeField(_,b,receiver,key,at,v) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.view(To,b,source,r,name,target,declared,present,ev) => { @intro(permit) @intro(prior) @exact(prior) }
+        case HeapStep.selectVirtual(Handle,b,receiver,key,at) => { @intro(permit) @intro(prior) @exact(prior) }
+    }
+}
+
+private theorem liveLayouts<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    T: Type h,op: HeapOp<S,T>,before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>):
+    nativeRequestLayout(op) -> nativeHeapLayouts(before.heap) -> nativeHeapLayouts(after.heap) by proof {
+    when (step) {
+        case LiveStep.heap(T,op,reg,b,r,a,edge) => @exact(heapStepLayouts<S,T,op,b,r,a>(edge))
+        case LiveStep.installGroup(group,at,checked,captures) => { @intro(permit) @intro(prior) @exact(prior) }
+        case LiveStep.create(site,key,env,at,resolved,valid) => { @intro(permit) @intro(prior) @exact(prior) }
+    }
+}
+
+public type EntryFieldLayouts(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>) =
+    (before: EntryState.{h}<S,E,entry.table>) -> (n: Nat) -> (c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>) ->
+    EntryPrefix<S,E,A,entry,before,n,c> -> And<requestPermitted(nativeLayoutPolicy.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>(),c),
+        nativeHeapLayouts(before.heap) -> nativeHeapLayouts(cursorState(c).heap)>
+
+public theorem checkedEntryFieldLayouts<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>>(
+    checked: (size: Nat) -> nativeFieldLayouts<S,E,A>(entry.prepare(size))): EntryFieldLayouts<S,E,A,entry> by proof {
+    @intro(before) @intro(n) @intro(c) @intro(path)
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val sites = tableSite<S,E>(entry.table)
+        val image = tableEntry<S,E>(entry.table)
+        val allowed = entryRegistration.{h}<S,E,entry.table>
+        val machine = linkedMachine<S,E,K>(image,sites,allowed)
+        val policy = nativeLayoutPolicy.{h,h + 1}<S,St>()
+        val valid = { state: St -> nativeHeapLayouts(state.heap) }
+        val start = entryCursor(entry,before)
+        val requests = { T: Type h,op: HeapOp<S,T> -> nativeRequestLayout(op) }
+        val safe = checkedRequestSafe<S,K,spec,E,St,machine,A,entryProgram(entry,before),before>(
+            requests,checked(listSize(before.table.entries)))
+        val framed = { T: Type h,op: HeapOp<S,T>,b: St,r: T,a: St,permit: policy(T,op,b),edge: machine.atomic(T,op,b,r,a) ->
+            liveLayouts<S,K,spec,sites,allowed,T,op,b,r,a>(edge)(permit) }
+        val reached = Exists<Nat,{ steps: Nat -> EntryPrefix<S,E,A,entry,before,steps,c> }>(n,path)
+        And(safe(c,reached),prefixFrame<S,K,spec,E,St,machine,A,policy,valid,start,n,c>(framed,path)(safe))
+    })
+}

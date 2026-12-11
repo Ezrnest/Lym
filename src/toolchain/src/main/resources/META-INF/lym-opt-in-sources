@@ -1,0 +1,5 @@
+lym/logic/choice/Trusted.lymx
+lym/logic/classical/Trusted.lymx
+lym/logic/extensionality/Trusted.lymx
+lym/logic/extensionality/function/Trusted.lymx
+lym/quotient/Sound.lymx

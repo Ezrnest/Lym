@@ -1,0 +1,106 @@
+package lym.program.iteration
+
+import lym.collections.NatRange
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.math.nat.minus
+import lym.math.nat.order.*
+
+public fun rangeTraversalSpec(range: NatRange): TraversalSpec.{0, 0}<Nat> #transparent =
+    TraversalSpec(Nat, range.start,
+        { position, item, next -> And<next == Succ(position), And<item == position,
+            And<natLe(range.start, item), natLe(Succ(item), range.end)>>> },
+        { position -> natLe(range.end, position) })
+
+private fun rangePull(current: Nat, inside: Bool): PullResult<Nat, Nat> #transparent = when (inside) {
+    case true => PullResult.item<Nat, Nat>(current, Succ(current))
+    case false => PullResult.end<Nat, Nat>
+}
+
+private fun natRangeIterator(range: NatRange): Iterator<Nat, Nat> #transparent =
+    Iterator<Nat, Nat>(range.start, { current: Nat -> rangePull(current, natLeBool(Succ(current), range.end)) })
+
+private fun rangeModel(current: Nat): Nat #transparent = current
+
+private type RangeStepFacts(range: NatRange, current: Nat, actual: PullResult<Nat, Nat>) =
+    And<(next: Nat) -> stepLeadsTo(actual, next) -> And<next == Succ(current), natLe(Succ(current), range.end)>,
+        natLe(range.start, current) -> stepSatisfies<Nat, rangeTraversalSpec(range), Nat>(rangeModel, current, actual)>
+
+private theorem rangeStepFacts(range: NatRange, current: Nat):
+    RangeStepFacts(range, current, natRangeIterator(range).next(current)) by proof {
+    @have(fromFlag, (inside: Bool) -> natLeBool(Succ(current), range.end) == inside ->
+        RangeStepFacts(range, current, rangePull(current, inside))) {
+        @intro(inside)
+        when (inside) {
+            case true => {
+                @intro(accepted)
+                @exact({
+                    val upper = natLeBoolTrue(Succ(current), range.end, accepted)
+                    And({ next, edge -> And(eqSym(Succ(current), next, edge), upper) },
+                        { lower -> And(eqRefl(Succ(current)), And(eqRefl(current), And(lower, upper))) })
+                })
+            }
+            case false => {
+                @intro(stopped)
+                @exact(And({ next, impossible -> when (impossible) {} },
+                    { lower -> natLeBoolFalseLt(Succ(current), range.end, stopped) }))
+            }
+        }
+    }
+    @exact({
+        val actual = natLeBool(Succ(current), range.end)
+        fromFlag(actual, eqRefl(actual))
+    })
+}
+
+private theorem rangeReachLower(range: NatRange, current: Nat,
+    reached: Reach<Nat, Nat, natRangeIterator(range), range.start, current>): natLe(range.start, current) by proof {
+    @induct(reached) {
+        case Reach.initial => @exact(natLeReflexive(range.start))
+        case Reach.advance(previous, next, prior, edge) with lower => {
+            @have(step, next == Succ(previous)) { @exact(rangeStepFacts(range, previous).left(next, edge).left) }
+            @rewrite(step)
+            @exact(natLeStep(range.start, previous, lower))
+        }
+    }
+}
+
+private theorem rangeRemainingAdvances(position: Nat):
+    (end: Nat) -> natLe(Succ(position), end) ->
+    minus(end, position) == Succ(minus(end, Succ(position))) by proof {
+    @intro(end)
+    when (end) {
+        case Zero => { @intro(upper) when (upper) {} }
+        case Succ(previous) => { @intro(upper) @exact(natSuccMinusOfLe(position, previous, upper)) }
+    }
+}
+
+internal theorem rangeRemainingDecreases(position: Nat, end: Nat, upper: natLe(Succ(position), end)):
+    Lt<minus(end, Succ(position)), minus(end, position)> by proof {
+    @rewrite(rangeRemainingAdvances(position, end, upper))
+    @exact(natLeReflexive(Succ(minus(end, Succ(position)))))
+}
+
+private theorem rangeRankDecreases(range: NatRange, next: Nat, current: Nat,
+    edge: Next<Nat, Nat>(natRangeIterator(range), next, current)): Lt<minus(range.end, next), minus(range.end, current)> by proof {
+    @destruct(rangeStepFacts(range, current).left(next, edge), And(step, upper))
+    @rewrite(step)
+    @exact(rangeRemainingDecreases(current, range.end, upper))
+}
+
+public fun NatRange.traversal(): TraversalWithLaws<Nat, rangeTraversalSpec(this), Nat> = {
+    val it = natRangeIterator(this)
+    ghost val complies = { current: Nat, reached: Reach<Nat, Nat, it, it.initial, current>, observed: PullResult<Nat, Nat>,
+        same: it.next(current) == observed ->
+            observedStepSatisfies<Nat, rangeTraversalSpec(this), Nat>(rangeModel, current, it.next(current), observed, same,
+                rangeStepFacts(this, current).right(rangeReachLower(this, current, reached)))
+    }
+    val laws = StepLaws<Nat, rangeTraversalSpec(this), Nat, it, it.initial>(rangeModel, eqRefl(it.initial),
+        { current, item, next, reached, same -> complies(current, reached, PullResult.item<Nat, Nat>(item, next), same) },
+        { current, reached, same -> complies(current, reached, PullResult.end<Nat, Nat>, same) })
+    ghost val finite = finiteByRank<Nat, Nat>(it, it.initial, { current: Nat -> minus(this.end, current) },
+        { next, current, edge -> rangeRankDecreases(this, next, current, edge) })
+    TraversalWithLaws<Nat, rangeTraversalSpec(this), Nat>(it, laws, finite)
+}

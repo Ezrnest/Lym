@@ -1,0 +1,258 @@
+package lym.program.linking
+
+import lym.core.*
+import lym.collections.listGet
+import lym.collections.listInBounds
+import lym.collections.listLookupAt
+import lym.collections.listSize
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.plus
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.semantics.*
+import lym.program.semantics.callable.SelectedWorkerFrom
+import lym.program.semantics.callable.installedBoundBatchMemberSelection
+import lym.program.semantics.callable.selectedWorkerAfterGrowth
+
+universe h
+
+// Every worker of one recursive block captures the same typed record of peer
+// handles. Each member retains a distinct name, argument family and worker.
+public inductive class RecursiveMember<S: Type,E: Type,Env: Type h>(
+    owner: String,A: Type h,B: A -> Type h,worker: Env -> (a: A) -> Computation.{h}<S,E,B(a)>): Type (h + 1)
+
+public fun <S: Type,E: Type,Env: Type h> memberCode(member: RecursiveMember.{h}<S,E,Env>): PublishedCode.{h}<S,E> #transparent =
+    PublishedCode.{h}<S,E>(member.owner,0,CodeSpec.{h}(Env,{ _: Env -> Signature.{h}(member.A,member.B) }),member.worker)
+
+public inductive class RecursiveGroup<S: Type,E: Type,Env: Type h>(
+    members: List<RecursiveMember.{h}<S,E,Env>>,reserve: Nat -> Env): Type (h + 1)
+
+public fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> recursiveGroupFirstAt(
+    before: EntryState.{h}<S,E,table>): Nat #transparent = listSize(before.table.entries)
+
+public fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h> recursiveGroupCaptureAt(
+    group: RecursiveGroup.{h}<S,E,Env>,before: EntryState.{h}<S,E,table>): Env #transparent =
+    group.reserve(recursiveGroupFirstAt<S,E,table>(before))
+
+public inductive class RegisteredMember<S: Type,E: Type,Env: Type h,
+    group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>: Type {
+    private case installed(handle: Fn.{0,h,h}<S,member.A,member.B>): RegisteredMember<S,E,Env,group,member>
+}
+
+public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>
+    memberHandle(installed: RegisteredMember.{h}<S,E,Env,group,member>): Fn.{0,h,h}<S,member.A,member.B> #transparent =
+    when (installed) { case RegisteredMember.installed(f) => f }
+
+public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>
+    invokeMember(installed: RegisteredMember.{h}<S,E,Env,group,member>,arg: member.A): Computation.{h}<S,E,member.B(arg)> #transparent =
+    Computation.invoke.{h}<S,E,member.A,member.B>(memberHandle<S,E,Env,group,member>(installed),arg)
+
+public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    Env: Type h,R: Type h> installMember(group: RecursiveGroup.{h}<S,E,Env>,index: Nat,at: listInBounds(group.members,index),
+    slot: Nat,bound: CodeBinding.{h}<S,E,K,image,sites,memberCode<S,E,Env>(listGet(group.members,index,at)),slot>,
+    first: Nat,next: RegisteredMember.{h}<S,E,Env,group,listGet(group.members,index,at)> -> Computation.{h}<S,E,R>):
+    Computation.{h}<S,E,R> #transparent =
+    Computation.perform.{h}<S,E,Fn.{0,h,h}<S,listGet(group.members,index,at).A,listGet(group.members,index,at).B>,R>(
+        linkedCreation.{h}<S,E,K,image,sites,memberCode.{h}<S,E,Env>(listGet(group.members,index,at))>(slot,bound,group.reserve(first)),
+        { actual -> next(RegisteredMember.installed.{h}<S,E,Env,group,listGet(group.members,index,at)>(actual)) })
+
+// A batch can issue witnesses for these members only after each source
+// declaration has been bound to its own code (including its worker).
+public inductive class GroupBindings<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    Env: Type h,members: List<RecursiveMember.{h}<S,E,Env>>,slots: List<Nat>>: Prop {
+    case empty: GroupBindings.{h}<S,E,K,image,sites,Env,List.nil<RecursiveMember.{h}<S,E,Env>>,List.nil<Nat>>
+    case cons(member: RecursiveMember.{h}<S,E,Env>,tail: List<RecursiveMember.{h}<S,E,Env>>,slot: Nat,slots: List<Nat>,
+        at: CodeBinding.{h}<S,E,K,image,sites,memberCode.{h}<S,E,Env>(member),slot>,
+        rest: GroupBindings.{h}<S,E,K,image,sites,Env,tail,slots>):
+        GroupBindings.{h}<S,E,K,image,sites,Env,List.cons<RecursiveMember.{h}<S,E,Env>>(member,tail),List.cons<Nat>(slot,slots)>
+}
+
+private theorem boundBatchCapture<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>,slot: Nat>(binding: CodeBinding<S,E,K,image,sites,code,slot>):
+    acceptsBatchCapture<K,linkedSpec<S,E,K>(image),code.shape.Env>(sites(slot)) by proof {
+    when (binding) { case CodeBinding.resolved(key,index,where) => {
+        @rewrite(where) @exact(refl)
+    } }
+}
+
+private theorem groupCaptureBindings<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    Env: Type h,members: List<RecursiveMember.{h}<S,E,Env>>,slots: List<Nat>>(
+    bindings: GroupBindings<S,E,K,image,sites,Env,members,slots>):
+    batchBindings<K,linkedSpec<S,E,K>(image),{ _: Nat -> Env }>(sites,slots) by proof {
+    @induct(bindings) {
+        case GroupBindings.empty => @exact(True.intro)
+        case GroupBindings.cons(member,tail,slot,rest,bound,more) with ih =>
+            @exact(And(boundBatchCapture<S,E,K,image,sites,memberCode(member),slot>(bound),ih))
+    }
+}
+
+private theorem groupBindingAt<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    Env: Type h,members: List<RecursiveMember.{h}<S,E,Env>>,slots: List<Nat>>(
+    bindings: GroupBindings<S,E,K,image,sites,Env,members,slots>):
+    (index: Nat) -> (at: listInBounds(members,index)) -> Exists<listInBounds(slots,index),{ atSlot: listInBounds(slots,index) ->
+        CodeBinding<S,E,K,image,sites,memberCode(listGet(members,index,at)),listGet(slots,index,atSlot)> }> by proof {
+    @induct(bindings) {
+        case GroupBindings.empty => { @intro(index) @intro(absent) when (absent) {} }
+        case GroupBindings.cons(member,tail,slot,rest,bound,more) with ih => {
+            @intro(index) when (index) {
+                case Nat.Zero => { @intro(at) @exact(Exists(True.intro,bound)) }
+                case Nat.Succ(previous) => { @intro(at) @exact(ih(previous,at)) }
+            }
+        }
+    }
+}
+
+public inductive class RegisteredGroup<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>: Type {
+    private case issued(first: Nat): RegisteredGroup.{h}<S,E,Env,group>
+}
+
+public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> registeredGroupStart(
+    registered: RegisteredGroup.{h}<S,E,Env,group>): Nat #transparent =
+    when (registered) { case RegisteredGroup.issued(first) => first }
+
+public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> registeredGroupCapture(
+    registered: RegisteredGroup.{h}<S,E,Env,group>): Env #transparent =
+    group.reserve(registeredGroupStart<S,E,Env,group>(registered))
+
+public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> registeredGroupMember(
+    issued: RegisteredGroup.{h}<S,E,Env,group>,i: Nat,at: listInBounds(group.members,i)):
+    RegisteredMember.{h}<S,E,Env,group,listGet(group.members,i,at)> #transparent =
+    RegisteredMember.installed.{h}<S,E,Env,group,listGet(group.members,i,at)>(
+        Fn.{0,h,h}<S,listGet(group.members,i,at).A,listGet(group.members,i,at).B>(
+            plus(i,registeredGroupStart<S,E,Env,group>(issued))))
+
+// Membership names the raw handle at its exact batch offset and dependent signature.
+public type MemberAdmissions(S: Type,E: Type,Env: Type h,members: List<RecursiveMember.{h}<S,E,Env>>) =
+    (index: Nat) -> (at: listInBounds(members,index)) -> listGet(members,index,at).A -> Prop
+
+public ghost fun groupAdmitsAt(flags: List<Bool>,index: Nat): Prop #transparent =
+    when (listLookupAt(flags,index)) {
+        case Option.none => False
+        case Option.some(flag) => when (flag) {
+            case Bool.false => False
+            case Bool.true => True
+        }
+    }
+
+public ghost fun <S: Type,E: Type,Env: Type h> groupAdmissionsFromFlags(
+    members: List<RecursiveMember.{h}<S,E,Env>>,flags: List<Bool>): MemberAdmissions<S,E,Env,members> #transparent =
+    { index,at,arg -> groupAdmitsAt(flags,index) }
+
+public ghost fun <S: Type,E: Type,Env: Type h> consMemberAdmissions(
+    member: RecursiveMember.{h}<S,E,Env>,rest: List<RecursiveMember.{h}<S,E,Env>>,
+    head: member.A -> Prop,tail: MemberAdmissions<S,E,Env,rest>):
+    MemberAdmissions<S,E,Env,List.cons(member,rest)> #transparent =
+    { index,at,arg -> when (index) {
+        case Nat.Zero => head(arg)
+        case Nat.Succ(previous) => tail(previous,at,arg)
+    } }
+
+public inductive class GroupCalls<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,first: Nat,
+    admits: MemberAdmissions<S,E,Env,group.members>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X>: Prop {
+    case member(index: Nat,at: listInBounds(group.members,index),arg: listGet(group.members,index,at).A,allowed: admits(index,at,arg)):
+        GroupCalls<S,E,Env,group,first,admits,listGet(group.members,index,at).A,listGet(group.members,index,at).B,
+            Fn.{0,h,h}<S,listGet(group.members,index,at).A,listGet(group.members,index,at).B>(plus(index,first)),arg>
+}
+
+public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,Env: Type h,R: Type h>
+    installGroupMembers(group: RecursiveGroup.{h}<S,E,Env>,slots: List<Nat>,bindings: GroupBindings.{h}<S,E,K,image,sites,Env,group.members,slots>,
+        next: RegisteredGroup.{h}<S,E,Env,group> -> Computation.{h}<S,E,R>): Computation.{h}<S,E,R> #transparent =
+    Computation.perform.{h}<S,E,Nat,R>(HeapOp.installGroup.{h}<S>(
+        commonCaptureBatch(slots,group.reserve)),
+        { first -> next(RegisteredGroup.issued.{h}<S,E,Env,group>(first)) })
+
+// Every member has its own signature but starts from the same atomic batch.
+public type GroupMemberSelections(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
+    group: RecursiveGroup.{h}<S,E,Env>,registered: RegisteredGroup.{h}<S,E,Env,group>,capture: Env,
+    issued: LinkedRegistry<S,E,table>) =
+    (index: Nat) -> (at: listInBounds(group.members,index)) ->
+        SelectedWorkerFrom<S,E,table,listGet(group.members,index,at).A,listGet(group.members,index,at).B,
+            memberHandle<S,E,Env,group,listGet(group.members,index,at)>(registeredGroupMember<S,E,Env,group>(registered,index,at)),
+            listGet(group.members,index,at).worker(capture),issued>
+
+public theorem groupSelectionsAfterGrowth<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
+    group: RecursiveGroup.{h}<S,E,Env>,registered: RegisteredGroup.{h}<S,E,Env,group>,capture: Env,
+    issued: LinkedRegistry<S,E,table>,current: LinkedRegistry<S,E,table>>(
+    selected: GroupMemberSelections<S,E,table,Env,group,registered,capture,issued>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,current>):
+    GroupMemberSelections<S,E,table,Env,group,registered,capture,current> by proof {
+    @intro(index) @intro(at)
+    @exact(selectedWorkerAfterGrowth(selected(index,at),growth))
+}
+
+private theorem groupBatchSelections<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
+    group: RecursiveGroup.{h}<S,E,Env>>(
+    slots: List<Nat>,bindings: GroupBindings<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),Env,group.members,slots>,
+    before: EntryState.{h}<S,E,table>,linked: LinkedBatch<CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),
+        commonCaptureBatch(slots,group.reserve)>):
+    GroupMemberSelections<S,E,table,Env,group,RegisteredGroup.issued<S,E,Env,group>(listSize(before.table.entries)),
+        group.reserve(recursiveGroupFirstAt<S,E,table>(before)),publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(
+            tableSite<S,E>(table),commonCaptureBatch(slots,group.reserve),before,linked).table> by proof {
+    @intro(index) @intro(at)
+    @destruct(groupBindingAt(bindings)(index,at),Exists(atSlot,bound))
+    @exact(installedBoundBatchMemberSelection<S,E,table,memberCode(listGet(group.members,index,at))>(
+        listGet(slots,index,atSlot),bound)(group.reserve,slots,index,atSlot,eqRefl(listGet(slots,index,atSlot)),before,linked))
+}
+
+public theorem entryEveryInstallGroupMembers<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,R> -> Prop,X: Type h,Env: Type h,
+    group: RecursiveGroup.{h}<S,E,Env>>(
+    slots: List<Nat>,bindings: GroupBindings<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),
+        Env,group.members,slots>,
+    next: RegisteredGroup.{h}<S,E,Env,group> -> Computation<S,E,X>,stack: Stack<S,E,R,X>,before: EntryState.{h}<S,E,entry.table>,
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
+        installGroupMembers<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),Env,X>(
+            group,slots,bindings,next),stack,before)),
+    later: (registered: RegisteredGroup.{h}<S,E,Env,group>) -> (issued: LinkedRegistry<S,E,entry.table>) ->
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,issued> ->
+        GroupMemberSelections<S,E,entry.table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued> ->
+        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,entry.table>(before) ->
+        EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(next(registered),stack,
+            LiveState(issued,before.heap))>):
+    EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
+        installGroupMembers<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),Env,X>(
+            group,slots,bindings,next),stack,before)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val sites = tableSite<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val batch = commonCaptureBatch(slots,group.reserve)
+        val linked = groupCaptureBindings(bindings)
+        val request = HeapOp.installGroup.{h}<S>(batch)
+        val resume = { first: Nat -> next(RegisteredGroup.issued<S,E,Env,group>(first)) }
+        val reply = listSize(before.table.entries)
+        val registered = RegisteredGroup.issued<S,E,Env,group>(reply)
+        val ready = publishedBatch<S,K,spec>(sites,batch,before,linked)
+        val first = Cursor.active<S,E,St,R,X>(Computation.perform<S,E,Nat,X>(request,resume),stack,before)
+        val after = Cursor.active<S,E,St,R,X>(next(registered),stack,ready)
+        val edge = Step.perform.{h,h + 1}<S,K,spec,E,St,entryMachine<S,E>(entry.table),R,Nat,X>(
+            request,resume,stack,before,reply,ready,entryInstallGroup<S,E>(entry.table,batch,before,linked))
+        val grew = stepRegistryGrowth<S,K,spec,E,St,entryMachine<S,E>(entry.table),R,first,after>(edge)
+        val selection = groupBatchSelections<S,E,entry.table,Env,group>(slots,bindings,before,linked)
+        entryEveryBefore<S,E,R,entry,P,first,after>(edge,here,later(registered,ready.table,grew,selection,eqRefl(reply)))
+    })
+}
+
+public ghost fun <S: Type,E: Type,C: Type h,A: Type h,B: A -> Type h> singletonRecursiveGroup(
+    member: RecursiveMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>,capture: C):
+    RecursiveGroup.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>> #transparent =
+    RecursiveGroup.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>(
+        [member],{ first: Nat -> Pair.{h + 1,1}(capture,Fn.{0,h,h}<S,A,B>(first)) })
+
+public ghost fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    C: Type h,A: Type h,B: A -> Type h,T: Type h>
+    installRecursiveSingleton(member: RecursiveMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>,
+        slot: Nat,binding: CodeBinding.{h}<S,E,K,image,sites,memberCode(member),slot>,capture: C,
+        next: RegisteredMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>,
+            singletonRecursiveGroup.{h}<S,E,C,A,B>(member,capture),member> -> Computation.{h}<S,E,T>):
+    Computation.{h}<S,E,T> #transparent {
+    val Env = Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>
+    val group = singletonRecursiveGroup.{h}<S,E,C,A,B>(member,capture)
+    val slots = [slot]
+    val bindings: GroupBindings.{h}<S,E,K,image,sites,Env,group.members,slots> =
+        GroupBindings.cons(member,[],slot,[],binding,GroupBindings.empty)
+    return installGroupMembers.{h}<S,E,K,image,sites,Env,T>(group,slots,bindings,{ issued ->
+        next(registeredGroupMember.{h}<S,E,Env,group>(issued,Nat.Zero,True.intro)) })
+}

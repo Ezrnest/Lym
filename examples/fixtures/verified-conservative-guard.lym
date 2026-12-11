@@ -1,0 +1,68 @@
+package examples.verifiedConservativeGuard
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+// The policy reserves index zero, even when the list has a first element.
+public fun <A: Type u> acceptsIndex(xs: List<A>, index: Nat): Bool #total = when (index) {
+    case Zero => false
+    case Succ(previous) => decide(listIndexDecision(xs, Succ(previous)))
+}
+
+public theorem acceptedIndexInBounds<A: Type u>(xs: List<A>, index: Nat):
+    acceptsIndex(xs, index) == true -> listInBounds(xs, index) by proof {
+    when (index) {
+        case Zero => {
+            @intro(impossible)
+            when (impossible) {}
+        }
+        case Succ(previous) => {
+            @intro(accepted)
+            @destruct(decideTrueIff(listInBounds(xs, Succ(previous)),
+                listIndexDecision(xs, Succ(previous))), And(forward, backward))
+            @exact(forward(accepted))
+        }
+    }
+}
+
+public fun <A: Type u> readAt(xs: List<A>, index: Nat): A #total
+    #requires (valid) { listInBounds(xs, index) }
+    #ensures { listAtValue(xs, index, result) } by proof {
+        @exact(listGetAt(xs, index, valid))
+    }
+= listGet(xs, index, valid)
+
+public fun <A: Type u> readIfAccepted(xs: List<A>, index: Nat): Option<A> #total {
+    val accepted: Bool = acceptsIndex(xs, index)
+    if (accepted) {
+        check { listInBounds(xs, index) } by proof {
+            @have(passed, acceptsIndex(xs, index) == true) { @assumption() }
+            @exact(acceptedIndexInBounds(xs, index, passed))
+        }
+        return Option.some<A>(readAt(xs, index))
+    }
+    check { acceptsIndex(xs, index) == false } by proof { @assumption() }
+    return Option.none<A>
+}
+
+public fun flags(): List<Bool> #total = List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>))
+
+public theorem reservedIndexWitness():
+    And<listInBounds(flags(), Zero), acceptsIndex(flags(), Zero) == false> by proof {
+    @exact(And(True.intro, eqRefl(false)))
+}
+
+public theorem pastEndWitness(): Not<listInBounds(flags(), Succ(Succ(Zero)))> by proof {
+    @intro(impossible)
+    when (impossible) {}
+}
+
+public fun main(): Option<Bool> #total = readIfAccepted(flags(), Succ(Zero))
+public fun reserved(): Option<Bool> #total = readIfAccepted(flags(), Zero)
+public fun pastEnd(): Option<Bool> #total = readIfAccepted(flags(), Succ(Succ(Zero)))

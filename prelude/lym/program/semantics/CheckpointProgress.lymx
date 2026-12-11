@@ -1,0 +1,160 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElim
+import lym.logic.wellfounded.AccessibilityTree
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.computation.linkedBodies
+import lym.program.computation.linkedSpec
+import lym.program.linking.*
+
+universe h,w,i
+
+public type PositivePath(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,b: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>) =
+    Exists<Cursor<S,E,St,A>,{ a: Cursor<S,E,St,A> -> And<Step<S,K,spec,E,St,m,A,b,a>,Reaches<S,K,spec,E,St,m,A,a,end>> }>
+
+private type Towards(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,I: Type i,point: I -> Cursor<S,E,St,A>,b: Cursor<S,E,St,A>) =
+    Exists<I,{ j: I -> Reaches<S,K,spec,E,St,m,A,b,point(j)> }>
+
+private type NextTowards(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,I: Type i,point: I -> Cursor<S,E,St,A>,b: Cursor<S,E,St,A>) =
+    Exists<Cursor<S,E,St,A>,{ a: Cursor<S,E,St,A> -> And<Step<S,K,spec,E,St,m,A,b,a>,Towards<S,K,spec,E,St,m,A,I,point,a>> }>
+
+// Inside a positive segment its own next Step is available. At its endpoint,
+// the next segment starts in the full cursor reached by the original prefix.
+private theorem segmentNext<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,I: Type i,point: I -> Cursor<S,E,St,A>,b: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    path: Prefix<S,K,spec,E,St,m,A,b,n,end>):
+    ((c: Cursor<S,E,St,A>) -> (q: I) -> c == point(q) -> NextTowards<S,K,spec,E,St,m,A,I,point,c>) ->
+    (j: I) -> end == point(j) -> NextTowards<S,K,spec,E,St,m,A,I,point,b> by proof {
+    when (path) {
+        case Prefix.empty(c) => { @intro(depart) @intro(j) @intro(equal) @exact(depart(c,j,equal)) }
+        case Prefix.advance(first,mid,last,len,edge,rest) => {
+            @intro(depart) @intro(j) @intro(equal)
+            @exact(Exists<Cursor<S,E,St,A>,{ a: Cursor<S,E,St,A> -> And<Step<S,K,spec,E,St,m,A,first,a>,Towards<S,K,spec,E,St,m,A,I,point,a>> }>(
+                mid,And(edge,Exists<I,{ q: I -> Reaches<S,K,spec,E,St,m,A,mid,point(q)> }>(j,
+                    transport({ goal: Cursor<S,E,St,A> -> Reaches<S,K,spec,E,St,m,A,mid,goal> },last,point(j),equal,
+                        Exists<Nat,{ k: Nat -> Prefix<S,K,spec,E,St,m,A,mid,k,last> }>(len,rest))))))
+        }
+    }
+}
+
+public theorem checkpointPrefixesAdvance<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,I: Type i,point: I -> Cursor<S,E,St,A>,next: I -> I,start: Cursor<S,E,St,A>>(
+    unique: atomicUnique(m),first: I,init: Reaches<S,K,spec,E,St,m,A,start,point(first)>,
+    advances: (j: I) -> PositivePath<S,K,spec,E,St,m,A,point(j),point(next(j))>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,start,{ b: Cursor<S,E,St,A> -> Exists<Cursor<S,E,St,A>,{ a: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,b,a> }> }> by proof {
+    @have(depart,(c: Cursor<S,E,St,A>) -> (j: I) -> c == point(j) -> NextTowards<S,K,spec,E,St,m,A,I,point,c>) {
+        @intro(c) @intro(j) @intro(equal) @rewrite(equal)
+        @destruct(advances(j),Exists(a,parts)) @destruct(parts,And(edge,tail))
+        @exact(Exists<Cursor<S,E,St,A>,{ a: Cursor<S,E,St,A> -> And<Step<S,K,spec,E,St,m,A,point(j),a>,Towards<S,K,spec,E,St,m,A,I,point,a>> }>(
+            a,And(edge,Exists<I,{ t: I -> Reaches<S,K,spec,E,St,m,A,a,point(t)> }>(next(j),tail))))
+    }
+    @have(advance,(c: Cursor<S,E,St,A>) -> Towards<S,K,spec,E,St,m,A,I,point,c> -> NextTowards<S,K,spec,E,St,m,A,I,point,c>) {
+        @intro(c) @intro(known) @destruct(known,Exists(j,reaches)) @destruct(reaches,Exists(n,path))
+        @exact(segmentNext<S,K,spec,E,St,m,A,I,point,c,n,point(j)>(path)(depart,j,eqRefl(point(j))))
+    }
+    @have(maintain,(b: Cursor<S,E,St,A>) -> (a: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,b,a> ->
+        Towards<S,K,spec,E,St,m,A,I,point,b> -> Towards<S,K,spec,E,St,m,A,I,point,a>) {
+        @intro(b) @intro(a) @intro(edge) @intro(known) @destruct(advance(b,known),Exists(t,parts)) @destruct(parts,And(head,tail))
+        @rewrite(stepUnique(unique,head)(a,edge)) @exact(tail)
+    }
+    @intro(at) @intro(seen) @destruct(seen,Exists(n,path))
+    @have(initial,Towards<S,K,spec,E,St,m,A,I,point,start>) { @exact(Exists<I,{ j: I -> Reaches<S,K,spec,E,St,m,A,start,point(j)> }>(first,init)) }
+    @destruct(advance(at,preservesInvariant({ c: Cursor<S,E,St,A> -> Towards<S,K,spec,E,St,m,A,I,point,c> },maintain,path)(initial)),Exists(a,parts))
+    @exact(Exists<Cursor<S,E,St,A>,{ c: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,at,c> }>(a,parts.left))
+}
+
+public theorem positiveSegment<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,b: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    edge: Step<S,K,spec,E,St,m,A,b,a>,rest: Prefix<S,K,spec,E,St,m,A,a,n,end>): PositivePath<S,K,spec,E,St,m,A,b,end> by proof {
+    @exact(Exists<Cursor<S,E,St,A>,{ t: Cursor<S,E,St,A> -> And<Step<S,K,spec,E,St,m,A,b,t>,Reaches<S,K,spec,E,St,m,A,t,end>> }>(a,
+        And(edge,Exists<Nat,{ k: Nat -> Prefix<S,K,spec,E,St,m,A,a,k,end> }>(n,rest))))
+}
+
+// A terminal cursor has no Step. This stronger entry property also excludes reachable exits.
+public type EntryAdvancingPrefixes(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>) =
+    AtEveryPrefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+        A,entryCursor(entry,before),{ b: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Exists<Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,
+            { a: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Step<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+                linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),A,b,a> }> }>
+
+public theorem advancingEntryEnabled<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>>(
+    advances: EntryAdvancingPrefixes<S,E,A,entry,before>): EntryEnabledPrefixes<S,E,A,entry,before> by proof {
+    @have(enabled,EntryEvery<S,E,A,entry,{ c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> ->
+        cursorEnabled(entryMachine<S,E>(entry.table),c) },entryCursor(entry,before)>) {
+        @intro(at) @intro(path) @destruct(advances(at,path),Exists(c,step)) @exact(enabledByStep(step))
+    }
+    @exact(entryInputsFromEnabled<S,E,A,entry,before>(enabled))
+}
+
+private theorem advancingPrefixesExcludeTree<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,entry: Cursor<S,E,St,A>,at: Cursor<S,E,St,A>>(
+    advances: AtEveryPrefix<S,K,spec,E,St,m,A,entry,{ from: Cursor<S,E,St,A> ->
+        Exists<Cursor<S,E,St,A>,{ to: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,from,to> }> }>,
+    tree: StepTree<S,K,spec,E,St,m,A,at>): Reaches<S,K,spec,E,St,m,A,entry,at> -> False by proof {
+    @induct(tree) {
+        case AccessibilityTree.step(current,below) with ih => {
+            @intro(path) @destruct(advances(current,path),Exists(next,step))
+            @exact(ih(next,step,joinPrefixes(path,singleStep(step))))
+        }
+    }
+}
+
+// A checkpoint certificate supplies a successor at every reachable cursor.
+// Its existential proof rules out an accessibility tree without choosing an execution.
+public type EntryDoesNotTerminate(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>) = EntryTerminates<S,E,A,entry,before> -> False
+
+public theorem advancingEntryDoesNotTerminate<S: Type,E: Type,A: Type h,
+    entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>>(
+    advances: EntryAdvancingPrefixes<S,E,A,entry,before>): EntryDoesNotTerminate<S,E,A,entry,before> by proof {
+    @intro(claimed)
+    @destruct(claimed,Exists(tree,_))
+    @exact({
+        val state = EntryState.{h}<S,E,entry.table>
+        val key = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val machine = linkedMachine<S,E,key>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>)
+        val start = entryCursor(entry,before)
+        advancingPrefixesExcludeTree<S,key,spec,E,state,machine,A,start,start>(advances,tree)(
+            reflexivePrefix<S,key,spec,E,state,machine,A>(start))
+    })
+}
+
+// A genuine successor at every reachable cursor excludes a completed execution.
+// Permissions are still checked on every finite prefix of this infinite run.
+public theorem advancingEntryWlp<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    advances: EntryAdvancingPrefixes<S,E,A,entry,before>,allowed: EntryEvery<S,E,A,entry,permit,entryCursor(entry,before)>):
+    EntryWlpAt(S,E,A,entry,before,permit,post) by proof {
+    @exact(enabledEntryWlp<S,E,A,entry,before,permit,post>(advancingEntryEnabled<S,E,A,entry,before>(advances),allowed,
+        { ex,after,run -> falseElim<post(ex,after)>(advancingEntryDoesNotTerminate<S,E,A,entry,before>(advances)(completedEntryTerminates<S,E,A>(entry,before,ex,after,run))) }))
+}
+
+public theorem framedEntryCheckpoints<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>,P: Type h,X: Type h>(
+    point: P -> Stack<S,E,A,X> -> Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,change: P -> Stack<S,E,A,X> -> P,
+    stackAfter: P -> Stack<S,E,A,X> -> Stack<S,E,A,X>,value: P,stack: Stack<S,E,A,X>,length: Nat,
+    init: EntryPrefix<S,E,A,entry,before,length,point(value,stack)>,
+    advances: (v: P) -> (k: Stack<S,E,A,X>) -> PositivePath<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+        A,point(v,k),point(change(v,k),stackAfter(v,k))>): EntryAdvancingPrefixes<S,E,A,entry,before> by proof {
+    @exact({
+        val unique = liveAtomicUnique<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E>(tableSite<S,E>(entry.table),
+            linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>)
+        val cursor = { p: Pair<P,Stack<S,E,A,X>> -> point(p.first,p.second) }
+        val next = { p: Pair<P,Stack<S,E,A,X>> -> Pair<P,Stack<S,E,A,X>>(change(p.first,p.second),stackAfter(p.first,p.second)) }
+        val start = entryCursor(entry,before)
+        val initial = Exists<Nat,{ n: Nat -> EntryPrefix<S,E,A,entry,before,n,point(value,stack)> }>(length,init)
+        checkpointPrefixesAdvance.{h,h + 1,h + 1}<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+            linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+            A,Pair<P,Stack<S,E,A,X>>,cursor,next,start>(unique,Pair<P,Stack<S,E,A,X>>(value,stack),initial,
+                { p: Pair<P,Stack<S,E,A,X>> -> advances(p.first,p.second) })
+    })
+}

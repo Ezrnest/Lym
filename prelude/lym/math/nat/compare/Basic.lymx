@@ -1,0 +1,79 @@
+package lym.math.nat.compare
+
+import lym.core.eqSym
+import lym.core.eqTrans
+import lym.core.congrArg
+import lym.logic.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public operator("==", infix) fun natEqual(left: Nat, right: Nat): Bool #transparent = when (left) {
+    case Zero => when (right) { case Zero => true case Succ(_) => false }
+    case Succ(previousLeft) => when (right) {
+        case Zero => false
+        case Succ(previousRight) => natEqual(previousLeft, previousRight)
+    }
+}
+
+public fun natPredecessor(value: Nat): Nat #transparent = when (value) {
+    case Zero => Zero
+    case Succ(previous) => previous
+}
+
+public fun natSuccInjective(left: Nat, right: Nat, same: Succ(left) == Succ(right)): left == right #transparent by proof {
+    @exact(congrArg(natPredecessor, Succ(left), Succ(right), same))
+}
+
+public theorem natEqualSelf(value: Nat): natEqual(value, value) == true by proof {
+    @induct(value) {
+        case Zero => @exact(refl)
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+
+public fun natEqualSound(left: Nat): (right: Nat) -> natEqual(left, right) == true -> left == right #transparent by proof {
+    @induct(left) {
+        case Zero => {
+            @intro(right) when (right) {
+                case Zero => { @intro(accepted) @exact(refl) }
+                case Succ(previousRight) => { @intro(impossible) when (impossible) {} }
+            }
+        }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => {
+                    @intro(accepted)
+                    @exact(congrArg({ value: Nat -> Succ(value) }, previousLeft, previousRight, ih(previousRight, accepted)))
+                }
+            }
+        }
+    }
+}
+
+public fun natEqualIff(left: Nat, right: Nat): Iff<natEqual(left, right) == true, left == right> #transparent by proof {
+    @have(backward, left == right -> natEqual(left, right) == true) {
+        @intro(same) @rewrite(same) @exact(natEqualSelf(right))
+    }
+    @exact(And({ accepted: natEqual(left, right) == true -> natEqualSound(left, right, accepted) }, backward))
+}
+
+public theorem natEqualFalseIff(left: Nat, right: Nat): Iff<natEqual(left, right) == false, Not<left == right>> by proof {
+    @have(forward, natEqual(left, right) == false -> Not<left == right>) {
+        @intro(rejected) @intro(same)
+        @destruct(natEqualIff(left, right), And(toEq, fromEq))
+        @have(impossible, false == true) { @exact(eqTrans(false, natEqual(left, right), true, eqSym(natEqual(left, right), false, rejected), fromEq(same))) }
+        when (impossible) {}
+    }
+    @have(backward, Not<left == right> -> natEqual(left, right) == false) {
+        @intro(different)
+        when (boolCases(natEqual(left, right))) {
+            case Or.inl(accepted) => {
+                @have(impossible, False) { @exact(different(natEqualSound(left, right, accepted))) }
+                when (impossible) {}
+            }
+            case Or.inr(rejected) => @exact(rejected)
+        }
+    }
+    @exact(And(forward, backward))
+}

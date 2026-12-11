@@ -1,0 +1,133 @@
+package openrun
+
+import lym.program.semantics.*
+import openprovider.*
+import lym.core.*
+import lym.collections.listLookupAt
+import lym.collections.listSize
+import lym.collections.listAppend
+
+private type Env = Capture<LowRef,Nat>
+private fun spec(_: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Env,{ env: Env -> Signature.{0}(Nat,{ n: Nat -> Sample<Nat,env.count,n> }) })
+
+// This ordinary value stores the original low Fn next to a field with its actual type.
+private inductive class Holder(Kind: Type, value: Kind, stored: Callback): Type 1
+private type Table = Registry<Unit,Unit,spec>
+
+private fun <A: Type, n: Nat> first(xs: Series<A,n>): Option<A> #transparent = when (xs) {
+    case Series.empty => Option.none<A>
+    case Series.cons(k,x,tail) => Option.some<A>(x)
+}
+
+private fun <T: Type> read(cells: List<Nat>, r: LowRef<Nat>, next: Nat -> Option<T>): Option<T> #transparent =
+    when (listLookupAt(cells,r.id)) {
+        case Option.none => Option.none<T>
+        case Option.some(value) => next(value)
+    }
+
+private fun worker(cells: List<Nat>, key: Unit, env: Env, n: Nat): Option<Sample<Nat,env.count,n>> #transparent =
+    sampleWorker<Option<Sample<Nat,env.count,n>>>(env,n,
+        { reply -> Option.some<Sample<Nat,env.count,n>>(reply) },
+        { r,next -> read<Sample<Nat,env.count,n>>(cells,r,next) })
+
+// The table stores the native dependent environment. Method dispatch uses the ID read
+// from the holder and samples the selected capture in the current cells.
+private type Row = ClosureEntry<Unit,spec>
+private fun sampleRow(cells: List<Nat>, selected: Option<Row>): Option<Nat> #transparent =
+    when (selected) {
+        case Option.none => Option.none<Nat>
+        case Option.some(row) => when (worker(cells,row.code,row.env,one())) {
+            case Option.none => Option.none<Nat>
+            case Option.some(actual) => first(actual.fresh)
+        }
+    }
+
+private fun observe(cells: List<Nat>, table: Table, owner: Holder): Option<Nat> #transparent =
+    sampleRow(cells,listLookupAt(table.entries,owner.stored.id))
+
+private type Trace = Table -> List<Option<Nat>>
+
+private fun create(site: Nat, env: SampleEnv, next: CapturedFn(env) -> Trace): Trace #transparent =
+    { table -> when (site) {
+        case Nat.Zero => {
+            val row = ClosureEntry<Unit,spec>(Unit.unit,env)
+            val resume = next(freshFn(table,row))
+            resume(extendRegistry(table,row))
+        }
+        case Nat.Succ(_) => List.nil<Option<Nat>>
+    } }
+
+private fun observations(table: Table,left: Callback,right: Callback): List<Option<Nat>> #transparent {
+    val saved = Holder(Nat,4,left)
+    val recent = Holder(Bool,true,right)
+    val copy = Holder(Bool,false,saved.stored)
+    val cells: List<Nat> = [11,29]
+    return [Option.some<Nat>(left.id),Option.some<Nat>(right.id),
+        observe(cells,table,saved),observe(cells,table,recent),observe(cells,table,copy)]
+}
+
+private fun twoFactories(): Trace #transparent =
+    makeCallback<Trace>(Ref.{0,0}<Unit,Nat>(0),2,create,{ left ->
+        makeCallback<Trace>(Ref.{0,0}<Unit,Nat>(1),3,create,{ right ->
+            { table -> observations(table,left,right) }
+        })
+    })
+
+public fun main(): Pair<List<Option<Nat>>,List<Option<Nat>>> #total {
+    val empty = Registry<Unit,Unit,spec>([])
+    val extra = ClosureEntry<Unit,spec>(Unit.unit,captureSample(Ref.{0,0}<Unit,Nat>(1),7))
+    val run = twoFactories()
+    return (run(empty),run(extendRegistry(empty,extra)))
+}
+
+private fun leftRow(): Row #transparent = ClosureEntry<Unit,spec>(Unit.unit,captureSample(Ref.{0,0}<Unit,Nat>(0),2))
+private fun rightRow(): Row #transparent = ClosureEntry<Unit,spec>(Unit.unit,captureSample(Ref.{0,0}<Unit,Nat>(1),3))
+private fun earlier(rows: List<Row>): List<Row> #transparent = listAppend(rows,[leftRow()])
+private fun both(rows: List<Row>): List<Row> #transparent = listAppend(earlier(rows),[rightRow()])
+
+private theorem firstSelected(rows: List<Row>):
+    listLookupAt(both(rows),listSize(rows)) == Option.some<Row>(leftRow()) by proof {
+    @induct(rows) {
+        case List.nil => @exact(refl)
+        case List.cons(h,t) with ih => @exact(ih)
+    }
+}
+
+private theorem secondSelected(rows: List<Row>):
+    listLookupAt(both(rows),listSize(earlier(rows))) == Option.some<Row>(rightRow()) by proof {
+    @induct(rows) {
+        case List.nil => @exact(refl)
+        case List.cons(h,t) with ih => @exact(ih)
+    }
+}
+
+private theorem nextFresh(rows: List<Row>): listSize(earlier(rows)) == Nat.Succ(listSize(rows)) by proof {
+    @induct(rows) {
+        case List.nil => @exact(refl)
+        case List.cons(h,t) with ih =>
+            @exact(congrArg({ k: Nat -> Nat.Succ(k) },listSize(earlier(t)),Nat.Succ(listSize(t)),ih))
+    }
+}
+
+private fun traceResult(lo: Nat,hi: Nat,l: Option<Row>,r: Option<Row>): List<Option<Nat>> #transparent =
+    [Option.some<Nat>(lo),Option.some<Nat>(hi),sampleRow([11,29],l),sampleRow([11,29],r),sampleRow([11,29],l)]
+private fun expected(lo: Nat): List<Option<Nat>> #transparent =
+    [Option.some<Nat>(lo),Option.some<Nat>(Nat.Succ(lo)),Option.some<Nat>(11),Option.some<Nat>(29),Option.some<Nat>(11)]
+
+private theorem checkedTrace(lo: Nat,hi: Nat,l: Option<Row>,r: Option<Row>,
+    first: l == Option.some<Row>(leftRow()),second: r == Option.some<Row>(rightRow()),index: hi == Nat.Succ(lo)):
+    traceResult(lo,hi,l,r) == expected(lo) by proof {
+    @rewrite(first)
+    @rewrite(second)
+    @rewrite(index)
+    @exact(refl)
+}
+
+// Prefixing any number of existing closures renames the two fresh IDs and does not
+// change the reads through either field or the copy. This is the program used by main.
+private theorem freshRenaming(rows: List<Row>): twoFactories()(Registry<Unit,Unit,spec>(rows)) == expected(listSize(rows)) by proof {
+    @exact(checkedTrace(listSize(rows),listSize(earlier(rows)),
+        listLookupAt(both(rows),listSize(rows)),listLookupAt(both(rows),listSize(earlier(rows))),
+        firstSelected(rows),secondSelected(rows),nextFresh(rows)))
+}

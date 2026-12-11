@@ -1,0 +1,13 @@
+package rejected
+
+import prefix.*
+import lym.core.*
+import lym.logic.Exists
+import lym.program.semantics.*
+
+// The finite observation ends at the active cursor, regardless of its length.
+public theorem fabricated(n: Nat): Returns<Unit,Unit,spec,Unit,Unit,machine(),Nat,cycle(),Unit.unit,0,Unit.unit> by proof {
+    @exact(prefixCompletion<Unit,Unit,spec,Unit,Unit,machine(),Nat,cycle(),Unit.unit,Exit.ok<Unit,Nat>(0),Unit.unit>(
+        Exists<Nat,{ length: Nat -> Prefix<Unit,Unit,spec,Unit,Unit,machine(),Nat,cursor(),length,
+            finalCursor<Unit,Unit,Unit,Nat>(Exit.ok<Unit,Nat>(0),Unit.unit)> }>(n,arbitrary(n))))
+}

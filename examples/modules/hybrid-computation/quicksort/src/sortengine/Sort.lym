@@ -1,0 +1,102 @@
+package sortengine
+import sortmodel.*
+import lym.math.nat.minus
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+import partitionloop.partition
+import sortorder.*
+import sortbag.multiplicity
+import sortengine.rearrangedAfterCalls
+import sortengine.unselectedSorted
+
+mutual {
+    public fun quicksort(n: Size, a: MutableArray<Nat,n>, lo: Nat, hi: Nat,
+        ordered: natLe(lo,hi), bounded: natLe(hi,n.toNat)): Unit #terminating #nothrow
+        #reads {a[lo ..< hi]} #modifies {a[lo ..< hi]} #decreases { minus(hi,lo) }
+        #ensures { Rearranged(n,old(a.snapshot()),a.snapshot(),lo,hi) }
+        #ensures { SortedBetween(n,a.snapshot(),lo,hi) } {
+        ghost val initial = a.snapshot()
+        when (hi) {
+            case Zero => {
+                check(end) { hi == Nat.Zero } by proof { @assumption() }
+                check { Rearranged(n,initial,initial,lo,hi) } by proof {
+                    @rewrite(end)
+                    @exact(originalOrder(initial,lo,Nat.Zero))
+                }
+                check { SortedBetween(n,initial,lo,hi) } by proof {
+                    @rewrite(end)
+                    @exact(shortSorted(initial,lo,Nat.Zero,leZero(Nat.Succ(lo))))
+                }
+                unit
+            }
+            case Succ(last) => {
+                check(end) { hi == Nat.Succ(last) } by proof { @assumption() }
+                check(windowBound) { natLe(Nat.Succ(last),n.toNat) } by proof {
+                    @exact(transport({ h: Nat -> natLe(h,n.toNat) },hi,Nat.Succ(last),end,bounded))
+                }
+                if (natLeBool(Nat.Succ(lo),last)) {
+                    check(selected) { natLeBool(Nat.Succ(lo),last) == true } by proof { @assumption() }
+                    check(nontrivial) { natLe(Nat.Succ(lo),last) } by proof {
+                        @exact(natLeBoolTrue(Nat.Succ(lo),last,selected))
+                    }
+                    ghost val nonempty = natLeOfSucc(lo)(last,nontrivial)
+                    val split = partition(n,a,lo,Nat.Succ(last),nonempty,windowBound)
+                    val p = split.index.value.toNat
+                    ghost val divided = a.snapshot()
+                    ghost val endpoint = lastOfInterval(n,lo,Nat.Succ(last),nonempty,windowBound)
+                    ghost val partitionPivot = initial.getIndexed(Index<n>(Size(endpoint.offset),endpoint.bound))
+                    check(partitionRun) { Rearranged(n,initial,divided,lo,Nat.Succ(last)) } by proof { @assumption() }
+                    check(partitionOrder) { PartitionOrder(n,divided,lo,split.index,Nat.Succ(last),partitionPivot) } by proof { @assumption() }
+                    ghost val pivotBefore = divided.getIndexed(split.index)
+                    ghost val leftBefore = { wanted: Nat -> multiplicity(divided,lo,p,wanted) }
+                    ghost val rightBefore = { wanted: Nat -> multiplicity(divided,Nat.Succ(p),Nat.Succ(last),wanted) }
+                    check(leftDecrease) { natLe(Nat.Succ(minus(p,lo)),minus(Nat.Succ(last),lo)) } by proof {
+                        @exact(leftShorter(lo,p,last,split.lower,split.upper))
+                    }
+                    check(rightDecrease) { natLe(Nat.Succ(minus(Nat.Succ(last),Nat.Succ(p))),minus(Nat.Succ(last),lo)) } by proof {
+                        @exact(rightShorter(lo,p,last,split.lower,split.upper))
+                    }
+                    check { natLe(p,hi) } by proof {
+                        @rewrite(end)
+                        @exact(natLeOfSucc(p)(Nat.Succ(last),split.upper))
+                    }
+                    quicksort(n,a,lo,p,split.lower,natLeOfSucc(p)(n.toNat,split.index.valid))
+                    ghost val middle = a.snapshot()
+                    check(leftRun) { Rearranged(n,divided,middle,lo,p) } by proof { @assumption() }
+                    check(leftSorted) { SortedBetween(n,middle,lo,p) } by proof { @assumption() }
+                    check { natLe(lo,Nat.Succ(p)) } by proof { @exact(natLeStep(lo)(p,split.lower)) }
+                    check { natLe(Nat.Succ(last),hi) } by proof {
+                        @rewrite(end) @exact(natLeReflexive(Nat.Succ(last)))
+                    }
+                    quicksort(n,a,Nat.Succ(p),Nat.Succ(last),split.upper,windowBound)
+                    ghost val after = a.snapshot()
+                    check(rightRun) { Rearranged(n,middle,after,Nat.Succ(p),Nat.Succ(last)) } by proof { @assumption() }
+                    check(rightSorted) { SortedBetween(n,after,Nat.Succ(p),Nat.Succ(last)) } by proof { @assumption() }
+                    check(preserved) { SplitPreserved(n,after,lo,split.index,Nat.Succ(last),pivotBefore,leftBefore,rightBefore) } by proof {
+                        @exact(splitPreservedAfterCalls(divided,middle,after,lo,split.index,Nat.Succ(last),partitionPivot,
+                            partitionOrder,leftRun,rightRun))
+                    }
+                    check { Rearranged(n,initial,after,lo,hi) } by proof {
+                        @rewrite(end)
+                        @exact(rearrangedAfterCalls(initial,divided,middle,after,lo,Nat.Succ(last),split,partitionRun,leftRun,rightRun))
+                    }
+                    check { SortedBetween(n,after,lo,hi) } by proof {
+                        @rewrite(end)
+                        @exact(joinAfterCalls(divided,middle,after,lo,split.index,Nat.Succ(last),partitionPivot,partitionOrder,
+                            leftRun,leftSorted,rightRun,rightSorted))
+                    }
+                } else {
+                    check(stopped) { natLeBool(Nat.Succ(lo),last) == false } by proof { @assumption() }
+                    check { Rearranged(n,initial,initial,lo,hi) } by proof {
+                        @rewrite(end) @exact(originalOrder(initial,lo,Nat.Succ(last)))
+                    }
+                    check { SortedBetween(n,initial,lo,hi) } by proof {
+                        @rewrite(end) @exact(unselectedSorted(initial,lo,last,stopped))
+                    }
+                }
+                unit
+            }
+        }
+    }
+}

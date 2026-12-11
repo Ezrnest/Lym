@@ -1,0 +1,31 @@
+package lym.math.nat.recursion
+
+import lym.core.True
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+public fun natPhaseRank(width: Nat, measure: Nat, phase: Nat): Nat #transparent = plus(phase, times(measure, width))
+
+private theorem phaseRankBase(value: Nat, phase: Nat): natLe(value, plus(phase, value)) by proof {
+    @rewrite(plusComm(phase, value))
+    @exact(natLePlusPrefix(value)(phase))
+}
+
+public theorem natPhaseRankLessInput(width: Nat, child: Nat, parent: Nat, childPhase: Nat, parentPhase: Nat,
+    input: natLe(Succ(child), parent), phase: natLe(Succ(childPhase), width)):
+    natLe(Succ(natPhaseRank(width, child, childPhase)), natPhaseRank(width, parent, parentPhase)) by proof {
+    @exact(natLeTransitive(Succ(natPhaseRank(width, child, childPhase)))(times(Succ(child), width),
+        natPhaseRank(width, parent, parentPhase), natLeAddRight(Succ(childPhase))(width, times(child, width), phase),
+        natLeTransitive(times(Succ(child), width))(times(parent, width), natPhaseRank(width, parent, parentPhase),
+            natLeMulRight(width, Succ(child))(parent, input), phaseRankBase(times(parent, width), parentPhase))))
+}
+
+public theorem natPhaseRankLessPhase(width: Nat, child: Nat, parent: Nat, childPhase: Nat, parentPhase: Nat,
+    input: natLe(child, parent), phase: natLe(Succ(childPhase), parentPhase)):
+    natLe(Succ(natPhaseRank(width, child, childPhase)), natPhaseRank(width, parent, parentPhase)) by proof {
+    @exact(natLeTransitive(Succ(natPhaseRank(width, child, childPhase)))(natPhaseRank(width, child, parentPhase),
+        natPhaseRank(width, parent, parentPhase), natLeAddRight(Succ(childPhase))(parentPhase, times(child, width), phase),
+        natLeAddLeft(parentPhase, times(child, width), times(parent, width), natLeMulRight(width, child)(parent, input))))
+}

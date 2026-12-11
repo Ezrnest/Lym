@@ -1,0 +1,16 @@
+package lym.program.identity
+
+import lym.core.Nat
+
+universe s, u, v, h
+
+public inductive class Ref<S: Type s, A: Type u>(id: Nat): Type 0
+public inductive class Fn<S: Type s, A: Type u, B: A -> Type v>(id: Nat): Type 0
+
+// The private interpretation bound is separate from the handle's public type instance.
+public fun <S: Type, A: Type u> referenceFor(r: Ref.{0,u}<S,A>): Ref.{0,max(u,h)}<S,A> #transparent =
+    Ref.{0,max(u,h)}<S,A>(r.id)
+
+public fun <S: Type, A: Type u, B: A -> Type v> callbackFor(f: Fn.{0,u,v}<S,A,B>):
+    Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B> #transparent =
+    Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>(f.id)

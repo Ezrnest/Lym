@@ -1,0 +1,50 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h,u
+
+public type UseEvidence(E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>,f: ContractedClosure.{u}<A,B,E,P,Q,D>,
+    x: A,call: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type (max(h,u)),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop) =
+    (allowed: CallbackLivePolicy<E,K,image>) -> (before: CallbackLiveState<E,K,image>) -> (issued: CallbackLiveState<E,K,image>) ->
+    Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),
+        ContractedClosure.{u}<A,B,E,P,Q,D>,factory,before,f,issued> ->
+    (at: CallbackLiveState<E,K,image>) -> RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,at.table> ->
+    (payload: T) -> (after: CallbackLiveState<E,K,image>) ->
+    Runs<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),call,at,tag(payload),after> ->
+    claim(payload)
+
+public theorem checkContractUse<E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>>(f: ContractedClosure.{u}<A,B,E,P,Q,D>,
+    x: A,call: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type (max(h,u)),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
+    published: ContractFactory.{h,u}<E,A,B,P,Q,D,K,image,sites,factory>,
+    same: call == closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x),
+    derive: (v: T) -> valueExit.{max(h,u)}<E,B(x)>(P(x),Q(x),tag(v)) -> claim(v)):
+    UseEvidence.{h,u}<E,A,B,P,Q,D,K,image,sites,factory,f,x,call,T,tag,claim> by proof {
+    @intro(allowed) @intro(before) @intro(issued) @intro(made) @intro(at) @intro(grow) @intro(payload) @intro(after) @intro(ran)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = CallbackLiveState<E,K,image>
+        val machine = linkedMachine(image,sites,allowed)
+        val invoke = { a: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),a) }
+        val actual = transport({ p: Computation.{max(h,u)}<Unit,E,B(x)> -> Runs<Unit,K,spec,E,state,machine,B(x),p,at,tag(payload),after> },
+            call,invoke(x),same,ran)
+        derive(payload,receiptExit<Unit,K,spec,E,state,machine,A,B>(invoke,P,Q,D,issued,published(allowed,before,f,issued,made),
+            x,at,grow,tag(payload),after,actual))
+    })
+}
+
+// The checked statement remains attached to its exact source invocation; only
+// the original computation and its original exception carrier reach execution.
+public fun <E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>>
+    checkedUse(f: ContractedClosure.{u}<A,B,E,P,Q,D>,x: A,call: Computation.{max(h,u)}<Unit,E,B(x)>,
+        T: Type (max(h,u)),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
+        checked: UseEvidence.{h,u}<E,A,B,P,Q,D,K,image,sites,factory,f,x,call,T,tag,claim>):
+    Computation.{max(h,u)}<Unit,E,B(x)> #transparent = call

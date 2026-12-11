@@ -1,0 +1,39 @@
+package consumer
+
+import lym.core.*
+import lym.program.computation.*
+import left.published as leftWorker
+import right.published as rightWorker
+import left.runWorker as runLeft
+import right.runWorker as runRight
+
+public ghost fun image(k: Bool): PublishedCode.{0}<Unit,Unit> #transparent =
+    if (k) rightWorker() else leftWorker()
+
+public fun sites(index: Nat): Option<Bool> #transparent = when (index) {
+    case Zero => Option.some<Bool>(false)
+    case Succ(n) => when (n) {
+        case Zero => Option.some<Bool>(true)
+        case Succ(_) => Option.none<Bool>
+    }
+}
+
+public theorem bindLeft(): CodeBinding<Unit,Unit,Bool,image,sites,leftWorker(),Nat.Zero> by proof {
+    @exact(CodeBinding.resolved<Unit,Unit,Bool,image,sites>(false,0,eqRefl(Option.some<Bool>(false))))
+}
+
+public theorem bindRight(): CodeBinding<Unit,Unit,Bool,image,sites,rightWorker(),Nat.Succ(Nat.Zero)> by proof {
+    @exact(CodeBinding.resolved<Unit,Unit,Bool,image,sites>(true,1,eqRefl(Option.some<Bool>(true))))
+}
+
+public theorem registeredRight(capture: Nat):
+    linkedCreation<Unit,Unit,Bool,image,sites,rightWorker()>(1,bindRight(),capture) ==
+        HeapOp.create<Unit,Nat,Nat,{ _: Nat -> Nat }>(1,capture) by proof { @exact(refl) }
+
+public theorem leftDispatch(capture: Nat,arg: Nat):
+    linkedBodies<Unit,Unit,Bool>(image)(false,capture,arg) == Computation.done<Unit,Unit,Nat>(capture) by proof { @exact(refl) }
+
+public theorem rightDispatch(capture: Nat,arg: Nat):
+    linkedBodies<Unit,Unit,Bool>(image)(true,capture,arg) == Computation.done<Unit,Unit,Nat>(arg) by proof { @exact(refl) }
+
+public fun main(): Pair<Nat,Nat> #total = (runLeft(11,29),runRight(11,29))

@@ -1,0 +1,38 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Or
+import lym.program.computation.PlaceAddress
+
+// A receiver grant follows projection paths within its original allocation. A
+// reference stored in a field has its own identity when it becomes a receiver.
+public inductive class InsideFrozenReceiver<S: Type,id: Nat,address: PlaceAddress<S>>: Prop {
+    case whole: InsideFrozenReceiver<S,id,PlaceAddress.whole<S>(id)>
+    case field(owner: String,name: String): InsideFrozenReceiver<S,id,PlaceAddress.field<S>(id,owner,name)>
+    case slot(parent: PlaceAddress<S>,index: Nat,inside: InsideFrozenReceiver<S,id,parent>):
+        InsideFrozenReceiver<S,id,PlaceAddress.slot<S>(parent,index)>
+}
+
+public ghost fun <S: Type> includeFrozenReceiver(id: Nat,rest: PlaceAddress<S> -> Prop,address: PlaceAddress<S>): Prop #transparent =
+    Or<InsideFrozenReceiver<S,id,address>,rest(address)>
+
+public theorem frozenReceiverHere<S: Type>(id: Nat,rest: PlaceAddress<S> -> Prop,address: PlaceAddress<S>,
+    inside: InsideFrozenReceiver<S,id,address>): includeFrozenReceiver(id,rest,address) by proof {
+    @exact(Or.inl<InsideFrozenReceiver<S,id,address>,rest(address)>(inside))
+}
+
+public theorem frozenReceiverThere<S: Type>(id: Nat,rest: PlaceAddress<S> -> Prop,address: PlaceAddress<S>,inside: rest(address)):
+    includeFrozenReceiver(id,rest,address) by proof {
+    @exact(Or.inr<InsideFrozenReceiver<S,id,address>,rest(address)>(inside))
+}
+
+public theorem extendFrozenReceiver<S: Type>(id: Nat,rest: PlaceAddress<S> -> Prop,target: PlaceAddress<S> -> Prop,
+    here: (address: PlaceAddress<S>) -> InsideFrozenReceiver<S,id,address> -> target(address),
+    later: (address: PlaceAddress<S>) -> rest(address) -> target(address)):
+    (address: PlaceAddress<S>) -> includeFrozenReceiver(id,rest,address) -> target(address) by proof {
+    @intro(address) @intro(within)
+    when (within) {
+        case Or.inl(inside) => @exact(here(address,inside))
+        case Or.inr(other) => @exact(later(address,other))
+    }
+}

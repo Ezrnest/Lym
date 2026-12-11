@@ -1,0 +1,26 @@
+package fieldversions
+import lym.core.*
+import lym.program.exception.*
+
+public class Cell(var value: Nat)
+public class Issue(message: String): Exception(message)
+
+public fun replace(c: Cell, v: Nat, issue: Issue, fail: Bool): Nat #terminating #throws Exception
+    #modifies {c.value}
+    #ensures {old(c).value == v}
+    #ensures {result == old(c.value)}
+    #ensures throws {old(c).value == v ∧ error == issue} {
+    val before = c.value
+    c.value = v
+    if (fail) { throw issue }
+    return before
+}
+
+public fun main(): Pair<Nat,Pair<Bool,Nat>> #nothrow {
+    val c = Cell(3)
+    val alias = c
+    val issue = Issue("stopped")
+    val first = try { replace(c, 9, issue, false) } catch { case caught: Exception => 0 }
+    val same = try { replace(c, 17, issue, true); false } catch { case caught: Exception => sameRef(caught, issue) }
+    return (first, (same, alias.value))
+}

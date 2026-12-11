@@ -1,0 +1,36 @@
+package sortclient
+
+import arraysort.sortWindow
+import lym.collections.array.*
+import lym.core.*
+import lym.logic.Decidable
+
+private fun at(offset: Size, a: Nat, b: Nat, c: Nat, d: Nat): Nat #total =
+    if (sizeEqual(offset,0)) 9
+    else if (sizeEqual(offset,1)) a
+    else if (sizeEqual(offset,2)) b
+    else if (sizeEqual(offset,3)) c
+    else if (sizeEqual(offset,4)) d
+    else 8
+
+public fun sample(length: Size, high: Size, a: Nat, b: Nat, c: Nat, d: Nat): List<Nat> #nothrow {
+    val initial = tabulate<Nat>(length,{ slot: Index<length> -> at(slot.value,a,b,c,d) })
+    val values = initial.toMutableArray()
+    val alias = values
+    sortWindow(values,1,high)
+    var end: Size = length
+    var items: List<Nat> = []
+    while (sizeLess(0,end)) {
+        end = sizeSubtract(end,1)
+        items = when (mutableArrayBoundsDecision(alias,end)) {
+            case Decidable.isTrue(valid) => {
+                val value = alias.getIndexed(Index<length>(end,valid))
+                List.cons(value,items)
+            }
+            case Decidable.isFalse(_) => items
+        }
+    }
+    return items
+}
+
+public fun main(): List<Nat> #nothrow = sample(6,5,3,0,3,2)

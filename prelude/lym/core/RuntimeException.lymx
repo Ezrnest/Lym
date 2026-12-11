@@ -1,0 +1,9 @@
+package lym.core
+
+public open class Exception(val message: String)
+public open class RuntimeException(message: String) : Exception(message)
+public class IllegalArgumentException(message: String) : RuntimeException(message)
+public class IllegalStateException(message: String) : RuntimeException(message)
+public class ArithmeticException(message: String) : RuntimeException(message)
+public open class IndexOutOfBoundsException(message: String) : RuntimeException(message)
+public class ArrayIndexOutOfBoundsException(message: String) : IndexOutOfBoundsException(message)

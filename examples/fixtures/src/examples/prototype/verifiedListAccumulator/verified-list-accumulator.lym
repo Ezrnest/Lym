@@ -1,0 +1,19 @@
+package examples.prototype.verifiedListAccumulator
+
+import fixture.reverse.*
+import lym.collections.*
+
+public fun main(): List<Bool> #total =
+    listReverseTail(List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>)))
+
+public theorem mainSpec(): main() == List.cons<Bool>(false, List.cons<Bool>(true, List.nil<Bool>)) by proof {
+    @exact(refl)
+}
+
+public theorem algorithmSpec<A: Type>(xs: List<A>): listReverseTail(xs) == listReverse(xs) by proof {
+    @exact(listReverseTailEq(xs))
+}
+
+public theorem roundTrip<A: Type>(xs: List<A>): listReverseTail(listReverseTail(xs)) == xs by proof {
+    @exact(listReverseTailInvolution(xs))
+}

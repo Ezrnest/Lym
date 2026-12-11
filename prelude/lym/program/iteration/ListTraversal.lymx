@@ -1,0 +1,125 @@
+package lym.program.iteration
+
+import lym.collections.*
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.math.nat.order.*
+
+universe u
+
+private type ListPosition(A: Type u) = Pair.{1, u + 1}<Nat, List<A>>
+
+private fun <A: Type u, B: Type u> listPull(index: Nat, remaining: List<A>, project: Nat -> A -> B):
+    PullResult.{u, u}<B, ListPosition(A)> #transparent = when (remaining) {
+    case List.nil => PullResult.end.{u, u}<B, ListPosition(A)>
+    case List.cons(head, tail) => PullResult.item.{u, u}<B, ListPosition(A)>(project(index, head), Pair.{1, u + 1}<Nat, List<A>>(Succ(index), tail))
+}
+
+private fun <A: Type u, B: Type u> listPullIterator(xs: List<A>, project: Nat -> A -> B):
+    Iterator.{u, u}<B, ListPosition(A)> #transparent =
+    Iterator.{u, u}<B, ListPosition(A)>(Pair.{1, u + 1}<Nat, List<A>>(Zero, xs),
+        { current: ListPosition(A) -> listPull(current.first, current.second, project) })
+
+private type MatchesListPosition(A: Type u, xs: List<A>, current: ListPosition(A)) =
+    And<listDrop(xs, current.first) == current.second, natLe(current.first, listSize(xs))>
+
+private type ListAdvanceFacts(A: Type u, xs: List<A>, current: ListPosition(A), next: ListPosition(A)) =
+    And<MatchesListPosition(A, xs, current) -> MatchesListPosition(A, xs, next),
+        Lt<listSize(next.second), listSize(current.second)>>
+
+private theorem listPullAdvances<A: Type u, B: Type u>(xs: List<A>, index: Nat, remaining: List<A>, project: Nat -> A -> B):
+    (next: ListPosition(A)) -> stepLeadsTo(listPull(index, remaining, project), next) ->
+        ListAdvanceFacts(A, xs, Pair.{1, u + 1}<Nat, List<A>>(index, remaining), next) by proof {
+    when (remaining) {
+        case List.nil => { @intro(next) @intro(impossible) when (impossible) {} }
+        case List.cons(head, tail) => {
+            @intro(next) @intro(edge)
+            @have(same, next == Pair.{1, u + 1}<Nat, List<A>>(Succ(index), tail)) {
+                @exact(eqSym(Pair.{1, u + 1}<Nat, List<A>>(Succ(index), tail), next, edge))
+            }
+            @rewrite(same)
+            @exact(And({ facts -> And(listDropTail(xs, index, head, tail, facts.left),
+                listDropAdvanceBound(xs, index, head, tail, facts.left)) }, natLeReflexive(Succ(listSize(tail)))))
+        }
+    }
+}
+
+private theorem listPositionReached<A: Type u, B: Type u>(xs: List<A>, project: Nat -> A -> B, current: ListPosition(A),
+    reached: Reach.{u, u}<B, ListPosition(A), listPullIterator(xs, project), Pair.{1, u + 1}<Nat, List<A>>(Zero, xs), current>):
+    MatchesListPosition(A, xs, current) by proof {
+    @induct(reached) {
+        case Reach.initial => @exact(And(listDropZero(xs), True.intro))
+        case Reach.advance(previous, next, prior, edge) with matches =>
+            @exact(listPullAdvances(xs, previous.first, previous.second, project)(next, edge).left(matches))
+    }
+}
+
+private theorem listPullReports<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>>(
+    xs: List<A>, index: Nat, remaining: List<A>, project: Nat -> A -> B, model: Nat -> spec.state,
+    yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
+        spec.yielded(model(position), project(position, item), model(Succ(position))),
+    completed: (position: Nat) -> position == listSize(xs) -> spec.completed(model(position))
+): MatchesListPosition(A, xs, Pair.{1, u + 1}<Nat, List<A>>(index, remaining)) ->
+    stepSatisfies<B, spec, ListPosition(A)>({ at: ListPosition(A) -> model(at.first) },
+        Pair.{1, u + 1}<Nat, List<A>>(index, remaining), listPull(index, remaining, project)) by proof {
+    when (remaining) {
+        case List.nil => {
+            @intro(facts)
+            @exact(completed(index, listDropEmptyAtSize(xs, index, facts.right, facts.left)))
+        }
+        case List.cons(head, tail) => {
+            @intro(facts)
+            @exact(yielded(index, head, listDropConsAt(xs, index, head, tail, facts.left).left))
+        }
+    }
+}
+
+private theorem listReportAtCursor<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>>(
+    xs: List<A>, project: Nat -> A -> B, model: Nat -> spec.state,
+    yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
+        spec.yielded(model(position), project(position, item), model(Succ(position))),
+    completed: (position: Nat) -> position == listSize(xs) -> spec.completed(model(position)),
+    current: ListPosition(A)
+): Reach.{u, u}<B, ListPosition(A), listPullIterator(xs, project), Pair.{1, u + 1}<Nat, List<A>>(Zero, xs), current> ->
+    stepSatisfies<B, spec, ListPosition(A)>({ at: ListPosition(A) -> model(at.first) }, current,
+        listPullIterator(xs, project).next(current)) by proof {
+    when (current) {
+        case Pair(index, remaining) => {
+            @intro(reached)
+            @exact(listPullReports<A, B, spec>(xs, index, remaining, project, model, yielded, completed)(
+                listPositionReached(xs, project, Pair.{1, u + 1}<Nat, List<A>>(index, remaining), reached)))
+        }
+    }
+}
+
+private fun <A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>> listTraversalBy(
+    xs: List<A>, project: Nat -> A -> B, model: Nat -> spec.state, initial: model(Zero) == spec.initial,
+    yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
+        spec.yielded(model(position), project(position, item), model(Succ(position))),
+    completed: (position: Nat) -> position == listSize(xs) -> spec.completed(model(position))
+): TraversalWithLaws.{u, 0, u}<B, spec, ListPosition(A)> = {
+    val it = listPullIterator(xs, project)
+    val cursorModel = { current: ListPosition(A) -> model(current.first) }
+    val laws = lawsForActualSteps<B, spec, ListPosition(A), it, it.initial>(cursorModel, initial,
+        { current, reached -> listReportAtCursor<A, B, spec>(xs, project, model, yielded, completed, current)(reached) })
+    ghost val finite = finiteByRank<B, ListPosition(A)>(it, it.initial,
+        { current: ListPosition(A) -> listSize(current.second) },
+        { next, current, edge -> listPullAdvances(xs, current.first, current.second, project)(next, edge).right })
+    TraversalWithLaws.{u, 0, u}<B, spec, ListPosition(A)>(it, laws, finite)
+}
+
+public fun <A: Type u> List<A>.traversal():
+    TraversalWithLaws.{u, 0, u}<A, listTraversalSpec(this), Pair.{1, u + 1}<Nat, List<A>>> =
+    listTraversalBy<A, A, listTraversalSpec(this)>(this, { index, item -> item }, { index -> index }, eqRefl(Zero),
+        { index, item, at -> And(eqRefl(Succ(index)), at) }, { index, finished -> finished })
+
+public fun <A: Type u> List<A>.withIndex():
+    TraversalWithLaws.{u, 0, u}<Pair.{1, u + 1}<Size, A>, indexedListTraversalSpec(this), Pair.{1, u + 1}<Nat, List<A>>> =
+    listTraversalBy<A, Pair.{1, u + 1}<Size, A>, indexedListTraversalSpec(this)>(this,
+        { index, item -> Pair.{1, u + 1}<Size, A>(Size(index), item) }, { index -> index }, eqRefl(Zero),
+        { index, item, at -> And(eqRefl(index), And(eqRefl(Succ(index)), at)) }, { index, finished -> finished })
+
+public fun String.traversal(): TraversalWithLaws<Char, listTraversalSpec(this.units), Pair<Nat, List<Char>>> =
+    this.units.traversal()

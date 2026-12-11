@@ -1,0 +1,44 @@
+package boundworker
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.semantics.*
+import lym.program.semantics.callable.*
+
+public type Input = Pair.{1,1}<Nat,Nat>
+public type Reply(input: Input) = Nat
+public type BoundReply(n: Nat) = Nat
+
+public theorem adapterAccess<K: Type,spec: K -> CodeSpec.{0},E: Type,St: Type 1,m: Machine<Unit,K,spec,E,St>>(
+    inner: Input -> Computation<Unit,E,Nat>,body: Input -> Computation<Unit,E,Nat>,outer: Nat -> Computation<Unit,E,Nat>,
+    receiver: Nat,first: St,second: St,at: St,
+    selectedInner: IssuedSourceSelection<Unit,K,spec,E,St,m,Input,Reply,inner,body,first>,
+    selectedOuter: IssuedSourceSelection<Unit,K,spec,E,St,m,Nat,BoundReply,outer,{ n: Nat -> inner(Pair.{1,1}<Nat,Nat>(receiver,n)) },second>,
+    registered: RegistryGrowth<Unit,K,spec,m.registry(first),m.registry(second)>,
+    grew: RegistryGrowth<Unit,K,spec,m.registry(second),m.registry(at)>,unique: atomicUnique(m),
+    policy: RequestPolicy.{0,1}<Unit,St>,n: Nat,actual: RequestSafe<Unit,K,spec,E,St,m,Nat,policy,start(body(Pair.{1,1}<Nat,Nat>(receiver,n)),at)>):
+    RequestSafe<Unit,K,spec,E,St,m,Nat,policy,start(outer(n),at)> by proof {
+    @exact({
+        val input = Pair.{1,1}<Nat,Nat>(receiver,n)
+        val innerSafe = selectedBodyAccess<Unit,K,spec,E,St,m,Input,Reply>(inner,body,first,selectedInner,unique,input,at,
+            concatenateGrowth(registered,grew),policy,actual)
+        selectedBodyAccess<Unit,K,spec,E,St,m,Nat,BoundReply>(outer,{ x -> inner(Pair.{1,1}<Nat,Nat>(receiver,x)) },second,selectedOuter,
+            unique,n,at,grew,policy,innerSafe)
+    })
+}
+
+public theorem adapterCompletion<K: Type,spec: K -> CodeSpec.{0},E: Type,St: Type 1,m: Machine<Unit,K,spec,E,St>>(
+    inner: Input -> Computation<Unit,E,Nat>,body: Input -> Computation<Unit,E,Nat>,outer: Nat -> Computation<Unit,E,Nat>,
+    receiver: Nat,first: St,second: St,at: St,
+    selectedInner: IssuedSourceSelection<Unit,K,spec,E,St,m,Input,Reply,inner,body,first>,
+    selectedOuter: IssuedSourceSelection<Unit,K,spec,E,St,m,Nat,BoundReply,outer,{ n: Nat -> inner(Pair.{1,1}<Nat,Nat>(receiver,n)) },second>,
+    registered: RegistryGrowth<Unit,K,spec,m.registry(first),m.registry(second)>,
+    grew: RegistryGrowth<Unit,K,spec,m.registry(second),m.registry(at)>,n: Nat,post: Exit<E,Nat> -> St -> Prop,
+    actual: AtEveryPrefix<Unit,K,spec,E,St,m,Nat,start(body(Pair.{1,1}<Nat,Nat>(receiver,n)),at),{ c: Cursor<Unit,E,St,Nat> -> cursorEnabled(m,c) }> ->
+        CompletionPost(Unit,K,spec,E,St,m,Nat,body(Pair.{1,1}<Nat,Nat>(receiver,n)),at,post),
+    ready: AtEveryPrefix<Unit,K,spec,E,St,m,Nat,start(outer(n),at),{ c: Cursor<Unit,E,St,Nat> -> cursorEnabled(m,c) }>):
+    CompletionPost(Unit,K,spec,E,St,m,Nat,outer(n),at,post) by proof {
+    @exact(selectedBodyCompletion<Unit,K,spec,E,St,m,Nat,BoundReply>(outer,{ x -> inner(Pair.{1,1}<Nat,Nat>(receiver,x)) },second,selectedOuter,n,at,grew,post,
+        { enabled -> selectedBodyCompletion<Unit,K,spec,E,St,m,Input,Reply>(inner,body,first,selectedInner,Pair.{1,1}<Nat,Nat>(receiver,n),at,
+            concatenateGrowth(registered,grew),post,actual,enabled) },ready))
+}

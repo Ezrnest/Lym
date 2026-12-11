@@ -1,0 +1,51 @@
+package lym.program.heap
+
+import lym.core.Option
+import lym.logic.Decidable
+import lym.logic.Not
+
+universe u, v, w
+
+// Both the dynamic kind and the reference use the actual allocation descriptor.
+public inductive class CheckedException<D: Type u, scope: Nat, Kind: Type w, kindOf: D -> Kind, allowed: Kind -> Prop>(
+    descriptor: D,
+    reference: StoreReference.{u, v}<D, scope, descriptor>,
+    allowedKind: allowed(kindOf(descriptor))
+): Type max(u, v)
+
+public fun <D: Type u, scope: Nat, Kind: Type w, kindOf: D -> Kind, Before: Kind -> Prop, After: Kind -> Prop>
+    widenCheckedException(raised: CheckedException.{u, v, w}<D, scope, Kind, kindOf, Before>,
+        includes: (kind: Kind) -> Before(kind) -> After(kind)): CheckedException.{u, v, w}<D, scope, Kind, kindOf, After> #transparent =
+    CheckedException.{u, v, w}<D, scope, Kind, kindOf, After>(raised.descriptor, raised.reference,
+        includes(kindOf(raised.descriptor), raised.allowedKind))
+
+public fun <D: Type u, scope: Nat, Kind: Type w, kindOf: D -> Kind, Before: Kind -> Prop, Target: Kind -> Prop>
+    selectCheckedException(raised: CheckedException.{u, v, w}<D, scope, Kind, kindOf, Before>,
+        decision: Decidable<Target(kindOf(raised.descriptor))>):
+    Option<CheckedException.{u, v, w}<D, scope, Kind, kindOf, Target>> #transparent = when (decision) {
+    case Decidable.isTrue(accepted) => Option.some<CheckedException.{u, v, w}<D, scope, Kind, kindOf, Target>>(
+        CheckedException.{u, v, w}<D, scope, Kind, kindOf, Target>(raised.descriptor, raised.reference, accepted))
+    case Decidable.isFalse(_) => Option.none<CheckedException.{u, v, w}<D, scope, Kind, kindOf, Target>>
+}
+
+public theorem widenedCheckedExceptionKeepsReference<D: Type u, scope: Nat, Kind: Type w, kindOf: D -> Kind,
+    Before: Kind -> Prop, After: Kind -> Prop>(raised: CheckedException.{u, v, w}<D, scope, Kind, kindOf, Before>,
+    includes: (kind: Kind) -> Before(kind) -> After(kind)):
+    widenCheckedException<D, scope, Kind, kindOf, Before, After>(raised, includes).reference == raised.reference by proof {
+    @exact(refl)
+}
+
+public theorem selectedCheckedExceptionKeepsReference<D: Type u, scope: Nat, Kind: Type w, kindOf: D -> Kind,
+    Before: Kind -> Prop, Target: Kind -> Prop>(raised: CheckedException.{u, v, w}<D, scope, Kind, kindOf, Before>,
+    decision: Decidable<Target(kindOf(raised.descriptor))>, accepted: Target(kindOf(raised.descriptor))):
+    selectCheckedException<D, scope, Kind, kindOf, Before, Target>(raised, decision) ==
+        Option.some<CheckedException.{u, v, w}<D, scope, Kind, kindOf, Target>>(
+            CheckedException.{u, v, w}<D, scope, Kind, kindOf, Target>(raised.descriptor, raised.reference, accepted)) by proof {
+    when (decision) {
+        case Decidable.isTrue(_) => @exact(refl)
+        case Decidable.isFalse(rejects) => {
+            @have(impossible, False) { @exact(rejects(accepted)) }
+            when (impossible) {}
+        }
+    }
+}

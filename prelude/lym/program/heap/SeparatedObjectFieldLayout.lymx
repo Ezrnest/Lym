@@ -1,0 +1,25 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.logic.Not
+
+universe u
+
+// Registered fields have resolved keys. Enclosing body projections do not
+// participate in this certificate.
+public inductive class SeparatedObjectFieldLayout<actual: ObjectDescription.{u, u}>(
+    apart: (readView: ObjectDescription.{u, u}) -> (reader: RegisteredObjectField<actual, readView>) ->
+        (writeView: ObjectDescription.{u, u}) -> (writer: RegisteredObjectField<actual, writeView>) ->
+        Not<reader.index == writer.index> ->
+        storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(writer))
+): Prop
+
+public theorem registeredFieldsOfSeparatedLayout<actual: ObjectDescription.{u, u}, readView: ObjectDescription.{u, u},
+    writeView: ObjectDescription.{u, u}>(
+    layout: SeparatedObjectFieldLayout<actual>, reader: RegisteredObjectField<actual, readView>,
+    writer: RegisteredObjectField<actual, writeView>, different: Not<reader.index == writer.index>):
+    storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(writer))
+by proof {
+    @destruct(layout, SeparatedObjectFieldLayout(apart))
+    @exact(apart(readView, reader, writeView, writer, different))
+}

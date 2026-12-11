@@ -1,0 +1,75 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.Exit
+import lym.program.linking.*
+
+universe h
+
+public type EntryWlpAt(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop) =
+    Wlp<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,entryMachine<S,E>(entry.table),
+        A,entryProgram(entry,before),before,permit,post>
+
+// Enabled requests are needed even if no execution ever returns. Access and
+// exit clauses refer to the same entry, heap, machine and reached cursor.
+public theorem enabledEntryWlp<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    inputs: EntryEnabledPrefixes<S,E,A,entry,before>,allowed: EntryEvery<S,E,A,entry,permit,entryCursor(entry,before)>,
+    exits: (ex: Exit<E,A>) -> (after: EntryState<S,E,entry.table>) ->
+        EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after> -> post(ex,after)):
+    EntryWlpAt(S,E,A,entry,before,permit,post) by proof {
+    @have(safe,PrefixSafe<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryCursor(entry,before),permit>) {
+        @intro(c) @intro(reached)
+        @destruct(reached,Exists(n,path))
+        @exact(And(progressAtEntryPrefix<S,E,A,entry,before,n,c>(inputs,path),allowed(c,Exists(n,path))))
+    }
+    @exact(And(safe,exits))
+}
+
+public type EntrySafe(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>) =
+    EntryWlpAt(S,E,A,entry,before,{ _: Cursor<S,E,EntryState<S,E,entry.table>,A> -> True },{ _: Exit<E,A>,_: EntryState<S,E,entry.table> -> True })
+
+public theorem safeFromEntryInputs<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>>(
+    inputs: EntryEnabledPrefixes<S,E,A,entry,before>): EntrySafe(S,E,A,entry,before) by proof {
+    @exact(enabledEntryWlp<S,E,A,entry,before,{ _: Cursor<S,E,EntryState<S,E,entry.table>,A> -> True },{ _: Exit<E,A>,_: EntryState<S,E,entry.table> -> True }>(inputs,{ _,_ -> True.intro },{ _,_,_ -> True.intro }))
+}
+
+public theorem safeCompletedEntry<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    completed: CompletionPost(S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryProgram(entry,before),before,post)): EntrySafe(S,E,A,entry,before) by proof {
+    @destruct(completed,Exists(observed,_))
+    @exact(safeFromEntryInputs<S,E,A,entry,before>(completedEntryEnabled<S,E,A,entry,before,observed.outcome,observed.after>(observed.evidence)))
+}
+
+// A published completion can hide its private result and final heap while retaining
+// actual execution evidence at this entry, including executions that start with previously installed closures.
+public type EntryHasCompletion(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>) =
+    HasCompletion(S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryProgram(entry,before),before)
+
+public type EntryCompletionFromAnyState(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>) =
+    (before: EntryState<S,E,entry.table>) -> EntryHasCompletion(S,E,A,entry,before)
+
+public theorem observedEntryCompletion<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    out: Exit<E,A>,after: EntryState<S,E,entry.table>>(
+    steps: EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,out,after>): EntryHasCompletion(S,E,A,entry,before) by proof {
+    @exact(Exists(Completed<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryProgram(entry,before),before>(out,after,steps),True.intro))
+}
+
+public theorem witnessedEntryInputs<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>>(
+    completed: EntryHasCompletion(S,E,A,entry,before)): EntryEnabledPrefixes<S,E,A,entry,before> by proof {
+    @destruct(completed,Exists(observed,_))
+    @exact(completedEntryEnabled<S,E,A,entry,before,observed.outcome,observed.after>(observed.evidence))
+}
+
+public theorem witnessedEntryTerminates<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>>(
+    completed: EntryHasCompletion(S,E,A,entry,before)): EntryTerminates<S,E,A,entry,before> by proof {
+    @destruct(completed,Exists(observed,_))
+    @exact(completedEntryTerminates<S,E,A>(entry,before,observed.outcome,observed.after,observed.evidence))
+}

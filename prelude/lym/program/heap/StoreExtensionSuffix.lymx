@@ -1,0 +1,46 @@
+package lym.program.heap
+
+import lym.collections.listDrop
+import lym.collections.listDropZero
+import lym.collections.listSize
+import lym.collections.listSizeCons
+import lym.core.*
+import lym.math.nat.minus
+import lym.math.nat.natMinusSelf
+import lym.math.nat.order.natSuccMinusOfLe
+
+universe u
+
+internal fun <D: Type u> storeWorldSuffix(start: List<D>, end: List<D>): List<D> #transparent =
+    listDrop(end, minus(listSize(end), listSize(start)))
+
+internal theorem storeExtensionSuffix<D: Type u, start: List<D>, end: List<D>>(growth: StoreExtension<D, start, end>):
+    storeWorldSuffix(start, end) == start
+by proof {
+    @induct(growth) {
+        case StoreExtension.same(world) => {
+            @rewrite(natMinusSelf(listSize(world)))
+            @exact(listDropZero(world))
+        }
+        case StoreExtension.add(origin, prior, step, entry) with ih => {
+            @rewrite(listSizeCons(entry, prior))
+            @rewrite(natSuccMinusOfLe(listSize(origin))(listSize(prior), storeExtensionSize(step)))
+            @exact(ih)
+        }
+    }
+}
+
+private fun <D: Type u> dropStoreExtension(end: List<D>, removed: Nat): StoreExtension<D, listDrop(end, removed), end> = when (end) {
+    case List.nil => StoreExtension.same<D>(List.nil<D>)
+    case List.cons(entry, prior) => when (removed) {
+        case Zero => StoreExtension.same<D>(List.cons<D>(entry, prior))
+        case Succ(earlier) => StoreExtension.add<D>(listDrop(prior, earlier), prior, dropStoreExtension(prior, earlier), entry)
+    }
+}
+
+// The extension is reconstructed from the actual world. Its index is aligned
+// by the checked suffix equation, which can be obtained from a Prop trace.
+internal ghost fun <D: Type u> storeExtensionFromSuffix(start: List<D>, end: List<D>, suffix: storeWorldSuffix(start, end) == start):
+    StoreExtension<D, start, end> #transparent =
+    transport({ retained: List<D> -> StoreExtension<D, retained, end> }, storeWorldSuffix(start, end), start, suffix,
+        dropStoreExtension(end, minus(listSize(end), listSize(start))))

@@ -1,0 +1,21 @@
+{
+  "name": "lym-textmate",
+  "displayName": "Lym",
+  "version": "0.1.0",
+  "contributes": {
+    "languages": [
+      {
+        "id": "lym",
+        "aliases": ["Lym"],
+        "extensions": [".lym", ".lymx"]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lym",
+        "scopeName": "source.lym",
+        "path": "./lym.tmLanguage.json"
+      }
+    ]
+  }
+}

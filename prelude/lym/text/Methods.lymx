@@ -1,0 +1,36 @@
+package lym.text
+
+import lym.collections.SizeRange
+import lym.core.Option
+import lym.core.String
+import lym.core.Char
+import lym.core.Size
+import lym.logic.bool.boolNot
+import lym.math.nat.compare.natEqual
+import lym.core.Nat.Zero
+
+public fun Char.code(): Nat #transparent = charCode(this)
+
+public fun Char.toString(): String = charToText(this)
+
+public val String.length: Size #transparent = Size(textLength(this))
+
+public val String.indices: SizeRange #transparent = SizeRange(0, this.length)
+
+public fun String.isEmpty(): Bool #transparent = natEqual(textLength(this), Zero)
+
+public fun String.isNotEmpty(): Bool #transparent = boolNot(this.isEmpty())
+
+public fun String.get(index: Size): Char #transparent
+    #requires (valid) { textInBounds(this, index.toNat) }
+= textGet(this, index.toNat, valid)
+
+public fun String.getOrNone(index: Size): Option<Char> #transparent = textGetOrNone(this, index.toNat)
+
+public fun String.take(count: Size): String #transparent = textTake(this, count.toNat)
+
+public fun String.drop(count: Size): String #transparent = textDrop(this, count.toNat)
+
+public fun String.substring(start: Size, end: Size): String #transparent
+    #requires (valid) { textSliceValid(this, start.toNat, end.toNat) }
+= textSubstring(this, start.toNat, end.toNat, valid)

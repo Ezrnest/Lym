@@ -1,0 +1,57 @@
+package lym.logic
+
+public theorem falseElimProp(P: Prop, absurd: False): P by proof {
+    when (absurd) {}
+}
+
+public theorem orElim(P: Prop, Q: Prop, R: Prop, either: Or<P, Q>, left: P -> R, right: Q -> R): R by proof {
+    when (either) {
+        case Or.inl(p) => @exact(left(p))
+        case Or.inr(q) => @exact(right(q))
+    }
+}
+
+public theorem orMap(P: Prop, Q: Prop, R: Prop, S: Prop, left: P -> R, right: Q -> S, either: Or<P, Q>): Or<R, S> by proof {
+    when (either) {
+        case Or.inl(p) => @exact(Or.inl<R, S>(left(p)))
+        case Or.inr(q) => @exact(Or.inr<R, S>(right(q)))
+    }
+}
+
+// Mathlib/Logic/Basic.lean: the complete constructive part of the `or` group.
+public theorem Iff.or(a: Prop, b: Prop, c: Prop, d: Prop, ac: Iff<a, c>, bd: Iff<b, d>): Iff<Or<a, b>, Or<c, d>> by proof {
+    @destruct(ac, And(forwardA, backwardA))
+    @destruct(bd, And(forwardB, backwardB))
+    @exact(And<Or<a, b> -> Or<c, d>, Or<c, d> -> Or<a, b>>(
+        { h: Or<a, b> -> orMap(a, b, c, d, forwardA, forwardB, h) },
+        { h: Or<c, d> -> orMap(c, d, a, b, backwardA, backwardB, h) }
+    ))
+}
+
+public theorem Or.rotate(a: Prop, b: Prop, c: Prop, h: Or<a, Or<b, c>>): Or<b, Or<c, a>> by proof {
+    when (h) {
+        case Or.inl(ha) => @exact(Or.inr<b, Or<c, a>>(Or.inr<c, a>(ha)))
+        case Or.inr(hbc) => {
+            when (hbc) {
+                case Or.inl(hb) => @exact(Or.inl<b, Or<c, a>>(hb))
+                case Or.inr(hc) => @exact(Or.inr<b, Or<c, a>>(Or.inl<c, a>(hc)))
+            }
+        }
+    }
+}
+
+public theorem Or.elim3(a: Prop, b: Prop, c: Prop, d: Prop, h: Or<a, Or<b, c>>, ha: a -> d, hb: b -> d, hc: c -> d): d by proof {
+    @exact(orElim(a, Or<b, c>, d, h, ha, { bc: Or<b, c> -> orElim(b, c, d, bc, hb, hc) }))
+}
+
+public theorem Or.imp3(a: Prop, b: Prop, c: Prop, d: Prop, e: Prop, f: Prop, had: a -> d, hbe: b -> e, hcf: c -> f): Or<a, Or<b, c>> -> Or<d, Or<e, f>> by proof {
+    @intro(h)
+    @exact(orMap(a, Or<b, c>, d, Or<e, f>, had, { bc: Or<b, c> -> orMap(b, c, e, f, hbe, hcf, bc) }, h))
+}
+
+public theorem Decidable.or_not_of_imp(a: Prop, b: Prop, decision: Decidable<a>, h: a -> b): Or<b, Not<a>> by proof {
+    when (decision) {
+        case Decidable.isTrue(ha) => @exact(Or.inl<b, Not<a>>(h(ha)))
+        case Decidable.isFalse(hna) => @exact(Or.inr<b, Not<a>>(hna))
+    }
+}

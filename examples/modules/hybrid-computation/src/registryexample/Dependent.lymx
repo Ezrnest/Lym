@@ -1,0 +1,63 @@
+package registryexample
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.collections.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.plus
+
+public inductive class Format: Type {
+    case number: Format
+    case flag: Format
+}
+
+public fun Answer(format: Format): Type #transparent = when (format) {
+    case Format.number => Nat
+    case Format.flag => Bool
+}
+
+public inductive class Capture(samples: List<Nat>, bonus: Nat): Type
+public inductive class Query<samples: List<Nat>>(index: Nat, present: listInBounds(samples, index), format: Format): Type
+
+public fun querySignature(env: Capture): Signature.{0} #transparent =
+    Signature.{0}(Query<env.samples>, { q: Query<env.samples> -> Answer(q.format) })
+
+public fun sampleCode(_: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Capture, querySignature)
+
+private fun reply(format: Format, sample: Nat, bonus: Nat): Answer(format) #transparent = when (format) {
+    case Format.number => plus(sample, bonus)
+    case Format.flag => natEqual(sample, bonus)
+}
+
+private fun sampleBody(code: Unit, env: Capture, q: Query<env.samples>): Program<Unit, Unit, Answer(q.format)> #transparent =
+    Program.done<Unit, Unit, Answer(q.format)>(reply(q.format, listGet(env.samples, q.index, q.present), env.bonus))
+
+private fun empty(): Registry<Unit,Unit,sampleCode> #transparent = Registry<Unit,Unit,sampleCode>([])
+private fun samples(): List<Nat> #transparent = [3, 5]
+private fun entry(bonus: Nat): ClosureEntry<Unit,sampleCode> #transparent =
+    ClosureEntry<Unit,sampleCode>(Unit.unit, Capture(samples(), bonus))
+
+// Both handles have the same public type and refer to the same code. Only their rows differ.
+private fun saved(q: Query<samples()>): Program<Unit,Unit,Answer(q.format)> #transparent {
+    val first = extendRegistry(empty(), entry(2))
+    val handle = freshFn(empty(), entry(2))
+    return resolveBody<Unit, Unit, sampleCode, { A: Type -> Program<Unit,Unit,A> },
+        Query<samples()>, { arg: Query<samples()> -> Answer(arg.format) }>(
+        extendRegistry(first, entry(5)), handle, sampleBody, weakenFn(first, handle, registerFn(empty(), entry(2)), entry(5)), q)
+}
+
+private fun newer(q: Query<samples()>): Program<Unit,Unit,Answer(q.format)> #transparent {
+    val first = extendRegistry(empty(), entry(2))
+    return resolveBody<Unit, Unit, sampleCode, { A: Type -> Program<Unit,Unit,A> },
+        Query<samples()>, { arg: Query<samples()> -> Answer(arg.format) }>(
+        extendRegistry(first, entry(5)), freshFn(first, entry(5)), sampleBody, registerFn(first, entry(5)), q)
+}
+
+private theorem oldCapture(): saved(Query<samples()>(1, True.intro, Format.number)) == Program.done<Unit,Unit,Nat>(7)
+    by proof { @exact(refl) }
+
+private theorem newCapture(): newer(Query<samples()>(1, True.intro, Format.number)) == Program.done<Unit,Unit,Nat>(10)
+    by proof { @exact(refl) }
+
+private theorem dependentAnswer(): newer(Query<samples()>(1, True.intro, Format.flag)) == Program.done<Unit,Unit,Bool>(true)
+    by proof { @exact(refl) }

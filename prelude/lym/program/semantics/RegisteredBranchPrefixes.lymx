@@ -1,0 +1,76 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Not
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.places.*
+import lym.program.heap.*
+
+universe h
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h,W: Type h,Q: Type h> cursorPartHolds(
+    r: Ref<S,W>,reader: Projection<W,Q>,saved: Q,c: Cursor<S,E,LiveState<S,K,spec>,A>): Prop #transparent =
+    partHolds(r,reader,saved,cursorState(c).heap)
+
+// The base body only inspects, updates and returns. Each actual Step is covered, including the final yield.
+public theorem modifyReturningPrefixes<K: Type,spec: K -> CodeSpec.{h},E: Type,P: Type h,R: Type h>(
+    sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ A: Type h -> Computation<Unit,E,A> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,heap: Heap.{h}<Unit>,r: Nat,writer: ObjectFieldKey,pos: NominalFieldAt<Unit,heap,r,nominalFieldView<P>(writer),writer>,
+    change: P -> P,answer: P -> R,A: Type h,stack: Stack<Unit,E,A,R>,holds: Heap.{h}<Unit> -> Prop,initial: holds(heap),
+    updated: holds(putNominalField(pos,change(readNominalField(pos)))),
+    tail: AtEveryPrefix<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),A,
+        Cursor.yielded<Unit,E,LiveState<Unit,K,spec>,A,R>(Exit.ok.{h}<E,R>(answer(readNominalField(pos))),stack,
+            LiveState<Unit,K,spec>(table,putNominalField(pos,change(readNominalField(pos))))),
+        { c: Cursor<Unit,E,LiveState<Unit,K,spec>,A> -> holds(cursorState(c).heap) }>):
+    AtEveryPrefix<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),A,
+        Cursor.active<Unit,E,LiveState<Unit,K,spec>,A,R>(modifyReturning.{h}<Unit,E,P,R>(r,writer,change,answer),stack,LiveState<Unit,K,spec>(table,heap)),
+        { c: Cursor<Unit,E,LiveState<Unit,K,spec>,A> -> holds(cursorState(c).heap) }> by proof {
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val unique = liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed)
+        val H = { st: LiveState<Unit,K,spec> -> holds(st.heap) }
+        val s = LiveState<Unit,K,spec>(table,heap)
+        val old = readNominalField(pos)
+        val v = change(old)
+        val endHeap = putNominalField(pos,change(readNominalField(pos)))
+        val t = LiveState<Unit,K,spec>(table,endHeap)
+        val read = HeapOp.readField.{h}<Unit,P>(r,writer)
+        val write = HeapOp.writeField.{h}<Unit,P>(r,writer,v)
+        val next = { a: P -> Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(a)),
+            { _: Unit -> Computation.done.{h}<Unit,E,R>(answer(a)) }) }
+        val done = { _: Unit -> Computation.done.{h}<Unit,E,R>(answer(old)) }
+        val seen = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,P>(read,table,heap,old,heap,HeapStep.readField.{h}<Unit,P>(heap,r,writer,pos))
+        val written = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(write,table,heap,Unit.unit,endHeap,HeapStep.writeField.{h}<Unit,P>(heap,r,writer,pos,v))
+        val value = answer(old)
+        val outcome = Exit.ok.{h}<E,R>(value)
+        val returned = donePrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R,H,value,t>(unique,updated)
+        val put = performPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Unit,R,H,write,done,s,Unit.unit,t,outcome,t>(
+            unique,initial,written,returned)
+        performPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,P,R,H,read,next,s,old,s,outcome,t>(unique,initial,seen,put)(A,stack,tail)
+    })
+}
+
+public theorem registeredBranchPrefixes<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    P: Type h,r: Nat,w: ObjectFieldKey,change: P -> P,answer: P -> code.shape.sig(env).Ret(x)>(
+    branch: RegisteredFieldBranch<E,code,env,x,P,r,w,change,answer>,
+    K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ A: Type h -> Computation<Unit,E,A> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,table: Registry<Unit,K,spec>,heap: Heap.{h}<Unit>,
+    at: NominalFieldAt<Unit,heap,r,nominalFieldView<P>(w),w>,H: Heap.{h}<Unit> -> Prop,now: H(heap),
+    updated: H(putNominalField(at,change(readNominalField(at))))):
+    ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),code.shape.sig(env).Ret(x),
+        code.worker(env,x),LiveState<Unit,K,spec>(table,heap),Exit.ok.{h}<E,code.shape.sig(env).Ret(x)>(answer(readNominalField(at))),
+        LiveState<Unit,K,spec>(table,putNominalField(at,change(readNominalField(at)))),{ state: LiveState<Unit,K,spec> -> H(state.heap) }> by proof {
+    @exact({
+        val R = code.shape.sig(env).Ret(x)
+        val model = modifyReturning.{h}<Unit,E,P,R>(r,w,change,answer)
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val end = LiveState<Unit,K,spec>(table,putNominalField(at,change(readNominalField(at))))
+        val property = { p: Computation<Unit,E,R> -> ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R,p,
+            LiveState<Unit,K,spec>(table,heap),Exit.ok.{h}<E,R>(answer(readNominalField(at))),end,{ state: LiveState<Unit,K,spec> -> H(state.heap) }> }
+        transport(property,model,code.worker(env,x),eqSym(code.worker(env,x),model,branch),
+            { A: Type h,stack: Stack<Unit,E,A,R>,tail ->
+                modifyReturningPrefixes<K,spec,E,P,R>(sites,bodies,allowed,table,heap,r,w,at,change,answer,A,stack,H,now,updated,tail) })
+    })
+}

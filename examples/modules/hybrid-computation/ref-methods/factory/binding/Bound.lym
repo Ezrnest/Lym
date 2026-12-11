@@ -1,0 +1,35 @@
+package binding
+import lym.core.*
+public class WriteFailure(message: String): Exception(message)
+public open class Base(var value: Nat) {
+    public open fun bind(target: Base): (fun(n: Nat,fail: Bool,issue: WriteFailure): Bool #terminating #throws Exception #reads {} #modifies {target.value}
+        #ensures {result == true}) #nothrow = { next, fail, issue ->
+        target.value = next
+        if (fail) { throw issue }
+        true
+    }
+}
+public class Child(seed: Nat): Base(seed) {
+    public override fun bind(target: Base): (fun(n: Nat,fail: Bool,issue: WriteFailure): Bool #terminating #throws Exception #reads {} #modifies {target.value}
+        #ensures {result == true}) #nothrow = { next, fail, issue ->
+        target.value = Nat.Succ(next)
+        if (fail) { throw issue }
+        true
+    }
+}
+public fun observed(cell: Base): Nat #terminating #nothrow = cell.value
+
+public fun main(): Pair<Bool,List<Nat>> #nothrow {
+    val child = Child(0)
+    val base: Base = child
+    val set = base.bind(base)
+    val other = Base(31)
+    val prior = observed(other)
+    val issue = WriteFailure("stop")
+    return try {
+        val accepted = set(7,false,issue)
+        check {accepted == true} by proof { @assumption() }
+        set(9,true,issue);
+        (false,[])
+    } catch { case caught: Exception => (sameRef(caught,issue),[base.value,prior,observed(other)]) }
+}

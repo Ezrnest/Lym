@@ -1,0 +1,126 @@
+package lym.program.semantics
+
+public import lym.program.computation.Signature
+public import lym.program.computation.CodeSpec
+public import lym.program.computation.Bodies
+import lym.program.identity.Fn
+import lym.core.*
+import lym.collections.*
+
+universe h, k, s, p
+
+public inductive class ClosureEntry<K: Type k, spec: K -> CodeSpec.{h}>(
+    code: K, env: spec(code).Env): Type max(k, h)
+
+// Both fields of a signature are types. A native caller needs the actual code
+// and capture when it runs the worker, while these two projections stay erased.
+public fun <K: Type k, spec: K -> CodeSpec.{h}> entrySignature(entry: ClosureEntry<K, spec>): Signature.{h} #transparent =
+    Signature.{h}(spec(entry.code).sig(entry.env).Arg,spec(entry.code).sig(entry.env).Ret)
+
+public inductive class Registry<S: Type s, K: Type k, spec: K -> CodeSpec.{h}>(
+    entries: List<ClosureEntry<K, spec>>): Type max(k, h)
+
+public inductive class ValidFn<S: Type s, K: Type k, spec: K -> CodeSpec.{h}, reg: Registry<S, K, spec>,
+    A: Type h, B: A -> Type h, f: Fn<S, A, B>>(
+    bounds: listInBounds(reg.entries, f.id),
+    signature: entrySignature(listGet(reg.entries, f.id, bounds)) == Signature.{h}(A, B)): Prop
+
+// A retained row supplies both validity premises, regardless of how its table was assembled.
+public theorem validAtRegisteredRow<S: Type s,K: Type k,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>(
+    reg: Registry<S,K,spec>,f: Fn<S,A,B>,row: ClosureEntry<K,spec>,at: listAtValue(reg.entries,f.id,row),
+    same: entrySignature(row) == Signature.{h}(A,B)): ValidFn<S,K,spec,reg,A,B,f> by proof {
+    @exact({
+        val bound = listAtBounds(reg.entries)(f.id,row,at)
+        val selected = listGet(reg.entries,f.id,bound)
+        val equal = listAtUnique(reg.entries)(f.id,selected,row,listGetAt(reg.entries)(f.id,bound),at)
+        val signature = congrArg({ e: ClosureEntry<K,spec> -> entrySignature(e) },selected,row,equal)
+        ValidFn<S,K,spec,reg,A,B,f>(bound,eqTrans(entrySignature(selected),entrySignature(row),Signature.{h}(A,B),signature,same))
+    })
+}
+
+private fun <T: Type h> appendRow(rows: List<T>, entry: T): List<T> #transparent = listAppend(rows, [entry])
+
+private theorem lastBound<T: Type h>(rows: List<T>, entry: T):
+    listInBounds(appendRow(rows, entry), listSize(rows)) by proof {
+    @induct(rows) {
+        case List.nil => @exact(True.intro)
+        case List.cons(head, tail) with ih => @exact(ih)
+    }
+}
+
+// Compute on a concrete registry so transport can enter a known worker.
+private fun <T: Type h> lastEntry(rows: List<T>, entry: T):
+    (bound: listInBounds(appendRow(rows, entry), listSize(rows))) ->
+    listGet(appendRow(rows, entry), listSize(rows), bound) == entry #transparent by proof {
+    @induct(rows) {
+        case List.nil => { @intro(bound) @exact(refl) }
+        case List.cons(head, tail) with ih => @exact(ih)
+    }
+}
+
+public fun <S: Type s, K: Type k, spec: K -> CodeSpec.{h}> extendRegistry(
+    reg: Registry<S, K, spec>, entry: ClosureEntry<K, spec>): Registry<S, K, spec> #transparent =
+    Registry<S, K, spec>(appendRow(reg.entries, entry))
+
+public fun <S: Type s, K: Type k, spec: K -> CodeSpec.{h}> freshFn(
+    reg: Registry<S, K, spec>, entry: ClosureEntry<K, spec>):
+    Fn<S, entrySignature(entry).Arg, entrySignature(entry).Ret> #transparent =
+    Fn<S, entrySignature(entry).Arg, entrySignature(entry).Ret>(listSize(reg.entries))
+
+private fun signatureEta(sig: Signature.{h}): sig == Signature.{h}(sig.Arg, sig.Ret) #transparent by proof {
+    when (sig) {
+        case Signature(arg, ret) => @exact(refl)
+    }
+}
+
+public fun <S: Type s, K: Type k, spec: K -> CodeSpec.{h}> registerFn(
+    reg: Registry<S, K, spec>, entry: ClosureEntry<K, spec>):
+    ValidFn<S, K, spec, extendRegistry(reg, entry), entrySignature(entry).Arg, entrySignature(entry).Ret, freshFn(reg, entry)> #transparent {
+    val rows = extendRegistry(reg, entry).entries
+    val id = listSize(reg.entries)
+    val bound = lastBound(reg.entries, entry)
+    val selected = listGet(rows, id, bound)
+    val path = congrArg({ row: ClosureEntry<K, spec> -> entrySignature(row) }, selected, entry, lastEntry(reg.entries, entry, bound))
+    return ValidFn<S, K, spec, extendRegistry(reg, entry), entrySignature(entry).Arg, entrySignature(entry).Ret, freshFn(reg, entry)>(
+        bound, eqTrans(entrySignature(selected), entrySignature(entry), Signature.{h}(entrySignature(entry).Arg, entrySignature(entry).Ret),
+            path, signatureEta(entrySignature(entry))))
+}
+
+public fun <S: Type s, K: Type k, spec: K -> CodeSpec.{h}, A: Type h, B: A -> Type h> weakenFn(
+    reg: Registry<S, K, spec>, f: Fn<S, A, B>, valid: ValidFn<S, K, spec, reg, A, B, f>, entry: ClosureEntry<K, spec>):
+    ValidFn<S, K, spec, extendRegistry(reg, entry), A, B, f> #transparent {
+    val bound = listInBoundsAppend(reg.entries, [entry])(f.id, valid.bounds)
+    val selected = listGet(extendRegistry(reg, entry).entries, f.id, bound)
+    val old = listGet(reg.entries, f.id, valid.bounds)
+    val path = congrArg({ row: ClosureEntry<K, spec> -> entrySignature(row) }, selected, old,
+        listGetAppendPrefix(reg.entries, [entry])(f.id, valid.bounds, bound))
+    return ValidFn<S, K, spec, extendRegistry(reg, entry), A, B, f>(bound,
+        eqTrans(entrySignature(selected), entrySignature(old), Signature.{h}(A, B), path, valid.signature))
+}
+
+// The selected row includes both the declaration and its actual captured environment.
+public fun <S: Type s,K: Type k,spec: K -> CodeSpec.{h}> selectedFresh(reg: Registry<S,K,spec>,row: ClosureEntry<K,spec>):
+    ClosureEntry<K,spec> #transparent =
+    listGet(extendRegistry(reg,row).entries,freshFn(reg,row).id,registerFn(reg,row).bounds)
+
+public theorem fnSelectionFresh<S: Type s,K: Type k,spec: K -> CodeSpec.{h}>(reg: Registry<S,K,spec>,row: ClosureEntry<K,spec>):
+    selectedFresh(reg,row) == row by proof {
+    @exact(lastEntry(reg.entries,row,registerFn(reg,row).bounds))
+}
+
+public theorem fnSelectionStable<S: Type s, K: Type k, spec: K -> CodeSpec.{h}, reg: Registry<S, K, spec>,
+    A: Type h, B: A -> Type h, f: Fn<S, A, B>>(valid: ValidFn<S, K, spec, reg, A, B, f>, entry: ClosureEntry<K, spec>):
+    listGet(extendRegistry(reg, entry).entries, f.id, weakenFn(reg, f, valid, entry).bounds) == listGet(reg.entries, f.id, valid.bounds) by proof {
+    @exact(listGetAppendPrefix(reg.entries, [entry])(f.id, valid.bounds, weakenFn(reg, f, valid, entry).bounds))
+}
+
+// Transport the entire dependent argument-to-program family. This handles both the input
+// and its dependent output by the same equality for the actual registry row.
+public fun <S: Type s, K: Type k, spec: K -> CodeSpec.{h}, P: Type h -> Type p, A: Type h, B: A -> Type h> resolveBody(
+    reg: Registry<S, K, spec>, f: Fn<S, A, B>, bodies: Bodies<K, spec, P>, valid: ValidFn<S, K, spec, reg, A, B, f>, arg: A): P(B(arg)) #transparent {
+    val row = listGet(reg.entries, f.id, valid.bounds)
+    val worker = bodies(row.code, row.env)
+    val enter = transport({ sig: Signature.{h} -> (x: sig.Arg) -> P(sig.Ret(x)) },
+        entrySignature(row), Signature.{h}(A, B), valid.signature, worker)
+    return enter(arg)
+}

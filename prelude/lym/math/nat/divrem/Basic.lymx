@@ -1,0 +1,29 @@
+package lym.math.nat.divrem
+
+import lym.core.eqRefl
+import lym.core.Pair
+import lym.core.Pair.first
+import lym.core.Pair.second
+import lym.logic.*
+import lym.math.nat.compare.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public fun natDivRemSuccValues(dividend: Nat, predecessorDivisor: Nat): Pair<Nat, Nat> #transparent = when (dividend) {
+    case Zero => Pair<Nat, Nat>(Zero, Zero)
+    case Succ(previous) => {
+        val parts = natDivRemSuccValues(previous, predecessorDivisor)
+        val quotient = Pair.first(parts)
+        val nextRemainder = Succ(Pair.second(parts))
+        if (natEqual(nextRemainder, Succ(predecessorDivisor))) {
+            Pair<Nat, Nat>(Succ(quotient), Zero)
+        } else Pair<Nat, Nat>(quotient, nextRemainder)
+    }
+}
+
+public fun natDivRemValues(dividend: Nat, divisor: Nat): Pair<Nat, Nat> #transparent
+    #requires (nonzero) { Not<divisor == Zero> }
+= when (divisor) {
+    case Zero => falseElim<Pair<Nat, Nat>>(nonzero(eqRefl(Zero)))
+    case Succ(previous) => natDivRemSuccValues(dividend, previous)
+}

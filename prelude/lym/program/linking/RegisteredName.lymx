@@ -1,0 +1,358 @@
+package lym.program.linking
+
+import lym.core.*
+import lym.logic.falseElimProp
+import lym.program.identity.Fn
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h, u, v
+
+// The declaration index follows an issued handle through the worker and its callers.
+public inductive class RegisteredName<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>: Type {
+    private case installed(f: Fn.{0,h,h}<S,A,B>): RegisteredName.{h}<S,E,A,B,code>
+}
+
+public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
+    namedHandle(name: RegisteredName.{h}<S,E,A,B,code>): Fn.{0,h,h}<S,A,B> #transparent =
+    when (name) { case RegisteredName.installed(f) => f }
+
+public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
+    callRegistered(name: RegisteredName.{h}<S,E,A,B,code>,arg: A): Computation.{h}<S,E,B(arg)> #transparent =
+    Computation.invoke.{h}<S,E,A,B>(namedHandle<S,E,A,B,code>(name),arg)
+
+// Bridge the authored packet to the existing named call without replacing its installed handle.
+public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>>
+    registeredCallbackWorker(unpack: P -> A,name: RegisteredName.{h}<S,E,A,B,target>,packet: P):
+    Computation.{h}<S,E,B(unpack(packet))> #transparent =
+    callRegistered.{h}<S,E,A,B,target>(name,unpack(packet))
+
+public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>>
+    registeredCallbackCode(owner: String,ordinal: Nat,unpack: P -> A): PublishedCode.{h}<S,E> #transparent = {
+    val Capture = RegisteredName.{h}<S,E,A,B,target>
+    val signature = { _: Capture -> Signature.{h}(P,{ packet: P -> B(unpack(packet)) }) }
+    PublishedCode.{h}<S,E>(owner,ordinal,CodeSpec.{h}(Capture,signature),
+        { name: Capture,packet: P -> registeredCallbackWorker.{h}<S,E,A,B,P,target>(unpack,name,packet) })
+}
+
+public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>,
+    K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>>
+    registeredCallbackFactory(owner: String,ordinal: Nat,unpack: P -> A,slot: Nat,
+        binding: CodeBinding.{h}<S,E,K,image,sites,registeredCallbackCode.{h}<S,E,A,B,P,target>(owner,ordinal,unpack),slot>):
+    BoundFactory.{h}<S,E,RegisteredName.{h}<S,E,A,B,target>,
+        { _: RegisteredName.{h}<S,E,A,B,target> -> Signature.{h}(P,{ packet: P -> B(unpack(packet)) }) },owner,ordinal> #transparent = {
+    val Capture = RegisteredName.{h}<S,E,A,B,target>
+    val signature = { _: Capture -> Signature.{h}(P,{ packet: P -> B(unpack(packet)) }) }
+    val code = registeredCallbackCode.{h}<S,E,A,B,P,target>(owner,ordinal,unpack)
+    makeBoundFactory.{h}<S,E,Capture,signature,K,image,sites,code>(slot,binding,eqRefl(CodeSpec.{h}(Capture,signature)))
+}
+
+// The ghost view has the authored public carrier. The selected worker's normal law is checked at invocation.
+public ghost fun <S: Type,E: Type,F: Type,A: Type max(max(u,v),h),B: A -> Type v,P: Type u,
+    target: PublishedCode.{max(max(u,v),h)}<S,E>,owner: String,ordinal: Nat>
+    bindRegisteredCallback(unpack: P -> A,
+        factory: BoundFactory.{max(max(u,v),h)}<S,E,RegisteredName.{max(max(u,v),h)}<S,E,A,B,target>,
+            { _: RegisteredName.{max(max(u,v),h)}<S,E,A,B,target> ->
+                Signature.{max(max(u,v),h)}(P,{ packet: P -> B(unpack(packet)) }) },owner,ordinal>,
+        name: RegisteredName.{max(max(u,v),h)}<S,E,A,B,target>):
+    Computation.{max(max(u,v),h)}<S,E,ClosureHandle.{u,v}<P,{ packet: P -> B(unpack(packet)) },F>> #transparent =
+    bindNativeClosureFactory.{h,u,v}<S,E,F,RegisteredName.{max(max(u,v),h)}<S,E,A,B,target>,
+        P,{ packet: P -> B(unpack(packet)) },owner,ordinal>(factory,name)
+
+public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>
+    registeredMemberName(ready: RegisteredMember.{h}<S,E,Env,group,member>):
+    RegisteredName.{h}<S,E,member.A,member.B,memberCode.{h}<S,E,Env>(member)> #transparent =
+    RegisteredName.installed.{h}<S,E,member.A,member.B,memberCode.{h}<S,E,Env>(member)>(
+        memberHandle.{h}<S,E,Env,group,member>(ready))
+
+public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>,R: Type h> installLinkedName(slot: Nat,
+    bound: CodeBinding.{h}<S,E,K,image,sites,code,slot>,env: code.shape.Env,
+    next: RegisteredName.{h}<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation.{h}<S,E,R>):
+    Computation.{h}<S,E,R> #transparent =
+    Computation.perform.{h}<S,E,Fn.{0,h,h}<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,R>(
+        linkedCreation.{h}<S,E,K,image,sites,code>(slot,bound,env),
+        { actual: Fn.{0,h,h}<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret> ->
+            next(RegisteredName.installed.{h}<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(actual)) })
+
+public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    A: Type h,B: A -> Type h,R: Type h> installNamed(owner: String,ordinal: Nat,
+    body: Fn.{0,h,h}<S,A,B> -> (a: A) -> Computation.{h}<S,E,B(a)>,slot: Nat,
+    bound: CodeBinding.{h}<S,E,K,image,sites,recursiveCode.{h}<S,E,A,B>(owner,ordinal,body),slot>,fresh: Nat,
+    next: RegisteredName.{h}<S,E,A,B,recursiveCode.{h}<S,E,A,B>(owner,ordinal,body)> -> Computation.{h}<S,E,R>):
+    Computation.{h}<S,E,R> #transparent =
+    installLinkedName.{h}<S,E,K,image,sites,recursiveCode.{h}<S,E,A,B>(owner,ordinal,body),R>(
+        slot,bound,Fn.{0,h,h}<S,A,B>(fresh),next)
+
+// The same creation step extends the registry and supplies the name selected in that extension.
+public theorem entryEveryInstallLinkedNameWithGrowth<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,R> -> Prop,X: Type h,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,slot>,
+    env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,X>,
+    stack: Stack<S,E,R,X>,before: EntryState.{h}<S,E,entry.table>,
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
+        installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
+        stack,before)),
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
+        (issued: LinkedRegistry<S,E,entry.table>) ->
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,issued> ->
+        ((at: EntryState.{h}<S,E,entry.table>) ->
+            RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),issued,at.table> ->
+            BoundSelection<S,E,entry.table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+        EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(next(name),stack,LiveState(issued,before.heap))>):
+    EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
+        installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
+        stack,before)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val image = tableEntry<S,E>(entry.table)
+        val sites = tableSite<S,E>(entry.table)
+        val m = entryMachine<S,E>(entry.table)
+        val sig = code.shape.sig(env)
+        val F = Fn<S,sig.Arg,sig.Ret>
+        val request = linkedCreation<S,E,K,image,sites,code>(slot,binding,env)
+        val resume = { actual: F -> next(RegisteredName.installed<S,E,sig.Arg,sig.Ret,code>(actual)) }
+        val first = Cursor.active<S,E,St,R,X>(installLinkedName<S,E,K,image,sites,code,X>(slot,binding,env,next),stack,before)
+        withBoundIssuer<S,E,entry.table,code>(slot,binding)(EntryEvery<S,E,R,entry,P,first>,
+            { issuer: BoundIssuer<S,E,entry.table,code,slot> -> {
+                val created = issuer(env,before)
+                val reply = boundIssuedHandle<S,E,entry.table,code>(env,before)
+                val continued = LiveState<S,K,spec>(created.registry,before.heap)
+                val name = RegisteredName.installed<S,E,sig.Arg,sig.Ret,code>(reply)
+                val after = Cursor.active<S,E,St,R,X>(next(name),stack,continued)
+                val step = Step.perform.{h,h + 1}<S,K,spec,E,St,m,R,F,X>(
+                    request,resume,stack,before,reply,continued,created.step)
+                val grew = stepRegistryGrowth<S,K,spec,E,St,m,R,first,after>(step)
+                entryEveryBefore<S,E,R,entry,P,first,after>(step,here,later(name,created.registry,grew,created.keep))
+            } })
+    })
+}
+
+public theorem entryEveryInstallLinkedName<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,R> -> Prop,X: Type h,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,slot>,
+    env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,X>,
+    stack: Stack<S,E,R,X>,before: EntryState.{h}<S,E,entry.table>,
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
+        installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
+        stack,before)),
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
+        (issued: LinkedRegistry<S,E,entry.table>) ->
+        ((at: EntryState.{h}<S,E,entry.table>) ->
+            RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),issued,at.table> ->
+            BoundSelection<S,E,entry.table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+        EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(next(name),stack,LiveState(issued,before.heap))>):
+    EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
+        installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
+        stack,before)> by proof {
+    @exact(entryEveryInstallLinkedNameWithGrowth<S,E,R,entry,P,X,code>(slot,binding,env,next,stack,before,here,
+        { name,issued,_,keep -> later(name,issued,keep) }))
+}
+
+public theorem entryDataInstallLinkedName<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>,
+    env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,R>,
+    before: EntryState.{h}<S,E,table>,
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
+        (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        ((at: EntryState.{h}<S,E,table>) ->
+            RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at.table> ->
+            BoundSelection<S,E,table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+        EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(name)),reads,writes,start(next(name),LiveState(issued,before.heap))>):
+    EntryDataBound<S,E,R,linkEntry<S,E,R>(table,
+        installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)),
+        reads,writes,start(
+            installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next),before)> by proof {
+    @exact({
+        val program = installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)
+        val entry = linkEntry<S,E,R>(table,program)
+        entryEveryInstallLinkedNameWithGrowth<S,E,R,entry,EntryDataAllowed<S,E,R,entry,reads,writes>,R,code>(
+            slot,binding,env,next,Stack.empty<S,E,R>,before,True.intro,later)
+    })
+}
+
+// Name issuance belongs to the linker. The terminal source worker must have an all-False request law.
+public type EntryNameInstallRequests(S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    p: Computation<S,E,R>,before: EntryState.{h}<S,E,table>) =
+    RequestSafe<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,
+        nameInstallationPolicy.{h,h + 1}<S,EntryState.{h}<S,E,table>>(),start(p,before)>
+
+public theorem entryNamesInstalled<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    p: Computation<S,E,R>,before: EntryState.{h}<S,E,table>>(
+    worker: RequestSafe<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,
+        { T: Type h,op: HeapOp<S,T>,state: EntryState.{h}<S,E,table> -> False },start(p,before)>):
+    EntryNameInstallRequests<S,E,R,table,p,before> by proof {
+    @exact({
+        val St = EntryState.{h}<S,E,table>
+        val deny = { T: Type h,op: HeapOp<S,T>,state: St -> False }
+        val allow = nameInstallationPolicy.{h,h + 1}<S,St>()
+        widenRequestPolicy<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,St,entryMachine<S,E>(table),R,start(p,before),deny,allow>(
+            { T,op,state,impossible -> falseElimProp(allow(T,op,state),impossible) },worker)
+    })
+}
+
+public theorem entryRequestsInstallLinkedName<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>,
+    env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,R>,
+    before: EntryState.{h}<S,E,table>,
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
+        (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        ((at: EntryState.{h}<S,E,table>) ->
+            RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at.table> ->
+            BoundSelection<S,E,table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+        EntryNameInstallRequests<S,E,R,table,next(name),LiveState(issued,before.heap)>):
+    EntryNameInstallRequests<S,E,R,table,
+        installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next),before> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val St = EntryState.{h}<S,E,table>
+        val program = installLinkedName<S,E,K,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)
+        val prefix = { at: Cursor<S,E,St,R> -> requestPermitted<S,E,St,R>(nameInstallationPolicy.{h,h + 1}<S,St>(),at) }
+        entryEveryInstallLinkedNameWithGrowth<S,E,R,linkEntry<S,E,R>(table,program),prefix,R,code>(
+            slot,binding,env,next,Stack.empty<S,E,R>,before,True.intro,later)
+    })
+}
+
+// An exit promise constrains a reached cursor only when its stack has finished.
+private theorem entryExitPostAtYielded<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,R>,
+    before: EntryState.{h}<S,E,table>,post: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,X: Type h,
+    stack: Stack<S,E,R,X>,after: EntryState.{h}<S,E,table>>(
+    exits: (outcome: Exit<E,R>) -> (end: EntryState.{h}<S,E,table>) ->
+        EntryRuns<S,E,R,linkEntry<S,E,R>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,end> -> post(outcome,end)):
+    (outcome: Exit<E,X>) ->
+    Reaches<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,start(p,before),
+        Cursor.yielded<S,E,EntryState.{h}<S,E,table>,R,X>(outcome,stack,after)> ->
+    cursorPost<S,E,EntryState.{h}<S,E,table>,R>(post,Cursor.yielded<S,E,EntryState.{h}<S,E,table>,R,X>(outcome,stack,after)) by proof {
+    when (stack) {
+        case Stack.empty => {
+            @intro(outcome) @intro(reached)
+            @exact(exits(outcome,after,prefixCompletion<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,
+                EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,p,before,outcome,after>(reached)))
+        }
+        case Stack.bind(_,_,_,_) => { @intro(outcome) @intro(reached) @exact(True.intro) }
+        case Stack.handle(_,_,_) => { @intro(outcome) @intro(reached) @exact(True.intro) }
+    }
+}
+
+private theorem entryExitPostAtEvery<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,R>,
+    before: EntryState.{h}<S,E,table>,post: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop>(
+    exits: (outcome: Exit<E,R>) -> (after: EntryState.{h}<S,E,table>) ->
+        EntryRuns<S,E,R,linkEntry<S,E,R>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,after> -> post(outcome,after)):
+    EntryEvery<S,E,R,linkEntry<S,E,R>(table,p),cursorPost<S,E,EntryState.{h}<S,E,table>,R>(post),start(p,before)> by proof {
+    @intro(at)
+    when (at) {
+        case Cursor.active(_,_,_,_) => { @intro(reached) @exact(True.intro) }
+        case Cursor.yielded(X,outcome,stack,after) => {
+            @intro(reached)
+            @exact(entryExitPostAtYielded<S,E,R,table,p,before,post,X,stack,after>(exits)(outcome,reached))
+        }
+    }
+}
+
+// Discharge the continuation law at the heap and name issued by this registration step.
+public theorem entryExitInstallLinkedName<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    post: Exit<E,R> -> Heap.{h}<S> -> Prop>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>,
+    env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,R>,
+    before: EntryState.{h}<S,E,table>,
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
+        (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        ((at: EntryState.{h}<S,E,table>) ->
+            RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at.table> ->
+            BoundSelection<S,E,table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+        EntryExitLawAt<S,E,R,linkEntry<S,E,R>(table,next(name)),Exit<E,R>,{ ex: Exit<E,R> -> ex },post,LiveState(issued,before.heap)>):
+    EntryExitLawAt<S,E,R,linkEntry<S,E,R>(table,
+        installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)),
+        Exit<E,R>,{ ex: Exit<E,R> -> ex },post,before> by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val program = installLinkedName<S,E,K,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)
+        val entry = linkEntry<S,E,R>(table,program)
+        val statePost = { ex: Exit<E,R>,end: St -> post(ex,end.heap) }
+        val every = entryEveryInstallLinkedNameWithGrowth<S,E,R,entry,cursorPost<S,E,St,R>(statePost),R,code>(
+            slot,binding,env,next,Stack.empty<S,E,R>,before,True.intro,{ name,issued,grew,keep ->
+                entryExitPostAtEvery<S,E,R,table,next(name),LiveState<S,K,spec>(issued,before.heap),statePost>(later(name,issued,grew,keep)) })
+        every(finalCursor<S,E,St,R>(outcome,after),completedPrefix(run))
+    })
+}
+
+public theorem entryNormalInstallLinkedName<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>,
+    env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,R>,
+    before: EntryState.{h}<S,E,table>,
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
+        (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        ((at: EntryState.{h}<S,E,table>) ->
+            RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at.table> ->
+            BoundSelection<S,E,table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+        (outcome: Exit<E,R>) -> (after: EntryState.{h}<S,E,table>) ->
+        EntryRuns<S,E,R,linkEntry<S,E,R>(table,next(name)),entryRegistration.{h}<S,E,table>,
+            LiveState(issued,before.heap),outcome,after> -> normalExit(outcome)):
+    (outcome: Exit<E,R>) -> (after: EntryState.{h}<S,E,table>) ->
+    EntryRuns<S,E,R,linkEntry<S,E,R>(table,
+        installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)),
+        entryRegistration.{h}<S,E,table>,before,outcome,after> -> normalExit(outcome) by proof {
+    @exact(entryExitInstallLinkedName<S,E,R,table,code,{ ex: Exit<E,R>,_: Heap.{h}<S> -> normalExit(ex) }>(
+        slot,binding,env,next,before,later))
+}
+
+public theorem entryNormalInstallGroupMembers<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>,
+    Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
+    slots: List<Nat>,bindings: GroupBindings<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),Env,group.members,slots>,
+    next: RegisteredGroup.{h}<S,E,Env,group> -> Computation<S,E,T>,before: EntryState.{h}<S,E,table>,
+    later: (registered: RegisteredGroup.{h}<S,E,Env,group>) -> (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        GroupMemberSelections<S,E,table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued> ->
+        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,table>(before) ->
+        (outcome: Exit<E,T>) -> (after: EntryState.{h}<S,E,table>) ->
+        EntryRuns<S,E,T,linkEntry<S,E,T>(table,next(registered)),entryRegistration.{h}<S,E,table>,LiveState(issued,before.heap),
+            outcome,after> -> normalExit(outcome)):
+    (outcome: Exit<E,T>) -> (after: EntryState.{h}<S,E,table>) ->
+    EntryRuns<S,E,T,linkEntry<S,E,T>(table,installGroupMembers<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),
+        tableSite<S,E>(table),Env,T>(group,slots,bindings,next)),entryRegistration.{h}<S,E,table>,
+        before,outcome,after> -> normalExit(outcome) by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val p = installGroupMembers<S,E,K,tableEntry<S,E>(table),tableSite<S,E>(table),Env,T>(group,slots,bindings,next)
+        val entry = linkEntry<S,E,T>(table,p)
+        val post = { ex: Exit<E,T>,_: St -> normalExit(ex) }
+        val every = entryEveryInstallGroupMembers<S,E,T,entry,cursorPost<S,E,St,T>(post),T,Env,group>(
+            slots,bindings,next,Stack.empty<S,E,T>,before,True.intro,{ registered,issued,growth,selected,starts ->
+                entryExitPostAtEvery<S,E,T,table,next(registered),LiveState<S,K,spec>(issued,before.heap),post>(
+                    later(registered,issued,growth,selected,starts)) })
+        every(finalCursor<S,E,St,T>(outcome,after),completedPrefix(run))
+    })
+}
+
+public theorem entryDataInstallGroupMembers<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
+    slots: List<Nat>,bindings: GroupBindings<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),Env,group.members,slots>,
+    next: RegisteredGroup.{h}<S,E,Env,group> -> Computation<S,E,R>,before: EntryState.{h}<S,E,table>,
+    later: (registered: RegisteredGroup.{h}<S,E,Env,group>) -> (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        GroupMemberSelections<S,E,table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued> ->
+        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,table>(before) ->
+        EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(registered)),reads,writes,start(next(registered),LiveState(issued,before.heap))>):
+    EntryDataBound<S,E,R,linkEntry<S,E,R>(table,installGroupMembers<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),
+        tableSite<S,E>(table),Env,R>(group,slots,bindings,next)),reads,writes,start(
+            installGroupMembers<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),Env,R>(group,slots,bindings,next),before)> by proof {
+    @exact({
+        val program = installGroupMembers<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),Env,R>(group,slots,bindings,next)
+        val entry = linkEntry<S,E,R>(table,program)
+        entryEveryInstallGroupMembers<S,E,R,entry,EntryDataAllowed<S,E,R,entry,reads,writes>,R,Env,group>(
+            slots,bindings,next,Stack.empty<S,E,R>,before,True.intro,later)
+    })
+}

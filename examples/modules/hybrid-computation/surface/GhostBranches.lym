@@ -1,0 +1,41 @@
+package ghosts
+import lym.core.*
+import lym.collections.*
+
+public ghost fun historyPush(h: List<Nat>, x: Nat): List<Nat> #transparent = List.cons<Nat>(x,h)
+
+public fun evolve(flag: Bool, seed: Nat): Nat #total {
+    ghost var history: List<Nat> = []
+    check(wasEmpty) { history == List.nil<Nat> } by proof { @exact(refl) }
+    if (flag) {
+        ghost {
+            var next: Nat = seed
+            next = Nat.Succ(next)
+            history = historyPush(history, next)
+        }
+    } else {
+        history = historyPush(history,seed)
+    }
+    check { history == (if (flag) [Nat.Succ(seed)] else [seed]) } by proof { @exact(refl) }
+    return seed
+}
+
+public fun choose(flag: Bool, x: Nat): Nat #total {
+    ghost var tally: Nat = x
+    ghost var old: Nat = x
+    ghost val logical = flag
+    ghost {
+        if (logical) {
+            tally = Nat.Succ(x)
+            old = 1
+        } else {
+            tally = x
+            old = 2
+        }
+    }
+    check { tally == (if (logical) Nat.Succ(x) else x) } by proof { @exact(refl) }
+    check { old == (if (logical) 1 else 2) } by proof { @exact(refl) }
+    return x
+}
+
+public fun run(): Pair<Nat,Nat> #total = (evolve(true,7),evolve(false,9))

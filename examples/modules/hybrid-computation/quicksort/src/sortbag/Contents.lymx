@@ -1,0 +1,241 @@
+package sortbag
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.collections.array.*
+import lym.collections.array.index.indexEqOfValue
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.natDecidableEq
+import lym.math.nat.compare.natSuccInjective
+import lym.math.nat.compare.natEqual
+
+private type Weights(length: Nat) = (k: Nat) -> Lt<k,length> -> Nat
+
+private ghost fun tail(length: Nat, f: Weights(Succ(length))): Weights(length) #transparent =
+    { k: Nat -> { valid: Lt<k,length> -> f(Succ(k),valid) } }
+
+private ghost fun sumWeights(length: Nat): Weights(length) -> Nat #transparent = when (length) {
+    case Zero => { _: Weights(Zero) -> Zero }
+    case Succ(n) => { f: Weights(Succ(n)) -> plus(f(Zero,leZero(n)),sumWeights(n)(tail(n,f))) }
+}
+
+private theorem sumAgree(length: Nat): (f: Weights(length)) -> (g: Weights(length)) ->
+    ((k: Nat) -> (valid: Lt<k,length>) -> f(k,valid) == g(k,valid)) -> sumWeights(length)(f) == sumWeights(length)(g) by proof {
+    @induct(length) {
+        case Zero => { @intro(f) @intro(g) @intro(at) @exact(refl) }
+        case Succ(n) with ih => {
+            @intro(f) @intro(g) @intro(at)
+            @rewrite(at(Zero,leZero(n)))
+            @exact(congrArg({ s: Nat -> plus(g(Zero,leZero(n)),s) },sumWeights(n)(tail(n,f)),sumWeights(n)(tail(n,g)),
+                ih(tail(n,f),tail(n,g),{ k: Nat -> { valid: Lt<k,n> -> at(Succ(k),valid) } })))
+        }
+    }
+}
+
+private theorem notZeroSucc(k: Nat): Not<Zero == Succ(k)> by proof { @intro(no) when (no) {} }
+
+private theorem preceding(head: Nat,atF: Nat,atG: Nat,restF: Nat,restG: Nat,
+    changed: plus(atG,restF) == plus(atF,restG)):
+    plus(atG,plus(head,restF)) == plus(atF,plus(head,restG)) by proof {
+    @exact(eqTrans(plus(atG,plus(head,restF)),plus(head,plus(atG,restF)),plus(atF,plus(head,restG)),
+        plusCommMiddle(atG,head,restF),eqTrans(plus(head,plus(atG,restF)),plus(head,plus(atF,restG)),plus(atF,plus(head,restG)),
+        congrArg({ s: Nat -> plus(head,s) },plus(atG,restF),plus(atF,restG),changed),plusCommMiddle(head,atF,restG))))
+}
+
+private theorem oneChangedWeight(length: Nat): (f: Weights(length)) -> (g: Weights(length)) ->
+    (i: Nat) -> (valid: Lt<i,length>) ->
+    ((k: Nat) -> (ok: Lt<k,length>) -> Not<i == k> -> f(k,ok) == g(k,ok)) ->
+    plus(g(i,valid),sumWeights(length)(f)) == plus(f(i,valid),sumWeights(length)(g)) by proof {
+    @induct(length) {
+        case Zero => { @intro(f) @intro(g) @intro(i) @intro(impossible) when (impossible) {} }
+        case Succ(n) with ih => {
+            @intro(f) @intro(g) @intro(i)
+            when (i) {
+                case Zero => {
+                    @intro(valid) @intro(at)
+                    @have(rest, sumWeights(n)(tail(n,f)) == sumWeights(n)(tail(n,g))) {
+                        @exact(sumAgree(n)(tail(n,f),tail(n,g),{ k: Nat -> { ok: Lt<k,n> -> at(Succ(k),ok,notZeroSucc(k)) } }))
+                    }
+                    @rewrite(rest)
+                    @exact(plusCommMiddle(g(Zero,valid),f(Zero,valid),sumWeights(n)(tail(n,g))))
+                }
+                case Succ(j) => {
+                    @intro(valid) @intro(at)
+                    @have(head, f(Zero,leZero(n)) == g(Zero,leZero(n))) {
+                        @exact(at(Zero,leZero(n),{ same: Succ(j) == Zero -> notZeroSucc(j)(eqSym(Succ(j),Zero,same)) }))
+                    }
+                    @have(rest, plus(g(Succ(j),valid),sumWeights(n)(tail(n,f))) == plus(f(Succ(j),valid),sumWeights(n)(tail(n,g)))) {
+                        @exact(ih(tail(n,f),tail(n,g),j,valid,{ k: Nat -> { ok: Lt<k,n> -> { different: Not<j == k> ->
+                            at(Succ(k),ok,{ same: Succ(j) == Succ(k) -> different(natSuccInjective(j,k,same)) }) } } }))
+                    }
+                    @rewrite(head)
+                    @exact(preceding(g(Zero,leZero(n)),f(Succ(j),valid),g(Succ(j),valid),sumWeights(n)(tail(n,f)),sumWeights(n)(tail(n,g)),rest))
+                }
+            }
+        }
+    }
+}
+
+private ghost fun <n: Size> indexWeights(f: Index<n> -> Nat): Weights(n.toNat) #transparent =
+    { k: Nat -> { valid: Lt<k,n.toNat> -> f(Index<n>(Size(k),valid)) } }
+
+private ghost fun <n: Size> total(f: Index<n> -> Nat): Nat #transparent = sumWeights(n.toNat)(indexWeights<n>(f))
+
+private theorem atOneIndex<n: Size>(i: Index<n>,f: Index<n> -> Nat,g: Index<n> -> Nat):
+    ((k: Index<n>) -> Not<i.value.toNat == k.value.toNat> -> f(k) == g(k)) ->
+    plus(g(i),total<n>(f)) == plus(f(i),total<n>(g)) by proof {
+    when (i) { case Index(s,valid) => {
+        when (s) { case Size(p) => {
+            @intro(valid) @intro(other)
+            @exact(oneChangedWeight(n.toNat)(indexWeights<n>(f),indexWeights<n>(g),p,valid,{ k: Nat -> { ok: Lt<k,n.toNat> ->
+                other(Index<n>(Size(k),ok)) } }))
+        } }
+    } }
+}
+
+private ghost fun gate(condition: Bool,x: Nat): Nat #transparent = when (condition) {
+    case true => x
+    case false => Zero
+}
+
+private ghost fun hits(wanted: Nat,value: Nat): Nat #transparent = gate(natEqual(value,wanted),Succ(Zero))
+
+private ghost fun contribution(lo: Nat,hi: Nat,wanted: Nat,k: Nat,value: Nat): Nat #transparent =
+    gate(natLeBool(lo,k),gate(natLeBool(Succ(k),hi),hits(wanted,value)))
+
+private ghost fun <n: Size> scores(xs: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat): Index<n> -> Nat #transparent =
+    { k: Index<n> -> contribution(lo,hi,wanted,k.value.toNat,xs.getIndexed(k)) }
+
+// The number of occurrences of one value in the half-open interval, including repeated values.
+public ghost fun <n: Size> multiplicity(xs: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat): Nat #transparent =
+    total<n>(scores(xs,lo,hi,wanted))
+
+private theorem inside(lo: Nat,hi: Nat,k: Nat,wanted: Nat,v: Nat,low: natLe(lo,k),high: Lt<k,hi>):
+    contribution(lo,hi,wanted,k,v) == hits(wanted,v) by proof {
+    @rewrite(natLeBoolComplete(lo)(k,low))
+    @rewrite(natLeBoolComplete(Succ(k))(hi,high))
+    @exact(refl)
+}
+
+private theorem sameContribution<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat,
+    k: Index<n>,agree: natLe(lo,k.value.toNat) -> Lt<k.value.toNat,hi> -> after.getIndexed(k) == before.getIndexed(k)):
+    contribution(lo,hi,wanted,k.value.toNat,after.getIndexed(k)) ==
+    contribution(lo,hi,wanted,k.value.toNat,before.getIndexed(k)) by proof {
+    when (boolCases(natLeBool(lo,k.value.toNat))) {
+        case Or.inr(no) => { @rewrite(no) @exact(refl) }
+        case Or.inl(low) => {
+            when (boolCases(natLeBool(Succ(k.value.toNat),hi))) {
+                case Or.inr(no) => { @rewrite(low) @rewrite(no) @exact(refl) }
+                case Or.inl(high) => {
+                    @rewrite(agree(natLeBoolTrue(lo)(k.value.toNat,low),natLeBoolTrue(Succ(k.value.toNat))(hi,high)))
+                    @exact(refl)
+                }
+            }
+        }
+    }
+}
+
+public theorem equalWindowMultiplicity<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat,
+    agree: (k: Index<n>) -> natLe(lo,k.value.toNat) -> Lt<k.value.toNat,hi> -> after.getIndexed(k) == before.getIndexed(k)):
+    multiplicity(after,lo,hi,wanted) == multiplicity(before,lo,hi,wanted) by proof {
+    @exact(sumAgree(n.toNat)(indexWeights<n>(scores(after,lo,hi,wanted)),indexWeights<n>(scores(before,lo,hi,wanted)),
+        { k,valid -> sameContribution(before,after,lo,hi,wanted,Index<n>(Size(k),valid),agree(Index<n>(Size(k),valid))) }))
+}
+
+private theorem writeBalance<n: Size>(xs: Array<Nat,n>,i: Index<n>,v: Nat,lo: Nat,hi: Nat,wanted: Nat,
+    low: natLe(lo,i.value.toNat),high: Lt<i.value.toNat,hi>):
+    plus(hits(wanted,v),multiplicity(xs,lo,hi,wanted)) ==
+    plus(hits(wanted,xs.getIndexed(i)),multiplicity(xs.updatedIndexed(i,v),lo,hi,wanted)) by proof {
+    @exact({
+        val ys = xs.updatedIndexed(i,v)
+        val f = scores(xs,lo,hi,wanted)
+        val g = scores(ys,lo,hi,wanted)
+        val oldCount = multiplicity(xs,lo,hi,wanted)
+        val newCount = multiplicity(ys,lo,hi,wanted)
+        val before = inside(lo,hi,i.value.toNat,wanted,xs.getIndexed(i),low,high)
+        val after = eqTrans(g(i),hits(wanted,ys.getIndexed(i)),hits(wanted,v),
+            inside(lo,hi,i.value.toNat,wanted,ys.getIndexed(i),low,high),
+            congrArg({ x: Nat -> hits(wanted,x) },ys.getIndexed(i),v,getUpdatedSame(xs,i,v)))
+        val balance = atOneIndex<n>(i,f,g)({ k: Index<n> -> { diff: Not<i.value.toNat == k.value.toNat> ->
+            congrArg({ x: Nat -> contribution(lo,hi,wanted,k.value.toNat,x) },xs.getIndexed(k),ys.getIndexed(k),
+                eqSym(ys.getIndexed(k),xs.getIndexed(k),getUpdatedOther(xs,i,k,v,diff))) } })
+        eqTrans(plus(hits(wanted,v),oldCount),plus(g(i),oldCount),plus(hits(wanted,xs.getIndexed(i)),newCount),
+            congrArg({ w: Nat -> plus(w,oldCount) },hits(wanted,v),g(i),eqSym(g(i),hits(wanted,v),after)),
+            eqTrans(plus(g(i),oldCount),plus(f(i),newCount),plus(hits(wanted,xs.getIndexed(i)),newCount),
+                balance,congrArg({ w: Nat -> plus(w,newCount) },f(i),hits(wanted,xs.getIndexed(i)),before)))
+    })
+}
+
+public ghost fun <n: Size> exchanged(xs: Array<Nat,n>,i: Index<n>,j: Index<n>): Array<Nat,n> #transparent =
+    xs.updatedIndexed(i,xs.getIndexed(j)).updatedIndexed(j,xs.getIndexed(i))
+
+private theorem firstWriteKeepsRight<n: Size>(xs: Array<Nat,n>,i: Index<n>,j: Index<n>):
+    xs.updatedIndexed(i,xs.getIndexed(j)).getIndexed(j) == xs.getIndexed(j) by proof {
+    when (natDecidableEq(i.value.toNat,j.value.toNat)) {
+        case Decidable.isTrue(equal) => {
+            @rewrite(indexEqOfValue<n>(i,j)(equal))
+            @exact(getUpdatedSame(xs,j,xs.getIndexed(j)))
+        }
+        case Decidable.isFalse(apart) => @exact(getUpdatedOther(xs,i,j,xs.getIndexed(j),apart))
+    }
+}
+
+// Apply this law to the public whole-backing equation of a completed swap.
+// Both indices may coincide. No ordering or distinctness of the stored values is required.
+public theorem exchangeMultiplicity<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,i: Index<n>,j: Index<n>,
+    lo: Nat,hi: Nat,wanted: Nat,lowerI: natLe(lo,i.value.toNat),upperI: Lt<i.value.toNat,hi>,
+    lowerJ: natLe(lo,j.value.toNat),upperJ: Lt<j.value.toNat,hi>,actual: after == exchanged(before,i,j)):
+    multiplicity(after,lo,hi,wanted) == multiplicity(before,lo,hi,wanted) by proof {
+    @rewrite(actual)
+    @exact({
+        val left = before.getIndexed(i)
+        val right = before.getIndexed(j)
+        val middle = before.updatedIndexed(i,right)
+        val end = exchanged(before,i,j)
+        val c0 = multiplicity(before,lo,hi,wanted)
+        val c1 = multiplicity(middle,lo,hi,wanted)
+        val c2 = multiplicity(end,lo,hi,wanted)
+        val r = hits(wanted,right)
+        val l = hits(wanted,left)
+        val first = writeBalance(before,i,right,lo,hi,wanted,lowerI,upperI)
+        val last = writeBalance(middle,j,left,lo,hi,wanted,lowerJ,upperJ)
+        val same = eqTrans(plus(r,c0),plus(l,c1),plus(r,c2),first,
+            eqTrans(plus(l,c1),plus(hits(wanted,middle.getIndexed(j)),c2),plus(r,c2),last,
+                congrArg({ x: Nat -> plus(hits(wanted,x),c2) },middle.getIndexed(j),right,firstWriteKeepsRight(before,i,j))))
+        eqSym(c0,c2,plusCancelPrefix(r)(c0,c2,same))
+    })
+}
+
+public theorem outsideExchange<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,i: Index<n>,j: Index<n>,k: Index<n>,
+    apartI: Not<i.value.toNat == k.value.toNat>,apartJ: Not<j.value.toNat == k.value.toNat>,
+    actual: after == exchanged(before,i,j)): after.getIndexed(k) == before.getIndexed(k) by proof {
+    @rewrite(actual)
+    @exact({
+        val middle = before.updatedIndexed(i,before.getIndexed(j))
+        eqTrans(exchanged(before,i,j).getIndexed(k),middle.getIndexed(k),before.getIndexed(k),
+            getUpdatedOther(middle,j,k,before.getIndexed(i),apartJ),getUpdatedOther(before,i,k,before.getIndexed(j),apartI))
+    })
+}
+
+public theorem exchangedWithReplies<n: Size>(before: Array<Nat,n>,i: Index<n>,j: Index<n>,first: Nat,second: Nat,
+    left: first == before.getIndexed(i),right: second == before.getIndexed(j)):
+    before.updatedIndexed(i,second).updatedIndexed(j,first) == exchanged(before,i,j) by proof {
+    @rewrite(left) @rewrite(right) @exact(refl)
+}
+
+public type ExchangeLaw(n: Size,before: Array<Nat,n>,after: Array<Nat,n>,i: Index<n>,j: Index<n>) =
+    And<(lo: Nat) -> (hi: Nat) -> (wanted: Nat) -> natLe(lo,i.value.toNat) -> Lt<i.value.toNat,hi> ->
+        natLe(lo,j.value.toNat) -> Lt<j.value.toNat,hi> -> multiplicity(after,lo,hi,wanted) == multiplicity(before,lo,hi,wanted),
+        (k: Index<n>) -> Not<i.value.toNat == k.value.toNat> -> Not<j.value.toNat == k.value.toNat> -> after.getIndexed(k) == before.getIndexed(k)>
+
+public theorem exchangeLaw<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,i: Index<n>,j: Index<n>,
+    actual: after == exchanged(before,i,j)): ExchangeLaw(n,before,after,i,j) by proof {
+    @exact(And({ (lo: Nat,hi: Nat,wanted: Nat,lowerI: natLe(lo,i.value.toNat),upperI: Lt<i.value.toNat,hi>,
+        lowerJ: natLe(lo,j.value.toNat),upperJ: Lt<j.value.toNat,hi>) ->
+        exchangeMultiplicity(before,after,i,j,lo,hi,wanted,lowerI,upperI,lowerJ,upperJ,actual) },
+        { (k: Index<n>,apartI: Not<i.value.toNat == k.value.toNat>,apartJ: Not<j.value.toNat == k.value.toNat>) ->
+            outsideExchange(before,after,i,j,k,apartI,apartJ,actual) }))
+}

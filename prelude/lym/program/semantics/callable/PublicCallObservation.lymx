@@ -1,0 +1,118 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.falseElimProp
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe u,h,w
+
+// The low observation has the exact normal reply. The actual run still has
+// its own state and error carrier, which are absent from the public relation.
+public ghost fun <E: Type,A: Type u,St: Type w,View: Type u> publicNormalExit(
+    observe: St -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,
+    before: St,outcome: Exit.{max(u,h)}<E,A>,after: St): Prop #transparent =
+    exitCondition.{max(u,h),w}<E,A,St>(
+        { value,at -> relation(observe(before),Exit.ok.{u}<Nothing,A>(value),observe(at)) },
+        { _,_ -> False },outcome,after)
+
+// Derive the public prefix and exit observations from the checked contract of
+// the selected handle on this argument. No completion or heap frame is added.
+public theorem projectPublicCall<S: Type,K: Type,spec: K -> CodeSpec.{max(u,h)},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type max(u,h),B: X -> Type u,f: Fn.{0,max(u,h),max(u,h)}<S,X,B>,
+    contract: CallContract.{max(u,h),w}<S,E,St,X,B>,arg: X,before: St,View: Type u,PrefixView: Type u>(
+    observe: St -> View,prefix: Cursor.{max(u,h),w}<S,E,St,B(arg)> -> PrefixView,
+    visiblePrefix: View -> PrefixView -> Prop,relation: View -> Exit.{u}<Nothing,B(arg)> -> View -> Prop,
+    checked: FnSatisfies.{max(u,h),w}<S,K,spec,E,St,m,X,B,f,contract>,ready: requiresEntry(contract,arg,before),
+    permitted: (cursor: Cursor.{max(u,h),w}<S,E,St,B(arg)>) -> permits(contract,arg,before,cursor) ->
+        visiblePrefix(observe(before),prefix(cursor)),
+    retained: (ex: Exit.{max(u,h)}<E,B(arg)>) -> (after: St) -> ensuresExit(contract,arg,before,ex,after) ->
+        publicNormalExit.{u,h,w}<E,B(arg),St,View>(observe,relation,before,ex,after)):
+    Wlp.{max(u,h),w}<S,K,spec,E,St,m,B(arg),Computation.invoke.{max(u,h)}<S,E,X,B>(f,arg),before,
+        { cursor: Cursor.{max(u,h),w}<S,E,St,B(arg)> -> visiblePrefix(observe(before),prefix(cursor)) },
+        publicNormalExit.{u,h,w}<E,B(arg),St,View>(observe,relation,before)> by proof {
+    @destruct(checked(arg,before,ready),And(valid,behavior))
+    @destruct(behavior,And(partial,total))
+    @exact(refineWlp(partial,permitted,retained))
+}
+
+// A worker can reuse its existing normal-exit certificate at the actual
+// reached registry. Observing the heap does not expose the registry itself.
+public theorem linkedWorkerPublicExitPost<S: Type,E: Type,A: Type u,table: List<PublishedCode.{max(u,h)}<S,E>>,
+    base: LinkedRegistry.{max(u,h)}<S,E,table>,p: Computation.{max(u,h)}<S,E,A>,View: Type u>(
+    observe: Heap.{max(u,h)}<S> -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,
+    normal: LinkedWorkerNormalExits.{max(u,h)}<S,E,A,table,base,p>,
+    observed: (before: EntryState.{max(u,h)}<S,E,table>) ->
+        RegistryGrowth.{max(u,h)}<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+        (value: A) -> (after: EntryState.{max(u,h)}<S,E,table>) ->
+        WorkerRun.{max(u,h)}<S,E,A,table,p,before,Exit.ok.{max(u,h)}<E,A>(value),after> ->
+        relation(observe(before.heap),Exit.ok.{u}<Nothing,A>(value),observe(after.heap))):
+    (before: EntryState.{max(u,h)}<S,E,table>) ->
+    RegistryGrowth.{max(u,h)}<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    ExitPost.{max(u,h),max(u,h) + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,
+        EntryState.{max(u,h)}<S,E,table>,entryMachine<S,E>(table),A,p,before,
+        publicNormalExit.{u,h,max(u,h) + 1}<E,A,EntryState.{max(u,h)}<S,E,table>,View>(
+            { at: EntryState.{max(u,h)}<S,E,table> -> observe(at.heap) },relation,before)> by proof {
+    @intro(before) @intro(grew) @intro(outcome)
+    when (outcome) {
+        case Exit.ok(value) => { @intro(after) @intro(run) @exact(observed(before,grew,value,after,run)) }
+        case Exit.failed(error) => { @intro(after) @intro(run) @exact(normal(before,grew,Exit.failed.{max(u,h)}<E,A>(error),after,run)) }
+    }
+}
+
+// An unrestricted heap contract retains the observation from the actual
+// state. Only the value predicate constrains its normal exit.
+public type LinkedWorkerPublicValueExitPost(S: Type,E: Type,A: Type u,table: List<PublishedCode.{max(u,h)}<S,E>>,
+    base: LinkedRegistry.{max(u,h)}<S,E,table>,p: Computation.{max(u,h)}<S,E,A>,ok: A -> Prop) =
+    (View: Type u) -> (observe: Heap.{max(u,h)}<S> -> View) -> (before: EntryState.{max(u,h)}<S,E,table>) ->
+    RegistryGrowth.{max(u,h)}<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    ExitPost.{max(u,h),max(u,h) + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,
+        EntryState.{max(u,h)}<S,E,table>,entryMachine<S,E>(table),A,p,before,
+        publicNormalExit.{u,h,max(u,h) + 1}<E,A,EntryState.{max(u,h)}<S,E,table>,View>(
+            { at: EntryState.{max(u,h)}<S,E,table> -> observe(at.heap) },
+            { _: View,ex: Exit.{u}<Nothing,A>,_: View -> valueExit(ok,{ _: Nothing -> True },ex) },before)>
+
+public theorem linkedWorkerPublicValueExitPost<S: Type,E: Type,A: Type u,table: List<PublishedCode.{max(u,h)}<S,E>>,
+    base: LinkedRegistry.{max(u,h)}<S,E,table>,p: Computation.{max(u,h)}<S,E,A>,ok: A -> Prop>(
+    normal: LinkedWorkerNormalExits.{max(u,h)}<S,E,A,table,base,p>,
+    post: LinkedWorkerObservedExit.{max(u,h)}<S,E,A,table,base,p,
+        { ex: Exit.{max(u,h)}<E,A> -> valueExit(ok,{ _: E -> True },ex) }>):
+    LinkedWorkerPublicValueExitPost.{u,h}<S,E,A,table,base,p,ok> by proof {
+    @intro(View) @intro(observe)
+    @exact(linkedWorkerPublicExitPost.{u,h}<S,E,A,table,base,p,View>(observe,
+        { _,ex,_ -> valueExit(ok,{ _: Nothing -> True },ex) },normal,
+        { before,grew,value,after,run -> post(before,grew,True.intro,Exit.ok.{max(u,h)}<E,A>(value),after,run) }))
+}
+
+public type UnrestrictedLinkedWorkerPublicExitPost(S: Type,E: Type,A: Type u,table: List<PublishedCode.{max(u,h)}<S,E>>,
+    base: LinkedRegistry.{max(u,h)}<S,E,table>,p: Computation.{max(u,h)}<S,E,A>) =
+    LinkedWorkerPublicValueExitPost.{u,h}<S,E,A,table,base,p,{ _: A -> True }>
+
+public theorem unrestrictedLinkedWorkerPublicExitPost<S: Type,E: Type,A: Type u,table: List<PublishedCode.{max(u,h)}<S,E>>,
+    base: LinkedRegistry.{max(u,h)}<S,E,table>,p: Computation.{max(u,h)}<S,E,A>>(
+    normal: LinkedWorkerNormalExits.{max(u,h)}<S,E,A,table,base,p>):
+    UnrestrictedLinkedWorkerPublicExitPost.{u,h}<S,E,A,table,base,p> by proof {
+    @intro(View) @intro(observe)
+    @exact(linkedWorkerPublicExitPost.{u,h}<S,E,A,table,base,p,View>(observe,
+        { _,ex,_ -> valueExit({ _: A -> True },{ _: Nothing -> True },ex) },normal,
+        { _,_,_,_,_ -> True.intro }))
+}
+
+// Resume with the reply and intermediate state identified by the actual bind
+// run, using the low relation already justified for those same values.
+public theorem bindPublicCallExitPost<S: Type,K: Type,spec: K -> CodeSpec.{max(u,h)},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type u,R: Type max(u,h),View: Type u,
+    call: Computation.{max(u,h)}<S,E,A>,next: A -> Computation.{max(u,h)}<S,E,R>,before: St>(
+    observe: St -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,post: Exit.{max(u,h)}<E,R> -> St -> Prop,
+    observed: ExitPost.{max(u,h),w}<S,K,spec,E,St,m,A,call,before,publicNormalExit.{u,h,w}<E,A,St,View>(observe,relation,before)>,
+    resume: (reply: A) -> (middle: St) -> relation(observe(before),Exit.ok.{u}<Nothing,A>(reply),observe(middle)) ->
+        ExitPost.{max(u,h),w}<S,K,spec,E,St,m,R,next(reply),middle,post>):
+    ExitPost.{max(u,h),w}<S,K,spec,E,St,m,R,Computation.bind.{max(u,h)}<S,E,A,R>(call,next),before,post> by proof {
+    @exact(bindExitPost.{max(u,h),w}<S,K,spec,E,St,m,A,R,call,next,before,post>(
+        { reply,middle,run -> resume(reply,middle,observed(Exit.ok.{max(u,h)}<E,A>(reply),middle,run)) },
+        { error,after,run -> falseElimProp(post(Exit.failed.{max(u,h)}<E,R>(error),after),
+            observed(Exit.failed.{max(u,h)}<E,A>(error),after,run)) }))
+}

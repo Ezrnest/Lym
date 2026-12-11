@@ -1,0 +1,16 @@
+package examples.prototype.verifiedList
+
+import fixture.reverse.*
+import lym.collections.*
+
+// listReverseAppend and listReverseInvolution are checked in the imported source.
+public fun main(): List<Bool> #total =
+    listReverse(List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>)))
+
+public theorem mainSpec(): main() == List.cons<Bool>(false, List.cons<Bool>(true, List.nil<Bool>)) by proof {
+    @exact(refl)
+}
+
+public theorem roundTrip<A: Type>(xs: List<A>): listReverse(listReverse(xs)) == xs by proof {
+    @exact(listReverseInvolution(xs))
+}

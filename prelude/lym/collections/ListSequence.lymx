@@ -1,0 +1,214 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.bool.boolNot
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public fun <A: Type u> listSize(xs: List<A>): Nat #transparent = when (xs) {
+    case List.nil => Zero
+    case List.cons(head, tail) => Succ(listSize(tail))
+}
+
+public fun <A: Type u> List<A>.isEmpty(): Bool #transparent = when (this) {
+    case List.nil => true
+    case List.cons(head, tail) => false
+}
+
+public fun <A: Type u> listIsNotEmpty(xs: List<A>): Bool #transparent = boolNot(List.isEmpty(xs))
+
+public fun <A: Type u> listTake(xs: List<A>, count: Nat): List<A> #transparent = when (xs) {
+    case List.nil => List.nil<A>
+    case List.cons(head, tail) => when (count) {
+        case Zero => List.nil<A>
+        case Succ(previous) => List.cons<A>(head, listTake(tail, previous))
+    }
+}
+
+public fun <A: Type u> listDrop(xs: List<A>, count: Nat): List<A> #transparent = when (xs) {
+    case List.nil => List.nil<A>
+    case List.cons(head, tail) => when (count) {
+        case Zero => xs
+        case Succ(previous) => listDrop(tail, previous)
+    }
+}
+
+public val <A: Type u> List<A>.size: Size #transparent = Size(listSize(this))
+
+public fun <A: Type u> List<A>.take(count: Size): List<A> = listTake(this, count.toNat)
+
+public fun <A: Type u> List<A>.drop(count: Size): List<A> = listDrop(this, count.toNat)
+
+public theorem listSizeNil<A: Type u>(): listSize(List.nil<A>) == Zero by proof { @exact(refl) }
+
+public theorem listSizeCons<A: Type u>(head: A, tail: List<A>):
+    listSize(List.cons<A>(head, tail)) == Succ(listSize(tail)) by proof { @exact(refl) }
+
+public theorem listTakeZero<A: Type u>(xs: List<A>): listTake(xs, Zero) == List.nil<A> by proof {
+    when (xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) => @exact(refl)
+    }
+}
+
+public theorem listDropZero<A: Type u>(xs: List<A>): listDrop(xs, Zero) == xs by proof {
+    when (xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) => @exact(refl)
+    }
+}
+
+public theorem listTakeDrop<A: Type u>(xs: List<A>):
+    (count: Nat) -> listAppend(listTake(xs, count), listDrop(xs, count)) == xs by proof {
+    @induct(xs) {
+        case List.nil => { @intro(count) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(count) when (count) {
+                case Zero => @exact(refl)
+                case Succ(previous) => { @rewrite(ih(previous)) @exact(refl) }
+            }
+        }
+    }
+}
+
+public theorem listTakeSize<A: Type u>(xs: List<A>): listTake(xs, listSize(xs)) == xs by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => { @rewrite(ih) @exact(refl) }
+    }
+}
+
+public theorem listDropSize<A: Type u>(xs: List<A>): listDrop(xs, listSize(xs)) == List.nil<A> by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => @exact(ih)
+    }
+}
+
+public theorem listSizeAppend<A: Type u>(xs: List<A>, ys: List<A>):
+    listSize(listAppend(xs, ys)) == plus(listSize(xs), listSize(ys)) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => { @rewrite(ih) @exact(refl) }
+    }
+}
+
+public theorem listTakeCons<A: Type u>(head: A, tail: List<A>, count: Nat):
+    listTake(List.cons<A>(head, tail), Succ(count)) == List.cons<A>(head, listTake(tail, count)) by proof { @exact(refl) }
+
+public theorem listDropCons<A: Type u>(head: A, tail: List<A>, count: Nat):
+    listDrop(List.cons<A>(head, tail), Succ(count)) == listDrop(tail, count) by proof { @exact(refl) }
+
+public theorem listIsEmptyNil<A: Type u>(): List.isEmpty(List.nil<A>) == true by proof { @exact(refl) }
+
+public theorem listIsEmptyCons<A: Type u>(head: A, tail: List<A>): List.isEmpty(List.cons<A>(head, tail)) == false by proof { @exact(refl) }
+
+public theorem listIsEmptyIff<A: Type u>(xs: List<A>): Iff<List.isEmpty(xs) == true, xs == List.nil<A>> by proof {
+    when (xs) {
+        case List.nil => @exact(And({ accepted: true == true -> eqRefl(List.nil<A>) }, { same: List.nil<A> == List.nil<A> -> eqRefl(true) }))
+        case List.cons(head, tail) => {
+            @have(forward, false == true -> List.cons<A>(head, tail) == List.nil<A>) { @intro(impossible) when (impossible) {} }
+            @have(backward, List.cons<A>(head, tail) == List.nil<A> -> false == true) { @intro(impossible) when (impossible) {} }
+            @exact(And(forward, backward))
+        }
+    }
+}
+
+public theorem listSizeZeroIff<A: Type u>(units: List<A>):
+    Iff<listSize(units) == Zero, units == List.nil<A>> by proof {
+    when (units) {
+        case List.nil => @exact(And({ zero: Zero == Zero -> eqRefl(List.nil<A>) },
+            { same: List.nil<A> == List.nil<A> -> eqRefl(Zero) }))
+        case List.cons(head, tail) => {
+            @have(forward, Succ(listSize(tail)) == Zero -> List.cons<A>(head, tail) == List.nil<A>) {
+                @intro(impossible) when (impossible) {}
+            }
+            @have(backward, List.cons<A>(head, tail) == List.nil<A> -> Succ(listSize(tail)) == Zero) {
+                @intro(impossible) when (impossible) {}
+            }
+            @exact(And(forward, backward))
+        }
+    }
+}
+
+public theorem listIsNotEmptyIff<A: Type u>(units: List<A>):
+    Iff<listIsNotEmpty(units) == true, Not<units == List.nil<A>>> by proof {
+    when (units) {
+        case List.nil => {
+            @have(forward, false == true -> Not<List.nil<A> == List.nil<A>>) {
+                @intro(impossible) when (impossible) {}
+            }
+            @have(backward, Not<List.nil<A> == List.nil<A>> -> false == true) {
+                @intro(impossible) when (impossible(eqRefl(List.nil<A>))) {}
+            }
+            @exact(And(forward, backward))
+        }
+        case List.cons(head, tail) => {
+            @have(forward, true == true -> Not<List.cons<A>(head, tail) == List.nil<A>>) {
+                @intro(accepted) @intro(impossible) when (impossible) {}
+            }
+            @exact(And(forward, { different: Not<List.cons<A>(head, tail) == List.nil<A>> -> eqRefl(true) }))
+        }
+    }
+}
+
+public theorem listTakeLength<A: Type u>(xs: List<A>):
+    (count: Nat) -> listSize(listTake(xs, count)) == natMinimum(listSize(xs), count) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(count) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(count) when (count) {
+                case Zero => @exact(refl)
+                case Succ(previous) => { @rewrite(ih(previous)) @exact(refl) }
+            }
+        }
+    }
+}
+
+public theorem listDropLength<A: Type u>(xs: List<A>):
+    (count: Nat) -> listSize(listDrop(xs, count)) == minus(listSize(xs), count) by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(count) when (count) {
+                case Zero => @exact(refl)
+                case Succ(previous) => @exact(refl)
+            }
+        }
+        case List.cons(head, tail) with ih => {
+            @intro(count) when (count) {
+                case Zero => @exact(refl)
+                case Succ(previous) => @exact(ih(previous))
+            }
+        }
+    }
+}
+
+public theorem listDropDrop<A: Type u>(xs: List<A>):
+    (first: Nat) -> (second: Nat) -> listDrop(listDrop(xs, first), second) == listDrop(xs, plus(first, second)) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(first) @intro(second) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(first) @intro(second) when (first) {
+                case Zero => @exact(refl)
+                case Succ(previous) => @exact(ih(previous, second))
+            }
+        }
+    }
+}
+
+public theorem listSliceRebuild<A: Type u>(xs: List<A>, start: Nat, end: Nat, ordered: natLe(start, end)):
+    listAppend(listTake(xs, start), listAppend(listTake(listDrop(xs, start), minus(end, start)), listDrop(xs, end))) == xs by proof {
+    @have(dropRemaining, listDrop(listDrop(xs, start), minus(end, start)) == listDrop(xs, end)) {
+        @rewrite(listDropDrop(xs, start, minus(end, start)))
+        @rewrite(natAddMinusCancelLeft(start, end, ordered))
+        @exact(refl)
+    }
+    @rewriteBack(dropRemaining)
+    @rewrite(listTakeDrop(listDrop(xs, start), minus(end, start)))
+    @exact(listTakeDrop(xs, start))
+}

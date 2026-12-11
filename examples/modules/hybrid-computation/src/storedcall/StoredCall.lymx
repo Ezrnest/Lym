@@ -1,0 +1,154 @@
+package storedcall
+
+import lym.program.computation.plainAllocation
+
+import hybridexample.Word
+import hybridexample.copies
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.program.heap.Store
+import lym.program.heap.extendLocation
+
+public type Action(A: Type) = Program<Unit,Nat,A>
+public inductive class Capture(cell: Ref<Unit,Nat>, digit: Nat): Type
+public fun definition(_: Bool): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Capture,{ _ -> Signature.{0}(Nat,{ n: Nat -> Word<n> }) })
+
+public fun worker(normal: Bool, env: Capture, n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Unit,Word<n>>(HeapOp.write<Unit,Nat>(env.cell,env.digit),
+        { _ -> if (normal) Program.done<Unit,Nat,Word<n>>(copies(n,env.digit))
+               else Program.raise<Unit,Nat,Word<n>>(env.digit) })
+
+public fun blank(): RefWorld.{0,0}<Unit> #transparent = RefWorld.{0,0}<Unit>(List.nil<Type>)
+public fun cell(): Ref<Unit,Nat> #transparent = newestRef<Unit,Nat>(blank())
+public ghost fun heap(digit: Nat): Heap.{0}<Unit> #transparent = allocateCell<Unit,Nat>(
+    Heap.{0}<Unit>(blank(),emptyAllocationOrigins.{0}(),Store.empty<Type,{ T: Type -> T }>),digit)
+public ghost fun position(): RefAt<Unit,Nat,addedWorld<Unit,Nat>(blank()),cell()> #transparent =
+    newestPosition<Unit,Nat>(blank())
+
+public fun raisedDigit(): Nat #transparent = 19
+
+public fun table(): Registry<Unit,Bool,definition> #transparent =
+    Registry<Unit,Bool,definition>([ClosureEntry<Bool,definition>(true,Capture(cell(),7)),
+        ClosureEntry<Bool,definition>(false,Capture(cell(),19))])
+
+public ghost fun machine(): Machine<Unit,Bool,definition,Nat,Heap.{0}<Unit>> #transparent =
+    heapMachine<Unit,Bool,definition,Nat>(table(),worker)
+
+public fun callback(id: Nat): Fn<Unit,Nat,{ n: Nat -> Word<n> }> #transparent =
+    Fn<Unit,Nat,{ n: Nat -> Word<n> }>(id)
+
+private fun signature(): Signature.{0} #transparent = Signature.{0}(Nat,{ k: Nat -> Word<k> })
+
+private fun firstEntry(): ValidFn<Unit,Bool,definition,table(),Nat,{ k: Nat -> Word<k> },callback(0)> #transparent =
+    ValidFn<Unit,Bool,definition,table(),Nat,{ k: Nat -> Word<k> },callback(0)>(True.intro,eqRefl(signature()))
+
+private fun secondEntry(): ValidFn<Unit,Bool,definition,table(),Nat,{ k: Nat -> Word<k> },callback(1)> #transparent =
+    ValidFn<Unit,Bool,definition,table(),Nat,{ k: Nat -> Word<k> },callback(1)>(True.intro,eqRefl(signature()))
+
+public fun call(id: Nat, n: Nat): Action<Word<n>> #transparent =
+    Program.invoke<Unit,Nat,Nat,{ k: Nat -> Word<k> }>(callback(id),n)
+
+public fun recover(n: Nat, _: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Nat,Word<n>>(HeapOp.read<Unit,Nat>(cell()),
+        { digit -> Program.done<Unit,Nat,Word<n>>(copies(n,digit)) })
+
+// Both entries have the same dependent signature. Id 0 writes 7 and returns length n.
+public theorem firstCall(n: Nat, before: Heap.{0}<Unit>, at: RefAt<Unit,Nat,before.world,cell()>):
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,call(0,n),before,copies(n,7),putCell<Unit,Nat,before,cell()>(at,7)> by proof {
+    @exact(Runs.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,{ k: Nat -> Word<k> }>(
+        callback(0),n,before,firstEntry(),
+        Exit.ok<Nat,Word<n>>(copies(n,7)),putCell<Unit,Nat,before,cell()>(at,7),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,Word<n>>(
+            HeapOp.write<Unit,Nat>(cell(),7),{ _ -> Program.done<Unit,Nat,Word<n>>(copies(n,7)) },before,
+            Unit.unit,putCell<Unit,Nat,before,cell()>(at,7),Exit.ok<Nat,Word<n>>(copies(n,7)),
+            putCell<Unit,Nat,before,cell()>(at,7),HeapStep.write<Unit,Nat>(before,cell(),at,7),
+            Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>>(copies(n,7),putCell<Unit,Nat,before,cell()>(at,7)))))
+}
+
+// Id 1 writes from its own capture before throwing. Its caller can read the write.
+public theorem secondCallThrows(n: Nat, initial: Nat):
+    Throws<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,call(1,n),heap(initial),raisedDigit(),heap(19)> by proof {
+    @exact(Runs.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,{ k: Nat -> Word<k> }>(
+        callback(1),n,heap(initial),secondEntry(),
+        Exit.failed<Nat,Word<n>>(19),heap(19),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,Word<n>>(
+            HeapOp.write<Unit,Nat>(cell(),19),{ _ -> Program.raise<Unit,Nat,Word<n>>(19) },heap(initial),
+            Unit.unit,heap(19),Exit.failed<Nat,Word<n>>(19),heap(19),
+            HeapStep.write<Unit,Nat>(heap(initial),cell(),position(),19),
+            Runs.raise<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>>(19,heap(19)))))
+}
+
+public theorem handlerReadsPostHeap(n: Nat, initial: Nat):
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,
+        Program.handle<Unit,Nat,Word<n>>(call(1,n),{ err: Nat -> recover(n,err) }),
+        heap(initial),copies(n,19),heap(19)> by proof {
+    @exact(Runs.handleFailed<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>>(
+        call(1,n),{ err: Nat -> recover(n,err) },heap(initial),19,heap(19),Exit.ok<Nat,Word<n>>(copies(n,19)),heap(19),
+        secondCallThrows(n,initial),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,Word<n>>(
+            HeapOp.read<Unit,Nat>(cell()),{ digit -> Program.done<Unit,Nat,Word<n>>(copies(n,digit)) },
+            heap(19),19,heap(19),Exit.ok<Nat,Word<n>>(copies(n,19)),heap(19),
+            HeapStep.read<Unit,Nat>(heap(19),cell(),position()),
+            Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>>(copies(n,19),heap(19)))))
+}
+
+public type Callback = Fn<Unit,Nat,{ k: Nat -> Word<k> }>
+
+public fun readAndCall(slot: Ref<Unit,Callback>, n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Callback,Word<n>>(HeapOp.read<Unit,Callback>(slot),
+        { selected -> Program.invoke<Unit,Nat,Nat,{ k: Nat -> Word<k> }>(selected,n) })
+
+public fun saveAndCall(n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Ref<Unit,Callback>,Word<n>>(plainAllocation<Unit,Callback>(callback(0)),
+        { slot -> readAndCall(slot,n) })
+
+public ghost fun withCallback(initial: Nat): Heap.{0}<Unit> #transparent =
+    allocateCell<Unit,Callback>(heap(initial),callback(0))
+
+// Allocation extends the original world. The closure still writes the captured first cell.
+public theorem allocatedCallbackRuns(n: Nat, initial: Nat):
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,saveAndCall(n),
+        heap(initial),copies(n,7),withCallback(7)> by proof {
+    @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Ref<Unit,Callback>,Word<n>>(
+        plainAllocation<Unit,Callback>(callback(0)),{ r -> readAndCall(r,n) },heap(initial),
+        newestRef<Unit,Callback>(heap(initial).world),withCallback(initial),Exit.ok<Nat,Word<n>>(copies(n,7)),withCallback(7),
+        plainAllocationStep<Unit,Callback>(heap(initial),callback(0)),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Callback,Word<n>>(
+            HeapOp.read<Unit,Callback>(newestRef<Unit,Callback>(heap(initial).world)),
+            { selected -> Program.invoke<Unit,Nat,Nat,{ k: Nat -> Word<k> }>(selected,n) },
+            withCallback(initial),callback(0),withCallback(initial),Exit.ok<Nat,Word<n>>(copies(n,7)),withCallback(7),
+            HeapStep.read<Unit,Callback>(withCallback(initial),newestRef<Unit,Callback>(heap(initial).world),
+                newestPosition<Unit,Callback>(heap(initial).world)),
+            firstCall(n,withCallback(initial),
+                RefAt<Unit,Nat,withCallback(initial).world,cell()>(extendLocation(position().location,Callback))))))
+}
+
+// The result type outside bind packages the index produced inside it.
+public inductive class Batch(length: Nat, data: Word<length>): Type
+
+public fun packCall(n: Nat): Action<Batch> #transparent =
+    Program.bind<Unit,Nat,Word<n>,Batch>(call(0,n),
+        { value -> Program.done<Unit,Nat,Batch>(Batch(n,value)) })
+
+public fun readLength(): Action<Nat> #transparent =
+    Program.perform<Unit,Nat,Nat,Nat>(HeapOp.read<Unit,Nat>(cell()),{ n -> Program.done<Unit,Nat,Nat>(n) })
+
+public fun generateFromHeap(): Action<Batch> #transparent =
+    Program.bind<Unit,Nat,Nat,Batch>(readLength(),packCall)
+
+public theorem readLengthIndexesCall(n: Nat):
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Batch,generateFromHeap(),
+        heap(n),Batch(n,copies(n,7)),heap(7)> by proof {
+    @exact(Runs.bindOk<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,Batch>(
+        readLength(),packCall,heap(n),n,heap(n),Exit.ok<Nat,Batch>(Batch(n,copies(n,7))),heap(7),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,Nat>(
+            HeapOp.read<Unit,Nat>(cell()),{ length -> Program.done<Unit,Nat,Nat>(length) },heap(n),
+            n,heap(n),Exit.ok<Nat,Nat>(n),heap(n),HeapStep.read<Unit,Nat>(heap(n),cell(),position()),
+            Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat>(n,heap(n))),
+        Runs.bindOk<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Batch>(
+            call(0,n),{ value -> Program.done<Unit,Nat,Batch>(Batch(n,value)) },heap(n),copies(n,7),
+            heap(7),Exit.ok<Nat,Batch>(Batch(n,copies(n,7))),heap(7),firstCall(n,heap(n),position()),
+            Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Batch>(Batch(n,copies(n,7)),heap(7)))))
+}

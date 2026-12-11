@@ -1,0 +1,11 @@
+package rankedreply
+
+import lym.core.*
+import rankedcapture.*
+import hybridexample.copies
+
+// Reuse a genuine run at the next index while keeping the original invocation.
+public theorem changedArgument(env: Capture,n: Nat):
+    ReaderReturns<n,client(env,n),initial(),copies(n,digit(env)),after(env)> by proof {
+    @exact(savedReaderReturns(env,Nat.Succ(n)))
+}

@@ -1,0 +1,232 @@
+package lymc.elab
+
+import lymc.core.CoreContext
+import lymc.core.CoreKernelException
+import lymc.core.LName
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.PROP_SORT_LEVEL
+import lymc.core.UncheckedDeclaration
+import lymc.core.bound
+import lymc.core.equivalentTo
+import lymc.core.instantiateArguments
+import lymc.core.prop
+import lymc.core.universeParam
+import lymc.core.weaken
+import lymc.frontend.ast.Ensures
+import lymc.frontend.ast.Expr
+import lymc.frontend.ast.FunDecl
+import lymc.frontend.ast.FunModifier
+import lymc.frontend.ast.ProofStmt
+import lymc.frontend.ast.Requires
+import lymc.frontend.ast.Visibility
+import lymc.signature.NominalFieldName
+import lymc.signature.ParameterField
+import lymc.signature.RuntimeRequirementArgument
+import lymc.signature.RuntimeRequirementFailure
+import lymc.sir.ExceptionAncestry
+import lymc.sir.NominalAllocationOperand
+import lymc.sir.SirFunction
+import lymc.sir.SirValue
+import lymc.sir.SirHeapPhase
+import lymc.sir.NominalFieldOperand
+import lymc.sir.purePostconditionName
+import lymc.sir.runtimeRequirementLiteral
+
+internal fun elaboratePureProgram(
+    declaration: FunDecl,
+    name: LName,
+    terms: LogicTerms,
+    parameters: LogicScope,
+    returnType: LymTerm,
+    kernel: LymKernel,
+    decision: DecisionClaim?,
+    nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand?,
+    exceptionClass: (LName) -> ExceptionAncestry?,
+    nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
+): DeclarationCandidate.Program {
+    val total = when (declaration.modifiers - FunModifier.EXTENSION - FunModifier.OPERATOR) {
+        setOf(FunModifier.TOTAL) -> !declaration.noThrow
+        setOf(FunModifier.PURE, FunModifier.TERMINATING) -> declaration.noThrow
+        else -> false
+    }
+    if (!total ||
+        declaration.reads?.places != null || declaration.modifies?.places != null ||
+        declaration.hasDecreaseClause || declaration.noThrowProof != null ||
+        declaration.noEscape.isNotEmpty() || declaration.throwsTypes != null ||
+        declaration.tacticAnnotation != null || declaration.coercionRoles.isNotEmpty() ||
+        declaration.mutualGroup != null
+    ) {
+        throw LogicDiagnostic(declaration.span, "this program fragment requires a total function without additional annotations")
+    }
+    val postconditions = declaration.contracts.filterIsInstance<Ensures>()
+    if (postconditions.size > 1 || declaration.contracts.any { it !is Requires && it !is Ensures }) {
+        throw LogicDiagnostic(declaration.span, "this program fragment supports preconditions and one success postcondition")
+    }
+    val ensures = postconditions.singleOrNull()
+    val clauses = declaration.contracts.filterIsInstance<Requires>()
+    val plan = planDeclarationHeapObservations(clauses.filter { it.isStatic }.map { it.expr }, parameters,
+        declaration.typeParams.size until parameters.bindings.size, terms, kernel,
+        { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
+    val entry = plan.closeEntryRequirements(terms.bindRequirements(declaration, plan.scope, runtimeFailure = { clause, prefix ->
+        runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)
+    }, entryObservationCount = plan.observations.size), kernel)
+    val bound = entry.requirements
+    val observedFields = entry.observations.map { observation ->
+        ParameterField(observation.parameter, (observation.projection as lymc.sir.SirHeapProjection.Field).field)
+    }
+    val scope = if (observedFields.isEmpty()) bound.scope else bound.scope.copy(entryFieldSlots =
+        observedFields.mapIndexed { index, observed ->
+            (declaration.typeParams.size + observed.parameter to observed.field) to parameters.bindings.size + index
+        }.toMap())
+    val requirements = bound.signatures
+    val result = returnType.weaken(scope.bindings.size - parameters.bindings.size)
+    if (decision != null && declaration.extensionMemberName != null) {
+        throw LogicDiagnostic(decision.span, "@decisionFor requires a top-level total fun")
+    }
+    val body = declaration.body
+    val proofBody = declaration.proofBody
+    val bodySpan = body?.span ?: proofBody?.span ?: throw LogicDiagnostic(declaration.span, "program definition requires a body")
+    val postScope = scope.extend("result", result)
+    val postcondition by lazy {
+        ensures?.let { clause ->
+            try {
+                terms.proposition(clause.expr, postScope).also { kernel.checkTerm(postScope.context, it, prop()) }
+            } catch (e: CoreKernelException) {
+                throw LogicDiagnostic(clause.span, e.message ?: "kernel rejected the postcondition")
+            }
+        }
+    }
+    val checkedReturn: ((LogicScope, PureValue) -> LymTerm)? =
+        ensures?.takeIf { it.proof == null }?.let { clause ->
+            { local, returned ->
+                val goal = checkNotNull(postcondition)
+                    .weaken(local.bindings.size - scope.bindings.size, under = 1)
+                    .instantiateArguments(listOf(returned.term))
+                terms.observeGoal(clause.span, local, goal)
+                terms.implicitEvidence(local, goal)
+                    ?: returned.postconditionProof?.takeIf {
+                        kernel.isDefEq(local.context, kernel.infer(local.context, it), goal)
+                    }
+                    ?: equalityReflexivity(kernel.whnf(local.context, goal), clause.span)
+            }
+        }
+    fun programValue(expression: Expr): PureProgramBody =
+        terms.programDefinition(expression, scope, result, declaration.typeParams.size, name, checkedReturn)
+
+    val checkedBody = try {
+        terms.totalDefinition = TotalDefinition(name, requirements)
+        if (body != null) programValue(body) else {
+            val script = checkNotNull(proofBody)
+            val elimination = script.statements.singleOrNull() as? ProofStmt.When
+            if (elimination != null && elimination.branches.isEmpty()) {
+                programValue(Expr.When(elimination.subject, emptyList(), elimination.span))
+            } else {
+                val sort = kernel.whnf(scope.context, kernel.infer(scope.context, result)) as? LymTerm.Sort
+                if (sort?.level?.equivalentTo(PROP_SORT_LEVEL) != true) {
+                    throw LogicDiagnostic(script.span, "this program fragment supports empty elimination in a data-result proof body")
+                }
+                val term = terms.prove(script, scope, result)
+                PureProgramBody(PureValue(SirValue.Proof(term), term))
+            }
+        }
+    } finally {
+        terms.totalDefinition = null
+    }
+    val value = checkedBody.value
+    try {
+        kernel.checkTerm(scope.context, value.term, result)
+    } catch (e: CoreKernelException) {
+        throw LogicDiagnostic(bodySpan, e.message ?: "returned value does not match the return type")
+    }
+    val success = ensures?.let success@{ clause ->
+        try {
+            val post = checkNotNull(postcondition)
+            checkedBody.postconditionProof?.let { return@success post to it }
+            val goal = post.instantiateArguments(listOf(value.term))
+            if (clause.proof == null) terms.observeGoal(clause.span, scope, goal)
+            val returnedFact = value.postconditionProof
+            val evidence = clause.proof?.let { script ->
+                val evidenceScope = scope.withAlias("result", value.term)
+                terms.prove(script, returnedFact?.let(evidenceScope::withFact) ?: evidenceScope, goal)
+            } ?: returnedFact?.takeIf { kernel.isDefEq(scope.context, kernel.infer(scope.context, it), goal) }
+                ?: equalityReflexivity(kernel.whnf(scope.context, goal), clause.span)
+            post to evidence
+        } catch (e: CoreKernelException) {
+            throw LogicDiagnostic(clause.span, e.message ?: "kernel rejected the postcondition")
+        }
+    }
+    val sir = SirFunction(name, terms.usedUniverses(), scope.bindings.map { it.type }, result, value.sir,
+        declaration.typeParams.size, success?.first, requirements,
+        contextParameters = declaration.contextParameterPositions(),
+        ghostParameters = declaration.ghostParameterPositions() + entry.observations.indices.map { parameters.bindings.size + it },
+        observedFields = observedFields)
+
+    val certificate = success?.let { (postcondition, proof) ->
+        // Keep result bound to the installed computation in the theorem the installer checks.
+        val subject: LymTerm = LymTerm.Const(sir.name, sir.universeParameters.map(::universeParam))
+        val call = sir.parameterTypes.indices.fold(subject) { function, parameterIndex ->
+            LymTerm.App(function, bound(sir.parameterTypes.lastIndex - parameterIndex))
+        }
+        val statement = scope.pi(LymTerm.Let("result", result, call, postcondition))
+        UncheckedDeclaration(purePostconditionName(name), statement, scope.lambda(proof), universeParameters = sir.universeParameters)
+    }
+    val definition = UncheckedDeclaration(name, scope.pi(result), scope.lambda(value.term), universeParameters = sir.universeParameters)
+    return DeclarationCandidate.Program(
+        definition, sir, certificate, ensures?.span ?: declaration.span,
+        declaration.visibility == Visibility.PUBLIC, declaration.transparent, declaration.intrinsic?.id, decision,
+    )
+}
+
+internal fun runtimeRequirementFailure(
+    requirement: Requires,
+    prefix: LogicScope,
+    terms: LogicTerms,
+    kernel: LymKernel,
+    nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand?,
+    exceptionClass: (LName) -> ExceptionAncestry?,
+): RuntimeRequirementFailure {
+    val failure = requirement.error
+    val arguments: List<Expr>
+    val allocation: NominalAllocationOperand
+    if (failure == null) {
+        val owner = LName("lym.core.RuntimeException")
+        if (kernel.environment.lookup(owner) == null) throw LogicPendingDeclaration(owner, requirement.span)
+        allocation = nominalAllocation(prefix.context, LymTerm.Const(owner))
+            ?: throw LogicDiagnostic(requirement.span, "runtime precondition needs the checked RuntimeException constructor")
+        arguments = listOf(Expr.StringLiteral("Failed requirement", requirement.span))
+    } else {
+        val call = failure as? Expr.Call
+        if (call == null || call.using.isNotEmpty() || call.gives != null || call.argumentNames.any { it != null }) {
+            throw LogicDiagnostic(failure.span, "runtime precondition failure needs a positional checked Exception constructor")
+        }
+        allocation = terms.nominalConstructor(call, prefix, nominalAllocation)
+            ?: throw LogicDiagnostic(failure.span, "runtime precondition failure needs a checked Exception constructor")
+        arguments = call.args
+    }
+    if (exceptionClass(allocation.owner) == null || allocation.nominalType != LymTerm.Const(allocation.owner) ||
+        arguments.size != allocation.argumentTypes.size) {
+        throw LogicDiagnostic(failure?.span ?: requirement.span, "runtime precondition failure needs a closed Exception constructor with its full argument list")
+    }
+    val operands = arguments.zip(allocation.argumentTypes) { argument, expected ->
+        val local = (argument as? Expr.Name)?.takeIf { it.resolution == null }?.let { prefix.local(it.value) }
+        val position = local?.let(prefix::localPosition)
+        if (position != null) return@zip RuntimeRequirementArgument.Parameter(position)
+
+        fun unsupported(): Nothing = throw LogicDiagnostic(argument.span,
+            "runtime precondition failure arguments must be parameters or closed runtime literals")
+        val term = when (argument) {
+            is Expr.IntLiteral, is Expr.StringLiteral, is Expr.BoolLiteral, is Expr.UnitLiteral,
+            is Expr.Name, is Expr.Field -> terms.expr(argument, prefix, expected)
+            else -> unsupported()
+        }
+        if (argument is Expr.StringLiteral && kernel.environment.registeredTextType() == null) {
+            kernel.checkTerm(prefix.context, term, expected)
+            return@zip RuntimeRequirementArgument.SourceText(argument.value)
+        }
+        if (runtimeRequirementLiteral(term, kernel.environment) == null) unsupported()
+        kernel.checkTerm(prefix.context, term, expected)
+        RuntimeRequirementArgument.Literal(term)
+    }
+    return RuntimeRequirementFailure(allocation.owner.value, operands)
+}

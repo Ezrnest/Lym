@@ -1,0 +1,79 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+// The first node can have arbitrary initial links (including two empty Options).
+// The second node points back to the first in both directions. Two writes close
+// the cycle, on the original first node, without unfolding references.
+public theorem closeTwoNodes<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,h: Heap.{0}<Unit>,a: Heap.{0}<Unit>,b: Heap.{0}<Unit>,
+    u: Heap.{0}<Unit>,end: Heap.{0}<Unit>,desc: ObjectDescription.{0,0},xo: ObjectValue<desc>,yo: ObjectValue<desc>,
+    x: Ref<Unit,ObjectValue<desc>>,y: Ref<Unit,ObjectValue<desc>>,vx: Nat,vy: Nat,
+    layouts: nativeHeapLayouts(h),native: SeparatedObjectFieldLayout<desc>,
+    yf: InitialLinks<F,B,D,f,desc,yo,x.id,x.id,vy>,datum: registeredObjectFieldLens(yf.data).read(xo.body) == f.value(vx),
+    ax: HeapStep<Unit,Ref<Unit,ObjectValue<desc>>,HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),xo),h,x,a>,
+    ay: HeapStep<Unit,Ref<Unit,ObjectValue<desc>>,HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),yo),a,y,b>,
+    fx: HeapStep<Unit,Unit,HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(y.id)),b,unit,u>,
+    bx: HeapStep<Unit,Unit,HeapOp.writeField<Unit,B>(x.id,f.backward,f.prev(y.id)),u,unit,end>):
+    Ring(Nat,cell(f,end),Row<Nat>(x.id,vx),Row<Nat>(y.id,vy),List.nil<Row<Nat>>) by proof {
+    @exact({
+        val firstNode = allocationEffect(h,a,desc,xo,x,ax)
+        val secondNode = allocationEffect(a,b,desc,yo,y,ay)
+        val xf = registeredObjectFieldLens(yf.next).read(xo.body)
+        val xb = registeredObjectFieldLens(yf.prev).read(xo.body)
+        val xd = transport({ v: D -> held(a,x.id,f.payload,v) },registeredObjectFieldLens(yf.data).read(xo.body),f.value(vx),datum,
+            firstNode.initialized(D,f.payload,yf.data))
+        val yx = transport({ i: Nat -> Not<i == x.id> },listSize(a.world.entries),y.id,
+            eqSym(y.id,listSize(a.world.entries),secondNode.fresh),freshFor<D>(a,x.id,f.payload,f.value(vx),xd))
+        val secondRow = initializedCell<F,B,D>(f,a,b,y.id,desc,yo,secondNode,x.id,x.id,vy,yf)
+        val atB = heapStepLayouts(ay)(native,heapStepLayouts(ax)(native,layouts))
+        val fw = writeAfterHeld<F>(b,u,x.id,f.forward,xf,f.next(y.id),
+            secondNode.frame(F,x.id,f.forward,xf,firstNode.initialized(F,f.forward,yf.next)),atB,fx)
+        val prevAtU = fw.sibling(B,f.backward,{ same -> f.forwardBack(eqSym(f.backward,f.forward,same)) },xb,
+            secondNode.frame(B,x.id,f.backward,xb,firstNode.initialized(B,f.backward,yf.prev)))
+        val bw = writeAfterHeld<B>(u,end,x.id,f.backward,xb,f.prev(y.id),prevAtU,heapStepLayouts(fx)(True.intro,atB),bx)
+        val xdB = secondNode.frame(D,x.id,f.payload,f.value(vx),xd)
+        val xdU = fw.sibling(D,f.payload,f.dataForward,f.value(vx),xdB)
+        val firstRow = CellAt<F,B,D,f,end,x.id,y.id,y.id,vx>(bw.sibling(F,f.forward,f.forwardBack,f.next(y.id),fw.written),
+            bw.written,bw.sibling(D,f.payload,f.dataBack,f.value(vx),xdU))
+        val keptY = otherAfterWrite<F,B,D,F>(f,b,u,x.id,f.forward,f.next(y.id),fw,y.id,x.id,x.id,vy,yx,secondRow)
+        val endY = otherAfterWrite<F,B,D,B>(f,u,end,x.id,f.backward,f.prev(y.id),bw,y.id,x.id,x.id,vy,yx,keptY)
+        val xy: Not<x.id == y.id> = { same -> yx(eqSym(x.id,y.id,same)) }
+        And(And(And(xy,True.intro),And(True.intro,True.intro)),And(firstRow,And(endY,True.intro)))
+    })
+}
+
+public ghost fun <E: Type,A: Type,F: Type,B: Type,D: Type> pairProgram(f: Fields<F,B,D>,desc: ObjectDescription.{0,0},
+    initial: ObjectValue<desc>,next: Nat -> ObjectValue<desc>,wrap: Nat -> Nat -> A): Computation.{0}<Unit,E,A> #transparent =
+    Computation.perform<Unit,E,Ref<Unit,ObjectValue<desc>>,A>(HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),initial),{ x ->
+        Computation.perform<Unit,E,Ref<Unit,ObjectValue<desc>>,A>(HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),next(x.id)),{ y ->
+            Computation.perform<Unit,E,Unit,A>(HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(y.id)),{ _ ->
+                Computation.perform<Unit,E,Unit,A>(HeapOp.writeField<Unit,B>(x.id,f.backward,f.prev(y.id)),{ _ ->
+                    Computation.done<Unit,E,A>(wrap(x.id)(y.id)) }) }) }) })
+
+private theorem seedUnit(r: Unit): r == unit by proof {
+    when (r) { case Unit.unit => @exact(eqRefl(unit)) }
+}
+
+public theorem buildPairCases<E: Type,A: Type,F: Type,B: Type,D: Type>(f: Fields<F,B,D>,desc: ObjectDescription.{0,0},
+    initial: ObjectValue<desc>,next: Nat -> ObjectValue<desc>,wrap: Nat -> Nat -> A,left: Nat,right: Nat,h: Heap.{0}<Unit>,
+    layouts: nativeHeapLayouts(h),native: SeparatedObjectFieldLayout<desc>,
+    init: (id: Nat) -> InitialLinks<F,B,D,f,desc,next(id),id,id,right>,
+    datum: (id: Nat) -> registeredObjectFieldLens(init(id).data).read(initial.body) == f.value(left)):
+    finiteHeapCases(pairProgram<E,A,F,B,D>(f,desc,initial,next,wrap),
+        { reply: A,end: Heap.{0}<Unit> -> Exists<Nat,{ i: Nat -> Exists<Nat,{ j: Nat -> And<reply == wrap(i)(j),
+            Ring(Nat,cell<F,B,D>(f,end),Row<Nat>(i,left),Row<Nat>(j,right),List.nil<Row<Nat>>)> }> }> },
+        { _: E,_: Heap.{0}<Unit> -> False },h) by proof {
+    @exact(And(True.intro,{ x,a,ax -> And(True.intro,{ y,b,ay -> And(True.intro,{ one,u,fw -> And(True.intro,{ two,end,bw ->
+        val forward = transport({ r: Unit -> HeapStep<Unit,Unit,HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(y.id)),b,r,u> },one,unit,seedUnit(one),fw)
+        val backward = transport({ r: Unit -> HeapStep<Unit,Unit,HeapOp.writeField<Unit,B>(x.id,f.backward,f.prev(y.id)),u,r,end> },two,unit,seedUnit(two),bw)
+        val ring = closeTwoNodes<F,B,D>(f,h,a,b,u,end,desc,initial,next(x.id),x,y,left,right,layouts,native,init(x.id),datum(x.id),ax,ay,forward,backward)
+        Exists(x.id,Exists(y.id,And(eqRefl(wrap(x.id)(y.id)),ring)))
+    }) }) }) }))
+}

@@ -1,0 +1,6 @@
+package lym.core
+
+public inductive class Nat: Type {
+    case Zero: Nat
+    case Succ(pred: Nat): Nat
+}

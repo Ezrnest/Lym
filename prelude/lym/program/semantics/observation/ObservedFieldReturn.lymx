@@ -1,0 +1,108 @@
+package lym.program.semantics.observation
+
+import lym.program.semantics.*
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.ObjectDescription
+import lym.program.heap.nominalFieldView
+import lym.program.heap.SeparatedObjectFieldLayout
+
+universe h
+
+// A caller can resume with these native values and use the worker's context
+// for further frame proofs. C and Shape belong to the proof of that worker.
+public inductive class FieldReturnData<S: Type,A: Type h,P: Type h,r: Nat,key: ObjectFieldKey,C: Type (h + 1),Shape: Prop,
+    descriptor: ObjectDescription.{h,h}>(
+    value: A,heap: Heap.{h}<S>,position: NominalFieldAt<S,heap,r,nominalFieldView<P>(key),key>,
+    observed: P,context: C,evidence: Shape,sameDescriptor: position.actual == descriptor): Type (h + 1)
+
+// Both the return and the read refer to the heap at the end of the actual call.
+public inductive class ObservedFieldReturn<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,table: Registry<S,K,spec>,afterTable: Registry<S,K,spec>,
+    A: Type h,call: Computation<S,E,A>,P: Type h,r: Nat,key: ObjectFieldKey,heap: Heap.{h}<S>,
+    before: NominalFieldAt<S,heap,r,nominalFieldView<P>(key),key>,C: Type (h + 1),Shape: Prop,
+    out: FieldReturnData<S,A,P,r,key,C,Shape,before.actual>>(
+    returned: Returns<S,K,spec,E,LiveState<S,K,spec>,liveMachine.{h}<S,K,spec,E>(sites,bodies,allowed),A,
+        call,LiveState<S,K,spec>(table,heap),out.value,LiveState<S,K,spec>(afterTable,out.heap)>,
+    inspected: HeapStep<S,P,HeapOp.readField<S,P>(r,key),out.heap,out.observed,out.heap>): Prop
+
+public ghost fun <E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,change: P -> P,k: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (i: Nat) -> Q -> R(i) -> R(Nat.Succ(i))>
+    projectedFieldReturnData(saved: Q,n: Nat,at: FieldRecursionContext<P,Q,r,w,k>,
+    shape: ProjectedRecursion<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>):
+    FieldReturnData<Unit,R(n),P,r,w,FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursion<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>,at.writer.actual> #transparent = {
+    val end = afterProjectedCalls<P,Q,r,w,k>(change,n,at)
+    val old = readNominalField(at.writer)
+    return FieldReturnData<Unit,R(n),P,r,w,FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursion<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>,at.writer.actual>(
+        projectedResult<R,P,Q>(change,empty,extend,saved,n,old),end.heap,end.writer,changedAfterCalls<P>(change,n,old),at,shape,
+        fieldResultActual<P,Q,r,w,k>(change,n)(at))
+}
+
+public theorem observeProjectedReturn<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,change: P -> P,k: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (i: Nat) -> Q -> R(i) -> R(Nat.Succ(i))>(
+    law: ProjectedRecursionLaw<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>,
+    K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,table: Registry<Unit,K,spec>,
+    f: Fn.{0,h,h}<Unit,Nat,R>,valid: ValidFn<Unit,K,spec,table,Nat,R,f>,
+    selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
+    saved: Q,holds: (i: Nat) -> handles(i,saved) == f,n: Nat,b: Heap.{h}<Unit>,
+    writer: NominalFieldAt<Unit,b,r,nominalFieldView<P>(w),w>,reader: NominalFieldAt<Unit,b,r,nominalFieldView<Q>(k),k>,
+    facts: And<ProjectedRecursion<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>,SeparatedObjectFieldLayout<writer.actual>>,
+    was: readNominalField(reader) == saved):
+    ObservedFieldReturn<Unit,K,spec,E,sites,bodies,allowed,table,table,R(n),Computation.invoke.{h}<Unit,E,Nat,R>(f,n),P,r,w,b,writer,
+        FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursion<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>,
+        projectedFieldReturnData<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>(saved,n,FieldRecursionContext<P,Q,r,w,k>(b,writer,reader,facts.right),facts.left)> by proof {
+    @exact({
+        val at = FieldRecursionContext<P,Q,r,w,k>(b,writer,reader,facts.right)
+        val out = projectedFieldReturnData<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>(saved,n,at,facts.left)
+        val run = law(K,spec,sites,bodies,allowed,table,f,valid,selected,saved,holds,n,at,was)
+        ObservedFieldReturn<Unit,K,spec,E,sites,bodies,allowed,table,table,R(n),Computation.invoke.{h}<Unit,E,Nat,R>(f,n),P,r,w,b,writer,
+            FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursion<E,R,worker,P,Q,r,w,change,k,handles,empty,extend>,out>(
+            run.left,projectedWriterRead<P,Q,r,w,k>(change,n)(at))
+    })
+}
+
+public ghost fun <E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,change: P -> P,k: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (i: Nat) -> Q -> R(i) -> R(Nat.Succ(i)),descriptor: ObjectDescription.{h,h}>
+    projectedFieldReturnDataAt(saved: Q,n: Nat,at: FieldRecursionContext<P,Q,r,w,k>,
+    shape: ProjectedRecursionAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>):
+    FieldReturnData<Unit,R(n),P,r,w,FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursionAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>,at.writer.actual> #transparent = {
+    val end = afterProjectedCalls<P,Q,r,w,k>(change,n,at)
+    val old = readNominalField(at.writer)
+    return FieldReturnData<Unit,R(n),P,r,w,FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursionAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>,at.writer.actual>(
+        projectedResult<R,P,Q>(change,empty,extend,saved,n,old),end.heap,end.writer,changedAfterCalls<P>(change,n,old),at,shape,
+        fieldResultActual<P,Q,r,w,k>(change,n)(at))
+}
+
+public theorem observeProjectedReturnAt<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,change: P -> P,k: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (i: Nat) -> Q -> R(i) -> R(Nat.Succ(i)),descriptor: ObjectDescription.{h,h}>(
+    law: ProjectedRecursionLawAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>,
+    K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,table: Registry<Unit,K,spec>,
+    f: Fn.{0,h,h}<Unit,Nat,R>,valid: ValidFn<Unit,K,spec,table,Nat,R,f>,
+    selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
+    saved: Q,holds: (i: Nat) -> handles(i,saved) == f,n: Nat,b: Heap.{h}<Unit>,
+    writer: NominalFieldAt<Unit,b,r,nominalFieldView<P>(w),w>,reader: NominalFieldAt<Unit,b,r,nominalFieldView<Q>(k),k>,
+    facts: And<ProjectedRecursionAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>,SeparatedObjectFieldLayout<writer.actual>>,
+    registered: writer.actual == descriptor,was: readNominalField(reader) == saved):
+    ObservedFieldReturn<Unit,K,spec,E,sites,bodies,allowed,table,table,R(n),Computation.invoke.{h}<Unit,E,Nat,R>(f,n),P,r,w,b,writer,
+        FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursionAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>,
+        projectedFieldReturnDataAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>(saved,n,FieldRecursionContext<P,Q,r,w,k>(b,writer,reader,facts.right),facts.left)> by proof {
+    @exact({
+        val at = FieldRecursionContext<P,Q,r,w,k>(b,writer,reader,facts.right)
+        val out = projectedFieldReturnDataAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>(saved,n,at,facts.left)
+        val run = law(K,spec,sites,bodies,allowed,table,f,valid,selected,saved,holds,n,at,registered,was)
+        ObservedFieldReturn<Unit,K,spec,E,sites,bodies,allowed,table,table,R(n),Computation.invoke.{h}<Unit,E,Nat,R>(f,n),P,r,w,b,writer,
+            FieldRecursionContext<P,Q,r,w,k>,ProjectedRecursionAt<E,R,worker,P,Q,r,w,change,k,handles,empty,extend,descriptor>,out>(
+            run.left,projectedWriterRead<P,Q,r,w,k>(change,n)(at))
+    })
+}

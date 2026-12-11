@@ -1,0 +1,8 @@
+package lym.program.control
+
+universe u, v
+
+public inductive class LoopStep<Next: Sort u, Exit: Sort v> : Sort max(1, max(u, v)) {
+    case next(state: Next) : LoopStep<Next, Exit>
+    case exit(value: Exit) : LoopStep<Next, Exit>
+}

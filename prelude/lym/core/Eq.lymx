@@ -1,0 +1,7 @@
+package lym.core
+
+universe u
+
+public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+    case refl(value: A): Eq<A, value, value>
+}

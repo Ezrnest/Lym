@@ -1,0 +1,12 @@
+package unissuedhandle
+
+import lym.core.*
+import lym.program.semantics.*
+import cycle.*
+
+// Replaying the issued handle's validity against the predecessor registry
+// would authorize an internal call before its capture was installed.
+private theorem premature(count: Nat,spare: Nat,n: Nat):
+    enabled(factoryMachine(),invoke(callback(1),n),LiveState<Unit,Bool,definition>(initialTable(),heap(count,spare,callback(0)))) by proof {
+    @exact(issuedHandleEnabled(count,spare,n))
+}

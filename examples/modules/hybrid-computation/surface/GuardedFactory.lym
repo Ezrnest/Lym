@@ -1,0 +1,18 @@
+package guarded
+
+import lym.core.*
+
+public type Read = fun(n: Nat): Nat #nothrow
+
+private fun atEleven(x: Nat): Nat #total #requires static { x == 11 } = x
+
+public fun make(seed: Nat): Read #nothrow #requires static (ok : seed == 11) {
+    return { n: Nat -> atEleven(seed) using (ok) }
+}
+
+public fun use(seed: Nat): Nat #nothrow #requires static (admitted : seed == 11) {
+    val reader = make(seed) using (admitted)
+    return reader(3)
+}
+
+public fun main(): Nat #nothrow = use(11)

@@ -1,0 +1,22 @@
+package lym.program.iteration
+
+import lym.core.*
+
+universe r, u, v, w
+
+public inductive class TraversalPositions<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w,
+    successor: C -> C -> Prop>(
+    initial: C,
+    model: C -> spec.state,
+    initialModel: model(initial) == spec.initial
+): Type max(v, w)
+
+public class EffectTraversalView<R: Type r, A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w,
+    successor: C -> C -> Prop>(
+    val receiver: R,
+    val positions: TraversalPositions.{u, v, w}<A, spec, C, successor>
+)
+
+public fun <R: Type r, A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, successor: C -> C -> Prop>
+    EffectTraversalView.{r, u, v, w}<R, A, spec, C, successor>.traversal():
+    EffectTraversalView.{r, u, v, w}<R, A, spec, C, successor> #transparent = this

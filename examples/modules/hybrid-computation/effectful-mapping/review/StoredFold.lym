@@ -1,0 +1,97 @@
+package storedfold
+
+import lym.core.*
+import lym.collections.*
+import lym.collections.array.*
+import lym.math.nat.*
+import lym.program.loop.*
+import lym.math.nat.order.*
+import summed.*
+import effectsum.Log
+import effectsum.Holder
+import effectsum.Effect
+import effectsum.maker
+
+public fun sumMapped(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapper, log: Log, box: Holder<map>): Nat
+    #terminating #nothrow #reads {acc.sum,acc.count,log.calls,box.action,values[0 ..< n]} #modifies {acc.sum,acc.count,log.last,log.calls,box.action}
+    #ensures { ScanTotal(n,old(values.snapshot()),map,old(acc.sum),result) }
+    #ensures { CountTotal(n,old(acc.count),acc.count) }
+    #ensures { acc.spare == old(acc.spare) } {
+    val published: Effect(map) = maker(map)
+    box.action = published
+    ghost val input = values.snapshot()
+    val initialSum = acc.sum
+    var subtotal = RunningSum<map>(initialSum,0,initialSum,[],eqRefl(initialSum),eqRefl(Nat.Zero))
+    ghost val firstSpare = acc.spare
+    val initialCount = acc.count
+    var remaining: Nat = n.toNat
+    check { natLe(remaining,n.toNat) } by proof { @exact(natLeReflexive(remaining)) }
+    check { plus(remaining,subtotal.processed) == n.toNat } by proof { @exact(plusZeroRight(n.toNat)) }
+    check { initialCount == plus(initialCount,subtotal.processed) } by proof {
+        @exact(eqSym(plus(initialCount,subtotal.processed),initialCount,plusZeroRight(initialCount)))
+    }
+    check { subtotal.initial == initialSum } by proof { @exact(refl) }
+    check { ReadsSnapshot<n,input,remaining,subtotal.samples> } by proof { @exact(ReadsSnapshot.start<n,input>) }
+    while (true)
+        #invariant { box.action == published }
+        #invariant { values.snapshot() == input }
+        #invariant { ReadsSnapshot<n,input,remaining,subtotal.samples> }
+        #invariant { subtotal.initial == initialSum }
+        #invariant { acc.spare == firstSpare }
+        #invariant { acc.sum == subtotal.value }
+        #invariant { acc.count == plus(initialCount,subtotal.processed) }
+        #invariant { natLe(remaining,n.toNat) }
+        #invariant { plus(remaining,subtotal.processed) == n.toNat }
+        #decreases { remaining } {
+        ghost val before = remaining
+        when (remaining) {
+            case Zero => {
+                check(count) { subtotal.processed == n.toNat } by proof { @assumption() }
+                check(first) { subtotal.initial == initialSum } by proof { @assumption() }
+                check { subtotal.value == plus(initialSum,historySum(map,0,subtotal.samples)) } by proof {
+                    @rewriteBack(first)
+                    @exact(eqTrans(subtotal.value,historySum(map,subtotal.initial,subtotal.samples),
+                        plus(subtotal.initial,historySum(map,0,subtotal.samples)),subtotal.agrees,
+                        sumFromEntry(map,subtotal.initial,subtotal.samples)))
+                }
+                check { listSize(subtotal.samples) == n.toNat } by proof {
+                    @exact(eqTrans(listSize(subtotal.samples),subtotal.processed,n.toNat,subtotal.counted,count))
+                }
+                check(fromInput) { ReadsSnapshot<n,input,Nat.Zero,subtotal.samples> } by proof { @assumption() }
+                check { subtotal.value == plus(initialSum,mappedRest(n,input,map,n.toNat)(0,natLeReflexive(n.toNat))) } by proof {
+                    @rewriteBack(first)
+                    @exact(snapshotTotal<n,input,map>(subtotal,fromInput))
+                }
+                break
+            }
+            case Succ(previous) => {
+                check(valid) { Lt<previous,n.toNat> } by proof { @assumption() }
+                val i: Index<n> = Index<n>(Size(previous),valid)
+                val x = values.getIndexed(i)
+                check(observed) { x == input.getIndexed(i) } by proof { @assumption() }
+                ghost val oldSamples = subtotal.samples
+                check(seen) { ReadsSnapshot<n,input,Nat.Succ(previous),oldSamples> } by proof { @assumption() }
+                val callback = box.action
+                val y = callback(log,x)
+                check(mapped) { y == map(x) } by proof { @assumption() }
+                ghost val priorProcessed = subtotal.processed
+                check(prior) { plus(Nat.Succ(previous),priorProcessed) == n.toNat } by proof { @assumption() }
+                subtotal = addSample<map>(subtotal,x,y,mapped)
+                check { ReadsSnapshot<n,input,previous,subtotal.samples> } by proof {
+                    @exact(ReadsSnapshot.read<n,input,previous,oldSamples>(valid,x,observed,seen))
+                }
+                acc.sum = subtotal.value
+                acc.count = plus(initialCount,subtotal.processed)
+                remaining = previous
+                check { plus(remaining,subtotal.processed) == n.toNat } by proof {
+                    @exact(eqTrans(plus(previous,Nat.Succ(priorProcessed)),plus(Nat.Succ(previous),priorProcessed),
+                        n.toNat,plusSuccRight(previous,priorProcessed),prior))
+                }
+                check { natLe(remaining,n.toNat) } by proof { @exact(natLeOfSucc(previous,n.toNat,valid)) }
+                check { Lt<remaining,before> } by proof { @exact(ltSucc(previous)) }
+                continue
+            }
+        }
+    }
+    return acc.sum
+}

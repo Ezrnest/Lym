@@ -1,0 +1,259 @@
+package lym.program.semantics
+
+import lym.program.computation.ClosureHandle
+import lym.program.computation.closureCall
+import lym.program.computation.observeClosureInvocation
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.identity.Fn
+import lym.core.*
+import lym.logic.Exists
+
+universe h, w, u, v
+
+public theorem mapCompletionPost<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,code,E,St>,T: Type h>(
+    action: Program<S,E,T>,before: St,previous: Exit<E,T> -> St -> Prop,requested: Exit<E,T> -> St -> Prop,
+    known: CompletionPost(S,K,code,E,St,m,T,action,before,previous),
+    convert: (outcome: Exit<E,T>) -> (after: St) -> previous(outcome,after) -> requested(outcome,after)):
+    CompletionPost(S,K,code,E,St,m,T,action,before,requested) by proof {
+    @destruct(known,Exists(completed,holds))
+    @exact(Exists(completed,convert(completed.outcome,completed.after,holds)))
+}
+
+public theorem observeCompletedExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,program: Program<S,E,A>,before: St,post: Exit<E,A> -> St -> Prop>(
+    completed: HasCompletion(S,K,spec,E,St,m,A,program,before),
+    observe: ExitPost(S,K,spec,E,St,m,A,program,before,post)):
+    CompletionPost(S,K,spec,E,St,m,A,program,before,post) by proof {
+    @destruct(completed,Exists(actual,ready))
+    @exact(Exists(actual,observe(actual.outcome,actual.after,actual.evidence)))
+}
+
+public theorem doneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(value: A,state: St,holds: post(Exit.ok<E,A>(value),state)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.done<S,E,A>(value),state,post) by proof {
+    @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.done<S,E,A>(value),state>(
+        Exit.ok<E,A>(value),state,Runs.done<S,K,spec,E,St,m,A>(value,state)),holds))
+}
+
+public theorem raisedCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(error: E,state: St,holds: post(Exit.failed<E,A>(error),state)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.raise<S,E,A>(error),state,post) by proof {
+    @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.raise<S,E,A>(error),state>(
+        Exit.failed<E,A>(error),state,Runs.raise<S,K,spec,E,St,m,A>(error,state)),holds))
+}
+
+// The request has an actual response from the current machine. Keep that
+// response and its post-state when certifying the original continuation.
+public theorem performCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop>(
+    op: HeapOp<S,X>,next: X -> Program<S,E,A>,before: St,reply: X,middle: St,
+    step: m.atomic(X,op,before,reply,middle),rest: CompletionPost(S,K,spec,E,St,m,A,next(reply),middle,post)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.perform<S,E,X,A>(op,next),before,post) by proof {
+    @destruct(rest,Exists(run,holds))
+    @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.perform<S,E,X,A>(op,next),before>(run.outcome,run.after,
+        Runs.perform<S,K,spec,E,St,m,X,A>(op,next,before,reply,middle,run.outcome,run.after,step,run.evidence)),holds))
+}
+
+public theorem invocationCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    callee: Fn<S,X,B>,arg: X,before: St,valid: ValidFn<S,K,spec,m.registry(before),X,B,callee>,
+    post: Exit<E,B(arg)> -> St -> Prop,
+    finished: CompletionPost(S,K,spec,E,St,m,B(arg),
+        resolveBody<S,K,spec,{ A: Type h -> Program<S,E,A> },X,B>(m.registry(before),callee,m.bodies,valid,arg),before,post)):
+    CompletionPost(S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),before,post) by proof {
+    @destruct(finished,Exists(run,holds))
+    @exact(Exists(Completed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),before>(run.outcome,run.after,
+        Runs.invoke<S,K,spec,E,St,m,X,B>(callee,arg,before,valid,run.outcome,run.after,run.evidence)),holds))
+}
+
+public theorem closureCallCompletion<E: Type,K: Type,spec: K -> CodeSpec.{max(max(u,v),h)},St: Type w,
+    m: Machine<Unit,K,spec,E,St>,X: Type u,B: X -> Type v>(
+    handle: ClosureHandle.{u,v}<X,B,E>,arg: X,before: St,post: Exit.{max(max(u,v),h)}<E,B(arg)> -> St -> Prop,
+    worker: (fn: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<Unit,X,B>) ->
+        closureCall.{h,u,v}<E,X,B>(handle,arg) == Program.invoke.{max(max(u,v),h)}<Unit,E,X,B>(fn,arg) ->
+        Exists<ValidFn.{max(max(u,v),h),0,0}<Unit,K,spec,m.registry(before),X,B,fn>,
+            { valid: ValidFn.{max(max(u,v),h),0,0}<Unit,K,spec,m.registry(before),X,B,fn> ->
+            CompletionPost(Unit,K,spec,E,St,m,B(arg),
+                resolveBody<Unit,K,spec,{ A: Type max(max(u,v),h) -> Program.{max(max(u,v),h)}<Unit,E,A> },X,B>(
+                    m.registry(before),fn,m.bodies,valid,arg),before,post) }>):
+    CompletionPost(Unit,K,spec,E,St,m,B(arg),closureCall.{h,u,v}<E,X,B>(handle,arg),before,post) by proof {
+    @exact(observeClosureInvocation.{h,u,v}<E,X,B,
+        CompletionPost(Unit,K,spec,E,St,m,B(arg),closureCall.{h,u,v}<E,X,B>(handle,arg),before,post)>(handle,arg)({ fn,same ->
+        when (worker(fn,same)) {
+            case Exists(valid,finished) => {
+                val invoke = Program.invoke.{max(max(u,v),h)}<Unit,E,X,B>(fn,arg)
+                val call = closureCall.{h,u,v}<E,X,B>(handle,arg)
+                transport({ p: Program.{max(max(u,v),h)}<Unit,E,B(arg)> -> CompletionPost(Unit,K,spec,E,St,m,B(arg),p,before,post) },
+                    invoke,call,eqSym(call,invoke,same),invocationCompletion(m = m,callee = fn,arg = arg,before = before,
+                        valid = valid,post = post,finished = finished))
+            }
+        }
+    }))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h> bindCompletionPost(next: X -> Program<S,E,A>,
+    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
+    case Exit.ok(value) => CompletionPost(S,K,spec,E,St,m,A,next(value),state,post)
+    case Exit.failed(error) => post(Exit.failed<E,A>(error),state)
+}
+
+private theorem bindFromExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Program<S,E,X>,next: X -> Program<S,E,A>,before: St,middle: St>(outcome: Exit<E,X>):
+    Runs<S,K,spec,E,St,m,X,first,before,outcome,middle> -> bindCompletionPost<S,K,spec,E,St,m,X,A>(next,post,outcome,middle) ->
+    CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,post) by proof {
+    when (outcome) {
+        case Exit.ok(value) => {
+            @intro(left) @intro(completed)
+            @destruct(completed,Exists(rest,holds))
+            @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before>(rest.outcome,rest.after,
+                Runs.bindOk<S,K,spec,E,St,m,X,A>(first,next,before,value,middle,rest.outcome,rest.after,left,rest.evidence)),holds))
+        }
+        case Exit.failed(error) => {
+            @intro(left) @intro(holds)
+            @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before>(Exit.failed<E,A>(error),middle,
+                Runs.bindFailed<S,K,spec,E,St,m,X,A>(first,next,before,error,middle,left)),holds))
+        }
+    }
+}
+
+public theorem continueBindCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Program<S,E,X>,next: X -> Program<S,E,A>,before: St>(
+    completed: CompletionPost(S,K,spec,E,St,m,X,first,before,bindCompletionPost<S,K,spec,E,St,m,X,A>(next,post))):
+    CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,post) by proof {
+    @destruct(completed,Exists(left,needed))
+    @exact(bindFromExit(m = m,post = post,first = first,next = next,before = before,middle = left.after,
+        outcome = left.outcome)(left.evidence,needed))
+}
+
+public theorem bindDoneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop>(
+    value: X,next: X -> Program<S,E,A>,before: St,
+    tail: CompletionPost(S,K,spec,E,St,m,A,next(value),before,post)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(Program.done<S,E,X>(value),next),before,post) by proof {
+    @exact(bindFromExit(m = m,post = post,first = Program.done<S,E,X>(value),next = next,before = before,
+        middle = before,outcome = Exit.ok<E,X>(value))(Runs.done<S,K,spec,E,St,m,X>(value,before),tail))
+}
+
+public theorem bindObservedDoneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type,A: Type h,post: Exit<E,A> -> St -> Prop>(
+    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X) -> predicate(observed) -> Program<S,E,A>,before: St,
+    tail: CompletionPost(S,K,spec,E,St,m,A,next(value,witness),before,post)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,Subtype<X,predicate>,A>(
+        Program.done<S,E,Subtype<X,predicate>>(Subtype<X,predicate>(value,witness)),
+        { packet -> next(packet.value,packet.property) }),before,post) by proof {
+    @exact(bindDoneCompletion(m = m,post = post,value = Subtype<X,predicate>(value,witness),
+        next = { packet: Subtype<X,predicate> -> next(packet.value,packet.property) },before = before,tail = tail))
+}
+
+private theorem bindBranches<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,next: X -> Program<S,E,A>,
+    known: Exit<E,X> -> St -> Prop,post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St>(
+    continues: (value: X) -> (after: St) -> known(Exit.ok<E,X>(value),after) -> CompletionPost(S,K,spec,E,St,m,A,next(value),after,post),
+    fails: (error: E) -> (after: St) -> known(Exit.failed<E,X>(error),after) -> post(Exit.failed<E,A>(error),after)):
+    known(outcome,state) -> bindCompletionPost<S,K,spec,E,St,m,X,A>(next,post,outcome,state) by proof {
+    when (outcome) {
+        case Exit.ok(value) => { @intro(holds) @exact(continues(value,state,holds)) }
+        case Exit.failed(error) => { @intro(holds) @exact(fails(error,state,holds)) }
+    }
+}
+
+public theorem bindCompletionWithPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,known: Exit<E,X> -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    first: Program<S,E,X>,next: X -> Program<S,E,A>,before: St>(
+    completed: CompletionPost(S,K,spec,E,St,m,X,first,before,known),
+    continues: (reply: X) -> (after: St) -> known(Exit.ok<E,X>(reply),after) -> CompletionPost(S,K,spec,E,St,m,A,next(reply),after,post),
+    fails: (error: E) -> (after: St) -> known(Exit.failed<E,X>(error),after) -> post(Exit.failed<E,A>(error),after)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,post) by proof {
+    @destruct(completed,Exists(left,holds))
+    @exact(bindFromExit(m = m,post = post,first = first,next = next,before = before,middle = left.after,
+        outcome = left.outcome)(left.evidence,bindBranches(m = m,next = next,known = known,post = post,outcome = left.outcome,
+            state = left.after,continues = continues,fails = fails)(holds)))
+}
+
+public theorem bindCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Program<S,E,X>,next: X -> Program<S,E,A>,before: St>(
+    completed: CompletionPost(S,K,spec,E,St,m,X,first,before,{ _: Exit<E,X>, _: St -> True }),
+    continues: (reply: X) -> (state: St) -> CompletionPost(S,K,spec,E,St,m,A,next(reply),state,post),
+    fails: (error: E) -> (after: St) -> post(Exit.failed<E,A>(error),after)):
+    CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,post) by proof {
+    @exact(bindCompletionWithPost(m = m,known = { _,_ -> True },post = post,first = first,next = next,before = before,
+        completed = completed,continues = { reply,state,_ -> continues(reply,state) },fails = { error,after,_ -> fails(error,after) }))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h> handlerCompletionPost(handler: E -> Program<S,E,A>,
+    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
+    case Exit.ok(value) => post(Exit.ok<E,A>(value),state)
+    case Exit.failed(error) => CompletionPost(S,K,spec,E,St,m,A,handler(error),state,post)
+}
+
+private theorem handleFromExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Program<S,E,A>,handler: E -> Program<S,E,A>,before: St,middle: St>(outcome: Exit<E,A>):
+    Runs<S,K,spec,E,St,m,A,first,before,outcome,middle> -> handlerCompletionPost<S,K,spec,E,St,m,A>(handler,post,outcome,middle) ->
+    CompletionPost(S,K,spec,E,St,m,A,Program.handle<S,E,A>(first,handler),before,post) by proof {
+    when (outcome) {
+        case Exit.ok(value) => {
+            @intro(left) @intro(holds)
+            @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.handle<S,E,A>(first,handler),before>(Exit.ok<E,A>(value),middle,
+                Runs.handleOk<S,K,spec,E,St,m,A>(first,handler,before,value,middle,left)),holds))
+        }
+        case Exit.failed(error) => {
+            @intro(left) @intro(completed)
+            @destruct(completed,Exists(rest,holds))
+            @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.handle<S,E,A>(first,handler),before>(rest.outcome,rest.after,
+                Runs.handleFailed<S,K,spec,E,St,m,A>(first,handler,before,error,middle,rest.outcome,rest.after,left,rest.evidence)),holds))
+        }
+    }
+}
+
+public theorem continueHandlerCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop,
+    first: Program<S,E,A>,handler: E -> Program<S,E,A>,before: St>(
+    completed: CompletionPost(S,K,spec,E,St,m,A,first,before,handlerCompletionPost<S,K,spec,E,St,m,A>(handler,post))):
+    CompletionPost(S,K,spec,E,St,m,A,Program.handle<S,E,A>(first,handler),before,post) by proof {
+    @destruct(completed,Exists(left,needed))
+    @exact(handleFromExit(m = m,post = post,first = first,handler = handler,before = before,middle = left.after,
+        outcome = left.outcome)(left.evidence,needed))
+}
+
+private fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w, m: Machine<S,K,spec,E,St>,
+    A: Type h, program: Program<S,E,A>, initial: St> observed(outcome: Exit<E,A>, after: St,
+    evidence: Runs<S,K,spec,E,St,m,A,program,initial,outcome,after>):
+    Option<Completed<S,K,spec,E,St,m,A,program,initial>> #transparent =
+    Option.some<Completed<S,K,spec,E,St,m,A,program,initial>>(
+        Completed<S,K,spec,E,St,m,A,program,initial>(outcome,after,evidence))
+
+// This finite evaluator handles exactly terminal bodies. An unexamined control or
+// heap operation has no observation; its answer cannot become a call result.
+public fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type h> terminal(program: Program<S,E,A>, initial: St):
+    Option<Completed<S,K,spec,E,St,m,A,program,initial>> #transparent =
+    when (program) {
+        case Program.done(Output,value) => observed<S,K,spec,E,St,m,Output,Program.done<S,E,Output>(value),initial>(
+            Exit.ok<E,Output>(value), initial, Runs.done<S,K,spec,E,St,m,Output>(value,initial))
+        case Program.raise(Output,error) => observed<S,K,spec,E,St,m,Output,Program.raise<S,E,Output>(error),initial>(
+            Exit.failed<E,Output>(error), initial, Runs.raise<S,K,spec,E,St,m,Output>(error,initial))
+        case _ => Option.none.{max(h,w)}<Completed<S,K,spec,E,St,m,A,program,initial>>
+    }
+
+public fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    X: Type h, B: X -> Type h> invokeTerminal(m: Machine<S,K,spec,E,St>, callee: Fn<S,X,B>, arg: X, initial: St,
+    valid: ValidFn<S,K,spec,m.registry(initial),X,B,callee>):
+    Option<Completed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),initial>> #transparent {
+    val body = resolveBody<S,K,spec,{ A: Type h -> Program<S,E,A> },X,B>(m.registry(initial),callee,m.bodies,valid,arg)
+    val finished = terminal<S,K,spec,E,St,m,B(arg)>(body,initial)
+    return when (finished) {
+        case Option.none => Option.none.{max(h,w)}<Completed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),initial>>
+        case Option.some(result) => observed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),initial>(
+            result.outcome, result.after, Runs.invoke<S,K,spec,E,St,m,X,B>(callee,arg,initial,valid,result.outcome,
+                result.after,result.evidence))
+    }
+}

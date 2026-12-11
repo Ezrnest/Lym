@@ -1,0 +1,226 @@
+package lymc.installation
+
+import java.util.Collections
+import lymc.core.CoreBinding
+import lymc.core.CoreContext
+import lymc.core.CoreKernelException
+import lymc.core.CoreLevel
+import lymc.core.bound
+import lymc.core.firstUniverseParameterOutside
+import lymc.core.instantiateArgumentsUnder
+import lymc.core.instantiateLevels
+import lymc.core.LName
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.weaken
+import lymc.core.withoutInnerBinders
+import lymc.signature.ParameterField
+import lymc.sir.SirDeclaredAccess
+import lymc.sir.EffectArgumentTelescope
+import lymc.sir.CallableContract
+import lymc.sir.CallableGuarantees
+import lymc.sir.EffectCallbackType
+import lymc.sir.EffectEntryObservation
+import lymc.sir.EffectEntryPath
+import lymc.sir.EffectRequirement
+import lymc.sir.NominalMemberKind
+import lymc.sir.SirEffectFunction
+import lymc.sir.SirEffectPost
+import lymc.sir.SirValuePost
+import lymc.sir.VirtualSlotSignature
+import lymc.sir.effectCallableStaticDomainSort
+import lymc.sir.isEffectTypeParameter
+import lymc.sir.nominalTypeHead
+import lymc.sir.withoutVirtualReceiver
+
+/** An installed effect declaration's authored interface, projected from its verified worker. */
+class CheckedEffectInterface private constructor(
+    val arguments: EffectArgumentTelescope, result: LymTerm, val contract: CallableContract,
+    universeParameters: List<Int>,
+    /** Common view for transporting the nominal alternatives in the public contract. */
+    val errorBound: LName?,
+    kernel: LymKernel,
+) {
+    internal constructor(kernel: LymKernel, sir: SirEffectFunction, worker: CheckedEffectBody, noThrow: Boolean,
+                         access: SirDeclaredAccess?, postconditions: List<SirEffectPost>, terminating: Boolean,
+                         exceptions: List<LName>, errorBound: LName?) : this(
+        kernel, sir, worker, if (sir.virtualEntryRequirements.isEmpty()) worker.arguments
+            else worker.arguments.withRequirements(sir.virtualEntryRequirements),
+        noThrow, access, postconditions, terminating, exceptions, errorBound,
+    )
+
+    private constructor(kernel: LymKernel, sir: SirEffectFunction, worker: CheckedEffectBody, authored: EffectArgumentTelescope, noThrow: Boolean,
+                        access: SirDeclaredAccess?, postconditions: List<SirEffectPost>, terminating: Boolean,
+                        exceptions: List<LName>, errorBound: LName?) : this(
+        authored, sir.returnType,
+        CallableContract.effect(authoredEffectType(sir, worker, authored), authored.callSignature,
+            CallableGuarantees(sir.pure, noThrow, terminating), access, postconditions.map { post ->
+                if (post is SirValuePost) SirValuePost(post.proposition.weaken(sir.virtualEntryRequirements.size, under = 1)) else post
+            }, exceptions, entryObservations = authored.entryObservations.map { EffectEntryPath(it.parameter, it.projection) }),
+        sir.universeParameters, errorBound, kernel,
+    )
+    /** A transparent callable alias describes the same dependent packet for local and imported callers. */
+    val returnType: LymTerm = if (nominalTypeHead(result)?.name == EffectCallbackType.handle) result else {
+        val types = arguments.typeParameters.fold(CoreContext.empty) { scope, binder -> scope.extend(binder.nameHint, binder.type) }
+        val values = arguments.parameterTypes.fold(types) { scope, domain -> scope.extend(null, domain) }
+        val normalized = kernel.whnf(values, result)
+        if (nominalTypeHead(normalized)?.name == EffectCallbackType.handle) normalized else result
+    }
+    val type get() = contract.type
+    val pure get() = contract.guarantees.pure
+    val noThrow get() = contract.guarantees.noThrow
+    val terminating get() = contract.guarantees.terminating
+    val access get() = contract.access
+    val postconditions get() = contract.postconditions
+    val universeParameters: List<Int> = java.util.List.copyOf(universeParameters)
+    val callSignature get() = contract.signature
+    internal fun virtualArgumentsAt(owner: CheckedNominalInstance): EffectArgumentTelescope? {
+        if (arguments.typeParameters.size != owner.arguments.size || !owner.levels.keys.containsAll(universeParameters)) return null
+        val source = if (owner.levels.isEmpty()) arguments else arguments.atUniverses(owner.levels)
+        return source.atTypes(owner.arguments)
+    }
+
+    internal fun virtualSignatureAt(owner: CheckedNominalInstance): VirtualSlotSignature? {
+        val applied = virtualArgumentsAt(owner) ?: return null
+        val entry = applied.requiresVirtualReceiver()
+        if (entry && (applied.entryObservations.isNotEmpty() || applied.requirements.any { it.runtime != null })) return null
+        val packet = (if (entry) applied.withRequirements(emptyList()) else applied).virtualArguments() ?: return null
+        val result = returnType.instantiateLevels(owner.levels).instantiateArgumentsUnder(owner.arguments, arguments.parameterTypes.size)
+            .withoutVirtualReceiver(applied.parameterTypes.lastIndex) ?: return null
+        return VirtualSlotSignature(contract, applied, packet, result, checksEntryRequirements = entry)
+    }
+    val parameterNames: List<String?> = Collections.unmodifiableList(buildList {
+        var remaining = type
+        repeat(callSignature.explicitParameterCount) {
+            val binder = remaining as LymTerm.Pi
+            add(binder.nameHint)
+            remaining = binder.codomain
+        }
+    })
+
+    internal companion object {
+        fun imported(
+            signature: PublishedEffectSignature, kernel: LymKernel, errorBound: LName?, observationLayouts: HeapObservationLayouts? = null,
+        ): CheckedEffectInterface {
+            val contract = signature.contract
+            val convention = contract.signature
+            val universes = signature.universeParameters
+            if (universes.toSet().size != universes.size || signature.type.firstUniverseParameterOutside(universes) != null) {
+                throw CoreKernelException("invalid universe parameters in public effect signature '${signature.name}'")
+            }
+            var result = signature.type
+            fun takeBinder(): LymTerm.Pi {
+                val binder = result as? LymTerm.Pi ?: throw CoreKernelException(
+                    "public effect signature '${signature.name}' has an incomplete telescope")
+                result = binder.codomain
+                return binder
+            }
+            var prefix = CoreContext.empty
+            val valueIndexSorts = mutableListOf<CoreLevel>()
+            val typeParameters = List(convention.genericParameterCount) {
+                val binder = takeBinder()
+                val sort = kernel.effectCallableStaticDomainSort(prefix, binder.domain)
+                    ?: throw CoreKernelException("invalid erased parameter in public effect signature '${signature.name}'")
+                if (!isEffectTypeParameter(binder.domain)) valueIndexSorts.add(sort)
+                prefix = prefix.extend(binder.nameHint, binder.domain)
+                CoreBinding(binder.nameHint, binder.domain)
+            }
+            val parameters = List(convention.explicitParameterCount - convention.genericParameterCount) { takeBinder() }
+            val callbacks = linkedMapOf<Int, EffectCallbackType.Shape>()
+            val parameterSorts = parameters.mapIndexed { position, binder ->
+                checkedCallbackParameter(kernel, prefix, binder.domain)?.let { callbacks[position] = it }
+                val sort = kernel.whnf(prefix, kernel.infer(prefix, binder.domain)) as? LymTerm.Sort
+                    ?: throw CoreKernelException("invalid parameter type in public effect signature '${signature.name}'")
+                prefix = prefix.extend(binder.nameHint, binder.domain)
+                sort.level
+            }
+            val paths = contract.entryObservations
+            if (paths.distinct().size != paths.size) {
+                throw CoreKernelException("public effect signature '${signature.name}' repeats an entry observation")
+            }
+            val observations = paths.map { observation ->
+                fun invalid(): Nothing = throw CoreKernelException("invalid entry observation in public effect signature '${signature.name}'")
+                if (observation.parameter !in parameters.indices) invalid()
+                val binder = takeBinder()
+                val receiver = bound(prefix.size - 1 - typeParameters.size - observation.parameter)
+                val receiverType = kernel.infer(prefix, receiver)
+                val type = (observationLayouts ?: invalid()).type(prefix, observation.projection, receiverType)
+                val sort = kernel.whnf(prefix, kernel.infer(prefix, binder.domain)) as? LymTerm.Sort ?: invalid()
+                if (!kernel.isTypeDefEq(prefix, binder.domain, type)) invalid()
+                prefix = prefix.extend(binder.nameHint, binder.domain)
+                EffectEntryObservation(observation.parameter, observation.projection, binder.domain, sort.level)
+            }
+            val (scopedRequirements, resultWithRequirements) = convention.openRequirements(result, signature.name, observations.size)
+            val requirements = scopedRequirements.map { requirement ->
+                if (!kernel.isProposition(prefix, requirement.proposition)) {
+                    throw CoreKernelException("precondition parameter ${requirement.precedingBinders + 1} of '${signature.name}' must be a proposition")
+                }
+                prefix = prefix.extend(requirement.declaration.name, requirement.proposition)
+                EffectRequirement(requirement.declaration, requirement.proposition)
+            }
+            val valuePosts = contract.postconditions.filterIsInstance<SirValuePost>()
+            if (valuePosts.isNotEmpty()) {
+                val postScope = prefix.extend("result", resultWithRequirements)
+                for (claim in valuePosts) {
+                    if (!kernel.isProposition(postScope, claim.proposition)) {
+                        throw CoreKernelException("invalid normal postcondition in public effect signature '${signature.name}'")
+                    }
+                }
+            }
+            val arguments = try {
+                EffectArgumentTelescope(parameters.map { it.domain }, requirements, convention.contextParameters, typeParameters,
+                    parameterSorts = parameterSorts, entryObservations = observations)
+                    .withValueIndexSorts(valueIndexSorts).withCallbackParameters(callbacks)
+            } catch (failure: IllegalArgumentException) {
+                throw CoreKernelException("invalid public effect signature '${signature.name}': ${failure.message}")
+            }
+            val authoredResult = resultWithRequirements.withoutInnerBinders(observations.size + requirements.size)
+                ?: throw CoreKernelException("public effect result '${signature.name}' depends on an entry observation or precondition proof")
+            return CheckedEffectInterface(arguments, authoredResult, contract, universes, errorBound, kernel)
+        }
+    }
+}
+
+/** Record the obligations in the authored telescope, before caller type arguments can change its shape. */
+internal fun checkedCallbackArguments(kernel: LymKernel, arguments: EffectArgumentTelescope): EffectArgumentTelescope {
+    var scope = arguments.typeParameters.fold(CoreContext.empty) { prefix, binder -> prefix.extend(binder.nameHint, binder.type) }
+    val callbacks = buildMap {
+        for ((position, type) in arguments.parameterTypes.withIndex()) {
+            checkedCallbackParameter(kernel, scope, type)?.let { put(position, it) }
+            scope = scope.extend(null, type)
+        }
+    }
+    return arguments.withCallbackParameters(callbacks)
+}
+
+private fun checkedCallbackParameter(kernel: LymKernel, scope: CoreContext, type: LymTerm): EffectCallbackType.Shape? =
+    EffectCallbackType.shape(kernel.whnf(scope, type))?.takeIf { it.errorType == EffectCallbackType.publicError }
+
+/** Project only the authored binders, retaining the names from the independently checked worker. */
+private fun authoredEffectType(sir: SirEffectFunction, worker: CheckedEffectBody, arguments: EffectArgumentTelescope): LymTerm {
+    val domains = arguments.typeParameters.map(CoreBinding::type) + arguments.workerDomains
+    val authoredSlots = worker.typeSlots + (worker.context.size - worker.arguments.workerDomains.size until worker.context.size)
+    val names = authoredSlots.map { slot -> checkNotNull(worker.context.lookup(worker.context.size - 1 - slot)).nameHint } +
+        sir.virtualEntryRequirements.map(EffectRequirement::name)
+    return domains.zip(names).foldRight(arguments.resultInWorkerScope(sir.returnType)) { (domain, name), tail ->
+        LymTerm.Pi(name, domain, tail)
+    }
+}
+
+/** Authored signature and guarantees. There are no worker or certificate terms in a dependency interface. */
+data class PublishedEffectSignature(
+    val name: LName, val contract: CallableContract,
+    val nominalOwner: LName?, val axioms: Set<LName>,
+    val virtualMethod: PublishedVirtualMethod? = null,
+    val universeParameters: List<Int> = emptyList(),
+    val returnsNormalClosure: Boolean = false,
+    val callbackFieldAdmissions: List<ParameterField> = emptyList(),
+    val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
+) {
+    val type get() = contract.type
+}
+
+data class PublishedVirtualAccessAdmission(val parameter: Int, val slot: LName)
+
+/** The stable slot and its immediate predecessor in the checked class hierarchy. */
+data class PublishedVirtualMethod(val kind: NominalMemberKind, val slot: LName, val predecessor: LName?)

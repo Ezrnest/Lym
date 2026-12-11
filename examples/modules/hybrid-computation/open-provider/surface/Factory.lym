@@ -1,0 +1,15 @@
+package openprovider
+
+import lym.core.*
+
+public class Cell<A: Type>(var value: A)
+
+public fun sampleWorker(env: Capture<Cell,Nat>, n: Nat): Sample<Nat,env.count,n> #nothrow {
+    val current: Nat = env.cell.value
+    return Sample<Nat,env.count,n>(env.saved,repeatValue<Nat>(n,current))
+}
+
+public fun makeCallback(cell: Cell<Nat>, savedValue: Nat): (fun(n: Nat): Answer<n> #nothrow) #nothrow {
+    val env = Capture<Cell,Nat>(cell,one(),repeatValue<Nat>(one(),savedValue))
+    return { n: Nat -> sampleWorker(env,n) }
+}

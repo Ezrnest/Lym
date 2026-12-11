@@ -1,0 +1,25 @@
+package sortrange
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+import sortbag.exchanged
+import swap.swap
+
+public fun exchangeIn(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,i: Index<n>,j: Index<n>,
+    ordered: natLe(lo,hi), fit: natLe(hi,n.toNat),
+    iLow: natLe(lo,i.value.toNat), iHigh: natLe(Nat.Succ(i.value.toNat),hi),
+    jLow: natLe(lo,j.value.toNat), jHigh: natLe(Nat.Succ(j.value.toNat),hi)): Unit #terminating #nothrow
+    #reads {a[lo ..< hi]} #modifies {a[lo ..< hi]}
+    #ensures {a.snapshot() == exchanged(old(a.snapshot()),i,j)} {
+    val alias = a
+    swap(alias,i,j)
+}
+
+public fun loadInside(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,i: Index<n>,ordered: natLe(lo,hi),
+    fit: natLe(hi,n.toNat), lower: natLe(lo,i.value.toNat), upper: natLe(Nat.Succ(i.value.toNat),hi)): Nat #terminating #nothrow
+    #reads {a[lo ..< hi]} #modifies {a[hi ..< hi]}
+    #ensures {a.getIndexed(i) == old(a.getIndexed(i))}
+    #ensures {a.getIndexed(i) == result} {
+    return a.getIndexed(i)
+}

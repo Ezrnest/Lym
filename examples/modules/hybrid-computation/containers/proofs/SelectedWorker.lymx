@@ -1,0 +1,70 @@
+package selectedworker
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.semantics.*
+
+public inductive class Receipt<n: Nat>(value: Nat, agrees: value == n): Type
+public type Plan = VirtualActivationPlan.{0,0,0,0}<Nothing,Nat,Receipt>
+public type Request(plan: Plan) = Pair.{1,1}<plan.Receiver,Nat>
+public type Reply(plan: Plan,input: Request(plan)) = Receipt<input.second>
+
+public ghost fun <K: Type,spec: K -> CodeSpec.{1}> finished(n: Nat,before: LiveState<Unit,K,spec>,
+    out: Exit.{1}<Nothing,Receipt<n>>,after: LiveState<Unit,K,spec>): Prop #transparent =
+    And<out == Exit.ok.{1}<Nothing,Receipt<n>>(Receipt<n>(n,eqRefl(n))),after == before>
+
+// The client knows which registered body it obtained and its defining equation.
+// The actual allocation chooses the row; its receiver survives the virtual call.
+public theorem selectedReceipt<K: Type,spec: K -> CodeSpec.{1},sites: Nat -> Option<K>,
+    code: Bodies<K,spec,{ T: Type 1 -> Computation<Unit,Nothing,T> }>,
+    allow: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop>(
+    table: Registry<Unit,K,spec>,heap: Heap.{1}<Unit>,id: StoreIdentity<Nat.Zero>,
+    key: String,n: Nat,selected: VirtualSlotAt.{1}<Unit,Plan,heap,virtualReceiverAddress(id),key>,
+    fn: Fn.{0,1,1}<Unit,Request(selected.reply),Reply(selected.reply)>,
+    valid: ValidFn<Unit,K,spec,table,Request(selected.reply),Reply(selected.reply),fn>,
+    chooses: closureCall.{1,0,0}(selected.reply.slot,activationRequest(selected.reply,id,n)) ==
+        Computation.invoke.{1}<Unit,Nothing,Request(selected.reply),Reply(selected.reply)>(fn,activationRequest(selected.reply,id,n)),
+    worker: resolveBody<Unit,K,spec,{ T: Type 1 -> Computation<Unit,Nothing,T> },Request(selected.reply),Reply(selected.reply)>(
+        table,fn,code,valid,activationRequest(selected.reply,id,n)) ==
+        Computation.done.{1}<Unit,Nothing,Receipt<n>>(Receipt<n>(n,eqRefl(n)))):
+    CompletionPost(Unit,K,spec,Nothing,LiveState<Unit,K,spec>,liveMachine<Unit,K,spec,Nothing>(sites,code,allow),
+        Receipt<n>,activateVirtualSlot.{0,0,0,0,1}<Nothing,Nat,Receipt>(id,key,n),LiveState<Unit,K,spec>(table,heap),
+        finished(n,LiveState<Unit,K,spec>(table,heap))) by proof {
+    @exact({
+        val state = LiveState<Unit,K,spec>(table,heap)
+        val machine = liveMachine<Unit,K,spec,Nothing>(sites,code,allow)
+        val reply = Receipt<n>(n,eqRefl(n))
+        val ret = Computation.done.{1}<Unit,Nothing,Receipt<n>>(reply)
+        val post = finished(n,state)
+        val actual = resolveBody<Unit,K,spec,{ T: Type 1 -> Computation<Unit,Nothing,T> },Request(selected.reply),Reply(selected.reply)>(
+            table,fn,code,valid,activationRequest(selected.reply,id,n))
+        val outcome = Exit.ok.{1}<Nothing,Receipt<n>>(reply)
+        val returned = doneCompletion(m = machine,post = post,value = reply,state = state,holds = And(eqRefl(outcome),eqRefl(state)))
+        val ready = transport({ op: Computation.{1}<Unit,Nothing,Receipt<n>> ->
+            CompletionPost(Unit,K,spec,Nothing,LiveState<Unit,K,spec>,machine,Receipt<n>,op,state,post) },
+            ret,actual,eqSym(actual,ret,worker),returned)
+        selectedActivationCompletion.{0,0,0,0,1}<Nothing,Nat,Receipt,K,spec,sites,code,allow>(
+            table,heap,id,key,n,selected,fn,valid,chooses,post,ready)
+    })
+}
+
+
+// Any completed intervening call preserves the method row stored at this
+// already allocated receiver. Its mutable fields may have changed.
+public theorem bindingSurvivesCall<K: Type,spec: K -> CodeSpec.{1},sites: Nat -> Option<K>,
+    code: Bodies<K,spec,{ T: Type 1 -> Computation<Unit,Nothing,T> }>,
+    allow: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,A: Type 1,p: Computation<Unit,Nothing,A>>(
+    before: LiveState<Unit,K,spec>,out: Exit<Nothing,A>,after: LiveState<Unit,K,spec>,
+    ran: Runs<Unit,K,spec,Nothing,LiveState<Unit,K,spec>,liveMachine<Unit,K,spec,Nothing>(sites,code,allow),A,p,before,out,after>,
+    T: Type 1,r: Ref<Unit,T>,at: RefAt<Unit,T,before.heap.world,r>,key: String,
+    saved: VirtualSlotAt.{1}<Unit,Plan,before.heap,r.id,key>):
+    Exists<VirtualSlotAt.{1}<Unit,Plan,after.heap,r.id,key>,{ now: VirtualSlotAt.{1}<Unit,Plan,after.heap,r.id,key> ->
+        now.reply == saved.reply }> by proof {
+    @exact(keepVirtualSelection<Unit,T,Plan,before.heap,after.heap>(
+        executionPositions<Unit,K,spec,Nothing,sites,code,allow,A,p,before,out,after>(ran),r,at,key,saved))
+}

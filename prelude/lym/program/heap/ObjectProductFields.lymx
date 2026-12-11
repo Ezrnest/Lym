@@ -1,0 +1,139 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.logic.Not
+import lym.logic.falseElim
+
+universe u
+
+internal theorem objectProductPairEquality<A: Type u,B: Type u>(
+    left: Pair<A,B>,right: Pair<A,B>,first: left.first == right.first,second: left.second == right.second): left == right by proof {
+    @destruct(left,Pair(a,b))
+    @destruct(right,Pair(c,d))
+    @rewrite(first) @rewrite(second) @exact(refl)
+}
+
+// Leaves carry the corresponding ordinal in the actual field registry.
+public inductive class ObjectProductShape: Type (u + 1) {
+    case leaf(number: Nat,Part: Type u): ObjectProductShape.{u}
+    case branch(left: ObjectProductShape.{u},right: ObjectProductShape.{u}): ObjectProductShape.{u}
+}
+
+public fun objectProductStorage(shape: ObjectProductShape.{u}): Type u #transparent = when (shape) {
+    case ObjectProductShape.leaf(_,Part) => Part
+    case ObjectProductShape.branch(left,right) => Pair.{u + 1,u + 1}<objectProductStorage(left),objectProductStorage(right)>
+}
+
+public inductive class ObjectProductSlot<shape: ObjectProductShape.{u}>: Type (u + 1) {
+    case leaf<number: Nat,Part: Type u>: ObjectProductSlot<ObjectProductShape.leaf(number,Part)>
+    case left<L: ObjectProductShape.{u},R: ObjectProductShape.{u}>(slot: ObjectProductSlot<L>):
+        ObjectProductSlot<ObjectProductShape.branch(L,R)>
+    case right<L: ObjectProductShape.{u},R: ObjectProductShape.{u}>(slot: ObjectProductSlot<R>):
+        ObjectProductSlot<ObjectProductShape.branch(L,R)>
+}
+
+public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotType(slot: ObjectProductSlot<shape>): Type u #transparent = when (slot) {
+    case ObjectProductSlot.leaf(_,Part) => Part
+    case ObjectProductSlot.left(_,_,inner) => objectProductSlotType(inner)
+    case ObjectProductSlot.right(_,_,inner) => objectProductSlotType(inner)
+}
+
+public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotLens(slot: ObjectProductSlot<shape>):
+    StoreLens<objectProductStorage(shape),objectProductSlotType(slot)> #transparent = when (slot) {
+    case ObjectProductSlot.leaf(_,P) => storeIdentityLens<P>()
+    case ObjectProductSlot.left(L,R,inner) =>
+        composeStoreLens<objectProductStorage(ObjectProductShape.branch(L,R)),objectProductStorage(L),objectProductSlotType(inner)>(
+            storeFirstLens<objectProductStorage(L),objectProductStorage(R)>(),objectProductSlotLens(inner))
+    case ObjectProductSlot.right(L,R,inner) =>
+        composeStoreLens<objectProductStorage(ObjectProductShape.branch(L,R)),objectProductStorage(R),objectProductSlotType(inner)>(
+            storeSecondLens<objectProductStorage(L),objectProductStorage(R)>(),objectProductSlotLens(inner))
+}
+
+public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotNumber(slot: ObjectProductSlot<shape>): Nat #transparent = when (slot) {
+    case ObjectProductSlot.leaf(number,_) => number
+    case ObjectProductSlot.left(_,_,inner) => objectProductSlotNumber(inner)
+    case ObjectProductSlot.right(_,_,inner) => objectProductSlotNumber(inner)
+}
+
+private theorem productLeafSlotNumber<number: Nat,Leaf: Type u>(
+    slot: ObjectProductSlot<ObjectProductShape.leaf(number,Leaf)>):
+    objectProductSlotNumber(slot) == number
+by proof {
+    when (slot) { case ObjectProductSlot.leaf(_,_) => @exact(refl) }
+}
+
+private theorem productLeftReadPreserves<L: ObjectProductShape.{u},R: ObjectProductShape.{u}>(
+    writer: ObjectProductSlot<ObjectProductShape.branch(L,R)>):
+    (read: ObjectProductSlot<L>) ->
+    ((write: ObjectProductSlot<L>) -> Not<objectProductSlotNumber(read) == objectProductSlotNumber(write)> ->
+        storeLensPreserves(objectProductSlotLens(read),objectProductSlotLens(write))) ->
+    Not<objectProductSlotNumber(ObjectProductSlot.left<L,R>(read)) == objectProductSlotNumber(writer)> ->
+    storeLensPreserves(objectProductSlotLens(ObjectProductSlot.left<L,R>(read)),objectProductSlotLens(writer)) by proof {
+    when (writer) {
+        case ObjectProductSlot.left(Left,Right,write) => {
+            @intro(read) @intro(ih) @intro(different)
+            @exact({
+                val outer = storeFirstLens<objectProductStorage(Left),objectProductStorage(Right)>()
+                storeComposedPartsPreserve(outer,objectProductSlotLens(read),objectProductSlotLens(write),ih(write,different))
+            })
+        }
+        case ObjectProductSlot.right(Left,Right,write) => {
+            @intro(read) @intro(ih) @intro(different)
+            @exact({
+                val left = storeFirstLens<objectProductStorage(Left),objectProductStorage(Right)>()
+                val right = storeSecondLens<objectProductStorage(Left),objectProductStorage(Right)>()
+                storeComposedOutsidePreserve(left,right,objectProductSlotLens(read),objectProductSlotLens(write),
+                    storeFirstAfterSecond<objectProductStorage(Left),objectProductStorage(Right)>())
+            })
+        }
+    }
+}
+
+private theorem productRightReadPreserves<L: ObjectProductShape.{u},R: ObjectProductShape.{u}>(
+    writer: ObjectProductSlot<ObjectProductShape.branch(L,R)>):
+    (read: ObjectProductSlot<R>) ->
+    ((write: ObjectProductSlot<R>) -> Not<objectProductSlotNumber(read) == objectProductSlotNumber(write)> ->
+        storeLensPreserves(objectProductSlotLens(read),objectProductSlotLens(write))) ->
+    Not<objectProductSlotNumber(ObjectProductSlot.right<L,R>(read)) == objectProductSlotNumber(writer)> ->
+    storeLensPreserves(objectProductSlotLens(ObjectProductSlot.right<L,R>(read)),objectProductSlotLens(writer)) by proof {
+    when (writer) {
+        case ObjectProductSlot.left(Left,Right,write) => {
+            @intro(read) @intro(ih) @intro(different)
+            @exact({
+                val left = storeFirstLens<objectProductStorage(Left),objectProductStorage(Right)>()
+                val right = storeSecondLens<objectProductStorage(Left),objectProductStorage(Right)>()
+                storeComposedOutsidePreserve(right,left,objectProductSlotLens(read),objectProductSlotLens(write),
+                    storeSecondAfterFirst<objectProductStorage(Left),objectProductStorage(Right)>())
+            })
+        }
+        case ObjectProductSlot.right(Left,Right,write) => {
+            @intro(read) @intro(ih) @intro(different)
+            @exact({
+                val outer = storeSecondLens<objectProductStorage(Left),objectProductStorage(Right)>()
+                storeComposedPartsPreserve(outer,objectProductSlotLens(read),objectProductSlotLens(write),ih(write,different))
+            })
+        }
+    }
+}
+
+public theorem distinctObjectProductSlotsPreserve<shape: ObjectProductShape.{u}>(
+    reader: ObjectProductSlot<shape>):
+    (writer: ObjectProductSlot<shape>) ->
+    Not<objectProductSlotNumber(reader) == objectProductSlotNumber(writer)> ->
+    storeLensPreserves(objectProductSlotLens(reader),objectProductSlotLens(writer))
+by proof {
+    @induct(reader) {
+        case ObjectProductSlot.leaf(number,P) => {
+            @intro(writer) @intro(different)
+            @exact(falseElim(different(eqSym(objectProductSlotNumber(writer),number,productLeafSlotNumber<number,P>(writer)))))
+        }
+        case ObjectProductSlot.left(L,R,read) with ih => {
+            @intro(writer)
+            @exact(productLeftReadPreserves<L,R>(writer)(read,ih))
+        }
+        case ObjectProductSlot.right(L,R,read) with ih => {
+            @intro(writer)
+            @exact(productRightReadPreserves<L,R>(writer)(read,ih))
+        }
+    }
+}

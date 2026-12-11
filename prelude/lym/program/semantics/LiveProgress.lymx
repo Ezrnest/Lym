@@ -1,0 +1,271 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+import lym.program.heap.ObjectClassView
+import lym.program.heap.nearestClassView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.sourceClassView
+import lym.program.identity.*
+import lym.program.places.*
+
+universe h
+
+private type NamedProjection(W: Type h,P: Type h,raw: RawProjection<W,P>) =
+    Exists<Projection<W,P>,{ p: Projection<W,P> -> rawProjection(p) == raw }>
+
+// An input condition can mention the actual location or projection. It does
+// not predict a reply or resulting state.
+public ghost fun <S: Type,T: Type h> heapInputValid(op: HeapOp<S,T>,b: Heap.{h}<S>): Prop #transparent = when (op) {
+    case HeapOp.read(A,r) => validRef(b.world,r)
+    case HeapOp.write(A,r,v) => validRef(b.world,r)
+    case HeapOp.inspect(W,P,r,path) => And<validRef(b.world,r),NamedProjection<W,P,path>>
+    case HeapOp.update(W,P,r,path,v) => And<validRef(b.world,r),NamedProjection<W,P,path>>
+    case HeapOp.readField(P,receiver,key) => NominalFieldPresent(S,b,receiver,nominalFieldView<P>(key),key)
+    case HeapOp.writeField(P,receiver,key,v) => NominalFieldPresent(S,b,receiver,nominalFieldView<P>(key),key)
+    case HeapOp.selectVirtual(Handle,receiver,key) => VirtualSlotPresent(S,Handle,b,receiver,key)
+    case HeapOp.allocate(A,origin,v) => True
+    case HeapOp.view(To,source,r,name,target) =>
+        And<nearestClassView(source) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
+            And<allocatedClassView(b.origins,r.id,name) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
+                objectClassViewEvidence<To>(allocatedClassView(b.origins,r.id,target))>>
+    case HeapOp.installGroup(group) => False
+    case HeapOp.create(Env,A,B,site,env) => False
+}
+
+public inductive class LiveInput<S: Type,K: Type,spec: K -> CodeSpec.{h},
+    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    b: LiveState<S,K,spec>,T: Type h,op: HeapOp<S,T>>: Prop {
+    case heap<T: Type h>(op: HeapOp<S,T>,checked: heapInputValid(op,b.heap)): LiveInput<S,K,spec,sites,allowed,b,T,op>
+    case installation(group: ClosureBatch.{h},linked: LinkedBatch<K,spec,sites,group>,
+        captures: BatchAdmission<S,K,spec,sites,allowed,group,b,linked>):
+        LiveInput<S,K,spec,sites,allowed,b,Nat,HeapOp.installGroup.{h}<S>(group)>
+    case creation(key: K,site: Nat,env: spec(key).Env,resolved: sites(site) == Option.some<K>(key),
+        captures: allowed(ClosureEntry<K,spec>(key,env),b)):
+        LiveInput<S,K,spec,sites,allowed,b,Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,
+            HeapOp.create<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env)>
+}
+
+private theorem readyForHeapEdge<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    reg: Registry<S,K,spec>,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,r: T,a: Heap.{h}<S>>(
+    edge: HeapStep<S,T,op,b,r,a>):
+    AtomicReady<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),T,op,
+        LiveState<S,K,spec>(reg,b)> by proof {
+    @exact(AtomicReady.ready<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),T,op,
+        LiveState<S,K,spec>(reg,b)>(r,LiveState<S,K,spec>(reg,a),
+        LiveStep.heap<S,K,spec,sites,allowed,T>(op,reg,b,r,a,edge)))
+}
+
+private theorem readyForHeapInput<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,reg: Registry<S,K,spec>,b: Heap.{h}<S>,T: Type h>(
+    op: HeapOp<S,T>): heapInputValid(op,b) ->
+    AtomicReady<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),T,op,
+        LiveState<S,K,spec>(reg,b)> by proof {
+    when (op) {
+        case HeapOp.read(A,r) => {
+            @intro(checked) @destruct(checked,Exists(at,_))
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,A,HeapOp.read<S,A>(r),b,readRef(at,b.cells),b>(
+                HeapStep.read<S,A>(b,r,at)))
+        }
+        case HeapOp.write(A,r,v) => {
+            @intro(checked) @destruct(checked,Exists(at,_))
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,Unit,HeapOp.write<S,A>(r,v),
+                b,Unit.unit,putCell<S,A,b,r>(at,v)>(HeapStep.write<S,A>(b,r,at,v)))
+        }
+        case HeapOp.inspect(W,P,r,raw) => {
+            @intro(checked) @destruct(checked,And(valid,named))
+            @destruct(valid,Exists(at,_)) @destruct(named,Exists(path,same))
+            @exact(subst({ request: RawProjection<W,P> ->
+                AtomicReady<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),P,
+                    HeapOp.inspect<S,W,P>(r,request),LiveState<S,K,spec>(reg,b)> },rawProjection(path),raw,same,
+                readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,P,HeapOp.inspect<S,W,P>(r,rawProjection(path)),
+                    b,readPart<S,W,P,b,r>(path,at),b>(HeapStep.inspect<S,W,P>(b,r,path,at))))
+        }
+        case HeapOp.update(W,P,r,raw,v) => {
+            @intro(checked) @destruct(checked,And(valid,named))
+            @destruct(valid,Exists(at,_)) @destruct(named,Exists(path,same))
+            @exact(subst({ request: RawProjection<W,P> ->
+                AtomicReady<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),Unit,
+                    HeapOp.update<S,W,P>(r,request,v),LiveState<S,K,spec>(reg,b)> },rawProjection(path),raw,same,
+                readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,Unit,HeapOp.update<S,W,P>(r,rawProjection(path),v),
+                    b,Unit.unit,putPart<S,W,P,b,r>(path,at,v)>(HeapStep.update<S,W,P>(b,r,path,at,v))))
+        }
+        case HeapOp.readField(P,receiver,key) => {
+            @intro(checked) @destruct(checked,Exists(at,_))
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,P,HeapOp.readField<S,P>(receiver,key),
+                b,readNominalField(at),b>(HeapStep.readField<S,P>(b,receiver,key,at)))
+        }
+        case HeapOp.writeField(P,receiver,key,v) => {
+            @intro(checked) @destruct(checked,Exists(at,_))
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,Unit,HeapOp.writeField<S,P>(receiver,key,v),
+                b,Unit.unit,putNominalField(at,v)>(HeapStep.writeField<S,P>(b,receiver,key,at,v)))
+        }
+        case HeapOp.selectVirtual(Handle,receiver,key) => {
+            @intro(checked) @destruct(checked,Exists(at,_))
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,Handle,HeapOp.selectVirtual<S,Handle>(receiver,key),
+                b,at.reply,b>(HeapStep.selectVirtual<S,Handle>(b,receiver,key,at)))
+        }
+        case HeapOp.allocate(A,origin,v) => {
+            @intro(checked)
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,Ref<S,A>,HeapOp.allocate<S,A>(origin,v),
+                b,newestRef<S,A>(b.world),allocateCellWithOrigin(b,origin,v)>(HeapStep.allocate<S,A>(b,origin,v)))
+        }
+        case HeapOp.view(To,source,r,name,target) => {
+            @intro(checked) @destruct(checked,And(declared,actual)) @destruct(actual,And(present,evidence))
+            @exact(readyForHeapEdge<S,K,spec,E,sites,code,allowed,reg,Option<To>,HeapOp.view<S,To>(source,r,name,target),
+                b,recoverObjectClassView<To>(allocatedClassView(b.origins,r.id,target))(evidence),b>(
+                HeapStep.view<S,To>(b,source,r,name,target,declared,present,evidence)))
+        }
+        case HeapOp.installGroup(group) => { @intro(impossible) when (impossible) {} }
+        case HeapOp.create(Env,A,B,site,env) => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+public theorem liveInputReady<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,b: LiveState<S,K,spec>,T: Type h,op: HeapOp<S,T>>(
+    input: LiveInput<S,K,spec,sites,allowed,b,T,op>):
+    AtomicReady<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),T,op,b> by proof {
+    @destruct(b,LiveState(reg,heap))
+    when (input) {
+        case LiveInput.heap(Y,request,checked) => @exact(readyForHeapInput<S,K,spec,E,sites,code,allowed,reg,heap,Y>(request)(checked))
+        case LiveInput.installation(group,linked,captures) => {
+            @exact({
+                val state = LiveState<S,K,spec>(reg,heap)
+                val request = HeapOp.installGroup.{h}<S>(group)
+                AtomicReady.ready<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),Nat,request,state>(
+                    listSize(reg.entries),publishedBatch<S,K,spec>(sites,group,state,linked),
+                    LiveStep.installGroup<S,K,spec,sites,allowed>(group,state,linked,captures))
+            })
+        }
+        case LiveInput.creation(key,site,env,resolved,captures) => {
+            @exact({
+                val state = LiveState<S,K,spec>(reg,heap)
+                val row = ClosureEntry<K,spec>(key,env)
+                val after = LiveState<S,K,spec>(extendRegistry(reg,row),heap)
+                val request = HeapOp.create<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env)
+                AtomicReady.ready<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),
+                    Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,request,state>(freshFn(reg,row),after,
+                    LiveStep.create<S,K,spec,sites,allowed>(site,key,env,state,resolved,captures))
+            })
+        }
+    }
+}
+
+private theorem heapInputFromStep<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,r: T,a: Heap.{h}<S>>(
+    edge: HeapStep<S,T,op,b,r,a>): heapInputValid(op,b) by proof {
+    when (edge) {
+        case HeapStep.read(X,state,ref,at) => @exact(Exists(at,True.intro))
+        case HeapStep.write(X,state,ref,at,value) => @exact(Exists(at,True.intro))
+        case HeapStep.inspect(W,P,state,ref,path,at) => @exact(And(Exists(at,True.intro),Exists(path,eqRefl(rawProjection(path)))))
+        case HeapStep.update(W,P,state,ref,path,at,value) => @exact(And(Exists(at,True.intro),Exists(path,eqRefl(rawProjection(path)))))
+        case HeapStep.readField(P,state,receiver,key,at) => @exact(Exists(at,True.intro))
+        case HeapStep.writeField(P,state,receiver,key,at,value) => @exact(Exists(at,True.intro))
+        case HeapStep.selectVirtual(Handle,state,receiver,key,at) => @exact(Exists(at,True.intro))
+        case HeapStep.allocate(X,state,origin,value) => @exact(True.intro)
+        case HeapStep.view(To,state,source,ref,name,target,declared,present,ev) => @exact(And(declared,And(present,ev)))
+    }
+}
+
+private theorem liveInputFromStep<S: Type,K: Type,spec: K -> CodeSpec.{h},
+    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    b: LiveState<S,K,spec>,T: Type h,op: HeapOp<S,T>,r: T,a: LiveState<S,K,spec>>(
+    edge: LiveStep<S,K,spec,sites,allowed,T,op,b,r,a>): LiveInput<S,K,spec,sites,allowed,b,T,op> by proof {
+    when (edge) {
+        case LiveStep.heap(X,request,reg,start,reply,finish,stepped) =>
+            @exact(LiveInput.heap<S,K,spec,sites,allowed,LiveState<S,K,spec>(reg,start),X>(
+                request,heapInputFromStep<S,X,request,start,reply,finish>(stepped)))
+        case LiveStep.installGroup(group,initial,linked,captures) =>
+            @exact(LiveInput.installation<S,K,spec,sites,allowed,initial>(group,linked,captures))
+        case LiveStep.create(site,key,env,initial,resolved,captures) =>
+            @exact(LiveInput.creation<S,K,spec,sites,allowed,initial>(key,site,env,resolved,captures))
+    }
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,T: Type h>
+    computationInput(sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    program: Computation<S,E,T>,state: LiveState<S,K,spec>): Prop #transparent = when (program) {
+    case Computation.perform(X,A,op,next) => LiveInput<S,K,spec,sites,allowed,state,X,op>
+    case Computation.invoke(A,B,f,arg) => ValidFn<S,K,spec,state.table,A,B,f>
+    case _ => True
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h>
+    cursorInput(sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    cursor: Cursor<S,E,LiveState<S,K,spec>,A>): Prop #transparent = when (cursor) {
+    case Cursor.active(T,program,stack,state) => computationInput(sites,allowed,program,state)
+    case Cursor.yielded(T,result,stack,state) => True
+}
+
+private theorem readyForLiveInstruction<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h>(
+    program: Computation<S,E,T>,state: LiveState<S,K,spec>): computationInput(sites,allowed,program,state) ->
+    enabled(liveMachine<S,K,spec,E>(sites,code,allowed),program,state) by proof {
+    when (program) {
+        case Computation.perform(X,A,op,next) => {
+            @intro(input) @exact(liveInputReady<S,K,spec,E,sites,code,allowed,state,X,op>(input))
+        }
+        case Computation.invoke(A,B,f,arg) => { @intro(input) @exact(input) }
+        case _ => { @intro(input) @exact(True.intro) }
+    }
+}
+
+public theorem liveCursorProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,A: Type h>(
+    cursor: Cursor<S,E,LiveState<S,K,spec>,A>): cursorInput(sites,allowed,cursor) ->
+    Progress<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,cursor> by proof {
+    when (cursor) {
+        case Cursor.active(T,program,stack,state) => {
+            @intro(input)
+            @exact(singleStepProgress<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A>(
+                Cursor.active<S,E,LiveState<S,K,spec>,A,T>(program,stack,state))(
+                    readyForLiveInstruction<S,K,spec,E,sites,code,allowed,T>(program,state)(input)))
+        }
+        case Cursor.yielded(T,out,stack,state) => {
+            @intro(input)
+            @exact(singleStepProgress<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A>(
+                Cursor.yielded<S,E,LiveState<S,K,spec>,A,T>(out,stack,state))(True.intro))
+        }
+    }
+}
+
+private theorem inputForEnabledInstruction<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h>(
+    program: Computation<S,E,T>,state: LiveState<S,K,spec>):
+    enabled(liveMachine<S,K,spec,E>(sites,code,allowed),program,state) -> computationInput(sites,allowed,program,state) by proof {
+    when (program) {
+        case Computation.perform(X,A,op,next) => {
+            @intro(ready) @destruct(ready,AtomicReady.ready(reply,after,edge))
+            @exact(liveInputFromStep<S,K,spec,sites,allowed,state,X,op,reply,after>(edge))
+        }
+        case Computation.invoke(A,B,f,arg) => { @intro(input) @exact(input) }
+        case _ => { @intro(input) @exact(True.intro) }
+    }
+}
+
+public theorem liveInputFromEnabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,A: Type h>(
+    cursor: Cursor<S,E,LiveState<S,K,spec>,A>): cursorEnabled(liveMachine<S,K,spec,E>(sites,code,allowed),cursor) ->
+    cursorInput(sites,allowed,cursor) by proof {
+    when (cursor) {
+        case Cursor.active(T,program,stack,state) => {
+            @intro(ready)
+            @exact(inputForEnabledInstruction<S,K,spec,E,sites,code,allowed,T>(program,state)(ready))
+        }
+        case Cursor.yielded(T,out,stack,state) => { @intro(input) @exact(True.intro) }
+    }
+}

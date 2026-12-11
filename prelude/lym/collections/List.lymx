@@ -1,0 +1,37 @@
+package lym.collections
+
+import lym.core.*
+
+universe u
+
+// Checked source data and structural recursion; no abstract operation fields.
+public fun <A: Type u> listAppend(left: List<A>, right: List<A>): List<A> #transparent =
+    when (left) {
+        case List.nil => right
+        case List.cons(head, tail) => List.cons<A>(head, listAppend<A>(tail, right))
+    }
+
+public theorem listAppendNilLeft<A: Type u>(value: List<A>): listAppend<A>(List.nil<A>, value) == value by proof {
+    @exact(refl)
+}
+
+public theorem listAppendNilRight<A: Type u>(value: List<A>): listAppend<A>(value, List.nil<A>) == value by proof {
+    @induct(value) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem listAppendAssoc<A: Type u>(xs: List<A>, ys: List<A>, zs: List<A>):
+    listAppend<A>(listAppend<A>(xs, ys), zs) == listAppend<A>(xs, listAppend<A>(ys, zs)) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, tail) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}

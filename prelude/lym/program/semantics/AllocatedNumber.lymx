@@ -1,0 +1,43 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Not
+import lym.collections.listSize
+import lym.math.nat.order.natLe
+import lym.math.nat.order.natLeStep
+import lym.math.nat.order.natLeSuccIrreflexive
+import lym.program.computation.PlaceAddress
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.storeLocationNumberInBounds
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+
+universe h
+
+// A valid nominal input existed before the allocation that produces a result.
+// This also applies if the caller retained several aliases for that input.
+public ghost fun <S: Type> allocatedNumber(b: Heap.{h}<S>,id: Nat): Prop #transparent =
+    natLe(Nat.Succ(id),listSize(b.world.entries))
+
+// A frozen range restricts data accesses to allocations that already existed at entry.
+public ghost fun <S: Type> freshAtEntry(b: Heap.{h}<S>,address: PlaceAddress<S>): Prop #transparent = when (address) {
+    case PlaceAddress.whole(id) => Not<allocatedNumber(b,id)>
+    case PlaceAddress.field(id,_,_) => Not<allocatedNumber(b,id)>
+    case PlaceAddress.slot(parent,_) => freshAtEntry(b,parent)
+}
+
+public theorem locatedNumber<S: Type,b: Heap.{h}<S>,id: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,id,view,key>): allocatedNumber(b,id) by proof {
+    @exact(storeLocationNumberInBounds<Type h,b.world.entries,id,ObjectValue<at.actual>>(at.position.location))
+}
+
+public theorem freshDiffersFromAllocated<S: Type>(b: Heap.{h}<S>,id: Nat,prior: allocatedNumber(b,id)):
+    Not<listSize(b.world.entries) == id> by proof {
+    @intro(same) @exact(natLeSuccIrreflexive(id,transport({ n: Nat -> natLe(Nat.Succ(id),n) },listSize(b.world.entries),id,same,prior)))
+}
+
+public theorem allocatedNumberAfterAllocation<S: Type,A: Type h>(b: Heap.{h}<S>,id: Nat,origin: AllocationOrigin<A>,v: A,
+    valid: allocatedNumber(b,id)): allocatedNumber(allocateCellWithOrigin(b,origin,v),id) by proof {
+    @exact(natLeStep(Nat.Succ(id),listSize(b.world.entries),valid))
+}

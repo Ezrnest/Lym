@@ -1,0 +1,78 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.linking.*
+import lym.program.computation.*
+
+universe h
+
+public ghost fun <S: Type,E: Type,A: Type h> recordingEntryCursor(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
+    Cursor<S,E,RequestState.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>,A> #transparent =
+    start(entryProgram(entry,before),RequestState.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>(before,emptyResponses.{h}<S>()))
+
+// The log contains each actual typed request and reply along the prefix.
+public type EntryRequestPrefix(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>,
+    length: Nat,after: Cursor<S,E,RequestState.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>,A>) =
+    Prefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,RequestState.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>,
+        recordingMachine(entryMachine<S,E>(entry.table)),
+        A,recordingEntryCursor(entry,before),length,after>
+
+public theorem entryWorkerSelection<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    before: EntryState.{h}<S,E,table>,key: CodeKey<S,E,table>,env: tableShape<S,E>(table,key).Env,
+    x: tableShape<S,E>(table,key).sig(env).Arg):
+    resolveBody<S,CodeKey<S,E,table>,tableShape<S,E>(table),{ Y: Type h -> Computation<S,E,Y> },
+        tableShape<S,E>(table,key).sig(env).Arg,tableShape<S,E>(table,key).sig(env).Ret>(
+        recordEntryClosure<S,E,table>(before,key,env).table,
+        freshFn(before.table,ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>(key,env)),linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table)),
+        freshEntryValid<S,E,table>(before,key,env),x) == tableEntry<S,E>(table,key).worker(env,x) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val row = ClosureEntry<K,spec>(key,env)
+        val after = recordEntryClosure<S,E,table>(before,key,env).table
+        issuedBodyAfterGrowth<S,K,spec,{ Y: Type h -> Computation<S,E,Y> }>(before.table,row,after,
+            RegistryGrowth.same<S,K,spec>(after),linkedBodies<S,E,K>(tableEntry<S,E>(table)),x)
+    })
+}
+
+// An arbitrary earlier registry need not compute to a concrete list. The lookup
+// theorem selects the worker of this actual registration under the opaque prefix.
+public theorem enterGrownEntryWorker<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    before: EntryState.{h}<S,E,table>,key: CodeKey<S,E,table>,env: tableShape<S,E>(table,key).Env,
+    x: tableShape<S,E>(table,key).sig(env).Arg,stack: Stack.{h}<S,E,A,tableShape<S,E>(table,key).sig(env).Ret(x)>,state: EntryState.{h}<S,E,table>,
+    grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),recordEntryClosure<S,E,table>(before,key,env).table,state.table>):
+    Step<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,
+        Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,tableShape<S,E>(table,key).sig(env).Ret(x)>(Computation.invoke.{h}<S,E,tableShape<S,E>(table,key).sig(env).Arg,tableShape<S,E>(table,key).sig(env).Ret>(
+            freshFn(before.table,ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>(key,env)),x),stack,
+            state),
+        Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,tableShape<S,E>(table,key).sig(env).Ret(x)>(tableEntry<S,E>(table,key).worker(env,x),stack,state)> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val bodies = linkedBodies<S,E,K>(tableEntry<S,E>(table))
+        val m = entryMachine<S,E>(table)
+        val row = ClosureEntry<K,spec>(key,env)
+        val f = freshFn(before.table,row)
+        val sig = entrySignature(row)
+        val valid = validAfterGrowth<S,K,spec,recordEntryClosure<S,E,table>(before,key,env).table,state.table,sig.Arg,sig.Ret,f>(grew)(registerFn(before.table,row))
+        val selected = issuedBodyAfterGrowth<S,K,spec,{ Y: Type h -> Computation<S,E,Y> }>(before.table,row,state.table,grew,bodies,x)
+        val op = Computation.invoke<S,E,sig.Arg,sig.Ret>(f,x)
+        transport({ p: Computation<S,E,sig.Ret(x)> -> Step<S,K,spec,E,EntryState<S,E,table>,m,A,Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,sig.Ret(x)>(op,stack,state),Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,sig.Ret(x)>(p,stack,state)> },
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },sig.Arg,sig.Ret>(state.table,f,bodies,valid,x),tableEntry<S,E>(table,key).worker(env,x),selected,
+            Step.invoke.{h,h + 1}<S,K,spec,E,EntryState<S,E,table>,m,A,sig.Arg,sig.Ret>(f,x,stack,state,valid))
+    })
+}
+
+public theorem enterEntryWorker<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    before: EntryState.{h}<S,E,table>,key: CodeKey<S,E,table>,env: tableShape<S,E>(table,key).Env,
+    x: tableShape<S,E>(table,key).sig(env).Arg,stack: Stack.{h}<S,E,A,tableShape<S,E>(table,key).sig(env).Ret(x)>,heap: Heap.{h}<S>):
+    Step<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,
+        Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,tableShape<S,E>(table,key).sig(env).Ret(x)>(Computation.invoke.{h}<S,E,tableShape<S,E>(table,key).sig(env).Arg,tableShape<S,E>(table,key).sig(env).Ret>(
+            freshFn(before.table,ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>(key,env)),x),stack,
+            withEntryHeap<S,E,table>(recordEntryClosure<S,E,table>(before,key,env),heap)),
+        Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,tableShape<S,E>(table,key).sig(env).Ret(x)>(tableEntry<S,E>(table,key).worker(env,x),stack,withEntryHeap<S,E,table>(recordEntryClosure<S,E,table>(before,key,env),heap))> by proof {
+    @exact(enterGrownEntryWorker<S,E,A,table>(before,key,env,x,stack,withEntryHeap<S,E,table>(recordEntryClosure<S,E,table>(before,key,env),heap),
+        RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(recordEntryClosure<S,E,table>(before,key,env).table)))
+}

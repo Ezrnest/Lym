@@ -1,0 +1,43 @@
+package scanprop
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+public type SameAt(n: Size,a: Array<Nat,n>,b: Array<Nat,n>,i: Index<n>) = a.getIndexed(i) == b.getIndexed(i)
+public theorem keepSlot<n: Size>(saved: Array<Nat,n>,before: Array<Nat,n>,i: Index<n>,x: Nat,
+    previous: SameAt(n,saved,before,i), read: before.getIndexed(i) == x):
+    SameAt(n,saved,before.updatedIndexed(i,x),i) by proof {
+    @exact(eqTrans(saved.getIndexed(i),x,before.updatedIndexed(i,x).getIndexed(i),
+        eqTrans(saved.getIndexed(i),before.getIndexed(i),x,previous,read),
+        eqSym(before.updatedIndexed(i,x).getIndexed(i),x,getUpdatedSame(before,i,x))))
+}
+
+public fun observe(n: Size,a: MutableArray<Nat,n>,i: Index<n>,rounds: Nat): Nat #terminating #nothrow {
+    ghost val before = a.snapshot()
+    var rest = rounds
+    while (true) #decreases {rest}
+        #invariant { SameAt(n,before,a.snapshot(),i) } {
+        when (rest) {
+            case Zero => { break }
+            case Succ(k) => {
+                ghost val head = a.snapshot()
+                check(pre) { SameAt(n,before,head,i) } by proof { @assumption() }
+                val x = a.getIndexed(i)
+                check(read) { x == head.getIndexed(i) } by proof { @assumption() }
+                a.setIndexed(i,x)
+                check { SameAt(n,before,a.snapshot(),i) } by proof {
+                    @exact(keepSlot(before,head,i,x,pre,eqSym(x,head.getIndexed(i),read)))
+                }
+                rest = k
+                continue
+            }
+        }
+    }
+    return a.getIndexed(i)
+}
+
+public fun main(): List<Nat> #nothrow {
+    val a = MutableArray<Nat,Size(3)>(fill<Nat>(3,2))
+    a[1] = 7
+    val x = observe(3,a,Index<Size(3)>(1,True.intro),2)
+    return [x,a[0],a[1],a[2]]
+}

@@ -1,0 +1,810 @@
+package lymc.backend.jvm.kotlin
+
+import lymc.backend.jvm.abi.JvmValueAbi
+import lymc.backend.jvm.abi.JvmNominalAbi
+import lymc.backend.jvm.abi.JvmNominalAbiSurface
+import lymc.backend.jvm.abi.virtualSlotMethodName
+import lymc.backend.jvm.ir.JvmCleanupCapture
+import lymc.backend.jvm.ir.JvmCleanupFailureMode
+import lymc.backend.jvm.ir.JvmCleanupResume
+import lymc.backend.jvm.ir.JvmCleanupSuccessLayout
+import lymc.backend.jvm.ir.JvmCleanupTag
+import lymc.backend.jvm.ir.JvmDataLayout
+import lymc.backend.jvm.ir.JvmEffectBinding
+import lymc.backend.jvm.ir.JvmEffectCase
+import lymc.backend.jvm.ir.JvmEffectEdge
+import lymc.backend.jvm.ir.JvmEffectInstruction
+import lymc.backend.jvm.ir.JvmEffectTerminator
+import lymc.backend.jvm.ir.JvmEffectType
+import lymc.backend.jvm.ir.JvmExceptionMessage
+import lymc.backend.jvm.ir.JvmFieldSlot
+import lymc.backend.jvm.ir.JvmFunction
+import lymc.backend.jvm.ir.JvmMatchProjection
+import lymc.backend.jvm.ir.JvmMatchSelector
+import lymc.backend.jvm.ir.JvmNominalLayout
+import lymc.backend.jvm.ir.JvmNominalPlacement
+import lymc.backend.jvm.ir.JvmParentConstructor
+import lymc.backend.jvm.ir.JvmProgram
+import lymc.backend.jvm.ir.JvmResultType
+import lymc.backend.jvm.ir.JvmStaticMethod
+import lymc.backend.jvm.ir.JvmValue
+import lymc.backend.jvm.ir.JvmValueAdaptation
+import lymc.backend.jvm.ir.JvmValueType
+import lymc.backend.jvm.ir.nominalBoundary
+import lymc.backend.jvm.ir.nominalPropertyName
+import lymc.backend.jvm.ir.resultType
+import lymc.backend.jvm.ir.virtualSignature
+import lymc.compiler.backend.writeBigIntegerSizeConversion
+
+internal fun KotlinValues.nominalTypeName(
+    type: JvmEffectType, layouts: List<JvmNominalLayout>, nominalAbi: JvmNominalAbi?,
+): String = when (type) {
+    is JvmEffectType.Data -> typeName(type.type)
+    is JvmEffectType.Nominal -> {
+        val layout = layouts[type.layout]
+        val sharedName = layout.nativeException ?: nominalAbi?.className(type.layout)
+        if (sharedName == null) {
+            "Nominal${type.layout}"
+        } else {
+            val arguments = layout.typeArguments()
+            val name = qualifiedName(sharedName)
+            if (arguments.isEmpty()) name else name + arguments.joinToString(prefix = "<", postfix = ">") {
+                nominalTypeName(it, layouts, nominalAbi)
+            }
+        }
+    }
+}
+
+private fun KotlinValues.nominalConstructor(
+    slot: Int, layouts: List<JvmNominalLayout>, nominalAbi: JvmNominalAbi?, publicFields: Boolean,
+): String {
+    val layout = layouts[slot]
+    require(layout.parentConstructor != JvmParentConstructor.Imported) {
+        "imported JVM class '${layout.owner}' must use its provider's constructor"
+    }
+    fun typeName(type: JvmEffectType): String = nominalTypeName(type, layouts, nominalAbi)
+    val message = layout.exceptionMessage
+    val mutableByArgument = layout.mutableArguments.withIndex().associate { it.value to it.index }
+    val stableByArgument = layout.stableFields.withIndex().associate { it.value.argumentSlot to it.index }
+    val constructorNames = layout.constructorParameters.indices.map { argument ->
+        val mutable = mutableByArgument[argument]
+        val stable = stableByArgument[argument]
+        when {
+            mutable != null -> "var " to layouts.nominalPropertyName(slot, mutable, stable = false)
+            stable != null -> "val " to layouts.nominalPropertyName(slot, stable, stable = true)
+            message is JvmExceptionMessage.Argument && message.slot == argument -> "" to "exceptionMessage"
+            else -> "" to "p$argument"
+        }
+    }
+    val parameters = layout.constructorParameters.mapIndexed { index, type ->
+        val binding = constructorNames[index]
+        val storage = if (publicFields && binding.first.isNotEmpty()) "@kotlin.jvm.JvmField " else ""
+        val fieldType = layout.erasedArguments[index]?.takeIf { layout.hasGenericSignature && publicFields }?.let { "P$it" } ?: typeName(type)
+        "$storage${binding.first}${binding.second}: $fieldType"
+    }.joinToString()
+    val parentMessage = when (message) {
+        is JvmExceptionMessage.Constant -> message.value.kotlinLiteral()
+        is JvmExceptionMessage.Argument -> "exceptionMessage"
+        null -> null
+    }
+    val parent = layout.parent?.let { parentSlot ->
+        val parentName = typeName(JvmEffectType.Nominal(parentSlot))
+        if (layouts[parentSlot].referenceProtocol) return@let " : $parentName"
+        val arguments = (layout.parentConstructor as? JvmParentConstructor.Local)?.arguments?.joinToString { argument ->
+            if (argument is JvmValue.Parameter) constructorNames[argument.slot].second else render(argument)
+        } ?: if (layouts[parentSlot].constructorTakesExceptionMessage) checkNotNull(parentMessage) else ""
+        " : $parentName($arguments)"
+    } ?: parentMessage?.let { " : java.lang.Exception($it)" }.orEmpty()
+    return "($parameters)$parent"
+}
+
+/** Emit provider-owned classes in their defining compilation. */
+internal fun renderNominalClassSources(
+    nominalAbi: JvmNominalAbi, valueAbi: JvmValueAbi, target: JvmProgram, sharesCapacityError: Boolean = false,
+): Map<String, String> = buildMap {
+    for (signature in nominalAbi.ownedProviderClasses.values) {
+        if (signature.surface == JvmNominalAbiSurface.REFERENCE) continue
+        val slot = signature.layout
+        val layout = nominalAbi.layouts[slot]
+        val className = checkNotNull(nominalAbi.className(slot))
+        val simpleName = className.substringAfterLast('.')
+        val values = KotlinValues(className, valueAbi, nominalAbi.layouts, "${simpleName}Support", nominalAbi)
+        val parentArguments = (layout.parentConstructor as? JvmParentConstructor.Local)?.arguments.orEmpty()
+        val workers = layout.virtualSlots.map { target.localAt(checkNotNull(it.worker)) }
+        put("$simpleName.kt", buildString {
+            appendLine("package " + qualifiedName(className.substringBeforeLast('.')))
+            if (parentArguments.any(JvmValue::requiresSizeConversion) || workers.any(JvmFunction::requiresSizeConversion)) {
+                val capacityError = if (sharesCapacityError) "ExecutionCapacityError" else "${simpleName}SupportCapacityError"
+                if (sharesCapacityError) appendLine("import lymc.runtime.LymExecutionError as $capacityError")
+                else appendLine("private class $capacityError(message: String) : Error(message)")
+                writeBigIntegerSizeConversion(capacityError) { appendLine(it) }
+            }
+            writeNominalClass(target, slot, values, nominalAbi, simpleName, indent = "", publicFields = true)
+            values.writeTypeDeclarations(this)
+        })
+    }
+}
+
+internal fun StringBuilder.writeJvmMethods(
+    target: JvmProgram, values: KotlinValues,
+    nominalAbi: JvmNominalAbi?, publicEntries: Set<JvmStaticMethod>, exportsLibrary: Boolean,
+    sharedHelpers: Set<JvmStaticMethod> = emptySet(),
+    hasExpressionWorker: (Int) -> Boolean,
+) {
+    val sharedLayouts = buildSet<Int> {
+        for (external in target.externalSignatures) {
+            addAll(nominalBoundary(external.parameters, external.result, external.exceptionLayout))
+        }
+        if (exportsLibrary) {
+            for (index in target.roots) {
+                val exported = target.localAt(index)
+                addAll(nominalBoundary(exported.parameters, exported.result, exported.exceptionLayout))
+            }
+        }
+    }
+    for (slot in sharedLayouts) {
+        require(nominalAbi?.className(slot) != null) {
+            "JVM boundary needs a shared class for '${target.layouts[slot].owner}'"
+        }
+    }
+    fun typeName(type: JvmEffectType): String = values.nominalTypeName(type, target.layouts, nominalAbi)
+
+    for ((slot, layout) in target.layouts.withIndex()) {
+        if (layout.nativeException != null || nominalAbi?.className(slot) != null) continue
+        writeNominalClass(target, slot, values, nominalAbi, "Nominal$slot", indent = "    ", publicFields = false)
+    }
+
+    // Keep method and carrier declaration order stable for already published JVM receipts.
+    val (expressions, regions) = target.staticWorkers()
+        .map { (index, function) -> function to hasExpressionWorker(index) }
+        .partition { (_, expression) -> expression }
+    val cleanupTags = regions.map { it.first }.cleanupTags()
+    writeCleanupSupport(cleanupTags, "    ")
+    for ((function, expression) in regions + expressions) {
+        val parameters = function.parameters.mapIndexed { slot, type -> "p$slot: ${typeName(type)}" }
+        val visibility = when (function.method) {
+            in publicEntries -> "public"
+            in sharedHelpers -> "internal"
+            else -> "private"
+        }
+        val result = values.resultTypeName(function.result, target.layouts, nominalAbi)
+        val signature = "fun `${function.method.methodName}`(${parameters.joinToString()}): $result"
+        val bridge = function.nativeBridge
+        val returned = if (expression && bridge == null) checkNotNull(function.returnExpression) else null
+        val tailrec = returned?.canUseTailrec(function.method) == true
+        if (visibility == "internal") {
+            appendLine("    @kotlin.jvm.JvmSynthetic")
+            appendLine("    @kotlin.jvm.JvmName(${function.method.methodName.kotlinLiteral()})")
+        }
+        appendLine("    @kotlin.jvm.JvmStatic")
+        if (bridge != null) {
+            val caller = qualifiedName(function.method.className)
+            val host = "lymc.launcher.JvmNativeHost.${bridge.result.hostMethod}"
+            val binding = listOf(bridge.sha256, bridge.owner, bridge.method, bridge.descriptor).joinToString(", ", transform = String::kotlinLiteral)
+            val operands = function.parameters.indices.joinToString(", ") { "p$it" }
+            appendLine("    $visibility $signature =")
+            appendLine("        $host($caller::class.java, $binding, arrayOf<kotlin.Any?>($operands))")
+        } else if (returned != null && !tailrec) {
+            appendLine("    $visibility $signature =")
+            appendLine("        ${values.render(returned)}")
+        } else {
+            val modifier = if (tailrec) " tailrec" else ""
+            appendLine("    $visibility$modifier $signature {")
+            if (returned != null) appendLine("        ${values.render(returned, returning = true)}")
+            else writeRegionBody(function, values, target.layouts, nominalAbi, cleanupTags, "        ")
+            appendLine("    }")
+        }
+    }
+}
+
+private fun KotlinValues.resultTypeName(
+    type: JvmResultType?, layouts: List<JvmNominalLayout>, nominalAbi: JvmNominalAbi?,
+): String = when (type) {
+    is JvmValueType -> typeName(type)
+    is JvmEffectType.Nominal -> nominalTypeName(type, layouts, nominalAbi)
+    null -> "kotlin.Unit"
+}
+
+private fun StringBuilder.writeNominalClass(
+    target: JvmProgram, owner: Int, values: KotlinValues, nominalAbi: JvmNominalAbi?,
+    name: String, indent: String, publicFields: Boolean,
+) {
+    val layout = target.layouts[owner]
+    val visibility = if (publicFields) "public" else "private"
+    if (layout.referenceProtocol) {
+        appendLine("$indent$visibility interface $name")
+        return
+    }
+    val openness = if (layout.open) "open " else ""
+    val constructor = values.nominalConstructor(owner, target.layouts, nominalAbi, publicFields)
+    val generics = if (publicFields && layout.hasGenericSignature)
+        layout.erasedArguments.values.toSortedSet().joinToString(", ", "<", ">") { "P$it : kotlin.Any" } else ""
+    val declaration = "$indent$visibility ${openness}class $name$generics$constructor"
+    if (layout.virtualSlots.isEmpty()) {
+        appendLine(declaration)
+        return
+    }
+
+    appendLine("$declaration {")
+    val methods = layout.virtualSlots.map { slot -> slot to target.localAt(checkNotNull(slot.worker)) }
+    val cleanupTags = methods.map { it.second }.cleanupTags()
+    val memberIndent = "$indent    "
+    val bodyIndent = "$memberIndent    "
+    writeCleanupSupport(cleanupTags, memberIndent)
+    for ((slot, function) in methods) {
+        val modifiers = when {
+            !slot.overrides -> "open "
+            slot.open -> "override "
+            else -> "final override "
+        }
+        val signature = target.layouts.virtualSignature(owner, slot.slot)
+        val parameters = signature.parameters.mapIndexed { index, type ->
+            val name = if (type == function.parameters[index + 1]) "p${index + 1}" else "arg${index + 1}"
+            "$name: ${values.nominalTypeName(type, target.layouts, nominalAbi)}"
+        }
+        val result = values.resultTypeName(signature.result, target.layouts, nominalAbi)
+        val method = virtualSlotMethodName(slot.slot)
+        appendLine("${memberIndent}public ${modifiers}fun `$method`(${parameters.joinToString()}): $result {")
+        val receiver = if (generics.isEmpty()) "this" else
+            "(this as ${values.nominalTypeName(function.parameters.first(), target.layouts, nominalAbi)})"
+        appendLine("${bodyIndent}val p0 = $receiver")
+        for ((index, type) in signature.parameters.withIndex()) {
+            if (type == function.parameters[index + 1]) continue
+            val name = "arg${index + 1}"
+            val actual = values.adaptVirtualOperand(name, type.resultType(), function.parameters[index + 1].resultType(), target.layouts)
+            appendLine("${bodyIndent}val p${index + 1} = $actual")
+        }
+        writeRegionBody(function, values, target.layouts, nominalAbi, cleanupTags, bodyIndent)
+        appendLine("$memberIndent}")
+    }
+    appendLine("$indent}")
+}
+
+private fun KotlinValues.adaptVirtualOperand(value: String, from: JvmResultType, to: JvmResultType, layouts: List<JvmNominalLayout>): String {
+    val conversion = JvmValueAdaptation.between(from, to, sameNominalCarrier = { left, right -> layouts[left.layout].owner == layouts[right.layout].owner })
+    return conversion?.let { adapt(value, it) } ?: value
+}
+
+private fun List<JvmFunction>.cleanupTags(): Set<JvmCleanupTag> = asSequence().flatMap { it.blocks.asSequence() }
+    .mapNotNull { it.terminator as? JvmEffectTerminator.Cleanup }
+    .flatMap { cleanup -> cleanup.successfulCaptures.asSequence().mapNotNull(JvmCleanupCapture::tag) }
+    .toSet()
+
+private fun StringBuilder.writeCleanupSupport(cleanupTags: Set<JvmCleanupTag>, indent: String) {
+    if (cleanupTags.isEmpty()) return
+    appendLine("${indent}private sealed interface CleanupPending<out N, out R> {")
+    if (JvmCleanupTag.Next in cleanupTags) appendLine("$indent    class Next<N>(val value: N) : CleanupPending<N, Nothing>")
+    if (JvmCleanupTag.Return in cleanupTags) appendLine("$indent    class Return<R>(val value: R) : CleanupPending<Nothing, R>")
+    if (JvmCleanupTag.Back in cleanupTags) appendLine("$indent    object Back : CleanupPending<Nothing, Nothing>")
+    if (JvmCleanupTag.Exit in cleanupTags) appendLine("$indent    object Exit : CleanupPending<Nothing, Nothing>")
+    appendLine("$indent}")
+}
+
+internal fun StringBuilder.writeRegionBody(
+    function: JvmFunction, values: KotlinValues, layouts: List<JvmNominalLayout>, nominalAbi: JvmNominalAbi?,
+    cleanupTags: Set<JvmCleanupTag>, bodyIndent: String, returnLabel: String? = null,
+) {
+    fun typeName(type: JvmEffectType): String = values.nominalTypeName(type, layouts, nominalAbi)
+
+    fun writeInstruction(instruction: JvmEffectInstruction, indent: String, prepareException: (JvmEffectEdge) -> Unit) {
+        fun field(slot: JvmFieldSlot, receiver: JvmValue): String =
+            "${values.render(receiver)}.${layouts.nominalPropertyName(slot.layout, slot.field, stable = false)}"
+        fun readField(slot: JvmFieldSlot, access: String): String {
+            val layout = layouts[slot.layout]
+            if (layout.placement != JvmNominalPlacement.PROVIDER_STORAGE || nominalAbi?.className(slot.layout) == null ||
+                layout.argumentSlotForField(slot.field) !in layout.erasedArguments) return access
+            val type = layout.fields[slot.field].type.resultType()
+            return if (type == JvmValueType.Erased) access else values.fromErased(access, type)
+        }
+        when (instruction) {
+            is JvmEffectInstruction.Bind ->
+                appendLine("${indent}val v${instruction.target} = ${values.render(instruction.value)}")
+            is JvmEffectInstruction.Evaluate -> appendLine("$indent${values.render(instruction.value)}")
+            is JvmEffectInstruction.Allocate -> {
+                val arguments = instruction.arguments.joinToString { values.render(it) }
+                val type = typeName(JvmEffectType.Nominal(instruction.layout))
+                appendLine("${indent}val v${instruction.target} = $type($arguments)")
+            }
+            is JvmEffectInstruction.Read -> {
+                val read = readField(instruction.field, field(instruction.field, instruction.receiver))
+                appendLine("${indent}val v${instruction.target} = $read")
+            }
+            is JvmEffectInstruction.Write ->
+                appendLine("$indent${field(instruction.field, instruction.receiver)} = ${values.render(instruction.value)}")
+            is JvmEffectInstruction.ReadArrayField -> {
+                val field = readField(instruction.field, field(instruction.field, instruction.receiver))
+                val read = values.arrayRead(field, values.render(instruction.index), instruction.erasedLayout)
+                appendLine("${indent}val v${instruction.target} = $read")
+            }
+            is JvmEffectInstruction.UpdateArrayField -> {
+                val field = field(instruction.field, instruction.receiver)
+                val update = renderArrayCopyUpdate(readField(instruction.field, field), values.render(instruction.index),
+                    values.render(instruction.replacement), naturalIndex = false, erased = instruction.erasedLayout != null)
+                appendLine("$indent$field = $update")
+            }
+            is JvmEffectInstruction.WriteIndexed -> {
+                val write = values.indexedWrite(values.render(instruction.receiver), values.render(instruction.index),
+                    values.render(instruction.value), instruction.layout)
+                appendLine("$indent$write")
+            }
+            is JvmEffectInstruction.InvokeVirtual -> {
+                val binding = instruction.target?.let { "val v$it = " }.orEmpty()
+                val receiver = values.render(instruction.receiver)
+                val method = virtualSlotMethodName(instruction.slot)
+                val declared = layouts.virtualSignature(instruction.layout, instruction.slot)
+                val selected = generateSequence(instruction.layout) { layouts[it].parent }.firstNotNullOf { owner ->
+                    layouts[owner].virtualSlots.firstOrNull { it.slot == instruction.slot }
+                }
+                val arguments = instruction.arguments.mapIndexed { index, argument ->
+                    values.adaptVirtualOperand(values.render(argument), selected.parameters[index].resultType(), declared.parameters[index].resultType(), layouts)
+                }
+                val invoked = "($receiver).`$method`(${arguments.joinToString()})"
+                val result = if (instruction.target == null) invoked else
+                    values.adaptVirtualOperand(invoked, checkNotNull(declared.result), checkNotNull(selected.result), layouts)
+                appendLine("$indent$binding$result")
+            }
+            is JvmEffectInstruction.Call -> {
+                instruction.exceptional?.let(prepareException)
+                val binding = instruction.target?.let { "val v$it = " }.orEmpty()
+                val invocation = values.staticCall(instruction.method, instruction.arguments.map { values.render(it) })
+                val result = instruction.resultAdapter?.let { values.adapt(invocation, it) } ?: invocation
+                appendLine("$indent$binding$result")
+            }
+        }
+    }
+
+    val blocks = function.blocks.associateBy { it.id }
+    val usedLocals by lazy(LazyThreadSafetyMode.NONE) {
+        buildSet {
+            for (operand in function.operands()) operand.anyValue {
+                if (it is JvmValue.Local) add(it.slot)
+                false
+            }
+        }
+    }
+    fun joinBinding(id: Int): String =
+        blocks.getValue(id).parameters.singleOrNull()?.let { "val v${it.slot}: ${typeName(it.type)} = " }.orEmpty()
+
+    fun declareParameters(id: Int, indent: String) {
+        for (parameter in blocks.getValue(id).parameters) {
+            appendLine("${indent}var v${parameter.slot}: ${typeName(parameter.type)}")
+        }
+    }
+
+    var assignment = 0
+    fun writeAssignments(parameters: List<JvmEffectBinding>, arguments: List<String>, indent: String) {
+        check(parameters.size == arguments.size) { "checked effect transfer changes the parameter count" }
+        if (parameters.isEmpty()) return
+        val transfer = assignment++
+        // Read every operand before changing any carried slot, including permutations.
+        for ((parameter, argument) in parameters.zip(arguments)) {
+            appendLine("${indent}val edge${transfer}_${parameter.slot} = $argument")
+        }
+        for (parameter in parameters) {
+            appendLine("${indent}v${parameter.slot} = edge${transfer}_${parameter.slot}")
+        }
+    }
+
+    fun writeEdge(edge: JvmEffectEdge, indent: String) =
+        writeAssignments(blocks.getValue(edge.target).parameters, edge.arguments.map(values::render), indent)
+
+    fun declareStagedLocal(parameter: JvmEffectBinding, indent: String) {
+        val type = typeName(parameter.type)
+        val slot = "v${parameter.slot}"
+        when (parameter.type) {
+            JvmEffectType.Data(JvmValueType.Scalar.BOOLEAN) -> appendLine("${indent}var $slot: $type = false")
+            JvmEffectType.Data(JvmValueType.Scalar.INT), JvmEffectType.Data(JvmValueType.Scalar.INT32) ->
+                appendLine("${indent}var $slot: $type = 0")
+            JvmEffectType.Data(JvmValueType.Scalar.INT64) -> appendLine("${indent}var $slot: $type = 0L")
+            JvmEffectType.Data(JvmValueType.Scalar.FLOAT64) -> appendLine("${indent}var $slot: $type = 0.0")
+            JvmEffectType.Data(JvmValueType.Scalar.UINT16) -> appendLine("${indent}var $slot: $type = '\\u0000'")
+            else -> appendLine("${indent}lateinit var $slot: $type")
+        }
+    }
+
+    class ExceptionRegion(val target: Int, val state: List<JvmEffectBinding>)
+
+    fun writeExceptionState(handler: ExceptionRegion?, arguments: List<String>, indent: String) {
+        if (handler == null) {
+            check(arguments.isEmpty()) { "an escaping exception has no local state parameters" }
+        } else writeAssignments(handler.state, arguments, indent)
+    }
+
+    fun writeExceptionEdge(edge: JvmEffectEdge, handler: ExceptionRegion?, indent: String) {
+        check(edge.target == handler?.target) { "checked effect transfer targets another exception handler" }
+        writeExceptionState(handler, edge.arguments.map(values::render), indent)
+    }
+
+    class LoopRegion(val header: Int, val exit: Int) {
+        var reachesExit = false
+    }
+
+    class CaptureRegion(
+        val label: String, val exits: List<JvmCleanupCapture>, val state: List<JvmEffectBinding>,
+    ) {
+        fun captureAt(port: Int): JvmCleanupCapture? = exits.firstOrNull { it.port == port }
+    }
+
+    fun writeCapture(region: CaptureRegion, port: Int, arguments: List<String>, indent: String) {
+        val capture = checkNotNull(region.captureAt(port)) { "checked effect jump targets another cleanup capture" }
+        val value = capture.payloadIndex?.let(arguments::get)?.let { operand ->
+            if (region.state.isEmpty()) return@let operand
+            val saved = "payload$port"
+            appendLine("${indent}val $saved = $operand")
+            saved
+        } ?: "kotlin.Unit"
+        writeAssignments(region.state, capture.stateIndices.map(arguments::get), indent)
+        val pending = capture.tag?.let { tag ->
+            val kind = "CleanupPending.${tag.name}"
+            if (tag.carriesValue) "$kind($value)" else kind
+        } ?: value
+        appendLine("${indent}return@${region.label} $pending")
+    }
+
+    fun writeReturn(
+        target: Int?, value: String, indent: String, capture: CaptureRegion?, state: List<String> = emptyList(),
+    ) {
+        if (target == null) {
+            check(capture == null) { "checked effect return crosses an active cleanup" }
+            val destination = returnLabel?.let { "@$it" }.orEmpty()
+            appendLine("${indent}return$destination $value")
+        } else {
+            val saved = checkNotNull(capture?.captureAt(target))
+            check(saved.resume is JvmCleanupResume.Return) { "checked cleanup resumes another function return" }
+            // A Unit capture can still be the successful result of the pending typed catch.
+            if (saved.payloadIndex == null) appendLine("$indent$value")
+            val payload = listOfNotNull(value.takeIf { saved.payloadIndex != null })
+            writeCapture(checkNotNull(capture), target, payload + state, indent)
+        }
+    }
+
+    fun writeLoopTransfer(
+        isBackEdge: Boolean, target: Int, arguments: List<String>, indent: String,
+        loop: LoopRegion?, capture: CaptureRegion?,
+    ) {
+        val resume = capture?.captureAt(target)?.resume
+        if (resume != null) {
+            check(resume is JvmCleanupResume.Loop && resume.isBackEdge == isBackEdge) {
+                "checked cleanup targets a different captured loop transfer"
+            }
+            writeCapture(checkNotNull(capture), target, arguments, indent)
+            return
+        }
+        val active = checkNotNull(loop) { "checked effect jump targets another region" }
+        check(target == if (isBackEdge) active.header else active.exit) { "checked cleanup resumes another loop" }
+        writeAssignments(blocks.getValue(target).parameters, arguments, indent)
+        if (!isBackEdge) active.reachesExit = true
+        val transfer = if (isBackEdge) "continue" else "break"
+        appendLine("$indent$transfer@loop${active.header}")
+    }
+
+    fun writeRegion(
+        first: Int, join: Int?, handler: ExceptionRegion?, indent: String, loop: LoopRegion? = null, capture: CaptureRegion? = null,
+        assignedJoin: Int? = null,
+    ) {
+        var current = first
+        while (true) {
+            val block = blocks.getValue(current)
+            for (instruction in block.instructions) {
+                writeInstruction(instruction, indent) { writeExceptionEdge(it, handler, indent) }
+            }
+            when (val end = block.terminator) {
+                is JvmEffectTerminator.Return -> {
+                    writeReturn(null, values.render(end.value), indent, capture)
+                    return
+                }
+                JvmEffectTerminator.ReturnUnit -> {
+                    writeReturn(null, "kotlin.Unit", indent, capture)
+                    return
+                }
+                is JvmEffectTerminator.Jump -> {
+                    if (capture?.captureAt(end.target) != null) {
+                        writeCapture(capture, end.target, end.arguments.map(values::render), indent)
+                    } else if (end.target == join) {
+                        if (end.target == assignedJoin || end.arguments.size > 1) writeEdge(end.edge, indent)
+                        else end.arguments.singleOrNull()?.let { appendLine("$indent${values.render(it)}") }
+                    } else {
+                        writeLoopTransfer(end.target == loop?.header, end.target, end.arguments.map(values::render), indent, loop, capture)
+                    }
+                    return
+                }
+                is JvmEffectTerminator.Raise -> {
+                    check(end.exceptional?.target == handler?.target) { "checked effect raise targets another handler" }
+                    end.exceptional?.let { writeExceptionEdge(it, handler, indent) }
+                    appendLine("${indent}throw ${values.render(end.value)}")
+                    return
+                }
+                is JvmEffectTerminator.Branch -> {
+                    val next = end.join
+                    if (next != null && blocks.getValue(next).parameters.size > 1) declareParameters(next, indent)
+                    val binding = next?.let(::joinBinding).orEmpty()
+                    appendLine("$indent${binding}if (${values.render(end.guard)}) {")
+                    writeRegion(end.whenTrue, next ?: join, handler, "$indent    ", loop, capture, assignedJoin)
+                    appendLine("$indent} else {")
+                    writeRegion(end.whenFalse, next ?: join, handler, "$indent    ", loop, capture, assignedJoin)
+                    appendLine("$indent}")
+                    current = next ?: return
+                }
+                is JvmEffectTerminator.Match -> {
+                    val next = end.join
+                    if (next != null && blocks.getValue(next).parameters.size > 1) declareParameters(next, indent)
+                    val binding = next?.let(::joinBinding).orEmpty()
+                    val subject = "matchSubject${block.id}"
+                    appendLine("${indent}val $subject = ${values.render(end.subject)}")
+
+                    fun writeArm(arm: JvmEffectCase, armIndent: String) {
+                        for ((slot, projection) in arm.bindings) {
+                            if (slot !in usedLocals) continue
+                            val field = when (projection) {
+                                JvmMatchProjection.Scalar.SUBJECT -> subject
+                                JvmMatchProjection.Scalar.PREDECESSOR -> values.naturalPredecessor(subject)
+                                JvmMatchProjection.Scalar.NEGATIVE_PREDECESSOR -> values.negateSuccessor(subject)
+                                is JvmMatchProjection.RecordField -> values.recordField(end.layout as JvmDataLayout.Record, subject, projection.index)
+                                is JvmMatchProjection.VariantField -> values.variantField(subject, projection)
+                            }
+                            appendLine("${armIndent}val v$slot = $field")
+                        }
+                        writeRegion(arm.target, next ?: join, handler, armIndent, loop, capture, assignedJoin)
+                    }
+
+                    when (val selector = end.cases.first().selector) {
+                        is JvmMatchSelector.Scalar -> {
+                            val guard = when (selector) {
+                                JvmMatchSelector.Scalar.TRUE -> subject
+                                JvmMatchSelector.Scalar.FALSE -> "!$subject"
+                                JvmMatchSelector.Scalar.ZERO -> "$subject.signum() == 0"
+                                JvmMatchSelector.Scalar.SUCCESSOR -> "$subject.signum() != 0"
+                                JvmMatchSelector.Scalar.NON_NEGATIVE -> "$subject.signum() >= 0"
+                                JvmMatchSelector.Scalar.NEGATIVE -> "$subject.signum() < 0"
+                            }
+                            appendLine("$indent${binding}if ($guard) {")
+                            writeArm(end.cases[0], "$indent    ")
+                            appendLine("$indent} else {")
+                            writeArm(end.cases[1], "$indent    ")
+                            appendLine("$indent}")
+                        }
+                        JvmMatchSelector.Record, is JvmMatchSelector.Tag -> {
+                            appendLine("$indent${binding}when ($subject) {")
+                            for (arm in end.cases) {
+                                val pattern = when (val choice = arm.selector) {
+                                    JvmMatchSelector.Record -> "else"
+                                    is JvmMatchSelector.Tag -> values.variantCasePattern((end.layout as JvmDataLayout.Variant).type, choice.index)
+                                    is JvmMatchSelector.Scalar -> error("expected a checked object case")
+                                }
+                                appendLine("$indent    $pattern -> {")
+                                writeArm(arm, "$indent        ")
+                                appendLine("$indent    }")
+                            }
+                            appendLine("$indent}")
+                        }
+                    }
+                    current = next ?: return
+                }
+                is JvmEffectTerminator.Handle -> {
+                    val caught = blocks.getValue(end.handler).parameters.first()
+                    val recovery = ExceptionRegion(end.handler, blocks.getValue(end.handler).parameters.drop(1))
+                    val next = end.join
+                    if (next != null && blocks.getValue(next).parameters.size > 1) declareParameters(next, indent)
+                    // Native catch cannot read locals scoped to a throwing instruction.
+                    for (parameter in recovery.state) declareStagedLocal(parameter, indent)
+                    val binding = next?.let(::joinBinding).orEmpty()
+                    appendLine("$indent${binding}try {")
+                    writeRegion(end.protected, next ?: join, recovery, "$indent    ", loop, capture, assignedJoin)
+                    appendLine("$indent} catch (v${caught.slot}: ${typeName(JvmEffectType.Nominal(end.exceptionLayout))}) {")
+                    writeRegion(end.handler, next ?: join, handler, "$indent    ", loop, capture, assignedJoin)
+                    appendLine("$indent}")
+                    current = next ?: return
+                }
+                is JvmEffectTerminator.MatchException -> {
+                    val narrowed = blocks.getValue(end.matched).parameters.single()
+                    val subject = "matchedException${block.id}"
+                    val targetType = typeName(JvmEffectType.Nominal(end.targetLayout))
+                    val armIndent = "$indent    "
+                    // Keep the tested reference stable even if the source slot is a staged local.
+                    appendLine("${indent}val $subject = ${values.render(end.subject)}")
+                    appendLine("${indent}if ($subject is $targetType) {")
+                    appendLine("${armIndent}val v${narrowed.slot} = $subject")
+                    writeRegion(end.matched, join, handler, armIndent, loop, capture, assignedJoin)
+                    appendLine("$indent} else {")
+                    writeRegion(end.unmatched, join, handler, armIndent, loop, capture, assignedJoin)
+                    appendLine("$indent}")
+                    return
+                }
+                is JvmEffectTerminator.UpcastException -> {
+                    val binder = blocks.getValue(end.body).parameters.single()
+                    val ancestor = typeName(JvmEffectType.Nominal(end.targetLayout))
+                    appendLine("${indent}val v${binder.slot}: $ancestor = ${values.render(end.subject)}")
+                    current = end.body
+                }
+                is JvmEffectTerminator.Cleanup -> {
+                    val successful = end.successfulCaptures
+                    val next = successful.firstNotNullOfOrNull { (it.resume as? JvmCleanupResume.Next)?.join }
+                    val failure = end.failureCapture
+                    val raiseResume = failure?.resume as? JvmCleanupResume.Raise
+                    check(raiseResume == null || raiseResume.target == handler?.target) { "checked cleanup resumes at another handler" }
+                    val state = blocks.getValue(end.cleanup).parameters
+                    val entered = CaptureRegion("protected${block.id}", successful, state)
+                    val savesValue = end.successLayout != JvmCleanupSuccessLayout.NONE
+                    val usesTags = end.successLayout == JvmCleanupSuccessLayout.TAGGED
+                    val catchPort = failure?.port
+                    val caught = failure?.let { checkNotNull(it.payload) }
+                    val failed = catchPort?.let { ExceptionRegion(it, state) }
+                    val pending = "pending${block.id}"
+                    if (!savesValue && caught == null) {
+                        writeRegion(end.protected, null, null, indent, capture = entered)
+                        return
+                    }
+
+                    fun captureType(exit: JvmCleanupCapture?): String = exit?.payload?.type?.let(::typeName) ?: "kotlin.Unit"
+                    val savedType = when (end.successLayout) {
+                        JvmCleanupSuccessLayout.NONE -> "kotlin.Unit"
+                        JvmCleanupSuccessLayout.DIRECT -> captureType(successful.single())
+                        JvmCleanupSuccessLayout.TAGGED -> {
+                            val normal = successful.firstOrNull { it.tag == JvmCleanupTag.Next }
+                            val returning = successful.firstOrNull { it.tag == JvmCleanupTag.Return }
+                            "CleanupPending<${captureType(normal)}, ${captureType(returning)}>"
+                        }
+                    }
+
+                    fun writeSavedValue(indent: String, prefix: String, suffix: String) {
+                        appendLine("$indent${prefix}kotlin.run<$savedType> ${entered.label}@ {")
+                        writeRegion(end.protected, null, failed, "$indent    ", capture = entered)
+                        appendLine("$indent}$suffix")
+                    }
+
+                    if (caught == null) {
+                        declareParameters(end.cleanup, indent)
+                        writeSavedValue(indent, "val $pending = ", "")
+                    } else {
+                        for (parameter in state) declareStagedLocal(parameter, indent)
+                        val caughtType = typeName(caught.type)
+                        val pendingType = if (savesValue) "kotlin.Result<$savedType>" else caughtType
+                        // Catch the Lym carrier while evaluating the protected region. The cleanup itself uses the outer edge.
+                        appendLine("${indent}val $pending: $pendingType = try {")
+                        if (savesValue) writeSavedValue("$indent    ", "kotlin.Result.success(", ")")
+                        else writeRegion(end.protected, null, failed, "$indent    ", capture = entered)
+                        appendLine("$indent} catch (v${caught.slot}: $caughtType) {")
+                        val recovered = if (savesValue) "kotlin.Result.failure(v${caught.slot})" else "v${caught.slot}"
+                        appendLine("$indent    $recovered")
+                        appendLine("$indent}")
+                    }
+
+                    if (end.completed == null) {
+                        writeRegion(end.cleanup, null, handler, indent, loop, capture)
+                        return
+                    }
+                    val completed = blocks.getValue(end.completed)
+                    if (state.isNotEmpty()) declareParameters(completed.id, indent)
+                    appendLine("${indent}kotlin.run {")
+                    writeRegion(end.cleanup, completed.id, handler, "$indent    ", loop, capture,
+                        assignedJoin = completed.id.takeIf { state.isNotEmpty() })
+                    appendLine("$indent}")
+                    fun completedState(positions: List<Int>): List<String> = positions.map { "v${completed.parameters[it].slot}" }
+                    val raiseState = completedState(raiseResume?.stateSlots.orEmpty())
+                    if (!savesValue) {
+                        if (end.failureMode == JvmCleanupFailureMode.RESTORE_STATE_AND_RETHROW) {
+                            writeExceptionState(handler, raiseState, indent)
+                        }
+                        appendLine("${indent}throw $pending")
+                        return
+                    }
+                    fun resumeNext(resume: JvmCleanupResume.Next, payload: String, indent: String) {
+                        val target = checkNotNull(resume.join)
+                        if (resume.stateSlots.isEmpty()) {
+                            appendLine("$indent${joinBinding(target)}$payload")
+                        } else {
+                            val parameters = blocks.getValue(target).parameters
+                            val retained = payload.takeIf { resume.takesSavedValue }
+                            writeAssignments(parameters, listOfNotNull(retained) + completedState(resume.stateSlots), indent)
+                        }
+                    }
+
+                    val result = when (end.failureMode) {
+                        JvmCleanupFailureMode.NONE -> pending
+                        JvmCleanupFailureMode.RETHROW -> {
+                            // Resume the failure even if the successful destination drops its saved Unit result.
+                            val restored = "restored${block.id}"
+                            appendLine("${indent}val $restored = $pending.getOrThrow()")
+                            restored
+                        }
+                        JvmCleanupFailureMode.RESTORE_STATE_AND_RETHROW -> {
+                            // An outer catch receives the locals left by cleanup with the original exception.
+                            val restored = "restored${block.id}"
+                            appendLine("${indent}val $restored = $pending.getOrElse { error ->")
+                            writeExceptionState(handler, raiseState, "$indent    ")
+                            appendLine("$indent    throw error")
+                            appendLine("$indent}")
+                            restored
+                        }
+                    }
+                    fun resumeSuccess(resume: JvmCleanupResume, payload: String?, indent: String) {
+                        when (resume) {
+                            is JvmCleanupResume.Next -> {
+                                val value = checkNotNull(payload)
+                                if (usesTags && state.isEmpty()) appendLine("$indent$value")
+                                else resumeNext(resume, value, indent)
+                            }
+                            is JvmCleanupResume.Return -> writeReturn(resume.target, checkNotNull(payload), indent,
+                                capture, completedState(resume.stateSlots))
+                            is JvmCleanupResume.Loop -> {
+                                // A single saved loop exit still has to rethrow a pending protected failure.
+                                if (payload != null && caught != null) appendLine("$indent$payload")
+                                writeLoopTransfer(resume.isBackEdge, resume.target, completedState(resume.stateSlots), indent, loop, capture)
+                            }
+                            is JvmCleanupResume.Raise -> error("a raised cleanup capture has no successful resume")
+                        }
+                    }
+
+                    if (next != null && state.isNotEmpty()) declareParameters(next, indent)
+                    if (usesTags) {
+                        val saved = "saved${block.id}"
+                        val subject = if (successful.any { it.tag?.carriesValue == true }) "val $saved = $result" else result
+                        val binding = if (state.isEmpty()) next?.let(::joinBinding).orEmpty() else ""
+                        appendLine("$indent${binding}when ($subject) {")
+                        for (exit in successful) {
+                            val tag = checkNotNull(exit.tag)
+                            val kind = "CleanupPending.${tag.name}"
+                            val match = if (tag.carriesValue) "is $kind" else kind
+                            appendLine("$indent    $match -> {")
+                            resumeSuccess(exit.resume, "$saved.value".takeIf { tag.carriesValue }, "$indent        ")
+                            appendLine("$indent    }")
+                        }
+                        if (successful.size != cleanupTags.size) {
+                            appendLine("$indent    else -> kotlin.error(\"invalid cleanup continuation\")")
+                        }
+                        appendLine("$indent}")
+                    } else resumeSuccess(successful.single().resume, result, indent)
+                    current = next ?: return
+                }
+                is JvmEffectTerminator.CleanupExit -> error("cleanup exit must belong to its checked region")
+                is JvmEffectTerminator.Loop -> {
+                    val header = end.enter.target
+                    for ((parameter, argument) in blocks.getValue(header).parameters.zip(end.enter.arguments)) {
+                        appendLine("${indent}var v${parameter.slot}: ${typeName(parameter.type)} = ${values.render(argument)}")
+                    }
+                    declareParameters(end.exit, indent)
+                    val region = LoopRegion(header, end.exit)
+                    appendLine("${indent}loop$header@ while (true) {")
+                    writeRegion(header, null, handler, "$indent    ", region, capture)
+                    appendLine("$indent}")
+                    if (!region.reachesExit) return
+                    current = end.exit
+                }
+            }
+        }
+    }
+    writeRegion(first = 0, join = null, handler = null, indent = bodyIndent)
+}
+
+internal fun JvmFunction.requiresSizeConversion(): Boolean = operands().any(JvmValue::requiresSizeConversion)
+
+private fun JvmFunction.operands(): Sequence<JvmValue> = sequence {
+    for (block in blocks) {
+        for (instruction in block.instructions) {
+            yieldAll(when (instruction) {
+                is JvmEffectInstruction.Bind -> listOf(instruction.value)
+                is JvmEffectInstruction.Evaluate -> listOf(instruction.value)
+                is JvmEffectInstruction.Allocate -> instruction.arguments
+                is JvmEffectInstruction.Read -> listOf(instruction.receiver)
+                is JvmEffectInstruction.Write -> listOf(instruction.receiver, instruction.value)
+                is JvmEffectInstruction.ReadArrayField -> listOf(instruction.receiver, instruction.index)
+                is JvmEffectInstruction.UpdateArrayField -> listOf(instruction.receiver, instruction.index, instruction.replacement)
+                is JvmEffectInstruction.WriteIndexed -> listOf(instruction.receiver, instruction.index, instruction.value)
+                is JvmEffectInstruction.Call -> instruction.arguments + instruction.exceptional?.arguments.orEmpty()
+                is JvmEffectInstruction.InvokeVirtual -> listOf(instruction.receiver) + instruction.arguments
+            })
+        }
+        yieldAll(when (val end = block.terminator) {
+            is JvmEffectTerminator.Return -> listOf(end.value)
+            is JvmEffectTerminator.Branch -> listOf(end.guard)
+            is JvmEffectTerminator.Match -> listOf(end.subject)
+            is JvmEffectTerminator.MatchException -> listOf(end.subject)
+            is JvmEffectTerminator.UpcastException -> listOf(end.subject)
+            is JvmEffectTerminator.Jump -> end.arguments
+            is JvmEffectTerminator.Loop -> end.enter.arguments
+            is JvmEffectTerminator.Raise -> listOf(end.value) + end.exceptional?.arguments.orEmpty()
+            is JvmEffectTerminator.Handle, is JvmEffectTerminator.Cleanup,
+            is JvmEffectTerminator.CleanupExit, JvmEffectTerminator.ReturnUnit -> emptyList()
+        })
+    }
+}

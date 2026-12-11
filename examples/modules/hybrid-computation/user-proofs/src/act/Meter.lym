@@ -1,0 +1,12 @@
+package act
+import lym.core.*
+
+public class Meter(var value: Nat)
+public fun record(m: Meter, n: Nat): Nat #nothrow #reads {} #modifies {m.value} {
+    m.value = n
+    return n
+}
+public fun clear(m: Meter, n: Nat): Nat #nothrow #reads {} #modifies {m.value} {
+    m.value = 0
+    return n
+}

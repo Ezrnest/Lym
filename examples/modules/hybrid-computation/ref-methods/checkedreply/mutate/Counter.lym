@@ -1,0 +1,22 @@
+package mutate
+import lym.core.*
+
+public ref interface Adjust {
+    public fun put(n: Nat): Bool #terminating #nothrow #noescape(this) #reads {} #modifies {this}
+        #ensures {result == true}
+}
+public class Counter(var count: Nat): Adjust {
+    public fun put(n: Nat): Bool #terminating #nothrow #noescape(this) #reads {} #modifies {this.count}
+        #ensures {result == true} {
+        this.count = n
+        return true
+    }
+}
+public fun set(view: Adjust,n: Nat): Bool #terminating #nothrow #reads {} #modifies {view} = view.put(n)
+public fun main(): Pair<Bool,Pair<Nat,Nat>> #terminating #nothrow {
+    val first = Counter(0)
+    val other = Counter(41)
+    val view: Adjust = first
+    val accepted = view.put(7)
+    return (accepted,(first.count,other.count))
+}

@@ -1,0 +1,64 @@
+package lym.program.heap
+
+import lym.core.*
+
+universe u, v
+
+public inductive class ObjectLayout: Type max(u + 1, v + 1) {
+    case leaf(own: ObjectDescription.{u, v}): ObjectLayout.{u, v}
+    case derived(parent: ObjectLayout.{u, v}, own: ObjectDescription.{u, v}): ObjectLayout.{u, v}
+}
+
+public fun objectLayoutBody(layout: ObjectLayout.{u, v}): Type v #transparent = when (layout) {
+    case ObjectLayout.leaf(own) => objectBody(own)
+    case ObjectLayout.derived(parent, own) => Pair<objectLayoutBody(parent), objectBody(own)>
+}
+
+public inductive class ObjectPath<actual: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>:
+    Type max(u + 1, v + 1) {
+    case here<layout: ObjectLayout.{u, v}>: ObjectPath.{u, v}<layout, layout>
+    case parent<parent: ObjectLayout.{u, v}, own: ObjectDescription.{u, v}, viewed: ObjectLayout.{u, v}>(
+        remainder: ObjectPath.{u, v}<parent, viewed>): ObjectPath.{u, v}<ObjectLayout.derived(parent, own), viewed>
+}
+
+public inductive class ObjectAncestor<actual: ObjectLayout.{u, v}>(
+    layout: ObjectLayout.{u, v},
+    path: ObjectPath.{u, v}<actual, layout>
+): Type max(u + 1, v + 1)
+
+private fun currentObjectAncestor(layout: ObjectLayout.{u, v}): ObjectAncestor<layout> #transparent =
+    ObjectAncestor<layout>(layout, ObjectPath.here<layout>)
+
+public fun lookupObjectAncestor(layout: ObjectLayout.{u, v}, depth: Nat): Option<ObjectAncestor<layout>> #transparent = when (layout) {
+    case ObjectLayout.leaf(own) => when (depth) {
+        case Zero => Option.some.{max(u + 1, v + 1)}<ObjectAncestor<ObjectLayout.leaf(own)>>(
+            currentObjectAncestor(ObjectLayout.leaf(own)))
+        case Succ(_) => Option.none.{max(u + 1, v + 1)}<ObjectAncestor<ObjectLayout.leaf(own)>>
+    }
+    case ObjectLayout.derived(parent, own) => when (depth) {
+        case Zero => Option.some.{max(u + 1, v + 1)}<ObjectAncestor<ObjectLayout.derived(parent, own)>>(
+            currentObjectAncestor(ObjectLayout.derived(parent, own)))
+        case Succ(remaining) => when (lookupObjectAncestor(parent, remaining)) {
+            case Option.none => Option.none.{max(u + 1, v + 1)}<ObjectAncestor<ObjectLayout.derived(parent, own)>>
+            case Option.some(ancestor) => Option.some.{max(u + 1, v + 1)}<ObjectAncestor<ObjectLayout.derived(parent, own)>>(
+                ObjectAncestor<ObjectLayout.derived(parent, own)>(
+                    ancestor.layout, ObjectPath.parent<parent, own, ancestor.layout>(ancestor.path)))
+        }
+    }
+}
+
+public fun <actual: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>
+    objectPathLens(path: ObjectPath.{u, v}<actual, viewed>):
+    StoreLens<objectLayoutBody(actual), objectLayoutBody(viewed)> = when (path) {
+    case ObjectPath.here(layout) => storeIdentityLens<objectLayoutBody(layout)>()
+    case ObjectPath.parent(parent, own, viewed, remainder) =>
+        composeStoreLens(storeFirstLens<objectLayoutBody(parent), objectBody(own)>(), objectPathLens(remainder))
+}
+
+public type ObjectStoreView(scope: Nat, entry: ObjectDescription.{u, v}, viewed: ObjectLayout.{u, v}) =
+    StoreView<ObjectDescription.{u, v}, objectBody.{u, v}, scope, entry, objectLayoutBody(viewed)>
+
+// A path changes only the projected body. The reference keeps the original heap descriptor.
+public fun <scope: Nat, entry: ObjectDescription.{u, v}, start: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>
+    projectObjectView(view: ObjectStoreView<scope, entry, start>, path: ObjectPath.{u, v}<start, viewed>):
+    ObjectStoreView<scope, entry, viewed> #transparent = projectStoreView(view, objectPathLens(path))

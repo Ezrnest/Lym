@@ -1,0 +1,66 @@
+package lym.program.iteration
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.wellfounded.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u, v, w
+
+public fun <A: Type u> indexedTraversalSpec(spec: TraversalSpec.{u, v}<A>): TraversalSpec.{u, v}<Pair.{1, u + 1}<Nat, A>> #transparent =
+    TraversalSpec(Pair.{1, v + 1}<Nat, spec.state>, Pair(Zero, spec.initial),
+        { before, item, after -> And<item.first == before.first,
+            And<after.first == Succ(before.first), spec.yielded(before.second, item.second, after.second)>> },
+        { at -> spec.completed(at.second) })
+
+private inductive class IndexedCursor<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>>(
+    index: Nat, cursor: it.cursor
+): Type w
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> indexedCursorValue(
+    current: IndexedCursor<A, spec, it>
+): it.cursor = current.cursor
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> indexedModel(
+    current: IndexedCursor<A, spec, it>
+): Pair.{1, v + 1}<Nat, spec.state> = Pair(current.index, it.model(current.cursor))
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> indexedSuccessor(
+    next: IndexedCursor<A, spec, it>, current: IndexedCursor<A, spec, it>
+): Prop = it.successor(next.cursor, current.cursor)
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> indexedStep(
+    current: IndexedCursor<A, spec, it>
+): SpecifiedPull.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec), IndexedCursor<A, spec, it>,
+    indexedModel<A, spec, it>, indexedSuccessor<A, spec, it>, current> = {
+    val index = current.index
+    when (it.next(current.cursor)) {
+        case SpecifiedPull.end(finished) =>
+            SpecifiedPull.end.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec), IndexedCursor<A, spec, it>,
+                indexedModel<A, spec, it>, indexedSuccessor<A, spec, it>, current>(finished)
+        case SpecifiedPull.item(item, next, edge, step) =>
+            SpecifiedPull.item.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec), IndexedCursor<A, spec, it>,
+                indexedModel<A, spec, it>, indexedSuccessor<A, spec, it>, current>(
+                Pair.{1, u + 1}<Nat, A>(index, item), IndexedCursor<A, spec, it>(Succ(index), next), edge,
+                And(eqRefl(index), And(eqRefl(Succ(index)), step)))
+    }
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedIterator.{u, v, w}<A, spec>.withIndex():
+    SpecifiedIterator.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec)> =
+    SpecifiedIterator.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec)>(IndexedCursor<A, spec, this>,
+        IndexedCursor<A, spec, this>(Zero, this.initial), indexedModel<A, spec, this>,
+        congrArg.{v + 1, v + 1}<spec.state, Pair.{1, v + 1}<Nat, spec.state>>(
+            { at: spec.state -> Pair.{1, v + 1}<Nat, spec.state>(Zero, at) },
+            this.model(this.initial), spec.initial, this.initialModel), indexedSuccessor<A, spec, this>, indexedStep<A, spec, this>)
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedTraversal.{u, v, w}<A, spec>.withIndex():
+    SpecifiedTraversal.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec)> = {
+    val original = this.iterator
+    val it = original.withIndex()
+    SpecifiedTraversal.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec)>(it,
+        SpecifiedFinite.{u, v, w}<Pair.{1, u + 1}<Nat, A>, indexedTraversalSpec(spec), it, it.initial>(
+            accessibilityPullback<IndexedCursor<A, spec, original>, original.cursor, original.successor, indexedSuccessor<A, spec, original>>(
+                indexedCursorValue<A, spec, original>, { next, current, edge -> edge }, it.initial, this.finite.access)))
+}

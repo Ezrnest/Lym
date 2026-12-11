@@ -1,0 +1,84 @@
+package lym.program.iteration
+
+import lym.collections.SizeRange
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.math.nat.minus
+import lym.math.nat.order.*
+
+private fun sizeRangePull(current: Size, inside: Bool): PullResult<Size, Size> #transparent = when (inside) {
+    case true => PullResult.item<Size, Size>(current, Size(Succ(current.toNat)))
+    case false => PullResult.end<Size, Size>
+}
+
+private fun sizeRangeIterator(range: SizeRange): Iterator<Size, Size> #transparent =
+    Iterator<Size, Size>(range.start, { current: Size -> sizeRangePull(current, sizeLess(current, range.end)) })
+
+private fun sizeRangeModel(current: Size): Nat #transparent = current.toNat
+
+private type SizeRangeStepFacts(range: SizeRange, current: Size, actual: PullResult<Size, Size>) =
+    And<(next: Size) -> stepLeadsTo(actual, next) ->
+            And<next.toNat == Succ(current.toNat), natLe(Succ(current.toNat), range.end.toNat)>,
+        natLe(range.start.toNat, current.toNat) ->
+            stepSatisfies<Size, sizeRangeTraversalSpec(range), Size>(sizeRangeModel, current, actual)>
+
+private theorem sizeRangeStepFacts(range: SizeRange, current: Size):
+    SizeRangeStepFacts(range, current, sizeRangeIterator(range).next(current)) by proof {
+    @have(fromFlag, (inside: Bool) -> sizeLess(current, range.end) == inside ->
+        SizeRangeStepFacts(range, current, sizeRangePull(current, inside))) {
+        @intro(inside)
+        when (inside) {
+            case true => {
+                @intro(accepted)
+                @exact({
+                    val following = Size(Succ(current.toNat))
+                    val upper = natLeBoolTrue(Succ(current.toNat), range.end.toNat, accepted)
+                    And({ next, edge ->
+                        And(congrArg(sizeRangeModel, next, following, eqSym(following, next, edge)), upper) },
+                        { lower -> And(eqRefl(Succ(current.toNat)), And(eqRefl(current.toNat), And(lower, upper))) })
+                })
+            }
+            case false => {
+                @intro(stopped)
+                @exact(And({ next, impossible -> when (impossible) {} },
+                    { lower -> natLeBoolFalseLt(Succ(current.toNat), range.end.toNat, stopped) }))
+            }
+        }
+    }
+    @exact({
+        val actual = sizeLess(current, range.end)
+        fromFlag(actual, eqRefl(actual))
+    })
+}
+
+private theorem sizeRangeReachLower(range: SizeRange, current: Size,
+    reached: Reach<Size, Size, sizeRangeIterator(range), range.start, current>):
+    natLe(range.start.toNat, current.toNat) by proof {
+    @induct(reached) {
+        case Reach.initial => @exact(natLeReflexive(range.start.toNat))
+        case Reach.advance(previous, next, prior, edge) with lower => {
+            @have(step, next.toNat == Succ(previous.toNat)) { @exact(sizeRangeStepFacts(range, previous).left(next, edge).left) }
+            @rewrite(step)
+            @exact(natLeStep(range.start.toNat, previous.toNat, lower))
+        }
+    }
+}
+
+private theorem sizeRangeRankDecreases(range: SizeRange, next: Size, current: Size,
+    edge: Next<Size, Size>(sizeRangeIterator(range), next, current)):
+    Lt<minus(range.end.toNat, next.toNat), minus(range.end.toNat, current.toNat)> by proof {
+    @destruct(sizeRangeStepFacts(range, current).left(next, edge), And(step, upper))
+    @rewrite(step)
+    @exact(rangeRemainingDecreases(current.toNat, range.end.toNat, upper))
+}
+
+public fun SizeRange.traversal(): TraversalWithLaws<Size, sizeRangeTraversalSpec(this), Size> = {
+    val it = sizeRangeIterator(this)
+    val laws = lawsForActualSteps<Size, sizeRangeTraversalSpec(this), Size, it, it.initial>(
+        sizeRangeModel, eqRefl(it.initial.toNat),
+        { current, reached -> sizeRangeStepFacts(this, current).right(sizeRangeReachLower(this, current, reached)) })
+    ghost val finite = finiteByRank<Size, Size>(it, it.initial, { current: Size -> minus(this.end.toNat, current.toNat) },
+        { next, current, edge -> sizeRangeRankDecreases(this, next, current, edge) })
+    TraversalWithLaws<Size, sizeRangeTraversalSpec(this), Size>(it, laws, finite)
+}

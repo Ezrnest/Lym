@@ -1,0 +1,68 @@
+package capturedpublication
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.And
+import lym.program.identity.Fn
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+public fun <S: Type,E: Type,X: Type h,A: Type h> captureThenPublish(get: Computation.{h}<S,E,X>,
+    batch: X -> ClosureBatch.{h},resume: X -> Nat -> Computation.{h}<S,E,A>): Computation.{h}<S,E,A> #transparent =
+    Computation.bind.{h}<S,E,X,A>(get,{ x -> Computation.perform.{h}<S,E,Nat,A>(HeapOp.installGroup.{h}<S>(batch(x)),resume(x)) })
+
+public type Run(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,p: Computation.{h}<S,E,X>,
+    before: EntryState<S,E,table>,out: Exit<E,X>,after: EntryState<S,E,table>) =
+    Runs<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,out,after>
+
+// An arbitrary failed evaluation keeps its exact exception and its actual last heap.
+// The selected Runs constructor has no publication premise or continuation trace.
+public theorem failedCapture<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,A: Type h>(
+    get: Computation.{h}<S,E,X>,batch: X -> ClosureBatch.{h},resume: X -> Nat -> Computation.{h}<S,E,A>,
+    before: EntryState<S,E,table>,issue: E,failed: EntryState<S,E,table>,
+    raised: Run<S,E,table,X,get,before,Exit.failed<E,X>(issue),failed>):
+    Run<S,E,table,A,captureThenPublish<S,E,X,A>(get,batch,resume),before,Exit.failed<E,A>(issue),failed> by proof {
+    @exact(Runs.bindFailed<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,A>(
+        get,{ x -> Computation.perform.{h}<S,E,Nat,A>(HeapOp.installGroup.{h}<S>(batch(x)),resume(x)) },before,issue,failed,raised))
+}
+
+// Only the state reached by evaluating get supplies the fresh identity. The
+// suffix receives that identity in the single post-publication state.
+public theorem completedCapture<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,A: Type h>(
+    get: Computation.{h}<S,E,X>,batch: X -> ClosureBatch.{h},resume: X -> Nat -> Computation.{h}<S,E,A>,
+    before: EntryState<S,E,table>,x: X,ready: EntryState<S,E,table>,
+    captured: Run<S,E,table,X,get,before,Exit.ok<E,X>(x),ready>,
+    linked: LinkedBatch<CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),batch(x)>,
+    out: Exit<E,A>,after: EntryState<S,E,table>,
+    rest: Run<S,E,table,A,resume(x,listSize(ready.table.entries)),
+        publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tableSite<S,E>(table),batch(x),ready,linked),out,after>):
+    Run<S,E,table,A,captureThenPublish<S,E,X,A>(get,batch,resume),before,out,after> by proof {
+    @exact({
+        val next = { v: X -> Computation.perform.{h}<S,E,Nat,A>(HeapOp.installGroup.{h}<S>(batch(v)),resume(v)) }
+        val published = publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tableSite<S,E>(table),batch(x),ready,linked)
+        val issued = Runs.perform<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),Nat,A>(
+            HeapOp.installGroup.{h}<S>(batch(x)),resume(x),ready,listSize(ready.table.entries),published,out,after,
+            entryInstallGroup<S,E>(table,batch(x),ready,linked),rest)
+        Runs.bindOk<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,A>(
+            get,next,before,x,ready,out,after,captured,issued)
+    })
+}
+
+// An existing callback retains its dependent signature. Every new row has its
+// exact linked environment at the consecutive positions starting at the old size.
+public theorem publishedMembers<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>(
+    sites: Nat -> Option<K>,batch: ClosureBatch.{h},ready: LiveState<S,K,spec>,
+    checked: LinkedBatch<K,spec,sites,batch>,prior: Fn<S,A,B>,valid: ValidFn<S,K,spec,ready.table,A,B,prior>):
+    And<ValidFn<S,K,spec,publishedBatch<S,K,spec>(sites,batch,ready,checked).table,A,B,prior>,
+        batchPlaced<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked))(listSize(ready.table.entries),
+            publishedBatch<S,K,spec>(sites,batch,ready,checked).table)> by proof {
+    @exact({
+        val rows = linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked)
+        val issued = publishedBatch<S,K,spec>(sites,batch,ready,checked)
+        val growth = batchRegistryGrowth<S,K,spec>(rows)(ready.table)
+        And(validAfterGrowth<S,K,spec,ready.table,issued.table,A,B,prior>(growth)(valid),batchPlacement<S,K,spec>(rows)(ready.table))
+    })
+}

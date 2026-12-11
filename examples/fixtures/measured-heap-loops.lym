@@ -1,0 +1,127 @@
+package examples.measured
+import lym.core.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+
+public open class Cell(var value: Nat, var enabled: Bool)
+
+public fun triangular(cell: Cell, input: Nat): Nat #terminating #nothrow {
+    val alias = cell
+    var remaining: Nat = input
+    while (true) #decreases { remaining } {
+        val before = remaining
+        when (remaining) {
+            case Zero => { break }
+            case Succ(previous) => {
+                var inner: Nat = previous
+                while (true) #decreases { inner } {
+                    val old = inner
+                    when (inner) {
+                        case Zero => { break }
+                        case Succ(tail) => {
+                            alias.value = Nat.Succ(alias.value)
+                            inner = tail
+                            check { Lt<inner, old> } by proof { @exact(ltSucc(tail)) }
+                            continue
+                        }
+                    }
+                }
+                remaining = previous
+                check { Lt<remaining, before> } by proof { @exact(ltSucc(previous)) }
+                continue
+            }
+        }
+    }
+    return cell.value
+}
+
+public fun guarded(cell: Cell, input: Nat): Nat #terminating #nothrow {
+    val alias = cell
+    var remaining: Nat = input
+    var mirror: Nat = input
+    while (cell.enabled) #invariant { mirror == remaining } #decreases { remaining } {
+        val before = remaining
+        when (remaining) {
+            case Zero => { break }
+            case Succ(previous) => {
+                alias.value = before
+                alias.value = previous
+                remaining = previous
+                mirror = previous
+                check { Lt<remaining, before> } by proof { @exact(ltSucc(previous)) }
+                continue
+            }
+        }
+    }
+    return cell.value
+}
+
+public inductive class Countdown(remaining: Nat, mark: Type): Type 1
+
+public fun finish(cell: Cell, input: Countdown, work: Bool): Nat #terminating #nothrow {
+    var cursor: Countdown = input
+    if (work) {
+        while (true) #decreases { cursor.remaining } {
+            val old = cursor.remaining
+            when (cursor) {
+                case Countdown(n, tag) => {
+                    when (n) {
+                        case Zero => { break }
+                        case Succ(previous) => {
+                            cell.value = n
+                            cursor = Countdown(previous, tag)
+                            check { Lt<cursor.remaining, old> } by proof { @exact(ltSucc(previous)) }
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return cell.value
+}
+
+public fun runRecord(): Pair<Nat, Nat> #nothrow {
+    val cell = Cell(99, true)
+    val skipped = finish(cell, Countdown(2, Nat), false)
+    return (skipped, finish(cell, Countdown(2, Nat), true))
+}
+
+public fun run(): Pair<Nat, Pair<Nat, Nat>> #nothrow {
+    val cell = Cell(99, false)
+    val skipped = guarded(cell, 3)
+    cell.enabled = true
+    val reduced = guarded(cell, 3)
+    val increased = triangular(cell, 4)
+    return (skipped, (reduced, increased))
+}
+
+public class Halt(val code: Nat) : Exception("halt")
+
+public fun raiseAtZero(cell: Cell, input: Nat, expected: Nat, halt: Halt): Nat #terminating #throws Halt
+    #requires static (matching : expected == input) {
+    val alias = cell
+    var remaining: Nat = input
+    var mirror: Nat = expected
+    while (true) #invariant { mirror == remaining } #decreases { remaining } {
+        val before = remaining
+        when (remaining) {
+            case Zero => { throw halt }
+            case Succ(previous) => {
+                alias.value = previous
+                remaining = previous
+                mirror = previous
+                check { Lt<remaining, before> } by proof { @exact(ltSucc(previous)) }
+                continue
+            }
+        }
+    }
+    return cell.value
+}
+
+public fun observeRaised(): Nat #throws Halt {
+    val cell = Cell(99, true)
+    val stop = Halt(7)
+    return try { raiseAtZero(cell, 2, 2, stop) }
+        catch { case issue: Halt => cell.value }
+}

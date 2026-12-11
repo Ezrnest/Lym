@@ -1,0 +1,265 @@
+package lym.math.nat.order
+
+import lym.core.True
+import lym.core.congrArg
+import lym.logic.*
+import lym.logic.bool.Bool.eq_false_of_not_eq_true
+import lym.logic.decidable.decisionOfBool
+import lym.math.nat.plus
+import lym.math.nat.natMinimum
+import lym.math.nat.plusComm
+import lym.math.nat.times
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public operator("<=", infix) fun natLeBool(left: Nat, right: Nat): Bool #transparent = when (left) {
+    case Zero => true
+    case Succ(previousLeft) => when (right) {
+        case Zero => false
+        case Succ(previousRight) => natLeBool(previousLeft, previousRight)
+    }
+}
+
+public operator("<", infix) fun natLess(left: Nat, right: Nat): Bool #transparent = natLeBool(Succ(left), right)
+public operator(">", infix) fun natGreater(left: Nat, right: Nat): Bool #transparent = natLess(right, left)
+public operator(">=", infix) fun natGreaterEqual(left: Nat, right: Nat): Bool #transparent = natLeBool(right, left)
+
+public theorem natLeReflexive(value: Nat): natLe(value, value) by proof {
+    @induct(value) {
+        case Zero => @exact(True.intro)
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+
+public theorem natLeTransitive(left: Nat):
+    (middle: Nat) -> (right: Nat) -> natLe(left, middle) -> natLe(middle, right) -> natLe(left, right) by proof {
+    @induct(left) {
+        case Zero => { @intro(middle) @intro(right) @intro(first) @intro(second) @exact(True.intro) }
+        case Succ(previousLeft) with ih => {
+            @intro(middle) when (middle) {
+                case Zero => { @intro(right) @intro(impossible) @intro(second) when (impossible) {} }
+                case Succ(previousMiddle) => {
+                    @intro(right) when (right) {
+                        case Zero => { @intro(first) @intro(impossible) when (impossible) {} }
+                        case Succ(previousRight) => { @intro(first) @intro(second) @exact(ih(previousMiddle, previousRight, first, second)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public theorem natLeBoolTrue(left: Nat): (right: Nat) -> natLeBool(left, right) == true -> natLe(left, right) by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @intro(accepted) @exact(True.intro) }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => { @intro(accepted) @exact(ih(previousRight, accepted)) }
+            }
+        }
+    }
+}
+
+public theorem natLeBoolFalseLt(left: Nat):
+    (right: Nat) -> natLeBool(left, right) == false -> natLe(Succ(right), left) by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @intro(impossible) when (impossible) {} }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(rejected) @exact(True.intro) }
+                case Succ(previousRight) => { @intro(rejected) @exact(ih(previousRight, rejected)) }
+            }
+        }
+    }
+}
+
+public theorem natLeOfSucc(lower: Nat): (upper: Nat) -> natLe(Succ(lower), upper) -> natLe(lower, upper) by proof {
+    @induct(lower) {
+        case Zero => { @intro(upper) @intro(bound) @exact(True.intro) }
+        case Succ(previous) with ih => {
+            @intro(upper) when (upper) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousUpper) => { @intro(bound) @exact(ih(previousUpper, bound)) }
+            }
+        }
+    }
+}
+
+public theorem natLeBoolFalse(left: Nat, right: Nat, rejected: natLeBool(left, right) == false): natLe(right, left) by proof {
+    @exact(natLeOfSucc(right, left, natLeBoolFalseLt(left, right, rejected)))
+}
+
+public theorem natLeBoolComplete(left: Nat): (right: Nat) -> natLe(left, right) -> natLeBool(left, right) == true by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @intro(ordered) @exact(refl) }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => { @intro(ordered) @exact(ih(previousRight, ordered)) }
+            }
+        }
+    }
+}
+
+public theorem natLeBoolReflexive(value: Nat): natLeBool(value, value) == true by proof {
+    @exact(natLeBoolComplete(value, value, natLeReflexive(value)))
+}
+
+public theorem natLeBoolTransitive(left: Nat, middle: Nat, right: Nat,
+    lower: natLeBool(left, middle) == true, upper: natLeBool(middle, right) == true): natLeBool(left, right) == true by proof {
+    @exact(natLeBoolComplete(left, right, natLeTransitive(left, middle, right,
+        natLeBoolTrue(left, middle, lower), natLeBoolTrue(middle, right, upper))))
+}
+
+public theorem natLeBoolIff(left: Nat, right: Nat): Iff<natLeBool(left, right) == true, natLe(left, right)> by proof {
+    @exact(And({ accepted: natLeBool(left, right) == true -> natLeBoolTrue(left, right, accepted) },
+        { ordered: natLe(left, right) -> natLeBoolComplete(left, right, ordered) }))
+}
+
+@decisionFor(natLe)
+public fun natLeDecision(left: Nat, right: Nat): Decidable<natLe(left, right)> =
+    decisionOfBool(natLe(left, right), natLeBool(left, right), natLeBoolIff(left, right))
+
+@decisionFor(Lt)
+public fun ltDecision(lower: Nat, upper: Nat): Decidable<Lt(lower, upper)> =
+    natLeDecision(Succ(lower), upper)
+
+public theorem natLePlusPrefix(prefix: Nat): (rest: Nat) -> natLe(prefix, plus(prefix, rest)) by proof {
+    @induct(prefix) {
+        case Zero => { @intro(rest) @exact(True.intro) }
+        case Succ(previous) with ih => { @intro(rest) @exact(ih(rest)) }
+    }
+}
+
+public theorem natLeBoolPlusPrefix(prefix: Nat, rest: Nat): natLeBool(prefix, plus(prefix, rest)) == true by proof {
+    @exact(natLeBoolComplete(prefix, plus(prefix, rest), natLePlusPrefix(prefix)(rest)))
+}
+
+public theorem natLeSuccIrreflexive(value: Nat): natLe(Succ(value), value) -> False by proof {
+    @induct(value) {
+        case Zero => { @intro(impossible) @exact(impossible) }
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+
+public theorem natLeBoolFalseOfLt(left: Nat, right: Nat, bound: natLeBool(Succ(right), left) == true):
+    natLeBool(left, right) == false by proof {
+    @exact(eq_false_of_not_eq_true(natLeBool(left, right))({ accepted ->
+        natLeSuccIrreflexive(right)(natLeTransitive(Succ(right), left, right,
+            natLeBoolTrue(Succ(right), left, bound), natLeBoolTrue(left, right, accepted))) }))
+}
+
+public theorem natLeStep(lower: Nat): (upper: Nat) -> natLe(lower, upper) -> natLe(lower, Succ(upper)) by proof {
+    @induct(lower) {
+        case Zero => { @intro(upper) @intro(bound) @exact(True.intro) }
+        case Succ(previous) with ih => {
+            @intro(upper) when (upper) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousUpper) => { @intro(bound) @exact(ih(previousUpper, bound)) }
+            }
+        }
+    }
+}
+
+public theorem natLeBoolStep(lower: Nat, upper: Nat, bound: natLeBool(lower, upper) == true):
+    natLeBool(lower, Succ(upper)) == true by proof {
+    @exact(natLeBoolComplete(lower, Succ(upper), natLeStep(lower, upper, natLeBoolTrue(lower, upper, bound))))
+}
+
+public theorem natLeZeroEq(value: Nat): natLe(value, Zero) -> value == Zero by proof {
+    when (value) {
+        case Zero => { @intro(bound) @exact(refl) }
+        case Succ(_) => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+public theorem natLeBeforeSuccessor(lower: Nat):
+    (upper: Nat) -> natLe(lower, Succ(upper)) -> Not<lower == Succ(upper)> -> natLe(lower, upper) by proof {
+    @induct(lower) {
+        case Zero => { @intro(upper) @intro(bound) @intro(different) @exact(True.intro) }
+        case Succ(previous) with ih => {
+            @intro(upper) when (upper) {
+                case Zero => {
+                    @intro(bound) @intro(different)
+                    @exact(different(congrArg({ value: Nat -> Succ(value) }, previous, Zero, natLeZeroEq(previous, bound))))
+                }
+                case Succ(previousUpper) => {
+                    @intro(bound) @intro(different)
+                    @exact(ih(previousUpper, bound, { same: previous == Succ(previousUpper) ->
+                        different(congrArg({ value: Nat -> Succ(value) }, previous, Succ(previousUpper), same)) }))
+                }
+            }
+        }
+    }
+}
+
+public theorem natLeAddRight(first: Nat):
+    (second: Nat) -> (tail: Nat) -> natLe(first, second) -> natLe(plus(first, tail), plus(second, tail)) by proof {
+    @induct(first) {
+        case Zero => {
+            @intro(second) @intro(tail) @intro(ordered)
+            @rewrite(plusComm(second, tail))
+            @exact(natLePlusPrefix(tail)(second))
+        }
+        case Succ(previous) with ih => {
+            @intro(second) when (second) {
+                case Zero => { @intro(tail) @intro(impossible) when (impossible) {} }
+                case Succ(other) => { @intro(tail) @intro(ordered) @exact(ih(other, tail, ordered)) }
+            }
+        }
+    }
+}
+
+public theorem natLeAddLeft(prefix: Nat, first: Nat, second: Nat, ordered: natLe(first, second)):
+    natLe(plus(prefix, first), plus(prefix, second)) by proof {
+    @induct(prefix) {
+        case Zero => @exact(ordered)
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+
+public theorem natLeMulRight(width: Nat, first: Nat):
+    (second: Nat) -> natLe(first, second) -> natLe(times(first, width), times(second, width)) by proof {
+    @induct(first) {
+        case Zero => { @intro(second) @intro(ordered) @exact(True.intro) }
+        case Succ(previous) with ih => {
+            @intro(second) when (second) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(other) => {
+                    @intro(ordered)
+                    @exact(natLeAddLeft(width, times(previous, width), times(other, width), ih(other, ordered)))
+                }
+            }
+        }
+    }
+}
+
+public theorem natMinimumOfLe(left: Nat): (right: Nat) -> natLe(left, right) -> natMinimum(left, right) == left by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @intro(bound) @exact(refl) }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => { @intro(bound) @rewrite(ih(previousRight, bound)) @exact(refl) }
+            }
+        }
+    }
+}
+
+public theorem natMinimumRightOfLe(left: Nat): (right: Nat) -> natLe(right, left) -> natMinimum(left, right) == right by proof {
+    @induct(left) {
+        case Zero => {
+            @intro(right) when (right) {
+                case Zero => { @intro(bound) @exact(refl) }
+                case Succ(previous) => { @intro(impossible) when (impossible) {} }
+            }
+        }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(bound) @exact(refl) }
+                case Succ(previousRight) => { @intro(bound) @rewrite(ih(previousRight, bound)) @exact(refl) }
+            }
+        }
+    }
+}

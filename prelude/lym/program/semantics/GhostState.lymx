@@ -1,0 +1,76 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+
+universe h,w,g
+
+// Evidence decorating real steps. The machine cursor, final outcome and length
+// are the original ones. G can live above the machine's data universe.
+public inductive class GhostPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,G: Type g,
+    update: Cursor<S,E,St,A> -> G -> Cursor<S,E,St,A> -> G -> Prop,
+    before: Cursor<S,E,St,A>,initial: G,length: Nat,after: Cursor<S,E,St,A>,last: G>: Prop {
+    case empty(c: Cursor<S,E,St,A>,v: G): GhostPrefix<S,K,spec,E,St,m,A,G,update,c,v,Nat.Zero,c,v>
+    case advance(c: Cursor<S,E,St,A>,middle: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>,n: Nat,x: G,y: G,z: G,
+        step: Step<S,K,spec,E,St,m,A,c,middle>,moves: update(c,x,middle,y),
+        tail: GhostPrefix<S,K,spec,E,St,m,A,G,update,middle,y,n,end,z>):
+        GhostPrefix<S,K,spec,E,St,m,A,G,update,c,x,Nat.Succ(n),end,z>
+}
+
+public theorem projectGhostPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,G: Type g,update: Cursor<S,E,St,A> -> G -> Cursor<S,E,St,A> -> G -> Prop,
+    c: Cursor<S,E,St,A>,v: G,n: Nat,end: Cursor<S,E,St,A>,z: G>(
+    path: GhostPrefix<S,K,spec,E,St,m,A,G,update,c,v,n,end,z>): Prefix<S,K,spec,E,St,m,A,c,n,end> by proof {
+    @induct(path) {
+        case GhostPrefix.empty(start,x) => @exact(Prefix.empty<S,K,spec,E,St,m,A>(start))
+        case GhostPrefix.advance(start,middle,last,k,x,y,final,step,moves,tail) with ih =>
+            @exact(Prefix.advance<S,K,spec,E,St,m,A>(start,middle,last,k,step,ih))
+    }
+}
+
+public type CoversGhostSteps(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,G: Type g,update: Cursor<S,E,St,A> -> G -> Cursor<S,E,St,A> -> G -> Prop,
+    invariant: Cursor<S,E,St,A> -> G -> Prop) =
+    (p: Cursor<S,E,St,A>) -> (x: G) -> invariant(p,x) -> (q: Cursor<S,E,St,A>) ->
+        Step<S,K,spec,E,St,m,A,p,q> -> Exists<G,{ y: G -> And<update(p,x,q,y),invariant(q,y)> }>
+
+// Coverage quantifies over each actual successor. A ghost equation that fails
+// on an error path or on a loop backedge cannot discharge this premise.
+public theorem liftGhostPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,G: Type g,update: Cursor<S,E,St,A> -> G -> Cursor<S,E,St,A> -> G -> Prop,
+    invariant: Cursor<S,E,St,A> -> G -> Prop,c: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    cover: CoversGhostSteps<S,K,spec,E,St,m,A,G,update,invariant>,
+    path: Prefix<S,K,spec,E,St,m,A,c,n,end>): (v: G) -> invariant(c,v) ->
+        Exists<G,{ z: G -> And<GhostPrefix<S,K,spec,E,St,m,A,G,update,c,v,n,end,z>,invariant(end,z)> }> by proof {
+    @induct(path) {
+        case Prefix.empty(start) => {
+            @intro(v) @intro(initial)
+            @exact(Exists(v,And(GhostPrefix.empty<S,K,spec,E,St,m,A,G,update>(start,v),initial)))
+        }
+        case Prefix.advance(start,middle,last,k,step,tail) with ih => {
+            @intro(v) @intro(initial)
+            @destruct(cover(start,v,initial,middle,step),Exists(y,facts))
+            @destruct(ih(y,facts.right),Exists(z,rest))
+            @exact(Exists(z,And(GhostPrefix.advance<S,K,spec,E,St,m,A,G,update>(start,middle,last,k,v,y,z,step,facts.left,rest.left),rest.right)))
+        }
+    }
+}
+
+// Reuse the machine's completion correspondence for both normal and exceptional exits.
+public theorem ghostExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,G: Type g,update: Cursor<S,E,St,A> -> G -> Cursor<S,E,St,A> -> G -> Prop,
+    invariant: Cursor<S,E,St,A> -> G -> Prop,p: Computation<S,E,A>,before: St,out: Exit<E,A>,after: St>(
+    cover: CoversGhostSteps<S,K,spec,E,St,m,A,G,update,invariant>,
+    initial: G,ready: invariant(start(p,before),initial),post: Exit<E,A> -> St -> Prop,
+    finish: (z: G) -> invariant(finalCursor<S,E,St,A>(out,after),z) -> post(out,after),
+    run: Runs<S,K,spec,E,St,m,A,p,before,out,after>): post(out,after) by proof {
+    @destruct(completedPrefix(run),Exists(n,path))
+    @destruct(liftGhostPrefix<S,K,spec,E,St,m,A,G,update,invariant,start(p,before),n,finalCursor<S,E,St,A>(out,after)>(
+        cover,path)(initial,ready),Exists(z,verified))
+    @exact(finish(z,verified.right))
+}

@@ -1,0 +1,22 @@
+package counter
+
+import lym.core.*
+
+public class WriteFailure(message: String) : Exception(message)
+
+public ref interface Reader {
+    public fun read(): Nat #terminating #nothrow #noescape(this) #reads { this } #modifies {}
+}
+
+public open class Base(var count: Nat, var spare: Nat) : Reader {
+    public open fun put(next: Nat, fail: Bool, issue: WriteFailure): Bool
+        #terminating #throws Exception #reads {} #modifies { this.count }
+        #ensures { result == true } {
+        this.count = next
+        if (fail) { throw issue }
+        return true
+    }
+
+    public open fun read(): Nat
+        #terminating #nothrow #noescape(this) #reads { this.count } #modifies {} = this.count
+}

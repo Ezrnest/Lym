@@ -1,0 +1,16 @@
+package wrongslot
+
+import lym.program.semantics.*
+import lym.program.computation.PlaceAddress
+import lym.program.places.placeAddress
+import lym.collections.array.Index
+import lym.core.*
+import placeprovider.*
+import placeclient.selectedSlotAddress
+
+// The receiver, declaration and element type agree; the actual index is still required.
+private theorem switchedIndex(env: Capture,i: Index<env.width>,j: Index<env.width>):
+    placeAddress<Unit,Buffer<env.width>,Nat>(env.receiver.id,slot(env.width,i)) ==
+        PlaceAddress.slot<Unit>(PlaceAddress.field<Unit>(env.receiver.id,"placeprovider.Buffer","slots"),j.value.toNat) by proof {
+    @exact(selectedSlotAddress(env,i))
+}

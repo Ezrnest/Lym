@@ -1,0 +1,69 @@
+package ambient
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.program.heap.Store
+import lym.program.heap.extendLocation
+
+universe u, v, h, w
+
+public inductive class Sample<A: Type u, n: Nat>(item: A): Type u
+
+// Only this instruction's address is re-instantiated. The reply retains the native A.
+public fun <A: Type u> fetch(r: Ref.{0,u}<Unit,A>, n: Nat):
+    Program.{max(u,h)}<Unit,Unit,Sample.{u}<A,n>> #transparent =
+    Program.perform.{max(u,h)}<Unit,Unit,A,Sample.{u}<A,n>>(
+        HeapOp.read.{max(u,h)}<Unit,A>(referenceFor.{u,h}<Unit,A>(r)),
+        { x -> Program.done.{max(u,h)}<Unit,Unit,Sample.{u}<A,n>>(Sample.{u}<A,n>(x)) })
+
+public theorem fetchAt<A: Type u, K: Type, spec: K -> CodeSpec.{max(u,h)}, St: Type w>(
+    m: Machine<Unit,K,spec,Unit,St>, before: St, r: Ref.{0,u}<Unit,A>, n: Nat, x: A, after: St,
+    read: m.atomic(A,HeapOp.read.{max(u,h)}<Unit,A>(referenceFor.{u,h}<Unit,A>(r)),before,x,after)):
+    Returns<Unit,K,spec,Unit,St,m,Sample.{u}<A,n>,fetch.{u,h}<A>(r,n),before,Sample.{u}<A,n>(x),after> by proof {
+    @exact(Runs.perform<Unit,K,spec,Unit,St,m,A,Sample.{u}<A,n>>(
+        HeapOp.read.{max(u,h)}<Unit,A>(referenceFor.{u,h}<Unit,A>(r)),
+        { value -> Program.done.{max(u,h)}<Unit,Unit,Sample.{u}<A,n>>(Sample.{u}<A,n>(value)) },before,x,after,
+        Exit.ok.{max(u,h)}<Unit,Sample.{u}<A,n>>(Sample.{u}<A,n>(x)),after,read,
+        Runs.done<Unit,K,spec,Unit,St,m,Sample.{u}<A,n>>(Sample.{u}<A,n>(x),after)))
+}
+
+public type Low = Ref.{0,0}<Unit,Nat>
+
+// A low record keeps exactly its published type, including when the high heap holds types as data.
+public inductive class Held(low: Low): Type
+private fun lowAddress(): Low #transparent = Ref.{0,0}<Unit,Nat>(0)
+private fun highWorld(): RefWorld.{0,1}<Unit> #transparent = RefWorld.{0,1}<Unit>(List.nil<Type 1>)
+
+private fun spec(_: Unit): CodeSpec.{1} #transparent =
+    CodeSpec.{1}(Unit,{ _ -> Signature.{1}(Unit,{ _: Unit -> Unit }) })
+private fun table(): Registry<Unit,Unit,spec> #transparent = Registry<Unit,Unit,spec>([])
+private ghost fun model(): Machine<Unit,Unit,spec,Unit,Heap.{1}<Unit>> #transparent = heapMachine<Unit,Unit,spec,Unit>(
+    table(),{ key, env, x -> Program.done.{1}<Unit,Unit,Unit>(Unit.unit) })
+
+private ghost fun empty(): Heap.{1}<Unit> #transparent =
+    Heap.{1}<Unit>(highWorld(),emptyAllocationOrigins.{1}(),Store.empty<Type 1,{ T: Type 1 -> T }>)
+private ghost fun large(initial: Nat, payload: Type): Heap.{1}<Unit> #transparent =
+    allocateCell.{1}<Unit,Type>(allocateCell.{1}<Unit,Nat>(empty(),initial),payload)
+
+private ghost fun retained(): RefAt.{0,1}<Unit,Nat,addedWorld.{0,1}<Unit,Type>(addedWorld.{0,1}<Unit,Nat>(highWorld())),
+    referenceFor.{0,1}<Unit,Nat>(lowAddress())> #transparent =
+    RefAt.{0,1}<Unit,Nat,addedWorld.{0,1}<Unit,Type>(addedWorld.{0,1}<Unit,Nat>(highWorld())),
+        referenceFor.{0,1}<Unit,Nat>(lowAddress())>(extendLocation(newestPosition.{0,1}<Unit,Nat>(highWorld()).location,Type))
+
+private theorem lowFetchInHighStore(n: Nat, initial: Nat, payload: Type):
+    Returns<Unit,Unit,spec,Unit,Heap.{1}<Unit>,model(),Sample.{0}<Nat,n>,
+        fetch.{0,1}<Nat>(Held(lowAddress()).low,n),large(initial,payload),Sample.{0}<Nat,n>(initial),large(initial,payload)> by proof {
+    @exact(fetchAt.{0,1,2}<Nat,Unit,spec,Heap.{1}<Unit>>(model(),large(initial,payload),lowAddress(),n,initial,large(initial,payload),
+        HeapStep.read.{1}<Unit,Nat>(large(initial,payload),referenceFor.{0,1}<Unit,Nat>(lowAddress()),retained())))
+}
+
+private theorem highFetchInSameStore(n: Nat, initial: Nat, payload: Type):
+    Returns<Unit,Unit,spec,Unit,Heap.{1}<Unit>,model(),Sample.{1}<Type,n>,
+        fetch.{1,0}<Type>(newestRef.{0,1}<Unit,Type>(addedWorld.{0,1}<Unit,Nat>(highWorld())),n),
+        large(initial,payload),Sample.{1}<Type,n>(payload),large(initial,payload)> by proof {
+    @exact(fetchAt.{1,0,2}<Type,Unit,spec,Heap.{1}<Unit>>(model(),large(initial,payload),
+        newestRef.{0,1}<Unit,Type>(addedWorld.{0,1}<Unit,Nat>(highWorld())),n,payload,large(initial,payload),
+        HeapStep.read.{1}<Unit,Type>(large(initial,payload),
+            newestRef.{0,1}<Unit,Type>(addedWorld.{0,1}<Unit,Nat>(highWorld())),
+            newestPosition.{0,1}<Unit,Type>(addedWorld.{0,1}<Unit,Nat>(highWorld())))))
+}

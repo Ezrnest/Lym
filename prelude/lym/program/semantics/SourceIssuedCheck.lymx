@@ -1,0 +1,17 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+
+universe h,u
+
+public theorem observeIssuedSource<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>,P: (x: A) -> B(x) -> Prop>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),
+    law: LinkedValueLaw<E,code,env,transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },
+        Signature.{max(h,u)}(A,B),code.shape.sig(env),eqSym(code.shape.sig(env),Signature.{max(h,u)}(A,B),same),P)>):
+    SourceFactoryObservation.{h,u}<E,A,B,P,K,image,sites,specifiedFactory.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,P,law)> by proof {
+    @intro(allowed) @intro(before)
+    @exact(sourceIssuedEntry.{h,u}<E,A,B,K,image,sites,allowed,code,P>(slot,binding)(env,same,law,before))
+}

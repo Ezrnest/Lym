@@ -1,0 +1,47 @@
+package horner
+
+import lym.core.*
+import lym.math.nat.*
+
+// Coefficients are listed in increasing order of degree.
+public fun horner(coefficients: List<Nat>, x: Nat): Nat #total #transparent = when (coefficients) {
+    case List.nil => 0
+    case List.cons(a, tail) => plus(a, times(x, horner(tail, x)))
+}
+
+public fun sumOfTerms(coefficients: List<Nat>, x: Nat, power: Nat): Nat #total #transparent =
+    when (coefficients) {
+        case List.nil => 0
+        case List.cons(a, tail) => plus(times(power, a), sumOfTerms(tail, x, times(power, x)))
+    }
+
+private theorem scale(coefficients: List<Nat>, x: Nat): (power: Nat) ->
+    sumOfTerms(coefficients, x, power) == times(power, horner(coefficients, x)) by proof {
+    @induct(coefficients) {
+        case List.nil => {
+            @intro(power)
+            @exact(eqSym(times(power, 0), 0, timesZeroRight(power)))
+        }
+        case List.cons(a, tail) with ih => {
+            @intro(power)
+            @have(step, plus(times(power, a), sumOfTerms(tail, x, times(power, x))) ==
+                times(power, plus(a, times(x, horner(tail, x))))) {
+                @rewrite(ih(times(power, x)))
+                @rewrite(timesPlusRight(power, a))
+                @rewrite(timesAssoc(power, x, horner(tail, x)))
+                @exact(refl)
+            }
+            @exact(step)
+        }
+    }
+}
+
+public theorem hornerCorrect(coefficients: List<Nat>, x: Nat):
+    horner(coefficients, x) == sumOfTerms(coefficients, x, 1) by proof {
+    @rewrite(scale(coefficients, x, 1))
+    @exact(eqSym(plus(horner(coefficients, x), 0), horner(coefficients, x),
+        plusZeroRight(horner(coefficients, x))))
+}
+
+public fun main(): List<Nat> #total =
+    [horner([3, 2, 5, 1], 4), horner([3, 2, 5, 1], 0), horner([], 4)]

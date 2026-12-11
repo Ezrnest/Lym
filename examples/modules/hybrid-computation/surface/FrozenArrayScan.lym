@@ -1,0 +1,36 @@
+package frozenscan
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.plus
+import lym.math.nat.order.*
+
+public fun scan(n: Size,a: MutableArray<Nat,n>,left: Index<n>,right: Index<n>,rounds: Nat): Nat #terminating #nothrow {
+    val first = a.getIndexed(left)
+    ghost val before = a.snapshot()
+    var total = first
+    var rest = rounds
+    while (true) #decreases { rest }
+        #invariant { a.snapshot() == before } {
+        when (rest) {
+            case Zero => { break }
+            case Succ(k) => {
+                val i = if (natLeBool(k,1)) left else right
+                val x = a.getIndexed(i)
+                check { x == before.getIndexed(i) } by proof { @assumption() }
+                total = plus(total,x)
+                rest = k
+                continue
+            }
+        }
+    }
+    return total
+}
+
+public fun main(): Nat #nothrow {
+    val values = MutableArray<Nat,Size(4)>(fill<Nat>(4,0))
+    values[0] = 5
+    values[2] = 8
+    values[3] = 7
+    return scan(4,values,Index<Size(4)>(2,True.intro),Index<Size(4)>(3,True.intro),3)
+}

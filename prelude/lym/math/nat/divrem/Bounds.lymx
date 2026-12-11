@@ -1,0 +1,36 @@
+package lym.math.nat.divrem
+
+import lym.core.True
+import lym.core.Pair.second
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+private theorem natEqualRejected(left: Nat, right: Nat, rejected: natEqual(left, right) == false):
+    Not<left == right> by proof {
+    @destruct(natEqualFalseIff(left, right), And(forward, _))
+    @exact(forward(rejected))
+}
+
+public theorem natRemainderBounded(dividend: Nat, maximum: Nat):
+    natLe(Pair.second(natDivRemSuccValues(dividend, maximum)), maximum) by proof {
+    @induct(dividend) {
+        case Zero => @exact(True.intro)
+        case Succ(previous) with ih => {
+            @have(within, natLe(Succ(Pair.second(natDivRemSuccValues(previous, maximum))), Succ(maximum))) {
+                @exact(ih)
+            }
+            when (boolCases(natEqual(Succ(Pair.second(natDivRemSuccValues(previous, maximum))), Succ(maximum)))) {
+                case Or.inl(same) => { @rewrite(same) @exact(True.intro) }
+                case Or.inr(different) => {
+                    @rewrite(different)
+                    @exact(natLeBeforeSuccessor(Succ(Pair.second(natDivRemSuccValues(previous, maximum))), maximum,
+                        within, natEqualRejected(Succ(Pair.second(natDivRemSuccValues(previous, maximum))),
+                            Succ(maximum), different)))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+package lym.math.int
+
+import lym.core.Pair
+import lym.core.Pair.first
+import lym.core.Pair.second
+import lym.core.eqRefl
+import lym.logic.*
+import lym.logic.bool.boolXor
+import lym.math.nat.divrem.*
+
+public fun intWithSign(negative: Bool, absolute: Nat): Int #transparent =
+    if (negative) intFromDifference(0, absolute) else Int.NonNeg(absolute)
+
+public fun intTruncatingMagnitudeParts(dividend: Int, divisor: Int, nonzero: Not<divisor == intZero>): Pair<Nat, Nat> #transparent =
+    when (divisor) {
+        case Int.NonNeg(value) => when (value) {
+            case Zero => falseElim<Pair<Nat, Nat>>(nonzero(eqRefl(intZero)))
+            case Succ(previous) => natDivRemSuccValues(intMagnitude(dividend), previous)
+        }
+        case Int.NegSucc(previous) => natDivRemSuccValues(intMagnitude(dividend), previous)
+    }
+
+public fun intTruncatingDivRem(dividend: Int, divisor: Int, nonzero: Not<divisor == intZero>): Pair<Int, Int> #transparent {
+    val parts = intTruncatingMagnitudeParts(dividend, divisor, nonzero)
+    Pair<Int, Int>(
+        intWithSign(boolXor(intIsNegative(dividend), intIsNegative(divisor)), Pair.first(parts)),
+        intWithSign(intIsNegative(dividend), Pair.second(parts)))
+}

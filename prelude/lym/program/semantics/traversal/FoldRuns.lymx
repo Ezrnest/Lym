@@ -1,0 +1,73 @@
+package lym.program.semantics.traversal
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h,u,v,z
+
+// A token carries the item delivered at this position and any evidence needed
+// by its dependent step. A fold starts with an actual computation.
+public inductive class FoldActions<S: Type,E: Type,T: Type h,Pos: Type v>(
+    Token: Pos -> Pos -> Type u,
+    step: (count: Nat) -> (at: Pos) -> (next: Pos) -> Token(at,next) -> T -> Computation.{h}<S,E,T>,
+    start: Pos,initial: Computation.{h}<S,E,T>
+): Type max(h + 1,max(u + 1,v))
+
+public inductive class SequentialFoldRuns<S: Type,E: Type,T: Type h,Pos: Type v,a: FoldActions.{h,u,v}<S,E,T,Pos>,
+    St: Type z,exec: Computation.{h}<S,E,T> -> St -> Exit<E,T> -> St -> Prop,before: St,
+    count: Nat,pos: Pos,p: Computation.{h}<S,E,T>,out: Exit<E,T>,after: St>: Prop {
+    case start(out: Exit<E,T>,after: St,ran: exec(a.initial,before,out,after)):
+        SequentialFoldRuns<S,E,T,Pos,a,St,exec,before,Nat.Zero,a.start,a.initial,out,after>
+    case advance(count: Nat,pos: Pos,p: Computation<S,E,T>,next: Pos,token: a.Token(pos,next),
+        x: T,middle: St,out: Exit<E,T>,after: St,
+        earlier: SequentialFoldRuns<S,E,T,Pos,a,St,exec,before,count,pos,p,Exit.ok<E,T>(x),middle>,
+        ran: exec(a.step(count,pos,next,token,x),middle,out,after)):
+        SequentialFoldRuns<S,E,T,Pos,a,St,exec,before,Nat.Succ(count),next,
+            Computation.bind<S,E,T,T>(p,a.step(count,pos,next,token)),out,after>
+    case failed(count: Nat,pos: Pos,p: Computation<S,E,T>,next: Pos,token: a.Token(pos,next),e: E,after: St,
+        earlier: SequentialFoldRuns<S,E,T,Pos,a,St,exec,before,count,pos,p,Exit.failed<E,T>(e),after>):
+        SequentialFoldRuns<S,E,T,Pos,a,St,exec,before,Nat.Succ(count),next,
+            Computation.bind<S,E,T,T>(p,a.step(count,pos,next,token)),Exit.failed<E,T>(e),after>
+}
+
+public ghost fun <S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,T: Type h>
+    foldRun(p: Computation.{h}<S,E,T>,before: St,out: Exit<E,T>,after: St): Prop #transparent =
+    Runs<S,K,code,E,St,m,T,p,before,out,after>
+
+public theorem sequentialFoldSound<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,
+    T: Type h,Pos: Type v,a: FoldActions.{h,u,v}<S,E,T,Pos>,before: St,count: Nat,pos: Pos,
+    p: Computation.{h}<S,E,T>,out: Exit<E,T>,after: St>(
+    trace: SequentialFoldRuns<S,E,T,Pos,a,St,foldRun<S,K,code,E,St,m,T>,before,count,pos,p,out,after>):
+    Runs<S,K,code,E,St,m,T,p,before,out,after> by proof {
+    @induct(trace) {
+        case SequentialFoldRuns.start(exit,end,ran) => @exact(ran)
+        case SequentialFoldRuns.advance(n,at,first,next,token,x,middle,exit,end,earlier,ran) with ih =>
+            @exact(Runs.bindOk<S,K,code,E,St,m,T,T>(first,a.step(n,at,next,token),before,x,middle,exit,end,ih,ran))
+        case SequentialFoldRuns.failed(n,at,first,next,token,e,end,earlier) with ih =>
+            @exact(Runs.bindFailed<S,K,code,E,St,m,T,T>(first,a.step(n,at,next,token),before,e,end,ih))
+    }
+}
+
+public type PrefixObserved(S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,
+    T: Type h,Pos: Type v,a: FoldActions.{h,u,v}<S,E,T,Pos>,before: St,count: Nat,pos: Pos,p: Computation.{h}<S,E,T>) =
+    (out: Exit<E,T>) -> (after: St) -> Runs<S,K,code,E,St,m,T,p,before,out,after> ->
+        SequentialFoldRuns<S,E,T,Pos,a,St,foldRun<S,K,code,E,St,m,T>,before,count,pos,p,out,after>
+
+public theorem appendObserved<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,T: Type h,
+    Pos: Type v,a: FoldActions.{h,u,v}<S,E,T,Pos>,before: St>(count: Nat,pos: Pos,next: Pos,token: a.Token(pos,next),p: Computation<S,E,T>,
+    prior: PrefixObserved<S,K,code,E,St,m,T,Pos,a,before,count,pos,p>):
+    PrefixObserved<S,K,code,E,St,m,T,Pos,a,before,Nat.Succ(count),next,Computation.bind<S,E,T,T>(p,a.step(count,pos,next,token))> by proof {
+    @exact({
+        val exec = foldRun<S,K,code,E,St,m,T>
+        val step = a.step(count,pos,next,token)
+        val later = Computation.bind<S,E,T,T>(p,step)
+        val post = { out: Exit<E,T>,after: St -> SequentialFoldRuns<S,E,T,Pos,a,St,exec,before,Nat.Succ(count),next,later,out,after> }
+        bindExitPost<S,K,code,E,St,m,T,T,p,step,before,post>(
+            { x,middle,left,out,after,right -> SequentialFoldRuns.advance<S,E,T,Pos,a,St,exec,before>(
+                count,pos,p,next,token,x,middle,out,after,prior(Exit.ok<E,T>(x),middle,left),right) },
+            { e,after,left -> SequentialFoldRuns.failed<S,E,T,Pos,a,St,exec,before>(
+                count,pos,p,next,token,e,after,prior(Exit.failed<E,T>(e),after,left)) })
+    })
+}

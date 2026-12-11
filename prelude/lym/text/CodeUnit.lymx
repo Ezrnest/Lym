@@ -1,0 +1,33 @@
+package lym.text
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+public fun charCode(value: Char): Nat #transparent = uint16ToNat(value.codeUnit)
+
+public val charCodeLimit: Nat #transparent = 65536
+
+public operator("==", infix) fun charEqual(left: Char, right: Char): Bool #transparent = uint16Equal(left.codeUnit, right.codeUnit)
+
+public theorem charEqualSelf(value: Char): charEqual(value, value) == true by proof {
+    @exact(natEqualSelf(charCode(value)))
+}
+
+public theorem charEqualSound(left: Char, right: Char): charEqual(left, right) == true -> left == right by proof {
+    when (left) {
+        case Char(a) => when (right) {
+            case Char(b) => {
+                @intro(accepted)
+                @exact(congrArg<UInt16, Char>({ code: UInt16 -> Char(code) }, a, b, uint16EqualSound(a, b, accepted)))
+            }
+        }
+    }
+}
+
+public theorem charCodeBound(value: Char): natLe(Succ(charCode(value)), charCodeLimit) by proof {
+    @exact(natLeBoolTrue(charCode(value), 65535, uint16InRange(value.codeUnit)))
+}

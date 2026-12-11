@@ -1,0 +1,10 @@
+package lym.logic
+
+import lym.core.eqRefl
+
+public theorem boolCases(value: Bool): Or<value == true, value == false> by proof {
+    when (value) {
+        case true => @exact(Or.inl<true == true, true == false>(eqRefl(true)))
+        case false => @exact(Or.inr<false == true, false == false>(eqRefl(false)))
+    }
+}

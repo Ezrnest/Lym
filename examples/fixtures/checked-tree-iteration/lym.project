@@ -1,0 +1,4 @@
+source .
+run inorder app/Main.lymx main
+run preorder app/Main.lymx preorder
+run first app/Main.lymx firstPreorder

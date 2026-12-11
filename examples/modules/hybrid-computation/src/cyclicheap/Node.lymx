@@ -1,0 +1,87 @@
+package cyclicheap
+
+import hybridexample.Word
+import lym.core.*
+import lym.logic.Exists
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+public type Packet = Sigma<Nat,Word>
+public fun packet(n: Nat, contents: Word<n>): Packet #transparent = Sigma.intro<Nat,Word>(n,contents)
+
+// A nominal reference carries the address, independently of the description that
+// refers back to this type. Dereferencing it requires a position for Node.
+public inductive class NodeRef(address: Nat)
+public type Peer = Option<NodeRef>
+private type Body = Pair<Peer,Packet>
+private type Member = ObjectMemberProjection.{0}<Body>
+
+public ghost fun peerKey(): ObjectFieldKey #transparent = ObjectFieldKey("cyclicheap.Node","peer")
+public ghost fun packetKey(): ObjectFieldKey #transparent = ObjectFieldKey("cyclicheap.Node","packet")
+private ghost fun peerMember(): Member #transparent = ObjectMemberProjection.{0}<Body>(
+    Peer,storeFirstLens<Peer,Packet>(),Option.some<ObjectFieldKey>(peerKey()))
+private ghost fun packetMember(): Member #transparent = ObjectMemberProjection.{0}<Body>(
+    Packet,storeSecondLens<Peer,Packet>(),Option.some<ObjectFieldKey>(packetKey()))
+public ghost fun nodeLayout(): ObjectDescription.{0,0} #transparent =
+    ObjectDescription.partitioned.{0,0}(Unit,unit,{ _: Unit -> Body },List.nil<ObjectClassView.{0}>,[peerMember(),packetMember()])
+public type Node = ObjectValue<nodeLayout()>
+public fun nodeRef(link: NodeRef): Ref<Unit,Node> #transparent = Ref<Unit,Node>(link.address)
+
+public ghost fun peerView(): ObjectDescription.{0,0} #transparent = nominalFieldView<Peer>(peerKey())
+public ghost fun packetView(): ObjectDescription.{0,0} #transparent = nominalFieldView<Packet>(packetKey())
+private ghost fun lastMember(): List<Member> #transparent = [packetMember()]
+private ghost fun peerField(): RegisteredObjectField<nodeLayout(),peerView()> #transparent =
+    RegisteredObjectField<nodeLayout(),peerView()>(1,peerMember(),Location.last<Member,lastMember()>(peerMember()),
+        eqRefl(Peer),ObjectFieldIndexResolved<nodeLayout(),peerView(),Nat.Succ(Nat.Zero),peerMember()>(
+            eqRefl(ObjectFieldResolution.found(1)),eqRefl(Option.some<ObjectFieldKey>(peerKey())),
+            Exists<ObjectFieldKey,{ key: ObjectFieldKey -> peerMember().key == Option.some<ObjectFieldKey>(key) }>(
+                peerKey(),eqRefl(Option.some<ObjectFieldKey>(peerKey())))))
+private ghost fun packetField(): RegisteredObjectField<nodeLayout(),packetView()> #transparent =
+    RegisteredObjectField<nodeLayout(),packetView()>(0,packetMember(),Location.earlier<Member,lastMember(),Nat.Zero,packetMember()>(
+        peerMember(),Location.last<Member,List.nil<Member>>(packetMember())),eqRefl(Packet),
+        ObjectFieldIndexResolved<nodeLayout(),packetView(),Nat.Zero,packetMember()>(
+            eqRefl(ObjectFieldResolution.found(0)),eqRefl(Option.some<ObjectFieldKey>(packetKey())),
+            Exists<ObjectFieldKey,{ key: ObjectFieldKey -> packetMember().key == Option.some<ObjectFieldKey>(key) }>(
+                packetKey(),eqRefl(Option.some<ObjectFieldKey>(packetKey())))))
+public ghost fun peerPath(): Projection<Node,Peer> #transparent =
+    fieldProjection<nodeLayout(),peerView()>(peerField(),peerKey(),eqRefl(Option.some<ObjectFieldKey>(peerKey())))
+public ghost fun packetPath(): Projection<Node,Packet> #transparent =
+    fieldProjection<nodeLayout(),packetView()>(packetField(),packetKey(),eqRefl(Option.some<ObjectFieldKey>(packetKey())))
+
+public ghost fun empty(): Heap.{0}<Unit> #transparent =
+    Heap.{0}<Unit>(RefWorld.{0,0}<Unit>(List.nil<Type>),emptyAllocationOrigins.{0}(),Store.empty<Type,{ T: Type -> T }>)
+public ghost fun addNode(hp: Heap.{0}<Unit>,peer: Peer,value: Packet): Heap.{0}<Unit> #transparent =
+    allocateCellWithOrigin(hp,AllocationOrigin.nominal(nodeLayout()),ObjectValue<nodeLayout()>(Pair(peer,value)))
+public ghost fun left(): NodeRef #transparent = NodeRef(newestRef<Unit,Node>(empty().world).id)
+private ghost fun first(value: Packet): Heap.{0}<Unit> #transparent = addNode(empty(),Option.none<NodeRef>,value)
+public ghost fun right(): NodeRef #transparent =
+    NodeRef(newestRef<Unit,Node>(addedWorld<Unit,Node>(empty().world)).id)
+public ghost fun allocated(a: Packet,b: Packet): Heap.{0}<Unit> #transparent =
+    addNode(first(a),Option.some<NodeRef>(left()),b)
+public ghost fun leftAt(a: Packet,b: Packet): RefAt<Unit,Node,allocated(a,b).world,nodeRef(left())> #transparent =
+    keepHeapPosition<Unit,Node,Node>(first(a),nodeRef(left()),newestPosition<Unit,Node>(empty().world))
+public ghost fun rightAt(a: Packet,b: Packet): RefAt<Unit,Node,allocated(a,b).world,nodeRef(right())> #transparent =
+    newestPosition<Unit,Node>(first(a).world)
+public type PeerAt(hp: Heap.{0}<Unit>,id: Nat) = NominalFieldAt<Unit,hp,id,peerView(),peerKey()>
+public type PacketAt(hp: Heap.{0}<Unit>,id: Nat) = NominalFieldAt<Unit,hp,id,packetView(),packetKey()>
+public type NominalOrigin(hp: Heap.{0}<Unit>,id: Nat,pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>) =
+    storeRead<Type,{ T: Type -> AllocationOrigin<T> },hp.world.entries,id,Node>(pos.location,hp.origins) == AllocationOrigin.nominal(nodeLayout())
+public ghost fun <hp: Heap.{0}<Unit>,id: Nat> locatePeer(pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>,origin: NominalOrigin<hp,id,pos>):
+    PeerAt<hp,id> #transparent = fieldAtAllocation(hp,id,nodeLayout(),peerView(),peerKey(),pos,peerField(),
+        eqRefl(Option.some<ObjectFieldKey>(peerKey())),origin)
+public ghost fun <hp: Heap.{0}<Unit>,id: Nat> locatePacket(pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>,origin: NominalOrigin<hp,id,pos>):
+    PacketAt<hp,id> #transparent = fieldAtAllocation(hp,id,nodeLayout(),packetView(),packetKey(),pos,packetField(),
+        eqRefl(Option.some<ObjectFieldKey>(packetKey())),origin)
+
+public ghost fun allocatedLeftPeer(a: Packet,b: Packet): PeerAt<allocated(a,b),left().address> #transparent =
+    locatePeer<allocated(a,b),left().address>(leftAt(a,b),eqRefl(AllocationOrigin.nominal(nodeLayout())))
+// A compact description of the two physical rows. The write witness below
+// checks that the nominal setter produces exactly this store and its origins.
+public ghost fun cycleHeap(a: Packet,b: Packet): Heap.{0}<Unit> #transparent =
+    addNode(addNode(empty(),Option.some<NodeRef>(right()),a),Option.some<NodeRef>(left()),b)
+
+public theorem closeCycle(a: Packet,b: Packet): HeapStep<Unit,Unit,HeapOp.writeField<Unit,Peer>(
+    left().address,peerKey(),Option.some<NodeRef>(right())),allocated(a,b),unit,cycleHeap(a,b)> by proof {
+    @exact(HeapStep.writeField<Unit,Peer>(allocated(a,b),left().address,peerKey(),allocatedLeftPeer(a,b),Option.some<NodeRef>(right())))
+}

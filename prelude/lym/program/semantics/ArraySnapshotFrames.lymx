@@ -1,0 +1,43 @@
+package lym.program.semantics
+
+import lym.collections.array.Array
+import lym.collections.array.Array.getIndexed
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.HeapOp
+import lym.program.heap.StoreLens
+import lym.program.heap.ObjectArrayBody
+import lym.program.heap.arrayBodySlotLens
+import lym.program.heap.objectArrayBody
+import lym.program.identity.Ref
+import lym.program.places.Projection
+import lym.program.places.Projection.slot
+import lym.program.places.rawProjection
+
+universe h
+
+// A native backing can live below its machine universe. The actual request carries
+// the read operation that interprets the saved backing at this index.
+public theorem indexedBackingReply<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,operations: ObjectArrayBody<B,A,n>,at: RefAt<S,W,b.world,r>,snapshot: B,i: Index<n>,
+    saved: readPart<S,W,B,b,r>(backing,at) == snapshot,reply: A,after: Heap.{h}<S>,
+    step: HeapStep<S,A,HeapOp.inspect<S,W,A>(r,rawProjection(Projection.indexed<W,B,A,n>(backing,operations,i))),b,reply,after>):
+    And<reply == arrayBodySlotLens(operations,i).read(snapshot),after == b> by proof {
+    @exact({
+        val path = Projection.indexed<W,B,A,n>(backing,operations,i)
+        val physical = readPart<S,W,A,b,r>(path,at)
+        val agrees = projectedReadResult<S,W,A,b,r>(path,reply,after,step,at)
+        val read = { data: B -> arrayBodySlotLens(operations,i).read(data) }
+        And(eqTrans(reply,physical,read(snapshot),agrees.left,congrArg(read,readPart<S,W,B,b,r>(backing,at),snapshot,saved)),agrees.right)
+    })
+}
+
+// A real indexed reply reads the saved backing with the very index in the request.
+public theorem arraySnapshotReply<S: Type,W: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,Array<A,n>>,at: RefAt<S,W,b.world,r>,snapshot: Array<A,n>,i: Index<n>,
+    saved: readPart<S,W,Array<A,n>,b,r>(backing,at) == snapshot,reply: A,after: Heap.{h}<S>,
+    step: HeapStep<S,A,HeapOp.inspect<S,W,A>(r,rawProjection(Projection.slot<W,A,n>(backing,i))),b,reply,after>):
+    And<reply == Array.getIndexed(snapshot,i),after == b> by proof {
+    @exact(indexedBackingReply<S,W,Array<A,n>,A,n,b,r>(backing,objectArrayBody<A,n>(),at,snapshot,i,saved,reply,after,step))
+}

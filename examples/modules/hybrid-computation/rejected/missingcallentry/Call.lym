@@ -1,0 +1,15 @@
+package missingcallentry
+
+import lym.core.*
+
+public type Id = fun(n: Nat): Nat #nothrow #ensures { result == n }
+
+public fun use(f: Id, n: Nat): Nat #nothrow {
+    val r = f(n)
+    check { r == n } by proof { @assumption() }
+    return r
+}
+
+public type Plain = fun(n: Nat): Nat #nothrow
+
+public fun missing(f: Plain,n: Nat): Nat #nothrow = use(f,n)

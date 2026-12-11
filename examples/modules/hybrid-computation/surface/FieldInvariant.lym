@@ -1,0 +1,30 @@
+package measuredfield
+
+import lym.core.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+
+public class Acc(var count: Nat, var spare: Nat)
+
+public fun countDown(acc: Acc): Nat #terminating #nothrow
+    #ensures { result == Nat.Zero } {
+    var local = acc.count
+    while (true) #invariant { acc.count == local } #decreases { local } {
+        val old = local
+        when (local) {
+            case Zero => { break }
+            case Succ(rest) => {
+                acc.count = rest
+                local = rest
+                check { Lt<local, old> } by proof { @exact(ltSucc(rest)) }
+                continue
+            }
+        }
+    }
+    return acc.count
+}
+
+public fun run(): Pair<Nat, Nat> #nothrow {
+    val acc = Acc(3, 77)
+    return (countDown(acc), acc.spare)
+}

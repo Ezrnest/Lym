@@ -1,0 +1,199 @@
+package recursion
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h
+
+// One call site in a fixed linked image. The captures and continuation are
+// ordinary programs interpreted by the same machine before and after the cut.
+public inductive class GroupSite(
+    S: Type,K: Type,shape: K -> CodeSpec.{h},E: Type,X: Type h,H: Type h,A: Type h,
+    machine: Machine<S,K,shape,E,LiveState<S,K,shape>>, group: GroupRequest<S,K,shape,X,H>,api: GroupInterface<S,K,shape,H>,
+    capture: Computation<S,E,X>,resume: H -> Computation<S,E,A>): Type (h + 1)
+
+public type SiteState(t: GroupSite.{h}) = LiveState<t.S,t.K,t.shape>
+public type CaptureCursor(t: GroupSite.{h}) = Cursor<t.S,t.E,SiteState(t),t.X>
+public type BodyCursor(t: GroupSite.{h}) = Cursor<t.S,t.E,SiteState(t),t.A>
+
+public inductive class GroupCursor<t: GroupSite.{h}>: Type (h + 1) {
+    case collecting(c: CaptureCursor(t)): GroupCursor<t>
+    case executing(c: BodyCursor(t)): GroupCursor<t>
+}
+public inductive class GroupEvent: Type {
+    case ordinary: GroupEvent
+    case install: GroupEvent
+    case propagate: GroupEvent
+}
+
+public type Admitted(t: GroupSite.{h},x: t.X,s: SiteState(t)) =
+    GroupAdmitted(t.S,t.K,t.shape,t.X,t.H,t.group,t.api,x,s)
+public ghost fun admittedExit(t: GroupSite.{h},ex: Exit<t.E,t.X>,s: SiteState(t)): Prop #transparent =
+    when (ex) {
+        case Exit.ok(x) => Admitted(t,x,s)
+        case Exit.failed(_) => True
+    }
+
+public inductive class GroupEdge<t: GroupSite.{h},event: GroupEvent,before: GroupCursor<t>,after: GroupCursor<t>>: Prop {
+    case capture(l: CaptureCursor(t),r: CaptureCursor(t),edge: Step<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X,l,r>):
+        GroupEdge<t,GroupEvent.ordinary,GroupCursor.collecting<t>(l),GroupCursor.collecting<t>(r)>
+    case body(l: BodyCursor(t),r: BodyCursor(t),edge: Step<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.A,l,r>):
+        GroupEdge<t,GroupEvent.ordinary,GroupCursor.executing<t>(l),GroupCursor.executing<t>(r)>
+    case publish(x: t.X,b: SiteState(t),hand: t.H,a: SiteState(t),
+        checked: Admitted(t,x,b),step: InstallGroup<t.S,t.K,t.shape,t.X,t.H,t.group,x,b,hand,a>):
+        GroupEdge<t,GroupEvent.install,GroupCursor.collecting<t>(finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.ok<t.E,t.X>(x),b)),
+            GroupCursor.executing<t>(start(t.resume(hand),a))>
+    case propagate(e: t.E,s: SiteState(t)):
+        GroupEdge<t,GroupEvent.propagate,GroupCursor.collecting<t>(finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.failed<t.E,t.X>(e),s)),
+            GroupCursor.executing<t>(start(Computation.raise<t.S,t.E,t.A>(e),s))>
+}
+
+// A prefix remembers every label, including the unique step that publishes
+// the whole group. There is no cursor with just an initial segment installed.
+public inductive class GroupPrefix<t: GroupSite.{h},first: GroupCursor<t>,last: GroupCursor<t>>: Prop {
+    case empty(c: GroupCursor<t>): GroupPrefix<t,c,c>
+    case more(event: GroupEvent,b: GroupCursor<t>,mid: GroupCursor<t>,end: GroupCursor<t>,
+        head: GroupEdge<t,event,b,mid>,tail: GroupPrefix<t,mid,end>): GroupPrefix<t,b,end>
+}
+
+public ghost fun resumeAfter(t: GroupSite.{h},ex: Exit<t.E,t.X>,s: SiteState(t)): Computation<t.S,t.E,t.A> #transparent =
+    when (ex) {
+        case Exit.ok(x) => t.resume(groupReply(t.group,x,s))
+        case Exit.failed(e) => Computation.raise<t.S,t.E,t.A>(e)
+    }
+public ghost fun stateAfter(t: GroupSite.{h},ex: Exit<t.E,t.X>,s: SiteState(t)): SiteState(t) #transparent =
+    when (ex) {
+        case Exit.ok(x) => groupState(t.group,x,s)
+        case Exit.failed(e) => s
+    }
+
+// Big-step meaning: finish the ordinary captures, cross their actual exit,
+// then finish the ordinary continuation in precisely its resulting state.
+public type GroupRun(t: GroupSite.{h},entry: SiteState(t),outcome: Exit<t.E,t.A>,after: SiteState(t)) =
+    Exists<Exit<t.E,t.X>,{ cap: Exit<t.E,t.X> -> Exists<SiteState(t),{ captured: SiteState(t) ->
+        And<And<Runs<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X,t.capture,entry,cap,captured>,admittedExit(t,cap,captured)>,
+            Runs<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.A,resumeAfter(t,cap,captured),stateAfter(t,cap,captured),outcome,after>> }> }>
+
+private type BodyPath(t: GroupSite.{h},c: BodyCursor(t),end: BodyCursor(t)) =
+    Reaches<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.A,c,end>
+private type CapturePath(t: GroupSite.{h},c: CaptureCursor(t),end: CaptureCursor(t)) =
+    Reaches<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X,c,end>
+
+private ghost fun suffix(t: GroupSite.{h},c: GroupCursor<t>,end: BodyCursor(t)): Prop #transparent =
+    when (c) {
+        case GroupCursor.executing(b) => BodyPath(t,b,end)
+        case GroupCursor.collecting(b) => Exists<Exit<t.E,t.X>,{ ex: Exit<t.E,t.X> ->
+            Exists<SiteState(t),{ s: SiteState(t) -> And<And<CapturePath(t,b,finalCursor<t.S,t.E,SiteState(t),t.X>(ex,s)),admittedExit(t,ex,s)>,
+                BodyPath(t,start(resumeAfter(t,ex,s),stateAfter(t,ex,s)),end)> }> }>
+    }
+
+private theorem rewindEdge<t: GroupSite.{h},event: GroupEvent,b: GroupCursor<t>,a: GroupCursor<t>>(
+    edge: GroupEdge<t,event,b,a>): (end: BodyCursor(t)) -> suffix(t,a,end) -> suffix(t,b,end) by proof {
+    when (edge) {
+        case GroupEdge.capture(l,r,step) => {
+            @intro(end) @intro(rest) @destruct(rest,Exists(ex,at)) @destruct(at,Exists(s,segments))
+            @exact(Exists(ex,Exists(s,And(And(prependStep(step,segments.left.left),segments.left.right),segments.right))))
+        }
+        case GroupEdge.body(l,r,step) => { @intro(end) @intro(rest) @exact(prependStep(step,rest)) }
+        case GroupEdge.publish(x,b,handle,a,checked,installed) => {
+            @intro(end) @intro(rest)
+            @have(actual,BodyPath(t,start(t.resume(groupReply(t.group,x,b)),groupState(t.group,x,b)),end)) {
+                @have(same,And<handle == groupReply(t.group,x,b),a == groupState(t.group,x,b)>) { @exact(installOutcome(installed)) }
+                @rewriteBack(same.left) @rewriteBack(same.right) @exact(rest)
+            }
+            @exact(Exists(Exit.ok<t.E,t.X>(x),Exists(b,And(And(
+                reflexivePrefix<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X>(
+                    finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.ok<t.E,t.X>(x),b)),checked),actual))))
+        }
+        case GroupEdge.propagate(e,s) => {
+            @intro(end) @intro(rest)
+            @exact(Exists(Exit.failed<t.E,t.X>(e),Exists(s,And(And(
+                reflexivePrefix<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X>(
+                    finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.failed<t.E,t.X>(e),s)),True.intro),rest))))
+        }
+    }
+}
+
+private theorem rewindGroup<t: GroupSite.{h},b: GroupCursor<t>,a: GroupCursor<t>>(path: GroupPrefix<t,b,a>):
+    (end: BodyCursor(t)) -> suffix(t,a,end) -> suffix(t,b,end) by proof {
+    @induct(path) {
+        case GroupPrefix.empty(c) => { @intro(end) @intro(rest) @exact(rest) }
+        case GroupPrefix.more(event,b,mid,a,head,tail) with ih => {
+            @intro(end) @intro(rest) @exact(rewindEdge(head)(end,ih(end,rest)))
+        }
+    }
+}
+
+public type GroupCompleted(t: GroupSite.{h},entry: SiteState(t),outcome: Exit<t.E,t.A>,after: SiteState(t)) =
+    GroupPrefix<t,GroupCursor.collecting<t>(start(t.capture,entry)),
+        GroupCursor.executing<t>(finalCursor<t.S,t.E,SiteState(t),t.A>(outcome,after))>
+
+public theorem groupPrefixCompletion(t: GroupSite.{h},entry: SiteState(t),outcome: Exit<t.E,t.A>,after: SiteState(t),
+    path: GroupCompleted(t,entry,outcome,after)): GroupRun(t,entry,outcome,after) by proof {
+    @have(segments,suffix(t,GroupCursor.collecting<t>(start(t.capture,entry)),finalCursor<t.S,t.E,SiteState(t),t.A>(outcome,after))) {
+        @exact({
+            val end = finalCursor<t.S,t.E,SiteState(t),t.A>(outcome,after)
+            rewindGroup(path)(end,reflexivePrefix<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.A>(end))
+        })
+    }
+    @destruct(segments,Exists(ex,at)) @destruct(at,Exists(s,pieces))
+    @exact(Exists(ex,Exists(s,And(And(prefixCompletion(pieces.left.left),pieces.left.right),prefixCompletion(pieces.right)))))
+}
+
+private theorem liftSegment<t: GroupSite.{h},Y: Type h,b: Cursor<t.S,t.E,SiteState(t),Y>,n: Nat,a: Cursor<t.S,t.E,SiteState(t),Y>>(
+    path: Prefix<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,Y,b,n,a>,
+    lift: Cursor<t.S,t.E,SiteState(t),Y> -> GroupCursor<t>,
+    liftEdge: (l: Cursor<t.S,t.E,SiteState(t),Y>) -> (r: Cursor<t.S,t.E,SiteState(t),Y>) ->
+        Step<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,Y,l,r> -> GroupEdge<t,GroupEvent.ordinary,lift(l),lift(r)>):
+    (end: GroupCursor<t>) -> GroupPrefix<t,lift(a),end> -> GroupPrefix<t,lift(b),end> by proof {
+    @induct(path) {
+        case Prefix.empty(c) => { @intro(end) @intro(rest) @exact(rest) }
+        case Prefix.advance(l,r,a,k,edge,tail) with ih => {
+            @intro(end) @intro(rest)
+            @exact(GroupPrefix.more<t>(GroupEvent.ordinary,lift(l),lift(r),end,liftEdge(l,r,edge),ih(end,rest)))
+        }
+    }
+}
+
+private theorem crossCapture(t: GroupSite.{h},ex: Exit<t.E,t.X>,s: SiteState(t),end: GroupCursor<t>):
+    admittedExit(t,ex,s) -> GroupPrefix<t,GroupCursor.executing<t>(start(resumeAfter(t,ex,s),stateAfter(t,ex,s))),end> ->
+    GroupPrefix<t,GroupCursor.collecting<t>(finalCursor<t.S,t.E,SiteState(t),t.X>(ex,s)),end> by proof {
+    when (ex) {
+        case Exit.ok(x) => {
+            @intro(ok) @intro(rest)
+            @exact(GroupPrefix.more<t>(GroupEvent.install,
+                GroupCursor.collecting<t>(finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.ok<t.E,t.X>(x),s)),
+                GroupCursor.executing<t>(start(t.resume(groupReply(t.group,x,s)),groupState(t.group,x,s))),end,
+                GroupEdge.publish<t>(x,s,groupReply(t.group,x,s),groupState(t.group,x,s),ok,
+                    InstallGroup.publish<t.S,t.K,t.shape,t.X,t.H,t.group>(x,s)),rest))
+        }
+        case Exit.failed(e) => {
+            @intro(ok) @intro(rest)
+            @exact(GroupPrefix.more<t>(GroupEvent.propagate,
+                GroupCursor.collecting<t>(finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.failed<t.E,t.X>(e),s)),
+                GroupCursor.executing<t>(start(Computation.raise<t.S,t.E,t.A>(e),s)),end,GroupEdge.propagate<t>(e,s),rest))
+        }
+    }
+}
+
+public theorem groupCompletedPrefix(t: GroupSite.{h},entry: SiteState(t),outcome: Exit<t.E,t.A>,after: SiteState(t),
+    run: GroupRun(t,entry,outcome,after)): GroupCompleted(t,entry,outcome,after) by proof {
+    @destruct(run,Exists(ex,at)) @destruct(at,Exists(s,segments))
+    @have(captured,CapturePath(t,start(t.capture,entry),finalCursor<t.S,t.E,SiteState(t),t.X>(ex,s))) {
+        @exact(completedPrefix(segments.left.left))
+    }
+    @have(resumed,BodyPath(t,start(resumeAfter(t,ex,s),stateAfter(t,ex,s)),finalCursor<t.S,t.E,SiteState(t),t.A>(outcome,after))) {
+        @exact(completedPrefix(segments.right))
+    }
+    @destruct(captured,Exists(n,cap)) @destruct(resumed,Exists(k,body))
+    @exact({
+        val last = GroupCursor.executing<t>(finalCursor<t.S,t.E,SiteState(t),t.A>(outcome,after))
+        val rest = liftSegment<t,t.A,start(resumeAfter(t,ex,s),stateAfter(t,ex,s)),k,finalCursor<t.S,t.E,SiteState(t),t.A>(outcome,after)>(
+            body,{ c -> GroupCursor.executing<t>(c) },{ l,r,edge -> GroupEdge.body<t>(l,r,edge) })(last,GroupPrefix.empty<t>(last))
+        liftSegment<t,t.X,start(t.capture,entry),n,finalCursor<t.S,t.E,SiteState(t),t.X>(ex,s)>(
+            cap,{ c -> GroupCursor.collecting<t>(c) },{ l,r,edge -> GroupEdge.capture<t>(l,r,edge) })(last,crossCapture(t,ex,s,last)(segments.left.right,rest))
+    })
+}

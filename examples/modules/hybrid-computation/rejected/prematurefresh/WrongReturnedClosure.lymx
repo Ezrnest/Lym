@@ -1,0 +1,17 @@
+package prematurefresh
+
+import factoryexample.*
+import lym.program.identity.Fn
+import hybridexample.Word
+import cycle.Generator
+import cycle.generator
+import lym.core.Nat
+import lym.core.Unit
+
+// Row 3 is the first registration at exactly the same code site. Only row 4
+// captured the requested counter in the nested invocation.
+private theorem wrongFactoryResult(c: Nat,s: Nat):
+    Result<Callback,enterFactory(oldFactory(),FactoryRequest(true,generator().count)),initial(c,s),
+        Fn<Unit,Nat,{ k: Nat -> Word<k> }>(3),factoryReturned(c,s)> by proof {
+    @exact(nestedFactoryReturns(c,s))
+}

@@ -1,0 +1,74 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.And
+import lym.math.nat.plus
+import lym.math.nat.plusComm
+import lym.math.nat.order.*
+import lym.program.computation.HeapOp
+import lym.program.computation.PublishedCode
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+
+universe h
+
+public theorem reservedPrivateSize<S: Type>(heap: Heap.{h}<S>,id: Nat):
+    listSize(reservePrivateAddress(heap,id).world.entries) == plus(Nat.Succ(id),listSize(heap.world.entries)) by proof {
+    @induct(id) {
+        case Nat.Zero => @exact(refl)
+        case Nat.Succ(prior) with ih =>
+            @exact(congrArg(Nat.Succ,listSize(reservePrivateAddress(heap,prior).world.entries),
+                plus(Nat.Succ(prior),listSize(heap.world.entries)),ih))
+    }
+}
+
+public theorem reservedPrefixSize<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    state: EntryState.{h}<S,E,table>,cutoff: Nat):
+    listSize(reserveEntryPrefix(state,cutoff).heap.world.entries) == plus(cutoff,listSize(state.heap.world.entries)) by proof {
+    when (cutoff) {
+        case Nat.Zero => @exact(refl)
+        case Nat.Succ(id) => @exact(reservedPrivateSize(state.heap,id))
+    }
+}
+
+public theorem reservedPrefixCovers<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    state: EntryState.{h}<S,E,table>,cutoff: Nat):
+    natLe(cutoff,listSize(reserveEntryPrefix(state,cutoff).heap.world.entries)) by proof {
+    @rewrite(reservedPrefixSize(state,cutoff))
+    @exact(natLePlusPrefix(cutoff,listSize(state.heap.world.entries)))
+}
+
+public theorem reservedPrefixPreserves<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    state: EntryState.{h}<S,E,table>,cutoff: Nat):
+    natLe(listSize(state.heap.world.entries),listSize(reserveEntryPrefix(state,cutoff).heap.world.entries)) by proof {
+    @rewrite(reservedPrefixSize(state,cutoff))
+    @rewrite(plusComm(cutoff,listSize(state.heap.world.entries)))
+    @exact(natLePlusPrefix(listSize(state.heap.world.entries),cutoff))
+}
+
+public theorem reservedAddressCovers<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    state: EntryState.{h}<S,E,table>,id: Nat):
+    natLe(Nat.Succ(id),listSize(reserveEntryAddress(state,id).heap.world.entries)) by proof {
+    @exact(reservedPrefixCovers(state,Nat.Succ(id)))
+}
+
+public theorem reservedAddressPreserves<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    state: EntryState.{h}<S,E,table>,id: Nat):
+    natLe(listSize(state.heap.world.entries),listSize(reserveEntryAddress(state,id).heap.world.entries)) by proof {
+    @exact(reservedPrefixPreserves(state,Nat.Succ(id)))
+}
+
+// A real allocation moves the first available name past its actual reply.
+public theorem allocationReplyBounds<S: Type,A: Type h>(before: Heap.{h}<S>,origin: AllocationOrigin<A>,value: A,
+    reply: Ref<S,A>,after: Heap.{h}<S>,
+    step: HeapStep.{h}<S,Ref<S,A>,HeapOp.allocate.{h}<S,A>(origin,value),before,reply,after>,cutoff: Nat,
+    above: natLe(cutoff,listSize(before.world.entries))):
+    And<natLe(cutoff,reply.id),natLe(Nat.Succ(reply.id),listSize(after.world.entries))> by proof {
+    @have(same,And<Eq.{h + 1}<Ref<S,A>,reply,newestRef<S,A>(before.world)>,after == allocateCellWithOrigin(before,origin,value)>) {
+        @exact(heapStepUnique.{h}<S,Ref<S,A>,HeapOp.allocate.{h}<S,A>(origin,value),before,reply,after>(step)(
+            newestRef<S,A>(before.world),allocateCellWithOrigin(before,origin,value),HeapStep.allocate.{h}<S,A>(before,origin,value)))
+    }
+    @rewrite(same.left) @rewrite(same.right)
+    @exact(And(above,natLeReflexive(Nat.Succ(listSize(before.world.entries)))))
+}

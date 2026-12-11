@@ -1,0 +1,29 @@
+package foldclient
+
+import lym.core.*
+import lym.collections.array.*
+import summed.*
+import effectsum.Log
+import effectsum.Holder
+import effectsum.maker
+import storedfold.sumMapped
+
+public fun relay(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapper, log: Log, box: Holder<map>): Nat
+    #nothrow
+    #ensures { ScanTotal(n,old(values.snapshot()),map,old(acc.sum),result) }
+    #ensures { CountTotal(n,old(acc.count),acc.count) }
+    #ensures { acc.spare == old(acc.spare) } {
+    return sumMapped(n,acc,values,map,log,box)
+}
+
+public fun run(): List<Nat> #nothrow {
+    val model: Mapper = { x: Nat -> Nat.Succ(x) }
+    val log = Log(2,7,67)
+    val acc = Tally(11,7,23)
+    val xs = makeMutableArray<Nat>(2,3)
+    val last: Index<2> = Index(1,True.intro)
+    xs.setIndexed(last,9)
+    val box = Holder<model>(maker(model))
+    val answer = relay(2,acc,xs,model,log,box)
+    return [answer,acc.count,acc.spare,log.last,log.calls,log.spare,xs.getIndexed(last)]
+}

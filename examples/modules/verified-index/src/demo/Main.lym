@@ -1,0 +1,23 @@
+package demo
+
+import lym.core.*
+
+import lym.logic.*
+import lym.collections.*
+import verified.api.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+private fun flags(): List<Bool> #total = List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>))
+
+public fun main(): Bool #total
+    #ensures { result == false }
+= readFlag(flags(), Succ(Zero))
+
+public fun first(): Bool #total
+    #ensures { result == true }
+= readFlag(flags(), Zero)
+
+private theorem selected(): listAtValue(flags(), Succ(Zero), readFlag(flags(), Succ(Zero))) by proof {
+    @exact(flagAt(flags(), Succ(Zero), True.intro))
+}

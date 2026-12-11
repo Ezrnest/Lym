@@ -1,0 +1,31 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.Exit
+import lym.program.computation.linkedBodies
+import lym.program.linking.CodeKey
+import lym.program.linking.LinkedComputation
+import lym.program.linking.tableEntry
+import lym.program.linking.tableSite
+
+universe h
+
+// Keep the initial state, selected exit and final heap indexed by the same run.
+public type EntryExitLawAt(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,X: Type h,
+    select: X -> Exit<E,A>,post: X -> Heap.{h}<S> -> Prop,before: EntryState.{h}<S,E,entry.table>) =
+    (x: X) -> (after: EntryState.{h}<S,E,entry.table>) ->
+    EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,select(x),after> -> post(x,after.heap)
+
+public type EntryExitLaw(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,X: Type h,
+    select: X -> Exit<E,A>,post: X -> Heap.{h}<S> -> Prop) =
+    (before: EntryState.{h}<S,E,entry.table>) -> EntryExitLawAt<S,E,A,entry,X,select,post,before>
+
+public theorem entryWorkerAtExit<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,X: Type h,
+    select: X -> Exit<E,A>,before: EntryState.{h}<S,E,entry.table>,pre: Heap.{h}<S> -> Prop,post: X -> Heap.{h}<S> -> Prop>(
+    ready: pre(before.heap),law: WorkerAtExit<S,E,A,entryProgram(entry,before),X,select,pre,post>):
+    EntryExitLawAt<S,E,A,entry,X,select,post,before> by proof {
+    @intro(x) @intro(after) @intro(run)
+    @exact(law(CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),tableSite<S,E>(entry.table),
+        linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>,
+        before,x,after,ready,run))
+}

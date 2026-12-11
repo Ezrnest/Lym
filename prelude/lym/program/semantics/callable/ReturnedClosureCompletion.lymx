@@ -1,0 +1,57 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h,a,b
+
+public ghost fun <S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>>
+    completedClosureSelection(before: EntryState.{max(max(a,b),h)}<S,E,table>,
+        outcome: Exit.{max(max(a,b),h)}<E,ClosureHandle.{a,b}<A,B,F>>,
+        after: EntryState.{max(max(a,b),h)}<S,E,table>): Prop #transparent = when (outcome) {
+    case Exit.ok(wrapped) => And<LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,after.table,wrapped>,after.heap == before.heap>
+    case Exit.failed(_) => False
+}
+
+public type LinkedWorkerCompletesReturningClosure(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    base: LinkedRegistry<S,E,table>,program: Computation.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>) =
+    (before: EntryState.{max(max(a,b),h)}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
+        ClosureHandle.{a,b}<A,B,F>,program,before,completedClosureSelection.{h,a,b}<S,E,F,A,B,table,P>(before))
+
+public theorem linkedNativeFactoryCompletesReturningClosure<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    base: LinkedRegistry<S,E,table>,C: Type max(max(a,b),h),owner: String,ordinal: Nat,
+    factory: BoundFactory.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>,
+    worker: C -> LinkedClosureWorker.{h,a,b}<S,E,A,B>>(
+    selection: LinkedFactorySelections.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal,table,factory,worker>,
+    capture: C,completes: LinkedWorkerCompletes.{max(max(a,b),h)}<S,E,Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,table,base,
+        bindLinkedFactory.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>(factory,capture)>,
+    checked: (at: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at> -> P(worker(capture),at)):
+    LinkedWorkerCompletesReturningClosure.{h,a,b}<S,E,F,A,B,table,P,base,
+        Computation.bind.{max(max(a,b),h)}(bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture),
+            { f: ClosureHandle.{a,b}<A,B,F> -> Computation.done.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>(f) })> by proof {
+    @intro(before) @intro(growth)
+    @exact({
+        val Handle = ClosureHandle.{a,b}<A,B,F>
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{max(max(a,b),h)}<S,E,table>
+        val post = completedClosureSelection.{h,a,b}<S,E,F,A,B,table,P>(before)
+        val next = { f: Handle -> Computation.done.{max(max(a,b),h)}<S,E,Handle>(f) }
+        linkedNativeClosureFactoryBindCompletion.{h,a,b}<S,E,F,Handle,table,base,C,A,B,owner,ordinal,factory,worker>(
+            selection,capture,next,completes,post,before,growth,{ wrapped,raw,issued,grew,selected,calls,_ -> {
+                val receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,issued,wrapped> =
+                    Exists(worker(capture),Exists(raw,And(calls,And(selected,{ at,more -> checked(at,concatenateGrowth(grew,more)) }))))
+                val reached = LiveState<S,K,spec>(issued,before.heap)
+                doneCompletion<S,K,spec,E,St,entryMachine<S,E>(table),Handle,post>(wrapped,reached,And(receipt,eqRefl(before.heap)))
+            } })
+    })
+}

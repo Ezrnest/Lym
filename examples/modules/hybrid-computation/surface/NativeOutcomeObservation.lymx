@@ -1,0 +1,61 @@
+package nativeobservation
+
+import lym.core.*
+import lym.logic.*
+import lym.program.exception.*
+import lym.math.nat.order.natLe
+import lym.program.semantics.callable.FreshObservation
+import lym.program.semantics.callable.NativeRenaming
+import lym.program.semantics.callable.freshObservationFromRenamings
+import lym.program.semantics.callable.relatedCallback
+import lym.program.semantics.callable.relatedResult
+
+universe u,v,w
+
+public fun <A: Type u,E: Type v,O: Type w> handleResult(value: Result<A,E>,normal: A -> O,raised: E -> O): O #transparent =
+    when (value) { case Result.ok(x) => normal(x) case Result.err(e) => raised(e) }
+
+public theorem observeRelated<A: Type u,E: Type v,O: Type w>(
+    values: A -> A -> Prop,errors: E -> E -> Prop,normal: A -> O,raised: E -> O,
+    normalAgrees: (x: A) -> (y: A) -> values(x,y) -> normal(x) == normal(y),
+    raisedAgrees: (x: E) -> (y: E) -> errors(x,y) -> raised(x) == raised(y),left: Result<A,E>,right: Result<A,E>):
+    relatedResult(values,errors,left,right) -> handleResult(left,normal,raised) == handleResult(right,normal,raised) by proof {
+    when (left) {
+        case Result.ok(x) => when (right) {
+            case Result.ok(y) => { @intro(same) @exact(normalAgrees(x,y,same)) }
+            case Result.err(_) => { @intro(impossible) when (impossible) {} }
+        }
+        case Result.err(x) => when (right) {
+            case Result.ok(_) => { @intro(impossible) when (impossible) {} }
+            case Result.err(y) => { @intro(same) @exact(raisedAgrees(x,y,same)) }
+        }
+    }
+}
+
+// The caller observes an ordinary Nat return or which of its two handlers ran.
+// A related exception need not carry the same numeric fresh address on both sides.
+public fun <E: Type u,R: Type v,alternatives: Nat> guardedReply(out: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,
+    interrupted: Nat,failure: Nat): Nat #transparent = handleResult(exceptionCallbackOutcome(out),{ n -> n },
+        { error -> handleResult(error,{ _: E -> interrupted },{ _: R -> failure }) })
+
+public theorem guardedRepliesAgree<E: Type u,R: Type v,alternatives: Nat>(
+    raised: E -> E -> Prop,failed: R -> R -> Prop,interrupted: Nat,failure: Nat,
+    left: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,right: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,
+    equivariant: relatedCallback({ x: Nat,y: Nat -> x == y },{ x: Result<E,R>,y: Result<E,R> -> relatedResult(raised,failed,x,y) },left,right)):
+    guardedReply(left,interrupted,failure) == guardedReply(right,interrupted,failure) by proof {
+    @exact(observeRelated<Nat,Result<E,R>,Nat>({ x,y -> x == y },{ x,y -> relatedResult(raised,failed,x,y) },{ n -> n },
+        { error -> handleResult(error,{ _: E -> interrupted },{ _: R -> failure }) },{ _,_,same -> same },
+        { x,y,same -> observeRelated<E,R,Nat>(raised,failed,{ _ -> interrupted },{ _ -> failure },
+            { _,_,_ -> Eq.refl<Nat>(interrupted) },{ _,_,_ -> Eq.refl<Nat>(failure) },x,y,same) },exceptionCallbackOutcome(left),exceptionCallbackOutcome(right),equivariant))
+}
+
+public theorem guardedAtFreshNames<E: Type u,R: Type v,alternatives: Nat>(
+    issue: Nat -> ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,cutoff: Nat,
+    interrupted: Nat,failure: Nat,raised: NativeRenaming<cutoff> -> E -> E -> Prop,failed: NativeRenaming<cutoff> -> R -> R -> Prop,
+    stable: (change: NativeRenaming<cutoff>) -> (i: Nat) -> natLe(cutoff,i) ->
+        relatedCallback({ x: Nat,y: Nat -> x == y },{ x: Result<E,R>,y: Result<E,R> -> relatedResult(raised(change),failed(change),x,y) },
+            issue(i),issue(change.move(i)))):
+    FreshObservation<Nat,{ i: Nat -> guardedReply(issue(i),interrupted,failure) },cutoff> by proof {
+    @exact(freshObservationFromRenamings<Nat>({ i -> guardedReply(issue(i),interrupted,failure) },cutoff,
+        { change,i,above -> guardedRepliesAgree(raised(change),failed(change),interrupted,failure,issue(i),issue(change.move(i)),stable(change,i,above)) }))
+}

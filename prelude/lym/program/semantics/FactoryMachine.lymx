@@ -1,0 +1,151 @@
+package lym.program.semantics
+
+import lym.program.computation.ClosureBatch
+import lym.collections.listSize
+import lym.program.computation.Signature
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.RawProjection
+import lym.program.computation.Exit
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.sourceClassView
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.rawProjection
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+
+universe h
+
+public inductive class LiveState<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
+    table: Registry<S,K,spec>, heap: Heap.{h}<S>): Type (h + 1)
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> publishedBatch(sites: Nat -> Option<K>,
+    group: ClosureBatch.{h},before: LiveState<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): LiveState<S,K,spec> #transparent =
+    LiveState<S,K,spec>(registerBatch<S,K,spec>(sites,group,before.table,checked),before.heap)
+
+public type BatchAdmission(S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,group: ClosureBatch.{h},before: LiveState<S,K,spec>,
+    checked: LinkedBatch<K,spec,sites,group>) =
+    batchAllows<K,spec>({ row: ClosureEntry<K,spec> -> allowed(row,publishedBatch<S,K,spec>(sites,group,before,checked)) },
+        linkedBatchEntries<S,K,spec>(sites,group,before.table,checked))
+
+// A declaration supplies its capture invariant. The operation fixes the environment
+// type and the native result family of the code found at the linked site.
+public inductive class LiveStep<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    X: Type h,op: HeapOp<S,X>,before: LiveState<S,K,spec>,reply: X,after: LiveState<S,K,spec>>: Prop {
+    case heap<X: Type h>(op: HeapOp<S,X>,table: Registry<S,K,spec>,before: Heap.{h}<S>,reply: X,after: Heap.{h}<S>,
+        stepped: HeapStep<S,X,op,before,reply,after>):
+        LiveStep<S,K,spec,sites,allowed,X,op,LiveState<S,K,spec>(table,before),reply,LiveState<S,K,spec>(table,after)>
+    case installGroup(group: ClosureBatch.{h},before: LiveState<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>,
+        captures: BatchAdmission<S,K,spec,sites,allowed,group,before,checked>):
+        LiveStep<S,K,spec,sites,allowed,Nat,HeapOp.installGroup.{h}<S>(group),before,listSize(before.table.entries),
+            publishedBatch<S,K,spec>(sites,group,before,checked)>
+    case create(site: Nat,key: K,env: spec(key).Env,before: LiveState<S,K,spec>,
+        resolved: sites(site) == Option.some<K>(key), valid: allowed(ClosureEntry<K,spec>(key,env),before)):
+        LiveStep<S,K,spec,sites,allowed,Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,
+            HeapOp.create<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env),before,
+            freshFn(before.table,ClosureEntry<K,spec>(key,env)),
+            LiveState<S,K,spec>(extendRegistry(before.table,ClosureEntry<K,spec>(key,env)),before.heap)>
+}
+
+private theorem liveEffect<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    X: Type h,op: HeapOp<S,X>,before: LiveState<S,K,spec>,reply: X,after: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,X,op,before,reply,after>):
+    RegistryEffect<S,K,spec,sites,X,op,before.table,reply,after.table> by proof {
+    when (step) {
+        case LiveStep.heap(T,request,table,b,value,a,atomic) => @exact(heapRegistryEffect(table,sites,atomic))
+        case LiveStep.installGroup(group,start,checked,captures) =>
+            @exact(RegistryEffect.installed<S,K,spec,sites>(group,start.table,checked))
+        case LiveStep.create(site,key,env,start,resolved,valid) =>
+            @exact(RegistryEffect.created<S,K,spec,sites>(start.table,site,key,env,resolved))
+    }
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type> liveMachine(
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop): Machine<S,K,spec,E,LiveState<S,K,spec>> #transparent =
+    Machine<S,K,spec,E,LiveState<S,K,spec>>({ st -> st.table },code,
+        { X,op,b,r,a -> LiveStep<S,K,spec,sites,allowed,X,op,b,r,a> },sites,
+        { X,op,b,r,a,step -> liveEffect<S,K,spec,sites,allowed,X,op,b,r,a>(step) })
+
+// An existing execution over a fixed table embeds in the live machine at that table.
+// No translation of the body, native result or heap is involved.
+public theorem inLiveHeap<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    reg: Registry<S,K,spec>,code: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,A: Type h,
+    p: Program<S,E,A>,before: Heap.{h}<S>,outcome: Exit<E,A>,after: Heap.{h}<S>>(
+    old: Runs<S,K,spec,E,Heap.{h}<S>,heapMachine<S,K,spec,E>(reg,code),A,p,before,outcome,after>,
+    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop):
+    Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,p,
+        LiveState<S,K,spec>(reg,before),outcome,LiveState<S,K,spec>(reg,after)> by proof {
+    @exact(mapRun<S,K,spec,K,spec,E,Heap.{h}<S>,LiveState<S,K,spec>,heapMachine<S,K,spec,E>(reg,code),
+        liveMachine<S,K,spec,E>(sites,code,allowed),{ state: Heap.{h}<S> -> LiveState<S,K,spec>(reg,state) },A,p,before,outcome,after>(old,
+        { X,op,start,reply,finish,step -> LiveStep.heap<S,K,spec,sites,allowed,X>(op,reg,start,reply,finish,step) },
+        { _,X,B,f,valid -> Exists(valid,{ arg ->
+            eqRefl(resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },X,B>(reg,f,code,valid,arg)) }) }))
+}
+
+internal theorem liveRequestLocation<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,b: LiveState<S,K,spec>,v: T,k: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,T,op,b,v,k>): requestLocation(op,b.heap) by proof {
+    when (step) {
+        case LiveStep.heap(Y,req,reg,hp,r,end,actual) => @exact(heapRequestLocation<S,Y,req,hp,r,end>(actual))
+        case LiveStep.installGroup(group,start,checked,captures) => @exact(True.intro)
+        case LiveStep.create(site,key,env,initial,resolved,valid) => @exact(True.intro)
+    }
+}
+
+public type VirtualSlotReply(S: Type,Handle: Type h,before: Heap.{h}<S>,receiver: Nat,key: String,reply: Handle) =
+    Exists<VirtualSlotAt<S,Handle,before,receiver,key>,{ at: VirtualSlotAt<S,Handle,before,receiver,key> -> at.reply == reply }>
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h> liveVirtualReplyResult(
+    op: HeapOp<S,T>,before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>): Prop #transparent = when (op) {
+    case HeapOp.selectVirtual(Handle,receiver,key) => And<VirtualSlotReply(S,Handle,before.heap,receiver,key,reply),after == before>
+    case _ => True
+}
+
+private theorem heapVirtualReplyResult<S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h,op: HeapOp<S,T>,
+    table: Registry<S,K,spec>,before: Heap.{h}<S>,reply: T,after: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,before,reply,after>):
+    liveVirtualReplyResult<S,K,spec,T>(op,LiveState<S,K,spec>(table,before),reply,LiveState<S,K,spec>(table,after)) by proof {
+    when (step) {
+        case HeapStep.selectVirtual(Handle,b,receiver,key,at) =>
+            @exact(And(Exists<VirtualSlotAt<S,Handle,b,receiver,key>,{ view: VirtualSlotAt<S,Handle,b,receiver,key> -> view.reply == at.reply }>(
+                at,eqRefl(at.reply)),eqRefl(LiveState<S,K,spec>(table,b))))
+        case _ => @exact(True.intro)
+    }
+}
+
+private theorem liveVirtualReplyFromStep<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,
+    before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>):
+    liveVirtualReplyResult<S,K,spec,T>(op,before,reply,after) by proof {
+    when (step) {
+        case LiveStep.heap(X,request,reg,b,r,a,actual) => @exact(heapVirtualReplyResult<S,K,spec,X,request,reg,b,r,a>(actual))
+        case _ => @exact(True.intro)
+    }
+}
+
+// Selection returns the handle stored in this allocation and changes neither store.
+public theorem liveVirtualSlotReply<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,Handle: Type h>(
+    receiver: Nat,key: String,before: LiveState<S,K,spec>,reply: Handle,after: LiveState<S,K,spec>,
+    step: LiveStep<S,K,spec,sites,allowed,Handle,HeapOp.selectVirtual<S,Handle>(receiver,key),before,reply,after>):
+    And<VirtualSlotReply(S,Handle,before.heap,receiver,key,reply),after == before> by proof {
+    @exact(liveVirtualReplyFromStep<S,K,spec,sites,allowed,Handle,HeapOp.selectVirtual<S,Handle>(receiver,key),before,reply,after>(step))
+}

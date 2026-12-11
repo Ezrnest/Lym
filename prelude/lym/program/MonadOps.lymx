@@ -1,0 +1,8 @@
+package lym.program
+
+universe u, v
+
+public inductive class MonadOps<F: Type u -> Type v>(
+    pure: (A: Type u) -> A -> F(A),
+    flatMap: (A: Type u) -> (B: Type u) -> F(A) -> (A -> F(B)) -> F(B)
+): Type max(u + 1, v)

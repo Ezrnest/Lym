@@ -1,0 +1,95 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.natLeBool
+import lym.math.nat.order.natLeBoolTrue
+import lym.math.nat.order.natLeBoolFalse
+import lym.math.nat.order.natLeReflexive
+import lym.math.nat.order.natLeTransitive
+import lym.math.nat.order.natLe
+import lym.program.exception.ExceptionCallbackResult
+import lym.program.exception.exceptionCallbackOutcome
+
+universe u,v
+
+// A renaming preserves equality tests, including their negative answers, and
+// fixes every name below the capture bound. No address operation is runtime code.
+public inductive class NativeRenaming<cutoff: Nat>(
+    move: Nat -> Nat,
+    equal: (x: Nat) -> (y: Nat) -> natEqual(move(x),move(y)) == natEqual(x,y),
+    fixed: (x: Nat) -> natLe(Nat.Succ(x),cutoff) -> move(x) == x
+): Type
+
+// The compiler constructs law from the checked input and outcome types. The
+// runtime field is the original callable. Both evidence fields erase.
+public inductive class SupportedNative<F: Type u,law: Nat -> F -> Prop>(
+    action: F,
+    ghost cutoff: Nat,
+    ghost sound: law(cutoff,action)
+): Type u
+
+public fun <A: Type u,E: Type v> relatedResult(value: A -> A -> Prop,error: E -> E -> Prop,
+    left: Result<A,E>,right: Result<A,E>): Prop #transparent =
+    when (left) {
+        case Result.ok(x) => when (right) { case Result.ok(y) => value(x,y) case Result.err(_) => False }
+        case Result.err(x) => when (right) { case Result.ok(_) => False case Result.err(y) => error(x,y) }
+    }
+
+public fun <A: Type u,E: Type v,count: Nat> relatedCallback(value: A -> A -> Prop,error: E -> E -> Prop,
+    left: ExceptionCallbackResult<A,E,count>,right: ExceptionCallbackResult<A,E,count>): Prop #transparent =
+    relatedResult(value,error,exceptionCallbackOutcome(left),exceptionCallbackOutcome(right))
+
+public theorem renamedComparison<cutoff: Nat>(change: NativeRenaming<cutoff>,x: Nat,y: Nat,mx: Nat,my: Nat,
+    first: change.move(x) == mx, second: change.move(y) == my): natEqual(x,y) == natEqual(mx,my) by proof {
+    @exact(eqTrans(natEqual(x,y),natEqual(change.move(x),change.move(y)),natEqual(mx,my),
+        eqSym(natEqual(change.move(x),change.move(y)),natEqual(x,y),change.equal(x,y)),
+        congr(natEqual(change.move(x)),natEqual(mx),change.move(y),my,
+            congrArg(natEqual,change.move(x),mx,first),second)))
+}
+
+public theorem mismatchedTests<P: Prop>(x: Bool,y: Bool,same: x == y,yes: x == true,no: y == false): P by proof {
+    @have(clash,true == false) { @exact(eqTrans(true,x,false,eqSym(x,true,yes),eqTrans(x,y,false,same,no))) }
+    when (clash) {}
+}
+
+// The least bound permits a caller with exactly the cells that actually exist.
+private fun chooseCutoff(test: Bool,prior: Nat,id: Nat): Nat #transparent = if (test) Nat.Succ(id) else prior
+
+public fun extendNativeCutoff(prior: Nat,id: Nat): Nat #transparent = chooseCutoff(natLeBool(prior,Nat.Succ(id)),prior,id)
+
+private theorem cutoffWhen(prior: Nat,id: Nat,test: Bool,same: natLeBool(prior,Nat.Succ(id)) == test):
+    extendNativeCutoff(prior,id) == chooseCutoff(test,prior,id) by proof {
+    @exact(congrArg({ b: Bool -> chooseCutoff(b,prior,id) },natLeBool(prior,Nat.Succ(id)),test,same))
+}
+
+public theorem newNameBelow(prior: Nat,id: Nat): natLe(Nat.Succ(id),extendNativeCutoff(prior,id)) by proof {
+    when (boolCases(natLeBool(prior,Nat.Succ(id)))) {
+        case Or.inl(yes) => { @rewrite(cutoffWhen(prior,id,true,yes)) @exact(natLeReflexive(Nat.Succ(id))) }
+        case Or.inr(no) => { @rewrite(cutoffWhen(prior,id,false,no)) @exact(natLeBoolFalse(prior,Nat.Succ(id),no)) }
+    }
+}
+
+public theorem retainedNameBelow(prior: Nat,id: Nat,kept: Nat,held: natLe(Nat.Succ(kept),prior)):
+    natLe(Nat.Succ(kept),extendNativeCutoff(prior,id)) by proof {
+    when (boolCases(natLeBool(prior,Nat.Succ(id)))) {
+        case Or.inl(yes) => {
+            @rewrite(cutoffWhen(prior,id,true,yes))
+            @exact(natLeTransitive(Nat.Succ(kept),prior,Nat.Succ(id),held,natLeBoolTrue(prior,Nat.Succ(id),yes)))
+        }
+        case Or.inr(no) => { @rewrite(cutoffWhen(prior,id,false,no)) @exact(held) }
+    }
+}
+
+public theorem extendedCutoffFits(prior: Nat,id: Nat,size: Nat,havePrior: natLe(prior,size),haveId: natLe(Nat.Succ(id),size)):
+    natLe(extendNativeCutoff(prior,id),size) by proof {
+    when (boolCases(natLeBool(prior,Nat.Succ(id)))) {
+        case Or.inl(yes) => { @rewrite(cutoffWhen(prior,id,true,yes)) @exact(haveId) }
+        case Or.inr(no) => { @rewrite(cutoffWhen(prior,id,false,no)) @exact(havePrior) }
+    }
+}
+
+// A separately linked owner can publish this claim about its exact native action
+// while keeping both the private outcome and its computation opaque.
+public type HasNativeSupport(F: Type u,law: Nat -> F -> Prop,cutoff: Nat,action: F) = law(cutoff,action)

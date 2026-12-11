@@ -1,0 +1,125 @@
+package partitionmath
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+import lym.math.nat.natMinimum
+import sortbag.outsideExchange
+import sortbag.exchanged
+import sortbag.exchangedWithReplies
+import sortorder.*
+import partitionhistory.FilteredScan
+import partitionhistory.acceptedFiltered
+import partitionhistory.rejectedFiltered
+
+public theorem afterScanSwap<n: Size>(saved: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,i: Index<n>,j: Index<n>,first: Nat,second: Nat,
+    previous: Rearranged(n,saved,before,lo,hi), iLow: natLe(lo,i.value.toNat),iHigh: natLe(Nat.Succ(i.value.toNat),hi),
+    jLow: natLe(lo,j.value.toNat),jHigh: natLe(Nat.Succ(j.value.toNat),hi),asFirst: before.getIndexed(i) == first,asSecond: before.getIndexed(j) == second):
+    Rearranged(n,saved,before.updatedIndexed(i,second).updatedIndexed(j,first),lo,hi) by proof {
+    @exact({
+        val after = before.updatedIndexed(i,second).updatedIndexed(j,first)
+        val change = exchangedWithReplies(before,i,j,first,second,eqSym(before.getIndexed(i),first,asFirst),eqSym(before.getIndexed(j),second,asSecond))
+        chainOrder(saved,before,after,lo,hi,previous,exchangeOrder(before,after,lo,hi,i,j,iLow,iHigh,jLow,jHigh,change))
+    })
+}
+
+public type HoldsPivot(n: Size,before: Array<Nat,n>,last: Index<n>,pivot: Nat) =
+    before.getIndexed(last) == pivot
+
+public theorem acceptedSlot<n: Size>(before: Array<Nat,n>,lo: Nat,w: Index<n>,r: Index<n>,pivot: Nat,first: Nat,second: Nat,
+    ordered: natLe(w.value.toNat,r.value.toNat),previous: ScanOrder(n,before,lo,w.value.toNat,r.value.toNat,pivot),
+    readW: before.getIndexed(w) == first,readR: before.getIndexed(r) == second,selected: natLeBool(second,pivot) == true):
+    ScanOrder(n,before.updatedIndexed(w,second).updatedIndexed(r,first),lo,Nat.Succ(w.value.toNat),Nat.Succ(r.value.toNat),pivot) by proof {
+    @exact({
+        val after = before.updatedIndexed(w,second).updatedIndexed(r,first)
+        val actual = exchangedWithReplies(before,w,r,first,second,eqSym(before.getIndexed(w),first,readW),eqSym(before.getIndexed(r),second,readR))
+        val small = transport({ x: Nat -> natLe(x,pivot) },second,before.getIndexed(r),eqSym(before.getIndexed(r),second,readR),natLeBoolTrue(second,pivot,selected))
+        scanAccept(before,after,lo,w,r,pivot,ordered,previous,small,actual)
+    })
+}
+
+public theorem rejectedSlot<n: Size>(before: Array<Nat,n>,lo: Nat,w: Nat,r: Nat,pivot: Nat,valid: natLe(Nat.Succ(r),n.toNat),
+    previous: ScanOrder(n,before,lo,w,r,pivot),tooBig: natLeBool(before.getIndexed(Index<n>(Size(r),valid)),pivot) == false):
+    ScanOrder(n,before,lo,w,Nat.Succ(r),pivot) by proof {
+    @exact({
+        val ri = Index<n>(Size(r),valid)
+        scanReject(before,lo,w,ri,pivot,previous,natLeBoolFalseLt(before.getIndexed(ri))(pivot,tooBig))
+    })
+}
+
+public theorem acceptedAfterExchange<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,
+    w: Index<n>,r: Index<n>,pivot: Nat,lower: natLe(lo,w.value.toNat),ordered: natLe(w.value.toNat,r.value.toNat),
+    upper: Lt<r.value.toNat,hi>,previous: FilteredScan(n,original,before,lo,hi,w.value.toNat,r.value.toNat,pivot),
+    selected: natLeBool(before.getIndexed(r),pivot) == true,actual: after == exchanged(before,w,r)):
+    FilteredScan(n,original,after,lo,hi,Nat.Succ(w.value.toNat),Nat.Succ(r.value.toNat),pivot) by proof {
+    @exact({
+        val first = before.getIndexed(w)
+        val second = before.getIndexed(r)
+        val model = exchanged(before,w,r)
+        val next = acceptedFiltered(original,before,lo,hi,w,r,pivot,first,second,lower,ordered,upper,
+            previous,eqRefl(first),eqRefl(second),selected)
+        transport({ contents: Array<Nat,n> -> FilteredScan(n,original,contents,lo,hi,Nat.Succ(w.value.toNat),Nat.Succ(r.value.toNat),pivot) },
+            model,after,eqSym(after,model,actual),next)
+    })
+}
+
+private theorem separate(i: Nat,j: Nat,less: natLe(Nat.Succ(i),j)): (i == j) -> False by proof {
+    @intro(same) @exact(natLeSuccIrreflexive(i)(transport({ k: Nat -> natLe(Nat.Succ(i),k) },j,i,eqSym(i,j,same),less)))
+}
+
+public theorem keepsLastAfterExchange<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,w: Index<n>,r: Index<n>,last: Index<n>,pivot: Nat,
+    previous: HoldsPivot(n,before,last,pivot),ordered: natLe(w.value.toNat,r.value.toNat),
+    more: natLe(Nat.Succ(r.value.toNat),last.value.toNat),actual: after == exchanged(before,w,r)):
+    HoldsPivot(n,after,last,pivot) by proof {
+    @exact({
+        val earlier = natLeTransitive(Nat.Succ(w.value.toNat))(Nat.Succ(r.value.toNat),last.value.toNat,leSuccMono(w.value.toNat,r.value.toNat,ordered),more)
+        eqTrans(after.getIndexed(last),before.getIndexed(last),pivot,
+            outsideExchange(before,after,w,r,last,separate(w.value.toNat,last.value.toNat,earlier),separate(r.value.toNat,last.value.toNat,more),actual),previous)
+    })
+}
+
+public theorem keepsLast<n: Size>(before: Array<Nat,n>,w: Index<n>,r: Index<n>,last: Index<n>,pivot: Nat,first: Nat,second: Nat,
+    previous: HoldsPivot(n,before,last,pivot),ordered: natLe(w.value.toNat,r.value.toNat),
+    inside: natLeBool(Nat.Succ(r.value.toNat),last.value.toNat) == true,readW: before.getIndexed(w) == first,readR: before.getIndexed(r) == second):
+    HoldsPivot(n,before.updatedIndexed(w,second).updatedIndexed(r,first),last,pivot) by proof {
+    @exact({
+        val after = before.updatedIndexed(w,second).updatedIndexed(r,first)
+        val actual = exchangedWithReplies(before,w,r,first,second,eqSym(before.getIndexed(w),first,readW),eqSym(before.getIndexed(r),second,readR))
+        val more = natLeBoolTrue(Nat.Succ(r.value.toNat),last.value.toNat,inside)
+        keepsLastAfterExchange(before,after,w,r,last,pivot,previous,ordered,more,actual)
+    })
+}
+
+public theorem exhaustedScan<n: Size>(before: Array<Nat,n>,lo: Nat,w: Nat,r: Nat,end: Nat,pivot: Nat,
+    previous: ScanOrder(n,before,lo,w,r,pivot),bounded: natLe(r,end),halted: natLeBool(Nat.Succ(r),end) == false):
+    ScanOrder(n,before,lo,w,end,pivot) by proof {
+    @exact({
+        val back = natLeBoolFalseLt(Nat.Succ(r))(end,halted)
+        val same = eqTrans(r,natMinimum(r,end),end,eqSym(natMinimum(r,end),r,natMinimumOfLe(r)(end,bounded)),natMinimumRightOfLe(r)(end,back))
+        transport({ k: Nat -> ScanOrder(n,before,lo,w,k,pivot) },r,end,same,previous)
+    })
+}
+
+public theorem finishScan<n: Size>(before: Array<Nat,n>,lo: Nat,w: Index<n>,last: Index<n>,hi: Nat,pivot: Nat,first: Nat,second: Nat,r: Nat,
+    previous: ScanOrder(n,before,lo,w.value.toNat,r,pivot),held: HoldsPivot(n,before,last,pivot),
+    ordered: natLe(w.value.toNat,r),bounded: natLe(r,last.value.toNat),halted: natLeBool(Nat.Succ(r),last.value.toNat) == false,
+    endpoint: Nat.Succ(last.value.toNat) == hi,readW: before.getIndexed(w) == first,readLast: before.getIndexed(last) == second):
+    PartitionOrder(n,before.updatedIndexed(w,second).updatedIndexed(last,first),lo,w,hi,pivot) by proof {
+    @exact({
+        val end = last.value.toNat
+        val closed = exhaustedScan(before,lo,w.value.toNat,r,end,pivot,previous,bounded,halted)
+        val after = before.updatedIndexed(w,second).updatedIndexed(last,first)
+        val actual = exchangedWithReplies(before,w,last,first,second,eqSym(before.getIndexed(w),first,readW),eqSym(before.getIndexed(last),second,readLast))
+        val done = finishPartition(before,after,lo,w,last,pivot,natLeTransitive(w.value.toNat)(r,end,ordered,bounded),closed,held,actual)
+        transport({ h: Nat -> PartitionOrder(n,after,lo,w,h,pivot) },Nat.Succ(end),hi,endpoint,done)
+    })
+}
+
+public theorem filteredSkip<n: Size>(original: Array<Nat,n>,before: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat,
+    valid: natLe(Nat.Succ(r),n.toNat),low: natLe(lo,r),high: natLe(Nat.Succ(r),hi),
+    previous: FilteredScan(n,original,before,lo,hi,w,r,pivot),tooBig: natLeBool(before.getIndexed(Index<n>(Size(r),valid)),pivot) == false):
+    FilteredScan(n,original,before,lo,hi,w,Nat.Succ(r),pivot) by proof {
+    @exact({
+        val x = before.getIndexed(Index<n>(Size(r),valid))
+        rejectedFiltered(original,before,lo,hi,w,r,valid,pivot,x,low,high,previous,Eq.refl<Nat>(x),tooBig)
+    })
+}

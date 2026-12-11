@@ -1,0 +1,222 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.order.Lt
+import lym.math.nat.recursion.natStrongRec
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.identity.Fn
+import lym.program.linking.*
+
+universe h,w
+
+public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> measuredIterationPost(
+    measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,current: X,
+    result: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent = when (result) {
+    case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
+    case Exit.ok(reply) => when (reply) {
+        case LoopStep.exit(value) => post(Exit.ok<E,A>(value),after)
+        case LoopStep.next(next) => And<Lt<measure(next),measure(current)>,invariant(next,after)>
+    }
+}
+
+public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> iterationPreserves(
+    measure: X -> Nat,invariant: X -> St -> Prop,current: X,
+    result: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent =
+    measuredIterationPost(measure,invariant,{ _,_ -> True },current,result,after)
+
+public theorem completionImpliesTermination<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,program: Computation.{h}<S,E,A>,before: St>(
+    unique: atomicUnique(m),completion: HasCompletion(S,K,spec,E,St,m,A,program,before)):
+    Terminates<S,K,spec,E,St,m,A,start.{h,w}<S,E,St,A>(program,before)> by proof {
+    @destruct(completion,Exists(observed,_))
+    @exact(completedTerminates(unique,observed.evidence))
+}
+
+// A stronger normal or exceptional guarantee preserves the very same completed run.
+public theorem postCompletionTerminates<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,program: Computation.{h}<S,E,A>,before: St>(
+    post: Exit<E,A> -> St -> Prop,unique: atomicUnique(m),completion: CompletionPost(S,K,spec,E,St,m,A,program,before,post)):
+    Terminates<S,K,spec,E,St,m,A,start.{h,w}<S,E,St,A>(program,before)> by proof {
+    @destruct(completion,Exists(observed,_))
+    @exact(completedTerminates(unique,observed.evidence))
+}
+
+private theorem completeIterationReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,measure: X -> Nat,invariant: X -> St -> Prop,
+    post: Exit<E,A> -> St -> Prop,current: X,step: Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
+    before: St,middle: St,reply: LoopStep.{h + 1,h + 1}<X,A>>(
+    next: (x: X) -> (s: St) -> Lt<measure(x),measure(current)> -> invariant(x,s) ->
+        CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post)):
+    Returns<S,K,spec,E,St,m,LoopStep.{h + 1,h + 1}<X,A>,step,before,reply,middle> ->
+    measuredIterationPost(measure,invariant,post,current,Exit.ok.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>(reply),middle) ->
+    CompletionPost(S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step,repeat),before,post) by proof {
+    when (reply) {
+        case LoopStep.exit(value) => {
+            @intro(iteration) @intro(holds)
+            @exact({
+                val finish = Exit.ok.{h}<E,A>(value)
+                val advance = Runs.bindOk(first = step,next = continueLoopIteration<S,E,X,A>(repeat),before = before,
+                    value = LoopStep.exit.{h + 1,h + 1}<X,A>(value),middle = middle,outcome = finish,after = middle,
+                    left = iteration,right = Runs.done<S,K,spec,E,St,m,A>(value,middle))
+                Exists(Completed<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step,repeat),before>(finish,middle,advance),holds)
+            })
+        }
+        case LoopStep.next(state) => {
+            @intro(iteration) @intro(progress)
+            @destruct(progress,And(decreased,preserved))
+            @destruct(next(state,middle,decreased,preserved),Exists(finish,holds))
+            @exact({
+                val advance = Runs.bindOk(first = step,next = continueLoopIteration<S,E,X,A>(repeat),before = before,
+                    value = LoopStep.next.{h + 1,h + 1}<X,A>(state),middle = middle,outcome = finish.outcome,after = finish.after,
+                    left = iteration,right = finish.evidence)
+                Exists(Completed<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step,repeat),before>(finish.outcome,finish.after,advance),holds)
+            })
+        }
+    }
+}
+
+private theorem completeLoopIteration<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,measure: X -> Nat,invariant: X -> St -> Prop,
+    post: Exit<E,A> -> St -> Prop,current: X,step: Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
+    before: St,middle: St,outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>>(
+    next: (x: X) -> (s: St) -> Lt<measure(x),measure(current)> -> invariant(x,s) ->
+        CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post)):
+    Runs<S,K,spec,E,St,m,LoopStep.{h + 1,h + 1}<X,A>,step,before,outcome,middle> ->
+    measuredIterationPost(measure,invariant,post,current,outcome,middle) ->
+    CompletionPost(S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step,repeat),before,post) by proof {
+    when (outcome) {
+        case Exit.ok(reply) => @exact(completeIterationReply(m = m,measure = measure,invariant = invariant,post = post,
+            current = current,step = step,repeat = repeat,before = before,middle = middle,reply = reply,next = next))
+        case Exit.failed(error) => {
+            @intro(iteration) @intro(holds)
+            @exact({
+                val advance = Runs.bindFailed(first = step,next = continueLoopIteration<S,E,X,A>(repeat),
+                    before = before,error = error,after = middle,left = iteration)
+                Exists(Completed<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step,repeat),before>(Exit.failed.{h}<E,A>(error),middle,advance),holds)
+            })
+        }
+    }
+}
+
+public type MeasuredIterationPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
+    measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop) =
+    (x: X) -> (s: St) -> invariant(x,s) ->
+        CompletionPost(S,K,spec,E,St,m,LoopStep.{h + 1,h + 1}<X,A>,step(x),s,measuredIterationPost(measure,invariant,post,x))
+
+public type MeasuredIteration(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
+    measure: X -> Nat,invariant: X -> St -> Prop) =
+    MeasuredIterationPost(S,K,spec,E,St,m,X,A,step,measure,invariant,{ _: Exit<E,A>, _: St -> True })
+
+public ghost fun <S: Type,E: Type,X: Type h> measuredEntryReady(table: List<PublishedCode.{h}<S,E>>,
+    issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1)): X -> EntryState<S,E,table> -> Prop #transparent =
+    { _,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
+        Exists<positions(state.heap),{ _: positions(state.heap) -> True }>> }
+
+// The checked iteration receives its typed positions together in the actual heap.
+public theorem measuredEntryIteration<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,A: Type h>(
+    issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
+    step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,measure: X -> Nat,
+    post: Exit<E,A> -> EntryState<S,E,table> -> Prop,
+    each: (x: X) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> positions(heap) ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine(table),
+            LoopStep.{h + 1,h + 1}<X,A>,step(x),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap),
+            measuredIterationPost(measure,measuredEntryReady<S,E,X>(table,issued,positions),post,x))):
+    MeasuredIterationPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine(table),
+        X,A,step,measure,measuredEntryReady<S,E,X>(table,issued,positions),post> by proof {
+    @intro(x) @intro(state)
+    when (state) {
+        case LiveState(reg,heap) => {
+            @intro(ok)
+            @destruct(ok,And(growth,present))
+            @destruct(present,Exists(at,_))
+            @exact(each(x,reg,heap,growth,at))
+        }
+    }
+}
+
+public type LoopEntryRule(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
+    invariant: X -> St -> Prop) =
+    (x: X) -> (s: St) -> invariant(x,s) -> (outcome: Exit<E,A>) -> (after: St) ->
+        Runs<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step(x),repeat),s,outcome,after> ->
+        Runs<S,K,spec,E,St,m,A,repeat(x),s,outcome,after>
+
+// Re-entry may pack the loop state with the original captured inputs. The
+// entry rule must establish the actual worker and preserve its exit and heap.
+public theorem measuredLoopCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
+    step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
+    measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,invariant>,
+    each: MeasuredIterationPost<S,K,spec,E,St,m,X,A,step,measure,invariant,post>,
+    initial: X,before: St,valid: invariant(initial,before)):
+    CompletionPost(S,K,spec,E,St,m,A,repeat(initial),before,post) by proof {
+    @exact({
+        val claim = { n: Nat -> (x: X) -> (s: St) -> measure(x) == n -> invariant(x,s) ->
+            CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post) }
+        natStrongRec<claim>({ n,ih ->
+            { x,s,size,good ->
+                when (each(x,s,good)) {
+                    case Exists(result,progress) => {
+                        val next = { y: X,t: St,lower: Lt<measure(y),measure(x)>,preserved: invariant(y,t) -> {
+                            val smaller = transport({ bound: Nat -> Lt<measure(y),bound> },measure(x),n,size,lower)
+                            ih(measure(y),smaller)(y,t,eqRefl(measure(y)),preserved)
+                        } }
+                        when (completeLoopIteration(m = m,measure = measure,invariant = invariant,post = post,current = x,
+                            step = step(x),repeat = repeat,before = s,middle = result.after,outcome = result.outcome,next = next)(result.evidence,progress)) {
+                            case Exists(finish,holds) => Exists(Completed<S,K,spec,E,St,m,A,repeat(x),s>(finish.outcome,finish.after,
+                                enter(x,s,good,finish.outcome,finish.after,finish.evidence)),holds)
+                        }
+                    }
+                }
+            }
+        },measure(initial))(initial,before,eqRefl(measure(initial)),valid)
+    })
+}
+
+public theorem measuredLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
+    step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
+    measure: X -> Nat,invariant: X -> St -> Prop,
+    enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,invariant>,
+    each: MeasuredIteration<S,K,spec,E,St,m,X,A,step,measure,invariant>,
+    initial: X,before: St,valid: invariant(initial,before)):
+    HasCompletion(S,K,spec,E,St,m,A,repeat(initial),before) by proof {
+    @exact(measuredLoopCompletionPost(m = m,step = step,repeat = repeat,measure = measure,invariant = invariant,
+        post = { _,_ -> True },enter = enter,each = each,initial = initial,before = before,valid = valid))
+}
+
+// Directly registered state arguments are a special case of the same rule.
+public theorem measuredRegisteredLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
+    self: Fn<S,X,{ _: X -> A }>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
+    measure: X -> Nat,invariant: X -> St -> Prop,
+    selected: (x: X) -> (s: St) -> invariant(x,s) ->
+        Exists<ValidFn<S,K,spec,m.registry(s),X,{ _: X -> A },self>,{ valid: ValidFn<S,K,spec,m.registry(s),X,{ _: X -> A },self> ->
+            resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },X,{ _: X -> A }>(m.registry(s),self,m.bodies,valid,x) ==
+                resumeLoopIteration.{h}<S,E,X,A>(step(x),{ state: X -> Computation.invoke<S,E,X,{ _: X -> A }>(self,state) }) }>,
+    each: MeasuredIteration<S,K,spec,E,St,m,X,A,step,measure,invariant>,
+    initial: X,before: St,valid: invariant(initial,before)):
+    HasCompletion(S,K,spec,E,St,m,A,Computation.invoke<S,E,X,{ _: X -> A }>(self,initial),before) by proof {
+    @exact({
+        val repeat = { x: X -> Computation.invoke<S,E,X,{ _: X -> A }>(self,x) }
+        measuredLoopCompletion(m = m,step = step,repeat = repeat,measure = measure,invariant = invariant,
+            initial = initial,before = before,valid = valid,each = each,enter = { x,s,good,outcome,after,finished ->
+                when (selected(x,s,good)) {
+                    case Exists(at,same) => {
+                        val worker = resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },X,{ _: X -> A }>(m.registry(s),self,m.bodies,at,x)
+                        val body = resumeLoopIteration.{h}<S,E,X,A>(step(x),repeat)
+                        val executed = transport({ p: Computation.{h}<S,E,A> -> Runs<S,K,spec,E,St,m,A,p,s,outcome,after> },
+                            body,worker,eqSym(worker,body,same),finished)
+                        Runs.invoke<S,K,spec,E,St,m,X,{ _: X -> A }>(self,x,s,at,outcome,after,executed)
+                    }
+                }
+            })
+    })
+}

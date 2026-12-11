@@ -1,0 +1,94 @@
+package returnclient
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.semantics.*
+import hybridexample.Word
+import hybridexample.copies
+
+public type WordResult(n: Nat) = Word<n>
+public fun wordPromise(seed: Nat,n: Nat,reply: Word<n>): Prop #transparent = reply == copies(n,seed)
+public type WordReader(seed: Nat) = fun(n: Nat): Word<n> #nothrow #ensures { result == copies(n,seed) }
+
+public fun code(): PublishedCode.{0}<Unit,Nothing> #transparent =
+    PublishedCode.{0}<Unit,Nothing>("returnclient.makeReader",0,CodeSpec.{0}(Nat,{ _: Nat -> Signature.{0}(Nat,WordResult) }),
+        { seed: Nat,n: Nat -> Computation.done<Unit,Nothing,Word<n>>(copies(n,seed)) })
+public fun image(_: Unit): PublishedCode.{0}<Unit,Nothing> #transparent = code()
+public fun sites(_: Nat): Option<Unit> #transparent = Option.some<Unit>(Unit.unit)
+public type State = LiveState<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image)>
+public type Row = ClosureEntry<Unit,linkedSpec<Unit,Nothing,Unit>(image)>
+public ghost fun machine(allow: Row -> State -> Prop): Machine<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State> #transparent =
+    linkedMachine<Unit,Nothing,Unit>(image,sites,allow)
+
+private theorem workerLaw(seed: Nat): NativeValueLaw<Nothing,code(),seed,wordPromise(seed)> by proof {
+    @intro(n) @intro(K) @intro(spec) @intro(St) @intro(m) @intro(s) @intro(unique)
+    @exact({
+        val post = { ex: Exit<Nothing,Word<n>>,after: St -> exitCondition<Nothing,Word<n>,St>(
+            { v: Word<n>,t: St -> wordPromise(seed,n,v) },{ e: Nothing,t: St -> True },ex,after) }
+        doneWlp<Unit,K,spec,Nothing,St,m,Word<n>,{ X: Type,op: HeapOp<Unit,X>,t: St -> True },post>(
+            copies(n,seed),s,unique,eqRefl(copies(n,seed))).right
+    })
+}
+
+public ghost fun makeReader(seed: Nat): Computation<Unit,Nothing,WordReader<seed>> #transparent =
+    specifiedFactory.{0,0}<Nothing,Nat,WordResult,Unit,image,sites,code()>(0,
+        CodeBinding.resolved<Unit,Nothing,Unit,image,sites>(Unit.unit,0,eqRefl(Option.some<Unit>(Unit.unit))),seed,
+        eqRefl(Signature.{0}(Nat,WordResult)),wordPromise(seed),nativeAtLinks<Nothing,code(),seed,wordPromise(seed)>(workerLaw(seed)))
+
+public ghost fun invoked(seed: Nat,f: WordReader<seed>,n: Nat): Computation<Unit,Nothing,Word<n>> #transparent =
+    closureCall.{0,0,0}<Nothing,Nat,WordResult>(forgetClosure<Nat,WordResult,Nothing,wordPromise(seed)>(f),n)
+
+public ghost fun resultPost(seed: Nat,n: Nat,ex: Exit<Nothing,Word<n>>,t: State): Prop #transparent =
+    exitCondition<Nothing,Word<n>,State>({ v: Word<n>,end: State -> v == copies(n,seed) },{ e: Nothing,end: State -> True },ex,t)
+
+public ghost fun useReader(seed: Nat,f: WordReader<seed>,n: Nat): Computation<Unit,Nothing,Word<n>> #transparent =
+    Computation.bind<Unit,Nothing,Word<n>,Word<n>>(invoked(seed,f,n),{ v: Word<n> -> Computation.done<Unit,Nothing,Word<n>>(v) })
+
+public type ReaderEntry(allow: Row -> State -> Prop,seed: Nat,f: WordReader<seed>,s: State) =
+    CallbackEntry<Nothing,Unit,linkedSpec<Unit,Nothing,Unit>(image),State,machine(allow),Nat,WordResult,invoked(seed,f),wordPromise(seed),s>
+
+public theorem openReader(allow: Row -> State -> Prop,seed: Nat,f: WordReader<seed>,n: Nat,s: State,
+    entry: ReaderEntry<allow,seed,f,s>): ExitPost<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State,machine(allow),
+        Word<n>,useReader(seed,f,n),s,resultPost(seed,n)> by proof {
+    @exact({
+        val spec = linkedSpec<Unit,Nothing,Unit>(image)
+        val unique = liveAtomicUnique<Unit,Unit,spec,Nothing>(sites,linkedBodies<Unit,Nothing,Unit>(image),allow)
+        val next = { v: Word<n> -> Computation.done<Unit,Nothing,Word<n>>(v) }
+        val call = invoked(seed,f,n)
+        val assertion = normalReturnCheck<Nothing,Word<n>,call,wordPromise(seed,n),wordPromise(seed,n)>({ _,kept -> kept })
+        normalCallContinuation<Nothing,Unit,spec,State,machine(allow),Word<n>,Word<n>,call,wordPromise(seed,n),
+            wordPromise(seed,n),next,s,resultPost(seed,n)>(unique,entry(s,RegistryGrowth.same<Unit,Unit,spec>(s.table),n),assertion,
+                { v,middle,called,kept -> doneWlp<Unit,Unit,spec,Nothing,State,machine(allow),Word<n>,
+                    { X: Type,op: HeapOp<Unit,X>,at: State -> True },resultPost(seed,n)>(v,middle,unique,kept).right },
+                { e,t,raised -> True.intro })
+    })
+}
+
+// Two invocations of this one published factory produce different rows.
+// The client saves the first reader, then makes another before invoking the saved one.
+public ghost fun client(left: Nat,right: Nat,n: Nat): Computation<Unit,Nothing,Word<n>> #transparent =
+    Computation.bind<Unit,Nothing,WordReader<left>,Word<n>>(makeReader(left),{ saved: WordReader<left> ->
+        Computation.bind<Unit,Nothing,WordReader<right>,Word<n>>(makeReader(right),{ _: WordReader<right> -> useReader(left,saved,n) }) })
+
+public theorem closedClient(allow: Row -> State -> Prop,left: Nat,right: Nat,n: Nat,start: State):
+    ExitPost<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State,machine(allow),Word<n>,client(left,right,n),start,resultPost(left,n)> by proof {
+    @exact({
+        val spec = linkedSpec<Unit,Nothing,Unit>(image)
+        val m = machine(allow)
+        val post = resultPost(left,n)
+        val bound = CodeBinding.resolved<Unit,Nothing,Unit,image,sites>(Unit.unit,0,eqRefl(Option.some<Unit>(Unit.unit)))
+        val afterFirst = { f: WordReader<left> -> Computation.bind<Unit,Nothing,WordReader<right>,Word<n>>(
+            makeReader(right),{ _: WordReader<right> -> useReader(left,f,n) }) }
+        bindExitPost<Unit,Unit,spec,Nothing,State,m,WordReader<left>,Word<n>,makeReader(left),afterFirst,start,post>(
+            { saved,middle,first -> {
+                val selected = sourceIssuedEntry<Nothing,Nat,WordResult,Unit,image,sites,allow,code(),wordPromise(left)>(0,bound)(
+                    left,eqRefl(Signature.{0}(Nat,WordResult)),nativeAtLinks<Nothing,code(),left,wordPromise(left)>(workerLaw(left)),start)(saved,middle,first)
+                val afterSecond = { _: WordReader<right> -> useReader(left,saved,n) }
+                bindExitPost<Unit,Unit,spec,Nothing,State,m,WordReader<right>,Word<n>,makeReader(right),afterSecond,middle,post>(
+                    { other,end,second -> openReader(allow,left,saved,n,end,callbackEntryAfterRun<Nothing,Unit,spec,State,m,Nat,WordResult,
+                        invoked(left,saved),wordPromise(left),WordReader<right>,makeReader(right),middle,Exit.ok<Nothing,WordReader<right>>(other),end>(selected,second)) },
+                    { e,t,raised -> True.intro })
+            } },{ e,t,raised -> True.intro })
+    })
+}

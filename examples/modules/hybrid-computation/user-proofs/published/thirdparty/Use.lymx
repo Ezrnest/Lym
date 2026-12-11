@@ -1,0 +1,11 @@
+package thirdparty
+
+import lym.core.*
+import lym.logic.And
+import act.*
+import laws.*
+
+public theorem sameEntryAndGrowth(first: Meter,second: Meter,n: Nat,same: first == second):
+    And<SamePreparation(recordEntry(first,n),recordEntry(second,n)),IssuedRowsSurvive(recordEntry(first,n))> by proof {
+    @exact(And(sameReceiver(first,second,n,same),issuedRowsSurviveUpdate(first,n)))
+}

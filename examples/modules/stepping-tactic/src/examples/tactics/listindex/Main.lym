@@ -1,0 +1,26 @@
+package examples.tactics.listindex
+
+import examples.tactics.strategies.proveGuardedRead
+import lym.core.*
+import lym.collections.*
+import lym.logic.*
+import lym.math.nat.order.*
+
+public fun <A: Type> guardedRead(xs: List<A>, index: Size, fallback: A): A #total {
+    if (index < xs.size) { return xs[index] }
+    return fallback
+}
+
+public theorem guardedReadSpec<A: Type>(xs: List<A>):
+    (index: Nat) -> (fallback: A) -> guardedRead(xs, Size(index), fallback) == Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }) by proof {
+    @proveGuardedRead(xs)
+}
+
+public fun <A: Type> atOr(xs: List<A>, index: Size, fallback: A): A #total
+    #ensures { result == Option.getOrElse(List.getOrNone(xs, index), { _: Unit -> fallback }) } by proof {
+        @rewriteBack(sizeFromNatProjection(index))
+        @exact(guardedReadSpec(xs, index.toNat, fallback))
+    }
+= guardedRead(xs, index, fallback)
+
+public fun main(): Pair<Nat, Nat> #total = (atOr([4, 7, 9], 1, 99), atOr([4, 7, 9], 3, 99))

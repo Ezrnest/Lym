@@ -1,0 +1,106 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.identity.Fn
+import lym.core.*
+import lym.logic.Exists
+
+universe h, w
+
+public theorem reflexivePrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(c: Cursor<S,E,St,A>): Reaches<S,K,spec,E,St,m,A,c,c> by proof {
+    @exact(Exists<Nat,{ n: Nat -> Prefix<S,K,spec,E,St,m,A,c,n,c> }>(Nat.Zero,Prefix.empty<S,K,spec,E,St,m,A>(c)))
+}
+
+public theorem prependStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,middle: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>>(
+    head: Step<S,K,spec,E,St,m,A,before,middle>, rest: Reaches<S,K,spec,E,St,m,A,middle,end>):
+    Reaches<S,K,spec,E,St,m,A,before,end> by proof {
+    @destruct(rest, Exists(n,tail))
+    @exact(Exists<Nat,{ steps: Nat -> Prefix<S,K,spec,E,St,m,A,before,steps,end> }>(Nat.Succ(n),
+        Prefix.advance<S,K,spec,E,St,m,A>(before,middle,end,n,head,tail)))
+}
+
+public theorem singleStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,after: Cursor<S,E,St,A>>(
+    head: Step<S,K,spec,E,St,m,A,before,after>): Reaches<S,K,spec,E,St,m,A,before,after> by proof {
+    @exact(prependStep(head,reflexivePrefix<S,K,spec,E,St,m,A>(after)))
+}
+
+private theorem appendTail<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,middle: Cursor<S,E,St,A>>(
+    prefix: Prefix<S,K,spec,E,St,m,A,before,n,middle>):
+    (end: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,middle,end> -> Reaches<S,K,spec,E,St,m,A,before,end> by proof {
+    @induct(prefix) {
+        case Prefix.empty(c) => { @intro(end) @intro(rest) @exact(rest) }
+        case Prefix.advance(start,mid,target,length,head,tail) with ih => {
+            @intro(end) @intro(rest) @exact(prependStep(head,ih(end,rest)))
+        }
+    }
+}
+
+public theorem joinPrefixes<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,middle: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>>(
+    left: Reaches<S,K,spec,E,St,m,A,before,middle>, right: Reaches<S,K,spec,E,St,m,A,middle,end>):
+    Reaches<S,K,spec,E,St,m,A,before,end> by proof {
+    @destruct(left, Exists(n,prefix))
+    @exact(appendTail(prefix,end,right))
+}
+
+// A returned value or exception reaches the same caller stack in exactly the big-step post-state.
+public theorem runThroughStack<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,p: Program<S,E,X>,before: St,outcome: Exit<E,X>,after: St>(
+    run: Runs<S,K,spec,E,St,m,X,p,before,outcome,after>):
+    (A: Type h) -> (stack: Stack<S,E,A,X>) -> Reaches<S,K,spec,E,St,m,A,
+        Cursor.active<S,E,St,A,X>(p,stack,before),Cursor.yielded<S,E,St,A,X>(outcome,stack,after)> by proof {
+    @induct(run) {
+        case Runs.done(T,value,state) => {
+            @intro(A) @intro(stack) @exact(singleStep(Step.done<S,K,spec,E,St,m,A,T>(value,stack,state)))
+        }
+        case Runs.perform(T,Y,op,next,state,reply,middle,exit,end,atomic,rest) with ih => {
+            @intro(A) @intro(stack)
+            @exact(prependStep(Step.perform<S,K,spec,E,St,m,A,T,Y>(op,next,stack,state,reply,middle,atomic),ih(A,stack)))
+        }
+        case Runs.invoke(T,B,f,arg,state,valid,exit,end,body) with ih => {
+            @intro(A) @intro(stack)
+            @exact(prependStep(Step.invoke<S,K,spec,E,St,m,A,T,B>(f,arg,stack,state,valid),ih(A,stack)))
+        }
+        case Runs.bindOk(T,Y,first,next,state,value,middle,exit,end,left,right) with ihLeft, ihRight => {
+            @intro(A) @intro(stack)
+            @exact(prependStep(Step.bind<S,K,spec,E,St,m,A,T,Y>(first,next,stack,state),
+                joinPrefixes(ihLeft(A,Stack.bind<S,E,A,T,Y>(next,stack)),
+                    prependStep(Step.resume<S,K,spec,E,St,m,A,T,Y>(value,next,stack,middle),ihRight(A,stack)))))
+        }
+        case Runs.bindFailed(T,Y,first,next,state,error,end,left) with ih => {
+            @intro(A) @intro(stack)
+            @exact(prependStep(Step.bind<S,K,spec,E,St,m,A,T,Y>(first,next,stack,state),
+                joinPrefixes(ih(A,Stack.bind<S,E,A,T,Y>(next,stack)),
+                    singleStep(Step.unwind<S,K,spec,E,St,m,A,T,Y>(error,next,stack,end)))))
+        }
+        case Runs.raise(T,error,state) => {
+            @intro(A) @intro(stack) @exact(singleStep(Step.raise<S,K,spec,E,St,m,A,T>(error,stack,state)))
+        }
+        case Runs.handleOk(T,first,handler,state,value,end,left) with ih => {
+            @intro(A) @intro(stack)
+            @exact(prependStep(Step.handle<S,K,spec,E,St,m,A,T>(first,handler,stack,state),
+                joinPrefixes(ih(A,Stack.handle<S,E,A,T>(handler,stack)),
+                    singleStep(Step.pass<S,K,spec,E,St,m,A,T>(value,handler,stack,end)))))
+        }
+        case Runs.handleFailed(T,first,handler,state,error,middle,exit,end,left,right) with ihLeft, ihRight => {
+            @intro(A) @intro(stack)
+            @exact(prependStep(Step.handle<S,K,spec,E,St,m,A,T>(first,handler,stack,state),
+                joinPrefixes(ihLeft(A,Stack.handle<S,E,A,T>(handler,stack)),
+                    prependStep(Step.catchError<S,K,spec,E,St,m,A,T>(error,handler,stack,middle),ihRight(A,stack)))))
+        }
+    }
+}
+
+public theorem completedPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    Reaches<S,K,spec,E,St,m,A,start(p,before),finalCursor<S,E,St,A>(outcome,after)> by proof {
+    @exact(runThroughStack(run,A,Stack.empty<S,E,A>))
+}

@@ -1,0 +1,28 @@
+package recfactory
+
+import lym.core.*
+
+public type Action = fun(flag: Bool): Nat #nothrow
+
+private fun count(flag: Bool): Nat #nothrow = if (flag) Nat.Succ(count(false)) else 8
+
+mutual {
+    private fun select(flag: Bool): Nat #nothrow = if (flag) consume(7) else 19
+    private fun consume(n: Nat): Nat #nothrow = select(false)
+}
+
+public fun counted(): Action #nothrow = { flag -> count(flag) }
+public fun selected(): Action #nothrow = { flag ->
+    val result = select(flag)
+    result
+}
+
+public fun run(): Pair<Nat,Pair<Nat,Nat>> #nothrow {
+    val first = counted()
+    val second = selected()
+    val saved = first
+    val a = first(true)
+    val b = second(true)
+    val c = saved(false)
+    return Pair<Nat,Pair<Nat,Nat>>(a,Pair<Nat,Nat>(b,c))
+}

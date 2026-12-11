@@ -1,0 +1,36 @@
+package lym.logic
+
+import lym.core.eqSym
+
+universe u
+
+// Mathlib/Logic/Basic.lean: the complete `and` group, including the forward rotate alias.
+public theorem Iff.and(a: Prop, b: Prop, c: Prop, d: Prop, ac: Iff<a, c>, bd: Iff<b, d>):
+    Iff<And<a, b>, And<c, d>> by proof {
+    @simpOnly(ac, bd)
+    @simp()
+}
+
+public theorem And.rotate(a: Prop, b: Prop, c: Prop, h: And<a, And<b, c>>): And<b, And<c, a>> by proof {
+    @destruct(h, And(ha, hbc))
+    @destruct(hbc, And(hb, hc))
+    @exact(And(hb, And(hc, ha)))
+}
+
+public theorem and_symm_right<A: Sort u>(a: A, b: A, p: Prop): Iff<And<p, a == b>, And<p, b == a>> by proof {
+    @have(symmetry, Iff<a == b, b == a>) {
+        @exact(And<a == b -> b == a, b == a -> a == b>(
+            { path: a == b -> eqSym(a, b, path) }, { path: b == a -> eqSym(b, a, path) }))
+    }
+    @rewrite(symmetry)
+    @simp()
+}
+
+public theorem and_symm_left<A: Sort u>(a: A, b: A, p: Prop): Iff<And<a == b, p>, And<b == a, p>> by proof {
+    @have(symmetry, Iff<a == b, b == a>) {
+        @exact(And<a == b -> b == a, b == a -> a == b>(
+            { path: a == b -> eqSym(a, b, path) }, { path: b == a -> eqSym(b, a, path) }))
+    }
+    @simpOnly(symmetry)
+    @simp()
+}

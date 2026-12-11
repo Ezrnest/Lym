@@ -1,0 +1,57 @@
+package lym.core
+
+import lym.core.Nat.Zero
+import lym.logic.*
+import lym.logic.bool.*
+import lym.math.int.intLess
+import lym.math.int.intZero
+import lym.math.nat.compare.natEqual
+
+private fun int64ProductFits(left: Int64, right: Int64, product: Int64): Bool #total =
+    if (int64Equal(right, 0)) true else {
+        check (nonzero) { Not<int64ToInt(right) == intZero> } by proof {
+            @intro(equal)
+            @have(isZero, int64Equal(right, 0) == true) {
+                @exact(congrArg<Int, Bool>({ n: Int -> if (boolNot(intLess(n, intZero))) boolNot(intLess(intZero, n)) else false },
+                    int64ToInt(right), intZero, equal))
+            }
+            @have(isNotZero, int64Equal(right, 0) == false) { @assumption() }
+            @exact(Bool.true_eq_false_eq_False()(eqTrans(true, int64Equal(right, 0), false,
+                eqSym(int64Equal(right, 0), true, isZero), isNotZero)))
+        }
+
+        val minimum: Int64 = -9223372036854775808
+        val negativeOne: Int64 = -1
+        // Division recovers the first factor from an exact product. The minimum
+        // divided by negative one wraps too, so check that case beforehand.
+        val wrapsQuotient: Bool = if (int64Equal(left, minimum)) int64Equal(right, negativeOne) else false
+        if (wrapsQuotient) false else {
+            val quotient = Pair.first(int64DivRemNonzero(product, right) using (nonzero))
+            int64Equal(quotient, left)
+        }
+    }
+
+public fun int64MultiplyChecked(left: Int64, right: Int64): Int64 #throws ArithmeticException {
+    val product = int64Multiply(left, right)
+    if (int64ProductFits(left, right, product)) product else throw ArithmeticException("long overflow")
+}
+
+private fun uint16ProductFits(left: UInt16, right: UInt16, product: UInt16): Bool #total =
+    if (uint16Equal(right, 0)) true else {
+        check (nonzero) { Not<uint16ToNat(right) == Zero> } by proof {
+            @intro(equal)
+            @have(isZero, uint16Equal(right, 0) == true) {
+                @exact(congrArg<Nat, Bool>({ n: Nat -> natEqual(n, Zero) }, uint16ToNat(right), Zero, equal))
+            }
+            @have(isNotZero, uint16Equal(right, 0) == false) { @assumption() }
+            @exact(Bool.true_eq_false_eq_False()(eqTrans(true, uint16Equal(right, 0), false,
+                eqSym(uint16Equal(right, 0), true, isZero), isNotZero)))
+        }
+        val quotient = Pair.first(uint16DivRem(product, right) using (nonzero))
+        uint16Equal(quotient, left)
+    }
+
+public fun uint16MultiplyChecked(left: UInt16, right: UInt16): UInt16 #throws ArithmeticException {
+    val product = uint16Multiply(left, right)
+    if (uint16ProductFits(left, right, product)) product else throw ArithmeticException("unsigned 16-bit overflow")
+}

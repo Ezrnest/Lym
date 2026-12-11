@@ -1,0 +1,72 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.places.*
+import lym.program.heap.*
+
+universe h
+
+// A reader may recover the installed handle from any checked field. The equality
+// to the actual issuance is required even if another instance has the same body.
+public theorem issuedIndexedCall<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop>(
+    key: K,env: image(key).shape.Env,x: image(key).shape.sig(env).Arg,p: IndexedPlace<Unit,image(key).shape.sig(env).Ret(x)>,
+    value: image(key).shape.sig(env).Ret(x),law: IndexedWorkerLaw<E,image(key),env,x,p,value>,
+    initial: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>,table: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>,heap: Heap.{h}<Unit>,
+    grew: RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),extendRegistry(initial,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),table>,
+    recovered: Fn<Unit,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>,
+    fromIssue: recovered == freshFn(initial,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),
+    pos: RefAt<Unit,p.Whole,heap.world,p.receiver>,reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,
+    read: reads(indexedAddress(p)),write: writes(indexedAddress(p))):
+    RequestWlp<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        image(key).shape.sig(env).Ret(x),{ T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> dataAccessAllowed(reads,writes,op) },
+        indexedReadBackExit<Unit,K,linkedSpec<Unit,E,K>(image),E,image(key).shape.sig(env).Ret(x)>(p,value,table,heap,pos),
+        Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(recovered,x),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(table,heap)> by proof {
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val bodies = linkedBodies<Unit,E,K>(image)
+        val m = linkedMachine(image,sites,allowed)
+        val start = LiveState<Unit,K,spec>(table,heap)
+        val row = ClosureEntry<K,spec>(key,env)
+        val f = freshFn(initial,row)
+        val sig = image(key).shape.sig(env)
+        val R = sig.Ret(x)
+        val valid = validAfterGrowth<Unit,K,spec,extendRegistry(initial,row),table,sig.Arg,sig.Ret,f>(grew)(registerFn(initial,row))
+        val selected = issuedBodyAfterGrowth<Unit,K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>(initial,row,table,grew,bodies,x)
+        val entered = resolveBody(table,f,bodies,valid,x)
+        val body = image(key).worker(env,x)
+        val policy = { T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,spec> -> dataAccessAllowed(reads,writes,op) }
+        val post = indexedReadBackExit<Unit,K,spec,E,R>(p,value,table,heap,pos)
+        val verifies = { q: Computation<Unit,E,R> -> RequestWlp<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R,policy,post,q,start> }
+        val checked = transport(verifies,body,entered,eqSym(entered,body,selected),law.right.right(K,image,sites,allowed,table,heap,pos,reads,writes,read,write))
+        val called = invokeWlp<Unit,K,spec,E,LiveState<Unit,K,spec>,m,sig.Arg,sig.Ret>(f,x,start,valid,
+            liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed),policy,post,checked)
+        transport({ cb: Fn<Unit,sig.Arg,sig.Ret> -> verifies(Computation.invoke<Unit,E,sig.Arg,sig.Ret>(cb,x)) },
+            f,recovered,eqSym(recovered,f,fromIssue),called)
+    })
+}
+
+// The exit witness fixes the actual returned heap. A field in another allocation
+// keeps its original value there, regardless of its layout or the written slot.
+public theorem indexedExitKeepsPart<K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h>(
+    p: IndexedPlace<Unit,A>,value: A,table: Registry<Unit,K,spec>,b: Heap.{h}<Unit>,pos: RefAt<Unit,p.Whole,b.world,p.receiver>,
+    ex: Exit<E,A>,end: LiveState<Unit,K,spec>,finished: indexedReadBackExit<Unit,K,spec,E,A>(p,value,table,b,pos,ex,end),
+    W: Type h,Q: Type h,r: Ref<Unit,W>,reader: Projection<W,Q>,at: RefAt<Unit,W,b.world,r>,different: Not<r.id == p.receiver.id>):
+    partHolds(r,reader,readPart<Unit,W,Q,b,r>(reader,at),end.heap) by proof {
+    @exact({
+        val writer = indexedPart(p,p.index)
+        val saved = readPart<Unit,W,Q,b,r>(reader,at)
+        val after = putPart<Unit,p.Whole,A,b,p.receiver>(writer,pos,value)
+        val newWhole = projectionLens(writer).write(readRef(pos,b.cells),value)
+        val kept = readAfterSeparateStoreWrite<Type h,{ D: Type h -> D },b.world.entries,r.id,W,p.receiver.id,p.Whole,at.location,pos.location>(
+            separateStoreLocationsWithDifferentNumbers(at.location,pos.location,different))(b.cells,newWhole)
+        val field = congrArg(projectionLens(reader).read,readRef(at,after.cells),readRef(at,b.cells),kept)
+        val fact = partHoldsAt<Unit,W,Q,r,reader,saved,after>(at,field)
+        val last = LiveState<Unit,K,spec>(table,after)
+        transport({ t: LiveState<Unit,K,spec> -> partHolds(r,reader,saved,t.heap) },last,end,eqSym(end,last,finished.right.left),fact)
+    })
+}

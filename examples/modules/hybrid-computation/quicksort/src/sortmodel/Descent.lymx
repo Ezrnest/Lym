@@ -1,0 +1,29 @@
+package sortmodel
+
+import lym.core.*
+import lym.math.nat.minus
+import lym.math.nat.order.*
+
+// A pivot inside the half-open interval cuts both actual recursive lengths.
+public theorem leftShorter(lo: Nat,p: Nat,last: Nat,lower: natLe(lo,p),upper: natLe(p,last)):
+    natLe(Nat.Succ(minus(p,lo)),minus(Nat.Succ(last),lo)) by proof {
+    @rewrite(natSuccMinusOfLe(lo)(last,natLeTransitive(lo)(p,last,lower,upper)))
+    @exact(natMinusMono(lo)(p,last,upper))
+}
+
+public theorem rightShorter(lo: Nat,p: Nat,last: Nat,lower: natLe(lo,p),upper: natLe(p,last)):
+    natLe(Nat.Succ(minus(Nat.Succ(last),Nat.Succ(p))),minus(Nat.Succ(last),lo)) by proof {
+    @rewrite(natSuccMinusOfLe(lo)(last,natLeTransitive(lo)(p,last,lower,upper)))
+    @exact(natMinusAntitone(last)(lo,p,lower))
+}
+
+public theorem scanShorter(end: Nat,r: Nat):
+    natLe(Nat.Succ(r),end) -> natLe(Nat.Succ(minus(end,Nat.Succ(r))),minus(end,r)) by proof {
+    when (end) {
+        case Zero => { @intro(impossible) when (impossible) {} }
+        case Succ(last) => {
+            @intro(more) @rewrite(natSuccMinusOfLe(r)(last,more))
+            @exact(natLeReflexive(minus(last,r)))
+        }
+    }
+}

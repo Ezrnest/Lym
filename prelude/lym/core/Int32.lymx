@@ -1,0 +1,95 @@
+package lym.core
+
+import lym.logic.*
+import lym.logic.bool.boolNot
+import lym.math.int.*
+
+public inductive class Int32: Type {
+    private case packed(value: Int, fits: wordSignedFits(value, 2147483647) == true): Int32
+}
+
+public fun int32ToInt(value: Int32): Int #transparent = when (value) {
+    case Int32.packed(exact, _) => exact
+}
+
+public fun int32FromIntWrapping(value: Int): Int32 #transparent =
+    Int32.packed(wordSignedWrap(value, 2147483647), wordSignedWrapFits(value, 2147483647))
+
+public theorem int32InRange(value: Int32): wordSignedFits(int32ToInt(value), 2147483647) == true by proof {
+    when (value) { case Int32.packed(_, fits) => @exact(fits) }
+}
+
+public theorem int32WrappingValue(value: Int):
+    int32ToInt(int32FromIntWrapping(value)) == wordSignedWrap(value, 2147483647) by proof { @exact(refl) }
+
+public theorem int32PreservesValue(value: Int, fits: wordSignedFits(value, 2147483647) == true):
+    int32ToInt(int32FromIntWrapping(value)) == value by proof {
+    @exact(wordSignedWrapPreserves(value, 2147483647, fits))
+}
+
+public operator("+", infixl) fun int32Add(left: Int32, right: Int32): Int32 #transparent =
+    int32FromIntWrapping(intAdd(int32ToInt(left), int32ToInt(right)))
+
+public theorem int32AddWraps(left: Int32, right: Int32):
+    int32ToInt(int32Add(left, right)) == wordSignedWrap(intAdd(int32ToInt(left), int32ToInt(right)), 2147483647) by proof {
+    @exact(refl)
+}
+
+public theorem int32AddExact(left: Int32, right: Int32,
+    fits: wordSignedFits(intAdd(int32ToInt(left), int32ToInt(right)), 2147483647) == true):
+    int32ToInt(int32Add(left, right)) == intAdd(int32ToInt(left), int32ToInt(right)) by proof {
+    @exact(int32PreservesValue(intAdd(int32ToInt(left), int32ToInt(right)), fits))
+}
+
+public operator("-", infixl) fun int32Subtract(left: Int32, right: Int32): Int32 #transparent =
+    int32FromIntWrapping(intSub(int32ToInt(left), int32ToInt(right)))
+
+public theorem int32SubtractWraps(left: Int32, right: Int32):
+    int32ToInt(int32Subtract(left, right)) == wordSignedWrap(intSub(int32ToInt(left), int32ToInt(right)), 2147483647) by proof {
+    @exact(refl)
+}
+
+public theorem int32SubtractExact(left: Int32, right: Int32,
+    fits: wordSignedFits(intSub(int32ToInt(left), int32ToInt(right)), 2147483647) == true):
+    int32ToInt(int32Subtract(left, right)) == intSub(int32ToInt(left), int32ToInt(right)) by proof {
+    @exact(int32PreservesValue(intSub(int32ToInt(left), int32ToInt(right)), fits))
+}
+
+public operator("*", infixl) fun int32Multiply(left: Int32, right: Int32): Int32 #transparent =
+    int32FromIntWrapping(intMul(int32ToInt(left), int32ToInt(right)))
+
+public theorem int32MultiplyWraps(left: Int32, right: Int32):
+    int32ToInt(int32Multiply(left, right)) == wordSignedWrap(intMul(int32ToInt(left), int32ToInt(right)), 2147483647) by proof {
+    @exact(refl)
+}
+
+public theorem int32MultiplyExact(left: Int32, right: Int32,
+    fits: wordSignedFits(intMul(int32ToInt(left), int32ToInt(right)), 2147483647) == true):
+    int32ToInt(int32Multiply(left, right)) == intMul(int32ToInt(left), int32ToInt(right)) by proof {
+    @exact(int32PreservesValue(intMul(int32ToInt(left), int32ToInt(right)), fits))
+}
+
+internal fun int32DivRemNonzero(dividend: Int32, divisor: Int32): Pair<Int32, Int32> #transparent #total
+    #requires static (nonzero) { Not<int32ToInt(divisor) == intZero> }
+= {
+    val parts = intTruncatingDivRem(int32ToInt(dividend), int32ToInt(divisor), nonzero)
+    Pair<Int32, Int32>(int32FromIntWrapping(Pair.first(parts)), int32FromIntWrapping(Pair.second(parts)))
+}
+
+public operator("-", prefix) fun int32Negate(value: Int32): Int32 #transparent =
+    int32FromIntWrapping(intNeg(int32ToInt(value)))
+
+public theorem int32NegateWraps(value: Int32):
+    int32ToInt(int32Negate(value)) == wordSignedWrap(intNeg(int32ToInt(value)), 2147483647) by proof { @exact(refl) }
+
+public theorem int32NegateExact(value: Int32, fits: wordSignedFits(intNeg(int32ToInt(value)), 2147483647) == true):
+    int32ToInt(int32Negate(value)) == intNeg(int32ToInt(value)) by proof {
+    @exact(int32PreservesValue(intNeg(int32ToInt(value)), fits))
+}
+
+public operator("<", infix) fun int32Less(left: Int32, right: Int32): Bool #transparent = intLess(int32ToInt(left), int32ToInt(right))
+public operator("<=", infix) fun int32LessEqual(left: Int32, right: Int32): Bool = intLessEqual(int32ToInt(left), int32ToInt(right))
+public operator(">", infix) fun int32Greater(left: Int32, right: Int32): Bool = int32Less(right, left)
+public operator(">=", infix) fun int32GreaterEqual(left: Int32, right: Int32): Bool = int32LessEqual(right, left)
+public operator("==", infix) fun int32Equal(left: Int32, right: Int32): Bool =
+    if (boolNot(intLess(int32ToInt(left), int32ToInt(right)))) boolNot(intLess(int32ToInt(right), int32ToInt(left))) else false

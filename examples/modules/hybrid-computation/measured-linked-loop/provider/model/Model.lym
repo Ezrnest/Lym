@@ -1,0 +1,14 @@
+package model
+
+import lym.math.nat.compare.natPredecessor
+
+public class Cell(var value: Nat)
+public class Head(var next: Cell)
+
+public fun prior(value: Nat): Nat #total = natPredecessor(value)
+
+public fun child(head: Head, value: Nat): Unit #nothrow
+    #reads { head.next } #modifies { head.next.value } {
+    val stored = prior(Nat.Succ(value))
+    head.next.value = stored
+}

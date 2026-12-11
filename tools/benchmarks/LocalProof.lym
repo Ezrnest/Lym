@@ -1,0 +1,29 @@
+package everyday
+
+public theorem checkedSteps(x: Nat, y: Nat, h: x == y): x == y by proof {
+    @have(h0, x == y) { @exact(h) }
+    @have(h1, x == y) { @exact(h0) }
+    @have(h2, x == y) { @exact(h1) }
+    @have(h3, x == y) { @exact(h2) }
+    @have(h4, x == y) { @exact(h3) }
+    @have(h5, x == y) { @exact(h4) }
+    @have(h6, x == y) { @exact(h5) }
+    @have(h7, x == y) { @exact(h6) }
+    @have(h8, x == y) { @exact(h7) }
+    @have(h9, x == y) { @exact(h8) }
+    @have(h10, x == y) { @exact(h9) }
+    @have(h11, x == y) { @exact(h10) }
+    @have(h12, x == y) { @exact(h11) }
+    @have(h13, x == y) { @exact(h12) }
+    @have(h14, x == y) { @exact(h13) }
+    @have(h15, x == y) { @exact(h14) }
+    @have(h16, x == y) { @exact(h15) }
+    @have(h17, x == y) { @exact(h16) }
+    @have(h18, x == y) { @exact(h17) }
+    @have(h19, x == y) { @exact(h18) }
+    @have(h20, x == y) { @exact(h19) }
+    @have(h21, x == y) { @exact(h20) }
+    @have(h22, x == y) { @exact(h21) }
+    @have(h23, x == y) { @exact(h22) }
+    @exact(h23)
+}

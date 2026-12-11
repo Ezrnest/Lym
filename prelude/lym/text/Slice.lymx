@@ -1,0 +1,48 @@
+package lym.text
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.collections.*
+import lym.core.Nat.Succ
+
+public theorem textTakeDrop(value: String, count: Nat): textConcat(value.take(Size(count)), value.drop(Size(count))) == value by proof {
+    @rewrite(listTakeDrop(value.units, count)) @exact(textUnitsReconstruct(value))
+}
+
+public theorem textGetContent(value: String, index: Nat, valid: textInBounds(value, index)):
+    listAtValue(value.units, index, value.get(Size(index)) using (valid)) by proof {
+    @exact(listGetAt(value.units, index, valid))
+}
+
+public theorem textSubstringLength(value: String, start: Nat, end: Nat, valid: textSliceValid(value, start, end)):
+    textLength((value.substring(Size(start), Size(end)) using (valid))) == minus(end, start) by proof {
+    @destruct(valid, And(ordered, bounded))
+    @have(bound, natLe(minus(end, start), listSize(listDrop(value.units, start)))) {
+        @rewrite(listDropLength(value.units, start))
+        @exact(natMinusMono(start, end, textLength(value), bounded))
+    }
+    @rewrite(listTakeLength(listDrop(value.units, start), minus(end, start)))
+    @exact(natMinimumRightOfLe(listSize(listDrop(value.units, start)), minus(end, start), bound))
+}
+
+public theorem textSubstringContent(value: String, start: Nat, end: Nat, valid: textSliceValid(value, start, end)):
+    textConcat(value.take(Size(start)), textConcat((value.substring(Size(start), Size(end)) using (valid)), value.drop(Size(end)))) == value by proof {
+    @destruct(valid, And(ordered, bounded))
+    @have(rebuild, listAppend(listTake(value.units, start),
+        listAppend(listTake(listDrop(value.units, start), minus(end, start)), listDrop(value.units, end))) == value.units) {
+        @exact(listSliceRebuild(value.units, start, end, ordered))
+    }
+    @rewrite(rebuild)
+    @exact(textUnitsReconstruct(value))
+}
+
+public theorem textBoundsOfLength(value: String, index: Nat, bounded: natLe(Succ(index), textLength(value))): textInBounds(value, index) by proof {
+    @exact(listBoundsOfSize(value.units, index, bounded))
+}
+
+public theorem textBoundsOfIndexBool(value: String, index: Nat,
+    accepted: natLeBool(Succ(index), textLength(value)) == true): textInBounds(value, index) by proof {
+    @exact(textBoundsOfLength(value, index, natLeBoolTrue(Succ(index), textLength(value), accepted)))
+}

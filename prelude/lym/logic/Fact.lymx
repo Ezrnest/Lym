@@ -1,0 +1,16 @@
+package lym.logic
+
+// Explicit propositional evidence; this wrapper does not register an instance.
+public inductive class Fact<P: Prop>(evidence: P): Prop
+
+public theorem Fact.out(P: Prop, wrapped: Fact<P>): P by proof {
+    @destruct(wrapped, Fact(evidence)) @exact(evidence)
+}
+
+public theorem Fact.elim(P: Prop, wrapped: Fact<P>): P by proof {
+    @exact(Fact.out(P, wrapped))
+}
+
+public theorem fact_iff(P: Prop): Iff<Fact<P>, P> by proof {
+    @exact(And({ wrapped: Fact<P> -> Fact.out(P, wrapped) }, { evidence: P -> Fact<P>(evidence) }))
+}

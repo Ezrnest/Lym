@@ -1,0 +1,22 @@
+package valuepost
+import lym.core.*
+
+public class Cell(var count: Nat)
+public type Action = fun(n: Nat): Nat #nothrow
+
+public fun observe(f: Action, n: Nat): Nat #nothrow #ensures { result == n } {
+    val ignored = f(n)
+    return n
+}
+
+public fun increment(c: Cell): Action #nothrow = { n: Nat ->
+    c.count = Nat.Succ(c.count)
+    c.count
+}
+
+public fun run(): Pair<Nat,Nat> #nothrow #ensures { result.first == 7 } {
+    val c = Cell(40)
+    val f = increment(c)
+    val observed = observe(f, 7)
+    return Pair(observed, c.count)
+}

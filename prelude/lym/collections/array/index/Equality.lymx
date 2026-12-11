@@ -1,0 +1,27 @@
+package lym.collections.array.index
+
+import lym.collections.array.Index
+import lym.core.*
+import lym.math.nat.order.Lt
+
+private theorem sameSize(left: Size,right: Size): left.toNat == right.toNat -> left == right by proof {
+    when (left) { case Size(x) => {
+        when (right) { case Size(y) => {
+            @intro(same) @exact(congrArg({ z: Nat -> Size(z) },x,y,same))
+        } }
+    } }
+}
+
+private theorem samePosition<n: Size,x: Size,y: Size>(same: x == y):
+    (lv: Lt<x.toNat,n.toNat>) -> (rv: Lt<y.toNat,n.toNat>) -> Index<n>(x,lv) == Index<n>(y,rv) by proof {
+    when (same) { case Eq.refl(k) => { @intro(lv) @intro(rv) @exact(eqRefl(Index<n>(k,lv))) } }
+}
+
+public theorem indexEqOfValue<n: Size>(i: Index<n>, j: Index<n>):
+    i.value.toNat == j.value.toNat -> i == j by proof {
+    when (i) { case Index(left,lv) => {
+        when (j) { case Index(right,rv) => {
+            @intro(same) @exact(samePosition<n,left,right>(sameSize(left,right)(same))(lv,rv))
+        } }
+    } }
+}

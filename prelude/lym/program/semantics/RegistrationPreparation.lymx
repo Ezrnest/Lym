@@ -1,0 +1,228 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Exists
+import lym.math.nat.order.natLe
+import lym.program.computation.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+
+universe h
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> afterRegistration(
+    state: LiveState.{h}<S,K,spec>,row: ClosureEntry<K,spec>): LiveState.{h}<S,K,spec> #transparent =
+    LiveState.{h}<S,K,spec>(extendRegistry(state.table,row),state.heap)
+
+// Each constructor records one observable registration request, its actual
+// reply and successor state. A whole batch consumes one machine step.
+public inductive class RegistrationPreparation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h,
+    prepare: Computation.{h}<S,E,A>,before: LiveState.{h}<S,K,spec>,steps: Nat,
+    body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>>: Prop {
+    case complete(body: Computation.{h}<S,E,A>,state: LiveState.{h}<S,K,spec>):
+        RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,body,state,Nat.Zero,body,state>
+    case publish(group: ClosureBatch.{h},state: LiveState.{h}<S,K,spec>,reply: Nat,after: LiveState.{h}<S,K,spec>,
+        atomic: LiveStep.{h}<S,K,spec,sites,allowed,Nat,HeapOp.installGroup.{h}<S>(group),state,reply,after>,
+        next: Nat -> Computation.{h}<S,E,A>,n: Nat,body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>,
+        tail: RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,next(reply),after,n,body,ready>):
+        RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,Computation.perform.{h}<S,E,Nat,A>(HeapOp.installGroup.{h}<S>(group),next),
+            state,Nat.Succ(n),body,ready>
+    case register(key: K,site: Nat,env: spec(key).Env,state: LiveState.{h}<S,K,spec>,
+        resolved: sites(site) == Option.some<K>(key),permitted: allowed(ClosureEntry<K,spec>(key,env),state),
+        next: Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret> -> Computation.{h}<S,E,A>,
+        n: Nat,body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>,
+        tail: RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,
+            next(freshFn(state.table,ClosureEntry<K,spec>(key,env))),afterRegistration.{h}<S,K,spec>(state,ClosureEntry<K,spec>(key,env)),n,body,ready>):
+        RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,Computation.perform.{h}<S,E,Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,A>(
+            HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env),next),state,Nat.Succ(n),body,ready>
+}
+
+public type EntryRegistrationPreparation(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat) =
+    Exists<Computation.{h}<S,E,A>,{ body: Computation.{h}<S,E,A> ->
+        Exists<EntryState.{h}<S,E,entry.table>,{ ready: EntryState.{h}<S,E,entry.table> ->
+            RegistrationPreparation.{h}<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,
+                tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,n,body,ready> }> }>
+
+public theorem certifyRegistrationPreparation<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>>(
+    prepared: RegistrationPreparation.{h}<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,
+        tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,n,body,ready>):
+    EntryRegistrationPreparation<S,E,A,entry,before,n> by proof {
+    @exact(Exists(body,Exists(ready,prepared)))
+}
+
+internal theorem actualRegistrationStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h>(
+    key: K,site: Nat,env: spec(key).Env,state: LiveState.{h}<S,K,spec>,
+    resolved: sites(site) == Option.some<K>(key),permitted: allowed(ClosureEntry<K,spec>(key,env),state),
+    next: Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret> -> Computation.{h}<S,E,A>):
+    Step<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,
+        start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(Computation.perform.{h}<S,E,Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,A>(
+            HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env),next),state),
+        start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(next(freshFn(state.table,ClosureEntry<K,spec>(key,env))),afterRegistration.{h}<S,K,spec>(state,ClosureEntry<K,spec>(key,env)))> by proof {
+    @exact({
+        val row = ClosureEntry<K,spec>(key,env)
+        val reply = Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>
+        val op = HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env)
+        Step.perform<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,reply,A>(
+            op,next,Stack.empty<S,E,A>,state,freshFn(state.table,row),afterRegistration.{h}<S,K,spec>(state,row),
+            LiveStep.create<S,K,spec,sites,allowed>(site,key,env,state,resolved,permitted))
+    })
+}
+
+public theorem registrationPreparationPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h,prepare: Computation.{h}<S,E,A>,
+    before: LiveState.{h}<S,K,spec>,steps: Nat,body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>>(
+    prepared: RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,prepare,before,steps,body,ready>):
+    Prefix<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,
+        start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(prepare,before),steps,start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(body,ready)> by proof {
+    @induct(prepared) {
+        case RegistrationPreparation.complete(p,state) =>
+            @exact(Prefix.empty<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A>(start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(p,state)))
+        case RegistrationPreparation.publish(group,state,reply,after,atomic,next,n,body,ready,tail) with ih =>
+            @exact({
+                val op = HeapOp.installGroup.{h}<S>(group)
+                val m = liveMachine<S,K,spec,E>(sites,code,allowed)
+                val initial = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(Computation.perform.{h}<S,E,Nat,A>(op,next),state)
+                val middle = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(next(reply),after)
+                val edge = Step.perform<S,K,spec,E,LiveState.{h}<S,K,spec>,m,A,Nat,A>(op,next,Stack.empty<S,E,A>,state,reply,after,atomic)
+                Prefix.advance<S,K,spec,E,LiveState<S,K,spec>,m,A>(initial,middle,start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(body,ready),n,edge,ih)
+            })
+        case RegistrationPreparation.register(key,site,env,state,resolved,allowedHere,next,n,body,ready,tail) with ih =>
+            @exact({
+                val row = ClosureEntry<K,spec>(key,env)
+                val op = HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env)
+                val initial = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(Computation.perform.{h}<S,E,Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,A>(op,next),state)
+                val middle = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(next(freshFn(state.table,row)),afterRegistration.{h}<S,K,spec>(state,row))
+                Prefix.advance<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A>(
+                    initial,middle,start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(body,ready),n,actualRegistrationStep<S,K,spec,E,sites,code,allowed,A>(
+                        key,site,env,state,resolved,allowedHere,next),ih)
+            })
+    }
+}
+
+// The allocation receives its actual reference from the heap after the whole
+// registration prefix. Its continuation starts with that heap and registry.
+public theorem allocateAfterRegistration<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h,T: Type h,
+    prepare: Computation.{h}<S,E,A>,before: LiveState.{h}<S,K,spec>,steps: Nat,
+    table: Registry<S,K,spec>,beforeAllocation: Heap.{h}<S>,
+    origin: AllocationOrigin.{h}<T>,value: T,next: Ref.{0,h}<S,T> -> Computation.{h}<S,E,A>>(
+    prepared: RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,prepare,before,steps,
+        Computation.perform.{h}<S,E,Ref.{0,h}<S,T>,A>(HeapOp.allocate.{h}<S,T>(origin,value),next),LiveState.{h}<S,K,spec>(table,beforeAllocation)>):
+    Reaches<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,
+        start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(prepare,before),
+        start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(next(newestRef<S,T>(beforeAllocation.world)),
+            LiveState.{h}<S,K,spec>(table,allocateCellWithOrigin(beforeAllocation,origin,value)))> by proof {
+    @exact({
+        val m = liveMachine<S,K,spec,E>(sites,code,allowed)
+        val request = HeapOp.allocate.{h}<S,T>(origin,value)
+        val ready = LiveState.{h}<S,K,spec>(table,beforeAllocation)
+        val reply = newestRef<S,T>(beforeAllocation.world)
+        val heap = allocateCellWithOrigin(beforeAllocation,origin,value)
+        val published = LiveState.{h}<S,K,spec>(table,heap)
+        val allocation = LiveStep.heap<S,K,spec,sites,allowed,Ref.{0,h}<S,T>>(request,table,beforeAllocation,reply,heap,
+            HeapStep.allocate<S,T>(beforeAllocation,origin,value))
+        val edge = Step.perform(m = m,op = request,next = next,stack = Stack.empty<S,E,A>,state = ready,
+            reply = reply,middle = published,atomic = allocation)
+        val initial = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(prepare,before)
+        val boundary = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(
+            Computation.perform.{h}<S,E,Ref.{0,h}<S,T>,A>(request,next),ready)
+        val first: Reaches<S,K,spec,E,LiveState.{h}<S,K,spec>,m,A,initial,boundary> =
+            Exists(steps,registrationPreparationPrefix(code = code,prepared = prepared))
+        joinPrefixes(first,singleStep(edge))
+    })
+}
+
+public ghost fun <S: Type,E: Type,St: Type (h + 1),A: Type h> registrationCursor(cursor: Cursor<S,E,St,A>): Prop #transparent =
+    when (cursor) {
+        case Cursor.active(T,program,stack,state) => when (program) {
+            case Computation.perform(X,Y,op,next) => when (op) {
+                case HeapOp.installGroup(group) => True
+                case HeapOp.create(Env,B,C,site,env) => True
+                case _ => False
+            }
+            case _ => False
+        }
+        case Cursor.yielded(T,result,stack,state) => False
+    }
+
+private theorem registrationAlongPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h,limit: Nat,
+    b: Cursor<S,E,LiveState.{h}<S,K,spec>,A>,length: Nat,at: Cursor<S,E,LiveState.{h}<S,K,spec>,A>>(
+    path: Prefix<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,b,length,at>):
+    (first: Cursor<S,E,LiveState.{h}<S,K,spec>,A>) -> b == first ->
+    (next: Cursor<S,E,LiveState.{h}<S,K,spec>,A>) ->
+    Step<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,first,next> ->
+    registrationCursor(first) -> ((seen: Nat) -> (end: Cursor<S,E,LiveState.{h}<S,K,spec>,A>) ->
+        Prefix<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,next,seen,end> ->
+        natLe(Nat.Succ(seen),limit) -> registrationCursor(end)) -> natLe(length,limit) -> registrationCursor(at) by proof {
+    when (path) {
+        case Prefix.empty(c) => {
+            @intro(first) @intro(same) @intro(next) @intro(edge) @intro(here) @intro(later) @intro(bound)
+            @rewrite(same) @exact(here)
+        }
+        case Prefix.advance(b,actual,end,k,head,rest) => {
+            @intro(first) @intro(sameStart) @intro(next) @intro(edge) @intro(here) @intro(later) @intro(bound)
+            @exact({
+                val m = liveMachine<S,K,spec,E>(sites,code,allowed)
+                val actualEdge = transport({ c: Cursor<S,E,LiveState.{h}<S,K,spec>,A> ->
+                    Step<S,K,spec,E,LiveState.{h}<S,K,spec>,m,A,c,actual> },b,first,sameStart,head)
+                val sameNext = stepUnique(liveAtomicUnique<S,K,spec,E>(sites,code,allowed),edge)(actual,actualEdge)
+                later(k,end,transport({ c: Cursor<S,E,LiveState.{h}<S,K,spec>,A> ->
+                    Prefix<S,K,spec,E,LiveState.{h}<S,K,spec>,m,A,c,k,end> },actual,next,sameNext,rest),bound)
+            })
+        }
+    }
+}
+
+// The actual execution, including a supplied nonempty registry, cannot enter
+// any worker or consume another heap operation while registrations remain.
+public theorem registrationBeforePreparedBody<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h,prepare: Computation.{h}<S,E,A>,
+    before: LiveState.{h}<S,K,spec>,steps: Nat,body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>>(
+    prepared: RegistrationPreparation.{h}<S,K,spec,E,sites,allowed,A,prepare,before,steps,body,ready>):
+    (seen: Nat) -> (at: Cursor<S,E,LiveState.{h}<S,K,spec>,A>) ->
+    Prefix<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(prepare,before),seen,at> ->
+    natLe(Nat.Succ(seen),steps) -> registrationCursor(at) by proof {
+    @induct(prepared) {
+        case RegistrationPreparation.complete(p,state) => {
+            @intro(seen) @intro(at) @intro(path) @intro(tooFar) when (tooFar) {}
+        }
+        case RegistrationPreparation.publish(group,state,reply,after,atomic,next,n,body,ready,tail) with ih => {
+            @intro(seen) @intro(at) @intro(path) @intro(within)
+            @exact({
+                val op = HeapOp.installGroup.{h}<S>(group)
+                val m = liveMachine<S,K,spec,E>(sites,code,allowed)
+                val first = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(Computation.perform.{h}<S,E,Nat,A>(op,next),state)
+                val middle = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(next(reply),after)
+                val edge = Step.perform<S,K,spec,E,LiveState.{h}<S,K,spec>,m,A,Nat,A>(op,next,Stack.empty<S,E,A>,state,reply,after,atomic)
+                registrationAlongPrefix<S,K,spec,E,sites,code,allowed,A,n,first,seen,at>(path)(first,eqRefl(first),middle,edge,True.intro,ih,within)
+            })
+        }
+        case RegistrationPreparation.register(key,site,env,state,resolved,allowedHere,next,n,body,ready,tail) with ih => {
+            @intro(seen) @intro(at) @intro(path) @intro(within)
+            @exact({
+                val row = ClosureEntry<K,spec>(key,env)
+                val op = HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env)
+                val first = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(
+                    Computation.perform.{h}<S,E,Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,A>(op,next),state)
+                val middle = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(
+                    next(freshFn(state.table,row)),afterRegistration.{h}<S,K,spec>(state,row))
+                val edge = actualRegistrationStep<S,K,spec,E,sites,code,allowed,A>(key,site,env,state,resolved,allowedHere,next)
+                registrationAlongPrefix<S,K,spec,E,sites,code,allowed,A,n,first,seen,at>(path)(first,eqRefl(first),middle,edge,True.intro,ih,within)
+            })
+        }
+    }
+}

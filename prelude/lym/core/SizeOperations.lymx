@@ -1,0 +1,30 @@
+package lym.core
+
+import lym.math.nat.minus
+import lym.math.nat.plus
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.natLeBool
+import lym.core.Nat.Succ
+
+public operator("+", infixl) fun sizeAdd(left: Size, right: Size): Size #transparent =
+    Size(plus(left.toNat, right.toNat))
+
+public operator("-", infixl) fun sizeSubtract(left: Size, right: Size): Size #transparent =
+    Size(minus(left.toNat, right.toNat))
+
+public operator("<", infix) fun sizeLess(left: Size, right: Size): Bool #transparent =
+    natLeBool(Succ(left.toNat), right.toNat)
+
+public operator("<=", infix) fun sizeLessEqual(left: Size, right: Size): Bool #transparent =
+    natLeBool(left.toNat, right.toNat)
+
+public operator(">", infix) fun sizeGreater(left: Size, right: Size): Bool = sizeLess(right, left)
+
+public operator(">=", infix) fun sizeGreaterEqual(left: Size, right: Size): Bool #transparent = sizeLessEqual(right, left)
+
+public operator("==", infix) fun sizeEqual(left: Size, right: Size): Bool =
+    natEqual(left.toNat, right.toNat)
+
+public theorem sizeFromNatProjection(value: Size): Size(value.toNat) == value by proof {
+    when (value) { case Size(n) => @exact(refl) }
+}

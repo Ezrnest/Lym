@@ -1,0 +1,42 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Not
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.identity.Ref
+
+universe h
+
+// A physical observation of a field in a known allocation survives a nominal
+// write when both registrations refer to that allocation and their keys differ.
+private type PhysicalFieldFrame(P: Type h,b: Heap.{h}<Unit>,r: Nat,w: ObjectFieldKey,
+    written: NominalFieldAt<Unit,b,r,nominalFieldView<P>(w),w>,v: P,actual: ObjectDescription.{h,h},
+    view: ObjectDescription.{h,h},k: ObjectFieldKey,saved: objectBody(view)) =
+    (spare: RegisteredObjectField<actual,view>) -> (named: objectFieldKey(view) == Option.some<ObjectFieldKey>(k)) ->
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,k,named),saved,b) ->
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,k,named),saved,putNominalField(written,v))
+
+public theorem registeredProjectedFrame<P: Type h,b: Heap.{h}<Unit>,r: Nat,w: ObjectFieldKey>(
+    written: NominalFieldAt<Unit,b,r,nominalFieldView<P>(w),w>,v: P,layout: SeparatedObjectFieldLayout<written.actual>,
+    actual: ObjectDescription.{h,h},same: written.actual == actual,view: ObjectDescription.{h,h},k: ObjectFieldKey,
+    saved: objectBody(view),different: Not<k == w>):
+    (spare: RegisteredObjectField<actual,view>) -> (named: objectFieldKey(view) == Option.some<ObjectFieldKey>(k)) ->
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,k,named),saved,b) ->
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,k,named),saved,putNominalField(written,v)) by proof {
+    @have(kept,PhysicalFieldFrame<P,b,r,w,written,v,written.actual,view,k,saved>) {
+        @intro(spare) @intro(named) @intro(known)
+        @exact({
+            val W = ObjectValue<written.actual>
+            val ref = Ref<Unit,W>(r)
+            val path = fieldProjection(spare,k,named)
+            val loc = NominalFieldAt<Unit,b,r,view,k>(written.actual,written.declared,written.position,spare,named)
+            val after = putNominalField(written,v)
+            val prior = partHoldsRead<Unit,W,objectBody(view),ref,path,saved,b>(known,written.position)
+            val kept = readSeparateNominalField(loc,written,v,layout,different)
+            partHoldsAt<Unit,W,objectBody(view),ref,path,saved,after>(written.position,
+                eqTrans.{h + 1}<objectBody(view)>(readNominalField(nominalFieldAfterWrite(written,v,loc)),readNominalField(loc),saved,kept,prior))
+        })
+    }
+    @exact(transport({ d: ObjectDescription.{h,h} -> PhysicalFieldFrame<P,b,r,w,written,v,d,view,k,saved> },written.actual,actual,same,kept))
+}

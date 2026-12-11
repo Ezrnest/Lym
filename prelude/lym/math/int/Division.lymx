@@ -1,0 +1,61 @@
+package lym.math.int
+
+import lym.core.eqRefl
+import lym.core.Pair
+import lym.core.Pair.first
+import lym.core.Pair.second
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.divrem.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+private fun intDivRemPositive(dividend: Int, predecessorDivisor: Nat): Pair<Int, Nat> #transparent = when (dividend) {
+    case Int.NonNeg(magnitude) => {
+        val parts = natDivRemSuccValues(magnitude, predecessorDivisor)
+        Pair<Int, Nat>(Int.NonNeg(Pair.first(parts)), Pair.second(parts))
+    }
+    case Int.NegSucc(previous) => {
+        val parts = natDivRemSuccValues(previous, predecessorDivisor)
+        Pair<Int, Nat>(Int.NegSucc(Pair.first(parts)), minus(predecessorDivisor, Pair.second(parts)))
+    }
+}
+
+// Euclidean residue modulo Succ(predecessor), which is always positive.
+public fun intEuclideanResidue(value: Int, predecessor: Nat): Nat #transparent =
+    Pair.second(intDivRemPositive(value, predecessor))
+
+// Euclidean division keeps the remainder nonnegative for either sign of divisor.
+public fun intDivRem(dividend: Int, divisor: Int): Pair<Int, Nat> #transparent
+    #requires (nonzero) { Not<divisor == intZero> }
+= when (divisor) {
+    case Int.NonNeg(value) => when (value) {
+        case Zero => falseElim<Pair<Int, Nat>>(nonzero(eqRefl(intZero)))
+        case Succ(previous) => intDivRemPositive(dividend, previous)
+    }
+    case Int.NegSucc(previous) => {
+        val parts = intDivRemPositive(dividend, previous)
+        Pair<Int, Nat>(intNeg(Pair.first(parts)), Pair.second(parts))
+    }
+}
+
+public theorem intEuclideanResidueBounded(value: Int, predecessor: Nat):
+    natLe(intEuclideanResidue(value, predecessor), predecessor) by proof {
+    when (value) {
+        case Int.NonNeg(magnitude) => @exact(natRemainderBounded(magnitude, predecessor))
+        case Int.NegSucc(previous) =>
+            @exact(natMinusLe(predecessor, Pair.second(natDivRemSuccValues(previous, predecessor))))
+    }
+}
+
+public theorem intDivRemRemainderBound(dividend: Int, divisor: Int):
+    (nonzero: Not<divisor == intZero>) ->
+        natLe(Succ(Pair.second(intDivRem(dividend, divisor))), intMagnitude(divisor)) by proof {
+    when (divisor) {
+        case Int.NonNeg(value) => when (value) {
+            case Zero => { @intro(nonzero) when (nonzero(eqRefl(intZero))) {} }
+            case Succ(previous) => { @intro(nonzero) @exact(intEuclideanResidueBounded(dividend, previous)) }
+        }
+        case Int.NegSucc(previous) => { @intro(nonzero) @exact(intEuclideanResidueBounded(dividend, previous)) }
+    }
+}

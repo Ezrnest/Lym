@@ -1,0 +1,434 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.Not
+import lym.logic.falseElimProp
+import lym.program.computation.*
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectBody
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.places.AllocationOrigin
+import lym.program.semantics.callable.WorkerRun
+import lym.program.semantics.RegistryOnlyComputation
+import lym.program.semantics.replayRegistryOnlyComputation
+
+universe u,v
+
+// Both heaps locate the field on the same receiver and see the same public payload.
+public type SharedNominalField(S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>) =
+    Exists<P,{ value: P -> And<nominalFieldHolds.{u}<S>(low,receiver,nominalFieldView.{u}<P>(key),key,value),
+        nominalFieldHolds.{max(u,v)}<S>(high,receiver,nominalFieldView.{max(u,v)}<P>(key),key,value)> }>
+
+public theorem matchSharedNominalFieldRead<S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,reply: P,after: Heap.{max(u,v)}<S>>(
+    shared: SharedNominalField.{u,v}<S,P,receiver,key,low,high>,
+    actual: HeapStep.{max(u,v)}<S,P,HeapOp.readField.{max(u,v)}<S,P>(receiver,key),high,reply,after>):
+    And<HeapStep.{u}<S,P,HeapOp.readField.{u}<S,P>(receiver,key),low,reply,low>,
+        after == high> by proof {
+    @destruct(shared,Exists(value,And(lowSeen,highSeen)))
+    @exact({
+        val op = HeapOp.readField.{u}<S,P>(receiver,key)
+        val matched = knownNominalFieldRead.{max(u,v)}<S,P,high,receiver,key>(value,reply,after,highSeen,actual)
+        val lowStep = readKnownNominalField.{u}<S,P,low,receiver,key>(value,lowSeen)
+        val sameReply = eqSym.{max(u,v) + 1}<P>(reply,value,matched.left)
+        val read = transport.{max(u,v) + 1,0}<P>(
+            { r: P -> HeapStep.{u}<S,P,op,low,r,low> },value,reply,sameReply,lowStep)
+        And(read,matched.right)
+    })
+}
+
+public type SharedNominalWrite(S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,lowAfter: Heap.{u}<S>,highAfter: Heap.{max(u,v)}<S>) =
+    And<SharedNominalField.{u,v}<S,P,receiver,key,lowAfter,highAfter>,
+        nativeHeapLayouts.{u}(low) -> nativeHeapLayouts.{max(u,v)}(high) ->
+        (Q: Type u) -> (sibling: ObjectFieldKey) -> Not<sibling == key> ->
+        SharedNominalField.{u,v}<S,Q,receiver,sibling,low,high> ->
+        SharedNominalField.{u,v}<S,Q,receiver,sibling,lowAfter,highAfter>>
+
+public theorem matchSharedNominalFieldWrite<S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,reply: Unit,after: Heap.{max(u,v)}<S>>(
+    value: P,shared: SharedNominalField.{u,v}<S,P,receiver,key,low,high>,
+    actual: HeapStep.{max(u,v)}<S,Unit,HeapOp.writeField.{max(u,v)}<S,P>(receiver,key,value),high,reply,after>):
+    Exists<Heap.{u}<S>,{ lowAfter: Heap.{u}<S> ->
+        And<HeapStep.{u}<S,Unit,HeapOp.writeField.{u}<S,P>(receiver,key,value),low,reply,lowAfter>,
+            SharedNominalWrite.{u,v}<S,P,receiver,key,low,high,lowAfter,after>> }> by proof {
+    @destruct(shared,Exists(previous,And(lowSeen,highSeen)))
+    @destruct(lowSeen,Exists(lowAt,_)) @destruct(highSeen,Exists(highAt,_))
+    @exact({
+        val lowOp = HeapOp.writeField.{u}<S,P>(receiver,key,value)
+        val highOp = HeapOp.writeField.{max(u,v)}<S,P>(receiver,key,value)
+        val lowAfter = putNominalField.{u}(lowAt,value)
+        val highAfter = putNominalField.{max(u,v)}(highAt,value)
+        val highStep = HeapStep.writeField.{max(u,v)}<S,P>(high,receiver,key,highAt,value)
+        val matched = heapStepUnique.{max(u,v)}<S,Unit,highOp,high,reply,after>(actual)(unit,highAfter,highStep)
+        val lowStep = HeapStep.writeField.{u}<S,P>(low,receiver,key,lowAt,value)
+        val sameReply = eqSym.{max(u,v) + 1}<Unit>(reply,unit,matched.left)
+        val write = transport.{max(u,v) + 1,0}<Unit>(
+            { r: Unit -> HeapStep.{u}<S,Unit,lowOp,low,r,lowAfter> },unit,reply,sameReply,lowStep)
+        val lowNow = nominalFieldHoldsAt.{u}(nominalFieldAfterWrite.{u}(lowAt,value,lowAt),value,readWrittenNominalField.{u}(lowAt,value))
+        val highNow = nominalFieldHoldsAt.{max(u,v)}(nominalFieldAfterWrite.{max(u,v)}(highAt,value,highAt),value,
+            readWrittenNominalField.{max(u,v)}(highAt,value))
+        val agreement: SharedNominalField.{u,v}<S,P,receiver,key,lowAfter,highAfter> = Exists(value,And(lowNow,highNow))
+        val framed: SharedNominalWrite.{u,v}<S,P,receiver,key,low,high,lowAfter,highAfter> = And(agreement,
+            { lowLayouts,highLayouts,Q,sibling,apart,observed -> when (observed) {
+                case Exists(saved,previous) => {
+                    val lowStill = keepSeparateNominalField.{u}(lowAt,value,saved,previous.left,lowLayouts,apart)
+                    val highStill = keepSeparateNominalField.{max(u,v)}(highAt,value,saved,previous.right,highLayouts,apart)
+                    Exists(saved,And(lowStill,highStill))
+                }
+            } })
+        val relation = { heap: Heap.{max(u,v)}<S> -> SharedNominalWrite.{u,v}<S,P,receiver,key,low,high,lowAfter,heap> }
+        Exists(lowAfter,And(write,transport(relation,highAfter,after,eqSym(after,highAfter,matched.right),framed)))
+    })
+}
+
+public inductive class SharedFieldSet: Type (u + 1) {
+    case empty: SharedFieldSet.{u}
+    case field(Payload: Type u,key: ObjectFieldKey,rest: SharedFieldSet.{u}): SharedFieldSet.{u}
+}
+
+public ghost fun sharedFieldKeysApart(fields: SharedFieldSet.{u},key: ObjectFieldKey): Prop #transparent = when (fields) {
+    case SharedFieldSet.empty => True
+    case SharedFieldSet.field(_,other,rest) => And<Not<other == key>,sharedFieldKeysApart(rest,key)>
+}
+
+// Membership records that another entry in this footprint cannot name the selected key.
+public inductive class SharedFieldMember<P: Type u,key: ObjectFieldKey,fields: SharedFieldSet.{u}>: Prop {
+    case first(rest: SharedFieldSet.{u},apart: sharedFieldKeysApart(rest,key)):
+        SharedFieldMember.{u}<P,key,SharedFieldSet.field.{u}(P,key,rest)>
+    case later<Q: Type u,other: ObjectFieldKey,rest: SharedFieldSet.{u}>(apart: Not<other == key>,
+        selected: SharedFieldMember.{u}<P,key,rest>): SharedFieldMember.{u}<P,key,SharedFieldSet.field.{u}(Q,other,rest)>
+}
+
+public ghost fun <S: Type> sharedFieldObservations(receiver: Nat,fields: SharedFieldSet.{u},
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>): Prop #transparent = when (fields) {
+    case SharedFieldSet.empty => True
+    case SharedFieldSet.field(P,key,rest) => And<SharedNominalField.{u,v}<S,P,receiver,key,low,high>,
+        sharedFieldObservations.{u,v}<S>(receiver,rest,low,high)>
+}
+
+public type SharedNominalFields(S: Type,receiver: Nat,fields: SharedFieldSet.{u},low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>) =
+    And<nativeHeapLayouts.{u}(low),And<nativeHeapLayouts.{max(u,v)}(high),
+        sharedFieldObservations.{u,v}<S>(receiver,fields,low,high)>>
+
+private theorem selectSharedField<S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,fields: SharedFieldSet.{u},
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>>(member: SharedFieldMember.{u}<P,key,fields>):
+    sharedFieldObservations.{u,v}<S>(receiver,fields,low,high) -> SharedNominalField.{u,v}<S,P,receiver,key,low,high> by proof {
+    @induct(member) {
+        case SharedFieldMember.first(rest,apart) => { @intro(observed) @exact(observed.left) }
+        case SharedFieldMember.later(Q,other,rest,apart,selected) with pick => { @intro(observed) @exact(pick(observed.right)) }
+    }
+}
+
+private type SiblingFrame(S: Type,receiver: Nat,key: ObjectFieldKey,
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,lowAfter: Heap.{u}<S>,highAfter: Heap.{max(u,v)}<S>) =
+    (Q: Type u) -> (other: ObjectFieldKey) -> Not<other == key> -> SharedNominalField.{u,v}<S,Q,receiver,other,low,high> ->
+        SharedNominalField.{u,v}<S,Q,receiver,other,lowAfter,highAfter>
+
+private theorem frameSharedFields<S: Type,receiver: Nat,key: ObjectFieldKey,low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,
+    lowAfter: Heap.{u}<S>,highAfter: Heap.{max(u,v)}<S>>(fields: SharedFieldSet.{u},
+    frame: SiblingFrame.{u,v}<S,receiver,key,low,high,lowAfter,highAfter>):
+    sharedFieldKeysApart(fields,key) -> sharedFieldObservations.{u,v}<S>(receiver,fields,low,high) ->
+    sharedFieldObservations.{u,v}<S>(receiver,fields,lowAfter,highAfter) by proof {
+    @induct(fields) {
+        case SharedFieldSet.empty => { @intro(apart) @intro(observed) @exact(True.intro) }
+        case SharedFieldSet.field(Q,other,rest) with preserve => {
+            @intro(apart) @intro(observed)
+            @exact(And(frame(Q,other,apart.left,observed.left),preserve(apart.right,observed.right)))
+        }
+    }
+}
+
+private theorem replaceSharedField<S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,fields: SharedFieldSet.{u},
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,lowAfter: Heap.{u}<S>,highAfter: Heap.{max(u,v)}<S>>(
+    member: SharedFieldMember.{u}<P,key,fields>,written: SharedNominalField.{u,v}<S,P,receiver,key,lowAfter,highAfter>,
+    frame: SiblingFrame.{u,v}<S,receiver,key,low,high,lowAfter,highAfter>):
+    sharedFieldObservations.{u,v}<S>(receiver,fields,low,high) ->
+    sharedFieldObservations.{u,v}<S>(receiver,fields,lowAfter,highAfter) by proof {
+    @induct(member) {
+        case SharedFieldMember.first(rest,apart) => {
+            @intro(observed)
+            @exact(And(written,frameSharedFields<S,receiver,key,low,high,lowAfter,highAfter>(rest,frame)(apart,observed.right)))
+        }
+        case SharedFieldMember.later(Q,other,rest,apart,selected) with replace => {
+            @intro(observed)
+            @exact(And(frame(Q,other,apart,observed.left),replace(observed.right)))
+        }
+    }
+}
+
+private theorem matchSharedSetRead<S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,fields: SharedFieldSet.{u},
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,reply: P,after: Heap.{max(u,v)}<S>>(
+    member: SharedFieldMember.{u}<P,key,fields>,shared: SharedNominalFields.{u,v}<S,receiver,fields,low,high>,
+    actual: HeapStep.{max(u,v)}<S,P,HeapOp.readField.{max(u,v)}<S,P>(receiver,key),high,reply,after>):
+    And<HeapStep.{u}<S,P,HeapOp.readField.{u}<S,P>(receiver,key),low,reply,low>,
+        SharedNominalFields.{u,v}<S,receiver,fields,low,after>> by proof {
+    @exact({
+        val selected = selectSharedField.{u,v}<S,P,receiver,key,fields,low,high>(member)(shared.right.right)
+        val edge = matchSharedNominalFieldRead.{u,v}<S,P,receiver,key,low,high,reply,after>(selected,actual)
+        val relation = { heap: Heap.{max(u,v)}<S> -> SharedNominalFields.{u,v}<S,receiver,fields,low,heap> }
+        And(edge.left,transport(relation,high,after,eqSym(after,high,edge.right),shared))
+    })
+}
+
+private theorem matchSharedSetWrite<S: Type,P: Type u,receiver: Nat,key: ObjectFieldKey,fields: SharedFieldSet.{u},
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,reply: Unit,after: Heap.{max(u,v)}<S>>(
+    value: P,member: SharedFieldMember.{u}<P,key,fields>,shared: SharedNominalFields.{u,v}<S,receiver,fields,low,high>,
+    actual: HeapStep.{max(u,v)}<S,Unit,HeapOp.writeField.{max(u,v)}<S,P>(receiver,key,value),high,reply,after>):
+    Exists<Heap.{u}<S>,{ lowAfter: Heap.{u}<S> ->
+        And<HeapStep.{u}<S,Unit,HeapOp.writeField.{u}<S,P>(receiver,key,value),low,reply,lowAfter>,
+            SharedNominalFields.{u,v}<S,receiver,fields,lowAfter,after>> }> by proof {
+    @exact({
+        val selected = selectSharedField.{u,v}<S,P,receiver,key,fields,low,high>(member)(shared.right.right)
+        val edge = matchSharedNominalFieldWrite.{u,v}<S,P,receiver,key,low,high,reply,after>(value,selected,actual)
+        when (edge) {
+            case Exists(lowAfter,stepped) => {
+                val observations = replaceSharedField.{u,v}<S,P,receiver,key,fields,low,high,lowAfter,after>(
+                    member,stepped.right.left,stepped.right.right(shared.left,shared.right.left))(shared.right.right)
+                val lowLayouts = heapStepLayouts.{u}(stepped.left)(True.intro,shared.left)
+                val highLayouts = heapStepLayouts.{max(u,v)}(actual)(True.intro,shared.right.left)
+                Exists(lowAfter,And(stepped.left,And(lowLayouts,And(highLayouts,observations))))
+            }
+        }
+    })
+}
+
+private theorem keepSharedObservationsAcrossAllocation<S: Type,T: Type max(u,v),receiver: Nat,
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,origin: AllocationOrigin.{max(u,v)}<T>,value: T>(fields: SharedFieldSet.{u}):
+    sharedFieldObservations.{u,v}<S>(receiver,fields,low,high) ->
+    sharedFieldObservations.{u,v}<S>(receiver,fields,low,allocateCellWithOrigin.{max(u,v)}<S,T>(high,origin,value)) by proof {
+    @induct(fields) {
+        case SharedFieldSet.empty => { @intro(prior) @exact(True.intro) }
+        case SharedFieldSet.field(P,key,rest) with keep => {
+            @intro(prior)
+            @have(seen,SharedNominalField.{u,v}<S,P,receiver,key,low,high>) { @exact(prior.left) }
+            @destruct(seen,Exists(saved,And(lowSeen,highSeen)))
+            @exact({
+                val kept = keepNominalFieldAcrossAllocation.{max(u,v)}<S,P,T>(high,receiver,key,saved,origin,value,highSeen)
+                And(Exists(saved,And(lowSeen,kept)),keep(prior.right))
+            })
+        }
+    }
+}
+
+private theorem keepSharedSetAcrossAllocation<S: Type,T: Type max(u,v),receiver: Nat,fields: SharedFieldSet.{u},
+    low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,origin: AllocationOrigin.{max(u,v)}<T>,value: T,
+    reply: Ref.{0,max(u,v)}<S,T>,after: Heap.{max(u,v)}<S>>(
+    layout: nativeOriginLayout.{max(u,v)}<T>(origin),shared: SharedNominalFields.{u,v}<S,receiver,fields,low,high>,
+    actual: HeapStep.{max(u,v)}<S,Ref.{0,max(u,v)}<S,T>,HeapOp.allocate.{max(u,v)}<S,T>(origin,value),high,reply,after>):
+    SharedNominalFields.{u,v}<S,receiver,fields,low,after> by proof {
+    @exact({
+        val op = HeapOp.allocate.{max(u,v)}<S,T>(origin,value)
+        val fresh = newestRef.{0,max(u,v)}<S,T>(high.world)
+        val extended = allocateCellWithOrigin.{max(u,v)}<S,T>(high,origin,value)
+        val allocation = HeapStep.allocate.{max(u,v)}<S,T>(high,origin,value)
+        val reached = heapStepUnique.{max(u,v)}<S,Ref.{0,max(u,v)}<S,T>,op,high,fresh,extended>(allocation)(reply,after,actual)
+        val observed = keepSharedObservationsAcrossAllocation.{u,v}<S,T,receiver,low,high,origin,value>(fields)(shared.right.right)
+        val observations = { heap: Heap.{max(u,v)}<S> -> sharedFieldObservations.{u,v}<S>(receiver,fields,low,heap) }
+        val layouts = heapStepLayouts.{max(u,v)}(actual)(layout,shared.right.left)
+        And(shared.left,And(layouts,transport(observations,extended,after,reached.right,observed)))
+    })
+}
+
+public inductive class SharedFieldComputation<S: Type,LowError: Type,HighError: Type,R: Type u,
+    receiver: Nat,fields: SharedFieldSet.{u},low: Computation.{u}<S,LowError,R>,
+    high: Computation.{max(u,v)}<S,HighError,R>>: Prop {
+    case done(value: R): SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,
+        Computation.done.{u}<S,LowError,R>(value),Computation.done.{max(u,v)}<S,HighError,R>(value)>
+    case bind<X: Type max(u,v)>(value: X,lowProgram: Computation.{u}<S,LowError,R>,
+        highNext: X -> Computation.{max(u,v)}<S,HighError,R>,
+        tail: SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowProgram,highNext(value)>):
+        SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowProgram,
+            Computation.bind.{max(u,v)}<S,HighError,X,R>(Computation.done.{max(u,v)}<S,HighError,X>(value),highNext)>
+    // The high allocation's reference may be used privately. All replies must have the same low computation.
+    case allocate<T: Type max(u,v)>(origin: AllocationOrigin.{max(u,v)}<T>,value: T,
+        layout: nativeOriginLayout.{max(u,v)}<T>(origin),lowProgram: Computation.{u}<S,LowError,R>,
+        highNext: Ref.{0,max(u,v)}<S,T> -> Computation.{max(u,v)}<S,HighError,R>,
+        tail: (reply: Ref.{0,max(u,v)}<S,T>) -> SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowProgram,highNext(reply)>):
+        SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowProgram,
+            Computation.perform.{max(u,v)}<S,HighError,Ref.{0,max(u,v)}<S,T>,R>(HeapOp.allocate.{max(u,v)}<S,T>(origin,value),highNext)>
+    case privatePrefix<T: Type max(u,v)>(prefix: Computation.{max(u,v)}<S,HighError,T>,
+        registered: RegistryOnlyComputation.{max(u,v)}<S,HighError,T,prefix>,
+        lowProgram: Computation.{u}<S,LowError,R>,highNext: T -> Computation.{max(u,v)}<S,HighError,R>,
+        tail: (reply: T) -> SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowProgram,highNext(reply)>):
+        SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowProgram,
+            Computation.bind.{max(u,v)}<S,HighError,T,R>(prefix,highNext)>
+    case read<P: Type u,key: ObjectFieldKey>(member: SharedFieldMember.{u}<P,key,fields>,lowNext: P -> Computation.{u}<S,LowError,R>,highNext: P -> Computation.{max(u,v)}<S,HighError,R>,
+        tail: (reply: P) -> SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowNext(reply),highNext(reply)>):
+        SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,
+            Computation.perform.{u}<S,LowError,P,R>(HeapOp.readField.{u}<S,P>(receiver,key),lowNext),
+            Computation.perform.{max(u,v)}<S,HighError,P,R>(HeapOp.readField.{max(u,v)}<S,P>(receiver,key),highNext)>
+    case write<P: Type u,key: ObjectFieldKey>(member: SharedFieldMember.{u}<P,key,fields>,value: P,lowNext: Unit -> Computation.{u}<S,LowError,R>,highNext: Unit -> Computation.{max(u,v)}<S,HighError,R>,
+        tail: (reply: Unit) -> SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,lowNext(reply),highNext(reply)>):
+        SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,
+            Computation.perform.{u}<S,LowError,Unit,R>(HeapOp.writeField.{u}<S,P>(receiver,key,value),lowNext),
+            Computation.perform.{max(u,v)}<S,HighError,Unit,R>(HeapOp.writeField.{max(u,v)}<S,P>(receiver,key,value),highNext)>
+}
+
+public type SharedFieldResult(S: Type,LowError: Type,R: Type u,receiver: Nat,fields: SharedFieldSet.{u},
+    codes: List<PublishedCode.{u}<S,LowError>>,low: Computation.{u}<S,LowError,R>,
+    before: EntryState.{u}<S,LowError,codes>,result: R,highAfter: Heap.{max(u,v)}<S>) =
+    Exists<EntryState.{u}<S,LowError,codes>,{ after: EntryState.{u}<S,LowError,codes> ->
+        And<WorkerRun.{u}<S,LowError,R,codes,low,before,Exit.ok.{u}<LowError,R>(result),after>,
+            SharedNominalFields.{u,v}<S,receiver,fields,after.heap,highAfter>> }>
+
+private theorem prependSharedFieldRequest<S: Type,LowError: Type,R: Type u,receiver: Nat,fields: SharedFieldSet.{u},
+    codes: List<PublishedCode.{u}<S,LowError>>,T: Type u,op: HeapOp.{u}<S,T>,next: T -> Computation.{u}<S,LowError,R>,
+    before: EntryState.{u}<S,LowError,codes>,reply: T,middle: Heap.{u}<S>,result: R,highAfter: Heap.{max(u,v)}<S>>(
+    atomic: HeapStep.{u}<S,T,op,before.heap,reply,middle>,
+    tail: SharedFieldResult.{u,v}<S,LowError,R,receiver,fields,codes,next(reply),
+        LiveState(before.table,middle),result,highAfter>):
+    SharedFieldResult.{u,v}<S,LowError,R,receiver,fields,codes,
+        Computation.perform.{u}<S,LowError,T,R>(op,next),before,result,highAfter> by proof {
+    @destruct(before,LiveState(reg,start)) @destruct(tail,Exists(after,And(run,related)))
+    @exact({
+        val K = CodeKey<S,LowError,codes>
+        val spec = tableShape<S,LowError>(codes)
+        val state = EntryState.{u}<S,LowError,codes>
+        val edge = LiveStep.heap.{u}<S,K,spec,tableSite<S,LowError>(codes),entryRegistration.{u}<S,LowError,codes>,T>(
+            op,reg,start,reply,middle,atomic)
+        val whole = Runs.perform.{u,u + 1}<S,K,spec,LowError,state,entryMachine<S,LowError>(codes),T,R>(
+            op,next,LiveState(reg,start),reply,LiveState(reg,middle),Exit.ok.{u}<LowError,R>(result),after,edge,run)
+        Exists(after,And(whole,related))
+    })
+}
+
+private type SharedFieldExit(S: Type,LowError: Type,HighError: Type,R: Type u,receiver: Nat,fields: SharedFieldSet.{u},
+    codes: List<PublishedCode.{u}<S,LowError>>,low: Computation.{u}<S,LowError,R>,
+    before: EntryState.{u}<S,LowError,codes>,outcome: Exit.{max(u,v)}<HighError,R>,highAfter: Heap.{max(u,v)}<S>) =
+    exitCondition.{max(u,v),max(u,v) + 1}<HighError,R,Heap.{max(u,v)}<S>>(
+        { result: R,after: Heap.{max(u,v)}<S> -> SharedFieldResult.{u,v}<S,LowError,R,receiver,fields,codes,low,before,result,after> },
+        { _: HighError,_: Heap.{max(u,v)}<S> -> False },outcome,highAfter)
+
+private theorem prependSharedFieldExit<S: Type,LowError: Type,HighError: Type,R: Type u,receiver: Nat,fields: SharedFieldSet.{u},
+    codes: List<PublishedCode.{u}<S,LowError>>,T: Type u,op: HeapOp.{u}<S,T>,next: T -> Computation.{u}<S,LowError,R>,
+    before: EntryState.{u}<S,LowError,codes>,reply: T,middle: Heap.{u}<S>,
+    outcome: Exit.{max(u,v)}<HighError,R>,highAfter: Heap.{max(u,v)}<S>>(
+    atomic: HeapStep.{u}<S,T,op,before.heap,reply,middle>,
+    tail: SharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,next(reply),
+        LiveState(before.table,middle),outcome,highAfter>):
+    SharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,Computation.perform.{u}<S,LowError,T,R>(op,next),
+        before,outcome,highAfter> by proof {
+    when (outcome) {
+        case Exit.ok(value) => {
+            @intro(rest)
+            @exact(prependSharedFieldRequest.{u,v}<S,LowError,R,receiver,fields,codes,T,op,next,
+                before,reply,middle,value,highAfter>(atomic,rest))
+        }
+        case Exit.failed(_) => { @intro(rest) @exact(rest) }
+    }
+}
+
+private theorem sharedFieldCases<S: Type,LowError: Type,HighError: Type,R: Type u,receiver: Nat,fields: SharedFieldSet.{u},
+    codes: List<PublishedCode.{u}<S,LowError>>,highCodes: List<PublishedCode.{max(u,v)}<S,HighError>>,
+    low: Computation.{u}<S,LowError,R>,high: Computation.{max(u,v)}<S,HighError,R>>(
+    paired: SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,low,high>):
+    (before: EntryState.{u}<S,LowError,codes>) -> (highBefore: EntryState.{max(u,v)}<S,HighError,highCodes>) ->
+    SharedNominalFields.{u,v}<S,receiver,fields,before.heap,highBefore.heap> ->
+    (outcome: Exit.{max(u,v)}<HighError,R>) -> (highAfter: EntryState.{max(u,v)}<S,HighError,highCodes>) ->
+    WorkerRun.{max(u,v)}<S,HighError,R,highCodes,high,highBefore,outcome,highAfter> ->
+    SharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,low,before,outcome,highAfter.heap> by proof {
+    @induct(paired) {
+        case SharedFieldComputation.done(value) => {
+            @intro(before) @intro(highBefore) @intro(shared) @intro(outcome) @intro(highAfter) @intro(actual)
+            @exact({
+                val lowDone = Computation.done.{u}<S,LowError,R>(value)
+                val run = Runs.done.{u,u + 1}<S,CodeKey<S,LowError,codes>,tableShape<S,LowError>(codes),LowError,
+                    EntryState.{u}<S,LowError,codes>,entryMachine<S,LowError>(codes),R>(value,before)
+                observeHead(actual)({ ex,at -> SharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,lowDone,before,ex,at.heap> },
+                    Exists(before,And(run,shared)))
+            })
+        }
+        case SharedFieldComputation.bind(X,value,lowProgram,highNext,tail) with matched => {
+            @intro(before) @intro(highBefore) @intro(shared)
+            @exact({
+                val K = CodeKey<S,HighError,highCodes>
+                val spec = tableShape<S,HighError>(highCodes)
+                val St = EntryState.{max(u,v)}<S,HighError,highCodes>
+                val post = { ex: Exit.{max(u,v)}<HighError,R>,at: St ->
+                    SharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,lowProgram,before,ex,at.heap> }
+                bindDoneExitPost.{max(u,v),max(u,v) + 1}<S,K,spec,HighError,St,entryMachine<S,HighError>(highCodes),X,R,
+                    value,highNext,highBefore,post>(matched(before,highBefore,shared))
+            })
+        }
+        case SharedFieldComputation.allocate(T,origin,value,layout,lowProgram,highNext,tail) with matched => {
+            @intro(before) @intro(highBefore) @intro(shared) @intro(outcome) @intro(highAfter) @intro(actual)
+            @destruct(observeHead(actual),Exists(reply,at)) @destruct(at,Exists(middle,And(step,rest)))
+            @exact({
+                val heapStep = actualHeapRequest(step)(True.intro)
+                val kept = keepSharedSetAcrossAllocation.{u,v}<S,T,receiver,fields,before.heap,highBefore.heap,origin,value,reply,middle.heap>(layout,shared,heapStep)
+                matched(reply)(before,middle,kept,outcome,highAfter,rest)
+            })
+        }
+        case SharedFieldComputation.privatePrefix(T,prefix,registered,lowProgram,highNext,tail) with matched => {
+            @intro(before) @intro(highBefore) @intro(shared)
+            @exact({
+                val K = CodeKey<S,HighError,highCodes>
+                val spec = tableShape<S,HighError>(highCodes)
+                val St = EntryState.{max(u,v)}<S,HighError,highCodes>
+                val machine = entryMachine<S,HighError>(highCodes)
+                val post = { ex: Exit.{max(u,v)}<HighError,R>,at: St ->
+                    SharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,lowProgram,before,ex,at.heap> }
+                bindExitPost.{max(u,v),max(u,v) + 1}<S,K,spec,HighError,St,machine,T,R,prefix,highNext,highBefore,post>(
+                    { reply: T,middle: St,ran: WorkerRun.{max(u,v)}<S,HighError,T,highCodes,prefix,highBefore,Exit.ok.{max(u,v)}<HighError,T>(reply),middle> -> {
+                        val same = replayRegistryOnlyComputation.{max(u,v)}<S,HighError,T,highCodes,prefix>(registered)(
+                            highBefore,Exit.ok.{max(u,v)}<HighError,T>(reply),middle,ran)
+                        val observes = { heap: Heap.{max(u,v)}<S> -> SharedNominalFields.{u,v}<S,receiver,fields,before.heap,heap> }
+                        val kept = transport(observes,highBefore.heap,middle.heap,eqSym(middle.heap,highBefore.heap,same),shared)
+                        matched(reply)(before,middle,kept)
+                    } },
+                    { error: HighError,end: St,ran: WorkerRun.{max(u,v)}<S,HighError,T,highCodes,prefix,highBefore,Exit.failed.{max(u,v)}<HighError,T>(error),end> ->
+                        falseElimProp(post(Exit.failed.{max(u,v)}<HighError,R>(error),end),
+                            replayRegistryOnlyComputation.{max(u,v)}<S,HighError,T,highCodes,prefix>(registered)(
+                                highBefore,Exit.failed.{max(u,v)}<HighError,T>(error),end,ran)) })
+            })
+        }
+        case SharedFieldComputation.read(P,key,member,lowNext,highNext,tail) with matched => {
+            @intro(before) @intro(highBefore) @intro(shared) @intro(outcome) @intro(highAfter) @intro(actual)
+            @destruct(observeHead(actual),Exists(reply,at)) @destruct(at,Exists(middle,And(step,rest)))
+            @exact({
+                val lowOp = HeapOp.readField.{u}<S,P>(receiver,key)
+                val heapStep = actualHeapRequest(step)(True.intro)
+                val pair = matchSharedSetRead.{u,v}<S,P,receiver,key,fields,before.heap,highBefore.heap,reply,middle.heap>(member,shared,heapStep)
+                val later = matched(reply)(LiveState(before.table,before.heap),middle,pair.right,outcome,highAfter,rest)
+                prependSharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,P,lowOp,lowNext,before,reply,before.heap,outcome,highAfter.heap>(pair.left,later)
+            })
+        }
+        case SharedFieldComputation.write(P,key,member,value,lowNext,highNext,tail) with matched => {
+            @intro(before) @intro(highBefore) @intro(shared) @intro(outcome) @intro(highAfter) @intro(actual)
+            @destruct(observeHead(actual),Exists(reply,at)) @destruct(at,Exists(middle,And(step,rest)))
+            @exact({
+                val lowOp = HeapOp.writeField.{u}<S,P>(receiver,key,value)
+                val heapStep = actualHeapRequest(step)(True.intro)
+                val pair = matchSharedSetWrite.{u,v}<S,P,receiver,key,fields,before.heap,highBefore.heap,reply,middle.heap>(value,member,shared,heapStep)
+                when (pair) {
+                    case Exists(lowMiddle,matchedStep) => {
+                        val later = matched(reply)(LiveState(before.table,lowMiddle),middle,matchedStep.right,outcome,highAfter,rest)
+                        prependSharedFieldExit.{u,v}<S,LowError,HighError,R,receiver,fields,codes,Unit,lowOp,lowNext,before,reply,lowMiddle,outcome,highAfter.heap>(matchedStep.left,later)
+                    }
+                }
+            })
+        }
+    }
+}
+
+public theorem replaySharedFieldCompletion<S: Type,LowError: Type,HighError: Type,R: Type u,receiver: Nat,fields: SharedFieldSet.{u},
+    lowCodes: List<PublishedCode.{u}<S,LowError>>,highCodes: List<PublishedCode.{max(u,v)}<S,HighError>>,
+    low: Computation.{u}<S,LowError,R>,high: Computation.{max(u,v)}<S,HighError,R>,before: EntryState.{u}<S,LowError,lowCodes>,
+    highBefore: EntryState.{max(u,v)}<S,HighError,highCodes>,outcome: Exit.{max(u,v)}<HighError,R>,
+    highAfter: EntryState.{max(u,v)}<S,HighError,highCodes>>(
+    paired: SharedFieldComputation.{u,v}<S,LowError,HighError,R,receiver,fields,low,high>,
+    shared: SharedNominalFields.{u,v}<S,receiver,fields,before.heap,highBefore.heap>,
+    actual: WorkerRun.{max(u,v)}<S,HighError,R,highCodes,high,highBefore,outcome,highAfter>):
+    exitCondition.{max(u,v),max(u,v) + 1}<HighError,R,Heap.{max(u,v)}<S>>(
+        { result,after -> SharedFieldResult.{u,v}<S,LowError,R,receiver,fields,lowCodes,low,before,result,after> },
+        { _,_ -> False },outcome,highAfter.heap) by proof {
+    @exact(sharedFieldCases.{u,v}<S,LowError,HighError,R,receiver,fields,lowCodes,highCodes,low,high>(paired)(
+        before,highBefore,shared,outcome,highAfter,actual))
+}

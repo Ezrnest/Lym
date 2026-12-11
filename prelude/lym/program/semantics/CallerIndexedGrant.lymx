@@ -1,0 +1,75 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.identity.Fn
+import lym.program.places.*
+
+universe h
+
+// A consumer has the outer entry's frozen bound and reaches the actual worker's
+// two requests. No independent authority to read or write its captured array is required.
+public theorem callerGrantsIndexedCall<E: Type,A: Type h,entry: LinkedComputation<Unit,E,A>,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,before: EntryState.{h}<Unit,E,entry.table>>(
+    bounded: EntryDataBound<Unit,E,A,entry,reads,writes,entryCursor(entry,before)>,
+    key: CodeKey<Unit,E,entry.table>,env: tableShape<Unit,E>(entry.table,key).Env,x: tableShape<Unit,E>(entry.table,key).sig(env).Arg,
+    p: IndexedPlace<Unit,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>,value: tableShape<Unit,E>(entry.table,key).sig(env).Ret(x),
+    law: IndexedWorkerLaw<E,tableEntry<Unit,E>(entry.table,key),env,x,p,value>,
+    read: PlaceAddress<Unit>,write: PlaceAddress<Unit>,
+    declared: DeclaredSlotReadBack<E,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x),tableEntry<Unit,E>(entry.table,key).worker(env,x),p,value,read,write>,
+    initial: Registry<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table)>,
+    at: EntryState.{h}<Unit,E,entry.table>,
+    grew: RegistryGrowth<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table),
+        extendRegistry(initial,ClosureEntry<CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table)>(key,env)),at.table>,
+    f: Fn<Unit,tableShape<Unit,E>(entry.table,key).sig(env).Arg,tableShape<Unit,E>(entry.table,key).sig(env).Ret>,
+    selected: f == freshFn(initial,ClosureEntry<CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table)>(key,env)),
+    pos: RefAt<Unit,p.Whole,at.heap.world,p.receiver>,stack: Stack<Unit,E,A,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>,
+    n: Nat,
+    pending: EntryPrefix<Unit,E,A,entry,before,n,Cursor.active<Unit,E,EntryState.{h}<Unit,E,entry.table>,A,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(Computation.invoke.{h}<Unit,E,tableShape<Unit,E>(entry.table,key).sig(env).Arg,tableShape<Unit,E>(entry.table,key).sig(env).Ret>(f,x),stack,at)>,
+    entered: Step<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table),E,EntryState.{h}<Unit,E,entry.table>,
+        linkedMachine<Unit,E,CodeKey<Unit,E,entry.table>>(tableEntry<Unit,E>(entry.table),tableSite<Unit,E>(entry.table),entryRegistration.{h}<Unit,E,entry.table>),A,
+        Cursor.active<Unit,E,EntryState.{h}<Unit,E,entry.table>,A,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(Computation.invoke.{h}<Unit,E,tableShape<Unit,E>(entry.table,key).sig(env).Arg,tableShape<Unit,E>(entry.table,key).sig(env).Ret>(f,x),stack,at),
+        Cursor.active<Unit,E,EntryState.{h}<Unit,E,entry.table>,A,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(tableEntry<Unit,E>(entry.table,key).worker(env,x),stack,at)>,
+    written: Step<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table),E,EntryState.{h}<Unit,E,entry.table>,
+        linkedMachine<Unit,E,CodeKey<Unit,E,entry.table>>(tableEntry<Unit,E>(entry.table),tableSite<Unit,E>(entry.table),entryRegistration.{h}<Unit,E,entry.table>),A,
+        Cursor.active<Unit,E,EntryState.{h}<Unit,E,entry.table>,A,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(tableEntry<Unit,E>(entry.table,key).worker(env,x),stack,at),
+        Cursor.active<Unit,E,EntryState.{h}<Unit,E,entry.table>,A,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(inspectValue<Unit,E,p.Whole,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(p.receiver,indexedPart(p,p.index)),stack,
+        withEntryHeap<Unit,E,entry.table>(at,putPart<Unit,p.Whole,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x),at.heap,p.receiver>(indexedPart(p,p.index),pos,value)))>):
+    RequestWlp<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table),E,EntryState.{h}<Unit,E,entry.table>,
+        linkedMachine<Unit,E,CodeKey<Unit,E,entry.table>>(tableEntry<Unit,E>(entry.table),tableSite<Unit,E>(entry.table),entryRegistration.{h}<Unit,E,entry.table>),
+        tableShape<Unit,E>(entry.table,key).sig(env).Ret(x),{ T: Type h,op: HeapOp<Unit,T>,s: EntryState.{h}<Unit,E,entry.table> -> dataAccessAllowed(reads,writes,op) },
+        indexedReadBackExit<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table),E,tableShape<Unit,E>(entry.table,key).sig(env).Ret(x)>(p,value,at.table,at.heap,pos),
+        Computation.invoke.{h}<Unit,E,tableShape<Unit,E>(entry.table,key).sig(env).Arg,tableShape<Unit,E>(entry.table,key).sig(env).Ret>(f,x),LiveState<Unit,CodeKey<Unit,E,entry.table>,tableShape<Unit,E>(entry.table)>(at.table,at.heap)> by proof {
+    @exact({
+        val K = CodeKey<Unit,E,entry.table>
+        val spec = tableShape<Unit,E>(entry.table)
+        val image = tableEntry<Unit,E>(entry.table)
+        val sites = tableSite<Unit,E>(entry.table)
+        val allow = entryRegistration.{h}<Unit,E,entry.table>
+        val St = EntryState.{h}<Unit,E,entry.table>
+        val m = linkedMachine<Unit,E,K>(image,sites,allow)
+        val R = image(key).shape.sig(env).Ret(x)
+        val worker = image(key).worker(env,x)
+        val writer = indexedPart(p,p.index)
+        val a = indexedAddress(p)
+        val postHeap = putPart<Unit,p.Whole,R,at.heap,p.receiver>(writer,pos,value)
+        val after = withEntryHeap<Unit,E,entry.table>(at,postHeap)
+        val writing = Cursor.active<Unit,E,St,A,R>(worker,stack,at)
+        val reading = Cursor.active<Unit,E,St,A,R>(inspectValue<Unit,E,p.Whole,R>(p.receiver,writer),stack,after)
+        val sig = image(key).shape.sig(env)
+        val called = Cursor.active<Unit,E,St,A,R>(Computation.invoke<Unit,E,sig.Arg,sig.Ret>(f,x),stack,at)
+        val path = Exists<Nat,{ k: Nat -> EntryPrefix<Unit,E,A,entry,before,k,called> }>(n,pending)
+        val first = entryCursor(entry,before)
+        val toWrite = joinPrefixes<Unit,K,spec,E,St,m,A,first,called,writing>(path,
+            singleStep<Unit,K,spec,E,St,m,A,called,writing>(entered))
+        val wAuth = bounded(writing,toWrite)
+        val toRead = joinPrefixes<Unit,K,spec,E,St,m,A,first,writing,reading>(toWrite,
+            singleStep<Unit,K,spec,E,St,m,A,writing,reading>(written))
+        val rAuth = bounded(reading,toRead)
+        val wc = declaredSlotWriteIssued<E,R,worker,p,value,read,write>(declared,St,at,reads,writes).left(wAuth)
+        issuedIndexedCall<E,K,image,sites,allow>(key,env,x,p,value,law,initial,at.table,at.heap,grew,f,selected,pos,reads,writes,
+            rAuth,transport(writes,write,a,eqSym(a,write,declared.right.right),wc))
+    })
+}

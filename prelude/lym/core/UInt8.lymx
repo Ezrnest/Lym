@@ -1,0 +1,17 @@
+package lym.core
+
+import lym.math.nat.order.natLeBool
+
+public inductive class UInt8: Type {
+    private case packed(value: Size, fits: natLeBool(value.toNat, 255) == true): UInt8
+}
+
+public fun uint8FromNat(value: Nat, fits: natLeBool(value, 255) == true): UInt8 = UInt8.packed(Size(value), fits)
+
+public fun uint8ToNat(byte: UInt8): Nat = when (byte) {
+    case UInt8.packed(value, _) => value.toNat
+}
+
+public theorem uint8InRange(byte: UInt8): natLeBool(uint8ToNat(byte), 255) == true by proof {
+    when (byte) { case UInt8.packed(_, fits) => @exact(fits) }
+}

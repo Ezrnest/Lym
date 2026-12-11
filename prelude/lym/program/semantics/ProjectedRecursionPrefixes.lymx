@@ -1,0 +1,169 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.*
+import lym.logic.Not
+
+universe h
+
+public type ProjectedInvocationFrame(E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,f: Fn.{0,h,h}<Unit,Nat,R>,n: Nat,P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
+    at: FieldRecursionContext<P,Q,r,writer,reader>,out: R(n),after: FieldRecursionContext<P,Q,r,writer,reader>,H: LiveState<Unit,K,spec> -> Prop) =
+    ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R(n),
+        Computation.invoke.{h}<Unit,E,Nat,R>(f,n),LiveState<Unit,K,spec>(table,at.heap),Exit.ok.{h}<E,R(n)>(out),LiveState<Unit,K,spec>(table,after.heap),H>
+
+private theorem selectedPrefixFrame<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,f: Fn.{0,h,h}<Unit,Nat,R>,n: Nat,P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey>(
+    valid: ValidFn<Unit,K,spec,table,Nat,R,f>,program: Computation<Unit,E,R(n)>,selected: resolveBody(table,f,bodies,valid,n) == program,
+    at: FieldRecursionContext<P,Q,r,writer,reader>,out: R(n),after: FieldRecursionContext<P,Q,r,writer,reader>,H: LiveState<Unit,K,spec> -> Prop,now: H(LiveState<Unit,K,spec>(table,at.heap)),
+    run: ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R(n),program,
+        LiveState<Unit,K,spec>(table,at.heap),Exit.ok.{h}<E,R(n)>(out),LiveState<Unit,K,spec>(table,after.heap),H>):
+    ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,out,after,H> by proof {
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val start = LiveState<Unit,K,spec>(table,at.heap)
+        val end = LiveState<Unit,K,spec>(table,after.heap)
+        val called = resolveBody(table,f,bodies,valid,n)
+        invokePrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Nat,R,H,f,n,start,Exit.ok.{h}<E,R(n)>(out),end>(liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed),now,valid,
+            transport({ body: Computation<Unit,E,R(n)> -> ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R(n),body,start,Exit.ok.{h}<E,R(n)>(out),end,H> },
+                program,called,eqSym(called,program,selected),run))
+    })
+}
+
+// Expose the true child stack with bindPrefixFrame before applying the induction hypothesis.
+private theorem modifyingInvokePrefixes<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h>(
+    table: Registry<Unit,K,spec>,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    at: FieldRecursionContext<P,Q,r,writer,reader>,saved: Q,wasSaved: readNominalField(at.reader) == saved,
+    apart: Not<reader == writer>,callee: Q -> Fn<Unit,A,B>,arg: Q -> A,
+    finish: (q: Q) -> B(arg(q)) -> R,value: B(arg(saved)),end: LiveState<Unit,K,spec>,H: LiveState<Unit,K,spec> -> Prop,
+    initial: H(LiveState<Unit,K,spec>(table,at.heap)),changed: H(LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap)),final: H(end),
+    invoked: ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),B(arg(saved)),
+        Computation.invoke.{h}<Unit,E,A,B>(callee(saved),arg(saved)),LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap),Exit.ok.{h}<E,B(arg(saved))>(value),end,H>):
+    ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R,
+        modifyThenInvoke.{h}<E,P,Q,A,B,R>(r,writer,change,reader,callee,arg,{ q: Q,v: B(arg(q)) -> Computation.done.{h}<Unit,E,R>(finish(q,v)) }),
+        LiveState<Unit,K,spec>(table,at.heap),Exit.ok.{h}<E,R>(finish(saved,value)),end,H> by proof {
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val unique = liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed)
+        val start = LiveState<Unit,K,spec>(table,at.heap)
+        val next = LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap)
+        val old = readNominalField(at.writer)
+        val first = HeapOp.readField.{h}<Unit,P>(r,writer)
+        val write = HeapOp.writeField.{h}<Unit,P>(r,writer,change(old))
+        val read = HeapOp.readField.{h}<Unit,Q>(r,reader)
+        val call = { q: Q -> Computation.invoke.{h}<Unit,E,A,B>(callee(q),arg(q)) }
+        val resume = { q: Q,v: B(arg(q)) -> Computation.done.{h}<Unit,E,R>(finish(q,v)) }
+        val select = { q: Q -> Computation.bind.{h}<Unit,E,B(arg(q)),R>(call(q),resume(q)) }
+        val after = advanceFields<P,Q,r,writer,reader>(change,at)
+        val seen = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,P>(first,table,at.heap,old,at.heap,HeapStep.readField.{h}<Unit,P>(at.heap,r,writer,at.writer))
+        val put = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(write,table,at.heap,Unit.unit,after.heap,
+            HeapStep.writeField.{h}<Unit,P>(at.heap,r,writer,at.writer,change(old)))
+        val kept = eqTrans.{h + 1}<Q>(readNominalField(after.reader),readNominalField(at.reader),saved,modifiedParts<P,Q,r,writer,reader>(at,change,apart).right,wasSaved)
+        val peek = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Q>(read,table,after.heap,saved,after.heap,
+            nominalFieldReadStep<Unit,Q,after.heap,r,reader>(after.reader,saved,kept))
+        val out = finish(saved,value)
+        val outcome = Exit.ok.{h}<E,R>(out)
+        val done = donePrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R,H,out,end>(unique,final)
+        val bound = bindPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,B(arg(saved)),R,H,call(saved),resume(saved),next,value,end,outcome,end>(
+            unique,changed,final,invoked,done)
+        val inspected = performPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Q,R,H,read,select,next,saved,next,outcome,end>(unique,changed,peek,bound)
+        val afterWrite = { _: Unit -> Computation.perform.{h}<Unit,E,Q,R>(read,select) }
+        val updated = performPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Unit,R,H,write,afterWrite,start,Unit.unit,next,outcome,end>(
+            unique,initial,put,inspected)
+        val afterRead = { v: P -> Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(v)),afterWrite) }
+        performPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,m,P,R,H,first,afterRead,start,old,start,outcome,end>(unique,initial,seen,updated)
+    })
+}
+
+// Both physical projections are fixed on the receiver r. The installed callback
+// and its observed packet remain distinct from the sibling value being framed.
+public theorem projectedRecursionPrefixFrameAt<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,P: Type h,Q: Type h,r: Nat,
+    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),
+    extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),actual: ObjectDescription.{h,h}>(
+    shape: ProjectedRecursionAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,actual>,f: Fn.{0,h,h}<Unit,Nat,R>,
+    valid: ValidFn<Unit,K,spec,table,Nat,R,f>,selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
+    saved: Q,holds: (k: Nat) -> handles(k,saved) == f,view: ObjectDescription.{h,h},spareKey: ObjectFieldKey,
+    spare: RegisteredObjectField<actual,view>,named: objectFieldKey(view) == Option.some<ObjectFieldKey>(spareKey),
+    original: objectBody(view),different: Not<spareKey == writer>,n: Nat):
+    (at: FieldRecursionContext<P,Q,r,writer,reader>) -> at.writer.actual == actual -> readNominalField(at.reader) == saved ->
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,at.heap) -> And<
+    ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,
+        projectedResult<R,P,Q>(change,empty,extend,saved,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,writer,reader>(change,n,at),
+        { st: LiveState<Unit,K,spec> -> partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,st.heap) }>,
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).heap)> by proof {
+    @induct(n) {
+        case Nat.Zero => {
+            @intro(at) @intro(sameActual) @intro(was) @intro(kept)
+            @exact({
+                val next = advanceFields<P,Q,r,writer,reader>(change,at)
+                val old = readNominalField(at.writer)
+                val hp = { heap: Heap.{h}<Unit> -> partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,heap) }
+                val H = { st: LiveState<Unit,K,spec> -> hp(st.heap) }
+                val later = registeredProjectedFrame<P,at.heap,r,writer>(at.writer,change(old),at.layout,actual,sameActual,view,spareKey,original,different)(spare,named,kept)
+                val out = empty(old)
+                val end = LiveState<Unit,K,spec>(table,next.heap)
+                val same = shape.left(K,spec,sites,bodies,allowed,table,at,sameActual)(Exit.ok.{h}<E,R(Nat.Zero)>(out),end)
+                val framed = selectedPrefixFrame<E,K,spec,sites,bodies,allowed,table,R,f,Nat.Zero,P,Q,r,writer,reader>(valid,worker(Nat.Zero),selected(Nat.Zero),at,out,next,H,kept,
+                    same.right(H,kept,{ A: Type h,stack: Stack<Unit,E,A,R(Nat.Zero)>,tail ->
+                        modifyReturningPrefixes<K,spec,E,P,R(Nat.Zero)>(sites,bodies,allowed,table,at.heap,r,writer,at.writer,change,empty,A,stack,hp,kept,later,tail) }))
+                And(framed,later)
+            })
+        }
+        case Nat.Succ(k) with ih => {
+            @intro(at) @intro(sameActual) @intro(was) @intro(kept)
+            @exact({
+                val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+                val next = advanceFields<P,Q,r,writer,reader>(change,at)
+                val old = readNominalField(at.writer)
+                val moved = modifiedParts<P,Q,r,writer,reader>(at,change,shape.right.right)
+                val slot = eqTrans.{h + 1}<Q>(readNominalField(next.reader),readNominalField(at.reader),saved,moved.right,was)
+                val H = { st: LiveState<Unit,K,spec> -> partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,st.heap) }
+                val afterUpdate = registeredProjectedFrame<P,at.heap,r,writer>(at.writer,change(old),at.layout,actual,sameActual,view,spareKey,original,different)(spare,named,kept)
+                val child = ih(next,sameActual,slot,afterUpdate)
+                val finish = afterProjectedCalls<P,Q,r,writer,reader>(change,k,next)
+                val resultAt = { count: P -> projectedResult<R,P,Q>(change,empty,extend,saved,k,count) }
+                val out = resultAt(change(old))
+                val smaller = transport.{h + 1,0}<R(k)>({ value: R(k) -> ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,f,k,P,Q,r,writer,reader,next,value,finish,H> },
+                    resultAt(readNominalField(next.writer)),out,congrArg.{h + 1,h + 1}<P,R(k)>(resultAt,readNominalField(next.writer),change(old),moved.left),child.left)
+                val recurse = transport.{1,0}<Fn.{0,h,h}<Unit,Nat,R>>({ cb: Fn.{0,h,h}<Unit,Nat,R> -> ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,cb,k,P,Q,r,writer,reader,next,out,finish,H> },
+                    f,handles(k,saved),eqSym.{1}<Fn.{0,h,h}<Unit,Nat,R>>(handles(k,saved),f,holds(k)),smaller)
+                val end = LiveState<Unit,K,spec>(table,finish.heap)
+                val pred = { _: Q -> k }
+                val run = modifyingInvokePrefixes<E,K,spec,sites,bodies,allowed,P,Q,Nat,R,R(Nat.Succ(k))>(
+                    table,r,writer,change,reader,at,saved,was,shape.right.right,handles(k),pred,extend(k),out,end,H,kept,afterUpdate,child.right,recurse)
+                val same = shape.right.left(k)(K,spec,sites,bodies,allowed,table,at,sameActual)(Exit.ok.{h}<E,R(Nat.Succ(k))>(extend(k,saved,out)),end)
+                And(selectedPrefixFrame<E,K,spec,sites,bodies,allowed,table,R,f,Nat.Succ(k),P,Q,r,writer,reader>(valid,worker(Nat.Succ(k)),selected(Nat.Succ(k)),at,extend(k,saved,out),finish,H,kept,same.right(H,kept,run)),child.right)
+            })
+        }
+    }
+}
+
+public theorem projectedRecursionPrefixFrame<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,P: Type h,Q: Type h,r: Nat,
+    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),
+    extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))>(
+    shape: ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>,f: Fn.{0,h,h}<Unit,Nat,R>,
+    valid: ValidFn<Unit,K,spec,table,Nat,R,f>,selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
+    saved: Q,holds: (k: Nat) -> handles(k,saved) == f,actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h},spareKey: ObjectFieldKey,
+    spare: RegisteredObjectField<actual,view>,named: objectFieldKey(view) == Option.some<ObjectFieldKey>(spareKey),
+    original: objectBody(view),different: Not<spareKey == writer>,n: Nat):
+    (at: FieldRecursionContext<P,Q,r,writer,reader>) -> at.writer.actual == actual -> readNominalField(at.reader) == saved ->
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,at.heap) -> And<
+    ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,
+        projectedResult<R,P,Q>(change,empty,extend,saved,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,writer,reader>(change,n,at),
+        { st: LiveState<Unit,K,spec> -> partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,st.heap) }>,
+    partHolds(Ref<Unit,ObjectValue<actual>>(r),fieldProjection(spare,spareKey,named),original,afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).heap)> by proof {
+    @exact(projectedRecursionPrefixFrameAt<E,K,spec,sites,bodies,allowed,table,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,actual>(
+        specializeProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,actual>(shape),f,valid,selected,saved,holds,view,spareKey,spare,named,original,different,n))
+}

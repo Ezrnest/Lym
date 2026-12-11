@@ -1,0 +1,26 @@
+package callerslot
+
+import lym.core.*
+import lym.collections.array.*
+import boundedslot.Setter
+import boundedslot.make
+
+public class SlotHolder(var action: Setter)
+
+public fun installAndCall(holder: SlotHolder, arr: MutableArray<Nat,3>, i: Index<3>, value: Nat): Nat
+    #nothrow #reads {holder.action,arr[i]} #modifies {holder.action,arr[i]} {
+    val issued = make(arr,value)
+    holder.action = issued
+    val selected = holder.action
+    return selected(i)
+}
+
+public fun run(): Pair<Nat,Pair<Nat,Nat>> #nothrow {
+    val arr = makeMutableArray<Nat>(3,11)
+    val other = makeMutableArray<Nat>(3,41)
+    val holder = SlotHolder(make(other,17))
+    val i: Index<3> = Index(1,True.intro)
+    val j: Index<3> = Index(2,True.intro)
+    val result = installAndCall(holder,arr,i,29)
+    return Pair(result,Pair(arr.getIndexed(j),other.getIndexed(i)))
+}

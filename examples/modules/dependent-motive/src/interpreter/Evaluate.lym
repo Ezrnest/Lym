@@ -1,0 +1,46 @@
+package interpreter
+
+import language.*
+
+public fun eval(tag: Tag, expression: Expr<tag>): Value<tag> #total #transparent =
+    when (expression) motive (index, _) { Value<index> } {
+        case Expr.number(value) => value
+        case Expr.flag(value) => value
+    }
+
+public fun evalFlag(expression: Expr<Tag.flag>): Bool #total #transparent =
+    when (expression) motive (index, _) { Value<index> } {
+        case Expr.flag(value) => value
+    }
+
+public fun observeFlag(expression: Expr<Tag.flag>): Observation<Tag.flag, expression> #total #transparent =
+    when (expression) motive (index, item) { Observation<index, item> } {
+        case Expr.flag(value) => Observation.flag(value)
+    }
+
+public fun observe(tag: Tag, expression: Expr<tag>): Observation<tag, expression> #total #transparent =
+    when (expression) motive (index, item) { Observation<index, item> } {
+        case Expr.number(value) => Observation.number(value)
+        case Expr.flag(value) => Observation.flag(value)
+    }
+
+public fun evalInferred(tag: Tag, expression: Expr<tag>): Value<tag> #total = when (expression) {
+    case Expr.number(value) => value
+    case Expr.flag(value) => value
+}
+
+public fun observeInferred(tag: Tag, expression: Expr<tag>): Observation<tag, expression> #total = when (expression) {
+    case Expr.number(value) => Observation.number(value)
+    case Expr.flag(value) => Observation.flag(value)
+}
+
+public fun nestedInferred(flag: Bool, tag: Tag, expression: Expr<tag>): Value<tag> #total {
+    val result = when (flag) {
+        case true => when (expression) motive (index, _) { Value<index> } {
+            case Expr.number(value) => value
+            case Expr.flag(value) => value
+        }
+        case false => evalInferred(tag, expression)
+    }
+    result
+}

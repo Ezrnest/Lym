@@ -1,0 +1,13 @@
+package wrongfieldhandle
+
+import fieldgenerator.*
+import lym.core.Unit
+import lym.program.semantics.Heap
+import lym.program.semantics.Ref
+import lym.program.semantics.RefAt
+
+// Reissuing the same code with the same captured receiver yields a different instance.
+private theorem readsNewInstance(before: Table,b: Heap.{0}<Unit>,r: Ref<Unit,Whole>,pos: RefAt<Unit,Whole,b.world,r>):
+    observations(before,b,r,pos,issued(afterIssue(before,r),r)) by proof {
+    @exact(countKeepsIssuedAction(before,b,r,pos))
+}

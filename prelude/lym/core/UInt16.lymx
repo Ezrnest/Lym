@@ -1,0 +1,129 @@
+package lym.core
+
+import lym.logic.*
+import lym.math.int.*
+import lym.math.nat.*
+import lym.math.nat.compare.*
+import lym.math.nat.divrem.*
+import lym.math.nat.order.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public inductive class UInt16: Type {
+    private case packed(value: Nat, fits: natLeBool(value, 65535) == true): UInt16
+}
+
+public fun uint16ToNat(value: UInt16): Nat #transparent = when (value) {
+    case UInt16.packed(magnitude, _) => magnitude
+}
+
+public theorem uint16InRange(value: UInt16): natLeBool(uint16ToNat(value), 65535) == true by proof {
+    when (value) { case UInt16.packed(_, fits) => @exact(fits) }
+}
+
+public fun uint16Wrap(value: Int): Nat #transparent = wordUnsignedWrap(value, 65535)
+
+public fun uint16FromIntWrapping(value: Int): UInt16 #transparent =
+    UInt16.packed(uint16Wrap(value), wordUnsignedWrapFits(value, 65535))
+
+public theorem uint16WrappingValue(value: Int): uint16ToNat(uint16FromIntWrapping(value)) == uint16Wrap(value) by proof {
+    @exact(refl)
+}
+
+public theorem uint16PreservesValue(value: Nat, fits: natLeBool(value, 65535) == true):
+    uint16ToNat(uint16FromIntWrapping(Int.NonNeg(value))) == value by proof {
+    @exact(wordUnsignedWrapPreserves(value, 65535, fits))
+}
+
+public operator("+", infixl) fun uint16Add(left: UInt16, right: UInt16): UInt16 #transparent =
+    uint16FromIntWrapping(Int.NonNeg(plus(uint16ToNat(left), uint16ToNat(right))))
+
+public operator("-", infixl) fun uint16Subtract(left: UInt16, right: UInt16): UInt16 #transparent =
+    uint16FromIntWrapping(intFromDifference(uint16ToNat(left), uint16ToNat(right)))
+
+public operator("*", infixl) fun uint16Multiply(left: UInt16, right: UInt16): UInt16 #transparent =
+    uint16FromIntWrapping(Int.NonNeg(times(uint16ToNat(left), uint16ToNat(right))))
+
+public operator("-", prefix) fun uint16Negate(value: UInt16): UInt16 =
+    uint16FromIntWrapping(intFromDifference(0, uint16ToNat(value)))
+
+public operator("<", infix) fun uint16Less(left: UInt16, right: UInt16): Bool #transparent =
+    natLeBool(Succ(uint16ToNat(left)), uint16ToNat(right))
+
+public operator("<=", infix) fun uint16LessEqual(left: UInt16, right: UInt16): Bool =
+    natLeBool(uint16ToNat(left), uint16ToNat(right))
+
+public operator(">", infix) fun uint16Greater(left: UInt16, right: UInt16): Bool = uint16Less(right, left)
+public operator(">=", infix) fun uint16GreaterEqual(left: UInt16, right: UInt16): Bool = uint16LessEqual(right, left)
+
+public operator("==", infix) fun uint16Equal(left: UInt16, right: UInt16): Bool #transparent =
+    natEqual(uint16ToNat(left), uint16ToNat(right))
+
+private theorem uint16PackedEqual(a: Nat, b: Nat, same: a == b):
+    (aFits: natLeBool(a, 65535) == true) -> (bFits: natLeBool(b, 65535) == true) ->
+        UInt16.packed(a, aFits) == UInt16.packed(b, bFits) by proof {
+    when (same) {
+        case Eq.refl(value) => {
+            @intro(aFits) @intro(bFits)
+            @exact(congrArg({ fits: natLeBool(value, 65535) == true -> UInt16.packed(value, fits) },
+                aFits, bFits, proofIrrelevance(aFits, bFits)))
+        }
+    }
+}
+
+public theorem uint16EqualSound(left: UInt16, right: UInt16): uint16Equal(left, right) == true -> left == right by proof {
+    when (left) {
+        case UInt16.packed(a, aFits) => when (right) {
+            case UInt16.packed(b, bFits) => {
+                @intro(same)
+                @exact(uint16PackedEqual(a, b, natEqualSound(a, b, same), aFits, bFits))
+            }
+        }
+    }
+}
+
+public fun uint16DivRem(dividend: UInt16, divisor: UInt16): Pair<UInt16, UInt16> #transparent
+    #requires (nonzero) { Not<uint16ToNat(divisor) == Zero> }
+= {
+    val parts = natDivRemValues(uint16ToNat(dividend), uint16ToNat(divisor))
+    Pair<UInt16, UInt16>(uint16FromIntWrapping(Int.NonNeg(Pair.first(parts))),
+                           uint16FromIntWrapping(Int.NonNeg(Pair.second(parts))))
+}
+
+public theorem uint16AddWraps(left: UInt16, right: UInt16):
+    uint16ToNat(uint16Add(left, right)) == uint16Wrap(Int.NonNeg(plus(uint16ToNat(left), uint16ToNat(right)))) by proof { @exact(refl) }
+
+public theorem uint16AddExact(left: UInt16, right: UInt16, fits: natLeBool(plus(uint16ToNat(left), uint16ToNat(right)), 65535) == true):
+    uint16ToNat(uint16Add(left, right)) == plus(uint16ToNat(left), uint16ToNat(right)) by proof {
+    @exact(uint16PreservesValue(plus(uint16ToNat(left), uint16ToNat(right)), fits))
+}
+
+public theorem uint16SubtractWraps(left: UInt16, right: UInt16):
+    uint16ToNat(uint16Subtract(left, right)) == uint16Wrap(intFromDifference(uint16ToNat(left), uint16ToNat(right))) by proof { @exact(refl) }
+
+public theorem uint16SubtractExact(left: UInt16, right: UInt16, exact: Nat,
+    nonnegative: intFromDifference(uint16ToNat(left), uint16ToNat(right)) == Int.NonNeg(exact), fits: natLeBool(exact, 65535) == true):
+    uint16ToNat(uint16Subtract(left, right)) == exact by proof {
+    @rewrite(uint16SubtractWraps(left, right))
+    @rewrite(nonnegative)
+    @exact(uint16PreservesValue(exact, fits))
+}
+
+public theorem uint16MultiplyWraps(left: UInt16, right: UInt16):
+    uint16ToNat(uint16Multiply(left, right)) == uint16Wrap(Int.NonNeg(times(uint16ToNat(left), uint16ToNat(right)))) by proof { @exact(refl) }
+
+public theorem uint16MultiplyExact(left: UInt16, right: UInt16, fits: natLeBool(times(uint16ToNat(left), uint16ToNat(right)), 65535) == true):
+    uint16ToNat(uint16Multiply(left, right)) == times(uint16ToNat(left), uint16ToNat(right)) by proof {
+    @exact(uint16PreservesValue(times(uint16ToNat(left), uint16ToNat(right)), fits))
+}
+
+public theorem uint16NegateWraps(value: UInt16):
+    uint16ToNat(uint16Negate(value)) == uint16Wrap(intFromDifference(0, uint16ToNat(value))) by proof { @exact(refl) }
+
+public theorem uint16NegateExact(value: UInt16, exact: Nat,
+    nonnegative: intFromDifference(0, uint16ToNat(value)) == Int.NonNeg(exact), fits: natLeBool(exact, 65535) == true):
+    uint16ToNat(uint16Negate(value)) == exact by proof {
+    @rewrite(uint16NegateWraps(value))
+    @rewrite(nonnegative)
+    @exact(uint16PreservesValue(exact, fits))
+}

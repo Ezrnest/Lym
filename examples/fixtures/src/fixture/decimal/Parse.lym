@@ -1,0 +1,43 @@
+package fixture.decimal
+
+import lym.core.*
+import lym.collections.*
+import lym.math.int.*
+import lym.math.nat.*
+import lym.math.nat.order.natLeBool
+import lym.program.iteration.*
+import lym.text.*
+import lym.core.Nat.Zero
+
+public inductive class ParseFailure: Type {
+    case empty: ParseFailure
+    case invalidDigit(position: Nat, character: Char): ParseFailure
+}
+
+private fun parseDigits(input: String, start: Size): Result<Nat, ParseFailure> #total #transparent {
+    if (start >= input.length) { return Result.err<Nat, ParseFailure>(ParseFailure.empty) }
+    var number: Nat = Zero
+    for (index in SizeRange(start, input.length)) {
+        val character = input[index]
+        val code = character.code()
+        if (natLeBool(48, code) && natLeBool(code, 57)) {
+            number = plus(times(number, 10), minus(code, 48))
+        } else {
+            return Result.err<Nat, ParseFailure>(ParseFailure.invalidDigit(index.toNat, character))
+        }
+    }
+    return Result.ok<Nat, ParseFailure>(number)
+}
+
+public fun parseNatural(input: String): Result<Nat, ParseFailure> #total #transparent = parseDigits(input, 0)
+
+public fun parseSigned(input: String): Result<Int, ParseFailure> #total #transparent = when (input.getOrNone(0)) {
+    case Option.none => Result.err<Int, ParseFailure>(ParseFailure.empty)
+    case Option.some(sign) => {
+        if (charEqual(sign, '-')) {
+            return parseDigits(input, 1).map { number -> intNeg(natToInt(number)) }
+        }
+        if (charEqual(sign, '+')) { return parseDigits(input, 1).map(natToInt) }
+        return parseNatural(input).map(natToInt)
+    }
+}

@@ -1,0 +1,115 @@
+package lym.program.heap
+
+import lym.collections.listSize
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.compare.natPredecessor
+import lym.math.nat.order.*
+
+universe u
+
+private ghost fun <D: Type u> priorWorld(world: List<D>): List<D> = when (world) {
+    case List.nil => List.nil<D>
+    case List.cons(_, previous) => previous
+}
+
+private theorem locationBelowLast<D: Type u, world: List<D>, number: Nat, entry: D>(
+    at: Location<D, world, number, entry>):
+    natLe(Nat.Succ(number), listSize(priorWorld(world))) ->
+    Exists<Location<D, priorWorld(world), number, entry>, { _: Location<D, priorWorld(world), number, entry> -> True }>
+by proof {
+    @induct(at) {
+        case Location.last(previous, value) => {
+            @intro(tooEarly)
+            @exact(falseElim<Exists<Location<D, previous, listSize(previous), value>,
+                { _: Location<D, previous, listSize(previous), value> -> True }>>(
+                    natLeSuccIrreflexive(listSize(previous))(tooEarly)))
+        }
+        case Location.earlier(previous, earlier, entry, added, located) => {
+            @intro(bound)
+            @exact(Exists<Location<D, previous, earlier, entry>, { _: Location<D, previous, earlier, entry> -> True }>(
+                located, True.intro))
+        }
+    }
+}
+
+private theorem separateIfReadNumberEarlier<D: Type u, world: List<D>, writeNumber: Nat, writeEntry: D>(
+    writer: Location<D, world, writeNumber, writeEntry>):
+    (readNumber: Nat) -> (readEntry: D) -> (reader: Location<D, world, readNumber, readEntry>) ->
+    natLe(Nat.Succ(readNumber), writeNumber) ->
+    SeparateStoreLocations<D, world, readNumber, readEntry, writeNumber, writeEntry, reader, writer>
+by proof {
+    @induct(writer) {
+        case Location.last(previous, added) => {
+            @intro(readNumber) @intro(readEntry) @intro(reader) @intro(before)
+            @destruct(locationBelowLast<D, List.cons<D>(added, previous), readNumber, readEntry>(reader)(before), Exists(inner, _))
+            @exact(subst({ current: Location<D, List.cons<D>(added, previous), readNumber, readEntry> ->
+                    SeparateStoreLocations<D, List.cons<D>(added, previous), readNumber, readEntry, listSize(previous), added,
+                        current, Location.last<D, previous>(added)> },
+                extendLocation(inner, added), reader, storeLocationUnique(extendLocation(inner, added), reader),
+                SeparateStoreLocations.readEarlier<D, previous, readNumber, readEntry>(added, inner)))
+        }
+        case Location.earlier(previous, writeNumber, writeEntry, added, innerWriter) with ih => {
+            @intro(readNumber) @intro(readEntry) @intro(reader) @intro(before)
+            @destruct(locationBelowLast<D, List.cons<D>(added, previous), readNumber, readEntry>(reader)(
+                natLeTransitive(Nat.Succ(readNumber))(writeNumber, listSize(previous), before,
+                    natLeOfSucc(writeNumber)(listSize(previous), storeLocationNumberInBounds(innerWriter)))), Exists(inner, _))
+            @exact(subst({ current: Location<D, List.cons<D>(added, previous), readNumber, readEntry> ->
+                    SeparateStoreLocations<D, List.cons<D>(added, previous), readNumber, readEntry, writeNumber, writeEntry,
+                        current, extendLocation(innerWriter, added)> },
+                extendLocation(inner, added), reader, storeLocationUnique(extendLocation(inner, added), reader),
+                SeparateStoreLocations.bothEarlier<D, previous, readNumber, readEntry, writeNumber, writeEntry, inner, innerWriter>(
+                    added, ih(readNumber, readEntry, inner, before))))
+        }
+    }
+}
+
+private theorem separateStoreLocationsSymmetric<D: Type u, world: List<D>, readNumber: Nat, readEntry: D,
+    writeNumber: Nat, writeEntry: D, reader: Location<D, world, readNumber, readEntry>, writer: Location<D, world, writeNumber, writeEntry>>(
+    separation: SeparateStoreLocations<D, world, readNumber, readEntry, writeNumber, writeEntry, reader, writer>):
+    SeparateStoreLocations<D, world, writeNumber, writeEntry, readNumber, readEntry, writer, reader>
+by proof {
+    @induct(separation) {
+        case SeparateStoreLocations.readEarlier(previous, number, entry, added, inner) =>
+            @exact(SeparateStoreLocations.writeEarlier<D, previous, number, entry>(added, inner))
+        case SeparateStoreLocations.writeEarlier(previous, number, entry, added, inner) =>
+            @exact(SeparateStoreLocations.readEarlier<D, previous, number, entry>(added, inner))
+        case SeparateStoreLocations.bothEarlier(previous, r, rEntry, w, wEntry, rAt, wAt, added, _) with ih =>
+            @exact(SeparateStoreLocations.bothEarlier<D, previous, w, wEntry, r, rEntry, wAt, rAt>(added, ih))
+    }
+}
+
+private theorem separateStoreLocationsFromOrder<D: Type u, world: List<D>, readNumber: Nat, readEntry: D,
+    writeNumber: Nat, writeEntry: D>(
+    reader: Location<D, world, readNumber, readEntry>, writer: Location<D, world, writeNumber, writeEntry>,
+    different: Not<readNumber == writeNumber>, branch: Bool):
+    natLeBool(readNumber, writeNumber) == branch ->
+    SeparateStoreLocations<D, world, readNumber, readEntry, writeNumber, writeEntry, reader, writer>
+by proof {
+    when (branch) {
+        case true => {
+            @intro(compared)
+            @exact(separateIfReadNumberEarlier<D, world, writeNumber, writeEntry>(writer)(readNumber, readEntry, reader,
+                natLeBeforeSuccessor(Nat.Succ(readNumber))(writeNumber,
+                    leSuccMono(readNumber, writeNumber, natLeBoolTrue(readNumber)(writeNumber, compared)),
+                    { same: Nat.Succ(readNumber) == Nat.Succ(writeNumber) ->
+                        different(congrArg(natPredecessor, Nat.Succ(readNumber), Nat.Succ(writeNumber), same)) })))
+        }
+        case false => {
+            @intro(compared)
+            @exact(separateStoreLocationsSymmetric<D, world, writeNumber, writeEntry, readNumber, readEntry, writer, reader>(
+                separateIfReadNumberEarlier<D, world, readNumber, readEntry>(reader)(writeNumber, writeEntry, writer,
+                    natLeBoolFalseLt(readNumber)(writeNumber, compared))))
+        }
+    }
+}
+
+public theorem separateStoreLocationsWithDifferentNumbers<D: Type u, world: List<D>, readNumber: Nat, readEntry: D,
+    writeNumber: Nat, writeEntry: D>(
+    reader: Location<D, world, readNumber, readEntry>, writer: Location<D, world, writeNumber, writeEntry>,
+    different: Not<readNumber == writeNumber>):
+    SeparateStoreLocations<D, world, readNumber, readEntry, writeNumber, writeEntry, reader, writer>
+by proof {
+    @exact(separateStoreLocationsFromOrder<D, world, readNumber, readEntry, writeNumber, writeEntry>(
+        reader, writer, different, natLeBool(readNumber, writeNumber))(eqRefl(natLeBool(readNumber, writeNumber))))
+}

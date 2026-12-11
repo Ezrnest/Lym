@@ -1,0 +1,21 @@
+package foldsteps
+
+import lym.core.*
+import lym.math.nat.plus
+import lym.collections.SizeRange
+import lym.program.iteration.*
+
+public class Log(var sum: Nat)
+public class Stop(): Exception("stopped")
+
+fun append(log: Log,issue: Stop,item: Nat,stop: Bool): Unit #terminating #throws Stop {
+    log.sum = plus(log.sum,item)
+    if (stop) { throw issue }
+}
+
+public fun visit(lo: Size, hi: Size, log: Log, issue: Stop, stopBefore: Bool, stopOnItem: Bool): Nat #terminating #throws Stop {
+    log.sum = 10
+    if (stopBefore) { throw issue }
+    for (i in SizeRange(lo,hi)) { append(log,issue,i.toNat,stopOnItem) }
+    return log.sum
+}

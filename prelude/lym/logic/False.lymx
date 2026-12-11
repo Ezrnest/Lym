@@ -1,0 +1,16 @@
+package lym.logic
+
+import lym.core.False
+
+universe u
+
+public type Not(P: Prop) = P -> False
+
+public fun <A: Sort u> falseElim(absurd: False): A #transparent by proof {
+    when (absurd) {
+    }
+}
+
+public theorem notElim(P: Prop, positive: P, negative: Not<P>): False by proof {
+    @exact(negative(positive))
+}

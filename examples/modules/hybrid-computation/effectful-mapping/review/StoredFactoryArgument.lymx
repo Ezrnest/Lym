@@ -1,0 +1,65 @@
+package effectscan.evidence
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.linking.*
+import lym.program.semantics.*
+import lym.program.semantics.callable.*
+
+universe h,u
+
+// The incoming value was actually returned by this factory in this machine.
+public type FactoryArgument(E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h,
+    factory: Computation.{h}<Unit,E,F>,allowed: CallbackLivePolicy<E,K,image>,f: F,at: CallbackLiveState<E,K,image>) =
+    Exists<CallbackLiveState<E,K,image>,{ before: CallbackLiveState<E,K,image> ->
+        Exists<CallbackLiveState<E,K,image>,{ issued: CallbackLiveState<E,K,image> ->
+            And<Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),F,factory,before,f,issued>,
+                RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,at.table>> }> }>
+
+public theorem receiveArgument<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>(
+    factory: Computation.{h}<Unit,E,F>,allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: F,issued: CallbackLiveState<E,K,image>,
+    returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),F,factory,before,f,issued>):
+    FactoryArgument<E,K,image,sites,F,factory,allowed,f,issued> by proof {
+    @exact(Exists(before,Exists(issued,And(returned,RegistryGrowth.same<Unit,K,linkedSpec<Unit,E,K>(image)>(issued.table)))))
+}
+
+public theorem retainedArgument<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>(
+    factory: Computation.{h}<Unit,E,F>,allowed: CallbackLivePolicy<E,K,image>,f: F,first: CallbackLiveState<E,K,image>,next: CallbackLiveState<E,K,image>,
+    known: FactoryArgument<E,K,image,sites,F,factory,allowed,f,first>,
+    growth: RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),first.table,next.table>):
+    FactoryArgument<E,K,image,sites,F,factory,allowed,f,next> by proof {
+    @destruct(known,Exists(before,history)) @destruct(history,Exists(issued,both)) @destruct(both,And(returned,prior))
+    @exact(Exists(before,Exists(issued,And(returned,concatenateGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,first.table,next.table>(prior,growth)))))
+}
+
+public theorem readArgument<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>(
+    factory: Computation.{h}<Unit,E,F>,allowed: CallbackLivePolicy<E,K,image>,f: F,at: CallbackLiveState<E,K,image>,receiver: Nat,key: ObjectFieldKey,
+    known: FactoryArgument<E,K,image,sites,F,factory,allowed,f,at>,
+    contains: nominalFieldHolds(at.heap,receiver,nominalFieldView<F>(key),key,f),reply: F,after: Heap.{h}<Unit>,
+    read: HeapStep<Unit,F,HeapOp.readField<Unit,F>(receiver,key),at.heap,reply,after>):
+    FactoryArgument<E,K,image,sites,F,factory,allowed,reply,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(at.table,after)> by proof {
+    @exact({
+        val same = knownNominalFieldRead<Unit,F,at.heap,receiver,key>(f,reply,after,contains,read)
+        when (same) { case And(equal,_) => transport({ v: F -> FactoryArgument<E,K,image,sites,F,factory,allowed,v,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(at.table,after)> },
+            f,reply,eqSym(reply,f,equal),retainedArgument<E,K,image,sites,F>(factory,allowed,f,at,
+                LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(at.table,after),known,RegistryGrowth.same<Unit,K,linkedSpec<Unit,E,K>(image)>(at.table))) }
+    })
+}
+
+public theorem argumentScope<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>>(
+    factory: Computation.{max(h,u)}<Unit,E,FieldScopedClosure.{u}<A,B,E,R,W,policy>>,allowed: CallbackLivePolicy<E,K,image>,
+    f: FieldScopedClosure.{u}<A,B,E,R,W,policy>,at: CallbackLiveState<E,K,image>,
+    law: observesResult<E,K,image,sites,FieldScopedClosure.{u}<A,B,E,R,W,policy>>(factory,fieldScopeProperty.{h,u}<E,A,B,R,W,policy,K,image,sites>()),
+    known: FactoryArgument<E,K,image,sites,FieldScopedClosure.{u}<A,B,E,R,W,policy>,factory,allowed,f,at>):
+    fieldScopeProperty.{h,u}<E,A,B,R,W,policy,K,image,sites>()(allowed,f,at) by proof {
+    @destruct(known,Exists(before,history)) @destruct(history,Exists(issued,both)) @destruct(both,And(returned,prior))
+    @exact({
+        val checked = law(allowed,before,f,issued,returned)
+        val spec = linkedSpec<Unit,E,K>(image)
+        when (checked) { case And(access,completion) => And({ x,later,growth -> access(x,later,concatenateGrowth<Unit,K,spec,issued.table,at.table,later.table>(prior,growth)) },
+            { x,later,growth -> completion(x,later,concatenateGrowth<Unit,K,spec,issued.table,at.table,later.table>(prior,growth)) }) }
+    })
+}

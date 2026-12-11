@@ -1,0 +1,60 @@
+package lym.program.heap
+
+import lym.collections.optionSomeInjective
+import lym.core.*
+
+universe u
+
+private fun <D: Type u, world: List<D>, number: Nat>
+    locatedEntryPath(left: Located<D, world, number>, right: Located<D, world, number>, same: left == right):
+    left.first == right.first = congrArg({ item: Located<D, world, number> -> item.first }, left, right, same)
+
+private theorem locatedSecondEqual<D: Type u, world: List<D>, number: Nat>(
+    left: Located<D, world, number>, right: Located<D, world, number>, same: left == right):
+    transport({ entry: D -> Location<D, world, number, entry> }, left.first, right.first,
+        locatedEntryPath(left, right, same), left.second) == right.second
+by proof {
+    when (same) { case Eq.refl(_) => @exact(refl) }
+}
+
+private fun <D: Type u, world: List<D>, number: Nat, entry: D>
+    packStoreLocation(location: Location<D, world, number, entry>): Located<D, world, number> =
+    Sigma.intro<D, { candidate: D -> Location<D, world, number, candidate> }>(entry, location)
+
+private theorem transportSameStoreLocation<D: Type u, world: List<D>, number: Nat, entry: D>(
+    location: Location<D, world, number, entry>, path: entry == entry):
+    transport({ value: D -> Location<D, world, number, value> }, entry, entry, path, location) == location by proof {
+    @exact(refl)
+}
+
+private theorem fixedStoreLocationPath<D: Type u, world: List<D>, number: Nat, entry: D>(
+    left: Location<D, world, number, entry>, right: Location<D, world, number, entry>,
+    same: packStoreLocation(left) == packStoreLocation(right)): left == right by proof {
+    @exact(eqTrans(left,
+        transport({ value: D -> Location<D, world, number, value> }, entry, entry,
+            locatedEntryPath(packStoreLocation(left), packStoreLocation(right), same), left), right,
+        eqSym(transport({ value: D -> Location<D, world, number, value> }, entry, entry,
+            locatedEntryPath(packStoreLocation(left), packStoreLocation(right), same), left), left,
+            transportSameStoreLocation(left, locatedEntryPath(packStoreLocation(left), packStoreLocation(right), same))),
+        locatedSecondEqual<D, world, number>(packStoreLocation(left), packStoreLocation(right), same)))
+}
+
+private theorem locateReturnsPackage<D: Type u, world: List<D>, number: Nat>(found: Located<D, world, number>):
+    lookupLocation(world, number) == Option.some<Located<D, world, number>>(found) by proof {
+    when (found) { case Sigma.intro(_, location) => @exact(lookupLocationFinds(location)) }
+}
+
+public theorem storeLocatedUnique<D: Type u, world: List<D>, number: Nat>(left: Located<D, world, number>, right: Located<D, world, number>):
+    left == right by proof {
+    @exact(optionSomeInjective<Located<D, world, number>>(left, right,
+        eqTrans(Option.some<Located<D, world, number>>(left), lookupLocation(world, number),
+            Option.some<Located<D, world, number>>(right), eqSym(lookupLocation(world, number),
+                Option.some<Located<D, world, number>>(left), locateReturnsPackage(left)), locateReturnsPackage(right))))
+}
+
+// Lookup returns a dependent package with the exact location witness. Equal
+// successful lookup packages determine the same witness at the fixed type.
+public theorem storeLocationUnique<D: Type u, world: List<D>, number: Nat, entry: D>(
+    left: Location<D, world, number, entry>, right: Location<D, world, number, entry>): left == right by proof {
+    @exact(fixedStoreLocationPath(left, right, storeLocatedUnique<D, world, number>(packStoreLocation(left), packStoreLocation(right))))
+}

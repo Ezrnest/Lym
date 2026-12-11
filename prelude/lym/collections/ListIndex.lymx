@@ -1,0 +1,173 @@
+package lym.collections
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.core.Nat.Zero
+
+universe u
+
+// Zero-based indexing: validity and the value at a position are separate specifications.
+public fun <A: Type u> listInBounds(xs: List<A>, index: Nat): Prop #transparent = when (xs) {
+    case List.nil => False
+    case List.cons(head, tail) => when (index) {
+        case Zero => True
+        case Succ(previous) => listInBounds<A>(tail, previous)
+    }
+}
+
+public fun <A: Type u> listAtValue(xs: List<A>, index: Nat, value: A): Prop #transparent = when (xs) {
+    case List.nil => False
+    case List.cons(head, tail) => when (index) {
+        case Zero => value == head
+        case Succ(previous) => listAtValue<A>(tail, previous, value)
+    }
+}
+
+@decisionFor(listInBounds)
+public fun <A: Type u> listIndexDecision(xs: List<A>, index: Nat): Decidable<listInBounds(xs, index)> #transparent = when (xs) {
+    case List.nil => decidableFalse()
+    case List.cons(head, tail) => when (index) {
+        case Zero => decidableTrue()
+        case Succ(previous) => listIndexDecision<A>(tail, previous)
+    }
+}
+
+public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
+    case List.nil => falseElim<A>(valid)
+    case List.cons(head, tail) => when (index) {
+        case Zero => head
+        case Succ(previous) => listGet<A>(tail, previous, valid)
+    }
+}
+
+private fun <A: Type u> lookupAt(xs: List<A>, index: Nat): Option<A> #transparent = when (xs) {
+    case List.nil => Option.none<A>
+    case List.cons(head, tail) => when (index) {
+        case Zero => Option.some<A>(head)
+        case Succ(previous) => lookupAt(tail, previous)
+    }
+}
+
+public fun <A: Type u> List<A>.getOrNone(index: Size): Option<A> #transparent = lookupAt(this, index.toNat)
+
+public fun <A: Type u> listLookupAt(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
+
+public val <A: Type u> List<A>.indices: SizeRange #transparent = SizeRange(0, this.size)
+
+public theorem listAtBounds<A: Type u>(xs: List<A>):
+    (index: Nat) -> (value: A) -> listAtValue(xs, index, value) -> listInBounds(xs, index) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(value) @intro(impossible) when (impossible) {} }
+        case List.cons(head, tail) with ih => {
+            @intro(index) when (index) {
+                case Zero => { @intro(value) @intro(same) @exact(True.intro) }
+                case Succ(previous) => { @intro(value) @intro(at) @exact(ih(previous, value, at)) }
+            }
+        }
+    }
+}
+
+public theorem listAtUnique<A: Type u>(xs: List<A>):
+    (index: Nat) -> (left: A) -> (right: A) -> listAtValue(xs, index, left) -> listAtValue(xs, index, right) -> left == right by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(left) @intro(right) @intro(impossible) when (impossible) {} }
+        case List.cons(head, tail) with ih => {
+            @intro(index) when (index) {
+                case Zero => {
+                    @intro(left) @intro(right) @intro(leftAt) @intro(rightAt)
+                    @exact(eqTrans(left, head, right, leftAt, eqSym(right, head, rightAt)))
+                }
+                case Succ(previous) => { @intro(left) @intro(right) @intro(leftAt) @intro(rightAt) @exact(ih(previous, left, right, leftAt, rightAt)) }
+            }
+        }
+    }
+}
+
+public theorem listGetAt<A: Type u>(xs: List<A>):
+    (index: Nat) -> (valid: listInBounds(xs, index)) -> listAtValue(xs, index, listGet(xs, index, valid)) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(impossible) when (impossible) {} }
+        case List.cons(head, tail) with ih => {
+            @intro(index) when (index) {
+                case Zero => { @intro(valid) @exact(refl) }
+                case Succ(previous) => { @intro(valid) @exact(ih(previous, valid)) }
+            }
+        }
+    }
+}
+
+public theorem listGetOrNoneValid<A: Type u>(xs: List<A>):
+    (index: Nat) -> (valid: listInBounds(xs, index)) ->
+        List.getOrNone(xs, Size(index)) == Option.some<A>(listGet(xs, index, valid)) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(impossible) when (impossible) {} }
+        case List.cons(head, tail) with ih => {
+            @intro(index) when (index) {
+                case Zero => { @intro(valid) @exact(refl) }
+                case Succ(previous) => { @intro(valid) @exact(ih(previous, valid)) }
+            }
+        }
+    }
+}
+
+public theorem listGetOrNoneInvalid<A: Type u>(xs: List<A>):
+    (index: Nat) -> Not<listInBounds(xs, index)> -> List.getOrNone(xs, Size(index)) == Option.none<A> by proof {
+    @induct(xs) {
+        case List.nil => { @intro(index) @intro(invalid) @exact(refl) }
+        case List.cons(head, tail) with ih => {
+            @intro(index) when (index) {
+                case Zero => {
+                    @intro(invalid)
+                    @have(impossible, False) { @exact(invalid(True.intro)) }
+                    when (impossible) {}
+                }
+                case Succ(previous) => { @intro(invalid) @exact(ih(previous, invalid)) }
+            }
+        }
+    }
+}
+
+public theorem listGetOrNoneNoneIff<A: Type u>(xs: List<A>, index: Nat):
+    Iff<List.getOrNone(xs, Size(index)) == Option.none<A>, Not<listInBounds(xs, index)>> by proof {
+    @have(forward, List.getOrNone(xs, Size(index)) == Option.none<A> -> Not<listInBounds(xs, index)>) {
+        @intro(none) @intro(valid)
+        @have(impossible, Option.some<A>(listGet(xs, index, valid)) == Option.none<A>) {
+            @exact(eqTrans(Option.some<A>(listGet(xs, index, valid)), List.getOrNone(xs, Size(index)), Option.none<A>,
+                eqSym(List.getOrNone(xs, Size(index)), Option.some<A>(listGet(xs, index, valid)), listGetOrNoneValid(xs, index, valid)), none))
+        }
+        when (impossible) {}
+    }
+    @exact(And(forward, { invalid: Not<listInBounds(xs, index)> -> listGetOrNoneInvalid(xs, index, invalid) }))
+}
+
+public theorem listGetOrNoneSomeIff<A: Type u>(xs: List<A>, index: Nat, value: A):
+    Iff<List.getOrNone(xs, Size(index)) == Option.some<A>(value), listAtValue(xs, index, value)> by proof {
+    @have(forward, List.getOrNone(xs, Size(index)) == Option.some<A>(value) -> listAtValue(xs, index, value)) {
+        @intro(found)
+        when (listIndexDecision(xs, index)) {
+            case Decidable.isTrue(valid) => {
+                @have(same, listGet(xs, index, valid) == value) {
+                    @exact(optionSomeInjective(listGet(xs, index, valid), value,
+                        eqTrans(Option.some<A>(listGet(xs, index, valid)), List.getOrNone(xs, Size(index)), Option.some<A>(value),
+                            eqSym(List.getOrNone(xs, Size(index)), Option.some<A>(listGet(xs, index, valid)), listGetOrNoneValid(xs, index, valid)), found)))
+                }
+                @rewriteBack(same) @exact(listGetAt(xs, index, valid))
+            }
+            case Decidable.isFalse(invalid) => {
+                @have(impossible, Option.none<A> == Option.some<A>(value)) {
+                    @exact(eqTrans(Option.none<A>, List.getOrNone(xs, Size(index)), Option.some<A>(value),
+                        eqSym(List.getOrNone(xs, Size(index)), Option.none<A>, listGetOrNoneInvalid(xs, index, invalid)), found))
+                }
+                when (impossible) {}
+            }
+        }
+    }
+    @have(backward, listAtValue(xs, index, value) -> List.getOrNone(xs, Size(index)) == Option.some<A>(value)) {
+        @intro(at)
+        @have(valid, listInBounds(xs, index)) { @exact(listAtBounds(xs, index, value, at)) }
+        @have(same, listGet(xs, index, valid) == value) { @exact(listAtUnique(xs, index, listGet(xs, index, valid), value, listGetAt(xs, index, valid), at)) }
+        @rewriteBack(same) @exact(listGetOrNoneValid(xs, index, valid))
+    }
+    @exact(And(forward, backward))
+}

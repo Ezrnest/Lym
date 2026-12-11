@@ -1,0 +1,11 @@
+package stalepeer
+
+import lym.core.Unit
+import lym.program.semantics.Heap
+import recursion.actualPeerReply
+import recursion.claimsPeerReply
+
+// The incoming registry already owns zero. Publication must start at one.
+private theorem stalePeerHandle(hp: Heap.{0}<Unit>): claimsPeerReply(hp,19,0,19) by proof {
+    @exact(actualPeerReply(hp,19))
+}

@@ -1,0 +1,121 @@
+package exceptionexit
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.andRight
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.semantics.*
+
+public inductive class Recoverable(instance: Ref<Unit,Nat>): Type
+public inductive class Unhandled(instance: Ref<Unit,Nat>): Type
+public type Carrier = Result<Recoverable,Unhandled>
+
+public ghost fun table(): List<PublishedCode.{0}<Unit,Carrier>> #transparent = []
+public type State = EntryState<Unit,Carrier,table()>
+private type Key = CodeKey<Unit,Carrier,table()>
+private ghost fun spec(key: Key): CodeSpec.{0} #transparent = tableShape<Unit,Carrier>(table(),key)
+private ghost fun machine(): Machine<Unit,Key,spec,Carrier,State> #transparent = entryMachine(table())
+private type Action = Computation<Unit,Carrier,Nat>
+
+private fun payload(selected: Ref<Unit,Nat>,escapes: Bool): Carrier #transparent =
+    if (escapes) Result.err<Recoverable,Unhandled>(Unhandled(selected))
+    else Result.ok<Recoverable,Unhandled>(Recoverable(selected))
+
+private fun guarded(selected: Ref<Unit,Nat>,escapes: Bool): Action #transparent =
+    Computation.perform<Unit,Carrier,Unit,Nat>(HeapOp.write<Unit,Nat>(selected,29),
+        { _ -> Computation.raise<Unit,Carrier,Nat>(payload(selected,escapes)) })
+
+private fun finish(value: Nat): Action #transparent = Computation.done<Unit,Carrier,Nat>(value)
+
+private fun recover(error: Carrier): Action #transparent = when (error) {
+    case Result.ok(caught) => Computation.perform<Unit,Carrier,Nat,Nat>(HeapOp.read<Unit,Nat>(caught.instance),finish)
+    case Result.err(_) => Computation.raise<Unit,Carrier,Nat>(error)
+}
+
+public ghost fun trapped(selected: Ref<Unit,Nat>,escapes: Bool): LinkedComputation<Unit,Carrier,Nat> #transparent =
+    linkEntry(table(),Computation.handle<Unit,Carrier,Nat>(guarded(selected,escapes),recover))
+
+public ghost fun written(selected: Ref<Unit,Nat>,before: State,at: RefAt<Unit,Nat,before.heap.world,selected>): State #transparent =
+    withEntryHeap<Unit,Carrier,table()>(before,putCell(at,29))
+
+public ghost fun permitted(selected: Ref<Unit,Nat>,expected: State,error: Carrier,after: State): Prop #transparent =
+    And<error == Result.err<Recoverable,Unhandled>(Unhandled(selected)),after == expected>
+
+public ghost fun expectedExit(selected: Ref<Unit,Nat>,escapes: Bool,expected: State,exit: Exit<Carrier,Nat>,after: State): Prop #transparent =
+    when (exit) {
+        case Exit.ok(value) => And<escapes == false,And<value == 29,after == expected>>
+        case Exit.failed(error) => And<escapes == true,permitted(selected,expected,error,after)>
+    }
+
+private theorem guardRaises(selected: Ref<Unit,Nat>,escapes: Bool,before: State):
+    (at: RefAt<Unit,Nat,before.heap.world,selected>) ->
+    Throws<Unit,Key,spec,Carrier,State,machine(),Nat,guarded(selected,escapes),before,payload(selected,escapes),written(selected,before,at)> by proof {
+    when (before) {
+        case LiveState(registry,heap) => {
+            @intro(at)
+            @exact({
+                val state = LiveState<Unit,Key,spec>(registry,heap)
+                val middle = written(selected,state,at)
+                val op = HeapOp.write<Unit,Nat>(selected,29)
+                val error = payload(selected,escapes)
+                val next = { _: Unit -> Computation.raise<Unit,Carrier,Nat>(error) }
+                val edge = entryHeapEffect<Unit,Carrier,table(),Unit>(registry,heap,op,Unit.unit,middle.heap,
+                    HeapStep.write<Unit,Nat>(heap,selected,at,29))
+                Runs.perform<Unit,Key,spec,Carrier,State,machine(),Unit,Nat>(op,next,state,Unit.unit,middle,Exit.failed<Carrier,Nat>(error),middle,
+                    edge,Runs.raise<Unit,Key,spec,Carrier,State,machine(),Nat>(error,middle))
+            })
+        }
+    }
+}
+
+private theorem trapCompletes(selected: Ref<Unit,Nat>,escapes: Bool,before: State,at: RefAt<Unit,Nat,before.heap.world,selected>):
+    CompletionPost(Unit,Key,spec,Carrier,State,machine(),Nat,entryProgram(trapped(selected,escapes),before),before,
+        expectedExit(selected,escapes,written(selected,before,at))) by proof {
+    when (escapes) {
+        case false => @exact({
+            val middle = written(selected,before,at)
+            val error = payload(selected,false)
+            val value = readRef(at,middle.heap.cells)
+            val op = HeapOp.read<Unit,Nat>(selected)
+            val read = entryHeapEffect<Unit,Carrier,table(),Nat>(middle.table,middle.heap,op,value,middle.heap,
+                HeapStep.read<Unit,Nat>(middle.heap,selected,at))
+            val exit = Exit.ok<Carrier,Nat>(value)
+            val recovered = Runs.perform<Unit,Key,spec,Carrier,State,machine(),Nat,Nat>(op,finish,middle,value,middle,exit,middle,
+                read,Runs.done<Unit,Key,spec,Carrier,State,machine(),Nat>(value,middle))
+            val run = Runs.handleFailed<Unit,Key,spec,Carrier,State,machine(),Nat>(guarded(selected,false),recover,before,error,middle,
+                exit,middle,guardRaises(selected,false,before)(at),recovered)
+            val holds: expectedExit(selected,false,middle,exit,middle) =
+                And(eqRefl(false),And(readAfterWrite(at,before.heap.cells,29),eqRefl(middle)))
+            Exists(Completed<Unit,Key,spec,Carrier,State,machine(),Nat,entryProgram(trapped(selected,false),before),before>(exit,middle,run),holds)
+        })
+        case true => @exact({
+            val middle = written(selected,before,at)
+            val error = payload(selected,true)
+            val exit = Exit.failed<Carrier,Nat>(error)
+            val run = Runs.handleFailed<Unit,Key,spec,Carrier,State,machine(),Nat>(guarded(selected,true),recover,before,error,middle,
+                exit,middle,guardRaises(selected,true,before)(at),Runs.raise<Unit,Key,spec,Carrier,State,machine(),Nat>(error,middle))
+            val holds: expectedExit(selected,true,middle,exit,middle) = And(eqRefl(true),And(eqRefl(error),eqRefl(middle)))
+            Exists(Completed<Unit,Key,spec,Carrier,State,machine(),Nat,entryProgram(trapped(selected,true),before),before>(exit,middle,run),holds)
+        })
+    }
+}
+
+public theorem trappedExitPost(selected: Ref<Unit,Nat>,escapes: Bool,before: State,at: RefAt<Unit,Nat,before.heap.world,selected>):
+    ExitPost(Unit,CodeKey<Unit,Carrier,table()>,tableShape<Unit,Carrier>(table()),Carrier,State,entryMachine(table()),Nat,
+        entryProgram(trapped(selected,escapes),before),before,expectedExit(selected,escapes,written(selected,before,at))) by proof {
+    @exact(completedExitPost.{0,1}<Unit,Key,spec,Carrier,State,machine(),Nat,entryProgram(trapped(selected,escapes),before),before,
+        expectedExit(selected,escapes,written(selected,before,at))>(
+        liveAtomicUnique<Unit,Key,spec,Carrier>(tableSite<Unit,Carrier>(table()),machine().bodies,entryRegistration.{0}<Unit,Carrier,table()>),
+        trapCompletes(selected,escapes,before,at)))
+}
+
+public theorem trappedAllowedErrors(selected: Ref<Unit,Nat>,escapes: Bool,before: State,at: RefAt<Unit,Nat,before.heap.world,selected>):
+    EntryAllowedErrors<Unit,Carrier,Nat,trapped(selected,escapes),before,permitted(selected,written(selected,before,at))> by proof {
+    @exact(checkedEntryAllowedErrors<Unit,Carrier,Nat,trapped(selected,escapes),before,
+        expectedExit(selected,escapes,written(selected,before,at)),permitted(selected,written(selected,before,at))>(
+        trapCompletes(selected,escapes,before,at),{ error,after,holds ->
+            andRight(escapes == true,permitted(selected,written(selected,before,at),error,after),holds) }))
+}

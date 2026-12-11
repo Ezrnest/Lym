@@ -1,0 +1,169 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+import lym.program.semantics.callable.boundedWorker
+import lym.program.semantics.callable.workerCompletion
+import lym.program.semantics.callable.selectedBodyCompletion
+
+universe h,u
+
+public inductive class ContractedClosure<A: Type u,B: A -> Type u,E: Type,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>: Type {
+    private case issued(raw: ClosureHandle<A,B,E>): ContractedClosure<A,B,E,P,Q,D>
+}
+
+public fun <A: Type u,B: A -> Type u,E: Type,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>
+    forgetContract(f: ContractedClosure<A,B,E,P,Q,D>): ClosureHandle<A,B,E> #transparent =
+    when (f) { case ContractedClosure.issued(raw) => raw }
+
+public fun <A: Type u,B: A -> Type u,E: Type,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>
+    forgetExitConditions(f: ContractedClosure<A,B,E,P,Q,D>):
+    ContractedClosure<A,B,E,{ x: A,_: B(x) -> True },{ _: A,_: E -> True },D> #transparent =
+    ContractedClosure.issued<A,B,E,{ x: A,_: B(x) -> True },{ _: A,_: E -> True },D>(forgetContract<A,B,E,P,Q,D>(f))
+
+public theorem forgetExitConditionsKeepsHandle<A: Type u,B: A -> Type u,E: Type,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>(
+    f: ContractedClosure<A,B,E,P,Q,D>):
+    forgetContract<A,B,E,{ x: A,_: B(x) -> True },{ _: A,_: E -> True },D>(forgetExitConditions<A,B,E,P,Q,D>(f)) ==
+        forgetContract<A,B,E,P,Q,D>(f) by proof {
+    @exact(refl)
+}
+
+public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveContracted(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    law: LinkedContract.{max(h,u)}<E,A,B,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),P,Q,D>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>> #transparent =
+    Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,ContractedClosure.{u}<A,B,E,P,Q,D>>(first,
+        { f -> Computation.done.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>(ContractedClosure.issued.{u}<A,B,E,P,Q,D>(f)) })
+
+public type ContractFactory(E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>) =
+    (allowed: CallbackLivePolicy<E,K,image>) -> (before: CallbackLiveState<E,K,image>) ->
+    (f: ContractedClosure.{u}<A,B,E,P,Q,D>) -> (issued: CallbackLiveState<E,K,image>) ->
+    Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),
+        ContractedClosure.{u}<A,B,E,P,Q,D>,factory,before,f,issued> ->
+    CallReceipt<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
+        { x: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x) },P,Q,D,issued>
+
+public theorem observeContracted<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    law: LinkedContract.{max(h,u)}<E,A,B,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),P,Q,D>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    ContractFactory.{h,u}<E,A,B,P,Q,D,K,image,sites,receiveContracted.{h,u}<E,A,B,K,image,sites,code>(
+        slot,binding,env,same,P,Q,D,law,first,linked)> by proof {
+    @intro(allowed) @intro(before) @intro(f) @intro(issued) @intro(made)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = CallbackLiveState<E,K,image>
+        val m = linkedMachine(image,sites,allowed)
+        val public = ContractedClosure.{u}<A,B,E,P,Q,D>
+        val raw = ClosureHandle.{u,u}<A,B,E>
+        val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
+        val wrap = { g: raw -> ContractedClosure.issued.{u}<A,B,E,P,Q,D>(g) }
+        val property = { g: public,t: state -> CallReceipt<Unit,K,spec,E,state,m,A,B,
+            { x: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(g),x) },P,Q,D,t> }
+        val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
+        observeMappedReturn<Unit,K,spec,E,state,m,raw,public>(first,wrap,before,property,{ g,at,received -> {
+            val returned = transport({ p: Computation.{max(h,u)}<Unit,E,raw> -> Returns<Unit,K,spec,E,state,m,raw,p,before,g,at> },
+                first,actual,linked,received)
+            val chosen = sourceIssuedSelection.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,allowed,before,g,at,returned)
+            issuedContract<Unit,K,spec,E,state,m,A,B>({ x: A -> closureCall.{h,u,u}<E,A,B>(g,x) },worker,P,Q,D,at,
+                liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),chosen,law(K,image,sites,allowed))
+        } },f,issued,made)
+    })
+}
+
+// A finite request tree terminates once its actual requests can take a step.
+// The exit proof follows the returned payload, including an escaping error.
+public type FiniteWorkerContract(E: Type,A: Type h,B: A -> Type h,worker: (x: A) -> Computation<Unit,E,B(x)>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop) =
+    (x: A) -> And<boundedWorker<Unit,E,B(x)>({ T: Type h,_: HeapOp<Unit,T> -> True },worker(x)),
+        valueCondition<Unit,E,B(x)>(worker(x),P(x),Q(x))>
+
+public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveFiniteContract(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    law: FiniteWorkerContract.{max(h,u)}<E,A,B,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),P,Q>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>> #transparent =
+    Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,ContractedClosure.{u}<A,B,E,P,Q,D>>(first,
+        { f -> Computation.done.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>(ContractedClosure.issued.{u}<A,B,E,P,Q,D>(f)) })
+
+public type AdmissibleInvocation(E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: CallbackLivePolicy<E,K,image>,A: Type h,B: A -> Type h,call: (x: A) -> Computation.{h}<Unit,E,B(x)>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,issued: CallbackLiveState<E,K,image>) =
+    (x: A) -> (at: CallbackLiveState<E,K,image>) -> RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,at.table> ->
+    AtEveryPrefix<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),
+        start(call(x),at),{ c: Cursor.{h,h + 1}<Unit,E,CallbackLiveState<E,K,image>,B(x)> -> cursorEnabled(linkedMachine(image,sites,allowed),c) }> ->
+    CompletionPost(Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),call(x),at,
+        { out: Exit.{h}<E,B(x)>,_: CallbackLiveState<E,K,image> -> valueExit(P(x),Q(x),out) })
+
+public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>
+    finiteContractProperty(): ReplyProperty<E,K,image,ContractedClosure.{u}<A,B,E,P,Q,D>> #transparent =
+    { allowed,f,issued -> AdmissibleInvocation.{max(h,u)}<E,K,image,sites,allowed,A,B,
+        { x: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x) },P,Q,issued> }
+
+public theorem observeFiniteContract<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+    law: FiniteWorkerContract.{max(h,u)}<E,A,B,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),P,Q>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    observesResult<E,K,image,sites,ContractedClosure.{u}<A,B,E,P,Q,D>>(receiveFiniteContract.{h,u}<E,A,B,K,image,sites,code>(
+        slot,binding,env,same,P,Q,D,law,first,linked),finiteContractProperty.{h,u}<E,K,image,sites,A,B,P,Q,D>()) by proof {
+    @intro(allowed) @intro(before) @intro(f) @intro(issued) @intro(made)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = CallbackLiveState<E,K,image>
+        val m = linkedMachine(image,sites,allowed)
+        val public = ContractedClosure.{u}<A,B,E,P,Q,D>
+        val raw = ClosureHandle.{u,u}<A,B,E>
+        val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
+        val wrap = { g: raw -> ContractedClosure.issued.{u}<A,B,E,P,Q,D>(g) }
+        val property = finiteContractProperty.{h,u}<E,K,image,sites,A,B,P,Q,D>()(allowed)
+        val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
+        observeMappedReturn<Unit,K,spec,E,state,m,raw,public>(first,wrap,before,property,{ g,issued,received -> {
+            val ran = transport({ p: Computation.{max(h,u)}<Unit,E,raw> -> Returns<Unit,K,spec,E,state,m,raw,p,before,g,issued> },
+                first,actual,linked,received)
+            val chosen = sourceIssuedSelection.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,allowed,before,g,issued,ran)
+            val call = { x: A -> closureCall.{h,u,u}<E,A,B>(g,x) }
+            val finish: AdmissibleInvocation.{max(h,u)}<E,K,image,sites,allowed,A,B,call,P,Q,issued> = { x,at,growth,ready ->
+                selectedBodyCompletion<Unit,K,spec,E,state,m,A,B>(call,worker,issued,chosen,x,at,growth,
+                { out: Exit.{max(h,u)}<E,B(x)>,_: state -> valueExit(P(x),Q(x),out) },{ each ->
+                    when (workerCompletion<Unit,K,spec,E,state,m,B(x)>({ T: Type max(h,u),_: HeapOp<Unit,T> -> True },worker(x),law(x).left,at,each)) {
+                        case Exists(done,_) => Exists(done,valueConditionSound(done.evidence)(P(x),Q(x),law(x).right))
+                    } },ready) }
+            finish
+        } },f,issued,made)
+    })
+}
+
+// Only a contracted closure with an impossible exceptional exit supplies this
+// view. Its registered identity and capture environment are preserved.
+public ghost fun <E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> Nothing -> Prop,D: Prop>
+    nonthrowingContractView(f: ContractedClosure<A,B,E,P,{ _: A,_: E -> False },D>): ContractedClosure<A,B,Nothing,P,Q,D> #transparent =
+    ContractedClosure.issued<A,B,Nothing,P,Q,D>(nonthrowingHandleIdentity<E,A,B>(forgetContract(f)))
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> Nothing -> Prop,D: Prop>
+    invokeNonthrowingContract(f: ContractedClosure<A,B,Nothing,P,Q,D>,x: A): Computation.{max(h,u)}<Unit,E,B(x)> #transparent =
+    callNonthrowingHandle.{h,u,u}<E,A,B>(forgetContract(f),x)
+
+public theorem nonthrowingViewCallsSame<E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> Nothing -> Prop,D: Prop>(
+    f: ContractedClosure<A,B,E,P,{ _: A,_: E -> False },D>,x: A):
+    invokeNonthrowingContract.{h,u}<E,A,B,P,Q,D>(nonthrowingContractView<E,A,B,P,Q,D>(f),x) ==
+        closureCall.{h,u,u}<E,A,B>(forgetContract(f),x) by proof {
+    @exact(nonthrowingIdentityCallsSame.{h,u,u}<E,A,B>(forgetContract(f),x))
+}

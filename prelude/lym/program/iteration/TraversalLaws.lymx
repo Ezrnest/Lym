@@ -1,0 +1,91 @@
+package lym.program.iteration
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.wellfounded.*
+import lym.program.control.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u, v, w, x, y
+
+private type StepModel(C: Type w, Q: Type v) = C -> Q
+
+public inductive class ModelEvidence<C: Type w, Q: Type v, P: (C -> Q) -> Prop>(
+    model: C -> Q, property: P(model)
+): Type max(v, w)
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> StepLawEvidence(it: Iterator.{u, w}<A, C>): Type max(v, w) #transparent =
+    ModelEvidence.{v, w}<C, spec.state,
+        { model: StepModel(C, spec.state) -> And<model(it.initial) == spec.initial, ActualStepLaw<A, spec, C, it>(model)> }>
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> lawsByEvidence(
+    ghost defining: Unit -> Iterator.{u, w}<A, C>, it: Iterator.{u, w}<A, C>, same: defining(unit) == it,
+    evidence: StepLawEvidence<A, spec, C>(defining(unit))
+): StepLaws.{u, v, w}<A, spec, C, it, it.initial> = {
+    val model = evidence.model
+    ghost val checked = subst<Iterator.{u, w}<A, C>>(
+        { selected -> And<model(selected.initial) == spec.initial, ActualStepLaw<A, spec, C, selected>(model)> },
+        defining(unit), it, same, evidence.property)
+    lawsForActualSteps<A, spec, C, it, it.initial>(model, checked.left, checked.right)
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> selectedIteratorWithLaws(
+    traversal: TraversalWithLaws.{u, v, w}<A, spec, C>
+): IteratorWithLaws.{u, v, w}<A, spec, C> #transparent = {
+    val TraversalWithLaws(iterator, laws, _) = traversal
+    IteratorWithLaws.{u, v, w}<A, spec, C>(iterator, laws)
+}
+
+private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C,
+    laws: StepLaws.{u, v, w}<A, spec, C, it, start>, R: Sort y, current: C> matchStepWithLaws(
+    reached: Reach.{u, w}<A, C, it, start, current>,
+    actual: PullResult.{u, w}<A, C>, same: it.next(current) == actual,
+    done: spec.completed(laws.model(current)) -> R,
+    emit: (item: A) -> (next: C) -> Next.{u, w}<A, C>(it, next, current) ->
+        spec.yielded(laws.model(current), item, laws.model(next)) -> R
+): R = when (actual) {
+    case PullResult.end => done(laws.completed(current, reached, same))
+    case PullResult.item(item, next) => emit(item, next, observedIteratorAdvance(it, current, item, next, same),
+        laws.yielded(current, item, next, reached, same))
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, R: Sort y> stepWithLaws(
+    it: Iterator.{u, w}<A, C>, ghost start: C,
+    ghost laws: StepLaws.{u, v, w}<A, spec, C, it, start>, current: C,
+    reached: Reach.{u, w}<A, C, it, start, current>,
+    done: spec.completed(laws.model(current)) -> R,
+    emit: (item: A) -> (next: C) -> Next.{u, w}<A, C>(it, next, current) ->
+        spec.yielded(laws.model(current), item, laws.model(next)) -> R
+): R = {
+    val actual = it.next(current)
+    matchStepWithLaws<A, spec, C, it, start, laws, R, current>(reached, actual, eqRefl(actual), done, emit)
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, S: Sort x, R: Sort y> runTraversalWithLaws(
+    traversal: TraversalWithLaws.{u, v, w}<A, spec, C>,
+    invariant: Nat -> spec.state -> S -> Prop,
+    yielded: (count: Nat) -> (position: spec.state) -> (item: A) -> (next: spec.state) ->
+        spec.yielded(position, item, next) -> Subtype<S, invariant(count, position)> ->
+        LoopStep<Subtype<S, invariant(Succ(count), next)>, R>,
+    completed: (count: Nat) -> (position: spec.state) -> spec.completed(position) -> Subtype<S, invariant(count, position)> -> R,
+    initial: Subtype<S, invariant(Zero, spec.initial)>
+): R = {
+    val TraversalWithLaws(it, laws, finite) = traversal
+    val first = it.initial
+    val initialState = moveTraversalState<spec.state, S, spec.initial, laws.model(first),
+        { at: spec.state -> invariant(Zero, at) }>(initial, eqSym(laws.model(first), spec.initial, laws.initialModel))
+
+    wellFoundedRec<C, Next.{u, w}<A, C>(it),
+        { current: C -> Reach.{u, w}<A, C, it, first, current> ->
+            (count: Nat) -> Subtype<S, invariant(count, laws.model(current))> -> R }>(
+        first, finite.access, { current, advance -> { reached, count, state ->
+            stepWithLaws<A, spec, C, R>(it, first, laws, current, reached,
+                { proof -> completed(count, laws.model(current), proof, state) },
+                { item, next, edge, proof -> when (yielded(count, laws.model(current), item, laws.model(next), proof, state)) {
+                    case LoopStep.next(updated) =>
+                        advance(next, edge)(Reach.advance<A, C, it, first, current, next>(reached, edge), Succ(count), updated)
+                    case LoopStep.exit(value) => value
+                } })
+        } })(Reach.initial<A, C, it, first>, Zero, initialState)
+}

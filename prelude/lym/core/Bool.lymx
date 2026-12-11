@@ -1,0 +1,6 @@
+package lym.core
+
+public inductive class Bool: Type {
+    case true: Bool
+    case false: Bool
+}

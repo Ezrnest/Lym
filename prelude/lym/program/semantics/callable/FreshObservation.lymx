@@ -1,0 +1,86 @@
+package lym.program.semantics.callable
+
+import lym.collections.listSize
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.compare.natEqualFalseIff
+import lym.math.nat.order.*
+import lym.program.computation.HeapOp
+import lym.program.heap.StoreExtension
+import lym.program.heap.storeExtensionSize
+import lym.program.heap.storeLocationNumberInBounds
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+import lym.program.semantics.*
+
+universe u,v,w
+
+// observe includes the continuation that consumes the reply. A returned or
+// thrown reference may change identity when an allocation is renamed.
+public type FreshObservation(O: Type v,observe: Nat -> O,limit: Nat) =
+    (i: Nat) -> (j: Nat) -> natLe(limit,i) -> natLe(limit,j) -> observe(i) == observe(j)
+
+public theorem constantObservation<O: Type v>(value: O,limit: Nat):
+    FreshObservation<O,{ _: Nat -> value },limit> by proof {
+    @intro(i) @intro(j) @intro(aboveI) @intro(aboveJ) @exact(refl)
+}
+
+public theorem mapObservation<O: Type v,P: Type w>(observe: Nat -> O,apply: O -> P,limit: Nat,
+    known: FreshObservation<O,observe,limit>):
+    FreshObservation<P,{ i: Nat -> apply(observe(i)) },limit> by proof {
+    @intro(i) @intro(j) @intro(aboveI) @intro(aboveJ)
+    @exact(congrArg(apply,observe(i),observe(j),known(i,j,aboveI,aboveJ)))
+}
+
+public theorem weakenObservation<O: Type v>(observe: Nat -> O,limit: Nat,later: Nat,
+    ordered: natLe(limit,later),known: FreshObservation<O,observe,limit>):
+    FreshObservation<O,observe,later> by proof {
+    @intro(i) @intro(j) @intro(aboveI) @intro(aboveJ)
+    @exact(known(i,j,natLeTransitive(limit,later,i,ordered,aboveI),natLeTransitive(limit,later,j,ordered,aboveJ)))
+}
+
+private theorem noEqualAbove(saved: Nat,i: Nat,same: saved == i): natLe(Nat.Succ(saved),i) -> False by proof {
+    when (same) { case Eq.refl(value) => @exact(natLeSuccIrreflexive(value)) }
+}
+
+public theorem unequalFreshName(saved: Nat,i: Nat,above: natLe(Nat.Succ(saved),i)):
+    natEqual(saved,i) == false by proof {
+    @destruct(natEqualFalseIff(saved,i),And(forward,backward))
+    @exact(backward({ same -> noEqualAbove(saved,i,same,above) }))
+}
+
+// The captured reference's position in this world, including its type and
+// actual ID, authorizes both the bound and the answers to sameRef.
+public theorem capturedObservation<S: Type,A: Type u>(world: RefWorld.{0,u}<S>,saved: Ref<S,A>,
+    at: RefAt<S,A,world,saved>):
+    FreshObservation<Bool,{ i: Nat -> natEqual(saved.id,i) },listSize(world.entries)> by proof {
+    @intro(i) @intro(j) @intro(aboveI) @intro(aboveJ)
+    @exact({
+        val limit = listSize(world.entries)
+        val old = storeLocationNumberInBounds(at.location)
+        val left = unequalFreshName(saved.id,i,natLeTransitive(Nat.Succ(saved.id),limit,i,old,aboveI))
+        val right = unequalFreshName(saved.id,j,natLeTransitive(Nat.Succ(saved.id),limit,j,old,aboveJ))
+        eqTrans(natEqual(saved.id,i),false,natEqual(saved.id,j),left,eqSym(natEqual(saved.id,j),false,right))
+    })
+}
+
+// The bound can be the issuance world's next address. The actual allocating
+// world may have grown arbitrarily since issuance. Determinism identifies
+// both the typed reply and the complete post-store of the supplied edge.
+public theorem observeAllocated<S: Type,A: Type u,O: Type v>(issued: RefWorld.{0,u}<S>,
+    observe: Nat -> O,known: FreshObservation<O,observe,listSize(issued.entries)>,
+    before: Heap.{u}<S>,growth: StoreExtension<Type u,issued.entries,before.world.entries>,
+    origin: AllocationOrigin<A>,value: A,reply: Ref<S,A>,after: Heap.{u}<S>,
+    step: HeapStep.{u}<S,Ref<S,A>,HeapOp.allocate.{u}<S,A>(origin,value),before,reply,after>):
+    And<observe(listSize(issued.entries)) == observe(reply.id),after == allocateCellWithOrigin(before,origin,value)> by proof {
+    @exact({
+        val limit = listSize(issued.entries)
+        val actual = newestRef<S,A>(before.world)
+        val h = allocateCellWithOrigin(before,origin,value)
+        val same = heapStepUnique.{u}<S,Ref<S,A>,HeapOp.allocate.{u}<S,A>(origin,value),before,reply,after>(step)(actual,h,HeapStep.allocate.{u}<S,A>(before,origin,value))
+        val atActual = known(limit,actual.id,natLeReflexive(limit),storeExtensionSize(growth))
+        val atReply = congrArg.{u + 1,v + 1}({ r: Ref<S,A> -> observe(r.id) },actual,reply,eqSym.{u + 1}(reply,actual,same.left))
+        And(eqTrans.{v + 1}(observe(limit),observe(actual.id),observe(reply.id),atActual,atReply),same.right)
+    })
+}

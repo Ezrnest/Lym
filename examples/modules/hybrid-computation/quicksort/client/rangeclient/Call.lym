@@ -1,0 +1,29 @@
+package rangeclient
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+import sortrange.exchangeIn
+import sortbag.exchanged
+
+// A client with a wider permission receives the same mathematical law at the actual return.
+public fun widened(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,i: Index<n>,j: Index<n>,
+    ordered: natLe(lo,hi), fit: natLe(hi,n.toNat),
+    iLow: natLe(lo,i.value.toNat), iHigh: natLe(Nat.Succ(i.value.toNat),hi),
+    jLow: natLe(lo,j.value.toNat), jHigh: natLe(Nat.Succ(j.value.toNat),hi)): Unit #terminating #nothrow
+    #reads {a[0 ..< n]} #modifies {a[0 ..< n]}
+    #ensures {a.snapshot() == exchanged(old(a.snapshot()),i,j)} {
+    val alias = a
+    exchangeIn(n,alias,lo,hi,i,j,ordered,fit,iLow,iHigh,jLow,jHigh)
+}
+
+public fun main(): List<Nat> #nothrow {
+    val a = MutableArray<Nat,Size(4)>(fill<Nat>(4,3))
+    val other = a
+    a[0] = 9
+    a[2] = 5
+    a[3] = 8
+    widened(4,a,1,3,Index(1,True.intro),Index(2,True.intro),True.intro,True.intro,True.intro,True.intro,True.intro,True.intro)
+    widened(4,a,1,2,Index(1,True.intro),Index(1,True.intro),True.intro,True.intro,True.intro,True.intro,True.intro,True.intro)
+    return [other[0],other[1],other[2],other[3]]
+}

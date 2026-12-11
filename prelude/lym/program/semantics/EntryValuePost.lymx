@@ -1,0 +1,128 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.andLeft
+import lym.logic.andRight
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h
+
+public type NormalValueCondition(S: Type,E: Type,A: Type h,p: Computation<S,E,A>,P: A -> Prop) =
+    valueCondition(p,P,{ _: E -> True })
+
+// A bind changes the normal goal to a condition on its actual continuation.
+// A handler does the same for the exceptional goal; both implications must be carried.
+private theorem mapValueCondition<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>):
+    (P: A -> Prop) -> (G: E -> Prop) -> (Q: A -> Prop) -> (F: E -> Prop) ->
+    valueCondition(p,P,G) -> ((v: A) -> P(v) -> Q(v)) -> ((e: E) -> G(e) -> F(e)) -> valueCondition(p,Q,F) by proof {
+    @exact(Computation.rec.{h,0}(S,E,
+        { X: Type h,part: Computation<S,E,X> -> (P: X -> Prop) -> (G: E -> Prop) -> (Q: X -> Prop) -> (F: E -> Prop) ->
+            valueCondition(part,P,G) -> ((v: X) -> P(v) -> Q(v)) -> ((e: E) -> G(e) -> F(e)) -> valueCondition(part,Q,F) },
+        { X,v,P,G,Q,F,known,ok,bad -> ok(v,known) },
+        { T,X,op,next,tail,P,G,Q,F,known,ok,bad -> { reply: T -> tail(reply)(P,G,Q,F,known(reply),ok,bad) } },
+        { T,B,f,x,P,G,Q,F,known,ok,bad -> And<(v: B(x)) -> Q(v),(e: E) -> F(e)>(
+            { v -> ok(v,andLeft((v: B(x)) -> P(v),(e: E) -> G(e),known)(v)) },
+            { e -> bad(e,andRight((v: B(x)) -> P(v),(e: E) -> G(e),known)(e)) }) },
+        { T,X,first,prefix,next,tail,P,G,Q,F,known,ok,bad ->
+            prefix({ v: T -> valueCondition(next(v),P,G) },G,{ v: T -> valueCondition(next(v),Q,F) },F,known,
+                { v,rest -> tail(v)(P,G,Q,F,rest,ok,bad) },bad) },
+        { X,e,P,G,Q,F,known,ok,bad -> bad(e,known) },
+        { X,first,prefix,handler,tail,P,G,Q,F,known,ok,bad ->
+            prefix(P,{ e: E -> valueCondition(handler(e),P,G) },Q,{ e: E -> valueCondition(handler(e),Q,F) },known,
+                ok,{ e,rest -> tail(e)(P,G,Q,F,rest,ok,bad) }) },A,p))
+}
+
+public theorem weakenValueCondition<S: Type,E: Type,A: Type h,p: Computation<S,E,A>,P: A -> Prop>(
+    base: NormalValueCondition<S,E,A,p,P>,Q: A -> Prop,F: E -> Prop,ok: (v: A) -> P(v) -> Q(v),bad: (e: E) -> F(e)):
+    valueCondition(p,Q,F) by proof {
+    @exact(mapValueCondition<S,E,A>(p)(P,{ _: E -> True },Q,F,base,ok,{ e,always -> bad(e) }))
+}
+
+public type EntryValuePost(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,P: A -> Prop) =
+    EntryExitLaw<S,E,A,entry,A,Exit.ok<E,A>,{ v: A,_: Heap.{h}<S> -> P(v) }>
+
+// A native dependent result can carry its law at every actual normal exit,
+// independently of the heap effects that produced that value.
+public theorem nativeResultEntryPost<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,P: A -> Prop>(
+    law: (v: A) -> P(v)): EntryValuePost<S,E,A,entry,P> by proof {
+    @intro(before) @intro(v) @intro(after) @intro(ran)
+    @exact(law(v))
+}
+
+public theorem weakenEntryValuePost<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,P: A -> Prop,Q: A -> Prop>(
+    call: EntryValuePost<S,E,A,entry,P>,consequence: (x: A) -> P(x) -> Q(x)): EntryValuePost<S,E,A,entry,Q> by proof {
+    @intro(before) @intro(x) @intro(after) @intro(returned)
+    @exact(consequence(x,call(before,x,after,returned)))
+}
+
+public theorem checkedValueEntry<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,P: A -> Prop>(
+    checked: (registrySize: Nat) -> NormalValueCondition<S,E,A,entry.prepare(registrySize),P>): EntryValuePost<S,E,A,entry,P> by proof {
+    @intro(before) @intro(v) @intro(after) @intro(run)
+    @exact(valueConditionSound<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+        A,entryProgram(entry,before),before,Exit.ok.{h}<E,A>(v),after>(run)(P,{ _: E -> True },checked(listSize(before.table.entries))))
+}
+
+// A local assertion at the first return of this bind. Its receipt names the
+// actual callee and both states, even if the remaining continuation later raises.
+public type BoundReturnCheck(S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    program: Computation<S,E,A>,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,Q: X -> Prop) =
+    And<program == Computation.bind<S,E,X,A>(first,next),EntryValuePost<S,E,X,linkEntry<S,E,X>(table,first),Q>>
+
+public theorem checkedBoundReturn<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,P: X -> Prop,Q: X -> Prop>(
+    call: EntryValuePost<S,E,X,linkEntry<S,E,X>(table,first),P>,checked: (x: X) -> P(x) -> Q(x)):
+    BoundReturnCheck<S,E,X,A,table,Computation.bind<S,E,X,A>(first,next),first,next,Q> by proof {
+    @exact(And(eqRefl(Computation.bind<S,E,X,A>(first,next)),
+        { before,x,after,returned -> checked(x,call(before,x,after,returned)) }))
+}
+
+// A normal subcall returns on this very deployment. Carry its actual state into
+// the second subrun before applying the continuation's sufficient condition.
+public theorem bindEntryValuePost<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,P: X -> Prop,Q: A -> Prop>(
+    call: EntryValuePost<S,E,X,linkEntry<S,E,X>(table,first),P>,
+    tail: (x: X) -> P(x) -> NormalValueCondition<S,E,A,next(x),Q>):
+    EntryValuePost<S,E,A,linkEntry<S,E,A>(table,Computation.bind<S,E,X,A>(first,next)),Q> by proof {
+    @intro(before) @intro(result) @intro(after) @intro(actual)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = linkedMachine<S,E,K>(tableEntry<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>)
+        val failed = { _: E -> True }
+        val post = { ex: Exit<E,A>,end: St -> valueExit(Q,failed,ex) }
+        val checked = bindExitPost(m = m,first = first,next = next,s = before,post = post,
+            normal = { x: X,middle: St,returned: Returns<S,K,spec,E,St,m,X,first,before,x,middle> ->
+                { ex: Exit<E,A>,end: St,rest: Runs<S,K,spec,E,St,m,A,next(x),middle,ex,end> ->
+                    valueConditionSound<S,K,spec,E,St,m,A,next(x),middle,ex,end>(rest)(
+                        Q,failed,tail(x,call(before,x,middle,returned))) } },
+            failed = { _,_,_ -> True.intro })
+        checked(Exit.ok<E,A>(result),after,actual)
+    })
+}
+
+// For a fixed actual state, the deterministic entry cannot return a different result.
+public theorem completedValuePostAt<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,v: A,after: EntryState.{h}<S,E,entry.table>,P: A -> Prop>(
+    completed: EntryReturned<S,E,A,entry,before,v,after>,holds: P(v)):
+    (other: A) -> (end: EntryState.{h}<S,E,entry.table>) -> EntryReturned<S,E,A,entry,before,other,end> -> P(other) by proof {
+    @intro(other) @intro(end) @intro(run)
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val m = linkedMachine<S,E,K>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>)
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(entry.table),
+            linkedBodies<S,E,K>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>)
+        val program = entryProgram(entry,before)
+        val result = Completed<S,K,spec,E,St,m,A,program,before>(Exit.ok.{h}<E,A>(v),after,completed)
+        val post = { ex: Exit<E,A>,_: St -> valueExit(P,{ _: E -> True },ex) }
+        val completion: CompletionPost(S,K,spec,E,St,m,A,program,before,post) = Exists(result,holds)
+        completedExitPost(m = m,post = post,unique = unique,completion = completion)(Exit.ok.{h}<E,A>(other),end,run)
+    })
+}

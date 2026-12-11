@@ -1,0 +1,154 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElimProp
+import lym.program.computation.*
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectBody
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.places.AllocationOrigin
+import lym.program.places.rawProjection
+import lym.program.semantics.callable.WorkerRun
+
+universe h,a,b
+
+public ghost fun <S: Type,T: Type h> registryOnlyRequest(op: HeapOp.{h}<S,T>): Prop #transparent = when (op) {
+    case HeapOp.installGroup(_) => True
+    case HeapOp.create(_,_,_,_,_) => True
+    case _ => False
+}
+
+private theorem registryRequestKeepsHeap<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp.{h}<S,T>,
+    before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    edge: LiveStep<S,K,spec,sites,admission,T,op,before,reply,after>):
+    registryOnlyRequest(op) -> after.heap == before.heap by proof {
+    when (edge) {
+        case LiveStep.installGroup(group,start,linked,captures) => { @intro(_valid) @exact(eqRefl(start.heap)) }
+        case LiveStep.create(site,key,env,start,resolved,valid) => { @intro(_registry) @exact(eqRefl(start.heap)) }
+        case LiveStep.heap(X,request,registry,start,at,end,atomic) => when (atomic) {
+            case _ => { @intro(impossible) when (impossible) {} }
+        }
+    }
+}
+
+// Every request in this computation is a registration. Its continuation can
+// use the actual issued handle, while its completed run keeps the same heap.
+public inductive class RegistryOnlyComputation<S: Type,E: Type,R: Type h,p: Computation.{h}<S,E,R>>: Prop {
+    case done<T: Type h>(value: T): RegistryOnlyComputation.{h}<S,E,T,Computation.done.{h}<S,E,T>(value)>
+    case request<T: Type h,A: Type h>(op: HeapOp.{h}<S,T>,onlyRegistry: registryOnlyRequest(op),
+        next: T -> Computation.{h}<S,E,A>,tail: (reply: T) -> RegistryOnlyComputation.{h}<S,E,A,next(reply)>):
+        RegistryOnlyComputation.{h}<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next)>
+    case bind<T: Type h,A: Type h>(first: Computation.{h}<S,E,T>,next: T -> Computation.{h}<S,E,A>,
+        head: RegistryOnlyComputation.{h}<S,E,T,first>,tail: (reply: T) -> RegistryOnlyComputation.{h}<S,E,A,next(reply)>):
+        RegistryOnlyComputation.{h}<S,E,A,Computation.bind.{h}<S,E,T,A>(first,next)>
+}
+
+public theorem replayRegistryOnlyComputation<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation.{h}<S,E,A>>(
+    prefix: RegistryOnlyComputation.{h}<S,E,A,p>):
+    (before: EntryState.{h}<S,E,table>) -> (outcome: Exit.{h}<E,A>) -> (after: EntryState.{h}<S,E,table>) ->
+    WorkerRun.{h}<S,E,A,table,p,before,outcome,after> ->
+    exitCondition.{h,h + 1}<E,A,EntryState.{h}<S,E,table>>(
+        { _,end -> end.heap == before.heap },{ _,_ -> False },outcome,after) by proof {
+    @induct(prefix) {
+        case RegistryOnlyComputation.done(T,value) => {
+            @intro(before) @intro(outcome) @intro(after) @intro(actual)
+            @exact(observeHead(actual)(exitCondition.{h,h + 1}<E,T,EntryState.{h}<S,E,table>>(
+                { _,end -> end.heap == before.heap },{ _,_ -> False }),eqRefl(before.heap)))
+        }
+        case RegistryOnlyComputation.request(T,A,op,onlyRegistry,next,tail) with matched => {
+            @intro(before) @intro(outcome) @intro(after) @intro(actual)
+            @destruct(observeHead(actual),Exists(reply,at)) @destruct(at,Exists(middle,And(step,rest)))
+            @exact({
+                val St = EntryState.{h}<S,E,table>
+                val observed = { heap: Heap.{h}<S> -> exitCondition.{h,h + 1}<E,A,St>(
+                    { _,end -> end.heap == heap },{ _,_ -> False },outcome,after) }
+                transport(observed,middle.heap,before.heap,registryRequestKeepsHeap(step)(onlyRegistry),
+                    matched(reply)(middle,outcome,after,rest))
+            })
+        }
+        case RegistryOnlyComputation.bind(T,A,first,next,head,tail) with entered,matched => {
+            @intro(before)
+            @exact({
+                val K = CodeKey<S,E,table>
+                val spec = tableShape<S,E>(table)
+                val St = EntryState.{h}<S,E,table>
+                val machine = entryMachine<S,E>(table)
+                val post = exitCondition.{h,h + 1}<E,A,St>({ _,end -> end.heap == before.heap },{ _,_ -> False })
+                bindExitPost.{h,h + 1}<S,K,spec,E,St,machine,T,A,first,next,before,post>(
+                    { reply: T,middle: St,ran: WorkerRun.{h}<S,E,T,table,first,before,Exit.ok.{h}<E,T>(reply),middle> -> {
+                        val same = entered(before,Exit.ok.{h}<E,T>(reply),middle,ran)
+                        val complete = { ex: Exit.{h}<E,A>,after: St,rest: WorkerRun.{h}<S,E,A,table,next(reply),middle,ex,after> -> {
+                            val observed = { heap: Heap.{h}<S> -> exitCondition.{h,h + 1}<E,A,St>(
+                                { _,end -> end.heap == heap },{ _,_ -> False },ex,after) }
+                            transport(observed,middle.heap,before.heap,same,matched(reply)(middle,ex,after,rest))
+                        } }
+                        complete
+                    } },
+                    { error: E,end: St,ran: WorkerRun.{h}<S,E,T,table,first,before,Exit.failed.{h}<E,T>(error),end> ->
+                        entered(before,Exit.failed.{h}<E,T>(error),end,ran) })
+            })
+        }
+    }
+}
+
+private theorem boundFactoryRegistryOnly<S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat>(
+    factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C):
+    RegistryOnlyComputation.{h}<S,E,Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>,
+        bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)> by proof {
+    @exact({
+        val signature = sig(capture)
+        val Reply = Fn.{0,h,h}<S,signature.Arg,signature.Ret>
+        val actual = bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)
+        val property = { p: Computation.{h}<S,E,Reply> -> RegistryOnlyComputation.{h}<S,E,Reply,p> }
+        withBoundFactoryCreation.{h}<S,E,C,sig,owner,ordinal>(factory,capture,property(actual),{ slot,same -> {
+            val op = HeapOp.create.{h}<S,C,signature.Arg,signature.Ret>(slot,capture)
+            val after = { value: Reply -> Computation.done.{h}<S,E,Reply>(value) }
+            val prefix = Computation.perform.{h}<S,E,Reply,Reply>(op,after)
+            val checked = RegistryOnlyComputation.request.{h}<S,E,Reply,Reply>(op,True.intro,after,
+                { value: Reply -> RegistryOnlyComputation.done.{h}<S,E,Reply>(value) })
+            transport(property,prefix,actual,eqSym(actual,prefix,same),checked)
+        } })
+    })
+}
+
+public theorem mappedFactoryRegistryOnly<S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,Y: Type h>(
+    factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C,wrap: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret> -> Y):
+    RegistryOnlyComputation.{h}<S,E,Y,Computation.bind.{h}<S,E,Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>,Y>(
+        bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture),
+        { reply: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret> -> Computation.done.{h}<S,E,Y>(wrap(reply)) })> by proof {
+    @exact({
+        val signature = sig(capture)
+        val Reply = Fn.{0,h,h}<S,signature.Arg,signature.Ret>
+        val first = bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)
+        val after = { value: Reply -> Computation.done.{h}<S,E,Y>(wrap(value)) }
+        RegistryOnlyComputation.bind.{h}<S,E,Reply,Y>(first,after,
+            boundFactoryRegistryOnly.{h}<S,E,C,sig,owner,ordinal>(factory,capture),
+            { value: Reply -> RegistryOnlyComputation.done.{h}<S,E,Y>(wrap(value)) })
+    })
+}
+
+public theorem nativeClosureFactoryRegistryOnly<S: Type,E: Type,F: Type,C: Type max(max(a,b),h),A: Type a,B: A -> Type b,
+    owner: String,ordinal: Nat>(factory: BoundFactory.{max(max(a,b),h)}<S,E,C,
+        { _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>,capture: C):
+    RegistryOnlyComputation.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>,
+        bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture)> by proof {
+    @exact({
+        val sig = { _: C -> Signature.{max(max(a,b),h)}(A,B) }
+        val Raw = Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>
+        val Reply = ClosureHandle.{a,b}<A,B,F>
+        val first = bindLinkedFactory.{max(max(a,b),h)}<S,E,C,sig,owner,ordinal>(factory,capture)
+        val actual = bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture)
+        val property = { p: Computation.{max(max(a,b),h)}<S,E,Reply> -> RegistryOnlyComputation.{max(max(a,b),h)}<S,E,Reply,p> }
+        observeNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal,property(actual)>(factory,capture,{ wrap,same,_ -> {
+            val after = { value: Raw -> Computation.done.{max(max(a,b),h)}<S,E,Reply>(wrap(value)) }
+            val prefix = Computation.bind.{max(max(a,b),h)}<S,E,Raw,Reply>(first,after)
+            val checked = mappedFactoryRegistryOnly.{max(max(a,b),h)}<S,E,C,sig,owner,ordinal,Reply>(factory,capture,wrap)
+            transport(property,prefix,actual,eqSym(actual,prefix,same),checked)
+        } })
+    })
+}

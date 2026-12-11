@@ -1,0 +1,151 @@
+package lym.program.semantics
+
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+
+import lym.program.places.rawProjection
+import lym.program.places.Projection
+import lym.program.computation.ClosureBatch
+import lym.collections.listSize
+import lym.program.computation.Signature
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+public import lym.program.computation.Computation as Program
+public import lym.program.computation.HeapOp
+public import lym.program.computation.Exit
+import lym.program.identity.*
+import lym.core.*
+import lym.logic.Exists
+
+universe h, w
+
+public ghost fun <E: Type,A: Type h,St: Type w> exitCondition(
+    normal: A -> St -> Prop,failed: E -> St -> Prop,ex: Exit<E,A>,state: St): Prop #transparent = when (ex) {
+    case Exit.ok(value) => normal(value,state)
+    case Exit.failed(error) => failed(error,state)
+}
+
+public theorem mapExitCondition<E: Type,A: Type h,St: Type w>(
+    previous: Exit<E,A> -> St -> Prop,requested: Exit<E,A> -> St -> Prop,
+    onNormal: (value: A) -> (at: St) -> previous(Exit.ok<E,A>(value),at) -> requested(Exit.ok<E,A>(value),at),
+    onFailed: (error: E) -> (at: St) -> previous(Exit.failed<E,A>(error),at) -> requested(Exit.failed<E,A>(error),at)):
+    (outcome: Exit<E,A>) -> (at: St) -> previous(outcome,at) -> requested(outcome,at) by proof {
+    @intro(outcome)
+    when (outcome) {
+        case Exit.ok(value) => @exact(onNormal(value))
+        case Exit.failed(error) => @exact(onFailed(error))
+    }
+}
+
+// A declaration site has one linked code identity. The creation request carries
+// its actual native environment, not an untyped payload or a whole code table.
+public inductive class RegistryEffect<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    X: Type h,op: HeapOp<S,X>,before: Registry<S,K,spec>,reply: X,after: Registry<S,K,spec>>: Prop {
+    case read<T: Type h>(reg: Registry<S,K,spec>,r: Ref<S,T>,value: T):
+        RegistryEffect<S,K,spec,sites,T,HeapOp.read<S,T>(r),reg,value,reg>
+    case write<T: Type h>(reg: Registry<S,K,spec>,r: Ref<S,T>,value: T):
+        RegistryEffect<S,K,spec,sites,Unit,HeapOp.write<S,T>(r,value),reg,Unit.unit,reg>
+    case inspect<W: Type h,P: Type h>(reg: Registry<S,K,spec>,r: Ref<S,W>,path: Projection<W,P>,value: P):
+        RegistryEffect<S,K,spec,sites,P,HeapOp.inspect<S,W,P>(r,rawProjection(path)),reg,value,reg>
+    case update<W: Type h,P: Type h>(reg: Registry<S,K,spec>,r: Ref<S,W>,path: Projection<W,P>,value: P):
+        RegistryEffect<S,K,spec,sites,Unit,HeapOp.update<S,W,P>(r,rawProjection(path),value),reg,Unit.unit,reg>
+    case readField<P: Type h>(reg: Registry<S,K,spec>,receiver: Nat,key: ObjectFieldKey,value: P):
+        RegistryEffect<S,K,spec,sites,P,HeapOp.readField<S,P>(receiver,key),reg,value,reg>
+    case writeField<P: Type h>(reg: Registry<S,K,spec>,receiver: Nat,key: ObjectFieldKey,value: P):
+        RegistryEffect<S,K,spec,sites,Unit,HeapOp.writeField<S,P>(receiver,key,value),reg,Unit.unit,reg>
+    case allocate<T: Type h>(reg: Registry<S,K,spec>,origin: AllocationOrigin<T>,value: T,r: Ref<S,T>):
+        RegistryEffect<S,K,spec,sites,Ref<S,T>,HeapOp.allocate<S,T>(origin,value),reg,r,reg>
+    case view<To: Type h>(reg: Registry<S,K,spec>,source: ObjectDescription.{h,h},r: Ref<S,ObjectValue<source>>,sourceName: String,target: String,reply: Option<To>):
+        RegistryEffect<S,K,spec,sites,Option<To>,HeapOp.view<S,To>(source,r,sourceName,target),reg,reply,reg>
+    case selectVirtual<Handle: Type h>(reg: Registry<S,K,spec>,receiver: Nat,key: String,reply: Handle):
+        RegistryEffect<S,K,spec,sites,Handle,HeapOp.selectVirtual<S,Handle>(receiver,key),reg,reply,reg>
+    case installed(group: ClosureBatch.{h},reg: Registry<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>):
+        RegistryEffect<S,K,spec,sites,Nat,HeapOp.installGroup.{h}<S>(group),reg,listSize(reg.entries),registerBatch<S,K,spec>(sites,group,reg,checked)>
+    case created(reg: Registry<S,K,spec>,site: Nat,code: K,env: spec(code).Env,selected: sites(site) == Option.some<K>(code)):
+        RegistryEffect<S,K,spec,sites,Fn<S,spec(code).sig(env).Arg,spec(code).sig(env).Ret>,
+            HeapOp.create<S,spec(code).Env,spec(code).sig(env).Arg,spec(code).sig(env).Ret>(site,env),reg,
+            freshFn(reg,ClosureEntry<K,spec>(code,env)),extendRegistry(reg,ClosureEntry<K,spec>(code,env))>
+}
+
+// Each interpretation supplies the transitions of its concrete heap. Lookup and entry
+// into code are fixed by Runs.invoke and cannot be delegated to this relation.
+public inductive class Machine<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w>(
+    registry: St -> Registry<S,K,spec>,
+    bodies: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,
+    atomic: (X: Type h) -> HeapOp<S,X> -> St -> X -> St -> Prop,
+    sites: Nat -> Option<K>,
+    registryEffect: (X: Type h) -> (op: HeapOp<S,X>) -> (before: St) -> (reply: X) -> (after: St) ->
+        atomic(X,op,before,reply,after) -> RegistryEffect<S,K,spec,sites,X,op,registry(before),reply,registry(after)>
+): Type max(h + 1,w)
+
+public inductive class Runs<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type h, p: Program<S,E,A>, before: St, outcome: Exit<E,A>, after: St>: Prop {
+    case done<A: Type h>(value: A, state: St):
+        Runs<S,K,spec,E,St,m,A,Program.done<S,E,A>(value),state,Exit.ok<E,A>(value),state>
+    case perform<X: Type h, A: Type h>(op: HeapOp<S,X>, next: X -> Program<S,E,A>, before: St,
+        reply: X, middle: St, outcome: Exit<E,A>, after: St, step: m.atomic(X,op,before,reply,middle),
+        rest: Runs<S,K,spec,E,St,m,A,next(reply),middle,outcome,after>):
+        Runs<S,K,spec,E,St,m,A,Program.perform<S,E,X,A>(op,next),before,outcome,after>
+    case invoke<X: Type h, B: X -> Type h>(callee: Fn<S,X,B>, arg: X, before: St,
+        valid: ValidFn<S,K,spec,m.registry(before),X,B,callee>, outcome: Exit<E,B(arg)>, after: St,
+        body: Runs<S,K,spec,E,St,m,B(arg),
+            resolveBody<S,K,spec,{ A: Type h -> Program<S,E,A> },X,B>(m.registry(before),callee,m.bodies,valid,arg),
+            before,outcome,after>):
+        Runs<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),before,outcome,after>
+    case bindOk<X: Type h, A: Type h>(first: Program<S,E,X>, next: X -> Program<S,E,A>, before: St,
+        value: X, middle: St, outcome: Exit<E,A>, after: St,
+        left: Runs<S,K,spec,E,St,m,X,first,before,Exit.ok<E,X>(value),middle>,
+        right: Runs<S,K,spec,E,St,m,A,next(value),middle,outcome,after>):
+        Runs<S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,outcome,after>
+    case bindFailed<X: Type h, A: Type h>(first: Program<S,E,X>, next: X -> Program<S,E,A>, before: St,
+        error: E, after: St, left: Runs<S,K,spec,E,St,m,X,first,before,Exit.failed<E,X>(error),after>):
+        Runs<S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,Exit.failed<E,A>(error),after>
+    case raise<A: Type h>(error: E, state: St):
+        Runs<S,K,spec,E,St,m,A,Program.raise<S,E,A>(error),state,Exit.failed<E,A>(error),state>
+    case handleOk<A: Type h>(first: Program<S,E,A>, handler: E -> Program<S,E,A>, before: St,
+        value: A, after: St, left: Runs<S,K,spec,E,St,m,A,first,before,Exit.ok<E,A>(value),after>):
+        Runs<S,K,spec,E,St,m,A,Program.handle<S,E,A>(first,handler),before,Exit.ok<E,A>(value),after>
+    case handleFailed<A: Type h>(first: Program<S,E,A>, handler: E -> Program<S,E,A>, before: St,
+        error: E, middle: St, outcome: Exit<E,A>, after: St,
+        left: Runs<S,K,spec,E,St,m,A,first,before,Exit.failed<E,A>(error),middle>,
+        right: Runs<S,K,spec,E,St,m,A,handler(error),middle,outcome,after>):
+        Runs<S,K,spec,E,St,m,A,Program.handle<S,E,A>(first,handler),before,outcome,after>
+}
+
+// The observation is data. The erased proof binds both fields to this execution.
+public inductive class Completed<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type h, program: Program<S,E,A>, initial: St>(
+    outcome: Exit<E,A>, after: St, evidence: Runs<S,K,spec,E,St,m,A,program,initial,outcome,after>
+): Type max(h,w)
+
+public type CompletionPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,program: Program<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop) =
+    Exists<Completed<S,K,spec,E,St,m,A,program,initial>,
+        { run: Completed<S,K,spec,E,St,m,A,program,initial> -> post(run.outcome,run.after) }>
+
+public type HasCompletion(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,program: Program.{h}<S,E,A>,before: St) =
+    CompletionPost(S,K,spec,E,St,m,A,program,before,{ _: Exit<E,A>, _: St -> True })
+
+public type Returns(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Program<S,E,A>,before: St,value: A,after: St) =
+    Runs<S,K,spec,E,St,m,A,p,before,Exit.ok<E,A>(value),after>
+
+public type Throws(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Program<S,E,A>,before: St,error: E,after: St) =
+    Runs<S,K,spec,E,St,m,A,p,before,Exit.failed<E,A>(error),after>
+
+public theorem runSelectedInvocation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,B: X -> Type h>(f: Fn<S,X,B>,x: X,before: St,valid: ValidFn<S,K,spec,m.registry(before),X,B,f>,
+    worker: Program<S,E,B(x)>,selected: resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },X,B>(
+        m.registry(before),f,m.bodies,valid,x) == worker,outcome: Exit<E,B(x)>,after: St,
+    body: Runs<S,K,spec,E,St,m,B(x),worker,before,outcome,after>):
+    Runs<S,K,spec,E,St,m,B(x),Program.invoke<S,E,X,B>(f,x),before,outcome,after> by proof {
+    @have(entered,Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },X,B>(
+        m.registry(before),f,m.bodies,valid,x),before,outcome,after>) {
+        @rewrite(selected) @exact(body)
+    }
+    @exact(Runs.invoke.{h,w}<S,K,spec,E,St,m,X,B>(f,x,before,valid,outcome,after,entered))
+}

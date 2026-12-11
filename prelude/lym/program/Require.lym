@@ -1,0 +1,7 @@
+package lym.program
+
+import lym.core.RuntimeException
+
+public fun require(ok: Bool): Unit
+    #ensures { ok == true }
+= if (ok) unit else throw RuntimeException("Failed requirement")

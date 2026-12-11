@@ -1,0 +1,11 @@
+package lym.core
+
+public fun narrowInt64Checked(value: Int64): Int32 #throws ArithmeticException = int32FromWideChecked(value)
+
+public fun narrowInt32ToUInt16Checked(value: Int32): UInt16 #throws ArithmeticException {
+    val minimum: Int32 = 0
+    val maximum: Int32 = 65535
+    if (int32Less(value, minimum)) { throw ArithmeticException("unsigned 16-bit overflow") }
+    if (int32Less(maximum, value)) { throw ArithmeticException("unsigned 16-bit overflow") }
+    return narrowInt32ToUInt16Wrapping(value)
+}

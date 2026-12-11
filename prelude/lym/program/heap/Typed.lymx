@@ -1,0 +1,326 @@
+package lym.program.heap
+
+import lym.collections.*
+import lym.core.*
+
+universe u, v, w, r, s
+
+public fun <Whole: Type u> storeIdentityLens(): StoreLens<Whole, Whole> #transparent =
+    StoreLens<Whole, Whole>({ whole -> whole }, { _, part -> part }, { _, part -> eqRefl(part) })
+
+private theorem composedLensReadsWritten<Whole: Type u, Middle: Type v, Part: Type w>(
+    outer: StoreLens<Whole, Middle>, inner: StoreLens<Middle, Part>, whole: Whole, part: Part):
+    inner.read(outer.read(outer.write(whole, inner.write(outer.read(whole), part)))) == part by proof {
+    @rewrite(outer.readWritten(whole, inner.write(outer.read(whole), part)))
+    @exact(inner.readWritten(outer.read(whole), part))
+}
+
+public fun <Whole: Type u, Middle: Type v, Part: Type w> composeStoreLens(
+    outer: StoreLens<Whole, Middle>, inner: StoreLens<Middle, Part>): StoreLens<Whole, Part> #transparent =
+    StoreLens<Whole, Part>({ whole -> inner.read(outer.read(whole)) },
+        { whole, part -> outer.write(whole, inner.write(outer.read(whole), part)) },
+        { whole, part -> composedLensReadsWritten(outer, inner, whole, part) })
+
+public fun <A: Type u, B: Type v> storeFirstLens(): StoreLens.{max(u, v), u}<Pair<A, B>, A> #transparent =
+    StoreLens.{max(u, v), u}<Pair<A, B>, A>({ pair -> pair.first }, { pair, value -> (value, pair.second) },
+        { _, value -> eqRefl(value) })
+
+public fun <A: Type u, B: Type v> storeSecondLens(): StoreLens.{max(u, v), v}<Pair<A, B>, B> #transparent =
+    StoreLens.{max(u, v), v}<Pair<A, B>, B>({ pair -> pair.second }, { pair, value -> (pair.first, value) },
+        { _, value -> eqRefl(value) })
+
+public fun <Whole: Type u, Read: Type v, Written: Type w>
+    storeLensPreserves(reader: StoreLens<Whole, Read>, writer: StoreLens<Whole, Written>): Prop #transparent =
+    (whole: Whole) -> (value: Written) -> reader.read(writer.write(whole, value)) == reader.read(whole)
+
+public theorem storeFirstAfterSecond<A: Type u, B: Type v>():
+    storeLensPreserves(storeFirstLens<A, B>(), storeSecondLens<A, B>()) by proof {
+    @intro(whole) @intro(value) @exact(refl)
+}
+
+public theorem storeSecondAfterFirst<A: Type u, B: Type v>():
+    storeLensPreserves(storeSecondLens<A, B>(), storeFirstLens<A, B>()) by proof {
+    @intro(whole) @intro(value) @exact(refl)
+}
+
+public theorem storeComposedPartsPreserve<Whole: Type u, Middle: Type v, Read: Type w, Written: Type r>(
+    outer: StoreLens<Whole, Middle>, reader: StoreLens<Middle, Read>, writer: StoreLens<Middle, Written>,
+    apart: storeLensPreserves(reader, writer)):
+    storeLensPreserves(composeStoreLens(outer, reader), composeStoreLens(outer, writer)) by proof {
+    @intro(whole) @intro(value)
+    @rewrite(outer.readWritten(whole, writer.write(outer.read(whole), value)))
+    @exact(apart(outer.read(whole), value))
+}
+
+public theorem storeComposedOutsidePreserve<Whole: Type u, ReadBody: Type v, WriteBody: Type w, Read: Type r, Written: Type s>(
+    readOuter: StoreLens<Whole, ReadBody>, writeOuter: StoreLens<Whole, WriteBody>,
+    reader: StoreLens<ReadBody, Read>, writer: StoreLens<WriteBody, Written>,
+    apart: storeLensPreserves(readOuter, writeOuter)):
+    storeLensPreserves(composeStoreLens(readOuter, reader), composeStoreLens(writeOuter, writer)) by proof {
+    @intro(whole) @intro(value)
+    @rewrite(apart(whole, writer.write(writeOuter.read(whole), value)))
+    @exact(refl)
+}
+
+internal fun <A: Type u, left: A, right: A> widenStoreEquality(same: Eq.{u + 1}<A, left, right>):
+    Eq.{max(u, v) + 1}<A, left, right> #transparent = when (same) {
+    case Eq.refl(value) => eqRefl.{max(u, v) + 1}<A>(value)
+}
+
+public fun <Whole: Type u, Part: Type u> widenObjectLens(lens: StoreLens<Whole, Part>):
+    StoreLens.{max(u, v), max(u, v)}<Whole, Part> #transparent =
+    StoreLens.{max(u, v), max(u, v)}<Whole, Part>(lens.read, lens.write,
+        { whole, part -> widenStoreEquality.{u, v}<Part, lens.read(lens.write(whole, part)), part>(
+            lens.readWritten(whole, part)) })
+
+public theorem widenedObjectLensPreserves<Whole: Type u, Read: Type u, Written: Type u>(
+    reader: StoreLens<Whole, Read>, writer: StoreLens<Whole, Written>, stable: storeLensPreserves(reader, writer)):
+    storeLensPreserves(widenObjectLens.{u, v}<Whole, Read>(reader), widenObjectLens.{u, v}<Whole, Written>(writer))
+by proof {
+    @intro(whole) @intro(value)
+    @exact(widenStoreEquality.{u, v}<Read, reader.read(writer.write(whole, value)), reader.read(whole)>(stable(whole, value)))
+}
+
+internal fun <Whole: Type u> widenObjectProjections(projections: List<ObjectMemberProjection.{u}<Whole>>):
+    List<ObjectMemberProjection.{max(u, v)}<Whole>> #transparent = when (projections) {
+    case List.nil => List.nil<ObjectMemberProjection.{max(u, v)}<Whole>>
+    case List.cons(member, rest) => when (member) {
+        case ObjectMemberProjection(Part, lens, key) =>
+            List.cons<ObjectMemberProjection.{max(u, v)}<Whole>>(
+                ObjectMemberProjection.{max(u, v)}<Whole>(Part,
+                    widenObjectLens.{u, v}<Whole, Part>(lens), key),
+                widenObjectProjections.{u, v}<Whole>(rest))
+    }
+}
+
+public fun widenObjectClassViews(views: List<ObjectClassView.{u}>):
+    List<ObjectClassView.{max(u, v)}> #transparent = when (views) {
+    case List.nil => List.nil<ObjectClassView.{max(u, v)}>
+    case List.cons(view, rest) => when (view) {
+        case ObjectClassView(name, Metadata, metadata) =>
+            List.cons<ObjectClassView.{max(u, v)}>(ObjectClassView.{max(u, v)}(name, Metadata, metadata),
+                widenObjectClassViews.{u, v}(rest))
+    }
+}
+
+internal fun <Body: Type u> ownObjectProjections(fields: List<ObjectMemberProjection.{u}<Body>>):
+    List<ObjectMemberProjection.{u}<Body>> #transparent =
+    List.cons<ObjectMemberProjection.{u}<Body>>(
+        ObjectMemberProjection.{u}<Body>(Body, storeIdentityLens<Body>(), Option.none<ObjectFieldKey>), fields)
+
+private fun <Whole: Type u, Parent: Type u> projectObjectMembers(outer: StoreLens<Whole, Parent>,
+    members: List<ObjectMemberProjection.{u}<Parent>>, after: List<ObjectMemberProjection.{u}<Whole>>):
+    List<ObjectMemberProjection.{u}<Whole>> #transparent = when (members) {
+    case List.nil => after
+    case List.cons(member, rest) => when (member) {
+        case ObjectMemberProjection(Part, lens, key) =>
+            List.cons<ObjectMemberProjection.{u}<Whole>>(
+                ObjectMemberProjection.{u}<Whole>(Part, composeStoreLens(outer, lens), key),
+                projectObjectMembers(outer, rest, after))
+    }
+}
+
+public fun <Parent: Type u, Own: Type v> objectProductParentLens():
+    StoreLens.{max(max(u, v), w), max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>, Parent> #transparent =
+    StoreLens.{max(max(u, v), w), max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>, Parent>(
+        { body -> body.first }, { body, value -> (value, body.second) }, { _, value -> eqRefl.{max(max(u, v), w) + 1}<Parent>(value) })
+
+public fun <Parent: Type u, Own: Type v> objectProductOwnLens():
+    StoreLens.{max(max(u, v), w), max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>, Own> #transparent =
+    StoreLens.{max(max(u, v), w), max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>, Own>(
+        { body -> body.second }, { body, value -> (body.first, value) }, { _, value -> eqRefl.{max(max(u, v), w) + 1}<Own>(value) })
+
+internal fun <Parent: Type u, Own: Type v> objectProductProjections(
+    parent: List<ObjectMemberProjection.{max(max(u, v), w)}<Parent>>,
+    ownFields: List<ObjectMemberProjection.{max(max(u, v), w)}<Own>>):
+    List<ObjectMemberProjection.{max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>>> #transparent = {
+    val first = objectProductParentLens.{u, v, w}<Parent, Own>()
+    val second = objectProductOwnLens.{u, v, w}<Parent, Own>()
+    val inherited = projectObjectMembers(first, parent,
+        List.nil<ObjectMemberProjection.{max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>>>)
+    return List.cons<ObjectMemberProjection.{max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>>>(
+        ObjectMemberProjection.{max(max(u, v), w)}<Pair.{u + 1, v + 1}<Parent, Own>>(Own, second, Option.none<ObjectFieldKey>),
+        projectObjectMembers(second, ownFields, inherited))
+}
+
+internal fun objectClassViews(entry: ObjectDescription.{u, v}): List<ObjectClassView.{u}> #transparent = when (entry) {
+    case ObjectDescription.intro(_, _, _) => List.nil<ObjectClassView.{u}>
+    case ObjectDescription.classified(_, _, _, views) => views
+    case fieldView(_, _, _, _) => List.nil<ObjectClassView.{u}>
+    case partitioned(_, _, _, views, _) => views
+    case indexed(_, _, _, _) => List.nil<ObjectClassView.{u}>
+}
+
+public fun registeredClassView(entry: ObjectDescription.{u,v},name: String): Option<ObjectClassView.{u}> #transparent =
+    findObjectClassView(objectClassViews(entry),name)
+
+public fun registeredVirtualSlot(entry: ObjectDescription.{u,v},key: String): Option<ObjectClassView.{u}> #transparent =
+    registeredClassView(entry,virtualSlotRowName(key))
+
+internal ghost fun <Handle: Type u> selectVirtualMetadata(actual: ObjectDescription.{u,v},key: String,
+    ev: objectClassViewEvidence<Handle>(registeredVirtualSlot(actual,key))): Option<Handle> #transparent =
+    recoverObjectClassView<Handle>(registeredVirtualSlot(actual,key))(ev)
+
+public fun nearestClassView(entry: ObjectDescription.{u,v}): Option<ObjectClassView.{u}> #transparent = when (objectClassViews(entry)) {
+    case List.nil => Option.none<ObjectClassView.{u}>
+    case List.cons(head,rest) => Option.some<ObjectClassView.{u}>(head)
+}
+
+public fun sourceClassView(entry: ObjectDescription.{u,v},name: String): ObjectClassView.{u} #transparent = when (entry) {
+    case ObjectDescription.intro(T,v,_) => ObjectClassView.{u}(name,T,v)
+    case ObjectDescription.classified(T,v,_,_) => ObjectClassView.{u}(name,T,v)
+    case ObjectDescription.fieldView(T,v,_,_) => ObjectClassView.{u}(name,T,v)
+    case ObjectDescription.partitioned(T,v,_,_,_) => ObjectClassView.{u}(name,T,v)
+    case ObjectDescription.indexed(_, _, length, _) => ObjectClassView.{u}(name,Size,length)
+}
+
+public ghost fun <Metadata: Type u> selectClassMetadata(actual: ObjectDescription.{u,u},source: ObjectDescription.{u,u},sourceName: String,target: String,
+    declared: nearestClassView(source) == Option.some<ObjectClassView.{u}>(sourceClassView(source,sourceName)),
+    present: registeredClassView(actual,sourceName) == Option.some<ObjectClassView.{u}>(sourceClassView(source,sourceName)),
+    ev: objectClassViewEvidence<Metadata>(registeredClassView(actual,target))): Option<Metadata> #transparent =
+    recoverObjectClassView<Metadata>(registeredClassView(actual,target))(ev)
+
+public ghost fun objectMemberProjections(entry: ObjectDescription.{u, v}):
+    List<ObjectMemberProjection.{v}<objectBody(entry)>> #transparent = when (entry) {
+    case ObjectDescription.intro(_, meta, Body) => List.nil<ObjectMemberProjection.{v}<Body(meta)>>
+    case ObjectDescription.classified(_, meta, Body, _) => List.nil<ObjectMemberProjection.{v}<Body(meta)>>
+    case fieldView(_, meta, Body, _) => List.nil<ObjectMemberProjection.{v}<Body(meta)>>
+    case partitioned(_, _, _, _, views) => views
+    case indexed(Backing, _, _, _) => List.nil<ObjectMemberProjection.{v}<Backing>>
+}
+
+public ghost fun objectFieldKey(view: ObjectDescription.{u, v}): Option<ObjectFieldKey> #transparent = when (view) {
+    case ObjectDescription.intro(_, _, _) => Option.none<ObjectFieldKey>
+    case ObjectDescription.classified(_, _, _, _) => Option.none<ObjectFieldKey>
+    case partitioned(_, _, _, _, _) => Option.none<ObjectFieldKey>
+    case fieldView(_, _, _, key) => Option.some<ObjectFieldKey>(key)
+    case indexed(_, _, _, _) => Option.none<ObjectFieldKey>
+}
+
+// New allocations extend the world at the head. An existing location can be
+// used in the extended world without changing its allocation number.
+public inductive class Location<D: Type u, world: List<D>, number: Nat, description: D>: Type u {
+    case last<previous: List<D>>(entry: D):
+        Location<D, List.cons<D>(entry, previous), listSize(previous), entry>
+    case earlier<previous: List<D>, number: Nat, entry: D>(newEntry: D,
+        inner: Location<D, previous, number, entry>):
+        Location<D, List.cons<D>(newEntry, previous), number, entry>
+}
+
+public inductive class Store<D: Type u, Body: D -> Type v, world: List<D>>: Type max(u, v) {
+    case empty: Store<D, Body, List.nil<D>>
+    case extend<previous: List<D>>(entry: D, prior: Store<D, Body, previous>, value: Body(entry)):
+        Store<D, Body, List.cons<D>(entry, previous)>
+}
+
+public fun <D: Type u, Body: D -> Type v, world: List<D>>
+    storeAllocate(store: Store<D, Body, world>, entry: D, value: Body(entry)):
+    Pair<Location<D, List.cons<D>(entry, world), listSize(world), entry>, Store<D, Body, List.cons<D>(entry, world)>> #transparent =
+    (Location.last<D, world>(entry), Store.extend<D, Body, world>(entry, store, value))
+
+public fun <D: Type u, world: List<D>, number: Nat, entry: D>
+    extendLocation(location: Location<D, world, number, entry>, added: D):
+    Location<D, List.cons<D>(added, world), number, entry> #transparent =
+    Location.earlier<D, world, number, entry>(added, location)
+
+private fun <D: Type u, Body: D -> Type v, previous: List<D>, entry: D>
+    lastValue(store: Store<D, Body, List.cons<D>(entry, previous)>): Body(entry) #transparent = when (store) {
+    case Store.extend(_, _, prior, value) => value
+}
+
+private fun <D: Type u, Body: D -> Type v, previous: List<D>, entry: D>
+    priorStore(store: Store<D, Body, List.cons<D>(entry, previous)>): Store<D, Body, previous> #transparent = when (store) {
+    case Store.extend(_, _, prior, value) => prior
+}
+
+public fun <D: Type u, Body: D -> Type v, world: List<D>, number: Nat, entry: D>
+    storeRead(location: Location<D, world, number, entry>, store: Store<D, Body, world>): Body(entry) #transparent = when (location) {
+    case Location.last(previous, last) => lastValue(store)
+    case Location.earlier(previous, id, priorEntry, newEntry, inner) => storeRead(inner, priorStore(store))
+}
+
+public fun <D: Type u, Body: D -> Type v, world: List<D>, number: Nat, entry: D>
+    storeWrite(location: Location<D, world, number, entry>, store: Store<D, Body, world>, value: Body(entry)):
+    Store<D, Body, world> #transparent = when (location) {
+    case Location.last(previous, last) => Store.extend<D, Body, previous>(last, priorStore(store), value)
+    case Location.earlier(previous, id, priorEntry, newEntry, inner) =>
+        Store.extend<D, Body, previous>(newEntry, storeWrite(inner, priorStore(store), value), lastValue(store))
+}
+
+public theorem readExtendedStore<D: Type u, Body: D -> Type v, world: List<D>, number: Nat, entry: D>(
+    location: Location<D, world, number, entry>, store: Store<D, Body, world>, added: D, value: Body(added)):
+    storeRead(extendLocation(location, added), Store.extend<D, Body, world>(added, store, value))
+        == storeRead(location, store) by proof {
+    @exact(refl)
+}
+
+public theorem readWrittenStore<D: Type u, Body: D -> Type v, world: List<D>, number: Nat, entry: D>(
+    location: Location<D, world, number, entry>):
+    (store: Store<D, Body, world>) -> (value: Body(entry)) ->
+        storeRead(location, storeWrite(location, store, value)) == value by proof {
+    @induct(location) {
+        case Location.last(previous, desc) => { @intro(store) @intro(value) @exact(refl) }
+        case Location.earlier(previous, id, desc, newer, inner) with ih => {
+            @intro(store) @intro(value)
+            @exact(ih(priorStore(store), value))
+        }
+    }
+}
+
+public theorem readEarlierAfterLastWrite<D: Type u, Body: D -> Type v, world: List<D>, number: Nat, entry: D>(
+    location: Location<D, world, number, entry>, store: Store<D, Body, world>,
+    added: D, initial: Body(added), changed: Body(added)):
+    storeRead(extendLocation(location, added),
+        storeWrite(Location.last<D, world>(added), Store.extend<D, Body, world>(added, store, initial), changed))
+        == storeRead(location, store) by proof {
+    @exact(refl)
+}
+
+public theorem readLastAfterEarlierWrite<D: Type u, Body: D -> Type v, world: List<D>, number: Nat, entry: D>(
+    location: Location<D, world, number, entry>, store: Store<D, Body, world>,
+    changed: Body(entry), added: D, initial: Body(added)):
+    storeRead(Location.last<D, world>(added),
+        storeWrite(extendLocation(location, added), Store.extend<D, Body, world>(added, store, initial), changed))
+        == initial by proof {
+    @exact(refl)
+}
+
+// The two paths diverge at the allocation selected by one of them. The
+// witness never compares descriptors, which may contain functions or types.
+public inductive class SeparateStoreLocations<D: Type u, world: List<D>, readNumber: Nat, readEntry: D,
+    writeNumber: Nat, writeEntry: D, reader: Location<D, world, readNumber, readEntry>,
+    writer: Location<D, world, writeNumber, writeEntry>>: Prop {
+    case readEarlier<previous: List<D>, number: Nat, entry: D>(
+        added: D, inner: Location<D, previous, number, entry>):
+        SeparateStoreLocations<D, List.cons<D>(added, previous), number, entry, listSize(previous), added,
+            Location.earlier<D, previous, number, entry>(added, inner), Location.last<D, previous>(added)>
+    case writeEarlier<previous: List<D>, number: Nat, entry: D>(
+        added: D, inner: Location<D, previous, number, entry>):
+        SeparateStoreLocations<D, List.cons<D>(added, previous), listSize(previous), added, number, entry,
+            Location.last<D, previous>(added), Location.earlier<D, previous, number, entry>(added, inner)>
+    case bothEarlier<previous: List<D>, readNumber: Nat, readEntry: D,
+        writeNumber: Nat, writeEntry: D, read: Location<D, previous, readNumber, readEntry>,
+        write: Location<D, previous, writeNumber, writeEntry>>(added: D,
+        inner: SeparateStoreLocations<D, previous, readNumber, readEntry, writeNumber, writeEntry, read, write>):
+        SeparateStoreLocations<D, List.cons<D>(added, previous), readNumber, readEntry, writeNumber, writeEntry,
+            Location.earlier<D, previous, readNumber, readEntry>(added, read),
+            Location.earlier<D, previous, writeNumber, writeEntry>(added, write)>
+}
+
+public theorem readAfterSeparateStoreWrite<D: Type u, Body: D -> Type v, world: List<D>, readNumber: Nat, readEntry: D,
+    writeNumber: Nat, writeEntry: D, reader: Location<D, world, readNumber, readEntry>,
+    writer: Location<D, world, writeNumber, writeEntry>>(
+    apart: SeparateStoreLocations<D, world, readNumber, readEntry, writeNumber, writeEntry, reader, writer>):
+    (store: Store<D, Body, world>) -> (value: Body(writeEntry)) ->
+    storeRead<D, Body, world, readNumber, readEntry>(reader,
+        storeWrite<D, Body, world, writeNumber, writeEntry>(writer, store, value))
+        == storeRead<D, Body, world, readNumber, readEntry>(reader, store) by proof {
+    @induct(apart) {
+        case SeparateStoreLocations.readEarlier(_, _, _, _, _) => { @intro(store) @intro(value) @exact(refl) }
+        case SeparateStoreLocations.writeEarlier(_, _, _, _, _) => { @intro(store) @intro(value) @exact(refl) }
+        case SeparateStoreLocations.bothEarlier(_, _, _, _, _, _, _, _, _) with ih => {
+            @intro(store) @intro(value)
+            @exact(ih(priorStore(store), value))
+        }
+    }
+}

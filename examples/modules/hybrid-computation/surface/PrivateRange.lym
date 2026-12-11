@@ -1,0 +1,33 @@
+package privatefold
+
+import lym.core.*
+import lym.collections.SizeRange
+import lym.math.nat.plus
+import lym.program.iteration.*
+
+private class Counter(var value: Nat)
+
+public fun visit(seed: Nat, lo: Size, hi: Size, skip: Bool, take: Bool): Nat #total #transparent {
+    val cell = Counter(seed)
+    var count: Nat = 0
+    for (i in SizeRange(lo, hi)) {
+        count = Nat.Succ(count)
+        cell.value = plus(i.toNat, cell.value)
+        if (skip) { continue }
+        if (take) { break }
+        return cell.value
+    }
+    return plus(count, cell.value)
+}
+
+public theorem empty(seed: Nat):
+    visit(seed, Size(4), Size(2), false, false) == seed by proof { @exact(refl) }
+
+public theorem returned(seed: Nat):
+    visit(seed, Size(2), Size(5), false, false) == plus(2, seed) by proof { @exact(refl) }
+
+public theorem stopped(seed: Nat):
+    visit(seed, Size(2), Size(5), false, true) == plus(1, plus(2, seed)) by proof { @exact(refl) }
+
+public theorem continued(seed: Nat):
+    visit(seed, Size(2), Size(4), true, false) == plus(2, plus(3, plus(2, seed))) by proof { @exact(refl) }

@@ -1,0 +1,31 @@
+package lym.program.linking
+
+import lym.core.*
+import lym.logic.Decidable
+import lym.collections.listAppend
+import lym.collections.listGetAppendPrefix
+import lym.collections.listInBounds
+import lym.collections.listInBoundsAppend
+import lym.program.computation.CodeBinding
+import lym.program.computation.PublishedCode
+
+universe h
+
+public ghost fun <S: Type,E: Type> appendedCodeKey(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    old: CodeKey<S,E,table>): CodeKey<S,E,listAppend(table,added)> #transparent =
+    Subtype<Nat,{ slot: Nat -> listInBounds(listAppend(table,added),slot) }>(old.value,listInBoundsAppend(table,added)(old.value,old.property))
+
+// An old public slot continues to select the entire published declaration, including its body.
+public theorem appendedTableEntry<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    old: CodeKey<S,E,table>):
+    tableEntry(listAppend(table,added),appendedCodeKey(table,added,old)) == tableEntry(table,old) by proof {
+    @exact(listGetAppendPrefix(table,added)(old.value,old.property,appendedCodeKey(table,added,old).property))
+}
+
+public theorem appendedTableBinding<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    old: CodeKey<S,E,table>):
+    CodeBinding<S,E,CodeKey<S,E,listAppend(table,added)>,tableEntry<S,E>(listAppend(table,added)),
+        tableSite<S,E>(listAppend(table,added)),tableEntry(table,old),old.value> by proof {
+    @rewriteBack(appendedTableEntry(table,added,old))
+    @exact(boundTableEntry(listAppend(table,added),old.value,appendedCodeKey(table,added,old).property))
+}

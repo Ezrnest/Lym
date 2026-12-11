@@ -1,0 +1,66 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+
+universe h
+
+public type FieldBranchReplay(E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    actual: Computation<Unit,E,A>,model: Computation<Unit,E,A>) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop) -> (table: Registry<Unit,K,spec>) ->
+    (at: FieldRecursionContext<P,Q,r,w,k>) -> ProgramReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,
+        liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),A,actual,model,LiveState<Unit,K,spec>(table,at.heap)>
+
+public theorem equalFieldBranch<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    actual: Computation<Unit,E,A>,model: Computation<Unit,E,A>>(same: actual == model):
+    FieldBranchReplay<E,A,P,Q,r,w,k,actual,model> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at)
+    @exact(sameProgramReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),
+        A,actual,model,LiveState<Unit,K,spec>(table,at.heap)>(same))
+}
+
+private theorem specializeFieldBranch<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    descriptor: ObjectDescription.{h,h},actual: Computation<Unit,E,A>,model: Computation<Unit,E,A>>(
+    replay: FieldBranchReplay<E,A,P,Q,r,w,k,actual,model>): FieldBranchAt<E,A,P,Q,r,w,k,descriptor,actual,model> by proof {
+    @exact({ K,spec,sites,bodies,allowed,table,at,same -> replay(K,spec,sites,bodies,allowed,table,at) })
+}
+
+public theorem observeFieldBranch<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    T: Type h,o: Nat,key: ObjectFieldKey,next: T -> Computation<Unit,E,A>,model: Computation<Unit,E,A>>(
+    position: (at: FieldRecursionContext<P,Q,r,w,k>) -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
+    rest: (v: T) -> FieldBranchReplay<E,A,P,Q,r,w,k,next(v),model>):
+    FieldBranchReplay<E,A,P,Q,r,w,k,Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),next),model> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at)
+    @exact(observeFieldBranchAt.{h}<E,A,P,Q,r,w,k,at.writer.actual,T,o,key,next,model>(
+        { pos,same -> position(pos) },
+        { v -> specializeFieldBranch<E,A,P,Q,r,w,k,at.writer.actual,next(v),model>(rest(v)) })(K,spec,sites,bodies,allowed,table,at,eqRefl(at.writer.actual)))
+}
+
+public theorem matchingFieldRead<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    T: Type h,o: Nat,key: ObjectFieldKey,actual: T -> Computation<Unit,E,A>,model: T -> Computation<Unit,E,A>>(
+    position: (at: FieldRecursionContext<P,Q,r,w,k>) -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
+    rest: (v: T) -> FieldBranchReplay<E,A,P,Q,r,w,k,actual(v),model(v)>):
+    FieldBranchReplay<E,A,P,Q,r,w,k,Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),actual),
+        Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),model)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at)
+    @exact(matchingFieldReadAt.{h}<E,A,P,Q,r,w,k,at.writer.actual,T,o,key,actual,model>(
+        { pos,same -> position(pos) },
+        { v -> specializeFieldBranch<E,A,P,Q,r,w,k,at.writer.actual,actual(v),model(v)>(rest(v)) })(K,spec,sites,bodies,allowed,table,at,eqRefl(at.writer.actual)))
+}
+
+public theorem matchingFieldWrite<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    value: P,actual: Unit -> Computation<Unit,E,A>,model: Unit -> Computation<Unit,E,A>>(
+    rest: FieldBranchReplay.{h}<E,A,P,Q,r,w,k,actual(Unit.unit),model(Unit.unit)>):
+    FieldBranchReplay.{h}<E,A,P,Q,r,w,k,Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,w,value),actual),
+        Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,w,value),model)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at)
+    @exact(matchingFieldWriteAt.{h}<E,A,P,Q,r,w,k,at.writer.actual,value,actual,model>(
+        specializeFieldBranch<E,A,P,Q,r,w,k,at.writer.actual,actual(Unit.unit),model(Unit.unit)>(rest))(K,spec,sites,bodies,allowed,table,at,eqRefl(at.writer.actual)))
+}

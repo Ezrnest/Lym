@@ -1,0 +1,36 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.text.textEqual
+import lym.text.textConcat
+
+universe u
+
+// Source class names and generated slot keys occupy disjoint row namespaces.
+internal fun virtualSlotRowName(key: String): String #transparent = textConcat("$virtual:",key)
+
+public ghost fun <Handle: Type u> virtualSlotView(key: String,handle: Handle): ObjectClassView.{u} #transparent =
+    ObjectClassView.{u}(virtualSlotRowName(key),Handle,handle)
+
+// Nearest class first. The class checker supplies the specialized metadata for
+// each view when it constructs the allocation descriptor.
+public fun findObjectClassView(views: List<ObjectClassView.{u}>, target: String): Option<ObjectClassView.{u}> #transparent = when (views) {
+    case List.nil => Option.none<ObjectClassView.{u}>
+    case List.cons(first, rest) => if (textEqual(first.name, target)) {
+        Option.some<ObjectClassView.{u}>(first)
+    } else {
+        findObjectClassView(rest, target)
+    }
+}
+
+public fun <Metadata: Type u> objectClassViewEvidence(view: Option<ObjectClassView.{u}>): Prop #transparent = when (view) {
+    case Option.none => True
+    case Option.some(found) => found.Metadata == Metadata
+}
+
+public fun <Metadata: Type u> recoverObjectClassView(view: Option<ObjectClassView.{u}>):
+    objectClassViewEvidence<Metadata>(view) -> Option<Metadata> #transparent = when (view) {
+    case Option.none => { _: True -> Option.none<Metadata> }
+    case Option.some(found) => { same: found.Metadata == Metadata ->
+        Option.some<Metadata>(cast<found.Metadata, Metadata>(same, found.metadata)) }
+}

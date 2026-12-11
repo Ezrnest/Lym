@@ -1,0 +1,384 @@
+package lym.program.semantics
+
+import lym.program.computation.RawProjection
+import lym.program.computation.resolvePlace
+import lym.program.computation.PlaceAddress
+import lym.program.computation.Bodies
+import lym.program.computation.CodeSpec
+import lym.program.computation.ClosureBatch
+import lym.program.computation.Exit
+import lym.program.computation.captureCall
+import lym.program.computation.continueAfterCleanup
+import lym.program.computation.continueAfterCleanupIndexed
+import lym.program.computation.continueAfterCleanupWith
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.raisedCallValue
+import lym.program.computation.resumeCallValue
+import lym.program.computation.restoreCallValue
+import lym.program.computation.returnedCallValue
+import lym.program.computation.withCleanup
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+
+universe h,w
+
+public type RequestPolicy(S: Type,St: Type w) = (T: Type h) -> HeapOp<S,T> -> St -> Prop
+
+private fun <S: Type,E: Type,St: Type w,A: Type h> permitsProgram(
+    policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,state: St): Prop #transparent = when (p) {
+        case Program.perform(T,X,op,next) => policy(T,op,state)
+        case _ => True
+    }
+
+// The current request is visible before any reply or transition has been supplied.
+public fun <S: Type,E: Type,St: Type w,A: Type h> requestPermitted(
+    policy: RequestPolicy.{h,w}<S,St>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+        case Cursor.active(X,p,stack,state) => permitsProgram(policy,p,state)
+        case Cursor.yielded(X,outcome,stack,state) => True
+    }
+
+public type RequestSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,first: Cursor<S,E,St,A>) =
+    (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,at> -> requestPermitted(policy,at)
+
+public ghost fun <S: Type,St: Type w> requestPolicyFor(allowed: (T: Type h) -> HeapOp<S,T> -> Prop):
+    RequestPolicy.{h,w}<S,St> #transparent = { T: Type h,op: HeapOp<S,T>,_: St -> allowed(T,op) }
+
+public ghost fun <S: Type,St: Type w> nameInstallationPolicy(): RequestPolicy.{h,w}<S,St> #transparent =
+    { T: Type h,op: HeapOp<S,T>,_: St -> when (op) {
+        case HeapOp.create(_,_,_,_,_) => True
+        case _ => False
+    } }
+
+private theorem widenProgramRequestPolicy<S: Type,E: Type,St: Type w,A: Type h,p: Program<S,E,A>,state: St,
+    allowed: RequestPolicy.{h,w}<S,St>,wider: RequestPolicy.{h,w}<S,St>>(
+    inclusion: (T: Type h) -> (op: HeapOp<S,T>) -> (state: St) -> allowed(T,op,state) -> wider(T,op,state)):
+    permitsProgram(allowed,p,state) -> permitsProgram(wider,p,state) by proof {
+    when (p) {
+        case Program.perform(T,Y,op,next) => { @intro(permitted) @exact(inclusion(T,op,state,permitted)) }
+        case _ => { @intro(permitted) @exact(True.intro) }
+    }
+}
+
+public theorem widenRequestPolicy<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,first: Cursor<S,E,St,A>,
+    allowed: RequestPolicy.{h,w}<S,St>,wider: RequestPolicy.{h,w}<S,St>>(
+    inclusion: (T: Type h) -> (op: HeapOp<S,T>) -> (state: St) -> allowed(T,op,state) -> wider(T,op,state),
+    safe: RequestSafe<S,K,spec,E,St,m,A,allowed,first>):
+    RequestSafe<S,K,spec,E,St,m,A,wider,first> by proof {
+    @intro(at)
+    when (at) {
+        case Cursor.yielded(_,_,_,_) => { @intro(reached) @exact(True.intro) }
+        case Cursor.active(X,p,stack,state) => {
+            @intro(reached)
+            @exact(widenProgramRequestPolicy<S,E,St,X,p,state,allowed,wider>(inclusion)(safe(Cursor.active<S,E,St,A,X>(p,stack,state),reached)))
+        }
+    }
+}
+
+public theorem requestSafeDoneBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,R: Type h,X: Type h>(policy: RequestPolicy.{h,w}<S,St>,state: St,
+    value: X,next: X -> Program<S,E,R>,unique: atomicUnique(m),
+    tail: RequestSafe<S,K,spec,E,St,m,R,policy,start(next(value),state)>):
+    RequestSafe<S,K,spec,E,St,m,R,policy,start(Program.bind<S,E,X,R>(Program.done<S,E,X>(value),next),state)> by proof {
+    @exact({
+        val first = Program.done<S,E,X>(value)
+        val empty = Stack.empty<S,E,R>
+        val waiting = Stack.bind<S,E,R,X,R>(next,empty)
+        val active = Cursor.active<S,E,St,R,X>(first,waiting,state)
+        val yielded = Cursor.yielded<S,E,St,R,X>(Exit.ok<E,X>(value),waiting,state)
+        val allowed = { at: Cursor<S,E,St,R> -> requestPermitted(policy,at) }
+        val resumed = beforeCheckedStep<S,K,spec,E,St,m,R,allowed,yielded,start(next(value),state)>(
+            unique,Step.resume<S,K,spec,E,St,m,R,X,R>(value,next,empty,state),True.intro,tail)
+        val completed = beforeCheckedStep<S,K,spec,E,St,m,R,allowed,active,yielded>(
+            unique,Step.done<S,K,spec,E,St,m,R,X>(value,waiting,state),True.intro,resumed)
+        beforeCheckedStep<S,K,spec,E,St,m,R,allowed,start(Program.bind<S,E,X,R>(first,next),state),active>(
+            unique,Step.bind<S,K,spec,E,St,m,R,X,R>(first,next,empty,state),True.intro,completed)
+    })
+}
+
+// Every operation must be permitted before its reply. Entering an unknown callee
+// needs separate evidence connecting the authorized body to the current registry.
+public ghost fun <S: Type,E: Type,A: Type h> requestCondition(allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    p: Program<S,E,A>): Prop #transparent =
+    Program.rec.{h,1}(S,E,{ X: Type h,part: Program<S,E,X> -> Prop },
+        { X,x -> True },
+        { T,X,op,next,tail -> And<allowed(T,op),(reply: T) -> tail(reply)> },
+        { X,B,f,arg -> False },
+        { X,Y,first,left,next,right -> And<left,(x: X) -> right(x)> },
+        { X,e -> True },
+        { X,first,left,handler,right -> And<left,(e: E) -> right(e)> },A,p)
+
+public theorem continueAfterCleanupIndexedRequestCondition<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
+    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>>(
+    bodyRequests: requestCondition(allowed,body),
+    cleanupRequests: (outcome: Exit<E,A>) -> requestCondition(allowed,cleanup(outcome)),
+    resumeRequests: (outcome: Exit<E,A>) -> (reply: C(outcome)) -> requestCondition(allowed,resume(outcome,reply))):
+    requestCondition(allowed,continueAfterCleanupIndexed(body,cleanup,resume)) by proof {
+    @have(captured,requestCondition(allowed,captureCall(body))) {
+        @exact(And(And(bodyRequests,{ _: A -> True.intro }),{ _: E -> True.intro }))
+    }
+    @exact(And(captured,{ pending: Exit<E,A> -> And(cleanupRequests(pending),resumeRequests(pending)) }))
+}
+
+public theorem continueAfterCleanupWithRequestCondition<S: Type,E: Type,A: Type h,C: Type h,R: Type h,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,
+    resume: Exit<E,A> -> C -> Program<S,E,R>>(
+    bodyRequests: requestCondition(allowed,body),
+    cleanupRequests: (outcome: Exit<E,A>) -> requestCondition(allowed,cleanup(outcome)),
+    resumeRequests: (outcome: Exit<E,A>) -> (reply: C) -> requestCondition(allowed,resume(outcome,reply))):
+    requestCondition(allowed,continueAfterCleanupWith(body,cleanup,resume)) by proof {
+    @exact(continueAfterCleanupIndexedRequestCondition<S,E,A,{ _: Exit<E,A> -> C },R,allowed,body,cleanup,resume>(bodyRequests,cleanupRequests,resumeRequests))
+}
+
+public theorem continueAfterCleanupRequestCondition<S: Type,E: Type,A: Type h,C: Type h,R: Type h,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: Program<S,E,C>,
+    resume: Exit<E,A> -> C -> Program<S,E,R>>(
+    bodyRequests: requestCondition(allowed,body),cleanupRequests: requestCondition(allowed,cleanup),
+    resumeRequests: (outcome: Exit<E,A>) -> (reply: C) -> requestCondition(allowed,resume(outcome,reply))):
+    requestCondition(allowed,continueAfterCleanup(body,cleanup,resume)) by proof {
+    @exact(continueAfterCleanupWithRequestCondition<S,E,A,C,R,allowed,body,{ _: Exit<E,A> -> cleanup },resume>(
+        bodyRequests,{ _: Exit<E,A> -> cleanupRequests },resumeRequests))
+}
+
+public theorem restoreCallValueRequestCondition<S: Type,E: Type,A: Type h,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop>(outcome: Exit<E,A>):
+    requestCondition(allowed,restoreCallValue<S,E,A>(outcome)) by proof {
+    when (outcome) {
+        case Exit.ok(value) => @exact(True.intro)
+        case Exit.failed(error) => @exact(True.intro)
+    }
+}
+
+public theorem withCleanupRequestCondition<S: Type,E: Type,A: Type h,C: Type h,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: Program<S,E,C>>(
+    bodyRequests: requestCondition(allowed,body),cleanupRequests: requestCondition(allowed,cleanup)):
+    requestCondition(allowed,withCleanup(body,cleanup)) by proof {
+    @exact(continueAfterCleanupRequestCondition<S,E,A,C,A,allowed,body,cleanup,
+        { pending: Exit<E,A> -> { _: C -> restoreCallValue<S,E,A>(pending) } }>(
+        bodyRequests,cleanupRequests,{ pending: Exit<E,A> ->
+            { _: C -> restoreCallValueRequestCondition<S,E,A,allowed>(pending) } }))
+}
+
+private ghost fun <S: Type,E: Type,A: Type h,X: Type h> stackRequestCondition(
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,stack: Stack<S,E,A,X>): Prop #transparent = when (stack) {
+    case Stack.empty => True
+    case Stack.bind(T,Y,next,rest) => And<(v: T) -> requestCondition(allowed,next(v)),stackRequestCondition(allowed,rest)>
+    case Stack.handle(Y,handler,rest) => And<(e: E) -> requestCondition(allowed,handler(e)),stackRequestCondition(allowed,rest)>
+}
+
+private ghost fun <S: Type,E: Type,St: Type w,A: Type h> cursorRequestCondition(
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+    case Cursor.active(X,p,stack,s) => And<requestCondition(allowed,p),stackRequestCondition(allowed,stack)>
+    case Cursor.yielded(X,ex,stack,s) => stackRequestCondition(allowed,stack)
+}
+
+private theorem stepRequestCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,b: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(step: Step<S,K,spec,E,St,m,A,b,a>,allowed: (T: Type h) -> HeapOp<S,T> -> Prop):
+    cursorRequestCondition(allowed,b) -> cursorRequestCondition(allowed,a) by proof {
+    when (step) {
+        case Step.done(X,x,k,s) => { @intro(p) @destruct(p,And(first,rest)) @exact(rest) }
+        case Step.perform(T,X,op,next,k,s,reply,mid,atomic) => { @intro(p) @destruct(p,And(q,rest)) @destruct(q,And(here,tail)) @exact(And(tail(reply),rest)) }
+        case Step.invoke(T,B,f,x,k,s,valid) => { @intro(p) @destruct(p,And(impossible,rest)) when (impossible) {} }
+        case Step.bind(T,X,first,next,k,s) => { @intro(p) @destruct(p,And(q,rest)) @destruct(q,And(first,next)) @exact(And(first,And(next,rest))) }
+        case Step.raise(X,e,k,s) => { @intro(p) @destruct(p,And(first,rest)) @exact(rest) }
+        case Step.handle(X,first,handler,k,s) => { @intro(p) @destruct(p,And(q,rest)) @destruct(q,And(first,next)) @exact(And(first,And(next,rest))) }
+        case Step.resume(T,X,v,next,k,s) => { @intro(p) @destruct(p,And(tail,rest)) @exact(And(tail(v),rest)) }
+        case Step.unwind(T,X,e,next,k,s) => { @intro(p) @destruct(p,And(first,rest)) @exact(rest) }
+        case Step.pass(X,v,handler,k,s) => { @intro(p) @destruct(p,And(first,rest)) @exact(rest) }
+        case Step.catchError(X,e,handler,k,s) => { @intro(p) @destruct(p,And(tail,rest)) @exact(And(tail(e),rest)) }
+    }
+}
+
+private theorem prefixRequestCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,b: Cursor<S,E,St,A>,n: Nat,a: Cursor<S,E,St,A>>(path: Prefix<S,K,spec,E,St,m,A,b,n,a>,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop): cursorRequestCondition(allowed,b) -> cursorRequestCondition(allowed,a) by proof {
+    @induct(path) {
+        case Prefix.empty(c) => { @intro(p) @exact(p) }
+        case Prefix.advance(b,mid,a,n,step,tail) with ih => { @intro(p) @exact(ih(stepRequestCondition(step,allowed)(p))) }
+    }
+}
+
+private theorem activeRequestCondition<S: Type,E: Type,St: Type w,A: Type h,X: Type h>(p: Program<S,E,X>,s: St,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop): (stack: Stack<S,E,A,X>) -> requestCondition(allowed,p) ->
+    requestPermitted(requestPolicyFor.{h,w}<S,St>(allowed),Cursor.active<S,E,St,A,X>(p,stack,s)) by proof {
+    when (p) {
+        case Program.perform(T,Y,op,next) => { @intro(k) @intro(p) @destruct(p,And(here,rest)) @exact(here) }
+        case _ => { @intro(k) @intro(p) @exact(True.intro) }
+    }
+}
+
+private theorem currentRequestCondition<S: Type,E: Type,St: Type w,A: Type h>(c: Cursor<S,E,St,A>,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop): cursorRequestCondition(allowed,c) ->
+    requestPermitted(requestPolicyFor.{h,w}<S,St>(allowed),c) by proof {
+    when (c) {
+        case Cursor.yielded(X,ex,k,s) => { @intro(checked) @exact(True.intro) }
+        case Cursor.active(X,p,k,s) => {
+            @intro(checked) @destruct(checked,And(bound,rest)) @exact(activeRequestCondition<S,E,St,A,X>(p,s,allowed)(k,bound))
+        }
+    }
+}
+
+public theorem checkedRequestSafe<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Program<S,E,A>,before: St>(allowed: (T: Type h) -> HeapOp<S,T> -> Prop,checked: requestCondition(allowed,p)):
+    RequestSafe<S,K,spec,E,St,m,A,requestPolicyFor.{h,w}<S,St>(allowed),start(p,before)> by proof {
+    @intro(at) @intro(reaches) @destruct(reaches,Exists(n,path))
+    @exact(currentRequestCondition(at,allowed)(prefixRequestCondition(path,allowed)(And(checked,True.intro))))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w> atomicFrame(
+    m: Machine<S,K,spec,E,St>,policy: RequestPolicy.{h,w}<S,St>,observed: St -> Prop): Prop #transparent =
+    (X: Type h) -> (op: HeapOp<S,X>) -> (before: St) -> (reply: X) -> (after: St) ->
+    policy(X,op,before) -> m.atomic(X,op,before,reply,after) -> observed(before) -> observed(after)
+
+private theorem frameStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,observed: St -> Prop,
+    before: Cursor<S,E,St,A>,after: Cursor<S,E,St,A>>(
+    frame: atomicFrame(m,policy,observed),step: Step<S,K,spec,E,St,m,A,before,after>):
+    requestPermitted(policy,before) -> observed(cursorState(before)) -> observed(cursorState(after)) by proof {
+    when (step) {
+        case Step.perform(T,X,op,next,stack,state,reply,middle,atomic) => {
+            @intro(ok) @exact(frame(T,op,state,reply,middle,ok,atomic))
+        }
+        case _ => { @intro(ok) @intro(fact) @exact(fact) }
+    }
+}
+
+public theorem prefixFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,observed: St -> Prop,
+    before: Cursor<S,E,St,A>,n: Nat,after: Cursor<S,E,St,A>>(
+    frame: atomicFrame(m,policy,observed),path: Prefix<S,K,spec,E,St,m,A,before,n,after>):
+    RequestSafe<S,K,spec,E,St,m,A,policy,before> -> observed(cursorState(before)) -> observed(cursorState(after)) by proof {
+    @induct(path) {
+        case Prefix.empty(c) => { @intro(safe) @intro(fact) @exact(fact) }
+        case Prefix.advance(first,mid,last,len,head,tail) with ih => {
+            @intro(safe) @intro(fact)
+            @exact(ih({ at,rest -> safe(at,prependStep(head,rest)) },
+                frameStep<S,K,spec,E,St,m,A,policy,observed,first,mid>(frame,head)(
+                    safe(first,reflexivePrefix<S,K,spec,E,St,m,A>(first)),fact)))
+        }
+    }
+}
+
+// Issuing the first request has an empty prefix, including on a machine with no legal reply.
+public theorem initialRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,T: Type h>(policy: RequestPolicy.{h,w}<S,St>,
+    op: HeapOp<S,T>,next: T -> Program<S,E,A>,state: St,
+    safe: RequestSafe<S,K,spec,E,St,m,A,policy,start(Program.perform<S,E,T,A>(op,next),state)>):
+    policy(T,op,state) by proof {
+    @exact({
+        val first = start(Program.perform<S,E,T,A>(op,next),state)
+        safe(first,reflexivePrefix<S,K,spec,E,St,m,A>(first))
+    })
+}
+
+// Both normal and exceptional exits use the heap of the actual completed execution.
+public theorem completionFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,observed: St -> Prop,
+    p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    frame: atomicFrame(m,policy,observed),safe: RequestSafe<S,K,spec,E,St,m,A,policy,start(p,before)>,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,fact: observed(before)): observed(after) by proof {
+    @destruct(completedPrefix(run), Exists(n,path))
+    @exact(prefixFrame<S,K,spec,E,St,m,A,policy,observed,start(p,before),n,finalCursor<S,E,St,A>(outcome,after)>(frame,path)(safe,fact))
+}
+
+public ghost fun <S: Type> nominalFieldPlace(receiver: Nat,key: ObjectFieldKey): PlaceAddress<S> #transparent =
+    PlaceAddress.field<S>(receiver,key.owner,key.field)
+
+// Frozen sets of source places govern accesses before a reply, even for an invalid allocation.
+// Allocation and closure registration have their own validity and resource conditions.
+public ghost fun <S: Type,T: Type h> dataAccessAllowed(reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.read(X,r) => reads(PlaceAddress.whole<S>(r.id))
+    case HeapOp.write(X,r,v) => writes(PlaceAddress.whole<S>(r.id))
+    case HeapOp.inspect(W,P,r,path) => reads(resolvePlace<S>(r.id,path.path))
+    case HeapOp.update(W,P,r,path,v) => writes(resolvePlace<S>(r.id,path.path))
+    case HeapOp.readField(_,receiver,key) => reads(nominalFieldPlace<S>(receiver,key))
+    case HeapOp.writeField(_,receiver,key,v) => writes(nominalFieldPlace<S>(receiver,key))
+    case HeapOp.allocate(X,origin,value) => True
+    case HeapOp.view(To,source,r,sourceName,target) => True
+    case HeapOp.selectVirtual(Handle,receiver,key) => True
+    case HeapOp.installGroup(group) => True
+    case HeapOp.create(Env,X,B,site,env) => True
+}
+
+public ghost fun <S: Type,E: Type,A: Type h> dataAccessCondition(reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    p: Program<S,E,A>): Prop #transparent =
+    requestCondition<S,E,A>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) },p)
+
+public theorem restoreCallValueDataAccessCondition<S: Type,E: Type,A: Type h,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(outcome: Exit<E,A>):
+    dataAccessCondition(reads,writes,restoreCallValue<S,E,A>(outcome)) by proof {
+    @exact(restoreCallValueRequestCondition<S,E,A,{ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) }>(outcome))
+}
+
+public type WorkerDataAccess(S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    p: Program<S,E,A>) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) ->
+    (bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>) ->
+    (admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) ->
+    RequestSafe<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,admission),A,
+        requestPolicyFor.{h,h + 1}<S,LiveState<S,K,spec>>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) }),start(p,before)>
+
+public theorem checkedWorkerDataAccess<S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    p: Program<S,E,A>>(checked: dataAccessCondition(reads,writes,p)): WorkerDataAccess<S,E,A,reads,writes,p> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before)
+    @exact(checkedRequestSafe<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,admission),A,p,before>(
+        { T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) },checked))
+}
+
+public type WorkerDataAccessFrom(S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    p: Program<S,E,A>,pre: Heap.{h}<S> -> Prop) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) ->
+    (bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>) ->
+    (admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> pre(before.heap) ->
+    RequestSafe<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,admission),A,
+        requestPolicyFor.{h,h + 1}<S,LiveState<S,K,spec>>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) }),start(p,before)>
+
+public theorem workerDataAccessWithEntry<S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    p: Program<S,E,A>,pre: Heap.{h}<S> -> Prop>(safe: WorkerDataAccess<S,E,A,reads,writes,p>):
+    WorkerDataAccessFrom<S,E,A,reads,writes,p,pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before) @intro(prior)
+    @exact(safe(K,spec,sites,bodies,admission,before))
+}
+
+public theorem workerDoneBindAccess<S: Type,E: Type,R: Type h,X: Type h>(value: X,next: X -> Program<S,E,R>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,
+    tail: WorkerDataAccessFrom<S,E,R,reads,writes,next(value),pre>):
+    WorkerDataAccessFrom<S,E,R,reads,writes,Program.bind<S,E,X,R>(Program.done<S,E,X>(value),next),pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(state) @intro(prior)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,admission)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) })
+        requestSafeDoneBind<S,K,spec,E,St,m,R,X>(policy,state,value,next,
+            liveAtomicUnique<S,K,spec,E>(sites,bodies,admission),tail(K,spec,sites,bodies,admission,state,prior))
+    })
+}
+
+public theorem workerObservedDoneBindAccess<S: Type,E: Type,R: Type h,X: Type>(
+    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X) -> predicate(observed) -> Program<S,E,R>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,
+    tail: WorkerDataAccessFrom<S,E,R,reads,writes,next(value,witness),pre>):
+    WorkerDataAccessFrom<S,E,R,reads,writes,Program.bind<S,E,Subtype<X,predicate>,R>(
+        Program.done<S,E,Subtype<X,predicate>>(Subtype<X,predicate>(value,witness)),
+        { packet: Subtype<X,predicate> -> next(packet.value,packet.property) }),pre> by proof {
+    @exact(workerDoneBindAccess<S,E,R,Subtype<X,predicate>>(Subtype<X,predicate>(value,witness),
+        { packet -> next(packet.value,packet.property) },reads,writes,pre,tail))
+}
+
+public theorem workerDataAccessWithoutEntry<S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    p: Program<S,E,A>>(safe: WorkerDataAccessFrom<S,E,A,reads,writes,p,{ _: Heap.{h}<S> -> True }>):
+    WorkerDataAccess<S,E,A,reads,writes,p> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before)
+    @exact(safe(K,spec,sites,bodies,admission,before,True.intro))
+}

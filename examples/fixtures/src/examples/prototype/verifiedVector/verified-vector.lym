@@ -1,0 +1,29 @@
+package examples.prototype.verifiedVector
+
+import fixture.vector.*
+
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public fun main(): Vec<Bool, Succ(Succ(Zero))> #total =
+    vecMap(vecReplicate(Succ(Succ(Zero)), true), { value: Bool -> false })
+
+public theorem mainSpec(): main() == Vec.cons<Bool, Succ(Zero)>(false, Vec.cons<Bool, Zero>(false, Vec.nil<Bool>)) by proof {
+    @exact(refl)
+}
+
+public theorem lengthSpec<A: Type u, n: Nat>(xs: Vec<A, n>): vecLength(xs) == n by proof {
+    @exact(vecLengthEq(xs))
+}
+
+public theorem identitySpec<A: Type u, n: Nat>(xs: Vec<A, n>): vecMap(xs, { value: A -> value }) == xs by proof {
+    @exact(vecMapIdentity(xs))
+}
+
+public theorem replicateSpec(n: Nat):
+    vecMap(vecReplicate(n, true), { value: Bool -> false }) == vecReplicate(n, false) by proof {
+    @exact(vecMapReplicate(n, true, { value: Bool -> false }))
+}

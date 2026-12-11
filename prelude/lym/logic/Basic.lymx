@@ -1,0 +1,72 @@
+package lym.logic
+
+import lym.core.True
+
+universe u, v
+
+public inductive class And<P: Prop, Q: Prop>(
+    left: P,
+    right: Q
+) : Prop
+
+public inductive class Or<P: Prop, Q: Prop> : Prop {
+    case inl(left: P) : Or<P, Q>
+    case inr(right: Q) : Or<P, Q>
+}
+
+public type Iff(P: Prop, Q: Prop) = And<P -> Q, Q -> P>
+
+public inductive class Exists<A: Sort u, P: A -> Prop>(
+    witness: A,
+    proof: P(witness)
+) : Prop
+
+public theorem trueIntro(): True by proof {
+    @exact(True.intro)
+}
+
+public theorem andIntro(P: Prop, Q: Prop, left: P, right: Q): And<P, Q> by proof {
+    @exact(And<P, Q>(left, right))
+}
+
+public fun andLeft(P: Prop, Q: Prop, both: And<P, Q>): P #transparent by proof {
+    @destruct(both)
+    @exact(left)
+}
+
+public fun andRight(P: Prop, Q: Prop, both: And<P, Q>): Q #transparent by proof {
+    @destruct(both)
+    @exact(right)
+}
+
+public theorem andComm(P: Prop, Q: Prop): And<P, Q> -> And<Q, P> by proof {
+    @intro(And(left, right))
+    @exact(And(right, left))
+}
+
+public theorem orComm(P: Prop, Q: Prop): Or<P, Q> -> Or<Q, P> by proof {
+    @intro(either)
+    when (either) {
+        case Or.inl(left) => proof {
+            @exact(Or.inr<Q, P>(left))
+        }
+        case Or.inr(right) => proof {
+            @exact(Or.inl<Q, P>(right))
+        }
+    }
+}
+
+public theorem iffRefl(P: Prop): Iff(P, P) by proof {
+    @exact(And<P -> P, P -> P>({ p: P -> p }, { p: P -> p }))
+}
+
+public theorem existsMap<A: Sort u, B: Sort v>(
+    P: A -> Prop,
+    Q: B -> Prop,
+    f: A -> B,
+    mapProof: (x: A) -> P(x) -> Q(f(x)),
+    witness: Exists<A, P>
+): Exists<B, Q> by proof {
+    @destruct(witness, Exists(value, valueProof))
+    @exact(Exists(f(value), mapProof(value, valueProof)))
+}

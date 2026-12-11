@@ -1,0 +1,16 @@
+package invented
+
+import lym.program.semantics.*
+
+universe w
+
+// An assumed responder supplies the right dependent type, but has never entered the body.
+public theorem inventedReply<S: Type, K: Type, spec: K -> CodeSpec.{0}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, X: Type, B: X -> Type>(
+    callee: Fn<S,X,B>, arg: X, state: St, valid: ValidFn<S,K,spec,m.registry(state),X,B,callee>,
+    responder: (x: X) -> B(x)):
+    Returns<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),state,responder(arg),state>
+by proof {
+    @exact(Runs.invoke<S,K,spec,E,St,m,X,B>(callee,arg,state,valid,Exit.ok<E,B(arg)>(responder(arg)),state,
+        Runs.done<S,K,spec,E,St,m,B(arg)>(responder(arg),state)))
+}

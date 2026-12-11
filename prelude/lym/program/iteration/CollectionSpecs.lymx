@@ -1,0 +1,33 @@
+package lym.program.iteration
+
+import lym.collections.SizeRange
+import lym.collections.listAtValue
+import lym.collections.listSize
+import lym.core.List
+import lym.core.Nat
+import lym.core.Nat.Succ
+import lym.core.Nat.Zero
+import lym.core.Pair
+import lym.core.Size
+import lym.logic.And
+import lym.math.nat.order.natLe
+
+universe u
+
+public fun <A: Type u> listTraversalSpec(xs: List<A>): TraversalSpec.{u, 0}<A> #transparent =
+    TraversalSpec(Nat, Zero,
+        { index, item, next -> And<next == Succ(index), listAtValue(xs, index, item)> },
+        { index -> index == listSize(xs) })
+
+public fun <A: Type u> indexedListTraversalSpec(xs: List<A>): TraversalSpec.{u, 0}<Pair.{1, u + 1}<Size, A>> #transparent = {
+    val source = listTraversalSpec(xs)
+    TraversalSpec(Nat, source.initial,
+        { index, item, next -> And<item.first.toNat == index, source.yielded(index, item.second, next)> },
+        source.completed)
+}
+
+public fun sizeRangeTraversalSpec(range: SizeRange): TraversalSpec.{0, 0}<Size> #transparent =
+    TraversalSpec(Nat, range.start.toNat,
+        { position, item, next -> And<next == Succ(position), And<item.toNat == position,
+            And<natLe(range.start.toNat, item.toNat), natLe(Succ(item.toNat), range.end.toNat)>>> },
+        { position -> natLe(range.end.toNat, position) })

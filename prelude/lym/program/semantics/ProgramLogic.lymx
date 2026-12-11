@@ -1,0 +1,295 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.computation.Computation as Program
+import lym.program.identity.Fn
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElim
+
+universe h,w
+
+// Inspect the pending instruction before requiring an atomic reply. A permission
+// can freeze its selectors in the entry state and observe the actual cursor.
+public type PrefixSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,entry: Cursor<S,E,St,A>,permit: Cursor<S,E,St,A> -> Prop) =
+    (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,entry,at> ->
+        And<Progress<S,K,spec,E,St,m,A,at>,permit(at)>
+
+public type ExitPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop) =
+    (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,initial,outcome,after> -> post(outcome,after)
+
+public type Wlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop) =
+    And<PrefixSafe<S,K,spec,E,St,m,A,start(p,initial),permit>,ExitPost<S,K,spec,E,St,m,A,p,initial,post>>
+
+public type Wp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop) =
+    And<Wlp<S,K,spec,E,St,m,A,p,initial,permit,post>,Terminates<S,K,spec,E,St,m,A,start(p,initial)>>
+
+public theorem refineWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,
+    allowed: Cursor<S,E,St,A> -> Prop,promised: Exit<E,A> -> St -> Prop>(
+    checked: Wlp<S,K,spec,E,St,m,A,p,initial,permit,post>,
+    widen: (c: Cursor<S,E,St,A>) -> permit(c) -> allowed(c),
+    weaken: (e: Exit<E,A>) -> (s: St) -> post(e,s) -> promised(e,s)):
+    Wlp<S,K,spec,E,St,m,A,p,initial,allowed,promised> by proof {
+    @destruct(checked,And(safe,exits))
+    @have(safeWide,PrefixSafe<S,K,spec,E,St,m,A,start(p,initial),allowed>) { @intro(c) @intro(path) @destruct(safe(c,path),And(progress,permitted))
+      @exact(And(progress,widen(c,permitted))) }
+    @have(exitsWide,ExitPost<S,K,spec,E,St,m,A,p,initial,promised>) { @intro(e) @intro(s) @intro(run) @exact(weaken(e,s,exits(e,s,run))) }
+    @exact(And(safeWide,exitsWide))
+}
+
+public theorem completedWp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    checked: Wlp<S,K,spec,E,St,m,A,p,initial,permit,post>,unique: atomicUnique(m),
+    result: Completed<S,K,spec,E,St,m,A,p,initial>):
+    Wp<S,K,spec,E,St,m,A,p,initial,permit,post> by proof {
+    @exact(And(checked,completedTerminates(unique,result.evidence)))
+}
+
+public theorem observedPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    checked: Wlp<S,K,spec,E,St,m,A,p,initial,permit,post>,result: Completed<S,K,spec,E,St,m,A,p,initial>):
+    post(result.outcome,result.after) by proof {
+    @destruct(checked,And(safe,exits))
+    @exact(exits(result.outcome,result.after,result.evidence))
+}
+
+// Read a postcondition only after the actual control stack has been exhausted.
+private ghost fun <S: Type,E: Type,St: Type w,A: Type h,X: Type h> stackPost(
+    post: Exit<E,A> -> St -> Prop,k: Stack<S,E,A,X>): Exit<E,X> -> St -> Prop #transparent = when (k) {
+        case Stack.empty => post
+        case Stack.bind(_,_,_,_) => { _,_ -> True }
+        case Stack.handle(_,_,_) => { _,_ -> True }
+    }
+
+public ghost fun <S: Type,E: Type,St: Type w,A: Type h> cursorPost(post: Exit<E,A> -> St -> Prop,
+    c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+        case Cursor.active(_,_,_,_) => True
+        case Cursor.yielded(X,outcome,k,state) => stackPost<S,E,St,A,X>(post,k)(outcome,state)
+    }
+
+public theorem nonfinalPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,after: Cursor<S,E,St,A>>(
+    post: Exit<E,A> -> St -> Prop,head: Step<S,K,spec,E,St,m,A,before,after>): cursorPost(post,before) by proof {
+    when (head) {
+        case Step.done(_,_,_,_) => @exact(True.intro)
+        case Step.raise(_,_,_,_) => @exact(True.intro)
+        case Step.bind(_,_,_,_,_,_) => @exact(True.intro)
+        case Step.handle(_,_,_,_,_) => @exact(True.intro)
+        case Step.perform(_,_,_,_,_,_,_,_,_) => @exact(True.intro)
+        case Step.invoke(_,_,_,_,_,_,_) => @exact(True.intro)
+        case Step.resume(_,_,_,_,_,_) => @exact(True.intro)
+        case Step.unwind(_,_,_,_,_,_) => @exact(True.intro)
+        case Step.pass(_,_,_,_,_) => @exact(True.intro)
+        case Step.catchError(_,_,_,_,_) => @exact(True.intro)
+    }
+}
+
+private type Along(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,entry: Cursor<S,E,St,A>,P: Cursor<S,E,St,A> -> Prop) =
+    (n: Nat) -> (last: Cursor<S,E,St,A>) -> Prefix<S,K,spec,E,St,m,A,entry,n,last> -> P(last)
+
+private theorem afterFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    P: Cursor<S,E,St,A> -> Prop,unique: atomicUnique(m),path: Prefix<S,K,spec,E,St,m,A,before,n,end>):
+    (mid: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,before,mid> -> P(before) ->
+        Along<S,K,spec,E,St,m,A,mid,P> -> P(end) by proof {
+    when (path) {
+        case Prefix.empty(c) => { @intro(mid) @intro(step) @intro(now) @intro(later) @exact(now) }
+        case Prefix.advance(c,t,d,len,h1,rest) => {
+            @intro(mid) @intro(step) @intro(now) @intro(later)
+            @have(same,mid == t) { @exact(stepUnique(unique,h1)(mid,step)) }
+            @have(next, Along<S,K,spec,E,St,m,A,t,P>) { @rewriteBack(same) @exact(later) }
+            @exact(next(len,d,rest))
+        }
+    }
+}
+
+private theorem onlyEmpty<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    P: Cursor<S,E,St,A> -> Prop,path: Prefix<S,K,spec,E,St,m,A,before,n,end>):
+    P(before) -> ((t: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,before,t> -> False) -> P(end) by proof {
+    when (path) {
+        case Prefix.empty(c) => { @intro(now) @intro(none) @exact(now) }
+        case Prefix.advance(c,t,d,len,edge,rest) => {
+            @intro(now) @intro(none) @exact(falseElim<P(d)>(none(t,edge)))
+        }
+    }
+}
+
+public theorem beforeCheckedStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    P: Cursor<S,E,St,A> -> Prop,b: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(
+    unique: atomicUnique(m),edge: Step<S,K,spec,E,St,m,A,b,a>,now: P(b),later: AtEveryPrefix<S,K,spec,E,St,m,A,a,P>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,b,P> by proof {
+    @intro(end) @intro(reached) @destruct(reached, Exists(n,path))
+    @exact(afterFirst(P,unique,path)(a,edge,now,{ k,c,rest ->
+        later(c,Exists<Nat,{ l: Nat -> Prefix<S,K,spec,E,St,m,A,a,l,c> }>(k,rest)) }))
+}
+
+private theorem afterAnyFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    P: Cursor<S,E,St,A> -> Prop,first: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    path: Prefix<S,K,spec,E,St,m,A,first,n,end>):
+    P(first) -> ((next: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,first,next> -> AtEveryPrefix<S,K,spec,E,St,m,A,next,P>) -> P(end) by proof {
+    when (path) {
+        case Prefix.empty(c) => { @intro(now) @intro(all) @exact(now) }
+        case Prefix.advance(c,mid,last,k,step,rest) => {
+            @intro(now) @intro(all)
+            @exact(all(mid,step)(last,Exists<Nat,{ l: Nat -> Prefix<S,K,spec,E,St,m,A,mid,l,last> }>(k,rest)))
+        }
+    }
+}
+
+public theorem beforeAnyStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    P: Cursor<S,E,St,A> -> Prop,first: Cursor<S,E,St,A>>(
+    now: P(first),later: (next: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,first,next> -> AtEveryPrefix<S,K,spec,E,St,m,A,next,P>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,first,P> by proof {
+    @intro(at) @intro(reached) @destruct(reached,Exists(n,path))
+    @exact(afterAnyFirst<S,K,spec,E,St,m,A,P,first,n,at>(path)(now,later))
+}
+
+// Checking a pending request needs no claim that the request has a legal reply.
+public theorem beforeRequestReplies<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,P: Cursor<S,E,St,A> -> Prop,T: Type h,X: Type h>(
+    op: HeapOp<S,T>,next: T -> Program<S,E,X>,stack: Stack<S,E,A,X>,state: St,unique: atomicUnique(m),
+    now: P(Cursor.active<S,E,St,A,X>(Program.perform<S,E,T,X>(op,next),stack,state)),
+    later: (reply: T) -> (after: St) -> m.atomic(T,op,state,reply,after) ->
+        AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(next(reply),stack,after),P>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.perform<S,E,T,X>(op,next),stack,state),P> by proof {
+    @exact({
+        val first = Cursor.active<S,E,St,A,X>(Program.perform<S,E,T,X>(op,next),stack,state)
+        beforeAnyStep<S,K,spec,E,St,m,A,P,first>(now,{ target,edge ->
+            when (enabledByStep(edge)) { case AtomicReady.ready(reply,after,atomic) => {
+                val actual = Step.perform<S,K,spec,E,St,m,A,T,X>(op,next,stack,state,reply,after,atomic)
+                val at = Cursor.active<S,E,St,A,X>(next(reply),stack,after)
+                transport({ c: Cursor<S,E,St,A> -> AtEveryPrefix<S,K,spec,E,St,m,A,c,P> },at,target,
+                    eqSym(target,at,stepUnique(unique,actual)(target,edge)),later(reply,after,atomic))
+            } }
+        })
+    })
+}
+
+public theorem atFinalPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    P: Cursor<S,E,St,A> -> Prop,exit: Exit<E,A>,state: St>(
+    unique: atomicUnique(m),atExit: P(finalCursor<S,E,St,A>(exit,state))):
+    AtEveryPrefix<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(exit,state),P> by proof {
+    @intro(end) @intro(reached) @destruct(reached, Exists(n,path))
+    @exact(onlyEmpty(P,path)(atExit,{ t,step -> noStepFromFinal<S,K,spec,E,St,m,A,exit,state,t>(unique,step) }))
+}
+
+private type SoundAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>) =
+    And<Progress<S,K,spec,E,St,m,A,c>,cursorPost(post,c)>
+
+private theorem followRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,end: Cursor<S,E,St,A>>(
+    post: Exit<E,A> -> St -> Prop,unique: atomicUnique(m),path: Prefix<S,K,spec,E,St,m,A,before,n,end>):
+    Along<S,K,spec,E,St,m,A,end,{ c: Cursor<S,E,St,A> -> SoundAt<S,K,spec,E,St,m,A,post,c> }> ->
+    Along<S,K,spec,E,St,m,A,before,{ c: Cursor<S,E,St,A> -> SoundAt<S,K,spec,E,St,m,A,post,c> }> by proof {
+    @induct(path) {
+        case Prefix.empty(c) => { @intro(finish) @exact(finish) }
+        case Prefix.advance(c,t,d,len,edge,rest) with ih => {
+            @intro(finish) @intro(l) @intro(last) @intro(other)
+            @exact(afterFirst<S,K,spec,E,St,m,A,c,l,last>({ x -> SoundAt<S,K,spec,E,St,m,A,post,x> },unique,other)(
+                t,edge,And(Progress.advances<S,K,spec,E,St,m,A>(c,t,edge),nonfinalPost(post,edge)),ih(finish)))
+        }
+    }
+}
+
+public theorem completedPrefixFacts<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,outcome: Exit<E,A>,after: St,
+    post: Exit<E,A> -> St -> Prop>(
+    unique: atomicUnique(m),run: Runs<S,K,spec,E,St,m,A,p,initial,outcome,after>,holds: post(outcome,after)):
+    AtEveryPrefix<S,K,spec,E,St,m,A,start(p,initial),{ c: Cursor<S,E,St,A> ->
+        And<Progress<S,K,spec,E,St,m,A,c>,cursorPost(post,c)> }> by proof {
+    @intro(c) @intro(reached)
+    @destruct(reached,Exists(n,path))
+    @destruct(completedPrefix(run),Exists(length,completed))
+    @exact(followRun<S,K,spec,E,St,m,A,start(p,initial),length,finalCursor<S,E,St,A>(outcome,after)>(post,unique,completed)({ steps,last,tail ->
+        onlyEmpty<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(outcome,after),steps,last>({ at -> SoundAt<S,K,spec,E,St,m,A,post,at> },tail)(
+            And(Progress.finalValue<S,K,spec,E,St,m,A>(outcome,after),holds),
+            { t,step -> noStepFromFinal<S,K,spec,E,St,m,A,outcome,after,t>(unique,step) }) })(n,c,path))
+}
+
+private theorem exitPostFromPrefixes<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop>(
+    facts: AtEveryPrefix<S,K,spec,E,St,m,A,start(p,initial),{ c: Cursor<S,E,St,A> -> SoundAt<S,K,spec,E,St,m,A,post,c> }>):
+    ExitPost(S,K,spec,E,St,m,A,p,initial,post) by proof {
+    @intro(exit) @intro(state) @intro(run)
+    @exact({
+        val at = finalCursor<S,E,St,A>(exit,state)
+        val reached = completedPrefix(run)
+        facts(at,reached).right
+    })
+}
+
+// Determinism turns a concrete execution into progress and postconditions for
+// every permitted execution. Permission still needs a proof for every prefix.
+public theorem witnessedWp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    unique: atomicUnique(m),result: Completed<S,K,spec,E,St,m,A,p,initial>,holds: post(result.outcome,result.after),
+    allowed: (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,start(p,initial),at> -> permit(at)):
+    Wp<S,K,spec,E,St,m,A,p,initial,permit,post> by proof {
+    @exact({
+        val facts = completedPrefixFacts<S,K,spec,E,St,m,A,p,initial,result.outcome,result.after,post>(unique,result.evidence,holds)
+        val safe: PrefixSafe<S,K,spec,E,St,m,A,start(p,initial),permit> =
+            { c,reached -> And(facts(c,reached).left,allowed(c,reached)) }
+        val exits = exitPostFromPrefixes<S,K,spec,E,St,m,A,p,initial,post>(facts)
+        completedWp(And(safe,exits),unique,result)
+    })
+}
+
+// A checked completion also determines the exit of every run from the same state.
+public theorem completedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop>(
+    unique: atomicUnique(m),completion: CompletionPost(S,K,spec,E,St,m,A,p,initial,post)):
+    ExitPost(S,K,spec,E,St,m,A,p,initial,post) by proof {
+    @destruct(completion,Exists(observed,holds))
+    @exact(exitPostFromPrefixes<S,K,spec,E,St,m,A,p,initial,post>(
+        completedPrefixFacts<S,K,spec,E,St,m,A,p,initial,observed.outcome,observed.after,post>(unique,observed.evidence,holds)))
+}
+
+public theorem preservesInvariant<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,after: Cursor<S,E,St,A>>(
+    inv: Cursor<S,E,St,A> -> Prop,
+    maintain: (b: Cursor<S,E,St,A>) -> (a: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,b,a> -> inv(b) -> inv(a),
+    path: Prefix<S,K,spec,E,St,m,A,before,n,after>): inv(before) -> inv(after) by proof {
+    @induct(path) {
+        case Prefix.empty(c) => { @intro(now) @exact(now) }
+        case Prefix.advance(c,t,d,len,edge,rest) with ih => { @intro(now) @exact(ih(maintain(c,t,edge,now))) }
+    }
+}
+
+// An invariant is checked before each request, including requests with no reply.
+// Preservation quantifies over every possible successor; no determinism or
+// termination premise is needed.
+public theorem invariantWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    inv: Cursor<S,E,St,A> -> Prop,enter: inv(start(p,initial)),
+    maintain: (b: Cursor<S,E,St,A>) -> (a: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,b,a> -> inv(b) -> inv(a),
+    ready: (c: Cursor<S,E,St,A>) -> inv(c) -> And<Progress<S,K,spec,E,St,m,A,c>,permit(c)>,
+    finish: (e: Exit<E,A>) -> (s: St) -> inv(finalCursor<S,E,St,A>(e,s)) -> post(e,s)):
+    Wlp<S,K,spec,E,St,m,A,p,initial,permit,post> by proof {
+    @have(safe,PrefixSafe<S,K,spec,E,St,m,A,start(p,initial),permit>) {
+        @intro(at) @intro(reached) @destruct(reached,Exists(n,path))
+        @exact(ready(at,preservesInvariant(inv,maintain,path)(enter)))
+    }
+    @have(exits,ExitPost<S,K,spec,E,St,m,A,p,initial,post>) {
+        @intro(e) @intro(s) @intro(run) @destruct(completedPrefix(run),Exists(n,path))
+        @exact(finish(e,s,preservesInvariant(inv,maintain,path)(enter)))
+    }
+    @exact(And(safe,exits))
+}

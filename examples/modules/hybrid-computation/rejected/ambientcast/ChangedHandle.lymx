@@ -1,0 +1,6 @@
+package ambientcast
+
+import lym.core.*
+import lym.program.semantics.*
+
+private fun changed(r: Ref.{0,0}<Unit,Nat>): Ref.{0,1}<Unit,Nat> #transparent = r

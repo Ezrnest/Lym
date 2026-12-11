@@ -1,0 +1,43 @@
+package ghistory
+import lym.core.*
+import lym.collections.*
+
+public ghost fun recorded(n: Nat): List<Nat> #transparent = when (n) {
+    case Nat.Zero => List.nil<Nat>
+    case Nat.Succ(k) => List.cons<Nat>(k, recorded(k))
+}
+
+public fun run(size: Nat, stop: Bool): Nat #nothrow {
+    var rest = size
+    var count: Nat = 0
+    ghost var history: List<Nat> = []
+    while (true)
+        #invariant { history == recorded(count) }
+        #exits { history == recorded(count) } {
+        when (rest) {
+            case Nat.Zero => { break }
+            case Nat.Succ(tail) => {
+                ghost val oldHistory = history
+                ghost val oldCount = count
+                check(previous) { oldHistory == recorded(oldCount) } by proof { @assumption() }
+                rest = tail
+                count = Nat.Succ(count)
+                ghost val extended = List.cons<Nat>(oldCount, oldHistory)
+                check { extended == recorded(count) } by proof {
+                    @exact(congrArg({ values: List<Nat> -> List.cons<Nat>(oldCount, values) }, oldHistory, recorded(oldCount), previous))
+                }
+                if (stop) {
+                    history = extended
+                    break
+                } else {
+                    history = extended
+                    continue
+                }
+            }
+        }
+    }
+    check { history == recorded(count) } by proof { @assumption() }
+    return count
+}
+
+public fun both(): Pair<Nat,Nat> #nothrow = (run(3, false), run(3, true))

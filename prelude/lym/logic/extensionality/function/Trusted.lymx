@@ -1,0 +1,11 @@
+trusted package lym.logic.extensionality.function
+
+universe u, v
+
+// Trusted principle, not a theorem derived from a quotient implementation.
+// The pointwise equality evidence is required; there is no executable reduction.
+public axiom funExt<A: Sort u, B: (x: A) -> Sort v>(
+    f: (x: A) -> B(x),
+    g: (x: A) -> B(x),
+    pointwise: (x: A) -> f(x) == g(x)
+): f == g

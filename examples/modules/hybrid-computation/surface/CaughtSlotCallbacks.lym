@@ -1,0 +1,44 @@
+package caughtwriter
+
+import lym.core.*
+import lym.collections.array.*
+import throwingwriter.Setter
+import throwingwriter.make
+
+public ref interface Seeded {
+    public fun initial(): Nat #total
+}
+public class Holder(var action: Setter, val seed: Nat) : Seeded {
+    public fun initial(): Nat #total = this.seed
+}
+public fun holderView(h: Holder): Seeded #total #transparent = h
+
+public type Observation = Pair<Pair<Nat,Nat>,Pair<Nat,Nat>>
+
+public fun applyBoth(h: Holder, left: MutableArray<Nat,3>, right: MutableArray<Nat,3>, i: Index<3>, j: Index<3>, fail: Bool, issue: RuntimeException): Pair<Nat,Nat>
+    #requires static (apart: sameRef(holderView(h),left) == false)
+    #throws RuntimeException #reads {h.action,left[i],right[j]} #modifies {h.action,left[i],right[j]} {
+    h.action = make(left,h.initial(),fail,issue)
+    val first = h.action
+    h.action = make(right,29,false,issue)
+    val a = try { first(i) } catch { case caught: Exception => if (sameRef(caught,issue)) 41 else 0 }
+    val second = h.action
+    val b = second(j)
+    return Pair(a,b)
+}
+
+public fun sample(fail: Bool): Observation #throws RuntimeException {
+    val left = makeMutableArray<Nat>(3,3)
+    val right = makeMutableArray<Nat>(3,5)
+    val issue = RuntimeException("raised")
+    val h = Holder(make(right,7,false,issue),11)
+    val i: Index<3> = Index(0,True.intro)
+    val j: Index<3> = Index(2,True.intro)
+    if (sameRef(holderView(h),left)) { return Pair(Pair(0,0),Pair(0,0)) }
+    val reply = applyBoth(h,left,right,i,j,fail,issue)
+    return Pair(reply,Pair(left.getIndexed(i),right.getIndexed(j)))
+}
+
+public fun run(): Pair<Observation,Observation> #throws RuntimeException {
+    return Pair(sample(false),sample(true))
+}

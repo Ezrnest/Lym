@@ -1,0 +1,305 @@
+package lym.core
+
+import lym.core.Option
+import lym.logic.bool.*
+import lym.math.int.intFromDifference
+import lym.math.nat.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+private fun fractionUnit(): Nat #transparent = 4503599627370496
+private fun largestFraction(): Nat #transparent = 4503599627370495
+private fun largestExponent(): Nat #transparent = 2047
+
+// Anchor the range proofs at the canonical NaN bit pattern, halfway between +infinity and the sign bit.
+private fun canonicalNaNRaw(): Nat #transparent = 9221120237041090560
+private fun infinityMagnitude(): Nat #transparent = minus(canonicalNaNRaw(), 2251799813685248)
+private fun largestMagnitude(): Nat #transparent = plus(canonicalNaNRaw(), 2251799813685247)
+private fun signMask(): Nat #transparent = Succ(largestMagnitude())
+private fun negativeInfinityRaw(): Nat #transparent = plus(signMask(), infinityMagnitude())
+private fun largestRaw(): Nat #transparent = plus(negativeInfinityRaw(), largestFraction())
+
+private inductive class BooleanObservation<actual: Bool>: Type {
+    case yes(witness: actual == true): BooleanObservation<actual>
+    case no(witness: actual == false): BooleanObservation<actual>
+}
+
+private fun observe(actual: Bool): BooleanObservation<actual> #transparent = when (actual) {
+    case true => BooleanObservation.yes<true>(eqRefl(true))
+    case false => BooleanObservation.no<false>(eqRefl(false))
+}
+
+public inductive class Float64Bits: Type {
+    private case packed(raw: Nat, fits: natLeBool(raw, largestRaw()) == true): Float64Bits
+}
+
+public fun float64BitsFromNat(raw: Nat): Option<Float64Bits> #transparent = when (observe(natLeBool(raw, largestRaw()))) {
+    case BooleanObservation.yes(fits) => Option.some<Float64Bits>(Float64Bits.packed(raw, fits))
+    case BooleanObservation.no(_) => Option.none<Float64Bits>
+}
+
+public fun float64BitsToNat(bits: Float64Bits): Nat #transparent = when (bits) {
+    case Float64Bits.packed(raw, _) => raw
+}
+
+public fun float64BitsEqual(left: Float64Bits, right: Float64Bits): Bool =
+    natEqual(float64BitsToNat(left), float64BitsToNat(right))
+
+public theorem float64BitsEqualSelf(bits: Float64Bits): float64BitsEqual(bits, bits) == true by proof {
+    @exact(natEqualSelf(float64BitsToNat(bits)))
+}
+
+private fun rawSign(raw: Nat): Bool #transparent = boolNot(natLeBool(raw, largestMagnitude()))
+
+private fun rawMagnitude(raw: Nat): Nat = if (rawSign(raw)) minus(raw, signMask()) else raw
+
+public fun float64BitsSignBit(bits: Float64Bits): Bool = rawSign(float64BitsToNat(bits))
+
+public inductive class Float64Fields(negative: Bool, exponent: Nat, fraction: Nat): Type
+
+private inductive class ExponentFraction(exponent: Nat, fraction: Nat): Type
+
+// Visit the eleven exponent places from high to low, leaving the low 52 bits.
+private fun splitExponent(places: Nat, weight: Nat, magnitude: Nat): ExponentFraction = when (places) {
+    case Zero => ExponentFraction(0, magnitude)
+    case Succ(remaining) => when (splitExponent(remaining, plus(weight, weight), magnitude)) {
+        case ExponentFraction(prefix, fraction) => {
+            val doubled = plus(prefix, prefix)
+            if (natLeBool(weight, fraction)) ExponentFraction(Succ(doubled), minus(fraction, weight))
+            else ExponentFraction(doubled, fraction)
+        }
+    }
+}
+
+public fun float64BitsFields(bits: Float64Bits): Float64Fields {
+    val raw = float64BitsToNat(bits)
+    when (splitExponent(11, fractionUnit(), rawMagnitude(raw))) {
+        case ExponentFraction(exponent, fraction) => Float64Fields(rawSign(raw), exponent, fraction)
+    }
+}
+
+public fun float64BitsFromFields(negative: Bool, exponent: Nat, fraction: Nat): Option<Float64Bits> =
+    if (boolAnd(natLeBool(exponent, largestExponent()), natLeBool(fraction, largestFraction()))) {
+        val magnitude = plus(times(exponent, fractionUnit()), fraction)
+        float64BitsFromNat(if (negative) plus(signMask(), magnitude) else magnitude)
+    } else Option.none<Float64Bits>
+
+public inductive class Float64Class: Type {
+    case zero: Float64Class
+    case subnormal: Float64Class
+    case normal: Float64Class
+    case infinite: Float64Class
+    case nan: Float64Class
+}
+
+private fun rawIsNaNAtSign(raw: Nat, negative: Bool): Bool #transparent =
+    if (negative) boolNot(natLeBool(raw, negativeInfinityRaw())) else boolNot(natLeBool(raw, infinityMagnitude()))
+
+private fun rawIsNaN(raw: Nat): Bool #transparent = rawIsNaNAtSign(raw, rawSign(raw))
+
+private fun bitsIsNaN(bits: Float64Bits): Bool #transparent = rawIsNaN(float64BitsToNat(bits))
+
+private fun classifyNumber(bits: Float64Bits): Float64Class {
+    val magnitude = rawMagnitude(float64BitsToNat(bits))
+    if (natEqual(magnitude, 0)) Float64Class.zero
+    else if (natLeBool(magnitude, largestFraction())) Float64Class.subnormal
+    else if (natEqual(magnitude, infinityMagnitude())) Float64Class.infinite
+    else Float64Class.normal
+}
+
+public fun float64BitsClassify(bits: Float64Bits): Float64Class =
+    if (bitsIsNaN(bits)) Float64Class.nan else classifyNumber(bits)
+
+public inductive class Float64: Type {
+    private case number(bits: Float64Bits, ordered: bitsIsNaN(bits) == false): Float64
+    private case nan: Float64
+}
+
+internal fun float64NaNValue(): Float64 #transparent = Float64.nan
+
+public val float64NaN: Float64 #transparent = float64NaNValue()
+
+private theorem minusBelowSum(base: Nat, subtracted: Nat, added: Nat):
+    natLeBool(minus(base, subtracted), plus(base, added)) == true by proof {
+    @exact(natLeBoolComplete(minus(base, subtracted), plus(base, added),
+        natLeTransitive(minus(base, subtracted), base, plus(base, added),
+            natMinusLe(base)(subtracted), natLePlusPrefix(base)(added))))
+}
+
+private theorem infinityBelowSign(): natLeBool(infinityMagnitude(), largestMagnitude()) == true by proof {
+    @exact(minusBelowSum(canonicalNaNRaw(), 2251799813685248, 2251799813685247))
+}
+
+private theorem signBelowNegativeInfinity(): natLeBool(signMask(), negativeInfinityRaw()) == true by proof {
+    @exact(natLeBoolPlusPrefix(signMask(), infinityMagnitude()))
+}
+
+private theorem signFits(): natLeBool(signMask(), largestRaw()) == true by proof {
+    @exact(natLeBoolTransitive(signMask(), negativeInfinityRaw(), largestRaw(), signBelowNegativeInfinity(),
+        natLeBoolPlusPrefix(negativeInfinityRaw(), largestFraction())))
+}
+
+private theorem infinityMagnitudeFits(): natLeBool(infinityMagnitude(), largestRaw()) == true by proof {
+    @exact(natLeBoolTransitive(infinityMagnitude(), signMask(), largestRaw(),
+        natLeBoolStep(infinityMagnitude(), largestMagnitude(), infinityBelowSign()), signFits()))
+}
+
+private theorem positiveSign(raw: Nat, bound: natLeBool(raw, largestMagnitude()) == true): rawSign(raw) == false by proof {
+    @exact(congrArg(boolNot, natLeBool(raw, largestMagnitude()), true, bound))
+}
+
+private theorem negativeSign(raw: Nat, bound: natLeBool(signMask(), raw) == true): rawSign(raw) == true by proof {
+    @exact(congrArg(boolNot, natLeBool(raw, largestMagnitude()), false,
+        natLeBoolFalseOfLt(raw, largestMagnitude(), bound)))
+}
+
+private theorem orderedRaw(raw: Nat, negative: Bool, sign: rawSign(raw) == negative,
+    ordered: rawIsNaNAtSign(raw, negative) == false): rawIsNaN(raw) == false by proof {
+    @exact(eqTrans(rawIsNaN(raw), rawIsNaNAtSign(raw, negative), false,
+        congrArg({ actual: Bool -> rawIsNaNAtSign(raw, actual) }, rawSign(raw), negative, sign), ordered))
+}
+
+private theorem orderedPositive(raw: Nat, sign: rawSign(raw) == false,
+    bound: natLeBool(raw, infinityMagnitude()) == true): rawIsNaN(raw) == false by proof {
+    @exact(orderedRaw(raw, false, sign, congrArg(boolNot, natLeBool(raw, infinityMagnitude()), true, bound)))
+}
+
+private theorem orderedNegative(raw: Nat, sign: rawSign(raw) == true,
+    bound: natLeBool(raw, negativeInfinityRaw()) == true): rawIsNaN(raw) == false by proof {
+    @exact(orderedRaw(raw, true, sign, congrArg(boolNot, natLeBool(raw, negativeInfinityRaw()), true, bound)))
+}
+
+// Construct the wide constants using order proofs, even in a source build without intrinsic reduction.
+private fun orderedNumber(raw: Nat, fits: natLeBool(raw, largestRaw()) == true,
+    ordered: rawIsNaN(raw) == false): Float64 #transparent = Float64.number(Float64Bits.packed(raw, fits), ordered)
+
+private fun positiveZero(): Float64 #transparent = Float64.number(Float64Bits.packed(0, eqRefl(true)), eqRefl(false))
+private fun negativeZero(): Float64 #transparent = orderedNumber(signMask(), signFits(),
+    orderedNegative(signMask(), negativeSign(signMask(), natLeBoolReflexive(signMask())), signBelowNegativeInfinity()))
+private fun positiveInfinity(): Float64 #transparent = orderedNumber(infinityMagnitude(), infinityMagnitudeFits(),
+    orderedPositive(infinityMagnitude(), positiveSign(infinityMagnitude(), infinityBelowSign()), natLeBoolReflexive(infinityMagnitude())))
+private fun negativeInfinity(): Float64 #transparent = orderedNumber(negativeInfinityRaw(),
+    natLeBoolPlusPrefix(negativeInfinityRaw(), largestFraction()),
+    orderedNegative(negativeInfinityRaw(), negativeSign(negativeInfinityRaw(), signBelowNegativeInfinity()),
+        natLeBoolReflexive(negativeInfinityRaw())))
+
+public fun float64Zero(negative: Bool): Float64 #transparent = if (negative) negativeZero() else positiveZero()
+
+public fun float64Infinity(negative: Bool): Float64 #transparent = if (negative) negativeInfinity() else positiveInfinity()
+
+private theorem canonicalNaNFits(): natLeBool(canonicalNaNRaw(), largestRaw()) == true by proof {
+    @exact(natLeBoolTransitive(canonicalNaNRaw(), signMask(), largestRaw(),
+        natLeBoolStep(canonicalNaNRaw(), largestMagnitude(), natLeBoolPlusPrefix(canonicalNaNRaw(), 2251799813685247)),
+        signFits()))
+}
+
+private fun canonicalNaNBits(): Float64Bits #transparent =
+    Float64Bits.packed(canonicalNaNRaw(), canonicalNaNFits())
+
+public fun float64FromBits(bits: Float64Bits): Float64 #transparent = when (observe(bitsIsNaN(bits))) {
+    case BooleanObservation.yes(_) => Float64.nan
+    case BooleanObservation.no(ordered) => Float64.number(bits, ordered)
+}
+
+public fun float64ToBits(value: Float64): Float64Bits = when (value) {
+    case Float64.number(bits, _) => bits
+    case Float64.nan => canonicalNaNBits()
+}
+
+public fun float64SignBit(value: Float64): Bool = float64BitsSignBit(float64ToBits(value))
+
+public fun float64Classify(value: Float64): Float64Class = when (value) {
+    case Float64.number(bits, _) => classifyNumber(bits)
+    case Float64.nan => Float64Class.nan
+}
+
+// The magnitude is significand × 2^binaryExponent, with the sign carried separately.
+public inductive class Float64Finite(negative: Bool, significand: Nat, binaryExponent: Int): Type
+
+private fun finiteFromFields(fields: Float64Fields): Option<Float64Finite> = when (fields) {
+    case Float64Fields(negative, exponent, fraction) =>
+        if (natEqual(exponent, largestExponent())) Option.none<Float64Finite>
+        else if (natEqual(exponent, 0)) Option.some<Float64Finite>(Float64Finite(negative, fraction, -1074))
+        else Option.some<Float64Finite>(Float64Finite(negative, plus(fractionUnit(), fraction),
+            intFromDifference(exponent, 1075)))
+}
+
+public fun float64FiniteParts(value: Float64): Option<Float64Finite> = when (value) {
+    case Float64.number(bits, _) => finiteFromFields(float64BitsFields(bits))
+    case Float64.nan => Option.none<Float64Finite>
+}
+
+public inductive class Float64Ordering: Type {
+    case less: Float64Ordering
+    case equal: Float64Ordering
+    case greater: Float64Ordering
+    case unordered: Float64Ordering
+}
+
+private fun compareNumbers(left: Nat, right: Nat): Float64Ordering {
+    val negativeLeft = rawSign(left)
+    val negativeRight = rawSign(right)
+    if (natEqual(left, right)) Float64Ordering.equal
+    else if (boolXor(negativeLeft, negativeRight)) {
+        if (if (natEqual(if (negativeLeft) left else right, signMask()))
+            natEqual(if (negativeLeft) right else left, 0) else false) Float64Ordering.equal
+        else if (negativeLeft) Float64Ordering.less else Float64Ordering.greater
+    } else {
+        // Within either sign, the remaining encoding is monotone in magnitude.
+        if (boolXor(natLeBool(left, right), negativeLeft)) Float64Ordering.less else Float64Ordering.greater
+    }
+}
+
+public fun float64Compare(left: Float64, right: Float64): Float64Ordering #transparent = when (left) {
+    case Float64.nan => Float64Ordering.unordered
+    case Float64.number(leftBits, _) => when (right) {
+        case Float64.nan => Float64Ordering.unordered
+        case Float64.number(rightBits, _) => compareNumbers(float64BitsToNat(leftBits), float64BitsToNat(rightBits))
+    }
+}
+
+public operator("==", infix) fun float64NumericEqual(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
+    case Float64Ordering.equal => true
+    case _ => false
+}
+
+public operator("<", infix) fun float64Less(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
+    case Float64Ordering.less => true
+    case _ => false
+}
+
+public operator("<=", infix) fun float64LessEqual(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
+    case Float64Ordering.less => true
+    case Float64Ordering.equal => true
+    case _ => false
+}
+
+public theorem float64NaNUnordered(right: Float64): float64Compare(float64NaN, right) == Float64Ordering.unordered by proof {
+    @exact(refl)
+}
+
+public theorem float64NaNHasCanonicalBits(): float64BitsToNat(float64ToBits(float64NaN)) == 9221120237041090560 by proof {
+    @exact(refl)
+}
+
+public theorem float64UnorderedNaN(left: Float64): float64Compare(left, float64NaN) == Float64Ordering.unordered by proof {
+    when (left) {
+        case Float64.nan => @exact(refl)
+        case Float64.number(_, _) => @exact(refl)
+    }
+}
+
+public operator("-", prefix) fun float64Negate(value: Float64): Float64 #transparent = when (value) {
+    case Float64.nan => Float64.nan
+    case Float64.number(bits, _) => when (float64BitsFields(bits)) {
+        case Float64Fields(negative, exponent, fraction) =>
+            when (float64BitsFromFields(boolNot(negative), exponent, fraction)) {
+                case Option.some(result) => float64FromBits(result)
+                case Option.none => float64NaNValue()
+            }
+    }
+}
+
+public operator(">", infix) fun float64Greater(left: Float64, right: Float64): Bool = float64Less(right, left)
+public operator(">=", infix) fun float64GreaterEqual(left: Float64, right: Float64): Bool = float64LessEqual(right, left)

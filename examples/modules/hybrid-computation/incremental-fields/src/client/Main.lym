@@ -1,0 +1,18 @@
+package client
+import lym.core.*
+import model.*
+
+fun parent(head: Head, other: Cell): Unit #nothrow
+    #reads { head.next }
+    #modifies { head.next, head.next.value }
+{
+    child(head)
+}
+
+public fun main(): List<Nat> #nothrow {
+    val first = Cell(3)
+    val second = Cell(5)
+    val head = Head(first)
+    parent(head, second)
+    return [first.value, second.value]
+}

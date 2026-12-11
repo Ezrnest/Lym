@@ -1,0 +1,27 @@
+package transactionclient
+
+import lym.core.*
+import lym.math.nat.plus
+import transactions.Account
+import transactions.admission
+import transactions.observeDebit
+import transactions.run
+import transactions.transferOrRollback
+
+public fun forward(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Option<Exception>
+    #terminating #nothrow #requires static (apart: sameRef(src,dst) == false)
+    #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
+    #ensures { result == if (fail) Option.some<Exception>(issue) else Option.none<Exception> }
+    #ensures { dst.balance == if (fail) old(dst.balance) else plus(old(dst.balance),amount) }
+    = transferOrRollback(src,dst,amount,fail,issue)
+
+public type Outcome() = Pair<Bool,Pair<Nat,Nat>>
+public type Admission() = Pair<Nat,Pair<Nat,Pair<Nat,Nat>>>
+
+public fun outcomes(): Pair<Outcome(),Pair<Outcome(),Outcome()>> #nothrow = try {
+    (run(false),(run(true),observeDebit(true)))
+} catch { case caught: Exception => ((false,(0,0)),((false,(0,0)),(false,(0,0)))) }
+
+public fun admissions(): Pair<Pair<Admission(),Admission()>,Pair<Admission(),Admission()>> #nothrow =
+    ((admission(false,19,false),admission(false,20,false)),
+     (admission(true,0,false),admission(false,5,true)))

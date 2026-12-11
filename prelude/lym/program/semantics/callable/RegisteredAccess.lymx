@@ -1,0 +1,112 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+// A portable law names the actual code row, capture and argument. Deployment chooses
+// only the enclosing catalogue and initial state, never another implementation.
+public type PublishedDataBound(S: Type,E: Type,code: PublishedCode.{h}<S,E>,env: code.shape.Env,
+    x: code.shape.sig(env).Arg,r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop) =
+    (table: List<PublishedCode.{h}<S,E>>) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
+    EntryDataBound<S,E,code.shape.sig(env).Ret(x),linkEntry<S,E,code.shape.sig(env).Ret(x)>(table,code.worker(env,x)),r,w,
+        start(code.worker(env,x),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap))>
+
+// The worker runs on this caller's table. Its permission applies to every prefix,
+// including one that never reaches an exit or never receives a request reply.
+public theorem workerPrefixWithReturn<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    X: Type h,worker: Computation<S,E,X>,state: EntryState.{h}<S,E,entry.table>,stack: Stack<S,E,R,X>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,R> -> Prop>(
+    local: EntryEvery<S,E,X,linkEntry<S,E,X>(entry.table,worker),
+        { c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,X> -> P(inCaller(c,stack)) },start(worker,state)>,
+    resume: (ex: Exit<E,X>) -> (end: EntryState.{h}<S,E,entry.table>) ->
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table> ->
+        EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,worker),entryRegistration.{h}<S,E,entry.table>,state,ex,end> ->
+        EntryEvery<S,E,R,entry,P,Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,end)>):
+    EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(worker,stack,state)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(entry.table),
+            linkedBodies<S,E,K>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>)
+        reusePrefix<S,K,spec,E,St,m,R,X,start(worker,state),P>(stack,unique,local,
+            { ex,end,path ->
+                val actual = prefixCompletion(path)
+                resume(ex,end,runRegistryGrowth(actual),actual)
+            })
+    })
+}
+
+public theorem workerBoundWithReturn<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    X: Type h,worker: Computation<S,E,X>,state: EntryState.{h}<S,E,entry.table>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    known: EntryDataBound<S,E,X,linkEntry<S,E,X>(entry.table,worker),r,w,start(worker,state)>,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
+    stack: Stack<S,E,R,X>,
+    resume: (ex: Exit<E,X>) -> (end: EntryState.{h}<S,E,entry.table>) ->
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table> ->
+        EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,worker),entryRegistration.{h}<S,E,entry.table>,state,ex,end> ->
+        EntryDataBound<S,E,R,entry,reads,writes,Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,end)>):
+    EntryDataBound<S,E,R,entry,reads,writes,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(worker,stack,state)> by proof {
+    @exact(workerPrefixWithReturn<S,E,R,entry,X,worker,state,stack,EntryDataAllowed<S,E,R,entry,reads,writes>>(
+        { c,seen -> dataAccessInCaller(c,stack,r,w,reads,writes,read,write)(known(c,seen)) },resume))
+}
+
+public theorem workerBoundInCaller<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    X: Type h,worker: Computation<S,E,X>,state: EntryState.{h}<S,E,entry.table>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    known: EntryDataBound<S,E,X,linkEntry<S,E,X>(entry.table,worker),r,w,start(worker,state)>,
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
+    stack: Stack<S,E,R,X>,
+    resume: (ex: Exit<E,X>) -> (end: EntryState.{h}<S,E,entry.table>) ->
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table> ->
+        EntryDataBound<S,E,R,entry,reads,writes,Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,end)>):
+    EntryDataBound<S,E,R,entry,reads,writes,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(worker,stack,state)> by proof {
+    @exact(workerBoundWithReturn<S,E,R,entry,X,worker,state,r,w,reads,writes>(known,read,write,stack,
+        { ex,end,grew,_ -> resume(ex,end,grew) }))
+}
+
+// Invoke the selected row at the caller's current heap, with the caller's original stack.
+public theorem invokeBoundWorkerAccess<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,
+    code: PublishedCode.{h}<S,E>,env: code.shape.Env,f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
+    arg: code.shape.sig(env).Arg,state: EntryState.{h}<S,E,entry.table>,
+    pre: Heap.{h}<S> -> Prop,r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    selected: BoundSelection<S,E,entry.table,code,env,f,state>,
+    law: WorkerDataAccessFrom<S,E,code.shape.sig(env).Ret(arg),r,w,code.worker(env,arg),pre>,ready: pre(state.heap),
+    read: (place: PlaceAddress<S>) -> r(place) -> reads(place),write: (place: PlaceAddress<S>) -> w(place) -> writes(place),
+    stack: Stack<S,E,R,code.shape.sig(env).Ret(arg)>,
+    resume: (ex: Exit<E,code.shape.sig(env).Ret(arg)>) -> (end: EntryState.{h}<S,E,entry.table>) ->
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table> ->
+        EntryRuns<S,E,code.shape.sig(env).Ret(arg),linkEntry<S,E,code.shape.sig(env).Ret(arg)>(entry.table,code.worker(env,arg)),
+            entryRegistration.{h}<S,E,entry.table>,state,ex,end> ->
+        EntryDataBound<S,E,R,entry,reads,writes,
+            Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,code.shape.sig(env).Ret(arg)>(ex,stack,end)>):
+    EntryDataBound<S,E,R,entry,reads,writes,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,code.shape.sig(env).Ret(arg)>(
+        Computation.invoke<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(f,arg),stack,state)> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val signature = code.shape.sig(env)
+        val X = signature.Ret(arg)
+        val worker = code.worker(env,arg)
+        val called = Cursor.active<S,E,St,R,X>(Computation.invoke<S,E,signature.Arg,signature.Ret>(f,arg),stack,state)
+        val entered = Cursor.active<S,E,St,R,X>(worker,stack,state)
+        val allowed = EntryDataAllowed<S,E,R,entry,reads,writes>
+        val known = law(K,spec,tableSite<S,E>(entry.table),linkedBodies<S,E,K>(tableEntry<S,E>(entry.table)),
+            entryRegistration.{h}<S,E,entry.table>,state,ready)
+        val lifted = workerBoundWithReturn<S,E,R,entry,X,worker,state,r,w,reads,writes>(known,read,write,stack,resume)
+        entryEveryBefore<S,E,R,entry,allowed,called,entered>(
+            enterBoundWorker<S,E,R,entry.table,code,env,f,state>(selected,arg,stack),True.intro,lifted)
+    })
+}

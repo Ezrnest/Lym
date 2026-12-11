@@ -1,0 +1,148 @@
+package placeclient
+
+
+import lym.program.semantics.*
+import lym.program.computation.PlaceAddress
+import lym.program.places.placeAddress
+import lym.program.places.rawProjection
+import lym.collections.array.Array
+import lym.collections.array.Array.updatedIndexed
+import lym.logic.Exists
+import lym.logic.And
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.Not
+import placeprovider.*
+
+private ghost fun empty(): Registry<Unit,Unit,spec> #transparent = Registry<Unit,Unit,spec>([])
+private ghost fun row(env: Capture): ClosureEntry<Unit,spec> #transparent = ClosureEntry<Unit,spec>(Unit.unit,env)
+public ghost fun machine(env: Capture): Machine<Unit,Unit,spec,Unit,Heap.{0}<Unit>> #transparent =
+    heapMachine<Unit,Unit,spec,Unit>(extendRegistry(empty(),row(env)),worker)
+
+public ghost fun call(env: Capture,i: Index<env.width>): Program<Unit,Unit,Array<Nat,env.width>> #transparent =
+    Program.invoke<Unit,Unit,Index<env.width>,{ _: Index<env.width> -> Array<Nat,env.width> }>(freshFn(empty(),row(env)),i)
+
+public ghost fun <env: Capture,b: Heap.{0}<Unit>> updated(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+    Heap.{0}<Unit> #transparent = putPart<Unit,Buffer<env.width>,Nat,b,env.receiver>(slot(env.width,i),pos,17)
+
+public theorem actualCall(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+    Returns<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,call(env,i),b,
+        readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,updated<env,b>(i,pos),env.receiver>(field(env.width),pos),updated<env,b>(i,pos)> by proof {
+    @exact({
+        val a = updated<env,b>(i,pos)
+        val v = readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,a,env.receiver>(field(env.width),pos)
+        val exit = Exit.ok<Unit,Array<Nat,env.width>>(v)
+        val fieldRead = Runs.perform<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,Array<Nat,env.width>>(
+            HeapOp.inspect<Unit,Buffer<env.width>,Array<Nat,env.width>>(env.receiver,rawProjection(field(env.width))),
+            { xs -> Program.done<Unit,Unit,Array<Nat,env.width>>(xs) },a,v,a,exit,a,
+            HeapStep.inspect<Unit,Buffer<env.width>,Array<Nat,env.width>>(a,env.receiver,field(env.width),pos),
+            Runs.done<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>>(v,a))
+        val body = Runs.perform<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Unit,Array<Nat,env.width>>(
+            HeapOp.update<Unit,Buffer<env.width>,Nat>(env.receiver,rawProjection(slot(env.width,i)),17),{ _ -> readField(env) },b,Unit.unit,a,exit,a,
+            HeapStep.update<Unit,Buffer<env.width>,Nat>(b,env.receiver,slot(env.width,i),pos,17),fieldRead)
+        Runs.invoke<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Index<env.width>,{ _: Index<env.width> -> Array<Nat,env.width> }>(
+            freshFn(empty(),row(env)),i,b,registerFn(empty(),row(env)),exit,a,body)
+    })
+}
+
+public theorem updatedSlot(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+    readPart<Unit,Buffer<env.width>,Nat,updated<env,b>(i,pos),env.receiver>(slot(env.width,i),pos) == 17 by proof {
+    @exact(readUpdatedPart<Unit,Buffer<env.width>,Nat,b,env.receiver>(slot(env.width,i),pos,17))
+}
+
+public theorem untouchedSlot(env: Capture,i: Index<env.width>,j: Index<env.width>,b: Heap.{0}<Unit>,
+    pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,different: Not<i.value.toNat == j.value.toNat>):
+    readPart<Unit,Buffer<env.width>,Nat,updated<env,b>(i,pos),env.receiver>(slot(env.width,j),pos) ==
+    readPart<Unit,Buffer<env.width>,Nat,b,env.receiver>(slot(env.width,j),pos) by proof {
+    @exact(otherArraySlotFramed<Unit,Buffer<env.width>,Nat,env.width,b,env.receiver>(field(env.width),pos,i,j,17,different))
+}
+
+public theorem selectedSlotAddress(env: Capture,i: Index<env.width>):
+    placeAddress<Unit,Buffer<env.width>,Nat>(env.receiver.id,slot(env.width,i)) ==
+        PlaceAddress.slot<Unit>(PlaceAddress.field<Unit>(env.receiver.id,"placeprovider.Buffer","slots"),i.value.toNat) by proof {
+    @exact(refl)
+}
+
+public ghost fun allowed(reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop): RequestPolicy.{0,1}<Unit,Heap.{0}<Unit>> #transparent =
+    { T,op,state -> dataAccessAllowed(reads,writes,op) }
+
+public theorem slotPermissionAtIssue(env: Capture,i: Index<env.width>,reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,
+    b: Heap.{0}<Unit>,safe: RequestSafe<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,
+        allowed(reads,writes),start(worker(Unit.unit,env,i),b)>):
+    writes(PlaceAddress.slot<Unit>(PlaceAddress.field<Unit>(env.receiver.id,"placeprovider.Buffer","slots"),i.value.toNat)) by proof {
+    @exact(initialRequest<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,Unit>(
+        allowed(reads,writes),HeapOp.update<Unit,Buffer<env.width>,Nat>(env.receiver,rawProjection(slot(env.width,i)),17),
+        { _ -> readField(env) },b,safe))
+}
+
+public ghost fun fieldAddress(env: Capture): PlaceAddress<Unit> #transparent =
+    PlaceAddress.field<Unit>(env.receiver.id,"placeprovider.Buffer","slots")
+
+public ghost fun slotAddress(env: Capture,i: Index<env.width>): PlaceAddress<Unit> #transparent =
+    PlaceAddress.slot<Unit>(fieldAddress(env),i.value.toNat)
+
+public ghost fun <env: Capture,b: Heap.{0}<Unit>> expectedArray(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+    Array<Nat,env.width> #transparent =
+    Array.updatedIndexed(readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,b,env.receiver>(field(env.width),pos),i,17)
+
+private theorem returnedArray(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+    readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,updated<env,b>(i,pos),env.receiver>(field(env.width),pos) == expectedArray<env,b>(i,pos) by proof {
+    @exact(arrayAfterSlotUpdate<Unit,Buffer<env.width>,Nat,env.width,b,env.receiver>(field(env.width),pos,i,17))
+}
+
+public ghost fun <env: Capture,b: Heap.{0}<Unit>> post(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,
+    exit: Exit<Unit,Array<Nat,env.width>>,after: Heap.{0}<Unit>): Prop #transparent =
+    And<exit == Exit.ok<Unit,Array<Nat,env.width>>(expectedArray<env,b>(i,pos)),after == updated<env,b>(i,pos)>
+
+public theorem callbackWlp(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,read: reads(fieldAddress(env)),write: writes(slotAddress(env,i))):
+    RequestWlp<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,allowed(reads,writes),
+        { e: Exit<Unit,Array<Nat,env.width>>,s: Heap.{0}<Unit> -> post<env,b>(i,pos,e,s) },call(env,i),b> by proof {
+    @exact({
+        val after = updated<env,b>(i,pos)
+        val array = readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,after,env.receiver>(field(env.width),pos)
+        val same = congrArg({ xs: Array<Nat,env.width> -> Exit.ok<Unit,Array<Nat,env.width>>(xs) },
+            array,expectedArray<env,b>(i,pos),returnedArray(env,i,b,pos))
+        val inspect = HeapStep.inspect<Unit,Buffer<env.width>,Array<Nat,env.width>>(after,env.receiver,field(env.width),pos)
+        val update = HeapStep.update<Unit,Buffer<env.width>,Nat>(b,env.receiver,slot(env.width,i),pos,17)
+        val policy = allowed(reads,writes)
+        val promise = { e: Exit<Unit,Array<Nat,env.width>>,s: Heap.{0}<Unit> -> post<env,b>(i,pos,e,s) }
+        val reg = extendRegistry(empty(),row(env))
+        val handle = freshFn(empty(),row(env))
+        val unique = heapAtomicUnique<Unit,Unit,spec,Unit>(reg,worker)
+        val inspected: structuralCondition<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>>(
+            policy,readField(env),promise,after) = And(read,Exists(array,Exists(after,And(inspect,And(same,eqRefl(after))))))
+        val body = dischargeStructuralCondition<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>>(
+            policy,worker(Unit.unit,env,i),promise,b,unique,
+            And(write,Exists(Unit.unit,Exists(after,And(update,inspected)))))
+        invokeWlp<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Index<env.width>,{ _: Index<env.width> -> Array<Nat,env.width> }>(
+            handle,i,b,registerFn(empty(),row(env)),unique,policy,promise,body)
+    })
+}
+
+public theorem callbackAccess(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,
+    read: reads(fieldAddress(env)),
+    write: writes(slotAddress(env,i))):
+    RequestSafe<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,allowed(reads,writes),start(call(env,i),b)> by proof {
+    @intro(at) @intro(path)
+    @destruct(callbackWlp(env,i,b,pos,reads,writes,read,write),And(safe,exits))
+    @destruct(safe(at,path),And(progress,permitted)) @exact(permitted)
+}
+
+public theorem callbackWp(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,read: reads(fieldAddress(env)),write: writes(slotAddress(env,i))):
+    Wp<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,call(env,i),b,
+        { c: Cursor<Unit,Unit,Heap.{0}<Unit>,Array<Nat,env.width>> -> requestPermitted(allowed(reads,writes),c) },
+        { e: Exit<Unit,Array<Nat,env.width>>,s: Heap.{0}<Unit> -> post<env,b>(i,pos,e,s) }> by proof {
+    @exact({
+        val a = updated<env,b>(i,pos)
+        val v = readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,a,env.receiver>(field(env.width),pos)
+        val run = Completed<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,call(env,i),b>(
+            Exit.ok<Unit,Array<Nat,env.width>>(v),a,actualCall(env,i,b,pos))
+        completedWp<Unit,Unit,spec,Unit,Heap.{0}<Unit>,machine(env),Array<Nat,env.width>,call(env,i),b,
+            { c: Cursor<Unit,Unit,Heap.{0}<Unit>,Array<Nat,env.width>> -> requestPermitted(allowed(reads,writes),c) },
+            { e: Exit<Unit,Array<Nat,env.width>>,s: Heap.{0}<Unit> -> post<env,b>(i,pos,e,s) }>(
+                callbackWlp(env,i,b,pos,reads,writes,read,write),heapAtomicUnique<Unit,Unit,spec,Unit>(extendRegistry(empty(),row(env)),worker),run)
+    })
+}

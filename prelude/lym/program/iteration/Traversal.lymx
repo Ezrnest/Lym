@@ -1,0 +1,61 @@
+package lym.program.iteration
+
+import lym.core.*
+import lym.logic.wellfounded.*
+public import lym.program.control.*
+
+universe u, v, w, x, y, z
+
+public inductive class SpecifiedIterator<A: Type u, spec: TraversalSpec.{u, v}<A>>(
+    cursor: Type w,
+    initial: cursor,
+    model: cursor -> spec.state,
+    initialModel: model(initial) == spec.initial,
+    successor: cursor -> cursor -> Prop,
+    next: (current: cursor) -> SpecifiedPull.{u, v, w}<A, spec, cursor, model, successor, current>
+): Type max(max(u, v), w + 1)
+
+public inductive class SpecifiedFinite<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>, start: it.cursor>(
+    ghost access: AccessibilityTree.{w}<it.cursor, it.successor, start>
+): Type w
+
+public inductive class SpecifiedTraversal<A: Type u, spec: TraversalSpec.{u, v}<A>>(
+    iterator: SpecifiedIterator.{u, v, w}<A, spec>,
+    ghost finite: SpecifiedFinite.{u, v, w}<A, spec, iterator, iterator.initial>
+): Type max(max(u, v), w + 1)
+
+public interface SpecifiedIterable<S: Type z, A: Type u> {
+    public fun spec(source: S): TraversalSpec.{u, v}<A>
+    public fun iterator(source: S): SpecifiedIterator.{u, v, w}<A, spec(source)>
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedAccessibility(it: SpecifiedIterator.{u, v, w}<A, spec>): Type w #transparent =
+    (at: it.cursor) -> AccessibilityTree.{w}<it.cursor, it.successor, at>
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> specifiedFiniteByAccess(
+    ghost defining: Unit -> SpecifiedIterator.{u, v, w}<A, spec>,
+    ghost it: SpecifiedIterator.{u, v, w}<A, spec>, selected: defining(unit) == it,
+    ghost access: SpecifiedAccessibility.{u, v, w}<A, spec>(defining(unit))
+): SpecifiedFinite.{u, v, w}<A, spec, it, it.initial> #transparent #total =
+    SpecifiedFinite.{u, v, w}<A, spec, it, it.initial>(
+        transportFrom<SpecifiedIterator.{u, v, w}<A, spec>,
+            { chosen: SpecifiedIterator.{u, v, w}<A, spec> -> SpecifiedAccessibility.{u, v, w}<A, spec>(chosen) }>(
+            defining, it, selected, access)(it.initial))
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedTraversal.{u, v, w}<A, spec>.traversal(): SpecifiedTraversal.{u, v, w}<A, spec> #transparent = this
+
+public fun <S: Type z, A: Type u> specifiedTraversal(source: S,
+    context ops: SpecifiedIterable.{u, v, w, z}<S, A>,
+    context ghost finite: (source: S) -> (it: SpecifiedIterator.{u, v, w}<A, ops.spec(source)>) ->
+        ops.iterator(source) == it -> SpecifiedFinite.{u, v, w}<A, ops.spec(source), it, it.initial>
+): SpecifiedTraversal.{u, v, w}<A, ops.spec(source)> = {
+    val it = ops.iterator(source)
+    SpecifiedTraversal.{u, v, w}<A, ops.spec(source)>(it, finite(source, it, eqRefl(it)))
+}
+
+public inductive class TraversalEnd<A: Type u, spec: TraversalSpec.{u, v}<A>, S: Sort x, invariant: Nat -> spec.state -> S -> Prop>(
+    count: Nat,
+    position: spec.state,
+    result: Subtype<S, invariant(count, position)>,
+    completion: spec.completed(position)
+): Sort max(1, max(v + 1, x))

@@ -1,0 +1,72 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h
+
+// The bound and the heap observation are replayed in the same deployment in
+// which the worker actually ran. The continuation receives that run as well.
+public type WorkerReturn(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,before: EntryState<S,E,entry.table>,
+    Q: Exit<E,A> -> Heap.{h}<S> -> Prop,P: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop) =
+    (ex: Exit<E,A>) -> (after: EntryState<S,E,entry.table>) -> RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,after.table> ->
+        PositionTransport<S,before.heap,after.heap> -> Q(ex,after.heap) ->
+        EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after> -> P(ex,after)
+
+private theorem resumeWorker<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,before: EntryState<S,E,entry.table>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,P: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    law: EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,r,w,Q>,entryCursor(entry,before)>,
+    cont: WorkerReturn(S,E,A,entry,before,Q,P),ex: Exit<E,A>,after: EntryState<S,E,entry.table>,
+    run: EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after>): P(ex,after) by proof {
+    @destruct(executionPositions<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,tableSite<S,E>(entry.table),
+        entryMachine<S,E>(entry.table).bodies,entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,ex,after>(run),Exists(kept,_))
+    @exact(cont(ex,after,runRegistryGrowth(run),kept,observedEntryExit<S,E,A,entry,r,w,Q,before>(law)(ex,after,run),run))
+}
+
+public theorem completeObservedWorker<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,before: EntryState<S,E,entry.table>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    known: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop,P: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    law: EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,r,w,Q>,entryCursor(entry,before)>,
+    completed: CompletionPost(S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryProgram(entry,before),before,known),cont: WorkerReturn(S,E,A,entry,before,Q,P)):
+    CompletionPost(S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,entryProgram(entry,before),before,P) by proof {
+    @destruct(completed,Exists(observed,_))
+    @exact(Exists(observed,resumeWorker<S,E,A,entry,before,r,w,Q,P>(law,cont,observed.outcome,observed.after,observed.evidence)))
+}
+
+public theorem useObservedWorker<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,before: EntryState<S,E,entry.table>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    known: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop,R: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    post: Exit<E,R> -> EntryState<S,E,entry.table> -> Prop,stack: Stack<S,E,R,A>>(
+    law: EntryEvery<S,E,A,entry,EntryObservedAt<S,E,A,entry,r,w,Q>,entryCursor(entry,before)>,
+    completed: CompletionPost(S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,entryMachine<S,E>(entry.table),
+        A,entryProgram(entry,before),before,known),
+    read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
+    cont: WorkerReturn(S,E,A,entry,before,Q,{ ex: Exit<E,A>,after: EntryState<S,E,entry.table> ->
+        CursorWlp<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,entryMachine<S,E>(entry.table),R,
+            { c: Cursor<S,E,EntryState<S,E,entry.table>,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: EntryState<S,E,entry.table> -> dataAccessAllowed(reads,writes,op) },c) },post,
+            Cursor.yielded<S,E,EntryState<S,E,entry.table>,R,A>(ex,stack,after)> })):
+    CursorWlp<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,entryMachine<S,E>(entry.table),R,
+        { c: Cursor<S,E,EntryState<S,E,entry.table>,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: EntryState<S,E,entry.table> -> dataAccessAllowed(reads,writes,op) },c) },
+        post,Cursor.active<S,E,EntryState<S,E,entry.table>,R,A>(entryProgram(entry,before),stack,before)> by proof {
+    @destruct(completed,Exists(observed,_))
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState<S,E,entry.table>
+        val m = entryMachine<S,E>(entry.table)
+        val inner = EntryDataAllowed<S,E,A,entry,r,w>
+        val outer = { c: Cursor<S,E,St,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) },c) }
+        val p = entryProgram(entry,before)
+        val actual = { ex: Exit<E,A>,after: St -> Runs<S,K,spec,E,St,m,A,p,before,ex,after> }
+        val ready = completedEntryEnabled<S,E,A,entry,before,observed.outcome,observed.after>(observed.evidence)
+        val checked = enabledEntryWlp<S,E,A,entry,before,inner,actual>(ready,observedEntryAccess<S,E,A,entry,r,w,Q,before>(law),{ _,_,run -> run })
+        reuseWlp<S,K,spec,E,St,m,R,A,inner,actual,outer,post,p,before>(stack,liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(entry.table),entryMachine<S,E>(entry.table).bodies,entryRegistration.{h}<S,E,entry.table>),
+            checked,{ c -> dataAccessInCaller(c,stack,r,w,reads,writes,read,write) },
+            { ex,after,run -> resumeWorker<S,E,A,entry,before,r,w,Q,{ x: Exit<E,A>,s: St -> CursorWlp<S,K,spec,E,St,m,R,outer,post,Cursor.yielded<S,E,St,R,A>(x,stack,s)> }>(law,cont,ex,after,run) })
+    })
+}

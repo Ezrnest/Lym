@@ -1,0 +1,64 @@
+package lym.program.heap
+
+import lym.core.*
+
+universe u, v, w, a, b
+
+// The exposed value can change by projection. The actual descriptor and address cannot.
+public inductive class StoreView<D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w>(
+    reference: StoreReference.{u, v}<D, scope, entry>,
+    lens: StoreLens<Body(entry), Part>
+): Type max(v, w)
+
+public fun <D: Type u, Body: D -> Type v, scope: Nat, entry: D> identityStoreView(
+    reference: StoreReference.{u, v}<D, scope, entry>): StoreView<D, Body, scope, entry, Body(entry)> #transparent =
+    StoreView<D, Body, scope, entry, Body(entry)>(reference, storeIdentityLens<Body(entry)>())
+
+public fun <D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w, Slot: Type a> projectStoreView(
+    view: StoreView<D, Body, scope, entry, Part>, lens: StoreLens<Part, Slot>): StoreView<D, Body, scope, entry, Slot> #transparent =
+    StoreView<D, Body, scope, entry, Slot>(view.reference, composeStoreLens(view.lens, lens))
+
+public fun <D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w> storeViewNumber(
+    view: StoreView<D, Body, scope, entry, Part>): Nat #transparent = allocationNumber(view.reference)
+
+public theorem projectedStoreViewKeepsNumber<D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w, Slot: Type a>(
+    view: StoreView<D, Body, scope, entry, Part>, lens: StoreLens<Part, Slot>):
+    storeViewNumber(projectStoreView(view, lens)) == storeViewNumber(view) by proof { @exact(refl) }
+
+public fun <D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w> readStoreView(
+    view: StoreView<D, Body, scope, entry, Part>, at: storeReferenceLocation(world, view.reference), store: Store<D, Body, world>): Part #transparent =
+    view.lens.read(storeRead(at, store))
+
+public fun <D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w> writeStoreView(
+    view: StoreView<D, Body, scope, entry, Part>, at: storeReferenceLocation(world, view.reference), store: Store<D, Body, world>, value: Part):
+    Store<D, Body, world> #transparent = storeWrite(at, store, view.lens.write(storeRead(at, store), value))
+
+public theorem readWrittenStoreView<D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w>(
+    view: StoreView<D, Body, scope, entry, Part>, at: storeReferenceLocation(world, view.reference),
+    store: Store<D, Body, world>, value: Part):
+    readStoreView(view, at, writeStoreView(view, at, store, value)) == value by proof {
+    @rewrite(readWrittenStore<D, Body, world, storeViewNumber(view), entry>(at)(
+        store, view.lens.write(storeRead(at, store), value)))
+    @exact(view.lens.readWritten(storeRead(at, store), value))
+}
+
+public theorem readIndependentStoreView<D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D,
+    Part: Type w, Written: Type a, Observed: Type b>(
+    view: StoreView<D, Body, scope, entry, Part>, writer: StoreLens<Part, Written>, observer: StoreLens<Part, Observed>,
+    at: storeReferenceLocation(world, view.reference), store: Store<D, Body, world>, value: Written,
+    independent: (part: Part) -> (written: Written) -> observer.read(writer.write(part, written)) == observer.read(part)):
+    readStoreView(projectStoreView(view, observer), at, writeStoreView(projectStoreView(view, writer), at, store, value))
+        == readStoreView(projectStoreView(view, observer), at, store) by proof {
+    @have(updated, readStoreView(view, at, writeStoreView(view, at, store, writer.write(readStoreView(view, at, store), value)))
+        == writer.write(readStoreView(view, at, store), value)) {
+        @exact(readWrittenStoreView(view, at, store, writer.write(readStoreView(view, at, store), value)))
+    }
+    @exact(eqTrans(
+        readStoreView(projectStoreView(view, observer), at, writeStoreView(projectStoreView(view, writer), at, store, value)),
+        observer.read(writer.write(readStoreView(view, at, store), value)),
+        readStoreView(projectStoreView(view, observer), at, store),
+        congrArg(observer.read,
+            readStoreView(view, at, writeStoreView(view, at, store, writer.write(readStoreView(view, at, store), value))),
+            writer.write(readStoreView(view, at, store), value), updated),
+        independent(readStoreView(view, at, store), value)))
+}

@@ -1,0 +1,2 @@
+source src
+run sample src/openrun/Main.lymx main

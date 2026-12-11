@@ -1,0 +1,94 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.semantics.*
+
+universe h
+
+// Opening a receipt selects the actual issued handle. The argument and initial
+// state freeze the request policy for the whole invocation, including nested work.
+public type IssuedReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    X: Type h,B: X -> Type h,call: (x: X) -> Computation<S,E,B(x)>,contract: CallContract<S,E,St,X,B>) =
+    Exists<Fn<S,X,B>,{ f: Fn<S,X,B> -> And<(x: X) -> call(x) == Computation.invoke<S,E,X,B>(f,x),
+        FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>> }>
+
+public theorem issuedRequestContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    call: (x: X) -> Computation<S,E,B(x)>,worker: (x: X) -> Computation<S,E,B(x)>,issued: St,
+    admit: X -> St -> Prop,access: X -> St -> RequestPolicy.{h,h + 1}<S,St>,exit: (x: X) -> St -> Exit<E,B(x)> -> St -> Prop,total: X -> St -> Prop,
+    grows: (x: X) -> (s: St) -> admit(x,s) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>,
+    unique: atomicUnique(m),selection: IssuedSourceSelection<S,K,spec,E,St,m,X,B,call,worker,issued>,
+    law: (x: X) -> (s: St) -> admit(x,s) ->
+        And<RequestWlp<S,K,spec,E,St,m,B(x),access(x,s),exit(x,s),worker(x),s>,total(x,s) -> HasCompletion(S,K,spec,E,St,m,B(x),worker(x),s)>):
+    IssuedReceipt<S,K,spec,E,St,m,X,B,call,requestContract<S,E,St,X,B>(admit,access,exit,total)> by proof {
+    @destruct(selection,Exists(raw,established))
+    @destruct(established,And(calls,selects))
+    @exact({
+        val actual = selectedWorkerSatisfies<S,K,spec,E,St,m,X,B>(raw,admit,access,exit,total,unique,{ x,s,pre ->
+            when (selects(s,grows(x,s,pre),x)) { case Exists(valid,selected) => {
+                val at = { p: Computation<S,E,B(x)> -> And<RequestWlp<S,K,spec,E,St,m,B(x),access(x,s),exit(x,s),p,s>,
+                    total(x,s) -> HasCompletion(S,K,spec,E,St,m,B(x),p,s)> }
+                val body = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(s),raw,m.bodies,valid,x)
+                Exists(valid,transport(at,worker(x),body,eqSym(body,worker(x),selected),law(x,s,pre)))
+            } } })
+        Exists(raw,And(calls,actual))
+    })
+}
+
+public theorem receiptInvocation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    call: (x: X) -> Computation<S,E,B(x)>,contract: CallContract<S,E,St,X,B>,receipt: IssuedReceipt<S,K,spec,E,St,m,X,B,call,contract>,
+    x: X,s: St,accepted: requiresEntry(contract,x,s)):
+    And<Wlp<S,K,spec,E,St,m,B(x),call(x),s,permits(contract,x,s),ensuresExit(contract,x,s)>,
+        requiresTermination(contract,x,s) -> Terminates<S,K,spec,E,St,m,B(x),start(call(x),s)>> by proof {
+    @destruct(receipt,Exists(raw,actual))
+    @destruct(actual,And(calls,proved))
+    @exact({
+        val invoke = Computation.invoke<S,E,X,B>(raw,x)
+        val at = { p: Computation<S,E,B(x)> -> And<Wlp<S,K,spec,E,St,m,B(x),p,s,permits(contract,x,s),ensuresExit(contract,x,s)>,
+            requiresTermination(contract,x,s) -> Terminates<S,K,spec,E,St,m,B(x),start(p,s)>> }
+        transport(at,invoke,call(x),eqSym(call(x),invoke,calls(x)),proved(x,s,accepted).right)
+    })
+}
+
+public type CallReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    X: Type h,B: X -> Type h,call: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop,issued: St) =
+    IssuedReceipt<S,K,spec,E,St,m,X,B,call,requestContract<S,E,St,X,B>(
+        { _: X,s: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> },
+        { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True },
+        { x: X,_: St,out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },{ _: X,_: St -> demand })>
+
+public theorem issuedContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    call: (x: X) -> Computation<S,E,B(x)>,worker: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,
+    failed: X -> E -> Prop,demand: Prop,issued: St,unique: atomicUnique(m),
+    selection: IssuedSourceSelection<S,K,spec,E,St,m,X,B,call,worker,issued>,law: BodyContract<S,K,spec,E,St,m,X,B,worker,ok,failed,demand>):
+    CallReceipt<S,K,spec,E,St,m,X,B,call,ok,failed,demand,issued> by proof {
+    @exact(issuedRequestContract<S,K,spec,E,St,m,X,B>(call,worker,issued,
+        { _: X,s: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> },
+        { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True },
+        { x: X,_: St,out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },{ _: X,_: St -> demand },
+        { _,_,growth -> growth },unique,selection,{ x,s,_ -> law(x,s) }))
+}
+
+// A client can project a guarantee for either observed exit using only its public
+// receipt and the call that actually completed. No worker implementation is opened.
+public theorem receiptExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
+    call: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,bad: X -> E -> Prop,demand: Prop,issued: St,
+    receipt: CallReceipt<S,K,spec,E,St,m,X,B,call,ok,bad,demand,issued>,
+    x: X,s: St,growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>,out: Exit<E,B(x)>,t: St,
+    run: Runs<S,K,spec,E,St,m,B(x),call(x),s,out,t>): valueExit<E,B(x)>(ok(x),bad(x),out) by proof {
+    @destruct(receipt,Exists(raw,actual))
+    @destruct(actual,And(calls,proved))
+    @exact({
+        val invoke = Computation.invoke<S,E,X,B>(raw,x)
+        val native = transport({ p: Computation<S,E,B(x)> -> Runs<S,K,spec,E,St,m,B(x),p,s,out,t> },call(x),invoke,calls(x),run)
+        val admit = { _: X,b: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(b)> }
+        val access = { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True }
+        val exit = { v: X,_: St,ex: Exit<E,B(v)>,_: St -> valueExit<E,B(v)>(ok(v),bad(v),ex) }
+        val total = { _: X,_: St -> demand }
+        val contract = requestContract<S,E,St,X,B>(admit,access,exit,total)
+        observedPost<S,K,spec,E,St,m,B(x),invoke,s,permits(contract,x,s),ensuresExit(contract,x,s)>(proved(x,s,growth).right.left,
+            Completed<S,K,spec,E,St,m,B(x),invoke,s>(out,t,native))
+    })
+}

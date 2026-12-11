@@ -1,0 +1,88 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.identity.Fn
+
+universe h,w
+
+public ghost fun <E: Type,A: Type h> valueExit(ok: A -> Prop,failed: E -> Prop,outcome: Exit<E,A>): Prop #transparent =
+    when (outcome) {
+        case Exit.ok(value) => ok(value)
+        case Exit.failed(error) => failed(error)
+    }
+
+public ghost fun <E: Type,St: Type w,X: Type h,R: Type h> loopIterationPost(
+    next: X -> St -> Prop,post: Exit.{h}<E,R> -> St -> Prop,
+    outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: St): Prop #transparent =
+    valueExit<E,LoopStep.{h + 1,h + 1}<X,R>>({ reply: LoopStep.{h + 1,h + 1}<X,R> -> when (reply) {
+        case LoopStep.next(value) => next(value,after)
+        case LoopStep.exit(value) => post(Exit.ok.{h}<E,R>(value),after)
+    } },{ error: E -> post(Exit.failed.{h}<E,R>(error),after) },outcome)
+
+// A sufficient condition for value-only guarantees on arbitrary machines. A
+// request may return any native reply. An unknown call may have any typed exit.
+public ghost fun <S: Type,E: Type,A: Type h> valueCondition(p: Computation<S,E,A>,ok: A -> Prop,failed: E -> Prop): Prop #transparent =
+    Computation.rec.{h,h + 1}(S,E,
+        { X: Type h,part: Computation<S,E,X> -> (X -> Prop) -> (E -> Prop) -> Prop },
+        { X,v -> { normal,error -> normal(v) } },
+        { T,X,op,next,tail -> { normal,error -> (reply: T) -> tail(reply)(normal,error) } },
+        { T,B,f,arg -> { normal,error -> And<(v: B(arg)) -> normal(v),(e: E) -> error(e)> } },
+        { T,X,first,prefix,next,tail -> { normal,error -> prefix({ v: T -> tail(v)(normal,error) },error) } },
+        { X,e -> { normal,error -> error(e) } },
+        { X,first,prefix,handler,tail -> { normal,error -> prefix(normal,{ e: E -> tail(e)(normal,error) }) } },
+        A,p)(ok,failed)
+
+public theorem universalValueCondition<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,ok: A -> Prop,failed: E -> Prop,
+    normal: (v: A) -> ok(v),raised: (e: E) -> failed(e)): valueCondition(p,ok,failed) by proof {
+    @exact(Computation.rec.{h,h + 1}(S,E,
+        { X: Type h,q: Computation<S,E,X> -> (P: X -> Prop) -> (Q: E -> Prop) ->
+            ((v: X) -> P(v)) -> ((e: E) -> Q(e)) -> valueCondition(q,P,Q) },
+        { X,v,P,Q,all,errors -> all(v) },
+        { T,X,op,cont,next,P,Q,all,errors -> { v: T -> next(v)(P,Q,all,errors) } },
+        { T,B,f,arg,P,Q,all,errors -> And(all,errors) },
+        { T,X,head,first,cont,next,P,Q,all,errors ->
+            first({ v: T -> valueCondition(cont(v),P,Q) },Q,{ v -> next(v)(P,Q,all,errors) },errors) },
+        { X,e,P,Q,all,errors -> errors(e) },
+        { X,head,first,handler,next,P,Q,all,errors ->
+            first(P,{ e: E -> valueCondition(handler(e),P,Q) },all,{ e -> next(e)(P,Q,all,errors) }) },A,p)(ok,failed,normal,raised))
+}
+
+private theorem everyValueExit<E: Type,A: Type h>(ok: A -> Prop,failed: E -> Prop,outcome: Exit<E,A>,
+    both: And<(v: A) -> ok(v),(e: E) -> failed(e)>): valueExit<E,A>(ok,failed,outcome) by proof {
+    when (outcome) {
+        case Exit.ok(v) => @exact(both.left(v))
+        case Exit.failed(e) => @exact(both.right(e))
+    }
+}
+
+public theorem valueConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    (ok: A -> Prop) -> (failed: E -> Prop) -> valueCondition(p,ok,failed) -> valueExit<E,A>(ok,failed,outcome) by proof {
+    @induct(run) {
+        case Runs.done(T,v,s) => { @intro(ok) @intro(failed) @intro(holds) @exact(holds) }
+        case Runs.raise(T,e,s) => { @intro(ok) @intro(failed) @intro(holds) @exact(holds) }
+        case Runs.perform(X,T,op,next,s,reply,mid,ex,end,step,rest) with ih => {
+            @intro(ok) @intro(failed) @intro(holds) @exact(ih(ok,failed,holds(reply)))
+        }
+        case Runs.invoke(X,B,f,x,s,valid,ex,end,body) with ih => {
+            @intro(ok) @intro(failed) @intro(holds) @exact(everyValueExit<E,B(x)>(ok,failed,ex,holds))
+        }
+        case Runs.bindOk(X,T,first,next,s,v,mid,ex,end,left,right) with l,r => {
+            @intro(ok) @intro(failed) @intro(holds)
+            @exact(r(ok,failed,l({ x: X -> valueCondition(next(x),ok,failed) },failed,holds)))
+        }
+        case Runs.bindFailed(X,T,first,next,s,e,end,left) with l => {
+            @intro(ok) @intro(failed) @intro(holds) @exact(l({ x: X -> valueCondition(next(x),ok,failed) },failed,holds))
+        }
+        case Runs.handleOk(T,first,handler,s,v,end,left) with l => {
+            @intro(ok) @intro(failed) @intro(holds) @exact(l(ok,{ e: E -> valueCondition(handler(e),ok,failed) },holds))
+        }
+        case Runs.handleFailed(T,first,handler,s,e,mid,ex,end,left,right) with l,r => {
+            @intro(ok) @intro(failed) @intro(holds)
+            @exact(r(ok,failed,l(ok,{ err: E -> valueCondition(handler(err),ok,failed) },holds)))
+        }
+    }
+}

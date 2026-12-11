@@ -1,0 +1,29 @@
+package ringclient
+
+import lym.core.*
+import lym.math.nat.compare.natEqual
+import rings.*
+
+public fun main(): Bool #nothrow {
+    val (a,b) = closePair(11,22)
+    val spare = Node(77, Option.none<Node>, Option.none<Node>)
+    val retained = a
+    if (!(points(a.next,b) && points(b.prev,a) && points(b.next,a) && points(a.prev,b))) { return false }
+    val first = insertAfter(retained, 33)
+    when (first) {
+        case Option.none => { return false }
+        case Option.some(c) => {
+            if (!(points(a.next,c) && points(c.prev,a) && points(c.next,b) && points(b.prev,c))) { return false }
+            val second = insertAfter(b, 44)
+            when (second) {
+                case Option.none => { return false }
+                case Option.some(d) => {
+                    return points(a.next,c) && points(c.prev,a) && points(c.next,b) && points(b.prev,c) &&
+                        points(b.next,d) && points(d.prev,b) && points(d.next,a) && points(a.prev,d) &&
+                        natEqual(retained.data,11) && natEqual(b.data,22) && natEqual(c.data,33) && natEqual(d.data,44) &&
+                        natEqual(spare.data,77) && !points(spare.next,a) && !points(spare.prev,b)
+                }
+            }
+        }
+    }
+}

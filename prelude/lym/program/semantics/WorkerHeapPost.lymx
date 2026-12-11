@@ -1,0 +1,506 @@
+package lym.program.semantics
+
+import lym.collections.listSize
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.logic.Not
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.StoreLens
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectBody
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.objectFieldKey
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.registeredObjectFieldLens
+import lym.program.heap.sourceClassView
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.projectionLens
+import lym.program.places.rawProjection
+
+universe h,w
+
+// Keep the initial heap, selected exit and final heap indexed by a single execution.
+public type WorkerAtExit(S: Type,E: Type,A: Type h,program: Computation.{h}<S,E,A>,X: Type h,select: X -> Exit<E,A>,
+    pre: Heap.{h}<S> -> Prop,post: X -> Heap.{h}<S> -> Prop) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (x: X) -> (after: LiveState<S,K,spec>) ->
+    pre(before.heap) -> Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,program,before,select(x),after> ->
+    post(x,after.heap)
+
+public type WorkerHeapPost(S: Type,E: Type,A: Type h,program: Computation<S,E,A>,P: Heap.{h}<S> -> Prop,Q: Heap.{h}<S> -> Prop) =
+    WorkerAtExit<S,E,A,program,A,Exit.ok<E,A>,P,{ _: A,b: Heap.{h}<S> -> Q(b) }>
+
+public type WorkerExitLaw(S: Type,E: Type,A: Type h,program: Computation.{h}<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop) =
+    WorkerAtExit<S,E,A,program,Exit<E,A>,{ ex: Exit<E,A> -> ex },pre,post>
+
+public theorem doneHeapPost<S: Type,E: Type,A: Type h,v: A,P: Heap.{h}<S> -> Prop>():
+    WorkerHeapPost.{h}<S,E,A,Computation.done.{h}<S,E,A>(v),P,P> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(x) @intro(after) @intro(holds) @intro(run)
+    @exact(observeHead(run)({ _: Exit<E,A>,s: LiveState<S,K,spec> -> P(s.heap) },holds))
+}
+
+public theorem bindHeapPost<S: Type,E: Type,X: Type h,A: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
+    P: Heap.{h}<S> -> Prop,M: Heap.{h}<S> -> Prop,Q: Heap.{h}<S> -> Prop>(
+    left: WorkerHeapPost.{h}<S,E,X,first,P,M>,right: (x: X) -> WorkerHeapPost.{h}<S,E,A,next(x),M,Q>):
+    WorkerHeapPost.{h}<S,E,A,Computation.bind.{h}<S,E,X,A>(first,next),P,Q> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(v) @intro(after) @intro(holds) @intro(actual)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val machine = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        val returned = { _: A,s: St -> Q(s.heap) }
+        val post = { ex: Exit<E,A>,s: St -> exitCondition<E,A,St>(returned,{ _: E,t: St -> True },ex,s) }
+        bindExitPost<S,K,spec,E,St,machine,X,A,first,next,before,post>(
+            { x,middle,call -> normallyObserved<S,K,spec,E,St,machine,A,next(x),middle,returned>(
+                { y,end,rest -> right(x)(K,spec,sites,bodies,allowed,middle,y,end,left(K,spec,sites,bodies,allowed,before,x,middle,holds,call),rest) }) },
+            { _,_,_ -> True.intro })(Exit.ok<E,A>(v),after,actual)
+    })
+}
+
+public type AtomicHeapPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,P: Heap.{h}<S> -> Prop,M: Heap.{h}<S> -> Prop) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (v: T) -> (after: LiveState<S,K,spec>) ->
+    P(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,v,after> -> M(after.heap)
+
+public type AtomicReplyPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,post: T -> Heap.{h}<S> -> Prop) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (reply: T) -> (after: LiveState<S,K,spec>) ->
+    pre(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after> -> post(reply,after.heap)
+
+public ghost fun <S: Type,T: Type h> readOnlyRequest(op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.read(_,_) => True
+    case HeapOp.inspect(_,_,_,_) => True
+    case HeapOp.readField(_,_,_) => True
+    case HeapOp.selectVirtual(_,_,_) => True
+    case HeapOp.view(_,_,_,_,_) => True
+    case _ => False
+}
+
+private theorem readOnlyHeap<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,reply: T,a: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,b,reply,a>): readOnlyRequest(op) -> a == b by proof {
+    when (step) {
+        case HeapStep.read(_,_,_,_) => { @intro(p) @exact(refl) }
+        case HeapStep.inspect(_,_,_,_,_,_) => { @intro(p) @exact(refl) }
+        case HeapStep.readField(_,_,_,_,_) => { @intro(p) @exact(refl) }
+        case HeapStep.selectVirtual(_,_,_,_,_) => { @intro(p) @exact(refl) }
+        case HeapStep.view(_,_,_,_,_,_,_,_,_) => { @intro(p) @exact(refl) }
+        case _ => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+internal theorem readOnlyState<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,
+    before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    edge: LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>): readOnlyRequest(op) -> after == before by proof {
+    when (edge) {
+        case LiveStep.heap(T,op,reg,b,r,a,step) => {
+            @intro(read)
+            @exact(congrArg({ heap: Heap.{h}<S> -> LiveState<S,K,spec>(reg,heap) },a,b,readOnlyHeap(step)(read)))
+        }
+        case _ => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+public theorem readOnlyKeepsHeapFact<S: Type,E: Type,T: Type h>(op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,
+    read: readOnlyRequest(op)): AtomicHeapPost.{h}<S,E,T,op,pre,pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed)
+    @intro(before) @intro(reply) @intro(after) @intro(known) @intro(step)
+    @exact({
+        val same = readOnlyState<S,K,spec,sites,allowed,T,op,before,reply,after>(step)(read)
+        transport({ state: LiveState<S,K,spec> -> pre(state.heap) },before,after,eqSym(after,before,same),known)
+    })
+}
+
+public theorem atomicReplyForget<S: Type,E: Type,T: Type h>(op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop):
+    AtomicReplyPost.{h}<S,E,T,op,pre,{ _: T,_: Heap.{h}<S> -> True }> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(reply) @intro(after) @intro(prior) @intro(step)
+    @exact(True.intro)
+}
+
+public theorem workerRequestReplyAccess<S: Type,E: Type,A: Type h,T: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,middle: T -> Heap.{h}<S> -> Prop,
+    permitted: dataAccessAllowed(reads,writes,op),edge: AtomicReplyPost.{h}<S,E,T,op,pre,middle>,
+    tail: (reply: T) -> WorkerDataAccessFrom<S,E,A,reads,writes,next(reply),middle(reply)>):
+    WorkerDataAccessFrom<S,E,A,reads,writes,Computation.perform<S,E,T,A>(op,next),pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before) @intro(prior)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val machine = liveMachine<S,K,spec,E>(sites,bodies,admission)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>({ X: Type h,request: HeapOp<S,X> -> dataAccessAllowed(reads,writes,request) })
+        beforeRequestReplies<S,K,spec,E,St,machine,A,{ c: Cursor<S,E,St,A> -> requestPermitted(policy,c) },T,A>(
+            op,next,Stack.empty<S,E,A>,before,liveAtomicUnique<S,K,spec,E>(sites,bodies,admission),permitted,
+            { reply,after,actual -> tail(reply)(K,spec,sites,bodies,admission,after,
+                edge(K,spec,sites,bodies,admission,before,reply,after,prior,actual)) })
+    })
+}
+
+public theorem atomicReplyWeakenPre<S: Type,E: Type,T: Type h>(op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,
+    middle: T -> Heap.{h}<S> -> Prop,required: Heap.{h}<S> -> Prop,entails: (b: Heap.{h}<S>) -> pre(b) -> required(b),
+    atomic: AtomicReplyPost.{h}<S,E,T,op,required,middle>): AtomicReplyPost.{h}<S,E,T,op,pre,middle> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(reply) @intro(after) @intro(prior) @intro(step)
+    @exact(atomic(K,spec,sites,bodies,allowed,before,reply,after,entails(before.heap,prior),step))
+}
+
+public theorem performHeapPost<S: Type,E: Type,T: Type h,A: Type h,op: HeapOp<S,T>,next: T -> Computation<S,E,A>,
+    P: Heap.{h}<S> -> Prop,M: Heap.{h}<S> -> Prop,Q: Heap.{h}<S> -> Prop>(
+    atomic: AtomicHeapPost.{h}<S,E,T,op,P,M>,tail: (v: T) -> WorkerHeapPost.{h}<S,E,A,next(v),M,Q>):
+    WorkerHeapPost.{h}<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),P,Q> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(v) @intro(after) @intro(holds) @intro(actual)
+    @destruct(observeHead(actual),Exists(reply,at)) @destruct(at,Exists(mid,both)) @destruct(both,And(edge,rest))
+    @exact(tail(reply)(K,spec,sites,bodies,allowed,mid,v,after,atomic(K,spec,sites,bodies,allowed,before,reply,mid,holds,edge),rest))
+}
+
+public ghost fun <S: Type,E: Type,P: Type h> writeFieldAction(receiver: Nat,key: ObjectFieldKey,value: P): Computation.{h}<S,E,Unit> #transparent =
+    Computation.perform.{h}<S,E,Unit,Unit>(HeapOp.writeField.{h}<S,P>(receiver,key,value),{ _: Unit -> Computation.done.{h}<S,E,Unit>(unit) })
+
+public ghost fun <S: Type,P: Type h> nativeFieldFact(receiver: Nat,key: ObjectFieldKey,value: P,b: Heap.{h}<S>): Prop #transparent =
+    And<nativeHeapLayouts(b),nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value)>
+
+// A nominal write changes the cell at its registered position and leaves the allocation directory intact.
+private theorem writeStepPost<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P,
+    pre: Heap.{h}<S> -> Prop,post: Heap.{h}<S> -> Prop,
+    update: (b: Heap.{h}<S>) -> (at: NominalFieldAt<S,b,receiver,nominalFieldView<P>(key),key>) -> pre(b) -> post(putNominalField(at,value))):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @destruct(before,LiveState(reg,b))
+    @intro(reply) @intro(after) @intro(prior) @intro(edge)
+    @exact({
+        val op = HeapOp.writeField.{h}<S,P>(receiver,key,value)
+        val state = LiveState<S,K,spec>(reg,b)
+        val location = liveRequestLocation.{h}<S,K,spec,sites,allowed,Unit,op,state,reply,after>(edge)
+        when (location) { case Exists(at,_) => {
+            val endHeap = putNominalField(at,value)
+            val end = LiveState<S,K,spec>(reg,endHeap)
+            val expected = LiveStep.heap.{h}<S,K,spec,sites,allowed,Unit>(op,reg,b,unit,endHeap,HeapStep.writeField.{h}<S,P>(b,receiver,key,at,value))
+            val same = liveAtomicUnique.{h}<S,K,spec,E>(sites,bodies,allowed)(Unit,op,state,unit,end,expected,reply,after,edge)
+            transport({ t: LiveState<S,K,spec> -> post(t.heap) },end,after,same.right,update(b,at,prior))
+        } }
+    })
+}
+
+public theorem writeKeepsLayoutsAt<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),nativeHeapLayouts.{h}<S>,nativeHeapLayouts.{h}<S>> by proof {
+    @exact(writeStepPost<S,E,P>(receiver,key,value,nativeHeapLayouts.{h}<S>,nativeHeapLayouts.{h}<S>,{ _,_,prior -> prior }))
+}
+
+public theorem writeEstablishesFieldAt<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),nativeHeapLayouts.{h}<S>,nativeFieldFact<S,P>(receiver,key,value)> by proof {
+    @exact(writeStepPost<S,E,P>(receiver,key,value,nativeHeapLayouts.{h}<S>,nativeFieldFact<S,P>(receiver,key,value),
+        { b,at,prior -> And(prior,nominalFieldHoldsAt(nominalFieldAfterWrite(at,value,at),value,readWrittenNominalField(at,value))) }))
+}
+
+public theorem writeKeepsDistinctFieldAt<S: Type,E: Type,P: Type h,Q: Type h>(receiver: Nat,key: ObjectFieldKey,
+    writer: Nat,written: ObjectFieldKey,
+    value: Q,saved: P,apart: Not<key == written>):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,Q>(writer,written,value),nativeFieldFact<S,P>(receiver,key,saved),nativeFieldFact<S,P>(receiver,key,saved)> by proof {
+    @exact({
+        val holds = nativeFieldFact<S,P>(receiver,key,saved)
+        writeStepPost<S,E,Q>(writer,written,value,holds,holds,{ b,at,prior -> And(prior.left,
+            keepNominalFieldAcrossDistinctKeys<S,b,receiver,writer,nominalFieldView<P>(key),key,nominalFieldView<Q>(written),written>(
+                at,value,saved,prior.right,prior.left,apart)) })
+    })
+}
+
+public theorem writeKeepsSiblingAt<S: Type,E: Type,P: Type h,Q: Type h>(receiver: Nat,key: ObjectFieldKey,written: ObjectFieldKey,
+    value: Q,saved: P,apart: Not<key == written>):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,Q>(receiver,written,value),nativeFieldFact<S,P>(receiver,key,saved),nativeFieldFact<S,P>(receiver,key,saved)> by proof {
+    @exact(writeKeepsDistinctFieldAt<S,E,P,Q>(receiver,key,receiver,written,value,saved,apart))
+}
+
+public theorem writeKeepsSeparateReceiverAt<S: Type,E: Type,P: Type h,Q: Type h>(receiver: Nat,key: ObjectFieldKey,
+    writer: Nat,written: ObjectFieldKey,value: Q,saved: P,apart: Not<receiver == writer>):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,Q>(writer,written,value),nativeFieldFact<S,P>(receiver,key,saved),nativeFieldFact<S,P>(receiver,key,saved)> by proof {
+    @exact({
+        val holds = nativeFieldFact<S,P>(receiver,key,saved)
+        writeStepPost<S,E,Q>(writer,written,value,holds,holds,{ b,at,prior -> And(prior.left,
+            keepNominalFieldAcrossAllocations<S,b,receiver,nominalFieldView<P>(key),key,writer,nominalFieldView<Q>(written),written>(
+                at,value,saved,prior.right,apart)) })
+    })
+}
+
+public theorem allocationStepPost<S: Type,E: Type,T: Type h>(origin: AllocationOrigin<T>,value: T,
+    pre: Heap.{h}<S> -> Prop,post: Heap.{h}<S> -> Prop,
+    extend: (b: Heap.{h}<S>) -> pre(b) -> post(allocateCellWithOrigin(b,origin,value))):
+    AtomicHeapPost.{h}<S,E,Ref<S,T>,HeapOp.allocate.{h}<S,T>(origin,value),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @destruct(before,LiveState(reg,b))
+    @intro(reply) @intro(after) @intro(prior) @intro(edge)
+    @exact({
+        val op = HeapOp.allocate.{h}<S,T>(origin,value)
+        val newest = newestRef<S,T>(b.world)
+        val extended = allocateCellWithOrigin(b,origin,value)
+        val end = LiveState<S,K,spec>(reg,extended)
+        val step = HeapStep.allocate.{h}<S,T>(b,origin,value)
+        val expected = LiveStep.heap.{h}<S,K,spec,sites,allowed,Ref<S,T>>(op,reg,b,newest,extended,step)
+        val same = liveAtomicUnique.{h}<S,K,spec,E>(sites,bodies,allowed)(Ref<S,T>,op,LiveState<S,K,spec>(reg,b),
+            newest,end,expected,reply,after,edge)
+        transport({ reached: LiveState<S,K,spec> -> post(reached.heap) },end,after,same.right,extend(b,prior))
+    })
+}
+
+public theorem allocateKeepsLayoutsAt<S: Type,E: Type,T: Type h>(origin: AllocationOrigin<T>,value: T,
+    fresh: nativeOriginLayout(origin)):
+    AtomicHeapPost.{h}<S,E,Ref<S,T>,HeapOp.allocate.{h}<S,T>(origin,value),nativeHeapLayouts.{h}<S>,nativeHeapLayouts.{h}<S>> by proof {
+    @exact(allocationStepPost<S,E,T>(origin,value,nativeHeapLayouts.{h}<S>,nativeHeapLayouts.{h}<S>,{ b,prior ->
+        heapStepLayouts.{h}(HeapStep.allocate.{h}<S,T>(b,origin,value))(fresh,prior) }))
+}
+
+public theorem allocateKeepsFieldAt<S: Type,E: Type,T: Type h,P: Type h>(origin: AllocationOrigin<T>,value: T,
+    fresh: nativeOriginLayout(origin),receiver: Nat,key: ObjectFieldKey,saved: P):
+    AtomicHeapPost.{h}<S,E,Ref<S,T>,HeapOp.allocate.{h}<S,T>(origin,value),
+        nativeFieldFact<S,P>(receiver,key,saved),nativeFieldFact<S,P>(receiver,key,saved)> by proof {
+    @exact({
+        val holds = nativeFieldFact<S,P>(receiver,key,saved)
+        allocationStepPost<S,E,T>(origin,value,holds,holds,{ b,prior ->
+            val layouts = heapStepLayouts.{h}(HeapStep.allocate.{h}<S,T>(b,origin,value))(fresh,prior.left)
+            val field = keepNominalFieldAcrossAllocation<S,P,T>(b,receiver,key,saved,origin,value,prior.right)
+            And(layouts,field) })
+    })
+}
+
+private theorem writeActionPost<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P,
+    pre: Heap.{h}<S> -> Prop,post: Heap.{h}<S> -> Prop,
+    atomic: AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),pre,post>):
+    WorkerHeapPost.{h}<S,E,Unit,writeFieldAction<S,E,P>(receiver,key,value),pre,post> by proof {
+    @exact({
+        val op = HeapOp.writeField.{h}<S,P>(receiver,key,value)
+        val next = { _: Unit -> Computation.done.{h}<S,E,Unit>(unit) }
+        performHeapPost.{h}<S,E,Unit,Unit,op,next,pre,post,post>(atomic,
+            { _ -> doneHeapPost.{h}<S,E,Unit,unit,post>() })
+    })
+}
+
+public theorem writePreservesLayouts<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P):
+    WorkerHeapPost.{h}<S,E,Unit,writeFieldAction<S,E,P>(receiver,key,value),nativeHeapLayouts.{h}<S>,nativeHeapLayouts.{h}<S>> by proof {
+    @exact(writeActionPost<S,E,P>(receiver,key,value,nativeHeapLayouts.{h}<S>,nativeHeapLayouts.{h}<S>,
+        writeKeepsLayoutsAt<S,E,P>(receiver,key,value)))
+}
+
+public theorem writeEstablishesField<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P):
+    WorkerHeapPost.{h}<S,E,Unit,writeFieldAction<S,E,P>(receiver,key,value),nativeHeapLayouts.{h}<S>,nativeFieldFact<S,P>(receiver,key,value)> by proof {
+    @exact(writeActionPost<S,E,P>(receiver,key,value,nativeHeapLayouts.{h}<S>,nativeFieldFact<S,P>(receiver,key,value),
+        writeEstablishesFieldAt<S,E,P>(receiver,key,value)))
+}
+
+public theorem writeKeepsSibling<S: Type,E: Type,P: Type h,Q: Type h>(receiver: Nat,key: ObjectFieldKey,written: ObjectFieldKey,
+    value: Q,saved: P,apart: Not<key == written>):
+    WorkerHeapPost.{h}<S,E,Unit,writeFieldAction<S,E,Q>(receiver,written,value),nativeFieldFact<S,P>(receiver,key,saved),nativeFieldFact<S,P>(receiver,key,saved)> by proof {
+    @exact({
+        val holds = nativeFieldFact<S,P>(receiver,key,saved)
+        writeActionPost<S,E,Q>(receiver,written,value,holds,holds,writeKeepsSiblingAt<S,E,P,Q>(receiver,key,written,value,saved,apart))
+    })
+}
+
+public theorem workerRaiseExit<S: Type,E: Type,A: Type h>(error: E,pre: Heap.{h}<S> -> Prop,
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop,holds: (b: Heap.{h}<S>) -> pre(b) -> post(Exit.failed<E,A>(error),b)):
+    WorkerExitLaw<S,E,A,Computation.raise.{h}<S,E,A>(error),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
+    @exact(observeHead(run)({ out: Exit<E,A>,at: LiveState<S,K,spec> -> post(out,at.heap) },holds(b.heap,known)))
+}
+
+// The continuation receives an observation of this reply in this successor heap.
+public theorem workerRequestReplyExit<S: Type,E: Type,A: Type h,T: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,middle: T -> Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    edge: AtomicReplyPost.{h}<S,E,T,op,pre,middle>,tail: (v: T) -> WorkerExitLaw<S,E,A,next(v),middle(v),post>):
+    WorkerExitLaw<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
+    @destruct(observeHead(run),Exists(reply,at)) @destruct(at,Exists(mid,both)) @destruct(both,And(step,rest))
+    @exact(tail(reply)(K,spec,sites,bodies,allowed,mid,ex,a,edge(K,spec,sites,bodies,allowed,b,reply,mid,known,step),rest))
+}
+
+public theorem workerRequestExit<S: Type,E: Type,A: Type h,T: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,intermediate: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    edge: AtomicHeapPost.{h}<S,E,T,op,pre,intermediate>,tail: (v: T) -> WorkerExitLaw<S,E,A,next(v),intermediate,post>):
+    WorkerExitLaw<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),pre,post> by proof {
+    @exact(workerRequestReplyExit<S,E,A,T>(op,next,pre,{ _: T -> intermediate },post,edge,tail))
+}
+
+public theorem workerDoneExit<S: Type,E: Type,A: Type h>(value: A,pre: Heap.{h}<S> -> Prop,
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop,holds: (b: Heap.{h}<S>) -> pre(b) -> post(Exit.ok<E,A>(value),b)):
+    WorkerExitLaw<S,E,A,Computation.done.{h}<S,E,A>(value),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
+    @exact(observeHead(run)({ out: Exit<E,A>,at: LiveState<S,K,spec> -> post(out,at.heap) },holds(b.heap,known)))
+}
+
+public theorem writtenFieldFact<S: Type,E: Type,T: Type h>(op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop):
+    AtomicHeapPost.{h}<S,E,T,op,pre,writtenField<S,T>(op)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(v) @intro(a) @intro(pre) @intro(step)
+    @exact(liveWroteField<S,K,spec,sites,allowed,T,op,b,v,a>(step))
+}
+
+public theorem readKeepsHeapFact<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,pre: Heap.{h}<S> -> Prop):
+    AtomicHeapPost<S,E,P,HeapOp.readField.{h}<S,P>(receiver,key),pre,pre> by proof {
+    @exact(readOnlyKeepsHeapFact<S,E,P>(HeapOp.readField.{h}<S,P>(receiver,key),pre,True.intro))
+}
+
+// A static call can use the actual values returned by earlier reads in its entry proof.
+public type WorkerReplyPost(S: Type,E: Type,A: Type h,program: Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,post: A -> Heap.{h}<S> -> Prop) =
+    WorkerAtExit<S,E,A,program,A,Exit.ok<E,A>,pre,post>
+
+public theorem doneReplyPost<S: Type,E: Type,A: Type h>(v: A,post: A -> Heap.{h}<S> -> Prop):
+    WorkerReplyPost.{h}<S,E,A,Computation.done.{h}<S,E,A>(v),post(v),post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(reply) @intro(after) @intro(holds) @intro(run)
+    @exact(observeHead(run)({ ex: Exit<E,A>,s: LiveState<S,K,spec> -> exitCondition<E,A,LiveState<S,K,spec>>(
+        { x,t -> post(x,t.heap) },{ _,_ -> True },ex,s) },holds))
+}
+
+public theorem bindReplyPost<S: Type,E: Type,X: Type h,A: Type h>(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,middle: Heap.{h}<S> -> Prop,post: A -> Heap.{h}<S> -> Prop,
+    left: WorkerHeapPost.{h}<S,E,X,first,pre,middle>,right: (x: X) -> WorkerReplyPost.{h}<S,E,A,next(x),middle,post>):
+    WorkerReplyPost.{h}<S,E,A,Computation.bind.{h}<S,E,X,A>(first,next),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(v) @intro(after) @intro(holds) @intro(actual)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val machine = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        val returned = { x: A,s: St -> post(x,s.heap) }
+        val exit = { ex: Exit<E,A>,s: St -> exitCondition<E,A,St>(returned,{ _: E,t: St -> True },ex,s) }
+        bindExitPost<S,K,spec,E,St,machine,X,A,first,next,before,exit>(
+            { x,middleState,call -> normallyObserved<S,K,spec,E,St,machine,A,next(x),middleState,returned>(
+                { y,end,rest -> right(x)(K,spec,sites,bodies,allowed,middleState,y,end,left(K,spec,sites,bodies,allowed,before,x,middleState,holds,call),rest) }) },
+            { _,_,_ -> True.intro })(Exit.ok<E,A>(v),after,actual)
+    })
+}
+
+public theorem performReplyPost<S: Type,E: Type,T: Type h,A: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,middle: T -> Heap.{h}<S> -> Prop,post: A -> Heap.{h}<S> -> Prop,
+    atomic: AtomicReplyPost.{h}<S,E,T,op,pre,middle>,tail: (v: T) -> WorkerReplyPost.{h}<S,E,A,next(v),middle(v),post>):
+    WorkerReplyPost.{h}<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(v) @intro(after) @intro(holds) @intro(run)
+    @destruct(observeHead(run),Exists(reply,at)) @destruct(at,Exists(mid,both)) @destruct(both,And(edge,rest))
+    @exact(tail(reply)(K,spec,sites,bodies,allowed,mid,v,after,atomic(K,spec,sites,bodies,allowed,before,reply,mid,holds,edge),rest))
+}
+
+// A read adds its actual observation to the facts already available at that heap.
+public theorem readKeepsAndObservesReply<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,
+    pre: Heap.{h}<S> -> Prop):
+    AtomicReplyPost.{h}<S,E,P,HeapOp.readField.{h}<S,P>(receiver,key),pre,
+        { reply: P,after: Heap.{h}<S> -> And<pre(after),nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,reply)> }> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @destruct(before,LiveState(reg,b))
+    @intro(reply) @intro(after) @intro(prior) @intro(edge)
+    @exact({
+        val op = HeapOp.readField.{h}<S,P>(receiver,key)
+        val state = LiveState<S,K,spec>(reg,b)
+        val location = liveRequestLocation<S,K,spec,sites,allowed,P,op,state,reply,after>(edge)
+        when (location) { case Exists(at,_) => {
+            val value = readNominalField(at)
+            val read = LiveStep.heap.{h}<S,K,spec,sites,allowed,P>(op,reg,b,value,b,HeapStep.readField.{h}<S,P>(b,receiver,key,at))
+            val same = liveAtomicUnique<S,K,spec,E>(sites,bodies,allowed)(P,op,state,value,state,read,reply,after,edge)
+            val view = nominalFieldView<P>(key)
+            val observed = transport({ x: P -> nominalFieldHolds(b,receiver,view,key,x) },value,reply,same.left,
+                nominalFieldHoldsAt(at,value,eqRefl(value)))
+            transport({ t: LiveState<S,K,spec> -> And<pre(t.heap),nominalFieldHolds(t.heap,receiver,view,key,reply)> },
+                state,after,same.right,And(prior,observed))
+        } }
+    })
+}
+
+public theorem readEstablishesReply<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey):
+    AtomicReplyPost.{h}<S,E,P,HeapOp.readField.{h}<S,P>(receiver,key),nativeHeapLayouts.{h}<S>,
+        { reply: P -> nativeFieldFact<S,P>(receiver,key,reply) }> by proof {
+    @exact(readKeepsAndObservesReply<S,E,P>(receiver,key,nativeHeapLayouts.{h}<S>))
+}
+
+public theorem forgetRequestFacts<S: Type,E: Type,T: Type h>(op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop):
+    AtomicHeapPost.{h}<S,E,T,op,pre,{ _: Heap.{h}<S> -> True }> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(v) @intro(a) @intro(pre) @intro(step)
+    @exact(True.intro)
+}
+
+
+// A continuation proof starts on the actual heap reached by its predecessor.
+public type WorkerFromHeap(S: Type,E: Type,A: Type h,program: Computation<S,E,A>,b: Heap.{h}<S>,
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop) =
+    WorkerExitLaw<S,E,A,program,{ at: Heap.{h}<S> -> at == b },post>
+
+public theorem startWorkerFrom<S: Type,E: Type,A: Type h>(program: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop,law: WorkerExitLaw<S,E,A,program,pre,post>,b: Heap.{h}<S>,holds: pre(b)):
+    WorkerFromHeap<S,E,A,program,b,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(state) @intro(ex) @intro(end) @intro(same) @intro(run)
+    @exact(law(K,spec,sites,bodies,allowed,state,ex,end,
+        transport(pre,b,state.heap,eqSym(state.heap,b,same),holds),run))
+}
+
+public ghost fun <S: Type,E: Type,X: Type h,A: Type h> bindWorkerPost(next: X -> Computation<S,E,A>,
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop): Exit<E,X> -> Heap.{h}<S> -> Prop #transparent =
+    exitCondition<E,X,Heap.{h}<S>>({ x,b -> WorkerFromHeap<S,E,A,next(x),b,post> },{ e,b -> post(Exit.failed<E,A>(e),b) })
+
+public theorem workerBindExit<S: Type,E: Type,X: Type h,A: Type h>(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,law: WorkerExitLaw<S,E,X,first,pre,bindWorkerPost(next,post)>):
+    WorkerExitLaw<S,E,A,Computation.bind<S,E,X,A>(first,next),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        val q = { out: Exit<E,A>,end: St -> post(out,end.heap) }
+        bindExitPost<S,K,spec,E,St,m,X,A,first,next,b,q>(
+            { v,mid,left,out,end,right -> law(K,spec,sites,bodies,allowed,b,Exit.ok<E,X>(v),mid,known,left)(
+                K,spec,sites,bodies,allowed,mid,out,end,eqRefl(mid.heap),right) },
+            { e,end,left -> law(K,spec,sites,bodies,allowed,b,Exit.failed<E,X>(e),end,known,left) })(ex,a,run)
+    })
+}
+
+public ghost fun <S: Type,E: Type,A: Type h> handleWorkerPost(next: E -> Computation<S,E,A>,
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
+    exitCondition<E,A,Heap.{h}<S>>({ v,b -> post(Exit.ok<E,A>(v),b) },{ e,b -> WorkerFromHeap<S,E,A,next(e),b,post> })
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>
+    handlerCases(m: Machine<S,K,spec,E,St>,p: Computation<S,E,A>,b: St): Exit<E,A> -> St -> Prop #transparent = when (p) {
+    case Computation.handle(T,first,next) => { ex: Exit<E,T>,after: St -> (R: Prop) ->
+        ((v: T) -> Returns<S,K,spec,E,St,m,T,first,b,v,after> -> ex == Exit.ok<E,T>(v) -> R) ->
+        ((e: E) -> (mid: St) -> Throws<S,K,spec,E,St,m,T,first,b,e,mid> -> Runs<S,K,spec,E,St,m,T,next(e),mid,ex,after> -> R) -> R }
+    case _ => { _,_ -> True }
+}
+
+private theorem handlerRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,b: St,ex: Exit<E,A>,a: St>(run: Runs<S,K,spec,E,St,m,A,p,b,ex,a>):
+    handlerCases(m,p,b)(ex,a) by proof {
+    when (run) {
+        case Runs.handleOk(T,f,g,b,v,end,ran) => { @intro(R) @intro(ok) @intro(failed) @exact(ok(v,ran,eqRefl(Exit.ok<E,T>(v)))) }
+        case Runs.handleFailed(T,f,g,b,e,mid,ex,end,left,right) => {
+            @intro(R) @intro(ok) @intro(failed) @exact(failed(e,mid,left,right))
+        }
+        case _ => @exact(True.intro)
+    }
+}
+
+// Recovery receives the original raised value and the state reached by the protected run.
+public theorem handleExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,first: Computation<S,E,A>,next: E -> Computation<S,E,A>,b: St,post: Exit<E,A> -> St -> Prop>(
+    normal: (value: A) -> (after: St) -> Returns<S,K,spec,E,St,m,A,first,b,value,after> -> post(Exit.ok<E,A>(value),after),
+    failed: (error: E) -> (middle: St) -> Throws<S,K,spec,E,St,m,A,first,b,error,middle> ->
+        ExitPost<S,K,spec,E,St,m,A,next(error),middle,post>):
+    ExitPost<S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,next),b,post> by proof {
+    @intro(ex) @intro(after) @intro(run)
+    @exact(handlerRuns(run)(post(ex,after),
+        { value,left,same -> transport({ out: Exit<E,A> -> post(out,after) },
+            Exit.ok<E,A>(value),ex,eqSym(ex,Exit.ok<E,A>(value),same),normal(value,after,left)) },
+        { error,middle,left,right -> failed(error,middle,left)(ex,after,right) }))
+}
+
+public theorem workerHandleExit<S: Type,E: Type,A: Type h>(first: Computation<S,E,A>,next: E -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,law: WorkerExitLaw<S,E,A,first,pre,handleWorkerPost(next,post)>):
+    WorkerExitLaw<S,E,A,Computation.handle<S,E,A>(first,next),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        handleExitPost<S,K,spec,E,St,m,A,first,next,b,{ out: Exit<E,A>,end: St -> post(out,end.heap) }>(
+            { v,end,left -> law(K,spec,sites,bodies,allowed,b,Exit.ok<E,A>(v),end,known,left) },
+            { e,mid,left,out,end,right ->
+                law(K,spec,sites,bodies,allowed,b,Exit.failed<E,A>(e),mid,known,left)(
+                    K,spec,sites,bodies,allowed,mid,out,end,eqRefl(mid.heap),right) })(ex,a,run)
+    })
+}

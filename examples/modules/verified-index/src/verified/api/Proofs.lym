@@ -1,0 +1,10 @@
+package verified.api
+
+import lym.collections.*
+public import verified.flags.*
+
+// Imported executable definitions and proofs share the same checked semantics.
+public theorem flagAt(flags: List<Bool>, index: Nat, valid: listInBounds(flags, index)):
+    listAtValue(flags, index, readFlag(flags, index)) by proof {
+    @exact(readFlag.ensures(flags, index))
+}

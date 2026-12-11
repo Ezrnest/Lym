@@ -1,0 +1,28 @@
+package lym.program.computation
+
+import lym.core.Nat
+import lym.core.String
+
+universe h
+
+// Native instruction operand. Executing it requires a registered field or checked array path
+// that certifies this address and these exact accessors in the concrete heap interpretation.
+public inductive class ProjectionPath: Type {
+    case whole: ProjectionPath
+    case field(owner: String,name: String): ProjectionPath
+    case slot(parent: ProjectionPath,index: Nat): ProjectionPath
+}
+
+public inductive class RawProjection<W: Type h,P: Type h>(path: ProjectionPath,read: W -> P,write: W -> P -> W): Type h
+
+public inductive class PlaceAddress<S: Type>: Type {
+    case whole(id: Nat): PlaceAddress<S>
+    case field(id: Nat,owner: String,name: String): PlaceAddress<S>
+    case slot(parent: PlaceAddress<S>,index: Nat): PlaceAddress<S>
+}
+
+public fun <S: Type> resolvePlace(id: Nat,p: ProjectionPath): PlaceAddress<S> #transparent = when (p) {
+    case ProjectionPath.whole => PlaceAddress.whole<S>(id)
+    case ProjectionPath.field(owner,name) => PlaceAddress.field<S>(id,owner,name)
+    case ProjectionPath.slot(parent,i) => PlaceAddress.slot<S>(resolvePlace<S>(id,parent),i)
+}

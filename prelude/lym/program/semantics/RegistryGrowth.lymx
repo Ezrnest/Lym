@@ -1,0 +1,145 @@
+package lym.program.semantics
+
+import lym.program.computation.ClosureBatch
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.Exit
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.identity.*
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.collections.listGet
+import lym.core.*
+
+universe h,w
+
+// Every intermediate table has the same code family. Only a freshly appended
+// row can join it, so an old index never changes its code or native capture.
+public inductive class RegistryGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},
+    before: Registry<S,K,spec>,after: Registry<S,K,spec>>: Prop {
+    case same(table: Registry<S,K,spec>): RegistryGrowth<S,K,spec,table,table>
+    case append(before: Registry<S,K,spec>,middle: Registry<S,K,spec>,row: ClosureEntry<K,spec>,
+        earlier: RegistryGrowth<S,K,spec,before,middle>): RegistryGrowth<S,K,spec,before,extendRegistry(middle,row)>
+}
+
+private theorem prependGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},middle: Registry<S,K,spec>,last: Registry<S,K,spec>>(
+    tail: RegistryGrowth<S,K,spec,middle,last>): (first: Registry<S,K,spec>) -> RegistryGrowth<S,K,spec,first,middle> ->
+        RegistryGrowth<S,K,spec,first,last> by proof {
+    @induct(tail) {
+        case RegistryGrowth.same(reg) => { @intro(first) @intro(earlier) @exact(earlier) }
+        case RegistryGrowth.append(start,reg,row,prior) with ih => {
+            @intro(first) @intro(earlier) @exact(RegistryGrowth.append<S,K,spec>(first,reg,row,ih(first,earlier)))
+        }
+    }
+}
+
+public theorem concatenateGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},before: Registry<S,K,spec>,
+    middle: Registry<S,K,spec>,after: Registry<S,K,spec>>(
+    left: RegistryGrowth<S,K,spec,before,middle>,right: RegistryGrowth<S,K,spec,middle,after>):
+    RegistryGrowth<S,K,spec,before,after> by proof { @exact(prependGrowth(right)(before,left)) }
+
+public theorem batchRegistryGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
+    (reg: Registry<S,K,spec>) -> RegistryGrowth<S,K,spec,reg,appendBatchRows<S,K,spec>(rows)(reg)> by proof {
+    @induct(rows) {
+        case List.nil => { @intro(reg) @exact(RegistryGrowth.same<S,K,spec>(reg)) }
+        case List.cons(row,tail) with ih => {
+            @intro(reg)
+            @exact(concatenateGrowth(RegistryGrowth.append<S,K,spec>(reg,reg,row,RegistryGrowth.same<S,K,spec>(reg)),
+                ih(extendRegistry(reg,row))))
+        }
+    }
+}
+
+public theorem effectGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,X: Type h,
+    op: HeapOp<S,X>,before: Registry<S,K,spec>,reply: X,after: Registry<S,K,spec>>(
+    effect: RegistryEffect<S,K,spec,sites,X,op,before,reply,after>): RegistryGrowth<S,K,spec,before,after> by proof {
+    when (effect) {
+        case RegistryEffect.read(T,reg,r,value) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.write(T,reg,r,value) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.inspect(W,P,reg,r,path,value) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.update(W,P,reg,r,path,value) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.readField(_,reg,receiver,key,value) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.writeField(_,reg,receiver,key,value) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.view(To,reg,source,r,sourceName,target,reply) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.selectVirtual(Handle,reg,receiver,key,reply) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.allocate(T,reg,origin,value,r) => @exact(RegistryGrowth.same<S,K,spec>(reg))
+        case RegistryEffect.installed(group,reg,checked) =>
+            @exact(batchRegistryGrowth<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,group,reg,checked))(reg))
+        case RegistryEffect.created(reg,site,code,env,selected) => @exact(RegistryGrowth.append<S,K,spec>(reg,reg,
+            ClosureEntry<K,spec>(code,env),RegistryGrowth.same<S,K,spec>(reg)))
+    }
+}
+
+public theorem validAfterGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},before: Registry<S,K,spec>,
+    after: Registry<S,K,spec>,A: Type h,B: A -> Type h,f: Fn<S,A,B>>(growth: RegistryGrowth<S,K,spec,before,after>):
+    ValidFn<S,K,spec,before,A,B,f> -> ValidFn<S,K,spec,after,A,B,f> by proof {
+    @induct(growth) {
+        case RegistryGrowth.same(reg) => { @intro(old) @exact(old) }
+        case RegistryGrowth.append(start,reg,row,prior) with ih => {
+            @intro(old) @exact(weakenFn(reg,f,ih(old),row))
+        }
+    }
+}
+
+public theorem selectedAfterGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},before: Registry<S,K,spec>,
+    after: Registry<S,K,spec>,A: Type h,B: A -> Type h,f: Fn<S,A,B>>(growth: RegistryGrowth<S,K,spec,before,after>):
+    (old: ValidFn<S,K,spec,before,A,B,f>) -> (current: ValidFn<S,K,spec,after,A,B,f>) ->
+    listGet(after.entries,f.id,current.bounds) == listGet(before.entries,f.id,old.bounds) by proof {
+    @induct(growth) {
+        case RegistryGrowth.same(reg) => { @intro(old) @intro(current) @exact(refl) }
+        case RegistryGrowth.append(start,reg,row,prior) with ih => {
+            @intro(old) @intro(current)
+            @have(saved,ValidFn<S,K,spec,reg,A,B,f>) { @exact(validAfterGrowth<S,K,spec,start,reg,A,B,f>(prior)(old)) }
+            @exact(eqTrans(listGet(extendRegistry(reg,row).entries,f.id,current.bounds),
+                listGet(reg.entries,f.id,saved.bounds),listGet(start.entries,f.id,old.bounds),
+                fnSelectionStable(saved,row),ih(old,saved)))
+        }
+    }
+}
+
+public theorem runRegistryGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    RegistryGrowth<S,K,spec,m.registry(before),m.registry(after)> by proof {
+    @induct(run) {
+        case Runs.done(T,value,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Runs.perform(X,T,op,next,start,reply,middle,exit,end,step,rest) with ih =>
+            @exact(concatenateGrowth(effectGrowth(m.registryEffect(X,op,start,reply,middle,step)),ih))
+        case Runs.invoke(X,B,f,arg,start,valid,exit,end,body) with ih => @exact(ih)
+        case Runs.bindOk(X,T,first,next,start,value,middle,exit,end,left,right) with l,r => @exact(concatenateGrowth(l,r))
+        case Runs.bindFailed(X,T,first,next,start,error,end,left) with ih => @exact(ih)
+        case Runs.raise(T,error,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Runs.handleOk(T,first,handler,start,value,end,left) with ih => @exact(ih)
+        case Runs.handleFailed(T,first,handler,start,error,middle,exit,end,left,right) with l,r => @exact(concatenateGrowth(l,r))
+    }
+}
+
+public theorem stepRegistryGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,after: Cursor<S,E,St,A>>(
+    step: Step<S,K,spec,E,St,m,A,before,after>): RegistryGrowth<S,K,spec,m.registry(cursorState(before)),m.registry(cursorState(after))> by proof {
+    when (step) {
+        case Step.done(T,value,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.perform(T,X,op,next,stack,state,reply,middle,atomic) => @exact(effectGrowth<S,K,spec,m.sites,T,op,m.registry(state),reply,m.registry(middle)>(m.registryEffect(T,op,state,reply,middle,atomic)))
+        case Step.invoke(T,B,f,arg,stack,state,valid) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.bind(T,X,first,next,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.raise(T,error,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.handle(T,first,handler,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.resume(T,X,value,next,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.unwind(T,X,error,next,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.pass(T,value,handler,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+        case Step.catchError(T,error,handler,stack,state) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(state)))
+    }
+}
+
+public theorem prefixRegistryGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,after: Cursor<S,E,St,A>>(
+    path: Prefix<S,K,spec,E,St,m,A,before,n,after>):
+    RegistryGrowth<S,K,spec,m.registry(cursorState(before)),m.registry(cursorState(after))> by proof {
+    @induct(path) {
+        case Prefix.empty(c) => @exact(RegistryGrowth.same<S,K,spec>(m.registry(cursorState(c))))
+        case Prefix.advance(first,middle,last,k,head,tail) with ih => @exact(concatenateGrowth(stepRegistryGrowth(head),ih))
+    }
+}

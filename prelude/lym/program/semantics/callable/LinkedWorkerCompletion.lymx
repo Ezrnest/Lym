@@ -1,0 +1,387 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElimProp
+import lym.math.nat.order.Lt
+import lym.math.nat.order.natLe
+import lym.math.nat.recursion.natStrongRec
+import lym.program.computation.*
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h,w
+
+public type LinkedCompletionGrowth(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,state: EntryState<S,E,table>) =
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,state.table>
+
+// The contract promises a completed run of this computation from the admitted entry.
+public type LinkedWorkerCompletes(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>) =
+    (before: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+        HasCompletion(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before)
+
+// Creation readiness is separate from the selected method's termination guarantee.
+public type LinkedFactoryCreationCompletes(S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
+    table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,factory: BoundFactory<S,E,C,sig,owner,ordinal>) =
+    (capture: C) -> LinkedWorkerCompletes.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,table,base,
+        bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)>
+
+public theorem linkedFactoryCreationAtCode<S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
+    table: List<PublishedCode.{h}<S,E>>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>,
+    base: LinkedRegistry<S,E,table>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),
+        boundWorkerCode<S,E,C,sig>(owner,ordinal,worker),slot>):
+    LinkedFactoryCreationCompletes.{h}<S,E,C,sig,owner,ordinal,table,base,
+        boundWorkerFactory<S,E,C,sig,owner,ordinal,table,worker>(slot,binding)> by proof {
+    @intro(capture) @intro(before) @intro(grew)
+    @exact({
+        val code = boundWorkerCode<S,E,C,sig>(owner,ordinal,worker)
+        val factory = boundWorkerFactory<S,E,C,sig,owner,ordinal,table,worker>(slot,binding)
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val F = Fn<S,sig(capture).Arg,sig(capture).Ret>
+        val first = bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)
+        issueAtBoundSlot<S,E,table,code>(slot,binding)(capture,before,
+            HasCompletion(S,K,spec,E,St,m,F,first,before),{ f,issued,created,_,_ ->
+                Exists(Completed<S,K,spec,E,St,m,F,first,before>(Exit.ok.{h}<E,F>(f),issued,created),True.intro) })
+    })
+}
+
+public theorem linkedFactoryBindCompletionAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
+    factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
+    law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
+    next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
+    completes: LinkedWorkerCompletes.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,table,base,
+        bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)>,
+    post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    before: EntryState.{h}<S,E,table>,grew: LinkedCompletionGrowth<S,E,table,base,before>,
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+            R,next(f),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),post)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,
+        Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(
+            bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture),next),before,post) by proof {
+    @destruct(completes(before,grew),Exists(run,_))
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val F = Fn<S,sig(capture).Arg,sig(capture).Ret>
+        val first = bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)
+        val required = bindCompletionPost<S,K,spec,E,St,m,F,R>(next,post)
+        val reached = { outcome: Exit.{h}<E,F>,middle: St ->
+            val resume: WorkerRun.{h}<S,E,F,table,first,before,outcome,middle> -> required(outcome,middle) = when (outcome) {
+                case Exit.ok(f) => when (middle) {
+                    case LiveState(issued,heap) => { issuedRun -> {
+                        val at = LiveState<S,K,spec>(issued,heap)
+                        val selected = law(capture,before,Exit.ok.{h}<E,F>(f),at,issuedRun)
+                        val growth = runRegistryGrowth(issuedRun)
+                        val atHeap = { actualHeap: Heap.{h}<S> ->
+                            CompletionPost(S,K,spec,E,St,m,R,next(f),LiveState<S,K,spec>(issued,actualHeap),post) }
+                        transport(atHeap,before.heap,heap,eqSym(heap,before.heap,selected.right),
+                            tail(f,issued,concatenateGrowth(grew,growth),selected.left,growth))
+                    } }
+                }
+                case Exit.failed(error) => { ran ->
+                    falseElimProp(post(Exit.failed.{h}<E,R>(error),middle),law(capture,before,Exit.failed.{h}<E,F>(error),middle,ran).left) }
+            }
+            resume
+        }
+        val prefix: CompletionPost(S,K,spec,E,St,m,F,first,before,required) = Exists(run,reached(run.outcome,run.after,run.evidence))
+        continueBindCompletion.{h,h + 1}<S,K,spec,E,St,m,F,R,post,first,next,before>(prefix)
+    })
+}
+
+public theorem linkedWorkerInvokeCompletion<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,X: Type h,B: X -> Type h>(
+    f: Fn<S,X,B>,worker: (x: X) -> Computation<S,E,B(x)>,arg: X,
+    select: SelectedWorkerFrom<S,E,table,X,B,f,worker,base>,
+    before: EntryState.{h}<S,E,table>,grew: LinkedCompletionGrowth<S,E,table,base,before>,
+    post: Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    finished: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),B(arg),worker(arg),before,post)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),B(arg),Computation.invoke.{h}<S,E,X,B>(f,arg),before,post) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val chosen = select(before,grew)
+        val body = resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },X,B>(before.table,f,m.bodies,chosen.valid,arg)
+        val goal = { program: Computation<S,E,B(arg)> -> CompletionPost(S,K,spec,E,St,m,B(arg),program,before,post) }
+        invocationCompletion(m = m,callee = f,arg = arg,before = before,valid = chosen.valid,post = post,
+            finished = transport(goal,worker(arg),body,eqSym(body,worker(arg),chosen.body(arg)),finished))
+    })
+}
+
+public theorem virtualSlotReplyStep<S: Type,H: Type h,b: Heap.{h}<S>,receiver: Nat,key: String,expected: H>(
+    declared: VirtualSlotReply.{h}<S,H,b,receiver,key,expected>):
+    HeapStep.{h}<S,H,HeapOp.selectVirtual.{h}<S,H>(receiver,key),b,expected,b> by proof {
+    @destruct(declared,Exists(slot,same))
+    @exact(transport({ reply: H -> HeapStep.{h}<S,H,HeapOp.selectVirtual.{h}<S,H>(receiver,key),b,reply,b> },
+        slot.reply,expected,same,HeapStep.selectVirtual.{h}<S,H>(b,receiver,key,slot)))
+}
+
+private theorem retainEntryHeap<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,before: EntryState.{h}<S,E,table>>():
+    before == withEntryHeap<S,E,table>(before,before.heap) by proof {
+    when (before) {
+        case LiveState(issued,heap) => @exact(eqRefl(LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,heap)))
+    }
+}
+
+// The continuation receives the actual field reply, which it may retain across later writes.
+public theorem linkedKnownNominalReadCompletion<S: Type,E: Type,F: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: ObjectFieldKey,before: EntryState.{h}<S,E,table>,value: F,
+    known: nominalFieldHolds(before.heap,receiver,nominalFieldView<F>(key),key,value),
+    next: F -> Computation<S,E,A>,post: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,
+    finished: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        A,next(value),before,post)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        A,Computation.perform<S,E,F,A>(HeapOp.readField<S,F>(receiver,key),next),before,post) by proof {
+    @exact({
+        val op = HeapOp.readField.{h}<S,F>(receiver,key)
+        val after = withEntryHeap<S,E,table>(before,before.heap)
+        val tail = { at: EntryState.{h}<S,E,table> -> CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),
+            E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,next(value),at,post) }
+        entryHeapRequestCompletion.{h}<S,E,F,A,table>(op,next,before,value,before.heap,post,
+            readKnownNominalField<S,F,before.heap,receiver,key>(value,known),
+            transport(tail,before,after,retainEntryHeap.{h}<S,E,table,before>(),finished))
+    })
+}
+
+public theorem linkedKnownVirtualInvokeCompletion<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: String,arg: A,before: EntryState.{h}<S,E,table>,
+    expected: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+    declared: VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+        before.heap,receiver,key,expected>,
+    post: Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    finished: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        B(arg),Computation.invoke.{h}<S,E,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>(
+            expected,Pair.{1,h + 1}<Nat,A>(receiver,arg)),before,post)):
+    CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        B(arg),invokeVirtualSlot.{h}<S,E,A,B>(receiver,key,arg),before,post) by proof {
+    @exact({
+        val Packet = Pair.{1,h + 1}<Nat,A>
+        val Returns = { request: Packet -> B(request.second) }
+        val Handle = Fn.{0,h,h}<S,Packet,Returns>
+        val request = Pair.{1,h + 1}<Nat,A>(receiver,arg)
+        val next = { f: Handle -> Computation.invoke<S,E,Packet,Returns>(f,request) }
+        val op = HeapOp.selectVirtual.{h}<S,Handle>(receiver,key)
+        val after = withEntryHeap<S,E,table>(before,before.heap)
+        val tail = { at: EntryState.{h}<S,E,table> -> CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),
+            E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),B(arg),next(expected),at,post) }
+        entryHeapRequestCompletion.{h}<S,E,Handle,B(arg),table>(op,next,before,expected,before.heap,post,
+            virtualSlotReplyStep.{h}<S,Handle,before.heap,receiver,key,expected>(declared),
+            transport(tail,before,after,retainEntryHeap.{h}<S,E,table,before>(),finished))
+    })
+}
+
+public type LinkedSmallerWorkerCompletion(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    ready: A -> EntryState<S,E,table> -> Type w,
+    post: (x: A) -> (before: EntryState<S,E,table>) -> ready(x,before) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
+    parent: A) =
+    (y: A) -> (at: EntryState<S,E,table>) -> Lt<measure(y),measure(parent)> -> LinkedCompletionGrowth<S,E,table,base,at> ->
+        (prepared: ready(y,at)) ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+            B(y),Computation.invoke<S,E,A,B>(callee,y),at,post(y,at,prepared))
+
+// Select the worker in the reached registry and index its contract by the evidence for its own entry heap.
+public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
+    measure: A -> Nat,ready: A -> EntryState<S,E,table> -> Type w,
+    post: (x: A) -> (before: EntryState<S,E,table>) -> ready(x,before) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
+    selected: SelectedWorkerFrom<S,E,table,A,B,callee,worker,base>,
+    each: (x: A) -> (before: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+        (prepared: ready(x,before)) -> LinkedSmallerWorkerCompletion(S,E,table,A,B,callee,base,measure,ready,post,x) ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+            B(x),worker(x),before,post(x,before,prepared)),
+    initial: A,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,prepared: ready(initial,before)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+        B(initial),worker(initial),before,post(initial,before,prepared)) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val claim = { n: Nat -> (x: A) -> (s: St) -> measure(x) == n -> LinkedCompletionGrowth<S,E,table,base,s> ->
+            (admitted: ready(x,s)) -> CompletionPost(S,K,spec,E,St,m,B(x),worker(x),s,post(x,s,admitted)) }
+        natStrongRec<claim>({ n,previous -> { x,s,size,grew,admitted ->
+            each(x,s,grew,admitted,{ y,at,less,growth,readyAt -> {
+                val smaller = transport({ bound: Nat -> Lt<measure(y),bound> },measure(x),n,size,less)
+                val finished = previous(measure(y),smaller)(y,at,eqRefl(measure(y)),growth,readyAt)
+                val chosen = selected(at,growth)
+                val body = resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },A,B>(at.table,callee,m.bodies,chosen.valid,y)
+                val requested = post(y,at,readyAt)
+                val aligns = { program: Computation<S,E,B(y)> -> CompletionPost(S,K,spec,E,St,m,B(y),program,at,requested) }
+                invocationCompletion(m = m,callee = callee,arg = y,before = at,valid = chosen.valid,post = requested,
+                    finished = transport(aligns,worker(y),body,eqSym(body,worker(y),chosen.body(y)),finished))
+            } })
+        } },measure(initial))(initial,before,eqRefl(measure(initial)),entry,prepared)
+    })
+}
+
+public ghost fun <E: Type,A: Type h,State: Type w> normalCompletionPost(post: A -> State -> Prop):
+    Exit.{h}<E,A> -> State -> Prop #transparent = { outcome,after -> when (outcome) {
+        case Exit.ok(value) => post(value,after)
+        case Exit.failed(_) => True
+    } }
+
+public theorem linkedCompletedNormalValuePost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>,P: A -> Prop>(
+    completed: (before: EntryState.{h}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+            A,program,before,normalCompletionPost.{h,h + 1}<E,A,EntryState.{h}<S,E,table>>(
+                { value: A,_: EntryState.{h}<S,E,table> -> P(value) }))):
+    LinkedWorkerObservedExit<S,E,A,table,base,program,{ out: Exit<E,A> -> valueExit(P,{ _: E -> True },out) }> by proof {
+    @intro(before) @intro(grew) @intro(ready) @intro(outcome)
+    when (outcome) {
+        case Exit.ok(value) => {
+            @intro(after) @intro(run)
+            @exact({
+                val K = CodeKey<S,E,table>
+                val spec = tableShape<S,E>(table)
+                val machine = entryMachine<S,E>(table)
+                val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(table),machine.bodies,entryRegistration.{h}<S,E,table>)
+                completedExitPost(m = machine,unique = unique,completion = completed(before,grew))(Exit.ok<E,A>(value),after,run)
+            })
+        }
+        case Exit.failed(error) => { @intro(after) @intro(run) @exact(True.intro) }
+    }
+}
+
+public theorem mapNormalCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(program: Computation<S,E,A>,before: St,
+    previous: A -> St -> Prop,requested: A -> St -> Prop,
+    known: CompletionPost(S,K,spec,E,St,m,A,program,before,normalCompletionPost.{h,w}<E,A,St>(previous)),
+    convert: (value: A) -> (after: St) -> previous(value,after) -> requested(value,after)):
+    CompletionPost(S,K,spec,E,St,m,A,program,before,normalCompletionPost.{h,w}<E,A,St>(requested)) by proof {
+    @exact({
+        val prior = normalCompletionPost.{h,w}<E,A,St>(previous)
+        val target = normalCompletionPost.{h,w}<E,A,St>(requested)
+        mapCompletionPost.{h,w}<S,K,spec,E,St,m,A>(program,before,prior,target,known,
+            mapExitCondition.{h,w}<E,A,St>(prior,target,convert,{ _,_,_ -> True.intro }))
+    })
+}
+
+private theorem completionPostAtExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,post: Exit<E,A> -> EntryState<S,E,table> -> Prop>(outcome: Exit<E,A>,after: EntryState<S,E,table>,
+    grew: LinkedCompletionGrowth<S,E,table,base,after>,
+    normal: (value: A) -> (state: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,state> -> post(Exit.ok<E,A>(value),state),
+    failed: (error: E) -> (state: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,state> -> post(Exit.failed<E,A>(error),state)):
+    post(outcome,after) by proof {
+    when (outcome) {
+        case Exit.ok(value) => @exact(normal(value,after,grew))
+        case Exit.failed(error) => @exact(failed(error,after,grew))
+    }
+}
+
+// Both continuations receive the original payload and state, with growth from the actual run.
+public theorem linkedCompletionPost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    program: Computation<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
+    completion: HasCompletion(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before),
+    post: Exit<E,A> -> EntryState<S,E,table> -> Prop,
+    normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> -> post(Exit.ok<E,A>(value),after),
+    failed: (error: E) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> -> post(Exit.failed<E,A>(error),after)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before,post) by proof {
+    @destruct(completion,Exists(run,_))
+    @exact(Exists(run,completionPostAtExit<S,E,A,table,base,post>(run.outcome,run.after,
+        concatenateGrowth(entry,runRegistryGrowth(run.evidence)),normal,failed)))
+}
+
+private ghost fun <S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>> captureCompletedCall(
+    run: Completed.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+        A,program,before>):
+    Completed.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+        Exit.{h}<E,A>,captureCall.{h}<S,E,A>(program),before> #transparent = {
+    val K = CodeKey<S,E,table>
+    val spec = tableShape<S,E>(table)
+    val St = EntryState<S,E,table>
+    val m = entryMachine<S,E>(table)
+    val captured = captureCallExit.{h,h + 1}<S,K,spec,E,St,m,A,program,before,run.outcome,run.after>(run.evidence)
+    Completed.{h,h + 1}<S,K,spec,E,St,m,Exit.{h}<E,A>,captureCall.{h}<S,E,A>(program),before>(
+        Exit.ok.{h}<E,Exit.{h}<E,A>>(run.outcome),run.after,captured)
+}
+
+// Capture reifies the callee's exit as a normal reply and preserves its post-state.
+public theorem linkedCaptureCompletionPost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    program: Computation<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
+    completion: HasCompletion(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before),
+    post: Exit<E,Exit<E,A>> -> EntryState<S,E,table> -> Prop,
+    resume: (outcome: Exit<E,A>) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
+        post(Exit.ok<E,Exit<E,A>>(outcome),after)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+        Exit<E,A>,captureCall(program),before,post) by proof {
+    @destruct(completion,Exists(run,_))
+    @exact(Exists(captureCompletedCall<S,E,A,table,program,before>(run),
+        resume(run.outcome,run.after,concatenateGrowth(entry,runRegistryGrowth(run.evidence)))))
+}
+
+// Compose a known exit on the actual reached state, retaining the already admitted objects.
+public theorem linkedAllocatedCompletionPost<S: Type,E: Type,A: Type h,
+    table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
+    known: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    completion: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,known),
+    post: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
+        AllocationTransport(S,before.heap,after.heap) -> known(Exit.ok.{h}<E,A>(value),after) -> post(Exit.ok.{h}<E,A>(value),after),
+    failed: (error: E) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
+        AllocationTransport(S,before.heap,after.heap) -> known(Exit.failed.{h}<E,A>(error),after) -> post(Exit.failed.{h}<E,A>(error),after)):
+    CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+        A,program,before,post) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val m = entryMachine<S,E>(table)
+        useAllocatedCallExit.{h}<S,K,spec,E,tableSite<S,E>(table),m.bodies,entryRegistration.{h}<S,E,table>,
+            A,program,before,known,post>(completion,
+            { outcome,after,growth,transport -> {
+                val reached = concatenateGrowth(entry,growth)
+                when (outcome) {
+                    case Exit.ok(value) => { holds -> normal(value,after,reached,transport,holds) }
+                    case Exit.failed(error) => { holds -> failed(error,after,reached,transport,holds) }
+                }
+            } })
+    })
+}
+
+public theorem linkedAllocatedCaptureCompletionPost<S: Type,E: Type,A: Type h,
+    table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
+    known: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    completion: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,known),
+    post: Exit.{h}<E,Exit.{h}<E,A>> -> EntryState<S,E,table> -> Prop,
+    normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
+        AllocationTransport(S,before.heap,after.heap) ->
+        known(Exit.ok.{h}<E,A>(value),after) -> post(Exit.ok.{h}<E,Exit.{h}<E,A>>(Exit.ok.{h}<E,A>(value)),after),
+    failed: (error: E) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
+        AllocationTransport(S,before.heap,after.heap) ->
+        known(Exit.failed.{h}<E,A>(error),after) -> post(Exit.ok.{h}<E,Exit.{h}<E,A>>(Exit.failed.{h}<E,A>(error)),after)):
+    CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+        Exit<E,A>,captureCall(program),before,post) by proof {
+    @exact({
+        val tagged = { outcome: Exit.{h}<E,A>,after: EntryState<S,E,table> -> post(Exit.ok.{h}<E,Exit.{h}<E,A>>(outcome),after) }
+        when (linkedAllocatedCompletionPost<S,E,A,table,base>(program,before,entry,known,completion,tagged,normal,failed)) {
+            case Exists(run,holds) => Exists(captureCompletedCall<S,E,A,table,program,before>(run),holds)
+        }
+    })
+}

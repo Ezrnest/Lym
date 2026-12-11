@@ -1,0 +1,75 @@
+# 项目与命令行
+
+在仓库根目录执行以下命令安装 v0.43 编译器和独立运行器。
+
+~~~sh
+./gradlew :toolchain:installJvmDist :runtime-jvm:installDist
+~~~
+
+启动器分别位于 `src/toolchain/build/install/lymc/bin/lymc` 和 `src/runtime-jvm/build/install/lym/bin/lym`。将两者所在目录加入 `PATH`，用 JDK 28 运行。根工程的 `:assemble` 生成 `lymc-checker`、`lymc` 和 `lym` 三种发行包。`:build` 同时运行基础测试与模块测试。 [轻量检查器安装](logical-bootstrap.md#构建和使用)
+
+## 项目检查与目标
+
+将 `lym.project` 放在项目根目录。
+
+~~~text
+source "src"
+dependency helper project "../helper"
+run app "src/app/Main.lym" main
+~~~
+
+~~~sh
+lymc check --json
+lymc app
+lym app.jar
+~~~
+
+无文件参数的 `lymc check` 和直接给出目标名的编译从当前目录向上查找最近的清单。`--project DIR` 可指定查找起点。项目只有一个运行目标时，可以用 `lymc --project DIR` 选中它。目标与子命令同名时，把 `--project DIR` 放在目标名前。
+
+清单每行写一条指令，用空白分隔字段。带空格的字段用双引号，双引号内用 `\"` 和 `\\` 表示引号和反斜线。空白后的 # 开始行注释。相对路径以声明它的清单为基准。
+
+- `source` 列出项目内互不重叠的源码根。默认检查各根下全部源码。`check "src/app"` 可指定初始检查目录。编译器按完整包检查所选源码，并沿导入查找依赖。包名与相对源码根的目录匹配。
+- `dependency NAME project DIR` 声明一个源码项目依赖。`dependency stdlib LymStdlib "VERSION"` 选择已发布的 LymStdlib 版本。依赖图中显式选择的版本须一致。 [扩展库安装](../stdlib/README.md#扩展库)
+- `run` 声明目标名、入口文件和启动函数。入口文件属于项目检查范围。`use-native TARGET BINDING` 为目标选择公开宿主绑定。 [原生绑定](native-execution.md)
+
+## 导出 Kotlin 和 JVM 产物
+
+~~~sh
+lymc Main.lym
+lymc Main.lym --main solve --jar solve.jar
+lymc Main.lym --emit-kotlin kotlin-src
+lymc Main.lym --classes classes
+lymc app --project . --jar app.jar
+~~~
+
+单文件编译默认选择 `main`，输出与源码同名的 JAR。项目编译默认输出 `<目标>.jar`。编译多个文件时须指定输出。单文件可以用 `--source-root DIR` 补充源包根目录。Kotlin 源码、类目录和 JAR 均来自独立核验的降低结果。
+
+单文件编译可成对使用 `--convert-to` 和 `--conversion-proof`。编译器在原入口的参数上下文中核验等式，然后生成所选实现。产物沿用原入口的参数布局和返回约定。 [执行转换](../language-reference/18-erasure-semantics.md#183-等式证明支持的执行转换)
+
+命令行入口接受零参数或一个 `List<String>`。例如 `lym app.jar -- 12 --flag ""` 将三个字符串原样传给列表入口。省略参数时传空列表。无参数入口收到额外参数时在进入工作体前失败。运行器可以单独安装并运行已经链接好的 JAR。 [应用入口核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmCommandLine.kt)
+
+## 宿主调用
+
+进程内调用使用普通的已签发 JVM 库入口。宿主按签发的 JVM 参数和返回类型调用，字符串、数组及其他集合沿该入口的调用约定传递。库可先发布接口后选实现，应用也可在编译时直接完成链接。 [发布与延迟链接](kotlin-library.md#分别发布接口与实现)
+
+## 模块复用
+
+检查用 `--library FILE SHA256` 选择已签发的接口。`check --json` 报告诊断、公开声明、信任摘要和到达的模块。`check --work` 还报告重新检查、会话内复用、快照恢复和发布的情况。`--cold` 关闭本机工件读取和发布。`check --reads` 重新观察实际定型查询的候选及展开的等式，以 JSON 输出时放在 `dependencyReads`。 [本机逻辑工件](logical-bootstrap.md#跨进程模块恢复) · [本地证明复验](../../tools/README.md#维护入口)
+
+## 策略检查预算
+
+`--tactic-budget GENERATION,OUTPUT,EXECUTION` 指定每次外层源码策略调用的额度。三个值均为正整数，默认依次为 `65536,4096,16384`。
+
+```sh
+lymc check --project . --tactic-budget 32000,4096,8000
+```
+
+源码检查、源码查询、编译和发布共用同一选项。源码的整模块恢复和定理组复用都按实际策略额度区分。随附 Prelude 及工具链的可选逻辑包沿用自身的默认检查额度。已签发接口按原有规则导入，链接使用已编译工件。 [语言预算规则](../language-reference/11-proof-language.md#预算和诊断)
+
+## 查询当前位置的证明目标
+
+~~~sh
+lymc goal 10 9 src/maps/Update.lym --project .
+~~~
+
+`--project` 用于选择源码检查范围。文件参数可以相对该目录，也可以是绝对路径。行列从 1 开始。查询显示该位置实际到达的局部绑定和最内层目标，同一位置处理多个分支时显示各分支实际形成的目标。即使证明最终失败，仍可查询已经到达的位置。 [声明和证明目标查询](declaration-lookup.md)

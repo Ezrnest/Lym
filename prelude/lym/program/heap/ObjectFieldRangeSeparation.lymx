@@ -1,0 +1,61 @@
+package lym.program.heap
+
+import lym.core.*
+
+universe u
+
+private type FoundObject(world: List<ObjectDescription.{u, u}>, number: Nat) =
+    Located<ObjectDescription.{u, u}, world, number>
+
+private ghost fun <world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}>
+    foundObject(at: Location<ObjectDescription.{u, u}, world, number, actual>): FoundObject<world, number> =
+    Sigma.intro<ObjectDescription.{u, u}, { description: ObjectDescription.{u, u} ->
+        Location<ObjectDescription.{u, u}, world, number, description> }>(actual, at)
+
+private ghost fun <world: List<ObjectDescription.{u, u}>, number: Nat, readView: ObjectDescription.{u, u},
+    writeView: ObjectDescription.{u, u}>
+    independentWriterAt(origin: FoundObject<world, number>, reader: RegisteredObjectField<origin.first, readView>,
+    actual: FoundObject<world, number>, index: Nat): Prop =
+    (writer: RegisteredObjectField<actual.first, writeView>) -> writer.index == index ->
+    IndependentObjectFieldWrite<world, number, readView, number, writeView,
+        registeredObjectFieldAt(origin.second, reader), registeredObjectFieldAt(actual.second, writer)>
+
+// Both address witnesses name the same allocation. The equality of their
+// dependent lookup packages aligns the writer with the reader's layout.
+public theorem registeredFieldWriteIndependentAtAllocation<world: List<ObjectDescription.{u, u}>, number: Nat,
+    readActual: ObjectDescription.{u, u}, readView: ObjectDescription.{u, u},
+    writeActual: ObjectDescription.{u, u}, writeView: ObjectDescription.{u, u}>(
+    readAt: Location<ObjectDescription.{u, u}, world, number, readActual>,
+    reader: RegisteredObjectField<readActual, readView>,
+    writeAt: Location<ObjectDescription.{u, u}, world, number, writeActual>,
+    writer: RegisteredObjectField<writeActual, writeView>,
+    stable: (candidate: RegisteredObjectField<readActual, writeView>) -> candidate.index == writer.index ->
+        storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(candidate))):
+    IndependentObjectFieldWrite<world, number, readView, number, writeView,
+        registeredObjectFieldAt(readAt, reader), registeredObjectFieldAt(writeAt, writer)>
+by proof {
+    @exact(subst({ located: FoundObject<world, number> -> independentWriterAt<world, number, readView, writeView>(
+            foundObject(readAt), reader, located, writer.index) },
+        foundObject(readAt), foundObject(writeAt),
+        storeLocatedUnique<ObjectDescription.{u, u}, world, number>(foundObject(readAt), foundObject(writeAt)),
+        { candidate: RegisteredObjectField<readActual, writeView> -> { same: candidate.index == writer.index ->
+            IndependentObjectFieldWrite.separateFields<world, number, readActual, readView, writeView>(
+                readAt, reader, candidate, stable(candidate, same)) } })(writer, eqRefl(writer.index)))
+}
+
+public theorem objectFieldWriteIndependentAtSameNumber<world: List<ObjectDescription.{u, u}>, number: Nat,
+    actual: ObjectDescription.{u, u}, readView: ObjectDescription.{u, u}, writeView: ObjectDescription.{u, u}>(
+    readAt: Location<ObjectDescription.{u, u}, world, number, actual>, reader: RegisteredObjectField<actual, readView>,
+    writer: ObjectFieldLocation<world, number, writeView>):
+    ((candidate: RegisteredObjectField<actual, writeView>) -> candidate.index == objectFieldProjectionIndex(writer) ->
+        storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(candidate))) ->
+    IndependentObjectFieldWrite<world, number, readView, number, writeView, registeredObjectFieldAt(readAt, reader), writer>
+by proof {
+    when (writer) {
+        case ObjectFieldLocation.atProjection(written, at, index, member, listed, typed, resolved) => {
+            @intro(stable)
+            @exact(registeredFieldWriteIndependentAtAllocation<world, number, actual, readView, written, writeView>(
+                readAt, reader, at, RegisteredObjectField<written, writeView>(index, member, listed, typed, resolved), stable))
+        }
+    }
+}

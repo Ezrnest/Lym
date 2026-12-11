@@ -1,0 +1,27 @@
+package lym.core
+
+public fun int32FromIntChecked(value: Int): Int32 #throws ArithmeticException {
+    requireWordRange(wordSignedFits(value, 2147483647), "integer overflow")
+    return int32FromIntWrapping(value)
+}
+
+// The exact sum, difference, product and negation of signed 32-bit values fit in Int64.
+internal fun int32FromWideChecked(value: Int64): Int32 #throws ArithmeticException {
+    val minimum: Int64 = -2147483648
+    val maximum: Int64 = 2147483647
+    if (int64Less(value, minimum)) { throw ArithmeticException("integer overflow") }
+    if (int64Less(maximum, value)) { throw ArithmeticException("integer overflow") }
+    return narrowInt64Wrapping(value)
+}
+
+public fun int32AddChecked(left: Int32, right: Int32): Int32 #throws ArithmeticException =
+    int32FromWideChecked(int64Add(widenInt32(left), widenInt32(right)))
+
+public fun int32SubtractChecked(left: Int32, right: Int32): Int32 #throws ArithmeticException =
+    int32FromWideChecked(int64Subtract(widenInt32(left), widenInt32(right)))
+
+public fun int32MultiplyChecked(left: Int32, right: Int32): Int32 #throws ArithmeticException =
+    int32FromWideChecked(int64Multiply(widenInt32(left), widenInt32(right)))
+
+public fun int32NegateChecked(value: Int32): Int32 #throws ArithmeticException =
+    int32FromWideChecked(int64Negate(widenInt32(value)))

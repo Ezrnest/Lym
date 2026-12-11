@@ -1,0 +1,87 @@
+package lym.logic
+
+import lym.core.True
+
+// A transparent function, so Xor(a) is a first-class Prop -> Prop value.
+public fun Xor(a: Prop, b: Prop): Prop #transparent = Or<And<a, Not<b>>, And<b, Not<a>>>
+
+public theorem xor_def(a: Prop, b: Prop): Iff<Xor(a, b), Or<And<a, Not<b>>, And<b, Not<a>>>> by proof {
+    @exact(iffRefl(Or<And<a, Not<b>>, And<b, Not<a>>>))
+}
+
+public theorem Xor.or(a: Prop, b: Prop, exclusive: Xor(a, b)): Or<a, b> by proof {
+    when (exclusive) {
+        case Or.inl(both) => proof {
+            @destruct(both, And(ha, nb)) @exact(Or.inl<a, b>(ha))
+        }
+        case Or.inr(both) => proof {
+            @destruct(both, And(hb, na)) @exact(Or.inr<a, b>(hb))
+        }
+    }
+}
+
+public theorem xor_iff_or_and_not_and(a: Prop, b: Prop): Iff<Xor(a, b), And<Or<a, b>, Not<And<a, b>>>> by proof {
+    @have(forward, Xor(a, b) -> And<Or<a, b>, Not<And<a, b>>>) {
+        @intro(exclusive)
+        when (exclusive) {
+            case Or.inl(both) => proof {
+                @destruct(both, And(ha, nb))
+                @exact(And<Or<a, b>, Not<And<a, b>>>(Or.inl<a, b>(ha),
+                    { paired: And<a, b> -> nb(andRight(a, b, paired)) }))
+            }
+            case Or.inr(both) => proof {
+                @destruct(both, And(hb, na))
+                @exact(And<Or<a, b>, Not<And<a, b>>>(Or.inr<a, b>(hb),
+                    { paired: And<a, b> -> na(andLeft(a, b, paired)) }))
+            }
+        }
+    }
+    @have(backward, And<Or<a, b>, Not<And<a, b>>> -> Xor(a, b)) {
+        @intro(And(either, noBoth))
+        when (either) {
+            case Or.inl(ha) => @exact(Or.inl<And<a, Not<b>>, And<b, Not<a>>>(And<a, Not<b>>(ha,
+                { hb: b -> noBoth(And(ha, hb)) })))
+            case Or.inr(hb) => @exact(Or.inr<And<a, Not<b>>, And<b, Not<a>>>(And<b, Not<a>>(hb,
+                { ha: a -> noBoth(And(ha, hb)) })))
+        }
+    }
+    @exact(And(forward, backward))
+}
+
+// Constructive helpers for the equality laws.
+public theorem xorCommIff(a: Prop, b: Prop): Iff<Xor(a, b), Xor(b, a)> by proof {
+    @exact(And<Xor(a, b) -> Xor(b, a), Xor(b, a) -> Xor(a, b)>(
+        { h: Xor(a, b) -> orComm(And<a, Not<b>>, And<b, Not<a>>, h) },
+        { h: Xor(b, a) -> orComm(And<b, Not<a>>, And<a, Not<b>>, h) }))
+}
+
+public theorem xorTrueIff(a: Prop): Iff<Xor(True, a), Not<a>> by proof {
+    @have(forward, Xor(True, a) -> Not<a>) {
+        @intro(exclusive)
+        when (exclusive) {
+            case Or.inl(both) => proof { @destruct(both, And(ht, na)) @exact(na) }
+            case Or.inr(both) => proof {
+                @destruct(both, And(ha, nt)) @exact(falseElimProp(Not<a>, nt(True.intro)))
+            }
+        }
+    }
+    @have(backward, Not<a> -> Xor(True, a)) {
+        @intro(na) @exact(Or.inl<And<True, Not<a>>, And<a, Not<True>>>(And(True.intro, na)))
+    }
+    @exact(And(forward, backward))
+}
+
+public theorem xorFalseIff(a: Prop): Iff<Xor(False, a), a> by proof {
+    @have(forward, Xor(False, a) -> a) {
+        @intro(exclusive)
+        when (exclusive) {
+            case Or.inl(both) => proof { @destruct(both, And(absurd, na)) @exact(falseElimProp(a, absurd)) }
+            case Or.inr(both) => proof { @destruct(both, And(ha, nf)) @exact(ha) }
+        }
+    }
+    @have(backward, a -> Xor(False, a)) {
+        @intro(ha) @exact(Or.inr<And<False, Not<a>>, And<a, Not<False>>>(And<a, Not<False>>(ha,
+            { absurd: False -> absurd })))
+    }
+    @exact(And(forward, backward))
+}

@@ -1,0 +1,70 @@
+package sortclient
+
+import lym.core.*
+import lym.collections.array.*
+import lym.logic.And
+import lym.math.nat.order.*
+import partitionloop.partition
+import sortengine.quicksort
+import sortmodel.Pivot
+import sortorder.Rearranged
+import sortorder.SortedBetween
+
+public theorem returnedBounds<n: Size,lo: Nat,hi: Nat>(p: Pivot<n,lo,hi>):
+    And<natLe(lo,p.index.value.toNat),natLe(Nat.Succ(p.index.value.toNat),hi)> by proof {
+    @exact(And(p.lower,p.upper))
+}
+
+public fun select(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
+    nonempty: natLe(Nat.Succ(lo),hi),bounded: natLe(hi,n.toNat)): Pivot<n,lo,hi> #nothrow {
+    val split = partition(n,a,lo,hi,nonempty,bounded)
+    check(within) { And<natLe(lo,split.index.value.toNat),natLe(Nat.Succ(split.index.value.toNat),hi)> }
+        by proof { @exact(returnedBounds<n,lo,hi>(split)) }
+    return split
+}
+
+public fun sortWindow(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
+    ordered: natLe(lo,hi),bounded: natLe(hi,n.toNat)): Unit #nothrow
+    #ensures { Rearranged(n,old(a.snapshot()),a.snapshot(),lo,hi) }
+    #ensures { SortedBetween(n,a.snapshot(),lo,hi) } =
+    quicksort(n,a,lo,hi,ordered,bounded)
+
+private fun partitionThenSort(): List<Nat> #nothrow {
+    val a = MutableArray<Nat,Size(6)>(fill<Nat>(6,3))
+    val other = a
+    a[0] = 9
+    a[2] = 0
+    a[4] = 2
+    a[5] = 8
+    val p = select(6,a,1,5,True.intro,True.intro)
+    sortWindow(6,a,1,5,True.intro,True.intro)
+    return [p.index.value.toNat,other[0],other[1],other[2],other[3],other[4],other[5]]
+}
+
+private fun sortCase(hi: Nat, v1: Nat, v2: Nat, v3: Nat, v4: Nat, v5: Nat,
+    ordered: natLe(1,hi), bounded: natLe(hi,7)): List<Nat> #nothrow {
+    val a = MutableArray<Nat,Size(7)>(fill<Nat>(7,0))
+    val alias = a
+    a[0] = 9
+    a[1] = v1
+    a[2] = v2
+    a[3] = v3
+    a[4] = v4
+    a[5] = v5
+    a[6] = 8
+    sortWindow(7,a,1,hi,ordered,bounded)
+    return [alias[0],alias[1],alias[2],alias[3],alias[4],alias[5],alias[6]]
+}
+
+public fun main(): List<List<Nat>> #nothrow {
+    val partitioned = partitionThenSort()
+    val empty = sortCase(1,5,4,3,2,1,True.intro,True.intro)
+    val singleton = sortCase(2,5,4,3,2,1,True.intro,True.intro)
+    val ascending = sortCase(6,1,2,3,4,5,True.intro,True.intro)
+    val descending = sortCase(6,5,4,3,2,1,True.intro,True.intro)
+    val equal = sortCase(6,2,2,2,2,2,True.intro,True.intro)
+    val repeated = sortCase(6,3,0,3,2,0,True.intro,True.intro)
+    // The first partition leaves both [2,1] and [5,4] unsorted around the pivot 3.
+    val bothSides = sortCase(6,5,2,4,1,3,True.intro,True.intro)
+    return [partitioned,empty,singleton,ascending,descending,equal,repeated,bothSides]
+}

@@ -1,0 +1,6 @@
+trusted package lym.logic.extensionality
+
+import lym.logic.*
+
+// Propositional extensionality requires a proof of logical equivalence.
+public axiom propExt(P: Prop, Q: Prop, equivalence: Iff<P, Q>): P == Q

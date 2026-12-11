@@ -1,0 +1,153 @@
+package lymc.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class LymKernelCheckedDeltaTest {
+    @Test fun scopeIndependentHeadsSurviveSealingAndNewObservers() {
+        val kernel = kernelWithTestData()
+        val hidden = LName("delta.hidden")
+        val exported = LName("delta.exported")
+        val bool = CorePrelude.boolType()
+        val yes = CorePrelude.trueValue()
+        for (name in listOf(hidden, exported)) kernel.checkDeclaration(UncheckedDeclaration(name, bool, yes))
+        fun local() = LymTerm.Let(bool, yes, LymTerm.BVar(0))
+        val stable = local()
+        val privateHead = LymTerm.Const(hidden)
+        val publicHead = LymTerm.Const(exported)
+        for (term in listOf(stable, privateHead, publicHead)) assertEquals(yes, kernel.whnfChecked(term))
+        kernel.finishModule(listOf(hidden), listOf(exported), emptySequence())
+        assertEquals(privateHead, kernel.whnfChecked(privateHead))
+        repeat(2) {
+            val reads = mutableSetOf<LName>()
+            kernel.observeUnfoldings(reads::add) {
+                kernel.withSpeculativeNormalizationLimit(100, 1) {
+                    assertEquals(yes, kernel.whnfChecked(stable))
+                    assertFailsWith<CoreTransformBudgetExceeded> { kernel.whnfChecked(local()) }
+                }
+                assertEquals(yes, kernel.whnfChecked(publicHead))
+                assertFalse(kernel.isDefEq(CoreContext.empty, privateHead, yes))
+            }
+            assertEquals(setOf(exported), reads)
+        }
+    }
+
+    @Test fun nestedObserversAndTheirForksReportReadsOnlyDuringTheirLifetimes() {
+        val kernel = kernelWithTestData()
+        val names = List(3) { LName("delta.read$it") }
+        for (name in names) kernel.checkDeclaration(UncheckedDeclaration(name, CorePrelude.boolType(), CorePrelude.trueValue()))
+        kernel.finishModule(emptyList(), names.take(2), emptySequence())
+        val outer = mutableSetOf<LName>()
+        val inner = mutableSetOf<LName>()
+        lateinit var fork: LymKernel
+        kernel.observeUnfoldings(outer::add) {
+            kernel.observeUnfoldings(inner::add, allDefinitions = true) {
+                fork = kernel.copy()
+                fork.whnfChecked(LymTerm.Const(names[0]))
+                fork.whnfChecked(LymTerm.Const(names[2]))
+            }
+            fork.whnfChecked(LymTerm.Const(names[1]))
+        }
+        fork.whnfChecked(LymTerm.Const(names[2]))
+        assertEquals(names.take(2).toSet(), outer)
+        assertEquals(setOf(names[0], names[2]), inner)
+    }
+
+    @Test fun newlyExportedEquationsAreReportedEvenWhenTheOriginalQueryWasCached() {
+        val name = LName("delta.published")
+        val kernel = kernelWithTestData()
+        val yes = CorePrelude.trueValue()
+        kernel.checkDeclaration(UncheckedDeclaration(name, CorePrelude.boolType(), yes))
+        val term = LymTerm.Const(name)
+        val reads = mutableSetOf<LName>()
+        kernel.observeUnfoldings(reads::add) {
+            assertEquals(yes, kernel.whnfChecked(term))
+            assertTrue(reads.isEmpty())
+            kernel.finishModule(emptyList(), listOf(name), emptySequence())
+            assertEquals(yes, kernel.whnfChecked(term))
+        }
+        assertEquals(setOf(name), reads)
+    }
+
+    @Test fun replayReopensOnlyTheTheoremsOriginalScope() {
+        val kernel = kernelWithTestData()
+        val name = LName("delta.private")
+        val theorem = LName("delta.originalProof")
+        val bool = CorePrelude.boolType()
+        val yes = CorePrelude.trueValue()
+        val hidden = LymTerm.Const(name)
+        val level = CoreLevel.Fixed(1)
+        val goal = CorePrelude.eqType(bool, hidden, yes, level)
+        val proof = CorePrelude.eqRefl(bool, yes, level)
+        kernel.checkDeclaration(UncheckedDeclaration(name, bool, yes))
+        kernel.checkTheorem(theorem, goal, proof)
+        kernel.finishModule(listOf(name), emptyList(), sequenceOf(theorem))
+        assertEquals(hidden, kernel.whnfChecked(hidden))
+        kernel.replayTheorem(checkNotNull(kernel.environment.lookup(theorem)), proof)
+        assertEquals(hidden, kernel.whnfChecked(hidden))
+        assertFailsWith<CoreKernelException> { kernel.checkTerm(CoreContext.empty, proof, goal) }
+    }
+
+    @Test fun sourceReadTrackingKeepsSealedBodiesClosedAndDistinguishesGeneratedEquations() {
+        val sealed = LName("observed.function")
+        val exported = LName("observed.equation")
+        val generated = LName("observed.worker")
+        val names = setOf(sealed, exported, generated)
+        val kernel = kernelWithTestData()
+        for (name in names) kernel.checkDeclaration(UncheckedDeclaration(name, CorePrelude.boolType(), CorePrelude.trueValue()))
+        kernel.finishModule(listOf(sealed), listOf(exported), emptySequence())
+        fun observed(all: Boolean): Set<LName> {
+            val read = mutableSetOf<LName>()
+            kernel.observeUnfoldings({ read.add(it) }, all) {
+                assertNull(kernel.visibleDefinition(sealed))
+                assertTrue(kernel.visibleDefinition(generated) != null)
+                assertTrue(kernel.isDefEq(CoreContext.empty, LymTerm.Const(exported), CorePrelude.trueValue()))
+            }
+            return read.intersect(names)
+        }
+        assertEquals(setOf(exported), observed(false))
+        assertEquals(setOf(exported, generated), observed(true))
+    }
+
+
+    @Test fun checkingOneProofAllowsReuseOnlyWithItsOriginalDependencies() {
+        val name = LName("delta.value")
+        val proof = LName("delta.checked")
+        val original = kernelWithTestData().apply {
+            checkDeclaration(UncheckedDeclaration(name, CorePrelude.boolType(), CorePrelude.trueValue()))
+        }
+        val checked = original.copy().apply {
+            checkDeclaration(UncheckedDeclaration(proof, CorePrelude.boolType(), LymTerm.Const(name)))
+        }
+        val delta = checkNotNull(CheckedEnvironmentDelta.capture(checked.environment, setOf(proof)))
+        val same = original.copy()
+        assertTrue(same.installCheckedDelta(delta))
+        assertSame(checked.environment.lookup(proof), same.environment.lookup(proof))
+        val distinct = kernelWithTestData().apply {
+            checkDeclaration(UncheckedDeclaration(name, CorePrelude.boolType(), CorePrelude.falseValue()))
+        }
+        val before = distinct.environment
+        assertFalse(distinct.installCheckedDelta(delta))
+        assertSame(before, distinct.environment)
+    }
+    @Test fun aRestrictedDeltaMustBeClosedUnderItsOwnConstants() {
+        val name = LName("delta.data")
+        val result = LName("delta.result")
+        val base = kernelWithTestData()
+        val checked = base.copy().apply {
+            checkDeclaration(UncheckedDeclaration(name, CorePrelude.boolType(), CorePrelude.trueValue()))
+            checkDeclaration(UncheckedDeclaration(result, CorePrelude.boolType(), LymTerm.Const(name)))
+        }
+        val delta = checkNotNull(CheckedEnvironmentDelta.capture(checked.environment, setOf(name, result)))
+        val before = base.environment
+        assertFalse(base.installCheckedDelta(delta, setOf(result)))
+        assertSame(before, base.environment)
+        assertTrue(base.installCheckedDelta(delta, setOf(name)))
+    }
+
+}

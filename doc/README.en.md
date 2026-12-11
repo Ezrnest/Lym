@@ -1,0 +1,16 @@
+# Documentation
+
+[简体中文](README.md)
+
+| What you want to do | Where to start |
+| --- | --- |
+| Build from source, check a proof, and run a JVM program | [Getting started](../README.md) |
+| Run the multi-module indexing project, the math examples, or a separately compiled client | [Examples](../examples/README.en.md) |
+| Find the bundled Prelude, the optional LymStdlib extension, and their axiom dependencies | [Library guide](stdlib/README.en.md) |
+| Look up syntax, types, contracts, and current limitations | [Language reference](language-reference/README.md) · [Supported features](language-reference/capabilities.md) (Chinese) |
+| Inspect kernel rules, compiler stages, artifacts, or JVM layouts | [Kernel rules](kernel-rule-spec.md) · [Implementation notes](implementation/README.md) (Chinese) |
+| Look up CLI options, contribution guidelines, and test commands | [CLI reference](implementation/project-cli.md) · [Verification tools](../tools/README.md) · [Engineering guidelines](../AGENTS.md) (Chinese) |
+
+The getting-started guide, example index, and library guide are available in both English and Chinese. The detailed language reference and implementation notes are primarily in Chinese. Code, commands, and identifiers use the spelling found in the source.
+
+The specification defines source semantics, and tests check the implementation against it. The example tree includes standalone programs and test fixtures. [Compiler tests](../src) · [Development directions](roadmap/README.md)

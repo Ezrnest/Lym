@@ -1,0 +1,17 @@
+package lym.program.heap
+
+import lym.core.*
+
+universe u, v, w
+
+public theorem objectProductParentAfterOwn<Parent: Type u, Own: Type v>():
+    storeLensPreserves(objectProductParentLens.{u, v, w}<Parent, Own>(), objectProductOwnLens.{u, v, w}<Parent, Own>())
+by proof {
+    @intro(body) @intro(replacement) @exact(refl)
+}
+
+public theorem objectProductOwnAfterParent<Parent: Type u, Own: Type v>():
+    storeLensPreserves(objectProductOwnLens.{u, v, w}<Parent, Own>(), objectProductParentLens.{u, v, w}<Parent, Own>())
+by proof {
+    @intro(body) @intro(replacement) @exact(refl)
+}

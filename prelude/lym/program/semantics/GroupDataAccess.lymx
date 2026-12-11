@@ -1,0 +1,131 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.order.Lt
+import lym.math.nat.recursion.natAccessibility
+import lym.logic.wellfounded.AccessibilityTree
+import lym.logic.wellfounded.wellFoundedRec
+import lym.program.computation.*
+
+universe h,w,u,v
+
+public theorem withRunPositions<S: Type,before: Heap.{h}<S>,after: Heap.{h}<S>,P: Prop>(
+    transport: AllocationTransport(S,before,after),use: PositionTransport<S,before,after> -> P): P by proof {
+    @destruct(transport,Exists(at,_)) @exact(use(at))
+}
+
+public type DataRequestWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,start: St,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop) =
+    RequestWlp<S,K,spec,E,St,m,A,{ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) },
+        { _: Exit<E,A>,_: St -> True },p,start>
+
+public type RankedMemberDataWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>,read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
+    write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,i: I,x: g.sig(i).Arg,s: St) =
+    DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),Computation.invoke<S,E,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x),s,read(i,x),write(i,x))
+
+// The induction hypothesis grants only the child's declared footprint, at its own
+// argument and reached state. The body must prove its promise on the actual selected code.
+public theorem wellFoundedGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>>(
+    order: R -> R -> Prop,
+    read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
+    unique: atomicUnique(m),located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+        ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
+    each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
+        ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> order(g.measure(j,y),g.measure(i,x)) -> g.ready(j,y,t) ->
+            RankedMemberDataWlp(S,K,spec,E,St,m,I,R,g,read,write,j,y,t)) ->
+        DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),
+            resolveBody<S,K,spec,{ A: Type h -> Computation<S,E,A> },g.sig(i).Arg,g.sig(i).Ret>(
+                m.registry(s),g.handle(i),m.bodies,located(i,x,s,good),x),s,read(i,x),write(i,x)),
+    initial: I,arg: g.sig(initial).Arg,before: St,ready: g.ready(initial,arg,before),
+    accessible: AccessibilityTree<R,order,g.measure(initial,arg)>):
+    RankedMemberDataWlp(S,K,spec,E,St,m,I,R,g,read,write,initial,arg,before) by proof {
+    @exact({
+        val claim = { n: R -> (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.measure(i,x) == n ->
+            g.ready(i,x,s) -> RankedMemberDataWlp(S,K,spec,E,St,m,I,R,g,read,write,i,x,s) }
+        wellFoundedRec<R,order,claim>(g.measure(initial,arg),accessible,{ n,ih -> { i,x,s,size,good -> {
+            val smaller = { j: I,y: g.sig(j).Arg,t: St,lt: order(g.measure(j,y),g.measure(i,x)),ok: g.ready(j,y,t) ->
+                ih(g.measure(j,y),transport({ bound: R -> order(g.measure(j,y),bound) },g.measure(i,x),n,size,lt))(j,y,t,eqRefl(g.measure(j,y)),ok) }
+            val policy = { T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(read(i,x),write(i,x),op) }
+            val post = { _: Exit<E,g.sig(i).Ret(x)>,_: St -> True }
+            invokeWlp<S,K,spec,E,St,m,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x,s,located(i,x,s,good),unique,policy,post,each(i,x,s,good,smaller))
+        } } })(initial,arg,before,eqRefl(g.measure(initial,arg)),ready)
+    })
+}
+
+public type MemberDataWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>,read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
+    write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,i: I,x: g.sig(i).Arg,s: St) =
+    DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),Computation.invoke<S,E,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x),s,read(i,x),write(i,x))
+
+// The induction hypothesis grants only the child's declared footprint, at its own
+// argument and reached state. The body must prove its promise on the actual selected code.
+public theorem measuredGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>>(
+    read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
+    unique: atomicUnique(m),located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+        ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
+    each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
+        ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> Lt<g.measure(j,y),g.measure(i,x)> -> g.ready(j,y,t) ->
+            MemberDataWlp(S,K,spec,E,St,m,I,g,read,write,j,y,t)) ->
+        DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),
+            resolveBody<S,K,spec,{ A: Type h -> Computation<S,E,A> },g.sig(i).Arg,g.sig(i).Ret>(
+                m.registry(s),g.handle(i),m.bodies,located(i,x,s,good),x),s,read(i,x),write(i,x)),
+    initial: I,arg: g.sig(initial).Arg,before: St,ready: g.ready(initial,arg,before)):
+    MemberDataWlp(S,K,spec,E,St,m,I,g,read,write,initial,arg,before) by proof {
+    @exact(wellFoundedGroupDataWlp<S,K,spec,E,St,m,I,Nat,naturalRankedGroup(g)>(Lt,read,write,unique,located,each,initial,arg,before,ready,natAccessibility(g.measure(initial,arg))))
+}
+
+// Eliminate the real exit and live state together so a caller can resume either
+// continuation with precisely the registry and heap reached by the child.
+public theorem dataResumeCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h,
+    P: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    normal: (v: A) -> (r: Registry<S,K,spec>) -> (heap: Heap.{h}<S>) -> P(Exit.ok<E,A>(v),LiveState.intro<S,K,spec>(r,heap)),
+    raised: (e: E) -> (r: Registry<S,K,spec>) -> (heap: Heap.{h}<S>) -> P(Exit.failed<E,A>(e),LiveState.intro<S,K,spec>(r,heap)),
+    ex: Exit<E,A>,after: LiveState<S,K,spec>): P(ex,after) by proof {
+    when (after) {
+        case LiveState(r,heap) => {
+            when (ex) {
+                case Exit.ok(v) => @exact(normal(v,r,heap))
+                case Exit.failed(e) => @exact(raised(e,r,heap))
+            }
+        }
+    }
+}
+
+// A caller receives the actual exit state of the callee and its positions.
+// All requests issued inside the callee must fit the caller's frozen bounds.
+public theorem useDataCallAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    R: Type h,A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,
+    insideR: PlaceAddress<S> -> Prop,insideW: PlaceAddress<S> -> Prop,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    post: Exit<E,R> -> LiveState<S,K,spec> -> Prop,stack: Stack<S,E,R,A>>(
+    verified: DataRequestWlp(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,insideR,insideW),
+    read: (a: PlaceAddress<S>) -> insideR(a) -> reads(a),write: (a: PlaceAddress<S>) -> insideW(a) -> writes(a),
+    resume: (ex: Exit<E,A>) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
+        PositionTransport<S,before.heap,after.heap> ->
+        CursorWlp<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),R,
+            { c: Cursor<S,E,LiveState<S,K,spec>,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: LiveState<S,K,spec> -> dataAccessAllowed(reads,writes,op) },c) },
+            post,Cursor.yielded<S,E,LiveState<S,K,spec>,R,A>(ex,stack,after)>):
+    CursorWlp<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),R,
+        { c: Cursor<S,E,LiveState<S,K,spec>,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: LiveState<S,K,spec> -> dataAccessAllowed(reads,writes,op) },c) },
+        post,Cursor.active<S,E,LiveState<S,K,spec>,R,A>(p,stack,before)> by proof {
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        val inner = { c: Cursor<S,E,St,A> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(insideR,insideW,op) },c) }
+        val outer = { c: Cursor<S,E,St,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) },c) }
+        val actual = { ex: Exit<E,A>,after: St -> Runs<S,K,spec,E,St,m,A,p,before,ex,after> }
+        val certified = And<PrefixSafe<S,K,spec,E,St,m,A,start(p,before),inner>,ExitPost<S,K,spec,E,St,m,A,p,before,actual>>(
+            verified.left,{ ex,after,run -> run })
+        reuseWlp<S,K,spec,E,St,m,R,A,inner,actual,outer,post,p,before>(stack,liveAtomicUnique<S,K,spec,E>(sites,bodies,allowed),certified,
+            { c -> dataAccessInCaller(c,stack,insideR,insideW,reads,writes,read,write) },
+            { ex,after,run -> withRunPositions<S,before.heap,after.heap,
+                CursorWlp<S,K,spec,E,St,m,R,outer,post,Cursor.yielded<S,E,St,R,A>(ex,stack,after)>>(
+                executionPositions<S,K,spec,E,sites,bodies,allowed,A,p,before,ex,after>(run),
+                { kept -> resume(ex,after,runRegistryGrowth(run),kept) }) })
+    })
+}

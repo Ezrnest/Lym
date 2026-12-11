@@ -1,0 +1,63 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.program.heap.registry.hasSelection
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+universe h,u
+
+// Observe a constructor through its actual heap operation. Bind and handler frames
+// carry their continuations, so the resulting Node is the value returned by the worker.
+private ghost fun <S: Type,E: Type,A: Type h,R: Type u> inspect(p: Computation<S,E,A>,
+    done: A -> R,failed: E -> R,request: (T: Type h) -> HeapOp<S,T> -> (T -> R) -> R,other: R): R #transparent =
+    Computation.rec.{h,max(h + 1,u + 1)}(S,E,{ T: Type h,_: Computation<S,E,T> -> (T -> R) -> (E -> R) -> R },
+        { T,v -> { normal,bad -> normal(v) } },
+        { T,X,op,next,tail -> { normal,bad -> request(T,op,{ reply: T -> tail(reply)(normal,bad) }) } },
+        { T,B,f,arg -> { normal,bad -> other } },
+        { T,X,first,left,next,right -> { normal,bad -> left({ v: T -> right(v)(normal,bad) },bad) } },
+        { X,e -> { normal,bad -> bad(e) } },
+        { X,first,left,handler,right -> { normal,bad -> left(normal,{ e: E -> right(e)(normal,bad) }) } },A,p)(done,failed)
+
+public inductive class AllocationBody<S: Type,A: Type h>(description: ObjectDescription.{h,h},initial: ObjectValue<description>,
+    result: Ref<S,ObjectValue<description>> -> Option<A>): Type (h + 1)
+
+private inductive class Parsed<S: Type,A: Type h>: Type (h + 1) {
+    case absent: Parsed<S,A>
+    case pure(value: A): Parsed<S,A>
+    case found(body: AllocationBody<S,A>): Parsed<S,A>
+}
+
+private ghost fun <S: Type,A: Type h> pureResult(r: Parsed<S,A>): Option<A> #transparent = when (r) {
+    case Parsed.pure(v) => Option.some<A>(v)
+    case _ => Option.none<A>
+}
+
+private ghost fun <S: Type,A: Type h,T: Type h> allocation(origin: AllocationOrigin<T>):
+    T -> (Ref<S,T> -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (origin) {
+    case AllocationOrigin.plain(X) => { v,k -> Parsed.absent<S,A> }
+    case AllocationOrigin.nominal(d) => { v,k -> Parsed.found<S,A>(AllocationBody<S,A>(d,v,{ r -> pureResult(k(r)) })) }
+}
+
+private ghost fun <S: Type,A: Type h,T: Type h> inspectOp(op: HeapOp<S,T>): (T -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (op) {
+    case HeapOp.allocate(X,origin,v) => { k -> allocation<S,A,X>(origin)(v,k) }
+    case _ => { k -> Parsed.absent<S,A> }
+}
+
+public ghost fun <S: Type,E: Type,A: Type h> nominalConstruction(p: Computation<S,E,A>): Option<AllocationBody<S,A>> #transparent = {
+    val tree = inspect<S,E,A,Parsed<S,A>>(p,{ v -> Parsed.pure<S,A>(v) },{ _ -> Parsed.absent<S,A> },
+        { T,op,k -> inspectOp<S,A,T>(op)(k) },Parsed.absent<S,A>)
+    when (tree) {
+        case Parsed.found(body) => Option.some<AllocationBody<S,A>>(body)
+        case _ => Option.none<AllocationBody<S,A>>
+    }
+}
+
+public ghost fun <A: Type u> fromSome(v: Option<A>): hasSelection(v) -> A #transparent = when (v) {
+    case Option.none => { missing: False -> falseElim<A>(missing) }
+    case Option.some(found) => { _: True -> found }
+}

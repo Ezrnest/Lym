@@ -1,0 +1,40 @@
+package openprovider
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u, r, p
+
+public inductive class Series<A: Type u, n: Nat>: Type u {
+    case empty: Series<A,Zero>
+    case cons<k: Nat>(first: A, rest: Series<A,k>): Series<A,Succ(k)>
+}
+
+public fun <A: Type u> repeatValue(n: Nat, item: A): Series<A,n> #transparent = when (n) {
+    case Zero => Series.empty<A>
+    case Succ(k) => Series.cons<A,k>(item, repeatValue<A>(k,item))
+}
+
+public inductive class Capture<R: Type u -> Type r, A: Type u>(cell: R(A), count: Nat, saved: Series<A,count>): Type max(u,r)
+public inductive class Sample<A: Type u, savedCount: Nat, requested: Nat>(saved: Series<A,savedCount>, fresh: Series<A,requested>): Type u
+
+// Both operations belong to this declaration. Its read receives the original public
+// handle, and its continuation receives the native value observed by the interpreter.
+public fun <R: Type u -> Type r, A: Type u, T: Type p> sample(env: Capture<R,A>, count: Nat,
+    finish: Sample<A,env.count,count> -> T, read: R(A) -> (A -> T) -> T): T #transparent =
+    read(env.cell,{ current: A -> finish(Sample<A,env.count,count>(env.saved,repeatValue<A>(count,current))) })
+
+// Instantiate Good with the caller's Runs at its own heap. The read law is required
+// for the actual captured address and observed value; this theorem supplies neither.
+public theorem observedSample<R: Type u -> Type r, A: Type u, T: Type p>(env: Capture<R,A>, count: Nat,
+    finish: Sample<A,env.count,count> -> T, read: R(A) -> (A -> T) -> T,
+    current: A, Good: T -> Prop,
+    atRead: (next: A -> T) -> Good(next(current)) -> Good(read(env.cell,next)),
+    atReturn: Good(finish(Sample<A,env.count,count>(env.saved,repeatValue<A>(count,current))))):
+    Good(sample<R,A,T>(env,count,finish,read)) by proof {
+    @exact(atRead({ x: A -> finish(Sample<A,env.count,count>(env.saved,repeatValue<A>(count,x))) },atReturn))
+}
+
+public fun one(): Nat #transparent = 1
+public type Answer(n: Nat) = Sample.{0}<Nat,one(),n>

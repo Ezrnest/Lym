@@ -1,0 +1,81 @@
+package defaultsafety
+
+import lym.core.*
+
+public class Counter(val tag: Nat, var value: Nat)
+public class Rejected(val code: Nat) : Exception("expected four")
+
+public fun bump(c: Counter): Unit #terminating #nothrow #noescape(c)
+    #reads { c.value } #modifies { c.value } {
+    val alias = c
+    alias.value = Nat.Succ(alias.value)
+}
+
+public class Registry(var saved: Option<Counter>)
+
+public fun clear(c: Counter, r: Registry): Unit #nothrow #noescape(c) #modifies { r.saved } {
+    r.saved = Option.none<Counter>()
+}
+
+public fun scratch(seed: Nat): Nat #total {
+    val tmp = Counter(0, seed)
+    bump(tmp)
+    return tmp.value
+}
+
+public theorem scratchAdvances(seed: Nat): scratch(seed) == Nat.Succ(seed) by proof {
+    @exact(eqRefl(Nat.Succ(seed)))
+}
+
+public fun preserve(c: Counter): Counter #pure #nothrow {
+    val tmp = Counter(c.tag, 0)
+    bump(tmp)
+    return c
+}
+
+public fun change(c: Counter, again: Bool): Unit {
+    c.value = 4
+    while (again) { c.value = 4 }
+}
+
+public fun changes(): Nat {
+    val c = Counter(0, 3)
+    change(c, false)
+    return c.value
+}
+
+public fun admit(c: Counter): Nat #nothrow #reads { c.value } #modifies {}
+    #requires { c.value == 4 } else throw Rejected(17)
+= 41
+
+public fun readOnly(c: Counter): Nat #nothrow #reads { c.value } #modifies {} = c.value
+
+public fun known(c: Counter): Nat #nothrow #reads { c.value } #modifies {}
+    #requires static { c.value == 4 } = c.value
+
+public fun establish(c: Counter): Nat #nothrow {
+    c.value = 4
+    return known(c)
+}
+
+public fun constant(c: Counter): Nat #nothrow #reads { c.value } #modifies {}
+    #requires static { c.value == 4 } = 73
+
+public fun establishConstant(c: Counter): Nat #nothrow {
+    c.value = 4
+    return constant(c)
+}
+
+public fun staticRun(): Pair<Nat, Nat> #nothrow {
+    val c = Counter(0, 3)
+    return (establish(c), establishConstant(c))
+}
+
+public fun run(): List<Nat> #nothrow {
+    val cell = Counter(9, 3)
+    val aliased = preserve(cell)
+    val rejected = try { admit(aliased) } catch { case err: Rejected => err.code; case other: Exception => 91 }
+    aliased.value = 4
+    val accepted = try { admit(cell) } catch { case err: Exception => 91 }
+    return [scratch(5), rejected, accepted, cell.value]
+}

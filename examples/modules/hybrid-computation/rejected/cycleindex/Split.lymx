@@ -1,0 +1,9 @@
+package cycleindex
+
+import cyclicheap.Packet
+import cyclicheap.packet
+import hybridexample.Word
+import lym.core.*
+
+// A field update must supply one inhabitant of the dependent pair.
+public fun splitUpdate(n: Nat,old: Word<n>): Packet #transparent = packet(Nat.Succ(n),old)

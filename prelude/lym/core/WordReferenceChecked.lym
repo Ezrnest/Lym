@@ -1,0 +1,11 @@
+package lym.core
+
+import lym.math.nat.order.natLeBool
+
+internal fun wordUnsignedFits(value: Int, maximum: Nat): Bool #total = when (value) {
+    case Int.NonNeg(magnitude) => natLeBool(magnitude, maximum)
+    case Int.NegSucc(_) => false
+}
+
+internal fun requireWordRange(fits: Bool, message: String): Unit #throws ArithmeticException =
+    if (fits) unit else throw ArithmeticException(message)

@@ -1,0 +1,38 @@
+package framedcount
+
+import lym.core.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+
+public class Acc(var count: Nat, var sum: Nat, var spare: Nat)
+
+public fun advance(acc: Acc): Nat #terminating #nothrow {
+    var remaining = acc.count
+    var total = acc.sum
+    val untouched = acc.spare
+    while (true)
+        #invariant { acc.count == remaining }
+        #invariant { acc.sum == total }
+        #invariant { acc.spare == untouched }
+        #decreases { remaining } {
+        val old = remaining
+        when (remaining) {
+            case Zero => { break }
+            case Succ(rest) => {
+                acc.count = rest
+                total = Nat.Succ(total)
+                acc.sum = total
+                remaining = rest
+                check { Lt<remaining, old> } by proof { @exact(ltSucc(rest)) }
+                continue
+            }
+        }
+    }
+    return remaining
+}
+
+public fun run(): Pair<Nat, Pair<Nat, Nat>> #nothrow {
+    val acc = Acc(3, 10, 77)
+    val result = advance(acc)
+    return (result, (acc.sum, acc.spare))
+}

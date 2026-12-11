@@ -1,0 +1,48 @@
+package examples.patternListInsert
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.math.nat.order.*
+
+universe u
+
+public fun <A: Type u> listInsert(xs: List<A>, value: A, before: A -> A -> Bool): List<A> #total = when (xs) {
+    case List.nil => List.cons<A>(value, xs)
+    case List.cons(head, tail) => when (before(value, head)) {
+        case true => List.cons<A>(value, xs)
+        case false => List.cons<A>(head, listInsert(tail, value, before))
+    }
+}
+
+// Keep the original nonempty list while using its head for comparison and its
+// tail for recursion. A missing optional list remains missing.
+public fun <A: Type u> insertPresent(box: Option<List<A>>, value: A, before: A -> A -> Bool): Option<List<A>> #total = when (box) {
+    case Option.some(xs : List.cons(head, tail)) => when (before(value, head)) {
+        case true => Option.some<List<A>>(List.cons<A>(value, xs))
+        case _ => Option.some<List<A>>(List.cons<A>(head, listInsert(tail, value, before)))
+    }
+    case Option.some(List.nil()) => Option.some<List<A>>(List.cons<A>(value, List.nil<A>))
+    case _ => Option.none<List<A>>
+}
+
+public theorem insertPresentAgreement<A: Type u>(box: Option<List<A>>, value: A, before: A -> A -> Bool):
+    insertPresent(box, value, before) == Option.map(box, { xs: List<A> -> listInsert(xs, value, before) }) by proof {
+    when (box) {
+        case Option.some(xs : List.cons(head, tail)) => {
+            when (boolCases(before(value, head))) {
+                case Or.inl(accepted) => { @rewrite(accepted) @exact(refl) }
+                case Or.inr(rejected) => { @rewrite(rejected) @exact(refl) }
+            }
+        }
+        case Option.some(List.nil()) => @exact(refl)
+        case _ => @exact(refl)
+    }
+}
+
+public fun main(): Option<List<Nat>> #total = insertPresent(Option.some<List<Nat>>([1, 3]), 2, natLeBool)
+public fun front(): Option<List<Nat>> #total = insertPresent(Option.some<List<Nat>>([1, 3]), 0, natLeBool)
+public fun empty(): Option<List<Nat>> #total = insertPresent(Option.some<List<Nat>>([]), 2, natLeBool)
+public fun missing(): Option<List<Nat>> #total = insertPresent(Option.none<List<Nat>>, 2, natLeBool)
+
+public theorem mainSpec(): main() == Option.some<List<Nat>>([1, 2, 3]) by proof { @exact(refl) }

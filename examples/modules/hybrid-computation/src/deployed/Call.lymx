@@ -1,0 +1,172 @@
+package deployed
+
+import lym.core.*
+import lym.collections.listGet
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe w
+
+public type Image = List<PublishedCode.{0}<Unit,Unit>>
+public ghost fun answerType(x: Unit): Type #transparent = Nat
+public type Reader = Fn<Unit,Unit,answerType>
+public ghost fun readerCode(): PublishedCode.{0}<Unit,Unit> #transparent =
+    PublishedCode.{0}<Unit,Unit>("deployed.reader",0,CodeSpec.{0}(Nat,{ _: Nat -> Signature.{0}(Unit,answerType) }),
+        { seed,x -> Computation.done<Unit,Unit,Nat>(seed) })
+
+// A client chooses its own machine, policy and postcondition for this published row.
+public theorem readerWorkerAt<K: Type,spec: K -> CodeSpec.{0},St: Type w,m: Machine<Unit,K,spec,Unit,St>>(
+    seed: Nat,at: St,unique: atomicUnique(m),policy: RequestPolicy.{0,w}<Unit,St>,
+    post: Exit<Unit,Nat> -> St -> Prop,returned: post(Exit.ok<Unit,Nat>(seed),at)):
+    RequestWlp<Unit,K,spec,Unit,St,m,Nat,policy,post,readerCode().worker(seed,Unit.unit),at> by proof {
+    @exact(checkedStructuralWorker.{0,w}<Unit,Unit>(readerCode())(K,spec,St,m,seed,Unit.unit,policy,post,at,unique,returned))
+}
+
+public type Key(t: Image) = CodeKey<Unit,Unit,t>
+public type St(t: Image) = EntryState.{0}<Unit,Unit,t>
+public type ReaderAt(t: Image,slot: Nat) = CodeBinding<Unit,Unit,Key<t>,tableEntry<Unit,Unit>(t),tableSite<Unit,Unit>(t),readerCode(),slot>
+
+private ghost fun machine(t: Image): Machine<Unit,Key<t>,tableShape<Unit,Unit>(t),Unit,St<t>> #transparent =
+    linkedMachine<Unit,Unit,Key<t>>(tableEntry<Unit,Unit>(t),tableSite<Unit,Unit>(t),entryRegistration.{0}<Unit,Unit,t>)
+private ghost fun issue(t: Image,slot: Nat,b: ReaderAt<t,slot>,seed: Nat): Computation<Unit,Unit,Reader> #transparent =
+    createLinkedClosure<Unit,Unit,Key<t>,tableEntry<Unit,Unit>(t),tableSite<Unit,Unit>(t),readerCode()>(slot,b,seed)
+private ghost fun call(f: Reader): Computation<Unit,Unit,Nat> #transparent =
+    Computation.invoke<Unit,Unit,Unit,answerType>(f,Unit.unit)
+
+private type Run(t: Image,A: Type,p: Computation<Unit,Unit,A>,s: St<t>,v: A,end: St<t>) =
+    Returns<Unit,Key<t>,tableShape<Unit,Unit>(t),Unit,St<t>,machine(t),A,p,s,v,end>
+private theorem followed<t: Image,X: Type,A: Type>(p: Computation<Unit,Unit,X>,next: X -> Computation<Unit,Unit,A>,
+    s: St<t>,v: X,mid: St<t>,out: A,end: St<t>,left: Run<t,X,p,s,v,mid>,right: Run<t,A,next(v),mid,out,end>):
+    Run<t,A,Computation.bind<Unit,Unit,X,A>(p,next),s,out,end> by proof {
+    @exact(Runs.bindOk<Unit,Key<t>,tableShape<Unit,Unit>(t),Unit,St<t>,machine(t),X,A>(
+        p,next,s,v,mid,Exit.ok<Unit,A>(out),end,left,right))
+}
+private ghost fun readPair(f: Reader,g: Reader): Computation<Unit,Unit,Pair<Nat,Nat>> #transparent =
+    Computation.bind<Unit,Unit,Nat,Pair<Nat,Nat>>(call(f),{ a: Nat ->
+        Computation.bind<Unit,Unit,Nat,Pair<Nat,Nat>>(call(g),
+            { b: Nat -> Computation.done<Unit,Unit,Pair<Nat,Nat>>(Pair<Nat,Nat>(a,b)) }) })
+public ghost fun pairEntry(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat): LinkedComputation<Unit,Unit,Pair<Nat,Nat>> #transparent =
+    linkEntry<Unit,Unit,Pair<Nat,Nat>>(t,Computation.bind<Unit,Unit,Reader,Pair<Nat,Nat>>(issue(t,slot,b,left),{ f: Reader ->
+        Computation.bind<Unit,Unit,Reader,Pair<Nat,Nat>>(issue(t,slot,b,right),{ g: Reader -> readPair(f,g) }) }))
+
+private type Growth(t: Image,s: St<t>,later: St<t>) =
+    RegistryGrowth<Unit,Key<t>,tableShape<Unit,Unit>(t),s.table,later.table>
+private type Kept(t: Image,seed: Nat,f: Reader,s: St<t>) =
+    (later: St<t>) -> Growth<t,s,later> -> BoundSelection<Unit,Unit,t,readerCode(),seed,f,later>
+public type PairAt(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,before: St<t>,end: St<t>) =
+    And<EntryReturned<Unit,Unit,Pair<Nat,Nat>,pairEntry(t,slot,b,left,right),before,Pair<Nat,Nat>(left,right),end>,end.heap == before.heap>
+public type PairReturns(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,before: St<t>) =
+    Exists<St<t>,{ end: St<t> -> PairAt<t,slot,b,left,right,before,end> }>
+
+private theorem readSeed<t: Image,seed: Nat,f: Reader,s: St<t>>(selected: BoundSelection<Unit,Unit,t,readerCode(),seed,f,s>):
+    Run<t,Nat,call(f),s,seed,s> by proof {
+    @exact(invokeBoundCode<Unit,Unit,t,readerCode(),seed,f,s>(selected,Unit.unit,Exit.ok<Unit,Nat>(seed),s,
+        Runs.done<Unit,Key<t>,tableShape<Unit,Unit>(t),Unit,St<t>,machine(t),Nat>(seed,s)))
+}
+private theorem readBoth<t: Image,one: Nat,two: Nat,f: Reader,g: Reader,s: St<t>>(
+    fst: BoundSelection<Unit,Unit,t,readerCode(),one,f,s>,snd: BoundSelection<Unit,Unit,t,readerCode(),two,g,s>):
+    Run<t,Pair<Nat,Nat>,readPair(f,g),s,Pair<Nat,Nat>(one,two),s> by proof {
+    @exact({
+        val P = Pair<Nat,Nat>
+        val done = { a: Nat,b: Nat -> Computation.done<Unit,Unit,P>(Pair<Nat,Nat>(a,b)) }
+        val tail = { a: Nat -> Computation.bind<Unit,Unit,Nat,P>(call(g),done(a)) }
+        val out: P = Pair<Nat,Nat>(one,two)
+        val rest: Run<t,P,tail(one),s,out,s> = followed<t,Nat,P>(call(g),done(one),s,two,s,out,s,
+            readSeed<t,two,g,s>(snd),Runs.done<Unit,Key<t>,tableShape<Unit,Unit>(t),Unit,St<t>,machine(t),P>(out,s))
+        followed<t,Nat,P>(call(f),tail,s,one,s,out,s,readSeed<t,one,f,s>(fst),rest)
+    })
+}
+private theorem afterTwo<t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,start: St<t>,f: Reader,one: St<t>>(
+    madeLeft: Run<t,Reader,issue(t,slot,b,left),start,f,one>,firstHeap: one.heap == start.heap,kept: Kept<t,left,f,one>,
+    g: Reader,two: St<t>,madeRight: Run<t,Reader,issue(t,slot,b,right),one,g,two>,secondHeap: two.heap == one.heap,recent: Kept<t,right,g,two>):
+    PairReturns<t,slot,b,left,right,start> by proof {
+    @exact({
+        val P = Pair<Nat,Nat>
+        val out: P = Pair<Nat,Nat>(left,right)
+        val next = { cb: Reader -> Computation.bind<Unit,Unit,Reader,P>(issue(t,slot,b,right),{ x: Reader -> readPair(cb,x) }) }
+        val grew: Growth<t,one,two> = runRegistryGrowth<Unit,Key<t>,tableShape<Unit,Unit>(t),Unit,St<t>,machine(t),Reader,
+            issue(t,slot,b,right),one,Exit.ok<Unit,Reader>(g),two>(madeRight)
+        val both: Run<t,P,readPair(f,g),two,out,two> = readBoth<t,left,right,f,g,two>(kept(two,grew),
+            recent(two,RegistryGrowth.same<Unit,Key<t>,tableShape<Unit,Unit>(t)>(two.table)))
+        val tail: Run<t,P,next(f),one,out,two> = followed<t,Reader,P>(issue(t,slot,b,right),{ x: Reader -> readPair(f,x) },
+            one,g,two,out,two,madeRight,both)
+        val full: EntryReturned<Unit,Unit,P,pairEntry(t,slot,b,left,right),start,out,two> =
+            followed<t,Reader,P>(issue(t,slot,b,left),next,start,f,one,out,two,madeLeft,tail)
+        Exists<St<t>,{ end: St<t> -> PairAt<t,slot,b,left,right,start,end> }>(
+            two,And(full,eqTrans(two.heap,one.heap,start.heap,secondHeap,firstHeap)))
+    })
+}
+private theorem afterOne<t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,start: St<t>>(
+    f: Reader,one: St<t>,made: Run<t,Reader,issue(t,slot,b,left),start,f,one>,same: one.heap == start.heap,kept: Kept<t,left,f,one>):
+    PairReturns<t,slot,b,left,right,start> by proof {
+    @exact(issueAtBoundSlot<Unit,Unit,t,readerCode()>(slot,b)(right,one,PairReturns<t,slot,b,left,right,start>,
+        afterTwo<t,slot,b,left,right,start,f,one>(made,same,kept)))
+}
+
+// Capture both instances in one execution and observe them in order at the enlarged registry.
+public theorem pairReturns(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,before: St<t>):
+    PairReturns<t,slot,b,left,right,before> by proof {
+    @exact(issueAtBoundSlot<Unit,Unit,t,readerCode()>(slot,b)(left,before,PairReturns<t,slot,b,left,right,before>,
+        afterOne<t,slot,b,left,right,before>))
+}
+
+public theorem pairPost(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat):
+    EntryValuePost<Unit,Unit,Pair<Nat,Nat>,pairEntry(t,slot,b,left,right),{ v: Pair<Nat,Nat> -> v == Pair<Nat,Nat>(left,right) }> by proof {
+    @intro(before)
+    @destruct(pairReturns(t,slot,b,left,right,before),Exists(end,returned))
+    @exact(completedValuePostAt<Unit,Unit,Pair<Nat,Nat>,pairEntry(t,slot,b,left,right),before,Pair<Nat,Nat>(left,right),end,
+        { v: Pair<Nat,Nat> -> v == Pair<Nat,Nat>(left,right) }>(returned.left,eqRefl(Pair<Nat,Nat>(left,right))))
+}
+
+public ghost fun callEntry(t: Image,f: Reader): LinkedComputation<Unit,Unit,Nat> #transparent =
+    linkEntry<Unit,Unit,Nat>(t,call(f))
+
+// There cannot be a valid registered instance in an image with no possible key.
+public ghost fun emptyTable(): Image #transparent = []
+private theorem impossibleRow(f: Reader,before: St<emptyTable()>,
+    valid: ValidFn<Unit,Key<emptyTable()>,tableShape<Unit,Unit>(emptyTable()),before.table,Unit,answerType,f>): False by proof {
+    @exact(listGet<ClosureEntry<Key<emptyTable()>,tableShape<Unit,Unit>(emptyTable())>>(
+        before.table.entries,f.id,valid.bounds).code.property)
+}
+public theorem emptyHomePost(f: Reader): EntryValuePost<Unit,Unit,Nat,callEntry(emptyTable(),f),{ _: Nat -> False }> by proof {
+    @intro(before) @intro(v) @intro(after) @intro(run)
+    @exact(impossibleRow(f,before,completedEntryEnabled<Unit,Unit,Nat,callEntry(emptyTable(),f),before,Exit.ok<Unit,Nat>(v),after>(run)(
+        entryCursor<Unit,Unit,Nat>(callEntry(emptyTable(),f),before),
+        reflexivePrefix<Unit,Key<emptyTable()>,tableShape<Unit,Unit>(emptyTable()),Unit,St<emptyTable()>,machine(emptyTable()),Nat>(
+            entryCursor<Unit,Unit,Nat>(callEntry(emptyTable(),f),before)))))
+}
+
+private ghost fun knownSeed(): Nat #transparent = 11
+private type Transfer(t: Image) = (f: Reader) -> EntryValuePost<Unit,Unit,Nat,callEntry(emptyTable(),f),{ _: Nat -> False }> ->
+    EntryValuePost<Unit,Unit,Nat,callEntry(t,f),{ _: Nat -> False }>
+private theorem contradictAtIssue<t: Image,slot: Nat,b: ReaderAt<t,slot>>(transfer: Transfer<t>,f: Reader,issued: St<t>,
+    made: Run<t,Reader,issue(t,slot,b,knownSeed()),emptyEntryState.{0}<Unit,Unit>(t),f,issued>,
+    heap: issued.heap == emptyEntryState.{0}<Unit,Unit>(t).heap,kept: Kept<t,knownSeed(),f,issued>): False by proof {
+    @exact(transfer(f,emptyHomePost(f))(issued,knownSeed(),issued,readSeed<t,knownSeed(),f,issued>(
+        kept(issued,RegistryGrowth.same<Unit,Key<t>,tableShape<Unit,Unit>(t)>(issued.table)))))
+}
+
+// Retaining every old code row is insufficient to move a closed postcondition.
+// The same call and the same handle can now actually return on the larger image.
+public theorem noUnconditionalTransfer(t: Image,slot: Nat,b: ReaderAt<t,slot>):
+    ((f: Reader) -> EntryValuePost<Unit,Unit,Nat,callEntry(emptyTable(),f),{ _: Nat -> False }> ->
+        EntryValuePost<Unit,Unit,Nat,callEntry(t,f),{ _: Nat -> False }>) -> False by proof {
+    @intro(transfer)
+    @exact(issueAtBoundSlot<Unit,Unit,t,readerCode()>(slot,b)(knownSeed(),emptyEntryState.{0}<Unit,Unit>(t),False,
+        contradictAtIssue<t,slot,b>(transfer)))
+}
+
+public ghost fun unrelated(): PublishedCode.{0}<Unit,Unit> #transparent =
+    PublishedCode.{0}<Unit,Unit>("deployed.other",0,readerCode().shape,{ seed,x -> Computation.done<Unit,Unit,Nat>(0) })
+public ghost fun consumerTable(): Image #transparent = [unrelated(),readerCode()]
+public ghost fun relocated(): ReaderAt<consumerTable(),1> #transparent =
+    boundTableEntry<Unit,Unit>(consumerTable(),1,True.intro)
+
+public theorem relocatedPost(): EntryValuePost<Unit,Unit,Pair<Nat,Nat>,pairEntry(consumerTable(),1,relocated(),11,29),
+    { v: Pair<Nat,Nat> -> v == Pair<Nat,Nat>(11,29) }> by proof {
+    @exact(pairPost(consumerTable(),1,relocated(),11,29))
+}

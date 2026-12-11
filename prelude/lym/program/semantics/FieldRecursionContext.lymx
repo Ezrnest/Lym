@@ -1,0 +1,32 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Not
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+import lym.program.heap.SeparatedObjectFieldLayout
+
+universe h
+
+public inductive class FieldRecursionContext<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey>(
+    heap: Heap.{h}<Unit>,writer: NominalFieldAt<Unit,heap,r,nominalFieldView<P>(w),w>,
+    reader: NominalFieldAt<Unit,heap,r,nominalFieldView<Q>(k),k>,layout: SeparatedObjectFieldLayout<writer.actual>
+): Type (h + 1)
+
+public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> advanceFields(
+    change: P -> P,at: FieldRecursionContext<P,Q,r,w,k>): FieldRecursionContext<P,Q,r,w,k> #transparent = {
+    val value = change(readNominalField(at.writer))
+    return FieldRecursionContext<P,Q,r,w,k>(putNominalField(at.writer,value),
+        nominalFieldAfterWrite(at.writer,value,at.writer),nominalFieldAfterWrite(at.writer,value,at.reader),at.layout)
+}
+
+public theorem modifiedParts<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey>(
+    at: FieldRecursionContext<P,Q,r,w,k>,change: P -> P,apart: Not<k == w>):
+    And<readNominalField(advanceFields(change,at).writer) == change(readNominalField(at.writer)),
+        readNominalField(advanceFields(change,at).reader) == readNominalField(at.reader)> by proof {
+    @exact({
+        val value = change(readNominalField(at.writer))
+        And(readWrittenNominalField(at.writer,value),readSeparateNominalField(at.reader,at.writer,value,at.layout,apart))
+    })
+}

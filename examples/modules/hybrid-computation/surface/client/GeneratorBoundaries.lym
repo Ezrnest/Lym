@@ -1,0 +1,10 @@
+package generatorclient
+
+import lym.core.*
+import dependentgenerator.Vec
+
+public fun boundaries(): Pair<Pair<Vec<Nat,0>,Nat>,Pair<Vec<Bool,2>,Nat>> #nothrow {
+    val empty = forward<Nat>(29,0)
+    val flags = forward<Bool>(true,2)
+    return (empty,flags)
+}

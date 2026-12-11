@@ -1,0 +1,58 @@
+package examples.verifiedLoopCountdown
+
+import lym.program.loop.*
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public fun countdownActive(value: Nat): Bool #total = when (value) {
+    case Zero => false
+    case Succ(previous) => true
+}
+
+public theorem countdownStopped(value: Nat, stopped: countdownActive(value) == false): value == Zero by proof {
+    when (value) {
+        case Zero => { @intro(done) @exact(refl) }
+        case Succ(previous) => { @intro(done) when (done) {} }
+    }
+}
+
+public fun countToZero(input: Nat): Nat #total
+    #ensures { result == Zero }
+{
+    var remaining: Nat = input
+    var mirror: Nat = input
+    while (countdownActive(remaining))
+        #invariant { mirror == remaining }
+        #invariant { remaining == mirror }
+        #decreases { remaining }
+    {
+        val before: Nat = remaining
+        when (remaining) {
+            case Zero => {
+                check { False } by proof {
+                    @have(impossible, false == true) { @assumption() }
+                    when (impossible) {}
+                }
+            }
+            case Succ(previous) => {
+                remaining = previous
+                mirror = previous
+                check { Lt<remaining, before> } by proof { @exact(ltSucc(previous)) }
+            }
+        }
+    }
+    check { mirror == Zero } by proof {
+        @have(done, countdownActive(remaining) == false) { @assumption() }
+        @have(same, mirror == remaining) { @assumption() }
+        @exact(eqTrans(mirror, remaining, Zero, same, countdownStopped(remaining, done)))
+    }
+    return mirror
+}
+
+public fun main(): Nat #total = countToZero(Succ(Succ(Succ(Zero))))
+
+public fun empty(): Nat #total = countToZero(Zero)

@@ -1,0 +1,48 @@
+package examples.wellfounded
+
+import lym.core.*
+import lym.logic.falseElim
+import lym.logic.wellfounded.*
+import lym.math.nat.compare.natSuccInjective
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// The relation belongs to this program. Its proofs certify the actual two indices.
+public type Previous(y: Nat, x: Nat) = Succ(y) == x
+public type At(x: Nat) = AccessibilityTree<Nat, Previous, x>
+public type Answer(x: Nat) = Nat
+
+private theorem noPrevious(y: Nat, edge: Previous<y, Zero>): False by proof {
+    when (edge) {}
+}
+
+public fun access(x: Nat): At<x> #total = when (x) {
+    case Zero => AccessibilityTree.step<Nat, Previous, Zero>(
+        { y, edge -> falseElim<At<y>>(noPrevious(y, edge)) })
+    case Succ(previous) => AccessibilityTree.step<Nat, Previous, Succ(previous)>({ y, edge ->
+        transport(At, previous, y, natSuccInjective(previous, y, eqSym(Succ(y), Succ(previous), edge)), access(previous))
+    })
+}
+
+private fun count(x: Nat, call: (y: Nat) -> Previous<y, x> -> Nat): Nat #total = when (x) {
+    case Zero => 40
+    case Succ(previous) => Succ(call(previous, eqRefl(Succ(previous))))
+}
+
+public fun depth(x: Nat): Nat #total = wellFoundedRec<Nat, Previous, Answer>(x, access(x), { at, call -> count(at, call) })
+public fun main(): Nat #total = depth(10)
+public theorem computes(): main() == 50 by proof { @exact(refl) }
+
+private fun checkedDepth(x: Nat, allowed: Bool): Nat #total
+    #requires { allowed == true }
+    #decreases (x, Previous, access(x))
+= when (x) {
+    case Zero => 40
+    case Succ(previous) => {
+        check { Previous(previous, Succ(previous)) } by proof { @exact(refl) }
+        Succ(checkedDepth(previous, true))
+    }
+}
+
+public fun surfaceDepth(x: Nat): Nat #total = checkedDepth(x, true)
+public theorem surfaceComputes(): surfaceDepth(8) == 48 by proof { @exact(refl) }

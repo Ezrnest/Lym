@@ -1,0 +1,223 @@
+package lymc.toolchain
+
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import lymc.artifact.BoundedBytes
+import lymc.artifact.CoreInterfaceCodec
+import lymc.artifact.CoreTermCodec
+import lymc.artifact.format
+import lymc.artifact.readCount
+import lymc.artifact.readRequiredString
+import lymc.artifact.readString
+import lymc.artifact.readTag
+import lymc.artifact.writeString
+import lymc.core.CoreInterfaceEntry
+import lymc.core.LName
+import lymc.core.CoreBinding
+import lymc.core.LymTerm
+import lymc.installation.PublishedEffectSignature
+import lymc.installation.PublishedVirtualAccessAdmission
+import lymc.installation.PublishedModuleInterface
+import lymc.installation.PublishedNominalClass
+import lymc.installation.PublishedVirtualMethod
+import lymc.signature.CallPhase
+import lymc.signature.CallableSignature
+import lymc.signature.ParameterField
+import lymc.sir.CallableContract
+import lymc.sir.CallableGuarantees
+import lymc.sir.NominalMemberKind
+import lymc.sir.NominalParameter
+import lymc.sir.NominalStorage
+import lymc.sir.RecordFieldBinding
+
+/** Only source interface metadata and Core interface terms occur in this section. */
+internal object LibraryInterfaceCodec {
+    fun encode(surface: PublishedModuleInterface): ByteArray {
+        val metadata = BoundedBytes(LogicLibraryCodec.maxBytes)
+        val writer = ReplayWriter(metadata)
+        with(writer) {
+            values(surface.effects.sortedBy { it.name }) { effect ->
+                val contract = effect.contract
+                val signature = contract.signature
+                name(effect.name)
+                term(contract.type)
+                writeInt(signature.explicitParameterCount - signature.genericParameterCount)
+                writeInt(signature.genericParameterCount)
+                requirements(signature.requirements)
+                writeBoolean(contract.guarantees.pure)
+                require(!effect.returnsNormalClosure || contract.guarantees.noThrow)
+                writeByte(if (effect.returnsNormalClosure) 3 else if (contract.guarantees.noThrow) 1 else 0)
+                optional(contract.access, ::interfaceAccess)
+                values(contract.postconditions, ::effectPost)
+                optional(effect.nominalOwner, ::name)
+                values(effect.axioms.sorted(), ::name)
+                values(signature.contextParameters, ::writeInt)
+                optional(effect.virtualMethod) { method ->
+                    writeByte(method.kind.ordinal)
+                    name(method.slot)
+                    optional(method.predecessor, ::name)
+                }
+                writeBoolean(contract.guarantees.terminating)
+                values(effect.universeParameters, ::writeInt)
+                values(contract.exceptions, ::name)
+                values(contract.entryObservations) { observation -> entryPath(observation.parameter, observation.projection) }
+                values(effect.virtualAccessAdmissions) { admission ->
+                    writeInt(admission.parameter)
+                    name(admission.slot)
+                }
+            }
+            values(surface.signatures.toSortedMap().entries) { (name, signature) ->
+                name(name)
+                callableSignature(signature)
+            }
+            values(surface.accessors.sortedBy { it.projection }) { binding ->
+                name(binding.family)
+                name(binding.projection)
+                name(binding.accessor)
+                writeBoolean(binding.isGhost)
+            }
+            values(surface.ghostParameters.toSortedMap().entries) { (name, positions) ->
+                name(name)
+                values(positions.sorted(), ::writeInt)
+            }
+            values(surface.nominalClasses.sortedBy { it.name }) { nominal ->
+                name(nominal.name)
+                writeBoolean(nominal.open)
+                when (val parent = nominal.parentType) {
+                    null -> writeByte(0)
+                    is LymTerm.Const if parent.levels.isEmpty() -> {
+                        writeByte(1)
+                        name(parent.name)
+                    }
+                    else -> {
+                        writeByte(2)
+                        term(parent)
+                    }
+                }
+                values(nominal.universeParameters, ::writeInt)
+                values(nominal.typeParameters) { parameter ->
+                    writeString(parameter.nameHint)
+                    term(parameter.type)
+                }
+                values(nominal.fields) { field ->
+                    writeString(field.spelling)
+                    term(field.type)
+                    writeByte(field.storage.ordinal)
+                }
+                optional(nominal.opaqueConstructor, ::name)
+                optional(nominal.referenceProtocol, ::referenceProtocol)
+            }
+            values(surface.pureNominalOwners.toSortedMap().entries) { (member, owner) ->
+                name(member)
+                name(owner)
+            }
+            values(surface.purePostconditions.toSortedMap().entries) { (callable, theorem) ->
+                name(callable)
+                name(theorem)
+            }
+            val admitted = surface.effects.filter { it.callbackFieldAdmissions.isNotEmpty() }.sortedBy { it.name }
+            if (admitted.isNotEmpty()) values(admitted) { effect ->
+                name(effect.name)
+                values(effect.callbackFieldAdmissions) { field ->
+                    writeInt(field.parameter)
+                    nominalField(field.field)
+                }
+            }
+        }
+        val core = CoreInterfaceCodec().encode(surface.core)
+        val terms = CoreTermCodec().encode(writer.roots)
+        val bytes = BoundedBytes(LogicLibraryCodec.maxBytes)
+        DataOutputStream(bytes).apply {
+            writeInt(core.size)
+            write(core)
+            writeInt(terms.size)
+            write(terms)
+            metadata.writeTo(this)
+        }
+        return bytes.toByteArray()
+    }
+
+    fun decode(input: DataInputStream, sourceParameters: Map<LName, Int> = emptyMap()): PublishedModuleInterface {
+        val core = CoreInterfaceCodec().decode(input.readNBytes(input.readCount(input.available())))
+        val terms = CoreTermCodec().decode(input.readNBytes(input.readCount(input.available()))).roots
+        return with(ReplayReader(input, terms)) {
+            val effects = values {
+                val name = name()
+                val type = term()
+                val count = index()
+                format(count <= 100_000, "invalid public effect parameter count")
+                val typeCount = index()
+                format(typeCount <= 100_000, "invalid public effect type parameter count")
+                val requirements = requirements()
+                val pure = flag()
+                val normalGuarantees = readUnsignedByte()
+                format(normalGuarantees == 0 || normalGuarantees == 1 || normalGuarantees == 3, "invalid public normal exit guarantees")
+                val noThrow = normalGuarantees != 0
+                val access = optional(::interfaceAccess)
+                val postconditions = values(::effectPost)
+                val owner = optional(::name)
+                val axioms = values(::name).toSet()
+                val contextParameters = values(::index)
+                val virtualMethod = optional { PublishedVirtualMethod(readTag(NominalMemberKind.entries), name(), optional(::name)) }
+                val guarantees = CallableGuarantees(pure, noThrow, terminating = flag())
+                val universes = values(::index)
+                val exceptions = values(::name)
+                val entryObservations = values(::entryPath)
+                val virtualAccess = values { PublishedVirtualAccessAdmission(index(), name()) }
+                val signature = CallableSignature(CallPhase.EFFECTFUL, typeCount, typeCount + count, requirements, contextParameters)
+                val contract = CallableContract.effect(type, signature, guarantees, access, postconditions,
+                    exceptions = exceptions, entryObservations = entryObservations)
+                PublishedEffectSignature(name, contract, owner, axioms, virtualMethod, universeParameters = universes,
+                    returnsNormalClosure = normalGuarantees == 3, virtualAccessAdmissions = virtualAccess)
+            }
+            val signatures = unique(values { name() to callableSignature() })
+            val accessors = values { RecordFieldBinding(name(), name(), name(), flag()) }
+            val ghosts = unique(values { name() to values(::index).toSet() })
+            val nominalClasses = values {
+                val owner = name()
+                val open = flag()
+                val parent = when (readUnsignedByte()) {
+                    0 -> null
+                    1 -> LymTerm.Const(name())
+                    2 -> term()
+                    else -> throw IllegalArgumentException("invalid nominal parent encoding")
+                }
+                val universes = values(::index)
+                val parameters = values { CoreBinding(readString(), term()) }
+                val fields = values {
+                    NominalParameter(readRequiredString(), term(), readTag(NominalStorage.entries))
+                }
+                val opaqueConstructor = optional(::name)
+                val protocol = optional(::referenceProtocol)
+                PublishedNominalClass(owner, open, fields, parent, parameters, universes, opaqueConstructor, protocol)
+            }
+            val pureNominalOwners = unique(values { name() to name() })
+            val purePostconditions = unique(values { name() to name() })
+            val callbackFields = if (available() == 0) emptyMap() else unique(values {
+                name() to values { ParameterField(index(), nominalField()) }
+            })
+            format(effects.mapTo(hashSetOf()) { it.name }.containsAll(callbackFields.keys) &&
+                callbackFields.values.all { it.isNotEmpty() && it.toSet().size == it.size }, "invalid public callback field admissions")
+            // The public source table already carries each constructor's authored generic prefix.
+            val constructorParameters = buildMap {
+                for (entry in core.filterIsInstance<CoreInterfaceEntry.Inductives>()) for (family in entry.block.inductives) {
+                    if (family.indexCount == 0) continue
+                    for (ctor in family.constructors) {
+                        val count = sourceParameters[ctor.name] ?: continue
+                        if (count > family.parameterCount) put(ctor.name, count)
+                    }
+                }
+            }
+            format(available() == 0, "trailing library interface bytes")
+            val admittedEffects = effects.map { effect ->
+                callbackFields[effect.name]?.let { effect.copy(callbackFieldAdmissions = it) } ?: effect
+            }
+            PublishedModuleInterface(core, admittedEffects, signatures, accessors, ghosts, nominalClasses, pureNominalOwners,
+                purePostconditions, constructorParameters)
+        }
+    }
+
+    private fun <K, V> unique(values: List<Pair<K, V>>): Map<K, V> = values.toMap().also {
+        format(it.size == values.size, "duplicate public interface declaration")
+    }
+}

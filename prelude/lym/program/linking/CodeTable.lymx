@@ -1,0 +1,86 @@
+package lym.program.linking
+
+import lym.program.computation.Computation
+import lym.program.computation.PublishedCode
+import lym.program.computation.CodeBinding
+
+import lym.core.*
+import lym.logic.Decidable
+import lym.logic.Not
+import lym.collections.optionSomeInjective
+import lym.collections.listGet
+import lym.collections.listIndexDecision
+import lym.collections.listInBounds
+
+universe h
+
+// A linked table contains the actual imported declaration values. Its keys are
+// small even if the captured environments and result families use a higher universe.
+public type CodeKey(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
+    Subtype<Nat,{ slot: Nat -> listInBounds(table,slot) }>
+
+public ghost fun <S: Type,E: Type> tableEntry(table: List<PublishedCode.{h}<S,E>>,key: CodeKey<S,E,table>):
+    PublishedCode.{h}<S,E> #transparent = listGet(table,key.value,key.property)
+
+private ghost fun <S: Type,E: Type> decidedSite(table: List<PublishedCode.{h}<S,E>>,slot: Nat,
+    dec: Decidable<listInBounds(table,slot)>): Option<CodeKey<S,E,table>> #transparent = when (dec) {
+    case Decidable.isTrue(valid) => Option.some<CodeKey<S,E,table>>(Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,valid))
+    case Decidable.isFalse(invalid) => Option.none<CodeKey<S,E,table>>
+}
+
+public ghost fun <S: Type,E: Type> tableSite(table: List<PublishedCode.{h}<S,E>>,slot: Nat):
+    Option<CodeKey<S,E,table>> #transparent = decidedSite(table,slot,listIndexDecision(table,slot))
+
+private theorem decidedSiteValid<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat,
+    at: listInBounds(table,slot),dec: Decidable<listInBounds(table,slot)>):
+    decidedSite(table,slot,dec) == Option.some<CodeKey<S,E,table>>(Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,at)) by proof {
+    when (dec) {
+        case Decidable.isTrue(ok) => { @exact(refl) }
+        case Decidable.isFalse(no) => { @have(impossible,False) { @exact(no(at)) } when (impossible) {} }
+    }
+}
+
+public theorem tableSiteAtKey<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,key: CodeKey<S,E,table>):
+    tableSite(table,key.value) == Option.some<CodeKey<S,E,table>>(key) by proof {
+    when (key) {
+        case Subtype(slot,at) => @exact(decidedSiteValid(table,slot,at,listIndexDecision(table,slot)))
+    }
+}
+
+private theorem decidedSiteSlot<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat,key: CodeKey<S,E,table>,
+    dec: Decidable<listInBounds(table,slot)>):
+    decidedSite(table,slot,dec) == Option.some<CodeKey<S,E,table>>(key) -> slot == key.value by proof {
+    when (dec) {
+        case Decidable.isTrue(at) => {
+            @intro(resolved)
+            @have(same,Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,at) == key) {
+                @exact(optionSomeInjective(Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,at),key,resolved))
+            }
+            @exact(congrArg({ k: CodeKey<S,E,table> -> k.value },Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,at),key,same))
+        }
+        case Decidable.isFalse(no) => { @intro(resolved) when (resolved) {} }
+    }
+}
+
+public theorem resolvedTableSlot<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat,key: CodeKey<S,E,table>,
+    resolved: tableSite(table,slot) == Option.some<CodeKey<S,E,table>>(key)): slot == key.value by proof {
+    @exact(decidedSiteSlot(table,slot,key,listIndexDecision(table,slot))(resolved))
+}
+
+public theorem boundTableEntry<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat,at: listInBounds(table,slot)):
+    CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),listGet(table,slot,at),slot> by proof {
+    @exact(CodeBinding.resolved<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table)>(
+        Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,at),slot,decidedSiteValid(table,slot,at,listIndexDecision(table,slot))))
+}
+
+// A closed entry carries its dispatch table across checking, execution and publication.
+// Calls inside the entry use its open body and the surrounding table.
+public inductive class LinkedComputation<S: Type,E: Type,A: Type h>(
+    table: List<PublishedCode.{h}<S,E>>,prepare: Nat -> Computation.{h}<S,E,A>): Type (h + 1)
+
+public fun <S: Type,E: Type,A: Type h> linkEntry(table: List<PublishedCode.{h}<S,E>>,program: Computation.{h}<S,E,A>):
+    LinkedComputation<S,E,A> #transparent = LinkedComputation<S,E,A>(table,{ _: Nat -> program })
+
+
+public fun <S: Type,E: Type,A: Type h> prepareEntry(table: List<PublishedCode.{h}<S,E>>,prepare: Nat -> Computation.{h}<S,E,A>):
+    LinkedComputation<S,E,A> #transparent = LinkedComputation<S,E,A>(table,prepare)

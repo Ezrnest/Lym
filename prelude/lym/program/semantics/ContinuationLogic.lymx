@@ -1,0 +1,99 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.identity.Fn
+import lym.core.*
+import lym.logic.And
+
+universe h,w
+
+public type ObligationsAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>) =
+    And<Progress<S,K,spec,E,St,m,A,c>,And<permit(c),cursorPost(post,c)>>
+
+public type CursorWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>) =
+    AtEveryPrefix<S,K,spec,E,St,m,A,c,{ at: Cursor<S,E,St,A> -> ObligationsAt<S,K,spec,E,St,m,A,permit,post,at> }>
+
+// A nondeterministic primitive must justify every legal reply; permission is due at issue.
+public theorem allStepsVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(
+    step: Step<S,K,spec,E,St,m,A,c,a>,allowed: permit(c),
+    successors: (next: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,c,next> -> CursorWlp<S,K,spec,E,St,m,A,permit,post,next>):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,c> by proof {
+    @exact(beforeAnyStep<S,K,spec,E,St,m,A,{ x: Cursor<S,E,St,A> -> ObligationsAt<S,K,spec,E,St,m,A,permit,post,x> },c>(
+        And(Progress.advances<S,K,spec,E,St,m,A>(c,a,step),And(allowed,nonfinalPost(post,step))),successors))
+}
+
+public theorem stepVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(
+    unique: atomicUnique(m),step: Step<S,K,spec,E,St,m,A,c,a>,allowed: permit(c),later: CursorWlp<S,K,spec,E,St,m,A,permit,post,a>):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,c> by proof {
+    @exact(beforeCheckedStep<S,K,spec,E,St,m,A,{ x: Cursor<S,E,St,A> -> ObligationsAt<S,K,spec,E,St,m,A,permit,post,x> },c,a>(
+        unique,step,And(Progress.advances<S,K,spec,E,St,m,A>(c,a,step),And(allowed,nonfinalPost(post,step))),later))
+}
+
+public theorem exitVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,exit: Exit<E,A>,s: St>(
+    unique: atomicUnique(m),allowed: permit(finalCursor<S,E,St,A>(exit,s)),holds: post(exit,s)):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,finalCursor<S,E,St,A>(exit,s)> by proof {
+    @exact(atFinalPrefix<S,K,spec,E,St,m,A,{ x: Cursor<S,E,St,A> -> ObligationsAt<S,K,spec,E,St,m,A,permit,post,x> },exit,s>(
+        unique,And(Progress.finalValue<S,K,spec,E,St,m,A>(exit,s),And(allowed,holds))))
+}
+
+public theorem dischargeWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,p: Program<S,E,A>,s: St>(
+    checked: CursorWlp<S,K,spec,E,St,m,A,permit,post,start(p,s)>): Wlp<S,K,spec,E,St,m,A,p,s,permit,post> by proof {
+    @have(safe,PrefixSafe<S,K,spec,E,St,m,A,start(p,s),permit>) {
+        @intro(c) @intro(reached) @destruct(checked(c,reached),And(progress,conditions))
+        @exact(And(progress,conditions.left))
+    }
+    @have(exits,ExitPost<S,K,spec,E,St,m,A,p,s,post>) {
+        @intro(e) @intro(a) @intro(run)
+        @destruct(checked(finalCursor<S,E,St,A>(e,a),completedPrefix(run)),And(progress,conditions))
+        @exact(conditions.right)
+    }
+    @exact(And(safe,exits))
+}
+
+public theorem bindVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,T: Type h,X: Type h>(
+    first: Program<S,E,T>,next: T -> Program<S,E,X>,k: Stack<S,E,A,X>,s: St,unique: atomicUnique(m),
+    allowed: permit(Cursor.active<S,E,St,A,X>(Program.bind<S,E,T,X>(first,next),k,s)),
+    continuation: CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,T>(first,Stack.bind<S,E,A,T,X>(next,k),s)>):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,X>(Program.bind<S,E,T,X>(first,next),k,s)> by proof {
+    @exact(stepVc<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,X>(Program.bind<S,E,T,X>(first,next),k,s),
+        Cursor.active<S,E,St,A,T>(first,Stack.bind<S,E,A,T,X>(next,k),s)>(unique,Step.bind<S,K,spec,E,St,m,A,T,X>(first,next,k,s),allowed,continuation))
+}
+
+public theorem handleVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,X: Type h>(
+    body: Program<S,E,X>,handler: E -> Program<S,E,X>,k: Stack<S,E,A,X>,s: St,unique: atomicUnique(m),
+    allowed: permit(Cursor.active<S,E,St,A,X>(Program.handle<S,E,X>(body,handler),k,s)),
+    continuation: CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,X>(body,Stack.handle<S,E,A,X>(handler,k),s)>):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,X>(Program.handle<S,E,X>(body,handler),k,s)> by proof {
+    @exact(stepVc<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,X>(Program.handle<S,E,X>(body,handler),k,s),
+        Cursor.active<S,E,St,A,X>(body,Stack.handle<S,E,A,X>(handler,k),s)>(unique,Step.handle<S,K,spec,E,St,m,A,X>(body,handler,k,s),allowed,continuation))
+}
+
+public theorem catchVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,X: Type h>(
+    error: E,handler: E -> Program<S,E,X>,k: Stack<S,E,A,X>,s: St,unique: atomicUnique(m),
+    allowed: permit(Cursor.yielded<S,E,St,A,X>(Exit.failed<E,X>(error),Stack.handle<S,E,A,X>(handler,k),s)),
+    continuation: CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,X>(handler(error),k,s)>):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.yielded<S,E,St,A,X>(Exit.failed<E,X>(error),Stack.handle<S,E,A,X>(handler,k),s)> by proof {
+    @exact(stepVc<S,K,spec,E,St,m,A,permit,post,Cursor.yielded<S,E,St,A,X>(Exit.failed<E,X>(error),Stack.handle<S,E,A,X>(handler,k),s),
+        Cursor.active<S,E,St,A,X>(handler(error),k,s)>(unique,Step.catchError<S,K,spec,E,St,m,A,X>(error,handler,k,s),allowed,continuation))
+}
+
+public theorem invokeVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,T: Type h,B: T -> Type h>(
+    f: Fn<S,T,B>,x: T,k: Stack<S,E,A,B(x)>,s: St,valid: ValidFn<S,K,spec,m.registry(s),T,B,f>,unique: atomicUnique(m),
+    allowed: permit(Cursor.active<S,E,St,A,B(x)>(Program.invoke<S,E,T,B>(f,x),k,s)),
+    continuation: CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,B(x)>(resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },T,B>(m.registry(s),f,m.bodies,valid,x),k,s)>):
+    CursorWlp<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,B(x)>(Program.invoke<S,E,T,B>(f,x),k,s)> by proof {
+    @exact(stepVc<S,K,spec,E,St,m,A,permit,post,Cursor.active<S,E,St,A,B(x)>(Program.invoke<S,E,T,B>(f,x),k,s),
+        Cursor.active<S,E,St,A,B(x)>(resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },T,B>(m.registry(s),f,m.bodies,valid,x),k,s)>(unique,Step.invoke<S,K,spec,E,St,m,A,T,B>(f,x,k,s,valid),allowed,continuation))
+}

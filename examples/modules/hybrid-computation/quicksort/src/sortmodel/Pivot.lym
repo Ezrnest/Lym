@@ -1,0 +1,7 @@
+package sortmodel
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+
+public inductive class Pivot<n: Size, lo: Nat, hi: Nat>(index: Index<n>,
+    lower: natLe(lo,index.value.toNat), upper: natLe(Nat.Succ(index.value.toNat),hi)): Type

@@ -1,0 +1,131 @@
+package lym.proof.plan
+
+import lym.core.List
+import lym.core.Option
+import lym.core.String
+
+// The proof checker supplies these handles when invoking a tactic. Ordinary
+// strategy code can carry a handle into a plan without inspecting its slot.
+public inductive class ProofRef: Type {
+    private case slot(position: Nat): ProofRef
+}
+
+// A reference to a checked rule group resolved in the strategy's source scope.
+public inductive class ProofRuleGroup: Type {
+    private case checked(identity: Nat): ProofRuleGroup
+}
+
+public inductive class ProofTerm: Type {
+    case opaque: ProofTerm
+    case local(reference: ProofRef): ProofTerm
+    case declaration(name: String): ProofTerm
+    case application(function: ProofTerm, arguments: List.{0}<ProofTerm>): ProofTerm
+    case equality(left: ProofTerm, right: ProofTerm): ProofTerm
+    case binder(domain: ProofTerm): ProofTerm
+    case natural(value: Nat): ProofTerm
+    case text(value: String): ProofTerm
+    case sort: ProofTerm
+}
+
+public inductive class ProofLocalOrigin: Type {
+    case ordinary: ProofLocalOrigin
+    case inductionHypothesis(constructor: ProofTerm, fieldPosition: Nat, field: Option<ProofRef>): ProofLocalOrigin
+}
+
+public inductive class ProofLocal: Type {
+    private case binding(displayName: String, typeView: ProofTerm, handle: ProofRef, introducedBy: ProofLocalOrigin): ProofLocal
+}
+
+public inductive class ProofGoal: Type {
+    private case view(targetView: ProofTerm, bindings: List.{0}<ProofLocal>, count: Nat, selected: Nat,
+        constructorView: Option<ProofTerm>): ProofGoal
+}
+
+public fun ProofLocal.name(): String #transparent = when (this) { case ProofLocal.binding(value, _, _, _) => value }
+public fun ProofLocal.bindingType(): ProofTerm #transparent = when (this) { case ProofLocal.binding(_, value, _, _) => value }
+public fun ProofLocal.reference(): ProofRef #transparent = when (this) { case ProofLocal.binding(_, _, value, _) => value }
+public fun ProofLocal.origin(): ProofLocalOrigin #transparent = when (this) { case ProofLocal.binding(_, _, _, value) => value }
+
+public fun ProofGoal.target(): ProofTerm #transparent = when (this) { case ProofGoal.view(value, _, _, _, _) => value }
+public fun ProofGoal.locals(): List.{0}<ProofLocal> #transparent = when (this) { case ProofGoal.view(_, value, _, _, _) => value }
+public fun ProofGoal.goalCount(): Nat #transparent = when (this) { case ProofGoal.view(_, _, value, _, _) => value }
+public fun ProofGoal.position(): Nat #transparent = when (this) { case ProofGoal.view(_, _, _, value, _) => value }
+public fun ProofGoal.branch(): Option<ProofTerm> #transparent = when (this) { case ProofGoal.view(_, _, _, _, value) => value }
+
+public inductive class ProofTypePattern: Type 1 {
+    case goal: ProofTypePattern
+    case sameType(reference: ProofRef): ProofTypePattern
+    case closed<T: Type>: ProofTypePattern
+    case family<F: Type>(template: F, arguments: List<ProofRef>): ProofTypePattern
+}
+
+public inductive class ProofLocalMatch: Type {
+    case matched(reference: ProofRef, arguments: List<ProofRef>): ProofLocalMatch
+}
+
+public inductive class ProofRequirement: Type {
+    case argument(name: String, expectedType: ProofTerm): ProofRequirement
+    case premise(name: String, expectedType: ProofTerm): ProofRequirement
+    case unknown(name: String, expectedType: ProofTerm): ProofRequirement
+}
+
+public inductive class ProofApplication: Type {
+    case matched(inferredArguments: List<ProofTerm>, requirements: List<ProofRequirement>,
+        unresolvedUniverses: Nat): ProofApplication
+}
+
+public inductive class ProofAction: Type {
+    case refl: ProofAction
+    case assumption: ProofAction
+    case intro: ProofAction
+    case exact(reference: ProofRef): ProofAction
+    case exactWith(reference: ProofRef, arguments: List<ProofRef>): ProofAction
+    case apply(reference: ProofRef): ProofAction
+    case applyWith(reference: ProofRef, arguments: List<ProofRef>): ProofAction
+    case rule<P: Prop>(evidence: P): ProofAction
+    case ruleAt<P: Prop>(evidence: P, argument: ProofRef): ProofAction
+    case ruleWith<P: Prop>(evidence: P, arguments: List<ProofRef>): ProofAction
+    case rewrite(reference: ProofRef): ProofAction
+    case rewriteBack(reference: ProofRef): ProofAction
+    case simpOnly(rules: List<ProofRef>): ProofAction
+    case cases(subject: ProofRef): ProofAction
+    case induction(subject: ProofRef): ProofAction
+    case solve(group: ProofRuleGroup): ProofAction
+    case sequence(actions: List.{0}<ProofAction>): ProofAction
+    case first(alternatives: List.{0}<List.{0}<ProofAction>>): ProofAction
+    case onGoal(position: Nat, actions: List.{0}<ProofAction>): ProofAction
+    case complete(actions: List.{0}<ProofAction>): ProofAction
+    case repeat(limit: Nat, actions: List.{0}<ProofAction>): ProofAction
+}
+
+public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
+    case perform(action: ProofAction, next: State): ProofStep<State, Plan>
+    case focus(position: Nat, next: State): ProofStep<State, Plan>
+    case finish: ProofStep<State, Plan>
+    case fail(message: String): ProofStep<State, Plan>
+    case runPlan(plan: Plan, onSuccess: State, onFailure: State): ProofStep<State, Plan>
+    case matchLocals(pattern: ProofTypePattern, resume: List<ProofLocalMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case preview(rule: ProofAction, resume: Option<ProofApplication> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+}
+
+public inductive class ProofPlan: Type 1 {
+    case sequence(actions: List<ProofAction>): ProofPlan
+    case first(alternatives: List<List<ProofAction>>): ProofPlan
+    case onGoal(position: Nat, actions: List<ProofAction>): ProofPlan
+    case stepping<State: Type>(initial: State, next: State -> ProofGoal -> ProofStep<State, ProofPlan>): ProofPlan
+    case sequencePlans(plans: List.{1}<ProofPlan>): ProofPlan
+    case firstPlan(plans: List.{1}<ProofPlan>): ProofPlan
+    case onGoalPlan(position: Nat, plan: ProofPlan): ProofPlan
+    case allGoals(plan: ProofPlan): ProofPlan
+    case complete(plan: ProofPlan): ProofPlan
+    case repeat(limit: Nat, plan: ProofPlan): ProofPlan
+    case withBudget(generation: Nat, output: Nat, execution: Nat, body: ProofPlan): ProofPlan
+    private case deferred(identity: Nat): ProofPlan
+}
+
+public fun <P: Prop> proofRule(evidence: P): ProofAction #transparent = ProofAction.rule<P>(evidence)
+public fun <P: Prop> proofRuleAt(evidence: P, argument: ProofRef): ProofAction #transparent = ProofAction.ruleAt<P>(evidence, argument)
+public fun <P: Prop> proofRuleWith(evidence: P, arguments: List<ProofRef>): ProofAction #transparent = ProofAction.ruleWith<P>(evidence, arguments)
+
+public fun <State: Type> proofStepping(initial: State, next: State -> ProofGoal -> ProofStep<State, ProofPlan>): ProofPlan #transparent =
+    ProofPlan.stepping<State>(initial, next)

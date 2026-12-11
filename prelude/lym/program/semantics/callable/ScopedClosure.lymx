@@ -1,0 +1,181 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h,u
+
+public type AccessBound(A: Type u) = A -> PlaceAddress<Unit> -> Prop
+
+// A checked permission for the selected body may itself come from an earlier
+// issued callback. Its program, argument, state and machine must all agree.
+public theorem selectedBodyAccess<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h>(
+    call: (x: A) -> Computation<S,E,B(x)>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St,
+    selected: IssuedSourceSelection<S,K,spec,E,St,m,A,B,call,worker,issued>,unique: atomicUnique(m),
+    x: A,at: St,growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(at)>,policy: RequestPolicy.{h,h + 1}<S,St>,
+    checked: RequestSafe<S,K,spec,E,St,m,B(x),policy,start(worker(x),at)>):
+    RequestSafe<S,K,spec,E,St,m,B(x),policy,start(call(x),at)> by proof {
+    @destruct(selected,Exists(raw,established)) @destruct(established,And(calls,selects))
+    @destruct(selects(at,growth,x),Exists(valid,same))
+    @exact({
+        val body = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(m.registry(at),raw,m.bodies,valid,x)
+        val safe = { p: Computation<S,E,B(x)> -> RequestSafe<S,K,spec,E,St,m,B(x),policy,start(p,at)> }
+        val inside = transport(safe,worker(x),body,eqSym(body,worker(x),same),checked)
+        val invoke = Computation.invoke<S,E,A,B>(raw,x)
+        val permit = { c: Cursor<S,E,St,B(x)> -> requestPermitted(policy,c) }
+        val edge = Step.invoke<S,K,spec,E,St,m,B(x),A,B>(raw,x,Stack.empty<S,E,B(x)>,at,valid)
+        val observed = beforeCheckedStep<S,K,spec,E,St,m,B(x),permit,start(invoke,at),start(body,at)>(unique,edge,True.intro,inside)
+        transport(safe,invoke,call(x),eqSym(call(x),invoke,calls(x)),observed)
+    })
+}
+
+public inductive class FieldScopedClosure<A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>>: Type {
+    private case issued(raw: ClosureHandle<A,B,E>): FieldScopedClosure<A,B,E,R,W,policy>
+}
+
+// The registered worker returns the checked normal clause with its actual value.
+public type NormalFieldClosure(A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,
+    policy: FieldPayloadPolicy<A>,P: (x: A) -> B(x) -> Prop) =
+    FieldScopedClosure.{u}<A,{ x: A -> Subtype.{u + 1}<B(x),P(x)> },E,R,W,policy>
+
+public fun <A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>> forgetFieldScope(f: FieldScopedClosure<A,B,E,R,W,policy>):
+    ClosureHandle<A,B,E> #transparent = when (f) { case FieldScopedClosure.issued(raw) => raw }
+
+public type WorkerFieldPolicy(E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,worker: (x: A) -> Computation.{max(h,u)}<Unit,E,B(x)>) =
+    (x: A) -> boundedWorker({ T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) },worker(x))
+
+public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveFieldScoped(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    bounded: WorkerFieldPolicy.{h,u}<E,A,B,R,W,policy,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    Computation.{max(h,u)}<Unit,E,FieldScopedClosure.{u}<A,B,E,R,W,policy>> #transparent =
+    Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,FieldScopedClosure.{u}<A,B,E,R,W,policy>>(first,
+        { f -> Computation.done.{max(h,u)}<Unit,E,FieldScopedClosure.{u}<A,B,E,R,W,policy>>(FieldScopedClosure.issued.{u}<A,B,E,R,W,policy>(f)) })
+
+public type FieldScopeReceipt(E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,allowed: CallbackLivePolicy<E,K,image>,
+    f: FieldScopedClosure.{u}<A,B,E,R,W,policy>,issued: CallbackLiveState<E,K,image>) =
+    (x: A) -> (at: CallbackLiveState<E,K,image>) -> RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,at.table> ->
+    RequestSafe<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),
+        { T: Type max(h,u),op: HeapOp<Unit,T>,_: CallbackLiveState<E,K,image> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) },
+        start(closureCall.{h,u,u}<E,A,B>(forgetFieldScope<A,B,E,R,W,policy>(f),x),at)>
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> fieldScopeCompletion(
+    allowed: CallbackLivePolicy<E,K,image>,f: FieldScopedClosure.{u}<A,B,E,R,W,policy>,issued: CallbackLiveState<E,K,image>): Prop #transparent =
+    (x: A) -> (at: CallbackLiveState<E,K,image>) -> RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),issued.table,at.table> ->
+    AtEveryPrefix<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),
+        start(closureCall.{h,u,u}<E,A,B>(forgetFieldScope<A,B,E,R,W,policy>(f),x),at),{ c: Cursor.{max(h,u),max(h,u) + 1}<Unit,E,CallbackLiveState<E,K,image>,B(x)> -> cursorEnabled<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,B(x)>(linkedMachine(image,sites,allowed),c) }> ->
+    HasCompletion<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),B(x),
+        closureCall.{h,u,u}<E,A,B>(forgetFieldScope<A,B,E,R,W,policy>(f),x),at>
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> fieldScopeProperty():
+    ReplyProperty<E,K,image,FieldScopedClosure.{u}<A,B,E,R,W,policy>> #transparent =
+    { allowed,f,issued -> And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,f,issued>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,f,issued)> }
+
+public theorem observeFieldScope<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    law: WorkerFieldPolicy.{h,u}<E,A,B,R,W,policy,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same),
+    allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: FieldScopedClosure.{u}<A,B,E,R,W,policy>,issued: CallbackLiveState<E,K,image>,
+    returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),FieldScopedClosure.{u}<A,B,E,R,W,policy>,
+        receiveFieldScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,policy,law,first,linked),before,f,issued>):
+    And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,f,issued>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,f,issued)> by proof {
+    @exact({
+        val state = CallbackLiveState<E,K,image>
+        val spec = linkedSpec<Unit,E,K>(image)
+        val m = linkedMachine(image,sites,allowed)
+        val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
+        val bound = { x: A,T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) }
+        val property = { g: FieldScopedClosure.{u}<A,B,E,R,W,policy>,at: state ->
+            And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,g,at>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,g,at)> }
+        val public = FieldScopedClosure.{u}<A,B,E,R,W,policy>
+        val raw = ClosureHandle.{u,u}<A,B,E>
+        val wrap = { g: raw -> FieldScopedClosure.issued.{u}<A,B,E,R,W,policy>(g) }
+        val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
+        observeMappedReturn<Unit,K,spec,E,state,m,raw,public>(first,wrap,before,property,{ g,at,received -> {
+            val ran = transport({ p: Computation.{max(h,u)}<Unit,E,raw> -> Returns<Unit,K,spec,E,state,m,raw,p,before,g,at> },first,actual,linked,received)
+            val chosen = sourceIssuedSelection.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,allowed,before,g,at,ran)
+            val call = { x: A -> closureCall.{h,u,u}<E,A,B>(g,x) }
+            And({ x,later,growth -> selectedBodyAccess<Unit,K,spec,E,state,m,A,B>(call,worker,at,chosen,
+                liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),x,later,growth,
+                { T: Type max(h,u),op: HeapOp<Unit,T>,_: state -> bound(x,T,op) },
+                workerRequests<Unit,K,spec,E,state,m,B(x)>(bound(x),worker(x),law(x),later)) },
+                selectedWorkerCompletion<Unit,K,spec,E,state,m,A,B>(call,worker,at,chosen,bound,law))
+        } },f,issued,returned)
+    })
+}
+
+public type ScopedClosure(A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>) =
+    FieldScopedClosure<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>>
+
+public fun <A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>> forgetScope(f: ScopedClosure<A,B,E,R,W>):
+    ClosureHandle<A,B,E> #transparent = forgetFieldScope<A,B,E,R,W,FieldPayloadPolicy.unrestricted<A>>(f)
+
+public type WorkerAccess(E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,worker: (x: A) -> Computation.{max(h,u)}<Unit,E,B(x)>) =
+    WorkerFieldPolicy.{h,u}<E,A,B,R,W,FieldPayloadPolicy.unrestricted<A>,worker>
+
+public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveScoped(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,
+    bounded: WorkerAccess.{h,u}<E,A,B,R,W,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)):
+    Computation.{max(h,u)}<Unit,E,ScopedClosure.{u}<A,B,E,R,W>> #transparent =
+    receiveFieldScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,FieldPayloadPolicy.unrestricted<A>,bounded,first,linked)
+
+public type ScopedReceipt(E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,allowed: CallbackLivePolicy<E,K,image>,
+    f: ScopedClosure.{u}<A,B,E,R,W>,issued: CallbackLiveState<E,K,image>) =
+    FieldScopeReceipt.{h,u}<E,A,B,R,W,FieldPayloadPolicy.unrestricted<A>,K,image,sites,allowed,f,issued>
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> scopeProperty():
+    ReplyProperty<E,K,image,ScopedClosure.{u}<A,B,E,R,W>> #transparent =
+    { allowed,f,issued -> ScopedReceipt.{h,u}<E,A,B,R,W,K,image,sites,allowed,f,issued> }
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> finiteScopeAt(
+    allowed: CallbackLivePolicy<E,K,image>,f: ScopedClosure.{u}<A,B,E,R,W>,issued: CallbackLiveState<E,K,image>): Prop #transparent =
+    fieldScopeCompletion.{h,u}<E,A,B,R,W,FieldPayloadPolicy.unrestricted<A>,K,image,sites>(allowed,f,issued)
+
+public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,K: Type,
+    image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> finiteScopeProperty():
+    ReplyProperty<E,K,image,ScopedClosure.{u}<A,B,E,R,W>> #transparent =
+    fieldScopeProperty.{h,u}<E,A,B,R,W,FieldPayloadPolicy.unrestricted<A>,K,image,sites>()
+
+public theorem observeFiniteScope<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,
+    law: WorkerAccess.{h,u}<E,A,B,R,W,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same),
+    allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: ScopedClosure.{u}<A,B,E,R,W>,issued: CallbackLiveState<E,K,image>,
+    returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),ScopedClosure.{u}<A,B,E,R,W>,
+        receiveScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,law,first,linked),before,f,issued>):
+    And<ScopedReceipt<E,A,B,R,W,K,image,sites,allowed,f,issued>,finiteScopeAt.{h,u}<E,A,B,R,W,K,image,sites>(allowed,f,issued)> by proof {
+    @exact(observeFieldScope.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,FieldPayloadPolicy.unrestricted<A>,law,first,linked,
+        allowed,before,f,issued,returned))
+}
+
+public theorem observeScoped<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+    same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,
+    law: WorkerAccess.{h,u}<E,A,B,R,W,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
+    first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,linked: first == receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same),
+    allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: ScopedClosure.{u}<A,B,E,R,W>,issued: CallbackLiveState<E,K,image>,
+    returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),ScopedClosure.{u}<A,B,E,R,W>,
+        receiveScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,law,first,linked),before,f,issued>):
+    ScopedReceipt<E,A,B,R,W,K,image,sites,allowed,f,issued> by proof {
+    @exact(observeFiniteScope.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,law,first,linked,allowed,before,f,issued,returned).left)
+}

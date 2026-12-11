@@ -1,0 +1,71 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.Option.isSome
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.places.ObjectValue
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectClassView
+import lym.program.heap.sourceClassView
+
+universe h
+
+private theorem keepSourceViewDirectory<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>>(kept: KeepsDescriptions(S,b,a),
+    id: Nat,name: String,choice: Option<ObjectDescription.{h,h}>,found: ObjectClassView.{h}):
+    allocationDescription(b.origins,id) == choice -> viewForDescription(choice,name) == Option.some<ObjectClassView.{h}>(found) ->
+    allocationDescription(a.origins,id) == choice by proof {
+    when (choice) {
+        case Option.none => {
+            @intro(origin) @intro(missing)
+            @have(impossible,false == true) {
+                @exact(congrArg({ o: Option<ObjectClassView.{h}> -> o.isSome() },
+                    Option.none<ObjectClassView.{h}>,Option.some<ObjectClassView.{h}>(found),missing))
+            }
+            when (impossible) {}
+        }
+        case Option.some(description) => {
+            @intro(origin) @intro(present)
+            @destruct(allocationDescriptionHasLocation(b.origins,id,description,origin),Exists(location,_))
+            @exact({
+                val ref = Ref<S,ObjectValue<description>>(id)
+                val position = RefAt<S,ObjectValue<description>,b.world,ref>(location)
+                eqTrans(allocationDescription(a.origins,id),allocationDescription(b.origins,id),
+                    Option.some<ObjectDescription.{h,h}>(description),kept(ObjectValue<description>,ref,position),origin)
+            })
+        }
+    }
+}
+
+private ghost fun <S: Type,T: Type h> sourceViewDirectory(op: HeapOp<S,T>,b: Heap.{h}<S>,a: Heap.{h}<S>):
+    Prop #transparent = when (op) {
+        case HeapOp.view(_,_,ref,_,_) => allocationDescription(a.origins,ref.id) == allocationDescription(b.origins,ref.id)
+        case _ => True
+    }
+
+private theorem actualViewDirectory<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,v: T,mid: Heap.{h}<S>,a: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,b,v,mid>): KeepsDescriptions(S,b,a) -> sourceViewDirectory(op,b,a) by proof {
+    when (step) {
+        case HeapStep.view(To,start,src,r,name,target,declared,present,ev) => {
+            @intro(kept)
+            @exact({
+                val old = allocationDescription(start.origins,r.id)
+                keepSourceViewDirectory<S,start,a>(kept,r.id,name,old,sourceClassView(src,name))(eqRefl(old),present)
+            })
+        }
+        case _ => { @intro(kept) @exact(True.intro) }
+    }
+}
+
+// Even a failed downcast looked up its source view on this exact allocation.
+public ghost fun <S: Type,To: Type h> retainedClassViewAt(b: Heap.{h}<S>,a: Heap.{h}<S>,src: ObjectDescription.{h,h},
+    r: Ref<S,ObjectValue<src>>,name: String,target: String,kept: KeepsDescriptions(S,b,a),
+    old: ClassViewAt<S,To,b,src,r,name,target>): ClassViewAt<S,To,a,src,r,name,target> #transparent = {
+    val step = classViewStep<S,To,b,src,r,name,target>(old)
+    val op = HeapOp.view<S,To>(src,r,name,target)
+    val same = actualViewDirectory<S,Option<To>,op,b,old.reply,b,a>(step)(kept)
+    ClassViewAt<S,To,a,src,r,name,target>(old.reply,{ other,unchanged -> old.transition(other,
+        eqTrans(allocationDescription(other.origins,r.id),allocationDescription(a.origins,r.id),
+            allocationDescription(b.origins,r.id),unchanged,same)) })
+}

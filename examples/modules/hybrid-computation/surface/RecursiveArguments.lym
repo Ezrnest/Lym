@@ -1,0 +1,110 @@
+package recursiveargs
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.compare.*
+
+public class Counter(var value: Nat)
+public class Halt(val observed: Nat) : Exception("stopped")
+
+public fun gather(c: Counter, n: Nat, seed: Array<Nat, Size(n)>): Array<Nat, Size(n)> #nothrow =
+    if (natEqual(n, 0)) seed else {
+        val previous = natPredecessor(n)
+        val prefix: Array<Nat, Size(previous)> = gather(c, previous, fill(Size(previous), 13))
+        c.value = Nat.Succ(c.value)
+        fill(Size(n), c.value)
+    }
+
+public fun reader(c: Counter): (fun(n: Nat): Array<Nat, Size(n)> #nothrow) #nothrow =
+    { n -> gather(c, n, fill(Size(n), 11)) }
+
+public fun readBack(): Pair<Nat, Nat> #nothrow {
+    val c = Counter(4)
+    val alias = c
+    val callback = reader(alias)
+    val values = callback(3)
+    return (values[2], c.value)
+}
+
+public fun fail(c: Counter, n: Nat): Nat #throws Halt =
+    if (natEqual(n, 0)) throw Halt(c.value) else {
+        c.value = Nat.Succ(c.value)
+        Nat.Succ(fail(c, natPredecessor(n)))
+    }
+
+public fun failing(c: Counter): (fun(n: Nat): Nat #throws Halt) #nothrow = { n -> fail(c, n) }
+
+public fun recover(): Pair<Nat, Nat> #throws Halt {
+    val c = Counter(11)
+    val alias = c
+    val callback = failing(c)
+    return try {
+        val finished = callback(2)
+        Pair(finished, finished)
+    } catch {
+        case issue: Halt => (alias.value, issue.observed)
+        case unexpected: RuntimeException => (0, 0)
+    }
+}
+
+mutual {
+    public fun collect(c: Counter, n: Nat, seed: Array<Nat, Size(n)>): Array<Nat, Size(n)> #nothrow =
+        if (natEqual(n, 0)) seed else fill(Size(n), advance(c, n))
+
+    public fun advance(c: Counter, n: Nat): Nat #nothrow {
+        c.value = Nat.Succ(c.value)
+        val next = natPredecessor(n)
+        val earlier: Array<Nat, Size(next)> = collect(c, next, fill(Size(next), 0))
+        return c.value
+    }
+}
+
+public fun peerReader(c: Counter): (fun(n: Nat): Array<Nat, Size(n)> #nothrow) #nothrow =
+    { n -> collect(c, n, fill(Size(n), 7)) }
+
+public fun peerResult(): Pair<Nat, Nat> #nothrow {
+    val c = Counter(7)
+    val callback = peerReader(c)
+    val values = callback(3)
+    return (values[2], c.value)
+}
+
+public fun fullReader(): (fun(Counter, n: Nat, Array<Nat, Size(n)>): Array<Nat, Size(n)> #nothrow) #nothrow =
+    { counter, length, seed -> gather(counter, length, seed) }
+
+public fun fetch(c: Counter, n: Nat,
+    f: fun(Counter, length: Nat, Array<Nat, Size(length)>): Array<Nat, Size(length)> #nothrow): Array<Nat, Size(n)> #nothrow =
+    f(c, n, fill(Size(n), 19))
+
+public fun multiResult(): Pair<Pair<Nat, Nat>, Pair<Nat, Nat>> #nothrow {
+    val left = Counter(4)
+    val right = Counter(21)
+    val callback = fullReader()
+    val first = callback(left, 3, fill(Size(3), 13))
+    val second = fetch(right, 2, gather)
+    return ((first[2], left.value), (second[1], right.value))
+}
+
+private fun next(c: Counter): Nat #nothrow {
+    c.value = Nat.Succ(c.value)
+    return c.value
+}
+
+public fun argumentOrder(): Pair<Pair<Nat, Nat>, Nat> #nothrow {
+    val c = Counter(20)
+    val record: fun(Nat, Nat): Pair<Nat, Nat> #nothrow = { first, second -> (first, second) }
+    return (record(next(c), next(c)), c.value)
+}
+
+public fun caughtInCaller(): Pair<Nat, Nat> #nothrow {
+    val c = Counter(38)
+    val alias = c
+    val callback: fun(Counter, Nat): Nat #throws Halt = fail
+    return try {
+        val value = callback(c, 2)
+        Pair(value, value)
+    } catch {
+        case stopped: Halt => (alias.value, stopped.observed)
+        case unexpected: RuntimeException => (0, 0)
+    }
+}

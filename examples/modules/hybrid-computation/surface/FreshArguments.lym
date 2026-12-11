@@ -1,0 +1,24 @@
+package multiref
+import lym.core.*
+public class Token(): Exception("token")
+public type Compare = fun(Token,Token): Bool #pure #terminating #throws Token
+public fun observe(f: Compare, heap: Token): Bool #total {
+    val a = Token()
+    val b = Token()
+    return try { f(b,a) } catch {
+        case caught: Token => sameRef(caught,heap)
+        case failed: RuntimeException => false
+    }
+}
+public fun alias(f: Compare): Bool #total {
+    val a = Token()
+    return try { f(a,a) } catch { case caught: Token => false case failed: RuntimeException => false }
+}
+public fun run(): Pair<Bool,Pair<Bool,Pair<Bool,Bool>>> #total {
+    val old = Token()
+    val same: Compare = { a,b -> sameRef(a,b) }
+    val previous: Compare = { a,b -> throw old }
+    val last: Compare = { a,b -> throw b }
+    return (observe(same,old),(observe(previous,old),(observe(last,old),alias(same))))
+}
+public theorem actual(): run() == (false,(true,(false,true))) by proof { @exact(refl) }

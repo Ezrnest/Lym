@@ -1,0 +1,42 @@
+package treeweight
+import lym.core.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+
+public inductive class Fork: Type {
+    case leaf(x: Nat): Fork
+    case pair(l: Fork,r: Fork): Fork
+}
+
+public class Counter(var seen: Nat,var last: Nat)
+
+public ghost fun nodes(t: Fork): Nat #transparent = when (t) {
+    case Fork.leaf(x) => 0
+    case Fork.pair(l,r) => Nat.Succ(plus(nodes(l),nodes(r)))
+}
+
+public fun traverse(c: Counter,t: Fork): Nat #terminating #nothrow #decreases {nodes(t)}
+    #ensures {c.last == result} {
+    c.seen = Nat.Succ(c.seen)
+    return when (t) {
+        case Fork.leaf(x) => { c.last = x; x }
+        case Fork.pair(l,r) => {
+            check { natLe(Nat.Succ(nodes(l)),nodes(t)) } by proof {
+                @exact(leSuccMono(nodes(l),plus(nodes(l),nodes(r)),natLePlusPrefix(nodes(l))(nodes(r))))
+            }
+            check { natLe(Nat.Succ(nodes(r)),nodes(t)) } by proof {
+                @exact(leSuccMono(nodes(r),plus(nodes(l),nodes(r)),
+                    transport({k: Nat -> natLe(nodes(r),k)},plus(nodes(r),nodes(l)),plus(nodes(l),nodes(r)),
+                        plusComm(nodes(r),nodes(l)),natLePlusPrefix(nodes(r))(nodes(l)))))
+            }
+            traverse(c,l)
+            traverse(c,r)
+        }
+    }
+}
+
+public fun main(): Pair<Nat,Nat> #nothrow {
+    val c = Counter(0,0)
+    val result = traverse(c,Fork.pair(Fork.leaf(5),Fork.pair(Fork.leaf(13),Fork.leaf(21))))
+    return (result,c.seen)
+}

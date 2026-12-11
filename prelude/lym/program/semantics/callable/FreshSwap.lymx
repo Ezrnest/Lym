@@ -1,0 +1,166 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+
+universe v
+
+private fun chooseName(test: Bool,left: Nat,right: Nat): Nat #transparent =
+    when (test) { case true => left case false => right }
+
+private fun swapName(i: Nat,j: Nat,x: Nat): Nat #transparent =
+    chooseName(natEqual(x,i),j,chooseName(natEqual(x,j),i,x))
+
+private theorem swapFirst(i: Nat,j: Nat): swapName(i,j,i) == j by proof {
+    @exact(congrArg<Bool,Nat>({ b: Bool -> chooseName(b,j,chooseName(natEqual(i,j),i,i)) },
+        natEqual(i,i),true,natEqualSelf(i)))
+}
+
+private theorem swapSecond(i: Nat,j: Nat): swapName(i,j,j) == i by proof {
+    when (boolCases(natEqual(j,i))) {
+        case Or.inl(hit) => {
+            @have(first,swapName(i,j,j) == j) {
+                @exact(congrArg<Bool,Nat>({ b: Bool -> chooseName(b,j,chooseName(natEqual(j,j),i,j)) },natEqual(j,i),true,hit))
+            }
+            @exact(eqTrans(swapName(i,j,j),j,i,first,natEqualSound(j,i,hit)))
+        }
+        case Or.inr(miss) => {
+            @have(left,swapName(i,j,j) == chooseName(natEqual(j,j),i,j)) {
+                @exact(congrArg<Bool,Nat>({ b: Bool -> chooseName(b,j,chooseName(natEqual(j,j),i,j)) },natEqual(j,i),false,miss))
+            }
+            @exact(eqTrans(swapName(i,j,j),chooseName(natEqual(j,j),i,j),i,left,
+                congrArg<Bool,Nat>({ b: Bool -> chooseName(b,i,j) },natEqual(j,j),true,natEqualSelf(j))))
+        }
+    }
+}
+
+private theorem swapOther(i: Nat,j: Nat,x: Nat,first: natEqual(x,i) == false,second: natEqual(x,j) == false):
+    swapName(i,j,x) == x by proof {
+    @exact(eqTrans(swapName(i,j,x),chooseName(natEqual(x,j),i,x),x,
+        congrArg<Bool,Nat>({ b: Bool -> chooseName(b,j,chooseName(natEqual(x,j),i,x)) },natEqual(x,i),false,first),
+        congrArg<Bool,Nat>({ b: Bool -> chooseName(b,i,x) },natEqual(x,j),false,second)))
+}
+
+private theorem swapTwice(i: Nat,j: Nat,x: Nat): swapName(i,j,swapName(i,j,x)) == x by proof {
+    when (boolCases(natEqual(x,i))) {
+        case Or.inl(hit) => {
+            @rewrite(natEqualSound(x,i,hit)) @rewrite(swapFirst(i,j)) @exact(swapSecond(i,j))
+        }
+        case Or.inr(first) => when (boolCases(natEqual(x,j))) {
+            case Or.inl(hit) => {
+                @rewrite(natEqualSound(x,j,hit)) @rewrite(swapSecond(i,j)) @exact(swapFirst(i,j))
+            }
+            case Or.inr(second) => {
+                @have(fixed,swapName(i,j,x) == x) { @exact(swapOther(i,j,x,first,second)) }
+                @exact(eqTrans(swapName(i,j,swapName(i,j,x)),swapName(i,j,x),x,
+                    congrArg(swapName(i,j),swapName(i,j,x),x,fixed),fixed))
+            }
+        }
+    }
+}
+
+private theorem involutionPreservesTest(f: Nat -> Nat,twice: (x: Nat) -> f(f(x)) == x,x: Nat,y: Nat):
+    natEqual(f(x),f(y)) == natEqual(x,y) by proof {
+    when (boolCases(natEqual(x,y))) {
+        case Or.inl(same) => {
+            @destruct(natEqualIff(f(x),f(y)),And(forward,backward))
+            @exact(eqTrans(natEqual(f(x),f(y)),true,natEqual(x,y),
+                backward(congrArg(f,x,y,natEqualSound(x,y,same))),eqSym(natEqual(x,y),true,same)))
+        }
+        case Or.inr(different) => {
+            @destruct(natEqualFalseIff(x,y),And(refute,_))
+            @destruct(natEqualFalseIff(f(x),f(y)),And(_,reject))
+            @have(apart,Not<f(x) == f(y)>) {
+                @intro(clash)
+                @exact(refute(different,eqTrans(x,f(f(x)),y,eqSym(f(f(x)),x,twice(x)),
+                    eqTrans(f(f(x)),f(f(y)),y,congrArg(f,f(x),f(y),clash),twice(y)))))
+            }
+            @exact(eqTrans(natEqual(f(x),f(y)),false,natEqual(x,y),reject(apart),eqSym(natEqual(x,y),false,different)))
+        }
+    }
+}
+
+// Transposition fixes every captured name, even when i and j coincide.
+public fun swapFresh(cutoff: Nat,i: Nat,j: Nat,aboveI: natLe(cutoff,i),aboveJ: natLe(cutoff,j)):
+    NativeRenaming<cutoff> #transparent =
+    NativeRenaming(swapName(i,j),involutionPreservesTest(swapName(i,j),swapTwice(i,j)),
+        { x,below -> swapOther(i,j,x,
+            unequalFreshName(x,i,natLeTransitive(Nat.Succ(x),cutoff,i,below,aboveI)),
+            unequalFreshName(x,j,natLeTransitive(Nat.Succ(x),cutoff,j,below,aboveJ))) })
+
+public theorem swapFreshMoves(cutoff: Nat,i: Nat,j: Nat,aboveI: natLe(cutoff,i),aboveJ: natLe(cutoff,j)):
+    swapFresh(cutoff,i,j,aboveI,aboveJ).move(i) == j by proof { @exact(swapFirst(i,j)) }
+
+// A caller may also know old names outside the callback's capture bound.
+public theorem swapFreshFixesPrior(cutoff: Nat,i: Nat,j: Nat,aboveI: natLe(cutoff,i),aboveJ: natLe(cutoff,j),
+    old: Nat,priorI: natLe(Nat.Succ(old),i),priorJ: natLe(Nat.Succ(old),j)):
+    swapFresh(cutoff,i,j,aboveI,aboveJ).move(old) == old by proof {
+    @exact(swapOther(i,j,old,unequalFreshName(old,i,priorI),unequalFreshName(old,j,priorJ)))
+}
+
+// Add a correspondence for another fresh argument without changing earlier pairs.
+private theorem injectiveName(cutoff: Nat,f: NativeRenaming<cutoff>,x: Nat,y: Nat,
+    same: f.move(x) == f.move(y)): x == y by proof {
+    @exact(natEqualSound(x,y,eqTrans(natEqual(x,y),natEqual(f.move(x),f.move(y)),true,
+        eqSym(natEqual(f.move(x),f.move(y)),natEqual(x,y),f.equal(x,y)),
+        eqTrans(natEqual(f.move(x),f.move(y)),natEqual(f.move(x),f.move(x)),true,
+            congrArg(natEqual(f.move(x)),f.move(y),f.move(x),eqSym(f.move(x),f.move(y),same)),natEqualSelf(f.move(x))))))
+}
+
+private theorem freshImage(cutoff: Nat,f: NativeRenaming<cutoff>,i: Nat,above: natLe(cutoff,i)):
+    natLe(cutoff,f.move(i)) by proof {
+    when (boolCases(natLeBool(cutoff,f.move(i)))) {
+        case Or.inl(hit) => @exact(natLeBoolTrue(cutoff,f.move(i),hit))
+        case Or.inr(miss) => {
+            @have(below,natLe(Nat.Succ(f.move(i)),cutoff)) { @exact(natLeBoolFalseLt(cutoff,f.move(i),miss)) }
+            @have(same,f.move(i) == i) { @exact(injectiveName(cutoff,f,f.move(i),i,f.fixed(f.move(i),below))) }
+            @have(clash,False) {
+                @exact(natLeSuccIrreflexive(i,natLeTransitive(Nat.Succ(i),cutoff,i,
+                    transport({ x: Nat -> natLe(Nat.Succ(x),cutoff) },f.move(i),i,same,below),above)))
+            }
+            when (clash) {}
+        }
+    }
+}
+
+private fun thenRename(cutoff: Nat,f: NativeRenaming<cutoff>,g: NativeRenaming<cutoff>): NativeRenaming<cutoff> #transparent =
+    NativeRenaming({ x -> g.move(f.move(x)) },
+        { x,y -> eqTrans(natEqual(g.move(f.move(x)),g.move(f.move(y))),natEqual(f.move(x),f.move(y)),natEqual(x,y),
+            g.equal(f.move(x),f.move(y)),f.equal(x,y)) },
+        { x,below -> eqTrans(g.move(f.move(x)),g.move(x),x,congrArg(g.move,f.move(x),x,f.fixed(x,below)),g.fixed(x,below)) })
+
+public fun extendFreshRenaming(cutoff: Nat,f: NativeRenaming<cutoff>,i: Nat,j: Nat,aboveI: natLe(cutoff,i),aboveJ: natLe(cutoff,j)):
+    NativeRenaming<cutoff> #transparent = thenRename(cutoff,f,swapFresh(cutoff,f.move(i),j,freshImage(cutoff,f,i,aboveI),aboveJ))
+
+public theorem extendFreshMoves(cutoff: Nat,f: NativeRenaming<cutoff>,i: Nat,j: Nat,aboveI: natLe(cutoff,i),aboveJ: natLe(cutoff,j)):
+    extendFreshRenaming(cutoff,f,i,j,aboveI,aboveJ).move(i) == j by proof { @exact(swapFirst(f.move(i),j)) }
+
+public theorem extendFreshPreserves(cutoff: Nat,f: NativeRenaming<cutoff>,i: Nat,j: Nat,aboveI: natLe(cutoff,i),aboveJ: natLe(cutoff,j),
+    x: Nat,y: Nat,known: f.move(x) == y,apartI: natEqual(x,i) == false,apartJ: natEqual(y,j) == false):
+    extendFreshRenaming(cutoff,f,i,j,aboveI,aboveJ).move(x) == y by proof {
+    @exact(eqTrans(swapName(f.move(i),j,f.move(x)),swapName(f.move(i),j,y),y,
+        congrArg(swapName(f.move(i),j),f.move(x),y,known),
+        swapOther(f.move(i),j,y,eqTrans(natEqual(y,f.move(i)),natEqual(f.move(x),f.move(i)),false,
+            congrArg({ n: Nat -> natEqual(n,f.move(i)) },y,f.move(x),eqSym(f.move(x),y,known)),
+            eqTrans(natEqual(f.move(x),f.move(i)),natEqual(x,i),false,f.equal(x,i),apartI)),apartJ)))
+}
+
+public theorem reversedFreshApart(x: Nat,y: Nat,apart: natEqual(x,y) == false): natEqual(y,x) == false by proof {
+    @destruct(natEqualFalseIff(x,y),And(refute,_))
+    @destruct(natEqualFalseIff(y,x),And(_,deny))
+    @exact(deny({ same -> refute(apart,eqSym(y,x,same)) }))
+}
+
+public theorem freshObservationFromRenamings<O: Type v>(observe: Nat -> O,cutoff: Nat,
+    stable: (change: NativeRenaming<cutoff>) -> (i: Nat) -> natLe(cutoff,i) ->
+        observe(i) == observe(change.move(i))):
+    FreshObservation<O,observe,cutoff> by proof {
+    @intro(i) @intro(j) @intro(aboveI) @intro(aboveJ)
+    @exact({
+        val change = swapFresh(cutoff,i,j,aboveI,aboveJ)
+        eqTrans.{v + 1}(observe(i),observe(change.move(i)),observe(j),stable(change,i,aboveI),
+            congrArg.{1,v + 1}(observe,change.move(i),j,swapFreshMoves(cutoff,i,j,aboveI,aboveJ)))
+    })
+}

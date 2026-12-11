@@ -1,0 +1,33 @@
+package loopclient
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+import partitionloop.partition
+import sortmodel.FinalSlot
+import sortmodel.Pivot
+import sortorder.Rearranged
+import sortorder.PartitionOrder
+import sortmodel.lastOfInterval
+
+public theorem upperBound<n: Size,lo: Nat,hi: Nat>(p: Pivot<n,lo,hi>):
+    natLe(Nat.Succ(p.index.value.toNat),hi) by proof { @exact(p.upper) }
+
+public fun select(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
+    nonempty: natLe(Nat.Succ(lo),hi),bounded: natLe(hi,n.toNat)): Pivot<n,lo,hi> #nothrow
+    #ensures { Rearranged(n,old(a.snapshot()),a.snapshot(),lo,hi) }
+    #ensures { PartitionOrder(n,a.snapshot(),lo,result.index,hi,old(a.snapshot()).getIndexed(Index<n>(Size(lastOfInterval(n,lo,hi,nonempty,bounded).offset),lastOfInterval(n,lo,hi,nonempty,bounded).bound))) } {
+    return partition(n,a,lo,hi,nonempty,bounded)
+}
+
+public fun main(): List<Nat> #nothrow {
+    val values = MutableArray<Nat,Size(6)>(fill<Nat>(6,3))
+    val other = values
+    values[0] = 9
+    values[2] = 0
+    values[3] = 5
+    values[5] = 8
+    val p = select(6,values,1,5,True.intro,True.intro)
+    val single = select(6,values,1,2,True.intro,True.intro)
+    return [p.index.value.toNat,single.index.value.toNat,other[0],other[1],other[2],other[3],other[4],other[5]]
+}

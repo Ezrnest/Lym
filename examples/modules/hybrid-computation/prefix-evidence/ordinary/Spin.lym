@@ -1,0 +1,7 @@
+package ordinary
+import lym.core.*
+public fun spin(initial: Nat): Nat #nothrow {
+    var count = initial
+    while (true) { count = Nat.Succ(count) }
+    return count
+}

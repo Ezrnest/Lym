@@ -1,0 +1,73 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.places.*
+
+universe h,w
+
+public type DeclaredSlotReadBack(E: Type,A: Type h,worker: Computation<Unit,E,A>,
+    p: IndexedPlace<Unit,A>,value: A,read: PlaceAddress<Unit>,write: PlaceAddress<Unit>) =
+    And<worker == updateThenInspect<Unit,E,p.Whole,A>(p.receiver,indexedPart(p,p.index),value),
+        And<indexedAddress(p) == read,indexedAddress(p) == write>>
+
+public theorem checkedSlotReadBack<E: Type,A: Type h,worker: Computation<Unit,E,A>,p: IndexedPlace<Unit,A>,value: A>(
+    body: worker == updateThenInspect<Unit,E,p.Whole,A>(p.receiver,indexedPart(p,p.index),value)):
+    DeclaredSlotReadBack<E,A,worker,p,value,indexedAddress(p),indexedAddress(p)> by proof {
+    @exact(And(body,And(eqRefl(indexedAddress(p)),eqRefl(indexedAddress(p)))))
+}
+
+// The current request is already a write, including in an interpretation without any legal reply.
+public theorem declaredSlotWriteIssued<E: Type,A: Type h,worker: Computation<Unit,E,A>,p: IndexedPlace<Unit,A>,value: A,
+    read: PlaceAddress<Unit>,write: PlaceAddress<Unit>>(law: DeclaredSlotReadBack<E,A,worker,p,value,read,write>,St: Type w,s: St,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop):
+    Iff<requestPermitted({ T: Type h,op: HeapOp<Unit,T>,at: St -> dataAccessAllowed(reads,writes,op) },start(worker,s)),writes(write)> by proof {
+    @rewrite(law.left)
+    @rewriteBack(law.right.right)
+    @exact(iffRefl(writes(indexedAddress(p))))
+}
+
+// A write reply reaches the pending read. Reading that address requires its own grant before a read reply exists.
+public theorem declaredSlotReadIssued<E: Type,A: Type h,worker: Computation<Unit,E,A>,p: IndexedPlace<Unit,A>,value: A,
+    read: PlaceAddress<Unit>,write: PlaceAddress<Unit>>(law: DeclaredSlotReadBack<E,A,worker,p,value,read,write>,
+    K: Type,spec: K -> CodeSpec.{h},St: Type w,m: Machine<Unit,K,spec,E,St>,s: St,after: St,
+    written: Machine.atomic<Unit,K,spec,E,St>(m)(Unit,HeapOp.update<Unit,p.Whole,A>(p.receiver,rawProjection(indexedPart(p,p.index)),value),s,Unit.unit,after),
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop):
+    And<Step<Unit,K,spec,E,St,m,A,start(worker,s),start(inspectValue<Unit,E,p.Whole,A>(p.receiver,indexedPart(p,p.index)),after)>,
+        Iff<requestPermitted({ T: Type h,op: HeapOp<Unit,T>,at: St -> dataAccessAllowed(reads,writes,op) },
+            start(inspectValue<Unit,E,p.Whole,A>(p.receiver,indexedPart(p,p.index)),after)),reads(read)>> by proof {
+    @rewrite(law.left)
+    @rewriteBack(law.right.left)
+    @exact({
+        val path = indexedPart(p,p.index)
+        val next = { _: Unit -> inspectValue<Unit,E,p.Whole,A>(p.receiver,path) }
+        val step = Step.perform.{h,w}<Unit,K,spec,E,St,m,A,Unit,A>(HeapOp.update<Unit,p.Whole,A>(p.receiver,rawProjection(path),value),
+            next,Stack.empty<Unit,E,A>,s,Unit.unit,after,written)
+        And(step,iffRefl(reads(indexedAddress(p))))
+    })
+}
+
+// Both grants come from the caller. The live interpretation supplies the actual write and read replies.
+public theorem declaredSlotWlp<E: Type,A: Type h,worker: Computation<Unit,E,A>,p: IndexedPlace<Unit,A>,value: A,
+    read: PlaceAddress<Unit>,write: PlaceAddress<Unit>>(law: DeclaredSlotReadBack<E,A,worker,p,value,read,write>,
+    K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    table: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>,b: Heap.{h}<Unit>,pos: RefAt<Unit,p.Whole,b.world,p.receiver>,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,canRead: reads(read),canWrite: writes(write),
+    post: Exit<E,A> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    finished: post(Exit.ok<E,A>(value),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(table,putPart<Unit,p.Whole,A,b,p.receiver>(indexedPart(p,p.index),pos,value)))):
+    RequestWlp<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        A,{ T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> dataAccessAllowed(reads,writes,op) },
+        post,worker,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(table,b)> by proof {
+    @rewrite(law.left)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val policy = { T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,spec> -> dataAccessAllowed(reads,writes,op) }
+        val a = indexedAddress(p)
+        liveProjectedContract<Unit,K,spec,E,p.Whole,A>(sites,linkedBodies<Unit,E,K>(image),allowed,table,b,p.receiver,
+            indexedPart(p,p.index),pos,value,policy,post,
+            transport(writes,write,a,eqSym(a,write,law.right.right),canWrite),
+            transport(reads,read,a,eqSym(a,read,law.right.left),canRead),finished)
+    })
+}

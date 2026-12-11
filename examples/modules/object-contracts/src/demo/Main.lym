@@ -1,0 +1,34 @@
+package demo
+
+import lym.core.*
+import counter.*
+import lym.core.Nat.Succ
+
+public class Child(seed: Nat) : Base(seed, 7) {
+    public override fun put(next: Nat, fail: Bool, issue: WriteFailure): Bool
+        #terminating #throws Exception #reads {} #modifies { this.count }
+        #ensures { result == true } = super.put(Succ(next), fail, issue)
+
+    public override fun read(): Nat
+        #terminating #nothrow #noescape(this) #reads { this.count } #modifies {} = Succ(super.read())
+}
+
+fun observe(view: Reader): Nat #terminating #nothrow #noescape(view) = view.read()
+
+public fun main(): Pair<Bool, List<Nat>> #terminating #nothrow {
+    val child = Child(0)
+    val base: Base = child
+    val view: Reader = base
+    val issue = WriteFailure("stop")
+    val bound: fun(next: Nat, fail: Bool, issue: WriteFailure): Bool
+        #terminating #throws Exception #reads {} #modifies { base.count }
+        #ensures { result == true } = base.put
+    return try {
+        val accepted = bound(4, false, issue)
+        check { accepted == true } by proof { @assumption() }
+        bound(7, true, issue);
+        (false, [base.count])
+    } catch {
+        case caught: Exception => (sameRef(caught, issue) && sameRef(base, view), [base.count, observe(view), child.spare])
+    }
+}

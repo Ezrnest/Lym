@@ -1,0 +1,44 @@
+package frozencountdown
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.plus
+import lym.math.nat.order.*
+
+public fun scan(n: Size,a: MutableArray<Nat,n>,end: Index<n>,value: Nat): Nat #terminating #nothrow
+    #ensures { a.snapshot() == old(a.snapshot()).updatedIndexed(end,value) } {
+    ghost val before = a.snapshot()
+    a.setIndexed(end,value)
+    val first = a.getIndexed(end)
+    ghost val saved = before.updatedIndexed(end,value)
+    var total = first
+    var rest = end.value.toNat
+    check { natLe(rest,end.value.toNat) } by proof { @exact(natLeReflexive(rest)) }
+    while (true) #decreases { rest }
+        #invariant { natLe(rest,end.value.toNat) }
+        #invariant { a.snapshot() == saved } {
+        when (rest) {
+            case Zero => { break }
+            case Succ(k) => {
+                check(upper) { natLe(Nat.Succ(k),end.value.toNat) } by proof { @assumption() }
+                val inside = natLeTransitive(Nat.Succ(k))(end.value.toNat,n.toNat,upper,natLeOfSucc(end.value.toNat)(n.toNat,end.valid))
+                val i = Index<n>(Size(k),inside)
+                val x = a.getIndexed(i)
+                check { x == saved.getIndexed(i) } by proof { @assumption() }
+                total = plus(total,x)
+                check { natLe(k,end.value.toNat) } by proof { @exact(natLeOfSucc(k)(end.value.toNat,upper)) }
+                rest = k
+                continue
+            }
+        }
+    }
+    return total
+}
+
+public fun main(): Nat #nothrow {
+    val values = MutableArray<Nat,Size(4)>(fill<Nat>(4,0))
+    values[0] = 5
+    values[2] = 8
+    values[3] = 7
+    return scan(4,values,Index<Size(4)>(3,True.intro),13)
+}

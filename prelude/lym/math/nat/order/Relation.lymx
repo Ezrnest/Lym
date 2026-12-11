@@ -1,0 +1,20 @@
+package lym.math.nat.order
+
+import lym.core.False
+import lym.core.Nat
+import lym.core.True
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// The computational relation has no arithmetic primitive or trusted order law.
+public fun natLe(left: Nat, right: Nat): Prop #transparent = when (left) {
+    case Zero => True
+    case Succ(previousLeft) => when (right) {
+        case Zero => False
+        case Succ(previousRight) => natLe(previousLeft, previousRight)
+    }
+}
+
+public type Lt(lower: Nat, upper: Nat) = natLe(Succ(lower), upper)
+
+public theorem leZero(upper: Nat): natLe(Zero, upper) by proof { @exact(True.intro) }

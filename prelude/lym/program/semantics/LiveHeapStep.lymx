@@ -1,0 +1,67 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.computation.PublishedCode
+import lym.program.linking.CodeKey
+import lym.program.linking.tableSite
+
+universe h
+
+public theorem liveHeapStepFromState<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,X: Type h>(
+    op: HeapOp<S,X>,before: LiveState<S,K,spec>,reply: X,afterHeap: Heap.{h}<S>):
+    HeapStep<S,X,op,before.heap,reply,afterHeap> ->
+    LiveStep<S,K,spec,sites,allowed,X,op,before,reply,LiveState<S,K,spec>(before.table,afterHeap)> by proof {
+    when (before) {
+        case LiveState(table,heap) => {
+            @intro(atomic)
+            @exact(LiveStep.heap<S,K,spec,sites,allowed,X>(op,table,heap,reply,afterHeap,atomic))
+        }
+    }
+}
+
+public theorem entryHeapRequestCompletion<S: Type,E: Type,T: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp.{h}<S,T>,next: T -> Computation.{h}<S,E,R>,before: EntryState.{h}<S,E,table>,
+    reply: T,afterHeap: Heap.{h}<S>,post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    edge: HeapStep.{h}<S,T,op,before.heap,reply,afterHeap>,
+    tail: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        R,next(reply),withEntryHeap<S,E,table>(before,afterHeap),post)):
+    CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        R,Computation.perform.{h}<S,E,T,R>(op,next),before,post) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val machine = entryMachine<S,E>(table)
+        val actual = liveHeapStepFromState.{h}<S,K,spec,tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,T>(
+            op,before,reply,afterHeap)(edge)
+        performCompletion.{h,h + 1}<S,K,spec,E,St,machine,T,R,post>(
+            op,next,before,reply,withEntryHeap<S,E,table>(before,afterHeap),actual,tail)
+    })
+}
+
+public theorem entryHeapRequestExitPost<S: Type,E: Type,T: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp.{h}<S,T>,next: T -> Computation.{h}<S,E,R>,before: EntryState.{h}<S,E,table>,
+    reply: T,afterHeap: Heap.{h}<S>,post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    edge: HeapStep.{h}<S,T,op,before.heap,reply,afterHeap>,
+    tail: ExitPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        R,next(reply),withEntryHeap<S,E,table>(before,afterHeap),post)):
+    ExitPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        R,Computation.perform.{h}<S,E,T,R>(op,next),before,post) by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val machine = entryMachine<S,E>(table)
+        val sites = tableSite<S,E>(table)
+        val allowed = entryRegistration.{h}<S,E,table>
+        val actual = liveHeapStepFromState.{h}<S,K,spec,sites,allowed,T>(op,before,reply,afterHeap)(edge)
+        val unique = liveAtomicUnique.{h}<S,K,spec,E>(sites,machine.bodies,allowed)
+        performExactExitPost.{h,h + 1}<S,K,spec,E,St,machine,T,R>(
+            op,next,before,reply,withEntryHeap<S,E,table>(before,afterHeap),post,unique,actual,tail)
+    })
+}

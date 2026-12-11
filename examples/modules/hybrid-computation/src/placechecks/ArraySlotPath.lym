@@ -1,0 +1,17 @@
+package placechecks
+
+import lym.collections.array.Array
+import lym.collections.array.Index
+import lym.core.*
+import lym.program.computation.ProjectionPath
+import lym.program.places.Projection
+import lym.program.places.Projection.slot
+import lym.program.places.projectionPath
+
+public fun arraySlotPath(n: Size, i: Index<n>): ProjectionPath #total #transparent =
+    projectionPath(Projection.slot<Array<Nat,n>,Nat,n>(Projection.whole<Array<Nat,n>>,i))
+
+public theorem selectedSlotAddress(n: Size, i: Index<n>):
+    arraySlotPath(n,i) == ProjectionPath.slot(ProjectionPath.whole,i.value.toNat) by proof {
+    @exact(eqRefl(ProjectionPath.slot(ProjectionPath.whole,i.value.toNat)))
+}

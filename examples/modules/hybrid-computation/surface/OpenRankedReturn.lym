@@ -1,0 +1,23 @@
+package raisedcall
+import lym.core.*
+
+public type Echo = fun(n: Nat): Nat #nothrow #ensures { result == n }
+public inductive class Box<n: Nat>(value: Nat): Type 1
+
+public inductive class Reply<n: Nat>(observed: Nat, box: Box<observed>): Type 1
+
+public fun make(): Echo #nothrow = { n -> n }
+
+public fun use(f: Echo, n: Nat): Reply<n> #nothrow {
+    val reply = f(n)
+    check { reply == n } by proof { @assumption() }
+    return Reply<n>(reply,Box<reply>(reply))
+}
+
+public fun checked(n: Nat): Reply<n> #nothrow {
+    val issued = make()
+    val saved = issued
+    return use(saved,n)
+}
+
+public fun run(): Nat #nothrow = checked(41).box.value

@@ -1,0 +1,26 @@
+package returnedclosure
+import lym.core.*
+
+public class Cell(var value: Nat)
+public type Echo = fun(n: Nat): Nat #nothrow #ensures { result == n }
+public type Factory = fun(cell: Cell): Echo #nothrow
+
+public fun make(cell: Cell): Echo #nothrow = { n: Nat -> cell.value = n; n }
+public fun delegated(): Factory #nothrow = { cell: Cell -> make(cell) }
+public fun nested(): Factory #nothrow = { cell: Cell -> { n: Nat -> cell.value = n; n } }
+
+public fun run(): Pair<Nat,Pair<Nat,Nat>> #nothrow {
+    val left = Cell(0)
+    val right = Cell(0)
+    val factory = delegated()
+    val f = factory(left)
+    val g = factory(right)
+    val copy = f
+    val first = f(11)
+    val second = g(29)
+    val third = copy(41)
+    val other = nested()
+    val h = other(right)
+    val last = h(43)
+    return (first,(left.value,right.value))
+}

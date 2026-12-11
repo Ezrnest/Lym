@@ -1,0 +1,36 @@
+package opencheck
+import lym.core.*
+
+public type Id = fun(n: Nat): Nat #nothrow #ensures { result == n }
+
+public fun use(f: Id, n: Nat): Nat #nothrow {
+    val input = n
+    val r = f(input)
+    check(kept) { r == n } by proof { @assumption() }
+    val saved = r
+    check { n == saved } by proof { @exact(eqSym(saved,n,kept)) }
+    return saved
+}
+
+public fun forward(f: Id, n: Nat): Nat #nothrow = use(f,n)
+
+public fun make(): Id #nothrow = { n: Nat -> n }
+
+public fun run(n: Nat): Nat #nothrow {
+    val f = make()
+    return forward(f,n)
+}
+
+public fun twice(f: Id, n: Nat): Nat #nothrow {
+    val first = f(n)
+    check { first == n } by proof { @assumption() }
+    val following = Nat.Succ(first)
+    val second = f(following)
+    check { second == following } by proof { @assumption() }
+    return second
+}
+
+public fun runTwice(n: Nat): Nat #nothrow {
+    val callback = make()
+    return twice(callback,n)
+}

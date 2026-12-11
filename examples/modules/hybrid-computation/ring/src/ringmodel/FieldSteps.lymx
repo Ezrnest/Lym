@@ -1,0 +1,43 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+public type Preserves(P: Type,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey) =
+    (saved: P) -> held(b,id,key,saved) -> held(a,id,key,saved)
+
+public inductive class FieldWrite<P: Type,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,v: P>(
+    written: held(a,id,key,v),
+    other: (Q: Type) -> (r: Nat) -> (field: ObjectFieldKey) -> Not<r == id> -> Preserves(Q,b,a,r,field),
+    sibling: (Q: Type) -> (field: ObjectFieldKey) -> Not<field == key> -> Preserves(Q,b,a,id,field)
+): Prop
+
+// These are consequences of a single real write, including the registry lookup
+// and the lens selected for its class. No assumptions about the returned store.
+public theorem writeEffect<P: Type>(b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,v: P,
+    at: NominalFieldAt<Unit,b,id,nominalFieldView<P>(key),key>,layouts: nativeHeapLayouts(b),
+    step: HeapStep<Unit,Unit,HeapOp.writeField<Unit,P>(id,key,v),b,unit,a>):
+    FieldWrite<P,b,a,id,key,v> by proof {
+    @exact({
+        val end = putNominalField(at,v)
+        val actual = HeapStep.writeField<Unit,P>(b,id,key,at,v)
+        val same = heapStepUnique(step)(unit,end,actual)
+        val written = nominalFieldHoldsAt(nominalFieldAfterWrite(at,v,at),v,readWrittenNominalField(at,v))
+        val law: FieldWrite<P,b,end,id,key,v> = FieldWrite<P,b,end,id,key,v>(written,
+            { Q,r,k,apart,saved,old -> keepNominalFieldAcrossAllocations<Unit,b,r,nominalFieldView<Q>(k),k,id,nominalFieldView<P>(key),key>(
+                at,v,saved,old,apart) },
+            { Q,k,apart,saved,old -> keepSeparateNominalField<Unit,b,id,nominalFieldView<Q>(k),k,nominalFieldView<P>(key),key>(
+                at,v,saved,old,layouts,apart) })
+        transport({ h: Heap.{0}<Unit> -> FieldWrite<P,b,h,id,key,v> },end,a,eqSym(a,end,same.right),law)
+    })
+}
+
+public theorem writeAfterHeld<P: Type>(b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,before: P,v: P,
+    was: held(b,id,key,before),layouts: nativeHeapLayouts(b),step: HeapStep<Unit,Unit,HeapOp.writeField<Unit,P>(id,key,v),b,unit,a>):
+    FieldWrite<P,b,a,id,key,v> by proof {
+    @destruct(was,Exists(at,_)) @exact(writeEffect<P>(b,a,id,key,v,at,layouts,step))
+}

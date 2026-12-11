@@ -1,0 +1,45 @@
+package consumer
+
+import lym.core.*
+import lym.collections.listInBounds
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.semantics.*
+import left.published as leftWorker
+import right.published as rightWorker
+
+private ghost fun table(): List<PublishedCode.{0}<Unit,Unit>> #transparent = [leftWorker(),rightWorker()]
+private type Key = CodeKey<Unit,Unit,table()>
+private ghost fun right(): Key #transparent = Subtype<Nat,{ n: Nat -> listInBounds(table(),n) }>(1,True.intro)
+private ghost fun Spec(k: Key): CodeSpec.{0} #transparent = tableShape<Unit,Unit>(table(),k)
+private type World = EntryState<Unit,Unit,table()>
+private type Row = ClosureEntry<Key,Spec>
+private ghost fun permit(row: Row,s: World): Prop #transparent = True
+private ghost fun reg(): Registry<Unit,Key,Spec> #transparent = Registry<Unit,Key,Spec>([])
+
+private ghost fun rightAt(capture: Nat): Computation<Unit,Unit,Handle> #transparent =
+    createLinkedClosure<Unit,Unit,Key,tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),rightWorker()>(
+        1,boundTableEntry(table(),1,True.intro),capture)
+
+private ghost fun entry(capture: Nat,arg: Nat): LinkedComputation<Unit,Unit,Nat> #transparent =
+    linkEntry(table(),Computation.bind<Unit,Unit,Handle,Nat>(rightAt(capture),invokeAt(arg)))
+
+private theorem closedRightReturns(capture: Nat,arg: Nat,hp: Heap.{0}<Unit>):
+    EntryRuns<Unit,Unit,Nat,entry(capture,arg),permit,LiveState<Unit,Key,Spec>(reg(),hp),Exit.ok<Unit,Nat>(arg),
+        LiveState<Unit,Key,Spec>(extendRegistry(reg(),ClosureEntry<Key,Spec>(right(),capture)),hp)> by proof {
+    @exact({
+        val row = ClosureEntry<Key,Spec>(right(),capture)
+        val f = freshFn(reg(),row)
+        val s = LiveState<Unit,Key,Spec>(reg(),hp)
+        val t = LiveState<Unit,Key,Spec>(extendRegistry(reg(),row),hp)
+        val m = linkedMachine<Unit,Unit,Key>(tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),permit)
+        val made = issueInLinkedMachine<Unit,Unit,Key,tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),permit>(
+            right(),1,eqRefl(Option.some<Key>(right())),capture,s,True.intro)
+        val called = Runs.invoke<Unit,Key,Spec,Unit,World,m,Nat,{ _: Nat -> Nat }>(f,arg,t,registerFn(reg(),row),
+            Exit.ok<Unit,Nat>(arg),t,Runs.done<Unit,Key,Spec,Unit,World,m,Nat>(arg,t))
+        Runs.bindOk<Unit,Key,Spec,Unit,World,m,Handle,Nat>(rightAt(capture),invokeAt(arg),s,f,t,
+            Exit.ok<Unit,Nat>(arg),t,made,called)
+    })
+}
+
+private theorem unusedSlot(): tableSite<Unit,Unit>(table(),2) == Option.none<Key> by proof { @exact(refl) }

@@ -1,0 +1,15 @@
+package finitefold
+
+import lym.core.*
+import foldsteps.*
+
+public fun run(lo: Size, hi: Size, stopBefore: Bool, stopOnItem: Bool): Nat #terminating #nothrow {
+    val log = Log(0)
+    val issue = Stop()
+    try {
+        return visit(lo,hi,log,issue,stopBefore,stopOnItem)
+    } catch {
+        case e: Stop => { if (sameRef(e,issue)) { return log.sum }; return 98 }
+        case other: RuntimeException => { return 99 }
+    }
+}

@@ -1,0 +1,195 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.HeapOp
+import lym.program.computation.PublishedCode
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectFieldKey
+import lym.program.heap.registeredObjectFieldLens
+import lym.program.heap.storeRead
+import lym.program.heap.Location
+import lym.program.heap.Located
+import lym.program.heap.Store
+import lym.program.heap.StoreLens
+import lym.program.heap.lookupLocation
+import lym.program.heap.lookupLocationFinds
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.registeredVirtualSlot
+import lym.program.heap.virtualSlotView
+import lym.program.linking.CodeKey
+import lym.program.linking.tableSite
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+import lym.program.places.Projection
+import lym.program.identity.Ref
+
+universe h
+
+public type RegisteredDescription(S: Type,b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h}) =
+    allocationDescription(b.origins,number) == Option.some<ObjectDescription.{h,h}>(d)
+
+public type NominalAllocationPosition(S: Type,b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h}) =
+    RefAt<S,ObjectValue<d>,b.world,Ref<S,ObjectValue<d>>(number)>
+
+public type NominalAllocationReady(S: Type,b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h},tail: Prop) =
+    Exists<NominalAllocationPosition<S,b,number,d>,{ _: NominalAllocationPosition<S,b,number,d> ->
+        And<RegisteredDescription<S,b,number,d>,tail> }>
+
+public theorem nominalAllocationReadyIntro<S: Type>(b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h},tail: Prop,
+    position: NominalAllocationPosition<S,b,number,d>,declared: RegisteredDescription<S,b,number,d>,rest: tail):
+    NominalAllocationReady<S,b,number,d,tail> by proof {
+    @exact(Exists(position,And(declared,rest)))
+}
+
+public theorem withNominalAllocationReady<S: Type>(b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h},tail: Prop,P: Prop,
+    ready: NominalAllocationReady<S,b,number,d,tail>,
+    use: NominalAllocationPosition<S,b,number,d> -> RegisteredDescription<S,b,number,d> -> tail -> P): P by proof {
+    @destruct(ready,Exists(position,And(declared,rest)))
+    @exact(use(position,declared,rest))
+}
+
+public theorem observedAtNominalPosition<S: Type>(b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h},
+    actual: NominalAllocationPosition<S,b,number,d>,declared: RegisteredDescription<S,b,number,d>,
+    observe: NominalAllocationPosition<S,b,number,d> -> RegisteredDescription<S,b,number,d> -> Prop,
+    known: Exists<NominalAllocationPosition<S,b,number,d>,{ pos: NominalAllocationPosition<S,b,number,d> ->
+        Exists<RegisteredDescription<S,b,number,d>,observe(pos)> }>): observe(actual,declared) by proof {
+    @destruct(known,Exists(found,witness))
+    @destruct(witness,Exists(published,fact))
+    @exact(transport({ pos: NominalAllocationPosition<S,b,number,d> -> observe(pos,declared) },found,actual,
+        positionUnique<S,ObjectValue<d>,b.world,Ref<S,ObjectValue<d>>(number)>(found,actual),fact))
+}
+
+public theorem freshNominalDescription<S: Type>(before: Heap.{h}<S>,actual: ObjectDescription.{h,h},value: ObjectValue<actual>):
+    RegisteredDescription<S,allocateCellWithOrigin(before,AllocationOrigin.nominal(actual),value),
+        newestRef<S,ObjectValue<actual>>(before.world).id,actual> by proof {
+    @rewrite(lookupLocationFinds(Location.last<Type h,before.world.entries>(ObjectValue<actual>)))
+    @exact(refl)
+}
+
+public theorem nominalDescriptionAfterAllocation<S: Type,T: Type h,A: Type h>(
+    before: Heap.{h}<S>,r: Ref<S,T>,at: RefAt<S,T,before.world,r>,actual: ObjectDescription.{h,h},
+    named: RegisteredDescription<S,before,r.id,actual>,origin: AllocationOrigin<A>,value: A):
+    RegisteredDescription<S,allocateCellWithOrigin(before,origin,value),r.id,actual> by proof {
+    @exact(eqTrans(allocationDescription(allocateCellWithOrigin(before,origin,value).origins,r.id),
+        allocationDescription(before.origins,r.id),Option.some<ObjectDescription.{h,h}>(actual),
+        allocationKeepsEarlierDescription(before.origins,at.location,A,origin),named))
+}
+
+private theorem entryNominalAllocationAgreement<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    actual: ObjectDescription.{h,h},value: ObjectValue<actual>,
+    before: EntryState.{h}<S,E,table>,reply: Ref<S,ObjectValue<actual>>,middle: EntryState.{h}<S,E,table>,
+    step: entryMachine<S,E>(table).atomic(Ref<S,ObjectValue<actual>>,
+        HeapOp.allocate.{h}<S,ObjectValue<actual>>(AllocationOrigin.nominal(actual),value),before,reply,middle)):
+    And<Eq.{h + 1}<Ref<S,ObjectValue<actual>>,reply,newestRef<S,ObjectValue<actual>>(before.heap.world)>,
+        middle == LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(
+            before.table,allocateCellWithOrigin(before.heap,AllocationOrigin.nominal(actual),value))> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val m = entryMachine<S,E>(table)
+        val sites = tableSite<S,E>(table)
+        val allowed = entryRegistration.{h}<S,E,table>
+        val T = ObjectValue<actual>
+        val origin = AllocationOrigin.nominal(actual)
+        val op = HeapOp.allocate.{h}<S,T>(origin,value)
+        val newest = newestRef<S,T>(before.heap.world)
+        val heap = allocateCellWithOrigin(before.heap,origin,value)
+        val canonical = liveHeapStepFromState.{h}<S,K,spec,sites,allowed,Ref<S,T>>(op,before,newest,heap)(
+            HeapStep.allocate.{h}<S,T>(before.heap,origin,value))
+        liveAtomicUnique.{h}<S,K,spec,E>(sites,m.bodies,allowed)(Ref<S,T>,op,before,reply,middle,step,
+            newest,LiveState<S,K,spec>(before.table,heap),canonical)
+    })
+}
+
+// Relate a completed allocation to the descriptor registered at its actual reply.
+public theorem entryNominalAllocationDescription<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    actual: ObjectDescription.{h,h},value: ObjectValue<actual>,
+    before: EntryState.{h}<S,E,table>,reply: Ref<S,ObjectValue<actual>>,middle: EntryState.{h}<S,E,table>,
+    step: entryMachine<S,E>(table).atomic(Ref<S,ObjectValue<actual>>,
+        HeapOp.allocate.{h}<S,ObjectValue<actual>>(AllocationOrigin.nominal(actual),value),before,reply,middle)):
+    RegisteredDescription.{h}<S,middle.heap,reply.id,actual> by proof {
+    @destruct(entryNominalAllocationAgreement.{h}<S,E,table>(actual,value,before,reply,middle,step),And(sameReply,sameState))
+    @rewrite(sameReply) @rewrite(sameState)
+    @exact(freshNominalDescription.{h}<S>(before.heap,actual,value))
+}
+
+public theorem entryNominalAllocationField<S: Type,E: Type,P: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    actual: ObjectDescription.{h,h},value: ObjectValue<actual>,key: ObjectFieldKey,
+    member: RegisteredObjectField<actual,nominalFieldView<P>(key)>,
+    before: EntryState.{h}<S,E,table>,reply: Ref<S,ObjectValue<actual>>,middle: EntryState.{h}<S,E,table>,
+    step: entryMachine<S,E>(table).atomic(Ref<S,ObjectValue<actual>>,
+        HeapOp.allocate.{h}<S,ObjectValue<actual>>(AllocationOrigin.nominal(actual),value),before,reply,middle)):
+    nominalFieldHolds(middle.heap,reply.id,nominalFieldView<P>(key),key,registeredObjectFieldLens(member).read(value.body)) by proof {
+    @destruct(entryNominalAllocationAgreement.{h}<S,E,table>(actual,value,before,reply,middle,step),And(sameReply,sameState))
+    @rewrite(sameReply) @rewrite(sameState)
+    @exact(initializedNominalField.{h}<S,P>(before.heap,actual,value,key,member))
+}
+
+private ghost fun <S: Type,Handle: Type h> virtualSlotFromDescription(
+    heap: Heap.{h}<S>,id: Nat,actual: ObjectDescription.{h,h},key: String,reply: Handle,
+    named: RegisteredDescription.{h}<S,heap,id,actual>,
+    typed: objectClassViewEvidence<Handle>(registeredVirtualSlot(actual,key)),
+    present: recoverObjectClassView<Handle>(registeredVirtualSlot(actual,key))(typed) == Option.some<Handle>(reply)):
+    VirtualSlotAt<S,Handle,heap,id,key> #transparent = {
+    val selected = allocatedVirtualSlot(heap.origins,id,key)
+    val original = registeredVirtualSlot(actual,key)
+    val directory = congrArg({ desc: Option<ObjectDescription.{h,h}> -> slotForDescription(desc,key) },
+        allocationDescription(heap.origins,id),Option.some<ObjectDescription.{h,h}>(actual),named)
+    val same = eqSym(selected,original,directory)
+    val checked = transport({ row: Option<ObjectClassView.{h}> -> objectClassViewEvidence<Handle>(row) },original,selected,same,typed)
+    val holds = { row: Option<ObjectClassView.{h}> -> (ok: objectClassViewEvidence<Handle>(row)) ->
+        recoverObjectClassView<Handle>(row)(ok) == Option.some<Handle>(reply) }
+    val selectedValue = transport(holds,original,selected,same,{ _: objectClassViewEvidence<Handle>(original) -> present })
+    VirtualSlotAt<S,Handle,heap,id,key>(reply,checked,selectedValue(checked))
+}
+
+public theorem registeredVirtualSlotReply<S: Type,Handle: Type h>(
+    heap: Heap.{h}<S>,id: Nat,actual: ObjectDescription.{h,h},key: String,expected: Handle,
+    named: RegisteredDescription.{h}<S,heap,id,actual>,
+    row: registeredVirtualSlot(actual,key) == Option.some<ObjectClassView.{h}>(virtualSlotView.{h}<Handle>(key,expected))):
+    VirtualSlotReply.{h}<S,Handle,heap,id,key,expected> by proof {
+    @have(recovered,Exists<objectClassViewEvidence<Handle>(registeredVirtualSlot(actual,key)),
+        { typed: objectClassViewEvidence<Handle>(registeredVirtualSlot(actual,key)) ->
+            recoverObjectClassView<Handle>(registeredVirtualSlot(actual,key))(typed) == Option.some<Handle>(expected) }>) {
+        @rewrite(row)
+        @exact(Exists(eqRefl(Handle),eqRefl(Option.some<Handle>(expected))))
+    }
+    @destruct(recovered,Exists(typed,present))
+    @exact({
+        val at = virtualSlotFromDescription<S,Handle>(heap,id,actual,key,expected,named,typed,present)
+        Exists<VirtualSlotAt<S,Handle,heap,id,key>,{ location: VirtualSlotAt<S,Handle,heap,id,key> -> location.reply == expected }>(
+            at,eqRefl(expected))
+    })
+}
+
+public theorem fieldWriteKeepsDescription<S: Type,W: Type h,P: Type h>(b: Heap.{h}<S>,
+    r: Ref<S,W>,path: Projection<W,P>,loc: RefAt<S,W,b.world,r>,value: P,number: Nat,d: ObjectDescription.{h,h},
+    registered: RegisteredDescription<S,b,number,d>):
+    RegisteredDescription<S,putPart<S,W,P,b,r>(path,loc,value),number,d> by proof { @exact(registered) }
+
+public ghost fun <S: Type> fieldAtAllocation(b: Heap.{h}<S>,number: Nat,actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h},
+    key: ObjectFieldKey,pos: RefAt<S,ObjectValue<actual>,b.world,Ref<S,ObjectValue<actual>>(number)>,
+    member: RegisteredObjectField<actual,view>,
+    named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key),
+    origin: storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },b.world.entries,number,ObjectValue<actual>>(pos.location,b.origins) ==
+        AllocationOrigin.nominal(actual)): NominalFieldAt<S,b,number,view,key> #transparent =
+    NominalFieldAt<S,b,number,view,key>(actual,descriptionOfNominalLocation(b.origins,pos.location,origin),pos,member,named)
+
+public ghost fun <S: Type,b: Heap.{h}<S>,number: Nat,oldView: ObjectDescription.{h,h},oldKey: ObjectFieldKey>
+    fieldAtSameAllocation(known: NominalFieldAt<S,b,number,oldView,oldKey>,actual: ObjectDescription.{h,h},same: known.actual == actual,
+    view: ObjectDescription.{h,h},key: ObjectFieldKey,member: RegisteredObjectField<actual,view>,
+    named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)): NominalFieldAt<S,b,number,view,key> #transparent = {
+    val located = { d: ObjectDescription.{h,h} -> RefAt<S,ObjectValue<d>,b.world,Ref<S,ObjectValue<d>>(number)> }
+    val registered = { d: ObjectDescription.{h,h} -> RegisteredDescription<S,b,number,d> }
+    return NominalFieldAt<S,b,number,view,key>(actual,transport(registered,known.actual,actual,same,known.declared),
+        transport(located,known.actual,actual,same,known.position),member,named)
+}

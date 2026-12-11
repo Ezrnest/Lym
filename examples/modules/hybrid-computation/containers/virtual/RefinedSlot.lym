@@ -1,0 +1,19 @@
+package refinedslot
+import lym.core.*
+
+public open class Slot() {
+    public open fun accept(next: Nat): Nat #total
+        #requires static { next == Nat.Succ(Nat.Zero) }
+        #ensures { result == next } = next
+}
+public class Marked(): Slot() {
+    public override fun accept(next: Nat): Nat #total
+        #ensures { result == next } = next
+}
+public fun use(view: Slot): Nat #total
+    #ensures { result == Nat.Succ(Nat.Zero) } {
+    val accepted = view.accept(Nat.Succ(Nat.Zero))
+    check { accepted == Nat.Succ(Nat.Zero) } by proof { @assumption() }
+    return accepted
+}
+public fun run(): Nat #nothrow = use(Marked())

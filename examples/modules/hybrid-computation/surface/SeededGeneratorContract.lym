@@ -1,0 +1,34 @@
+package seededgenerator
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.plus
+import dependentgenerator.Vec
+import dependentgenerator.vecReplicate
+
+class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow, var spare: Nat)
+
+fun <A: Type> following(g: Generator<A>): (fun(n: Nat): Vec<A, n> #nothrow) #nothrow =
+    { n: Nat -> {
+        g.calls = Succ(g.calls)
+        when (n) {
+            case Zero => Vec.nil<A>
+            case Succ(k) => {
+                val selected = g.action
+                val tail = selected(k)
+                Vec.cons<A, k>(g.seed, tail)
+            }
+        }
+    } }
+
+public fun <A: Type> generate(seed: A, n: Nat, initial: Nat, spare: Nat): Pair<Vec<A, n>, Pair<Nat, Nat>> #terminating #nothrow
+    #ensures { result.first == vecReplicate(n, seed) } by proof { @assumption() }
+    #ensures { result.second.first == Succ(plus(initial, n)) } by proof { @assumption() }
+    #ensures { result.second.second == spare } by proof { @assumption() } {
+    val g = Generator<A>(seed, initial, { k: Nat -> vecReplicate(k, seed) }, spare)
+    g.action = following<A>(g)
+    val result = g.action(n)
+    return (result, (g.calls, g.spare))
+}
+
+public fun run(): Pair<Vec<Nat, 3>, Pair<Nat, Nat>> #nothrow = generate<Nat>(17, 3, 7, 23)

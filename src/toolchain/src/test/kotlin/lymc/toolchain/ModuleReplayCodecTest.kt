@@ -1,0 +1,346 @@
+package lymc.toolchain
+
+import java.io.DataInputStream
+import java.io.IOException
+import java.math.BigInteger
+import java.nio.ByteBuffer
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import lymc.artifact.ArtifactIdentity
+import lymc.core.CoreBinding
+import lymc.core.CorePrelude
+import lymc.core.LName
+import lymc.core.LymTerm
+import lymc.core.UncheckedDeclaration
+import lymc.core.bound
+import lymc.core.level
+import lymc.core.universeParam
+import lymc.elab.DeclarationCandidate
+import lymc.frontend.spanOf
+import lymc.installation.EffectNormalProof
+import lymc.installation.EffectProofs
+import lymc.installation.PublishedEffectSignature
+import lymc.installation.PublishedModuleInterface
+import lymc.installation.PublishedVirtualAccessAdmission
+import lymc.signature.CallPhase
+import lymc.signature.CallRequirement
+import lymc.signature.CallableSignature
+import lymc.signature.NominalFieldName
+import lymc.signature.RuntimeDecisionArgument
+import lymc.signature.RuntimeRequirement
+import lymc.signature.RuntimeRequirementArgument
+import lymc.signature.RuntimeRequirementFailure
+import lymc.sir.CallableContract
+import lymc.sir.CallableGuarantees
+import lymc.sir.EffectArgumentTelescope
+import lymc.sir.EffectCallInstance
+import lymc.sir.EffectEntryObservation
+import lymc.sir.EffectEntryPath
+import lymc.sir.EffectRequirement
+import lymc.sir.EffectIterationResult
+import lymc.sir.EffectRegionResult
+import lymc.sir.PartialLoopWorkerCandidate
+import lymc.sir.RuntimeGuardCallee
+import lymc.sir.RuntimeGuardObservation
+import lymc.sir.RuntimeGuardSite
+import lymc.sir.SirCleanupTransfers
+import lymc.sir.SirEffectBlock
+import lymc.sir.SirEffectFunction
+import lymc.sir.SirEffectRegion
+import lymc.sir.SirEffectTerminator
+import lymc.sir.SirFunction
+import lymc.sir.SirHeapProjection
+import lymc.sir.SirLocalStateLayout
+import lymc.sir.SirLoopControl
+import lymc.sir.SirLoopCapture
+import lymc.sir.SirLoopRefinement
+import lymc.sir.SirNormalEdge
+import lymc.sir.SirPartialLoopSignature
+import lymc.sir.SirPreservedLocal
+import lymc.sir.SirStateProjection
+import lymc.sir.SirValue
+
+class ModuleReplayCodecTest {
+    @Test fun ordinaryInterfacesKeepTheirIdentityInAnArchiveWithVirtualAccess() {
+        val need = PublishedVirtualAccessAdmission(0, LName("caller.Gate.submit"))
+        fun module(name: String, admissions: List<PublishedVirtualAccessAdmission>): PublishedLogicModule {
+            val contract = CallableContract.effect(LymTerm.Const(CorePrelude.NAT), CallableSignature(CallPhase.EFFECTFUL, 0, 0, emptyList()),
+                CallableGuarantees(false, true, false), access = null, postconditions = emptyList())
+            val effect = PublishedEffectSignature(LName("$name.run"), contract, null, emptySet(), virtualAccessAdmissions = admissions)
+            val surface = PublishedModuleInterface(emptyList(), listOf(effect), emptyMap(), emptyList(), emptyMap())
+            return PublishedLogicModule(name, listOf("lym.core"), mapOf(name to PublishedLogicPackage(name, emptyList(), emptyList())),
+                emptyList(), surface, interfaceImports = setOf("lym.core"))
+        }
+        val plain = module("ordinary", emptyList())
+        val caller = module("caller", listOf(need))
+        val contents = LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), mapOf(plain.name to plain))
+        fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.decode(it) }
+        val individual = LogicLibraryCodec.encode(contents)
+        assertEquals(0x4C594D2D, ByteBuffer.wrap(individual).int)
+        val combined = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + (caller.name to caller)))
+        assertEquals(0x4C594D2D, ByteBuffer.wrap(combined).int)
+        val restored = read(combined).modules
+        assertEquals(listOf(need), restored.getValue(caller.name).surface!!.effects.single().virtualAccessAdmissions)
+        assertEquals(LogicLibraryCodec.interfaceIdentity(read(individual).modules.getValue(plain.name)),
+            LogicLibraryCodec.interfaceIdentity(restored.getValue(plain.name)))
+    }
+
+    @Test fun preservesEffectUniverseBindersAndCallInstances() {
+        val name = LName("fixture.forward")
+        val sort = universeParam(0)
+        val invocation = SirEffectTerminator.Invoke(LName("fixture.target"), listOf(SirValue.Local(3)), SirNormalEdge(1),
+            typeArguments = listOf(bound(0)), universeArguments = listOf(sort))
+        val sir = SirEffectFunction(name, listOf(bound(0)), bound(1),
+            listOf(SirEffectBlock(null, invocation), SirEffectBlock(bound(1), SirEffectTerminator.Return(SirValue.Local(4)))),
+            typeParameters = listOf(CoreBinding("A", LymTerm.Sort(sort))), universeParameters = listOf(0),
+            parameterSorts = listOf(sort))
+        val definition = UncheckedDeclaration(name, LymTerm.Sort(sort), universeParameters = listOf(0))
+        val candidate = DeclarationCandidate.EffectProgram(sir, definition, true, noThrow = true)
+        val normal = EffectNormalProof(LymTerm.Sort(sort), usesUnprunedHandlers = true)
+        val step = ModuleReplayStep(0, 0, candidate, EffectProofs(normal, null, emptyList()))
+        val restored = DataInputStream(ModuleReplayCodec.encode(listOf(step)).inputStream()).use(ModuleReplayCodec::decode)
+        val effect = assertIs<DeclarationCandidate.EffectProgram>(restored.single().candidate)
+        assertEquals(normal, restored.single().effectProofs?.normalExits)
+        assertEquals(sir.universeParameters, effect.sir.universeParameters)
+        assertEquals(sir.arguments.parameterSorts, effect.sir.arguments.parameterSorts)
+        assertEquals(invocation.instance, assertIs<SirEffectTerminator.Invoke>(effect.sir.blocks.first().end).instance)
+    }
+
+    @Test fun preservesOrderedEntryObservationsInReplayAndThePublicContract() {
+        val name = LName("fixture.observe")
+        val cell = LName("fixture.Cell")
+        val sort = universeParam(0)
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val receiver = LymTerm.App(LymTerm.Const(cell, listOf(sort)), bound(1))
+        val observations = listOf(
+            EffectEntryObservation(1, SirHeapProjection.Field(NominalFieldName(cell, "stamp")), nat, level(1)),
+            EffectEntryObservation(1, SirHeapProjection.Field(NominalFieldName(cell, "payload")), bound(3), sort),
+        )
+        val runtime = RuntimeRequirement("fixture.decide", listOf(
+            RuntimeDecisionArgument.Observation(0),
+            RuntimeDecisionArgument.Parameter(1),
+            RuntimeDecisionArgument.Observation(1, listOf(LName("fixture.Box.value"), LName("fixture.Value.size"))),
+        ), RuntimeRequirementFailure("fixture.Bounds", emptyList()))
+        val premise = CorePrelude.eqType(nat, bound(1), bound(3), level(1))
+        val guard = RuntimeGuardSite(RuntimeGuardCallee.Effect(EffectCallInstance(
+            LName("fixture.target"), listOf(bound(0)), listOf(sort), packsValueIndices = true)), requirementIndex = 2)
+        val observed = SirEffectTerminator.ReadField(NominalFieldName(cell, "payload"), SirValue.Local(4), SirNormalEdge(1),
+            RuntimeGuardObservation(guard, position = 1))
+        val ordinary = observed.copy(field = NominalFieldName(cell, "stamp"), next = SirNormalEdge(2), observation = null)
+        val sir = SirEffectFunction(name, listOf(nat, receiver), nat,
+            listOf(SirEffectBlock(null, observed), SirEffectBlock(nat, ordinary),
+                SirEffectBlock(nat, SirEffectTerminator.Return(SirValue.Local(3)))),
+            requirements = listOf(EffectRequirement("matches", premise, runtime)),
+            typeParameters = listOf(CoreBinding("A", LymTerm.Sort(sort))), universeParameters = listOf(0),
+            parameterSorts = listOf(level(1), sort), entryObservations = observations)
+        val type = listOf(LymTerm.Sort(sort), nat, receiver, nat, bound(3), premise).foldRight(nat as LymTerm, LymTerm::Pi)
+        val definition = UncheckedDeclaration(name, type, universeParameters = listOf(0))
+        val candidate = DeclarationCandidate.EffectProgram(sir, definition, exported = true, noThrow = true)
+        val replay = ModuleReplayCodec.encode(listOf(ModuleReplayStep(0, 0, candidate, EffectProofs(null, null, emptyList()))))
+        val step = DataInputStream(replay.inputStream()).use(ModuleReplayCodec::decode).single()
+        val restored = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+        assertEquals(observations, restored.sir.arguments.entryObservations)
+        assertEquals(runtime, restored.sir.arguments.requirements.single().runtime)
+        assertEquals(listOf(observed, ordinary), restored.sir.blocks.take(2).map { it.end })
+
+        val paths = observations.map { EffectEntryPath(it.parameter, it.projection) }
+        val contract = CallableContract.effect(type, sir.arguments.callSignature, CallableGuarantees(false, true, false),
+            access = null, postconditions = emptyList(), entryObservations = paths)
+        val effect = PublishedEffectSignature(name, contract, null, emptySet(), universeParameters = listOf(0))
+        val surface = PublishedModuleInterface(emptyList(), listOf(effect), emptyMap(), emptyList(), emptyMap())
+        val published = LibraryInterfaceCodec.encode(surface)
+        val decoded = DataInputStream(published.inputStream()).use(LibraryInterfaceCodec::decode).effects.single()
+        assertEquals(type, decoded.type)
+        assertEquals(paths, decoded.contract.entryObservations)
+        assertEquals(runtime, decoded.contract.signature.requirements.single().runtime)
+    }
+
+    @Test fun findsOnlyTheObservationSlotsUsedByTheSelectedRequirement() {
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val observations = (0 until 4).map { position ->
+            EffectEntryObservation(0, SirHeapProjection.Field(NominalFieldName(LName("fixture.Cell"), "field$position")), nat, level(1))
+        }
+        val first = EffectRequirement("first", CorePrelude.eqType(nat, bound(4), bound(4), level(1)))
+        val runtime = RuntimeRequirement("fixture.decide", listOf(RuntimeDecisionArgument.Observation(2)),
+            RuntimeRequirementFailure("fixture.Bounds", emptyList()),
+            decisionStaticArguments = listOf(LymTerm.Lam(nat, bound(4)), bound(0)))
+        val premise = CorePrelude.eqType(nat, bound(4), bound(5), level(1))
+        val requirements = listOf(first, EffectRequirement("selected", premise, runtime))
+        for (prefix in listOf(emptyList(), listOf(CoreBinding("A", LymTerm.Sort(universeParam(0)))))) {
+            val telescope = EffectArgumentTelescope(listOf(nat), requirements, typeParameters = prefix, entryObservations = observations)
+            assertTrue(telescope.observationPositionsForRequirement(0).isEmpty())
+            assertEquals(setOf(0, 1, 2), telescope.observationPositionsForRequirement(1))
+        }
+    }
+
+    @Test fun preservesPureGhostSlotsInReplayAndThePublicSignature() {
+        val name = LName("fixture.select")
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val sir = SirFunction(name, emptyList(), listOf(nat, nat, nat), nat, SirValue.Local(2), 0,
+            contextParameters = listOf(0), ghostParameters = listOf(1))
+        val declaration = UncheckedDeclaration(name, LymTerm.Pi(nat, LymTerm.Pi(nat, LymTerm.Pi(nat, nat))),
+            LymTerm.Lam(nat, LymTerm.Lam(nat, LymTerm.Lam(nat, bound(0)))))
+        val candidate = DeclarationCandidate.Program(declaration, sir, null, spanOf("", 0, 0, "fixture"),
+            exported = true, exportEquation = false, intrinsic = null, decision = null)
+        val replay = ModuleReplayCodec.encode(listOf(ModuleReplayStep(0, 0, candidate)))
+        val restored = DataInputStream(replay.inputStream()).use(ModuleReplayCodec::decode).single()
+        val restoredSir = assertIs<DeclarationCandidate.Program>(restored.candidate).sir
+        assertEquals(listOf(0), restoredSir.contextParameters)
+        assertEquals(listOf(1), restoredSir.ghostParameters)
+
+        val surface = PublishedModuleInterface(emptyList(), emptyList(), mapOf(name to sir.callSignature), emptyList(), emptyMap())
+        val published = LibraryInterfaceCodec.encode(surface)
+        val signature = DataInputStream(published.inputStream()).use(LibraryInterfaceCodec::decode).signatures.getValue(name)
+        assertEquals(listOf(0), signature.contextParameters)
+        assertEquals(listOf(1), signature.ghostParameters)
+    }
+
+    @Test fun preservesRuntimePreconditionOperandsInReplayAndThePublicSignature() {
+        val name = LName("fixture.select")
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val direct = RuntimeDecisionArgument.Parameter(1)
+        val projected = RuntimeDecisionArgument.Parameter(0, listOf(LName("fixture.Buffer.window"), LName("fixture.Window.size")))
+        val literal = RuntimeDecisionArgument.Literal(CorePrelude.natLiteral(BigInteger.valueOf(4)))
+        val failure = RuntimeRequirementFailure("fixture.Bounds", listOf(
+            RuntimeRequirementArgument.Literal(CorePrelude.natLiteral(BigInteger.valueOf(17))),
+            RuntimeRequirementArgument.Parameter(1),
+            RuntimeRequirementArgument.Literal(CorePrelude.textLiteral("out of bounds")),
+            RuntimeRequirementArgument.SourceText(" \uD800"),
+        ))
+
+        for (arguments in listOf(listOf(direct), listOf(direct, projected), listOf(projected, literal, direct))) {
+            val projections = arguments.any { it == projected }
+            val requirement = RuntimeRequirement("fixture.decide", arguments, failure,
+                decisionUniverses = if (projections) listOf(level(0)) else emptyList(),
+                decisionStaticArguments = if (projections) listOf(nat) else emptyList())
+            val signature = CallableSignature(CallPhase.PROGRAM, 0, 2, listOf(CallRequirement("valid", false, requirement)))
+            val candidate = DeclarationCandidate.Definition(UncheckedDeclaration(name, nat, null), true, callSignature = signature)
+            val bytes = ModuleReplayCodec.encode(listOf(ModuleReplayStep(0, 0, candidate)))
+            assertEquals(ModuleReplayCodec.formatVersion, DataInputStream(bytes.inputStream()).use { it.readInt() })
+            val restored = DataInputStream(bytes.inputStream()).use(ModuleReplayCodec::decode).single()
+            assertEquals(requirement, assertIs<DeclarationCandidate.Definition>(restored.candidate)
+                .callSignature?.requirements?.single()?.runtime)
+
+            val surface = PublishedModuleInterface(emptyList(), emptyList(), mapOf(name to signature), emptyList(), emptyMap())
+            val published = LibraryInterfaceCodec.encode(surface)
+            val decoded = DataInputStream(published.inputStream()).use(LibraryInterfaceCodec::decode)
+            assertEquals(requirement, decoded.signatures.getValue(name).requirements.single().runtime)
+
+            val obsolete = bytes.copyOf()
+            ByteBuffer.wrap(obsolete).putInt(ModuleReplayCodec.formatVersion - 1)
+            assertContains(assertFailsWith<IOException> {
+                DataInputStream(obsolete.inputStream()).use(ModuleReplayCodec::decode)
+            }.message.orEmpty(), "unknown module replay format")
+        }
+    }
+
+    @Test fun preservesOnlyContiguousEffectGroupMembersFromOneFile() {
+        fun member(spelling: String, slot: Int, count: Int = 0): ModuleReplayStep {
+            val name = LName("fixture.$spelling")
+            val nat = LymTerm.Const(CorePrelude.NAT)
+            val sir = SirEffectFunction(name, listOf(nat), nat,
+                listOf(SirEffectBlock(null, SirEffectTerminator.Return(SirValue.Local(2)))), contextParameters = listOf(0))
+            val candidate = DeclarationCandidate.EffectProgram(sir, UncheckedDeclaration(name, nat, null), true)
+            return ModuleReplayStep(0, slot, candidate, EffectProofs(null, null, emptyList()), recursiveMemberCount = count)
+        }
+
+        fun roundTrip(steps: List<ModuleReplayStep>) =
+            DataInputStream(ModuleReplayCodec.encode(steps).inputStream()).use(ModuleReplayCodec::decode)
+
+        val first = member("first", 2, count = 2)
+        val second = member("second", 3)
+        val singleton = member("third", 4, count = 1)
+        val decoded = roundTrip(listOf(first, second, singleton))
+        assertEquals(listOf(2, 0, 1), decoded.map { it.recursiveMemberCount })
+        assertEquals(listOf(first, second, singleton).map { it.candidate.replayName }, decoded.map { it.candidate.replayName })
+        assertEquals(List(3) { listOf(0) }, decoded.map { step ->
+            assertIs<DeclarationCandidate.EffectProgram>(step.candidate).sir.arguments.callSignature.contextParameters
+        })
+        assertContains(assertFailsWith<IOException> { roundTrip(listOf(first)) }.message.orEmpty(),
+            "incomplete recursive effect group")
+        for (invalid in listOf(second.copy(file = 1), second.copy(declaration = 4), second.copy(recursiveMemberCount = 1))) {
+            assertContains(assertFailsWith<IOException> { roundTrip(listOf(first, invalid)) }.message.orEmpty(),
+                "invalid recursive effect group member")
+        }
+    }
+
+    @Test fun preservesPartialLoopWorkersAndTheirOperands() {
+        val name = LName("fixture.repeat")
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val bool = CorePrelude.boolType()
+        val captures = listOf(SirValue.Local(2), SirValue.Local(3))
+        val types = listOf(bool, nat)
+        val action = EffectIterationResult(nat, EffectRegionResult(nat)).type
+        val back = listOf(SirValue.Local(5))
+        val control = SirLoopControl.Partial(0)
+        val signature = SirPartialLoopSignature(captures, types, action)
+        val loop = SirEffectTerminator.Loop(
+            listOf(nat), listOf(SirValue.Local(4)), control,
+            SirEffectRegion(listOf(SirEffectBlock(null, SirEffectTerminator.LoopBack(back, null)))),
+            SirNormalEdge(1),
+        )
+        val sir = SirEffectFunction(name, types + nat, nat,
+            listOf(SirEffectBlock(null, loop), SirEffectBlock(nat, SirEffectTerminator.Return(SirValue.Local(5)))),
+            pure = true, partialLoopSignatures = mapOf(control.ordinal to signature))
+        val worker = PartialLoopWorkerCandidate(0, LymTerm.Lam(bool, LymTerm.Lam(nat, LymTerm.Lam(nat, bound(0)))))
+        val candidate = DeclarationCandidate.EffectProgram(sir, UncheckedDeclaration(name, nat, null), true,
+            loopWorkers = listOf(worker))
+        val step = ModuleReplayStep(0, 0, candidate, EffectProofs(null, null, emptyList()))
+        fun roundTrip(step: ModuleReplayStep) = DataInputStream(ModuleReplayCodec.encode(listOf(step)).inputStream()).use {
+            ModuleReplayCodec.decode(it).single()
+        }
+
+        val decoded = assertIs<DeclarationCandidate.EffectProgram>(roundTrip(step).candidate)
+        assertTrue(decoded.sir.pure)
+        assertEquals(listOf(worker), decoded.loopWorkers)
+        val decodedLoop = assertIs<SirEffectTerminator.Loop>(decoded.sir.blocks.first().end)
+        assertEquals(loop.initial, decodedLoop.initial)
+        assertEquals(loop.normal.target, decodedLoop.normal.target)
+        val partial = assertIs<SirLoopControl.Partial>(decodedLoop.control)
+        assertEquals(control.ordinal, partial.ordinal)
+        assertEquals(setOf(partial.ordinal), decoded.sir.partialLoopSignatures.keys)
+        val decodedSignature = decoded.sir.partialLoopSignatures.getValue(partial.ordinal)
+        assertEquals(captures, decodedSignature.captures)
+        assertEquals(types, decodedSignature.captureTypes)
+        assertEquals(action, decodedSignature.actionType)
+        val decodedBack = assertIs<SirEffectTerminator.LoopBack>(decodedLoop.iteration.blocks.single().end)
+        assertEquals(back, decodedBack.values)
+        assertNull(decodedBack.proof)
+
+        val proposition = CorePrelude.eqType(nat, bound(0), bound(0))
+        val refinement = SirLoopRefinement(proposition, SirValue.Proof(CorePrelude.eqRefl(nat, bound(0))),
+            listOf(SirLoopCapture(SirValue.Local(4), nat)))
+        val refinedControl = control.copy(refinement = refinement)
+        val refinedLoop = SirEffectTerminator.Loop(loop.carriedTypes, loop.initial, refinedControl, loop.iteration, loop.normal)
+        val refinedSir = SirEffectFunction(name, types + nat, nat,
+            listOf(SirEffectBlock(null, refinedLoop), sir.blocks.last()), partialLoopSignatures = sir.partialLoopSignatures)
+        val refined = assertIs<DeclarationCandidate.EffectProgram>(roundTrip(step.copy(candidate = candidate.copy(sir = refinedSir))).candidate)
+        assertEquals(refinedControl, assertIs<SirEffectTerminator.Loop>(refined.sir.blocks.first().end).control)
+
+        val preserved = listOf(SirPreservedLocal(0, SirValue.Local(5)))
+        val cleanup = SirEffectTerminator.Cleanup(
+            SirEffectRegion(listOf(SirEffectBlock(null, SirEffectTerminator.PendingLoopBack(back)))),
+            SirEffectRegion(listOf(SirEffectBlock(null, SirEffectTerminator.Return(back.single(), back)))),
+            null, nat, null, SirLocalStateLayout(listOf(nat)),
+            SirCleanupTransfers(loopBack = SirStateProjection(listOf(0)), preserved = preserved),
+        )
+        val cleanupLoop = SirEffectTerminator.Loop(loop.carriedTypes, loop.initial, control,
+            SirEffectRegion(listOf(SirEffectBlock(null, cleanup))), loop.normal)
+        val cleanupSir = SirEffectFunction(name, types + nat, nat,
+            listOf(SirEffectBlock(null, cleanupLoop), sir.blocks.last()), partialLoopSignatures = sir.partialLoopSignatures)
+        val restoredCleanup = assertIs<DeclarationCandidate.EffectProgram>(roundTrip(step.copy(candidate = candidate.copy(sir = cleanupSir))).candidate)
+        val restoredLoop = assertIs<SirEffectTerminator.Loop>(restoredCleanup.sir.blocks.first().end)
+        val restoredTransfers = assertIs<SirEffectTerminator.Cleanup>(restoredLoop.iteration.blocks.single().end).transfers
+        assertEquals(preserved, restoredTransfers.preserved)
+        assertEquals(listOf(0), restoredTransfers.loopBack?.outerState)
+
+        val duplicate = step.copy(candidate = candidate.copy(loopWorkers = listOf(worker, worker)))
+        assertContains(assertFailsWith<IOException> { roundTrip(duplicate) }.message.orEmpty(),
+            "duplicate partial loop worker ordinal")
+    }
+}

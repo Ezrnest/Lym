@@ -1,0 +1,69 @@
+package hybridrun
+
+import lym.program.semantics.*
+import lym.core.*
+
+public inductive class Stamp<n: Nat>(captured: Nat): Type
+
+private fun resultType(n: Nat): Type #transparent = Stamp<n>
+private fun specification(code: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Nat, { _: Nat -> Signature.{0}(Nat, resultType) })
+
+private type St = Registry.{0,0,0}<Unit,Unit,specification>
+
+private fun codeBody(key: Unit, env: Nat, arg: Nat): Program<Unit,Unit,Stamp<arg>> #transparent =
+    Program.done<Unit,Unit,Stamp<arg>>(Stamp<arg>(env))
+
+private fun machine(): Machine.{0,0}<Unit,Unit,specification,Unit,St> #transparent =
+    Machine.{0,0}<Unit,Unit,specification,Unit,St>({ state: St -> state }, codeBody,
+        { X: Type, op: HeapOp<Unit,X>, before: St, reply: X, after: St -> False },
+        { _: Nat -> Option.none<Unit> },
+        { _, _, _, _, _, impossible -> when (impossible) {} })
+
+private fun observe(initial: St, f: Fn<Unit,Nat,resultType>, x: Nat,
+    valid: ValidFn<Unit,Unit,specification,initial,Nat,resultType,f>): Option<Nat> #transparent {
+    val ran = invokeTerminal<Unit,Unit,specification,Unit,St,Nat,resultType>(machine(),f,x,initial,valid)
+    return when (ran) {
+        case Option.none => Option.none<Nat>
+        case Option.some(actual) => when (actual.outcome) {
+            case Exit.ok(value) => Option.some<Nat>(value.captured)
+            case Exit.failed(error) => Option.none<Nat>
+        }
+    }
+}
+
+public fun main(): Pair<Option<Nat>,Option<Nat>> #total {
+    val empty = Registry<Unit,Unit,specification>(List.nil<ClosureEntry<Unit,specification>>)
+    val seed: Nat = 11
+    val otherSeed: Nat = 29
+    val first = ClosureEntry<Unit,specification>(Unit.unit,seed)
+    val old = freshFn(empty,first)
+    val initial = extendRegistry(empty,first)
+    val second = ClosureEntry<Unit,specification>(Unit.unit,otherSeed)
+    val current = freshFn(initial,second)
+    val both = extendRegistry(initial,second)
+    val older = weakenFn(initial,old,registerFn(empty,first),second)
+    val newer = registerFn(initial,second)
+    return (observe(both,old,3,older), observe(both,current,2,newer))
+}
+
+public fun terminalCases(): Pair<Bool,Bool> #total {
+    val initial = Registry<Unit,Unit,specification>(List.nil<ClosureEntry<Unit,specification>>)
+    val raised = Program.raise<Unit,Unit,Nat>(Unit.unit)
+    val pending = Program.perform<Unit,Unit,Nat,Nat>(HeapOp.read<Unit,Nat>(Ref<Unit,Nat>(0)),
+        { x: Nat -> Program.done<Unit,Unit,Nat>(x) })
+    val failure = terminal<Unit,Unit,specification,Unit,St,machine(),Nat>(raised,initial)
+    val suspended = terminal<Unit,Unit,specification,Unit,St,machine(),Nat>(pending,initial)
+    val raisedAtTerminal = when (failure) {
+        case Option.none => false
+        case Option.some(actual) => when (actual.outcome) {
+            case Exit.failed(error) => true
+            case Exit.ok(value) => false
+        }
+    }
+    val noReply = when (suspended) {
+        case Option.none => true
+        case Option.some(result) => false
+    }
+    return (raisedAtTerminal,noReply)
+}

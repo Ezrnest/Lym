@@ -1,0 +1,36 @@
+package othercall
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.semantics.*
+
+universe h
+
+// Both machines interpret exactly the same handle type. Only one selected this worker.
+private theorem replaceMachine<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),
+    first: Machine<Unit,K,spec,E,St>,other: Machine<Unit,K,spec,E,St>,T: Type h,
+    call: Computation<Unit,E,T>,at: St,P: T -> Prop>(
+    actual: SelectedNormalEntry<E,K,spec,St,first,T,call,at,P>):
+    SelectedNormalEntry<E,K,spec,St,other,T,call,at,P> by proof { @exact(actual) }
+
+// Equal native signatures do not identify the invocation that returned the value.
+private theorem replaceCallee<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),
+    m: Machine<Unit,K,spec,E,St>,A: Type h,B: A -> Type h,f: Fn<Unit,A,B>,g: Fn<Unit,A,B>,
+    x: A,s: St,P: B(x) -> Prop,Q: B(x) -> Prop>(unique: atomicUnique(m),
+    checked: NormalReturnCheck<E,B(x),Computation.invoke<Unit,E,A,B>(f,x),P,Q>,
+    selected: SelectedNormalEntry<E,K,spec,St,m,B(x),Computation.invoke<Unit,E,A,B>(f,x),s,P>,
+    v: B(x),t: St,other: Returns<Unit,K,spec,E,St,m,B(x),Computation.invoke<Unit,E,A,B>(g,x),s,v,t>): Q(v) by proof {
+    @exact(checked(K,spec,St,m,s,unique,selected,v,t,other))
+}
+
+private type Id = fun(n: Nat): Nat #nothrow #ensures { result == n }
+private type N(n: Nat) = Nat
+private fun kept(n: Nat,v: Nat): Prop #transparent = v == n
+
+// Even a real finite return and an interface-typed source value leave the
+// issuing registry unspecified.
+private theorem noSelectedEntry<K: Type,spec: K -> CodeSpec.{0},St: Type 1,m: Machine<Unit,K,spec,Nothing,St>>(
+    f: Id,n: Nat,s: St,r: Nat,t: St,unique: atomicUnique(m),
+    actual: Returns<Unit,K,spec,Nothing,St,m,Nat,closureCall.{0,0,0}<Nothing,Nat,N>(
+        forgetClosure<Nat,N,Nothing,kept>(f),n),s,r,t>): r == n by proof { @assumption() }

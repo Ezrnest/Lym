@@ -1,0 +1,13 @@
+package factorycapture
+
+import lym.core.*
+import openprovider.*
+
+universe p
+
+// The same creation site and signature cannot justify registering a different capture.
+private theorem changedCapture<T: Type p>(cell: LowRef<Nat>, other: LowRef<Nat>, create: Create<T>,
+    finish: Callback -> T, Good: T -> Prop, original: Good(makeCallback<T>(cell,4,create,finish))):
+    Good(makeCallback<T>(other,4,create,finish)) by proof {
+    @exact(original)
+}

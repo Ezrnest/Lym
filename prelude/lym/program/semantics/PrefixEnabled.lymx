@@ -1,0 +1,67 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.linkedBodies
+import lym.program.linking.*
+
+universe h,w
+
+public theorem safePrefixesEnabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,first: Cursor<S,E,St,A>,permit: Cursor<S,E,St,A> -> Prop>(
+    safe: PrefixSafe<S,K,spec,E,St,m,A,first,permit>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,first,{ c: Cursor<S,E,St,A> -> cursorEnabled(m,c) }> by proof {
+    @intro(c) @intro(path) @destruct(safe(c,path),And(ready,allowed)) @exact(enabledByProgress(ready))
+}
+
+// In a deterministic machine a checked completion witnesses the successors of
+// every reachable proper prefix. No totality assumption about other programs.
+public theorem completedPrefixesEnabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,outcome: Exit<E,A>,after: St>(
+    unique: atomicUnique(m),run: Runs<S,K,spec,E,St,m,A,p,initial,outcome,after>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,start(p,initial),{ c: Cursor<S,E,St,A> -> cursorEnabled(m,c) }> by proof {
+    @intro(at) @intro(reached)
+    @exact({
+        val facts = completedPrefixFacts(m = m,post = { _,_ -> True },unique = unique,run = run,holds = True.intro)
+        enabledByProgress(facts(at,reached).left)
+    })
+}
+
+// The installation count, registry, machine, and initial heap are those of
+// the checked linked entry, including executions entered with a nonempty table.
+public type EntryEnabledPrefixes(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>) =
+    EntryEvery<S,E,A,entry,{ c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> ->
+        cursorInput(tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,c) },entryCursor(entry,before)>
+
+public theorem entryInputsFromEnabled<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>>(
+    enabled: EntryEvery<S,E,A,entry,{ c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> ->
+        cursorEnabled(entryMachine<S,E>(entry.table),c) },entryCursor(entry,before)>):
+    EntryEnabledPrefixes<S,E,A,entry,before> by proof {
+    @intro(at) @intro(path)
+    @exact(liveInputFromEnabled<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,tableSite<S,E>(entry.table),
+        linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>,A>(at)(enabled(at,path)))
+}
+
+public theorem completedEntryEnabled<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,outcome: Exit<E,A>,after: EntryState.{h}<S,E,entry.table>>(
+    run: EntryRuns.{h}<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,outcome,after>):
+    EntryEnabledPrefixes<S,E,A,entry,before> by proof {
+    @exact(entryInputsFromEnabled<S,E,A,entry,before>(completedPrefixesEnabled(
+        liveAtomicUnique<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E>(tableSite<S,E>(entry.table),
+            linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>),run)))
+}
+
+public theorem progressAtEntryPrefix<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat,at: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>>(
+    enabled: EntryEnabledPrefixes<S,E,A,entry,before>,path: EntryPrefix<S,E,A,entry,before,n,at>):
+    Progress<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),
+        A,at> by proof {
+    @exact(liveCursorProgress<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,tableSite<S,E>(entry.table),
+        linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>,A>(at)(
+            enabled(at,Exists<Nat,{ steps: Nat -> EntryPrefix<S,E,A,entry,before,steps,at> }>(n,path))))
+}

@@ -1,0 +1,170 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.projectionLens
+import lym.program.places.rawProjection
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.sourceClassView
+import lym.program.heap.storeLensPreserves
+import lym.logic.And
+import lym.logic.Exists
+
+universe h,w
+
+public ghost fun <S: Type,E: Type,W: Type h,P: Type h> inspectValue(r: Ref<S,W>,path: Projection<W,P>): Computation<S,E,P> #transparent =
+    Computation.perform.{h}<S,E,P,P>(HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),{ v: P -> Computation.done.{h}<S,E,P>(v) })
+
+public ghost fun <S: Type,E: Type,W: Type h,P: Type h> updateThenInspect(
+    r: Ref<S,W>,path: Projection<W,P>,value: P): Computation<S,E,P> #transparent =
+    Computation.perform.{h}<S,E,Unit,P>(HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),{ _: Unit -> inspectValue.{h}<S,E,W,P>(r,path) })
+
+// Both transitions belong to the supplied interpretation and share the actual intermediate state.
+public theorem projectedReplies<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,W: Type h,P: Type h>(r: Ref<S,W>,path: Projection<W,P>,value: P,before: St,middle: St,reply: P,after: St,
+    written: Machine.atomic<S,K,spec,E,St>(m)(Unit,HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),before,Unit.unit,middle),
+    read: Machine.atomic<S,K,spec,E,St>(m)(P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),middle,reply,after)):
+    Returns<S,K,spec,E,St,m,P,updateThenInspect.{h}<S,E,W,P>(r,path,value),before,reply,after> by proof {
+    @exact(Runs.perform.{h,w}<S,K,spec,E,St,m,Unit,P>(HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),{ _ -> inspectValue.{h}<S,E,W,P>(r,path) },
+        before,Unit.unit,middle,Exit.ok<E,P>(reply),after,written,
+        Runs.perform.{h,w}<S,K,spec,E,St,m,P,P>(HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),{ v -> Computation.done.{h}<S,E,P>(v) },
+            middle,reply,after,Exit.ok<E,P>(reply),after,read,Runs.done.{h,w}<S,K,spec,E,St,m,P>(reply,after))))
+}
+
+private theorem observedPartStep<S: Type,W: Type h,P: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    path: Projection<W,P>,pos: RefAt<S,W,b.world,r>,value: P,observed: readPart.{h}<S,W,P,b,r>(path,pos) == value):
+    HeapStep<S,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),b,value,b> by proof {
+    @exact({
+        val op = HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path))
+        transport({ answer: P -> HeapStep<S,P,op,b,answer,b> },readPart.{h}<S,W,P,b,r>(path,pos),value,
+            observed,HeapStep.inspect.{h}<S,W,P>(b,r,path,pos))
+    })
+}
+
+private theorem readWrittenStep<S: Type,W: Type h,P: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    path: Projection<W,P>,pos: RefAt<S,W,b.world,r>,value: P):
+    HeapStep<S,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),putPart.{h}<S,W,P,b,r>(path,pos,value),value,
+        putPart.{h}<S,W,P,b,r>(path,pos,value)> by proof {
+    @exact(observedPartStep<S,W,P,putPart.{h}<S,W,P,b,r>(path,pos,value),r>(path,pos,value,readUpdatedPart<S,W,P,b,r>(path,pos,value)))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,W: Type h,P: Type h,Q: Type h>
+    updatedReads(table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,pos: RefAt<S,W,b.world,r>,
+        writer: Projection<W,P>,value: P,reader: Projection<W,Q>,saved: Q): Prop #transparent = {
+    val before = LiveState<S,K,spec>(table,b)
+    val after = LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(writer,pos,value))
+    return And<LiveStep<S,K,spec,sites,allowed,Unit,HeapOp.update.{h}<S,W,P>(r,rawProjection(writer),value),before,Unit.unit,after>,
+        And<LiveStep<S,K,spec,sites,allowed,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(writer)),after,value,after>,
+            LiveStep<S,K,spec,sites,allowed,Q,HeapOp.inspect.{h}<S,W,Q>(r,rawProjection(reader)),after,saved,after>>>
+}
+
+public theorem liveUpdateReads<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,W: Type h,P: Type h,Q: Type h>(
+    table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,pos: RefAt<S,W,b.world,r>,
+    writer: Projection<W,P>,value: P,reader: Projection<W,Q>,saved: Q,wasRead: readPart<S,W,Q,b,r>(reader,pos) == saved,
+    apart: storeLensPreserves(projectionLens(reader),projectionLens(writer))):
+    updatedReads<S,K,spec,sites,allowed,W,P,Q>(table,b,r,pos,writer,value,reader,saved) by proof {
+    @exact({
+        val after = putPart.{h}<S,W,P,b,r>(writer,pos,value)
+        val preserved = eqTrans(readPart<S,W,Q,after,r>(reader,pos),readPart<S,W,Q,b,r>(reader,pos),saved,
+            readSeparatePart<S,W,Q,P,b,r>(reader,writer,pos,value,apart),wasRead)
+        val write = LiveStep.heap.{h}<S,K,spec,sites,allowed,Unit>(HeapOp.update.{h}<S,W,P>(r,rawProjection(writer),value),table,b,Unit.unit,after,
+            HeapStep.update.{h}<S,W,P>(b,r,writer,pos,value))
+        val readWritten = LiveStep.heap.{h}<S,K,spec,sites,allowed,P>(HeapOp.inspect.{h}<S,W,P>(r,rawProjection(writer)),table,after,value,after,
+            readWrittenStep<S,W,P,b,r>(writer,pos,value))
+        val readSaved = LiveStep.heap.{h}<S,K,spec,sites,allowed,Q>(HeapOp.inspect.{h}<S,W,Q>(r,rawProjection(reader)),table,after,saved,after,
+            observedPartStep<S,W,Q,after,r>(reader,pos,saved,preserved))
+        And(write,And(readWritten,readSaved))
+    })
+}
+
+public theorem liveProjectedReadBack<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,W: Type h,P: Type h>(
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ A: Type h -> Computation<S,E,A> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,path: Projection<W,P>,pos: RefAt<S,W,b.world,r>,value: P):
+    Returns<S,K,spec,E,LiveState<S,K,spec>,liveMachine.{h}<S,K,spec,E>(sites,code,allowed),P,updateThenInspect.{h}<S,E,W,P>(r,path,value),
+        LiveState<S,K,spec>(table,b),value,LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(path,pos,value))> by proof {
+    @exact({
+        val after = putPart.{h}<S,W,P,b,r>(path,pos,value)
+        val write = HeapStep.update.{h}<S,W,P>(b,r,path,pos,value)
+        val op = HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path))
+        projectedReplies.{h,h + 1}<S,K,spec,E,LiveState<S,K,spec>,liveMachine.{h}<S,K,spec,E>(sites,code,allowed),W,P>(
+            r,path,value,LiveState<S,K,spec>(table,b),LiveState<S,K,spec>(table,after),value,LiveState<S,K,spec>(table,after),
+            LiveStep.heap.{h}<S,K,spec,sites,allowed,Unit>(HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),table,b,Unit.unit,after,write),
+            LiveStep.heap.{h}<S,K,spec,sites,allowed,P>(op,table,after,value,after,readWrittenStep<S,W,P,b,r>(path,pos,value)))
+    })
+}
+
+public theorem liveProjectedContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,W: Type h,P: Type h>(
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ A: Type h -> Computation<S,E,A> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,path: Projection<W,P>,pos: RefAt<S,W,b.world,r>,value: P,
+    policy: RequestPolicy.{h,h + 1}<S,LiveState<S,K,spec>>,post: Exit<E,P> -> LiveState<S,K,spec> -> Prop,
+    canWrite: policy(Unit,HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),LiveState<S,K,spec>(table,b)),
+    canRead: policy(P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(path,pos,value))),
+    holds: post(Exit.ok<E,P>(value),LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(path,pos,value)))):
+    RequestWlp<S,K,spec,E,LiveState<S,K,spec>,liveMachine.{h}<S,K,spec,E>(sites,code,allowed),P,policy,post,
+        updateThenInspect.{h}<S,E,W,P>(r,path,value),LiveState<S,K,spec>(table,b)> by proof {
+    @exact({
+        val m = liveMachine.{h}<S,K,spec,E>(sites,code,allowed)
+        val unique = liveAtomicUnique<S,K,spec,E>(sites,code,allowed)
+        val after = putPart.{h}<S,W,P,b,r>(path,pos,value)
+        val end = LiveState<S,K,spec>(table,after)
+        val inspect = HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path))
+        val update = HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value)
+        val didRead = LiveStep.heap.{h}<S,K,spec,sites,allowed,P>(inspect,table,after,value,after,readWrittenStep<S,W,P,b,r>(path,pos,value))
+        val didWrite = LiveStep.heap.{h}<S,K,spec,sites,allowed,Unit>(update,table,b,Unit.unit,after,HeapStep.update.{h}<S,W,P>(b,r,path,pos,value))
+        val checkedRead = performWlp.{h,h + 1}<S,K,spec,E,LiveState<S,K,spec>,m,P,P,policy,post>(
+            inspect,{ v: P -> Computation.done.{h}<S,E,P>(v) },end,value,end,didRead,unique,canRead,
+            doneWlp.{h,h + 1}<S,K,spec,E,LiveState<S,K,spec>,m,P,policy,post>(value,end,unique,holds))
+        performWlp.{h,h + 1}<S,K,spec,E,LiveState<S,K,spec>,m,P,Unit,policy,post>(
+            update,{ _: Unit -> inspectValue.{h}<S,E,W,P>(r,path) },LiveState<S,K,spec>(table,b),Unit.unit,end,didWrite,unique,canWrite,checkedRead)
+    })
+}
+
+public ghost fun <S: Type,T: Type h> writtenField(op: HeapOp<S,T>,heap: Heap.{h}<S>): Prop #transparent = when (op) {
+    case HeapOp.update(W,P,r,path,v) => Exists<RefAt<S,W,heap.world,r>,{ pos: RefAt<S,W,heap.world,r> -> path.read(readRef(pos,heap.cells)) == v }>
+    case HeapOp.writeField(P,receiver,key,value) => nominalFieldHolds(heap,receiver,nominalFieldView<P>(key),key,value)
+    case _ => True
+}
+
+private theorem heapWroteField<S: Type,T: Type h,op: HeapOp<S,T>,before: Heap.{h}<S>,reply: T,after: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,before,reply,after>): writtenField(op,after) by proof {
+    when (step) {
+        case HeapStep.update(W,P,b,r,path,pos,value) => @exact(partHoldsAt<S,W,P,r,path,value,putPart<S,W,P,b,r>(path,pos,value)>(pos,
+            readUpdatedPart<S,W,P,b,r>(path,pos,value)))
+        case HeapStep.writeField(P,b,receiver,key,at,value) => @exact(
+            nominalFieldHoldsAt(nominalFieldAfterWrite(at,value,at),value,readWrittenNominalField(at,value)))
+        case _ => @exact(True.intro)
+    }
+}
+
+public theorem nominalWriteRead<S: Type,P: Type h,receiver: Nat,key: ObjectFieldKey>(
+    before: Heap.{h}<S>,written: Heap.{h}<S>,after: Heap.{h}<S>,value: P,writeReply: Unit,reply: P,
+    write: HeapStep.{h}<S,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),before,writeReply,written>,
+    read: HeapStep.{h}<S,P,HeapOp.readField.{h}<S,P>(receiver,key),written,reply,after>):
+    And<reply == value,after == written> by proof {
+    @exact(knownNominalFieldRead<S,P,written,receiver,key>(value,reply,after,
+        heapWroteField.{h}<S,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),before,writeReply,written>(write),read))
+}
+
+public theorem liveWroteField<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,
+    before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>): writtenField(op,after.heap) by proof {
+    when (step) {
+        case LiveStep.heap(Y,req,reg,b,r,end,actual) => @exact(heapWroteField<S,Y,req,b,r,end>(actual))
+        case LiveStep.installGroup(group,initial,checked,captures) => @exact(True.intro)
+        case LiveStep.create(site,key,env,initial,resolved,valid) => @exact(True.intro)
+    }
+}

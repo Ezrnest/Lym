@@ -1,0 +1,61 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+public inductive class SpliceEffects<F: Type,B: Type,D: Type,f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,u: Heap.{0}<Unit>,end: Heap.{0}<Unit>,
+    x: Nat,y: Nat,z: Nat,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>>(
+    allocation: AllocationEffect<b,a,z,desc,obj>,
+    forward: FieldWrite<F,a,u,x,f.forward,f.next(z)>,
+    backward: FieldWrite<B,u,end,y,f.backward,f.prev(z)>
+): Prop
+
+public theorem spliceEffects<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,
+    u: Heap.{0}<Unit>,end: Heap.{0}<Unit>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,
+    desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,z: Ref<Unit,ObjectValue<desc>>,
+    old: Ring(Nat,cell(f,b),x,y,rest),layouts: nativeHeapLayouts(b),native: SeparatedObjectFieldLayout<desc>,
+    allocate: HeapStep<Unit,Ref<Unit,ObjectValue<desc>>,HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),obj),b,z,a>,
+    forward: HeapStep<Unit,Unit,HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(z.id)),a,unit,u>,
+    backward: HeapStep<Unit,Unit,HeapOp.writeField<Unit,B>(y.id,f.backward,f.prev(z.id)),u,unit,end>):
+    SpliceEffects<F,B,D,f,b,a,u,end,x.id,y.id,z.id,desc,obj> by proof {
+    @exact({
+        val rows = selectedRows<Nat>(cell<F,B,D>(f,b),x,y,rest,old)
+        val fresh = allocationEffect(b,a,desc,obj,z,allocate)
+        val xNext = fresh.frame(F,x.id,f.forward,f.next(y.id),rows.left.forward)
+        val yPrev = fresh.frame(B,y.id,f.backward,f.prev(x.id),rows.right.backward)
+        val aLayout = heapStepLayouts(allocate)(native,layouts)
+        val fw = writeAfterHeld<F>(a,u,x.id,f.forward,f.next(y.id),f.next(z.id),xNext,aLayout,forward)
+        val xy = neighborsDiffer<Nat>(cell<F,B,D>(f,b),x,y,rest,old)
+        val yKept = fw.other(B,y.id,f.backward,{ same -> xy(eqSym(y.id,x.id,same)) },f.prev(x.id),yPrev)
+        val bw = writeAfterHeld<B>(u,end,y.id,f.backward,f.prev(x.id),f.prev(z.id),yKept,heapStepLayouts(forward)(True.intro,aLayout),backward)
+        SpliceEffects<F,B,D,f,b,a,u,end,x.id,y.id,z.id,desc,obj>(fresh,fw,bw)
+    })
+}
+
+// The four events of an insertion and their intermediate heaps. Even the
+// successor packet comes from the actual read at x, for an arbitrary old heap.
+public theorem insertionSteps<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,r: Heap.{0}<Unit>,
+    a: Heap.{0}<Unit>,u: Heap.{0}<Unit>,end: Heap.{0}<Unit>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,value: Nat,
+    desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,z: Ref<Unit,ObjectValue<desc>>,answer: F,
+    old: Ring(Nat,cell(f,b),x,y,rest),layouts: nativeHeapLayouts(b),native: SeparatedObjectFieldLayout<desc>,
+    init: InitialLinks<F,B,D,f,desc,obj,x.id,y.id,value>,
+    read: HeapStep<Unit,F,HeapOp.readField<Unit,F>(x.id,f.forward),b,answer,r>,
+    allocate: HeapStep<Unit,Ref<Unit,ObjectValue<desc>>,HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),obj),r,z,a>,
+    forward: HeapStep<Unit,Unit,HeapOp.writeField<Unit,F>(x.id,f.forward,f.next(z.id)),a,unit,u>,
+    backward: HeapStep<Unit,Unit,HeapOp.writeField<Unit,B>(y.id,f.backward,f.prev(z.id)),u,unit,end>):
+    And<answer == f.next(y.id),Ring(Nat,cell(f,end),x,Row<Nat>(z.id,value),List.cons<Row<Nat>>(y,rest))> by proof {
+    @exact({
+        val rows = selectedRows<Nat>(cell<F,B,D>(f,b),x,y,rest,old)
+        val seen = knownNominalFieldRead<Unit,F,b,x.id,f.forward>(f.next(y.id),answer,r,rows.left.forward,read)
+        val unchanged = eqSym(r,b,seen.right)
+        val ring = transport({ h: Heap.{0}<Unit> -> Ring(Nat,cell<F,B,D>(f,h),x,y,rest) },b,r,unchanged,old)
+        val rLayout = transport({ h: Heap.{0}<Unit> -> nativeHeapLayouts(h) },b,r,unchanged,layouts)
+        val effects = spliceEffects<F,B,D>(f,r,a,u,end,x,y,rest,desc,obj,z,ring,rLayout,native,allocate,forward,backward)
+        And(seen.left,spliceRing<F,B,D>(f,r,a,u,end,x,y,rest,Row<Nat>(z.id,value),desc,obj,ring,effects.allocation,init,effects.forward,effects.backward))
+    })
+}

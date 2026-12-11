@@ -1,0 +1,69 @@
+package cycle
+
+import lym.program.computation.plainAllocation
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.math.nat.plus
+import lym.program.heap.Store
+import lym.program.heap.extendLocation
+
+// The initial registry holds just the closed fallback. No generator exists yet.
+public ghost fun emptyHeap(): Heap.{0}<Unit> #transparent =
+    Heap.{0}<Unit>(blank(),emptyAllocationOrigins.{0}(),Store.empty<Type,{ T: Type -> T }>)
+
+private fun allocateSlot(count: Ref<Unit,Nat>,spare: Ref<Unit,Nat>): Action<Generator> #transparent =
+    Program.perform<Unit,Nat,Ref<Unit,Callback>,Generator>(plainAllocation<Unit,Callback>(callback(0)),
+        { slot -> Program.done<Unit,Nat,Generator>(Generator(count,slot,spare)) })
+
+private fun allocateSpare(count: Ref<Unit,Nat>,value: Nat): Action<Generator> #transparent =
+    Program.perform<Unit,Nat,Ref<Unit,Nat>,Generator>(plainAllocation<Unit,Nat>(value),
+        { spare -> allocateSlot(count,spare) })
+
+public fun create(count: Nat,spare: Nat): Action<Generator> #transparent =
+    Program.perform<Unit,Nat,Ref<Unit,Nat>,Generator>(plainAllocation<Unit,Nat>(count),
+        { r -> allocateSpare(r,spare) })
+
+private theorem allocated<T: Type>(before: Heap.{0}<Unit>, value: T, next: Ref<Unit,T> -> Action<Generator>,
+    after: Heap.{0}<Unit>, rest: InTable<initialTable(),Generator,next(newestRef<Unit,T>(before.world)),
+        allocateCell(before,value),generator(),after>):
+    InTable<initialTable(),Generator,Program.perform<Unit,Nat,Ref<Unit,T>,Generator>(plainAllocation<Unit,T>(value),next),
+        before,generator(),after> by proof {
+    @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(initialTable()),Ref<Unit,T>,Generator>(
+        plainAllocation<Unit,T>(value),next,before,newestRef<Unit,T>(before.world),allocateCell(before,value),
+        Exit.ok<Nat,Generator>(generator()),after,plainAllocationStep<Unit,T>(before,value),rest))
+}
+
+public theorem created(count: Nat,spare: Nat):
+    InTable<initialTable(),Generator,create(count,spare),emptyHeap(),generator(),heap(count,spare,callback(0))> by proof {
+    @exact(allocated<Nat>(emptyHeap(),count,{ r -> allocateSpare(r,spare) },heap(count,spare,callback(0)),
+        allocated<Nat>(allocateCell(emptyHeap(),count),spare,{ r -> allocateSlot(generator().count,r) },heap(count,spare,callback(0)),
+            allocated<Callback>(allocateCell(allocateCell(emptyHeap(),count),spare),callback(0),
+                { r -> Program.done<Unit,Nat,Generator>(Generator(generator().count,r,generator().spare)) },
+                heap(count,spare,callback(0)),
+                Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(initialTable()),Generator>(
+                    generator(),heap(count,spare,callback(0)))))))
+}
+
+// The captured object must really have these three fields. Its currently installed
+// function must be registered with the same native dependent result.
+public inductive class LiveGenerator<reg: Table,h: Heap.{0}<Unit>,g: Generator>(
+    count: RefAt<Unit,Nat,h.world,g.count>, spare: RefAt<Unit,Nat,h.world,g.spare>,
+    slot: RefAt<Unit,Callback,h.world,g.slot>,
+    selected: ValidFn<Unit,Bool,definition,reg,Nat,{ n: Nat -> Word<n> },readRef(slot,h.cells)>
+): Type 1
+
+public ghost fun <reg: Table,f: Callback> live(count: Nat,spare: Nat,
+    selected: ValidFn<Unit,Bool,definition,reg,Nat,{ n: Nat -> Word<n> },f>):
+    LiveGenerator<reg,heap(count,spare,f),generator()> #transparent =
+    LiveGenerator<reg,heap(count,spare,f),generator()>(counterAt(),
+        RefAt<Unit,Nat,layout(),generator().spare>(extendLocation(newestPosition<Unit,Nat>(addedWorld<Unit,Nat>(blank())).location,Callback)),
+        slotAt(),selected)
+
+public theorem registrationKeepsSaved(old: Table,h: Heap.{0}<Unit>,g: Generator,fields: LiveGenerator<old,h,g>):
+    ValidFn<Unit,Bool,definition,extendRegistry(old,captures(g)),Nat,{ k: Nat -> Word<k> },
+        readRef(fields.slot,h.cells)> by proof {
+    @exact(weakenFn(old,readRef(fields.slot,h.cells),fields.selected,captures(g)))
+}

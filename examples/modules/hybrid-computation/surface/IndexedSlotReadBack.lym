@@ -1,0 +1,21 @@
+package indexedreadback
+import lym.core.*
+import lym.collections.array.*
+
+public type Setter = fun(i: Index<3>): Nat #nothrow
+
+public fun make(arr: MutableArray<Nat,3>, value: Nat): Setter #nothrow = { i: Index<3> ->
+    arr.setIndexed(i,value)
+    arr.getIndexed(i)
+}
+
+public fun compare(i: Index<3>, j: Index<3>): Pair<Nat,Nat> #nothrow {
+    val arr = makeMutableArray<Nat>(3,11)
+    val put = make(arr,29)
+    val reply = put(i)
+    val observed = arr.getIndexed(j)
+    return Pair(reply,observed)
+}
+
+public fun neighbors(): Pair<Nat,Nat> #nothrow = compare(Index(1,True.intro),Index(2,True.intro))
+public fun same(): Pair<Nat,Nat> #nothrow = compare(Index(1,True.intro),Index(1,True.intro))

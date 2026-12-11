@@ -1,0 +1,5 @@
+package lym.core
+
+public inductive class Unit: Type {
+    case unit: Unit
+}

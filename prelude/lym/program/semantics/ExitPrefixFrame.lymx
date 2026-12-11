@@ -1,0 +1,109 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.*
+
+universe h,w
+
+// Compose checked segments on the caller's actual stack. The final stack suffix
+// is supplied independently, at the exact exit and state of the segment.
+public type ExitPrefixFrame(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,p: Computation<S,E,X>,s: St,outcome: Exit<E,X>,t: St,H: St -> Prop) =
+    (A: Type h) -> (stack: Stack<S,E,A,X>) ->
+    AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,X>(outcome,stack,t),
+        { c: Cursor<S,E,St,A> -> H(cursorState(c)) }> ->
+    AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(p,stack,s),
+        { c: Cursor<S,E,St,A> -> H(cursorState(c)) }>
+
+public theorem donePrefixFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,H: St -> Prop,v: X,s: St>(unique: atomicUnique(m),now: H(s)):
+    ExitPrefixFrame<S,K,spec,E,St,m,X,Computation.done<S,E,X>(v),s,Exit.ok<E,X>(v),s,H> by proof {
+    @intro(A) @intro(stack) @intro(later)
+    @exact({
+        val edge = Step.done(m = m,A = A,value = v,stack = stack,state = s)
+        beforeCheckedStep(m = m,P = { c: Cursor<S,E,St,A> -> H(cursorState(c)) },
+            unique = unique,edge = edge,now = now,later = later)
+    })
+}
+
+public theorem performPrefixFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,X: Type h,H: St -> Prop,request: HeapOp<S,T>,next: T -> Computation<S,E,X>,s: St,reply: T,t: St,outcome: Exit<E,X>,end: St>(
+    unique: atomicUnique(m),now: H(s),atomic: m.atomic(T,request,s,reply,t),
+    later: ExitPrefixFrame<S,K,spec,E,St,m,X,next(reply),t,outcome,end,H>):
+    ExitPrefixFrame<S,K,spec,E,St,m,X,Computation.perform<S,E,T,X>(request,next),s,outcome,end,H> by proof {
+    @intro(A) @intro(stack) @intro(tail)
+    @exact({
+        val edge = Step.perform(m = m,A = A,op = request,next = next,stack = stack,state = s,reply = reply,middle = t,atomic = atomic)
+        beforeCheckedStep(m = m,unique = unique,edge = edge,now = now,later = later(A,stack,tail))
+    })
+}
+
+public theorem invokePrefixFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,B: T -> Type h,H: St -> Prop,f: Fn<S,T,B>,x: T,s: St,outcome: Exit<E,B(x)>,end: St>(
+    unique: atomicUnique(m),now: H(s),valid: ValidFn<S,K,spec,m.registry(s),T,B,f>,
+    later: ExitPrefixFrame<S,K,spec,E,St,m,B(x),resolveBody(m.registry(s),f,m.bodies,valid,x),s,outcome,end,H>):
+    ExitPrefixFrame<S,K,spec,E,St,m,B(x),Computation.invoke<S,E,T,B>(f,x),s,outcome,end,H> by proof {
+    @intro(A) @intro(stack) @intro(tail)
+    @exact({
+        val edge = Step.invoke(m = m,A = A,f = f,arg = x,stack = stack,state = s,valid = valid)
+        beforeCheckedStep(m = m,unique = unique,edge = edge,now = now,later = later(A,stack,tail))
+    })
+}
+
+public theorem bindPrefixFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,X: Type h,H: St -> Prop,p: Computation<S,E,T>,next: T -> Computation<S,E,X>,s: St,reply: T,t: St,outcome: Exit<E,X>,end: St>(
+    unique: atomicUnique(m),initial: H(s),middle: H(t),first: ExitPrefixFrame<S,K,spec,E,St,m,T,p,s,Exit.ok<E,T>(reply),t,H>,
+    later: ExitPrefixFrame<S,K,spec,E,St,m,X,next(reply),t,outcome,end,H>):
+    ExitPrefixFrame<S,K,spec,E,St,m,X,Computation.bind<S,E,T,X>(p,next),s,outcome,end,H> by proof {
+    @intro(A) @intro(stack) @intro(tail)
+    @exact({
+        val nested = Stack.bind<S,E,A,T,X>(next,stack)
+        val resume = Step.resume(m = m,A = A,value = reply,next = next,stack = stack,state = t)
+        val suffix = beforeCheckedStep(m = m,unique = unique,edge = resume,now = middle,later = later(A,stack,tail))
+        val bind = Step.bind(m = m,A = A,first = p,next = next,stack = stack,state = s)
+        beforeCheckedStep(m = m,P = { c: Cursor<S,E,St,A> -> H(cursorState(c)) },
+            unique = unique,edge = bind,now = initial,later = first(A,nested,suffix))
+    })
+}
+
+public theorem mapReturnedPrefixFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,H: St -> Prop,p: Computation<S,E,X>,next: X -> Computation<S,E,A>,before: St,v: X,after: St,out: A>(
+    unique: atomicUnique(m),initial: H(before),middle: H(after),run: Returns<S,K,spec,E,St,m,X,p,before,v,after>,
+    frame: ExitPrefixFrame<S,K,spec,E,St,m,X,p,before,Exit.ok<E,X>(v),after,H>,pure: next(v) == Computation.done<S,E,A>(out)):
+    And<Returns<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(p,next),before,out,after>,
+        ExitPrefixFrame<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(p,next),before,Exit.ok<E,A>(out),after,H>> by proof {
+    @exact({
+        val done = Computation.done<S,E,A>(out)
+        val same = eqSym(next(v),done,pure)
+        val tail = transport({ a: Computation<S,E,A> -> ExitPrefixFrame<S,K,spec,E,St,m,A,a,after,Exit.ok<E,A>(out),after,H> },
+            done,next(v),same,donePrefixFrame(m = m,H = H,v = out,s = after,unique = unique,now = middle))
+        val rest = transport({ a: Computation<S,E,A> -> Returns<S,K,spec,E,St,m,A,a,after,out,after> },
+            done,next(v),same,Runs.done<S,K,spec,E,St,m,A>(out,after))
+        val returned = Runs.bindOk<S,K,spec,E,St,m,X,A>(p,next,before,v,after,Exit.ok<E,A>(out),after,run,rest)
+        val framed = bindPrefixFrame(m = m,H = H,p = p,next = next,s = before,reply = v,t = after,outcome = Exit.ok<E,A>(out),
+            end = after,unique = unique,initial = initial,middle = middle,first = frame,later = tail)
+        And(returned,framed)
+    })
+}
+
+private theorem callerState<S: Type,E: Type,St: Type w,A: Type h,R: Type h>(
+    c: Cursor<S,E,St,A>, stack: Stack<S,E,R,A>, H: St -> Prop):
+    H(cursorState(c)) -> H(cursorState(inCaller(c,stack))) by proof {
+    when (c) {
+        case Cursor.active(X,p,k,s) => { @intro(holds) @exact(holds) }
+        case Cursor.yielded(X,outcome,k,s) => { @intro(holds) @exact(holds) }
+    }
+}
+
+public theorem framedCompletedRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,p: Computation<S,E,X>,s: St,outcome: Exit<E,X>,t: St,H: St -> Prop>(
+    unique: atomicUnique(m),run: Runs<S,K,spec,E,St,m,X,p,s,outcome,t>,
+    facts: AtEveryPrefix<S,K,spec,E,St,m,X,start(p,s),{ at: Cursor<S,E,St,X> -> H(cursorState(at)) }>):
+    ExitPrefixFrame<S,K,spec,E,St,m,X,p,s,outcome,t,H> by proof {
+    @intro(A) @intro(stack) @intro(tail)
+    @exact(reuseCompletedPrefix(m = m,p = p,before = s,outcome = outcome,after = t,
+        P = { at: Cursor<S,E,St,A> -> H(cursorState(at)) },caller = stack,unique = unique,run = run,
+        local = { at,reached -> callerState(at,stack,H)(facts(at,reached)) },suffix = tail))
+}

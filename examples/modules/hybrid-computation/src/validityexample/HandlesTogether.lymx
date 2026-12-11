@@ -1,0 +1,58 @@
+package validityexample
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type,X: Type,B: X -> Type>
+    pairModel(): ValueValidity.{0,1,0}<LiveState<S,K,spec>,LiveGrowth<S,K,spec>,Pair<Ref<S,T>,Fn<S,X,B>>> #transparent =
+    pairValidity(liveReferenceValidity<S,K,spec,T>(),liveFunctionValidity<S,K,spec,X,B>())
+
+// The entry and prefix can come from ordinary source. The proof uses the
+// address and actual callback instance already present in the input pair.
+public theorem pairSurvivesEntry<S: Type,E: Type,A: Type,entry: LinkedComputation.{0}<S,E,A>,
+    before: EntryState.{0}<S,E,entry.table>,n: Nat,after: Cursor<S,E,EntryState.{0}<S,E,entry.table>,A>,
+    T: Type,X: Type,B: X -> Type>(r: Ref<S,T>,f: Fn<S,X,B>,at: RefAt<S,T,before.heap.world,r>,
+    selected: ValidFn<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,X,B,f>,
+    path: EntryPrefix<S,E,A,entry,before,n,after>):
+    pairModel<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),T,X,B>().admissible(cursorState(after),(r,f)) by proof {
+    @exact(entryKeepsValidValue<S,E,A,entry,before,n,after,Pair<Ref<S,T>,Fn<S,X,B>>>(
+        pairModel<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),T,X,B>(),(r,f),
+        And(Exists(at,True.intro),selected),path))
+}
+
+// Typed allocation and registration give evidence for both new identities.
+// A subsequent actual execution may add to either world while preserving them.
+public theorem allocatedPairSurvives<S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type>(
+    start: LiveState<S,K,spec>,value: T,row: ClosureEntry<K,spec>,after: LiveState<S,K,spec>,
+    growth: LiveGrowth<S,K,spec,LiveState<S,K,spec>(extendRegistry(start.table,row),allocateCell(start.heap,value)),after>):
+    pairModel<S,K,spec,T,entrySignature(row).Arg,entrySignature(row).Ret>().admissible(
+        after,(newestRef<S,T>(start.heap.world),freshFn(start.table,row))) by proof {
+    @exact(pairModel<S,K,spec,T,entrySignature(row).Arg,entrySignature(row).Ret>().weaken(
+        LiveState<S,K,spec>(extendRegistry(start.table,row),allocateCell(start.heap,value)),
+        after,growth,(newestRef<S,T>(start.heap.world),freshFn(start.table,row)),
+        And(Exists(newestPosition<S,T>(start.heap.world),True.intro),registerFn(start.table,row))))
+}
+
+public inductive class Worklist<S: Type,T: Type,X: Type,B: X -> Type>(
+    target: Ref<S,T>,pending: List<Fn<S,X,B>>)
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type,X: Type,B: X -> Type>
+    worklistModel(): ValueValidity.{0,1,0}<LiveState<S,K,spec>,LiveGrowth<S,K,spec>,Worklist<S,T,X,B>> #transparent =
+    projectedValidity({ work: Worklist<S,T,X,B> -> Pair<Ref<S,T>,List<Fn<S,X,B>>>(work.target,work.pending) },
+        pairValidity(liveReferenceValidity<S,K,spec,T>(),listValidity(liveFunctionValidity<S,K,spec,X,B>())))
+
+// Every queued closure remains valid at its own dependent signature.
+public theorem worklistSurvivesEntry<S: Type,E: Type,A: Type,entry: LinkedComputation.{0}<S,E,A>,
+    before: EntryState.{0}<S,E,entry.table>,n: Nat,after: Cursor<S,E,EntryState.{0}<S,E,entry.table>,A>,
+    T: Type,X: Type,B: X -> Type>(work: Worklist<S,T,X,B>,
+    initial: worklistModel<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),T,X,B>().admissible(before,work),
+    path: EntryPrefix<S,E,A,entry,before,n,after>):
+    worklistModel<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),T,X,B>().admissible(cursorState(after),work) by proof {
+    @exact(entryKeepsValidValue<S,E,A,entry,before,n,after,Worklist<S,T,X,B>>(
+        worklistModel<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),T,X,B>(),work,initial,path))
+}

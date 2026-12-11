@@ -1,0 +1,17 @@
+package rolledback
+
+import lym.program.semantics.*
+
+universe w
+
+// Raises pass the actual post-state to the handler, including all preceding writes.
+public theorem rolledBackHandler<S: Type, K: Type, spec: K -> CodeSpec.{0}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type>(p: Program<S,E,A>, handler: E -> Program<S,E,A>, initial: St,
+    error: E, thrown: St, value: A, finalState: St,
+    left: Throws<S,K,spec,E,St,m,A,p,initial,error,thrown>,
+    right: Returns<S,K,spec,E,St,m,A,handler(error),initial,value,finalState>):
+    Returns<S,K,spec,E,St,m,A,Program.handle<S,E,A>(p,handler),initial,value,finalState>
+by proof {
+    @exact(Runs.handleFailed<S,K,spec,E,St,m,A>(p,handler,initial,error,thrown,Exit.ok<E,A>(value),
+        finalState,left,right))
+}

@@ -1,0 +1,40 @@
+package twoentries
+import lym.core.*
+
+public class Cell(var value: Nat)
+public type Echo = fun(n: Nat): Nat #nothrow #ensures { result == n }
+
+public fun make(cell: Cell): Echo #nothrow = { n: Nat ->
+    cell.value = n
+    n
+}
+
+public fun both(f: Echo, g: Echo, n: Nat): Nat #nothrow {
+    val first = f(n)
+    check { first == n } by proof { @assumption() }
+    val following = Nat.Succ(first)
+    val second = g(following)
+    check { second == following } by proof { @assumption() }
+    return second
+}
+
+public fun separate(left: Cell, right: Cell): Nat #nothrow {
+    val f = make(left)
+    val g = make(right)
+    return both(f,g,11)
+}
+
+public fun copied(left: Cell): Nat #nothrow {
+    val f = make(left)
+    val g = f
+    return both(f,g,29)
+}
+
+public fun run(): Pair<Pair<Nat,Nat>,Pair<Nat,Nat>> #nothrow {
+    val left = Cell(0)
+    val right = Cell(0)
+    val first = separate(left,right)
+    val firstState = (left.value,right.value)
+    val second = copied(left)
+    return (firstState,(left.value,right.value))
+}

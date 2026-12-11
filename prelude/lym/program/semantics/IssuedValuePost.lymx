@@ -1,0 +1,55 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+
+universe h
+
+// The factory's actual row determines both the public law and the callee.
+// Heap mutations and unrelated registrations between creation and call are allowed.
+public theorem issuedNormalEntry<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop>(
+    key: K,env: image(key).shape.Env,P: (x: image(key).shape.sig(env).Arg) -> image(key).shape.sig(env).Ret(x) -> Prop,
+    law: LinkedValueLaw<E,image(key),env,P>,before: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    x: image(key).shape.sig(env).Arg,s: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    growth: RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),
+        extendRegistry(before,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),s.table>):
+    SelectedNormalEntry<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+        linkedMachine(image,sites,allowed),image(key).shape.sig(env).Ret(x),
+        Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(
+            freshFn(before,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),x),s,P(x)> by proof {
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val row = ClosureEntry<K,spec>(key,env)
+        val f = freshFn(before,row)
+        val valid = validAfterGrowth<Unit,K,spec,extendRegistry(before,row),s.table,
+            image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret,f>(growth)(registerFn(before,row))
+        val selected = issuedBodyAfterGrowth<Unit,K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>(
+            before,row,s.table,growth,linkedBodies<Unit,E,K>(image),x)
+        SelectedNormalEntry.issued<E,K,spec,LiveState<Unit,K,spec>,linkedMachine(image,sites,allowed)>(
+            image(key),env,P,law(K,image,sites,allowed),f,x,s,valid,selected)
+    })
+}
+
+public theorem issuedValuePost<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop>(
+    key: K,env: image(key).shape.Env,P: (x: image(key).shape.sig(env).Arg) -> image(key).shape.sig(env).Ret(x) -> Prop,
+    law: LinkedValueLaw<E,image(key),env,P>,before: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    x: image(key).shape.sig(env).Arg,s: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    growth: RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),
+        extendRegistry(before,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),s.table>,
+    v: image(key).shape.sig(env).Ret(x),t: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    called: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+        linkedMachine(image,sites,allowed),image(key).shape.sig(env).Ret(x),
+        Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(
+            freshFn(before,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),x),s,v,t>): P(x,v) by proof {
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val call = Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(
+            freshFn(before,ClosureEntry<K,spec>(key,env)),x)
+        normalReturnCheck<E,image(key).shape.sig(env).Ret(x),call,P(x),P(x)>({ value,holds -> holds })(
+            K,spec,LiveState<Unit,K,spec>,linkedMachine(image,sites,allowed),s,
+            liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),
+            issuedNormalEntry<E,K,image,sites,allowed>(key,env,P,law,before,x,s,growth),v,t,called)
+    })
+}

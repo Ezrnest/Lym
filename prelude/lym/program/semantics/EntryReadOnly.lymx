@@ -1,0 +1,26 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h
+
+// Every possible actual read reply resumes on precisely its starting registry and heap.
+public theorem entryEveryAfterRead<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> -> Prop,T: Type h,X: Type h>(
+    op: HeapOp<S,T>,next: T -> Computation<S,E,X>,stack: Stack<S,E,A,X>,state: EntryState.{h}<S,E,entry.table>,
+    read: readOnlyRequest(op),
+    here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)),
+    later: (reply: T) -> EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(next(reply),stack,state)>):
+    EntryEvery<S,E,A,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,A,X>(Computation.perform<S,E,T,X>(op,next),stack,state)> by proof {
+    @exact(entryEveryAfterAtomic<S,E,A,entry,P,T,X>(op,next,stack,state,here,{ reply,reg,heap,step ->
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val st = EntryState.{h}<S,E,entry.table>
+        val after = LiveState<S,K,spec>(reg,heap)
+        val same = readOnlyState<S,K,spec,tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,T,op,state,reply,after>(step)(read)
+        transport({ s: st -> EntryEvery<S,E,A,entry,P,Cursor.active<S,E,st,A,X>(next(reply),stack,s)> },
+            state,after,eqSym(after,state,same),later(reply))
+    }))
+}

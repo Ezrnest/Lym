@@ -1,0 +1,43 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.linkedBodies
+import lym.program.linking.*
+
+universe h,w
+
+public theorem cyclePrefixesEnabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,start: Cursor<S,E,St,A>,back: Cursor<S,E,St,A>,next: Cursor<S,E,St,A>>(
+    unique: atomicUnique(m),init: Reaches<S,K,spec,E,St,m,A,start,back>,
+    first: Step<S,K,spec,E,St,m,A,back,next>,rest: Reaches<S,K,spec,E,St,m,A,next,back>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,start,{ c: Cursor<S,E,St,A> -> cursorEnabled(m,c) }> by proof {
+    @intro(at) @intro(path)
+    @have(continues,Exists<Cursor<S,E,St,A>,{ c: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,at,c> }>) {
+        @exact(checkpointPrefixesAdvance.{h,w,0}<S,K,spec,E,St,m,A,Unit,{ _: Unit -> back },{ u: Unit -> u },start>(unique,Unit.unit,init,
+            { _: Unit -> Exists<Cursor<S,E,St,A>,{ c: Cursor<S,E,St,A> -> And<Step<S,K,spec,E,St,m,A,back,c>,Reaches<S,K,spec,E,St,m,A,c,back>> }>(
+                next,And(first,rest)) })(at,path))
+    }
+    @destruct(continues,Exists(c,step)) @exact(enabledByStep(step))
+}
+
+// Both pieces use the exact linked machine. The closing cursor includes the
+// continuation, heap, registry, and operands of the current instruction.
+public theorem repeatingEntryEnabled<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>,
+    startLength: Nat,back: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,next: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,restLength: Nat>(
+    init: EntryPrefix<S,E,A,entry,before,startLength,back>,
+    first: Step<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),A,back,next>,
+    rest: Prefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+        A,next,restLength,back>): EntryEnabledPrefixes<S,E,A,entry,before> by proof {
+    @exact(entryInputsFromEnabled<S,E,A,entry,before>(cyclePrefixesEnabled(
+        liveAtomicUnique<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E>(tableSite<S,E>(entry.table),
+        linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>),
+        Exists<Nat,{ n: Nat -> EntryPrefix<S,E,A,entry,before,n,back> }>(startLength,init),first,
+        Exists<Nat,{ n: Nat -> Prefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+            linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+            A,next,n,back> }>(restLength,rest))))
+}

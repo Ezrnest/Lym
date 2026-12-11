@@ -1,0 +1,63 @@
+package raisedfield
+import lym.core.*
+
+public class Cell(var count: Nat)
+public class Failure(message: String): RuntimeException(message)
+public type Action = fun(v: Nat): Nat #throws RuntimeException
+
+public fun changeAndFail(cell: Cell, selected: RuntimeException, other: RuntimeException, v: Nat): Nat
+    #throws RuntimeException #ensures throws { (error == selected) ∧ (cell.count == v) } {
+    cell.count = v
+    throw selected
+}
+
+public fun make(cell: Cell, selected: RuntimeException, other: RuntimeException): Action #nothrow =
+    { v: Nat -> changeAndFail(cell,selected,other,v) }
+
+public fun resumeAfterFailure(caught: RuntimeException, selected: RuntimeException, observed: Nat, expected: Nat, cell: Cell):
+    Pair<String,Nat> #throws RuntimeException #requires static { (caught == selected) ∧ (observed == expected) } {
+    cell.count = Nat.Succ(observed)
+    return Pair(caught.message,cell.count)
+}
+
+public inductive class Inputs(cell: Cell, selected: RuntimeException, other: RuntimeException): Type
+
+public fun prepare(first: Bool): Inputs #throws RuntimeException {
+    val cell = Cell(11)
+    val left = Failure("left")
+    val right = Failure("right")
+    return if (first) Inputs(cell,left,right) else Inputs(cell,right,left)
+}
+
+public fun direct(first: Bool): Nat #throws RuntimeException {
+    val inputs = prepare(first)
+    return changeAndFail(inputs.cell,inputs.selected,inputs.other,29)
+}
+
+public fun caught(first: Bool): Pair<String,Nat> #throws RuntimeException {
+    val inputs = prepare(first)
+    val callback = make(inputs.cell,inputs.selected,inputs.other)
+    return try { val value = callback(29); Pair<String,Nat>("returned",value) } catch {
+        case actual: RuntimeException => Pair(actual.message,inputs.cell.count)
+    }
+}
+
+public fun checkedReentry(first: Bool, value: Nat): Pair<String,Nat> #throws RuntimeException {
+    val inputs = prepare(first)
+    return try {
+        val n = changeAndFail(inputs.cell,inputs.selected,inputs.other,value)
+        Pair<String,Nat>("returned",n)
+    } catch {
+        case caught: RuntimeException => resumeAfterFailure(caught,inputs.selected,inputs.cell.count,value,inputs.cell)
+    }
+}
+
+public fun checkedDirect(first: Bool, value: Nat): Nat #throws RuntimeException {
+    val inputs = prepare(first)
+    return try { changeAndFail(inputs.cell,inputs.selected,inputs.other,value) } catch {
+        case caught: RuntimeException => {
+            check { (caught == inputs.selected) ∧ (inputs.cell.count == value) } by proof { @assumption() }
+            inputs.cell.count
+        }
+    }
+}

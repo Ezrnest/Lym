@@ -1,0 +1,101 @@
+package lym.core
+
+import lym.logic.*
+import lym.math.int.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+// The ordinary reference semantics works with exact mathematical integers.
+public fun wordSignedFits(value: Int, maximum: Nat): Bool #transparent = when (value) {
+    case Int.NonNeg(magnitude) => natLeBool(magnitude, maximum)
+    case Int.NegSucc(previous) => natLeBool(previous, maximum)
+}
+
+public fun wordUnsignedWrap(value: Int, maximum: Nat): Nat #transparent = when (value) {
+    case Int.NonNeg(magnitude) =>
+        if (natLeBool(magnitude, maximum)) magnitude else intEuclideanResidue(Int.NonNeg(magnitude), maximum)
+    case Int.NegSucc(previous) => intEuclideanResidue(Int.NegSucc(previous), maximum)
+}
+
+private theorem intResidueFits(value: Int, maximum: Nat): natLeBool(intEuclideanResidue(value, maximum), maximum) == true by proof {
+    @exact(natLeBoolComplete(intEuclideanResidue(value, maximum), maximum, intEuclideanResidueBounded(value, maximum)))
+}
+
+public theorem wordUnsignedWrapFits(value: Int, maximum: Nat): natLeBool(wordUnsignedWrap(value, maximum), maximum) == true by proof {
+    when (value) {
+        case Int.NonNeg(magnitude) => when (boolCases(natLeBool(magnitude, maximum))) {
+            case Or.inl(fits) => { @rewrite(fits) @exact(fits) }
+            case Or.inr(outside) => { @rewrite(outside) @exact(intResidueFits(Int.NonNeg(magnitude), maximum)) }
+        }
+        case Int.NegSucc(previous) => @exact(intResidueFits(Int.NegSucc(previous), maximum))
+    }
+}
+
+public theorem wordUnsignedWrapPreserves(value: Nat, maximum: Nat, fits: natLeBool(value, maximum) == true):
+    wordUnsignedWrap(Int.NonNeg(value), maximum) == value by proof { @rewrite(fits) @exact(refl) }
+
+public fun wordSignedModulusPredecessor(maximum: Nat): Nat #transparent = plus(maximum, Succ(maximum))
+
+public fun wordSignedResidue(value: Int, maximum: Nat): Nat #transparent = intEuclideanResidue(value, wordSignedModulusPredecessor(maximum))
+
+private theorem signedComplementFits(residue: Nat, maximum: Nat, outside: natLeBool(residue, maximum) == false):
+    natLeBool(minus(wordSignedModulusPredecessor(maximum), residue), maximum) == true by proof {
+    @have(bound, natLe(minus(wordSignedModulusPredecessor(maximum), residue),
+        minus(wordSignedModulusPredecessor(maximum), Succ(maximum)))) {
+        @exact(natMinusAntitone(wordSignedModulusPredecessor(maximum), Succ(maximum), residue,
+            natLeBoolFalseLt(residue, maximum, outside)))
+    }
+    @have(same, minus(wordSignedModulusPredecessor(maximum), Succ(maximum)) == maximum) {
+        @rewrite(plusComm(maximum, Succ(maximum)))
+        @exact(natAddMinusPrefix(Succ(maximum), maximum))
+    }
+    @have(fits, natLe(minus(wordSignedModulusPredecessor(maximum), residue), maximum)) {
+        @exact(subst({ upper: Nat -> natLe(minus(wordSignedModulusPredecessor(maximum), residue), upper) },
+            minus(wordSignedModulusPredecessor(maximum), Succ(maximum)), maximum, same, bound))
+    }
+    @exact(natLeBoolComplete(minus(wordSignedModulusPredecessor(maximum), residue), maximum, fits))
+}
+
+// The lower half decodes to a nonnegative integer, the upper half to a negative one.
+public fun wordSignedDecode(residue: Nat, maximum: Nat): Int #transparent =
+    if (natLeBool(residue, maximum)) Int.NonNeg(residue)
+    else Int.NegSucc(minus(wordSignedModulusPredecessor(maximum), residue))
+
+private theorem wordSignedDecodeFits(residue: Nat, maximum: Nat):
+    wordSignedFits(wordSignedDecode(residue, maximum), maximum) == true by proof {
+    when (boolCases(natLeBool(residue, maximum))) {
+        case Or.inl(fits) => { @rewrite(fits) @exact(fits) }
+        case Or.inr(outside) => { @rewrite(outside) @exact(signedComplementFits(residue, maximum, outside)) }
+    }
+}
+
+// Suspend decoding so the range proof can reason about the branch with an abstract fallback.
+private fun wordSignedChoose(value: Int, maximum: Nat, fallback: Unit -> Int): Int #transparent =
+    if (wordSignedFits(value, maximum)) value else fallback(unit)
+
+private theorem wordSignedChooseFits(value: Int, maximum: Nat, fallback: Unit -> Int,
+    fallbackFits: wordSignedFits(fallback(unit), maximum) == true):
+    wordSignedFits(wordSignedChoose(value, maximum, fallback), maximum) == true by proof {
+    when (boolCases(wordSignedFits(value, maximum))) {
+        case Or.inl(fits) => { @rewrite(fits) @exact(fits) }
+        case Or.inr(outside) => { @rewrite(outside) @exact(fallbackFits) }
+    }
+}
+
+private theorem wordSignedChoosePreserves(value: Int, maximum: Nat, fallback: Unit -> Int,
+    fits: wordSignedFits(value, maximum) == true):
+    wordSignedChoose(value, maximum, fallback) == value by proof { @rewrite(fits) @exact(refl) }
+
+public fun wordSignedWrap(value: Int, maximum: Nat): Int #transparent =
+    wordSignedChoose(value, maximum, { _: Unit -> wordSignedDecode(wordSignedResidue(value, maximum), maximum) })
+
+public theorem wordSignedWrapFits(value: Int, maximum: Nat): wordSignedFits(wordSignedWrap(value, maximum), maximum) == true by proof {
+    @exact(wordSignedChooseFits(value, maximum, { _: Unit -> wordSignedDecode(wordSignedResidue(value, maximum), maximum) },
+        wordSignedDecodeFits(wordSignedResidue(value, maximum), maximum)))
+}
+
+public theorem wordSignedWrapPreserves(value: Int, maximum: Nat, fits: wordSignedFits(value, maximum) == true):
+    wordSignedWrap(value, maximum) == value by proof {
+    @exact(wordSignedChoosePreserves(value, maximum, { _: Unit -> wordSignedDecode(wordSignedResidue(value, maximum), maximum) }, fits))
+}

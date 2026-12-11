@@ -1,0 +1,73 @@
+package examples.verifiedContractIndex
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// The caller supplies evidence for the position; the body proves its actual result.
+public fun <A: Type> elementAt(xs: List<A>, index: Nat): A #total
+    #requires (valid) { listInBounds(xs, index) }
+    #ensures { listAtValue(xs, index, result) }
+{
+    val selected: A = listGet(xs, index, valid)
+    check { listAtValue(xs, index, selected) } by proof {
+        @exact(listGetAt(xs, index, valid))
+    }
+    return selected
+}
+
+// A checked call discharges requires and makes the proved ensures available locally.
+public fun readFlag(flags: List<Bool>, index: Nat): Bool #total
+    #requires { listInBounds(flags, index) }
+    #ensures { listAtValue(flags, index, result) }
+{
+    val answer: Bool = elementAt(flags, index)
+    return answer
+}
+
+public fun flags(): List<Bool> #total = List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>))
+
+public fun main(): Bool #total
+    #ensures { result == false }
+{
+    val selected: Bool = readFlag(flags(), Succ(Zero))
+    return selected
+}
+
+public fun first(): Bool #total
+    #ensures { result == true }
+= readFlag(flags(), Zero)
+
+// The positive branch carries exactly the evidence needed by readFlag's requires.
+public fun readFlagOr(flags: List<Bool>, index: Nat, fallback: Bool): Bool #total
+    #ensures { result == Option.getOrElse(List.getOrNone(flags, Size(index)), { _: Unit -> fallback }) } by proof {
+        when (listIndexDecision(flags, index)) {
+            case Decidable.isTrue(valid) => {
+                @rewrite(listGetOrNoneValid(flags, index, valid))
+                @exact(refl)
+            }
+            case Decidable.isFalse(invalid) => {
+                @rewrite(listGetOrNoneInvalid(flags, index, invalid))
+                @exact(refl)
+            }
+        }
+    }
+= when (listIndexDecision(flags, index)) {
+    case Decidable.isTrue(valid) => readFlag(flags, index)
+    case Decidable.isFalse(invalid) => fallback
+}
+
+public fun pastEnd(): Bool #total
+    #ensures { result == true }
+= readFlagOr(flags(), Succ(Succ(Zero)), true)
+
+public fun empty(): Bool #total
+    #ensures { result == false }
+= readFlagOr(List.nil<Bool>, Zero, false)
+
+public theorem flagAt(flags: List<Bool>, index: Nat, valid: listInBounds(flags, index)):
+    listAtValue(flags, index, readFlag(flags, index)) by proof {
+    @exact(readFlag.ensures(flags, index))
+}

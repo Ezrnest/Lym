@@ -1,0 +1,23 @@
+package placechecks
+
+import lym.program.semantics.*
+import lym.collections.array.Index
+import lym.core.*
+import lym.program.computation.RawProjection
+import lym.program.computation.ProjectionPath
+import lym.program.places.projectionPath
+import placeprovider.*
+
+// Even with the correct printed field and index, returning a fixed zero cannot implement this slot.
+public fun <T: Type> bogus(p: ProjectionPath): RawProjection<T,Nat> #transparent =
+    RawProjection<T,Nat>(p,{ _ -> 0 },{ obj,v -> obj })
+
+private theorem zeroDiffersFromOne(same: Nat.Zero == Nat.Succ(Nat.Zero)): False by proof { when (same) {} }
+
+public theorem bogusSetterHasNoStep(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,after: Heap.{0}<Unit>,obj: Buffer<env.width>,reply: Unit,
+    step: HeapStep<Unit,Unit,HeapOp.update<Unit,Buffer<env.width>,Nat>(env.receiver,bogus<Buffer<env.width>>(projectionPath(slot(env.width,i))),17),b,reply,after>): False by proof {
+    @have(checked,accessorsReadWritten(HeapOp.update<Unit,Buffer<env.width>,Nat>(env.receiver,bogus<Buffer<env.width>>(projectionPath(slot(env.width,i))),17))) {
+        @exact(registeredAccessors(heapRegistryEffect(Registry<Unit,Unit,spec>([]),{ _: Nat -> Option.none<Unit> },step)))
+    }
+    @exact(zeroDiffersFromOne(checked(obj,Nat.Succ(Nat.Zero))))
+}

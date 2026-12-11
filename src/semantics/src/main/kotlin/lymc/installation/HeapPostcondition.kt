@@ -1,0 +1,407 @@
+package lymc.installation
+
+import lymc.core.CoreContext
+import lymc.core.CoreKernelException
+import lymc.core.CoreLevel
+import lymc.core.CorePrelude
+import lymc.core.LName
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.bound
+import lymc.core.instantiateArguments
+import lymc.core.level
+import lymc.core.succ
+import lymc.core.termDependencies
+import lymc.core.weaken
+import lymc.signature.NominalFieldName
+import lymc.sir.IndexedObjectOperand
+import lymc.sir.NominalFieldOperand
+import lymc.sir.SirHeapPhase
+import lymc.sir.SirHeapPost
+import lymc.sir.SirHeapProjection
+import lymc.sir.SirHeapReceiver
+import lymc.sir.SirPostExit
+
+private val heap = LName("lym.program.semantics.Heap")
+private val readPart = LName("lym.program.semantics.readPart")
+private val exists = LName("lym.logic.Exists")
+private val observedAtNominalPosition = LName("lym.program.semantics.observedAtNominalPosition")
+private val advanceProjection = LName("lym.program.semantics.advanceComposedProjection")
+private val readUpdatedPart = LName("lym.program.semantics.readUpdatedPart")
+private val partHoldsAt = LName("lym.program.semantics.partHoldsAt")
+private val partHoldsRead = LName("lym.program.semantics.partHoldsRead")
+private val readPartAfterAllocation = LName("lym.program.semantics.readPartAfterAllocation")
+private val readDistinctFieldAfterWrite = LName("lym.program.semantics.readDistinctFieldAfterWrite")
+private val readNominalFieldAcrossAllocations = LName("lym.program.semantics.readNominalFieldAcrossAllocations")
+private val nominalFieldKeysApart = LName("lym.program.semantics.nominalFieldKeysApart")
+private val slotLens = LName("lym.program.heap.arrayBodySlotLens")
+private val lensWrite = LName("lym.program.heap.StoreLens.write.\$accessor")
+private val lensReadWritten = LName("lym.program.heap.StoreLens.readWritten.\$accessor")
+private val eqSym = LName("lym.core.eqSym")
+private val eqTrans = LName("lym.core.eqTrans")
+private val transport = LName("lym.core.transport")
+internal val readNominalFieldInEqualHeap = LName("lym.program.semantics.readNominalFieldInEqualHeap")
+
+internal val heapPostconditionReferences = setOf(heap, readPart, exists, exists.child("intro"), observedAtNominalPosition, advanceProjection,
+    readPartAfterAllocation, readDistinctFieldAfterWrite, nominalFieldKeysApart, readUpdatedPart, partHoldsAt, partHoldsRead,
+    slotLens, lensWrite, lensReadWritten, eqSym, eqTrans, transport) +
+    exitObservationReferences + indexedObjectReferences + readNominalFieldAcrossAllocations + addressSeparationReferences
+
+internal class HeapObservationLayouts(
+    private val resolveField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
+    val indexed: (CoreContext, LymTerm) -> IndexedObjectOperand?,
+    private val recordReference: ((LName) -> Unit)? = null,
+) {
+    fun field(scope: CoreContext, identity: NominalFieldName, receiver: LymTerm): NominalFieldOperand? =
+        resolveField(scope, identity, receiver)?.also { field ->
+            recordReference?.let { record ->
+                termDependencies(field.addressAccessor, field.key).forEach(record)
+                termDependencies(field.type, null).forEach(record)
+            }
+        }
+
+    fun type(scope: CoreContext, projection: SirHeapProjection, receiverType: LymTerm): LymTerm = when (projection) {
+        is SirHeapProjection.Field -> field(scope, projection.field, receiverType)?.type
+        SirHeapProjection.IndexedContents -> indexed(scope, receiverType)?.arrayType
+    } ?: throw CoreKernelException("heap observation needs a projection of its checked receiver")
+}
+
+/** Recover observation domains from the authored signature, including on thin interface import. */
+internal fun checkHeapPostcondition(
+    kernel: LymKernel, scope: CoreContext, firstValue: Int, valueCount: Int, claim: SirHeapPost, layouts: HeapObservationLayouts,
+) {
+    if (claim.observations.distinct().size != claim.observations.size) {
+        throw CoreKernelException("invalid heap postcondition observation list")
+    }
+    val domains = mutableMapOf<Pair<SirHeapReceiver, SirHeapProjection>, LymTerm>()
+    var current = scope
+    for (observation in claim.observations) {
+        val index = when (val receiver = observation.receiver) {
+            is SirHeapReceiver.Parameter -> {
+                if (receiver.index !in 0 until valueCount) throw CoreKernelException("invalid heap observation receiver")
+                scope.size - 1 - firstValue - receiver.index
+            }
+            SirHeapReceiver.Result -> {
+                if (claim.exit != SirPostExit.RETURNED || observation.phase != SirHeapPhase.EXIT) {
+                    throw CoreKernelException("result heap observations require the normal exit")
+                }
+                0
+            }
+        }
+        val domain = domains.getOrPut(observation.receiver to observation.projection) {
+            val receiver = bound(index)
+            layouts.type(scope, observation.projection, kernel.infer(scope, receiver))
+        }
+        current = current.extend(null, domain.weaken(current.size - scope.size))
+    }
+    if (!kernel.isProposition(current, claim.proposition)) throw CoreKernelException("invalid heap postcondition proposition")
+}
+
+/** The logical projection takes a heap and the typed position of the same installed object. */
+internal class HeapObservationReader(
+    val place: CompletionObjectPlace, private val root: HeapReadProjection,
+) {
+    val nominalField get() = root.nominal
+
+    fun map(transform: (LymTerm) -> LymTerm): HeapObservationReader =
+        HeapObservationReader(place.map(transform), root.map(transform))
+
+    fun observe(rank: CoreLevel, state: LymTerm, position: LymTerm): LymTerm = root.read(rank, state, position)
+
+    fun afterWrites(
+        kernel: LymKernel, scope: CoreContext, rank: CoreLevel, state: LymTerm, objectAt: CompletionObject,
+        changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs,
+    ): ObservedHeapEquality? = root.afterWrites(kernel, scope, rank, state, objectAt, changes, facts)
+}
+
+internal data class ObservedHeapEquality(
+    val type: LymTerm, val actual: LymTerm, val value: LymTerm, val proof: LymTerm, val readBack: LymTerm? = null,
+) {
+    fun map(transform: (LymTerm) -> LymTerm): ObservedHeapEquality =
+        ObservedHeapEquality(transform(type), transform(actual), transform(value), transform(proof), readBack?.let(transform))
+}
+
+/** Prove the predicate at the checked values once, then transport to the actual observations. */
+internal fun proveWithHeapObservations(
+    rank: CoreLevel, arguments: List<LymTerm>, equalities: List<IndexedValue<ObservedHeapEquality>>,
+    propositionUnderBinder: (List<LymTerm>) -> LymTerm, proveAt: (List<LymTerm>) -> LymTerm,
+): LymTerm {
+    if (equalities.isEmpty()) return proveAt(arguments)
+    val values = arguments.toMutableList()
+    for ((slot, equality) in equalities) values[slot] = equality.value
+    var proof = proveAt(values)
+    val sort = rank.succ()
+    for ((slot, equality) in equalities.asReversed()) {
+        val formal = values.mapIndexed { index, value -> if (index == slot) bound(0) else value.weaken(1) }
+        val predicate = LymTerm.Lam(equality.type, propositionUnderBinder(formal))
+        val reverse = applyConstant(eqSym, listOf(sort), listOf(equality.type, equality.actual, equality.value, equality.proof))
+        proof = applyConstant(transport, listOf(sort, level(0)), listOf(equality.type, predicate, equality.value,
+            equality.actual, reverse, proof))
+        values[slot] = arguments[slot]
+    }
+    return proof
+}
+
+internal data class HeapReadProjection(
+    val world: LymTerm, val whole: LymTerm, val type: LymTerm, val reference: LymTerm, val path: LymTerm,
+    val nominal: CompletionField? = null,
+) {
+    fun map(transform: (LymTerm) -> LymTerm): HeapReadProjection = HeapReadProjection(
+        transform(world), transform(whole), transform(type), transform(reference), transform(path), nominal?.map(transform))
+
+    fun read(rank: CoreLevel, state: LymTerm, position: LymTerm): LymTerm =
+        applyConstant(readPart, listOf(rank), listOf(world, whole, type, state, reference, path, position))
+
+    fun afterWrites(
+        kernel: LymKernel, scope: CoreContext, rank: CoreLevel, state: LymTerm, objectAt: CompletionObject,
+        changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs,
+    ): ObservedHeapEquality? {
+        if (changes.isEmpty()) return null
+        val levels = listOf(rank)
+        val heapType = applyConstant(heap, levels, listOf(world))
+        val refType by lazy(LazyThreadSafetyMode.NONE) { kernel.infer(scope, reference) }
+        val pathType by lazy(LazyThreadSafetyMode.NONE) { kernel.infer(scope, path) }
+        fun preserve(actual: LymTerm, priorRead: LymTerm, frame: LymTerm, prior: ObservedHeapEquality?): ObservedHeapEquality {
+            if (prior == null) return ObservedHeapEquality(type, actual, priorRead, frame)
+            val proof = applyConstant(eqTrans, listOf(rank.succ()), listOf(type, actual, prior.actual, prior.value, frame, prior.proof))
+            return prior.copy(actual = actual, proof = proof)
+        }
+        fun follow(at: LymTerm, known: CompletionObject, before: Int): ObservedHeapEquality? {
+            val position = known.position
+            val slot = (before - 1 downTo 0).firstOrNull { kernel.isDefEq(scope, heapType, at, changes[it].after) } ?: return null
+            val write = when (val change = changes[slot]) {
+                is CompletedProjectionChange.Write -> change
+                is CompletedProjectionChange.Allocate -> {
+                    val old = findCompletionObject(kernel, scope, known.place, change.previousObjects) ?: return null
+                    val frame = applyConstant(readPartAfterAllocation, levels, listOf(world, whole, type, change.cell,
+                        change.before, reference, path, old.position, change.origin, change.value, position))
+                    return preserve(read(rank, at, position), read(rank, change.before, old.position), frame, follow(change.before, old, slot))
+                }
+                is CompletedProjectionChange.SameHeap -> {
+                    val reader = nominal ?: return null
+                    val old = findCompletionObject(kernel, scope, known.place, change.previousObjects) ?: return null
+                    val frame = applyConstant(readNominalFieldInEqualHeap, levels, listOf(world, type, change.before, at,
+                        reader.address, reader.key, reader.at(change.before, old), reader.at(at, known), change.equality))
+                    return preserve(read(rank, at, position), read(rank, change.before, old.position), frame, follow(change.before, old, slot))
+                }
+            }
+            val target = write.target
+            val backing = target.backing
+            val value = checkNotNull(target.written)
+            val sameProjection = kernel.isTypeDefEq(scope, whole, target.cellType) &&
+                kernel.isDefEq(scope, refType, reference, target.reference) &&
+                kernel.isTypeDefEq(scope, type, backing?.type ?: target.partType) &&
+                kernel.isDefEq(scope, pathType, path, backing?.path ?: target.path)
+            if (!sameProjection) {
+                val reader = nominal ?: return null
+                val writer = write.nominal ?: return null
+                val field = writer.field
+                val keys = if (reader.key == field.key) null else distinctNominalFieldKeys(kernel, scope, reader.key, field.key)
+                val frame = if (keys != null) {
+                    applyConstant(readDistinctFieldAfterWrite, levels, listOf(world, write.before, reader.address, field.address,
+                        reader.view, reader.key, field.view, field.key, reader.at(write.before, known), writer.witnessed, value,
+                        writer.layout, keys))
+                } else {
+                    val apart = facts().distinctAddresses(reader.address, field.address) ?: return null
+                    applyConstant(readNominalFieldAcrossAllocations, levels, listOf(world, write.before, reader.address, reader.view,
+                        reader.key, field.address, field.view, field.key, reader.at(write.before, known), writer.witnessed, value, apart))
+                }
+                return preserve(read(rank, at, position), read(rank, write.before, position), frame, follow(write.before, known, slot))
+            }
+            if (backing == null) {
+                val written = applyConstant(readUpdatedPart, levels, listOf(world, whole, type, write.before, reference, path, write.at, value))
+                val proof = if (write.at == position) written else {
+                    val observation = listOf(world, whole, type, reference, path, value, at)
+                    val known = applyConstant(partHoldsAt, levels, observation + listOf(write.at, written))
+                    applyConstant(partHoldsRead, levels, observation + listOf(known, position))
+                }
+                return ObservedHeapEquality(type, read(rank, at, position), value, proof)
+            }
+            val prior = follow(write.before, known, slot)
+            val saved = prior?.value ?: read(rank, write.before, position)
+            val known = prior?.proof ?: CorePrelude.eqRefl(type, saved, rank.succ())
+            val lens = applyConstant(slotLens, levels, listOf(type, target.partType, backing.length, backing.operations, backing.index))
+            val lensArguments = listOf(type, target.partType, lens, saved, value)
+            val updated = applyConstant(lensWrite, listOf(rank, rank), lensArguments)
+            val readBack = applyConstant(lensReadWritten, listOf(rank, rank), lensArguments)
+            val proof = applyConstant(advanceProjection, levels, listOf(world, whole, type, target.partType,
+                write.before, reference, path, lens, write.at, position, value, saved, known))
+            return ObservedHeapEquality(type, read(rank, at, position), updated, proof, readBack)
+        }
+        return follow(state, objectAt, changes.size)
+    }
+}
+
+internal fun distinctNominalFieldKeys(kernel: LymKernel, scope: CoreContext, first: LymTerm, second: LymTerm): LymTerm? {
+    val apart = applyConstant(nominalFieldKeysApart, emptyList(), listOf(first, second))
+    val signature = kernel.whnf(scope, kernel.infer(scope, apart)) as? LymTerm.Pi ?: return null
+    val (head, arguments) = kernel.whnf(scope, signature.domain).constantApplication() ?: return null
+    if (head.name != CorePrelude.EQ || arguments.size != 3 || head.levels.size != 1) return null
+    val (type, measured, expected) = arguments
+    if (!kernel.isDefEq(scope, type, measured, expected)) return null
+    return LymTerm.App(apart, CorePrelude.eqRefl(type, expected, head.levels.single()))
+}
+
+internal fun heapObservationReader(
+    kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, receiver: LymTerm, place: CompletionObjectPlace,
+    projection: SirHeapProjection, layouts: HeapObservationLayouts,
+): HeapObservationReader {
+    val receiverType = kernel.infer(scope, receiver)
+    val root = when (projection) {
+        is SirHeapProjection.Field -> {
+            val field = layouts.field(scope, projection.field, receiverType)
+                ?: throw CoreKernelException("heap observation uses an unavailable field")
+            completionFieldProjection(world, rank, field, receiver, place.descriptor)
+        }
+        SirHeapProjection.IndexedContents -> {
+            val indexed = layouts.indexed(scope, receiverType)
+                ?: throw CoreKernelException("heap observation uses an unavailable indexed object")
+            val selected = indexed.project(scope, rank, world, receiver)
+            val operands = selected.operands
+            HeapReadProjection(world, operands[1], operands[2], operands[3], selected.path)
+        }
+    }
+    return HeapObservationReader(place, root)
+}
+
+internal sealed interface HeapObservationValue {
+    data class Saved(val value: LymTerm) : HeapObservationValue
+    data class Reached(val reader: HeapObservationReader) : HeapObservationValue
+
+    fun map(transform: (LymTerm) -> LymTerm): HeapObservationValue = when (this) {
+        is Saved -> Saved(transform(value))
+        is Reached -> Reached(reader.map(transform))
+    }
+}
+
+/** The two binders of a heap observation, as generated by [HeapStatePredicate]. */
+internal class HeapObservationBinders private constructor(
+    private val position: LymTerm.Lam, private val declaration: LymTerm.Lam,
+) {
+    private val observation = position.copy(body = declaration)
+
+    fun introduce(universe: CoreLevel, actual: CompletionObject, prove: (LymTerm) -> LymTerm): LymTerm {
+        val described = observation.applyKnownLambdas(listOf(actual.position)) as LymTerm.Lam
+        val proof = prove(described.applyKnownLambdas(listOf(actual.declaration)))
+        val inner = applyConstant(exists.child("intro"), listOf(level(0)),
+            listOf(described.domain, described, actual.declaration, proof))
+        return applyConstant(exists.child("intro"), listOf(universe.succ().succ()),
+            listOf(position.domain, position, actual.position, inner))
+    }
+
+    fun at(actual: CompletionObject): LymTerm =
+        observation.applyKnownLambdas(listOf(actual.position, actual.declaration))
+
+    fun open(world: LymTerm, universe: CoreLevel, heap: LymTerm, actual: CompletionObject, evidence: LymTerm): LymTerm =
+        applyConstant(observedAtNominalPosition, listOf(universe), listOf(world, heap, actual.address,
+            actual.descriptor, actual.position, actual.declaration, observation, evidence))
+
+    companion object {
+        fun of(proposition: LymTerm): HeapObservationBinders {
+            fun existential(term: LymTerm): LymTerm.Lam? {
+                val (head, arguments) = term.constantApplication() ?: return null
+                return if (head.name == exists && arguments.size == 2) arguments[1] as? LymTerm.Lam else null
+            }
+            val position = existential(proposition)
+            val declaration = position?.body?.let(::existential)
+            if (position == null || declaration == null) {
+                throw CoreKernelException("heap observation lacks its checked position and description binders")
+            }
+            return HeapObservationBinders(position, declaration)
+        }
+    }
+}
+
+/** Facts available to all claims at one reached heap, in one lexical scope and on one exit. */
+internal class ReachedHeap(
+    val kernel: LymKernel, val scope: CoreContext, val world: LymTerm, val universe: CoreLevel, val state: LymTerm,
+    val changes: List<CompletedProjectionChange>, private val inherited: List<LymTerm>,
+    val locate: (CompletionObjectPlace) -> CompletionObject,
+) {
+    private val atPositions by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, inherited, includeLocalProofs = true) }
+    private val packages by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, inherited) }
+
+    fun facts(readBack: List<LymTerm>): ExitObservationProofs = if (readBack.isEmpty()) atPositions
+        else ExitObservationProofs(kernel, scope, inherited + readBack, includeLocalProofs = true)
+
+    fun inheritedProof(goal: LymTerm): LymTerm? = if (inherited.isEmpty()) null else packages.prove(goal)
+}
+
+/** A predicate over its bound arguments, saved observations and observations at the supplied heap. */
+internal class HeapStatePredicate(
+    private val proposition: LymTerm, private val inputs: List<LymTerm>, private val observations: List<HeapObservationValue>,
+) {
+    private val telescopeSize = inputs.size + observations.size
+    val observedPlaces: List<CompletionObjectPlace> get() = observations.filterIsInstance<HeapObservationValue.Reached>().map { it.reader.place }
+
+    fun atHeap(world: LymTerm, universe: CoreLevel, state: LymTerm): LymTerm {
+        fun bind(index: Int, depth: Int, values: List<LymTerm>): LymTerm {
+            if (index == observations.size) {
+                return proposition.weaken(depth, under = telescopeSize)
+                    .instantiateArguments(inputs.map { it.weaken(depth) } + values)
+            }
+            return when (val observation = observations[index]) {
+                is HeapObservationValue.Saved -> bind(index + 1, depth, values + observation.value.weaken(depth))
+                is HeapObservationValue.Reached -> {
+                    val read = observation.reader.map { it.weaken(depth) }
+                    val at = state.weaken(depth)
+                    val worldAt = world.weaken(depth)
+                    val position = read.place.positionType(worldAt, universe, at)
+                    val declaration = read.place.descriptionType(worldAt, universe, at).weaken(1)
+                    val selected = read.map { it.weaken(2) }
+                    val value = selected.observe(universe, at.weaken(2), bound(1))
+                    val rest = bind(index + 1, depth + 2, values.map { it.weaken(2) } + value)
+                    val named = applyConstant(exists, listOf(level(0)), listOf(declaration, LymTerm.Lam(declaration, rest)))
+                    applyConstant(exists, listOf(universe.succ().succ()), listOf(position, LymTerm.Lam(position, named)))
+                }
+            }
+        }
+        return bind(0, 0, emptyList())
+    }
+
+    fun prove(reached: ReachedHeap): Proof {
+        val goal = atHeap(reached.world, reached.universe, reached.state)
+        val evidence = try {
+            proveAtPositions(reached, goal)
+        } catch (failure: CoreKernelException) {
+            // An incoming contract may already provide the packaged observation.
+            val inherited = try { reached.inheritedProof(goal) } catch (_: CoreKernelException) { null }
+            inherited ?: throw failure
+        }
+        return Proof(goal, evidence)
+    }
+
+    data class Proof(val proposition: LymTerm, val evidence: LymTerm)
+
+    private fun proveAtPositions(heap: ReachedHeap, goal: LymTerm): LymTerm {
+        val universe = heap.universe
+        val positions = mutableListOf<CompletionObject>()
+        val reached = mutableListOf<IndexedValue<ObservedHeapEquality>>()
+        val substitution = inputs + observations.mapIndexed { index, observation ->
+            when (observation) {
+                is HeapObservationValue.Saved -> observation.value
+                is HeapObservationValue.Reached -> {
+                    val reader = observation.reader
+                    val actual = heap.locate(reader.place)
+                    positions.add(actual)
+                    val update = reader.afterWrites(heap.kernel, heap.scope, universe, heap.state, actual, heap.changes) { heap.facts(emptyList()) }
+                    if (update != null) reached.add(IndexedValue(inputs.size + index, update))
+                    update?.actual ?: reader.observe(universe, heap.state, actual.position)
+                }
+            }
+        }
+        val facts = heap.facts(reached.mapNotNull { it.value.readBack })
+        fun open(goal: LymTerm, index: Int): LymTerm {
+            if (index == positions.size) {
+                val predicate = if (reached.isEmpty()) proposition else proposition.weaken(1, under = telescopeSize)
+                return proveWithHeapObservations(universe, substitution, reached, predicate::instantiateArguments) { values ->
+                    facts.prove(proposition.instantiateArguments(values))
+                }
+            }
+            return HeapObservationBinders.of(goal).introduce(universe, positions[index]) { observed ->
+                open(observed, index + 1)
+            }
+        }
+        return open(goal, 0)
+    }
+}

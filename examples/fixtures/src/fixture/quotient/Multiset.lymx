@@ -1,0 +1,87 @@
+package fixture.quotient
+
+import lym.quotient.quotSound
+import lym.core.*
+import lym.math.nat.plus
+
+universe u
+
+// The relation is closed under list prefixes. Quot supplies equivalence closure.
+public inductive class ListSwap<A: Type u, left: List<A>, right: List<A>>: Prop {
+    case swap(a: A, b: A, rest: List<A>):
+        ListSwap<A, List.cons.{u}<A>(a, List.cons.{u}<A>(b, rest)), List.cons.{u}<A>(b, List.cons.{u}<A>(a, rest))>
+    case under(a: A, xs: List<A>, ys: List<A>, step: ListSwap<A, xs, ys>):
+        ListSwap<A, List.cons.{u}<A>(a, xs), List.cons.{u}<A>(a, ys)>
+}
+
+public fun <A: Type u> swaps(xs: List<A>, ys: List<A>): Prop #transparent = ListSwap<A, xs, ys>
+
+public type Multiset(A: Type u) = Quot<List<A>, swaps.{u}<A>>
+
+public fun <A: Type u> ofList(xs: List<A>): Multiset<A> #transparent =
+    quotMk<List<A>, swaps.{u}<A>>(xs)
+
+public fun <A: Type u> length(xs: List<A>): Nat #transparent = when (xs) {
+    case List.nil => Nat.Zero
+    case List.cons(head, rest) => Nat.Succ(length(rest))
+}
+
+public fun <A: Type u> append(xs: List<A>, ys: List<A>): List<A> #transparent = when (xs) {
+    case List.nil => ys
+    case List.cons(head, rest) => List.cons.{u}<A>(head, append(rest, ys))
+}
+
+private theorem sizeStable<A: Type u>(xs: List<A>, ys: List<A>, step: ListSwap<A, xs, ys>):
+    length(xs) == length(ys) by proof {
+    @induct(step) {
+        case ListSwap.swap(a, b, rest) => @exact(refl)
+        case ListSwap.under(a, before, after, inner) with ih =>
+            @exact(congrArg(Nat.Succ, length(before), length(after), ih))
+    }
+}
+
+private theorem appendLeftStable<A: Type u>(xs: List<A>, ys: List<A>, step: ListSwap<A, xs, ys>, suffix: List<A>):
+    ListSwap<A, append(xs, suffix), append(ys, suffix)> by proof {
+    @induct(step) {
+        case ListSwap.swap(a, b, rest) => @exact(ListSwap.swap.{u}<A>(a, b, append(rest, suffix)))
+        case ListSwap.under(a, before, after, inner) with ih =>
+            @exact(ListSwap.under.{u}<A>(a, append(before, suffix), append(after, suffix), ih))
+    }
+}
+
+private theorem appendRightStable<A: Type u>(prefix: List<A>, xs: List<A>, ys: List<A>, step: ListSwap<A, xs, ys>):
+    ListSwap<A, append(prefix, xs), append(prefix, ys)> by proof {
+    @induct(prefix) {
+        case List.nil => @exact(step)
+        case List.cons(head, rest) with ih =>
+            @exact(ListSwap.under.{u}<A>(head, append(rest, xs), append(rest, ys), ih))
+    }
+}
+
+public fun <A: Type u> card(m: Multiset<A>): Nat #transparent =
+    quotLift<List<A>, swaps.{u}<A>, Nat>(length.{u}<A>, sizeStable.{u}<A>, m)
+
+private theorem leftCompatible<A: Type u>(xs: List<A>, ys: List<A>, step: swaps(xs, ys), suffix: List<A>):
+    ofList(append(xs, suffix)) == ofList(append(ys, suffix)) by proof {
+    @exact(quotSound<List<A>, swaps.{u}<A>>(append(xs, suffix), append(ys, suffix), appendLeftStable(xs, ys, step, suffix)))
+}
+
+private theorem rightCompatible<A: Type u>(prefix: List<A>, xs: List<A>, ys: List<A>, step: swaps(xs, ys)):
+    ofList(append(prefix, xs)) == ofList(append(prefix, ys)) by proof {
+    @exact(quotSound<List<A>, swaps.{u}<A>>(append(prefix, xs), append(prefix, ys), appendRightStable(prefix, xs, ys, step)))
+}
+
+public operator("+", infixl) fun <A: Type u> multisetAdd(s: Multiset<A>, t: Multiset<A>): Multiset<A> #transparent =
+    quotLift2<List<A>, List<A>, Multiset<A>, swaps.{u}<A>, swaps.{u}<A>>(
+        { (xs: List<A>, ys: List<A>) -> ofList(append(xs, ys)) },
+        leftCompatible.{u}<A>, rightCompatible.{u}<A>, s, t
+    )
+
+public theorem lengthAppend<A: Type u>(xs: List<A>, ys: List<A>):
+    length(append(xs, ys)) == plus(length(xs), length(ys)) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head, rest) with ih =>
+            @exact(congrArg(Nat.Succ, length(append(rest, ys)), plus(length(rest), length(ys)), ih))
+    }
+}

@@ -1,0 +1,59 @@
+package treestate
+import lym.core.*
+import lym.math.nat.order.*
+public inductive class Tree<n: Nat>: Type {
+    case leaf(x: Nat): Tree<Nat.Zero>
+    case fork(k: Nat, left: Tree<k>, right: Tree<k>): Tree<Nat.Succ(k)>
+}
+public inductive class Cursor(depth: Nat, tree: Tree<depth>): Type
+public class Log(var visits: Nat, var latest: Nat, var leftFirst: Bool)
+public fun walk(log: Log, cursor: Cursor, transform: Nat -> Nat): Nat #terminating #nothrow
+    #ensures {log.latest == result} {
+    log.visits = Nat.Succ(log.visits)
+    return when (cursor.tree) {
+        case Tree.leaf(x) => {
+            val value = transform(x)
+            log.latest = value
+            value
+        }
+        case Tree.fork(k,left,right) => {
+            if (log.leftFirst) {
+                walk(log, Cursor(k,left), transform)
+                walk(log, Cursor(k,right), transform)
+            } else {
+                walk(log, Cursor(k,right), transform)
+                walk(log, Cursor(k,left), transform)
+            }
+        }
+    }
+}
+public fun path(log: Log, initial: Cursor): Nat #terminating #nothrow {
+    var current = initial
+    var steps: Nat = 0
+    while (true) #decreases {current.depth} {
+        when (current) {
+            case Cursor(depth,tree) => when (tree) {
+                case Tree.leaf(x) => { log.latest = x; return steps }
+                case Tree.fork(k,left,right) => {
+                    val child = if (log.leftFirst) left else right
+                    current = Cursor(k,child)
+                    steps = Nat.Succ(steps)
+                    continue
+                }
+            }
+        }
+    }
+    return steps
+}
+
+public fun main(leftFirst: Bool): List<Nat> #nothrow {
+    val l = Tree.fork(0,Tree.leaf(3),Tree.leaf(4))
+    val r = Tree.fork(0,Tree.leaf(8),Tree.leaf(9))
+    val t = Tree.fork(1,l,r)
+    val log = Log(0,0,leftFirst)
+    val cursor = Cursor(2,t)
+    val x = walk(log,cursor,{ value: Nat -> Nat.Succ(value) })
+    val latest = log.latest
+    val steps = path(log,cursor)
+    return [x,log.visits,latest,steps,log.latest]
+}

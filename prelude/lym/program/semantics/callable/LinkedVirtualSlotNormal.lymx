@@ -1,0 +1,119 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.heap.ObjectDescription
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+public type LinkedVirtualHandleNormalAt(S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,receiver: Nat,at: EntryState.{h}<S,E,table>,
+    handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) =
+    (arg: A) -> LinkedWorkerNormalExits<S,E,B(arg),table,at.table,
+        Computation.invoke<S,E,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>(
+            handle,Pair.{1,h + 1}<Nat,A>(receiver,arg))>
+
+// The current heap selects the very handle whose worker has the checked guarantee.
+public type LinkedVirtualSlotNormalAt(S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,receiver: Nat,key: String,at: EntryState.{h}<S,E,table>) =
+    Exists<Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+        { handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }> ->
+            And<VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+                at.heap,receiver,key,handle>, LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,at,handle>> }>
+
+public theorem linkedVirtualSlotNormalIntro<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,
+    handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+    declared: VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+        at.heap,receiver,key,handle>,normal: LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,at,handle>):
+    LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,at> by proof {
+    @exact(Exists(handle,And(declared,normal)))
+}
+
+public theorem withLinkedVirtualSlotNormal<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,P: Prop,
+    receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,at>,
+    use: (handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) ->
+        VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+            at.heap,receiver,key,handle> -> LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,at,handle> -> P): P by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,normal))
+    @exact(use(handle,declared,normal))
+}
+
+public theorem linkedVirtualSlotInvocationConditionAt<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>>(
+    receiver: Nat,key: String,arg: A,before: EntryState.{h}<S,E,table>,
+    grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
+    receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,before>):
+    LinkedWorkerConditionAtWith<S,E,B(arg),table,P,invokeVirtualSlot<S,E,A,B>(receiver,key,arg),
+        { ex: Exit<E,B(arg)> -> normalExit(ex) },before> by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,normal))
+    @exact(linkedKnownVirtualInvocationConditionAt<S,E,A,B,table,base,P>(receiver,key,arg,before,grew,handle,declared,
+        normal(arg)(before,RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(before.table))))
+}
+
+public theorem linkedVirtualHandleNormalAfterGrowth<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,before: EntryState.{h}<S,E,table>,after: EntryState.{h}<S,E,table>,
+    handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,after.table>,
+    normal: LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,before,handle>):
+    LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,after,handle> by proof {
+    @intro(arg)
+    @exact(linkedWorkerNormalAfterGrowth<S,E,B(arg),table,before.table,after.table,
+        Computation.invoke<S,E,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>(
+            handle,Pair.{1,h + 1}<Nat,A>(receiver,arg))>(normal(arg),growth))
+}
+
+private theorem linkedVirtualSlotNormalAfter<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: String,before: EntryState.{h}<S,E,table>,after: EntryState.{h}<S,E,table>,
+    directory: KeepsDescriptions(S,before.heap,after.heap),
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,after.table>,
+    receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,before>):
+    LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,after> by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,normal))
+    @exact({
+        val Packet = Pair.{1,h + 1}<Nat,A>
+        val Returns = { request: Packet -> B(request.second) }
+        val H = Fn.{0,h,h}<S,Packet,Returns>
+        val retained = retainedVirtualSlotReply.{h}<S,H,before.heap,after.heap>(receiver,key,handle,directory,declared)
+        linkedVirtualSlotNormalIntro<S,E,A,B,table>(receiver,key,after,handle,retained,
+            linkedVirtualHandleNormalAfterGrowth<S,E,A,B,table>(receiver,before,after,handle,growth,normal))
+    })
+}
+
+public theorem linkedVirtualSlotNormalAfterRun<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
+    receiver: Nat,key: String,p: Computation<S,E,X>,before: EntryState.{h}<S,E,table>,out: Exit<E,X>,after: EntryState.{h}<S,E,table>,
+    run: EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,before,out,after>,
+    receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,before>):
+    LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,after> by proof {
+    @exact(linkedVirtualSlotNormalAfter<S,E,A,B,table>(receiver,key,before,after,
+        entryRunKeepsDirectory<S,E,X,table,p,before,out,after>(run),entryRunKeepsRegistry<S,E,X,table,p,before,out,after>(run),receipt))
+}
+
+public theorem linkedVirtualSlotNormalAfterAtomic<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>,T: Type h>(
+    receiver: Nat,key: String,op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,T,table,op,before,reply,after>,
+    receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,before>):
+    LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,after> by proof {
+    @exact({
+        val program = Computation.perform<S,E,T,T>(op,{ value: T -> Computation.done<S,E,T>(value) })
+        linkedVirtualSlotNormalAfterRun<S,E,A,B,table,T>(receiver,key,program,before,Exit.ok<E,T>(reply),after,
+            entryAtomicRun<S,E,T,table>(op,before,reply,after,step),receipt)
+    })
+}
+
+public theorem linkedVirtualSlotNormalAfterRegistryGrowth<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: String,before: EntryState.{h}<S,E,table>,issued: LinkedRegistry<S,E,table>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>,
+    receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,before>):
+    LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap)> by proof {
+    @exact(linkedVirtualSlotNormalAfter<S,E,A,B,table>(receiver,key,before,
+        LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),
+        { _,r,_ -> eqRefl(allocationDescription(before.heap.origins,r.id)) },growth,receipt))
+}

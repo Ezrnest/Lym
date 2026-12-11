@@ -1,0 +1,63 @@
+package selectedhandler
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.semantics.*
+import lym.program.semantics.callable.*
+
+public type Memory = Heap.{0}<Unit>
+public type Action(A: Type) = Computation<Unit,Nat,A>
+public fun schema(_: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Nat,{ _ -> Signature.{0}(Bool,{ _: Bool -> Bool }) })
+public fun row(issue: Nat): ClosureEntry<Unit,schema> #transparent = ClosureEntry<Unit,schema>(Unit.unit,issue)
+public fun empty(): Registry<Unit,Unit,schema> #transparent = Registry<Unit,Unit,schema>([])
+public fun table(issue: Nat): Registry<Unit,Unit,schema> #transparent = extendRegistry(empty(),row(issue))
+public fun body(_: Unit,issue: Nat,accepted: Bool): Action<Bool> #transparent =
+    if (accepted) Computation.done<Unit,Nat,Bool>(accepted) else Computation.raise<Unit,Nat,Bool>(issue)
+public ghost fun machine(issue: Nat): Machine<Unit,Unit,schema,Nat,Memory> #transparent =
+    heapMachine<Unit,Unit,schema,Nat>(table(issue),body)
+public fun handler(issue: Nat): Fn<Unit,Bool,{ _: Bool -> Bool }> #transparent = freshFn(empty(),row(issue))
+
+public type Access = RequestPolicy.{0,1}<Unit,Memory>
+public ghost fun access(_: Bool,_: Memory): Access #transparent = { T,op,at -> False }
+public ghost fun admitted(_: Bool,_: Memory): Prop #transparent = True
+public ghost fun post(issue: Nat,x: Bool,s: Memory): Exit<Nat,Bool> -> Memory -> Prop #transparent =
+    { e,t -> And<t == s,exitCondition<Nat,Bool,Memory>({ b: Bool,after: Memory -> b == x },{ err: Nat,after: Memory -> err == issue },e,t)> }
+
+private theorem checkedBody(issue: Nat,x: Bool,s: Memory):
+    And<RequestWlp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,access(x,s),post(issue,x,s),body(Unit.unit,issue,x),s>,
+        True -> HasCompletion(Unit,Unit,schema,Nat,Memory,machine(issue),Bool,body(Unit.unit,issue,x),s)> by proof {
+    when (x) {
+        case true => @exact(And(doneWlp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,access(true,s),post(issue,true,s)>(
+            true,s,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),And(eqRefl(s),eqRefl(true))),{ _: True ->
+            doneCompletion<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Exit<Nat,Bool>,_: Memory -> True }>(true,s,True.intro) }))
+        case false => @exact(And(raiseWlp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,access(false,s),post(issue,false,s)>(
+            issue,s,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),And(eqRefl(s),eqRefl(issue))),{ _: True ->
+            raisedCompletion<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Exit<Nat,Bool>,_: Memory -> True }>(issue,s,True.intro) }))
+    }
+}
+
+private theorem selectedAt(issue: Nat,x: Bool,s: Memory):
+    SelectedWorkerAt<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),x,s,access(x,s),post(issue,x,s),True> by proof {
+    @exact({
+        val f = handler(issue)
+        val valid = registerFn(empty(),row(issue))
+        val m = machine(issue)
+        val code = resolveBody<Unit,Unit,schema,Action,Bool,{ _: Bool -> Bool }>(table(issue),f,body,valid,x)
+        val expected = body(Unit.unit,issue,x)
+        val same = issuedBodyAfterGrowth<Unit,Unit,schema,Action>(empty(),row(issue),table(issue),
+            RegistryGrowth.same<Unit,Unit,schema>(table(issue)),body,x)
+        val law = { q: Action<Bool> -> And<RequestWlp<Unit,Unit,schema,Nat,Memory,m,Bool,access(x,s),post(issue,x,s),q,s>,
+            True -> HasCompletion(Unit,Unit,schema,Nat,Memory,m,Bool,q,s)> }
+        Exists(valid,transport(law,expected,code,eqSym(code,expected,same),checkedBody(issue,x,s)))
+    })
+}
+
+public theorem handlerSatisfies(issue: Nat):
+    FnSatisfies<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),
+        requestContract<Unit,Nat,Memory,Bool,{ _: Bool -> Bool }>(admitted,access,post(issue),admitted)> by proof {
+    @exact(selectedWorkerSatisfies<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool }>(
+        handler(issue),admitted,access,post(issue),admitted,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),
+        { x,s,pre -> selectedAt(issue,x,s) }))
+}

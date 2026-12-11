@@ -1,0 +1,82 @@
+package reader
+
+import fixture.vector.*
+
+import lym.collections.*
+import lym.core.*
+import lym.logic.*
+import lym.program.exception.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public class ReadFailure() : Exception("reader is closed")
+
+public type ReadValue(A: Type, cells: List<A>, index: Nat) =
+    Subtype<A, { value: A -> listAtValue(cells, index, value) }>
+
+public type ReadCallback(A: Type, cells: List<A>) =
+    fun(index: Nat, failure: ReadFailure, live: listInBounds(cells, index)): ReadValue<A, cells, index> #throws ReadFailure
+
+public interface Reader<A: Type> {
+    public context val cells: List<A>
+    public fun read(index: Nat, failure: ReadFailure): A #throws ReadFailure
+        #requires (live) { listInBounds(cells, index) }
+        #ensures { listAtValue(cells, index, result) }
+}
+
+public fun <A: Type> readerCells(receiver: Reader<A>): List<A> #total #transparent = receiver.cells
+
+public object ListReader: Reader<Nat> {
+    public context val cells: List<Nat> = [10, 20, 30]
+    public fun read(index: Nat, failure: ReadFailure): Nat #total
+        #requires (live) { listInBounds(cells, index) }
+        #ensures { listAtValue(cells, index, result) } by proof { @exact(listGetAt(cells, index, live)) }
+        = listGet(cells, index, live)
+}
+
+public object ClosedReader: Reader<Nat> {
+    public context val cells: List<Nat> = [7]
+    public fun read(index: Nat, failure: ReadFailure): Nat #throws ReadFailure
+        #requires (live) { listInBounds(cells, index) }
+        #ensures { listAtValue(cells, index, result) }
+        = throw failure
+}
+
+private val vector: Vec<Nat, Succ(Zero)> = Vec.cons<Nat, Zero>(77, Vec.nil<Nat>)
+
+private fun vectorContents(): List<Nat> #total #transparent = [vecHead(vector)]
+
+private fun vectorRead(index: Nat, live: listInBounds(vectorContents(), index)): Nat #total = when (index) {
+    case Zero => vecHead(vector)
+    case Succ(_) => when (live) {}
+}
+
+private theorem vectorReadAt(index: Nat, live: listInBounds(vectorContents(), index)):
+    listAtValue(vectorContents(), index, vectorRead(index, live)) by proof {
+    when (index) {
+        case Zero => { @intro(atZero) @exact(eqRefl(vecHead(vector))) }
+        case Succ(_) => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+public object VectorReader: Reader<Nat> {
+    public context val cells: List<Nat> = vectorContents()
+    public fun read(index: Nat, failure: ReadFailure): Nat #total
+        #requires (live) { listInBounds(cells, index) }
+        #ensures { listAtValue(cells, index, result) } by proof { @exact(vectorReadAt(index, live)) }
+        = vectorRead(index, live)
+}
+
+private fun readHead(value: Nat): Nat #total = value
+
+public object RefiningReader: Reader<Nat> {
+    public context val cells: List<Nat> = [81, 82]
+    public fun read(index: Nat, failure: ReadFailure): Nat #throws ReadFailure
+        #requires { True }
+        #ensures { listAtValue(cells, index, result) } by proof { @exact(eqRefl<Nat>(81)) }
+        #ensures { result == 81 }
+    = when (index) {
+        case Zero => readHead(81)
+        case Succ(_) => throw failure
+    }
+}

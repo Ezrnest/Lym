@@ -1,0 +1,42 @@
+package ringclient
+
+import lym.core.*
+import lym.logic.*
+import lym.program.heap.*
+import lym.program.places.*
+import ringmodel.*
+import lym.program.computation.*
+import lym.program.linking.LinkedComputation
+import lym.program.semantics.*
+import rings.*
+
+public ghost fun forwardOf(x: Node): NominalSlot<Option<Node>> #transparent = x.next
+public ghost fun backwardOf(x: Node): NominalSlot<Option<Node>> #transparent = x.prev
+public ghost fun payloadOf(x: Node): NominalSlot<Nat> #transparent = x.data
+
+// A linked entry can be named in a logical type without executing its requests.
+public ghost fun insertionEntry(x: Node,value: Nat): LinkedComputation<Unit,Nothing,Option<Node>> #transparent = insertAfter(x,value)
+
+public theorem eliminateInsertion(x: Node,value: Nat,b: EntryState<Unit,Nothing,insertionEntry(x,value).table>,
+    ok: Option<Node> -> Heap.{0}<Unit> -> Prop,failed: Nothing -> Heap.{0}<Unit> -> Prop,
+    cases: finiteHeapCases(entryProgram(insertionEntry(x,value),b),ok,failed,b.heap),ex: Exit<Nothing,Option<Node>>,
+    a: EntryState<Unit,Nothing,insertionEntry(x,value).table>,
+    actual: EntryRuns<Unit,Nothing,Option<Node>,insertionEntry(x,value),entryRegistration.{0}<Unit,Nothing,insertionEntry(x,value).table>,b,ex,a>):
+    exitCondition<Nothing,Option<Node>,Heap.{0}<Unit>>(ok,failed,ex,a.heap) by proof {
+    @exact(eliminateFiniteHeapEntry<Unit,Nothing,Option<Node>>(insertionEntry(x,value),b,ok,failed,cases,ex,a,actual))
+}
+
+// A client may retain any typed observation on a spare node allocated before insertion.
+public theorem spareSurvives<P: Type>(input: Node,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,
+    b: EntryState<Unit,Nothing,inserting(input,v).table>,at: input == nodeAt(x.id),
+    ring: NodeRing(b.heap,x,y,rest),layouts: nativeHeapLayouts(b.heap),
+    reply: Option<Node>,a: EntryState<Unit,Nothing,inserting(input,v).table>,
+    run: EntryRuns<Unit,Nothing,Option<Node>,inserting(input,v),entryRegistration.{0}<Unit,Nothing,inserting(input,v).table>,b,Exit.ok<Nothing,Option<Node>>(reply),a>,
+    spare: Nat,key: ObjectFieldKey,awayX: Not<spare == x.id>,awayY: Not<spare == y.id>,value: P,known: held(b.heap,spare,key,value)):
+    held(a.heap,spare,key,value) by proof {
+    @have(receipt,Receipt(x,y,rest,v,b.heap,reply,a.heap)) {
+        @exact(insertAfterPreservesRing(input,x,y,rest,v,b,at,ring,layouts,Exit.ok<Nothing,Option<Node>>(reply),a,run))
+    }
+    @destruct(receipt,Exists(z,result)) @destruct(result,And(_,change))
+    @exact(change.frame(P,spare,key,awayX,awayY,value,known))
+}

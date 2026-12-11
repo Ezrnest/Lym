@@ -1,0 +1,23 @@
+package rankedcapture
+import lym.core.*
+
+public inductive class Elevated(value: Nat, serial: Nat): Type 1
+public inductive class Reply<n: Nat>(value: Nat, request: Nat, same: request == n): Type
+public type Reader = fun(n: Nat): Reply<n> #nothrow
+
+public fun make(saved: Elevated): Reader #nothrow =
+    { n: Nat -> Reply<n>(saved.value,n,eqRefl(n)) }
+
+public inductive class Observation<n: Nat>(reply: Reply<n>, observed: Nat, same: observed == reply.value): Type 1
+
+public fun packageReply(read: Reader,n: Nat): Observation<n> #nothrow
+    #ensures {result.reply.request == n} by proof { @exact(result.reply.same) } {
+    val reply = read(n)
+    return Observation<n>(reply,reply.value,eqRefl(reply.value))
+}
+
+public fun run(): Pair<Nat,Nat> #nothrow {
+    val read = make(Elevated(29,11))
+    val packed = packageReply(read,7)
+    return (packed.observed,packed.reply.request)
+}

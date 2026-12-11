@@ -1,0 +1,47 @@
+package recursion
+
+import lym.core.*
+import lym.program.semantics.*
+import lym.program.computation.*
+import lym.program.linking.*
+
+private type Result(x: Unit) = Nat
+private type Self = Fn<Unit,Unit,Result>
+
+// The definition has no reference to a particular module image or allocation.
+private fun loopBody(self: Self,arg: Unit): Program<Unit,Unit,Nat> #transparent =
+    Program.invoke<Unit,Unit,Unit,Result>(self,arg)
+private fun image(key: Unit): PublishedCode.{0}<Unit,Unit> #transparent =
+    recursiveCode<Unit,Unit,Unit,Result>("recursion.cycle",0,loopBody)
+public fun loopSpec(key: Unit): CodeSpec.{0} #transparent = image(key).shape
+private type Table = Registry<Unit,Unit,loopSpec>
+private type Row = ClosureEntry<Unit,loopSpec>
+private fun empty(): Table #transparent = Registry<Unit,Unit,loopSpec>(List.nil<Row>)
+private type Installation = NamedInstallation<Unit,Unit,Unit,Result,image(Unit.unit)>
+private fun installation(): Installation #transparent =
+    NamedInstallation<Unit,Unit,Unit,Result,image(Unit.unit)>(Unit,image,Unit.unit,eqRefl(image(Unit.unit)),
+        empty(),eqRefl(recursiveSignature<Unit,Unit,Result>()))
+private fun table(): Table #transparent = namedRegistry(installation())
+private fun self(): Self #transparent = namedInstance(installation())
+public fun cycle(): Program<Unit,Unit,Nat> #transparent = invokeNamed(installation(),Unit.unit)
+
+public ghost fun loopMachine(): Machine<Unit,Unit,loopSpec,Unit,Unit> #transparent =
+    Machine<Unit,Unit,loopSpec,Unit,Unit>({ _: Unit -> table() },linkedBodies<Unit,Unit,Unit>(image),
+        { X: Type, op: HeapOp<Unit,X>, state: Unit, reply: X, after: Unit -> False },
+        { _: Nat -> Option.none<Unit> },
+        { X, op, state, reply, after, impossible -> when (impossible) {} })
+
+public fun loopCursor(): Cursor<Unit,Unit,Unit,Nat> #transparent = start(cycle(),Unit.unit)
+
+public theorem loopStep(): Step<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat,loopCursor(),loopCursor()> by proof {
+    @exact(Step.invoke<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat,Unit,{ _: Unit -> Nat }>(
+        self(),Unit.unit,Stack.empty<Unit,Unit,Nat>,Unit.unit,registerFn(empty(),recursiveEntry<Unit,Unit,loopSpec,Unit,Result>(empty(),Unit.unit,eqRefl(recursiveSignature<Unit,Unit,Result>())))))
+}
+
+public theorem arbitraryPrefix(n: Nat): Prefix<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat,loopCursor(),n,loopCursor()> by proof {
+    @induct(n) {
+        case Nat.Zero => @exact(Prefix.empty<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat>(loopCursor()))
+        case Nat.Succ(pred) with ih => @exact(Prefix.advance<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat>(
+            loopCursor(),loopCursor(),loopCursor(),pred,loopStep(),ih))
+    }
+}

@@ -1,0 +1,48 @@
+package borrowed
+
+import lym.core.*
+
+public class Cell(var spare: Nat, var value: Nat)
+public type Work = fun(target: Cell): Nat #terminating #nothrow #noescape(target)
+    #reads { target.value } #modifies { target.value }
+
+public fun maker(): Work #nothrow = { target ->
+    target.value = Nat.Succ(target.value)
+    target.value
+}
+
+public fun relay(update: Work, cell: Cell): Nat #nothrow #noescape(cell) = update(cell)
+
+public fun apply(initial: Nat): Pair<Nat, Nat> #total {
+    val target = Cell(23, initial)
+    val untouched = Cell(29, 17)
+    val update: Work = { cell ->
+        cell.value = Nat.Succ(cell.value)
+        cell.value = Nat.Succ(cell.value)
+        cell.value
+    }
+    val alias = update
+    return (alias(target), untouched.value)
+}
+
+public theorem applyAtAnySeed(seed: Nat): apply(seed) == Pair<Nat,Nat>(Nat.Succ(Nat.Succ(seed)),17) by proof {
+    @exact(eqRefl(Pair<Nat,Nat>(Nat.Succ(Nat.Succ(seed)),17)))
+}
+
+public type Whole = fun(target: Cell): Nat #terminating #nothrow #noescape(target)
+    #reads { target } #modifies { target }
+
+public fun privateWhole(seed: Nat): Pair<Nat,Nat> #total {
+    val target = Cell(23, seed)
+    val untouched = Cell(29, 17)
+    val update: Whole = { cell ->
+        cell.value = Nat.Succ(cell.value)
+        cell.spare = cell.value
+        cell.spare
+    }
+    return (update(target), untouched.value)
+}
+
+public theorem wholeAtAnySeed(seed: Nat): privateWhole(seed) == Pair<Nat,Nat>(Nat.Succ(seed),17) by proof {
+    @exact(eqRefl(Pair<Nat,Nat>(Nat.Succ(seed),17)))
+}

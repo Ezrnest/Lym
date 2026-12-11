@@ -1,0 +1,249 @@
+package lymc.sir
+
+import lymc.core.CoreBinding
+import lymc.core.CoreContext
+import lymc.core.CoreLevel
+import lymc.core.CorePrelude
+import lymc.core.CoreTypeQueries
+import lymc.core.LName
+import lymc.core.LymTerm
+import lymc.core.bound
+import lymc.core.equivalentTo
+import lymc.core.instantiateArguments
+import lymc.core.instantiateArgumentsUnder
+import lymc.core.instantiateLevels
+import lymc.core.level
+import lymc.core.max
+import lymc.core.normalize
+import lymc.core.substituteParams
+import lymc.core.weaken
+import lymc.core.withoutInnerBinders
+
+/** Source callback signatures are independent of the ambient machine and code registry. */
+object EffectCallbackType {
+    val handle = LName("lym.program.computation.ClosureHandle")
+    val packet = LName("lym.core.Sigma")
+    internal val publicError = LymTerm.Const(CorePrelude.NOTHING)
+    internal val callClosure = LName("lym.program.computation.callClosureIn")
+    private val unit = LymTerm.Const(CorePrelude.UNIT.child("unit"))
+
+    private data class Cell(val domain: LymTerm, val rest: LymTerm.Lam, val levels: List<CoreLevel>)
+
+    internal class Packet private constructor(
+        val type: LymTerm, val rank: CoreLevel, private val cells: List<Cell>,
+    ) {
+        val parameterTypes: List<LymTerm> = cells.map(Cell::domain)
+
+        fun weakenAmbient(count: Int): Packet = if (count == 0 || type.maxLooseBVarIndex < 0) this else
+            transform({ term, depth -> term.weaken(count, depth) })
+
+        fun transform(
+            term: (LymTerm, Int) -> LymTerm, level: (CoreLevel) -> CoreLevel = { it },
+        ): Packet = Packet(term(type, 0), level(rank), cells.mapIndexed { depth, cell ->
+            Cell(term(cell.domain, depth), term(cell.rest, depth) as LymTerm.Lam, cell.levels.map(level))
+        })
+
+        fun unpack(value: LymTerm, accessor: (LName) -> LName): List<LymTerm> {
+            if (cells.isEmpty()) return emptyList()
+            val first = accessor(packet.child("first"))
+            val second = accessor(packet.child("second"))
+            val arguments = ArrayList<LymTerm>(cells.size)
+            var remaining = value
+            for (cell in cells) {
+                val type = cell.domain.instantiateArguments(arguments)
+                val rest = cell.rest.instantiateArguments(arguments)
+                val operands = listOf(type, rest, remaining)
+                arguments.add(apply(first, cell.levels, operands))
+                remaining = apply(second, cell.levels, operands)
+            }
+            return arguments
+        }
+
+        fun pack(arguments: List<LymTerm>): LymTerm {
+            require(arguments.size == cells.size)
+            return cells.indices.reversed().fold(unit as LymTerm) { tail, index ->
+                val prefix = arguments.subList(0, index)
+                val cell = cells[index]
+                apply(packet.child("intro"), cell.levels, listOf(cell.domain.instantiateArguments(prefix),
+                    cell.rest.instantiateArguments(prefix), arguments[index], tail))
+            }
+        }
+
+        fun checkedConstructorArguments(
+            value: LymTerm, operands: (LymTerm, LymTerm, Int) -> List<LymTerm>, reject: (String) -> Nothing,
+        ): List<LymTerm> = buildList {
+            var tail = value
+            for (cell in cells) {
+                val (type, rest, actual, suffix) = operands(tail, LymTerm.Const(packet.child("intro"), cell.levels), 4)
+                if (type != cell.domain.instantiateArguments(this) || rest != cell.rest.instantiateArguments(this)) {
+                    reject("callback packet changes the type of a carried argument")
+                }
+                add(actual)
+                tail = suffix
+            }
+            if (tail != unit) reject("callback packet needs a canonical end")
+        }
+
+        companion object {
+            fun read(type: LymTerm, rank: CoreLevel): Packet? {
+                val cells = mutableListOf<Cell>()
+                var cursor = type
+                var currentRank = rank
+                while (cursor != CorePrelude.unitType()) {
+                    val (levels, operands) = cursor.callbackApplication(packet, 2) ?: return null
+                    if (levels.size != 2) return null
+                    val (domain, tail) = operands
+                    val rest = tail as? LymTerm.Lam ?: return null
+                    val (fieldRank, tailRank) = levels
+                    if (rest.domain != domain || !fieldRank.max(tailRank).equivalentTo(currentRank)) return null
+                    cells.add(Cell(domain, rest, levels))
+                    cursor = rest.body
+                    currentRank = tailRank
+                }
+                return if (currentRank.equivalentTo(level(0))) Packet(type, rank, cells) else null
+            }
+
+            fun of(parameters: List<Pair<CoreBinding, CoreLevel>>): Packet {
+                // Every source parameter adds a cell, including a parameter of type Unit.
+                val cells = ArrayDeque<Cell>()
+                var domain: LymTerm = CorePrelude.unitType()
+                var packetRank = level(0)
+                for ((parameter, rank) in parameters.asReversed()) {
+                    val rest = LymTerm.Lam(parameter.nameHint, parameter.type, domain)
+                    val levels = listOf(rank, packetRank)
+                    cells.addFirst(Cell(parameter.type, rest, levels))
+                    domain = apply(packet, levels, listOf(parameter.type, rest))
+                    packetRank = rank.max(packetRank)
+                }
+                return Packet(domain, packetRank, cells.toList())
+            }
+        }
+    }
+
+    /** One authored reply family for the bound handle and every use of its argument packet. */
+    internal class Signature(
+        parameters: List<Pair<CoreBinding, CoreLevel>>,
+        private val result: LymTerm,
+        private val resultRank: CoreLevel,
+    ) {
+        val layout = Packet.of(parameters)
+        private val count = parameters.size
+
+        fun family(accessor: (LName) -> LName): LymTerm.Lam {
+            val body = result.withoutInnerBinders(count)?.weaken(1)
+                ?: result.weaken(1, count).instantiateArguments(layout.weakenAmbient(1).unpack(bound(0), accessor))
+            return LymTerm.Lam("arguments", layout.type, body)
+        }
+
+        fun handleType(accessor: (LName) -> LName): LymTerm =
+            apply(handle, listOf(layout.rank, resultRank), listOf(layout.type, family(accessor), publicError))
+    }
+
+    /** Authored shape of an already checked handle type. It expresses no registration or contract proof. */
+    class Shape internal constructor(private val layout: Packet, val resultFamily: LymTerm.Lam,
+        val resultUniverse: CoreLevel, val errorType: LymTerm,
+    ) {
+        val argumentType: LymTerm get() = layout.type
+        val argumentUniverse: CoreLevel get() = layout.rank
+        val payloadUniverse: CoreLevel get() = argumentUniverse.max(resultUniverse)
+        val parameterTypes: List<LymTerm> get() = layout.parameterTypes
+        val independentResult: LymTerm? get() = resultFamily.body.withoutInnerBinders(1)
+
+        fun handleType(): LymTerm =
+            apply(handle, listOf(argumentUniverse, resultUniverse), listOf(argumentType, resultFamily, errorType))
+
+        fun weaken(count: Int, under: Int = 0): Shape = if (count == 0) this else
+            transform({ term, depth -> term.weaken(count, under + depth) })
+
+        internal fun instantiate(arguments: List<LymTerm>, under: Int = 0): Shape =
+            if (arguments.isEmpty()) this else transform({ term, depth ->
+                term.instantiateArgumentsUnder(arguments, under + depth)
+            })
+
+        internal fun atUniverses(substitution: Map<Int, CoreLevel>): Shape = if (substitution.isEmpty()) this else
+            transform({ term, _ -> term.instantiateLevels(substitution) }, { it.substituteParams(substitution).normalize() })
+
+        private fun transform(
+            term: (LymTerm, Int) -> LymTerm, level: (CoreLevel) -> CoreLevel = { it },
+        ): Shape = Shape(layout.transform(term, level), term(resultFamily, 0) as LymTerm.Lam,
+            level(resultUniverse), term(errorType, 0))
+
+        fun pack(arguments: List<LymTerm>): LymTerm = layout.pack(arguments)
+
+        internal fun unpack(packet: LymTerm, accessor: (LName) -> LName): List<LymTerm> = layout.unpack(packet, accessor)
+
+        fun resultAt(packet: LymTerm): LymTerm = resultFamily.body.instantiateArguments(listOf(packet))
+
+        fun resultFor(arguments: List<LymTerm>): LymTerm = independentResult ?: resultAt(pack(arguments))
+
+        /** Rebuild the source packet from this public view without changing any carried value. */
+        fun repackFrom(
+            source: Shape, types: CoreTypeQueries, scope: CoreContext, accessor: (LName) -> LName,
+        ): LymTerm.Lam? {
+            if (source.parameterTypes.size != parameterTypes.size || !types.isTypeDefEq(scope, source.errorType, errorType)) return null
+            val local = scope.extend("arguments", argumentType)
+            val target = weaken(1)
+            val actual = source.weaken(1)
+            val fields = target.layout.unpack(bound(0), accessor)
+            for (position in fields.indices) {
+                val prefix = fields.subList(0, position)
+                val from = actual.parameterTypes[position].instantiateArguments(prefix)
+                val to = target.parameterTypes[position].instantiateArguments(prefix)
+                if (!types.isTypeDefEq(local, from, to)) return null
+            }
+            val packed = actual.pack(fields)
+            if (!types.isTypeDefEq(local, actual.resultAt(packed), target.resultAt(bound(0)))) return null
+            return LymTerm.Lam("arguments", argumentType, packed)
+        }
+
+        internal fun invocationHead(universe: CoreLevel): LymTerm.Const =
+            LymTerm.Const(callClosure, listOf(universe, argumentUniverse, resultUniverse))
+
+        private fun invocationOperands(system: LymTerm, error: LymTerm, handle: LymTerm): List<LymTerm> =
+            listOf(system, error, errorType, argumentType, resultFamily, handle)
+
+        fun invoke(universe: CoreLevel, system: LymTerm, error: LymTerm, handle: LymTerm, packet: LymTerm): LymTerm =
+            (invocationOperands(system, error, handle) + packet).fold(invocationHead(universe) as LymTerm, LymTerm::App)
+
+        fun checkedInvocationArguments(
+            invocation: List<LymTerm>, system: LymTerm, error: LymTerm, handle: LymTerm,
+            operands: (LymTerm, LymTerm, Int) -> List<LymTerm>, reject: (String) -> Nothing,
+        ): List<LymTerm> {
+            if (invocation.dropLast(1) != invocationOperands(system, error, handle)) {
+                reject("callback invocation changes the checked handle or signature")
+            }
+            return layout.checkedConstructorArguments(invocation.last(), operands, reject)
+        }
+    }
+
+    /** The caller weak-head normalizes the handle type in its checked Core scope. */
+    fun shape(type: LymTerm): Shape? {
+        val (levels, arguments) = type.callbackApplication(handle, 3) ?: return null
+        if (levels.size != 2) return null
+        val (argument, family, error) = arguments
+        val result = family as? LymTerm.Lam ?: return null
+        if (result.domain != argument) return null
+        val (argumentUniverse, resultUniverse) = levels
+        val layout = Packet.read(argument, argumentUniverse) ?: return null
+        return Shape(layout, result, resultUniverse, error)
+    }
+
+    fun nonthrowing(
+        parameters: List<Pair<CoreBinding, CoreLevel>>, result: LymTerm, resultRank: CoreLevel, accessor: (LName) -> LName,
+    ): LymTerm = Signature(parameters, result, resultRank).handleType(accessor)
+
+    private fun LymTerm.callbackApplication(name: LName, arity: Int): Pair<List<CoreLevel>, List<LymTerm>>? {
+        val arguments = ArrayDeque<LymTerm>(arity)
+        var term = this
+        repeat(arity) {
+            val application = term as? LymTerm.App ?: return null
+            arguments.addFirst(application.argument)
+            term = application.function
+        }
+        val head = term as? LymTerm.Const ?: return null
+        return if (head.name == name) head.levels to arguments else null
+    }
+
+    private fun apply(name: LName, levels: List<CoreLevel>, arguments: List<LymTerm>): LymTerm =
+        arguments.fold(LymTerm.Const(name, levels) as LymTerm, LymTerm::App)
+}

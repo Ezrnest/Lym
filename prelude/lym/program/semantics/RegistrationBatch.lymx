@@ -1,0 +1,169 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElim
+import lym.program.computation.CodeSpec
+import lym.program.computation.ClosureBatch
+import lym.collections.listAppend
+import lym.collections.listGet
+import lym.collections.listInBounds
+import lym.collections.listSize
+
+universe h
+
+// A declared source site must exist in the active code image and receive a
+// native environment of precisely that row's capture type.
+public ghost fun <K: Type,spec: K -> CodeSpec.{h},Env: Type h> acceptsBatchCapture(selected: Option<K>): Prop #transparent =
+    when (selected) {
+        case Option.none => False
+        case Option.some(key) => Env == spec(key).Env
+    }
+
+internal fun <K: Type,spec: K -> CodeSpec.{h},Env: Type h> capturedBatchRow(selected: Option<K>,env: Env):
+    acceptsBatchCapture<K,spec,Env>(selected) -> ClosureEntry<K,spec> #transparent =
+    when (selected) {
+        case Option.none => { absent -> falseElim<ClosureEntry<K,spec>>(absent) }
+        case Option.some(key) => { same -> ClosureEntry<K,spec>(key,transport({ A: Type h -> A },Env,spec(key).Env,same,env)) }
+    }
+
+public ghost fun <K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h> batchBindings(
+    sites: Nat -> Option<K>,slots: List<Nat>): Prop #transparent =
+    when (slots) {
+        case List.nil => True
+        case List.cons(site,tail) => And<acceptsBatchCapture<K,spec,Capture(site)>(sites(site)),batchBindings<K,spec,Capture>(sites,tail)>
+    }
+
+// The capture values have already been evaluated. The result is a pure list
+// of actual linked rows, with each dependent argument/result family intact.
+public fun <K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h> batchRows(
+    sites: Nat -> Option<K>,capture: (site: Nat) -> Capture(site),slots: List<Nat>):
+    batchBindings<K,spec,Capture>(sites,slots) -> List<ClosureEntry<K,spec>> #transparent =
+    when (slots) {
+        case List.nil => { _ -> List.nil<ClosureEntry<K,spec>> }
+        case List.cons(site,tail) => { checked: And<acceptsBatchCapture<K,spec,Capture(site)>(sites(site)),
+            batchBindings<K,spec,Capture>(sites,tail)> ->
+            List.cons<ClosureEntry<K,spec>>(capturedBatchRow<K,spec,Capture(site)>(sites(site),capture(site))(checked.left),
+                batchRows<K,spec,Capture>(sites,capture,tail)(checked.right)) }
+    }
+
+public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> appendBatchRows(rows: List<ClosureEntry<K,spec>>):
+    Registry<S,K,spec> -> Registry<S,K,spec> #transparent =
+    when (rows) {
+        case List.nil => { registry -> registry }
+        case List.cons(row,tail) => { registry -> appendBatchRows<S,K,spec>(tail)(extendRegistry(registry,row)) }
+    }
+
+public theorem appendBatchRowsConcat<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
+    prior: List<ClosureEntry<K,spec>>,tail: List<ClosureEntry<K,spec>>):
+    (before: Registry<S,K,spec>) ->
+        appendBatchRows<S,K,spec>(listAppend(prior,tail))(before) ==
+        appendBatchRows<S,K,spec>(tail)(appendBatchRows<S,K,spec>(prior)(before)) by proof {
+    @induct(prior) {
+        case List.nil => { @intro(before) @exact(refl) }
+        case List.cons(row,rest) with ih => { @intro(before) @exact(ih(extendRegistry(before,row))) }
+    }
+}
+
+public ghost fun <K: Type,spec: K -> CodeSpec.{h}> batchAllows(
+    allow: ClosureEntry<K,spec> -> Prop,rows: List<ClosureEntry<K,spec>>): Prop #transparent =
+    when (rows) {
+        case List.nil => True
+        case List.cons(row,tail) => And<allow(row),batchAllows<K,spec>(allow,tail)>
+    }
+
+public type LinkedBatch(K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,group: ClosureBatch.{h}) =
+    batchBindings<K,spec,group.Capture>(sites,group.slots)
+
+public fun <Env: Type h> commonCaptureBatch(slots: List<Nat>,reserve: Nat -> Env): ClosureBatch.{h} #transparent =
+    ClosureBatch.{h}({ _: Nat -> Env },slots,{ first,_ -> reserve(first) })
+
+public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> linkedBatchEntries(sites: Nat -> Option<K>,
+    group: ClosureBatch.{h},before: Registry<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): List<ClosureEntry<K,spec>> #transparent =
+    batchRows<K,spec,group.Capture>(sites,group.capture(listSize(before.entries)),group.slots)(checked)
+
+private theorem capturedBatchRowAt<K: Type,spec: K -> CodeSpec.{h},key: K>(capture: spec(key).Env,
+    site: Option<K>,selected: site == Option.some<K>(key)):
+    Exists<acceptsBatchCapture<K,spec,spec(key).Env>(site),{ checked: acceptsBatchCapture<K,spec,spec(key).Env>(site) ->
+        capturedBatchRow<K,spec,spec(key).Env>(site,capture)(checked) == ClosureEntry<K,spec>(key,capture) }> by proof {
+    @exact({
+        val some = Option.some<K>(key)
+        val row = ClosureEntry<K,spec>(key,capture)
+        val property = { resolved: Option<K> ->
+            Exists<acceptsBatchCapture<K,spec,spec(key).Env>(resolved),{ checked: acceptsBatchCapture<K,spec,spec(key).Env>(resolved) ->
+                capturedBatchRow<K,spec,spec(key).Env>(resolved,capture)(checked) == row }> }
+        transport(property,some,site,eqSym(site,some,selected),Exists(eqRefl(spec(key).Env),eqRefl(row)))
+    })
+}
+
+// The capture check and the concrete row come from the same resolved site.
+public theorem linkedSingletonBatch<K: Type,spec: K -> CodeSpec.{h}>(sites: Nat -> Option<K>,slot: Nat,key: K,
+    capture: spec(key).Env,selected: sites(slot) == Option.some<K>(key)):
+    Exists<batchBindings<K,spec,{ _: Nat -> spec(key).Env }>(sites,List.cons<Nat>(slot,List.nil<Nat>)),
+        { checked: batchBindings<K,spec,{ _: Nat -> spec(key).Env }>(sites,List.cons<Nat>(slot,List.nil<Nat>)) ->
+        batchRows<K,spec,{ _: Nat -> spec(key).Env }>(sites,{ _: Nat -> capture },List.cons<Nat>(slot,List.nil<Nat>))(checked) ==
+            List.cons<ClosureEntry<K,spec>>(ClosureEntry<K,spec>(key,capture),List.nil<ClosureEntry<K,spec>>) }> by proof {
+    @destruct(capturedBatchRowAt<K,spec,key>(capture,sites(slot),selected),Exists(head,same))
+    @exact({
+        val actual = capturedBatchRow<K,spec,spec(key).Env>(sites(slot),capture)(head)
+        val expected = ClosureEntry<K,spec>(key,capture)
+        Exists(And(head,True.intro),congrArg({ row: ClosureEntry<K,spec> -> [row] },actual,expected,same))
+    })
+}
+
+// A resolved site determines its row at the same position in the actual batch.
+public theorem batchMemberRows<K: Type,spec: K -> CodeSpec.{h},key: K>(sites: Nat -> Option<K>,
+    capture: spec(key).Env,slots: List<Nat>):
+    (index: Nat) -> (at: listInBounds(slots,index)) -> sites(listGet(slots,index,at)) == Option.some<K>(key) ->
+    (checked: batchBindings<K,spec,{ _: Nat -> spec(key).Env }>(sites,slots)) ->
+    Exists<List<ClosureEntry<K,spec>>,{ prior: List<ClosureEntry<K,spec>> ->
+        Exists<List<ClosureEntry<K,spec>>,{ tail: List<ClosureEntry<K,spec>> -> And<listSize(prior) == index,
+            batchRows<K,spec,{ _: Nat -> spec(key).Env }>(sites,{ _: Nat -> capture },slots)(checked) ==
+                listAppend(prior,List.cons<ClosureEntry<K,spec>>(ClosureEntry<K,spec>(key,capture),tail))> }> }> by proof {
+    @induct(slots) {
+        case List.nil => { @intro(index) @intro(absent) when (absent) {} }
+        case List.cons(site,rest) with ih => {
+            @intro(index) when (index) {
+                case Nat.Zero => {
+                    @intro(at) @intro(selected) @intro(checked)
+                    @destruct(capturedBatchRowAt<K,spec,key>(capture,sites(site),selected),Exists(head,same))
+                    @exact({
+                        val Row = ClosureEntry<K,spec>
+                        val tail = batchRows<K,spec,{ _: Nat -> spec(key).Env }>(sites,{ _: Nat -> capture },rest)(checked.right)
+                        val actual = capturedBatchRow<K,spec,spec(key).Env>(sites(site),capture)(head)
+                        val row = ClosureEntry<K,spec>(key,capture)
+                        Exists(List.nil<Row>,Exists(tail,And(eqRefl(Nat.Zero),
+                            congrArg({ entry: Row -> List.cons<Row>(entry,tail) },actual,row,same))))
+                    })
+                }
+                case Nat.Succ(previous) => {
+                    @intro(at) @intro(selected) @intro(checked)
+                    @destruct(ih(previous,at,selected,checked.right),Exists(prior,remaining))
+                    @destruct(remaining,Exists(tail,both))
+                    @exact({
+                        val Row = ClosureEntry<K,spec>
+                        val head = capturedBatchRow<K,spec,spec(key).Env>(sites(site),capture)(checked.left)
+                        val rows = batchRows<K,spec,{ _: Nat -> spec(key).Env }>(sites,{ _: Nat -> capture },rest)(checked.right)
+                        val ordered = listAppend(prior,List.cons<Row>(ClosureEntry<K,spec>(key,capture),tail))
+                        Exists(List.cons<Row>(head,prior),Exists(tail,And(
+                            congrArg({ number: Nat -> Nat.Succ(number) },listSize(prior),previous,both.left),
+                            congrArg({ entries: List<Row> -> List.cons<Row>(head,entries) },rows,ordered,both.right))))
+                    })
+                }
+            }
+        }
+    }
+}
+
+public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> registerBatch(sites: Nat -> Option<K>,
+    group: ClosureBatch.{h},before: Registry<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): Registry<S,K,spec> #transparent =
+    appendBatchRows<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,group,before,checked))(before)
+
+public theorem batchAllowsAll<K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
+    batchAllows<K,spec>({ _: ClosureEntry<K,spec> -> True },rows) by proof {
+    @induct(rows) {
+        case List.nil => @exact(True.intro)
+        case List.cons(row,tail) with ih => @exact(And(True.intro,ih))
+    }
+}

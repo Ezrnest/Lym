@@ -1,0 +1,28 @@
+package lym.core
+
+public fun int64FromIntChecked(value: Int): Int64 #throws ArithmeticException {
+    requireWordRange(wordSignedFits(value, 9223372036854775807), "long overflow")
+    return int64FromIntWrapping(value)
+}
+
+public fun int64AddChecked(left: Int64, right: Int64): Int64 #throws ArithmeticException {
+    val zero: Int64 = 0
+    val sum = int64Add(left, right)
+    val overflowed = if (int64Less(zero, right)) int64Less(sum, left) else int64Less(left, sum)
+    if (overflowed) { throw ArithmeticException("long overflow") }
+    return sum
+}
+
+public fun int64SubtractChecked(left: Int64, right: Int64): Int64 #throws ArithmeticException {
+    val zero: Int64 = 0
+    val difference = int64Subtract(left, right)
+    val overflowed = if (int64Less(zero, right)) int64Less(left, difference) else int64Less(difference, left)
+    if (overflowed) { throw ArithmeticException("long overflow") }
+    return difference
+}
+
+public fun int64NegateChecked(value: Int64): Int64 #throws ArithmeticException {
+    val minimum: Int64 = -9223372036854775808
+    if (int64Equal(value, minimum)) { throw ArithmeticException("long overflow") }
+    return int64Negate(value)
+}

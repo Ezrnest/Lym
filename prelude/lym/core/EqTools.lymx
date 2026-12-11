@@ -1,0 +1,97 @@
+package lym.core
+
+universe u, v, w
+
+public fun <A: Sort u> eqRefl(value: A): value == value #transparent by proof {
+    @exact(refl)
+}
+
+public fun <A: Sort u> eqSym(left: A, right: A, path: left == right): right == left #transparent by proof {
+    @rewrite(path)
+    @exact(refl)
+}
+
+public fun <A: Sort u> eqTrans(
+    left: A,
+    middle: A,
+    right: A,
+    first: left == middle,
+    second: middle == right
+): left == right #transparent by proof {
+    @rewrite(first)
+    @exact(second)
+}
+
+public fun <A: Sort u, B: Sort v> congrArg(
+    f: A -> B,
+    left: A,
+    right: A,
+    path: left == right
+): f(left) == f(right) #transparent by proof {
+    @rewrite(path)
+    @exact(refl)
+}
+
+public theorem congrFun<A: Sort u, B: Sort v>(
+    f: A -> B,
+    g: A -> B,
+    path: f == g,
+    value: A
+): f(value) == g(value) by proof {
+    @rewrite(path)
+    @exact(refl)
+}
+
+public theorem congr<A: Sort u, B: Sort v>(f: A -> B, g: A -> B, left: A, right: A,
+    functions: f == g, values: left == right): f(left) == g(right) by proof {
+    @exact(eqTrans(f(left), g(left), g(right), congrFun(f, g, functions, left), congrArg(g, left, right, values)))
+}
+
+public theorem subst<A: Sort u>(
+    P: A -> Prop,
+    left: A,
+    right: A,
+    path: left == right,
+    proof: P(left)
+): P(right) by proof {
+    @rewriteBack(path)
+    @exact(proof)
+}
+
+// Transport keeps the value in the same family while changing its index by a checked equality.
+public fun <A: Sort u> transport(B: A -> Sort v, left: A, right: A, path: left == right, value: B(left)): B(right) #transparent = when (path) {
+    case Eq.refl(at) => value
+}
+
+// Delay the defining expression when it is needed only by the equality index.
+public fun <A: Sort u, B: A -> Sort v> transportFrom(left: Unit -> A, right: A, path: left(unit) == right,
+    value: B(left(unit))): B(right) #transparent =
+    Eq.rec.{u, v}(A, { a: A, b: A, same: a == b -> B(a) -> B(b) },
+        { a: A, value: B(a) -> value }, left(unit), right, path, value)
+
+public theorem transportRefl<A: Sort u>(B: A -> Sort v, at: A, value: B(at)):
+    transport(B, at, at, eqRefl(at), value) == value by proof { @exact(refl) }
+
+public theorem transportSymm<A: Sort u>(B: A -> Sort v, left: A, right: A, path: left == right, value: B(left)):
+    transport(B, right, left, eqSym(left, right, path), transport(B, left, right, path, value)) == value by proof {
+    when (path) { case Eq.refl(at) => { @intro(value) @exact(refl) } }
+}
+
+public theorem transportTrans<A: Sort u>(B: A -> Sort v, left: A, middle: A, right: A,
+    first: left == middle, second: middle == right, value: B(left)):
+    transport(B, middle, right, second, transport(B, left, middle, first, value)) ==
+        transport(B, left, right, eqTrans(left, middle, right, first, second), value) by proof {
+    when (first) { case Eq.refl(at) => { @intro(second) @intro(value) @exact(refl) } }
+}
+
+public theorem dependentCongrArg<A: Sort u>(B: A -> Sort v, f: (at: A) -> B(at),
+    left: A, right: A, path: left == right):
+    transport(B, left, right, path, f(left)) == f(right) by proof {
+    when (path) { case Eq.refl(at) => @exact(refl) }
+}
+
+public theorem transportMap<A: Sort u>(B: A -> Sort v, C: A -> Sort w,
+    f: (at: A) -> B(at) -> C(at), left: A, right: A, path: left == right, value: B(left)):
+    f(right, transport(B, left, right, path, value)) == transport(C, left, right, path, f(left, value)) by proof {
+    when (path) { case Eq.refl(at) => { @intro(value) @exact(refl) } }
+}

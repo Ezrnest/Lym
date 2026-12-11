@@ -1,0 +1,111 @@
+package summed
+
+import lym.core.*
+import lym.collections.*
+import lym.collections.array.*
+import lym.math.nat.*
+import lym.program.loop.*
+import lym.math.nat.order.*
+
+public class Tally(var sum: Nat, var count: Nat, var spare: Nat)
+public type Mapper = fun(n: Nat): Nat #total
+
+// Historical samples are in reverse execution order. The latest one contributes one addition.
+public ghost fun historySum(map: Mapper, initial: Nat, samples: List<Nat>): Nat #total #transparent = when (samples) {
+    case List.nil => initial
+    case List.cons(x, earlier) => plus(historySum(map,initial,earlier),map(x))
+}
+
+public theorem sumFromEntry(map: Mapper,start: Nat,samples: List<Nat>):
+    historySum(map,start,samples) == plus(start,historySum(map,0,samples)) by proof {
+    @induct(samples) {
+        case List.nil => @exact(eqSym(plus(start,0),start,plusZeroRight(start)))
+        case List.cons(x,prior) with ih => {
+            @exact(eqTrans(plus(historySum(map,start,prior),map(x)),
+                plus(plus(start,historySum(map,0,prior)),map(x)),
+                plus(start,plus(historySum(map,0,prior),map(x))),
+                congrArg({ s: Nat -> plus(s,map(x)) },historySum(map,start,prior),plus(start,historySum(map,0,prior)),ih),
+                plusAssoc(start,historySum(map,0,prior),map(x))))
+        }
+    }
+}
+
+public inductive class RunningSum<map: Mapper>(
+    value: Nat, processed: Nat, ghost initial: Nat, ghost samples: List<Nat>, ghost agrees: value == historySum(map,initial,samples),
+    ghost counted: listSize(samples) == processed): Type
+
+public fun <map: Mapper> addSample(prior: RunningSum<map>,ghost x: Nat,y: Nat,
+    mapped: y == map(x)): RunningSum<map> #total #transparent {
+    val value = plus(prior.value,y)
+    check(next) { value == historySum(map,prior.initial,List.cons<Nat>(x,prior.samples)) } by proof {
+        @rewrite(mapped)
+        @rewrite(prior.agrees)
+        @exact(refl)
+    }
+    return RunningSum<map>(value,Nat.Succ(prior.processed),prior.initial,List.cons<Nat>(x,prior.samples),next,
+        congrArg({ k: Nat -> Nat.Succ(k) },listSize(prior.samples),prior.processed,prior.counted))
+}
+
+public theorem addSampleKeepsInitial(map: Mapper,prior: RunningSum<map>,x: Nat,y: Nat,mapped: y == map(x)):
+    addSample<map>(prior,x,y,mapped).initial == prior.initial by proof { @exact(refl) }
+
+public ghost fun mappedRest(n: Size, xs: Array<Nat,n>, map: Mapper, left: Nat):
+    (sum: Nat) -> natLe(left,n.toNat) -> Nat #total #transparent = when (left) {
+    case Zero => { sum: Nat -> { valid: natLe(Nat.Zero,n.toNat) -> sum } }
+    case Succ(k) => { sum: Nat -> { valid: natLe(Nat.Succ(k),n.toNat) ->
+        mappedRest(n,xs,map,k)(plus(sum,map(xs.getIndexed(Index<n>(Size(k),valid)))),natLeOfSucc(k,n.toNat,valid)) } }
+}
+
+
+// A read at the preceding cursor contributes precisely the newly observed element.
+public inductive class ReadsSnapshot<n: Size,xs: Array<Nat,n>,left: Nat,samples: List<Nat>>: Prop {
+    case start: ReadsSnapshot<n,xs,n.toNat,List.nil<Nat>>
+    case read<k: Nat,prior: List<Nat>>(valid: Lt<k,n.toNat>,x: Nat,
+        same: x == xs.getIndexed(Index<n>(Size(k),valid)),
+        seen: ReadsSnapshot<n,xs,Nat.Succ(k),prior>): ReadsSnapshot<n,xs,k,List.cons<Nat>(x,prior)>
+}
+
+public theorem agreesWithSnapshot<n: Size,xs: Array<Nat,n>,left: Nat,samples: List<Nat>>(map: Mapper,start: Nat,
+    walk: ReadsSnapshot<n,xs,left,samples>): (bound: natLe(left,n.toNat)) ->
+        mappedRest(n,xs,map,left)(historySum(map,start,samples),bound) ==
+            mappedRest(n,xs,map,n.toNat)(start,natLeReflexive(n.toNat)) by proof {
+    @induct(walk) {
+        case ReadsSnapshot.start => { @intro(bound) @exact(refl) }
+        case ReadsSnapshot.read(k,prior,valid,x,same,seen) with ih => {
+            @intro(bound)
+            @rewrite(same)
+            @exact(ih(valid))
+        }
+    }
+}
+
+// At zero the indexed history covers the whole immutable input.
+public theorem snapshotTotal<n: Size,xs: Array<Nat,n>,map: Mapper>(
+    subtotal: RunningSum<map>, fromInput: ReadsSnapshot<n,xs,Nat.Zero,subtotal.samples>):
+    subtotal.value == plus(subtotal.initial,mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat))) by proof {
+    @rewrite(subtotal.agrees)
+    @rewrite(sumFromEntry(map,subtotal.initial,subtotal.samples))
+    @exact(congrArg({ s: Nat -> plus(subtotal.initial,s) },historySum(map,0,subtotal.samples),
+        mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat)),
+        agreesWithSnapshot<n,xs,Nat.Zero,subtotal.samples>(map,0,fromInput)(True.intro)))
+}
+
+// Public contracts use the same domain predicates as the final loop iteration.
+public ghost fun ScanTotal(n: Size,xs: Array<Nat,n>,map: Mapper,start: Nat,r: Nat): Prop #total #transparent =
+    r == plus(start,mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat)))
+
+public theorem finishedTotal<n: Size,xs: Array<Nat,n>,map: Mapper,start: Nat,r: Nat>(subtotal: RunningSum<map>,
+    history: ReadsSnapshot<n,xs,0,subtotal.samples>, initial: subtotal.initial == start,
+    returned: r == subtotal.value): ScanTotal(n,xs,map,start,r) by proof {
+    @rewrite(returned)
+    @rewriteBack(initial)
+    @exact(snapshotTotal<n,xs,map>(subtotal,history))
+}
+
+public ghost fun CountTotal(n: Size, start: Nat, count: Nat): Prop #total #transparent = count == plus(start,n.toNat)
+
+public theorem finishedCount(n: Size,start: Nat,count: Nat,processed: Nat,
+    done: plus(Nat.Zero,processed) == n.toNat, exact: count == plus(start,processed)): CountTotal(n,start,count) by proof {
+    @rewriteBack(done)
+    @exact(exact)
+}

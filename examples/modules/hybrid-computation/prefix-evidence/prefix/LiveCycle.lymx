@@ -1,0 +1,34 @@
+package prefix
+
+import lym.core.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Signature
+import lym.program.semantics.*
+
+private type Reply(x: Unit) = Nat
+private type Self = Fn<Unit,Unit,Reply>
+public fun spec(key: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Unit, { ignored: Unit -> Signature.{0}(Unit,Reply) })
+private fun initial(): Registry<Unit,Unit,spec> #transparent = Registry<Unit,Unit,spec>([])
+private fun row(): ClosureEntry<Unit,spec> #transparent = ClosureEntry<Unit,spec>(Unit.unit,Unit.unit)
+private fun self(): Self #transparent = freshFn(initial(),row())
+public fun cycle(): Program<Unit,Unit,Nat> #transparent = Program.invoke<Unit,Unit,Unit,Reply>(self(),Unit.unit)
+public ghost fun machine(): Machine<Unit,Unit,spec,Unit,Unit> #transparent =
+    Machine<Unit,Unit,spec,Unit,Unit>({ ignored: Unit -> extendRegistry(initial(),row()) },
+        { key: Unit -> { env: Unit -> { arg: Unit -> cycle() } } },
+        { X: Type, op: HeapOp<Unit,X>, before: Unit, reply: X, after: Unit -> False },
+        { site: Nat -> Option.none<Unit> },
+        { X,op,before,reply,after,impossible -> when (impossible) {} })
+public fun cursor(): Cursor<Unit,Unit,Unit,Nat> #transparent = start(cycle(),Unit.unit)
+
+public theorem next(): Step<Unit,Unit,spec,Unit,Unit,machine(),Nat,cursor(),cursor()> by proof {
+    @exact(Step.invoke<Unit,Unit,spec,Unit,Unit,machine(),Nat,Unit,Reply>(
+        self(),Unit.unit,Stack.empty<Unit,Unit,Nat>,Unit.unit,registerFn(initial(),row())))
+}
+
+public theorem arbitrary(n: Nat): Prefix<Unit,Unit,spec,Unit,Unit,machine(),Nat,cursor(),n,cursor()> by proof {
+    @induct(n) {
+        case Nat.Zero => @exact(Prefix.empty<Unit,Unit,spec,Unit,Unit,machine(),Nat>(cursor()))
+        case Nat.Succ(previous) with induction => @exact(Prefix.advance<Unit,Unit,spec,Unit,Unit,machine(),Nat>(
+            cursor(),cursor(),cursor(),previous,next(),induction))
+    }
+}

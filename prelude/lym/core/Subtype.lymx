@@ -1,0 +1,10 @@
+package lym.core
+
+universe u
+
+// Unlike Exists, Subtype carries a value that can be projected into any Sort.
+// The proof field is irrelevant; the value field is ordinary checked data.
+public inductive class Subtype<A: Sort u, P: A -> Prop>(
+    @coercion(value) value: A,
+    property: P(value)
+): Sort max(1, u)

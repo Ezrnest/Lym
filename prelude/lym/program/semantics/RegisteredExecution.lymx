@@ -1,0 +1,164 @@
+package lym.program.semantics
+
+import lym.program.computation.Signature
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.identity.*
+import lym.core.*
+import lym.collections.listGet
+import lym.logic.Exists
+import lym.logic.proofIrrelevance
+
+universe h, w, k, p, v
+
+private fun <K: Type k, spec: K -> CodeSpec.{h}, P: Type h -> Type p, A: Type h, B: A -> Type h>
+    enterAt(row: ClosureEntry<K,spec>, bodies: Bodies<K,spec,P>,
+        signature: entrySignature(row) == Signature.{h}(A,B), arg: A): P(B(arg)) #transparent =
+    transport({ sig: Signature.{h} -> (x: sig.Arg) -> P(sig.Ret(x)) },entrySignature(row),Signature.{h}(A,B),
+        signature,bodies(row.code,row.env))(arg)
+
+private theorem sameWorker<K: Type k,spec: K -> CodeSpec.{h},P: Type h -> Type p,A: Type h,B: A -> Type h>(
+    left: ClosureEntry<K,spec>,right: ClosureEntry<K,spec>,same: left == right,bodies: Bodies<K,spec,P>,arg: A):
+    (l: entrySignature(left) == Signature.{h}(A,B)) -> (r: entrySignature(right) == Signature.{h}(A,B)) ->
+    enterAt<K,spec,P,A,B>(left,bodies,l,arg) == enterAt<K,spec,P,A,B>(right,bodies,r,arg) by proof {
+    when (same) { case Eq.refl(row) => { @intro(l) @intro(r) @exact(refl) } }
+}
+
+public theorem appendedBody<S: Type,K: Type k,spec: K -> CodeSpec.{h},P: Type h -> Type p,A: Type h,B: A -> Type h>(
+    reg: Registry<S,K,spec>, f: Fn<S,A,B>, valid: ValidFn<S,K,spec,reg,A,B,f>, added: ClosureEntry<K,spec>,
+    bodies: Bodies<K,spec,P>,arg: A):
+    resolveBody(extendRegistry(reg,added),f,bodies,weakenFn(reg,f,valid,added),arg) ==
+        resolveBody(reg,f,bodies,valid,arg) by proof {
+    @exact(sameWorker<K,spec,P,A,B>(
+        listGet(extendRegistry(reg,added).entries,f.id,weakenFn(reg,f,valid,added).bounds),
+        listGet(reg.entries,f.id,valid.bounds),fnSelectionStable(valid,added),bodies,arg)(
+        weakenFn(reg,f,valid,added).signature,valid.signature))
+}
+
+private theorem transportSignatureEta<P: Type h -> Type p>(sig: Signature.{h},
+    shape: sig == Signature.{h}(sig.Arg,sig.Ret),worker: (x: sig.Arg) -> P(sig.Ret(x)),x: sig.Arg):
+    transport({ view: Signature.{h} -> (a: view.Arg) -> P(view.Ret(a)) },
+        sig,Signature.{h}(sig.Arg,sig.Ret),shape,worker)(x) == worker(x) by proof {
+    when (sig) {
+        case Signature(A,B) => {
+            @intro(shape) @intro(worker) @intro(x)
+            @rewrite(proofIrrelevance(shape,eqRefl(Signature.{h}(A,B))))
+            @exact(refl)
+        }
+    }
+}
+
+// An issued handle still enters exactly its original dependent worker after
+// any finite sequence of registrations. The capture belongs to that same row.
+public theorem issuedBodyAfterGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},P: Type h -> Type p>(
+    before: Registry<S,K,spec>,row: ClosureEntry<K,spec>,after: Registry<S,K,spec>,
+    grew: RegistryGrowth<S,K,spec,extendRegistry(before,row),after>,
+    bodies: Bodies<K,spec,P>,arg: entrySignature(row).Arg):
+    resolveBody(after,freshFn(before,row),bodies,
+        validAfterGrowth<S,K,spec,extendRegistry(before,row),after,entrySignature(row).Arg,entrySignature(row).Ret,
+            freshFn(before,row)>(grew)(registerFn(before,row)),arg) == bodies(row.code,row.env,arg) by proof {
+    @exact({
+        val initial = extendRegistry(before,row)
+        val f = freshFn(before,row)
+        val old = registerFn(before,row)
+        val valid = validAfterGrowth<S,K,spec,initial,after,entrySignature(row).Arg,entrySignature(row).Ret,f>(grew)(old)
+        val current = listGet(after.entries,f.id,valid.bounds)
+        val same = eqTrans(current,selectedFresh(before,row),row,
+            selectedAfterGrowth<S,K,spec,initial,after,entrySignature(row).Arg,entrySignature(row).Ret,f>(grew)(old,valid),
+            fnSelectionFresh(before,row))
+        val original = entrySignature(row)
+        val signature = eqTrans(original,entrySignature(current),Signature.{h}(original.Arg,original.Ret),
+            congrArg({ item: ClosureEntry<K,spec> -> entrySignature(item) },row,current,eqSym(current,row,same)),valid.signature)
+        eqTrans(resolveBody(after,f,bodies,valid,arg),
+            enterAt<K,spec,P,original.Arg,original.Ret>(row,bodies,signature,arg),bodies(row.code,row.env,arg),
+            sameWorker<K,spec,P,original.Arg,original.Ret>(current,row,same,bodies,arg)(valid.signature,signature),
+            transportSignatureEta<P>(original,signature,bodies(row.code,row.env),arg))
+    })
+}
+
+// New IDs can differ after an unrelated allocation. Pair the two fresh handles
+// by their selected row; pre-existing handles instead retain their original ID.
+public theorem correspondingFreshBodies<S: Type,K: Type k,spec: K -> CodeSpec.{h},P: Type h -> Type p>(
+    left: Registry<S,K,spec>,right: Registry<S,K,spec>,row: ClosureEntry<K,spec>,
+    code: Bodies<K,spec,P>,arg: entrySignature(row).Arg):
+    resolveBody(extendRegistry(left,row),freshFn(left,row),code,registerFn(left,row),arg) ==
+    resolveBody(extendRegistry(right,row),freshFn(right,row),code,registerFn(right,row),arg) by proof {
+    @exact(sameWorker<K,spec,P,entrySignature(row).Arg,entrySignature(row).Ret>(
+        selectedFresh(left,row),selectedFresh(right,row),
+        eqTrans(selectedFresh(left,row),row,selectedFresh(right,row),fnSelectionFresh(left,row),
+            eqSym(selectedFresh(right,row),row,fnSelectionFresh(right,row))),code,arg)(
+        registerFn(left,row).signature,registerFn(right,row).signature))
+}
+
+public type SelectedCalls(S: Type,K: Type,spec: K -> CodeSpec.{h},J: Type,target: J -> CodeSpec.{h},E: Type,
+    left: Registry<S,K,spec>,leftCode: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>,
+    right: Registry<S,J,target>,rightCode: Bodies<J,target,{ Y: Type h -> Program<S,E,Y> }>) =
+    (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) ->
+    (valid: ValidFn<S,K,spec,left,X,B,f>) -> Exists<ValidFn<S,J,target,right,X,B,f>,
+        { found: ValidFn<S,J,target,right,X,B,f> -> (x: X) ->
+            resolveBody(right,f,rightCode,found,x) == resolveBody(left,f,leftCode,valid,x) }>
+
+// Preserve the program, native replies and outcome along an actual map of states.
+public theorem mapRun<S: Type,K: Type,spec: K -> CodeSpec.{h},J: Type,target: J -> CodeSpec.{h},E: Type,
+    St: Type w,Dest: Type v,source: Machine<S,K,spec,E,St>,dest: Machine<S,J,target,E,Dest>,stateAt: St -> Dest,
+    A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    old: Runs<S,K,spec,E,St,source,A,p,before,outcome,after>,
+    atomic: (X: Type h) -> (op: HeapOp<S,X>) -> (start: St) -> (reply: X) -> (finish: St) ->
+        source.atomic(X,op,start,reply,finish) -> dest.atomic(X,op,stateAt(start),reply,stateAt(finish)),
+    calls: (state: St) -> SelectedCalls<S,K,spec,J,target,E,source.registry(state),source.bodies,dest.registry(stateAt(state)),dest.bodies>):
+    Runs<S,J,target,E,Dest,dest,A,p,stateAt(before),outcome,stateAt(after)> by proof {
+    @induct(old) {
+        case Runs.done(T,value,state) => @exact(Runs.done<S,J,target,E,Dest,dest,T>(value,stateAt(state)))
+        case Runs.perform(X,T,op,next,start,reply,middle,exit,end,step,rest) with ih =>
+            @exact(Runs.perform<S,J,target,E,Dest,dest,X,T>(op,next,stateAt(start),reply,stateAt(middle),exit,stateAt(end),
+                atomic(X,op,start,reply,middle,step),ih))
+        case Runs.invoke(X,B,f,arg,start,valid,exit,end,body) with ih => {
+            @destruct(calls(start)(X,B,f,valid),Exists(found,same))
+            @exact({
+                val entered = resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },X,B>(source.registry(start),f,source.bodies,valid,arg)
+                val mapped = resolveBody<S,J,target,{ Y: Type h -> Program<S,E,Y> },X,B>(dest.registry(stateAt(start)),f,dest.bodies,found,arg)
+                Runs.invoke<S,J,target,E,Dest,dest,X,B>(f,arg,stateAt(start),found,exit,stateAt(end),
+                    transport({ worker: Program<S,E,B(arg)> -> Runs<S,J,target,E,Dest,dest,B(arg),worker,stateAt(start),exit,stateAt(end)> },
+                        entered,mapped,eqSym(mapped,entered,same(arg)),ih))
+            })
+        }
+        case Runs.bindOk(X,T,first,next,start,value,middle,exit,end,leftRun,rightRun) with l,r =>
+            @exact(Runs.bindOk<S,J,target,E,Dest,dest,X,T>(first,next,stateAt(start),value,stateAt(middle),exit,stateAt(end),l,r))
+        case Runs.bindFailed(X,T,first,next,start,error,end,leftRun) with ih =>
+            @exact(Runs.bindFailed<S,J,target,E,Dest,dest,X,T>(first,next,stateAt(start),error,stateAt(end),ih))
+        case Runs.raise(T,error,state) => @exact(Runs.raise<S,J,target,E,Dest,dest,T>(error,stateAt(state)))
+        case Runs.handleOk(T,first,handler,start,value,end,leftRun) with ih =>
+            @exact(Runs.handleOk<S,J,target,E,Dest,dest,T>(first,handler,stateAt(start),value,stateAt(end),ih))
+        case Runs.handleFailed(T,first,handler,start,error,middle,exit,end,leftRun,rightRun) with l,r =>
+            @exact(Runs.handleFailed<S,J,target,E,Dest,dest,T>(first,handler,stateAt(start),error,stateAt(middle),exit,stateAt(end),l,r))
+    }
+}
+
+// Heap steps already share one judgment; only the selected calls must correspond.
+public theorem runWithSelectedCalls<S: Type,K: Type,spec: K -> CodeSpec.{h},J: Type,target: J -> CodeSpec.{h},E: Type,
+    left: Registry<S,K,spec>,leftCode: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>,
+    right: Registry<S,J,target>,rightCode: Bodies<J,target,{ Y: Type h -> Program<S,E,Y> }>,A: Type h,
+    p: Program<S,E,A>,before: Heap.{h}<S>,outcome: Exit<E,A>,after: Heap.{h}<S>>(
+    old: Runs<S,K,spec,E,Heap.{h}<S>,heapMachine<S,K,spec,E>(left,leftCode),A,p,before,outcome,after>,
+    calls: SelectedCalls<S,K,spec,J,target,E,left,leftCode,right,rightCode>):
+    Runs<S,J,target,E,Heap.{h}<S>,heapMachine<S,J,target,E>(right,rightCode),A,p,before,outcome,after> by proof {
+    @exact(mapRun<S,K,spec,J,target,E,Heap.{h}<S>,Heap.{h}<S>,heapMachine<S,K,spec,E>(left,leftCode),
+        heapMachine<S,J,target,E>(right,rightCode),{ state: Heap.{h}<S> -> state },A,p,before,outcome,after>(old,
+        { X,op,start,reply,finish,step -> step },{ _ -> calls }))
+}
+
+// Every old finite execution still exists after registering an additional
+// closure under the same code family.
+public theorem runAfterRegistration<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    reg: Registry<S,K,spec>,code: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,A: Type h,
+    p: Program<S,E,A>,before: Heap.{h}<S>,outcome: Exit<E,A>,after: Heap.{h}<S>>(
+    old: Runs<S,K,spec,E,Heap.{h}<S>,heapMachine<S,K,spec,E>(reg,code),A,p,before,outcome,after>,
+    addition: ClosureEntry<K,spec>):
+    Runs<S,K,spec,E,Heap.{h}<S>,heapMachine<S,K,spec,E>(extendRegistry(reg,addition),code),A,p,before,outcome,after> by proof {
+    @exact(runWithSelectedCalls<S,K,spec,K,spec,E,reg,code,extendRegistry(reg,addition),code,A,p,before,outcome,after>(old,
+        { X,B,f,valid -> Exists(weakenFn(reg,f,valid,addition),
+            { x -> appendedBody(reg,f,valid,addition,code,x) }) }))
+}

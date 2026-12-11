@@ -1,0 +1,24 @@
+package jointuse
+
+import lym.core.*
+import joint.*
+
+public fun checkedCall(put: Work, cell: Cell, next: Nat): Bool #nothrow {
+    val accepted = put(cell,next)
+    check {accepted == true} by proof { @assumption() }
+    return accepted
+}
+public fun main(): Pair<Bool,List<Nat>> #nothrow {
+    val cell = Cell(3)
+    val spare = Cell(99)
+    val put = make()
+    val first = checkedCall(put,cell,17)
+    val local: fun(next: Nat): Bool #terminating #nothrow #reads {} #modifies {cell.value}
+        #ensures {result == true} = { next ->
+        cell.value = next
+        true
+    }
+    val second = local(19)
+    check {second == true} by proof { @assumption() }
+    return (first && second,[cell.value,spare.value])
+}

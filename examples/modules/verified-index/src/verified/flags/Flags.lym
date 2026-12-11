@@ -1,0 +1,13 @@
+package verified.flags
+
+import lym.collections.*
+import verified.access.*
+
+// The checked postcondition crosses a source-file boundary.
+public fun readFlag(flags: List<Bool>, index: Nat): Bool #total
+    #requires { listInBounds(flags, index) }
+    #ensures { listAtValue(flags, index, result) }
+{
+    val answer: Bool = elementAt(flags, index)
+    return answer
+}

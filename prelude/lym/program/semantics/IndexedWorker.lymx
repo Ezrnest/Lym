@@ -1,0 +1,119 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.array.Index
+import lym.logic.And
+import lym.logic.Not
+import lym.logic.Iff
+import lym.logic.iffRefl
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.heap.ObjectArrayBody
+import lym.program.places.Projection
+import lym.program.places.placeAddress
+
+universe h,w
+
+// Keep the checked backing and its element operations at their native types.
+public inductive class IndexedPlace<S: Type,A: Type h>(Whole: Type h,Backing: Type h,width: Size,
+    receiver: Ref<S,Whole>,backing: Projection<Whole,Backing>,ghost operations: ObjectArrayBody<Backing,A,width>,index: Index<width>): Type (h + 1)
+
+public ghost fun <S: Type,A: Type h> indexedPart(p: IndexedPlace<S,A>,i: Index<p.width>): Projection<p.Whole,A> #transparent =
+    Projection.indexed<p.Whole,p.Backing,A,p.width>(p.backing,p.operations,i)
+
+public ghost fun <S: Type,A: Type h> indexedAddress(p: IndexedPlace<S,A>): PlaceAddress<S> #transparent =
+    placeAddress<S,p.Whole,A>(p.receiver.id,indexedPart(p,p.index))
+
+// This equation is issued under the actual publication's capture and argument telescope.
+public type IndexedReadBackWorker(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)) =
+    code.worker(env,x) == updateThenInspect.{h}<Unit,E,p.Whole,code.shape.sig(env).Ret(x)>(p.receiver,indexedPart(p,p.index),value)
+
+// Permission at the starting cursor is needed even if the request has no reply.
+public type IndexedWritePermission(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)) =
+    (St: Type w) -> (s: St) -> (reads: PlaceAddress<Unit> -> Prop) -> (writes: PlaceAddress<Unit> -> Prop) ->
+    Iff<requestPermitted({ T: Type h,op: HeapOp<Unit,T>,at: St -> dataAccessAllowed(reads,writes,op) },start(code.worker(env,x),s)),
+        writes(indexedAddress(p))>
+
+public theorem indexedWriteIssued<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)>(
+    worker: IndexedReadBackWorker<E,code,env,x,p,value>): IndexedWritePermission.{h,w}<E,code,env,x,p,value> by proof {
+    @intro(St) @intro(s) @intro(reads) @intro(writes)
+    @exact({
+        val A = code.shape.sig(env).Ret(x)
+        val policy = { T: Type h,op: HeapOp<Unit,T>,at: St -> dataAccessAllowed(reads,writes,op) }
+        val raw = updateThenInspect.{h}<Unit,E,p.Whole,A>(p.receiver,indexedPart(p,p.index),value)
+        transport({ q: Computation<Unit,E,A> -> Iff<requestPermitted(policy,start(q,s)),writes(indexedAddress(p))> },
+            raw,code.worker(env,x),eqSym(code.worker(env,x),raw,worker),iffRefl(writes(indexedAddress(p))))
+    })
+}
+
+public type IndexedSlotFrame(S: Type,A: Type h,p: IndexedPlace<S,A>,value: A,b: Heap.{h}<S>,pos: RefAt<S,p.Whole,b.world,p.receiver>) =
+    (j: Index<p.width>) -> Not<p.index.value.toNat == j.value.toNat> ->
+    readPart<S,p.Whole,A,putPart<S,p.Whole,A,b,p.receiver>(indexedPart(p,p.index),pos,value),p.receiver>(indexedPart(p,j),pos) ==
+        readPart<S,p.Whole,A,b,p.receiver>(indexedPart(p,j),pos)
+
+// The exact normal exit and final state identify which heap the sibling equation describes.
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h> indexedReadBackExit(
+    p: IndexedPlace<S,A>,value: A,table: Registry<S,K,spec>,b: Heap.{h}<S>,pos: RefAt<S,p.Whole,b.world,p.receiver>,
+    ex: Exit<E,A>,end: LiveState<S,K,spec>): Prop #transparent = {
+    val after = putPart<S,p.Whole,A,b,p.receiver>(indexedPart(p,p.index),pos,value)
+    return And<ex == Exit.ok<E,A>(value),And<end == LiveState<S,K,spec>(table,after),IndexedSlotFrame<S,A,p,value,b,pos>>>
+}
+
+public type IndexedReadBackContract(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)) =
+    (K: Type) ->
+    (image: K -> PublishedCode.{h}<Unit,E>) ->
+    (sites: Nat -> Option<K>) ->
+    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (table: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
+    (b: Heap.{h}<Unit>) ->
+    (pos: RefAt<Unit,p.Whole,b.world,p.receiver>) ->
+    (reads: PlaceAddress<Unit> -> Prop) ->
+    (writes: PlaceAddress<Unit> -> Prop) ->
+    (read: reads(indexedAddress(p))) ->
+    (write: writes(indexedAddress(p))) ->
+    RequestWlp<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        code.shape.sig(env).Ret(x),{ T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> dataAccessAllowed(reads,writes,op) },
+        indexedReadBackExit<Unit,K,linkedSpec<Unit,E,K>(image),E,code.shape.sig(env).Ret(x)>(p,value,table,b,pos),code.worker(env,x),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(table,b)>
+
+public theorem indexedWorkerContract<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)>(
+    worker: IndexedReadBackWorker<E,code,env,x,p,value>): IndexedReadBackContract<E,code,env,x,p,value> by proof {
+    @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(table) @intro(b) @intro(pos)
+    @intro(reads) @intro(writes) @intro(read) @intro(write)
+    @exact({
+        val A = code.shape.sig(env).Ret(x)
+        val spec = linkedSpec<Unit,E,K>(image)
+        val policy = { T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,spec> -> dataAccessAllowed(reads,writes,op) }
+        val path = indexedPart(p,p.index)
+        val canonical = updateThenInspect.{h}<Unit,E,p.Whole,A>(p.receiver,path,value)
+        val after = putPart<Unit,p.Whole,A,b,p.receiver>(path,pos,value)
+        val post = indexedReadBackExit<Unit,K,spec,E,A>(p,value,table,b,pos)
+        val ok = Exit.ok<E,A>(value)
+        val end = LiveState<Unit,K,spec>(table,after)
+        val finished: post(ok,end) = And(eqRefl(ok),And(eqRefl(end),{ j,apart ->
+            otherIndexedSlotFramed<Unit,p.Whole,p.Backing,A,p.width,b,p.receiver>(p.backing,p.operations,pos,p.index,j,value,apart) }))
+        val contract = liveProjectedContract<Unit,K,spec,E,p.Whole,A>(sites,linkedBodies<Unit,E,K>(image),allowed,table,b,p.receiver,
+            path,pos,value,policy,post,write,read,finished)
+        transport({ q: Computation<Unit,E,A> -> RequestWlp<Unit,K,spec,E,LiveState<Unit,K,spec>,linkedMachine(image,sites,allowed),
+            A,policy,post,q,LiveState<Unit,K,spec>(table,b)> },canonical,code.worker(env,x),eqSym(code.worker(env,x),canonical,worker),contract)
+    })
+}
+
+// An ordinary factory publishes both obligations for its own code, captured receiver and checked index.
+public type IndexedWorkerLaw(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)) =
+    And<IndexedReadBackWorker<E,code,env,x,p,value>,And<IndexedWritePermission.{h,h + 1}<E,code,env,x,p,value>,IndexedReadBackContract<E,code,env,x,p,value>>>
+
+public theorem indexedWorkerEquation<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)>(law: IndexedWorkerLaw<E,code,env,x,p,value>):
+    IndexedReadBackWorker<E,code,env,x,p,value> by proof { @exact(law.left) }
+
+public theorem checkedIndexedWorker<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,x: code.shape.sig(env).Arg,
+    p: IndexedPlace<Unit,code.shape.sig(env).Ret(x)>,value: code.shape.sig(env).Ret(x)>(worker: IndexedReadBackWorker<E,code,env,x,p,value>):
+    IndexedWorkerLaw<E,code,env,x,p,value> by proof {
+    @exact(And(worker,And(indexedWriteIssued.{h,h + 1}<E,code,env,x,p,value>(worker),indexedWorkerContract<E,code,env,x,p,value>(worker))))
+}

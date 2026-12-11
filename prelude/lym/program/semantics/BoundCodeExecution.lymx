@@ -1,0 +1,147 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+
+universe h
+
+// A symbolic code slot is a declaration address. Selection is a fact about the
+// handle actually received and its captured environment in the current registry.
+public inductive class BoundSelection<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    env: code.shape.Env,f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,at: EntryState.{h}<S,E,table>>(
+    valid: ValidFn<S,CodeKey<S,E,table>,tableShape<S,E>(table),at.table,code.shape.sig(env).Arg,code.shape.sig(env).Ret,f>,
+    worker: (x: code.shape.sig(env).Arg) ->
+        resolveBody<S,CodeKey<S,E,table>,tableShape<S,E>(table),{ Y: Type h -> Computation<S,E,Y> },
+            code.shape.sig(env).Arg,code.shape.sig(env).Ret>(at.table,f,linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table)),valid,x)
+            == code.worker(env,x)): Prop
+
+// The code address belongs to the surrounding image. The handle and new registry
+// are computed from the state at this particular creation.
+public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>> boundIssuedHandle(
+    env: code.shape.Env,before: EntryState.{h}<S,E,table>): Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret> #transparent =
+    Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(listSize(before.table.entries))
+
+public inductive class BoundIssue<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    slot: Nat,env: code.shape.Env,before: EntryState.{h}<S,E,table>>(
+    registry: Registry<S,CodeKey<S,E,table>,tableShape<S,E>(table)>,
+    step: LiveStep<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+        Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,HeapOp.create.{h}<S,code.shape.Env,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(slot,env),
+        before,boundIssuedHandle<S,E,table,code>(env,before),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(registry,before.heap)>,
+    keep: (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),registry,at.table> ->
+        BoundSelection<S,E,table,code,env,boundIssuedHandle<S,E,table,code>(env,before),at>): Type h
+
+public type BoundIssuer(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,slot: Nat) =
+    (env: PublishedCode.shape<S,E>(code).Env) -> (before: EntryState.{h}<S,E,table>) -> BoundIssue<S,E,table,code,slot,env,before>
+
+// The logical consumer may use the same deployment at arbitrarily many later
+// allocation points, each with its own environment and incoming registry.
+public theorem withBoundIssuer<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>):
+    (R: Prop) -> (BoundIssuer<S,E,table,code,slot> -> R) -> R by proof {
+    when (binding) { case CodeBinding.resolved(key,index,selected) => {
+        @intro(R) @intro(use)
+        @exact(use({ env: tableShape<S,E>(table,key).Env,before: EntryState.{h}<S,E,table> -> {
+            val K = CodeKey<S,E,table>
+            val image = tableEntry<S,E>(table)
+            val spec = tableShape<S,E>(table)
+            val St = EntryState.{h}<S,E,table>
+            val row = ClosureEntry<K,spec>(key,env)
+            val f = freshFn(before.table,row)
+            val issued = recordEntryClosure.{h}<S,E,table>(before,key,env)
+            BoundIssue<S,E,table,image(key),index,env,before>(issued.table,
+                entryCreateStep.{h}<S,E,table>(key,index,env,before,selected),
+                { later: St,growth: RegistryGrowth<S,K,spec,issued.table,later.table> -> {
+                    val sig = image(key).shape.sig(env)
+                    val valid = validAfterGrowth<S,K,spec,issued.table,later.table,sig.Arg,sig.Ret,f>(growth)(registerFn(before.table,row))
+                    val bodies = linkedBodies<S,E,K>(image)
+                    BoundSelection<S,E,table,image(key),env,f,later>(valid,
+                        { x: sig.Arg -> issuedBodyAfterGrowth<S,K,spec,{ Y: Type h -> Computation<S,E,Y> }>(
+                            before.table,row,later.table,growth,bodies,x) })
+                } })
+        } }))
+    } }
+}
+
+public theorem boundCurrent<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    slot: Nat,env: code.shape.Env,before: EntryState.{h}<S,E,table>>(created: BoundIssue<S,E,table,code,slot,env,before>,heap: Heap.{h}<S>):
+    BoundSelection<S,E,table,code,env,boundIssuedHandle<S,E,table,code>(env,before),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(created.registry,heap)> by proof {
+    @exact(created.keep(LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(created.registry,heap),
+        RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(created.registry)))
+}
+
+// Enter exactly the selected worker with the original waiting stack.
+public theorem enterBoundWorker<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    env: code.shape.Env,f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,at: EntryState.{h}<S,E,table>>(
+    selection: BoundSelection<S,E,table,code,env,f,at>,x: code.shape.sig(env).Arg,stack: Stack.{h}<S,E,A,code.shape.sig(env).Ret(x)>):
+    Step<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        linkedMachine<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>),A,
+        Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,code.shape.sig(env).Ret(x)>(
+            Computation.invoke.{h}<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(f,x),stack,at),
+        Cursor.active.{h,h + 1}<S,E,EntryState<S,E,table>,A,code.shape.sig(env).Ret(x)>(code.worker(env,x),stack,at)> by proof {
+    @exact({
+        val valid = selection.valid
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = linkedMachine<S,E,K>(tableEntry<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>)
+        val sig = code.shape.sig(env)
+        val invoke = Computation.invoke.{h}<S,E,sig.Arg,sig.Ret>(f,x)
+        val source = Cursor.active.{h,h + 1}<S,E,St,A,sig.Ret(x)>(invoke,stack,at)
+        val target = { p: Computation<S,E,sig.Ret(x)> -> Step<S,K,spec,E,St,m,A,source,Cursor.active.{h,h + 1}<S,E,St,A,sig.Ret(x)>(p,stack,at)> }
+        val selected = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },sig.Arg,sig.Ret>(at.table,f,m.bodies,valid,x)
+        transport(target,selected,code.worker(env,x),selection.worker(x),Step.invoke.{h,h + 1}<S,K,spec,E,St,m,A,sig.Arg,sig.Ret>(f,x,stack,at,valid))
+    })
+}
+
+// The deployment may contain unrelated rows in any order. The new instance is
+// indexed by the actual initial state. Its selection survives later registrations.
+public theorem issueAtBoundSlot<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>):
+    (env: code.shape.Env) -> (before: EntryState.{h}<S,E,table>) -> (result: Prop) ->
+    ((f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>) -> (issued: EntryState.{h}<S,E,table>) ->
+        EntryReturned.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
+            linkEntry.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>>(table,
+                createLinkedClosure<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code>(slot,binding,env)),before,f,issued> ->
+        (issued.heap == before.heap) ->
+        ((later: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued.table,later.table> ->
+            BoundSelection<S,E,table,code,env,f,later>) -> result) -> result by proof {
+    @intro(env) @intro(before) @intro(result) @intro(use)
+    @exact(withBoundIssuer<S,E,table,code>(slot,binding)(result,{ issue: BoundIssuer<S,E,table,code,slot> -> {
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = linkedMachine<S,E,K>(tableEntry<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>)
+        val created = issue(env,before)
+        val next = LiveState<S,K,spec>(created.registry,before.heap)
+        val sig = code.shape.sig(env)
+        val F = Fn<S,sig.Arg,sig.Ret>
+        val op = HeapOp.create.{h}<S,code.shape.Env,sig.Arg,sig.Ret>(slot,env)
+        val made = Runs.perform.{h,h + 1}<S,K,spec,E,St,m,F,F>(op,{ f: F -> Computation.done.{h}<S,E,F>(f) },
+            before,boundIssuedHandle<S,E,table,code>(env,before),next,Exit.ok.{h}<E,F>(boundIssuedHandle<S,E,table,code>(env,before)),next,created.step,
+            Runs.done.{h,h + 1}<S,K,spec,E,St,m,F>(boundIssuedHandle<S,E,table,code>(env,before),next))
+        use(boundIssuedHandle<S,E,table,code>(env,before),next,made,eqRefl(before.heap),created.keep)
+    } }))
+}
+
+// Use the selected row to enter its certified worker. Both exits keep the
+// state reached by that worker, including heap writes performed before a throw.
+public theorem invokeBoundCode<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
+    env: code.shape.Env,f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,at: EntryState.{h}<S,E,table>>(
+    selection: BoundSelection<S,E,table,code,env,f,at>,x: code.shape.sig(env).Arg,outcome: Exit<E,code.shape.sig(env).Ret(x)>,
+    end: EntryState.{h}<S,E,table>,body: EntryRuns<S,E,code.shape.sig(env).Ret(x),
+        linkEntry.{h}<S,E,code.shape.sig(env).Ret(x)>(table,code.worker(env,x)),entryRegistration.{h}<S,E,table>,at,outcome,end>):
+    EntryRuns<S,E,code.shape.sig(env).Ret(x),linkEntry.{h}<S,E,code.shape.sig(env).Ret(x)>(table,
+        Computation.invoke.{h}<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(f,x)),entryRegistration.{h}<S,E,table>,at,outcome,end> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = linkedMachine<S,E,K>(tableEntry<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>)
+        val sig = code.shape.sig(env)
+        runSelectedInvocation.{h,h + 1}<S,K,spec,E,St,m,sig.Arg,sig.Ret>(f,x,at,selection.valid,code.worker(env,x),
+            selection.worker(x),outcome,end,body)
+    })
+}

@@ -1,0 +1,45 @@
+package arrayfoldlaw
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.collections.array.*
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.iteration.*
+import lym.program.identity.Ref
+import lym.program.semantics.*
+import lym.program.semantics.traversal.*
+
+public ghost fun <n: Size> arrayLoop(xs: Array.{0}<Nat,n>,step: SpecifiedStep.{0,0,0}<Unit,Bool,Nat,Size,sizeRangeTraversalSpec(xs.indices)>,
+    initial: Computation.{0}<Unit,Bool,Nat>): Computation.{0}<Unit,Bool,Nat> #transparent = {
+    val P = Computation.{0}<Unit,Bool,Nat>
+    val state = Subtype<P,{ _: P -> True }>
+    runSpecifiedTraversal<Size,sizeRangeTraversalSpec(xs.indices),P,P>(specifiedSizeRangeTraversal(xs.indices),
+        { _,_,_ -> True },{ count,pos,item,next,transition,data ->
+            LoopStep.next<state,P>(Subtype<P,{ _: P -> True }>(
+                Computation.bind<Unit,Bool,Nat,Nat>(data.value,step(count,pos,item,next,transition)),True.intro))
+        },{ _,_,_,data -> data.value },Subtype<P,{ _: P -> True }>(initial,True.intro))
+}
+
+public theorem exactArrayRange<K: Type,code: K -> CodeSpec.{0},St: Type,m: Machine<Unit,K,code,Bool,St>,n: Size>(
+    xs: Array.{0}<Nat,n>,step: SpecifiedStep.{0,0,0}<Unit,Bool,Nat,Size,sizeRangeTraversalSpec(xs.indices)>,
+    initial: Computation.{0}<Unit,Bool,Nat>,before: St,out: Exit.{0}<Bool,Nat>,after: St):
+    Iff<Runs<Unit,K,code,Bool,St,m,Nat,arrayLoop<n>(xs,step,initial),before,out,after>,
+        SpecifiedFoldTrace<Unit,K,code,Bool,St,m,Nat,Size,sizeRangeTraversalSpec(xs.indices),
+            specifiedActions<Unit,Bool,Nat,Size,sizeRangeTraversalSpec(xs.indices)>(step,initial),before,
+            arrayLoop<n>(xs,step,initial),out,after>> by proof {
+    @exact(specifiedFoldRuns<Unit,K,code,Bool,St,m,Nat,Size,sizeRangeTraversalSpec(xs.indices)>(
+        specifiedSizeRangeTraversal(xs.indices),step,initial,before,out,after))
+}
+
+public ghost fun exitStep(range: SizeRange,cell: Ref<Unit,Nat>):
+    SpecifiedStep.{0,0,0}<Unit,Bool,Bool,Size,sizeRangeTraversalSpec(range)> #transparent =
+    { count,pos,item,next,edge,exited -> if (exited) Computation.done<Unit,Bool,Bool>(true)
+        else Computation.perform<Unit,Bool,Unit,Bool>(HeapOp.write<Unit,Nat>(cell,7),{ _ -> Computation.done<Unit,Bool,Bool>(true) }) }
+
+public theorem stoppedRange(range: SizeRange,cell: Ref<Unit,Nat>):
+    observesSizeRangeAbsorption.{0,0}<Unit,Bool,Bool>(range,exitStep(range,cell),true) by proof {
+    @exact(observedSizeRangeAbsorption.{0,0}<Unit,Bool,Bool>(range,exitStep(range,cell),true,
+        { count,pos,item,next,edge -> eqRefl(Computation.done<Unit,Bool,Bool>(true)) }))
+}

@@ -1,0 +1,7 @@
+package act
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+public ghost fun recordEntry(m: Meter,n: Nat): LinkedComputation<Unit,Nothing,Nat> #transparent = record(m,n)
+public ghost fun clearEntry(m: Meter,n: Nat): LinkedComputation<Unit,Nothing,Nat> #transparent = clear(m,n)

@@ -1,0 +1,49 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+
+universe h,w
+
+public theorem normalCallContinuation<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    X: Type h,A: Type h,call: Computation<Unit,E,X>,P: X -> Prop,Q: X -> Prop,next: X -> Computation<Unit,E,A>,
+    s: St,post: Exit<E,A> -> St -> Prop>(
+    unique: atomicUnique(m),entry: SelectedNormalEntry<E,K,spec,St,m,X,call,s,P>,checked: NormalReturnCheck<E,X,call,P,Q>,
+    normal: (v: X) -> (middle: St) -> Returns<Unit,K,spec,E,St,m,X,call,s,v,middle> -> Q(v) ->
+        ExitPost<Unit,K,spec,E,St,m,A,next(v),middle,post>,
+    failed: (e: E) -> (t: St) -> Throws<Unit,K,spec,E,St,m,X,call,s,e,t> -> post(Exit.failed<E,A>(e),t)):
+    ExitPost<Unit,K,spec,E,St,m,A,Computation.bind<Unit,E,X,A>(call,next),s,post> by proof {
+    @exact(bindExitPost(m = m,first = call,next = next,s = s,post = post,
+        normal = { v,middle,called -> normal(v,middle,called,checked(K,spec,St,m,s,unique,entry,v,middle,called)) },
+        failed = failed))
+}
+
+// This is the logical precondition of an open worker, independent of its
+// representation of the source handle. Its call family is indexed by the
+// actual operand, so the result type and promise may both depend on it.
+public type CallbackEntry(E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    A: Type h,B: A -> Type h,call: (x: A) -> Computation<Unit,E,B(x)>,P: (x: A) -> B(x) -> Prop,s: St) =
+    (later: St) -> RegistryGrowth<Unit,K,spec,m.registry(s),m.registry(later)> ->
+    (x: A) -> SelectedNormalEntry<E,K,spec,St,m,B(x),call(x),later,P(x)>
+
+public theorem callbackEntryAfterRun<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
+    A: Type h,B: A -> Type h,call: (x: A) -> Computation<Unit,E,B(x)>,P: (x: A) -> B(x) -> Prop,
+    T: Type h,p: Computation<Unit,E,T>,before: St,ex: Exit<E,T>,after: St>(
+    entry: CallbackEntry<E,K,spec,St,m,A,B,call,P,before>,run: Runs<Unit,K,spec,E,St,m,T,p,before,ex,after>):
+    CallbackEntry<E,K,spec,St,m,A,B,call,P,after> by proof {
+    @intro(later) @intro(growth) @intro(x)
+    @exact(entry(later,concatenateGrowth(runRegistryGrowth(run),growth),x))
+}
+
+public theorem issuedCallbackEntry<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop>(
+    key: K,env: image(key).shape.Env,P: (x: image(key).shape.sig(env).Arg) -> image(key).shape.sig(env).Ret(x) -> Prop,
+    law: LinkedValueLaw<E,image(key),env,P>,before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>):
+    CallbackEntry<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret,
+        { x: image(key).shape.sig(env).Arg -> Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(
+            freshFn(before.table,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),x) },P,
+        LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(extendRegistry(before.table,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),before.heap)> by proof {
+    @intro(later) @intro(growth) @intro(x)
+    @exact(issuedNormalEntry<E,K,image,sites,allowed>(key,env,P,law,before.table,x,later,growth))
+}

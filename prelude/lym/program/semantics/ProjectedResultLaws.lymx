@@ -1,0 +1,53 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.math.nat.plus
+import lym.math.nat.plusZeroRight
+import lym.math.nat.plusSuccRight
+
+universe h
+
+// A dependent specification fixes the content at every constructor, in addition to its index.
+public theorem projectedResultEquations<R: Nat -> Type h,P: Type h,Q: Type h>(
+    change: P -> P,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),
+    expected: (n: Nat) -> R(n),base: (old: P) -> empty(old) == expected(Nat.Zero),
+    step: (k: Nat) -> (q: Q) -> extend(k,q,expected(k)) == expected(Nat.Succ(k)),saved: Q,n: Nat):
+    (old: P) -> projectedResult<R,P,Q>(change,empty,extend,saved,n,old) == expected(n) by proof {
+    @induct(n) {
+        case Nat.Zero => @exact(base)
+        case Nat.Succ(k) with ih => {
+            @intro(old)
+            @exact({
+                val small = projectedResult<R,P,Q>(change,empty,extend,saved,k,change(old))
+                val next = extend(k,saved)
+                eqTrans(next(small),next(expected(k)),expected(Nat.Succ(k)),
+                    congrArg(next,small,expected(k),ih(change(old))),step(k,saved))
+            })
+        }
+    }
+}
+
+public theorem projectedCountIncrements<P: Type h>(change: P -> P,count: P -> Nat,
+    increment: (old: P) -> count(change(old)) == Nat.Succ(count(old)),n: Nat):
+    (old: P) -> count(changedAfterCalls<P>(change,n,old)) == Nat.Succ(plus(count(old),n)) by proof {
+    @induct(n) {
+        case Nat.Zero => {
+            @intro(old)
+            @exact(eqTrans(count(change(old)),Nat.Succ(count(old)),Nat.Succ(plus(count(old),Nat.Zero)),increment(old),
+                congrArg(Nat.Succ,count(old),plus(count(old),Nat.Zero),eqSym(plus(count(old),Nat.Zero),count(old),plusZeroRight(count(old))))))
+        }
+        case Nat.Succ(k) with ih => {
+            @intro(old)
+            @exact({
+                val initial = count(old)
+                val advanced = count(change(old))
+                val finish = { c: Nat -> Nat.Succ(plus(c,k)) }
+                eqTrans(count(changedAfterCalls<P>(change,k,change(old))),finish(advanced),Nat.Succ(plus(initial,Nat.Succ(k))),ih(change(old)),
+                    eqTrans(finish(advanced),finish(Nat.Succ(initial)),Nat.Succ(plus(initial,Nat.Succ(k))),
+                        congrArg(finish,advanced,Nat.Succ(initial),increment(old)),
+                        congrArg(Nat.Succ,Nat.Succ(plus(initial,k)),plus(initial,Nat.Succ(k)),
+                            eqSym(plus(initial,Nat.Succ(k)),Nat.Succ(plus(initial,k)),plusSuccRight(initial,k)))))
+            })
+        }
+    }
+}

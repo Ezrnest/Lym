@@ -1,0 +1,37 @@
+package lym.collections
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public theorem listInBoundsAppend<A: Type u>(prefix: List<A>,suffix: List<A>):
+    (index: Nat) -> listInBounds(prefix,index) -> listInBounds(listAppend(prefix,suffix),index) by proof {
+    @induct(prefix) {
+        case List.nil => { @intro(index) @intro(missing) when (missing) {} }
+        case List.cons(_,tail) with ih => {
+            @intro(index)
+            when (index) {
+                case Zero => { @intro(valid) @exact(valid) }
+                case Succ(previous) => @exact(ih(previous))
+            }
+        }
+    }
+}
+
+// Compute on a known prefix so dependent lookup transports can still reduce.
+public fun <A: Type u> listGetAppendPrefix(prefix: List<A>,suffix: List<A>):
+    (index: Nat) -> (before: listInBounds(prefix,index)) -> (after: listInBounds(listAppend(prefix,suffix),index)) ->
+        listGet(listAppend(prefix,suffix),index,after) == listGet(prefix,index,before) #transparent by proof {
+    @induct(prefix) {
+        case List.nil => { @intro(index) @intro(missing) when (missing) {} }
+        case List.cons(_,tail) with ih => {
+            @intro(index)
+            when (index) {
+                case Zero => { @intro(before) @intro(after) @exact(refl) }
+                case Succ(previous) => @exact(ih(previous))
+            }
+        }
+    }
+}

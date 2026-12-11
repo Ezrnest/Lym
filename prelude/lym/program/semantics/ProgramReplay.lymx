@@ -1,0 +1,103 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+
+universe h,w
+
+// A rule for using a proof of one computation at another. The initial state,
+// every exit and the final state are shared. Prefixes use the caller's own stack.
+public type ProgramReplay(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,actual: Computation<S,E,A>,model: Computation<S,E,A>,before: St) =
+    (out: Exit<E,A>) -> (end: St) -> And<
+        Runs<S,K,spec,E,St,m,A,model,before,out,end> -> Runs<S,K,spec,E,St,m,A,actual,before,out,end>,
+        (H: St -> Prop) -> H(before) -> ExitPrefixFrame<S,K,spec,E,St,m,A,model,before,out,end,H> ->
+            ExitPrefixFrame<S,K,spec,E,St,m,A,actual,before,out,end,H>>
+
+public theorem sameProgramReplay<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,actual: Computation<S,E,A>,model: Computation<S,E,A>,before: St>(same: actual == model):
+    ProgramReplay<S,K,spec,E,St,m,A,actual,model,before> by proof {
+    @rewrite(same)
+    @intro(out) @intro(end)
+    @exact(And({ run -> run }, { H,now,framed -> framed }))
+}
+
+// The read is part of the actual execution. Its real atomic reply selects the
+// continuation, and the unchanged state discharges the extra prefix.
+public theorem observeBeforeReplay<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,A: Type h,op: HeapOp<S,T>,next: T -> Computation<S,E,A>,model: Computation<S,E,A>,s: St,reply: T>(
+    unique: atomicUnique(m),observed: m.atomic(T,op,s,reply,s),later: ProgramReplay<S,K,spec,E,St,m,A,next(reply),model,s>):
+    ProgramReplay<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,next),model,s> by proof {
+    @intro(out) @intro(end)
+    @exact({
+        val tail = later(out,end)
+        And({ run -> Runs.perform<S,K,spec,E,St,m,T,A>(op,next,s,reply,s,out,end,observed,tail.left(run)) },
+            { H,now,frame -> performPrefixFrame<S,K,spec,E,St,m,T,A,H,op,next,s,reply,s,out,end>(unique,now,observed,tail.right(H,now,frame)) })
+    })
+}
+
+private theorem framedAfterRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,A: Type h,op: HeapOp<S,T>,next: T -> Computation<S,E,A>,s: St,reply: T,mid: St,out: Exit<E,A>,end: St,H: St -> Prop>(
+    edge: m.atomic(T,op,s,reply,mid),frame: ExitPrefixFrame<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,next),s,out,end,H>):
+    ExitPrefixFrame<S,K,spec,E,St,m,A,next(reply),mid,out,end,H> by proof {
+    @intro(X) @intro(stack) @intro(tail) @intro(target) @intro(path)
+    @exact(frame(X,stack,tail)(target,prependStep(Step.perform(m = m,A = X,op = op,next = next,stack = stack,state = s,reply = reply,middle = mid,atomic = edge),path)))
+}
+
+// A common physical request may change the heap. Compare its continuations
+// at the actual reply and post-state, then reinstate that step on both stacks.
+public theorem replayUnderRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,A: Type h,op: HeapOp<S,T>,actual: T -> Computation<S,E,A>,model: T -> Computation<S,E,A>,s: St,reply: T,mid: St>(
+    unique: atomicUnique(m),step: m.atomic(T,op,s,reply,mid),rest: ProgramReplay<S,K,spec,E,St,m,A,actual(reply),model(reply),mid>):
+    ProgramReplay<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,actual),Computation.perform<S,E,T,A>(op,model),s> by proof {
+    @intro(out) @intro(end)
+    @have(returned,Runs<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,model),s,out,end> ->
+        Runs<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,actual),s,out,end>) {
+        @intro(run)
+        @exact(Runs.perform<S,K,spec,E,St,m,T,A>(op,actual,s,reply,mid,out,end,step,rest(out,end).left(
+            returnedAfterRequest<S,K,spec,E,St,m,T,A,op,model,s,reply,mid,out,end>(unique,step,run))))
+    }
+    @have(prefixes,(H: St -> Prop) -> H(s) ->
+        ExitPrefixFrame<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,model),s,out,end,H> ->
+        ExitPrefixFrame<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,actual),s,out,end,H>) {
+        @intro(H) @intro(initial) @intro(framed) @intro(X) @intro(stack) @intro(tail)
+        @exact({
+            val original = Step.perform(m = m,A = X,op = op,next = model,stack = stack,state = s,reply = reply,middle = mid,atomic = step)
+            val chosen = Step.perform(m = m,A = X,op = op,next = actual,stack = stack,state = s,reply = reply,middle = mid,atomic = step)
+            val next = Cursor.active<S,E,St,X,A>(model(reply),stack,mid)
+            val now = framed(X,stack,tail)(next,singleStep(original))
+            val preserved = framedAfterRequest<S,K,spec,E,St,m,T,A,op,model,s,reply,mid,out,end,H>(step,framed)
+            beforeCheckedStep(m = m,P = { c: Cursor<S,E,St,X> -> H(cursorState(c)) },unique = unique,edge = chosen,now = initial,
+                later = rest(out,end).right(H,now,preserved)(X,stack,tail))
+        })
+    }
+    @exact(And(returned,prefixes))
+}
+
+// A model can observe a value already retained by the actual computation only
+// when its next physical step returns that value and leaves this state intact.
+public theorem replayKnownModelObservation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,A: Type h,op: HeapOp<S,T>,next: T -> Computation<S,E,A>,actual: Computation<S,E,A>,s: St,reply: T>(
+    unique: atomicUnique(m),observed: m.atomic(T,op,s,reply,s),later: ProgramReplay<S,K,spec,E,St,m,A,actual,next(reply),s>):
+    ProgramReplay<S,K,spec,E,St,m,A,actual,Computation.perform<S,E,T,A>(op,next),s> by proof {
+    @intro(out) @intro(end)
+    @exact({
+        val tail = later(out,end)
+        And({ run -> tail.left(returnedAfterRequest<S,K,spec,E,St,m,T,A,op,next,s,reply,s,out,end>(unique,observed,run)) },
+            { H,now,frame -> tail.right(H,now,framedAfterRequest<S,K,spec,E,St,m,T,A,op,next,s,reply,s,out,end,H>(observed,frame)) })
+    })
+}
+
+public theorem composeProgramReplay<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,actual: Computation<S,E,A>,middle: Computation<S,E,A>,model: Computation<S,E,A>,before: St>(
+    first: ProgramReplay<S,K,spec,E,St,m,A,actual,middle,before>,second: ProgramReplay<S,K,spec,E,St,m,A,middle,model,before>):
+    ProgramReplay<S,K,spec,E,St,m,A,actual,model,before> by proof {
+    @intro(out) @intro(end)
+    @exact({
+        val left = first(out,end)
+        val right = second(out,end)
+        And({ run -> left.left(right.left(run)) },{ H,now,frame -> left.right(H,now,right.right(H,now,frame)) })
+    })
+}

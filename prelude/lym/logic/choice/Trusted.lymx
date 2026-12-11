@@ -1,0 +1,9 @@
+trusted package lym.logic.choice
+
+import lym.logic.*
+
+universe u
+
+// Explicit, noncomputable choice: inhabitation is required and the dependency
+// is reported by the checker. This axiom supplies no executable reduction rule.
+public axiom typeChoice<A: Sort u>(witness: Nonempty<A>): A

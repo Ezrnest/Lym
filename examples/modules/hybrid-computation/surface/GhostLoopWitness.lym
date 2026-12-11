@@ -1,0 +1,36 @@
+package gproofrank
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+
+// Inputs with identical runtime values may choose different ghost budgets.
+public class Cell(var value: Nat)
+public fun countDown(cell: Cell, seed: Nat, early: Bool, ghost first: Nat): Nat #nothrow #terminating
+    #requires static (enough: Lt<seed,first>) {
+    var rest = seed
+    ghost var budget = first
+    check { natLe(rest,seed) } by proof { @exact(natLeReflexive(seed)) }
+    while (true) #decreases { budget }
+        #invariant { Lt<rest,budget> } #invariant { natLe(rest,seed) } #exits { natLe(rest,seed) } {
+        when (rest) {
+            case Nat.Zero => { break }
+            case Nat.Succ(tail) => {
+                check { natLe(tail,seed) } by proof {
+                    @have(known,natLe(Nat.Succ(tail),seed)) { @assumption() }
+                    @exact(natLeTransitive(tail,Nat.Succ(tail),seed,natLeStep(tail,tail,natLeReflexive(tail)),known))
+                }
+                ghost val before = budget
+                budget = rest
+                check { Lt<budget,before> } by proof { @assumption() }
+                rest = tail
+                cell.value = rest
+                check { Lt<rest,budget> } by proof { @exact(ltSucc(tail)) }
+                if (early) { continue }
+            }
+        }
+    }
+    return rest
+}
+public fun run(): Nat #nothrow = countDown(Cell(10),3,true,4)
+public fun other(): Nat #nothrow = countDown(Cell(10),3,false,9)

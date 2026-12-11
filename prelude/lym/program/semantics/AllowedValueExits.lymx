@@ -1,0 +1,19 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.linking.*
+
+universe h
+
+// The handler and its operands contribute only errors that actually escape the linked entry.
+public theorem valueCheckedEntryErrors<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,permitted: E -> Prop>(
+    checked: (registrySize: Nat) -> valueCondition<S,E,A>(entry.prepare(registrySize),{ _: A -> True },permitted),
+    before: EntryState.{h}<S,E,entry.table>):
+    EntryAllowedErrors<S,E,A,entry,before,{ error: E,after: EntryState.{h}<S,E,entry.table> -> permitted(error) }> by proof {
+    @intro(error) @intro(after) @intro(actual)
+    @exact(valueConditionSound<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),A,entryProgram(entry,before),before,Exit.failed.{h}<E,A>(error),after>(
+            actual)({ _: A -> True },permitted,checked(listSize(before.table.entries))))
+}

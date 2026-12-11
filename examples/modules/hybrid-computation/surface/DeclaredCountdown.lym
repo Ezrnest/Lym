@@ -1,0 +1,19 @@
+package lowersample
+
+import hybridexample.Word
+import hybridexample.copies
+import hybridexample.descending
+import lym.core.*
+import lym.math.nat.plus
+
+public fun countdown(initial: Nat, n: Nat, spare: Nat): Pair<Word<n>,Pair<Nat,Nat>> #terminating #nothrow
+    #ensures { result.first == descending(n) } by proof { @assumption() }
+    #ensures { result.second.first == Nat.Succ(plus(initial,n)) } by proof { @assumption() }
+    #ensures { result.second.second == spare } by proof { @assumption() } {
+    val g = Generator(initial,{ k: Nat -> copies(k,0) },spare)
+    g.slot = makeGenerator(g)
+    val result = g.slot(n)
+    return (result,(g.count,g.spare))
+}
+
+public fun countdownFour(): Pair<Word<4>,Pair<Nat,Nat>> #nothrow = countdown(7,4,17)

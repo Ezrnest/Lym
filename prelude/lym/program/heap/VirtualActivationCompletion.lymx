@@ -1,0 +1,69 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.computation.closureCall
+import lym.program.identity.Fn
+import lym.program.semantics.ClosureEntry
+import lym.program.semantics.Registry
+import lym.program.semantics.Heap
+import lym.program.semantics.LiveState
+import lym.program.semantics.Machine
+import lym.program.semantics.VirtualSlotAt
+import lym.program.semantics.ValidFn
+import lym.program.semantics.liveMachine
+import lym.program.semantics.CompletionPost
+import lym.program.semantics.resolveBody
+import lym.program.semantics.invocationCompletion
+import lym.program.semantics.virtualSelectionCompletion
+
+universe a,b,r,m,h
+
+// The row chooses the dynamic receiver type and its metadata. The argument
+// sent to its registered worker contains the identity used for the selection.
+public ghost fun <E: Type,A: Type a,B: A -> Type b> activationRequest(
+    plan: VirtualActivationPlan.{a,b,r,m}<E,A,B>,id: StoreIdentity<Nat.Zero>,arg: A): Pair.{r + 1,a + 1}<plan.Receiver,A> #transparent =
+    Pair.{r + 1,a + 1}<plan.Receiver,A>(plan.actual(id),arg)
+
+public theorem selectedActivationCompletion<E: Type,A: Type a,B: A -> Type b,K: Type,
+    spec: K -> CodeSpec.{max(max(r + 1,m + 1),max(max(a,b),h))},sites: Nat -> Option<K>,
+    code: Bodies<K,spec,{ T: Type max(max(r + 1,m + 1),max(max(a,b),h)) -> Computation<Unit,E,T> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop>(
+    registry: Registry<Unit,K,spec>,heap: Heap.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit>,id: StoreIdentity<Nat.Zero>,key: String,arg: A,
+    selected: VirtualSlotAt.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,
+        VirtualActivationPlan.{a,b,r,m}<E,A,B>,heap,virtualReceiverAddress(id),key>,
+    fn: Fn.{0,max(max(r + 1,m + 1),max(max(a,b),h)),max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,
+        Pair.{r + 1,a + 1}<selected.reply.Receiver,A>,{ request: Pair.{r + 1,a + 1}<selected.reply.Receiver,A> -> B(request.second) }>,
+    valid: ValidFn<Unit,K,spec,registry,Pair.{r + 1,a + 1}<selected.reply.Receiver,A>,
+        { request: Pair.{r + 1,a + 1}<selected.reply.Receiver,A> -> B(request.second) },fn>,
+    selectedCall: closureCall.{max(max(r + 1,m + 1),max(max(a,b),h)),max(r,a),b}(selected.reply.slot,activationRequest(selected.reply,id,arg)) ==
+        Computation.invoke.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,E,Pair.{r + 1,a + 1}<selected.reply.Receiver,A>,{ request: Pair.{r + 1,a + 1}<selected.reply.Receiver,A> -> B(request.second) }>(
+            fn,activationRequest(selected.reply,id,arg)),
+    post: Exit.{max(max(r + 1,m + 1),max(max(a,b),h))}<E,B(arg)> -> LiveState<Unit,K,spec> -> Prop,
+    body: CompletionPost(Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine<Unit,K,spec,E>(sites,code,allowed),B(arg),
+        resolveBody<Unit,K,spec,{ T: Type max(max(r + 1,m + 1),max(max(a,b),h)) -> Computation<Unit,E,T> },
+            Pair.{r + 1,a + 1}<selected.reply.Receiver,A>,{ request: Pair.{r + 1,a + 1}<selected.reply.Receiver,A> -> B(request.second) }>(
+            registry,fn,code,valid,activationRequest(selected.reply,id,arg)),
+        LiveState<Unit,K,spec>(registry,heap),post)):
+    CompletionPost(Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine<Unit,K,spec,E>(sites,code,allowed),B(arg),
+        activateVirtualSlot.{a,b,r,m,h}<E,A,B>(id,key,arg),LiveState<Unit,K,spec>(registry,heap),post) by proof {
+    @exact({
+        val request = activationRequest(selected.reply,id,arg)
+        val machine = liveMachine<Unit,K,spec,E>(sites,code,allowed)
+        val before = LiveState<Unit,K,spec>(registry,heap)
+        val call = closureCall.{max(max(r + 1,m + 1),max(max(a,b),h)),max(r,a),b}(selected.reply.slot,request)
+        val invoke = Computation.invoke.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,E,
+            Pair.{r + 1,a + 1}<selected.reply.Receiver,A>,{ request: Pair.{r + 1,a + 1}<selected.reply.Receiver,A> -> B(request.second) }>(fn,request)
+        val finished = transport({ op: Computation.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,E,B(arg)> ->
+            CompletionPost(Unit,K,spec,E,LiveState<Unit,K,spec>,machine,B(arg),op,before,post) },
+            invoke,call,eqSym(call,invoke,selectedCall),invocationCompletion(m = machine,callee = fn,arg = request,
+                before = before,valid = valid,post = post,finished = body))
+        virtualSelectionCompletion(registry = registry,heap = heap,receiver = virtualReceiverAddress(id),key = key,
+            selected = selected,next = { plan: VirtualActivationPlan.{a,b,r,m}<E,A,B> ->
+                closureCall.{max(max(r + 1,m + 1),max(max(a,b),h)),max(r,a),b}(plan.slot,activationRequest(plan,id,arg)) },
+            post = post,finished = finished)
+    })
+}

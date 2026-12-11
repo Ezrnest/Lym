@@ -1,0 +1,36 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.semantics.*
+
+universe h,u
+
+// The indices identify the borrowed source operands. The stronger finite-worker
+// rule excludes publication of an argument or capture through a reference-valued packet.
+public inductive class FieldPayloadPolicy<A: Type u>: Type (u + 1) {
+    case unrestricted: FieldPayloadPolicy<A>
+    case borrowed(indices: List<Nat>,packets: A -> List<Type u>): FieldPayloadPolicy<A>
+    case borrowedCaptures(indices: List<Nat>,ghost captures: List<StoreIdentity<Nat.Zero>>,packets: A -> List<Type u>): FieldPayloadPolicy<A>
+}
+
+private ghost fun <P: Type max(h,u)> packetType(allowed: List<Type u>): Prop #transparent = when (allowed) {
+    case List.nil => False
+    case List.cons(T,more) => Or<Eq<Type max(h,u),P,T>,packetType.{h,u}<P>(more)>
+}
+
+private ghost fun <A: Type u,T: Type max(h,u)> borrowedRequest(packets: A -> List<Type u>,argument: A,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,op: HeapOp<Unit,T>): Prop #transparent = when (op) {
+    case HeapOp.readField(P,receiver,key) => reads(PlaceAddress.field<Unit>(receiver,key.owner,key.field))
+    case HeapOp.writeField(P,receiver,key,v) => And<writes(PlaceAddress.field<Unit>(receiver,key.owner,key.field)),packetType.{h,u}<P>(packets(argument))>
+    case _ => False
+}
+
+public ghost fun <A: Type u,T: Type max(h,u)> scopedRequest(policy: FieldPayloadPolicy<A>,argument: A,
+    reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,op: HeapOp<Unit,T>): Prop #transparent = when (policy) {
+    case FieldPayloadPolicy.unrestricted => dataAccessAllowed(reads,writes,op)
+    case FieldPayloadPolicy.borrowed(_,packets) => borrowedRequest.{h,u}<A,T>(packets,argument,reads,writes,op)
+    case FieldPayloadPolicy.borrowedCaptures(_,_,packets) => borrowedRequest.{h,u}<A,T>(packets,argument,reads,writes,op)
+}

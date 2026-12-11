@@ -1,0 +1,14 @@
+package nonterminating
+
+import lym.program.semantics.*
+import recursion.*
+import lym.core.*
+import lym.logic.Exists
+
+// Increasing the finite observation length leaves this call active on the empty stack.
+private theorem fabricated(n: Nat): Returns<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat,cycle(),Unit.unit,Nat.Zero,Unit.unit>
+by proof {
+    @exact(prefixCompletion<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat,cycle(),Unit.unit,Exit.ok<Unit,Nat>(Nat.Zero),Unit.unit>(
+        Exists<Nat,{ k: Nat -> Prefix<Unit,Unit,loopSpec,Unit,Unit,loopMachine(),Nat,loopCursor(),k,
+            finalCursor<Unit,Unit,Unit,Nat>(Exit.ok<Unit,Nat>(Nat.Zero),Unit.unit)> }>(n,arbitraryPrefix(n))))
+}

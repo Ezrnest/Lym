@@ -1,0 +1,38 @@
+package ghostledger
+
+import lym.core.*
+
+public class Cell(var count: Nat)
+public class Stop(): Exception("stopped")
+
+public ghost fun history(value: Nat): List<Nat> #transparent = List.cons<Nat>(value,List.nil<Nat>)
+
+public fun run(abort: Bool): Pair<Nat,Nat> #nothrow {
+    val cell = Cell(40)
+    val alias = cell
+    val problem = Stop()
+    val previous = cell.count
+    ghost val remembered = history(previous)
+    check { remembered == List.cons<Nat>(previous,List.nil<Nat>) } by proof { @exact(refl) }
+    try {
+        cell.count = Nat.Succ(previous)
+        if (abort) { throw problem }
+        return (alias.count,cell.count)
+    } catch {
+        case caught: Stop => {
+            alias.count = Nat.Succ(alias.count)
+            return (alias.count,cell.count)
+        }
+    }
+}
+
+public fun spin(initial: Nat): Nat #nothrow {
+    val cell = Cell(initial)
+    while (true) {
+        val previous = cell.count
+        ghost val remembered = history(previous)
+        check { remembered == List.cons<Nat>(previous,List.nil<Nat>) } by proof { @exact(refl) }
+        cell.count = Nat.Succ(previous)
+    }
+    return cell.count
+}

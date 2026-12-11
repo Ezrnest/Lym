@@ -1,0 +1,20 @@
+package nestedfields
+
+import lym.core.*
+
+public class Counter(var count: Nat)
+public fun nested(cell: Counter, outerAgain: Bool, innerAgain: Bool): Nat #nothrow {
+    var current = cell.count
+    while (true) #invariant { cell.count == current } {
+        var inner = cell.count
+        while (true) #invariant { cell.count == inner } {
+            inner = Nat.Succ(inner)
+            cell.count = inner
+            if (innerAgain) { continue } else { break }
+        }
+        current = cell.count
+        if (outerAgain) { continue } else { break }
+    }
+    return cell.count
+}
+public fun run(): Nat #nothrow = nested(Counter(3), false, false)

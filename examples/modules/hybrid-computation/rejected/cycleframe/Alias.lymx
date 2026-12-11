@@ -1,0 +1,17 @@
+package cycleframe
+
+import cyclicheap.*
+import hybridexample.Word
+import lym.core.*
+import lym.logic.And
+import lym.program.semantics.*
+
+private fun old(): Packet #transparent = packet(0,Word.empty)
+private fun next(): Packet #transparent = packet(1,Word.cons<Nat.Zero>(7,Word.empty))
+
+// Both nodes start with the empty packet. The field loaded from right points
+// to left, so the frame for right cannot certify the old packet at left.
+private theorem aliasKeepsOldPacket(): HeapStep<Unit,Packet,HeapOp.readField<Unit,Packet>(left().address,packetKey()),
+    cycleHeap(next(),old()),old(),cycleHeap(next(),old())> by proof {
+    @exact(nominalFrameReads(old(),old(),next()).left)
+}

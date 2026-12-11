@@ -1,0 +1,21 @@
+package snapshotround
+
+import lym.collections.array.*
+import lym.core.*
+
+public fun sample(n: Size, values: MutableArray<Nat,n>, i: Index<n>, again: Bool): Pair<Nat,Nat> #nothrow {
+    val xs = values.snapshot()
+    while (true) {
+        val x = values.getIndexed(i)
+        if (again) { continue } else { return (x,xs.getIndexed(i)) }
+    }
+    return (0,0)
+}
+
+public fun run(last: Bool): Pair<Nat,Nat> #nothrow {
+    val values = makeMutableArray<Nat>(2,4)
+    val first: Index<2> = Index(0,True.intro)
+    val second: Index<2> = Index(1,True.intro)
+    values.setIndexed(second,11)
+    return sample(2,values,if (last) {second} else {first},false)
+}

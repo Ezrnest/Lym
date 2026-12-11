@@ -1,0 +1,94 @@
+package examples.verifiedLoopCore
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public fun loopPositive(value: Nat): Bool #total = when (value) {
+    case Zero => false
+    case Succ(previous) => true
+}
+
+public theorem loopFalseTrueImpossible(impossible: false == true): False by proof { when (impossible) {} }
+
+public theorem loopStoppedIsZero(value: Nat, stopped: loopPositive(value) == false): value == Zero by proof {
+    when (value) {
+        case Zero => { @intro(stopped) @exact(refl) }
+        case Succ(previous) => { @intro(stopped) when (stopped) {} }
+    }
+}
+
+public fun loopCountStep(state: Nat, active: loopPositive(state) == true):
+    Subtype<Nat, { next: Nat -> Lt<next, state> }> #total = when (state) {
+    case Zero => falseElim<Subtype<Nat, { next: Nat -> Lt<next, Zero> }>>(loopFalseTrueImpossible(active))
+    case Succ(previous) => Subtype<Nat, { next: Nat -> Lt<next, Succ(previous)> }>(previous, ltSucc(previous))
+}
+
+public fun loopCountDown(initial: Nat): Nat #total =
+    Subtype.value(runCheckedWhile<Nat>(loopPositive, { value: Nat -> value }, loopCountStep, initial))
+
+public theorem loopCountDownZero(initial: Nat): loopCountDown(initial) == Zero by proof {
+    @exact(loopStoppedIsZero(loopCountDown(initial),
+        runCheckedWhileExit(loopPositive, { value: Nat -> value }, loopCountStep, initial)))
+}
+
+// The loop state carries the invariant that its Boolean payload equals flag.
+public type LoopTagged(flag: Bool) = Subtype<Pair<Nat, Bool>, { pair: Pair<Nat, Bool> -> Pair.second(pair) == flag }>
+
+public fun loopTaggedGuard(flag: Bool, state: LoopTagged(flag)): Bool #total = loopPositive(Pair.first(Subtype.value(state)))
+public fun loopTaggedMeasure(flag: Bool, state: LoopTagged(flag)): Nat #total = Pair.first(Subtype.value(state))
+
+public fun loopTaggedStep(flag: Bool, state: LoopTagged(flag), active: loopTaggedGuard(flag, state) == true):
+    Subtype<LoopTagged(flag), { next: LoopTagged(flag) -> Lt<loopTaggedMeasure(flag, next), loopTaggedMeasure(flag, state)> }> #total = when (state) {
+    case Subtype(pair, property) => when (pair) {
+        case Pair(count, payload) => when (count) {
+            case Zero => falseElim<Subtype<LoopTagged(flag), { next: LoopTagged(flag) -> Lt<loopTaggedMeasure(flag, next), Zero> }>>(
+                loopFalseTrueImpossible(active))
+            case Succ(previous) => Subtype<LoopTagged(flag), { next: LoopTagged(flag) -> Lt<loopTaggedMeasure(flag, next), Succ(previous)> }>(
+                Subtype<Pair<Nat, Bool>, { pair: Pair<Nat, Bool> -> Pair.second(pair) == flag }>(
+                    Pair<Nat, Bool>(previous, payload), property), ltSucc(previous))
+        }
+    }
+}
+
+public fun loopRunTagged(flag: Bool, count: Nat): LoopTagged(flag) #total = Subtype.value(runCheckedWhile<LoopTagged(flag)>(
+    { state: LoopTagged(flag) -> loopTaggedGuard(flag, state) },
+    { state: LoopTagged(flag) -> loopTaggedMeasure(flag, state) },
+    { state: LoopTagged(flag), active: loopTaggedGuard(flag, state) == true -> loopTaggedStep(flag, state, active) },
+    Subtype<Pair<Nat, Bool>, { pair: Pair<Nat, Bool> -> Pair.second(pair) == flag }>(Pair<Nat, Bool>(count, flag), eqRefl(flag))))
+
+public theorem loopTaggedInvariant(flag: Bool, count: Nat): Pair.second(Subtype.value(loopRunTagged(flag, count))) == flag by proof {
+    @exact(Subtype.property(loopRunTagged(flag, count)))
+}
+
+public theorem loopTaggedZero(flag: Bool, count: Nat): Pair.first(Subtype.value(loopRunTagged(flag, count))) == Zero by proof {
+    @exact(loopStoppedIsZero(Pair.first(Subtype.value(loopRunTagged(flag, count))),
+        runCheckedWhileExit(
+            { state: LoopTagged(flag) -> loopTaggedGuard(flag, state) },
+            { state: LoopTagged(flag) -> loopTaggedMeasure(flag, state) },
+            { state: LoopTagged(flag), active: loopTaggedGuard(flag, state) == true -> loopTaggedStep(flag, state, active) },
+            Subtype<Pair<Nat, Bool>, { pair: Pair<Nat, Bool> -> Pair.second(pair) == flag }>(Pair<Nat, Bool>(count, flag), eqRefl(flag)))))
+}
+
+public fun <S: Sort u> loopNeverStep(state: S, active: false == true): Subtype<S, { next: S -> Lt<Zero, Zero> }> #total =
+    falseElim<Subtype<S, { next: S -> Lt<Zero, Zero> }>>(loopFalseTrueImpossible(active))
+
+public fun <S: Sort u> loopStoppedIdentity(state: S): S #total = Subtype.value(runCheckedWhile<S>(
+    { value: S -> false }, { value: S -> Zero }, loopNeverStep<S>, state))
+
+public theorem loopProofState(proof: True): loopStoppedIdentity<True>(proof) == proof by proof { @exact(refl) }
+
+public fun main(): Nat #total = loopCountDown(Succ(Succ(Succ(Zero))))
+public fun empty(): Nat #total = loopCountDown(Zero)
+public fun single(): Nat #total = loopCountDown(Succ(Zero))
+public fun taggedCount(): Nat #total = Pair.first(Subtype.value(loopRunTagged(true, Succ(Succ(Succ(Zero))))))
+public fun taggedPayload(): Bool #total = Pair.second(Subtype.value(loopRunTagged(true, Succ(Succ(Succ(Zero))))))
+public fun highState(): Bool #total = Pair.second(loopStoppedIdentity<Pair<Type 1, Bool>>(Pair<Type 1, Bool>(Type 0, false)))
+
+public theorem mainSpec(): main() == Zero by proof { @exact(loopCountDownZero(Succ(Succ(Succ(Zero))))) }

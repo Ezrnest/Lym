@@ -1,0 +1,12 @@
+package lym.logic
+
+universe u
+
+public theorem leftCommOfAssocComm<A: Sort u>(op: A -> A -> A,
+    assoc: (a: A) -> (b: A) -> (c: A) -> op(op(a, b), c) == op(a, op(b, c)),
+    comm: (a: A) -> (b: A) -> op(a, b) == op(b, a),
+    a: A, b: A, c: A): op(a, op(b, c)) == op(b, op(a, c)) by proof {
+    @rewriteBack(assoc(a, b, c))
+    @rewrite(comm(a, b))
+    @exact(assoc(b, a, c))
+}

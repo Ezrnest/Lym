@@ -1,0 +1,92 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.LinkedComputation
+import lym.program.linking.tableEntry
+import lym.program.linking.tableSite
+import lym.program.linking.CodeKey
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+
+universe h
+
+internal ghost fun <S: Type,T: Type h> heapRequest(op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.installGroup(group) => False
+    case HeapOp.create(Env,A,B,site,env) => False
+    case _ => True
+}
+
+// A client must cover every actual reply and successor heap in sequence.
+// A raised exit observes the heap at the point where it leaves the computation.
+public ghost fun <S: Type,E: Type,A: Type h> finiteHeapCases(p: Computation<S,E,A>,
+    ok: A -> Heap.{h}<S> -> Prop,bad: E -> Heap.{h}<S> -> Prop,b: Heap.{h}<S>): Prop #transparent =
+    Computation.rec.{h,h + 1 + 1}(S,E,{ R: Type h,_: Computation<S,E,R> ->
+        (R -> Heap.{h}<S> -> Prop) -> (E -> Heap.{h}<S> -> Prop) -> Heap.{h}<S> -> Prop },
+        { R,v -> { normal,failed,s -> normal(v,s) } },
+        { T,R,op,next,tail -> { normal,failed,s -> And<heapRequest(op),(reply: T) -> (after: Heap.{h}<S>) ->
+            HeapStep<S,T,op,s,reply,after> -> tail(reply)(normal,failed,after)> } },
+        { T,B,f,arg -> { normal,failed,s -> False } },
+        { T,R,first,prefix,next,tail -> { normal,failed,s -> prefix({ v: T,t: Heap.{h}<S> -> tail(v)(normal,failed,t) },failed,s) } },
+        { R,e -> { normal,failed,s -> failed(e,s) } },
+        { R,first,prefix,handler,tail -> { normal,failed,s -> prefix(normal,{ e: E,t: Heap.{h}<S> -> tail(e)(normal,failed,t) },s) } },
+        A,p)(ok,bad,b)
+
+internal theorem actualHeapRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,
+    b: LiveState<S,K,spec>,v: T,a: LiveState<S,K,spec>>(edge: LiveStep<S,K,spec,sites,allowed,T,op,b,v,a>):
+    heapRequest(op) -> HeapStep<S,T,op,b.heap,v,a.heap> by proof {
+    when (edge) {
+        case LiveStep.heap(X,request,registry,before,reply,after,step) => { @intro(_valid) @exact(step) }
+        case LiveStep.installGroup(group,at,linked,captures) => { @intro(impossible) when (impossible) {} }
+        case LiveStep.create(site,key,env,at,resolved,valid) => { @intro(impossible) when (impossible) {} }
+    }
+}
+
+public theorem eliminateFiniteHeapRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,b: LiveState<S,K,spec>,ex: Exit<E,A>,a: LiveState<S,K,spec>>(
+    run: Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,b,ex,a>):
+    (ok: A -> Heap.{h}<S> -> Prop) -> (bad: E -> Heap.{h}<S> -> Prop) -> finiteHeapCases(p,ok,bad,b.heap) ->
+        exitCondition<E,A,Heap.{h}<S>>(ok,bad,ex,a.heap) by proof {
+    @induct(run) {
+        case Runs.done(T,v,s) => { @intro(ok) @intro(bad) @intro(holds) @exact(holds) }
+        case Runs.raise(T,e,s) => { @intro(ok) @intro(bad) @intro(holds) @exact(holds) }
+        case Runs.perform(X,T,op,next,s,v,mid,exit,end,edge,tail) with ih => {
+            @intro(ok) @intro(bad) @intro(holds) @destruct(holds,And(data,more))
+            @exact(ih(ok,bad,more(v,mid.heap,actualHeapRequest<S,K,spec,sites,allowed,X,op,s,v,mid>(edge)(data))))
+        }
+        case Runs.invoke(X,B,f,x,s,valid,exit,end,body) with ih => { @intro(ok) @intro(bad) @intro(impossible) when (impossible) {} }
+        case Runs.bindOk(X,T,first,next,s,v,mid,exit,end,left,right) with l,r => {
+            @intro(ok) @intro(bad) @intro(holds)
+            @exact(r(ok,bad,l({ x: X,t: Heap.{h}<S> -> finiteHeapCases(next(x),ok,bad,t) },bad,holds)))
+        }
+        case Runs.bindFailed(X,T,first,next,s,e,end,left) with l => {
+            @intro(ok) @intro(bad) @intro(holds) @exact(l({ x: X,t: Heap.{h}<S> -> finiteHeapCases(next(x),ok,bad,t) },bad,holds))
+        }
+        case Runs.handleOk(T,first,handler,s,v,end,left) with l => {
+            @intro(ok) @intro(bad) @intro(holds) @exact(l(ok,{ e: E,t: Heap.{h}<S> -> finiteHeapCases(handler(e),ok,bad,t) },holds))
+        }
+        case Runs.handleFailed(T,first,handler,s,e,mid,exit,end,left,right) with l,r => {
+            @intro(ok) @intro(bad) @intro(holds) @exact(r(ok,bad,l(ok,{ e: E,t: Heap.{h}<S> -> finiteHeapCases(handler(e),ok,bad,t) },holds)))
+        }
+    }
+}
+
+// The entry fixes its real code image. There is no equality premise on the
+// worker, invented event log, or assumption about the incoming registry.
+public theorem eliminateFiniteHeapEntry<S: Type,E: Type,A: Type h>(entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,ok: A -> Heap.{h}<S> -> Prop,bad: E -> Heap.{h}<S> -> Prop,
+    cases: finiteHeapCases(entryProgram(entry,before),ok,bad,before.heap),ex: Exit<E,A>,after: EntryState.{h}<S,E,entry.table>,
+    run: EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after>):
+    exitCondition<E,A,Heap.{h}<S>>(ok,bad,ex,after.heap) by proof {
+    @exact(eliminateFiniteHeapRun<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,tableSite<S,E>(entry.table),
+        linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),entryRegistration.{h}<S,E,entry.table>,
+        A,entryProgram(entry,before),before,ex,after>(run)(ok,bad,cases))
+}

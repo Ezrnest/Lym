@@ -1,0 +1,103 @@
+package lym.text
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.bool.*
+import lym.logic.decidable.decidableAnd
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public fun textLength(value: String): Nat #transparent = listSize(value.units)
+
+public val textEmpty: String #transparent = String(List.nil<Char>)
+
+public fun charToText(value: Char): String #transparent = String(List.cons<Char>(value, List.nil<Char>))
+
+public fun textConcat(left: String, right: String): String #transparent = String(listAppend(left.units, right.units))
+
+public operator("==", infix) fun textEqual(left: String, right: String): Bool #transparent = listEqualBy(left.units, right.units, charEqual)
+
+public fun textInBounds(value: String, index: Nat): Prop #transparent = listInBounds(value.units, index)
+
+@decisionFor(textInBounds)
+public fun textIndexDecision(value: String, index: Nat): Decidable<textInBounds(value, index)> =
+    listIndexDecision(value.units, index)
+
+internal fun textGet(value: String, index: Nat, valid: textInBounds(value, index)): Char #transparent =
+    listGet(value.units, index, valid)
+
+internal fun textGetOrNone(value: String, index: Nat): Option<Char> #transparent = List.getOrNone(value.units, Size(index))
+
+internal fun textTake(value: String, count: Nat): String #transparent = String(listTake(value.units, count))
+
+internal fun textDrop(value: String, count: Nat): String #transparent = String(listDrop(value.units, count))
+
+public fun textSliceValid(value: String, start: Nat, end: Nat): Prop #transparent =
+    And<natLe(start, end), natLe(end, textLength(value))>
+
+@decisionFor(textSliceValid)
+public fun textSliceDecision(value: String, start: Nat, end: Nat): Decidable<textSliceValid(value, start, end)> =
+    decidableAnd(natLe(start, end), natLe(end, textLength(value)),
+        natLeDecision(start, end), natLeDecision(end, textLength(value)))
+
+internal fun textSubstring(value: String, start: Nat, end: Nat, valid: textSliceValid(value, start, end)): String #transparent =
+    textTake(textDrop(value, start), minus(end, start))
+
+public theorem textConcatLength(left: String, right: String):
+    textLength(textConcat(left, right)) == plus(textLength(left), textLength(right)) by proof {
+    @exact(listSizeAppend(left.units, right.units))
+}
+
+public theorem textConcatEmptyLeft(value: String): textConcat(textEmpty, value) == value by proof {
+    when (value) { case String(units) => @exact(refl) }
+}
+
+public theorem textConcatEmptyRight(value: String): textConcat(value, textEmpty) == value by proof {
+    when (value) { case String(units) => { @rewrite(listAppendNilRight(units)) @exact(refl) } }
+}
+
+public theorem textConcatAssoc(first: String, second: String, third: String):
+    textConcat(textConcat(first, second), third) == textConcat(first, textConcat(second, third)) by proof {
+    @rewrite(listAppendAssoc(first.units, second.units, third.units)) @exact(refl)
+}
+
+public theorem textEqualSelf(value: String): textEqual(value, value) == true by proof {
+    @exact(listEqualBySelf(value.units, charEqual, charEqualSelf))
+}
+
+public theorem textUnitsReconstruct(value: String): String(value.units) == value by proof {
+    when (value) { case String(units) => @exact(refl) }
+}
+
+public theorem charToTextLength(value: Char): textLength(charToText(value)) == Succ(Zero) by proof { @exact(refl) }
+
+public theorem textEqualSound(left: String, right: String, accepted: textEqual(left, right) == true): left == right by proof {
+    when (left) {
+        case String(leftUnits) => {
+            when (right) {
+                case String(rightUnits) => {
+                    @intro(accepted)
+                    @rewrite(listEqualBySound(leftUnits, charEqual, charEqualSound, rightUnits, accepted))
+                    @exact(refl)
+                }
+            }
+        }
+    }
+}
+
+public theorem charEqualIff(left: Char, right: Char): Iff<charEqual(left, right) == true, left == right> by proof {
+    @have(backward, left == right -> charEqual(left, right) == true) {
+        @intro(same) @rewrite(same) @exact(charEqualSelf(right))
+    }
+    @exact(And({ accepted: charEqual(left, right) == true -> charEqualSound(left, right, accepted) }, backward))
+}
+
+public theorem textEqualIff(left: String, right: String): Iff<textEqual(left, right) == true, left == right> by proof {
+    @have(backward, left == right -> textEqual(left, right) == true) {
+        @intro(same) @rewrite(same) @exact(textEqualSelf(right))
+    }
+    @exact(And({ accepted: textEqual(left, right) == true -> textEqualSound(left, right, accepted) }, backward))
+}

@@ -1,0 +1,46 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.places.*
+import lym.program.linking.*
+
+universe h
+
+public theorem inspectKnownPart<S: Type,W: Type h,P: Type h>(heap: Heap.{h}<S>,r: Ref<S,W>,
+    path: Projection<W,P>,pos: RefAt<S,W,heap.world,r>,value: P,seen: readPart<S,W,P,heap,r>(path,pos) == value):
+    HeapStep.{h}<S,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),heap,value,heap> by proof {
+    @exact(transport({ v: P -> HeapStep.{h}<S,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),heap,v,heap> },
+        readPart<S,W,P,heap,r>(path,pos),value,seen,HeapStep.inspect.{h}<S,W,P>(heap,r,path,pos)))
+}
+
+// The two finite prefixes meet at opposite ends of the same callee run. Both
+// name the original caller stack, including the native dependent return type.
+public theorem completeEntryReturn<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,before: EntryState.{h}<S,E,entry.table>,
+    T: Type h,q: Computation.{h}<S,E,T>,stack: Stack.{h}<S,E,R,T>,at: EntryState.{h}<S,E,entry.table>,
+    value: T,returned: EntryState.{h}<S,E,entry.table>,out: R,after: EntryState.{h}<S,E,entry.table>>(
+    n: Nat,reached: EntryPrefix<S,E,R,entry,before,n,Cursor.active.{h,h + 1}<S,E,EntryState.{h}<S,E,entry.table>,R,T>(q,stack,at)>,
+    called: Returns<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),T,q,at,value,returned>,
+    k: Nat,continued: Prefix<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),R,
+        Cursor.yielded.{h,h + 1}<S,E,EntryState.{h}<S,E,entry.table>,R,T>(Exit.ok.{h}<E,T>(value),stack,returned),k,
+        finalCursor.{h,h + 1}<S,E,EntryState.{h}<S,E,entry.table>,R>(Exit.ok.{h}<E,R>(out),after)>):
+    EntryReturned<S,E,R,entry,before,out,after> by proof {
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val St = EntryState.{h}<S,E,entry.table>
+        val m = linkedMachine<S,E,K>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>)
+        val first = entryCursor(entry,before)
+        val entered = Cursor.active.{h,h + 1}<S,E,St,R,T>(q,stack,at)
+        val exit = Exit.ok.{h}<E,T>(value)
+        val yielded = Cursor.yielded.{h,h + 1}<S,E,St,R,T>(exit,stack,returned)
+        val final = finalCursor.{h,h + 1}<S,E,St,R>(Exit.ok.{h}<E,R>(out),after)
+        completeReached<S,K,spec,E,St,m,R,T,entryProgram(entry,before),before,q,at,stack,exit,returned,Exit.ok.{h}<E,R>(out),after>(
+            Exists<Nat,{ length: Nat -> Prefix<S,K,spec,E,St,m,R,first,length,entered> }>(n,reached),called,
+            Exists<Nat,{ length: Nat -> Prefix<S,K,spec,E,St,m,R,yielded,length,final> }>(k,continued))
+    })
+}

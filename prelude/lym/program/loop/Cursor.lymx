@@ -1,0 +1,117 @@
+package lym.program.loop
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.wellfounded.*
+import lym.math.nat.order.*
+import lym.program.control.*
+
+universe u, v, w
+
+public inductive class CursorAdvance<C: Type u, S: C -> Type v, edge: C -> C -> Prop, at: C>(
+    cursor: C, accepted: edge(cursor, at), state: S(cursor)
+): Type max(u, v)
+
+public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C> applyCursorStep(
+    action: LoopStep<CursorAdvance<C, S, edge, at>, R>,
+    advance: (next: C) -> edge(next, at) -> S(next) -> R
+): R #transparent = when (action) {
+    case LoopStep.next(CursorAdvance(next, accepted, state)) => advance(next, accepted, state)
+    case LoopStep.exit(value) => value
+}
+
+public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w> runAccessibleCursor(
+    at: C,
+    ghost tree: AccessibilityTree<C, edge, at>,
+    step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
+    state: S(at)
+): R #transparent = wellFoundedRec<C, edge, { current: C -> S(current) -> R }>(
+    at, tree, { current, advance -> { data -> applyCursorStep<C, S, edge, R, current>(step(current, data), advance) } })(state)
+
+private fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C, rank: C -> Nat> rankedCursorAction(
+    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    action: LoopStep<CursorAdvance<C, S, edge, at>, R>
+): LoopStep<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<rank(next.first), rank(at)> }>, R> = when (action) {
+    case LoopStep.next(CursorAdvance(next, accepted, data)) =>
+        LoopStep.next<Subtype<Sigma<C, S>, { update: Sigma<C, S> -> Lt<rank(update.first), rank(at)> }>, R>(
+            Subtype<Sigma<C, S>, { update: Sigma<C, S> -> Lt<rank(update.first), rank(at)> }>(
+                Sigma.intro<C, S>(next, data), decrease(next, at, accepted)))
+    case LoopStep.exit(result) =>
+        LoopStep.exit<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<rank(next.first), rank(at)> }>, R>(result)
+}
+
+private fun <C: Type u, S: C -> Type v> cursorRank(rank: C -> Nat, current: Sigma<C, S>): Nat #transparent =
+    rank(current.first)
+
+private fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat> rankedCursorStep(
+    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
+    current: Sigma<C, S>
+): LoopStep<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<cursorRank<C, S>(rank, next), cursorRank<C, S>(rank, current)> }>, R> =
+    rankedCursorAction<C, S, edge, R, current.first, rank>(decrease, step(current.first, current.second))
+
+public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat> runRankedCursor(
+    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
+    at: C, state: S(at)
+): R #transparent = runCheckedWhileStep<Sigma<C, S>, R>(cursorRank<C, S>(rank),
+    rankedCursorStep<C, S, edge, R, rank>(decrease, step), Sigma.intro<C, S>(at, state))
+
+private theorem compareCursorStep<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C, rank: C -> Nat>(
+    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    action: LoopStep<CursorAdvance<C, S, edge, at>, R>, left: (next: C) -> edge(next, at) -> S(next) -> R,
+    right: (next: Sigma<C, S>) -> Lt<rank(next.first), rank(at)> -> R,
+    agrees: (next: C) -> (accepted: edge(next, at)) -> (state: S(next)) ->
+        left(next, accepted, state) == right(Sigma.intro<C, S>(next, state), decrease(next, at, accepted))
+): applyCursorStep<C, S, edge, R, at>(action, left) ==
+    applyLoopStep<Sigma<C, S>, R, { next: Sigma<C, S> -> Lt<rank(next.first), rank(at)> }>(
+        rankedCursorAction<C, S, edge, R, at, rank>(decrease, action), right) by proof {
+    when (action) {
+        case LoopStep.next(CursorAdvance(next, accepted, data)) => @exact(agrees(next, accepted, data))
+        case LoopStep.exit(result) => @exact(refl)
+    }
+}
+
+// Apply the induction hypothesis only to the successor chosen by the actual step.
+public theorem runRankedCursorMatchesAccessibility<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat>(
+    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
+    at: C, tree: AccessibilityTree<C, edge, at>
+): (state: S(at)) -> runAccessibleCursor<C, S, edge, R>(at, tree, step, state) ==
+    runRankedCursor<C, S, edge, R, rank>(decrease, step, at, state) by proof {
+    @induct(tree) {
+        case AccessibilityTree.step(current, below) with ih => {
+            @intro(state)
+            @rewrite(runCheckedWhileStepUnfold<Sigma<C, S>, R>(cursorRank<C, S>(rank),
+                rankedCursorStep<C, S, edge, R, rank>(decrease, step), Sigma.intro<C, S>(current, state)))
+            @exact(compareCursorStep<C, S, edge, R, current, rank>(decrease, step(current, state),
+                { next, accepted, data -> runAccessibleCursor<C, S, edge, R>(next, below(next, accepted), step, data) },
+                { next, accepted -> runCheckedWhileStep<Sigma<C, S>, R>(cursorRank<C, S>(rank),
+                    rankedCursorStep<C, S, edge, R, rank>(decrease, step), next) },
+                ih))
+        }
+    }
+}
+
+public theorem runRankedCursorUnfold<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat>(
+    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
+    at: C, state: S(at)
+): runRankedCursor<C, S, edge, R, rank>(decrease, step, at, state) ==
+    applyCursorStep<C, S, edge, R, at>(step(at, state),
+        { next, accepted, updated -> runRankedCursor<C, S, edge, R, rank>(decrease, step, next, updated) }) by proof {
+    @rewrite(runCheckedWhileStepUnfold<Sigma<C, S>, R>(cursorRank<C, S>(rank),
+        rankedCursorStep<C, S, edge, R, rank>(decrease, step), Sigma.intro<C, S>(at, state)))
+    @exact(eqSym(
+        applyCursorStep<C, S, edge, R, at>(step(at, state),
+            { next, accepted, updated -> runRankedCursor<C, S, edge, R, rank>(decrease, step, next, updated) }),
+        applyLoopStep<Sigma<C, S>, R, { next: Sigma<C, S> -> Lt<rank(next.first), rank(at)> }>(
+            rankedCursorAction<C, S, edge, R, at, rank>(decrease, step(at, state)),
+            { next, accepted -> runCheckedWhileStep<Sigma<C, S>, R>(cursorRank<C, S>(rank),
+                rankedCursorStep<C, S, edge, R, rank>(decrease, step), next) }),
+        compareCursorStep<C, S, edge, R, at, rank>(decrease, step(at, state),
+            { next, accepted, updated -> runRankedCursor<C, S, edge, R, rank>(decrease, step, next, updated) },
+            { next, accepted -> runCheckedWhileStep<Sigma<C, S>, R>(cursorRank<C, S>(rank),
+                rankedCursorStep<C, S, edge, R, rank>(decrease, step), next) },
+            { next, accepted, updated -> eqRefl(runRankedCursor<C, S, edge, R, rank>(decrease, step, next, updated)) })))
+}

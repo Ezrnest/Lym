@@ -1,0 +1,6 @@
+package projection
+
+import openprovider.*
+import lym.core.*
+
+public fun direct(result: Sample<Nat,one(),one()>): Series<Nat,one()> = result.fresh

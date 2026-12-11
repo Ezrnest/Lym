@@ -1,0 +1,29 @@
+package chosenmethod
+import lym.core.*
+public class Counter(var value: Nat)
+public type Next = fun(): Nat #nothrow
+fun Counter.bump(): Nat #nothrow {
+    this.value = Nat.Succ(this.value)
+    return this.value
+}
+fun select(c: Counter): Counter #nothrow {
+    c.value = Nat.Succ(c.value)
+    return c
+}
+public fun bind(c: Counter): Next #nothrow = select(c).bump
+
+public class Choice(val supplied: Next, var value: Nat)
+public val Choice.pick: Next = this.supplied
+public fun Choice.pick(): Nat #nothrow = this.value
+public fun fromProperty(c: Choice): Next #nothrow = c.pick
+
+public fun run(): Pair<Nat,Pair<Nat,Pair<Nat,Nat>>> #nothrow {
+    val c = Counter(11)
+    val f = bind(c)
+    val saved = f
+    val before = c.value
+    val r = saved()
+    val choice = Choice(f,29)
+    val fromField = fromProperty(choice)
+    return Pair(before,Pair(r,Pair(fromField(),choice.pick())))
+}

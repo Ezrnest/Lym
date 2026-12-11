@@ -1,0 +1,129 @@
+package lym.program.heap
+
+import lym.core.*
+
+universe u, d
+
+public type ObjectContents(world: List<ObjectDescription.{u, u}>) = Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    objectFieldAllocation(location: ObjectFieldLocation<world, number, view>): ObjectDescription.{u, u} #transparent = when (location) {
+    case ObjectFieldLocation.atProjection(actual, _, _, _, _, _, _) => actual
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    objectFieldAddress(location: ObjectFieldLocation<world, number, view>):
+    Location<ObjectDescription.{u, u}, world, number, objectFieldAllocation(location)> #transparent = when (location) {
+    case ObjectFieldLocation.atProjection(_, at, _, _, _, _, _) => at
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    objectFieldLens(location: ObjectFieldLocation<world, number, view>):
+    StoreLens<objectBody(objectFieldAllocation(location)), objectBody(view)> = when (location) {
+    case ObjectFieldLocation.atProjection(actual, _, _, member, _, same, _) =>
+        objectMemberLens<objectBody(actual), objectBody(view)>(member, same)
+}
+
+public theorem objectFieldReadThroughLens<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>, contents: ObjectContents<world>):
+    readObjectField(location, contents) == objectFieldLens(location).read(storeRead(objectFieldAddress(location), contents))
+by proof {
+    when (location) { case ObjectFieldLocation.atProjection(_, _, _, _, _, _, _) => @exact(refl) }
+}
+
+public theorem objectFieldWriteThroughLens<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>, contents: ObjectContents<world>, replacement: objectBody(view)):
+    writeObjectField(location, contents, replacement) == storeWrite(objectFieldAddress(location), contents,
+        objectFieldLens(location).write(storeRead(objectFieldAddress(location), contents), replacement))
+by proof {
+    when (location) { case ObjectFieldLocation.atProjection(_, _, _, _, _, _, _) => @exact(refl) }
+}
+
+private theorem separateWritePreservesReading<world: List<ObjectDescription.{u, u}>, number: Nat,
+    actual: ObjectDescription.{u, u}, Part: Type u, other: Nat, target: ObjectDescription.{u, u}>(
+    at: Location<ObjectDescription.{u, u}, world, number, actual>,
+    writer: Location<ObjectDescription.{u, u}, world, other, target>, contents: ObjectContents<world>,
+    replacement: objectBody(target), read: objectBody(actual) -> Part,
+    separate: SeparateStoreLocations<ObjectDescription.{u, u}, world, number, actual, other, target, at, writer>):
+    read(storeRead(at, storeWrite(writer, contents, replacement))) == read(storeRead(at, contents))
+by proof {
+    @exact(congrArg(read, storeRead(at, storeWrite(writer, contents, replacement)), storeRead(at, contents),
+        readAfterSeparateStoreWrite<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual,
+            other, target, at, writer>(separate)(contents, replacement)))
+}
+
+public theorem objectFieldAfterSeparateWrite<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u},
+    other: Nat, target: ObjectDescription.{u, u}>(location: ObjectFieldLocation<world, number, view>,
+    writer: Location<ObjectDescription.{u, u}, world, other, target>, contents: ObjectContents<world>, replacement: objectBody(target)):
+    SeparateStoreLocations<ObjectDescription.{u, u}, world, number, objectFieldAllocation(location), other, target,
+        objectFieldAddress(location), writer> ->
+    readObjectField(location, storeWrite(writer, contents, replacement)) == readObjectField(location, contents)
+by proof {
+    when (location) {
+        case ObjectFieldLocation.atProjection(actual, at, _, member, _, same, _) => {
+            @intro(separate)
+            @exact(separateWritePreservesReading(at, writer, contents, replacement,
+                objectMemberLens<objectBody(actual), objectBody(view)>(member, same).read, separate))
+        }
+    }
+}
+
+private theorem readAfterIndependentLensWrite<D: Type d, Body: D -> Type u, world: List<D>, number: Nat, entry: D,
+    Read: Type u, Written: Type u>(at: Location<D, world, number, entry>,
+    reader: StoreLens<Body(entry), Read>, writer: StoreLens<Body(entry), Written>,
+    contents: Store<D, Body, world>, replacement: Written, independent: storeLensPreserves(reader, writer)):
+    reader.read(storeRead(at, storeWrite(at, contents, writer.write(storeRead(at, contents), replacement)))) ==
+    reader.read(storeRead(at, contents)) by proof {
+    @rewrite(readWrittenStore<D, Body, world, number, entry>(at)(contents, writer.write(storeRead(at, contents), replacement)))
+    @exact(independent(storeRead(at, contents), replacement))
+}
+
+public theorem objectFieldAfterIndependentFieldWrite<world: List<ObjectDescription.{u, u}>, number: Nat,
+    actual: ObjectDescription.{u, u}, observed: ObjectDescription.{u, u}, written: ObjectDescription.{u, u}>(
+    at: Location<ObjectDescription.{u, u}, world, number, actual>, reader: RegisteredObjectField<actual, observed>,
+    writer: RegisteredObjectField<actual, written>, contents: ObjectContents<world>, replacement: objectBody(written),
+    independent: storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(writer))):
+    readObjectField(registeredObjectFieldAt(at, reader), writeObjectField(registeredObjectFieldAt(at, writer), contents, replacement))
+        == readObjectField(registeredObjectFieldAt(at, reader), contents) by proof {
+    @exact(readAfterIndependentLensWrite<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual,
+        objectBody(observed), objectBody(written)>(at, registeredObjectFieldLens(reader), registeredObjectFieldLens(writer),
+        contents, replacement, independent))
+}
+
+public inductive class IndependentObjectFieldWrite<world: List<ObjectDescription.{u, u}>,
+    readNumber: Nat, readView: ObjectDescription.{u, u}, writeNumber: Nat, writeView: ObjectDescription.{u, u},
+    reader: ObjectFieldLocation<world, readNumber, readView>, writer: ObjectFieldLocation<world, writeNumber, writeView>>: Prop {
+    case separateObjects<world: List<ObjectDescription.{u, u}>,
+        readNumber: Nat, readView: ObjectDescription.{u, u}, writeNumber: Nat, writeView: ObjectDescription.{u, u}>(
+        reader: ObjectFieldLocation<world, readNumber, readView>, writer: ObjectFieldLocation<world, writeNumber, writeView>,
+        separate: SeparateStoreLocations<ObjectDescription.{u, u}, world, readNumber, objectFieldAllocation(reader),
+            writeNumber, objectFieldAllocation(writer), objectFieldAddress(reader), objectFieldAddress(writer)>):
+        IndependentObjectFieldWrite<world, readNumber, readView, writeNumber, writeView, reader, writer>
+    case separateFields<world: List<ObjectDescription.{u, u}>, number: Nat,
+        actual: ObjectDescription.{u, u}, readView: ObjectDescription.{u, u}, writeView: ObjectDescription.{u, u}>(
+        at: Location<ObjectDescription.{u, u}, world, number, actual>,
+        reader: RegisteredObjectField<actual, readView>, writer: RegisteredObjectField<actual, writeView>,
+        separate: storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(writer))):
+        IndependentObjectFieldWrite<world, number, readView, number, writeView,
+            registeredObjectFieldAt(at, reader), registeredObjectFieldAt(at, writer)>
+}
+
+public theorem independentObjectFieldWritePreserves<world: List<ObjectDescription.{u, u}>, readNumber: Nat,
+    readView: ObjectDescription.{u, u}, writeNumber: Nat, writeView: ObjectDescription.{u, u},
+    reader: ObjectFieldLocation<world, readNumber, readView>, writer: ObjectFieldLocation<world, writeNumber, writeView>>(
+    independent: IndependentObjectFieldWrite<world, readNumber, readView, writeNumber, writeView, reader, writer>):
+    (contents: ObjectContents<world>) -> (replacement: objectBody(writeView)) ->
+    readObjectField(reader, writeObjectField(writer, contents, replacement)) == readObjectField(reader, contents) by proof {
+    @induct(independent) {
+        case IndependentObjectFieldWrite.separateObjects(w, readNumber, readView, writeNumber, writeView, read, write, separate) => {
+            @intro(contents) @intro(replacement)
+            @rewrite(objectFieldWriteThroughLens(write, contents, replacement))
+            @exact(objectFieldAfterSeparateWrite(read, objectFieldAddress(write), contents,
+                objectFieldLens(write).write(storeRead(objectFieldAddress(write), contents), replacement), separate))
+        }
+        case IndependentObjectFieldWrite.separateFields(w, number, actual, readView, writeView, at, read, write, separate) => {
+            @intro(contents) @intro(replacement)
+            @exact(objectFieldAfterIndependentFieldWrite(at, read, write, contents, replacement, separate))
+        }
+    }
+}

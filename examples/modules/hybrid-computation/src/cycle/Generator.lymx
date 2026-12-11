@@ -1,0 +1,255 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import hybridexample.descending as descendingWord
+import hybridexample.copies
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.plus
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
+import lym.program.heap.Store
+import lym.program.heap.extendLocation
+
+public type Callback = Fn<Unit,Nat,{ n: Nat -> Word<n> }>
+public type Action(A: Type) = Program<Unit,Nat,A>
+
+public inductive class Generator(count: Ref<Unit,Nat>, slot: Ref<Unit,Callback>, spare: Ref<Unit,Nat>): Type
+
+public fun callback(id: Nat): Callback #transparent = Fn<Unit,Nat,{ n: Nat -> Word<n> }>(id)
+
+public fun descending(n: Nat): Word<n> #transparent = descendingWord(n)
+
+public fun invoke(selected: Callback, n: Nat): Action<Word<n>> #transparent =
+    Program.invoke<Unit,Nat,Nat,{ k: Nat -> Word<k> }>(selected,n)
+
+public fun readAndInvoke(g: Generator, n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Callback,Word<n>>(HeapOp.read<Unit,Callback>(g.slot),{ f -> invoke(f,n) })
+
+public fun prepend(k: Nat, tail: Word<k>): Action<Word<Succ(k)>> #transparent =
+    Program.done<Unit,Nat,Word<Succ(k)>>(Word.cons<k>(Succ(k),tail))
+
+public fun produce(g: Generator, n: Nat): Action<Word<n>> #transparent = when (n) {
+    case Zero => Program.done<Unit,Nat,Word<Zero>>(Word.empty)
+    case Succ(k) => Program.bind<Unit,Nat,Word<k>,Word<Succ(k)>>(readAndInvoke(g,k),{ tail -> prepend(k,tail) })
+}
+
+public fun increment(g: Generator, n: Nat, old: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Unit,Word<n>>(HeapOp.write<Unit,Nat>(g.count,Succ(old)),{ _ -> produce(g,n) })
+
+public fun Capture(recursive: Bool): Type #transparent = if (recursive) Generator else Unit
+
+public fun definition(recursive: Bool): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Capture(recursive),{ _ -> Signature.{0}(Nat,{ k: Nat -> Word<k> }) })
+
+// Only the recursive code captures a generator. The initial callback is closed.
+public fun worker(recursive: Bool): (g: Capture(recursive)) -> (n: Nat) -> Action<Word<n>> #transparent = when (recursive) {
+    case true => { g: Generator, n: Nat -> Program.perform<Unit,Nat,Nat,Word<n>>(HeapOp.read<Unit,Nat>(g.count),{ c -> increment(g,n,c) }) }
+    case false => { _: Unit, n: Nat -> Program.done<Unit,Nat,Word<n>>(copies(n,0)) }
+}
+
+public fun blank(): RefWorld.{0,0}<Unit> #transparent = RefWorld.{0,0}<Unit>(List.nil<Type>)
+private fun one(): RefWorld.{0,0}<Unit> #transparent = addedWorld<Unit,Nat>(blank())
+private fun two(): RefWorld.{0,0}<Unit> #transparent = addedWorld<Unit,Nat>(one())
+public fun generator(): Generator #transparent =
+    Generator(newestRef<Unit,Nat>(blank()),newestRef<Unit,Callback>(two()),newestRef<Unit,Nat>(one()))
+
+public ghost fun heap(count: Nat, spare: Nat, selected: Callback): Heap.{0}<Unit> #transparent =
+    allocateCell<Unit,Callback>(allocateCell<Unit,Nat>(allocateCell<Unit,Nat>(
+        Heap.{0}<Unit>(blank(),emptyAllocationOrigins.{0}(),Store.empty<Type,{ T: Type -> T }>),count),spare),selected)
+
+public fun layout(): RefWorld.{0,0}<Unit> #transparent = addedWorld<Unit,Callback>(two())
+
+public ghost fun counterAt(): RefAt<Unit,Nat,layout(),generator().count> #transparent =
+    RefAt<Unit,Nat,layout(),generator().count>(
+        extendLocation(extendLocation(newestPosition<Unit,Nat>(blank()).location,Nat),Callback))
+
+public ghost fun slotAt(): RefAt<Unit,Callback,layout(),generator().slot> #transparent =
+    newestPosition<Unit,Callback>(two())
+
+private fun emptyTable(): Registry<Unit,Bool,definition> #transparent = Registry<Unit,Bool,definition>([])
+private fun fallback(): ClosureEntry<Bool,definition> #transparent = ClosureEntry<Bool,definition>(false,Unit.unit)
+public fun captures(g: Generator): ClosureEntry<Bool,definition> #transparent = ClosureEntry<Bool,definition>(true,g)
+public fun initialTable(): Registry<Unit,Bool,definition> #transparent = extendRegistry(emptyTable(),fallback())
+public fun fallbackValid(): ValidFn<Unit,Bool,definition,initialTable(),Nat,{ n: Nat -> Word<n> },callback(0)> #transparent =
+    registerFn(emptyTable(),fallback())
+public fun table(): Registry<Unit,Bool,definition> #transparent = extendRegistry(initialTable(),captures(generator()))
+
+public type Table = Registry<Unit,Bool,definition>
+public ghost fun active(reg: Table): Machine<Unit,Bool,definition,Nat,Heap.{0}<Unit>> #transparent =
+    heapMachine<Unit,Bool,definition,Nat>(reg,worker)
+public ghost fun machine(): Machine<Unit,Bool,definition,Nat,Heap.{0}<Unit>> #transparent = active(table())
+
+private type Valid(f: Callback) = ValidFn<Unit,Bool,definition,table(),Nat,{ k: Nat -> Word<k> },f>
+private fun recursiveEntry(): Valid<callback(1)> #transparent =
+    registerFn(initialTable(),captures(generator()))
+
+public type Result(A: Type,p: Action<A>,before: Heap.{0}<Unit>,value: A,after: Heap.{0}<Unit>) =
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),A,p,before,value,after>
+
+public fun generate(n: Nat): Action<Word<n>> #transparent = readAndInvoke(generator(),n)
+
+public fun install(g: Generator, f: Callback, n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Unit,Word<n>>(HeapOp.write<Unit,Callback>(g.slot,f),{ _ -> readAndInvoke(g,n) })
+public fun installAndGenerate(n: Nat): Action<Word<n>> #transparent =
+    install(generator(),freshFn(initialTable(),captures(generator())),n)
+
+public type InTable(reg: Table, A: Type, p: Action<A>, before: Heap.{0}<Unit>, value: A, after: Heap.{0}<Unit>) =
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),A,p,before,value,after>
+
+// These three rules refer to the actual captured fields, including under a second
+// object or a changed callback. The smaller run starts after the counter update.
+public theorem counted(reg: Table, g: Generator, n: Nat, before: Heap.{0}<Unit>,
+    at: RefAt<Unit,Nat,before.world,g.count>, value: Word<n>, after: Heap.{0}<Unit>,
+    rest: InTable<reg,Word<n>,produce(g,n),putCell<Unit,Nat,before,g.count>(at,Succ(readRef(at,before.cells))),value,after>):
+    InTable<reg,Word<n>,worker(true,g,n),before,value,after> by proof {
+    @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),Nat,Word<n>>(
+        HeapOp.read<Unit,Nat>(g.count),{ c -> increment(g,n,c) },before,
+        readRef(at,before.cells),before,Exit.ok<Nat,Word<n>>(value),after,HeapStep.read<Unit,Nat>(before,g.count,at),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),Unit,Word<n>>(
+            HeapOp.write<Unit,Nat>(g.count,Succ(readRef(at,before.cells))),{ _ -> produce(g,n) },before,Unit.unit,
+            putCell<Unit,Nat,before,g.count>(at,Succ(readRef(at,before.cells))),Exit.ok<Nat,Word<n>>(value),after,
+            HeapStep.write<Unit,Nat>(before,g.count,at,Succ(readRef(at,before.cells))),rest)))
+}
+
+public theorem readCall(reg: Table, g: Generator, n: Nat, before: Heap.{0}<Unit>,
+    at: RefAt<Unit,Callback,before.world,g.slot>, value: Word<n>, after: Heap.{0}<Unit>,
+    call: InTable<reg,Word<n>,invoke(readRef(at,before.cells),n),before,value,after>):
+    InTable<reg,Word<n>,readAndInvoke(g,n),before,value,after> by proof {
+    @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),Callback,Word<n>>(
+        HeapOp.read<Unit,Callback>(g.slot),{ selected -> invoke(selected,n) },before,
+        readRef(at,before.cells),before,Exit.ok<Nat,Word<n>>(value),after,HeapStep.read<Unit,Callback>(before,g.slot,at),call))
+}
+
+public theorem consReturned(reg: Table, g: Generator, k: Nat, before: Heap.{0}<Unit>, tail: Word<k>, after: Heap.{0}<Unit>,
+    rest: InTable<reg,Word<k>,readAndInvoke(g,k),before,tail,after>):
+    InTable<reg,Word<Succ(k)>,produce(g,Succ(k)),before,Word.cons<k>(Succ(k),tail),after> by proof {
+    @exact(Runs.bindOk<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),Word<k>,Word<Succ(k)>>(
+        readAndInvoke(g,k),{ xs -> prepend(k,xs) },before,tail,after,Exit.ok<Nat,Word<Succ(k)>>(Word.cons<k>(Succ(k),tail)),
+        after,rest,Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),Word<Succ(k)>>(Word.cons<k>(Succ(k),tail),after)))
+}
+
+private theorem enter(n: Nat, count: Nat, spare: Nat, stored: Callback, value: Word<n>, after: Heap.{0}<Unit>,
+    rest: Result<Word<n>,produce(generator(),n),heap(Succ(count),spare,stored),value,after>):
+    Result<Word<n>,invoke(callback(1),n),heap(count,spare,stored),value,after> by proof {
+    @exact(Runs.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,{ k: Nat -> Word<k> }>(
+        callback(1),n,heap(count,spare,stored),recursiveEntry(),Exit.ok<Nat,Word<n>>(value),after,
+        counted(table(),generator(),n,heap(count,spare,stored),counterAt(),value,after,rest)))
+}
+
+private theorem readSelected(n: Nat, count: Nat, spare: Nat, f: Callback, value: Word<n>, after: Heap.{0}<Unit>,
+    call: Result<Word<n>,invoke(f,n),heap(count,spare,f),value,after>):
+    Result<Word<n>,generate(n),heap(count,spare,f),value,after> by proof {
+    @exact(readCall(table(),generator(),n,heap(count,spare,f),slotAt(),value,after,call))
+}
+
+// Five machine steps reach the smaller call, with the caller's actual frame
+// and the incremented heap still visible at the recursive entry.
+private theorem reachesTail(k: Nat,count: Nat,spare: Nat): Reaches<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<Succ(k)>,
+    start(generate(Succ(k)),heap(count,spare,callback(1))),
+    Cursor.active<Unit,Nat,Heap.{0}<Unit>,Word<Succ(k)>,Word<k>>(generate(k),
+        Stack.bind<Unit,Nat,Word<Succ(k)>,Word<k>,Word<Succ(k)>>({ xs: Word<k> -> prepend(k,xs) },Stack.empty<Unit,Nat,Word<Succ(k)>>),
+        heap(Succ(count),spare,callback(1)))> by proof {
+    @exact({
+        val n = Succ(k)
+        val stack = Stack.empty<Unit,Nat,Word<n>>
+        val state = heap(count,spare,callback(1))
+        val changed = heap(Succ(count),spare,callback(1))
+        val readSlot = Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Callback,Word<n>>(
+            HeapOp.read<Unit,Callback>(generator().slot),{ f -> invoke(f,n) },stack,state,callback(1),state,
+            HeapStep.read<Unit,Callback>(state,generator().slot,slotAt()))
+        val call = Step.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Nat,{ i: Nat -> Word<i> }>(
+            callback(1),n,stack,state,recursiveEntry())
+        val readCount = Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Nat,Word<n>>(
+            HeapOp.read<Unit,Nat>(generator().count),{ old -> increment(generator(),n,old) },stack,state,count,state,
+            HeapStep.read<Unit,Nat>(state,generator().count,counterAt()))
+        val writeCount = Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Unit,Word<n>>(
+            HeapOp.write<Unit,Nat>(generator().count,Succ(count)),{ _ -> produce(generator(),n) },stack,state,Unit.unit,changed,
+            HeapStep.write<Unit,Nat>(state,generator().count,counterAt(),Succ(count)))
+        val bindTail = Step.bind<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Word<k>,Word<n>>(
+            generate(k),{ xs -> prepend(k,xs) },stack,changed)
+        val atCall = start(invoke(callback(1),n),state)
+        val atRead = start(worker(true,generator(),n),state)
+        val atWrite = start(increment(generator(),n,count),state)
+        val atChoice = start(produce(generator(),n),changed)
+        val atTail = Cursor.active<Unit,Nat,Heap.{0}<Unit>,Word<n>,Word<k>>(generate(k),
+            Stack.bind<Unit,Nat,Word<n>,Word<k>,Word<n>>({ xs -> prepend(k,xs) },stack),changed)
+        prependStep<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,start(generate(n),state),atCall,atTail>(readSlot,
+            prependStep<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,atCall,atRead,atTail>(call,
+            prependStep<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,atRead,atWrite,atTail>(readCount,
+            prependStep<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,atWrite,atChoice,atTail>(writeCount,singleStep(bindTail)))))
+    })
+}
+
+private theorem generatedZero(spare: Nat,count: Nat):
+    Result<Word<Zero>,generate(Zero),heap(count,spare,callback(1)),descending(Zero),heap(Succ(plus(count,Zero)),spare,callback(1))> by proof {
+    @rewrite(plusZeroRight(count))
+    @exact(readSelected(Zero,count,spare,callback(1),Word.empty,heap(Succ(count),spare,callback(1)),
+        enter(Zero,count,spare,callback(1),Word.empty,heap(Succ(count),spare,callback(1)),
+            Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<Zero>>(Word.empty,heap(Succ(count),spare,callback(1))))))
+}
+
+private theorem resumedTail(spare: Nat,k: Nat,count: Nat):
+    Result<Word<Succ(k)>,prepend(k,descending(k)),heap(Succ(plus(Succ(count),k)),spare,callback(1)),
+        descending(Succ(k)),heap(Succ(plus(count,Succ(k))),spare,callback(1))> by proof {
+    @rewrite(plusSuccRight(count,k))
+    @exact(Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<Succ(k)>>(
+        descending(Succ(k)),heap(Succ(Succ(plus(count,k))),spare,callback(1))))
+}
+
+public theorem generated(n: Nat, spare: Nat): (count: Nat) ->
+    Result<Word<n>,generate(n),heap(count,spare,callback(1)),descending(n),heap(Succ(plus(count,n)),spare,callback(1))> by proof {
+    @exact(descendingReturns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word,{ _: Nat -> Nat }>(
+        { i, _ -> generate(i) },{ _, c -> heap(c,spare,callback(1)) },{ i, _ -> descending(i) },
+        { i, c -> heap(Succ(plus(c,i)),spare,callback(1)) },{ _, c -> Succ(c) },{ k, _, tail -> prepend(k,tail) },
+        { c -> generatedZero(spare,c) },{ k, c -> reachesTail(k,c,spare) },{ k, c -> resumedTail(spare,k,c) },n))
+}
+
+public theorem installed(n: Nat, count: Nat, spare: Nat):
+    Result<Word<n>,installAndGenerate(n),heap(count,spare,callback(0)),descending(n),heap(Succ(plus(count,n)),spare,callback(1))> by proof {
+    @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,Word<n>>(
+        HeapOp.write<Unit,Callback>(generator().slot,callback(1)),{ _ -> generate(n) },heap(count,spare,callback(0)),
+        Unit.unit,heap(count,spare,callback(1)),Exit.ok<Nat,Word<n>>(descending(n)),heap(Succ(plus(count,n)),spare,callback(1)),
+        HeapStep.write<Unit,Callback>(heap(count,spare,callback(0)),generator().slot,slotAt(),callback(1)),
+        generated(n,spare)(count)))
+}
+
+public fun saveThenReplace(n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Callback,Word<n>>(HeapOp.read<Unit,Callback>(generator().slot),
+        { saved -> Program.perform<Unit,Nat,Unit,Word<n>>(HeapOp.write<Unit,Callback>(generator().slot,callback(0)),
+            { _ -> invoke(saved,n) }) })
+
+public theorem fallbackRuns(n: Nat, state: Heap.{0}<Unit>):
+    Result<Word<n>,invoke(callback(0),n),state,copies(n,0),state> by proof {
+    @exact(Runs.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,{ k: Nat -> Word<k> }>(
+        callback(0),n,state,weakenFn(initialTable(),callback(0),fallbackValid(),captures(generator())),
+        Exit.ok<Nat,Word<n>>(copies(n,0)),state,
+        Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>>(copies(n,0),state)))
+}
+
+// The saved recursive entry increments once. Its recursive read sees the replacement,
+// so every tail digit comes from the closed fallback and the counter stops there.
+public theorem savedAfterReplace(k: Nat, count: Nat, spare: Nat):
+    Result<Word<Succ(k)>,saveThenReplace(Succ(k)),heap(count,spare,callback(1)),
+        Word.cons<k>(Succ(k),copies(k,0)),heap(Succ(count),spare,callback(0))> by proof {
+    @have(tail, Result<Word<k>,generate(k),heap(Succ(count),spare,callback(0)),copies(k,0),heap(Succ(count),spare,callback(0))>) {
+        @exact(readSelected(k,Succ(count),spare,callback(0),copies(k,0),heap(Succ(count),spare,callback(0)),fallbackRuns(k,heap(Succ(count),spare,callback(0)))))
+    }
+    @have(saved, Result<Word<Succ(k)>,invoke(callback(1),Succ(k)),heap(count,spare,callback(0)),Word.cons<k>(Succ(k),copies(k,0)),heap(Succ(count),spare,callback(0))>) {
+        @exact(enter(Succ(k),count,spare,callback(0),Word.cons<k>(Succ(k),copies(k,0)),heap(Succ(count),spare,callback(0)),
+            consReturned(table(),generator(),k,heap(Succ(count),spare,callback(0)),copies(k,0),heap(Succ(count),spare,callback(0)),tail)))
+
+    }
+    @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Callback,Word<Succ(k)>>(
+        HeapOp.read<Unit,Callback>(generator().slot),
+        { f -> Program.perform<Unit,Nat,Unit,Word<Succ(k)>>(HeapOp.write<Unit,Callback>(generator().slot,callback(0)),
+            { _ -> invoke(f,Succ(k)) }) },heap(count,spare,callback(1)),
+        callback(1),heap(count,spare,callback(1)),Exit.ok<Nat,Word<Succ(k)>>(Word.cons<k>(Succ(k),copies(k,0))),heap(Succ(count),spare,callback(0)),
+        HeapStep.read<Unit,Callback>(heap(count,spare,callback(1)),generator().slot,slotAt()),
+        Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit,Word<Succ(k)>>(
+            HeapOp.write<Unit,Callback>(generator().slot,callback(0)),{ _ -> invoke(callback(1),Succ(k)) },
+            heap(count,spare,callback(1)),Unit.unit,heap(count,spare,callback(0)),Exit.ok<Nat,Word<Succ(k)>>(Word.cons<k>(Succ(k),copies(k,0))),heap(Succ(count),spare,callback(0)),
+            HeapStep.write<Unit,Callback>(heap(count,spare,callback(1)),generator().slot,slotAt(),callback(0)),saved)))
+}

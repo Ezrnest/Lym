@@ -1,0 +1,155 @@
+package lym.program.heap
+
+import lym.collections.*
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.compare.natEqualFalseIff
+import lym.math.nat.compare.natEqualSelf
+import lym.math.nat.compare.natPredecessor
+import lym.math.nat.order.natLe
+import lym.math.nat.order.natLeReflexive
+import lym.math.nat.order.natLeStep
+import lym.math.nat.order.natLeSuccIrreflexive
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u, v
+
+public type Located(D: Type u, world: List<D>, number: Nat) =
+    Sigma<D, { entry: D -> Location<D, world, number, entry> }>
+
+private fun <D: Type u, previous: List<D>, number: Nat> extendLocated(entry: D, found: Located<D, previous, number>):
+    Located<D, List.cons<D>(entry, previous), number> #transparent = when (found) {
+    case Sigma.intro(description, at) => Sigma.intro<D,
+        { desc: D -> Location<D, List.cons<D>(entry, previous), number, desc> }>(description, extendLocation(at, entry))
+}
+
+// Select the maker at the actual length by induction on the list and number.
+// The last case needs no transport: both indices reduce to Zero at the same time.
+private fun <D: Type u> matchLength(world: List<D>, number: Nat,
+    Target: (items: List<D>) -> Nat -> Type v,
+    make: (items: List<D>) -> Target(items, listSize(items))): Option<Target(world, number)> #transparent = when (world) {
+    case List.nil => when (number) {
+        case Zero => Option.some<Target(List.nil<D>, Zero)>(make(List.nil<D>))
+        case Succ(_) => Option.none<Target(List.nil<D>, number)>
+    }
+    case List.cons(entry, tail) => when (number) {
+        case Zero => Option.none<Target(List.cons<D>(entry, tail), Zero)>
+        case Succ(index) => matchLength<D>(tail, index,
+            { items: List<D>, id: Nat -> Target(List.cons<D>(entry, items), Succ(id)) },
+            { items: List<D> -> make(List.cons<D>(entry, items)) })
+    }
+}
+
+private theorem matchLengthSelf<D: Type u>(world: List<D>):
+    (Target: (items: List<D>) -> Nat -> Type v) ->
+    (make: (items: List<D>) -> Target(items, listSize(items))) ->
+    matchLength<D>(world, listSize(world), Target, make) == Option.some<Target(world, listSize(world))>(make(world))
+by proof {
+    @induct(world) {
+        case List.nil => {
+            @intro(Target)
+            @intro(make)
+            @exact(refl)
+        }
+        case List.cons(entry, tail) with ih => {
+            @intro(Target)
+            @intro(make)
+            @exact(ih(
+                { items: List<D>, id: Nat -> Target(List.cons<D>(entry, items), Succ(id)) },
+                { items: List<D> -> make(List.cons<D>(entry, items)) }))
+        }
+    }
+}
+
+private fun <D: Type u, previous: List<D>> locateLast(entry: D, number: Nat):
+    Option<Located<D, List.cons<D>(entry, previous), number>> #transparent =
+    matchLength<D>(previous, number,
+        { items: List<D>, id: Nat -> Located<D, List.cons<D>(entry, items), id> },
+        { items: List<D> -> Sigma.intro<D,
+            { desc: D -> Location<D, List.cons<D>(entry, items), listSize(items), desc> }>(
+            entry, Location.last<D, items>(entry)) })
+
+private fun <D: Type u> locateIn(world: List<D>, number: Nat, size: Nat):
+    Option<Located<D, world, number>> #transparent = when (world) {
+    case List.nil => Option.none<Located<D, List.nil<D>, number>>
+    case List.cons(entry, previous) => {
+        val priorSize = natPredecessor(size)
+        if (natEqual(priorSize, number)) locateLast<D, previous>(entry, number)
+        else when (locateIn(previous, number, priorSize)) {
+            case Option.none => Option.none<Located<D, List.cons<D>(entry, previous), number>>
+            case Option.some(found) => Option.some<Located<D, List.cons<D>(entry, previous), number>>(extendLocated(entry, found))
+        }
+    }
+}
+
+// Shared object lowering uses this lookup to find the descriptor of an actual
+// allocation and its typed location. The descriptor may contain types or closures.
+public fun <D: Type u> lookupLocation(world: List<D>, number: Nat): Option<Located<D, world, number>> #transparent =
+    locateIn(world, number, listSize(world))
+
+private theorem locationInBounds<D: Type u, world: List<D>, number: Nat, entry: D>(
+    at: Location<D, world, number, entry>): natLe(Succ(number), listSize(world)) by proof {
+    @induct(at) {
+        case Location.last(previous, value) => @exact(natLeReflexive(Succ(listSize(previous))))
+        case Location.earlier(previous, id, value, newEntry, inner) with ih =>
+            @exact(natLeStep(Succ(id), listSize(previous), ih))
+    }
+}
+
+private theorem lengthDiffersFromEarlierNumber<D: Type u, world: List<D>, number: Nat, entry: D>(
+    at: Location<D, world, number, entry>): natEqual(listSize(world), number) == false by proof {
+    @have(different, Not<listSize(world) == number>) {
+        @intro(same)
+        @exact(natLeSuccIrreflexive(number,
+            transport({ size: Nat -> natLe(Succ(number), size) }, listSize(world), number, same, locationInBounds(at))))
+    }
+    @destruct(natEqualFalseIff(listSize(world), number), And(_, toFalse))
+    @exact(toFalse(different))
+}
+
+// Any well-typed address identifies the exact value returned by lookup.
+public theorem lookupLocationFinds<D: Type u, world: List<D>, number: Nat, entry: D>(
+    at: Location<D, world, number, entry>):
+    lookupLocation(world, number) == Option.some<Located<D, world, number>>(
+        Sigma.intro<D, { desc: D -> Location<D, world, number, desc> }>(entry, at)) by proof {
+    @induct(at) {
+        case Location.last(previous, value) => {
+            @rewrite(natEqualSelf(listSize(previous)))
+            @exact(matchLengthSelf(previous,
+                { items: List<D>, id: Nat -> Located<D, List.cons<D>(value, items), id> },
+                { items: List<D> -> Sigma.intro<D,
+                    { desc: D -> Location<D, List.cons<D>(value, items), listSize(items), desc> }>(
+                    value, Location.last<D, items>(value)) }))
+        }
+        case Location.earlier(previous, id, value, newEntry, inner) with ih => {
+            @rewrite(lengthDiffersFromEarlierNumber(inner))
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public fun <D: Type u, world: List<D>, number: Nat, actual: D, expected: D>
+    alignLocation(location: Location<D, world, number, actual>, same: actual == expected):
+    Location<D, world, number, expected> #transparent =
+    transport({ entry: D -> Location<D, world, number, entry> }, actual, expected, same, location)
+
+public fun <D: Type u> checkLocation(world: List<D>, number: Nat, expected: D,
+    compare: (actual: D) -> Decidable<actual == expected>): Option<Location<D, world, number, expected>> #transparent =
+    when (lookupLocation(world, number)) {
+        case Option.none => Option.none<Location<D, world, number, expected>>
+        case Option.some(found) => when (found) {
+            case Sigma.intro(actual, at) => when (compare(actual)) {
+                case Decidable.isFalse(_) => Option.none<Location<D, world, number, expected>>
+                case Decidable.isTrue(same) => Option.some<Location<D, world, number, expected>>(alignLocation(at, same))
+            }
+        }
+    }
+
+// A number in the entry world remains distinct from every later number.
+public theorem storeLocationNumberInBounds<D: Type u, world: List<D>, number: Nat, entry: D>(
+    at: Location<D, world, number, entry>): natLe(Nat.Succ(number), listSize(world)) by proof {
+    @exact(locationInBounds(at))
+}

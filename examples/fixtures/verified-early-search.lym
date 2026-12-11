@@ -1,0 +1,57 @@
+package examples.verifiedEarlySearch
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public fun <A: Type u> listFind(xs: List<A>, predicate: A -> Bool): Option<A> #total = when (xs) {
+    case List.nil => Option.none<A>
+    case List.cons(head, tail) => if (predicate(head)) Option.some<A>(head) else listFind(tail, predicate)
+}
+
+// The early return agrees with the structural specification.
+public fun <A: Type u> firstMatch(xs: List<A>, predicate: A -> Bool): Option<A> #total
+    #ensures { result == listFind(xs, predicate) } by proof {
+        @induct(xs) {
+            case List.nil => @exact(refl)
+            case List.cons(head, tail) with ih => {
+                when (boolCases(predicate(head))) {
+                    case Or.inl(hit) => { @rewrite(hit) @exact(refl) }
+                    case Or.inr(miss) => { @rewrite(miss) @exact(ih) }
+                }
+            }
+        }
+    }
+= when (xs) {
+    case List.nil => { return Option.none<A> }
+    case List.cons(head, tail) => {
+        if (predicate(head)) { return Option.some<A>(head) }
+        val remaining: Option<A> = firstMatch(tail, predicate)
+        return remaining
+    }
+}
+
+public fun positive(n: Nat): Bool #total = when (n) {
+    case Zero => false
+    case Succ(previous) => true
+}
+
+public fun main(): Option<Nat> #total
+    #ensures { result == Option.some<Nat>(Succ(Succ(Zero))) }
+= firstMatch(List.cons<Nat>(Zero, List.cons<Nat>(Succ(Succ(Zero)), List.cons<Nat>(Succ(Zero), List.nil<Nat>))), positive)
+
+public fun empty(): Option<Nat> #total
+    #ensures { result == Option.none<Nat> }
+= firstMatch(List.nil<Nat>, positive)
+
+public fun noMatch(): Option<Nat> #total
+    #ensures { result == Option.none<Nat> }
+= firstMatch(List.cons<Nat>(Zero, List.cons<Nat>(Zero, List.nil<Nat>)), positive)
+
+public fun first(): Option<Nat> #total
+    #ensures { result == Option.some<Nat>(Succ(Zero)) }
+= firstMatch(List.cons<Nat>(Succ(Zero), List.cons<Nat>(Succ(Succ(Zero)), List.nil<Nat>)), positive)

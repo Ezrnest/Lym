@@ -1,0 +1,67 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.heap.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+public inductive class AllocationEffect<before: Heap.{0}<Unit>,after: Heap.{0}<Unit>,number: Nat,d: ObjectDescription.{0,0},v: ObjectValue<d>>(
+    fresh: number == listSize(before.world.entries),
+    frame: (P: Type) -> (id: Nat) -> (key: ObjectFieldKey) -> Preserves(P,before,after,id,key),
+    initialized: (P: Type) -> (key: ObjectFieldKey) -> (field: RegisteredObjectField<d,nominalFieldView<P>(key)>) ->
+        held(after,number,key,registeredObjectFieldLens(field).read(v.body))
+): Prop
+
+// The equality for the result, all old fields, and each initializer observation
+// come from the same allocate event.
+public theorem allocationEffect(h: Heap.{0}<Unit>,a: Heap.{0}<Unit>,d: ObjectDescription.{0,0},obj: ObjectValue<d>,
+    r: Ref<Unit,ObjectValue<d>>,step: HeapStep<Unit,Ref<Unit,ObjectValue<d>>,HeapOp.allocate<Unit,ObjectValue<d>>(AllocationOrigin.nominal(d),obj),h,r,a>):
+    AllocationEffect<h,a,r.id,d,obj> by proof {
+    @exact({
+        val fresh = newestRef<Unit,ObjectValue<d>>(h.world)
+        val end = allocateCellWithOrigin(h,AllocationOrigin.nominal(d),obj)
+        val actual = HeapStep.allocate<Unit,ObjectValue<d>>(h,AllocationOrigin.nominal(d),obj)
+        val agreed = heapStepUnique(step)(fresh,end,actual)
+        val saved = AllocationEffect<h,end,fresh.id,d,obj>(eqRefl(fresh.id),
+            { P,id,key,v,old -> keepNominalFieldAcrossAllocation<Unit,P,ObjectValue<d>>(h,id,key,v,AllocationOrigin.nominal(d),obj,old) },
+            { P,key,field -> initializedNominalField<Unit,P>(h,d,obj,key,field) })
+        val atHeap = transport({ b: Heap.{0}<Unit> -> AllocationEffect<h,b,fresh.id,d,obj> },
+            end,a,eqSym(a,end,agreed.right),saved)
+        transport({ ref: Ref<Unit,ObjectValue<d>> -> AllocationEffect<h,a,ref.id,d,obj> },
+            fresh,r,eqSym(r,fresh,agreed.left),atHeap)
+    })
+}
+
+public theorem allocatedCell<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,
+    z: Nat,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,alloc: AllocationEffect<b,a,z,desc,obj>,
+    i: Nat,p: Nat,n: Nat,d: Nat,old: cell(f,b,i,p,n,d)): cell(f,a,i,p,n,d) by proof {
+    @exact(CellAt<F,B,D,f,a,i,p,n,d>(alloc.frame(F,i,f.forward,f.next(n),old.forward),
+        alloc.frame(B,i,f.backward,f.prev(p),old.backward),alloc.frame(D,i,f.payload,f.value(d),old.data)))
+}
+
+public inductive class InitialLinks<F: Type,B: Type,D: Type,f: Fields<F,B,D>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,p: Nat,n: Nat,d: Nat>(
+    next: RegisteredObjectField<desc,nominalFieldView<F>(f.forward)>,
+    prev: RegisteredObjectField<desc,nominalFieldView<B>(f.backward)>,
+    data: RegisteredObjectField<desc,nominalFieldView<D>(f.payload)>,
+    forward: registeredObjectFieldLens(next).read(obj.body) == f.next(n),
+    backward: registeredObjectFieldLens(prev).read(obj.body) == f.prev(p),
+    datum: registeredObjectFieldLens(data).read(obj.body) == f.value(d)
+): Type 1
+
+public theorem initializedCell<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,
+    z: Nat,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,alloc: AllocationEffect<b,a,z,desc,obj>,
+    p: Nat,n: Nat,d: Nat,fields: InitialLinks<F,B,D,f,desc,obj,p,n,d>): cell(f,a,z,p,n,d) by proof {
+    @exact({
+        val next = transport({ v: F -> held(a,z,f.forward,v) },registeredObjectFieldLens(fields.next).read(obj.body),f.next(n),fields.forward,
+            alloc.initialized(F,f.forward,fields.next))
+        val back = transport({ v: B -> held(a,z,f.backward,v) },registeredObjectFieldLens(fields.prev).read(obj.body),f.prev(p),fields.backward,
+            alloc.initialized(B,f.backward,fields.prev))
+        val data = transport({ v: D -> held(a,z,f.payload,v) },registeredObjectFieldLens(fields.data).read(obj.body),f.value(d),fields.datum,
+            alloc.initialized(D,f.payload,fields.data))
+        CellAt<F,B,D,f,a,z,p,n,d>(next,back,data)
+    })
+}

@@ -1,0 +1,7 @@
+package lym.core
+
+universe u, v
+
+public inductive class Sigma<A: Type u, B: A -> Type v>: Type max(u, v) {
+    case intro(first: A, second: B(first)): Sigma<A, B>
+}

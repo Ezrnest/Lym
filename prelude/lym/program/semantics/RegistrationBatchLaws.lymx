@@ -1,0 +1,48 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.collections.listSize
+import lym.collections.listGet
+import lym.collections.listGetAt
+import lym.collections.listAtValue
+import lym.program.computation.CodeSpec
+import lym.program.computation.Signature
+import lym.program.identity.Fn
+
+universe h
+
+// Rows keep declaration order. The first new identity is the incoming size
+// even when older closures already exist, and every capture is the one linked.
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> batchPlaced(rows: List<ClosureEntry<K,spec>>):
+    Nat -> Registry<S,K,spec> -> Prop #transparent =
+    when (rows) {
+        case List.nil => { _,_ -> True }
+        case List.cons(row,tail) => { id,ready -> And<listAtValue(ready.entries,id,row),
+            batchPlaced<S,K,spec>(tail)(Nat.Succ(id),ready)> }
+    }
+
+public theorem batchPlacement<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
+    (reg: Registry<S,K,spec>) -> batchPlaced<S,K,spec>(rows)(listSize(reg.entries),appendBatchRows<S,K,spec>(rows)(reg)) by proof {
+    @induct(rows) {
+        case List.nil => { @intro(reg) @exact(True.intro) }
+        case List.cons(row,tail) with ih => {
+            @intro(reg)
+            @exact({
+                val issued = extendRegistry(reg,row)
+                val ready = appendBatchRows<S,K,spec>(tail)(issued)
+                val grow = batchRegistryGrowth<S,K,spec>(tail)(issued)
+                val fn = freshFn(reg,row)
+                val sig = entrySignature(row)
+                val live = validAfterGrowth<S,K,spec,issued,ready,sig.Arg,sig.Ret,fn>(grow)(registerFn(reg,row))
+                val actual = listGet(ready.entries,fn.id,live.bounds)
+                val selected = selectedGroupMember<S,K,spec,reg,row,ready>(grow)(live)
+                val at = transport({ r: ClosureEntry<K,spec> -> listAtValue(ready.entries,fn.id,r) },
+                    actual,row,selected,listGetAt(ready.entries)(fn.id,live.bounds))
+                val rest = transport({ n: Nat -> batchPlaced<S,K,spec>(tail)(n,ready) },
+                    listSize(issued.entries),Nat.Succ(listSize(reg.entries)),nextMemberReservation(reg,row),ih(issued))
+                And(at,rest)
+            })
+        }
+    }
+}

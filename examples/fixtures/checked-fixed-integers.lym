@@ -1,0 +1,33 @@
+package examples.checkedFixedIntegers
+
+import lym.core.*
+
+private val maxInt32: Int32 = 2147483647
+private val minInt32: Int32 = -2147483648
+
+public fun increment(value: Int32): Int32 #throws ArithmeticException = int32AddChecked(value, 1)
+
+public fun incrementOrKeep(value: Int32): Int32 #nothrow =
+    try { increment(value) }
+    catch { case ignoredFailure: ArithmeticException => value case ignoredFailure: RuntimeException => value }
+
+public fun main(): Int32 = incrementOrKeep(maxInt32)
+public fun overflow(): Int32 #throws ArithmeticException = increment(maxInt32)
+public fun exact(): Int32 #throws ArithmeticException = narrowInt64Checked(widenInt32(1))
+public fun underflow(): Int32 #throws ArithmeticException = int32SubtractChecked(minInt32, 1)
+public fun expectedLimit(): Int32 #total = maxInt32
+public fun expectedOne(): Int32 #total = 1
+
+public fun incrementPositive(value: Int32): Int32 #throws ArithmeticException {
+    if (value > 0) { return int32AddChecked(value, 1) }
+    value
+}
+
+public fun positiveAtLimit(): Int32 #throws ArithmeticException = incrementPositive(maxInt32)
+public fun positiveBelowLimit(): Int32 #throws ArithmeticException = incrementPositive(1)
+public fun expectedTwo(): Int32 #total = 2
+public fun compare64(): Bool #total {
+    val minimum: Int64 = -9223372036854775808
+    val maximum: Int64 = 9223372036854775807
+    minimum < maximum
+}

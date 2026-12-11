@@ -1,0 +1,10 @@
+package rankedpayload
+
+import lym.core.*
+import lym.program.semantics.*
+import rankedcapture.Capture
+import rankedcapture.Reply
+
+// The native signature fits level zero. Its actual captured type and value do not.
+public fun wrong(_: Unit): CodeSpec.{0} #transparent =
+    CodeSpec.{0}(Capture,{ _: Capture -> Signature.{0}(Nat,Reply) })

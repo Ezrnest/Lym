@@ -1,0 +1,245 @@
+package cyclerun
+
+import lym.program.semantics.*
+import cycle.Callback
+import lym.core.*
+import lym.collections.*
+import lym.logic.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.program.heap.Location
+import lym.program.heap.Store
+import lym.program.heap.storeRead
+import lym.program.heap.storeWrite
+
+public inductive class Slot: Type {
+    case number(value: Nat): Slot
+    case function(value: Callback): Slot
+}
+public type Cells = List<Slot>
+
+public fun slotMatches(old: Slot, value: Slot): Bool #transparent = when (old) {
+    case Slot.number(_) => when (value) { case Slot.number(_) => true case Slot.function(_) => false }
+    case Slot.function(_) => when (value) { case Slot.function(_) => true case Slot.number(_) => false }
+}
+
+public fun updateSlot(cells: Cells, id: Nat, value: Slot): Option<Cells> #transparent = when (cells) {
+    case List.nil => Option.none<Cells>
+    case List.cons(head,tail) => when (id) {
+        case Zero => if (slotMatches(head,value)) Option.some<Cells>(List.cons<Slot>(value,tail)) else Option.none<Cells>
+        case Succ(k) => when (updateSlot(tail,k,value)) {
+            case Option.none => Option.none<Cells>
+            case Option.some(changed) => Option.some<Cells>(List.cons<Slot>(head,changed))
+        }
+    }
+}
+
+// An indexed tag relates each physical slot to the native type stored at its address.
+public inductive class SlotRep<T: Type>: Type {
+    case number: SlotRep<Nat>
+    case function: SlotRep<Callback>
+}
+
+public fun <T: Type> encoded(tag: SlotRep<T>): T -> Slot #transparent = when (tag) {
+    case SlotRep.number => { n -> Slot.number(n) }
+    case SlotRep.function => { f -> Slot.function(f) }
+}
+
+private theorem sameTag<T: Type>(tag: SlotRep<T>): (old: T) -> (value: T) ->
+    slotMatches(encoded(tag)(old),encoded(tag)(value)) == true by proof {
+    when (tag) {
+        case SlotRep.number => { @intro(old) @intro(value) @exact(refl) }
+        case SlotRep.function => { @intro(old) @intro(value) @exact(refl) }
+    }
+}
+
+public type Tags(world: List<Type>) = Store<Type,{ T: Type -> SlotRep<T> },world>
+public type Values(world: List<Type>) = Store<Type,{ T: Type -> T },world>
+
+private ghost fun <F: Type -> Type, old: List<Type>, T: Type>
+    prior(store: Store<Type,F,List.cons<Type>(T,old)>): Store<Type,F,old> #transparent = when (store) {
+        case Store.extend(_,_,prefix,_) => prefix
+    }
+
+private ghost fun <F: Type -> Type, old: List<Type>, T: Type>
+    newest(store: Store<Type,F,List.cons<Type>(T,old)>): F(T) #transparent =
+    storeRead(Location.last<Type,old>(T),store)
+
+private fun snoc(xs: Cells, last: Slot): Cells #transparent = listAppend(xs,[last])
+
+// The logical store grows at its head, while the executable appends at the end:
+// position zero stays at the same native address after any later allocation.
+public ghost fun renderCells(world: List<Type>): Tags<world> -> Values<world> -> Cells #transparent = when (world) {
+    case List.nil => { tags, values -> List.nil<Slot> }
+    case List.cons(T,old) => { tags: Tags<List.cons<Type>(T,old)>, values: Values<List.cons<Type>(T,old)> ->
+        listAppend(renderCells(old)(prior<{ X: Type -> SlotRep<X> },old,T>(tags),prior<{ X: Type -> X },old,T>(values)),
+            [encoded(newest<{ X: Type -> SlotRep<X> },old,T>(tags))(newest<{ X: Type -> X },old,T>(values))]) }
+}
+
+public type HeapRep(h: Heap.{0}<Unit>, tags: Tags<h.world.entries>, cells: Cells) =
+    cells == renderCells(h.world.entries)(tags,h.cells)
+
+private theorem lastSize(xs: Cells, slot: Slot): listSize(snoc(xs,slot)) == Succ(listSize(xs)) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head,tail) with ih => @exact(congrArg({ n: Nat -> Succ(n) },listSize(snoc(tail,slot)),Succ(listSize(tail)),ih))
+    }
+}
+
+private theorem renderedSize(world: List<Type>): (tags: Tags<world>) -> (values: Values<world>) ->
+    listSize(renderCells(world)(tags,values)) == listSize(world) by proof {
+    @induct(world) {
+        case List.nil => { @intro(tags) @intro(values) @exact(refl) }
+        case List.cons(T,old) with ih => {
+            @intro(tags) @intro(values)
+            @exact({
+                val priorTags = prior<{ X: Type -> SlotRep<X> },old,T>(tags)
+                val priorValues = prior<{ X: Type -> X },old,T>(values)
+                val prefix = renderCells(old)(priorTags,priorValues)
+                val last = encoded(newest<{ X: Type -> SlotRep<X> },old,T>(tags))(newest<{ X: Type -> X },old,T>(values))
+                eqTrans(listSize(snoc(prefix,last)),Succ(listSize(prefix)),Succ(listSize(old)),lastSize(prefix,last),
+                    congrArg({ n: Nat -> Succ(n) },listSize(prefix),listSize(old),ih(priorTags,priorValues)))
+            })
+        }
+    }
+}
+
+private theorem appendedAt(xs: Cells,last: Slot): listAtValue(snoc(xs,last),listSize(xs),last) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(head,tail) with ih => @exact(ih)
+    }
+}
+
+private theorem retainedAt(xs: Cells,last: Slot): (id: Nat) -> (value: Slot) -> listAtValue(xs,id,value) ->
+    listAtValue(snoc(xs,last),id,value) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(id) @intro(value) @intro(no) when (no) {} }
+        case List.cons(head,tail) with ih => {
+            @intro(id)
+            when (id) {
+                case Zero => { @intro(value) @intro(same) @exact(same) }
+                case Succ(k) => { @intro(value) @intro(at) @exact(ih(k,value,at)) }
+            }
+        }
+    }
+}
+
+private theorem readAt<world: List<Type>,id: Nat,T: Type>(at: Location<Type,world,id,T>):
+    (tags: Tags<world>) -> (values: Values<world>) ->
+    listAtValue(renderCells(world)(tags,values),id,encoded(storeRead(at,tags))(storeRead(at,values))) by proof {
+    @induct(at) {
+        case Location.last(old,Y) => {
+            @intro(tags) @intro(values)
+            @exact({
+                val t = prior<{ X: Type -> SlotRep<X> },old,Y>(tags)
+                val v = prior<{ X: Type -> X },old,Y>(values)
+                val cells = renderCells(old)(t,v)
+                val last = encoded(newest<{ X: Type -> SlotRep<X> },old,Y>(tags))(newest<{ X: Type -> X },old,Y>(values))
+                subst<Nat>({ n: Nat -> listAtValue(snoc(cells,last),n,last) },listSize(cells),listSize(old),
+                    renderedSize(old,t,v),appendedAt(cells,last))
+            })
+        }
+        case Location.earlier(old,k,Y,Z,inner) with ih => {
+            @intro(tags) @intro(values)
+            @exact({
+                val t = prior<{ X: Type -> SlotRep<X> },old,Z>(tags)
+                val v = prior<{ X: Type -> X },old,Z>(values)
+                val last = encoded(newest<{ X: Type -> SlotRep<X> },old,Z>(tags))(newest<{ X: Type -> X },old,Z>(values))
+                retainedAt(renderCells(old)(t,v),last,k,encoded(storeRead(inner,t))(storeRead(inner,v)),ih(t,v))
+            })
+        }
+    }
+}
+
+public theorem simulatedRead<T: Type,h: Heap.{0}<Unit>,r: Ref<Unit,T>>(tags: Tags<h.world.entries>, cells: Cells,
+    rep: HeapRep<h,tags,cells>, at: RefAt<Unit,T,h.world,r>):
+    List.getOrNone(cells,Size(r.id)) == Option.some<Slot>(encoded(storeRead(at.location,tags))(readRef(at,h.cells))) by proof {
+    @rewrite(rep)
+    @exact(listGetOrNoneSomeIff(renderCells(h.world.entries)(tags,h.cells),r.id,
+        encoded(storeRead(at.location,tags))(readRef(at,h.cells))).right(readAt(at.location,tags,h.cells)))
+}
+
+// A positional edit is a proof about two concrete lists. Only updateSlot performs the update.
+private inductive class Edited<xs: Cells,id: Nat,value: Slot,ys: Cells>: Prop {
+    case here(old: Slot, tail: Cells, value: Slot, kind: slotMatches(old,value) == true):
+        Edited<List.cons<Slot>(old,tail),Zero,value,List.cons<Slot>(value,tail)>
+    case there(head: Slot, tail: Cells, k: Nat, value: Slot, changed: Cells, edit: Edited<tail,k,value,changed>):
+        Edited<List.cons<Slot>(head,tail),Succ(k),value,List.cons<Slot>(head,changed)>
+}
+
+private theorem applied<xs: Cells,id: Nat,value: Slot,ys: Cells>(edit: Edited<xs,id,value,ys>):
+    updateSlot(xs,id,value) == Option.some<Cells>(ys) by proof {
+    @induct(edit) {
+        case Edited.here(old,tail,value,kind) => { @rewrite(kind) @exact(refl) }
+        case Edited.there(head,tail,k,value,changed,inner) with ih => { @rewrite(ih) @exact(refl) }
+    }
+}
+
+private theorem editLast(xs: Cells,old: Slot,value: Slot,kind: slotMatches(old,value) == true):
+    Edited<snoc(xs,old),listSize(xs),value,snoc(xs,value)> by proof {
+    @induct(xs) {
+        case List.nil => @exact(Edited.here(old,List.nil<Slot>,value,kind))
+        case List.cons(head,tail) with ih => @exact(Edited.there(head,snoc(tail,old),listSize(tail),value,snoc(tail,value),ih))
+    }
+}
+
+private theorem keepEdit<xs: Cells,id: Nat,value: Slot,ys: Cells>(edit: Edited<xs,id,value,ys>, last: Slot):
+    Edited<snoc(xs,last),id,value,snoc(ys,last)> by proof {
+    @induct(edit) {
+        case Edited.here(old,tail,value,kind) => @exact(Edited.here(old,snoc(tail,last),value,kind))
+        case Edited.there(head,tail,k,value,changed,inner) with ih =>
+            @exact(Edited.there(head,snoc(tail,last),k,value,snoc(changed,last),ih))
+    }
+}
+
+private theorem editAt<world: List<Type>,id: Nat,T: Type>(at: Location<Type,world,id,T>):
+    (tags: Tags<world>) -> (values: Values<world>) -> (value: T) ->
+    Edited<renderCells(world)(tags,values),id,encoded(storeRead(at,tags))(value),
+        renderCells(world)(tags,storeWrite(at,values,value))> by proof {
+    @induct(at) {
+        case Location.last(old,Y) => {
+            @intro(tags) @intro(values) @intro(value)
+            @exact({
+                val t = prior<{ X: Type -> SlotRep<X> },old,Y>(tags)
+                val v = prior<{ X: Type -> X },old,Y>(values)
+                val cells = renderCells(old)(t,v)
+                val tag = newest<{ X: Type -> SlotRep<X> },old,Y>(tags)
+                val previous = newest<{ X: Type -> X },old,Y>(values)
+                val was = encoded(tag)(previous)
+                val now = encoded(tag)(value)
+                subst<Nat>({ n: Nat -> Edited<snoc(cells,was),n,now,snoc(cells,now)> },listSize(cells),listSize(old),
+                    renderedSize(old,t,v),editLast(cells,was,now,sameTag(tag,previous,value)))
+            })
+        }
+        case Location.earlier(old,k,Y,Z,inner) with ih => {
+            @intro(tags) @intro(values) @intro(value)
+            @exact({
+                val t = prior<{ X: Type -> SlotRep<X> },old,Z>(tags)
+                val v = prior<{ X: Type -> X },old,Z>(values)
+                val last = encoded(newest<{ X: Type -> SlotRep<X> },old,Z>(tags))(newest<{ X: Type -> X },old,Z>(values))
+                keepEdit(ih(t,v,value),last)
+            })
+        }
+    }
+}
+
+public theorem simulatedWrite<T: Type,h: Heap.{0}<Unit>,r: Ref<Unit,T>>(tags: Tags<h.world.entries>, cells: Cells,
+    rep: HeapRep<h,tags,cells>, at: RefAt<Unit,T,h.world,r>, value: T):
+    updateSlot(cells,r.id,encoded(storeRead(at.location,tags))(value)) ==
+        Option.some<Cells>(renderCells(h.world.entries)(tags,putCell<Unit,T,h,r>(at,value).cells)) by proof {
+    @rewrite(rep)
+    @exact(applied(editAt(at.location,tags,h.cells,value)))
+}
+
+public theorem writePreservesHeapRep<T: Type,h: Heap.{0}<Unit>,r: Ref<Unit,T>>(tags: Tags<h.world.entries>, cells: Cells,
+    rep: HeapRep<h,tags,cells>, at: RefAt<Unit,T,h.world,r>, value: T, after: Cells,
+    wrote: updateSlot(cells,r.id,encoded(storeRead(at.location,tags))(value)) == Option.some<Cells>(after)):
+    HeapRep<putCell<Unit,T,h,r>(at,value),tags,after> by proof {
+    @exact({
+        val actual = updateSlot(cells,r.id,encoded(storeRead(at.location,tags))(value))
+        val expected = renderCells(h.world.entries)(tags,putCell<Unit,T,h,r>(at,value).cells)
+        optionSomeInjective<Cells>(after,expected,eqTrans(Option.some<Cells>(after),actual,Option.some<Cells>(expected),
+            eqSym(actual,Option.some<Cells>(after),wrote),simulatedWrite<T,h,r>(tags,cells,rep,at,value)))
+    })
+}

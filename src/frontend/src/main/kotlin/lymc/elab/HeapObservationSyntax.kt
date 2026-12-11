@@ -1,0 +1,165 @@
+package lymc.elab
+
+import lymc.core.LymTerm
+import lymc.frontend.SourceSpan
+import lymc.frontend.ast.AssignStmt
+import lymc.frontend.ast.CheckStmt
+import lymc.frontend.ast.DestructureValStmt
+import lymc.frontend.ast.Expr
+import lymc.frontend.ast.ExprStmt
+import lymc.frontend.ast.FieldAssignStmt
+import lymc.frontend.ast.GhostStmt
+import lymc.frontend.ast.Param
+import lymc.frontend.ast.Pattern
+import lymc.frontend.ast.ReturnStmt
+import lymc.frontend.ast.Stmt
+import lymc.frontend.ast.TypeAst
+import lymc.frontend.ast.ValStmt
+import lymc.frontend.ast.VarStmt
+
+/** Value syntax in a heap observation, including values authored inside an explicit type argument. */
+internal sealed interface HeapObservationSyntax {
+    val source: Any
+
+    data class Expression(override val source: Expr) : HeapObservationSyntax
+    data class TypeArgument(override val source: TypeAst) : HeapObservationSyntax
+
+    fun elaborate(terms: LogicTerms, scope: LogicScope, expected: LymTerm?): LymTerm = when (this) {
+        is Expression -> terms.expr(source, scope, expected)
+        is TypeArgument -> terms.typeTerm(source, scope, expected)
+    }
+
+    fun name(): Expr.Name? = when (this) {
+        is Expression -> source as? Expr.Name
+        is TypeArgument -> (source as? TypeAst.Name)?.let { name ->
+            name.parts.singleOrNull()?.let { Expr.Name(it, name.span, name.resolution) }
+        }
+    }
+
+    fun bindingName(): String? = when (this) {
+        is Expression -> (source as? Expr.Name)?.value
+        is TypeArgument -> (source as? TypeAst.Name)?.parts?.first()
+    }
+
+    data class Member(val receiver: HeapObservationSyntax, val name: String, val span: SourceSpan)
+
+    fun member(): Member? = when (this) {
+        is Expression -> (source as? Expr.Field)?.let { Member(Expression(it.target), it.name, it.span) }
+        is TypeArgument -> when (val type = source) {
+            is TypeAst.Field -> Member(TypeArgument(type.target), type.name, type.span)
+            is TypeAst.Name -> if (type.parts.size != 2 || type.resolution != null) null else {
+                val receiver = TypeAst.Name(listOf(type.parts.first()), type.span)
+                Member(TypeArgument(receiver), type.parts.last(), type.span)
+            }
+            else -> null
+        }
+    }
+
+    data class Call(val target: HeapObservationSyntax, val argument: HeapObservationSyntax?)
+
+    fun call(): Call? = when (this) {
+        is Expression -> (source as? Expr.Call)?.takeIf {
+            it.args.size <= 1 && it.using.isEmpty() && it.gives == null && it.argumentNames.none { name -> name != null }
+        }?.let { Call(Expression(it.callee), it.args.singleOrNull()?.let(::Expression)) }
+        is TypeArgument -> (source as? TypeAst.App)?.takeIf {
+            it.args.size <= 1 && it.isValueApplication && it.universeArgs == null && it.argumentNames.none { name -> name != null }
+        }?.let { Call(TypeArgument(it.callee), it.args.singleOrNull()?.let(::TypeArgument)) }
+    }
+
+    fun oldArgument(terms: LogicTerms, scope: LogicScope, recordLookup: Boolean = false): HeapObservationSyntax? {
+        val call = call() ?: return null
+        val name = call.target.name() ?: return null
+        val argument = call.argument ?: return null
+        return argument.takeIf { terms.isImplicitOld(name, scope, recordLookup) }
+    }
+}
+
+/** Find candidates before reserving observation binders. The resolver still checks their actual lexical scope. */
+internal fun Expr.visitHeapObservationSyntax(
+    shadowed: Set<String> = emptySet(), visit: (HeapObservationSyntax, Set<String>) -> Unit,
+) {
+    fun scan(expression: Expr) = expression.visitHeapObservationSyntax(shadowed, visit)
+    fun type(annotation: TypeAst) = annotation.visitHeapObservationSyntax(shadowed, visit)
+    fun statement(item: Stmt, locals: Set<String>): Set<String> {
+        fun value(expression: Expr) = expression.visitHeapObservationSyntax(locals, visit)
+        fun annotation(ast: TypeAst) = ast.visitHeapObservationSyntax(locals, visit)
+        return when (item) {
+            is ValStmt -> { item.type?.let(::annotation); value(item.value); locals + item.name }
+            is VarStmt -> { item.type?.let(::annotation); value(item.value); locals + item.name }
+            is DestructureValStmt -> { value(item.value); locals + item.bindings }
+            is AssignStmt -> { value(item.value); locals }
+            is FieldAssignStmt -> { value(item.target); value(item.value); locals }
+            is CheckStmt -> { value(item.proposition); item.proofName?.let { locals + it } ?: locals }
+            is ExprStmt -> { value(item.expr); locals }
+            is ReturnStmt -> { item.value?.let(::value); locals }
+            is GhostStmt -> statement(item.statement, locals)
+            else -> locals
+        }
+    }
+    visit(HeapObservationSyntax.Expression(this), shadowed)
+    when (this) {
+        is Expr.ListLiteral -> elements.forEach(::scan)
+        is Expr.PairLiteral -> { scan(first); scan(second) }
+        is Expr.Index -> { scan(target); scan(index) }
+        is Expr.Range -> { scan(start); scan(end) }
+        is Expr.Unary -> scan(expr)
+        is Expr.Binary -> { scan(left); scan(right) }
+        is Expr.Call -> { scan(callee); args.forEach(::scan); using.forEach { scan(it.proof) } }
+        is Expr.TypeApply -> { scan(callee); args.forEach(::type) }
+        is Expr.Field -> scan(target)
+        is Expr.InterfaceCast -> { scan(value); type(target) }
+        is Expr.SafeCast -> { scan(value); type(target) }
+        is Expr.Lambda -> body.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
+        is Expr.Pi -> { type(param.type); body.visitHeapObservationSyntax(shadowed + param.name, visit) }
+        is Expr.If -> { scan(condition); scan(thenBranch); scan(elseBranch) }
+        is Expr.When -> {
+            scan(subject)
+            motive?.let { it.result.visitHeapObservationSyntax(shadowed + it.binders, visit) }
+            for (case in cases) {
+                val locals = shadowed + case.pattern.heapBindingNames()
+                case.guard?.visitHeapObservationSyntax(locals, visit)
+                case.body.visitHeapObservationSyntax(locals, visit)
+            }
+        }
+        is Expr.Block -> {
+            val locals = statements.fold(shadowed) { current, item -> statement(item, current) }
+            result?.visitHeapObservationSyntax(locals, visit)
+        }
+        is Expr.WithContext -> {
+            var locals = shadowed
+            for (entry in entries) {
+                entry.value.visitHeapObservationSyntax(locals, visit)
+                entry.name?.let { locals = locals + it }
+            }
+            body.visitHeapObservationSyntax(locals, visit)
+        }
+        else -> Unit
+    }
+}
+
+internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (HeapObservationSyntax, Set<String>) -> Unit) {
+    fun scan(annotation: TypeAst) = annotation.visitHeapObservationSyntax(shadowed, visit)
+    visit(HeapObservationSyntax.TypeArgument(this), shadowed)
+    when (this) {
+        is TypeAst.App -> { scan(callee); args.forEach(::scan) }
+        is TypeAst.Field -> scan(target)
+        is TypeAst.Pi -> { scan(domain); codomain.visitHeapObservationSyntax(paramName?.let { shadowed + it } ?: shadowed, visit) }
+        is TypeAst.Equality -> { scan(left); scan(right) }
+        is TypeAst.Lambda -> body.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
+        is TypeAst.Callable -> result.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
+        else -> Unit
+    }
+}
+
+private fun List<Param>.visitHeapDomains(shadowed: Set<String>, visit: (HeapObservationSyntax, Set<String>) -> Unit): Set<String> =
+    fold(shadowed) { locals, parameter ->
+        parameter.type.visitHeapObservationSyntax(locals, visit)
+        locals + parameter.name
+    }
+
+internal fun Pattern.heapBindingNames(): List<String> = when (this) {
+    is Pattern.Binding -> listOf(name)
+    is Pattern.Alias -> listOf(name) + pattern.heapBindingNames()
+    is Pattern.Constructor -> args.flatMap { it.heapBindingNames() }
+    is Pattern.Wildcard -> emptyList()
+}

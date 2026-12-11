@@ -1,0 +1,28 @@
+package branchedfields
+
+import lym.core.*
+
+public class Counter(var count: Nat)
+public fun choose(cell: Counter, branch: Bool, again: Bool): Nat #nothrow {
+    if (branch) {
+        var first = cell.count
+        while (true) #invariant { cell.count == first } {
+            first = Nat.Succ(first)
+            cell.count = first
+            if (again) { continue } else { break }
+        }
+    } else {
+        var second = cell.count
+        while (true) #invariant { cell.count == second } {
+            second = Nat.Succ(Nat.Succ(second))
+            cell.count = second
+            if (again) { continue } else { break }
+        }
+    }
+    return cell.count
+}
+public fun run(): Pair<Nat,Nat> #nothrow {
+    val cell = Counter(3)
+    val first = choose(cell,true,false)
+    return (first,choose(cell,false,false))
+}

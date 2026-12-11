@@ -1,0 +1,34 @@
+package capturedpeers
+
+import lym.core.*
+import lym.math.nat.*
+import lym.math.nat.compare.*
+
+public class Journal(var count: Nat)
+
+private fun record(journal: Journal, stop: Bool, issue: Exception): Nat #throws Exception {
+    journal.count = Nat.Succ(journal.count)
+    return if (stop) throw issue else journal.count
+}
+
+public fun run(stop: Bool): Pair<Nat,Nat> #throws Exception {
+    val journal = Journal(0)
+    val issue = Exception("capture")
+    val later: fun(n: Nat): Nat #throws Exception = { n -> record(journal,false,issue) }
+    val answer = try {
+        val left = record(journal,false,issue)
+        val right = record(journal,stop,issue)
+        mutual {
+            fun first(n: Nat): Nat #throws Exception = if (natEqual(n,0)) left else second(false,natPredecessor(n))
+            fun second(again: Bool,n: Nat): Nat #throws Exception = if (again) first(n) else right
+        }
+        val a = first(0)
+        val b = second(false,0)
+        val c = first(1)
+        plus(a,plus(b,c))
+    } catch {
+        case caught: Exception => if (sameRef(caught,issue)) 11 else 13
+    }
+    val observed = later(0)
+    return (answer,observed)
+}

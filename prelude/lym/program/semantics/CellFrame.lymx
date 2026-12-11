@@ -1,0 +1,95 @@
+package lym.program.semantics
+
+import lym.collections.listSize
+import lym.core.*
+import lym.logic.Exists
+import lym.logic.Not
+import lym.program.computation.ClosureBatch
+import lym.program.computation.CodeSpec
+import lym.program.computation.HeapOp
+import lym.program.computation.RawProjection
+import lym.program.computation.Signature
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.StoreLens
+import lym.program.heap.extendLocation
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.readAfterSeparateStoreWrite
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.separateStoreLocationsWithDifferentNumbers
+import lym.program.heap.sourceClassView
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.projectionLens
+import lym.program.places.rawProjection
+
+universe h
+
+// The witness locates the same typed reference in the current world, even after growth.
+public ghost fun <S: Type,A: Type h> cellHolds(ref: Ref<S,A>,value: A,hp: Heap.{h}<S>): Prop #transparent =
+    Exists<RefAt<S,A,hp.world,ref>,{ pos: RefAt<S,A,hp.world,ref> -> readRef(pos,hp.cells) == value }>
+
+public fun <S: Type,A: Type h,T: Type h> avoidsCellWrite(ref: Ref<S,A>,op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.update(W,P,target,path,value) => Not<ref.id == target.id>
+    case HeapOp.write(X,target,value) => Not<ref.id == target.id>
+    case HeapOp.writeField(_,target,key,value) => Not<ref.id == target>
+    case _ => True
+}
+
+private theorem distinctWriteKeepsCell<S: Type,A: Type h,X: Type h,hp: Heap.{h}<S>,target: Ref<S,X>>(
+    ref: Ref<S,A>,value: A,writer: RefAt<S,X,hp.world,target>,newValue: X):
+    Not<ref.id == target.id> -> cellHolds(ref,value,hp) -> cellHolds(ref,value,putCell<S,X,hp,target>(writer,newValue)) by proof {
+    @intro(separate) @intro(fact) @destruct(fact, Exists(reader,same))
+    @have(preserved,readRef(reader,writeRef(writer,hp.cells,newValue)) == readRef(reader,hp.cells)) {
+        @exact(readAfterSeparateStoreWrite<Type h,{ D: Type h -> D },hp.world.entries,ref.id,A,target.id,X,reader.location,writer.location>(
+            separateStoreLocationsWithDifferentNumbers(reader.location,writer.location,separate))(hp.cells,newValue))
+    }
+    @exact(Exists<RefAt<S,A,hp.world,ref>,{ at: RefAt<S,A,hp.world,ref> ->
+        readRef(at,writeRef(writer,hp.cells,newValue)) == value }>(reader,
+            eqTrans(readRef(reader,writeRef(writer,hp.cells,newValue)),readRef(reader,hp.cells),value,preserved,same)))
+}
+
+public theorem heapStepFramesCell<S: Type,A: Type h,T: Type h,op: HeapOp<S,T>,before: Heap.{h}<S>,reply: T,after: Heap.{h}<S>>(
+    ref: Ref<S,A>,value: A,stepped: HeapStep<S,T,op,before,reply,after>):
+    avoidsCellWrite(ref,op) -> cellHolds(ref,value,before) -> cellHolds(ref,value,after) by proof {
+    when (stepped) {
+        case HeapStep.read(X,hp,r,at) => { @intro(allowed) @intro(fact) @exact(fact) }
+        case HeapStep.write(X,hp,target,writer,newValue) =>
+            @exact(distinctWriteKeepsCell<S,A,X,hp,target>(ref,value,writer,newValue))
+        case HeapStep.inspect(W,P,hp,target,path,pos) => { @intro(ok) @intro(fact) @exact(fact) }
+        case HeapStep.update(W,P,hp,target,path,writer,v) =>
+            @exact(distinctWriteKeepsCell<S,A,W,hp,target>(ref,value,writer,projectionLens(path).write(readRef(writer,hp.cells),v)))
+        case HeapStep.readField(_,hp,receiver,key,at) => { @intro(ok) @intro(fact) @exact(fact) }
+        case HeapStep.writeField(_,hp,receiver,key,at,v) =>
+            @exact(distinctWriteKeepsCell<S,A,ObjectValue<at.actual>,hp,Ref<S,ObjectValue<at.actual>>(receiver)>(
+                ref,value,at.position,replaceNominalField(at,v)))
+        case HeapStep.view(To,hp,source,r,sourceName,target,declared,present,ev) => { @intro(ok) @intro(fact) @exact(fact) }
+        case HeapStep.selectVirtual(Handle,hp,receiver,key,at) => { @intro(ok) @intro(fact) @exact(fact) }
+        case HeapStep.allocate(X,hp,origin,newValue) => {
+            @intro(allowed) @intro(fact) @destruct(fact, Exists(reader,same))
+            @exact(Exists<RefAt<S,A,addedWorld<S,X>(hp.world),ref>,{ at: RefAt<S,A,addedWorld<S,X>(hp.world),ref> ->
+                readRef(at,allocateCellWithOrigin(hp,origin,newValue).cells) == value }>(
+                    RefAt<S,A,addedWorld<S,X>(hp.world),ref>(extendLocation(reader.location,X)),same))
+        }
+    }
+}
+
+// Installing a closure extends the table but does not write a cell in the captured heap.
+public theorem liveStepFramesCell<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,A: Type h,T: Type h,op: HeapOp<S,T>,
+    before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>>(
+    ref: Ref<S,A>,value: A,step: LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>):
+    avoidsCellWrite(ref,op) -> cellHolds(ref,value,before.heap) -> cellHolds(ref,value,after.heap) by proof {
+    when (step) {
+        case LiveStep.heap(X,request,table,b,r,a,atomic) =>
+            @exact(heapStepFramesCell<S,A,X,request,b,r,a>(ref,value,atomic))
+        case LiveStep.installGroup(group,start,checked,captures) => { @intro(ok) @intro(fact) @exact(fact) }
+        case LiveStep.create(site,key,env,start,resolved,valid) => { @intro(ok) @intro(fact) @exact(fact) }
+    }
+}

@@ -1,0 +1,49 @@
+package examples.prototype.anon_predicate_expected_type
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+
+// Checked conformance example for anonymous type-level predicates plus
+// expected-type directed primary constructor/destructor elaboration.
+
+public type Witness(value: Nat) = value == value
+
+public inductive class WitnessAbove<lower: Nat>(value: Nat, found: Witness<value>, bound: Lt<lower, value>): Prop
+
+public type WitnessAboveAlias(lower: Nat) =
+    Exists<Nat, { value: Nat -> And<Witness<value>, Lt<lower, value>> }>
+
+public theorem packWitnessAboveAlias(
+    lower: Nat,
+    value: Nat,
+    evidence: Witness<value>,
+    ltProof: Lt<lower, value>
+): WitnessAboveAlias(lower) by proof {
+    @exact(Exists(value, And(evidence, ltProof)))
+}
+
+public theorem primaryWitnessAboveToAlias(
+    lower: Nat,
+    proof: WitnessAbove<lower>
+): WitnessAboveAlias(lower) by proof {
+    @destruct(proof, WitnessAbove(value, evidence, ltProof))
+    @exact(Exists(value, And(evidence, ltProof)))
+}
+
+public theorem aliasWitnessAboveToPrimary(
+    lower: Nat,
+    proof: WitnessAboveAlias(lower)
+): WitnessAbove<lower> by proof {
+    @destruct(proof, Exists(value, And(evidence, ltProof)))
+    @exact(WitnessAbove(value, evidence, ltProof))
+}
+
+public theorem aliasWitnessAboveEvidence(
+    lower: Nat,
+    proof: WitnessAboveAlias(lower)
+): Exists<Nat, { value: Nat -> Witness<value> }> by proof {
+    @destruct(proof, Exists(value, And(evidence, ltProof)))
+    @exact(Exists(value, evidence))
+}

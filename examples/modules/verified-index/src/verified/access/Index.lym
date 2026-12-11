@@ -1,0 +1,13 @@
+package verified.access
+
+import lym.collections.*
+
+universe u
+
+// The library proves the content of every valid lookup, at every element type.
+public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
+    #requires (valid) { listInBounds(xs, index) }
+    #ensures { listAtValue(xs, index, result) } by proof {
+        @exact(listGetAt(xs, index, valid))
+    }
+= listGet(xs, index, valid)

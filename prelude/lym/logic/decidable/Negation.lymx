@@ -1,0 +1,33 @@
+package lym.logic.decidable
+
+import lym.logic.*
+
+universe u
+
+// Lean instance premises remain explicit decision values; no global search is used.
+public theorem dec_em(p: Prop, decision: Decidable<p>): Or<p, Not<p>> by proof {
+    when (decision) {
+        case Decidable.isTrue(hp) => @exact(Or.inl<p, Not<p>>(hp))
+        case Decidable.isFalse(np) => @exact(Or.inr<p, Not<p>>(np))
+    }
+}
+
+public theorem dec_em'(p: Prop, decision: Decidable<p>): Or<Not<p>, p> by proof {
+    @exact(orComm(p, Not<p>, dec_em(p, decision)))
+}
+
+public theorem Decidable.eq_or_ne<A: Sort u>(x: A, y: A, decision: Decidable<x == y>): Or<x == y, Not<x == y>> by proof {
+    @exact(dec_em(x == y, decision))
+}
+
+public theorem Decidable.ne_or_eq<A: Sort u>(x: A, y: A, decision: Decidable<x == y>): Or<Not<x == y>, x == y> by proof {
+    @exact(dec_em'(x == y, decision))
+}
+
+// Decidable.not_imp_symm needs a decision for a only, not for b.
+public theorem Not.decidable_imp_symm(a: Prop, b: Prop, decision: Decidable<a>, implication: Not<a> -> b, negative: Not<b>): a by proof {
+    when (decision) {
+        case Decidable.isTrue(ha) => @exact(ha)
+        case Decidable.isFalse(na) => @exact(falseElimProp(a, negative(implication(na))))
+    }
+}

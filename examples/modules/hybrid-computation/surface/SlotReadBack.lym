@@ -1,0 +1,32 @@
+package readback
+import lym.core.*
+import lym.collections.array.*
+
+public type Setter = fun(value: Nat): Nat #nothrow #ensures { result == value }
+
+public fun make(arr: MutableArray<Nat,3>): Setter #nothrow = { value: Nat ->
+    arr[1] = value
+    arr[1]
+}
+
+public fun run(): Nat #nothrow {
+    val arr = makeMutableArray<Nat>(3,0)
+    val set = make(arr)
+    return set(29)
+}
+
+public fun use(setter: Setter, n: Nat): Nat #nothrow {
+    val reply = setter(n)
+    check { reply == n } by proof { @assumption() }
+    return reply
+}
+
+public fun setOn(arr: MutableArray<Nat,3>, n: Nat): Nat #nothrow {
+    val setter = make(arr)
+    return use(setter,n)
+}
+
+public fun runChecked(): Nat #nothrow {
+    val arr = makeMutableArray<Nat>(3,0)
+    return setOn(arr,29)
+}

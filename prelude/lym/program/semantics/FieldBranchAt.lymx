@@ -1,0 +1,93 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.*
+import lym.program.heap.nominalFieldView
+
+universe h
+
+public type FieldBranchAt(E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
+    actual: Computation<Unit,E,A>,model: Computation<Unit,E,A>) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop) -> (table: Registry<Unit,K,spec>) ->
+    (at: FieldRecursionContext<P,Q,r,w,k>) -> at.writer.actual == descriptor -> ProgramReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,
+        liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),A,actual,model,LiveState<Unit,K,spec>(table,at.heap)>
+
+public theorem equalFieldBranchAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
+    actual: Computation<Unit,E,A>,model: Computation<Unit,E,A>>(same: actual == model):
+    FieldBranchAt<E,A,P,Q,r,w,k,descriptor,actual,model> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at) @intro(layout)
+    @exact(sameProgramReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),
+        A,actual,model,LiveState<Unit,K,spec>(table,at.heap)>(same))
+}
+
+public theorem observeFieldBranchAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
+    T: Type h,o: Nat,key: ObjectFieldKey,next: T -> Computation<Unit,E,A>,model: Computation<Unit,E,A>>(
+    position: (at: FieldRecursionContext<P,Q,r,w,k>) -> at.writer.actual == descriptor -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
+    rest: (v: T) -> FieldBranchAt<E,A,P,Q,r,w,k,descriptor,next(v),model>):
+    FieldBranchAt<E,A,P,Q,r,w,k,descriptor,Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),next),model> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at) @intro(layout)
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val state = LiveState<Unit,K,spec>(table,at.heap)
+        val op = HeapOp.readField.{h}<Unit,T>(o,key)
+        val pos = position(at,layout)
+        val v = readNominalField(pos)
+        val edge = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,T>(op,table,at.heap,v,at.heap,
+            HeapStep.readField.{h}<Unit,T>(at.heap,o,key,pos))
+        observeBeforeReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,m,T,A,op,next,model,state,v>(
+            liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed),edge,rest(v)(K,spec,sites,bodies,allowed,table,at,layout))
+    })
+}
+
+public theorem matchingFieldReadAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
+    T: Type h,o: Nat,key: ObjectFieldKey,actual: T -> Computation<Unit,E,A>,model: T -> Computation<Unit,E,A>>(
+    position: (at: FieldRecursionContext<P,Q,r,w,k>) -> at.writer.actual == descriptor -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
+    rest: (v: T) -> FieldBranchAt<E,A,P,Q,r,w,k,descriptor,actual(v),model(v)>):
+    FieldBranchAt<E,A,P,Q,r,w,k,descriptor,Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),actual),
+        Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),model)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at) @intro(layout)
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val state = LiveState<Unit,K,spec>(table,at.heap)
+        val op = HeapOp.readField.{h}<Unit,T>(o,key)
+        val pos = position(at,layout)
+        val v = readNominalField(pos)
+        val edge = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,T>(op,table,at.heap,v,at.heap,
+            HeapStep.readField.{h}<Unit,T>(at.heap,o,key,pos))
+        replayUnderRequest<Unit,K,spec,E,LiveState<Unit,K,spec>,m,T,A,op,actual,model,state,v,state>(
+            liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed),edge,rest(v)(K,spec,sites,bodies,allowed,table,at,layout))
+    })
+}
+
+public theorem matchingFieldWriteAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
+    value: P,actual: Unit -> Computation<Unit,E,A>,model: Unit -> Computation<Unit,E,A>>(
+    rest: FieldBranchAt.{h}<E,A,P,Q,r,w,k,descriptor,actual(Unit.unit),model(Unit.unit)>):
+    FieldBranchAt.{h}<E,A,P,Q,r,w,k,descriptor,Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,w,value),actual),
+        Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,w,value),model)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at) @intro(layout)
+    @exact({
+        val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+        val before = LiveState<Unit,K,spec>(table,at.heap)
+        val next = advanceFields<P,Q,r,w,k>({ _: P -> value },at)
+        val after = LiveState<Unit,K,spec>(table,next.heap)
+        val op = HeapOp.writeField.{h}<Unit,P>(r,w,value)
+        val edge = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(op,table,at.heap,Unit.unit,next.heap,
+            HeapStep.writeField.{h}<Unit,P>(at.heap,r,w,at.writer,value))
+        replayUnderRequest.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Unit,A,op,actual,model,before,Unit.unit,after>(
+            liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed),edge,rest(K,spec,sites,bodies,allowed,table,next,layout))
+    })
+}
+
+// A field on this receiver is usable only with the actual registration and descriptor equality.
+public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    descriptor: ObjectDescription.{h,h},T: Type h,key: ObjectFieldKey> fieldOnRecursionReceiver(
+    member: RegisteredObjectField<descriptor,nominalFieldView<T>(key)>,
+    at: FieldRecursionContext<P,Q,r,w,k>,layout: at.writer.actual == descriptor):
+    NominalFieldAt<Unit,at.heap,r,nominalFieldView<T>(key),key> #transparent by proof {
+    @exact(fieldAtSameAllocation(at.writer,descriptor,layout,nominalFieldView<T>(key),key,member,eqRefl(Option.some<ObjectFieldKey>(key))))
+}

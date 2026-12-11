@@ -1,0 +1,17 @@
+package wrongclosuresignature
+
+import lym.program.semantics.*
+import registryexample.*
+import lym.core.*
+
+private fun samples(): List<Nat> #transparent = [3, 5]
+private fun registry(): Registry<Unit, Unit, sampleCode> #transparent =
+    Registry<Unit, Unit, sampleCode>([ClosureEntry<Unit, sampleCode>(Unit.unit, Capture(samples(), 2))])
+
+private fun numbersOnly(_: Query<samples()>): Type #transparent = Nat
+private fun requested(): Fn<Unit, Query<samples()>, numbersOnly> #transparent = Fn<Unit, Query<samples()>, numbersOnly>(0)
+
+// The ID exists and its argument type agrees. A flag request at this row returns Bool.
+private fun wrongSignature(): ValidFn<Unit, Unit, sampleCode, registry(), Query<samples()>, numbersOnly, requested()> =
+    ValidFn<Unit, Unit, sampleCode, registry(), Query<samples()>, numbersOnly, requested()>(
+        True.intro, eqRefl(querySignature(Capture(samples(), 2))))

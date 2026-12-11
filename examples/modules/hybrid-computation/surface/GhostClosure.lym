@@ -1,0 +1,25 @@
+package ghostrank
+
+import lym.core.*
+
+public inductive class Model(value: Nat): Type 3
+public class Cell(var value: Nat)
+public type Writer = fun(n: Nat): Nat #nothrow
+
+public fun make(c: Cell): Writer #nothrow {
+    ghost val saved = Model(1)
+    ghost var version: Model = saved
+    version = Model(2)
+    return { n: Nat ->
+        check { saved.value == 1 } by proof { @exact(refl) }
+        check { version.value == 2 } by proof { @exact(refl) }
+        c.value = n
+        c.value
+    }
+}
+
+public fun main(): Nat #nothrow {
+    val c = Cell(3)
+    val f = make(c)
+    return f(7)
+}

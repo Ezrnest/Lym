@@ -1,0 +1,13 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.math.nat.plus
+
+// Under the actual recursive registration and the given store, every possible
+// sequence of machine steps is well-founded, including administrative steps.
+public theorem generatorTerminates(n: Nat,count: Nat,spare: Nat):
+    Terminates<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,start(generate(n),heap(count,spare,callback(1)))> by proof {
+    @exact(completedTerminates(heapAtomicUnique<Unit,Bool,definition,Nat>(table(),worker),generated(n,spare)(count)))
+}

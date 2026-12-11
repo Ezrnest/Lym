@@ -1,0 +1,19 @@
+package scoped
+
+import lym.core.*
+import virtualcontainer.*
+
+public fun relay(view: Gate<Nat>, other: Gate<Nat>): Stored<Nat,view.accepted> #nothrow
+    #reads {view} #modifies {view}
+    #ensures {result.value == view.accepted} by proof { @exact(result.same) } = admitted(view)
+
+public fun guarded(): List<Nat> #nothrow {
+    val journal = Journal(19,Nat.Zero)
+    val idle = Journal(27,4)
+    val view: Gate<Nat> = journal
+    val other: Gate<Nat> = idle
+    val got = relay(view,other)
+    return [got.value,view.latest,journal.updates,other.latest,idle.updates]
+}
+
+public fun slots(): Pair<List<Nat>,Pair<Nat,Nat>> #nothrow = (run(5,23),guardedRun(19))

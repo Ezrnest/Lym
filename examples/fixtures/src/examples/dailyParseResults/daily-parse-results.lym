@@ -1,0 +1,14 @@
+package examples.dailyParseResults
+
+import fixture.decimal.*
+import lym.collections.*
+
+public fun main(): Nat #total = parseNatural("0042").getOrElse { _ -> 0 }
+public fun invalid(): Result<Nat, ParseFailure> #total = parseNatural("12x9")
+public fun empty(): Result<Nat, ParseFailure> #total = parseNatural("")
+public fun nonAscii(): Result<Nat, ParseFailure> #total = parseNatural("４2")
+public fun signedValue(): Result<Int, ParseFailure> #total = parseSigned("-42")
+public fun signOnly(): Result<Int, ParseFailure> #total = parseSigned("+")
+public fun signedError(): Result<Int, ParseFailure> #total = parseSigned("-12\uD8009999")
+
+public theorem mainSpec(): main() == 42 by proof { @exact(refl) }

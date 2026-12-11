@@ -1,0 +1,97 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.*
+
+universe h
+
+public type ValueOnReturn(S: Type,E: Type,A: Type h,program: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,P: A -> Prop) =
+    WorkerReplyPost<S,E,A,program,pre,{ v: A,_: Heap.{h}<S> -> P(v) }>
+
+public theorem linkedWorkerReplies<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
+    P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop>(
+    each: (x: code.shape.sig(env).Arg) -> ValueOnReturn<Unit,E,code.shape.sig(env).Ret(x),code.worker(env,x),{ _: Heap.{h}<Unit> -> True },P(x)>):
+    LinkedValueLaw<E,code,env,P> by proof {
+    @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(x) @intro(s) @intro(unique)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val St = LiveState<Unit,K,spec>
+        val R = code.shape.sig(env).Ret(x)
+        val ok = { v: R,_: St -> P(x,v) }
+        normallyObserved<Unit,K,spec,E,St,linkedMachine(image,sites,allowed),R,code.worker(env,x),s,ok>(
+            { v,after,run -> each(x)(K,spec,sites,linkedBodies<Unit,E,K>(image),allowed,s,v,after,True.intro,run) })
+    })
+}
+
+public theorem finishWorkerReply<S: Type,E: Type,A: Type h>(v: A,pre: Heap.{h}<S> -> Prop,P: A -> Prop,known: P(v)):
+    ValueOnReturn<S,E,A,Computation.done.{h}<S,E,A>(v),pre,P> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(reply) @intro(after) @intro(held) @intro(run)
+    @exact(observeHead(run)({ ex: Exit<E,A>,s: LiveState<S,K,spec> -> exitCondition<E,A,LiveState<S,K,spec>>(
+        { x,t -> P(x) },{ _,_ -> True },ex,s) },known))
+}
+
+public theorem continueWorkerReply<S: Type,E: Type,T: Type h,A: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,middle: Heap.{h}<S> -> Prop,P: A -> Prop,edge: AtomicHeapPost.{h}<S,E,T,op,pre,middle>,
+    tail: (v: T) -> ValueOnReturn<S,E,A,next(v),middle,P>):
+    ValueOnReturn<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),pre,P> by proof {
+    @exact(performReplyPost<S,E,T,A>(op,next,pre,{ _: T -> middle },{ v: A,_: Heap.{h}<S> -> P(v) },edge,tail))
+}
+
+public theorem knownWorkerReply<S: Type,E: Type,T: Type h,A: Type h>(op: HeapOp<S,T>,v: T,next: T -> Computation<S,E,A>,
+    pre: Heap.{h}<S> -> Prop,P: A -> Prop,read: (b: Heap.{h}<S>) -> pre(b) -> HeapStep<S,T,op,b,v,b>,
+    tail: ValueOnReturn<S,E,A,next(v),pre,P>): ValueOnReturn<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),pre,P> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @destruct(before,LiveState(reg,b)) @intro(reply) @intro(after) @intro(held) @intro(run)
+    @destruct(observeHead(run),Exists(actual,more)) @destruct(more,Exists(mid,both)) @destruct(both,And(observed,rest))
+    @exact({
+        val s = LiveState<S,K,spec>(reg,b)
+        val m = liveMachine.{h}<S,K,spec,E>(sites,bodies,allowed)
+        val selected = LiveStep.heap.{h}<S,K,spec,sites,allowed,T>(op,reg,b,v,b,read(b,held))
+        val same = liveAtomicUnique<S,K,spec,E>(sites,bodies,allowed)(T,op,s,actual,mid,observed)(v,s,selected)
+        val prog = { x: T -> Runs<S,K,spec,E,LiveState<S,K,spec>,m,A,next(x),mid,Exit.ok<E,A>(reply),after> }
+        val state = { t: LiveState<S,K,spec> -> Runs<S,K,spec,E,LiveState<S,K,spec>,m,A,next(v),t,Exit.ok<E,A>(reply),after> }
+        tail(K,spec,sites,bodies,allowed,s,reply,after,held,transport(state,mid,s,same.right,transport(prog,actual,v,same.left,rest)))
+    })
+}
+
+public theorem currentFieldReply<S: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P,b: Heap.{h}<S>,
+    present: nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value)):
+    HeapStep<S,P,HeapOp.readField.{h}<S,P>(receiver,key),b,value,b> by proof {
+    @exact(readKnownNominalField<S,P,b,receiver,key>(value,present))
+}
+
+public theorem currentProjectedReply<S: Type,W: Type h,P: Type h>(r: Ref<S,W>,path: Projection<W,P>,value: P,b: Heap.{h}<S>,
+    present: partHolds(r,path,value,b)):
+    HeapStep<S,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),b,value,b> by proof {
+    @destruct(present,Exists(pos,observed))
+    @exact(transport({ x: P -> HeapStep<S,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),b,x,b> },
+        readPart<S,W,P,b,r>(path,pos),value,observed,HeapStep.inspect.{h}<S,W,P>(b,r,path,pos)))
+}
+
+public theorem projectedWriteFact<S: Type,E: Type,W: Type h,P: Type h>(r: Ref<S,W>,path: Projection<W,P>,value: P,pre: Heap.{h}<S> -> Prop):
+    AtomicHeapPost.{h}<S,E,Unit,HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),pre,partHolds<S,W,P>(r,path,value)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @destruct(before,LiveState(reg,b)) @intro(reply) @intro(after) @intro(held) @intro(step)
+    @exact({
+        val op = HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value)
+        val s = LiveState<S,K,spec>(reg,b)
+        val loc = liveRequestLocation.{h}<S,K,spec,sites,allowed,Unit,op,s,reply,after>(step)
+        when (loc) { case Exists(pos,_) => {
+            val changed = putPart<S,W,P,b,r>(path,pos,value)
+            val actual = LiveState<S,K,spec>(reg,changed)
+            val wrote = LiveStep.heap.{h}<S,K,spec,sites,allowed,Unit>(op,reg,b,Unit.unit,changed,HeapStep.update.{h}<S,W,P>(b,r,path,pos,value))
+            val same = liveAtomicUnique<S,K,spec,E>(sites,bodies,allowed)(Unit,op,s,Unit.unit,actual,wrote)(reply,after,step)
+            transport({ t: LiveState<S,K,spec> -> partHolds(r,path,value,t.heap) },actual,after,same.right,
+                partHoldsAt<S,W,P,r,path,value,changed>(pos,readUpdatedPart<S,W,P,b,r>(path,pos,value)))
+        } }
+    })
+}
+
+public theorem inspectionKeepsFact<S: Type,E: Type,W: Type h,P: Type h>(r: Ref<S,W>,path: Projection<W,P>,pre: Heap.{h}<S> -> Prop):
+    AtomicHeapPost.{h}<S,E,P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),pre,pre> by proof {
+    @exact(readOnlyKeepsHeapFact<S,E,P>(HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),pre,True.intro))
+}

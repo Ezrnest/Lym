@@ -1,0 +1,13 @@
+package checked.textEntry
+
+import lym.core.Char
+import lym.text.*
+import lym.core.Nat.Zero
+
+private fun firstUnit(input: String): UInt16 #total
+    #requires (present : textInBounds(input, Zero))
+= input[0].codeUnit
+
+public fun main(input: String): Option<UInt16> #total =
+    if (textInBounds(input, Zero)) Option.some<UInt16>(firstUnit(input))
+    else Option.none<UInt16>

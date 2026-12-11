@@ -1,0 +1,183 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listAppend
+import lym.collections.listAtUnique
+import lym.collections.listAtValue
+import lym.collections.listGet
+import lym.collections.listGetAt
+import lym.collections.listSize
+import lym.logic.proofIrrelevance
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.HeapOp
+import lym.program.computation.PublishedCode
+import lym.program.computation.Signature
+import lym.program.computation.linkedBodies
+import lym.program.identity.Fn
+import lym.program.linking.*
+
+universe h
+
+public type LinkedRow(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
+    ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>
+
+internal ghost fun <S: Type,E: Type> retainedCapture(old: PublishedCode.{h}<S,E>,extended: PublishedCode.{h}<S,E>,
+    same: extended == old,env: old.shape.Env): extended.shape.Env #transparent =
+    transport({ T: Type h -> T },old.shape.Env,extended.shape.Env,
+        congrArg({ code: PublishedCode.{h}<S,E> -> code.shape.Env },old,extended,eqSym(extended,old,same)),env)
+
+// Only this selected row needs a key at the extended table type. The original
+// capture is transported along equality of the whole code, including its body.
+public ghost fun <S: Type,E: Type> appendedClosureRow(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    old: LinkedRow<S,E,table>): LinkedRow<S,E,listAppend(table,added)> #transparent =
+    ClosureEntry<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
+        appendedCodeKey(table,added,old.code),
+        retainedCapture(tableEntry(table,old.code),tableEntry(listAppend(table,added),appendedCodeKey(table,added,old.code)),
+            appendedTableEntry(table,added,old.code),old.env))
+
+private theorem transportedCaptureSignature<S: Type,E: Type>(old: PublishedCode.{h}<S,E>,extended: PublishedCode.{h}<S,E>,
+    same: extended == old): (env: old.shape.Env) ->
+    extended.shape.sig(retainedCapture(old,extended,same,env)) == old.shape.sig(env) by proof {
+    when (same) { case Eq.refl(code) => { @intro(env) @exact(refl) } }
+}
+
+public theorem appendedClosureSignature<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    old: LinkedRow<S,E,table>): entrySignature(appendedClosureRow(table,added,old)) == entrySignature(old) by proof {
+    @exact({
+        val expanded = listAppend(table,added)
+        val new = tableEntry(expanded,appendedCodeKey(table,added,old.code))
+        val original = tableEntry(table,old.code)
+        val same = transportedCaptureSignature(original,new,appendedTableEntry(table,added,old.code))(old.env)
+        congrArg({ sig: Signature.{h} -> Signature.{h}(sig.Arg,sig.Ret) },new.shape.sig(appendedClosureRow(table,added,old).env),
+            original.shape.sig(old.env),same)
+    })
+}
+
+private type CreationAtPublication(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,
+    code: PublishedCode.{h}<S,E>,key: CodeKey<S,E,table>,same: tableEntry(table,key) == code,
+    state: EntryState<S,E,table>,site: Nat,env: code.shape.Env) =
+    LiveStep<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+        Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
+        HeapOp.create<S,code.shape.Env,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(site,env),state,
+        Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(listSize(state.table.entries)),
+        recordEntryClosure(state,key,retainedCapture(code,tableEntry(table,key),same,env))>
+
+private theorem createAtRetainedPublication<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    code: PublishedCode.{h}<S,E>,key: CodeKey<S,E,table>,same: tableEntry(table,key) == code,
+    state: EntryState<S,E,table>,site: Nat,resolved: tableSite(table,site) == Option.some<CodeKey<S,E,table>>(key)):
+    (env: code.shape.Env) -> CreationAtPublication<S,E,table,code,key,same,state,site,env> by proof {
+    @exact({
+        val selected = tableEntry(table,key)
+        val rule = { published: PublishedCode.{h}<S,E> ->
+            (sameCode: Eq<PublishedCode.{h}<S,E>>(selected,published)) -> (env: published.shape.Env) ->
+                CreationAtPublication<S,E,table,published,key,sameCode,state,site,env> }
+        val actual: rule(selected) = { equality, env ->
+            val reflexive = eqRefl(selected)
+            val direct: CreationAtPublication<S,E,table,selected,key,reflexive,state,site,env> =
+                entryCreateStep<S,E,table>(key,site,env,state,resolved)
+            transport({ evidence: Eq<PublishedCode.{h}<S,E>>(selected,selected) ->
+                CreationAtPublication<S,E,table,selected,key,evidence,state,site,env> },
+                reflexive,equality,proofIrrelevance(reflexive,equality),direct) }
+        transport(rule,selected,code,same,actual)(same)
+    })
+}
+
+public theorem appendedCreationStep<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    key: CodeKey<S,E,table>>(
+    state: EntryState<S,E,listAppend(table,added)>,site: Nat,resolved: tableSite(table,site) == Option.some<CodeKey<S,E,table>>(key),
+    env: tableShape<S,E>(table,key).Env):
+    LiveStep<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),
+        tableSite<S,E>(listAppend(table,added)),entryRegistration.{h}<S,E,listAppend(table,added)>,
+        EntryFunction<S,E,table,key,env>,HeapOp.create<S,tableShape<S,E>(table,key).Env,
+            tableShape<S,E>(table,key).sig(env).Arg,tableShape<S,E>(table,key).sig(env).Ret>(site,env),state,
+        Fn<S,tableShape<S,E>(table,key).sig(env).Arg,tableShape<S,E>(table,key).sig(env).Ret>(listSize(state.table.entries)),
+        LiveState<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
+            extendRegistry(state.table,
+                appendedClosureRow(table,added,ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>(key,env))),state.heap)> by proof {
+    @exact({
+        val codes = listAppend(table,added)
+        val mapped = appendedCodeKey(table,added,key)
+        val sameSite = resolvedTableSlot(table,site,key,resolved)
+        val lookup = tableSiteAtKey(codes,mapped)
+        val selected = transport({ n: Nat -> Eq<Option<CodeKey<S,E,codes>>>(tableSite(codes,n),Option.some<CodeKey<S,E,codes>>(mapped)) },
+            key.value,site,eqSym(site,key.value,sameSite),lookup)
+        createAtRetainedPublication(tableEntry(table,key),mapped,appendedTableEntry(table,added,key),state,site,selected)(env)
+    })
+}
+
+// The caller supplies the actual row at the corresponding runtime identity. An
+// unrelated same-signature row cannot satisfy the evidence premise.
+public theorem handleAfterCodeAppend<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>,after: LinkedRegistry<S,E,listAppend(table,added)>,
+    A: Type h,B: A -> Type h,f: Fn.{0,h,h}<S,A,B>,mappedHandle: Fn.{0,h,h}<S,A,B>>(
+    valid: ValidFn<S,CodeKey<S,E,table>,tableShape<S,E>(table),before,A,B,f>,
+    retained: listAtValue(after.entries,mappedHandle.id,appendedClosureRow(table,added,listGet(before.entries,f.id,valid.bounds)))):
+    ValidFn<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),after,A,B,mappedHandle> by proof {
+    @exact({
+        val old = listGet(before.entries,f.id,valid.bounds)
+        val mapped = appendedClosureRow(table,added,old)
+        val expanded = listAppend(table,added)
+        val signature = eqTrans(entrySignature(mapped),entrySignature(old),Signature.{h}(A,B),
+            appendedClosureSignature(table,added,old),valid.signature)
+        validAtRegisteredRow<S,CodeKey<S,E,expanded>,tableShape<S,E>(expanded),A,B>(after,mappedHandle,mapped,retained,signature)
+    })
+}
+
+private ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h> enterPublishedWorker(
+    code: PublishedCode.{h}<S,E>,env: code.shape.Env,
+    signature: Signature.{h}(code.shape.sig(env).Arg,code.shape.sig(env).Ret) == Signature.{h}(A,B),arg: A):
+    Computation<S,E,B(arg)> #transparent =
+    transport({ sig: Signature.{h} -> (x: sig.Arg) -> Computation<S,E,sig.Ret(x)> },
+        Signature.{h}(code.shape.sig(env).Arg,code.shape.sig(env).Ret),Signature.{h}(A,B),signature,code.worker(env))(arg)
+
+private theorem transportedPublishedWorker<S: Type,E: Type,A: Type h,B: A -> Type h>(
+    old: PublishedCode.{h}<S,E>,extended: PublishedCode.{h}<S,E>,same: extended == old,arg: A):
+    (env: old.shape.Env) ->
+    (before: Signature.{h}(old.shape.sig(env).Arg,old.shape.sig(env).Ret) == Signature.{h}(A,B)) ->
+    (after: Signature.{h}(extended.shape.sig(retainedCapture(old,extended,same,env)).Arg,
+        extended.shape.sig(retainedCapture(old,extended,same,env)).Ret) == Signature.{h}(A,B)) ->
+    enterPublishedWorker<S,E,A,B>(extended,retainedCapture(old,extended,same,env),after,arg) ==
+        enterPublishedWorker<S,E,A,B>(old,env,before,arg) by proof {
+    when (same) { case Eq.refl(code) => { @intro(env) @intro(before) @intro(after) @exact(refl) } }
+}
+
+private theorem sameLinkedWorker<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h>(
+    first: LinkedRow<S,E,table>,second: LinkedRow<S,E,table>,same: first == second,arg: A):
+    (left: entrySignature(first) == Signature.{h}(A,B)) -> (right: entrySignature(second) == Signature.{h}(A,B)) ->
+    enterPublishedWorker<S,E,A,B>(tableEntry(table,first.code),first.env,left,arg) ==
+        enterPublishedWorker<S,E,A,B>(tableEntry(table,second.code),second.env,right,arg) by proof {
+    when (same) { case Eq.refl(row) => { @intro(left) @intro(right) @exact(refl) } }
+}
+
+// Old and new lookup enter the same dependent computation at this argument.
+// Evidence ties the new lookup to the actual retained capture, as well as code.
+public theorem selectedBodyAfterCodeAppend<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>,after: LinkedRegistry<S,E,listAppend(table,added)>,
+    A: Type h,B: A -> Type h,f: Fn.{0,h,h}<S,A,B>,mappedHandle: Fn.{0,h,h}<S,A,B>>(
+    valid: ValidFn<S,CodeKey<S,E,table>,tableShape<S,E>(table),before,A,B,f>,
+    retained: listAtValue(after.entries,mappedHandle.id,appendedClosureRow(table,added,listGet(before.entries,f.id,valid.bounds))),
+    current: ValidFn<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),after,A,B,mappedHandle>,arg: A):
+    resolveBody<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),
+        { Y: Type h -> Computation<S,E,Y> },A,B>(after,mappedHandle,
+        linkedBodies<S,E,CodeKey<S,E,listAppend(table,added)>>(tableEntry<S,E>(listAppend(table,added))),current,arg) ==
+    resolveBody<S,CodeKey<S,E,table>,tableShape<S,E>(table),{ Y: Type h -> Computation<S,E,Y> },A,B>(
+        before,f,linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table)),valid,arg) by proof {
+    @exact({
+        val expanded = listAppend(table,added)
+        val old = listGet(before.entries,f.id,valid.bounds)
+        val mapped = appendedClosureRow(table,added,old)
+        val selected = listGet(after.entries,mappedHandle.id,current.bounds)
+        val same = listAtUnique(after.entries)(mappedHandle.id,selected,mapped,listGetAt(after.entries)(mappedHandle.id,current.bounds),retained)
+        val signature = eqTrans(entrySignature(mapped),entrySignature(old),Signature.{h}(A,B),
+            appendedClosureSignature(table,added,old),valid.signature)
+        val originalCode = tableEntry(table,old.code)
+        val extendedCode = tableEntry(expanded,mapped.code)
+        eqTrans(enterPublishedWorker<S,E,A,B>(tableEntry(expanded,selected.code),selected.env,current.signature,arg),
+            enterPublishedWorker<S,E,A,B>(extendedCode,mapped.env,signature,arg),
+            enterPublishedWorker<S,E,A,B>(originalCode,old.env,valid.signature,arg),
+            sameLinkedWorker<S,E,expanded,A,B>(selected,mapped,same,arg)(current.signature,signature),
+            transportedPublishedWorker<S,E,A,B>(originalCode,extendedCode,appendedTableEntry(table,added,old.code),arg)(
+                old.env,valid.signature,signature))
+    })
+}

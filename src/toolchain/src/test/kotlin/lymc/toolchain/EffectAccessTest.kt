@@ -1,0 +1,896 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import lymc.artifact.ArtifactIdentity
+import lymc.core.LName
+import lymc.core.termDependencies
+import lymc.elab.DeclarationCandidate
+import lymc.elab.LogicDiagnostic
+import lymc.installation.EffectProofs
+import lymc.sir.SirAccessPath
+import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirEffectTerminator
+import lymc.sir.SirValue
+import lymc.sir.effectTargets
+import lymc.sir.effectTerminators
+import org.junit.jupiter.api.io.TempDir
+
+class EffectAccessTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun replaysDirectAndLinkedContractsAcrossPropositionArms() {
+        // The helper keeps choose on the registered call path so the deployed callee certificates are observable.
+        val source = file("provider/api/Decision.lym", """
+            package api
+            import lym.core.*
+            public class Cell(var value: Nat,var spare: Nat)
+            private fun readSpare(cell: Cell): Nat #nothrow #reads {cell.spare} #modifies {} = cell.spare
+
+            public fun choose(cell: Cell,left: Bool,right: Bool): Nat #nothrow
+                #reads {cell.value, cell.spare} #modifies {cell.value}
+                #ensures {cell.value == result} {
+                val observed: Nat = if (Eq<Bool>(left,right)) {
+                    cell.value = 37
+                    cell.value
+                } else {
+                    val replacement = readSpare(cell)
+                    cell.value = replacement
+                    cell.value
+                }
+                return observed
+            }
+
+            public fun callChoice(cell: Cell,left: Bool,right: Bool): Nat #nothrow
+                #reads {cell.value, cell.spare} #modifies {cell.value, cell.spare} {
+                val observed: Nat = if (Eq<Bool>(left,right)) {
+                    choose(cell,left,right)
+                } else {
+                    cell.spare = 19
+                    cell.spare
+                }
+                return observed
+            }
+        """.trimIndent())
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val direct = checked.selectExport("api.choose")
+        val directProofs = direct.owner.replayDependencies(direct.name)
+        assertContains(directProofs.certificates.keys, LName("api.choose.\$ensures\$0"))
+        assertTrue(directProofs.axioms.isEmpty())
+
+        val caller = checked.selectExport("api.callChoice")
+        caller.owner.replay(caller.name)
+        val access = caller.owner.linkedEffectAccessOf(caller.name)
+        val normal = caller.owner.linkedEffectNormalExitsOf(caller.name)
+        assertContains(termDependencies(access.proof, null), LName("api.choose.\$dataAccess"))
+        assertContains(termDependencies(normal.proof, null), LName("api.choose.\$normalExits"))
+        assertTrue(access.axioms.isEmpty())
+        assertTrue(normal.axioms.isEmpty())
+    }
+
+    @Test fun checksPortableAccessAcrossAUserDefinedSelection() {
+        val program = """
+            package api
+            public class Cell(var value: Nat, var spare: Nat)
+            public inductive class Update: Type {
+                case reset: Update
+                case replace(value: Nat): Update
+            }
+
+            public fun apply(cell: Cell, selected: Update): Unit #reads {} #modifies {cell.value} {
+                when (selected) {
+                    case Update.reset => { cell.value = 0 }
+                    case Update.replace(value) => { cell.value = value }
+                }
+            }
+        """.trimIndent()
+        val source = file("provider/api/Update.lym", program)
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val entry = checkSource().selectExport("api.apply")
+        val proof = entry.owner.replayDependencies(entry.name)
+        assertContains(proof.certificates.keys, entry.name.child("\$dataAccess"))
+        assertTrue(proof.axioms.isEmpty())
+
+        source.writeText(program.replace("cell.value = value", "cell.spare = value"))
+        val error = assertFailsWith<LogicDiagnostic> { checkSource() }
+        assertContains(error.message.orEmpty(), "cannot prove the requested read/write permission")
+    }
+
+    @Test fun allocatingAnObjectWithVirtualSlotsUsesTheOrdinaryAccessRules() {
+        val program = """
+            package api
+            public class Cell(var value: Nat, var spare: Nat)
+            public open class Counter(val initial: Nat) {
+                public open fun choose(value: Nat): Nat #nothrow = value
+            }
+
+            public fun allocate(cell: Cell): Counter #nothrow
+                #reads {cell.value} #modifies {cell.value} {
+                val counter = Counter(cell.value)
+                cell.value = 37
+                return counter
+            }
+        """.trimIndent()
+        val source = file("provider/api/Counter.lym", program)
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val entry = checkSource().selectExport("api.allocate")
+        val proof = entry.owner.replayDependencies(entry.name)
+        assertContains(proof.certificates.keys, entry.name.child("\$dataAccess"))
+        assertTrue(proof.axioms.isEmpty())
+
+        source.writeText(program.replace("cell.value = 37", "cell.spare = 37"))
+        val error = assertFailsWith<LogicDiagnostic> { checkSource() }
+        assertContains(error.message.orEmpty(), "cannot prove the requested read/write permission")
+    }
+
+    @Test fun replaysBothContractsAndRejectsReplacingTheEntryReceiver() {
+        val providerRoot = root.resolve("provider")
+        val source = file("provider/api/Recover.lym", worker)
+        val archive = root.resolve("access.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
+        val original = LogicLibraryInput.localSnapshot(archive, digest)
+        val contents = PublishedLogicLibrary.read(original).contents
+        val provider = contents.modules.getValue("api")
+        val altered = provider.steps.map { step ->
+            if (step.candidate.replayName != LName("api.recover")) step else {
+                val work = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+                val bound = assertNotNull(work.access)
+                val wrongWrites = assertNotNull(bound.modifies).map { SirAccessPath(1, it.fields) }
+                step.copy(candidate = work.copy(access = SirDeclaredAccess(bound.reads, wrongWrites)))
+            }
+        }
+        val changed = LogicLibraryCodec.encode(contents.copy(modules = mapOf("api" to provider.copy(steps = altered))))
+        val wrongArchive = root.resolve("wrong-access.lymlib")
+        Files.write(wrongArchive, changed)
+        Files.delete(source)
+
+        val client = file("consumer/use/Entry.lymx", "package use\npublic import api.recover")
+        val restored = check(client, original).selectExport("use.recover")
+        restored.owner.replay(restored.name)
+        assertEquals(emptySet(), restored.owner.axiomsOf(restored.name))
+
+        val error = assertFailsWith<LogicInputError> {
+            check(client, LogicLibraryInput.localSnapshot(wrongArchive, ArtifactIdentity.content(changed).hex))
+        }
+        assertContains(error.message.orEmpty(), "could not establish #reads/#modifies")
+        assertContains(error.message.orEmpty(), "type mismatch")
+    }
+
+    @Test fun deniesAnUnlistedHandlerReadAndATemporaryWriteEvenWhenRestored() {
+        val source = file("provider/api/Recover.lym", worker.replace("=> cell.value", "=> cell.spare"))
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "could not establish #reads/#modifies")
+
+        val temporaryWrite = worker.replace("#reads {cell.value}", "#reads {cell.value, cell.spare}")
+            .replace("cell.value = 37", """
+                val saved = cell.spare
+                cell.spare = 0
+                cell.spare = saved
+                cell.value = 37
+            """.trimIndent())
+        source.writeText(temporaryWrite)
+        assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "could not establish #reads/#modifies")
+
+        source.writeText(temporaryWrite.replace("#modifies {cell.value}", "#modifies {cell.value, cell.spare}"))
+        val allowed = checkSource().selectExport("api.recover")
+        allowed.owner.replay(allowed.name)
+    }
+
+    @Test fun checksProtectedAndCleanupRequestsBeforeEitherExit() {
+        val program = """
+            package api
+            public class Cell(var value: Nat)
+            public class Failure(): RuntimeException("stop")
+
+            public fun cleanup(first: Cell, second: Cell, issue: Failure, abort: Bool): Nat
+                #reads {first.value} #modifies {second.value} {
+                return try {
+                    if (abort) { throw issue } else { first.value }
+                } finally {
+                    second.value = 19
+                }
+            }
+
+            public fun terminal(first: Cell, second: Cell, issue: Failure): Bool
+                #reads {first.value} #modifies {second.value} {
+                return try { first.value } finally {
+                    second.value = 17
+                    throw issue
+                }
+            }
+
+            private fun inspect(cell: Cell): Nat #reads {cell.value} #modifies {} = cell.value
+            private fun repair(cell: Cell): Unit #reads {} #modifies {cell.value} {
+                cell.value = 31
+            }
+
+            public fun cleanupLinked(first: Cell, second: Cell, issue: Failure, abort: Bool): Nat
+                #reads {first.value} #modifies {second.value} {
+                return try {
+                    if (abort) { throw issue } else { inspect(first) }
+                } finally {
+                    repair(second)
+                }
+            }
+        """.trimIndent()
+        val source = file("provider/api/Cleanup.lym", program)
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+
+        val checked = checkSource()
+        for (name in listOf("api.cleanup", "api.terminal")) {
+            val selected = checked.selectExport(name)
+            val replay = selected.owner.replayDependencies(selected.name)
+            assertContains(replay.certificates.keys, selected.name.child("\$dataAccess"))
+            assertEquals(emptySet(), replay.axioms)
+            assertEquals(emptySet(), selected.owner.linkedEffectAccessOf(selected.name).axioms)
+        }
+        val linked = checked.selectExport("api.cleanupLinked")
+        val deployed = linked.owner.linkedEffectAccessOf(linked.name)
+        val dependencies = termDependencies(deployed.proof, null)
+        val workers = effectTargets(assertNotNull(linked.owner.effectProgramOf(linked.name)).blocks)
+        assertEquals(listOf("inspect", "repair"), workers.map { it.value.substringAfterLast('.') })
+        for (worker in workers) assertContains(dependencies, worker.child("\$dataAccess"))
+        assertEquals(emptySet(), deployed.axioms)
+
+        for (invalid in listOf(
+            program.replace("throw issue", "first.value = 73; throw issue"),
+            program.replace("second.value = 19", "first.value = 19"),
+        )) {
+            source.writeText(invalid)
+            val diagnostic = assertFailsWith<LogicDiagnostic> { checkSource() }
+            assertContains(diagnostic.message.orEmpty(), "could not establish #reads/#modifies")
+            assertContains(diagnostic.message.orEmpty(), "cannot prove the requested read/write permission")
+        }
+        source.writeText(program.replace("repair(second)", "repair(first)"))
+        val wrongReceiver = assertFailsWith<LogicDiagnostic> { checkSource() }
+        assertContains(wrongReceiver.message.orEmpty(), "callee #modifies is not contained")
+    }
+
+    @Test fun keepsWildcardBoundsUnrestrictedAndAnEmptyBoundEmpty() {
+        val source = file("provider/api/Bounds.lym", """
+            package api
+            public fun identity(value: Nat): Nat #total #reads * #modifies * = value
+            public class Cell(var value: Nat)
+            public fun untouched(cell: Cell,value: Nat): Nat #reads {} #modifies {} = value
+        """.trimIndent())
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        checked.program("api.identity")
+        val untouched = checked.selectExport("api.untouched")
+        untouched.owner.replay(untouched.name)
+        val linked = untouched.owner.linkedEffectAccessOf(untouched.name)
+        assertContains(termDependencies(linked.proposition, null), LName("lym.program.semantics.EntryDataBound"))
+        assertContains(termDependencies(linked.proof, null), LName("lym.program.semantics.workerDataAccessWithEntry"))
+        assertEquals(emptySet(), linked.axioms)
+
+        source.writeText("""
+            package api
+            public class Cell(var value: Nat)
+            public fun get(cell: Cell): Nat #reads {} = cell.value
+        """.trimIndent())
+        val rejected = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        }
+        assertContains(rejected.message.orEmpty(), "could not establish #reads/#modifies")
+    }
+
+    @Test fun keepsNestedPermissionsOnTheObjectObservedAtEntry() {
+        val providerRoot = root.resolve("provider")
+        val worker = """
+            package api
+            public class Cell(var value: Nat)
+            public class Head(var next: Cell)
+            private fun keep(value: Nat): Nat #total = value
+            public fun child(head: Head,other: Head): Nat #nothrow
+                #reads {head.next} #modifies {head.next.value} {
+                val saved = head.next
+                val value = keep(9)
+                head.next.value = value
+                return value
+            }
+        """.trimIndent()
+        val source = file("provider/api/Child.lym", worker)
+        val archive = root.resolve("frozen.lymlib")
+        val digest = CompilationSession().use { session ->
+            // Source variants share the checked Prelude. The detached archive consumers below start fresh.
+            val digest = session.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive)
+            fun checkSource() = session.check(listOf(source), listOf(providerRoot))
+            fun replaySource() {
+                val entry = checkSource().selectExport("api.child")
+                entry.owner.replay(entry.name)
+            }
+
+            // A separate physical read does not invalidate the original heap observation.
+            val extraRead = worker.replace("val saved = head.next", "val prior = other.next\n    val saved = head.next")
+            source.writeText(extraRead)
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "cannot prove the requested read/write permission")
+            source.writeText(extraRead.replace("#reads {head.next}", "#reads {other.next, head.next}"))
+            replaySource()
+
+            val writable = worker.replace("#modifies {head.next.value}", "#modifies {head.next, head.next.value}")
+            source.writeText(writable.replace("head.next.value = value", "head.next = saved\n    head.next.value = value"))
+            replaySource()
+
+            val rewritten = writable.replace("#reads {head.next}", "#reads {head.next, other.next}")
+                .replace("head.next.value = value", "head.next = other.next\n    head.next.value = value")
+            source.writeText(rewritten)
+            val wrongReceiver = assertFailsWith<LogicDiagnostic> { checkSource() }
+            assertContains(wrongReceiver.message.orEmpty(), "cannot prove the requested read/write permission")
+
+            source.writeText(rewritten.replace("head.next.value = value", "saved.value = value"))
+            replaySource()
+
+            source.writeText(rewritten.replace(
+                "head.next.value = value",
+                "head.next = saved\n    val restored = head.next\n    restored.value = value",
+            ))
+            replaySource()
+
+            source.writeText(worker.replace("#reads {head.next}", "#reads {}"))
+            val ungrantedRead = assertFailsWith<LogicDiagnostic> { checkSource() }
+            assertContains(ungrantedRead.message.orEmpty(), "cannot prove the requested read/write permission")
+            digest
+        }
+
+        Files.delete(source)
+        val client = file("consumer/use/Entry.lymx", "package use\npublic import api.child")
+        val original = LogicLibraryInput.localSnapshot(archive, digest)
+        val restored = check(client, original)
+        assertEquals(listOf("api"), restored.importedPackages)
+        assertEquals(listOf("use"), restored.rebuiltModules.filterNot { it == "<prelude>" })
+        val entry = restored.selectExport("use.child")
+        entry.owner.replay(entry.name)
+        assertEquals(emptySet(), entry.owner.axiomsOf(entry.name))
+        val linked = entry.owner.linkedEffectAccessOf(entry.name)
+        assertContains(termDependencies(linked.proposition, null), LName("lym.program.semantics.nominalFieldHolds"))
+        assertEquals(emptySet(), linked.axioms)
+
+        val contents = PublishedLogicLibrary.read(original).contents
+        val provider = contents.modules.getValue("api")
+        val child = provider.steps.single { it.candidate.replayName == LName("api.child") }
+        val proofs = assertNotNull(child.effectProofs)
+        assertNotNull(proofs.normalExits)
+        assertNotNull(proofs.dataAccess)
+        fun rejectedArchive(fileName: String, replacement: ModuleReplayStep): String {
+            val steps = provider.steps.map { if (it === child) replacement else it }
+            val altered = LogicLibraryCodec.encode(contents.copy(modules = mapOf("api" to provider.copy(steps = steps))))
+            val wrongArchive = root.resolve(fileName)
+            Files.write(wrongArchive, altered)
+            return assertFailsWith<LogicInputError> {
+                check(client, LogicLibraryInput.localSnapshot(wrongArchive, ArtifactIdentity.content(altered).hex))
+            }.message.orEmpty()
+        }
+        val missing = child.copy(effectProofs = EffectProofs(proofs.normalExits, null, proofs.postconditions))
+        assertContains(rejectedArchive("missing-frozen.lymlib", missing), "has mismatched #reads/#modifies evidence")
+
+        val candidate = assertIs<DeclarationCandidate.EffectProgram>(child.candidate)
+        val access = assertNotNull(candidate.access)
+        val writes = assertNotNull(access.modifies).map { place ->
+            if (place.fields.size > 1) SirAccessPath(1, place.fields) else place
+        }
+        val changed = child.copy(candidate = candidate.copy(access = SirDeclaredAccess(access.reads, writes)))
+        val rejected = rejectedArchive("wrong-frozen.lymlib", changed)
+        assertContains(rejected, "could not establish #reads/#modifies")
+        assertContains(rejected, "type mismatch")
+    }
+
+    @Test fun usesTheCurrentHeapForAPublishedBoundMethod() {
+        val source = file("provider/api/Head.lym", """
+            package api
+            public class Cell(var value: Nat)
+            public class Head(var next: Cell) {
+                public fun put(value: Nat): Nat #reads {this.next} #modifies {this.next.value} {
+                    this.next.value = value
+                    return value
+                }
+            }
+        """.trimIndent())
+        val archive = root.resolve("head.lymlib")
+
+        val caller = """
+            package use
+            import api.Cell
+            import api.Head
+            public fun preserve(head: Head, value: Nat): Nat #reads {head.next} #modifies {head.next.value} {
+                val set = head.put
+                return set(value)
+            }
+            public fun parent(head: Head, other: Cell, value: Nat): Nat
+                #reads {head.next} #modifies {head.next, other.value} {
+                val set = head.put
+                head.next = other
+                return set(value)
+            }
+            public fun relay(head: Head, other: Cell, value: Nat): Nat
+                #reads {head.next} #modifies {head.next, other.value} {
+                val set = head.put
+                return parent(head, other, value)
+            }
+        """.trimIndent()
+        val client = file("consumer/use/Parent.lym", caller)
+        val callerArchive = root.resolve("parent.lymlib")
+        val callerDigest = CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive)
+            Files.delete(source)
+            session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(archive, digest)))
+            val roots = listOf(root.resolve("consumer"))
+            val published = session.writeLocalBuildSnapshot(listOf(client), roots, callerArchive)
+            assertContains(session.checkLibraryFor("api.Head").reusedModules, "api")
+            client.writeText(caller.replace("head.next, other.value", "head.next, head.next.value"))
+            val rejected = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), roots) }
+            assertContains(rejected.message.orEmpty(), "call to 'api.Head.put'")
+            assertContains(rejected.message.orEmpty(), "callee #modifies is not contained")
+            published
+        }
+
+        Files.delete(client)
+        val consumer = file("consumer/verify/Entry.lymx", """
+            package verify
+            public import use.preserve
+            public import use.parent
+            public import use.relay
+        """.trimIndent())
+        val verified = check(consumer, LogicLibraryInput.localSnapshot(callerArchive, callerDigest))
+        for (symbol in listOf("verify.preserve", "verify.parent", "verify.relay")) {
+            val entry = verified.selectExport(symbol)
+            val linked = entry.owner.linkedEffectAccessOf(entry.name)
+            assertEquals(emptySet(), linked.axioms)
+            assertTrue(LName("lym.program.semantics.callable.SelectedWorkerFrom") !in termDependencies(linked.proposition, null))
+            assertContains(termDependencies(linked.proof, null), LName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
+        }
+    }
+
+    @Test fun requiresWritePermissionBeforeAThrowAndInTheHandler() {
+        val source = file("provider/api/Cell.lym", """
+            package api
+            public class Signal(var amount: Nat): RuntimeException("interrupted")
+            public class Cell(var value: Nat, var recovered: Nat) {
+                public fun fail(n: Nat): Nat #reads {} #modifies {this.value} {
+                    this.value = n
+                    throw Signal(n)
+                }
+                public fun repair(n: Nat): Nat #nothrow #reads {} #modifies {this.recovered} {
+                    this.recovered = n
+                    return n
+                }
+            }
+        """.trimIndent())
+        val archive = root.resolve("cell.lymlib")
+        val providerInterface = root.resolve("cell.lymi")
+        val providerRoots = listOf(root.resolve("provider"))
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), providerRoots, archive) }
+        source.writeText(source.readText().replace("public class Signal", "private class Signal"))
+        val interfaceDigest = CompilationSession().use { session ->
+            session.publishInterface(listOf(source), providerRoots, providerInterface).sha256
+        }
+        Files.delete(source)
+
+        val caller = """
+            package use
+            import api.Cell
+            import api.Signal
+            public fun run(cell: Cell,n: Nat): Nat #nothrow
+                #reads {cell.value} #modifies {cell.value, cell.recovered} {
+                val repair = cell.repair
+                return try {
+                    val fail = cell.fail
+                    fail(n)
+                } catch {
+                    case caught: Signal => {
+                        val observed = cell.value
+                        repair(observed)
+                    }
+                    case other: RuntimeException => 0
+                }
+            }
+        """.trimIndent()
+        val client = file("consumer/use/Entry.lym", caller)
+        val input = LogicLibraryInput.localSnapshot(archive, digest)
+        val callerArchive = root.resolve("caught.lymlib")
+        val callerDigest = CompilationSession(listOf(input)).use {
+            it.writeLocalBuildSnapshot(listOf(client), listOf(root.resolve("consumer")), callerArchive)
+        }
+        for ((allowed, method) in listOf("cell.recovered" to "fail", "cell.value" to "repair")) {
+            client.writeText(caller.replace("cell.value, cell.recovered", allowed))
+            val failure = assertFailsWith<LogicDiagnostic> { check(client, input) }
+            assertContains(failure.message.orEmpty(), "call to 'api.Cell.$method'")
+            assertContains(failure.message.orEmpty(), "callee #modifies is not contained")
+        }
+
+        client.writeText(caller.replace("import api.Signal\n", "")
+            .replace("caught: Signal", "caught: RuntimeException").replace("case other: RuntimeException => 0", ""))
+        val answer = root.resolve("caught.lymi")
+        val provider = LogicLibraryInput(providerInterface, interfaceDigest)
+        val published = CompilationSession(listOf(provider)).use { session ->
+            session.publishInterface(listOf(client), listOf(root.resolve("consumer")), answer)
+        }
+        Files.delete(client)
+        val consumer = file("consumer/verify/Entry.lymx", "package verify\npublic import use.run")
+        val restored = check(consumer, LogicLibraryInput.localSnapshot(callerArchive, callerDigest)).selectExport("verify.run")
+        val replay = restored.owner.replayDependencies(restored.name)
+        assertContains(replay.certificates.keys, restored.name.child("\$dataAccess"))
+        assertTrue(replay.axioms.isEmpty())
+        val program = assertNotNull(restored.owner.effectProgramOf(restored.name))
+        val handler = effectTerminators(program.blocks).filterIsInstance<SirEffectTerminator.Handling>().single()
+        val match = assertIs<SirEffectTerminator.MatchException>(handler.handler.blocks.single().end)
+        val read = assertIs<SirEffectTerminator.ReadField>(match.matched.blocks.first().end)
+        assertEquals("value", read.field.spelling)
+        val repair = assertIs<SirEffectTerminator.InvokeBound>(match.matched.blocks[read.next.target].end)
+        assertEquals(LName("api.Cell.repair"), repair.target)
+        // The caught value, its carried locals and the narrowed value are in scope before this read.
+        val readReply = SirValue.Local(match.subject.index + 2 + handler.state?.types.orEmpty().size)
+        assertEquals(listOf(readReply), repair.arguments)
+
+        CompilationSession(listOf(provider, LogicLibraryInput(answer, published.sha256))).use { session ->
+            val selected = session.check(listOf(consumer), listOf(root.resolve("consumer"))).selectExport("verify.run")
+            val signature = assertNotNull(selected.owner.effectInterfaceOf(selected.name))
+            assertTrue(signature.noThrow)
+            val limits = assertNotNull(signature.access)
+            assertEquals(listOf("value"), limits.reads?.map { it.fields.single().spelling })
+            assertEquals(listOf("value", "recovered"), limits.modifies?.map { it.fields.single().spelling })
+            assertNull(selected.owner.effectProgramOf(selected.name))
+        }
+    }
+
+    @Test fun checksTheHandlersQualifierAfterTheProtectedWrite() {
+        val source = """
+            package handlers
+            public class Signal(var amount: Nat): RuntimeException("interrupted")
+            public class Cell(var value: Nat)
+            public class Head(var next: Cell, var backup: Cell) {
+                public fun replaceThenFail(n: Nat): Nat #reads {this.backup} #modifies {this.next} {
+                    this.next = this.backup
+                    throw Signal(n)
+                }
+                public fun write(n: Nat): Nat #reads {this.next} #modifies {this.next.value} {
+                    this.next.value = n
+                    return n
+                }
+                public fun stop(n: Nat): Nat #reads {} #modifies {} { throw Signal(n) }
+                public fun read(): Nat #reads {this.next, this.next.value} #modifies {} { return this.next.value }
+            }
+            public fun run(head: Head, selected: Cell, n: Nat): Nat
+                #reads {head.backup, head.next} #modifies {head.next, selected.value} {
+                val write = head.write
+                return try {
+                    head.replaceThenFail(n)
+                } catch { case caught: Signal => {
+                    head.next = selected
+                    write(n)
+                } }
+            }
+            public fun preserve(head: Head, n: Nat): Nat #reads {head.next, head.next.value} #modifies {} {
+                val read = head.read
+                return try { head.stop(n) } catch { case caught: Signal => read() }
+            }
+        """.trimIndent()
+        val path = file("provider/handlers/Entry.lym", source)
+        val checked = CompilationSession().use { it.check(listOf(path), listOf(root.resolve("provider"))) }
+        val preserved = checked.selectExport("handlers.preserve")
+        assertTrue(preserved.owner.linkedEffectAccessOf(preserved.name).axioms.isEmpty())
+
+        path.writeText(source.replace("selected.value", "head.next.value").replace("head.next = selected\n", "\n"))
+        val failure = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(path), listOf(root.resolve("provider"))) }
+        }
+        assertContains(failure.message.orEmpty(), "call to 'handlers.Head.write'")
+        assertContains(failure.message.orEmpty(), "cannot establish the current value of qualifier 'handlers.Head.next'")
+    }
+
+    @Test fun keepsBothActualCalleeQualifiersAcrossAllocation() {
+        file("provider/api/Update.lym", """
+            package api
+            public class Cell(var value: Nat)
+            public class Head(var next: Cell)
+            public fun update(first: Head,second: Head,value: Nat): Nat #nothrow
+                #reads {first.next, second.next} #modifies {first.next.value, second.next.value} {
+                val a = first.next
+                val b = second.next
+                a.value = value
+                b.value = value
+                return value
+            }
+        """.trimIndent())
+        val program = """
+            package consumer
+            import api.Cell
+            import api.Head
+            import api.update
+            public fun observe(first: Head,second: Head,value: Nat): Nat #nothrow
+                #reads {first.next, second.next} #modifies * {
+                val seenFirst = first.next
+                val seenSecond = second.next
+                val scratch = Cell(value)
+                return update(first,second,value)
+            }
+        """.trimIndent()
+        val source = file("provider/consumer/Observe.lym", program)
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val entry = checkSource().selectExport("consumer.observe")
+        val proof = entry.owner.replayDependencies(entry.name)
+        assertContains(proof.certificates.keys, entry.name.child("\$dataAccess"))
+        assertTrue(proof.axioms.isEmpty())
+
+        source.writeText(program.replace("val seenSecond = second.next", "val seenSecond = first.next"))
+        val failure = assertFailsWith<LogicDiagnostic> { checkSource() }
+        assertContains(failure.message.orEmpty(), "call to 'api.update': cannot establish the current value of qualifier 'api.Head.next'")
+    }
+
+    @Test fun appliesPublishedChildAccessToTheCurrentReceiver() {
+        val source = file("provider/api/Child.lym", """
+            package api
+            public class Cell(var value: Nat)
+            public class Head(var next: Cell)
+            public fun child(head: Head,value: Nat): Nat #nothrow #reads {head.next} #modifies {head.next.value} {
+                head.next.value = value
+                return value
+            }
+        """.trimIndent())
+        val archive = root.resolve("child.lymlib")
+        val providerText = source.readText()
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive) }
+        Files.delete(source)
+
+        val caller = """
+            package use
+            import api.Cell
+            import api.Head
+            import api.child
+            private fun keep(value: Nat): Nat #total = value
+            public fun parent(head: Head,other: Cell): Nat #nothrow #reads {head.next} #modifies {head.next, head.next.value} {
+                val value = keep(9)
+                return child(head,value)
+            }
+            public fun relay(head: Head,other: Cell): Nat #nothrow #reads {head.next} #modifies {head.next, head.next.value} {
+                return parent(head,other)
+            }
+        """.trimIndent()
+        val client = file("consumer/use/Parent.lym", caller)
+        val input = LogicLibraryInput.localSnapshot(archive, digest)
+        val callerArchive = root.resolve("parent.lymlib")
+        val callerDigest = CompilationSession(listOf(input)).use {
+            it.writeLocalBuildSnapshot(listOf(client), listOf(root.resolve("consumer")), callerArchive)
+        }
+
+        client.writeText(caller.replace("return child(head,value)", "head.next = other\n    return child(head,value)"))
+        val rejected = assertFailsWith<LogicDiagnostic> { check(client, input) }
+        assertContains(rejected.message.orEmpty(), "call to 'api.child'")
+        assertContains(rejected.message.orEmpty(), "#modifies")
+
+        Files.delete(client)
+        val consumer = file("consumer/verify/Entry.lymx", "package verify\npublic import use.parent\npublic import use.relay")
+        val published = LogicLibraryInput.localSnapshot(callerArchive, callerDigest)
+        val verified = check(consumer, published)
+        val entry = verified.selectExport("verify.parent")
+        entry.owner.replay(entry.name)
+        assertEquals(emptySet(), entry.owner.axiomsOf(entry.name))
+        val linked = entry.owner.linkedEffectAccessOf(entry.name)
+        assertEquals(emptySet(), linked.axioms)
+        val premises = termDependencies(linked.proposition, null)
+        assertTrue(LName("lym.program.semantics.nominalFieldHolds") in premises)
+        assertTrue(LName("lym.program.semantics.callable.SelectedWorkerFrom") !in premises)
+        val normal = entry.owner.linkedEffectNormalExitsOf(entry.name)
+        assertEquals(emptySet(), normal.axioms)
+        val normalClaim = termDependencies(normal.proposition, null)
+        assertTrue(LName("lym.program.semantics.EntryNormalExits") in normalClaim)
+        assertTrue(LName("lym.program.semantics.callable.SelectedWorkerFrom") !in normalClaim)
+        val relay = verified.selectExport("verify.relay")
+        relay.owner.replay(relay.name)
+        val nestedAccess = relay.owner.linkedEffectAccessOf(relay.name)
+        val nestedProofs = termDependencies(nestedAccess.proof, null)
+        assertTrue(LName("use.parent.\$dataAccess") in nestedProofs)
+        assertTrue(LName("api.child.\$dataAccess") in nestedProofs)
+
+        val contents = PublishedLogicLibrary.read(published).contents
+        val parent = contents.modules.getValue("use")
+        source.writeText(providerText.replace("head.next.value = value", "val seen = head.next\n    head.next.value = value"))
+        val revisedDigest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive) }
+        Files.delete(source)
+        val revisedPublication = PublishedLogicLibrary.read(LogicLibraryInput.localSnapshot(archive, revisedDigest)).contents
+        val revisedProvider = revisedPublication.modules.getValue("api")
+        val revised = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("api" to revisedProvider)))
+        val revisedArchive = root.resolve("revised-provider.lymlib")
+        Files.write(revisedArchive, revised)
+        val updated = LogicLibraryInput.localSnapshot(revisedArchive, ArtifactIdentity.content(revised).hex)
+        val rebound = check(consumer, updated).selectExport("verify.relay")
+        rebound.owner.replay(rebound.name)
+        assertEquals(emptySet(), rebound.owner.linkedEffectAccessOf(rebound.name).axioms)
+
+        val altered = parent.steps.map { step ->
+            if (step.candidate.replayName != LName("use.parent")) step else {
+                val work = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+                val bounds = assertNotNull(work.access)
+                val otherRange = assertNotNull(bounds.modifies).filter { it.fields.size == 1 }
+                step.copy(candidate = work.copy(access = SirDeclaredAccess(bounds.reads, otherRange)))
+            }
+        }
+        val changed = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("use" to parent.copy(steps = altered))))
+        Files.write(callerArchive, changed)
+        val malformed = LogicLibraryInput.localSnapshot(callerArchive, ArtifactIdentity.content(changed).hex)
+        val failedReplay = assertFailsWith<LogicInputError> { check(consumer, malformed) }
+        assertContains(failedReplay.message.orEmpty(), "could not establish #reads/#modifies")
+        assertContains(failedReplay.message.orEmpty(), "type mismatch")
+    }
+
+    @Test fun replaysFrozenAccessThroughMeasuredLoopsAndRejectsAnIntermediateRewire() {
+        val providerRoot = root.resolve("provider")
+        val provider = file("provider/api/Cell.lym", """
+            package api
+            public class Cell(var value: Nat)
+            public fun put(cell: Cell,value: Nat): Nat #reads {} #modifies {cell.value} {
+                cell.value = value
+                return value
+            }
+            public fun peek(cell: Cell): Nat #reads {cell.value} #modifies {} = cell.value
+        """.trimIndent())
+        val providerArchive = root.resolve("cells.lymlib")
+        val providerDigest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), providerArchive) }
+        val imported = LogicLibraryInput.localSnapshot(providerArchive, providerDigest)
+        Files.delete(provider)
+
+        val clientRoot = root.resolve("consumer")
+        val clientText = """
+            package use
+            import api.Cell
+            import api.put
+            import api.peek
+            import lym.math.nat.compare.natPredecessor
+            import lym.math.nat.order.*
+
+            public class Head(var next: Cell)
+            private fun prior(value: Nat): Nat #total = natPredecessor(value)
+
+            public fun linked(head: Head,alternate: Cell,rounds: Nat): Nat
+                #reads {head.next,head.next.value} #modifies {head.next,head.next.value} {
+                val saved = head.next
+                var remaining = rounds
+                var next = prior(remaining)
+                while (natLe(Nat.Succ(next),remaining)) #decreases { remaining } {
+                    val spare = Cell(99)
+                    val observed = put(saved,remaining)
+                    remaining = next
+                    next = prior(remaining)
+                }
+                return saved.value
+            }
+
+            public fun reread(head: Head,rounds: Nat): Nat #reads {head.next,head.next.value} #modifies {} {
+                var remaining = rounds
+                var next = prior(remaining)
+                while (natLe(Nat.Succ(next),remaining)) #decreases { remaining } {
+                    val first = head.next
+                    val observed = peek(first)
+                    val current = head.next
+                    val checked = peek(current)
+                    remaining = next
+                    next = prior(remaining)
+                }
+                return head.next.value
+            }
+
+            public fun portable(cell: Cell,rounds: Nat): Nat #reads {cell.value} #modifies {cell.value} {
+                val spare = Cell(99)
+                var remaining = rounds
+                var next = prior(remaining)
+                while (natLe(Nat.Succ(next),remaining)) #decreases { remaining } {
+                    cell.value = remaining
+                    remaining = next
+                    next = prior(remaining)
+                }
+                return cell.value
+            }
+        """.trimIndent()
+        val client = file("consumer/use/Loop.lym", clientText)
+        val clientArchive = root.resolve("loops.lymlib")
+        val digest = CompilationSession(listOf(imported)).use { it.writeLocalBuildSnapshot(listOf(client), listOf(clientRoot), clientArchive) }
+        val published = LogicLibraryInput.localSnapshot(clientArchive, digest)
+        val steps = PublishedLogicLibrary.read(published).contents.modules.getValue("use").steps
+        for ((name, law) in listOf("linked" to "measuredComputationLinkedAccess", "portable" to "measuredComputationAccess")) {
+            val step = steps.single { it.candidate.replayName == LName("use.$name") }
+            val access = assertNotNull(assertNotNull(step.effectProofs).dataAccess)
+            val references = termDependencies(access, null)
+            assertContains(references, LName("lym.program.loop.$law"))
+            assertContains(references, LName("lym.program.semantics.atomicReplyForget"))
+        }
+
+        val reread = steps.single { it.candidate.replayName == LName("use.reread") }
+        val framedAccess = assertNotNull(assertNotNull(reread.effectProofs).dataAccess)
+        val references = termDependencies(framedAccess, null)
+        assertContains(references, LName("lym.program.loop.measuredComputationLinkedAccessFramed"))
+        assertContains(references, LName("lym.program.semantics.callable.linkedWorkerBindAccessWithPost"))
+
+        client.writeText(clientText.replace("val observed = put(saved,remaining)", """
+            head.next = alternate
+            val selected = head.next
+            val observed = put(selected,remaining)
+            head.next = saved
+        """.trimIndent().prependIndent("        ").trimStart()))
+        val rejected = assertFailsWith<LogicDiagnostic> { check(client, imported) }
+        assertContains(rejected.message.orEmpty(), "call to 'api.put'")
+        assertContains(rejected.message.orEmpty(), "#modifies")
+
+        Files.delete(client)
+        val consumer = file("consumer/verify/Loops.lymx", "package verify\npublic import use.linked\npublic import use.portable\npublic import use.reread")
+        val restored = check(consumer, published)
+        val linked = restored.selectExport("verify.linked")
+        linked.owner.replay(linked.name)
+        assertEquals(emptySet(), linked.owner.linkedEffectAccessOf(linked.name).axioms)
+        val framed = restored.selectExport("verify.reread")
+        framed.owner.replay(framed.name)
+        assertEquals(emptySet(), framed.owner.linkedEffectAccessOf(framed.name).axioms)
+        val portable = restored.selectExport("verify.portable")
+        portable.owner.replay(portable.name)
+        assertEquals(emptySet(), portable.owner.axiomsOf(portable.name))
+    }
+
+    @Test fun resolvesEachInstalledNameInTheActualDispatchImage() {
+        val workers = file("provider/workers/Ops.lym", """
+            package workers
+            public fun first(value: Nat): Nat #nothrow #reads {} #modifies {} = value
+            public fun second(value: Nat): Nat #nothrow #reads {} #modifies {} = 43
+        """.trimIndent())
+        val source = file("provider/api/Entry.lym", """
+            package api
+            import workers.first
+            import workers.second
+            public fun entry(value: Nat): Nat #nothrow #reads {} #modifies {} {
+                val reply = first(value)
+                return second(reply)
+            }
+        """.trimIndent())
+        val compiled = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val entry = compiled.selectExport("api.entry")
+        val linked = entry.owner.linkedEffectAccessOf(entry.name)
+        assertEquals(emptySet(), linked.axioms)
+        val normal = entry.owner.linkedEffectNormalExitsOf(entry.name)
+        assertEquals(emptySet(), normal.axioms)
+        assertTrue(LName("lym.program.linking.entryNormalInstallLinkedName") in termDependencies(normal.proof, null))
+        val proofs = termDependencies(linked.proof, null)
+        assertTrue(LName("lym.program.linking.entryDataInstallLinkedName") in proofs)
+        assertTrue(LName("lym.program.semantics.callable.selectedWorkerAfterGrowth") in proofs)
+
+        workers.writeText(workers.readText().replace("second(value: Nat): Nat #nothrow", "second(value: Nat): Nat"))
+        val rejected = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        }
+        assertContains(rejected.message.orEmpty(), "call to 'workers.second' needs a checked #nothrow proof")
+    }
+
+    private fun check(client: Path, input: LogicLibraryInput) = CompilationSession(listOf(input)).use {
+        it.check(listOf(client), listOf(root.resolve("consumer")))
+    }
+
+    private fun file(path: String, text: String): Path = root.resolve(path).also {
+        it.parent.createDirectories()
+        it.writeText(text)
+    }
+
+    private val worker = """
+        package api
+        public class Cell(var value: Nat,var spare: Nat)
+        public class Failure(): Exception("caught")
+
+        public fun recover(cell: Cell,alternate: Cell,issue: Failure,fail: Bool): Nat #nothrow
+            #reads {cell.value} #modifies {cell.value} {
+            val observed = try {
+                if (fail) {
+                    cell.value = 37
+                    throw issue
+                }
+                cell.value = 73
+                cell.value
+            } catch { case caught: Failure => cell.value }
+            return observed
+        }
+    """.trimIndent()
+}

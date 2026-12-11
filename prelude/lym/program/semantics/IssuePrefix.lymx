@@ -1,0 +1,35 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+
+universe h
+
+// A source prefix records the ordinary bind tree leading to its local result.
+// The continuation is plugged at the leaf; no reassociation or extra done is needed.
+public inductive class IssuePrefix<E: Type,F: Type h>: Type (h + 1) {
+    case receive(value: F): IssuePrefix<E,F>
+    case bind<X: Type h>(first: Computation<Unit,E,X>,next: X -> IssuePrefix<E,F>): IssuePrefix<E,F>
+}
+
+public ghost fun <E: Type,F: Type h,R: Type h> resumeIssuePrefix(prefix: IssuePrefix<E,F>,done: F -> Computation<Unit,E,R>):
+    Computation<Unit,E,R> #transparent =
+    IssuePrefix.rec.{h,(h + 1) + 1}(E,F,{ _: IssuePrefix<E,F> -> Computation<Unit,E,R> },
+        done,{ X,p,next,rest -> Computation.bind<Unit,E,X,R>(p,rest) },prefix)
+
+public ghost fun <E: Type,F: Type h,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>
+    atIssueReply(prefix: IssuePrefix<E,F>,post: F -> St -> Prop): St -> Prop #transparent =
+    IssuePrefix.rec.{h,(h + 1) + 1}(E,F,{ _: IssuePrefix<E,F> -> St -> Prop },post,
+        { X,p,next,rest -> { before: St -> (x: X) -> (at: St) -> Returns<Unit,K,spec,E,St,m,X,p,before,x,at> -> rest(x)(at) } },prefix)
+
+public ghost fun <E: Type,F: Type h> singleIssue(first: Computation<Unit,E,F>): IssuePrefix<E,F> #transparent =
+    IssuePrefix.bind.{h}<E,F,F>(first,{ f: F -> IssuePrefix.receive.{h}<E,F>(f) })
+
+public type IssuePrefixObservation(E: Type,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,
+    action: F -> (x: A) -> Computation<Unit,E,B(x)>,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,prefix: IssuePrefix<E,F>) =
+    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> (post: F -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    ((f: F) -> (at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
+        CallbackEntry<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),A,B,action(f),P,at> ->
+        RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),before.table,at.table> -> post(f,at)) ->
+    atIssueReply<E,F,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed)>(prefix,post)(before)

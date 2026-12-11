@@ -1,0 +1,13 @@
+package lowersample
+
+import hybridexample.Word
+import hybridexample.copies
+import lym.core.*
+
+public fun runGenerator(): Pair<Nat,Nat> #nothrow {
+    val g = Generator(0, { k: Nat -> copies(k,0) }, 17)
+    val initial: Word<1> = g.slot(1)
+    g.slot = makeGenerator(g)
+    val result: Word<4> = g.slot(4)
+    return Pair(g.count,g.spare)
+}

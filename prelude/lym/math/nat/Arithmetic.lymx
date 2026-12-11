@@ -1,0 +1,192 @@
+package lym.math.nat
+
+import lym.logic.leftCommOfAssocComm
+import lym.math.nat.compare.natSuccInjective
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public operator("+", infixl) fun plus(left: Nat, right: Nat): Nat #transparent = when (left) {
+    case Zero => right
+    case Succ(previous) => Succ(plus(previous, right))
+}
+
+public operator("*", infixl) fun times(left: Nat, right: Nat): Nat #transparent = when (left) {
+    case Zero => Zero
+    case Succ(previous) => plus(right, times(previous, right))
+}
+
+public operator("-", infixl) fun minus(left: Nat, right: Nat): Nat #transparent = when (right) {
+    case Zero => left
+    case Succ(previousRight) => when (left) {
+        case Zero => Zero
+        case Succ(previousLeft) => minus(previousLeft, previousRight)
+    }
+}
+
+public theorem natMinusSelf(value: Nat): minus(value, value) == Zero by proof {
+    @induct(value) {
+        case Zero => @exact(refl)
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+
+public theorem plusZeroLeft(value: Nat): plus(Zero, value) == value by proof {
+    @exact(refl)
+}
+
+public theorem plusSuccLeft(left: Nat, right: Nat): plus(Succ(left), right) == Succ(plus(left, right)) by proof {
+    @exact(refl)
+}
+
+public theorem plusZeroRight(value: Nat): plus(value, Zero) == value by proof {
+    @induct(value) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem plusSuccRight(left: Nat, right: Nat): plus(left, Succ(right)) == Succ(plus(left, right)) by proof {
+    @induct(left) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem plusComm(left: Nat, right: Nat): plus(left, right) == plus(right, left) by proof {
+    @induct(left) {
+        case Zero => {
+            @rewrite(plusZeroRight)
+            @exact(refl)
+        }
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @rewrite(plusSuccRight)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem plusAssoc(a: Nat, b: Nat, c: Nat): plus(plus(a, b), c) == plus(a, plus(b, c)) by proof {
+    @induct(a) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem plusCommMiddle(a: Nat, b: Nat, c: Nat): plus(a, plus(b, c)) == plus(b, plus(a, c)) by proof {
+    @exact(leftCommOfAssocComm(plus, plusAssoc, plusComm, a, b, c))
+}
+
+public theorem plusCancelPrefix(prefix: Nat):
+    (left: Nat) -> (right: Nat) -> plus(prefix, left) == plus(prefix, right) -> left == right by proof {
+    @induct(prefix) {
+        case Zero => { @intro(left) @intro(right) @intro(same) @exact(same) }
+        case Succ(previous) with ih => {
+            @intro(left) @intro(right) @intro(same)
+            @exact(ih(left, right, natSuccInjective(plus(previous, left), plus(previous, right), same)))
+        }
+    }
+}
+
+public theorem timesZeroLeft(value: Nat): times(Zero, value) == Zero by proof {
+    @exact(refl)
+}
+
+public theorem timesSuccLeft(left: Nat, right: Nat): times(Succ(left), right) == plus(right, times(left, right)) by proof {
+    @exact(refl)
+}
+
+public theorem timesZeroRight(value: Nat): times(value, Zero) == Zero by proof {
+    @induct(value) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem timesSuccRight(left: Nat, right: Nat): times(left, Succ(right)) == plus(left, times(left, right)) by proof {
+    @induct(left) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @rewrite(plusCommMiddle)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem timesSuccSuccSpec(left: Nat, right: Nat):
+    times(Succ(left), Succ(right)) == Succ(plus(right, times(left, Succ(right))))
+by proof {
+    @exact(refl)
+}
+
+public theorem timesComm(left: Nat, right: Nat): times(left, right) == times(right, left) by proof {
+    @induct(left) {
+        case Zero => {
+            @rewrite(timesZeroRight)
+            @exact(refl)
+        }
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @rewrite(timesSuccRight)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem timesPlusRight(divisor: Nat, left: Nat):
+    (right: Nat) -> times(divisor, plus(left, right)) == plus(times(divisor, left), times(divisor, right)) by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @rewrite(timesZeroRight(divisor)) @exact(refl) }
+        case Succ(previous) with ih => {
+            @intro(right)
+            @rewrite(timesSuccRight(divisor, plus(previous, right)))
+            @rewrite(ih(right))
+            @rewrite(timesSuccRight(divisor, previous))
+            @rewrite(plusAssoc(divisor, times(divisor, previous), times(divisor, right)))
+            @exact(refl)
+        }
+    }
+}
+
+public theorem timesPlusLeft(left: Nat, right: Nat, factor: Nat):
+    times(plus(left, right), factor) == plus(times(left, factor), times(right, factor)) by proof {
+    @rewrite(timesComm(plus(left, right), factor))
+    @rewrite(timesPlusRight(factor, left, right))
+    @rewrite(timesComm(factor, left))
+    @rewrite(timesComm(factor, right))
+    @exact(refl)
+}
+
+public theorem timesAssoc(first: Nat, second: Nat, third: Nat):
+    times(times(first, second), third) == times(first, times(second, third)) by proof {
+    @induct(first) {
+        case Zero => @exact(refl)
+        case Succ(previous) with ih => {
+            @rewrite(timesSuccLeft(previous, second))
+            @rewrite(timesPlusLeft(second, times(previous, second), third))
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public fun natMinimum(left: Nat, right: Nat): Nat #transparent = when (left) {
+    case Zero => Zero
+    case Succ(previousLeft) => when (right) {
+        case Zero => Zero
+        case Succ(previousRight) => Succ(natMinimum(previousLeft, previousRight))
+    }
+}

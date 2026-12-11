@@ -1,0 +1,239 @@
+package lym.program.semantics
+
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.Location
+import lym.program.heap.StoreLens
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectBody
+import lym.program.heap.objectFieldKey
+import lym.program.heap.nearestClassView
+import lym.program.heap.sourceClassView
+import lym.program.heap.registeredObjectFieldLens
+import lym.program.heap.registeredFieldLensUnique
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+import lym.program.places.Projection
+import lym.program.places.rawProjection
+import lym.program.computation.ClosureBatch
+import lym.program.computation.RawProjection
+import lym.program.computation.HeapOp
+import lym.program.identity.*
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.heap.storeLocationUnique
+import lym.collections.optionSomeInjective
+
+universe u, v
+
+public theorem positionUnique<S: Type,A: Type u,w: RefWorld.{0,u}<S>,r: Ref<S,A>>(
+    first: RefAt<S,A,w,r>,second: RefAt<S,A,w,r>): first == second by proof {
+    @destruct(first, RefAt(left))
+    @destruct(second, RefAt(right))
+    @exact(congrArg({ loc -> RefAt<S,A,w,r>(loc) },left,right,storeLocationUnique<Type u,w.entries,r.id,A>(left,right)))
+}
+
+private type NominalFieldAgreement(S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey,
+    first: NominalFieldAt<S,b,receiver,view,key>,second: NominalFieldAt<S,b,receiver,view,key>) =
+    And<readNominalField(first) == readNominalField(second),
+        (v: objectBody(view)) -> putNominalField(first,v) == putNominalField(second,v)>
+
+// Align descriptor indices before comparing their typed positions and lenses.
+private theorem compareNominalFields<S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey,
+    left: ObjectDescription.{u,u},right: ObjectDescription.{u,u}>(same: left == right):
+    (ld: allocationDescription(b.origins,receiver) == Option.some<ObjectDescription.{u,u}>(left)) ->
+    (lp: RefAt<S,ObjectValue<left>,b.world,Ref<S,ObjectValue<left>>(receiver)>) ->
+    (lf: RegisteredObjectField<left,view>) ->
+    (ln: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)) ->
+    (rd: allocationDescription(b.origins,receiver) == Option.some<ObjectDescription.{u,u}>(right)) ->
+    (rp: RefAt<S,ObjectValue<right>,b.world,Ref<S,ObjectValue<right>>(receiver)>) ->
+    (rf: RegisteredObjectField<right,view>) ->
+    (rn: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)) ->
+        NominalFieldAgreement<S,b,receiver,view,key>(NominalFieldAt<S,b,receiver,view,key>(left,ld,lp,lf,ln),
+            NominalFieldAt<S,b,receiver,view,key>(right,rd,rp,rf,rn)) by proof {
+    when (same) {
+        case Eq.refl(actual) => {
+            @intro(ld) @intro(lp) @intro(lf) @intro(ln)
+            @intro(rd) @intro(rp) @intro(rf) @intro(rn)
+            @exact({
+                val part = objectBody(view)
+                val ref = Ref<S,ObjectValue<actual>>(receiver)
+                val Position = RefAt<S,ObjectValue<actual>,b.world,ref>
+                val Lens = StoreLens<objectBody(actual),part>
+                val l = registeredObjectFieldLens(lf)
+                val r = registeredObjectFieldLens(rf)
+                val positions = positionUnique(lp,rp)
+                val lenses = registeredFieldLensUnique(lf,rf)
+                val read = { pos: Position,lens: Lens -> lens.read(readRef(pos,b.cells).body) }
+                val put = { v: part,pos: Position,lens: Lens -> putCell<S,ObjectValue<actual>,b,ref>(pos,
+                    ObjectValue<actual>(lens.write(readRef(pos,b.cells).body,v))) }
+                val reads = congrArg.{(u + 1) + 1,imax(u + 1,u + 1)}(read,lp,rp,positions)
+                And(congr.{u + 1,u + 1}(read(lp),read(rp),l,r,reads,lenses),{ v: part ->
+                    congr.{u + 1,(u + 1) + 1}(put(v,lp),put(v,rp),l,r,
+                        congrArg.{(u + 1) + 1,imax(u + 1,(u + 1) + 1)}(put(v),lp,rp,positions),lenses) })
+            })
+        }
+    }
+}
+
+private theorem nominalFieldsAgree<S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>(
+    first: NominalFieldAt<S,b,receiver,view,key>,second: NominalFieldAt<S,b,receiver,view,key>):
+    NominalFieldAgreement<S,b,receiver,view,key>(first,second) by proof {
+    @destruct(first,NominalFieldAt(left,ld,lp,lf,ln))
+    @destruct(second,NominalFieldAt(right,rd,rp,rf,rn))
+    @exact(compareNominalFields<S,b,receiver,view,key,left,right>(nominalDescriptionUnique(b.origins,receiver,left,right,ld,rd))(
+        ld,lp,lf,ln,rd,rp,rf,rn))
+}
+
+private ghost fun <S: Type,X: Type u> atomicResult(op: HeapOp<S,X>,h: Heap.{u}<S>,reply: X,after: Heap.{u}<S>): Prop #transparent =
+    when (op) {
+        case HeapOp.installGroup(group) => False
+        case HeapOp.create(Env,A,B,site,env) => False
+        case HeapOp.read(T,r) => (at: RefAt<S,T,h.world,r>) -> And<reply == readRef(at,h.cells), after == h>
+        case HeapOp.write(T,r,value) => (at: RefAt<S,T,h.world,r>) -> And<Eq.{u + 1}<Unit,reply,Unit.unit>,after == putCell<S,T,h,r>(at,value)>
+        case HeapOp.inspect(W,P,r,path) => (at: RefAt<S,W,h.world,r>) -> And<reply == path.read(readRef(at,h.cells)),after == h>
+        case HeapOp.update(W,P,r,path,v) => (at: RefAt<S,W,h.world,r>) -> And<Eq.{u + 1}<Unit,reply,Unit.unit>,after == putCell<S,W,h,r>(at,path.write(readRef(at,h.cells),v))>
+        case HeapOp.readField(P,receiver,key) => (at: NominalFieldAt<S,h,receiver,nominalFieldView<P>(key),key>) ->
+            And<reply == readNominalField(at),after == h>
+        case HeapOp.writeField(P,receiver,key,v) => (at: NominalFieldAt<S,h,receiver,nominalFieldView<P>(key),key>) ->
+            And<Eq.{u + 1}<Unit,reply,Unit.unit>,after == putNominalField(at,v)>
+        case HeapOp.view(To,source,r,sourceName,target) =>
+            (ev: objectClassViewEvidence<To>(allocatedClassView(h.origins,r.id,target))) ->
+                And<reply == recoverObjectClassView<To>(allocatedClassView(h.origins,r.id,target))(ev),after == h>
+        case HeapOp.selectVirtual(Handle,receiver,key) => (at: VirtualSlotAt<S,Handle,h,receiver,key>) ->
+            And<reply == at.reply,after == h>
+        case HeapOp.allocate(T,origin,value) => And<Eq.{u + 1}<Ref<S,T>,reply,newestRef<S,T>(h.world)>,after == allocateCellWithOrigin(h,origin,value)>
+    }
+
+private theorem describesAtomic<S: Type,X: Type u,op: HeapOp<S,X>,h: Heap.{u}<S>,reply: X,after: Heap.{u}<S>>(
+    step: HeapStep<S,X,op,h,reply,after>): atomicResult(op,h,reply,after) by proof {
+    when (step) {
+        case HeapStep.read(T,before,r,actual) => {
+            @intro(at)
+            @exact(And<readRef(actual,before.cells) == readRef(at,before.cells),before == before>(
+                congrArg({ p: RefAt<S,T,before.world,r> -> readRef(p,before.cells) },actual,at,positionUnique(actual,at)),eqRefl(before)))
+        }
+        case HeapStep.write(T,before,r,actual,value) => {
+            @intro(at)
+            @exact(And<Eq.{u + 1}<Unit,Unit.unit,Unit.unit>,putCell<S,T,before,r>(actual,value) == putCell<S,T,before,r>(at,value)>(Eq.refl.{u + 1}<Unit>(Unit.unit),
+                congrArg({ p: RefAt<S,T,before.world,r> -> putCell<S,T,before,r>(p,value) },actual,at,positionUnique(actual,at))))
+        }
+        case HeapStep.inspect(W,P,b,r,path,actual) => {
+            @intro(at)
+            @exact(And<readPart<S,W,P,b,r>(path,actual) == readPart<S,W,P,b,r>(path,at),b == b>(
+                congrArg({ p: RefAt<S,W,b.world,r> -> readPart<S,W,P,b,r>(path,p) },
+                    actual,at,positionUnique(actual,at)),eqRefl(b)))
+        }
+        case HeapStep.update(W,P,b,r,path,actual,v) => {
+            @intro(at)
+            @exact(And<Eq.{u + 1}<Unit,Unit.unit,Unit.unit>,putPart<S,W,P,b,r>(path,actual,v) == putPart<S,W,P,b,r>(path,at,v)>(
+                Eq.refl.{u + 1}<Unit>(Unit.unit),congrArg({ p: RefAt<S,W,b.world,r> -> putPart<S,W,P,b,r>(path,p,v) },
+                    actual,at,positionUnique(actual,at))))
+        }
+        case HeapStep.readField(P,b,receiver,key,actual) => {
+            @intro(at)
+            @exact(And(nominalFieldsAgree(actual,at).left,eqRefl(b)))
+        }
+        case HeapStep.writeField(P,b,receiver,key,actual,v) => {
+            @intro(at)
+            @exact(And(Eq.refl.{u + 1}<Unit>(Unit.unit),nominalFieldsAgree(actual,at).right(v)))
+        }
+        case HeapStep.view(To,before,source,r,sourceName,target,declared,present,actual) => {
+            @intro(other)
+            @exact(And<recoverObjectClassView<To>(allocatedClassView(before.origins,r.id,target))(actual) == recoverObjectClassView<To>(allocatedClassView(before.origins,r.id,target))(other),before == before>(
+                eqRefl(recoverObjectClassView<To>(allocatedClassView(before.origins,r.id,target))(actual)),eqRefl(before)))
+        }
+        case HeapStep.selectVirtual(Handle,before,receiver,key,actual) => {
+            @intro(other)
+            @exact({
+                val left = Option.some<Handle>(actual.reply)
+                val right = Option.some<Handle>(other.reply)
+                val observed = recoverObjectClassView<Handle>(allocatedVirtualSlot(before.origins,receiver,key))(actual.typed)
+                val same = eqTrans(left,observed,right,eqSym(observed,left,actual.present),other.present)
+                And(optionSomeInjective(actual.reply,other.reply,same),eqRefl(before))
+            })
+        }
+        case HeapStep.allocate(T,before,origin,value) => {
+            @exact(And<Eq.{u + 1}<Ref<S,T>,newestRef<S,T>(before.world),newestRef<S,T>(before.world)>, allocateCellWithOrigin(before,origin,value) == allocateCellWithOrigin(before,origin,value)>(
+                Eq.refl.{u + 1}<Ref<S,T>>(newestRef<S,T>(before.world)),eqRefl(allocateCellWithOrigin(before,origin,value))))
+        }
+    }
+}
+
+public theorem projectedReadResult<S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>>(
+    path: Projection<W,P>,reply: P,after: Heap.{u}<S>,
+    step: HeapStep<S,P,HeapOp.inspect<S,W,P>(r,rawProjection(path)),b,reply,after>,at: RefAt<S,W,b.world,r>):
+    And<reply == readPart<S,W,P,b,r>(path,at),after == b> by proof {
+    @exact(describesAtomic<S,P,HeapOp.inspect<S,W,P>(r,rawProjection(path)),b,reply,after>(step)(at))
+}
+
+// Fixed-table heap transitions only read, write or allocate cells. A factory
+// must execute on a machine whose state actually contains the growing registry.
+public theorem fixedHeapRejectsCreate<S: Type,Env: Type u,A: Type u,B: A -> Type u>(
+    site: Nat,env: Env,before: Heap.{u}<S>,reply: Fn<S,A,B>,after: Heap.{u}<S>,
+    step: HeapStep.{u}<S,Fn.{0,u,u}<S,A,B>,HeapOp.create.{u}<S,Env,A,B>(site,env),before,reply,after>): False by proof {
+    @exact(describesAtomic.{u}<S,Fn.{0,u,u}<S,A,B>,HeapOp.create.{u}<S,Env,A,B>(site,env),before,reply,after>(step))
+}
+
+private theorem flip<A: Type u,B: Type v>(x: A,y: A,h: B,g: B,back: And<y == x,g == h>):
+    And<x == y,h == g> by proof {
+    @exact(And<x == y,h == g>(eqSym(y,x,back.left),eqSym(g,h,back.right)))
+}
+
+// For one request and initial store both the typed answer and the entire post-store are unique.
+public theorem heapStepUnique<S: Type,X: Type u,op: HeapOp<S,X>,h: Heap.{u}<S>,x: X,g: Heap.{u}<S>>(
+    first: HeapStep<S,X,op,h,x,g>): (y: X) -> (k: Heap.{u}<S>) -> HeapStep<S,X,op,h,y,k> -> And<x == y,g == k> by proof {
+    when (first) {
+        case HeapStep.read(T,before,r,actual) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<T,Heap.{u}<S>>(readRef(actual,before.cells),y,before,k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.write(T,before,r,actual,value) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<Unit,Heap.{u}<S>>(Unit.unit,y,putCell<S,T,before,r>(actual,value),k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.inspect(W,P,b,r,path,actual) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<P,Heap.{u}<S>>(readPart<S,W,P,b,r>(path,actual),y,b,k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.update(W,P,b,r,path,actual,v) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<Unit,Heap.{u}<S>>(Unit.unit,y,putPart<S,W,P,b,r>(path,actual,v),k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.readField(P,b,receiver,key,actual) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<P,Heap.{u}<S>>(readNominalField(actual),y,b,k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.writeField(P,b,receiver,key,actual,v) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<Unit,Heap.{u}<S>>(Unit.unit,y,putNominalField(actual,v),k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.view(To,before,source,r,sourceName,target,declared,present,actual) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<Option<To>,Heap.{u}<S>>(recoverObjectClassView<To>(allocatedClassView(before.origins,r.id,target))(actual),y,before,k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.selectVirtual(Handle,before,receiver,key,actual) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<Handle,Heap.{u}<S>>(actual.reply,y,before,k,describesAtomic(second)(actual)))
+        }
+        case HeapStep.allocate(T,before,origin,value) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(flip.{u,u + 1}<Ref<S,T>,Heap.{u}<S>>(newestRef<S,T>(before.world),y,allocateCellWithOrigin(before,origin,value),k,describesAtomic(second)))
+        }
+    }
+}
+
+public theorem sameVirtualSlotReply<S: Type,Handle: Type u>(heap: Heap.{u}<S>,id: Nat,key: String,actual: Handle,expected: Handle,
+    returned: VirtualSlotReply.{u}<S,Handle,heap,id,key,actual>,
+    declared: VirtualSlotReply.{u}<S,Handle,heap,id,key,expected>): actual == expected by proof {
+    @destruct(returned,Exists(first,actualReply)) @destruct(declared,Exists(second,expectedReply))
+    @rewriteBack(actualReply) @rewriteBack(expectedReply)
+    @exact(heapStepUnique.{u}<S,Handle,HeapOp.selectVirtual.{u}<S,Handle>(id,key),heap,first.reply,heap>(
+        HeapStep.selectVirtual.{u}<S,Handle>(heap,id,key,first))(
+            second.reply,heap,HeapStep.selectVirtual.{u}<S,Handle>(heap,id,key,second)).left)
+}

@@ -1,0 +1,13 @@
+package factoryrollback
+
+import factoryexample.*
+import hybridexample.Word
+import hybridexample.copies
+import lym.core.Nat
+
+// Even with the correct dependent result, the handler cannot discard the
+// registrations and writes that happened before the exception.
+private theorem rolledBack(n: Nat,c: Nat,s: Nat,digit: Nat):
+    Result<Word<n>,enterRelay(oldRelay(),Request(true,n,digit)),initial(c,s),copies(n,digit),initial(c,s)> by proof {
+    @exact(factoryHandlerReenters(n,c,s,digit))
+}

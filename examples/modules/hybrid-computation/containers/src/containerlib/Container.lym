@@ -1,0 +1,35 @@
+package containerlib
+
+import lym.core.*
+import lym.collections.array.*
+
+public class Box<A: Type>(var value: A)
+
+public fun <A: Type> put(box: Box<A>, next: A): Unit #nothrow #terminating
+    #reads {} #modifies { box.value }
+    #ensures { box.value == next } { box.value = next }
+
+public fun <A: Type> get(box: Box<A>): A #nothrow #terminating
+    #reads { box.value } #modifies {}
+    #ensures { box.value == result } { return box.value }
+
+public fun <n: Size> select(keys: Box<Index<n>>, i: Index<n>): Index<n> #nothrow #terminating
+    #reads {} #modifies { keys.value }
+    #ensures { keys.value == i }
+    #ensures { result == i } { keys.value = i; return i }
+
+// publish either the caller's choice or its canonical representative
+public interface Canonical<A: Type> {
+    fun canonical(x: A): A #total
+    theorem stable(x: A): canonical(canonical(x)) == canonical(x)
+}
+
+public object Clear: Canonical<Bool> {
+    public fun canonical(x: Bool): Bool #total = false
+    public theorem stable(x: Bool): canonical(canonical(x)) == canonical(x) by proof { @exact(refl) }
+}
+
+public object Unchanged: Canonical<Bool> {
+    public fun canonical(x: Bool): Bool #total = x
+    public theorem stable(x: Bool): canonical(canonical(x)) == canonical(x) by proof { @exact(refl) }
+}

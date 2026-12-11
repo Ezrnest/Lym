@@ -1,0 +1,126 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Not
+import lym.math.nat.order.Lt
+import lym.math.nat.recursion.natStrongRec
+import lym.program.computation.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.nominalFieldView
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h, a, b
+
+public type LinkedClosureFieldAt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,receiver: Nat,key: ObjectFieldKey,
+    actual: ObjectDescription.{max(max(a,b),h),max(max(a,b),h)},wrapped: ClosureHandle.{a,b}<A,B,F>,
+    before: EntryState.{max(max(a,b),h)}<S,E,table>) =
+    And<RegisteredDescription<S,before.heap,receiver,actual>,
+        nominalFieldHolds(before.heap,receiver,nominalFieldView.{max(max(a,b),h)}<ClosureHandle<A,B,F>>(key),key,wrapped)>
+
+public theorem linkedClosureFieldAfterRead<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,R: Type max(max(a,b),h),
+    receiver: Nat,key: ObjectFieldKey,actual: ObjectDescription.{max(max(a,b),h),max(max(a,b),h)},wrapped: ClosureHandle.{a,b}<A,B,F>>(
+    before: EntryState.{max(max(a,b),h)}<S,E,table>,readReceiver: Nat,readKey: ObjectFieldKey,reply: R,
+    after: EntryState.{max(max(a,b),h)}<S,E,table>,
+    step: EntryAtomicStep.{max(max(a,b),h)}<S,E,R,table,HeapOp.readField<S,R>(readReceiver,readKey),before,reply,after>,
+    ready: LinkedClosureFieldAt.{h,a,b}<S,E,F,A,B,table,receiver,key,actual,wrapped,before>):
+    LinkedClosureFieldAt.{h,a,b}<S,E,F,A,B,table,receiver,key,actual,wrapped,after> by proof {
+    @exact({
+        val same = entryNominalReadState.{max(max(a,b),h)}<S,E,R,table>(readReceiver,readKey,before,reply,after,step)
+        val readyAt = { at: EntryState.{max(max(a,b),h)}<S,E,table> -> LinkedClosureFieldAt.{h,a,b}<S,E,F,A,B,table,receiver,key,actual,wrapped,at> }
+        transport(readyAt,before,after,eqSym(after,before,same),ready)
+    })
+}
+
+public theorem linkedClosureFieldAfterSiblingWrite<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,W: Type max(max(a,b),h),
+    receiver: Nat,key: ObjectFieldKey,actual: ObjectDescription.{max(max(a,b),h),max(max(a,b),h)},wrapped: ClosureHandle.{a,b}<A,B,F>>(
+    before: EntryState.{max(max(a,b),h)}<S,E,table>,written: ObjectFieldKey,value: W,reply: Unit,
+    after: EntryState.{max(max(a,b),h)}<S,E,table>,
+    step: EntryAtomicStep.{max(max(a,b),h)}<S,E,Unit,table,HeapOp.writeField<S,W>(receiver,written,value),before,reply,after>,
+    ready: LinkedClosureFieldAt.{h,a,b}<S,E,F,A,B,table,receiver,key,actual,wrapped,before>,
+    layout: SeparatedObjectFieldLayout<actual>,apart: Not<key == written>):
+    LinkedClosureFieldAt.{h,a,b}<S,E,F,A,B,table,receiver,key,actual,wrapped,after> by proof {
+    @exact({
+        val op = HeapOp.writeField.{max(max(a,b),h)}<S,W>(receiver,written,value)
+        val declared = entryAtomicKeepsNominalDescription.{max(max(a,b),h)}<S,E,Unit,table>(op,before,reply,after,step,receiver,actual,ready.left)
+        val held = entryAtomicKeepsSiblingField.{max(max(a,b),h)}<S,E,ClosureHandle<A,B,F>,W,table>(
+            receiver,key,written,wrapped,value,actual,before,reply,after,step,layout,ready.left,ready.right,apart)
+        And(declared,held)
+    })
+}
+
+public type LinkedClosureNormalAt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,wrapped: ClosureHandle.{a,b}<A,B,F>,x: A,
+    before: EntryState.{max(max(a,b),h)}<S,E,table>) =
+    NormalRunAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
+        B(x),callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x),before>
+
+public type LinkedSmallerClosureNormal(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,wrapped: ClosureHandle.{a,b}<A,B,F>,
+    measure: A -> Nat,ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,parent: A) =
+    (y: A) -> (at: EntryState.{max(max(a,b),h)}<S,E,table>) -> Lt<measure(y),measure(parent)> ->
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> ready(wrapped,at) ->
+        LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,y,at>
+
+public type LinkedMeasuredClosureBodyNormal(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,measure: A -> Nat,
+    ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>,base: LinkedRegistry<S,E,table>) =
+    (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> -> ready(wrapped,before) ->
+    LinkedSmallerClosureNormal.{h,a,b}<S,E,F,A,B,table,base,wrapped,measure,ready,x> ->
+    NormalRunAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
+        B(x),worker(x),before>
+
+private theorem measuredSelectedNormalAt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>>(
+    wrapped: ClosureHandle.{a,b}<A,B,F>,raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+    calls: (x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
+    selected: SelectedWorkerFrom<S,E,table,A,B,raw,worker,base>,
+    measure: A -> Nat,ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    each: LinkedMeasuredClosureBodyNormal.{h,a,b}<S,E,F,A,B,table,measure,ready,worker,base>,
+    initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,admitted: ready(wrapped,before)):
+    LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,initial,before> by proof {
+    @exact({
+        val St = EntryState.{max(max(a,b),h)}<S,E,table>
+        val policy = staticLinkedNormalCalls<S,E,table>(noNormalCalls<S>)
+        val reentry = { x: A,at: St -> LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,x,at> }
+        val goal = { bound: Nat -> (x: A) -> (at: St) -> measure(x) == bound ->
+            RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> ready(wrapped,at) -> reentry(x,at) }
+        natStrongRec<goal>({ bound,prior -> { x,at,size,grew,prepared -> {
+            val body = each(wrapped,x,at,grew,prepared,{ y,current,less,extension,held -> {
+                val smaller = transport({ n: Nat -> Lt<measure(y),n> },measure(x),bound,size,less)
+                prior(measure(y),smaller)(y,current,eqRefl(measure(y)),extension,held)
+            } })
+            val call = callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x)
+            val checked = selectedClosureNormalConditionAt.{h,a,b}<S,E,F,A,B,table,policy,worker>(
+                wrapped,raw,x,at,calls,selected(at,grew),body)
+            linkedWorkerNormalFromConditionAt.{max(max(a,b),h)}<S,E,B(x),table>(call,at,checked)
+        } } },measure(initial))(initial,before,eqRefl(measure(initial)),growth,admitted)
+    })
+}
+
+public theorem linkedMeasuredClosureNormalAt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop>(
+    wrapped: ClosureHandle.{a,b}<A,B,F>,initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,admitted: ready(wrapped,before),
+    receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,
+        LinkedMeasuredClosureBodyNormal.{h,a,b}<S,E,F,A,B,table,measure,ready>,base,wrapped>):
+    LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,initial,before> by proof {
+    @exact({
+        val P = LinkedMeasuredClosureBodyNormal.{h,a,b}<S,E,F,A,B,table,measure,ready>
+        val goal = LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,initial,before>
+        withLinkedSelectedClosure.{h,a,b}<S,E,F,A,B,table,P,base,wrapped>(goal,receipt,{ worker,raw,calls,selected,law ->
+            measuredSelectedNormalAt.{h,a,b}<S,E,F,A,B,table,base,worker>(wrapped,raw,calls,selected,measure,ready,
+                law(base,RegistryGrowth.same(base)),initial,before,growth,admitted) })
+    })
+}

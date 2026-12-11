@@ -1,0 +1,443 @@
+package recursion
+
+import lym.core.*
+import lym.collections.listInBounds
+import lym.collections.listAtValue
+import lym.collections.listGet
+import lym.logic.Or
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+private type FromFlag(flag: Bool) = Nat
+private type FromNat(n: Nat) = Nat
+private type Left = Fn<Unit,Bool,FromFlag>
+private type Right = Fn<Unit,Nat,FromNat>
+private inductive class Peers(left: Left,right: Right,seed: Nat)
+private fun capturedPeers(first: Nat,seed: Nat): Peers #transparent =
+    Peers(Fn<Unit,Bool,FromFlag>(first),Fn<Unit,Nat,FromNat>(Nat.Succ(first)),seed)
+private fun reserve(first: Nat): Peers #transparent = capturedPeers(first,19)
+private fun fromFlag(env: Peers,flag: Bool): Computation<Unit,Unit,Nat> #transparent =
+    if (flag) Computation.invoke<Unit,Unit,Nat,FromNat>(env.right,7) else Computation.done<Unit,Unit,Nat>(env.seed)
+private fun fromNat(env: Peers,n: Nat): Computation<Unit,Unit,Nat> #transparent =
+    Computation.invoke<Unit,Unit,Bool,FromFlag>(env.left,false)
+private fun left(): RecursiveMember<Unit,Unit,Peers> #transparent =
+    RecursiveMember<Unit,Unit,Peers>("recursion.select",Bool,FromFlag,fromFlag)
+private fun right(): RecursiveMember<Unit,Unit,Peers> #transparent =
+    RecursiveMember<Unit,Unit,Peers>("recursion.consume",Nat,FromNat,fromNat)
+private fun group(): RecursiveGroup<Unit,Unit,Peers> #transparent =
+    RecursiveGroup<Unit,Unit,Peers>([left(),right()],reserve)
+private fun initialCode(): PublishedCode.{0}<Unit,Unit> #transparent =
+    PublishedCode<Unit,Unit>("recursion.initial",0,CodeSpec(Unit,{ _: Unit -> Signature(Unit,{ _: Unit -> Unit }) }),
+        { env, arg -> Computation.done<Unit,Unit,Unit>(Unit.unit) })
+private ghost fun table(): List<PublishedCode.{0}<Unit,Unit>> #transparent = [memberCode(left()),memberCode(right()),initialCode()]
+private type Key = CodeKey<Unit,Unit,table()>
+private ghost fun key(i: Nat,at: listInBounds(table(),i)): Key #transparent =
+    Subtype<Nat,{ n: Nat -> listInBounds(table(),n) }>(i,at)
+private ghost fun Spec(k: Key): CodeSpec.{0} #transparent = tableShape<Unit,Unit>(table(),k)
+private type Row = ClosureEntry<Key,Spec>
+private type Reg = Registry<Unit,Key,Spec>
+private type World = EntryState<Unit,Unit,table()>
+private ghost fun original(): Reg #transparent = Registry<Unit,Key,Spec>([ClosureEntry<Key,Spec>(key(2,True.intro),Unit.unit)])
+private ghost fun firstRow(): Row #transparent = ClosureEntry<Key,Spec>(key(0,True.intro),reserve(1))
+private ghost fun secondRow(): Row #transparent = ClosureEntry<Key,Spec>(key(1,True.intro),reserve(1))
+private ghost fun middle(): Reg #transparent = extendRegistry(original(),firstRow())
+private ghost fun ready(): Reg #transparent = extendRegistry(middle(),secondRow())
+private ghost fun installed(reg: Reg,hp: Heap.{0}<Unit>): World #transparent = LiveState<Unit,Key,Spec>(reg,hp)
+private ghost fun permit(r: Row,s: World): Prop #transparent = True
+private ghost fun machine(): Machine<Unit,Key,Spec,Unit,World> #transparent =
+    linkedMachine<Unit,Unit,Key>(tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),permit)
+
+private theorem peerMachineUnique(): atomicUnique(machine()) by proof {
+    @exact(liveAtomicUnique<Unit,Key,Spec,Unit>(tableSite<Unit,Unit>(table()),
+        linkedBodies<Unit,Unit,Key>(tableEntry<Unit,Unit>(table())),permit))
+}
+
+private ghost fun preparedGroup(first: Nat): Computation<Unit,Unit,Nat> #transparent =
+    installMember<Unit,Unit,Key,tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),Peers,Nat>(group(),
+        0,True.intro,0,boundTableEntry(table(),0,True.intro),first,{ active ->
+        installMember<Unit,Unit,Key,tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),Peers,Nat>(group(),
+            1,True.intro,1,boundTableEntry(table(),1,True.intro),first,{ _ ->
+                invokeMember<Unit,Unit,Peers,group(),left()>(active,true) }) })
+private ghost fun afterSecond(f: Left,second: Right): Computation<Unit,Unit,Nat> #transparent =
+    Computation.invoke<Unit,Unit,Bool,FromFlag>(f,true)
+private ghost fun afterFirst(f: Left): Computation<Unit,Unit,Nat> #transparent =
+    Computation.perform<Unit,Unit,Right,Nat>(HeapOp.create<Unit,Peers,Nat,FromNat>(1,reserve(1)),afterSecond(f))
+
+// The first row can already be looked up midway. Its reserved peer cannot.
+// The preparation below must therefore keep the source body until the second create.
+private theorem peerStillPending():
+    And<ValidFn<Unit,Key,Spec,middle(),Bool,FromFlag,reserve(1).left>,
+        ValidFn<Unit,Key,Spec,middle(),Nat,FromNat,reserve(1).right> -> False> by proof {
+    @exact(And(registerFn(original(),firstRow()),nextRegistryIndexPending<Unit,Key,Spec,Nat,FromNat>(middle())))
+}
+
+// The two registrations are the same linked preparation emitted by the source linker.
+// This witness names the original body and the registry where it is first reached.
+private theorem preparedPeers(hp: Heap.{0}<Unit>):
+    RegistrationPreparation<Unit,Key,Spec,Unit,tableSite<Unit,Unit>(table()),permit,Nat,
+        preparedGroup(1),installed(original(),hp),Nat.Succ(Nat.Succ(Nat.Zero)),afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp)> by proof {
+    @exact({
+        val sites = tableSite<Unit,Unit>(table())
+        val complete = RegistrationPreparation.complete<Unit,Key,Spec,Unit,sites,permit,Nat>(
+            afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp))
+        val installRight = RegistrationPreparation.register<Unit,Key,Spec,Unit,sites,permit,Nat>(
+            key(1,True.intro),1,reserve(1),installed(middle(),hp),eqRefl(Option.some<Key>(key(1,True.intro))),True.intro,
+            afterSecond(reserve(1).left),0,afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp),complete)
+        RegistrationPreparation.register<Unit,Key,Spec,Unit,sites,permit,Nat>(
+            key(0,True.intro),0,reserve(1),installed(original(),hp),eqRefl(Option.some<Key>(key(0,True.intro))),True.intro,
+            afterFirst,1,afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp),installRight)
+    })
+}
+
+private theorem noInvocationAfterOnlyOneRegistration(hp: Heap.{0}<Unit>,at: Cursor<Unit,Unit,World,Nat>,
+    path: Prefix<Unit,Key,Spec,Unit,World,machine(),Nat,start(preparedGroup(1),installed(original(),hp)),Nat.Succ(Nat.Zero),at>):
+    registrationCursor(at) by proof {
+    @exact(registrationBeforePreparedBody<Unit,Key,Spec,Unit,tableSite<Unit,Unit>(table()),
+        linkedBodies<Unit,Unit,Key>(tableEntry<Unit,Unit>(table())),permit,Nat,preparedGroup(1),installed(original(),hp),Nat.Succ(Nat.Succ(Nat.Zero)),
+        afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp)>(preparedPeers(hp))(1,at,path,True.intro))
+}
+
+private theorem bothPeersCanRun(hp: Heap.{0}<Unit>):
+    Runs<Unit,Key,Spec,Unit,World,machine(),Nat,afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp),
+        Exit.ok<Unit,Nat>(19),installed(ready(),hp)> by proof {
+    @exact({
+        val s = installed(ready(),hp)
+        val validLeft = weakenFn(middle(),reserve(1).left,registerFn(original(),firstRow()),secondRow())
+        val validRight = registerFn(middle(),secondRow())
+        val done = Runs.done<Unit,Key,Spec,Unit,World,machine(),Nat>(19,s)
+        val last = Runs.invoke<Unit,Key,Spec,Unit,World,machine(),Bool,FromFlag>(reserve(1).left,false,s,validLeft,Exit.ok<Unit,Nat>(19),s,done)
+        val peer = Runs.invoke<Unit,Key,Spec,Unit,World,machine(),Nat,FromNat>(reserve(1).right,7,s,validRight,Exit.ok<Unit,Nat>(19),s,last)
+        Runs.invoke<Unit,Key,Spec,Unit,World,machine(),Bool,FromFlag>(reserve(1).left,true,s,validLeft,Exit.ok<Unit,Nat>(19),s,peer)
+    })
+}
+
+private theorem preparedGroupReturns(hp: Heap.{0}<Unit>):
+    Runs<Unit,Key,Spec,Unit,World,machine(),Nat,preparedGroup(1),installed(original(),hp),Exit.ok<Unit,Nat>(19),installed(ready(),hp)> by proof {
+    @exact({
+        val first = start(preparedGroup(1),installed(original(),hp))
+        val body = start(afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp))
+        val prefix = registrationPreparationPrefix<Unit,Key,Spec,Unit,tableSite<Unit,Unit>(table()),
+            linkedBodies<Unit,Unit,Key>(tableEntry<Unit,Unit>(table())),permit,Nat,preparedGroup(1),installed(original(),hp),Nat.Succ(Nat.Succ(Nat.Zero)),
+            afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp)>(preparedPeers(hp))
+        prefixCompletion(joinPrefixes(Exists<Nat,{ n: Nat -> Prefix<Unit,Key,Spec,Unit,World,machine(),Nat,first,n,body> }>(2,prefix),
+            completedPrefix(bothPeersCanRun(hp))))
+    })
+}
+
+// Both rows capture the actual peer pair, as well as the value obtained from
+// the external computation. Their public argument types stay Bool and Nat.
+private ghost fun flagRow(env: Peers): Row #transparent = ClosureEntry<Key,Spec>(key(0,True.intro),env)
+private ghost fun natRow(env: Peers): Row #transparent = ClosureEntry<Key,Spec>(key(1,True.intro),env)
+private ghost fun peerRequest(): GroupRequest<Unit,Key,Spec,Nat,Peers> #transparent =
+    GroupRequest<Unit,Key,Spec,Nat,Peers>({ seed,base -> [flagRow(capturedPeers(base,seed)),natRow(capturedPeers(base,seed))] },
+        { seed,base -> capturedPeers(base,seed) })
+
+private ghost fun validPeers(env: Peers,s: World): Prop #transparent =
+    And<ValidFn<Unit,Key,Spec,s.table,Bool,FromFlag,env.left>,ValidFn<Unit,Key,Spec,s.table,Nat,FromNat,env.right>>
+private ghost fun memberCapture(row: Row,s: World): Prop #transparent =
+    Exists<Peers,{ env: Peers -> And<validPeers(env,s),Or<row == flagRow(env),row == natRow(env)>> }>
+private ghost fun replyBinding(env: Peers,s: World): Prop #transparent =
+    And<validPeers(env,s),And<listAtValue(s.table.entries,env.left.id,flagRow(env)),listAtValue(s.table.entries,env.right.id,natRow(env))>>
+private ghost fun peerInterface(): GroupInterface<Unit,Key,Spec,Peers> #transparent =
+    GroupInterface<Unit,Key,Spec,Peers>({ env -> [env.left.id,env.right.id] },replyBinding,memberCapture)
+
+private theorem peerAdmission(seed: Nat,hp: Heap.{0}<Unit>):
+    GroupAdmitted(Unit,Key,Spec,Nat,Peers,peerRequest(),peerInterface(),seed,installed(original(),hp)) by proof {
+    @exact({
+        val env = capturedPeers(1,seed)
+        val a = flagRow(env)
+        val b = natRow(env)
+        val middle = extendRegistry(original(),a)
+        val s = groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),seed,installed(original(),hp))
+        val both: validPeers(env,s) = And(weakenFn(middle,env.left,registerFn(original(),a),b),registerFn(middle,b))
+        val flagOK: memberCapture(a,s) = Exists(env,And(both,Or.inl<a == a,a == b>(eqRefl(a))))
+        val natOK: memberCapture(b,s) = Exists(env,And(both,Or.inr<b == a,b == b>(eqRefl(b))))
+        And(eqRefl([env.left.id,env.right.id]),And(And(both,And(eqRefl(a),eqRefl(b))),
+            And(eqRefl(a),And(flagOK,And(eqRefl(b),And(natOK,True.intro))))))
+    })
+}
+
+private fun readCapture(cell: Ref<Unit,Nat>): Computation<Unit,Unit,Nat> #transparent =
+    Computation.perform<Unit,Unit,Nat,Nat>(HeapOp.read<Unit,Nat>(cell),{ value -> Computation.done<Unit,Unit,Nat>(value) })
+private fun afterWrite(cell: Ref<Unit,Nat>,fail: Bool): Computation<Unit,Unit,Nat> #transparent =
+    if (fail) Computation.raise<Unit,Unit,Nat>(Unit.unit) else readCapture(cell)
+private fun acquire(cell: Ref<Unit,Nat>,digit: Nat,fail: Bool): Computation<Unit,Unit,Nat> #transparent =
+    Computation.perform<Unit,Unit,Unit,Nat>(HeapOp.write<Unit,Nat>(cell,digit),{ _ -> afterWrite(cell,fail) })
+private ghost fun peerSite(cell: Ref<Unit,Nat>,digit: Nat,fail: Bool): GroupSite.{0} #transparent =
+    GroupSite.{0}(Unit,Key,Spec,Unit,Nat,Peers,Nat,machine(),peerRequest(),peerInterface(),acquire(cell,digit,fail),
+        { env -> Computation.invoke<Unit,Unit,Bool,FromFlag>(env.left,true) })
+
+private theorem installedPeersReturn(digit: Nat,hp: Heap.{0}<Unit>):
+    Returns<Unit,Key,Spec,Unit,World,machine(),Nat,Computation.invoke<Unit,Unit,Bool,FromFlag>(capturedPeers(1,digit).left,true),
+        groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),digit,installed(original(),hp)),digit,groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),digit,installed(original(),hp))> by proof {
+    @exact({
+        val env = capturedPeers(1,digit)
+        val a = flagRow(env)
+        val b = natRow(env)
+        val validLeft = weakenFn(extendRegistry(original(),a),env.left,registerFn(original(),a),b)
+        val validRight = registerFn(extendRegistry(original(),a),b)
+        val s = groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),digit,installed(original(),hp))
+        val done = Runs.done<Unit,Key,Spec,Unit,World,machine(),Nat>(digit,s)
+        val last = Runs.invoke<Unit,Key,Spec,Unit,World,machine(),Bool,FromFlag>(env.left,false,s,validLeft,Exit.ok<Unit,Nat>(digit),s,done)
+        val peer = Runs.invoke<Unit,Key,Spec,Unit,World,machine(),Nat,FromNat>(env.right,7,s,validRight,Exit.ok<Unit,Nat>(digit),s,last)
+        Runs.invoke<Unit,Key,Spec,Unit,World,machine(),Bool,FromFlag>(env.left,true,s,validLeft,Exit.ok<Unit,Nat>(digit),s,peer)
+    })
+}
+
+private theorem captureWroteAndRead(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    Returns<Unit,Key,Spec,Unit,World,machine(),Nat,acquire(cell,digit,false),installed(original(),hp),digit,
+        installed(original(),putCell<Unit,Nat,hp,cell>(at,digit))> by proof {
+    @exact({
+        val updated = putCell<Unit,Nat,hp,cell>(at,digit)
+        val s = installed(original(),updated)
+        val actual = readRef(at,updated.cells)
+        val sites = tableSite<Unit,Unit>(table())
+        val stepRead = LiveStep.heap<Unit,Key,Spec,sites,permit,Nat>(HeapOp.read<Unit,Nat>(cell),original(),updated,actual,updated,
+            HeapStep.read<Unit,Nat>(updated,cell,at))
+        val observed = Runs.perform<Unit,Key,Spec,Unit,World,machine(),Nat,Nat>(HeapOp.read<Unit,Nat>(cell),
+            { n -> Computation.done<Unit,Unit,Nat>(n) },s,actual,s,Exit.ok<Unit,Nat>(actual),s,stepRead,
+            Runs.done<Unit,Key,Spec,Unit,World,machine(),Nat>(actual,s))
+        val read = transport({ n: Nat -> Returns<Unit,Key,Spec,Unit,World,machine(),Nat,readCapture(cell),s,n,s> },
+            actual,digit,readAfterWrite(at,hp.cells,digit),observed)
+        Runs.perform<Unit,Key,Spec,Unit,World,machine(),Unit,Nat>(HeapOp.write<Unit,Nat>(cell,digit),{ _ -> afterWrite(cell,false) },
+            installed(original(),hp),Unit.unit,s,Exit.ok<Unit,Nat>(digit),s,
+            LiveStep.heap<Unit,Key,Spec,sites,permit,Unit>(HeapOp.write<Unit,Nat>(cell,digit),original(),hp,Unit.unit,updated,
+                HeapStep.write<Unit,Nat>(hp,cell,at,digit)),read)
+    })
+}
+
+private theorem captureWroteAndFailed(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    Throws<Unit,Key,Spec,Unit,World,machine(),Nat,acquire(cell,digit,true),installed(original(),hp),Unit.unit,
+        installed(original(),putCell<Unit,Nat,hp,cell>(at,digit))> by proof {
+    @exact({
+        val updated = putCell<Unit,Nat,hp,cell>(at,digit)
+        val s = installed(original(),updated)
+        val sites = tableSite<Unit,Unit>(table())
+        Runs.perform<Unit,Key,Spec,Unit,World,machine(),Unit,Nat>(HeapOp.write<Unit,Nat>(cell,digit),{ _ -> afterWrite(cell,true) },
+            installed(original(),hp),Unit.unit,s,Exit.failed<Unit,Nat>(Unit.unit),s,
+            LiveStep.heap<Unit,Key,Spec,sites,permit,Unit>(HeapOp.write<Unit,Nat>(cell,digit),original(),hp,Unit.unit,updated,
+                HeapStep.write<Unit,Nat>(hp,cell,at,digit)),Runs.raise<Unit,Key,Spec,Unit,World,machine(),Nat>(Unit.unit,s))
+    })
+}
+
+public ghost fun atomicPeerResult(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>): Prop #transparent =
+    GroupCompleted(peerSite(cell,digit,false),installed(original(),hp),Exit.ok<Unit,Nat>(digit),
+        groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),digit,installed(original(),putCell<Unit,Nat,hp,cell>(at,digit))))
+public ghost fun captureFailureResult(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>): Prop #transparent =
+    GroupCompleted(peerSite(cell,digit,true),installed(original(),hp),Exit.failed<Unit,Nat>(Unit.unit),
+        installed(original(),putCell<Unit,Nat,hp,cell>(at,digit)))
+
+public theorem atomicPeersRun(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    atomicPeerResult(digit,hp,cell,at) by proof {
+    @exact({
+        val t = peerSite(cell,digit,false)
+        val b = installed(original(),hp)
+        val updated = putCell<Unit,Nat,hp,cell>(at,digit)
+        val captured = installed(original(),updated)
+        val ready = groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),digit,captured)
+        val run: GroupRun(t,b,Exit.ok<Unit,Nat>(digit),ready) = Exists(Exit.ok<Unit,Nat>(digit),Exists(captured,
+            And(And(captureWroteAndRead(digit,hp,cell,at),peerAdmission(digit,updated)),installedPeersReturn(digit,updated))))
+        groupCompletedPrefix(t,b,Exit.ok<Unit,Nat>(digit),ready,run)
+    })
+}
+
+public theorem failedCaptureKeepsWrite(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    captureFailureResult(digit,hp,cell,at) by proof {
+    @exact({
+        val t = peerSite(cell,digit,true)
+        val b = installed(original(),hp)
+        val s = installed(original(),putCell<Unit,Nat,hp,cell>(at,digit))
+        val run: GroupRun(t,b,Exit.failed<Unit,Nat>(Unit.unit),s) = Exists(Exit.failed<Unit,Nat>(Unit.unit),Exists(s,
+            And(And(captureWroteAndFailed(digit,hp,cell,at),True.intro),Runs.raise<Unit,Key,Spec,Unit,World,machine(),Nat>(Unit.unit,s))))
+        groupCompletedPrefix(t,b,Exit.failed<Unit,Nat>(Unit.unit),s,run)
+    })
+}
+
+// Stronger than checking the signatures: every old *row*, including its
+// environment, stays selected by every old handle, and both new names are
+// unavailable in the incoming registry.
+private theorem retainedPeerRow<A: Type,B: A -> Type,f: Fn<Unit,A,B>,seed: Nat,hp: Heap.{0}<Unit>>(
+    old: ValidFn<Unit,Key,Spec,original(),A,B,f>,
+    current: ValidFn<Unit,Key,Spec,groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),seed,installed(original(),hp)).table,A,B,f>):
+    listGet(groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),seed,installed(original(),hp)).table.entries,f.id,current.bounds) ==
+        listGet(original().entries,f.id,old.bounds) by proof {
+    @exact(selectedAfterGrowth<Unit,Key,Spec,original(),groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),seed,installed(original(),hp)).table,A,B,f>(
+        installRowsGrowth<Unit,Key,Spec>(peerRequest().assemble(seed,1))(original()))(old,current))
+}
+
+private theorem peersWereFresh(seed: Nat):
+    And<ValidFn<Unit,Key,Spec,original(),Bool,FromFlag,capturedPeers(1,seed).left> -> False,
+        ValidFn<Unit,Key,Spec,original(),Nat,FromNat,capturedPeers(1,seed).right> -> False> by proof {
+    @exact(And(nextRegistryIndexPending<Unit,Key,Spec,Bool,FromFlag>(original()),{ right -> right.bounds }))
+}
+
+// The right peer exists after an atomic publication. In the half-built
+// registry its reserved index is still absent, so that state cannot be the
+// target of any publication edge, for any reply offered by a caller.
+private theorem atomicCannotStopHalfway(hp: Heap.{0}<Unit>,reply: Peers,
+    step: InstallGroup<Unit,Key,Spec,Nat,Peers,peerRequest(),19,installed(original(),hp),reply,installed(middle(),hp)>): False by proof {
+    @exact({
+        val first = installed(middle(),hp)
+        val last = installed(ready(),hp)
+        val f = reserve(1).right
+        val valid: ValidFn<Unit,Key,Spec,last.table,Nat,FromNat,f> = registerFn(middle(),secondRow())
+        val equal: first == last = installOutcome(step).right
+        val early = transport({ s: World -> ValidFn<Unit,Key,Spec,s.table,Nat,FromNat,f> },
+            last,first,eqSym(first,last,equal),valid)
+        nextRegistryIndexPending<Unit,Key,Spec,Nat,FromNat>(middle())(early)
+    })
+}
+
+// The old preparation takes two actual create steps. Its endpoint, which is
+// the first time user code can run, agrees with the single publication edge.
+private theorem preparationReachesAtomicBoundary(hp: Heap.{0}<Unit>):
+    Reaches<Unit,Key,Spec,Unit,World,machine(),Nat,start(preparedGroup(1),installed(original(),hp)),
+        start(afterSecond(reserve(1).left,reserve(1).right),groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),19,installed(original(),hp)))> by proof {
+    @exact(Exists(2,registrationPreparationPrefix<Unit,Key,Spec,Unit,tableSite<Unit,Unit>(table()),
+        linkedBodies<Unit,Unit,Key>(tableEntry<Unit,Unit>(table())),permit,Nat,preparedGroup(1),installed(original(),hp),Nat.Succ(Nat.Succ(Nat.Zero)),
+        afterSecond(reserve(1).left,reserve(1).right),installed(ready(),hp)>(preparedPeers(hp))))
+}
+
+private ghost fun alteredReply(base: Nat,returnedSeed: Nat): GroupRequest<Unit,Key,Spec,Nat,Peers> #transparent =
+    GroupRequest<Unit,Key,Spec,Nat,Peers>(peerRequest().assemble,{ _,_ -> capturedPeers(base,returnedSeed) })
+
+// Expose the *proposition* about the concrete nonempty deployment. A client
+// cannot reuse its proof with a different code binding, capture, or handle.
+public ghost fun claimsPeerReply(hp: Heap.{0}<Unit>,captured: Nat,base: Nat,returnedSeed: Nat): Prop #transparent =
+    GroupAdmitted(Unit,Key,Spec,Nat,Peers,alteredReply(base,returnedSeed),peerInterface(),captured,installed(original(),hp))
+
+public theorem actualPeerReply(hp: Heap.{0}<Unit>,seed: Nat): claimsPeerReply(hp,seed,1,seed) by proof {
+    @exact(peerAdmission(seed,hp))
+}
+
+// The failing capture writes to the actual position. Every reachable cursor
+// has progress; a completed path has that write and the incoming registry.
+private ghost fun captureFailurePost(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    Exit<Unit,Nat> -> World -> Prop #transparent = { ex,s ->
+        And<ex == Exit.failed<Unit,Nat>(Unit.unit),s == installed(original(),putCell<Unit,Nat,hp,cell>(at,digit))>
+    }
+
+public ghost fun failedCaptureSafety(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    Prop #transparent = siteReady(peerSite(cell,digit,true),captureFailurePost(digit,hp,cell,at),
+        GroupCursor.collecting<peerSite(cell,digit,true)>(start(acquire(cell,digit,true),installed(original(),hp))))
+
+public theorem failedSiteSafe(digit: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    failedCaptureSafety(digit,hp,cell,at) by proof {
+    @exact({
+        val t = peerSite(cell,digit,true)
+        val ex = Exit.failed<Unit,Nat>(Unit.unit)
+        val initial = installed(original(),hp)
+        val after = installed(original(),putCell<Unit,Nat,hp,cell>(at,digit))
+        val run = groupPrefixCompletion(t,initial,ex,after,failedCaptureKeepsWrite(digit,hp,cell,at))
+        readyGroupRun(t,captureFailurePost(digit,hp,cell,at),initial,ex,after,peerMachineUnique(),run,And(eqRefl(ex),eqRefl(after)))
+    })
+}
+
+private ghost fun peerWorld(seed: Nat,hp: Heap.{0}<Unit>): World #transparent =
+    groupState<Unit,Key,Spec,Nat,Peers>(peerRequest(),seed,installed(original(),hp))
+
+private type PeerCursor = Cursor<Unit,Unit,World,Nat>
+// Each membership witness identifies the call site and the actual installed body.
+// The two bodies still require independent local derivations.
+private inductive class PeerBody<seed: Nat,hp: Heap.{0}<Unit>,site: PeerCursor,c: PeerCursor>: Prop {
+    case flag(x: Bool): PeerBody<seed,hp,start(Computation.invoke<Unit,Unit,Bool,FromFlag>(capturedPeers(1,seed).left,x),peerWorld(seed,hp)),
+        start(fromFlag(capturedPeers(1,seed),x),peerWorld(seed,hp))>
+    case number(n: Nat): PeerBody<seed,hp,start(Computation.invoke<Unit,Unit,Nat,FromNat>(capturedPeers(1,seed).right,n),peerWorld(seed,hp)),
+        start(fromNat(capturedPeers(1,seed),n),peerWorld(seed,hp))>
+}
+
+private ghost fun canVisit(c: PeerCursor): Prop #transparent = True
+private ghost fun peerPost(seed: Nat,hp: Heap.{0}<Unit>,exit: Exit<Unit,Nat>,after: World): Prop #transparent =
+    And<exit == Exit.ok<Unit,Nat>(seed),after == peerWorld(seed,hp)>
+private ghost fun installedMember(seed: Nat,hp: Heap.{0}<Unit>,site: PeerCursor,body: PeerCursor): Prop #transparent = PeerBody<seed,hp,site,body>
+private type PeerDerivation(seed: Nat,hp: Heap.{0}<Unit>,c: PeerCursor) =
+    GuardedBody<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,peerPost(seed,hp),c>
+
+private theorem callFlagPeer(seed: Nat,hp: Heap.{0}<Unit>,flag: Bool):
+    PeerDerivation<seed,hp,start(Computation.invoke<Unit,Unit,Bool,FromFlag>(capturedPeers(1,seed).left,flag),peerWorld(seed,hp))> by proof {
+    @exact({
+        val env = capturedPeers(1,seed)
+        val row = flagRow(env)
+        val valid = weakenFn(extendRegistry(original(),row),env.left,registerFn(original(),row),natRow(env))
+        GuardedBody.call<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,peerPost(seed,hp),Bool,FromFlag>(
+            capturedPeers(1,seed).left,flag,Stack.empty<Unit,Unit,Nat>,peerWorld(seed,hp),valid,True.intro,PeerBody.flag<seed,hp>(flag))
+    })
+}
+
+private theorem callNumberPeer(seed: Nat,hp: Heap.{0}<Unit>,n: Nat):
+    PeerDerivation<seed,hp,start(Computation.invoke<Unit,Unit,Nat,FromNat>(capturedPeers(1,seed).right,n),peerWorld(seed,hp))> by proof {
+    @exact({
+        val env = capturedPeers(1,seed)
+        val valid = registerFn(extendRegistry(original(),flagRow(env)),natRow(env))
+        GuardedBody.call<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,peerPost(seed,hp),Nat,FromNat>(
+            env.right,n,Stack.empty<Unit,Unit,Nat>,peerWorld(seed,hp),valid,True.intro,PeerBody.number<seed,hp>(n))
+    })
+}
+
+private theorem derivePeers(seed: Nat,hp: Heap.{0}<Unit>,site: PeerCursor,at: PeerCursor,member: PeerBody<seed,hp,site,at>): PeerDerivation<seed,hp,at> by proof {
+    when (member) {
+        case PeerBody.flag(x) => {
+            when (x) {
+                case Bool.true => @exact(callNumberPeer(seed,hp,7))
+                case Bool.false => @exact({
+                    val s = peerWorld(seed,hp)
+                    val value = Exit.ok<Unit,Nat>(seed)
+                    val final = finalCursor<Unit,Unit,World,Nat>(value,s)
+                    val checked = exitVc<Unit,Key,Spec,Unit,World,machine(),Nat,canVisit,peerPost(seed,hp),value,s>(
+                        peerMachineUnique(),True.intro,And(eqRefl(value),eqRefl(s)))
+                    val leaf = GuardedBody.checked<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,peerPost(seed,hp)>(final,checked)
+                    val p = Computation.done<Unit,Unit,Nat>(seed)
+                    GuardedBody.advance<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,peerPost(seed,hp)>(
+                        start(p,s),final,Step.done<Unit,Key,Spec,Unit,World,machine(),Nat,Nat>(seed,Stack.empty<Unit,Unit,Nat>,s),True.intro,leaf)
+                })
+            }
+        }
+        case PeerBody.number(n) => @exact(callFlagPeer(seed,hp,false))
+    }
+}
+
+// Quantifies over the input and heap. Closure is by finite observation, so
+// neither peer takes the other peer's Wlp as an imported premise.
+public ghost fun installedFlagContract(seed: Nat,hp: Heap.{0}<Unit>,flag: Bool): Prop =
+    Wlp<Unit,Key,Spec,Unit,World,machine(),Nat,Computation.invoke<Unit,Unit,Bool,FromFlag>(capturedPeers(1,seed).left,flag),
+        peerWorld(seed,hp),canVisit,peerPost(seed,hp)>
+
+public theorem installedPeersWlp(seed: Nat,hp: Heap.{0}<Unit>,flag: Bool): installedFlagContract(seed,hp,flag) by proof {
+    @exact(guardedGroupWlp<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,
+        peerPost(seed,hp),Computation.invoke<Unit,Unit,Bool,FromFlag>(capturedPeers(1,seed).left,flag),peerWorld(seed,hp)>(
+        peerMachineUnique(),derivePeers(seed,hp),callFlagPeer(seed,hp,flag)))
+}
+
+public ghost fun installedNumberContract(seed: Nat,hp: Heap.{0}<Unit>,n: Nat): Prop =
+    Wlp<Unit,Key,Spec,Unit,World,machine(),Nat,Computation.invoke<Unit,Unit,Nat,FromNat>(capturedPeers(1,seed).right,n),
+        peerWorld(seed,hp),canVisit,peerPost(seed,hp)>
+
+public theorem installedNumberWlp(seed: Nat,hp: Heap.{0}<Unit>,n: Nat): installedNumberContract(seed,hp,n) by proof {
+    @exact(guardedGroupWlp<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,hp),canVisit,
+        peerPost(seed,hp),Computation.invoke<Unit,Unit,Nat,FromNat>(capturedPeers(1,seed).right,n),peerWorld(seed,hp)>(
+        peerMachineUnique(),derivePeers(seed,hp),callNumberPeer(seed,hp,n)))
+}
+
+public ghost fun installedSiteContract(seed: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>): Prop =
+    siteReady(peerSite(cell,seed,false),peerPost(seed,putCell<Unit,Nat,hp,cell>(at,seed)),
+        GroupCursor.collecting<peerSite(cell,seed,false)>(start(acquire(cell,seed,false),installed(original(),hp))))
+
+// Close the recursive bodies for the exact capture returned by the heap read.
+// The caller can use their contract without supplying an execution of either body.
+public theorem installedSiteSafe(seed: Nat,hp: Heap.{0}<Unit>,cell: Ref<Unit,Nat>,at: RefAt<Unit,Nat,hp.world,cell>):
+    installedSiteContract(seed,hp,cell,at) by proof {
+    @exact({
+        val t = peerSite(cell,seed,false)
+        val changed = putCell<Unit,Nat,hp,cell>(at,seed)
+        val post = peerPost(seed,changed)
+        val command = Computation.invoke<Unit,Unit,Bool,FromFlag>(capturedPeers(1,seed).left,true)
+        val tail = guardedGroupCursor<Unit,Key,Spec,Unit,World,machine(),Nat,installedMember(seed,changed),canVisit,post,
+            start(command,peerWorld(seed,changed))>(peerMachineUnique(),derivePeers(seed,changed),callFlagPeer(seed,changed,true))
+        readyFromRun<Unit,Key,Spec,Unit,World,Nat,machine(),acquire(cell,seed,false),installed(original(),hp),
+            Exit.ok<Unit,Nat>(seed),installed(original(),changed)>(captureBoundary(t,post),peerMachineUnique(),
+                captureWroteAndRead(seed,hp,cell,at),And(peerAdmission(seed,changed),tail))
+    })
+}

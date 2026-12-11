@@ -1,0 +1,29 @@
+package ringmodel
+
+import lym.core.*
+import lym.logic.*
+import lym.program.heap.*
+import lym.program.places.*
+import lym.program.semantics.*
+
+public theorem otherAfterWrite<F: Type,B: Type,D: Type,P: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,
+    target: Nat,key: ObjectFieldKey,v: P,w: FieldWrite<P,b,a,target,key,v>,id: Nat,p: Nat,n: Nat,d: Nat,
+    apart: Not<id == target>,old: cell(f,b,id,p,n,d)): cell(f,a,id,p,n,d) by proof {
+    @exact(CellAt<F,B,D,f,a,id,p,n,d>(w.other(F,id,f.forward,apart,f.next(n),old.forward),
+        w.other(B,id,f.backward,apart,f.prev(p),old.backward),w.other(D,id,f.payload,apart,f.value(d),old.data)))
+}
+
+public theorem replaceForward<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,
+    id: Nat,p: Nat,n: Nat,d: Nat,to: Nat,w: FieldWrite<F,b,a,id,f.forward,f.next(to)>,old: cell(f,b,id,p,n,d)):
+    cell(f,a,id,p,to,d) by proof {
+    @exact(CellAt<F,B,D,f,a,id,p,to,d>(w.written,
+        w.sibling(B,f.backward,{ same -> f.forwardBack(eqSym(f.backward,f.forward,same)) },f.prev(p),old.backward),
+        w.sibling(D,f.payload,f.dataForward,f.value(d),old.data)))
+}
+
+public theorem replaceBackward<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,
+    id: Nat,p: Nat,n: Nat,d: Nat,to: Nat,w: FieldWrite<B,b,a,id,f.backward,f.prev(to)>,old: cell(f,b,id,p,n,d)):
+    cell(f,a,id,to,n,d) by proof {
+    @exact(CellAt<F,B,D,f,a,id,to,n,d>(w.sibling(F,f.forward,f.forwardBack,f.next(n),old.forward),w.written,
+        w.sibling(D,f.payload,f.dataBack,f.value(d),old.data)))
+}

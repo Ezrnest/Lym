@@ -1,0 +1,71 @@
+package example.storedependency
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.Not
+import lym.math.nat.order.natLe
+import lym.program.heap.*
+
+universe u, v
+
+public theorem projectedWrite<Whole: Type u, Part: Type v>(lens: StoreLens<Whole, Part>, old: Whole, value: Part):
+    lens.read(lens.write(old, value)) == value by proof { @exact(lens.readWritten(old, value)) }
+
+public theorem liftedLensWrites<Whole: Type u, Part: Type u>(lens: StoreLens<Whole, Part>, old: Whole, value: Part):
+    StoreLens.write.{max(u, v), max(u, v)}<Whole, Part>(widenObjectLens.{u, v}<Whole, Part>(lens), old, value) == lens.write(old, value) by proof { @exact(refl) }
+
+// One cell holds either a returning closure or code which reads and calls its capture.
+public ghost fun world(): List<Unit> #transparent = List.cons<Unit>(unit, List.nil<Unit>)
+public type Cell = Location<Unit, world(), Zero, unit>
+public ghost fun address(): Cell #transparent = Location.last<Unit, List.nil<Unit>>(unit)
+public inductive class Closure: Type {
+    case returned: Closure
+    case invoke(cell: Cell): Closure
+}
+public type Heap = Store<Unit, { _: Unit -> Closure }, world()>
+public ghost fun heap(stored: Closure): Heap #transparent =
+    Store.extend<Unit, { _: Unit -> Closure }, List.nil<Unit>>(unit, Store.empty<Unit, { _: Unit -> Closure }>, stored)
+public ghost fun next(state: Heap, code: Closure): Closure #transparent = when (code) {
+    case Closure.returned => Closure.returned
+    case Closure.invoke(at) => storeRead<Unit, { _: Unit -> Closure }, world(), Zero, unit>(at, state)
+}
+
+public ghost fun selfCall(): Closure #transparent = Closure.invoke(address())
+
+// A termination argument uses the dependency of the actual stored callback.
+public ghost fun drops(state: Heap, rank: Closure -> Nat): Prop #transparent =
+    natLe(Succ(rank(next(state, selfCall()))), rank(selfCall()))
+public ghost fun callRank(code: Closure): Nat #transparent = when (code) {
+    case Closure.returned => Zero
+    case Closure.invoke(_) => Succ(Zero)
+}
+public theorem returningCallDrops(): drops(heap(Closure.returned), callRank) by proof { @exact(True.intro) }
+private theorem noSelfDescent(n: Nat): Not<natLe(Succ(n), n)> by proof {
+    @induct(n) {
+        case Zero => @exact({ impossible -> impossible })
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+public theorem knotHasNoRank(rank: Closure -> Nat): Not<drops(heap(selfCall()), rank)> by proof {
+    @exact(noSelfDescent(rank(selfCall())))
+}
+
+public ghost fun extendedAddress(): Location<Unit, List.cons<Unit>(unit, world()), Zero, unit> #transparent =
+    extendLocation(address(), unit)
+public theorem extendedRead(stored: Closure, fresh: Closure):
+    storeRead<Unit, { _: Unit -> Closure }, List.cons<Unit>(unit, world()), Zero, unit>(
+        extendedAddress(), Store.extend<Unit, { _: Unit -> Closure }, world()>(unit, heap(stored), fresh)) == stored
+    by proof { @exact(refl) }
+
+public theorem unchangedWorld<D: Type u, world: List<D>, number: Nat, entry: D>(at: Location<D, world, number, entry>):
+    extendStoreLocation(number, entry, at, StoreExtension.same<D>(world)) == at by proof { @exact(refl) }
+
+public theorem consecutiveExtensions<D: Type u, start: List<D>, middle: List<D>, end: List<D>, number: Nat, entry: D>(
+    at: Location<D, start, number, entry>, first: StoreExtension<D, start, middle>, second: StoreExtension<D, middle, end>):
+    extendStoreLocation(number, entry, extendStoreLocation(number, entry, at, first), second) ==
+        extendStoreLocation(number, entry, at, appendStoreExtension(first, second)) by proof {
+    @exact(storeLocationUnique<D, end, number, entry>(
+        extendStoreLocation(number, entry, extendStoreLocation(number, entry, at, first), second),
+        extendStoreLocation(number, entry, at, appendStoreExtension(first, second))))
+}

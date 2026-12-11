@@ -1,0 +1,93 @@
+package cyclicheap
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.heap.Store
+import lym.program.places.*
+import lym.program.semantics.*
+
+public ghost fun contents(obj: Node): Pair<Peer,Packet> #transparent = obj.body
+
+public ghost fun linkValid(world: RefWorld.{0,0}<Unit>,peer: Peer): Prop #transparent = when (peer) {
+    case Option.none => True
+    case Option.some(link) => validRef(world,nodeRef(link))
+}
+
+// Each physical row is checked once against the complete world. A link needs
+// a typed target there, independently of the payload at that target.
+public inductive class NodeStoreValid<world: RefWorld.{0,0}<Unit>,entries: List<Type>,
+    cells: Store<Type,{ T: Type -> T },entries>>: Prop {
+    case nil: NodeStoreValid<world,List.nil<Type>,Store.empty<Type,{ T: Type -> T }>>
+    case snoc<prior: List<Type>,old: Store<Type,{ T: Type -> T },prior>>(
+        checked: NodeStoreValid<world,prior,old>,value: Node,peer: linkValid(world,contents(value).first)):
+        NodeStoreValid<world,List.cons<Type>(Node,prior),Store.extend<Type,{ T: Type -> T },prior>(Node,old,value)>
+}
+public type HeapValid(hp: Heap.{0}<Unit>) = NodeStoreValid<hp.world,hp.world.entries,hp.cells>
+
+private theorem checkedTwo<world: RefWorld.{0,0}<Unit>>(x: Node,y: Node,p: linkValid(world,contents(x).first),q: linkValid(world,contents(y).first)):
+    NodeStoreValid<world,List.cons<Type>(Node,List.cons<Type>(Node,List.nil<Type>)),
+        Store.extend<Type,{ T: Type -> T },List.cons<Type>(Node,List.nil<Type>)>(Node,
+            Store.extend<Type,{ T: Type -> T },List.nil<Type>>(Node,Store.empty<Type,{ T: Type -> T }>,x),y)> by proof {
+    @exact(NodeStoreValid.snoc<world,List.cons<Type>(Node,List.nil<Type>),
+        Store.extend<Type,{ T: Type -> T },List.nil<Type>>(Node,Store.empty<Type,{ T: Type -> T }>,x)>(
+        NodeStoreValid.snoc<world,List.nil<Type>,Store.empty<Type,{ T: Type -> T }>>(
+            NodeStoreValid.nil<world>,x,p),y,q))
+}
+
+public theorem allocatedValid(a: Packet,b: Packet): HeapValid<allocated(a,b)> by proof {
+    @exact(checkedTwo<allocated(a,b).world>(ObjectValue<nodeLayout()>(Pair(Option.none<NodeRef>,a)),
+        ObjectValue<nodeLayout()>(Pair(Option.some<NodeRef>(left()),b)),True.intro,Exists(leftAt(a,b),True.intro)))
+}
+
+public theorem cycleValid(a: Packet,b: Packet): HeapValid<cycleHeap(a,b)> by proof {
+    @exact(checkedTwo<cycleHeap(a,b).world>(ObjectValue<nodeLayout()>(Pair(Option.some<NodeRef>(right()),a)),
+        ObjectValue<nodeLayout()>(Pair(Option.some<NodeRef>(left()),b)),
+        Exists(rightAt(a,b),True.intro),Exists(leftAt(a,b),True.intro)))
+}
+
+public ghost fun cyclePacket(a: Packet,b: Packet): PacketAt<cycleHeap(a,b),left().address> #transparent =
+    locatePacket<cycleHeap(a,b),left().address>(leftAt(a,b),eqRefl(AllocationOrigin.nominal(nodeLayout())))
+public type PacketWrite(a: Packet,b: Packet,next: Packet,end: Heap.{0}<Unit>) =
+    HeapStep<Unit,Unit,HeapOp.writeField<Unit,Packet>(left().address,packetKey(),next),cycleHeap(a,b),unit,end>
+
+public theorem packetWritten(a: Packet,b: Packet,next: Packet): PacketWrite<a,b,next,cycleHeap(next,b)> by proof {
+    @exact(HeapStep.writeField<Unit,Packet>(cycleHeap(a,b),left().address,packetKey(),cyclePacket(a,b),next))
+}
+
+public theorem updatedValid(a: Packet,b: Packet,next: Packet,end: Heap.{0}<Unit>,edge: PacketWrite<a,b,next,end>):
+    HeapValid<end> by proof {
+    @have(same,end == cycleHeap(next,b)) {
+        @exact(heapStepUnique<Unit,Unit,HeapOp.writeField<Unit,Packet>(left().address,packetKey(),next),cycleHeap(a,b),unit,end>(
+            edge)(unit,cycleHeap(next,b),packetWritten(a,b,next)).right)
+    }
+    @rewrite(same)
+    @exact(cycleValid(next,b))
+}
+
+private theorem oneApart(same: Nat.Succ(Nat.Zero) == Nat.Zero): False by proof { when (same) {} }
+
+// The other object retains its packet. On the written object, the registered
+// peer getter is unchanged by the packet setter for every possible payload.
+public theorem localFrames(a: Packet,b: Packet,next: Packet):
+    And<readPart<Unit,Node,Packet,cycleHeap(next,b),nodeRef(right())>(packetPath(),rightAt(a,b)) == b,
+        readPart<Unit,Node,Peer,cycleHeap(next,b),nodeRef(left())>(peerPath(),leftAt(a,b)) == Option.some<NodeRef>(right())> by proof {
+    @exact(And(keepReadAcrossUpdate<Unit,Node,Packet,Node,Packet,cycleHeap(a,b),nodeRef(right()),nodeRef(left())>(
+        packetPath(),rightAt(a,b),packetPath(),leftAt(a,b),next,b,eqRefl(b),oneApart),
+        keepReadAcrossSeparatedUpdate<Unit,Node,Peer,Packet,cycleHeap(a,b),nodeRef(left())>(peerPath(),leftAt(a,b),
+            packetPath(),leftAt(a,b),next,Option.some<NodeRef>(right()),eqRefl(Option.some<NodeRef>(right())),
+            { obj,v -> eqRefl(contents(obj).first) })))
+}
+
+public theorem nominalFrameReads(a: Packet,b: Packet,next: Packet):
+    And<HeapStep<Unit,Packet,HeapOp.readField<Unit,Packet>(right().address,packetKey()),cycleHeap(next,b),b,cycleHeap(next,b)>,
+        HeapStep<Unit,Peer,HeapOp.readField<Unit,Peer>(left().address,peerKey()),cycleHeap(next,b),Option.some<NodeRef>(right()),cycleHeap(next,b)>> by proof {
+    @exact({
+        val end = cycleHeap(next,b)
+        val frames = localFrames(a,b,next)
+        val other = locatePacket<end,right().address>(rightAt(a,b),eqRefl(AllocationOrigin.nominal(nodeLayout())))
+        val sibling = locatePeer<end,left().address>(leftAt(a,b),eqRefl(AllocationOrigin.nominal(nodeLayout())))
+        And(nominalFieldReadStep<Unit,Packet,end,right().address,packetKey()>(other,b,frames.left),
+            nominalFieldReadStep<Unit,Peer,end,left().address,peerKey()>(sibling,Option.some<NodeRef>(right()),frames.right))
+    })
+}

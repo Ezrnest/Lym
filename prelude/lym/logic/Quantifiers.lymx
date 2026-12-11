@@ -1,0 +1,88 @@
+package lym.logic
+
+universe u, v, w
+
+public theorem forallImp<A: Sort u>(P: A -> Prop, Q: A -> Prop,
+    step: (x: A) -> P(x) -> Q(x), all: (x: A) -> P(x)): (x: A) -> Q(x) by proof {
+    @intro(x)
+    @exact(step(x, all(x)))
+}
+
+public theorem forallCongr<A: Sort u>(P: A -> Prop, Q: A -> Prop,
+    same: (x: A) -> Iff<P(x), Q(x)>): Iff<((x: A) -> P(x)), ((x: A) -> Q(x))> by proof {
+    @have(forward, ((x: A) -> P(x)) -> (x: A) -> Q(x)) {
+        @intro(all) @intro(x)
+        @destruct(same(x), And(toQ, toP))
+        @exact(toQ(all(x)))
+    }
+    @have(backward, ((x: A) -> Q(x)) -> (x: A) -> P(x)) {
+        @intro(all) @intro(x)
+        @destruct(same(x), And(toQ, toP))
+        @exact(toP(all(x)))
+    }
+    @exact(And(forward, backward))
+}
+
+public theorem existsIntro<A: Sort u>(P: A -> Prop, value: A, property: P(value)): Exists<A, P> by proof {
+    @exact(Exists(value, property))
+}
+
+public theorem existsElim<A: Sort u>(P: A -> Prop, Q: Prop, witness: Exists<A, P>,
+    each: (x: A) -> P(x) -> Q): Q by proof {
+    @destruct(witness, Exists(value, property))
+    @exact(each(value, property))
+}
+
+public theorem existsImp<A: Sort u>(P: A -> Prop, Q: A -> Prop,
+    step: (x: A) -> P(x) -> Q(x), witness: Exists<A, P>): Exists<A, Q> by proof {
+    @exact(existsMap(P, Q, { x: A -> x }, step, witness))
+}
+
+public theorem existsCongr<A: Sort u>(P: A -> Prop, Q: A -> Prop,
+    same: (x: A) -> Iff<P(x), Q(x)>): Iff<Exists<A, P>, Exists<A, Q>> by proof {
+    @have(forward, Exists<A, P> -> Exists<A, Q>) {
+        @intro(Exists(value, property))
+        @destruct(same(value), And(toQ, toP))
+        @exact(Exists(value, toQ(property)))
+    }
+    @have(backward, Exists<A, Q> -> Exists<A, P>) {
+        @intro(Exists(value, property))
+        @destruct(same(value), And(toQ, toP))
+        @exact(Exists(value, toP(property)))
+    }
+    @exact(And(forward, backward))
+}
+
+// Mathlib/Logic/Basic.lean: the complete Quantifiers/Dependent section.
+public theorem forall₂_imp<A: Sort u>(B: A -> Sort v, P: (a: A) -> B(a) -> Prop,
+    Q: (a: A) -> B(a) -> Prop, step: (a: A) -> (b: B(a)) -> P(a, b) -> Q(a, b)):
+    ((a: A) -> (b: B(a)) -> P(a, b)) -> (a: A) -> (b: B(a)) -> Q(a, b) by proof {
+    @intro(all) @intro(a) @intro(b)
+    @exact(step(a, b, all(a, b)))
+}
+
+public theorem forall₃_imp<A: Sort u>(B: A -> Sort v, C: (a: A) -> B(a) -> Sort w,
+    P: (a: A) -> (b: B(a)) -> C(a, b) -> Prop, Q: (a: A) -> (b: B(a)) -> C(a, b) -> Prop,
+    step: (a: A) -> (b: B(a)) -> (c: C(a, b)) -> P(a, b, c) -> Q(a, b, c)):
+    ((a: A) -> (b: B(a)) -> (c: C(a, b)) -> P(a, b, c)) ->
+        (a: A) -> (b: B(a)) -> (c: C(a, b)) -> Q(a, b, c) by proof {
+    @intro(all) @intro(a) @intro(b) @intro(c)
+    @exact(step(a, b, c, all(a, b, c)))
+}
+
+public theorem Exists₂.imp<A: Sort u>(B: A -> Sort v, P: (a: A) -> B(a) -> Prop,
+    Q: (a: A) -> B(a) -> Prop, step: (a: A) -> (b: B(a)) -> P(a, b) -> Q(a, b)):
+    Exists<A, { a: A -> Exists<B(a), { b: B(a) -> P(a, b) }> }> ->
+        Exists<A, { a: A -> Exists<B(a), { b: B(a) -> Q(a, b) }> }> by proof {
+    @intro(Exists(a, Exists(b, property)))
+    @exact(Exists(a, Exists(b, step(a, b, property))))
+}
+
+public theorem Exists₃.imp<A: Sort u>(B: A -> Sort v, C: (a: A) -> B(a) -> Sort w,
+    P: (a: A) -> (b: B(a)) -> C(a, b) -> Prop, Q: (a: A) -> (b: B(a)) -> C(a, b) -> Prop,
+    step: (a: A) -> (b: B(a)) -> (c: C(a, b)) -> P(a, b, c) -> Q(a, b, c)):
+    Exists<A, { a: A -> Exists<B(a), { b: B(a) -> Exists<C(a, b), { c: C(a, b) -> P(a, b, c) }> }> }> ->
+        Exists<A, { a: A -> Exists<B(a), { b: B(a) -> Exists<C(a, b), { c: C(a, b) -> Q(a, b, c) }> }> }> by proof {
+    @intro(Exists(a, Exists(b, Exists(c, property))))
+    @exact(Exists(a, Exists(b, Exists(c, step(a, b, c, property)))))
+}

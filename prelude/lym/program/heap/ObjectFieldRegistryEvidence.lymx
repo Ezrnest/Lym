@@ -1,0 +1,121 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.logic.Exists
+
+universe u
+
+private theorem locatedMembersAgree<Member: Type u, registry: List<Member>, first: Nat, second: Nat>(same: first == second):
+    (left: Located<Member, registry, first>) -> (right: Located<Member, registry, second>) -> left.first == right.first by proof {
+    when (same) {
+        case Eq.refl(index) => {
+            @intro(left) @intro(right)
+            @exact(congrArg({ member: Located<Member, registry, index> -> member.first }, left, right, storeLocatedUnique(left,right)))
+        }
+    }
+}
+
+public theorem registeredObjectMemberKey<actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}>(
+    field: RegisteredObjectField<actual,view>): field.projection.key == objectFieldKey(view) by proof {
+    @exact(field.resolved.matched)
+}
+
+public theorem registeredObjectMemberKeyPresent<actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}>(
+    field: RegisteredObjectField<actual,view>):
+    Exists<ObjectFieldKey,{ key: ObjectFieldKey -> field.projection.key == Option.some<ObjectFieldKey>(key) }> by proof {
+    @exact(field.resolved.present)
+}
+
+private type RegistryAllocation(world: List<ObjectDescription.{u, u}>, number: Nat) =
+    Located<ObjectDescription.{u, u}, world, number>
+
+private fun <world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}>
+    registryAllocation(at: Location<ObjectDescription.{u, u}, world, number, actual>): RegistryAllocation<world, number> =
+    Sigma.intro<ObjectDescription.{u, u}, { entry: ObjectDescription.{u, u} ->
+        Location<ObjectDescription.{u, u}, world, number, entry> }>(actual, at)
+
+private fun <actual: ObjectDescription.{u, u}, index: Nat, member: ObjectMemberProjection.{u}<objectBody(actual)>>
+    registryMember(at: Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, member>):
+    Located<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index> =
+    Sigma.intro<ObjectMemberProjection.{u}<objectBody(actual)>,
+        { entry: ObjectMemberProjection.{u}<objectBody(actual)> ->
+            Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, entry> }>(member, at)
+
+private theorem selectedMemberLensUnique<Whole: Type u,Part: Type u,
+    first: ObjectMemberProjection.{u}<Whole>,second: ObjectMemberProjection.{u}<Whole>>(same: first == second):
+    (left: first.Part == Part) -> (right: second.Part == Part) ->
+    objectMemberLens(first,left) == objectMemberLens(second,right) by proof {
+    when (same) { case Eq.refl(member) => { @intro(left) @intro(right) @exact(refl) } }
+}
+
+public theorem registeredFieldLensUnique<actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}>(
+    first: RegisteredObjectField<actual,view>,second: RegisteredObjectField<actual,view>):
+    registeredObjectFieldLens(first) == registeredObjectFieldLens(second) by proof {
+    @exact({
+        val index = resolvedObjectFieldIndexUnique(first.resolved,second.resolved)
+        val same = locatedMembersAgree<ObjectMemberProjection.{u}<objectBody(actual)>,objectMemberProjections(actual),first.index,second.index>(index)(
+            registryMember(first.registered),registryMember(second.registered))
+        selectedMemberLensUnique<objectBody(actual),objectBody(view),first.projection,second.projection>(same)(first.same,second.same)
+    })
+}
+
+public theorem registeredOrdinalDeterminesKey<actual: ObjectDescription.{u,u},observed: ObjectDescription.{u,u},written: ObjectDescription.{u,u}>(
+    reader: RegisteredObjectField<actual,observed>,writer: RegisteredObjectField<actual,written>,same: reader.index == writer.index):
+    objectFieldKey(observed) == objectFieldKey(written) by proof {
+    @exact({
+        val member = locatedMembersAgree<ObjectMemberProjection.{u}<objectBody(actual)>,objectMemberProjections(actual),reader.index,writer.index>(same)(
+            registryMember(reader.registered),registryMember(writer.registered))
+        val readKey = reader.projection.key
+        val writeKey = writer.projection.key
+        eqTrans(objectFieldKey(observed),readKey,objectFieldKey(written),
+            eqSym(readKey,objectFieldKey(observed),registeredObjectMemberKey(reader)),
+            eqTrans(readKey,writeKey,objectFieldKey(written),
+                congrArg({ projection: ObjectMemberProjection.{u}<objectBody(actual)> -> projection.key },
+                    reader.projection,writer.projection,member),
+                registeredObjectMemberKey(writer)))
+    })
+}
+
+private theorem matchingFieldOrdinalsHaveSameKey<world: List<ObjectDescription.{u, u}>, number: Nat>(
+    left: RegistryAllocation<world, number>, right: RegistryAllocation<world, number>, sameAllocation: left == right,
+    first: Nat, second: Nat, sameIndex: first == second):
+    (reader: Located<ObjectMemberProjection.{u}<objectBody(left.first)>, objectMemberProjections(left.first), first>) ->
+    (writer: Located<ObjectMemberProjection.{u}<objectBody(right.first)>, objectMemberProjections(right.first), second>) ->
+    reader.first.key == writer.first.key by proof {
+    when (sameAllocation) {
+        case Eq.refl(allocation) => when (sameIndex) {
+            case Eq.refl(index) => {
+                @intro(reader) @intro(writer)
+                @exact(congrArg({ found: Located<ObjectMemberProjection.{u}<objectBody(allocation.first)>,
+                    objectMemberProjections(allocation.first), index> -> found.first.key }, reader, writer,
+                    storeLocatedUnique(reader, writer)))
+            }
+        }
+    }
+}
+
+// Even opaque class views share one ordinal registry at the same allocation.
+public theorem objectFieldOrdinalDeterminesKey<world: List<ObjectDescription.{u, u}>, number: Nat,
+    view: ObjectDescription.{u, u}, written: ObjectDescription.{u, u}>(
+    read: ObjectFieldLocation<world, number, view>, write: ObjectFieldLocation<world, number, written>):
+    objectFieldProjectionIndex(read) == objectFieldProjectionIndex(write) -> objectFieldKey(view) == objectFieldKey(written) by proof {
+    when (read) {
+        case ObjectFieldLocation.atProjection(actual, readAt, readIndex, readMember, readListed, readType, readResolved) => when (write) {
+            case ObjectFieldLocation.atProjection(other, writeAt, writeIndex, writeMember, writeListed, writeType, writeResolved) => {
+                @intro(same)
+                @exact({
+                    val first = registryAllocation(readAt)
+                    val second = registryAllocation(writeAt)
+                    val sameAllocation = storeLocatedUnique(first, second)
+                    val sameKey = matchingFieldOrdinalsHaveSameKey(first, second, sameAllocation, readIndex, writeIndex, same)(
+                        registryMember<actual, readIndex, readMember>(readListed), registryMember<other, writeIndex, writeMember>(writeListed))
+                    val reader = RegisteredObjectField<actual, view>(readIndex, readMember, readListed, readType, readResolved)
+                    val writer = RegisteredObjectField<other, written>(writeIndex, writeMember, writeListed, writeType, writeResolved)
+                    eqTrans(objectFieldKey(view), readMember.key, objectFieldKey(written),
+                        eqSym(readMember.key, objectFieldKey(view), registeredObjectMemberKey(reader)),
+                        eqTrans(readMember.key, writeMember.key, objectFieldKey(written), sameKey, registeredObjectMemberKey(writer)))
+                })
+            }
+        }
+    }
+}

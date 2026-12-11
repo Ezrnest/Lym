@@ -1,0 +1,16 @@
+package nondecreasingheap
+
+import cycle.*
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.math.nat.plus
+
+// Same source entry, slot, input and pre-state. The installed body's recursive
+// argument is unchanged; a certificate from the decreasing worker cannot be reused.
+public theorem borrowed(n: Nat,count: Nat,spare: Nat):
+    Returns<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,generate(n),
+        heap(count,spare,callback(1)),descending(n),heap(Succ(plus(count,n)),spare,callback(1))> by proof {
+    @exact(generated(n,spare)(count))
+}

@@ -1,0 +1,10 @@
+package hybridrejected
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.program.heap.Location
+
+// The address is exactly the fresh address. Its registered type is Nat.
+public ghost fun <S: Type> wrongEntry(before: RefWorld.{0,0}<S>):
+    RefAt<S,Bool,addedWorld<S,Nat>(before),newestRef<S,Bool>(before)> #transparent =
+    RefAt<S,Bool,addedWorld<S,Nat>(before),newestRef<S,Bool>(before)>(Location.last<Type,before.entries>(Nat))

@@ -1,0 +1,49 @@
+package recursion
+
+import lym.core.*
+import lym.collections.listInBounds
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+private type Result(flag: Bool) = Nat
+private type Handle = Fn<Unit,Bool,Result>
+private fun worker(self: Handle,flag: Bool): Computation<Unit,Unit,Nat> #transparent =
+    if (flag) Computation.invoke<Unit,Unit,Bool,Result>(self,false) else Computation.done<Unit,Unit,Nat>(19)
+private fun code(): PublishedCode.{0}<Unit,Unit> #transparent = recursiveCode<Unit,Unit,Bool,Result>("recursion.until",0,worker)
+private ghost fun table(): List<PublishedCode.{0}<Unit,Unit>> #transparent = [code()]
+private type Key = CodeKey<Unit,Unit,table()>
+private ghost fun key(): Key #transparent = Subtype<Nat,{ n: Nat -> listInBounds(table(),n) }>(0,True.intro)
+private ghost fun Spec(k: Key): CodeSpec.{0} #transparent = tableShape<Unit,Unit>(table(),k)
+private type World = EntryState<Unit,Unit,table()>
+private type Row = ClosureEntry<Key,Spec>
+private ghost fun row(self: Handle): Row #transparent = ClosureEntry<Key,Spec>(key(),self)
+private ghost fun prior(): Registry<Unit,Key,Spec> #transparent = Registry<Unit,Key,Spec>([row(Fn<Unit,Bool,Result>(0))])
+private ghost fun permit(r: Row,s: World): Prop #transparent = True
+private ghost fun prepared(fresh: Nat): Computation<Unit,Unit,Nat> #transparent =
+    installNamed<Unit,Unit,Key,tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),Bool,Result,Nat>(
+        "recursion.until",0,worker,0,boundTableEntry(table(),0,True.intro),fresh,
+        { actual -> callRegistered<Unit,Unit,Bool,Result,code()>(actual,true) })
+private ghost fun entry(): LinkedComputation<Unit,Unit,Nat> #transparent = prepareEntry(table(),prepared)
+
+// The published code is at slot zero. The existing runtime closure occupies
+// instance zero, so the installed recursive worker receives instance one.
+private theorem recursiveEntryReturns(hp: Heap.{0}<Unit>):
+    EntryRuns<Unit,Unit,Nat,entry(),permit,LiveState<Unit,Key,Spec>(prior(),hp),Exit.ok<Unit,Nat>(19),
+        LiveState<Unit,Key,Spec>(extendRegistry(prior(),row(Fn<Unit,Bool,Result>(1))),hp)> by proof {
+    @exact({
+        val before = LiveState<Unit,Key,Spec>(prior(),hp)
+        val actual = Fn<Unit,Bool,Result>(1)
+        val after = LiveState<Unit,Key,Spec>(extendRegistry(prior(),row(actual)),hp)
+        val m = linkedMachine<Unit,Unit,Key>(tableEntry<Unit,Unit>(table()),tableSite<Unit,Unit>(table()),permit)
+        val valid = registerFn(prior(),row(actual))
+        val finish = Runs.done<Unit,Key,Spec,Unit,World,m,Nat>(19,after)
+        val recur = Runs.invoke<Unit,Key,Spec,Unit,World,m,Bool,Result>(actual,false,after,valid,Exit.ok<Unit,Nat>(19),after,finish)
+        val call = Runs.invoke<Unit,Key,Spec,Unit,World,m,Bool,Result>(actual,true,after,valid,Exit.ok<Unit,Nat>(19),after,recur)
+        val created = LiveStep.create<Unit,Key,Spec,tableSite<Unit,Unit>(table()),permit>(0,key(),actual,before,
+            eqRefl(Option.some<Key>(key())),True.intro)
+        Runs.perform<Unit,Key,Spec,Unit,World,m,Handle,Nat>(HeapOp.create<Unit,Handle,Bool,Result>(0,actual),
+            { f -> Computation.invoke<Unit,Unit,Bool,Result>(f,true) },before,actual,after,Exit.ok<Unit,Nat>(19),after,created,call)
+    })
+}

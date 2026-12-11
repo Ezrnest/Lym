@@ -1,0 +1,240 @@
+package lymc.elab
+
+import java.util.HexFormat
+import lymc.core.LName
+import lymc.frontend.SourceOperators
+import lymc.frontend.SourceSpan
+import lymc.frontend.ast.*
+import lymc.frontend.sourceCallableSignature
+import lymc.sir.NominalMemberKind
+
+/** A lexically resolved name whose declaration has not yet been checked in this package transaction. */
+class LogicPendingDeclaration(val dependency: LName, span: SourceSpan) :
+    LogicDiagnostic(span, "logical declaration '$dependency' is not installed yet")
+
+enum class ReceiverMemberKind { NOMINAL_METHOD, EXTENSION_FUNCTION, EXTENSION_PROPERTY }
+
+data class ReceiverMember(
+    val arity: Int, val kind: ReceiverMemberKind, val nominalKind: NominalMemberKind = NominalMemberKind.FINAL,
+) {
+    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
+}
+
+data class LogicNameBinding(
+    val name: LName,
+    val member: ReceiverMember? = null,
+    val receiverLookup: Boolean = member != null,
+    val operatorName: String? = null,
+    val parameterNames: List<String>? = null,
+    val recordProjectionOf: LName? = null,
+)
+
+data class LogicSymbol(
+    val spelling: String,
+    val name: LName,
+    val visibility: Visibility,
+    val implicitParameters: Int = 0,
+    val primaryConstructor: Boolean = false,
+    val member: ReceiverMember? = null,
+    val operatorName: String? = null,
+    val parameterNames: List<String>? = null,
+    val recordProjectionOf: LName? = null,
+) {
+    val sourceSpelling: String get() = when (member?.kind) {
+        ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
+        null -> if ('$' in spelling) spelling.replace(ordinaryOverloadSuffix, "") else spelling
+        else -> spelling
+    }
+}
+
+private val ordinaryOverloadSuffix = Regex("\\\$overload[0-9a-f]{64}$")
+
+internal fun List<LogicNameBinding>.isOrdinaryOverloadFamily(): Boolean {
+    if (size < 2 || any { it.member != null }) return false
+    val identities = map { it.name.value }
+    return identities.any(ordinaryOverloadSuffix::containsMatchIn) &&
+        identities.map { it.replace(ordinaryOverloadSuffix, "") }.distinct().size == 1
+}
+
+/** Qualifying a lexical binding never creates a second receiver spelling. */
+fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String, List<LogicNameBinding>> {
+    val bindings = linkedMapOf<String, MutableList<LogicNameBinding>>()
+    for (symbol in symbols) {
+        val spelling = symbol.sourceSpelling
+        val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
+            parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf)
+        bindings.getOrPut(spelling, ::mutableListOf).add(binding)
+        if (packageName != null) {
+            bindings.getOrPut("$packageName.$spelling", ::mutableListOf).add(binding.copy(receiverLookup = false))
+        }
+    }
+    return bindings.mapValues { it.value.distinct() }
+}
+
+/** Source spellings are independent of file-private kernel identities. */
+fun logicDeclarationName(packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility): LName {
+    val owner = buildList {
+        packageName?.let(::add)
+        if (visibility == Visibility.PRIVATE) {
+            add("\$private" + HexFormat.of().formatHex(requireNotNull(sourcePath).toByteArray(Charsets.UTF_8)))
+        }
+        add(spelling)
+    }
+    return LName(owner.joinToString("."))
+}
+
+internal fun nominalMethodDeclaration(owner: ClassDecl, method: ClassMethod, universes: List<LevelAst>? = null): FunDecl {
+    val function = method.declaration
+    val base = TypeAst.Name(listOf(owner.name), method.span)
+    val arguments = owner.typeParams.map { TypeAst.Name(listOf(it.name), it.span) }
+    val receiverType = if (arguments.isEmpty() && universes == null) base else TypeAst.App(base, arguments, method.span, universes)
+    val receiver = Param("this", receiverType, false, method.span)
+    return function.copy(name = "${owner.name}.${method.name}", typeParams = owner.typeParams + function.typeParams,
+        params = listOf(receiver) + function.params,
+        visibility = minOf(owner.visibility, function.visibility))
+}
+
+fun ClassMethod.nominalKind(): NominalMemberKind = when {
+    isOpen && isOverride -> NominalMemberKind.OPEN_OVERRIDE
+    isOpen -> NominalMemberKind.OPEN
+    isOverride -> NominalMemberKind.OVERRIDE
+    else -> NominalMemberKind.FINAL
+}
+
+private data class SourceDeclarationSlot(val program: Program, val index: Int, val declaration: Decl, val symbol: LogicSymbol)
+
+private fun Decl.ordinaryOverloadFunction(): FunDecl? = (this as? FunDecl)?.takeIf {
+    !it.isGhost && it.extensionMemberName == null && it.intrinsic == null && FunModifier.OPERATOR !in it.modifiers &&
+        it.tacticAnnotation == null && it.decisionFor == null
+}
+
+/** Index every file slot once, preserving the existing owner and source spelling of each declaration. */
+fun logicSymbolsByDeclaration(programs: List<Program>): Map<Program, List<List<LogicSymbol>>> {
+    val slots = programs.associateWith { program -> program.declarations.map { logicSymbols(program, it) }.toMutableList() }
+    val families = slots.flatMap { (program, declarations) ->
+        declarations.mapIndexedNotNull { index, symbols ->
+            symbols.firstOrNull()?.let { SourceDeclarationSlot(program, index, program.declarations[index], it) }
+        }
+    }.groupBy { it.symbol.name }
+    for (family in families.values) {
+        if (family.size < 2) continue
+        val functions = family.mapNotNull { it.declaration.ordinaryOverloadFunction() }
+        if (functions.size != family.size || functions.none { function -> function.params.any { it.isContext } }) continue
+        val default = functions.indices.filter { index -> functions[index].params.none { it.isContext } }.singleOrNull()
+        val assigned = mutableSetOf<LName>()
+        for ((index, slot) in family.withIndex()) {
+            val function = functions[index]
+            val old = slot.symbol
+            val symbol = if (index == default) old else {
+                val spelling = "${old.spelling}\$overload${sourceCallableSignature(function.typeParams, function.params)}"
+                old.copy(spelling = spelling,
+                    name = logicDeclarationName(slot.program.packageName, slot.program.sourcePath, spelling, old.visibility))
+            }
+            if (!assigned.add(symbol.name)) throw LogicDiagnostic(function.span, "duplicate callable signature for '${function.name}'")
+            slots.getValue(slot.program)[slot.index] = listOf(symbol)
+        }
+    }
+    return slots
+}
+
+fun logicSymbols(program: Program, decl: Decl): List<LogicSymbol> {
+    val spelling = when (decl) {
+        is ProofDecl -> decl.name
+        is AxiomDecl -> decl.name
+        is FunDecl -> decl.name
+        is TopValDecl -> decl.name
+        is TypeAliasDecl -> decl.name
+        is QuotientDecl -> decl.name
+        is FormalInterfaceDecl -> decl.name
+        is FormalObjectDecl -> decl.name
+        is InductiveClassDecl -> decl.name
+        is ClassDecl -> decl.name
+        else -> return emptyList()
+    }
+    val visibility = requireNotNull(decl.sourceVisibility())
+    if (visibility == Visibility.PRIVATE && program.sourcePath == null) {
+        throw LogicDiagnostic(decl.span, "private declaration requires a source file identity")
+    }
+    val name = logicDeclarationName(program.packageName, program.sourcePath, spelling, visibility)
+    return buildList {
+        val implicits = when (decl) {
+            is ProofDecl -> decl.typeParams.size
+            is FunDecl -> decl.typeParams.size
+            is AxiomDecl -> decl.typeParams.size
+            is ClassDecl -> decl.typeParams.size
+            else -> 0
+        }
+        val member = (decl as? FunDecl)?.takeIf { it.extensionMemberName != null }?.let {
+            val kind = if (it.isExtensionProperty) ReceiverMemberKind.EXTENSION_PROPERTY else ReceiverMemberKind.EXTENSION_FUNCTION
+            ReceiverMember(it.params.size - 1, kind)
+        }
+        val operator = (decl as? FunDecl)?.takeIf { FunModifier.OPERATOR in it.modifiers }?.let {
+            SourceOperators.forDeclaration(it.name, it.params.size, it.span, it.operatorSpec)
+                ?: throw LogicDiagnostic(it.operatorSpec?.span ?: it.span,
+                    SourceOperators.unsupportedDeclarationMessage(it.params.size, it.operatorSpec))
+        }
+        val parameters = when (decl) {
+            is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
+            is AxiomDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
+            is FunDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
+            is TypeAliasDecl -> decl.params.map { it.name }
+            is QuotientDecl -> decl.params.map { it.name }
+            is FormalInterfaceDecl -> decl.typeParams.map { it.name }
+            is InductiveClassDecl -> decl.typeParams.map { it.name }
+            is ClassDecl -> decl.typeParams.map { it.name }
+            else -> null
+        }
+        add(LogicSymbol(spelling, name, visibility, implicits,
+            decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
+            parameters))
+        if (decl is QuotientDecl) {
+            for (operation in quotientMembers) {
+                add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
+            }
+        }
+        if (decl is FormalInterfaceDecl && !decl.reference && decl.parents.isEmpty()) {
+            val parameters = decl.typeParams.size
+            val fields = decl.members.mapNotNull { member ->
+                when (member) {
+                    is FormalFunMember -> member.declaration.name to member.declaration.visibility
+                    is FormalProofMember -> member.name to member.visibility
+                    else -> null
+                }
+            }
+            for ((field, fieldVisibility) in fields) {
+                add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
+                    recordProjectionOf = name))
+            }
+            add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
+                parameterNames = decl.typeParams.map { it.name } + fields.map { it.first }))
+            val recursorVisibility = minOf(visibility, fields.minOfOrNull { it.second } ?: visibility)
+            add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
+        }
+        if (decl is ClassDecl) {
+            for (method in decl.methods) {
+                val function = nominalMethodDeclaration(decl, method)
+                add(LogicSymbol(function.name, name.child(method.name), function.visibility,
+                    implicitParameters = function.typeParams.size,
+                    member = ReceiverMember(method.declaration.params.size, ReceiverMemberKind.NOMINAL_METHOD, method.nominalKind()),
+                    parameterNames = function.typeParams.map { it.name } + function.params.map { it.name }))
+            }
+        }
+        if (decl is InductiveClassDecl) {
+            val parameters = decl.inferredParameterCount()
+            val record = decl.recordConstructor(program.packageName)
+            for (field in record?.fields.orEmpty()) {
+                add(LogicSymbol("$spelling.${field.name}", name.child(field.name), field.fieldVisibilityIn(decl), parameters,
+                    recordProjectionOf = name))
+            }
+            for (ctor in decl.constructors) {
+                val suffix = ctor.name.removePrefix("$spelling.")
+                val labels = decl.typeParams.take(parameters).map { it.name } + ctor.typeParams.map { it.name } + ctor.fields.map { it.name }
+                add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), parameters + ctor.typeParams.size,
+                    parameterNames = labels))
+            }
+            val recursorVisibility = minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
+                record?.fields?.minOfOrNull { it.fieldVisibilityIn(decl) } ?: visibility)
+            add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
+        }
+    }
+}

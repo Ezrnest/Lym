@@ -1,0 +1,424 @@
+package lym.math.int
+
+import lym.core.ArithmeticException
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.core.Pair
+import lym.core.Pair.first
+import lym.core.Pair.second
+import lym.core.congrArg
+import lym.core.eqRefl
+import lym.core.eqSym
+import lym.logic.And
+import lym.logic.Decidable
+import lym.logic.Not
+import lym.logic.decidable.decidableNot
+import lym.math.nat.DivRem
+import lym.math.nat.DivRem.quotient
+import lym.math.nat.DivRem.remainder
+import lym.math.nat.divrem.divRemDecomposition as natDivRemDecomposition
+import lym.math.nat.divrem.boundedDecompositionUnique
+import lym.math.nat.divrem.natDivRemSuccValues
+import lym.math.nat.divrem.natRemainderBounded
+import lym.math.nat.compare.natSuccInjective
+import lym.math.nat.minus
+import lym.math.nat.natDivisorNonzero
+import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.math.nat.plusAssoc
+import lym.math.nat.plusCancelPrefix
+import lym.math.nat.plusComm
+import lym.math.nat.plusCommMiddle
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
+import lym.math.nat.times
+import lym.math.nat.timesPlusRight
+import lym.math.nat.timesSuccRight
+import lym.math.nat.timesZeroRight
+
+public fun intDivisorNonzero(divisor: Int): Prop #total #transparent = Not<divisor == intZero>
+
+@decisionFor(intDivisorNonzero)
+public fun intDivisorNonzeroDecision(divisor: Int): Decidable<intDivisorNonzero(divisor)> #total =
+    decidableNot(divisor == intZero, intZeroDecision(divisor))
+
+public fun divRem(dividend: Int, divisor: Int): DivRem<Int> #total #transparent
+    #requires (nonzero) { intDivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero") {
+    val parts = intDivRem(dividend, divisor) using (nonzero)
+    return DivRem(parts.first, natToInt(parts.second))
+}
+
+public operator("/", infixl) fun intDivide(dividend: Int, divisor: Int): Int #total #transparent
+    #requires (nonzero) { intDivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero")
+= divRem(dividend, divisor).quotient
+
+public operator("%", infixl) fun intRemainder(dividend: Int, divisor: Int): Int #total #transparent
+    #requires (nonzero) { intDivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero")
+= divRem(dividend, divisor).remainder
+
+public theorem divRemRemainderNonnegative(dividend: Int, divisor: Int):
+    (nonzero: intDivisorNonzero(divisor)) -> intIsNegative(divRem(dividend, divisor).remainder) == false by proof {
+    @intro(nonzero)
+    @exact(refl)
+}
+
+public theorem divRemRemainderBound(dividend: Int, divisor: Int):
+    (nonzero: intDivisorNonzero(divisor)) ->
+        Lt<intMagnitude(divRem(dividend, divisor).remainder), intMagnitude(divisor)> by proof {
+    @intro(nonzero)
+    @exact(intDivRemRemainderBound(dividend, divisor, nonzero))
+}
+
+private theorem differenceZeroRight(value: Nat): intFromDifference(value, Zero) == Int.NonNeg(value) by proof {
+    when (value) { case Zero => @exact(refl) case Succ(_) => @exact(refl) }
+}
+
+private theorem differenceBelowPrefix(prefix: Nat):
+    (previous: Nat) -> intFromDifference(prefix, plus(prefix, Succ(previous))) == Int.NegSucc(previous) by proof {
+    @induct(prefix) {
+        case Zero => { @intro(previous) @exact(refl) }
+        case Succ(rest) with ih => { @intro(previous) @exact(ih(previous)) }
+    }
+}
+
+private theorem productByNonnegative(divisor: Nat, value: Int):
+    intMul(Int.NonNeg(divisor), value) ==
+        intFromDifference(times(divisor, intPositivePart(value)), times(divisor, intNegativePart(value))) by proof {
+    @have(expanded, intMul(Int.NonNeg(divisor), value) ==
+        intFromDifference(plus(times(divisor, intPositivePart(value)), Zero),
+            plus(times(divisor, intNegativePart(value)), Zero))) { @exact(refl) }
+    @rewrite(expanded)
+    @rewrite(plusZeroRight(times(divisor, intPositivePart(value))))
+    @rewrite(plusZeroRight(times(divisor, intNegativePart(value))))
+    @exact(refl)
+}
+
+private theorem negatedParts(value: Int):
+    And<intNegativePart(intNeg(value)) == intPositivePart(value),
+        intPositivePart(intNeg(value)) == intNegativePart(value)> by proof {
+    when (value) {
+        case Int.NonNeg(magnitude) => when (magnitude) {
+            case Zero => @exact(And(eqRefl(Zero), eqRefl(Zero)))
+            case Succ(previous) => @exact(And(eqRefl(Succ(previous)), eqRefl(Zero)))
+        }
+        case Int.NegSucc(previous) => @exact(And(eqRefl(Zero), eqRefl(Succ(previous))))
+    }
+}
+
+private theorem productUnderNegation(predecessor: Nat, value: Int):
+    intMul(Int.NegSucc(predecessor), intNeg(value)) == intMul(Int.NonNeg(Succ(predecessor)), value) by proof {
+    @have(expanded, intMul(Int.NegSucc(predecessor), intNeg(value)) ==
+        intFromDifference(times(Succ(predecessor), intNegativePart(intNeg(value))),
+            times(Succ(predecessor), intPositivePart(intNeg(value))))) { @exact(refl) }
+    @rewrite(expanded)
+    @destruct(negatedParts(value), And(negative, positive))
+    @rewrite(negative)
+    @rewrite(positive)
+    @rewrite(productByNonnegative(Succ(predecessor), value))
+    @exact(refl)
+}
+
+private theorem addToNegativeMagnitude(value: Nat, remainder: Nat):
+    intAdd(intFromDifference(Zero, value), Int.NonNeg(remainder)) == intFromDifference(remainder, value) by proof {
+    when (value) {
+        case Zero => @exact(refl)
+        case Succ(previous) => {
+            @have(expanded, intAdd(Int.NegSucc(previous), Int.NonNeg(remainder)) ==
+                intFromDifference(remainder, plus(Succ(previous), Zero))) { @exact(refl) }
+            @rewrite(expanded)
+            @rewrite(plusZeroRight(Succ(previous)))
+            @exact(refl)
+        }
+    }
+}
+
+private theorem naturalDivisorNonzero(predecessor: Nat): natDivisorNonzero(Succ(predecessor)) by proof {
+    @intro(impossible) when (impossible) {}
+}
+
+private theorem nonnegativeDecomposition(x: Nat, k: Nat, q: Nat, t: Nat,
+    split: x == plus(times(Succ(k), q), t)):
+    Int.NonNeg(x) == intAdd(intMul(Int.NonNeg(Succ(k)), Int.NonNeg(q)), Int.NonNeg(t)) by proof {
+    @rewrite(productByNonnegative(Succ(k), Int.NonNeg(q)))
+    @rewrite(timesZeroRight(Succ(k)))
+    @rewrite(differenceZeroRight(times(Succ(k), q)))
+    @have(sum, intAdd(Int.NonNeg(times(Succ(k), q)), Int.NonNeg(t)) == Int.NonNeg(plus(times(Succ(k), q), t))) {
+        @exact(differenceZeroRight(plus(times(Succ(k), q), t)))
+    }
+    @rewrite(sum)
+    @exact(congrArg(natToInt, x, plus(times(Succ(k), q), t), split))
+}
+
+private theorem negativeDecomposition(x: Nat, k: Nat, q: Nat, t: Nat,
+    split: x == plus(times(Succ(k), q), t), bound: natLe(t, k)):
+    Int.NegSucc(x) == intAdd(intMul(Int.NonNeg(Succ(k)), Int.NegSucc(q)), Int.NonNeg(minus(k, t))) by proof {
+    // The negative quotient has magnitude q + 1 and the remainder complements t to k.
+    @have(product, times(Succ(k), Succ(q)) == plus(minus(k, t), Succ(x))) {
+        @rewrite(timesSuccRight(Succ(k), q))
+        @have(balance, plus(k, times(Succ(k), q)) == plus(minus(k, t), x)) {
+            @rewrite(split)
+            @rewrite(plusComm(minus(k, t), plus(times(Succ(k), q), t)))
+            @rewrite(plusAssoc(times(Succ(k), q), t, minus(k, t)))
+            @rewrite(natAddMinusCancelLeft(t, k, bound))
+            @exact(plusComm(k, times(Succ(k), q)))
+        }
+        @rewrite(plusSuccRight(minus(k, t), x))
+        @exact(congrArg({ value: Nat -> Succ(value) }, plus(k, times(Succ(k), q)), plus(minus(k, t), x), balance))
+    }
+    @rewrite(productByNonnegative(Succ(k), Int.NegSucc(q)))
+    @rewrite(timesZeroRight(Succ(k)))
+    @rewrite(addToNegativeMagnitude(times(Succ(k), Succ(q)), minus(k, t)))
+    @rewrite(product)
+    @rewrite(differenceBelowPrefix(minus(k, t), x))
+    @exact(refl)
+}
+
+private theorem positiveDivRemDecomposition(dividend: Int, predecessor: Nat):
+    (nonzero: intDivisorNonzero(Int.NonNeg(Succ(predecessor)))) ->
+    dividend == intAdd(intMul(Int.NonNeg(Succ(predecessor)), divRem(dividend, Int.NonNeg(Succ(predecessor))).quotient),
+        divRem(dividend, Int.NonNeg(Succ(predecessor))).remainder) by proof {
+    when (dividend) {
+        case Int.NonNeg(x) => {
+            @intro(nonzero)
+            @exact(nonnegativeDecomposition(x, predecessor,
+                Pair.first(natDivRemSuccValues(x, predecessor)), Pair.second(natDivRemSuccValues(x, predecessor)),
+                natDivRemDecomposition(x, Succ(predecessor), naturalDivisorNonzero(predecessor))))
+        }
+        case Int.NegSucc(x) => {
+            @intro(nonzero)
+            @exact(negativeDecomposition(x, predecessor,
+                Pair.first(natDivRemSuccValues(x, predecessor)), Pair.second(natDivRemSuccValues(x, predecessor)),
+                natDivRemDecomposition(x, Succ(predecessor), naturalDivisorNonzero(predecessor)),
+                natRemainderBounded(x, predecessor)))
+        }
+    }
+}
+
+public theorem divRemDecomposition(dividend: Int, divisor: Int):
+    (nonzero: intDivisorNonzero(divisor)) ->
+    dividend == intAdd(intMul(divisor, divRem(dividend, divisor).quotient), divRem(dividend, divisor).remainder) by proof {
+    when (divisor) {
+        case Int.NonNeg(value) => when (value) {
+            case Zero => { @intro(nonzero) when (nonzero(eqRefl(intZero))) {} }
+            case Succ(predecessor) => { @intro(nonzero) @exact(positiveDivRemDecomposition(dividend, predecessor, nonzero)) }
+        }
+        case Int.NegSucc(predecessor) => {
+            @intro(nonzero)
+            @have(positive, intDivisorNonzero(Int.NonNeg(Succ(predecessor)))) {
+                @intro(impossible) when (impossible) {}
+            }
+            @have(quotient, divRem(dividend, Int.NegSucc(predecessor)).quotient ==
+                intNeg(divRem(dividend, Int.NonNeg(Succ(predecessor))).quotient)) { @exact(refl) }
+            @have(remainder, divRem(dividend, Int.NegSucc(predecessor)).remainder ==
+                divRem(dividend, Int.NonNeg(Succ(predecessor))).remainder) { @exact(refl) }
+            @rewrite(quotient)
+            @rewrite(remainder)
+            @rewrite(productUnderNegation(predecessor, divRem(dividend, Int.NonNeg(Succ(predecessor))).quotient))
+            @exact(positiveDivRemDecomposition(dividend, predecessor, positive))
+        }
+    }
+}
+
+private theorem differenceBalance(positive: Nat): (negative: Nat) ->
+    plus(positive, intNegativePart(intFromDifference(positive, negative))) ==
+    plus(negative, intPositivePart(intFromDifference(positive, negative))) by proof {
+    @induct(positive) {
+        case Zero => {
+            @intro(negative)
+            when (negative) {
+                case Zero => @exact(refl)
+                case Succ(previous) => @exact(eqSym(plus(Succ(previous), Zero), Succ(previous), plusZeroRight(Succ(previous))))
+            }
+        }
+        case Succ(previous) with ih => {
+            @intro(negative)
+            when (negative) {
+                case Zero => @exact(plusZeroRight(Succ(previous)))
+                case Succ(tail) => @exact(congrArg(Succ,
+                    plus(previous, intNegativePart(intFromDifference(previous, tail))),
+                    plus(tail, intPositivePart(intFromDifference(previous, tail))), ih(tail)))
+            }
+        }
+    }
+}
+
+private theorem crossSumBalanced(p: Nat, n: Nat, q: Nat, m: Nat, positive: Nat, negative: Nat,
+    leftBalance: plus(p, negative) == plus(n, positive), rightBalance: plus(q, negative) == plus(m, positive)):
+    plus(p, m) == plus(q, n) by proof {
+    @have(cancel, plus(positive, plus(p, m)) == plus(positive, plus(q, n))) {
+        @rewrite(plusComm(positive, plus(p, m)))
+        @rewrite(plusAssoc(p, m, positive))
+        @rewriteBack(rightBalance)
+        @rewrite(plusCommMiddle(p, q, negative))
+        @rewrite(leftBalance)
+        @rewriteBack(plusAssoc(q, n, positive))
+        @exact(plusComm(plus(q, n), positive))
+    }
+    @exact(plusCancelPrefix(positive, plus(p, m), plus(q, n), cancel))
+}
+
+private theorem differenceCrossSum(p: Nat, n: Nat, q: Nat, m: Nat,
+    same: intFromDifference(p, n) == intFromDifference(q, m)): plus(p, m) == plus(q, n) by proof {
+    @have(rightBalance, plus(q, intNegativePart(intFromDifference(p, n))) == plus(m, intPositivePart(intFromDifference(p, n)))) {
+        @rewrite(same)
+        @exact(differenceBalance(q, m))
+    }
+    @exact(crossSumBalanced(p, n, q, m, intPositivePart(intFromDifference(p, n)), intNegativePart(intFromDifference(p, n)),
+        differenceBalance(p, n), rightBalance))
+}
+
+private theorem addNonnegativeToDifference(positive: Nat): (negative: Nat) -> (remainder: Nat) ->
+    intAdd(intFromDifference(positive, negative), Int.NonNeg(remainder)) ==
+    intFromDifference(plus(positive, remainder), negative) by proof {
+    @induct(positive) {
+        case Zero => { @intro(negative) @intro(remainder) @exact(addToNegativeMagnitude(negative, remainder)) }
+        case Succ(previous) with ih => {
+            @intro(negative)
+            when (negative) {
+                case Zero => { @intro(remainder) @exact(refl) }
+                case Succ(tail) => { @intro(remainder) @exact(ih(tail, remainder)) }
+            }
+        }
+    }
+}
+
+private theorem crossSumOffset(divisor: Nat, first: Nat, second: Nat, remainder: Nat):
+    plus(plus(times(divisor, first), remainder), times(divisor, second)) ==
+    plus(times(divisor, plus(first, second)), remainder) by proof {
+    @rewrite(plusAssoc(times(divisor, first), remainder, times(divisor, second)))
+    @rewrite(plusComm(remainder, times(divisor, second)))
+    @rewriteBack(plusAssoc(times(divisor, first), times(divisor, second), remainder))
+    @rewrite(timesPlusRight(divisor, first, second))
+    @exact(refl)
+}
+
+// Move the negative parts across the equality and use natural-number uniqueness on the shifted offsets.
+private theorem signedOffsetUnique(divisor: Nat, p: Nat, n: Nat, q: Nat, m: Nat, r: Nat, s: Nat,
+    rBelow: Lt<r, divisor>, sBelow: Lt<s, divisor>,
+    same: intFromDifference(plus(times(divisor, p), r), times(divisor, n)) ==
+          intFromDifference(plus(times(divisor, q), s), times(divisor, m))):
+    And<plus(p, m) == plus(q, n), r == s> by proof {
+    @have(shifted, plus(times(divisor, plus(p, m)), r) == plus(times(divisor, plus(q, n)), s)) {
+        @rewriteBack(crossSumOffset(divisor, p, m, r))
+        @rewriteBack(crossSumOffset(divisor, q, n, s))
+        @exact(differenceCrossSum(plus(times(divisor, p), r), times(divisor, n),
+            plus(times(divisor, q), s), times(divisor, m), same))
+    }
+    @exact(boundedDecompositionUnique(divisor, r, s, rBelow, sBelow, plus(p, m))(plus(q, n), shifted))
+}
+
+private theorem equalSignedOffsets(left: Int, right: Int):
+    plus(intPositivePart(left), intNegativePart(right)) == plus(intPositivePart(right), intNegativePart(left)) ->
+    left == right by proof {
+    when (left) {
+        case Int.NonNeg(a) => when (right) {
+            case Int.NonNeg(b) => {
+                @intro(same)
+                @have(magnitudes, a == b) {
+                    @rewriteBack(plusZeroRight(a))
+                    @rewriteBack(plusZeroRight(b))
+                    @exact(same)
+                }
+                @exact(congrArg(natToInt, a, b, magnitudes))
+            }
+            case Int.NegSucc(b) => {
+                @intro(same)
+                @have(impossible, Succ(plus(a, b)) == Zero) {
+                    @rewriteBack(plusSuccRight(a, b))
+                    @exact(same)
+                }
+                when (impossible) {}
+            }
+        }
+        case Int.NegSucc(a) => when (right) {
+            case Int.NonNeg(b) => {
+                @intro(same)
+                @have(impossible, Zero == Succ(plus(b, a))) {
+                    @rewriteBack(plusSuccRight(b, a))
+                    @exact(same)
+                }
+                when (impossible) {}
+            }
+            case Int.NegSucc(b) => {
+                @intro(same)
+                @exact(congrArg(Int.NegSucc, a, b,
+                    natSuccInjective(a, b, eqSym(Succ(b), Succ(a), same))))
+            }
+        }
+    }
+}
+
+private theorem signedDivisorUnique(divisor: Int, left: Int, right: Int, r: Nat, s: Nat):
+    Lt<r, intMagnitude(divisor)> -> Lt<s, intMagnitude(divisor)> ->
+    intAdd(intMul(divisor, left), Int.NonNeg(r)) == intAdd(intMul(divisor, right), Int.NonNeg(s)) ->
+    And<left == right, Int.NonNeg(r) == Int.NonNeg(s)> by proof {
+    when (divisor) {
+        case Int.NonNeg(width) => {
+            @intro(rBelow) @intro(sBelow) @intro(same)
+            @have(split, intFromDifference(plus(times(width, intPositivePart(left)), r), times(width, intNegativePart(left))) ==
+                intFromDifference(plus(times(width, intPositivePart(right)), s), times(width, intNegativePart(right)))) {
+                @rewriteBack(addNonnegativeToDifference(times(width, intPositivePart(left)), times(width, intNegativePart(left)), r))
+                @rewriteBack(addNonnegativeToDifference(times(width, intPositivePart(right)), times(width, intNegativePart(right)), s))
+                @rewriteBack(productByNonnegative(width, left))
+                @rewriteBack(productByNonnegative(width, right))
+                @exact(same)
+            }
+            @destruct(signedOffsetUnique(width, intPositivePart(left), intNegativePart(left),
+                intPositivePart(right), intNegativePart(right), r, s, rBelow, sBelow, split), And(offset, residual))
+            @exact(And(equalSignedOffsets(left, right, offset), congrArg(natToInt, r, s, residual)))
+        }
+        case Int.NegSucc(k) => {
+            @intro(rBelow) @intro(sBelow) @intro(same)
+            @have(split, intFromDifference(plus(times(Succ(k), intNegativePart(left)), r), times(Succ(k), intPositivePart(left))) ==
+                intFromDifference(plus(times(Succ(k), intNegativePart(right)), s), times(Succ(k), intPositivePart(right)))) {
+                @rewriteBack(addNonnegativeToDifference(times(Succ(k), intNegativePart(left)), times(Succ(k), intPositivePart(left)), r))
+                @rewriteBack(addNonnegativeToDifference(times(Succ(k), intNegativePart(right)), times(Succ(k), intPositivePart(right)), s))
+                @exact(same)
+            }
+            @destruct(signedOffsetUnique(Succ(k), intNegativePart(left), intPositivePart(left),
+                intNegativePart(right), intPositivePart(right), r, s, rBelow, sBelow, split), And(offset, residual))
+            @have(unnegated, plus(intPositivePart(left), intNegativePart(right)) == plus(intPositivePart(right), intNegativePart(left))) {
+                @rewrite(plusComm(intPositivePart(left), intNegativePart(right)))
+                @rewrite(plusComm(intPositivePart(right), intNegativePart(left)))
+                @exact(eqSym(plus(intNegativePart(left), intPositivePart(right)),
+                    plus(intNegativePart(right), intPositivePart(left)), offset))
+            }
+            @exact(And(equalSignedOffsets(left, right, unnegated), congrArg(natToInt, r, s, residual)))
+        }
+    }
+}
+
+private theorem nonnegativeRemaindersUnique(divisor: Int, left: Int, right: Int, r: Int, s: Int):
+    intIsNegative(r) == false -> intIsNegative(s) == false ->
+    Lt<intMagnitude(r), intMagnitude(divisor)> -> Lt<intMagnitude(s), intMagnitude(divisor)> ->
+    intAdd(intMul(divisor, left), r) == intAdd(intMul(divisor, right), s) -> And<left == right, r == s> by proof {
+    when (r) {
+        case Int.NegSucc(_) => { @intro(impossible) when (impossible) {} }
+        case Int.NonNeg(rValue) => when (s) {
+            case Int.NegSucc(_) => { @intro(nonnegative) @intro(impossible) when (impossible) {} }
+            case Int.NonNeg(sValue) => {
+                @intro(rNonnegative) @intro(sNonnegative) @intro(rBelow) @intro(sBelow) @intro(same)
+                @exact(signedDivisorUnique(divisor, left, right, rValue, sValue, rBelow, sBelow, same))
+            }
+        }
+    }
+}
+
+public theorem divRemUnique(dividend: Int, divisor: Int, quotient: Int, remainder: Int):
+    (nonzero: intDivisorNonzero(divisor)) ->
+    dividend == intAdd(intMul(divisor, quotient), remainder) ->
+    intIsNegative(remainder) == false -> Lt<intMagnitude(remainder), intMagnitude(divisor)> ->
+    And<quotient == divRem(dividend, divisor).quotient, remainder == divRem(dividend, divisor).remainder> by proof {
+    @intro(nonzero) @intro(decomposition) @intro(nonnegative) @intro(below)
+    @have(same, intAdd(intMul(divisor, quotient), remainder) ==
+        intAdd(intMul(divisor, divRem(dividend, divisor).quotient), divRem(dividend, divisor).remainder)) {
+        @rewriteBack(decomposition)
+        @exact(divRemDecomposition(dividend, divisor, nonzero))
+    }
+    @exact(nonnegativeRemaindersUnique(divisor, quotient, divRem(dividend, divisor).quotient, remainder,
+        divRem(dividend, divisor).remainder, nonnegative, divRemRemainderNonnegative(dividend, divisor, nonzero),
+        below, divRemRemainderBound(dividend, divisor, nonzero), same))
+}

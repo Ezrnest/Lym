@@ -1,0 +1,39 @@
+package logicexample
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.identity.Fn
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+
+universe h,w
+
+// The throwing branch discards its bind continuation; the handler re-enters the stored callback.
+public fun <S: Type,E: Type,T: Type h,X: Type h,A: Type h> reenterOnError(
+    op: HeapOp<S,T>,error: E,next: X -> Program<S,E,A>,f: Fn.{0,h,h}<S,E,{ _: E -> A }>): Program<S,E,A> #transparent =
+    Program.handle<S,E,A>(Program.bind<S,E,X,A>(Program.perform<S,E,T,X>(op,{ _ -> Program.raise<S,E,X>(error) }),next),
+        { caught -> Program.invoke.{h}<S,E,E,{ _: E -> A }>(f,caught) })
+
+public theorem checkedReentry<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,X: Type h,A: Type h>(op: HeapOp<S,T>,error: E,next: X -> Program<S,E,A>,f: Fn.{0,h,h}<S,E,{ _: E -> A }>,
+    before: St,reply: T,after: St,atomic: m.atomic(T,op,before,reply,after),
+    unique: atomicUnique(m),policy: RequestPolicy.{h,w}<S,St>,allowed: policy(T,op,before),post: Exit<E,A> -> St -> Prop,
+    contract: CallContract.{h,w}<S,E,St,E,{ _: E -> A }>,checked: FnSatisfies<S,K,spec,E,St,m,E,{ _: E -> A },f,contract>,
+    entry: requiresEntry(contract,error,after),
+    effects: (c: Cursor<S,E,St,A>) -> permits(contract,error,after,c) -> requestPermitted(policy,c),
+    exits: (ex: Exit<E,A>) -> (t: St) -> ensuresExit(contract,error,after,ex,t) -> post(ex,t)):
+    RequestWlp<S,K,spec,E,St,m,A,policy,post,reenterOnError(op,error,next,f),before> by proof {
+    @exact({
+        val resumes = { t: St -> structuralCondition<S,K,spec,E,St,m,A>(policy,
+            Program.invoke.{h}<S,E,E,{ _: E -> A }>(f,error),post,t) }
+        val resume = callContractCondition<S,K,spec,E,St,m,E,{ _: E -> A }>(f,contract,checked,error,after,entry,policy,post,effects,exits)
+        val advanced = { x: T,t: St -> And<Machine.atomic<S,K,spec,E,St>(m)(T,op,before,x,t),resumes(t)> }
+        val responds = { x: T -> Exists<St,{ t: St -> advanced(x,t) }> }
+        dischargeStructuralCondition<S,K,spec,E,St,m,A>(policy,reenterOnError(op,error,next,f),post,before,unique,
+            And(allowed,Exists<T,responds>(reply,Exists<St,{ t: St -> advanced(reply,t) }>(after,And(atomic,resume)))))
+    })
+}

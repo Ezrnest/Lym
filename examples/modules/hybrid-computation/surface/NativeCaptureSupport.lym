@@ -1,0 +1,57 @@
+package nativecaptures
+
+import lym.core.*
+
+public class Signal() : Exception("signal")
+
+public type Action = fun(Nat,Signal): Nat #pure #terminating #throws Signal
+
+public fun choose(first: Signal, second: Signal): Action #total = { n,argument ->
+    if (sameRef(first,argument)) n else if (sameRef(argument,second)) Nat.Succ(n) else 7
+}
+
+public fun raiseArgument(): Action #total #transparent = { n,argument -> throw argument }
+
+public fun forward(action: Action): Action #total #transparent = action
+
+public fun relay(action: Action): Action #total #transparent = { n,argument -> action(n,argument) }
+
+public fun apply(action: Action,n: Nat,argument: Signal): Nat #total #transparent =
+    try { action(n,argument) } catch {
+        case caught: Signal => 9
+        case ignored: RuntimeException => 0
+    }
+
+public theorem catchesTheSuppliedArgument(n: Nat,argument: Signal):
+    apply(forward(raiseArgument()),n,argument) == 9 by proof { @exact(refl) }
+
+public fun cases(): Pair<Nat,Pair<Nat,Pair<Nat,Nat>>> #nothrow {
+    val first = Signal()
+    val second = Signal()
+    val different = Signal()
+    val f = forward(choose(first,second))
+    return (apply(f,11,first),(apply(f,11,second),(apply(f,11,different),apply(raiseArgument(),11,first))))
+}
+
+public fun raiseCaptured(old: Signal): Action #total #transparent = { n,argument -> throw old }
+
+public fun identityAtCatch(action: Action,actual: Signal,old: Signal): Bool #total #transparent =
+    try { val returned = action(5,actual); false } catch {
+        case caught: Signal => sameRef(caught,old)
+        case ignored: RuntimeException => false
+    }
+
+public theorem keepsCapturedPayload(old: Signal,actual: Signal):
+    identityAtCatch(raiseCaptured(old),actual,old) == sameRef(old,old) by proof { @exact(refl) }
+
+public theorem keepsArgumentPayload(old: Signal,actual: Signal):
+    identityAtCatch(raiseArgument(),actual,old) == sameRef(actual,old) by proof { @exact(refl) }
+
+public theorem keepsForwardedPayload(old: Signal,actual: Signal):
+    identityAtCatch(relay(raiseArgument()),actual,old) == sameRef(actual,old) by proof { @exact(refl) }
+
+public fun relayCases(): Pair<Nat,Bool> #nothrow {
+    val old = Signal()
+    val actual = Signal()
+    return (apply(relay(choose(old,actual)),11,actual),identityAtCatch(relay(raiseCaptured(old)),actual,old))
+}

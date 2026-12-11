@@ -1,0 +1,25 @@
+package sortengine
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+import sortorder.*
+import sortmodel.Pivot
+
+// Restore both recursive subrange summaries to the window of the original call.
+public theorem rearrangedAfterCalls<n: Size>(initial: Array<Nat,n>,partitioned: Array<Nat,n>,middle: Array<Nat,n>,
+    after: Array<Nat,n>,lo: Nat,hi: Nat,split: Pivot<n,lo,hi>,
+    partitionRun: Rearranged(n,initial,partitioned,lo,hi),
+    leftRun: Rearranged(n,partitioned,middle,lo,split.index.value.toNat),
+    rightRun: Rearranged(n,middle,after,Nat.Succ(split.index.value.toNat),hi)): Rearranged(n,initial,after,lo,hi) by proof {
+    @exact({
+        val p = split.index.value.toNat
+        val left = widenOrder(partitioned,middle,lo,p,lo,hi,natLeReflexive(lo),natLeOfSucc(p)(hi,split.upper),leftRun)
+        val right = widenOrder(middle,after,Nat.Succ(p),hi,lo,hi,natLeStep(lo)(p,split.lower),natLeReflexive(hi),rightRun)
+        chainOrder(initial,partitioned,after,lo,hi,partitionRun,chainOrder(partitioned,middle,after,lo,hi,left,right))
+    })
+}
+
+public theorem unselectedSorted<n: Size>(xs: Array<Nat,n>,lo: Nat,last: Nat,
+    stop: natLeBool(Nat.Succ(lo),last) == false): SortedBetween(n,xs,lo,Nat.Succ(last)) by proof {
+    @exact(shortSorted(xs,lo,Nat.Succ(last),natLeBoolFalseLt(Nat.Succ(lo))(last,stop)))
+}

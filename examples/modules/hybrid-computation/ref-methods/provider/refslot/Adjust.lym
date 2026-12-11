@@ -1,0 +1,34 @@
+package refslot
+import lym.core.*
+
+public ref interface Adjust {
+    public fun put(n: Nat): Nat #terminating #nothrow #noescape(this) #reads {} #modifies {this}
+}
+public class Counter(var count: Nat): Adjust {
+    public fun put(n: Nat): Nat #terminating #nothrow #noescape(this) #reads {} #modifies {this.count} {
+        this.count = n
+        return n
+    }
+}
+public fun set(view: Adjust,n: Nat): Nat #nothrow #reads {} #modifies {view} = view.put(n)
+
+public fun raw(): Bool #nothrow {
+    val first = Counter(0)
+    return sameRef(first,first)
+}
+
+public fun viewOnly(): Bool #nothrow {
+    val first = Counter(0)
+    val a: Adjust = first
+    val b: Adjust = first
+    return sameRef(a,b)
+}
+
+public class UpdateFailure(message: String): Exception(message)
+
+public fun update(cell: Counter,n: Nat,fail: Bool,issue: UpdateFailure): Nat
+    #terminating #throws Exception #reads {} #modifies {cell.count} {
+    cell.count = n
+    if (fail) { throw issue }
+    return n
+}

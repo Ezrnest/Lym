@@ -1,0 +1,19 @@
+package unguardedgroup
+
+import lym.core.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.semantics.*
+
+universe h,w
+
+// A group lists this call and body. Publishing its assumed contract here
+// would bypass the check of the actual worker. Only GuardedBody.call can use
+// this witness, and its conclusion is about the call, not the body.
+private theorem circular<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,member: Cursor<S,E,St,A> -> Cursor<S,E,St,A> -> Prop,
+    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    site: Cursor<S,E,St,A>,body: Cursor<S,E,St,A>,assumption: member(site,body)):
+    GuardedBody<S,K,spec,E,St,m,A,member,permit,post,body> by proof {
+    @exact(assumption)
+}

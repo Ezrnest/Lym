@@ -1,0 +1,10 @@
+package joint
+import lym.core.*
+
+public class Cell(var value: Nat)
+public type Work = fun(target: Cell, next: Nat): Bool #terminating #nothrow #reads {} #modifies {target.value}
+    #ensures {result == true}
+public fun make(): Work #nothrow = { cell, next ->
+    cell.value = next
+    true
+}

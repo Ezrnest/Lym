@@ -1,0 +1,125 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.program.heap.extendLocation
+
+// Six separate physical slots. The left object's callback captures the right object,
+// and the right object's callback captures the left one.
+public inductive class Fields(leftCount: Nat, leftSpare: Nat, rightCount: Nat, rightSpare: Nat): Type
+
+private fun four(): RefWorld.{0,0}<Unit> #transparent = addedWorld<Unit,Nat>(layout())
+private fun five(): RefWorld.{0,0}<Unit> #transparent = addedWorld<Unit,Nat>(four())
+private fun six(): RefWorld.{0,0}<Unit> #transparent = addedWorld<Unit,Callback>(five())
+
+public fun rightGenerator(): Generator #transparent =
+    Generator(newestRef<Unit,Nat>(layout()),newestRef<Unit,Callback>(five()),newestRef<Unit,Nat>(four()))
+
+public fun twins(): Table #transparent = extendRegistry(table(),captures(rightGenerator()))
+
+public ghost fun twinHeap(d: Fields): Heap.{0}<Unit> #transparent = allocateCell<Unit,Callback>(
+    allocateCell<Unit,Nat>(allocateCell<Unit,Nat>(heap(d.leftCount,d.leftSpare,callback(2)),d.rightCount),d.rightSpare),callback(1))
+
+private ghost fun <A: Type,r: Ref<Unit,A>> keepLeft(at: RefAt<Unit,A,layout(),r>): RefAt<Unit,A,six(),r> #transparent =
+    RefAt<Unit,A,six(),r>(extendLocation(extendLocation(extendLocation(at.location,Nat),Nat),Callback))
+
+private ghost fun rightCounterAt(): RefAt<Unit,Nat,six(),rightGenerator().count> #transparent =
+    RefAt<Unit,Nat,six(),rightGenerator().count>(extendLocation(extendLocation(newestPosition<Unit,Nat>(layout()).location,Nat),Callback))
+
+public fun owner(left: Bool): Generator #transparent = if (left) generator() else rightGenerator()
+public fun target(left: Bool): Callback #transparent = if (left) callback(1) else callback(2)
+public fun peer(left: Bool): Bool #transparent = if (left) false else true
+
+public fun bumped(left: Bool,d: Fields): Fields #transparent =
+    if (left) Fields(Succ(d.leftCount),d.leftSpare,d.rightCount,d.rightSpare)
+    else Fields(d.leftCount,d.leftSpare,Succ(d.rightCount),d.rightSpare)
+
+// A pure specification of which counter changes; both spare fields are carried through.
+public fun visits(n: Nat,left: Bool,d: Fields): Fields #transparent = when (n) {
+    case Zero => bumped(left,d)
+    case Succ(k) => visits(k,peer(left),bumped(left,d))
+}
+
+private theorem enterTwin(left: Bool,n: Nat,d: Fields,value: Word<n>,after: Heap.{0}<Unit>):
+    InTable<twins(),Word<n>,produce(owner(left),n),twinHeap(bumped(left,d)),value,after> ->
+    InTable<twins(),Word<n>,invoke(target(left),n),twinHeap(d),value,after> by proof {
+    when (left) {
+        case true => {
+            @intro(body)
+            @exact(Runs.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(twins()),Nat,{ k: Nat -> Word<k> }>(
+                callback(1),n,twinHeap(d),weakenFn(table(),callback(1),registerFn(initialTable(),captures(generator())),captures(rightGenerator())),
+                Exit.ok<Nat,Word<n>>(value),after,counted(twins(),generator(),n,twinHeap(d),keepLeft<Nat,generator().count>(counterAt()),value,after,body)))
+        }
+        case false => {
+            @intro(body)
+            @exact(Runs.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(twins()),Nat,{ k: Nat -> Word<k> }>(
+                callback(2),n,twinHeap(d),registerFn(table(),captures(rightGenerator())),Exit.ok<Nat,Word<n>>(value),after,
+                counted(twins(),rightGenerator(),n,twinHeap(d),rightCounterAt(),value,after,body)))
+        }
+    }
+}
+
+private theorem selectOther(left: Bool,n: Nat,d: Fields,value: Word<n>,after: Heap.{0}<Unit>):
+    InTable<twins(),Word<n>,invoke(target(peer(left)),n),twinHeap(d),value,after> ->
+    InTable<twins(),Word<n>,readAndInvoke(owner(left),n),twinHeap(d),value,after> by proof {
+    when (left) {
+        case true => {
+            @intro(call)
+            @exact(readCall(twins(),generator(),n,twinHeap(d),keepLeft<Callback,generator().slot>(slotAt()),value,after,call))
+        }
+        case false => {
+            @intro(call)
+            @exact(readCall(twins(),rightGenerator(),n,twinHeap(d),newestPosition<Unit,Callback>(five()),value,after,call))
+        }
+    }
+}
+
+private theorem alternating(n: Nat): (left: Bool) -> (d: Fields) ->
+    InTable<twins(),Word<n>,invoke(target(left),n),twinHeap(d),descending(n),twinHeap(visits(n,left,d))> by proof {
+    @induct(n) {
+        case Zero => {
+            @intro(left) @intro(d)
+            @exact(enterTwin(left,Zero,d,Word.empty,twinHeap(bumped(left,d)))(
+                Runs.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(twins()),Word<Zero>>(Word.empty,twinHeap(bumped(left,d)))))
+        }
+        case Succ(k) with ih => {
+            @intro(left) @intro(d)
+            @exact(enterTwin(left,Succ(k),d,descending(Succ(k)),twinHeap(visits(Succ(k),left,d)))(
+                consReturned(twins(),owner(left),k,twinHeap(bumped(left,d)),descending(k),twinHeap(visits(Succ(k),left,d)),
+                    selectOther(left,k,bumped(left,d),descending(k),twinHeap(visits(Succ(k),left,d)))(ih(peer(left))(bumped(left,d))))))
+        }
+    }
+}
+
+// Entry itself is a field read. Starting from either object selects its peer's capture.
+public theorem mutualSlotRuns(n: Nat,left: Bool,d: Fields):
+    InTable<twins(),Word<n>,readAndInvoke(owner(left),n),twinHeap(d),descending(n),twinHeap(visits(n,peer(left),d))> by proof {
+    @exact(selectOther(left,n,d,descending(n),twinHeap(visits(n,peer(left),d)))(alternating(n)(peer(left))(d)))
+}
+
+public fun spares(d: Fields): Pair<Nat,Nat> #transparent = Pair<Nat,Nat>(d.leftSpare,d.rightSpare)
+
+private theorem bumpedSpares(left: Bool,d: Fields): spares(bumped(left,d)) == spares(d) by proof {
+    when (left) { case true => @exact(refl); case false => @exact(refl) }
+}
+
+public theorem bothSparesSurvive(n: Nat): (left: Bool) -> (d: Fields) -> spares(visits(n,left,d)) == spares(d) by proof {
+    @induct(n) {
+        case Zero => { @intro(left) @intro(d) @exact(bumpedSpares(left,d)) }
+        case Succ(k) with ih => {
+            @intro(left) @intro(d)
+            @exact(eqTrans(spares(visits(Succ(k),left,d)),spares(bumped(left,d)),spares(d),
+                ih(peer(left))(bumped(left,d)),bumpedSpares(left,d)))
+        }
+    }
+}
+
+// From the left slot, the right object runs twice and the left object once.
+public theorem reentered(countA: Nat,spareA: Nat,countB: Nat,spareB: Nat):
+    InTable<twins(),Word<2>,readAndInvoke(generator(),2),twinHeap(Fields(countA,spareA,countB,spareB)),descending(2),
+        twinHeap(Fields(Succ(countA),spareA,Succ(Succ(countB)),spareB))> by proof {
+    @exact(mutualSlotRuns(2,true,Fields(countA,spareA,countB,spareB)))
+}

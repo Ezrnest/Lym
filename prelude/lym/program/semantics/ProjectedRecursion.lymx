@@ -1,0 +1,284 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.logic.Not
+
+universe h
+
+public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> afterProjectedCalls(
+    change: P -> P,n: Nat,at: FieldRecursionContext<P,Q,r,w,k>): FieldRecursionContext<P,Q,r,w,k> #transparent =
+    Nat.rec.{(h + 1) + 1}({ _: Nat -> FieldRecursionContext<P,Q,r,w,k> -> FieldRecursionContext<P,Q,r,w,k> },
+        { start -> advanceFields<P,Q,r,w,k>(change,start) },
+        { count,previous,start -> previous(advanceFields<P,Q,r,w,k>(change,start)) },n)(at)
+
+// A sibling's typed position is transported along this equality. Expose the
+// induction so a concrete call count computes the transported position.
+public fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> fieldResultActual(change: P -> P,n: Nat):
+    (at: FieldRecursionContext<P,Q,r,w,k>) -> afterProjectedCalls<P,Q,r,w,k>(change,n,at).writer.actual == at.writer.actual #transparent by proof {
+    @induct(n) {
+        case Nat.Zero => { @intro(at) @exact(eqRefl(at.writer.actual)) }
+        case Nat.Succ(count) with ih => { @intro(at) @exact(ih(advanceFields<P,Q,r,w,k>(change,at))) }
+    }
+}
+
+public ghost fun <R: Nat -> Type h,P: Type h,Q: Type h> projectedResult(
+    change: P -> P,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),
+    saved: Q,n: Nat,old: P): R(n) #transparent =
+    Nat.rec.{h + 1}({ k: Nat -> P -> R(k) },empty,{ k,previous,count -> extend(k,saved,previous(change(count))) },n)(old)
+
+// Each proof replays the concrete branch from the same object and initial heap.
+// Peeling a constructor must expose an invocation at its actual predecessor.
+public type ProjectedRecursion(E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))) =
+    And<FieldBranchReplay<E,R(Nat.Zero),P,Q,r,writer,reader,worker(Nat.Zero),modifyReturning.{h}<Unit,E,P,R(Nat.Zero)>(r,writer,change,empty)>,
+        And<((k: Nat) -> FieldBranchReplay<E,R(Nat.Succ(k)),P,Q,r,writer,reader,worker(Nat.Succ(k)),modifyThenInvoke.{h}<E,P,Q,Nat,R,R(Nat.Succ(k))>(r,writer,change,reader,
+            handles(k),{ _: Q -> k },{ q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) })>),Not<reader == writer>>>
+
+
+public theorem replayProjectedBranches<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))>(
+    base: FieldBranchReplay<E,R(Nat.Zero),P,Q,r,writer,reader,worker(Nat.Zero),modifyReturning.{h}<Unit,E,P,R(Nat.Zero)>(r,writer,change,empty)>,
+    step: (k: Nat) -> FieldBranchReplay<E,R(Nat.Succ(k)),P,Q,r,writer,reader,worker(Nat.Succ(k)),modifyThenInvoke.{h}<E,P,Q,Nat,R,R(Nat.Succ(k))>(r,writer,change,reader,
+            handles(k),{ _: Q -> k },{ q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) })>,
+    apart: Not<reader == writer>):
+    ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend> by proof {
+    @exact(And(base,And(step,apart)))
+}
+
+public type ProjectedRecursionAt(E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),descriptor: ObjectDescription.{h,h}) =
+    And<FieldBranchAt<E,R(Nat.Zero),P,Q,r,writer,reader,descriptor,worker(Nat.Zero),modifyReturning.{h}<Unit,E,P,R(Nat.Zero)>(r,writer,change,empty)>,
+        And<((k: Nat) -> FieldBranchAt<E,R(Nat.Succ(k)),P,Q,r,writer,reader,descriptor,worker(Nat.Succ(k)),modifyThenInvoke.{h}<E,P,Q,Nat,R,R(Nat.Succ(k))>(r,writer,change,reader,
+            handles(k),{ _: Q -> k },{ q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) })>),Not<reader == writer>>>
+
+
+public theorem replayProjectedBranchesAt<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),descriptor: ObjectDescription.{h,h}>(
+    base: FieldBranchAt<E,R(Nat.Zero),P,Q,r,writer,reader,descriptor,worker(Nat.Zero),modifyReturning.{h}<Unit,E,P,R(Nat.Zero)>(r,writer,change,empty)>,
+    step: (k: Nat) -> FieldBranchAt<E,R(Nat.Succ(k)),P,Q,r,writer,reader,descriptor,worker(Nat.Succ(k)),modifyThenInvoke.{h}<E,P,Q,Nat,R,R(Nat.Succ(k))>(r,writer,change,reader,
+            handles(k),{ _: Q -> k },{ q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) })>,
+    apart: Not<reader == writer>):
+    ProjectedRecursionAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,descriptor> by proof {
+    @exact(And(base,And(step,apart)))
+}
+
+public theorem projectedRecursion<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))>(
+    base: worker(Nat.Zero) == modifyReturning.{h}<Unit,E,P,R(Nat.Zero)>(r,writer,change,empty),
+    step: (k: Nat) -> worker(Nat.Succ(k)) == modifyThenInvoke.{h}<E,P,Q,Nat,R,R(Nat.Succ(k))>(r,writer,change,reader,
+        handles(k),{ _: Q -> k },{ q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) }),
+    apart: Not<reader == writer>):
+    ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend> by proof {
+    @exact(replayProjectedBranches<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>(
+        equalFieldBranch<E,R(Nat.Zero),P,Q,r,writer,reader,worker(Nat.Zero),modifyReturning.{h}<Unit,E,P,R(Nat.Zero)>(r,writer,change,empty)>(base),
+        { k -> equalFieldBranch<E,R(Nat.Succ(k)),P,Q,r,writer,reader,worker(Nat.Succ(k)),modifyThenInvoke.{h}<E,P,Q,Nat,R,R(Nat.Succ(k))>(r,writer,change,reader,
+            handles(k),{ _: Q -> k },{ q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) })>(step(k)) },apart))
+}
+
+public type ProjectedInvocation(E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,f: Fn.{0,h,h}<Unit,Nat,R>,n: Nat,P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
+    at: FieldRecursionContext<P,Q,r,writer,reader>,out: R(n),after: FieldRecursionContext<P,Q,r,writer,reader>) =
+    Returns<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R(n),
+        Computation.invoke.{h}<Unit,E,Nat,R>(f,n),LiveState<Unit,K,spec>(table,at.heap),out,LiveState<Unit,K,spec>(table,after.heap)>
+
+// Entry evidence identifies an actual handle in the current table and ties it
+// to the same worker for every argument. The field observation is at this heap.
+public theorem specializeProjectedRecursion<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),descriptor: ObjectDescription.{h,h}>(
+    shape: ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>):
+    ProjectedRecursionAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,descriptor> by proof {
+    @exact(And({ K,spec,sites,bodies,allowed,table,at,same -> shape.left(K,spec,sites,bodies,allowed,table,at) },
+        And({ k,K,spec,sites,bodies,allowed,table,at,same -> shape.right.left(k)(K,spec,sites,bodies,allowed,table,at) },shape.right.right)))
+}
+
+public theorem projectedRecursionReturnsAt<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,P: Type h,Q: Type h,r: Nat,
+    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),
+    extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),descriptor: ObjectDescription.{h,h}>(
+    shape: ProjectedRecursionAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,descriptor>,f: Fn.{0,h,h}<Unit,Nat,R>,
+    valid: ValidFn<Unit,K,spec,table,Nat,R,f>,selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
+    saved: Q,holds: (k: Nat) -> handles(k,saved) == f,n: Nat):
+    (at: FieldRecursionContext<P,Q,r,writer,reader>) -> at.writer.actual == descriptor -> readNominalField(at.reader) == saved ->
+    ProjectedInvocation<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,
+        projectedResult<R,P,Q>(change,empty,extend,saved,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,writer,reader>(change,n,at)> by proof {
+    @induct(n) {
+        case Nat.Zero => {
+            @intro(at) @intro(admitted) @intro(was)
+            @exact({
+                val run = projectedBranchRuns<K,spec,E,P,R(Nat.Zero)>(sites,bodies,allowed,table,at.heap,r,writer,at.writer,change,empty)
+                val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+                val out = empty(readNominalField(at.writer))
+                runSelectedInvocation.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Nat,R>(f,Nat.Zero,LiveState<Unit,K,spec>(table,at.heap),valid,
+                    worker(Nat.Zero),selected(Nat.Zero),Exit.ok.{h}<E,R(Nat.Zero)>(out),LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap),
+                    shape.left(K,spec,sites,bodies,allowed,table,at,admitted)(Exit.ok.{h}<E,R(Nat.Zero)>(out),LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap)).left(run))
+            })
+        }
+        case Nat.Succ(k) with ih => {
+            @intro(at) @intro(admitted) @intro(was)
+            @exact({
+                val m = liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed)
+                val next = advanceFields<P,Q,r,writer,reader>(change,at)
+                val old = readNominalField(at.writer)
+                val updated = modifiedParts<P,Q,r,writer,reader>(at,change,shape.right.right)
+                val known = eqTrans.{h + 1}<Q>(readNominalField(next.reader),readNominalField(at.reader),saved,updated.right,was)
+                val finish = afterProjectedCalls<P,Q,r,writer,reader>(change,k,next)
+                val entry = LiveState<Unit,K,spec>(table,next.heap)
+                val end = LiveState<Unit,K,spec>(table,finish.heap)
+                val resultAt = { count: P -> projectedResult<R,P,Q>(change,empty,extend,saved,k,count) }
+                val out = resultAt(change(old))
+                val smaller = transport.{h + 1,0}<R(k)>({ value: R(k) -> ProjectedInvocation<E,K,spec,sites,bodies,allowed,table,R,f,k,P,Q,r,writer,reader,next,value,finish> },
+                    resultAt(readNominalField(next.writer)),out,congrArg.{h + 1,h + 1}<P,R(k)>(resultAt,readNominalField(next.writer),change(old),updated.left),ih(next,admitted,known))
+                val recurse = transport.{1,0}<Fn.{0,h,h}<Unit,Nat,R>>({ cb: Fn.{0,h,h}<Unit,Nat,R> -> Returns<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R(k),
+                    Computation.invoke.{h}<Unit,E,Nat,R>(cb,k),entry,out,end> },f,handles(k,saved),eqSym.{1}<Fn.{0,h,h}<Unit,Nat,R>>(handles(k,saved),f,holds(k)),smaller)
+                val resume = { q: Q,v: R(k) -> Computation.done.{h}<Unit,E,R(Nat.Succ(k))>(extend(k,q,v)) }
+                val returned = extend(k,saved,out)
+                val run = modifiedInvokeReturns<E,K,spec,sites,bodies,allowed,P,Q,Nat,R,R(Nat.Succ(k))>(table,r,writer,change,reader,at,saved,
+                    was,shape.right.right,handles(k),{ _: Q -> k },resume,out,end,recurse,Exit.ok.{h}<E,R(Nat.Succ(k))>(returned),end,
+                    Runs.done.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R(Nat.Succ(k))>(returned,end))
+                runSelectedInvocation.{h,h + 1}<Unit,K,spec,E,LiveState<Unit,K,spec>,m,Nat,R>(f,Nat.Succ(k),LiveState<Unit,K,spec>(table,at.heap),valid,
+                    worker(Nat.Succ(k)),selected(Nat.Succ(k)),Exit.ok.{h}<E,R(Nat.Succ(k))>(returned),end,
+                    shape.right.left(k)(K,spec,sites,bodies,allowed,table,at,admitted)(Exit.ok.{h}<E,R(Nat.Succ(k))>(returned),end).left(run))
+            })
+        }
+    }
+}
+
+public theorem projectedRecursionReturns<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
+    table: Registry<Unit,K,spec>,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,P: Type h,Q: Type h,r: Nat,
+    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),
+    extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))>(
+    shape: ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>,f: Fn.{0,h,h}<Unit,Nat,R>,
+    valid: ValidFn<Unit,K,spec,table,Nat,R,f>,selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
+    saved: Q,holds: (k: Nat) -> handles(k,saved) == f,n: Nat):
+    (at: FieldRecursionContext<P,Q,r,writer,reader>) -> readNominalField(at.reader) == saved ->
+    ProjectedInvocation<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,
+        projectedResult<R,P,Q>(change,empty,extend,saved,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,writer,reader>(change,n,at)> by proof {
+    @intro(at) @intro(was)
+    @exact(projectedRecursionReturnsAt<E,K,spec,sites,bodies,allowed,table,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,at.writer.actual>(
+        specializeProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,at.writer.actual>(shape),f,valid,selected,saved,holds,n)(at,eqRefl(at.writer.actual),was))
+}
+
+public ghost fun <P: Type h> changedAfterCalls(change: P -> P,n: Nat,old: P): P #transparent =
+    Nat.rec.{h + 1}({ _: Nat -> P -> P },change,{ k,previous,count -> previous(change(count)) },n)(old)
+
+public theorem projectedFinalParts<P: Type h,Q: Type h,r: Nat>(
+    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    apart: Not<reader == writer>,n: Nat):
+    (at: FieldRecursionContext<P,Q,r,writer,reader>) -> And<
+        readNominalField(afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).writer) == changedAfterCalls<P>(change,n,readNominalField(at.writer)),
+        readNominalField(afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).reader) == readNominalField(at.reader)> by proof {
+    @induct(n) {
+        case Nat.Zero => { @intro(at) @exact(modifiedParts<P,Q,r,writer,reader>(at,change,apart)) }
+        case Nat.Succ(k) with ih => {
+            @intro(at)
+            @exact({
+                val next = advanceFields<P,Q,r,writer,reader>(change,at)
+                val run = ih(next)
+                val moved = modifiedParts<P,Q,r,writer,reader>(at,change,apart)
+                val end = afterProjectedCalls<P,Q,r,writer,reader>(change,k,next)
+                val rest = { count: P -> changedAfterCalls<P>(change,k,count) }
+                val here = readNominalField(next.writer)
+                val changed = change(readNominalField(at.writer))
+                And(eqTrans.{h + 1}<P>(readNominalField(end.writer),rest(here),rest(changed),run.left,congrArg.{h + 1,h + 1}<P,P>(rest,here,changed,moved.left)),
+                    eqTrans.{h + 1}<Q>(readNominalField(end.reader),readNominalField(next.reader),readNominalField(at.reader),run.right,moved.right))
+            })
+        }
+    }
+}
+
+// A caller reading the final writer needs only this physical observation. The
+// preceding invoke independently establishes that the machine reached this heap.
+public theorem projectedWriterRead<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey>(
+    change: P -> P,n: Nat): (at: FieldRecursionContext<P,Q,r,w,k>) ->
+    HeapStep<Unit,P,HeapOp.readField<Unit,P>(r,w),afterProjectedCalls<P,Q,r,w,k>(change,n,at).heap,
+        changedAfterCalls<P>(change,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,w,k>(change,n,at).heap> by proof {
+    @induct(n) {
+        case Nat.Zero => {
+            @intro(at)
+            @exact({
+                val next = advanceFields<P,Q,r,w,k>(change,at)
+                val value = change(readNominalField(at.writer))
+                nominalFieldReadStep<Unit,P,next.heap,r,w>(next.writer,value,readWrittenNominalField(at.writer,value))
+            })
+        }
+        case Nat.Succ(j) with ih => {
+            @intro(at)
+            @exact({
+                val next = advanceFields<P,Q,r,w,k>(change,at)
+                val end = afterProjectedCalls<P,Q,r,w,k>(change,j,next)
+                val seen = readNominalField(next.writer)
+                val value = change(readNominalField(at.writer))
+                val target = { x: P -> HeapStep<Unit,P,HeapOp.readField<Unit,P>(r,w),end.heap,changedAfterCalls<P>(change,j,x),end.heap> }
+                transport(target,seen,value,readWrittenNominalField(at.writer,value),ih(next))
+            })
+        }
+    }
+}
+
+// An exported source guarantee still requires the actual current row and field value.
+public type ProjectedRecursionLaw(E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop) -> (table: Registry<Unit,K,spec>) ->
+    (f: Fn.{0,h,h}<Unit,Nat,R>) -> (valid: ValidFn<Unit,K,spec,table,Nat,R,f>) ->
+    ((n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n)) ->
+    (saved: Q) -> ((k: Nat) -> handles(k,saved) == f) -> (n: Nat) -> (at: FieldRecursionContext<P,Q,r,writer,reader>) ->
+    readNominalField(at.reader) == saved -> And<
+        ProjectedInvocation<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,
+            projectedResult<R,P,Q>(change,empty,extend,saved,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,writer,reader>(change,n,at)>,
+        And<readNominalField(afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).writer) == changedAfterCalls<P>(change,n,readNominalField(at.writer)),
+            readNominalField(afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).reader) == readNominalField(at.reader)>>
+
+public theorem checkedProjectedRecursion<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))>(
+    shape: ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>):
+    ProjectedRecursionLaw<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table)
+    @intro(f) @intro(valid) @intro(selected) @intro(saved) @intro(holds) @intro(n)
+    @intro(at) @intro(was)
+    @exact(And(projectedRecursionReturns<E,K,spec,sites,bodies,allowed,table,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>(
+        shape,f,valid,selected,saved,holds,n,at,was),projectedFinalParts<P,Q,r>(writer,change,reader,shape.right.right,n,at)))
+}
+
+public type ProjectedRecursionLawAt(E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),descriptor: ObjectDescription.{h,h}) =
+    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>) ->
+    (allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop) -> (table: Registry<Unit,K,spec>) ->
+    (f: Fn.{0,h,h}<Unit,Nat,R>) -> (valid: ValidFn<Unit,K,spec,table,Nat,R,f>) ->
+    ((n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n)) ->
+    (saved: Q) -> ((k: Nat) -> handles(k,saved) == f) -> (n: Nat) -> (at: FieldRecursionContext<P,Q,r,writer,reader>) ->
+    at.writer.actual == descriptor -> readNominalField(at.reader) == saved -> And<
+        ProjectedInvocation<E,K,spec,sites,bodies,allowed,table,R,f,n,P,Q,r,writer,reader,at,
+            projectedResult<R,P,Q>(change,empty,extend,saved,n,readNominalField(at.writer)),afterProjectedCalls<P,Q,r,writer,reader>(change,n,at)>,
+        And<readNominalField(afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).writer) == changedAfterCalls<P>(change,n,readNominalField(at.writer)),
+            readNominalField(afterProjectedCalls<P,Q,r,writer,reader>(change,n,at).reader) == readNominalField(at.reader)>>
+
+public theorem checkedProjectedRecursionAt<E: Type,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,
+    P: Type h,Q: Type h,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
+    handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),descriptor: ObjectDescription.{h,h}>(
+    shape: ProjectedRecursionAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,descriptor>):
+    ProjectedRecursionLawAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,descriptor> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table)
+    @intro(f) @intro(valid) @intro(selected) @intro(saved) @intro(holds) @intro(n)
+    @intro(at) @intro(admitted) @intro(was)
+    @exact(And(projectedRecursionReturnsAt<E,K,spec,sites,bodies,allowed,table,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,descriptor>(
+        shape,f,valid,selected,saved,holds,n,at,admitted,was),projectedFinalParts<P,Q,r>(writer,change,reader,shape.right.right,n,at)))
+}

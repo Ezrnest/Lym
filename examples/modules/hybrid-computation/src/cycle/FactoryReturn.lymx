@@ -1,0 +1,112 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.logic.Exists
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.plus
+
+public type FactoryState = LiveState<Unit,Bool,definition>
+private fun sites(site: Nat): Option<Bool> #transparent = when (site) {
+    case Zero => Option.some<Bool>(true)
+    case Succ(_) => Option.none<Bool>
+}
+
+// The environment supplied by the source operation must already be a complete
+// generator; all its cells and its installed callback must be live in this state.
+private ghost fun captured(recursive: Bool): Capture(recursive) -> FactoryState -> Prop #transparent = when (recursive) {
+    case false => { _: Unit, _: FactoryState -> True }
+    case true => { g: Generator, st: FactoryState ->
+        Exists<LiveGenerator<st.table,st.heap,g>,{ _: LiveGenerator<st.table,st.heap,g> -> True }> }
+}
+private ghost fun allowed(row: ClosureEntry<Bool,definition>,state: FactoryState): Prop #transparent =
+    captured(row.code)(row.env,state)
+public ghost fun factoryMachine(): Machine<Unit,Bool,definition,Nat,FactoryState> #transparent =
+    liveMachine<Unit,Bool,definition,Nat>(sites,worker,allowed)
+
+public fun registerGenerator(g: Generator): Action<Callback> #transparent =
+    Program.perform<Unit,Nat,Callback,Callback>(
+        HeapOp.create<Unit,Generator,Nat,{ k: Nat -> Word<k> }>(0,g),{ f -> Program.done<Unit,Nat,Callback>(f) })
+
+// The heap address and callback below are values delivered by the two preceding
+// operations. No registry, fresh ID, or semantic witness is an argument to this body.
+private fun withGenerator(g: Generator,n: Nat): Action<Word<n>> #transparent =
+    Program.bind<Unit,Nat,Callback,Word<n>>(registerGenerator(g),{ f -> install(g,f,n) })
+public fun factoryProgram(count: Nat,spare: Nat,n: Nat): Action<Word<n>> #transparent =
+    Program.bind<Unit,Nat,Generator,Word<n>>(create(count,spare),{ g -> withGenerator(g,n) })
+
+private ghost fun beforeClose(count: Nat,spare: Nat): FactoryState #transparent =
+    LiveState<Unit,Bool,definition>(initialTable(),heap(count,spare,callback(0)))
+private ghost fun afterClose(count: Nat,spare: Nat): FactoryState #transparent =
+    LiveState<Unit,Bool,definition>(table(),heap(count,spare,callback(0)))
+public ghost fun factoryPost(count: Nat,spare: Nat,n: Nat): FactoryState #transparent =
+    LiveState<Unit,Bool,definition>(table(),heap(Succ(plus(count,n)),spare,callback(1)))
+
+private theorem newCallback(count: Nat,spare: Nat):
+    Returns<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Callback,registerGenerator(generator()),beforeClose(count,spare),
+        callback(1),afterClose(count,spare)> by proof {
+    @exact(Runs.perform<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Callback,Callback>(
+        HeapOp.create<Unit,Generator,Nat,{ k: Nat -> Word<k> }>(0,generator()),{ f -> Program.done<Unit,Nat,Callback>(f) },
+        beforeClose(count,spare),callback(1),afterClose(count,spare),Exit.ok<Nat,Callback>(callback(1)),afterClose(count,spare),
+        LiveStep.create<Unit,Bool,definition,sites,allowed>(0,true,generator(),beforeClose(count,spare),eqRefl(Option.some<Bool>(true)),
+            Exists<LiveGenerator<initialTable(),heap(count,spare,callback(0)),generator()>,
+                { _: LiveGenerator<initialTable(),heap(count,spare,callback(0)),generator()> -> True }>(
+                    live<initialTable(),callback(0)>(count,spare,fallbackValid()),True.intro)),
+        Runs.done<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Callback>(callback(1),afterClose(count,spare))))
+}
+
+private theorem callerFinishes(count: Nat,spare: Nat,n: Nat):
+    Returns<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Word<n>,withGenerator(generator(),n),beforeClose(count,spare),
+        descending(n),factoryPost(count,spare,n)> by proof {
+    @exact(Runs.bindOk<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Callback,Word<n>>(
+        registerGenerator(generator()),{ f -> install(generator(),f,n) },beforeClose(count,spare),callback(1),afterClose(count,spare),
+        Exit.ok<Nat,Word<n>>(descending(n)),factoryPost(count,spare,n),newCallback(count,spare),
+        inLiveHeap<Unit,Bool,definition,Nat,table(),worker,Word<n>,installAndGenerate(n),
+            heap(count,spare,callback(0)),Exit.ok<Nat,Word<n>>(descending(n)),factoryPost(count,spare,n).heap>(
+                old = installed(n,count,spare),sites = sites,allowed = allowed)))
+}
+
+// A single ordinary Runs from the empty heap through allocation, registration,
+// return to the suspended caller, field write, and all recursive invocations.
+public theorem startToFinish(count: Nat,spare: Nat,n: Nat):
+    Returns<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Word<n>,factoryProgram(count,spare,n),
+        LiveState<Unit,Bool,definition>(initialTable(),emptyHeap()),descending(n),factoryPost(count,spare,n)> by proof {
+    @exact(Runs.bindOk<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Generator,Word<n>>(
+        create(count,spare),{ g -> withGenerator(g,n) },LiveState<Unit,Bool,definition>(initialTable(),emptyHeap()),
+        generator(),beforeClose(count,spare),Exit.ok<Nat,Word<n>>(descending(n)),factoryPost(count,spare,n),
+        inLiveHeap<Unit,Bool,definition,Nat,initialTable(),worker,Generator,create(count,spare),emptyHeap(),
+            Exit.ok<Nat,Generator>(generator()),heap(count,spare,callback(0))>(
+                old = created(count,spare),sites = sites,allowed = allowed),
+        callerFinishes(count,spare,n)))
+}
+
+// Covers every legal successor, including the new registration while the caller waits.
+public theorem factoryTerminates(count: Nat,spare: Nat,n: Nat):
+    Terminates<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Word<n>,
+        start(factoryProgram(count,spare,n),LiveState<Unit,Bool,definition>(initialTable(),emptyHeap()))> by proof {
+    @exact(completedTerminates(liveAtomicUnique<Unit,Bool,definition,Nat>(sites,worker,allowed),startToFinish(count,spare,n)))
+}
+
+// Allocation, issuing, and recursive field access start from the original empty
+// heap and fallback registration. Every reachable call has its own ValidFn.
+public theorem factoryPrefixesEnabled(count: Nat,spare: Nat,n: Nat):
+    AtEveryPrefix<Unit,Bool,definition,Nat,FactoryState,factoryMachine(),Word<n>,
+        start(factoryProgram(count,spare,n),LiveState<Unit,Bool,definition>(initialTable(),emptyHeap())),
+        { c: Cursor<Unit,Nat,FactoryState,Word<n>> -> cursorEnabled(factoryMachine(),c) }> by proof {
+    @exact(completedPrefixesEnabled(liveAtomicUnique<Unit,Bool,definition,Nat>(sites,worker,allowed),startToFinish(count,spare,n)))
+}
+
+// The numeric token has the right native signature even before issuance; only
+// the actual registry bounds distinguish these two machine states.
+public theorem pendingHandleUnavailable(count: Nat,spare: Nat,n: Nat,
+    ready: enabled(factoryMachine(),invoke(callback(1),n),LiveState<Unit,Bool,definition>(initialTable(),heap(count,spare,callback(0))))): False by proof {
+    @have(claim,ValidFn<Unit,Bool,definition,initialTable(),Nat,{ k: Nat -> Word<k> },callback(1)>) { @exact(ready) }
+    @exact(claim.bounds)
+}
+
+public theorem issuedHandleEnabled(count: Nat,spare: Nat,n: Nat):
+    enabled(factoryMachine(),invoke(callback(1),n),LiveState<Unit,Bool,definition>(table(),heap(count,spare,callback(0)))) by proof {
+    @exact(registerFn(initialTable(),captures(generator())))
+}

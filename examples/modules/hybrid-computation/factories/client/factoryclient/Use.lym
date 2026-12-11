@@ -1,0 +1,39 @@
+package factoryclient
+import lym.core.*
+import factories.*
+
+public fun apply(first: Cell, other: Cell, choose: Bool, value: Nat): Nat
+    #nothrow #ensures { result == value } {
+    val open = factory(first)
+    val select = open(other)
+    val write = select(choose)
+    val answer = write(value)
+    check { answer == value } by proof { @assumption() }
+    return answer
+}
+
+public fun applyNested(first: Cell, other: Cell, choose: Bool, value: Nat): Nat
+    #nothrow #ensures { result == value } {
+    val begin = start()
+    val open = begin(first)
+    val select = open(other)
+    val write = select(choose)
+    return write(value)
+}
+
+public fun applyForwarded(first: Cell,other: Cell,choose: Bool,value: Nat): Nat
+    #nothrow #ensures { result == value } {
+    val write = selectWriter(first,other,choose)
+    val answer = write(value)
+    check { answer == value } by proof { @assumption() }
+    return answer
+}
+
+public fun main(): Pair<Nat,Pair<Nat,Pair<Nat,Nat>>> #nothrow {
+    val left = Cell(3)
+    val right = Cell(5)
+    val a = apply(left,right,true,11)
+    val b = applyNested(left,right,false,29)
+    applyForwarded(left,left,false,13)
+    return (a,(b,(left.value,right.value)))
+}

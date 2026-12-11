@@ -1,0 +1,41 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h,u
+
+// Forward the property of the actual returned handle at its actual argument.
+// The property can describe a plain value or another callable.
+public theorem observeCalledResult<E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    A: Type u,B: A -> Type u,first: Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>>,
+    property: (x: A) -> ReplyProperty<E,K,image,B(x)>>(
+    observed: observesResult<E,K,image,sites,ClosureHandle.{u,u}<A,B,E>>(first,callableProperty.{h,u}<E,K,image,sites,A,B>(property)),x: A):
+    observesResult<E,K,image,sites,B(x)>(Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,B(x)>(first,
+        { f: ClosureHandle.{u,u}<A,B,E> -> closureCall.{h,u,u}<E,A,B>(f,x) }),property(x)) by proof {
+    @intro(allowed) @intro(before) @intro(reply) @intro(end) @intro(full)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = LiveState<Unit,K,spec>
+        val m = linkedMachine(image,sites,allowed)
+        val handle = ClosureHandle.{u,u}<A,B,E>
+        val next = { f: handle -> closureCall.{h,u,u}<E,A,B>(f,x) }
+        val holds = { out: B(x),s: state -> property(x)(allowed,out,s) }
+        val post = { ex: Exit.{max(h,u)}<E,B(x)>,t: state ->
+            exitCondition.{max(h,u),max(h,u) + 1}<E,B(x),state>(holds,{ _,_ -> True },ex,t) }
+        bindExitPost<Unit,K,spec,E,state,m,handle,B(x),first,next,before,post>(
+            { f,at,made -> normallyObserved<Unit,K,spec,E,state,m,B(x),next(f),at,holds>(
+                observed(allowed,before,f,at,made,at,RegistryGrowth.same<Unit,K,spec>(at.table),x)) },
+            { _,_,_ -> True.intro })(Exit.ok.{max(h,u)}<E,B(x)>(reply),end,full)
+    })
+}
+
+// Both exit predicates and the promised termination condition belong to this
+// issued instance. A caller can consume the receipt after registry growth.
+public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>
+    contractProperty(): ReplyProperty<E,K,image,ContractedClosure.{u}<A,B,E,P,Q,D>> #transparent =
+    { allowed,f,issued ->
+        CallReceipt<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
+            { x: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x) },P,Q,D,issued> }

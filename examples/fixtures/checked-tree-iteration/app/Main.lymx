@@ -1,0 +1,53 @@
+package app
+import lym.core.*
+import lym.collections.*
+import lym.program.iteration.*
+import library.*
+import lym.core.Nat.Zero
+
+fun needsMember(tree: Tree, item: Nat): Nat #requires { contains(tree)(item) } = item
+
+fun collect(tree: Tree, preorder: Bool, view: SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(preorder, tree)>): List<Nat> {
+    var visited: List<Nat> = List.nil<Nat>
+    for (item in view) { visited = listAppend(visited, [needsMember(tree, item)]) }
+    return visited
+}
+
+private fun exampleTree(): Tree = Tree.node(Tree.node(Tree.empty, 1, Tree.empty), 2, Tree.node(Tree.empty, 3, Tree.empty))
+
+public fun main(): List<Nat> {
+    val input = exampleTree()
+    return collect(input, false, input.inOrder())
+}
+
+public fun preorder(): List<Nat> {
+    val input = exampleTree()
+    return collect(input, true, input.preOrder())
+}
+
+public fun firstPreorder(): Nat {
+    val input = exampleTree()
+    var first: Nat = Zero
+    for (item in input.preOrder()) { first = needsMember(input, item); break }
+    return first
+}
+
+private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>):
+    SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat> = ops
+
+public fun contextual(): List<Nat> {
+    val input = exampleTree()
+    val ops = withContext(treeOps(false)) { selectedOrder() }
+    val chosen = specifiedTraversal.{0, 0, 0, 0}<Tree, Nat>(input, ops, treeFinite(false))
+    return collect(input, false, chosen)
+}
+
+public fun explicitUnderAmbiguity(): Nat {
+    val input = exampleTree()
+    val chosen = withContext(treeOps(false), treeOps(true)) { input.preOrder() }
+    var first: Nat = Zero
+    for (item in chosen) { first = needsMember(input, item); break }
+    return first
+}
+
+public fun empty(): List<Nat> = collect(Tree.empty, false, Tree.empty.inOrder())

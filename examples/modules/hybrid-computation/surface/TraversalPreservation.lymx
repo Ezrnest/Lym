@@ -1,0 +1,22 @@
+package traversalpreservation
+
+import lym.core.*
+import lym.program.iteration.*
+
+public fun advance(item: Bool, state: Nat): LoopStep<Nat,Nat> #transparent =
+    if (item) LoopStep.exit<Nat,Nat>(Nat.Succ(state)) else LoopStep.next<Nat,Nat>(state)
+
+public theorem exitsAtOne<C: Type>(input: Traversal.{0,0}<Bool,C>):
+    runTraversal<Bool,C,Nat,Nat>(input, advance, Nat.Succ, 0) == 1 by proof {
+    @have(yielded, (item: Bool) -> (state: Nat) -> state == 0 ->
+        loopStepHolds<Nat,Nat>({ n: Nat -> n == 0 }, { n: Nat -> n == 1 }, advance(item,state))) {
+        @intro(item) @intro(state) @intro(zero)
+        when (item) {
+            case true => @exact(congrArg(Nat.Succ,state,0,zero))
+            case false => @exact(zero)
+        }
+    }
+    @exact(runTraversalPreserves<Bool,C,Nat,Nat>(input, advance, Nat.Succ, 0,
+        { n -> n == 0 }, { n -> n == 1 }, yielded,
+        { state, zero -> congrArg(Nat.Succ,state,0,zero) }, eqRefl<Nat>(0)))
+}

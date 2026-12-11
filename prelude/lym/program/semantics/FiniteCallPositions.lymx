@@ -1,0 +1,190 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.Store
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.sourceClassView
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.CodeKey
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+
+universe h
+
+// A call may replace any payload. Previously established allocation identities
+// and registered field descriptions still select positions in the returned heap.
+public inductive class PositionTransport<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>>(
+    cell: (T: Type h) -> (r: Ref<S,T>) -> RefAt<S,T,b.world,r> -> RefAt<S,T,a.world,r>,
+    field: (r: Nat) -> (view: ObjectDescription.{h,h}) -> (key: ObjectFieldKey) ->
+        NominalFieldAt<S,b,r,view,key> -> NominalFieldAt<S,a,r,view,key>
+): Type (h + 1)
+
+// Existing allocated positions keep their nominal description, including the
+// dynamic methods selected by that allocation. Cell contents can still change.
+public type KeepsDescriptions(S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>) =
+    (T: Type h) -> (r: Ref<S,T>) -> RefAt<S,T,b.world,r> ->
+        allocationDescription(a.origins,r.id) == allocationDescription(b.origins,r.id)
+
+public type AllocationTransport(S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>) =
+    Exists<PositionTransport<S,b,a>,{ _: PositionTransport<S,b,a> -> KeepsDescriptions(S,b,a) }>
+
+public theorem useAllocationTransport<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>,P: Prop>(
+    transport: AllocationTransport(S,b,a),use: PositionTransport<S,b,a> -> KeepsDescriptions(S,b,a) -> P): P by proof {
+    @destruct(transport,Exists(positions,directory))
+    @exact(use(positions,directory))
+}
+
+public theorem keptAllocationDescription<S: Type,T: Type h,b: Heap.{h}<S>,a: Heap.{h}<S>>(
+    directory: KeepsDescriptions(S,b,a),r: Ref<S,T>,position: RefAt<S,T,b.world,r>,actual: ObjectDescription.{h,h},
+    held: RegisteredDescription<S,b,r.id,actual>): RegisteredDescription<S,a,r.id,actual> by proof {
+    @exact(eqTrans(allocationDescription(a.origins,r.id),allocationDescription(b.origins,r.id),
+        Option.some<ObjectDescription.{h,h}>(actual),directory(T,r,position),held))
+}
+
+private theorem samePositions<S: Type>(b: Heap.{h}<S>): AllocationTransport(S,b,b) by proof {
+    @exact(Exists(PositionTransport<S,b,b>({ _,_,at -> at },{ _,_,_,at -> at }),
+        { T: Type h,r: Ref<S,T>,_: RefAt<S,T,b.world,r> -> eqRefl<Option<ObjectDescription.{h,h}>>(allocationDescription(b.origins,r.id)) }))
+}
+
+private theorem storedPositions<S: Type>(b: Heap.{h}<S>,cells: Store<Type h,{ T: Type h -> T },b.world.entries>):
+    AllocationTransport(S,b,Heap.{h}<S>(b.world,b.origins,cells)) by proof {
+    @exact(Exists(PositionTransport<S,b,Heap.{h}<S>(b.world,b.origins,cells)>({ _,_,at -> at },
+        { r,view,key,at -> NominalFieldAt<S,Heap.{h}<S>(b.world,b.origins,cells),r,view,key>(at.actual,at.declared,at.position,at.field,at.named) }),
+        { T: Type h,r: Ref<S,T>,_: RefAt<S,T,b.world,r> -> eqRefl<Option<ObjectDescription.{h,h}>>(allocationDescription(b.origins,r.id)) }))
+}
+
+private theorem composePositions<S: Type,b: Heap.{h}<S>,mid: Heap.{h}<S>,a: Heap.{h}<S>>(
+    first: AllocationTransport(S,b,mid),second: AllocationTransport(S,mid,a)): AllocationTransport(S,b,a) by proof {
+    @destruct(first,Exists(f,earlier))
+    @destruct(second,Exists(g,later))
+    @exact(Exists(PositionTransport<S,b,a>({ T,r,at -> g.cell(T,r,f.cell(T,r,at)) },
+        { r,view,key,at -> g.field(r,view,key,f.field(r,view,key,at)) }),
+        { T,r,at -> eqTrans(allocationDescription(a.origins,r.id),allocationDescription(mid.origins,r.id),
+            allocationDescription(b.origins,r.id),later(T,r,f.cell(T,r,at)),earlier(T,r,at)) }))
+}
+
+private theorem heapPositions<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,reply: T,a: Heap.{h}<S>>(
+    edge: HeapStep<S,T,op,b,reply,a>): AllocationTransport(S,b,a) by proof {
+    when (edge) {
+        case HeapStep.read(X,start,r,at) => @exact(samePositions(start))
+        case HeapStep.write(X,start,r,at,v) => @exact(storedPositions(start,putCell<S,X,start,r>(at,v).cells))
+        case HeapStep.inspect(W,P,start,r,path,at) => @exact(samePositions(start))
+        case HeapStep.update(W,P,start,r,path,at,v) => @exact(storedPositions(start,putPart<S,W,P,start,r>(path,at,v).cells))
+        case HeapStep.readField(_,start,r,key,at) => @exact(samePositions(start))
+        case HeapStep.writeField(_,start,r,key,at,v) => @exact(storedPositions(start,putNominalField(at,v).cells))
+        case HeapStep.allocate(X,start,origin,v) =>
+            @exact(Exists(PositionTransport<S,start,allocateCellWithOrigin(start,origin,v)>({ W,r,at -> keepHeapPosition<S,W,X>(start,r,at) },
+                { r,view,key,at -> nominalFieldAfterAllocation<S,start,r,view,key,X>(at,origin,v) }),
+                { _,r,at -> allocationKeepsEarlierDescription(start.origins,at.location,X,origin) }))
+        case HeapStep.view(To,start,source,r,name,target,declared,present,ev) => @exact(samePositions(start))
+        case HeapStep.selectVirtual(Handle,start,r,key,at) => @exact(samePositions(start))
+    }
+}
+
+public theorem entryHeapStepKeepsDescriptions<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,afterHeap: Heap.{h}<S>,
+    step: HeapStep<S,T,op,before.heap,reply,afterHeap>): KeepsDescriptions(S,before.heap,afterHeap) by proof {
+    @exact(useAllocationTransport<S,before.heap,afterHeap,KeepsDescriptions(S,before.heap,afterHeap)>(
+        heapPositions<S,T,op,before.heap,reply,afterHeap>(step),{ _,directory -> directory }))
+}
+
+private theorem atomicPositions<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,b: LiveState<S,K,spec>,reply: T,a: LiveState<S,K,spec>>(
+    edge: LiveStep<S,K,spec,sites,allowed,T,op,b,reply,a>): AllocationTransport(S,b.heap,a.heap) by proof {
+    when (edge) {
+        case LiveStep.heap(X,request,reg,start,value,end,step) => @exact(heapPositions<S,X,request,start,value,end>(step))
+        case LiveStep.installGroup(group,start,checked,captures) => @exact(samePositions(start.heap))
+        case LiveStep.create(site,key,env,start,resolved,valid) => @exact(samePositions(start.heap))
+    }
+}
+
+public theorem executionPositions<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,b: LiveState<S,K,spec>,out: Exit<E,A>,a: LiveState<S,K,spec>>(
+    run: Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,b,out,a>):
+    AllocationTransport(S,b.heap,a.heap) by proof {
+    @induct(run) {
+        case Runs.done(T,value,start) => @exact(samePositions(start.heap))
+        case Runs.perform(X,T,op,next,start,reply,middle,exit,end,edge,rest) with ih =>
+            @exact(composePositions<S,start.heap,middle.heap,end.heap>(atomicPositions<S,K,spec,sites,allowed,X,op,start,reply,middle>(edge),ih))
+        case Runs.invoke(X,B,f,arg,start,valid,exit,end,body) with ih => @exact(ih)
+        case Runs.bindOk(X,T,first,next,start,v,middle,exit,end,left,right) with l,r =>
+            @exact(composePositions<S,start.heap,middle.heap,end.heap>(l,r))
+        case Runs.bindFailed(X,T,first,next,start,error,end,left) with ih => @exact(ih)
+        case Runs.raise(T,error,start) => @exact(samePositions(start.heap))
+        case Runs.handleOk(T,first,handler,start,value,end,left) with ih => @exact(ih)
+        case Runs.handleFailed(T,first,handler,start,error,middle,exit,end,left,right) with l,r =>
+            @exact(composePositions<S,start.heap,middle.heap,end.heap>(l,r))
+    }
+}
+
+// The exit and all evidence delivered to the continuation come from one completed run.
+public theorem useAllocatedCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
+    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
+    resume: (outcome: Exit<E,A>) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
+        AllocationTransport(S,before.heap,after.heap) -> known(outcome,after) -> post(outcome,after)):
+    CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
+    @destruct(completed,Exists(observed,holds))
+    @exact(Exists(observed,resume(observed.outcome,observed.after,runRegistryGrowth(observed.evidence),
+        executionPositions<S,K,spec,E,sites,bodies,allowed,A,p,before,observed.outcome,observed.after>(observed.evidence),holds)))
+}
+
+public theorem useAllocatedCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
+    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
+    normal: (x: A) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
+        PositionTransport<S,before.heap,after.heap> -> KeepsDescriptions(S,before.heap,after.heap) -> known(Exit.ok<E,A>(x),after) -> post(Exit.ok<E,A>(x),after),
+    raised: (e: E) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
+        PositionTransport<S,before.heap,after.heap> -> KeepsDescriptions(S,before.heap,after.heap) -> known(Exit.failed<E,A>(e),after) -> post(Exit.failed<E,A>(e),after)):
+    CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
+    @exact(useAllocatedCallExit<S,K,spec,E,sites,bodies,allowed,A,p,before,known,post>(completed,
+        { outcome,after,growth,transport -> when (outcome) {
+            case Exit.ok(value) => { holds -> useAllocationTransport<S,before.heap,after.heap,post(Exit.ok<E,A>(value),after)>(
+                transport,{ positions,directory -> normal(value,after,growth,positions,directory,holds) }) }
+            case Exit.failed(error) => { holds -> useAllocationTransport<S,before.heap,after.heap,post(Exit.failed<E,A>(error),after)>(
+                transport,{ positions,directory -> raised(error,after,growth,positions,directory,holds) }) }
+        } }))
+}
+
+public theorem useRegisteredCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
+    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
+    normal: (x: A) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
+        PositionTransport<S,before.heap,after.heap> -> known(Exit.ok<E,A>(x),after) -> post(Exit.ok<E,A>(x),after),
+    raised: (e: E) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
+        PositionTransport<S,before.heap,after.heap> -> known(Exit.failed<E,A>(e),after) -> post(Exit.failed<E,A>(e),after)):
+    CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
+    @exact(useAllocatedCallCompletion<S,K,spec,E,sites,bodies,allowed,A,p,before,known,post>(completed,
+        { x,after,growth,positions,_,fact -> normal(x,after,growth,positions,fact) },
+        { e,after,growth,positions,_,fact -> raised(e,after,growth,positions,fact) }))
+}
+
+// Both continuations receive the heap reached by the same completed execution.
+public theorem useFiniteCall<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
+    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
+    normal: (x: A) -> (after: LiveState<S,K,spec>) -> PositionTransport<S,before.heap,after.heap> -> post(Exit.ok<E,A>(x),after),
+    raised: (e: E) -> (after: LiveState<S,K,spec>) -> PositionTransport<S,before.heap,after.heap> -> post(Exit.failed<E,A>(e),after)):
+    CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
+    @exact(useRegisteredCallCompletion(sites = sites,bodies = bodies,allowed = allowed,known = known,post = post,
+        completed = completed,normal = { x,after,_,kept,_ -> normal(x,after,kept) },
+        raised = { e,after,_,kept,_ -> raised(e,after,kept) }))
+}

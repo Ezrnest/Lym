@@ -1,0 +1,16 @@
+package openprovider
+
+import lym.program.identity.*
+import lym.core.*
+
+universe p
+
+public type LowRef(T: Type) = Ref.{0,0}<Unit,T>
+public type Callback = Fn.{0,0,0}<Unit,Nat,Answer>
+
+public type SampleEnv = Capture<LowRef,Nat>
+public type CapturedFn(env: SampleEnv) = Fn.{0,0,0}<Unit,Nat,{ n: Nat -> Sample.{0}<Nat,env.count,n> }>
+public type Create(T: Type p) = (site: Nat) -> (env: SampleEnv) -> (CapturedFn(env) -> T) -> T
+
+public fun captureSample(cell: LowRef<Nat>, savedValue: Nat): SampleEnv #transparent =
+    Capture<LowRef,Nat>(cell,one(),repeatValue<Nat>(one(),savedValue))

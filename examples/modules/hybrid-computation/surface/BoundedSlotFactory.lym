@@ -1,0 +1,17 @@
+package boundedslot
+
+import lym.core.*
+import lym.collections.array.*
+
+public type Setter = fun(i: Index<3>): Nat #nothrow
+
+public fun replaceAt(arr: MutableArray<Nat,3>, i: Index<3>, value: Nat): Nat
+    #nothrow #reads {arr[i]} #modifies {arr[i]} {
+    arr.setIndexed(i,value)
+    return arr.getIndexed(i)
+}
+
+public fun make(arr: MutableArray<Nat,3>, value: Nat): Setter #nothrow {
+    val captured = value
+    return { i: Index<3> -> replaceAt(arr,i,captured) }
+}

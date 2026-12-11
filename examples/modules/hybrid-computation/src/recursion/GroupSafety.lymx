@@ -1,0 +1,144 @@
+package recursion
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.CodeSpec
+import lym.program.computation.Exit
+import lym.program.semantics.*
+
+universe h,w
+
+public type ReadyBody(t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,c: BodyCursor(t)) =
+    CursorWlp<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.A,{ _: BodyCursor(t) -> True },post,c>
+
+// A successful external capture must admit the actual installation. Both exits
+// must establish the continuation on their own state, including capture writes.
+public ghost fun captureBoundary(t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,
+    ex: Exit<t.E,t.X>,s: SiteState(t)): Prop #transparent =
+    And<admittedExit(t,ex,s),ReadyBody(t,post,start(resumeAfter(t,ex,s),stateAfter(t,ex,s)))>
+
+public ghost fun siteReady(t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,c: GroupCursor<t>): Prop #transparent =
+    when (c) {
+        case GroupCursor.collecting(at) =>
+            CursorWlp<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X,{ _: CaptureCursor(t) -> True },captureBoundary(t,post),at>
+        case GroupCursor.executing(at) => ReadyBody(t,post,at)
+    }
+
+public inductive class GroupProgress<t: GroupSite.{h},c: GroupCursor<t>>: Prop {
+    case finished(ex: Exit<t.E,t.A>,s: SiteState(t)): GroupProgress<t,GroupCursor.executing<t>(finalCursor<t.S,t.E,SiteState(t),t.A>(ex,s))>
+    case advances(event: GroupEvent,at: GroupCursor<t>,after: GroupCursor<t>,edge: GroupEdge<t,event,at,after>): GroupProgress<t,at>
+}
+
+private theorem finalCapture(t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,ex: Exit<t.E,t.X>,s: SiteState(t),
+    ready: siteReady(t,post,GroupCursor.collecting<t>(finalCursor<t.S,t.E,SiteState(t),t.X>(ex,s)))):
+    And<admittedExit(t,ex,s),ReadyBody(t,post,start(resumeAfter(t,ex,s),stateAfter(t,ex,s)))> by proof {
+    @exact({
+        val last = finalCursor<t.S,t.E,SiteState(t),t.X>(ex,s)
+        val facts: And<Progress<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X,last>,
+            And<True,captureBoundary(t,post,ex,s)>> =
+            ready(last,reflexivePrefix<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X>(last))
+        facts.right.right
+    })
+}
+
+private theorem fromCapture<t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,c: CaptureCursor(t)>(
+    progress: Progress<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.X,c>):
+    siteReady(t,post,GroupCursor.collecting<t>(c)) -> GroupProgress<t,GroupCursor.collecting<t>(c)> by proof {
+    when (progress) {
+        case Progress.advances(b,a,edge) => { @intro(ready)
+            @exact(GroupProgress.advances<t>(GroupEvent.ordinary,GroupCursor.collecting<t>(b),GroupCursor.collecting<t>(a),GroupEdge.capture<t>(b,a,edge))) }
+        case Progress.finalValue(ex,s) => {
+            when (ex) {
+                case Exit.ok(x) => { @intro(ready) @exact({
+                    val last = finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.ok<t.E,t.X>(x),s)
+                    val admission = finalCapture(t,post,Exit.ok<t.E,t.X>(x),s,ready).left
+                    val reply = groupReply(t.group,x,s)
+                    val after = groupState(t.group,x,s)
+                    val edge = GroupEdge.publish<t>(x,s,reply,after,admission,InstallGroup.publish<t.S,t.K,t.shape,t.X,t.H,t.group>(x,s))
+                    GroupProgress.advances<t>(GroupEvent.install,GroupCursor.collecting<t>(last),GroupCursor.executing<t>(start(t.resume(reply),after)),edge)
+                }) }
+                case Exit.failed(e) => { @intro(ready) @exact({
+                    val last = finalCursor<t.S,t.E,SiteState(t),t.X>(Exit.failed<t.E,t.X>(e),s)
+                    val next = start(resumeAfter(t,Exit.failed<t.E,t.X>(e),s),s)
+                    GroupProgress.advances<t>(GroupEvent.propagate,GroupCursor.collecting<t>(last),GroupCursor.executing<t>(next),GroupEdge.propagate<t>(e,s))
+                }) }
+            }
+        }
+    }
+}
+
+private theorem fromBody<t: GroupSite.{h},c: BodyCursor(t)>(
+    progress: Progress<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,t.A,c>): GroupProgress<t,GroupCursor.executing<t>(c)> by proof {
+    when (progress) {
+        case Progress.finalValue(ex,s) => @exact(GroupProgress.finished<t>(ex,s))
+        case Progress.advances(b,a,edge) =>
+            @exact(GroupProgress.advances<t>(GroupEvent.ordinary,GroupCursor.executing<t>(b),GroupCursor.executing<t>(a),GroupEdge.body<t>(b,a,edge)))
+    }
+}
+
+private theorem readyProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h,
+    m: Machine<S,K,spec,E,St>,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>>(
+    ready: CursorWlp<S,K,spec,E,St,m,A,{ _: Cursor<S,E,St,A> -> True },post,c>): Progress<S,K,spec,E,St,m,A,c> by proof {
+    @exact({
+        val facts: And<Progress<S,K,spec,E,St,m,A,c>,And<True,cursorPost(post,c)>> =
+            ready(c,reflexivePrefix<S,K,spec,E,St,m,A>(c))
+        facts.left
+    })
+}
+
+public theorem groupSiteProgress(t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,c: GroupCursor<t>):
+    siteReady(t,post,c) -> GroupProgress<t,c> by proof {
+    when (c) {
+        case GroupCursor.collecting(at) => { @intro(ready)
+            @exact(fromCapture<t,post,at>(readyProgress<t.S,t.K,t.shape,t.E,SiteState(t),t.X,t.machine,captureBoundary(t,post),at>(ready))(ready)) }
+        case GroupCursor.executing(at) => { @intro(ready)
+            @exact(fromBody<t,at>(readyProgress<t.S,t.K,t.shape,t.E,SiteState(t),t.A,t.machine,post,at>(ready))) }
+    }
+}
+
+public theorem groupSitePreservation<t: GroupSite.{h},event: GroupEvent,b: GroupCursor<t>,a: GroupCursor<t>>(
+    post: Exit<t.E,t.A> -> SiteState(t) -> Prop,edge: GroupEdge<t,event,b,a>): siteReady(t,post,b) -> siteReady(t,post,a) by proof {
+    when (edge) {
+        case GroupEdge.capture(l,r,step) => { @intro(ready) @intro(at) @intro(path) @exact(ready(at,prependStep(step,path))) }
+        case GroupEdge.body(l,r,step) => { @intro(ready) @intro(at) @intro(path) @exact(ready(at,prependStep(step,path))) }
+        case GroupEdge.publish(x,s,reply,after,admitted,publication) => {
+            @intro(ready)
+            @destruct(installOutcome(publication),And(sameReply,sameState))
+            @rewrite(sameReply) @rewrite(sameState)
+            @exact(finalCapture(t,post,Exit.ok<t.E,t.X>(x),s,ready).right)
+        }
+        case GroupEdge.propagate(e,s) => { @intro(ready)
+            @exact(finalCapture(t,post,Exit.failed<t.E,t.X>(e),s,ready).right) }
+    }
+}
+
+// Builds the ordinary cursor facts from an actual execution in a deterministic
+// machine. For a group site the capture post includes its checked continuation.
+public theorem readyFromRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h,
+    m: Machine<S,K,spec,E,St>,p: Program<S,E,A>,s: St,ex: Exit<E,A>,after: St>(
+    post: Exit<E,A> -> St -> Prop,unique: atomicUnique(m),run: Runs<S,K,spec,E,St,m,A,p,s,ex,after>,holds: post(ex,after)):
+    CursorWlp<S,K,spec,E,St,m,A,{ _: Cursor<S,E,St,A> -> True },post,start(p,s)> by proof {
+    @intro(at) @intro(path)
+    @destruct(completedPrefixFacts(m = m,post = post,unique = unique,run = run,holds = holds)(at,path),And(advances,exit))
+    @exact(And(advances,And(True.intro,exit)))
+}
+
+public theorem readyGroupRun(t: GroupSite.{h},post: Exit<t.E,t.A> -> SiteState(t) -> Prop,initial: SiteState(t),
+    outcome: Exit<t.E,t.A>,after: SiteState(t),unique: atomicUnique(t.machine),
+    run: GroupRun(t,initial,outcome,after),holds: post(outcome,after)):
+    siteReady(t,post,GroupCursor.collecting<t>(start(t.capture,initial))) by proof {
+    @destruct(run,Exists(ex,more)) @destruct(more,Exists(s,segments))
+    @exact(readyFromRun(post = captureBoundary(t,post),unique = unique,run = segments.left.left,
+        holds = And(segments.left.right,readyFromRun(post = post,unique = unique,run = segments.right,holds = holds))))
+}
+
+public theorem readyAlongGroupPrefix<t: GroupSite.{h},entry: GroupCursor<t>,end: GroupCursor<t>>(
+    post: Exit<t.E,t.A> -> SiteState(t) -> Prop,path: GroupPrefix<t,entry,end>):
+    siteReady(t,post,entry) -> siteReady(t,post,end) by proof {
+    @induct(path) {
+        case GroupPrefix.empty(at) => { @intro(ready) @exact(ready) }
+        case GroupPrefix.more(event,b,mid,last,step,tail) with ih =>
+            { @intro(ready) @exact(ih(groupSitePreservation(post,step)(ready))) }
+    }
+}

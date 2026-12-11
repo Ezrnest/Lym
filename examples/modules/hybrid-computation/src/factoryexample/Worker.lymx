@@ -1,0 +1,88 @@
+package factoryexample
+
+import lym.program.semantics.*
+import hybridexample.Word
+import hybridexample.copies
+import cycle.Generator
+import cycle.readAndInvoke
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public type Callback = Fn<Unit,Nat,{ n: Nat -> Word<n> }>
+public type Cell = Ref<Unit,Nat>
+public type Action(A: Type) = Program<Unit,Nat,A>
+
+public inductive class FactoryRequest(nested: Bool, capture: Cell): Type
+public type Factory = Fn<Unit,FactoryRequest,{ _: FactoryRequest -> Callback }>
+public inductive class FactoryEnv(self: Factory, spare: Cell): Type
+
+public inductive class Request(enter: Bool, size: Nat, digit: Nat): Type
+public fun Reply(q: Request): Type #transparent = Word<q.size>
+public type Relay = Fn<Unit,Request,Reply>
+public inductive class RelayEnv(self: Relay, factory: Factory, owner: Generator): Type
+
+public inductive class Key: Type {
+    case observe: Key
+    case factory: Key
+    case relay: Key
+}
+
+public fun definition(key: Key): CodeSpec.{0} #transparent = when (key) {
+    case Key.observe => CodeSpec.{0}(Cell,{ _ -> Signature.{0}(Nat,{ n: Nat -> Word<n> }) })
+    case Key.factory => CodeSpec.{0}(FactoryEnv,{ _ -> Signature.{0}(FactoryRequest,{ _: FactoryRequest -> Callback }) })
+    case Key.relay => CodeSpec.{0}(RelayEnv,{ _ -> Signature.{0}(Request,Reply) })
+}
+
+// Only this code label can be created. Registration captures a live heap address.
+public fun sites(site: Nat): Option<Key> #transparent = when (site) {
+    case Zero => Option.some<Key>(Key.observe)
+    case Succ(_) => Option.none<Key>
+}
+
+public fun create(capture: Cell): Action<Callback> #transparent =
+    Program.perform<Unit,Nat,Callback,Callback>(HeapOp.create<Unit,Cell,Nat,{ n: Nat -> Word<n> }>(0,capture),
+        { fresh -> Program.done<Unit,Nat,Callback>(fresh) })
+
+public fun enterFactory(f: Factory, q: FactoryRequest): Action<Callback> #transparent =
+    Program.invoke<Unit,Nat,FactoryRequest,{ _: FactoryRequest -> Callback }>(f,q)
+
+// Two dynamic registrations share one code site. The first captures spare; the
+// nested call uses the same registered factory but receives the requested cell.
+public fun make(env: FactoryEnv, q: FactoryRequest): Action<Callback> #transparent =
+    if (q.nested) Program.bind<Unit,Nat,Callback,Callback>(create(env.spare),
+        { _ -> enterFactory(env.self,FactoryRequest(false,q.capture)) })
+    else create(q.capture)
+
+public fun observe(capture: Cell, n: Nat): Action<Word<n>> #transparent =
+    Program.perform<Unit,Nat,Nat,Word<n>>(HeapOp.read<Unit,Nat>(capture),
+        { digit -> Program.done<Unit,Nat,Word<n>>(copies(n,digit)) })
+
+public fun enterRelay(f: Relay, q: Request): Action<Reply(q)> #transparent =
+    Program.invoke<Unit,Nat,Request,Reply>(f,q)
+
+public fun writeDigitAndThrow(env: RelayEnv, q: Request): Action<Reply(q)> #transparent =
+    Program.perform<Unit,Nat,Unit,Reply(q)>(HeapOp.write<Unit,Nat>(env.owner.count,q.digit),
+        { _ -> Program.raise<Unit,Nat,Reply(q)>(q.digit) })
+
+public fun storeThenThrow(env: RelayEnv, q: Request, fresh: Callback): Action<Reply(q)> #transparent =
+    Program.perform<Unit,Nat,Unit,Reply(q)>(HeapOp.write<Unit,Callback>(env.owner.slot,fresh),{ _ ->
+        writeDigitAndThrow(env,q) })
+
+public fun protectedCall(env: RelayEnv, q: Request): Action<Reply(q)> #transparent =
+    Program.bind<Unit,Nat,Callback,Reply(q)>(enterFactory(env.factory,FactoryRequest(true,env.owner.count)),
+        { f -> storeThenThrow(env,q,f) })
+
+// Re-entry goes through the old relay handle while the first invocation is
+// still running. Its second activation obtains its callee from the updated slot.
+public fun dispatch(env: RelayEnv, q: Request): Action<Reply(q)> #transparent =
+    if (q.enter) Program.handle<Unit,Nat,Reply(q)>(protectedCall(env,q),
+        { err -> enterRelay(env.self,Request(false,q.size,err)) })
+    else readAndInvoke(env.owner,q.size)
+
+public fun worker(key: Key): (env: definition(key).Env) -> (q: definition(key).sig(env).Arg) ->
+    Action<definition(key).sig(env).Ret(q)> #transparent = when (key) {
+    case Key.observe => { capture: Cell,n: Nat -> observe(capture,n) }
+    case Key.factory => { env: FactoryEnv,q: FactoryRequest -> make(env,q) }
+    case Key.relay => { env: RelayEnv,q: Request -> dispatch(env,q) }
+}

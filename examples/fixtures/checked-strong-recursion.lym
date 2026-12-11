@@ -1,0 +1,29 @@
+package example.strongrecursion
+
+import lym.math.nat.order.natLeReflexive
+import lym.math.nat.order.natLeStep
+import lym.math.nat.order.natLe
+import lym.math.nat.minus
+import lym.core.*
+import lym.math.nat.recursion.natStrongRec
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+private theorem subtractTwoBound(n: Nat): natLe(Succ(minus(Succ(Succ(n)), 2)), Succ(Succ(n))) by proof {
+    @exact(natLeStep(n, n, natLeReflexive(n)))
+}
+
+private fun halfStep(n: Nat, recurse: (m: Nat) -> natLe(Succ(m), n) -> Nat): Nat #total = when (n) {
+    case Zero => Zero
+    case Succ(oneLess) => when (oneLess) {
+        case Zero => Zero
+        case Succ(previous) => Succ(recurse(minus(Succ(Succ(previous)), 2), subtractTwoBound(previous)))
+    }
+}
+
+public fun half(n: Nat): Nat #total = natStrongRec<{ input: Nat -> Nat }>(halfStep, n)
+
+public fun main(): Nat #total = half(11)
+public fun even(): Nat #total = half(8)
+public fun zero(): Nat #total = half(0)
+public fun one(): Nat #total = half(1)

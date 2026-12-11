@@ -1,0 +1,244 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.identity.Fn
+import lym.core.*
+import lym.logic.Exists
+
+universe h,w,c
+
+// Read a machine configuration as an ordinary program in its current heap.
+// Plugging a frame adds precisely the source control construct that installed it.
+private fun <S: Type,E: Type,A: Type h,X: Type h> plug(stack: Stack<S,E,A,X>):
+    Program<S,E,X> -> Program<S,E,A> #transparent = when (stack) {
+        case Stack.empty => { p -> p }
+        case Stack.bind(T,Y,next,rest) => { p -> plug(rest)(Program.bind<S,E,T,Y>(p,next)) }
+        case Stack.handle(Y,handler,rest) => { p -> plug(rest)(Program.handle<S,E,Y>(p,handler)) }
+    }
+
+private fun <S: Type,E: Type,X: Type h> terminalProgram(outcome: Exit<E,X>): Program<S,E,X> #transparent =
+    when (outcome) {
+        case Exit.ok(value) => Program.done<S,E,X>(value)
+        case Exit.failed(error) => Program.raise<S,E,X>(error)
+    }
+
+private fun <S: Type,E: Type,St: Type w,A: Type h> activeProgram(c: Cursor<S,E,St,A>): Program<S,E,A> #transparent =
+    when (c) {
+        case Cursor.active(X,p,k,s) => plug(k)(p)
+        case Cursor.yielded(X,exit,k,s) => plug(k)(terminalProgram<S,E,X>(exit))
+    }
+
+private type Rewind(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,p: Program<S,E,T>,initial: St,q: Program<S,E,T>,middle: St) =
+    (outcome: Exit<E,T>) -> (end: St) -> Runs<S,K,spec,E,St,m,T,q,middle,outcome,end> -> Runs<S,K,spec,E,St,m,T,p,initial,outcome,end>
+
+// Invert only the two source constructs used as stack frames. Matching the indexed
+// program first keeps its true input type in the motive; no equality of erased layouts is used.
+private fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>
+    controlRewind(m: Machine<S,K,spec,E,St>,p: Program<S,E,T>,middle: St): Exit<E,T> -> St -> Prop #transparent =
+    when (p) {
+        case Program.bind(X,Y,first,next) => { exit: Exit<E,Y>, end: St ->
+            (replacement: Program<S,E,X>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,X,replacement,initial,first,middle> ->
+                Runs<S,K,spec,E,St,m,Y,Program.bind<S,E,X,Y>(replacement,next),initial,exit,end> }
+        case Program.handle(Y,first,handler) => { exit: Exit<E,Y>, end: St ->
+            (replacement: Program<S,E,Y>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,Y,replacement,initial,first,middle> ->
+                Runs<S,K,spec,E,St,m,Y,Program.handle<S,E,Y>(replacement,handler),initial,exit,end> }
+        case Program.done(Y,value) => { exit: Exit<E,Y>, end: St ->
+            (P: Exit<E,Y> -> St -> Prop) -> P(Exit.ok<E,Y>(value),middle) -> P(exit,end) }
+        case Program.raise(Y,error) => { exit: Exit<E,Y>, end: St ->
+            (P: Exit<E,Y> -> St -> Prop) -> P(Exit.failed<E,Y>(error),middle) -> P(exit,end) }
+        case _ => { exit, end -> True }
+    }
+
+private theorem rewindFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,p: Program<S,E,T>,before: St,outcome: Exit<E,T>,after: St>(run: Runs<S,K,spec,E,St,m,T,p,before,outcome,after>):
+    controlRewind(m,p,before)(outcome,after) by proof {
+    when (run) {
+        case Runs.done(_,_,_) => { @intro(P) @intro(holds) @exact(holds) }
+        case Runs.perform(_,_,_,_,_,_,_,_,_,_,_) => @exact(True.intro)
+        case Runs.invoke(_,_,_,_,_,_,_,_,_) => @exact(True.intro)
+        case Runs.raise(_,_,_) => { @intro(P) @intro(holds) @exact(holds) }
+        case Runs.bindOk(X,Y,first,next,state,value,middle,exit,end,left,right) => {
+            @intro(q) @intro(initial) @intro(local)
+            @exact(Runs.bindOk<S,K,spec,E,St,m,X,Y>(q,next,initial,value,middle,exit,end,
+                local(Exit.ok<E,X>(value),middle,left),right))
+        }
+        case Runs.bindFailed(X,Y,first,next,state,error,end,left) => {
+            @intro(q) @intro(initial) @intro(local)
+            @exact(Runs.bindFailed<S,K,spec,E,St,m,X,Y>(q,next,initial,error,end,local(Exit.failed<E,X>(error),end,left)))
+        }
+        case Runs.handleOk(Y,first,handler,state,value,end,left) => {
+            @intro(q) @intro(initial) @intro(local)
+            @exact(Runs.handleOk<S,K,spec,E,St,m,Y>(q,handler,initial,value,end,local(Exit.ok<E,Y>(value),end,left)))
+        }
+        case Runs.handleFailed(Y,first,handler,state,error,middle,exit,end,left,right) => {
+            @intro(q) @intro(initial) @intro(local)
+            @exact(Runs.handleFailed<S,K,spec,E,St,m,Y>(q,handler,initial,error,middle,exit,end,
+                local(Exit.failed<E,Y>(error),middle,left),right))
+        }
+    }
+}
+
+private theorem rewindStack<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,X: Type h>(stack: Stack<S,E,A,X>, initial: St, middle: St):
+    (p: Program<S,E,X>) -> (q: Program<S,E,X>) -> Rewind<S,K,spec,E,St,m,X,p,initial,q,middle> ->
+        Rewind<S,K,spec,E,St,m,A,plug<S,E,A,X>(stack)(p),initial,plug<S,E,A,X>(stack)(q),middle> by proof {
+    @induct(stack) {
+        case Stack.empty => { @intro(p) @intro(q) @intro(local) @exact(local) }
+        case Stack.bind(T,Y,next,rest) with ih => {
+            @intro(p) @intro(q) @intro(local)
+            @exact(ih(Program.bind<S,E,T,Y>(p,next),Program.bind<S,E,T,Y>(q,next),
+                { exit, end, run -> rewindFrame(run)(p,initial,local) }))
+        }
+        case Stack.handle(Y,handler,rest) with ih => {
+            @intro(p) @intro(q) @intro(local)
+            @exact(ih(Program.handle<S,E,Y>(p,handler),Program.handle<S,E,Y>(q,handler),
+                { exit, end, run -> rewindFrame(run)(p,initial,local) }))
+        }
+    }
+}
+
+private theorem rewindStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,before: Cursor<S,E,St,A>,after: Cursor<S,E,St,A>>(head: Step<S,K,spec,E,St,m,A,before,after>):
+    Rewind<S,K,spec,E,St,m,A,activeProgram(before),cursorState(before),activeProgram(after),cursorState(after)> by proof {
+    when (head) {
+        case Step.done(T,value,stack,state) => { @intro(exit) @intro(end) @intro(run) @exact(run) }
+        case Step.raise(T,error,stack,state) => { @intro(exit) @intro(end) @intro(run) @exact(run) }
+        case Step.bind(T,Y,first,next,stack,state) => { @intro(exit) @intro(end) @intro(run) @exact(run) }
+        case Step.handle(T,first,handler,stack,state) => { @intro(exit) @intro(end) @intro(run) @exact(run) }
+        case Step.perform(T,Y,op,next,stack,state,reply,middle,atomic) => {
+            @exact(rewindStack<S,K,spec,E,St,m,A,Y>(stack,state,middle,Program.perform<S,E,T,Y>(op,next),next(reply),
+                { exit, end, run -> Runs.perform<S,K,spec,E,St,m,T,Y>(op,next,state,reply,middle,exit,end,atomic,run) }))
+        }
+        case Step.invoke(T,B,f,arg,stack,state,valid) => {
+            @exact(rewindStack<S,K,spec,E,St,m,A,B(arg)>(stack,state,state,Program.invoke<S,E,T,B>(f,arg),
+                resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },T,B>(m.registry(state),f,m.bodies,valid,arg),
+                { exit, end, run -> Runs.invoke<S,K,spec,E,St,m,T,B>(f,arg,state,valid,exit,end,run) }))
+        }
+        case Step.resume(T,Y,value,next,stack,state) => {
+            @exact(rewindStack<S,K,spec,E,St,m,A,Y>(stack,state,state,Program.bind<S,E,T,Y>(Program.done<S,E,T>(value),next),
+                next(value),{ exit, end, run -> Runs.bindOk<S,K,spec,E,St,m,T,Y>(Program.done<S,E,T>(value),next,state,
+                    value,state,exit,end,Runs.done<S,K,spec,E,St,m,T>(value,state),run) }))
+        }
+        case Step.unwind(T,Y,error,next,stack,state) => {
+            @exact({
+                val left = Program.raise<S,E,T>(error)
+                val source = Program.bind<S,E,T,Y>(left,next)
+                rewindStack<S,K,spec,E,St,m,A,Y>(stack,state,state,source,Program.raise<S,E,Y>(error),
+                    { exit, end, run -> rewindFrame(run)({ actual: Exit<E,Y>, st: St -> Runs<S,K,spec,E,St,m,Y,source,state,actual,st> },
+                        Runs.bindFailed<S,K,spec,E,St,m,T,Y>(left,next,state,error,state,Runs.raise<S,K,spec,E,St,m,T>(error,state))) })
+            })
+        }
+        case Step.pass(Y,value,handler,stack,state) => {
+            @exact({
+                val left = Program.done<S,E,Y>(value)
+                val source = Program.handle<S,E,Y>(left,handler)
+                rewindStack<S,K,spec,E,St,m,A,Y>(stack,state,state,source,left,
+                    { exit, end, run -> rewindFrame(run)({ actual: Exit<E,Y>, st: St -> Runs<S,K,spec,E,St,m,Y,source,state,actual,st> },
+                        Runs.handleOk<S,K,spec,E,St,m,Y>(left,handler,state,value,state,Runs.done<S,K,spec,E,St,m,Y>(value,state))) })
+            })
+        }
+        case Step.catchError(Y,error,handler,stack,state) => {
+            @exact(rewindStack<S,K,spec,E,St,m,A,Y>(stack,state,state,Program.handle<S,E,Y>(Program.raise<S,E,Y>(error),handler),
+                handler(error),{ exit, end, run -> Runs.handleFailed<S,K,spec,E,St,m,Y>(Program.raise<S,E,Y>(error),handler,
+                    state,error,state,exit,end,Runs.raise<S,K,spec,E,St,m,Y>(error,state),run) }))
+        }
+    }
+}
+
+private theorem rewindPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,before: Cursor<S,E,St,A>,n: Nat,after: Cursor<S,E,St,A>>(trace: Prefix<S,K,spec,E,St,m,A,before,n,after>):
+    Rewind<S,K,spec,E,St,m,A,activeProgram(before),cursorState(before),activeProgram(after),cursorState(after)> by proof {
+    @induct(trace) {
+        case Prefix.empty(c) => { @intro(exit) @intro(end) @intro(run) @exact(run) }
+        case Prefix.advance(first,mid,last,length,head,tail) with ih => {
+            @intro(exit) @intro(end) @intro(run)
+            @exact(rewindStep(head)(exit,end,ih(exit,end,run)))
+        }
+    }
+}
+
+private theorem terminalRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h>(outcome: Exit<E,A>,state: St): Runs<S,K,spec,E,St,m,A,terminalProgram<S,E,A>(outcome),state,outcome,state> by proof {
+    when (outcome) {
+        case Exit.ok(value) => @exact(Runs.done<S,K,spec,E,St,m,A>(value,state))
+        case Exit.failed(error) => @exact(Runs.raise<S,K,spec,E,St,m,A>(error,state))
+    }
+}
+
+// At an empty-stack exit the returned native value and the actual post-state form a big-step derivation.
+public theorem prefixCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Program<S,E,A>,initial: St,outcome: Exit<E,A>,after: St>(prefix: Reaches<S,K,spec,E,St,m,A,
+        start(p,initial),finalCursor<S,E,St,A>(outcome,after)>): Runs<S,K,spec,E,St,m,A,p,initial,outcome,after> by proof {
+    @destruct(prefix, Exists(n,trace))
+    @exact(rewindPrefix(trace)(outcome,after,terminalRun<S,K,spec,E,St,m,A>(outcome,after)))
+}
+
+// Join a reached subprogram to its caller through the stack that was present at
+// the call. A failed subprogram yields its exception to that same stack.
+public theorem completeReached<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    R: Type h,T: Type h,p: Program<S,E,R>,initial: St,q: Program<S,E,T>,middle: St,
+    stack: Stack<S,E,R,T>,result: Exit<E,T>,returned: St,outcome: Exit<E,R>,after: St>(
+    reached: Reaches<S,K,spec,E,St,m,R,start(p,initial),Cursor.active<S,E,St,R,T>(q,stack,middle)>,
+    called: Runs<S,K,spec,E,St,m,T,q,middle,result,returned>,
+    continued: Reaches<S,K,spec,E,St,m,R,Cursor.yielded<S,E,St,R,T>(result,stack,returned),finalCursor<S,E,St,R>(outcome,after)>):
+    Runs<S,K,spec,E,St,m,R,p,initial,outcome,after> by proof {
+    @exact({
+        val entered = Cursor.active<S,E,St,R,T>(q,stack,middle)
+        val exited = Cursor.yielded<S,E,St,R,T>(result,stack,returned)
+        val end = finalCursor<S,E,St,R>(outcome,after)
+        val tail = joinPrefixes<S,K,spec,E,St,m,R,entered,exited,end>(runThroughStack(called,R,stack),continued)
+        prefixCompletion<S,K,spec,E,St,m,R,p,initial,outcome,after>(
+            joinPrefixes<S,K,spec,E,St,m,R,start(p,initial),entered,end>(reached,tail))
+    })
+}
+
+// Resume the exact continuation stored on the reached call's stack. Both the
+// returned value and its post-state are inputs to the remaining derivation.
+public theorem returnAfterDescent<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    R: Type h,T: Type h,p: Program<S,E,R>,initial: St,q: Program<S,E,T>,middle: St,
+    next: T -> Program<S,E,R>,value: T,returned: St,outcome: Exit<E,R>,after: St>(
+    reached: Reaches<S,K,spec,E,St,m,R,start(p,initial),Cursor.active<S,E,St,R,T>(q,Stack.bind<S,E,R,T,R>(next,Stack.empty<S,E,R>),middle)>,
+    called: Returns<S,K,spec,E,St,m,T,q,middle,value,returned>,
+    rest: Runs<S,K,spec,E,St,m,R,next(value),returned,outcome,after>):
+    Runs<S,K,spec,E,St,m,R,p,initial,outcome,after> by proof {
+    @exact({
+        val stack = Stack.bind<S,E,R,T,R>(next,Stack.empty<S,E,R>)
+        val result = Exit.ok<E,T>(value)
+        val yielded = Cursor.yielded<S,E,St,R,T>(result,stack,returned)
+        val resume = Step.resume<S,K,spec,E,St,m,R,T,R>(value,next,Stack.empty<S,E,R>,returned)
+        val tail = prependStep<S,K,spec,E,St,m,R,yielded,start(next(value),returned),finalCursor<S,E,St,R>(outcome,after)>(
+            resume,completedPrefix(rest))
+        completeReached<S,K,spec,E,St,m,R,T,p,initial,q,middle,stack,result,returned,outcome,after>(reached,called,tail)
+    })
+}
+
+// The context can carry a heap position, a registration and an invariant that
+// depends on the argument. Each smaller context is justified by a machine prefix.
+public theorem descendingReturns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    R: Nat -> Type h,C: Nat -> Type c>(
+    program: (n: Nat) -> C(n) -> Program<S,E,R(n)>,
+    entry: (n: Nat) -> C(n) -> St, value: (n: Nat) -> C(n) -> R(n), after: (n: Nat) -> C(n) -> St,
+    smaller: (k: Nat) -> C(Nat.Succ(k)) -> C(k),
+    resume: (k: Nat) -> C(Nat.Succ(k)) -> R(k) -> Program<S,E,R(Nat.Succ(k))>,
+    base: (ctx: C(Nat.Zero)) -> Returns<S,K,spec,E,St,m,R(Nat.Zero),program(Nat.Zero,ctx),entry(Nat.Zero,ctx),value(Nat.Zero,ctx),after(Nat.Zero,ctx)>,
+    descend: (k: Nat) -> (ctx: C(Nat.Succ(k))) -> Reaches<S,K,spec,E,St,m,R(Nat.Succ(k)),
+        start(program(Nat.Succ(k),ctx),entry(Nat.Succ(k),ctx)),Cursor.active<S,E,St,R(Nat.Succ(k)),R(k)>(program(k,smaller(k,ctx)),
+        Stack.bind<S,E,R(Nat.Succ(k)),R(k),R(Nat.Succ(k))>(resume(k,ctx),Stack.empty<S,E,R(Nat.Succ(k))>),entry(k,smaller(k,ctx)))>,
+    continued: (k: Nat) -> (ctx: C(Nat.Succ(k))) -> Returns<S,K,spec,E,St,m,R(Nat.Succ(k)),
+        resume(k,ctx,value(k,smaller(k,ctx))),after(k,smaller(k,ctx)),value(Nat.Succ(k),ctx),after(Nat.Succ(k),ctx)>,
+    n: Nat): (ctx: C(n)) -> Returns<S,K,spec,E,St,m,R(n),program(n,ctx),entry(n,ctx),value(n,ctx),after(n,ctx)> by proof {
+    @induct(n) {
+        case Nat.Zero => @exact(base)
+        case Nat.Succ(k) with ih => {
+            @intro(ctx)
+            @exact(returnAfterDescent<S,K,spec,E,St,m,R(Nat.Succ(k)),R(k),
+                program(Nat.Succ(k),ctx),entry(Nat.Succ(k),ctx),program(k,smaller(k,ctx)),entry(k,smaller(k,ctx)),resume(k,ctx),
+                value(k,smaller(k,ctx)),after(k,smaller(k,ctx)),Exit.ok<E,R(Nat.Succ(k))>(value(Nat.Succ(k),ctx)),after(Nat.Succ(k),ctx)>(
+                    descend(k,ctx),ih(smaller(k,ctx)),continued(k,ctx)))
+        }
+    }
+}

@@ -1,0 +1,9 @@
+package lym.core
+
+universe u, v
+
+// Data product, including independent proof or higher-universe components.
+public inductive class Pair<A: Sort u, B: Sort v>(
+    first: A,
+    second: B
+): Sort max(1, max(u, v))

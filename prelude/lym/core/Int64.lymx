@@ -1,0 +1,95 @@
+package lym.core
+
+import lym.logic.*
+import lym.logic.bool.boolNot
+import lym.math.int.*
+
+public inductive class Int64: Type {
+    private case packed(value: Int, fits: wordSignedFits(value, 9223372036854775807) == true): Int64
+}
+
+public fun int64ToInt(value: Int64): Int #transparent = when (value) {
+    case Int64.packed(exact, _) => exact
+}
+
+public fun int64FromIntWrapping(value: Int): Int64 #transparent =
+    Int64.packed(wordSignedWrap(value, 9223372036854775807), wordSignedWrapFits(value, 9223372036854775807))
+
+public theorem int64InRange(value: Int64): wordSignedFits(int64ToInt(value), 9223372036854775807) == true by proof {
+    when (value) { case Int64.packed(_, fits) => @exact(fits) }
+}
+
+public theorem int64WrappingValue(value: Int):
+    int64ToInt(int64FromIntWrapping(value)) == wordSignedWrap(value, 9223372036854775807) by proof { @exact(refl) }
+
+public theorem int64PreservesValue(value: Int, fits: wordSignedFits(value, 9223372036854775807) == true):
+    int64ToInt(int64FromIntWrapping(value)) == value by proof {
+    @exact(wordSignedWrapPreserves(value, 9223372036854775807, fits))
+}
+
+public operator("+", infixl) fun int64Add(left: Int64, right: Int64): Int64 #transparent =
+    int64FromIntWrapping(intAdd(int64ToInt(left), int64ToInt(right)))
+
+public theorem int64AddWraps(left: Int64, right: Int64):
+    int64ToInt(int64Add(left, right)) == wordSignedWrap(intAdd(int64ToInt(left), int64ToInt(right)), 9223372036854775807) by proof {
+    @exact(refl)
+}
+
+public theorem int64AddExact(left: Int64, right: Int64,
+    fits: wordSignedFits(intAdd(int64ToInt(left), int64ToInt(right)), 9223372036854775807) == true):
+    int64ToInt(int64Add(left, right)) == intAdd(int64ToInt(left), int64ToInt(right)) by proof {
+    @exact(int64PreservesValue(intAdd(int64ToInt(left), int64ToInt(right)), fits))
+}
+
+public operator("-", infixl) fun int64Subtract(left: Int64, right: Int64): Int64 #transparent =
+    int64FromIntWrapping(intSub(int64ToInt(left), int64ToInt(right)))
+
+public theorem int64SubtractWraps(left: Int64, right: Int64):
+    int64ToInt(int64Subtract(left, right)) == wordSignedWrap(intSub(int64ToInt(left), int64ToInt(right)), 9223372036854775807) by proof {
+    @exact(refl)
+}
+
+public theorem int64SubtractExact(left: Int64, right: Int64,
+    fits: wordSignedFits(intSub(int64ToInt(left), int64ToInt(right)), 9223372036854775807) == true):
+    int64ToInt(int64Subtract(left, right)) == intSub(int64ToInt(left), int64ToInt(right)) by proof {
+    @exact(int64PreservesValue(intSub(int64ToInt(left), int64ToInt(right)), fits))
+}
+
+public operator("*", infixl) fun int64Multiply(left: Int64, right: Int64): Int64 #transparent =
+    int64FromIntWrapping(intMul(int64ToInt(left), int64ToInt(right)))
+
+public theorem int64MultiplyWraps(left: Int64, right: Int64):
+    int64ToInt(int64Multiply(left, right)) == wordSignedWrap(intMul(int64ToInt(left), int64ToInt(right)), 9223372036854775807) by proof {
+    @exact(refl)
+}
+
+public theorem int64MultiplyExact(left: Int64, right: Int64,
+    fits: wordSignedFits(intMul(int64ToInt(left), int64ToInt(right)), 9223372036854775807) == true):
+    int64ToInt(int64Multiply(left, right)) == intMul(int64ToInt(left), int64ToInt(right)) by proof {
+    @exact(int64PreservesValue(intMul(int64ToInt(left), int64ToInt(right)), fits))
+}
+
+internal fun int64DivRemNonzero(dividend: Int64, divisor: Int64): Pair<Int64, Int64> #transparent #total
+    #requires static (nonzero) { Not<int64ToInt(divisor) == intZero> }
+= {
+    val parts = intTruncatingDivRem(int64ToInt(dividend), int64ToInt(divisor), nonzero)
+    Pair<Int64, Int64>(int64FromIntWrapping(Pair.first(parts)), int64FromIntWrapping(Pair.second(parts)))
+}
+
+public operator("-", prefix) fun int64Negate(value: Int64): Int64 #transparent =
+    int64FromIntWrapping(intNeg(int64ToInt(value)))
+
+public theorem int64NegateWraps(value: Int64):
+    int64ToInt(int64Negate(value)) == wordSignedWrap(intNeg(int64ToInt(value)), 9223372036854775807) by proof { @exact(refl) }
+
+public theorem int64NegateExact(value: Int64, fits: wordSignedFits(intNeg(int64ToInt(value)), 9223372036854775807) == true):
+    int64ToInt(int64Negate(value)) == intNeg(int64ToInt(value)) by proof {
+    @exact(int64PreservesValue(intNeg(int64ToInt(value)), fits))
+}
+
+public operator("<", infix) fun int64Less(left: Int64, right: Int64): Bool #transparent = intLess(int64ToInt(left), int64ToInt(right))
+public operator("<=", infix) fun int64LessEqual(left: Int64, right: Int64): Bool #transparent = intLessEqual(int64ToInt(left), int64ToInt(right))
+public operator(">", infix) fun int64Greater(left: Int64, right: Int64): Bool = int64Less(right, left)
+public operator(">=", infix) fun int64GreaterEqual(left: Int64, right: Int64): Bool = int64LessEqual(right, left)
+public operator("==", infix) fun int64Equal(left: Int64, right: Int64): Bool #transparent =
+    if (boolNot(intLess(int64ToInt(left), int64ToInt(right)))) boolNot(intLess(int64ToInt(right), int64ToInt(left))) else false

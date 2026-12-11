@@ -1,0 +1,693 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.LinkedComputation
+import lym.program.linking.CodeKey
+import lym.program.linking.tableEntry
+import lym.program.linking.tableSite
+
+universe h,w
+
+// A direct invoke needs a checked call premise. A protected body may call
+// arbitrary code, because its actual error is handled in the reached state.
+public ghost fun <S: Type,E: Type,A: Type h> normalExitConditionWithCalls(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    p: Computation<S,E,A>): Prop #transparent =
+    Computation.rec.{h,1}(S,E,{ X: Type h, part: Computation<S,E,X> -> Prop },
+        { X,value -> True },
+        { T,X,op,next,tail -> (x: T) -> tail(x) },
+        { X,B,f,arg -> allowed(X,B,f,arg) },
+        { T,X,first,prefix,next,tail -> And<prefix,(x: T) -> tail(x)> },
+        { X,error -> False },
+        { X,first,prefix,handler,tail -> (e: E) -> tail(e) },A,p)
+
+public ghost fun <S: Type,E: Type,A: Type h> normalExitCondition(p: Computation<S,E,A>): Prop #transparent =
+    normalExitConditionWithCalls<S,E,A>({ X,B,f,x -> False },p)
+
+public ghost fun <E: Type,A: Type h> normalExit(outcome: Exit<E,A>): Prop #transparent =
+    valueExit<E,A>({ _: A -> True },{ _: E -> False },outcome)
+
+public type RunPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St) =
+    (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,before,outcome,after> -> Prop
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St> normalRunPost(
+    outcome: Exit<E,A>,after: St,run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>): Prop #transparent = normalExit(outcome)
+
+public type RunPostOr(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>,structure: Prop) =
+    Or<(outcome: Exit<E,A>) -> (after: St) -> (run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) -> post(outcome,after,run),structure>
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>
+    runConditionPerformPost(op: HeapOp<S,X>,next: X -> Computation<S,E,R>,before: St,
+        post: RunPost<S,K,spec,E,St,m,R,Computation.perform<S,E,X,R>(op,next),before>,
+        reply: X,middle: St,step: m.atomic(X,op,before,reply,middle)):
+    RunPost<S,K,spec,E,St,m,R,next(reply),middle> #transparent =
+    { outcome,after,rest -> post(outcome,after,Runs.perform<S,K,spec,E,St,m,X,R>(op,next,before,reply,middle,outcome,after,step,rest)) }
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>
+    bindRunPost(first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
+        post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>,
+        tail: (reply: X) -> (middle: St) -> RunPost<S,K,spec,E,St,m,R,next(reply),middle> -> Prop,
+        outcome: Exit<E,X>,middle: St):
+    Runs<S,K,spec,E,St,m,X,first,before,outcome,middle> -> Prop #transparent = when (outcome) {
+        case Exit.ok(value) => { left -> {
+            val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,next(value),middle,out,end> ->
+                post(out,end,Runs.bindOk<S,K,spec,E,St,m,X,R>(first,next,before,value,middle,out,end,left,ran)) }
+            RunPostOr<S,K,spec,E,St,m,R,next(value),middle,rest,tail(value,middle,rest)>
+        } }
+        case Exit.failed(error) => { left ->
+            post(Exit.failed<E,R>(error),middle,Runs.bindFailed<S,K,spec,E,St,m,X,R>(first,next,before,error,middle,left)) }
+    }
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>
+    handleRunPost(first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
+        post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>,
+        tail: (error: E) -> (middle: St) -> RunPost<S,K,spec,E,St,m,R,recover(error),middle> -> Prop,
+        outcome: Exit<E,R>,middle: St):
+    Runs<S,K,spec,E,St,m,R,first,before,outcome,middle> -> Prop #transparent = when (outcome) {
+        case Exit.ok(value) => { left ->
+            post(Exit.ok<E,R>(value),middle,Runs.handleOk<S,K,spec,E,St,m,R>(first,recover,before,value,middle,left)) }
+        case Exit.failed(error) => { left -> {
+            val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,recover(error),middle,out,end> ->
+                post(out,end,Runs.handleFailed<S,K,spec,E,St,m,R>(first,recover,before,error,middle,out,end,left,ran)) }
+            RunPostOr<S,K,spec,E,St,m,R,recover(error),middle,rest,tail(error,middle,rest)>
+        } }
+    }
+
+// The left child proves the condition of exactly the continuation selected by its exit.
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>
+    runConditionStructure(allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+        p: Computation<S,E,R>): (before: St) -> RunPost<S,K,spec,E,St,m,R,p,before> -> Prop #transparent =
+    Computation.rec.{h,max(h,w) + 1}(S,E,
+        { T: Type h,part: Computation<S,E,T> -> (before: St) -> RunPost<S,K,spec,E,St,m,T,part,before> -> Prop },
+        { T,v -> { before,post -> post(Exit.ok<E,T>(v),before,Runs.done<S,K,spec,E,St,m,T>(v,before)) } },
+        { X,T,op,next,tail -> { before,post ->
+            (reply: X) -> (middle: St) -> (step: m.atomic(X,op,before,reply,middle)) ->
+                RunPostOr<S,K,spec,E,St,m,T,next(reply),middle,
+                    runConditionPerformPost<S,K,spec,E,St,m,X,T>(op,next,before,post,reply,middle,step),
+                    tail(reply)(middle,runConditionPerformPost<S,K,spec,E,St,m,X,T>(op,next,before,post,reply,middle,step))> } },
+        { X,B,f,x -> { before,post -> And<allowed(X,B,f,x,before),
+            (outcome: Exit<E,B(x)>) -> (after: St) ->
+            (run: Runs<S,K,spec,E,St,m,B(x),Computation.invoke<S,E,X,B>(f,x),before,outcome,after>) ->
+                normalExit(outcome) -> post(outcome,after,run)> } },
+        { X,T,first,head,next,tail -> { before,post ->
+            RunPostOr<S,K,spec,E,St,m,X,first,before,bindRunPost<S,K,spec,E,St,m,X,T>(first,next,before,post,tail),
+                head(before,bindRunPost<S,K,spec,E,St,m,X,T>(first,next,before,post,tail))> } },
+        { T,e -> { before,post -> post(Exit.failed<E,T>(e),before,Runs.raise<S,K,spec,E,St,m,T>(e,before)) } },
+        { T,first,head,recover,tail -> { before,post ->
+            RunPostOr<S,K,spec,E,St,m,T,first,before,handleRunPost<S,K,spec,E,St,m,T>(first,recover,before,post,tail),
+                head(before,handleRunPost<S,K,spec,E,St,m,T>(first,recover,before,post,tail))> } },
+        R,p)
+
+public type RunConditionAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,
+    before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>) =
+    RunPostOr<S,K,spec,E,St,m,A,p,before,post,runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before,post)>
+
+public theorem runConditionDoneBindAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    R: Type h,T: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,before: St>(
+    value: T,next: T -> Computation<S,E,R>,
+    post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,T,R>(Computation.done<S,E,T>(value),next),before>,
+    tail: RunConditionAt<S,K,spec,E,St,m,R,allowed,next(value),before,
+        { ex: Exit<E,R>,end: St,rest: Runs<S,K,spec,E,St,m,R,next(value),before,ex,end> ->
+        post(ex,end,Runs.bindOk<S,K,spec,E,St,m,T,R>(Computation.done<S,E,T>(value),next,before,value,before,ex,end,
+            Runs.done<S,K,spec,E,St,m,T>(value,before),rest)) }>):
+    RunConditionAt<S,K,spec,E,St,m,R,allowed,Computation.bind<S,E,T,R>(Computation.done<S,E,T>(value),next),before,post> by proof {
+    @exact(Or.inr(Or.inr(tail)))
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>
+    runConditionBindPost(allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+        first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
+        post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>):
+    RunPost<S,K,spec,E,St,m,X,first,before> #transparent =
+    bindRunPost<S,K,spec,E,St,m,X,R>(first,next,before,post,{ reply -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,next(reply)) })
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>
+    runConditionHandlePost(allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+        first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
+        post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>):
+    RunPost<S,K,spec,E,St,m,R,first,before> #transparent =
+    handleRunPost<S,K,spec,E,St,m,R>(first,recover,before,post,{ error -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,recover(error)) })
+
+private theorem applyRunCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,post: RunPost<S,K,spec,E,St,m,A,p,before>,
+    checked: RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>,
+    local: runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before,post) -> post(outcome,after,run)): post(outcome,after,run) by proof {
+    when (checked) {
+        case Or.inl(law) => @exact(law(outcome,after,run))
+        case Or.inr(structure) => @exact(local(structure))
+    }
+}
+
+public theorem runConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+    ready: Registry<S,K,spec> -> Prop,
+    grow: (prior: Registry<S,K,spec>) -> (current: Registry<S,K,spec>) ->
+        RegistryGrowth<S,K,spec,prior,current> -> ready(prior) -> ready(current),
+    calls: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> (start: St) ->
+        (valid: ValidFn<S,K,spec,m.registry(start),X,B,f>) ->
+        (ex: Exit<E,B(x)>) -> (end: St) -> ready(m.registry(start)) -> allowed(X,B,f,x,start) ->
+        Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(
+            m.registry(start),f,m.bodies,valid,x),start,ex,end> ->
+        Or<normalExit(ex),RunConditionAt<S,K,spec,E,St,m,B(x),allowed,
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x),start,
+            normalRunPost<S,K,spec,E,St,m,B(x),
+                resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x),start>>>,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,prepared: ready(m.registry(before)),
+    post: RunPost<S,K,spec,E,St,m,A,p,before>,checked: RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>):
+    post(outcome,after,run) by proof {
+    @induct(run) {
+        case Runs.done(T,value,state) => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact(applyRunCondition(allowed,Runs.done<S,K,spec,E,St,m,T>(value,state),post,checked,{ local -> local }))
+        }
+        case Runs.perform(X,T,op,next,start,reply,middle,ex,end,step,rest) with ih => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact({
+                val whole = Runs.perform<S,K,spec,E,St,m,X,T>(op,next,start,reply,middle,ex,end,step,rest)
+                val grown = grow(m.registry(start),m.registry(middle),effectGrowth(m.registryEffect(X,op,start,reply,middle,step)),prepared)
+                val afterReply = runConditionPerformPost<S,K,spec,E,St,m,X,T>(op,next,start,post,reply,middle,step)
+                applyRunCondition(allowed,whole,post,checked,{ local -> ih(grown,afterReply,local(reply,middle,step)) })
+            })
+        }
+        case Runs.invoke(X,B,f,x,start,valid,ex,end,body) with ih => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact({
+                val whole = Runs.invoke<S,K,spec,E,St,m,X,B>(f,x,start,valid,ex,end,body)
+                val resolved = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x)
+                val resultPost = normalRunPost<S,K,spec,E,St,m,B(x),resolved,start>
+                val normal = normalExit(ex)
+                val assumed = RunConditionAt<S,K,spec,E,St,m,B(x),allowed,resolved,start,resultPost>
+                applyRunCondition(allowed,whole,post,checked,{ local -> {
+                    val proven = orElim(normal,assumed,normal,calls(X,B,f,x,start,valid,ex,end,prepared,local.left,body),
+                        { already -> already },{ pending -> ih(prepared,resultPost,pending) })
+                    local.right(ex,end,whole,proven)
+                } })
+            })
+        }
+        case Runs.bindOk(X,T,first,next,start,value,middle,ex,end,left,right) with l,r => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact({
+                val whole = Runs.bindOk<S,K,spec,E,St,m,X,T>(first,next,start,value,middle,ex,end,left,right)
+                val afterFirst = runConditionBindPost<S,K,spec,E,St,m,X,T>(allowed,first,next,start,post)
+                val afterReply = { out: Exit<E,T>,last: St,ran: Runs<S,K,spec,E,St,m,T,next(value),middle,out,last> ->
+                    post(out,last,Runs.bindOk<S,K,spec,E,St,m,X,T>(first,next,start,value,middle,out,last,left,ran)) }
+                val grown = grow(m.registry(start),m.registry(middle),runRegistryGrowth(left),prepared)
+                applyRunCondition(allowed,whole,post,checked,{ local -> r(grown,afterReply,l(prepared,afterFirst,local)) })
+            })
+        }
+        case Runs.bindFailed(X,T,first,next,start,error,end,left) with ih => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact({
+                val whole = Runs.bindFailed<S,K,spec,E,St,m,X,T>(first,next,start,error,end,left)
+                val afterFirst = runConditionBindPost<S,K,spec,E,St,m,X,T>(allowed,first,next,start,post)
+                applyRunCondition(allowed,whole,post,checked,{ local -> ih(prepared,afterFirst,local) })
+            })
+        }
+        case Runs.raise(T,error,state) => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact(applyRunCondition(allowed,Runs.raise<S,K,spec,E,St,m,T>(error,state),post,checked,{ local -> local }))
+        }
+        case Runs.handleOk(T,first,recover,start,value,end,left) with ih => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact({
+                val whole = Runs.handleOk<S,K,spec,E,St,m,T>(first,recover,start,value,end,left)
+                val afterFirst = runConditionHandlePost<S,K,spec,E,St,m,T>(allowed,first,recover,start,post)
+                applyRunCondition(allowed,whole,post,checked,{ local -> ih(prepared,afterFirst,local) })
+            })
+        }
+        case Runs.handleFailed(T,first,recover,start,error,middle,ex,end,left,right) with l,r => {
+            @intro(prepared) @intro(post) @intro(checked)
+            @exact({
+                val whole = Runs.handleFailed<S,K,spec,E,St,m,T>(first,recover,start,error,middle,ex,end,left,right)
+                val afterFirst = runConditionHandlePost<S,K,spec,E,St,m,T>(allowed,first,recover,start,post)
+                val afterCatch = { out: Exit<E,T>,last: St,ran: Runs<S,K,spec,E,St,m,T,recover(error),middle,out,last> ->
+                    post(out,last,Runs.handleFailed<S,K,spec,E,St,m,T>(first,recover,start,error,middle,out,last,left,ran)) }
+                val grown = grow(m.registry(start),m.registry(middle),runRegistryGrowth(left),prepared)
+                applyRunCondition(allowed,whole,post,checked,{ local -> r(grown,afterCatch,l(prepared,afterFirst,local)) })
+            })
+        }
+    }
+}
+
+public type NormalRunAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St) =
+    (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,before,outcome,after> -> normalExit(outcome)
+
+public type NormalRunOr(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St,structural: Prop) =
+    Or<NormalRunAt<S,K,spec,E,St,m,A,p,before>,structural>
+
+// The proof continuation sees only replies and states reached by checked transitions.
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
+    normalExitConditionAt(allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+        p: Computation<S,E,A>): St -> Prop #transparent =
+    Computation.rec.{h,w + 1}(S,E,{ R: Type h,part: Computation<S,E,R> -> St -> Prop },
+        { R,value -> { _ -> True } },
+        { X,R,op,next,tail -> { before: St ->
+            (reply: X) -> (middle: St) -> m.atomic(X,op,before,reply,middle) ->
+                NormalRunOr<S,K,spec,E,St,m,R,next(reply),middle,tail(reply)(middle)> } },
+        { X,B,f,arg -> { before: St -> allowed(X,B,f,arg,before) } },
+        { X,R,first,head,next,tail -> { before: St ->
+            And<NormalRunOr<S,K,spec,E,St,m,X,first,before,head(before)>,
+                (reply: X) -> (middle: St) -> Returns<S,K,spec,E,St,m,X,first,before,reply,middle> ->
+                    NormalRunOr<S,K,spec,E,St,m,R,next(reply),middle,tail(reply)(middle)>> } },
+        { R,error -> { _ -> False } },
+        { R,first,head,handler,tail -> { before: St ->
+            (error: E) -> (middle: St) -> Throws<S,K,spec,E,St,m,R,first,before,error,middle> ->
+                NormalRunOr<S,K,spec,E,St,m,R,handler(error),middle,tail(error)(middle)> } },
+        A,p)
+
+public type NormalConditionAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,before: St) =
+    NormalRunOr<S,K,spec,E,St,m,A,p,before,normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,p)(before)>
+
+private type NormalPostLift(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>) =
+    (outcome: Exit<E,A>) -> (after: St) -> (run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) ->
+        normalExit(outcome) -> post(outcome,after,run)
+
+private type LiftNormalCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>) =
+    (before: St) -> (post: RunPost<S,K,spec,E,St,m,A,p,before>) ->
+    NormalPostLift<S,K,spec,E,St,m,A,p,before,post> -> NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before> ->
+    RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>
+
+private theorem liftNormalEvidence<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,before: St,
+    post: RunPost<S,K,spec,E,St,m,A,p,before>>(
+    lift: NormalPostLift<S,K,spec,E,St,m,A,p,before,post>,evidence: NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before>,
+    structure: normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,p)(before) -> RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>):
+    RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post> by proof {
+    when (evidence) {
+        case Or.inl(law) => @exact(Or.inl({ outcome,after,run -> lift(outcome,after,run,law(outcome,after,run)) }))
+        case Or.inr(local) => @exact(structure(local))
+    }
+}
+
+private theorem liftNormalBindPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,before: St>(
+    post: RunPost<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),before>,
+    lift: NormalPostLift<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),before,post>,
+    tail: (reply: X) -> LiftNormalCondition<S,K,spec,E,St,m,A,allowed,next(reply)>,
+    checked: normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,Computation.bind<S,E,X,A>(first,next))(before),
+    outcome: Exit<E,X>):
+    (middle: St) -> (left: Runs<S,K,spec,E,St,m,X,first,before,outcome,middle>) -> normalExit(outcome) ->
+    runConditionBindPost<S,K,spec,E,St,m,X,A>(allowed,first,next,before,post)(outcome,middle,left) by proof {
+    when (outcome) {
+        case Exit.ok(value) => {
+            @intro(middle) @intro(left) @intro(normal)
+            @exact({
+                val nextPost = { out: Exit<E,A>,end: St,run: Runs<S,K,spec,E,St,m,A,next(value),middle,out,end> ->
+                    post(out,end,Runs.bindOk<S,K,spec,E,St,m,X,A>(first,next,before,value,middle,out,end,left,run)) }
+                tail(value)(middle,nextPost,{ out,end,run,returned ->
+                    lift(out,end,Runs.bindOk<S,K,spec,E,St,m,X,A>(first,next,before,value,middle,out,end,left,run),returned) },
+                    checked.right(value,middle,left))
+            })
+        }
+        case Exit.failed(error) => {
+            @intro(end) @intro(left) @intro(normal)
+            @exact(lift(Exit.failed<E,A>(error),end,Runs.bindFailed<S,K,spec,E,St,m,X,A>(first,next,before,error,end,left),normal))
+        }
+    }
+}
+
+private theorem liftNormalHandlePost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+    first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,before: St>(
+    post: RunPost<S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,recover),before>,
+    lift: NormalPostLift<S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,recover),before,post>,
+    tail: (error: E) -> LiftNormalCondition<S,K,spec,E,St,m,A,allowed,recover(error)>,
+    checked: normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,Computation.handle<S,E,A>(first,recover))(before),
+    outcome: Exit<E,A>):
+    (middle: St) -> (left: Runs<S,K,spec,E,St,m,A,first,before,outcome,middle>) ->
+    runConditionHandlePost<S,K,spec,E,St,m,A>(allowed,first,recover,before,post)(outcome,middle,left) by proof {
+    when (outcome) {
+        case Exit.ok(value) => {
+            @intro(end) @intro(left)
+            @exact(lift(Exit.ok<E,A>(value),end,Runs.handleOk<S,K,spec,E,St,m,A>(first,recover,before,value,end,left),True.intro))
+        }
+        case Exit.failed(error) => {
+            @intro(middle) @intro(left)
+            @exact({
+                val caught = { out: Exit<E,A>,end: St,run: Runs<S,K,spec,E,St,m,A,recover(error),middle,out,end> ->
+                    post(out,end,Runs.handleFailed<S,K,spec,E,St,m,A>(first,recover,before,error,middle,out,end,left,run)) }
+                tail(error)(middle,caught,{ out,end,run,returned ->
+                    lift(out,end,Runs.handleFailed<S,K,spec,E,St,m,A>(first,recover,before,error,middle,out,end,left,run),returned) },
+                    checked(error,middle,left))
+            })
+        }
+    }
+}
+
+public theorem normalConditionAtWithPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,before: St>(
+    post: RunPost<S,K,spec,E,St,m,A,p,before>,
+    lift: (outcome: Exit<E,A>) -> (after: St) -> (run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) ->
+        normalExit(outcome) -> post(outcome,after,run),
+    evidence: NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before>): RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post> by proof {
+    @exact(Computation.rec.{h,0}(S,E,
+        { T: Type h,part: Computation<S,E,T> -> LiftNormalCondition<S,K,spec,E,St,m,T,allowed,part> },
+        { T,v,at,wanted,keeps,checked ->
+            liftNormalEvidence<S,K,spec,E,St,m,T,allowed,Computation.done<S,E,T>(v),at,wanted>(keeps,checked,
+                { _ -> Or.inr(keeps(Exit.ok<E,T>(v),at,Runs.done<S,K,spec,E,St,m,T>(v,at),True.intro)) }) },
+        { X,T,op,next,tail,at,wanted,keeps,checked ->
+            liftNormalEvidence<S,K,spec,E,St,m,T,allowed,Computation.perform<S,E,X,T>(op,next),at,wanted>(keeps,checked,
+                { local -> Or.inr({ reply,middle,step ->
+                    tail(reply)(middle,runConditionPerformPost<S,K,spec,E,St,m,X,T>(op,next,at,wanted,reply,middle,step),
+                        { out,end,run,normal -> keeps(out,end,Runs.perform<S,K,spec,E,St,m,X,T>(
+                            op,next,at,reply,middle,out,end,step,run),normal) },
+                        local(reply,middle,step)) }) }) },
+        { X,B,f,x,at,wanted,keeps,checked ->
+            liftNormalEvidence<S,K,spec,E,St,m,B(x),allowed,Computation.invoke<S,E,X,B>(f,x),at,wanted>(keeps,checked,
+                { local -> Or.inr(And(local,keeps)) }) },
+        { X,T,first,head,next,tail,at,wanted,keeps,checked ->
+            liftNormalEvidence<S,K,spec,E,St,m,T,allowed,Computation.bind<S,E,X,T>(first,next),at,wanted>(keeps,checked,
+                { local -> Or.inr(head(at,runConditionBindPost<S,K,spec,E,St,m,X,T>(allowed,first,next,at,wanted),
+                    liftNormalBindPost<S,K,spec,E,St,m,X,T,allowed,first,next,at>(
+                        wanted,keeps,tail,local),local.left)) }) },
+        { T,error,at,wanted,keeps,checked ->
+            liftNormalEvidence<S,K,spec,E,St,m,T,allowed,Computation.raise<S,E,T>(error),at,wanted>(keeps,checked,
+                { local -> Or.inr(keeps(Exit.failed<E,T>(error),at,Runs.raise<S,K,spec,E,St,m,T>(error,at),local)) }) },
+        { T,first,head,recover,tail,at,wanted,keeps,checked ->
+            liftNormalEvidence<S,K,spec,E,St,m,T,allowed,Computation.handle<S,E,T>(first,recover),at,wanted>(keeps,checked,
+                { local -> Or.inr(Or.inl(liftNormalHandlePost<S,K,spec,E,St,m,T,allowed,first,recover,at>(
+                    wanted,keeps,tail,local))) }) },A,p)(before,post,lift,evidence))
+}
+
+public theorem normalConditionAtSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+    ready: Registry<S,K,spec> -> Prop,
+    grow: (prior: Registry<S,K,spec>) -> (current: Registry<S,K,spec>) ->
+        RegistryGrowth<S,K,spec,prior,current> -> ready(prior) -> ready(current),
+    calls: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> (start: St) ->
+        (valid: ValidFn<S,K,spec,m.registry(start),X,B,f>) ->
+        (ex: Exit<E,B(x)>) -> (end: St) -> ready(m.registry(start)) -> allowed(X,B,f,x,start) ->
+        Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(
+            m.registry(start),f,m.bodies,valid,x),start,ex,end> ->
+        Or<normalExit(ex),NormalConditionAt<S,K,spec,E,St,m,B(x),allowed,
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x),start>>,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,prepared: ready(m.registry(before)),
+    evidence: NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before>): normalExit(outcome) by proof {
+    @exact({
+        val requested = normalRunPost<S,K,spec,E,St,m,A,p,before>
+        runConditionSound<S,K,spec,E,St,m,A,p,before,outcome,after>(allowed,ready,grow,
+            { X,B,f,x,start,valid,ex,end,known,admitted,child -> {
+                val resolved = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(
+                    m.registry(start),f,m.bodies,valid,x)
+                val normal = normalExit(ex)
+                val source = NormalConditionAt<S,K,spec,E,St,m,B(x),allowed,resolved,start>
+                val target = RunConditionAt<S,K,spec,E,St,m,B(x),allowed,resolved,start,normalRunPost<S,K,spec,E,St,m,B(x),resolved,start>>
+                orElim(normal,source,Or<normal,target>,calls(X,B,f,x,start,valid,ex,end,known,admitted,child),
+                    { proven -> Or.inl(proven) },{ condition -> Or.inr(normalConditionAtWithPost<S,K,spec,E,St,m,B(x),allowed,resolved,start>(
+                        normalRunPost<S,K,spec,E,St,m,B(x),resolved,start>,{ _,_,_,proof -> proof },condition)) })
+            } },run,prepared,requested,normalConditionAtWithPost<S,K,spec,E,St,m,A,allowed,p,before>(
+                requested,{ _,_,_,proof -> proof },evidence))
+    })
+}
+
+public theorem normalExitConditionAtFromRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+    ready: Registry<S,K,spec> -> Prop,
+    grow: (prior: Registry<S,K,spec>) -> (current: Registry<S,K,spec>) ->
+        RegistryGrowth<S,K,spec,prior,current> -> ready(prior) -> ready(current),
+    calls: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> (start: St) ->
+        (valid: ValidFn<S,K,spec,m.registry(start),X,B,f>) ->
+        (ex: Exit<E,B(x)>) -> (end: St) -> ready(m.registry(start)) -> allowed(X,B,f,x,start) ->
+        Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(
+            m.registry(start),f,m.bodies,valid,x),start,ex,end> ->
+        Or<normalExit(ex),NormalConditionAt<S,K,spec,E,St,m,B(x),allowed,
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x),start>>,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    ready(m.registry(before)) -> normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,p)(before) -> normalExit(outcome) by proof {
+    @intro(prepared) @intro(checked)
+    @exact(normalConditionAtSound<S,K,spec,E,St,m,A,p,before,outcome,after>(
+        allowed,ready,grow,calls,run,prepared,Or.inr(checked)))
+}
+
+public theorem normalConditionAtFromStatic<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(
+    calls: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+    lift: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (arg: X) -> (before: St) ->
+        calls(X,B,f,arg) -> allowed(X,B,f,arg,before),
+    p: Computation<S,E,A>): (before: St) -> normalExitConditionWithCalls<S,E,A>(calls,p) ->
+        NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before> by proof {
+    @exact(Computation.rec.{h,w + 1}(S,E,
+        { T: Type h,part: Computation<S,E,T> -> (before: St) -> normalExitConditionWithCalls<S,E,T>(calls,part) ->
+            NormalConditionAt<S,K,spec,E,St,m,T,allowed,part,before> },
+        { T,v,before,checked -> Or.inr(True.intro) },
+        { X,T,op,next,tail,before,checked -> Or.inr({ reply,middle,_ -> tail(reply)(middle,checked(reply)) }) },
+        { X,B,f,arg,before,checked -> Or.inr(lift(X,B,f,arg,before,checked)) },
+        { X,T,first,head,next,tail,before,checked -> Or.inr(And(head(before,checked.left),
+            { reply,middle,_ -> tail(reply)(middle,checked.right(reply)) })) },
+        { T,error,before,checked -> Or.inr(checked) },
+        { T,first,head,handler,tail,before,checked -> Or.inr({ error,middle,_ -> tail(error)(middle,checked(error)) }) },A,p))
+}
+
+private ghost fun <S: Type,St: Type w> ignoreNormalState(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X,before: St): Prop #transparent = allowed(X,B,f,x)
+
+public theorem normalExitConditionWithCallsFromRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    ready: Registry<S,K,spec> -> Prop,
+    grow: (prior: Registry<S,K,spec>) -> (current: Registry<S,K,spec>) ->
+        RegistryGrowth<S,K,spec,prior,current> -> ready(prior) -> ready(current),
+    calls: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> (start: St) ->
+        (valid: ValidFn<S,K,spec,m.registry(start),X,B,f>) ->
+        (ex: Exit<E,B(x)>) -> (end: St) -> ready(m.registry(start)) -> allowed(X,B,f,x) ->
+        Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(
+            m.registry(start),f,m.bodies,valid,x),start,ex,end> ->
+        Or<normalExit(ex),normalExitConditionWithCalls<S,E,B(x)>(allowed,
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x))>,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    ready(m.registry(before)) -> normalExitConditionWithCalls<S,E,A>(allowed,p) -> normalExit(outcome) by proof {
+    @intro(prepared) @intro(checked)
+    @exact({
+        val policy = ignoreNormalState<S,St>(allowed)
+        val lift = normalConditionAtFromStatic<S,K,spec,E,St,m,A>(allowed,policy,{ _,_,_,_,_,evidence -> evidence },p)
+        normalConditionAtSound<S,K,spec,E,St,m,A,p,before,outcome,after>(policy,ready,grow,
+            { X,B,f,x,start,valid,ex,end,known,admitted,child -> {
+                val resolved = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(m.registry(start),f,m.bodies,valid,x)
+                val evidence = calls(X,B,f,x,start,valid,ex,end,known,admitted,child)
+                val old = normalExitConditionWithCalls<S,E,B(x)>(allowed,resolved)
+                val target = NormalConditionAt<S,K,spec,E,St,m,B(x),policy,resolved,start>
+                orElim(normalExit(ex),old,Or<normalExit(ex),target>,evidence,
+                    { normal -> Or.inl(normal) },
+                    { structural -> Or.inr(normalConditionAtFromStatic<S,K,spec,E,St,m,B(x)>(
+                        allowed,policy,{ _,_,_,_,_,proof -> proof },resolved)(start,structural)) })
+            } },run,prepared,lift(before,checked))
+    })
+}
+
+public theorem normalExitConditionWithCallsSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    ready: Registry<S,K,spec> -> Prop,
+    grow: (prior: Registry<S,K,spec>) -> (current: Registry<S,K,spec>) ->
+        RegistryGrowth<S,K,spec,prior,current> -> ready(prior) -> ready(current),
+    calls: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> (reg: Registry<S,K,spec>) ->
+        (valid: ValidFn<S,K,spec,reg,X,B,f>) -> ready(reg) -> allowed(X,B,f,x) ->
+        normalExitConditionWithCalls<S,E,B(x)>(allowed,
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(reg,f,m.bodies,valid,x)),
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    ready(m.registry(before)) -> normalExitConditionWithCalls<S,E,A>(allowed,p) -> normalExit(outcome) by proof {
+    @exact(normalExitConditionWithCallsFromRuns<S,K,spec,E,St,m,A,p,before,outcome,after>(allowed,ready,grow,
+        { X,B,f,x,start,valid,ex,end,prepared,checked,body ->
+            Or.inr(calls(X,B,f,x,m.registry(start),valid,prepared,checked)) },run))
+}
+
+public theorem normalExitConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,checked: normalExitCondition(p)): normalExit(outcome) by proof {
+    @exact(normalExitConditionWithCallsSound<S,K,spec,E,St,m,A,p,before,outcome,after>(
+        { X,B,f,x -> False },
+        { _: Registry<S,K,spec> -> True },
+        { prior,current,growth,prepared -> True.intro },
+        { X,B,f,x,reg,valid,prepared,impossible -> falseElim(impossible) },
+        run)(True.intro,checked))
+}
+
+public type WorkerConditionWith(S: Type,E: Type,A: Type h,p: Computation<S,E,A>,observed: Exit<E,A> -> Prop) =
+    WorkerExitLaw<S,E,A,p,{ _: Heap.{h}<S> -> True },{ outcome: Exit<E,A>,_: Heap.{h}<S> -> observed(outcome) }>
+
+// Every actual run of this worker has a normal exit, for any live machine.
+public type WorkerNormalExits(S: Type,E: Type,A: Type h,p: Computation<S,E,A>) =
+    WorkerConditionWith<S,E,A,p,{ outcome: Exit<E,A> -> normalExit(outcome) }>
+
+public theorem checkedWorkerNormalExits<S: Type,E: Type,A: Type h,p: Computation<S,E,A>>(
+    checked: normalExitCondition(p)): WorkerNormalExits<S,E,A,p> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @exact(normalExitConditionSound<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),
+        A,p,before,outcome,after>(run,checked))
+}
+
+public theorem workerConditionNormalImpliesWith<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,
+    acceptSuccess: A -> Prop,acceptFailure: E -> Prop,ordinary: WorkerNormalExits<S,E,A,p>,
+    eachSuccess: (value: A) -> acceptSuccess(value)):
+    WorkerConditionWith<S,E,A,p,{ out: Exit<E,A> -> valueExit(acceptSuccess,acceptFailure,out) }> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @exact(normalSavedCase<E,A,outcome,{ out: Exit<E,A> -> valueExit(acceptSuccess,acceptFailure,out) }>(
+        ordinary(K,spec,sites,bodies,allowed,before,outcome,after,ready,run),eachSuccess))
+}
+
+public theorem workerConditionEveryExitWith<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,
+    acceptSuccess: A -> Prop,acceptFailure: E -> Prop,eachSuccess: (value: A) -> acceptSuccess(value),
+    eachFailure: (error: E) -> acceptFailure(error)):
+    WorkerConditionWith<S,E,A,p,{ out: Exit<E,A> -> valueExit(acceptSuccess,acceptFailure,out) }> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome)
+    when (outcome) {
+        case Exit.ok(value) => { @intro(after) @intro(ready) @intro(run) @exact(eachSuccess(value)) }
+        case Exit.failed(error) => { @intro(after) @intro(ready) @intro(run) @exact(eachFailure(error)) }
+    }
+}
+
+public theorem workerConditionDoneWith<S: Type,E: Type,A: Type h>(value: A,observed: Exit<E,A> -> Prop,
+    fact: observed(Exit.ok<E,A>(value))): WorkerConditionWith<S,E,A,Computation.done<S,E,A>(value),observed> by proof {
+    @exact(workerDoneExit<S,E,A>(value,{ _ -> True },{ out,_ -> observed(out) },{ _,_ -> fact }))
+}
+
+public theorem workerConditionRaiseWith<S: Type,E: Type,A: Type h>(error: E,observed: Exit<E,A> -> Prop,
+    fact: observed(Exit.failed<E,A>(error))): WorkerConditionWith<S,E,A,Computation.raise<S,E,A>(error),observed> by proof {
+    @exact(workerRaiseExit<S,E,A>(error,{ _ -> True },{ out,_ -> observed(out) },{ _,_ -> fact }))
+}
+
+public theorem workerConditionPerformWith<S: Type,E: Type,R: Type h,T: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,R>,
+    observed: Exit<E,R> -> Prop,tail: (reply: T) -> WorkerConditionWith<S,E,R,next(reply),observed>):
+    WorkerConditionWith<S,E,R,Computation.perform<S,E,T,R>(op,next),observed> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @destruct(observeHead(run),Exists(reply,at)) @destruct(at,Exists(middle,both)) @destruct(both,And(step,rest))
+    @exact(tail(reply)(K,spec,sites,bodies,allowed,middle,outcome,after,True.intro,rest))
+}
+
+public theorem workerPerformNormal<S: Type,E: Type,R: Type h,T: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,R>,
+    tail: (reply: T) -> WorkerNormalExits<S,E,R,next(reply)>):
+    WorkerNormalExits<S,E,R,Computation.perform<S,E,T,R>(op,next)> by proof {
+    @exact(workerConditionPerformWith<S,E,R,T>(op,next,{ out -> normalExit(out) },tail))
+}
+
+public theorem workerConditionBindWith<S: Type,E: Type,R: Type h,T: Type h>(first: Computation<S,E,T>,next: T -> Computation<S,E,R>,
+    acceptReply: T -> Prop,observed: Exit<E,R> -> Prop,
+    head: WorkerConditionWith<S,E,T,first,{ out: Exit<E,T> -> valueExit(acceptReply,{ e: E -> observed(Exit.failed<E,R>(e)) },out) }>,
+    tail: (reply: T) -> acceptReply(reply) -> WorkerConditionWith<S,E,R,next(reply),observed>):
+    WorkerConditionWith<S,E,R,Computation.bind<S,E,T,R>(first,next),observed> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        bindExitPost<S,K,spec,E,St,m,T,R,first,next,before,{ ex: Exit<E,R>,_: St -> observed(ex) }>(
+            { reply,middle,ran,ex,end,rest ->
+                tail(reply,head(K,spec,sites,bodies,allowed,before,Exit.ok<E,T>(reply),middle,True.intro,ran))(
+                    K,spec,sites,bodies,allowed,middle,ex,end,True.intro,rest) },
+            { error,end,raised -> head(K,spec,sites,bodies,allowed,before,Exit.failed<E,T>(error),end,True.intro,raised) }
+        )(outcome,after,run)
+    })
+}
+
+public theorem workerBindNormal<S: Type,E: Type,R: Type h,T: Type h>(first: Computation<S,E,T>,next: T -> Computation<S,E,R>,
+    head: WorkerNormalExits<S,E,T,first>,tail: (reply: T) -> WorkerNormalExits<S,E,R,next(reply)>):
+    WorkerNormalExits<S,E,R,Computation.bind<S,E,T,R>(first,next)> by proof {
+    @exact(workerConditionBindWith<S,E,R,T>(first,next,{ _ -> True },{ out -> normalExit(out) },head,{ reply,_ -> tail(reply) }))
+}
+
+public theorem workerConditionDoneBindWith<S: Type,E: Type,R: Type h,T: Type h>(value: T,next: T -> Computation<S,E,R>,
+    observed: Exit<E,R> -> Prop,tail: WorkerConditionWith<S,E,R,next(value),observed>):
+    WorkerConditionWith<S,E,R,Computation.bind<S,E,T,R>(Computation.done<S,E,T>(value),next),observed> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        bindDoneExitPost<S,K,spec,E,St,m,T,R,value,next,before,{ ex: Exit<E,R>,_: St -> observed(ex) }>(
+            { ex,end,rest -> tail(K,spec,sites,bodies,allowed,before,ex,end,True.intro,rest) })(outcome,after,run)
+    })
+}
+
+public theorem workerDoneBindNormal<S: Type,E: Type,R: Type h,T: Type h>(value: T,next: T -> Computation<S,E,R>,
+    tail: WorkerNormalExits<S,E,R,next(value)>):
+    WorkerNormalExits<S,E,R,Computation.bind<S,E,T,R>(Computation.done<S,E,T>(value),next)> by proof {
+    @exact(workerConditionDoneBindWith<S,E,R,T>(value,next,{ out -> normalExit(out) },tail))
+}
+
+public theorem workerHandleNormal<S: Type,E: Type,A: Type h>(first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,
+    handler: (error: E) -> WorkerNormalExits<S,E,A,recover(error)>):
+    WorkerNormalExits<S,E,A,Computation.handle<S,E,A>(first,recover)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        handleExitPost<S,K,spec,E,St,m,A,first,recover,before,{ ex: Exit<E,A>,_: St -> normalExit(ex) }>(
+            { _,_,_ -> True.intro },
+            { error,middle,raised,ex,end,rest -> handler(error)(K,spec,sites,bodies,allowed,middle,ex,end,True.intro,rest) }
+        )(outcome,after,run)
+    })
+}
+
+// Reuse a worker law only after the actual call state establishes its body.
+public theorem selectedInvocationNormal<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,B: A -> Type h>(f: Fn<S,A,B>,x: A,before: St,valid: ValidFn<S,K,spec,m.registry(before),A,B,f>,
+    worker: Computation<S,E,B(x)>,selected: resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
+        m.registry(before),f,m.bodies,valid,x) == worker,
+    normal: ExitPost<S,K,spec,E,St,m,B(x),worker,before,{ ex: Exit<E,B(x)>,_: St -> normalExit(ex) }>):
+    ExitPost<S,K,spec,E,St,m,B(x),Computation.invoke<S,E,A,B>(f,x),before,{ ex: Exit<E,B(x)>,_: St -> normalExit(ex) }> by proof {
+    @intro(outcome) @intro(after) @intro(called)
+    @exact(normal(outcome,after,selectedInvocationRun<S,K,spec,E,St,m,A,B>(f,x,before,valid,worker,selected,outcome,after,called)))
+}
+
+public type EntryNormalExits(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>) =
+    (before: EntryState.{h}<S,E,entry.table>) -> (outcome: Exit.{h}<E,A>) -> (after: EntryState.{h}<S,E,entry.table>) ->
+    EntryRuns.{h}<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,outcome,after> -> normalExit(outcome)
+
+public theorem checkedNormalEntry<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>>(
+    checked: (registrySize: Nat) -> normalExitCondition<S,E,A>(entry.prepare(registrySize))): EntryNormalExits<S,E,A,entry> by proof {
+    @intro(before) @intro(outcome) @intro(after) @intro(run)
+    @exact(normalExitConditionSound<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
+        A,entryProgram(entry,before),before,outcome,after>(run,checked(listSize(before.table.entries))))
+}
+
+// This judgment relates the permitted errors to the original payload and post-state.
+public type EntryAllowedErrors(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,allows: E -> EntryState.{h}<S,E,entry.table> -> Prop) =
+    (error: E) -> (after: EntryState.{h}<S,E,entry.table>) ->
+    EntryRaised<S,E,A,entry,before,error,after> -> allows(error,after)
+
+public theorem checkedEntryAllowedErrors<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,post: Exit<E,A> -> EntryState.{h}<S,E,entry.table> -> Prop,
+    allows: E -> EntryState.{h}<S,E,entry.table> -> Prop>(
+    checked: CompletionPost(S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        entryMachine(entry.table),A,entryProgram(entry,before),before,post),
+    permitted: (error: E) -> (after: EntryState.{h}<S,E,entry.table>) -> post(Exit.failed<E,A>(error),after) -> allows(error,after)):
+    EntryAllowedErrors<S,E,A,entry,before,allows> by proof {
+    @intro(error) @intro(after) @intro(raised)
+    @exact({
+        val K = CodeKey<S,E,entry.table>
+        val spec = tableShape<S,E>(entry.table)
+        val state = EntryState.{h}<S,E,entry.table>
+        val machine = entryMachine(entry.table)
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(entry.table),machine.bodies,entryRegistration.{h}<S,E,entry.table>)
+        val actual = completedExitPost.{h,h + 1}<S,K,spec,E,state,machine,A,entryProgram(entry,before),before,post>(unique,checked)
+        permitted(error,after,actual(Exit.failed<E,A>(error),after,raised))
+    })
+}

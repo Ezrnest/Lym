@@ -1,0 +1,23 @@
+package consumer
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.program.computation.PublishedCode
+import left.published as leftWorker
+import right.published as rightWorker
+
+private ghost fun swapped(key: Bool): (env: Shape(key).Env) -> (arg: Shape(key).sig(env).Arg) ->
+    Program<Unit,Unit,Shape(key).sig(env).Ret(arg)> #transparent = when (key) {
+        case true => leftWorker().worker
+        case false => rightWorker().worker
+    }
+
+private ghost fun foreignMachine(): Machine<Unit,Bool,Shape,Unit,State> #transparent =
+    liveMachine<Unit,Bool,Shape,Unit>(sites,swapped,accepts)
+
+private theorem substituted(capture: Nat,arg: Nat,hp: Heap.{0}<Unit>):
+    Returns<Unit,Bool,Shape,Unit,State,foreignMachine(),Nat,
+        Program.bind<Unit,Unit,Handle,Nat>(issueRight(capture),invokeAt(arg)),LiveState<Unit,Bool,Shape>(empty(),hp),arg,
+        LiveState<Unit,Bool,Shape>(extendRegistry(empty(),ClosureEntry<Bool,Shape>(true,capture)),hp)> by proof {
+    @exact(rightFactoryRuns(capture,arg,hp))
+}

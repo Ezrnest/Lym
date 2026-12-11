@@ -1,0 +1,117 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+
+universe h,w,a,b,c
+
+// A failed exit carries a field position and a fact for every read of that field in this heap.
+public inductive class RaisedFieldObservation<E: Type,P: Type h,receiver: Nat,key: ObjectFieldKey,
+    condition: E -> P -> Prop,error: E,heap: Heap.{h}<Unit>>(
+    present: NominalFieldPresent<Unit,heap,receiver,nominalFieldView<P>(key),key>,
+    read: (at: NominalFieldAt<Unit,heap,receiver,nominalFieldView<P>(key),key>) -> condition(error,readNominalField(at))): Prop
+
+public type EntryRaisedField(E: Type,A: Type h,entry: LinkedComputation.{h}<Unit,E,A>,P: Type h,
+    receiver: Nat,key: ObjectFieldKey,condition: E -> P -> Prop) =
+    EntryExitLaw<Unit,E,A,entry,E,Exit.failed<E,A>,RaisedFieldObservation<E,P,receiver,key,condition>>
+
+public type WorkerRaisedField(E: Type,A: Type h,program: Computation.{h}<Unit,E,A>,P: Type h,
+    receiver: Nat,key: ObjectFieldKey,condition: E -> P -> Prop) =
+    WorkerAtExit<Unit,E,A,program,E,Exit.failed<E,A>,{ _: Heap.{h}<Unit> -> True },RaisedFieldObservation<E,P,receiver,key,condition>>
+
+public theorem raisedFieldAtWrite<E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,condition: E -> P -> Prop,
+    error: E,value: P,holds: condition(error,value),b: Heap.{h}<Unit>,
+    field: nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value)): RaisedFieldObservation<E,P,receiver,key,condition,error,b> by proof {
+    @destruct(field,Exists(writer,observed))
+    @exact(RaisedFieldObservation<E,P,receiver,key,condition,error,b>(Exists(writer,True.intro),{ at ->
+        val old = nominalFieldHoldsAt(writer,value,observed)
+        val same = knownNominalFieldRead<Unit,P,b,receiver,key>(value,readNominalField(at),b,old,HeapStep.readField<Unit,P>(b,receiver,key,at))
+        transport(condition(error),value,readNominalField(at),eqSym(readNominalField(at),value,same.left),holds)
+    }))
+}
+
+public theorem workerRaisedObservation<E: Type,A: Type h,program: Computation.{h}<Unit,E,A>,P: Type h,
+    receiver: Nat,key: ObjectFieldKey,condition: E -> P -> Prop>(
+    law: WorkerExitLaw<Unit,E,A,program,{ _: Heap.{h}<Unit> -> True },
+        exitCondition<E,A,Heap.{h}<Unit>>({ _: A,_: Heap.{h}<Unit> -> True },RaisedFieldObservation<E,P,receiver,key,condition>)>):
+    WorkerRaisedField<E,A,program,P,receiver,key,condition> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(e) @intro(a) @intro(ready) @intro(run)
+    @exact(law(K,spec,sites,bodies,allowed,b,Exit.failed<E,A>(e),a,ready,run))
+}
+
+public theorem entryWorkerExitLaw<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,X: Type h,
+    select: X -> Exit<E,A>,post: X -> Heap.{h}<S> -> Prop>(
+    law: (size: Nat) -> WorkerAtExit<S,E,A,entry.prepare(size),X,select,{ _: Heap.{h}<S> -> True },post>):
+    EntryExitLaw<S,E,A,entry,X,select,post> by proof {
+    @intro(before) @intro(x) @intro(after) @intro(ran)
+    @exact(law(listSize(before.table.entries))(CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),
+        tableSite<S,E>(entry.table),linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table)),
+        entryRegistration.{h}<S,E,entry.table>,before,x,after,True.intro,ran))
+}
+
+public theorem refineRaisedField<E: Type,A: Type h,program: Computation.{h}<Unit,E,A>,P: Type h,
+    receiver: Nat,key: ObjectFieldKey,promised: E -> P -> Prop,assertion: E -> P -> Prop>(
+    law: WorkerRaisedField<E,A,program,P,receiver,key,promised>,entails: (error: E) -> (value: P) -> promised(error,value) -> assertion(error,value)):
+    WorkerRaisedField<E,A,program,P,receiver,key,assertion> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(error) @intro(after) @intro(ready) @intro(ran)
+    @exact({
+        val known = law(K,spec,sites,bodies,allowed,before,error,after,ready,ran)
+        RaisedFieldObservation<E,P,receiver,key,assertion,error,after.heap>(known.present,{ at ->
+            entails(error,readNominalField(at),known.read(at)) })
+    })
+}
+
+public fun <E: Type,A: Type h,P: Type h> checkedHandlerAction(program: Computation.{h}<Unit,E,A>,
+    ghost receiver: Nat,ghost key: ObjectFieldKey,ghost assertion: E -> P -> Prop,
+    ghost checked: WorkerRaisedField<E,A,program,P,receiver,key,assertion>): Computation.{h}<Unit,E,A> #transparent = program
+
+public ghost fun <E: Type,A: Type h,B: Type h,P: Type h> raisedFieldCall(
+    ghost action: Computation.{h}<Unit,E,A>,receiver: Nat,key: ObjectFieldKey,ghost premise: E -> P -> Prop,
+    ghost admissible: WorkerRaisedField<E,A,action,P,receiver,key,premise>,
+    run: E -> P -> Computation.{h}<Unit,E,B>,ghost call: (e: E) -> (p: P) -> premise(e,p) -> Computation.{h}<Unit,E,B>,
+    ghost agrees: (e: E) -> (p: P) -> (ok: premise(e,p)) -> run(e,p) == call(e,p,ok),error: E): Computation.{h}<Unit,E,B> #transparent =
+    Computation.perform.{h}<Unit,E,P,B>(HeapOp.readField.{h}<Unit,P>(receiver,key),run(error))
+
+public theorem raisedCallSelected<E: Type,A: Type h,B: Type h,P: Type h,action: Computation.{h}<Unit,E,A>,
+    receiver: Nat,key: ObjectFieldKey,premise: E -> P -> Prop>(admissible: WorkerRaisedField<E,A,action,P,receiver,key,premise>,
+    run: E -> P -> Computation.{h}<Unit,E,B>,call: (e: E) -> (p: P) -> premise(e,p) -> Computation.{h}<Unit,E,B>,
+    agrees: (e: E) -> (p: P) -> (ok: premise(e,p)) -> run(e,p) == call(e,p,ok),
+    K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,before: LiveState<Unit,K,spec>,error: E,mid: LiveState<Unit,K,spec>,
+    ran: Throws<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),A,action,before,error,mid>,
+    reply: P,after: LiveState<Unit,K,spec>,
+    read: LiveStep<Unit,K,spec,sites,allowed,P,HeapOp.readField.{h}<Unit,P>(receiver,key),mid,reply,after>):
+    And<after == mid,Exists<premise(error,reply),{ holds: premise(error,reply) -> run(error,reply) == call(error,reply,holds) }>> by proof {
+    @destruct(mid,LiveState(reg,heap))
+    @exact({
+        val state = LiveState<Unit,K,spec>(reg,heap)
+        val known = admissible(K,spec,sites,bodies,allowed,before,error,state,True.intro,ran)
+        val op = HeapOp.readField.{h}<Unit,P>(receiver,key)
+        when (known.present) { case Exists(at,_) => {
+            val value = readNominalField(at)
+            val expected = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,P>(op,reg,heap,value,heap,HeapStep.readField<Unit,P>(heap,receiver,key,at))
+            val same = liveAtomicUnique<Unit,K,spec,E>(sites,bodies,allowed)(P,op,state,value,state,expected,reply,after,read)
+            val witness: premise(error,reply) = transport.{h + 1,0}<P>(premise(error),value,reply,same.left,known.read(at))
+            And(eqSym(state,after,same.right),Exists(witness,agrees(error,reply,witness)))
+        } }
+    })
+}
+
+// At a static call whose premise identifies two pairs of arguments, pass the
+// observed arguments themselves. The two transports check the dependent call
+// at its original arguments; proofs of the same proposition are irrelevant.
+public ghost fun <L: Sort a,R: Sort b,T: Sort c> diagonalCall(x: L,z: R,
+    call: (y: L) -> (w: R) -> And<x == y,z == w> -> T): T #transparent = call(x,z,And(eqRefl(x),eqRefl(z)))
+
+public theorem diagonalCallAt<L: Sort a,R: Sort b,T: Sort c>(x: L,z: R,call: (y: L) -> (w: R) -> And<x == y,z == w> -> T,
+    y: L,w: R,ok: And<x == y,z == w>): diagonalCall(x,z,call) == call(y,w,ok) by proof {
+    @exact(transport({ arg: L -> (other: R) -> (h: And<x == arg,z == other>) -> diagonalCall(x,z,call) == call(arg,other,h) },
+        x,y,ok.left,{ other: R,h: And<x == x,z == other> ->
+            transport({ arg: R -> (p: And<x == x,z == arg>) -> diagonalCall(x,z,call) == call(x,arg,p) },
+                z,other,h.right,{ p: And<x == x,z == z> -> eqRefl(call(x,z,p)) })(h) })(w,ok))
+}

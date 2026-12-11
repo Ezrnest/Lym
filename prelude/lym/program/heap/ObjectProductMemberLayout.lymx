@@ -1,0 +1,138 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.Not
+import lym.logic.falseElim
+
+universe u
+
+private fun objectMemberKeyPresent(key: Option<ObjectFieldKey>): Prop #transparent = when (key) {
+    case Option.none => False
+    case Option.some(_) => True
+}
+
+private theorem objectMemberKeyPresentFromSome(key: Option<ObjectFieldKey>,
+    named: Exists<ObjectFieldKey,{ found: ObjectFieldKey -> key == Option.some<ObjectFieldKey>(found) }>):
+    objectMemberKeyPresent(key) by proof {
+    @destruct(named,Exists(found,same))
+    @exact(subst(objectMemberKeyPresent,Option.some<ObjectFieldKey>(found),key,
+        eqSym(key,Option.some<ObjectFieldKey>(found),same),True.intro))
+}
+
+public ghost fun <shape: ObjectProductShape.{u},Part: Type u> productMemberLens(slot: ObjectProductSlot<shape>,
+    typed: objectProductSlotType(slot) == Part): StoreLens<objectProductStorage(shape),Part> #transparent =
+    transport({ T: Type u -> StoreLens<objectProductStorage(shape),T> },objectProductSlotType(slot),Part,typed,objectProductSlotLens(slot))
+
+public inductive class ObjectProductMemberAgreement<Whole: Type u,Storage: Type u,Part: Type u,
+    pack: Whole -> Storage,actual: StoreLens<Whole,Part>,product: StoreLens<Storage,Part>>(
+    read: (body: Whole) -> actual.read(body) == product.read(pack(body)),
+    write: (body: Whole) -> (value: Part) -> pack(actual.write(body,value)) == product.write(pack(body),value)
+): Prop
+
+// The same storage projection explains each registered getter and update.
+public inductive class ObjectProductMemberLayout<Whole: Type u,shape: ObjectProductShape.{u},
+    pack: Whole -> objectProductStorage(shape),members: List<ObjectMemberProjection.{u}<Whole>>>: Prop {
+    case empty: ObjectProductMemberLayout<Whole,shape,pack,List.nil<ObjectMemberProjection.{u}<Whole>>>
+    case unkeyed<rest: List<ObjectMemberProjection.{u}<Whole>>>(member: ObjectMemberProjection.{u}<Whole>,
+        missing: member.key == Option.none<ObjectFieldKey>,prior: ObjectProductMemberLayout<Whole,shape,pack,rest>):
+        ObjectProductMemberLayout<Whole,shape,pack,List.cons<ObjectMemberProjection.{u}<Whole>>(member,rest)>
+    case located<rest: List<ObjectMemberProjection.{u}<Whole>>>(member: ObjectMemberProjection.{u}<Whole>,
+        slot: ObjectProductSlot<shape>,number: objectProductSlotNumber(slot) == listSize(rest),
+        typed: objectProductSlotType(slot) == member.Part,
+        same: ObjectProductMemberAgreement<Whole,objectProductStorage(shape),member.Part,pack,member.lens,productMemberLens(slot,typed)>,
+        prior: ObjectProductMemberLayout<Whole,shape,pack,rest>):
+        ObjectProductMemberLayout<Whole,shape,pack,List.cons<ObjectMemberProjection.{u}<Whole>>(member,rest)>
+}
+
+private theorem priorProductMemberLayout<Whole: Type u,shape: ObjectProductShape.{u},
+    pack: Whole -> objectProductStorage(shape),previous: List<ObjectMemberProjection.{u}<Whole>>,added: ObjectMemberProjection.{u}<Whole>>(
+    layout: ObjectProductMemberLayout<Whole,shape,pack,List.cons<ObjectMemberProjection.{u}<Whole>>(added,previous)>):
+    ObjectProductMemberLayout<Whole,shape,pack,previous> by proof {
+    when (layout) {
+        case ObjectProductMemberLayout.unkeyed(_,_,_,prior) => @exact(prior)
+        case ObjectProductMemberLayout.located(_,_,_,_,_,_,prior) => @exact(prior)
+    }
+}
+
+private theorem productMemberAt<Whole: Type u,shape: ObjectProductShape.{u},
+    pack: Whole -> objectProductStorage(shape),members: List<ObjectMemberProjection.{u}<Whole>>,
+    index: Nat,member: ObjectMemberProjection.{u}<Whole>>(
+    at: Location<ObjectMemberProjection.{u}<Whole>,members,index,member>):
+    ObjectProductMemberLayout<Whole,shape,pack,members> -> objectMemberKeyPresent(member.key) ->
+    Exists<ObjectProductSlot<shape>,{ slot: ObjectProductSlot<shape> -> And<objectProductSlotNumber(slot) == index,
+        Exists<objectProductSlotType(slot) == member.Part,{ typed: objectProductSlotType(slot) == member.Part ->
+            ObjectProductMemberAgreement<Whole,objectProductStorage(shape),member.Part,pack,member.lens,productMemberLens(slot,typed)> }>> }>
+by proof {
+    @induct(at) {
+        case Location.last(previous,selected) => {
+            @intro(layout)
+            when (layout) {
+                case ObjectProductMemberLayout.unkeyed(_,candidate,missing,_) => {
+                    @intro(keyed)
+                    @exact(falseElim(subst(objectMemberKeyPresent,candidate.key,Option.none<ObjectFieldKey>,missing,keyed)))
+                }
+                case ObjectProductMemberLayout.located(_,_,slot,number,typed,same,_) => {
+                    @intro(keyed) @exact(Exists(slot,And(number,Exists(typed,same))))
+                }
+            }
+        }
+        case Location.earlier(previous,_,_,added,_) with ih => {
+            @intro(layout) @intro(keyed)
+            @exact(ih(priorProductMemberLayout<Whole,shape,pack,previous,added>(layout),keyed))
+        }
+    }
+}
+
+private theorem productMembersPreserve<actual: ObjectDescription.{u,u},shape: ObjectProductShape.{u},
+    pack: objectBody(actual) -> objectProductStorage(shape),
+    readView: ObjectDescription.{u,u},writeView: ObjectDescription.{u,u}>(
+    reader: RegisteredObjectField<actual,readView>,writer: RegisteredObjectField<actual,writeView>,
+    layout: ObjectProductMemberLayout<objectBody(actual),shape,pack,objectMemberProjections(actual)>,
+    different: Not<reader.index == writer.index>):
+    storeLensPreserves(registeredObjectFieldLens(reader),registeredObjectFieldLens(writer))
+by proof {
+    @destruct(productMemberAt<objectBody(actual),shape,pack,objectMemberProjections(actual),reader.index,reader.projection>(
+        reader.registered)(layout,objectMemberKeyPresentFromSome(reader.projection.key,
+        registeredObjectMemberKeyPresent<actual,readView>(reader))),Exists(read,And(readNumber,Exists(readType,readSame))))
+    @destruct(productMemberAt<objectBody(actual),shape,pack,objectMemberProjections(actual),writer.index,writer.projection>(
+        writer.registered)(layout,objectMemberKeyPresentFromSome(writer.projection.key,
+        registeredObjectMemberKeyPresent<actual,writeView>(writer))),Exists(write,And(writeNumber,Exists(writeType,writeSame))))
+    @exact({
+        val rawRead = objectProductSlotLens(read)
+        val rawWrite = objectProductSlotLens(write)
+        val readLens = productMemberLens(read,readType)
+        val writeLens = productMemberLens(write,writeType)
+        val apart = { same: objectProductSlotNumber(read) == objectProductSlotNumber(write) ->
+            different(eqTrans(reader.index,objectProductSlotNumber(read),writer.index,
+                eqSym(objectProductSlotNumber(read),reader.index,readNumber),
+                eqTrans(objectProductSlotNumber(read),objectProductSlotNumber(write),writer.index,same,writeNumber))) }
+        val rawStable = distinctObjectProductSlotsPreserve(read)(write,apart)
+        val readerStable = memberReadViewRetainsLaw(rawRead,rawWrite,readType)(rawStable)
+        val stable = memberWriteViewRetainsLaw(readLens,rawWrite,writeType)(readerStable)
+        val actualRead = reader.projection.lens.read
+        val actualWrite = writer.projection.lens.write
+        val keeps = { before: objectBody(actual),value: writer.projection.Part -> {
+            val after = actualWrite(before,value)
+            val stored = pack(before)
+            val product = writeLens.write(stored,value)
+            val same = congrArg(readLens.read,pack(after),product,writeSame.write(before,value))
+            eqTrans(actualRead(after),readLens.read(pack(after)),actualRead(before),readSame.read(after),
+                eqTrans(readLens.read(pack(after)),readLens.read(stored),actualRead(before),
+                    eqTrans(readLens.read(pack(after)),readLens.read(product),readLens.read(stored),same,stable(stored,value)),
+                    eqSym(actualRead(before),readLens.read(stored),readSame.read(before))))
+        } }
+        registeredFieldLensesRetainMemberLaw(reader,writer,keeps)
+    })
+}
+
+public theorem separatedObjectFieldLayoutFromProduct<actual: ObjectDescription.{u,u},shape: ObjectProductShape.{u},
+    pack: objectBody(actual) -> objectProductStorage(shape)>(
+    layout: ObjectProductMemberLayout<objectBody(actual),shape,pack,objectMemberProjections(actual)>):
+    SeparatedObjectFieldLayout<actual>
+by proof {
+    @exact(SeparatedObjectFieldLayout<actual>({ readView,reader,writeView,writer,different ->
+        productMembersPreserve<actual,shape,pack,readView,writeView>(reader,writer,layout,different) }))
+}

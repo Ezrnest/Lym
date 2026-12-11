@@ -1,0 +1,50 @@
+package lym.core
+
+universe u, v, w
+
+public inductive class Setoid<A: Sort u>(
+    related: A -> A -> Prop,
+    reflexive: (a: A) -> related(a, a),
+    symmetric: (a: A) -> (b: A) -> related(a, b) -> related(b, a),
+    transitive: (a: A) -> (b: A) -> (c: A) -> related(a, b) -> related(b, c) -> related(a, c)
+): Sort max(u, 1)
+
+public type Quotient(A: Sort u, setoid: Setoid<A>) = Quot<A, Setoid.related(setoid)>
+
+public fun <A: Sort u, B: Sort v, R: A -> A -> Prop, S: B -> B -> Prop> quotMap(
+    f: A -> B,
+    respect: (a: A) -> (b: A) -> R(a, b) -> S(f(a), f(b)),
+    sound: (a: B) -> (b: B) -> S(a, b) -> quotMk<B, S>(a) == quotMk<B, S>(b),
+    q: Quot<A, R>
+): Quot<B, S> #transparent =
+    quotLift<A, R, Quot<B, S>>(
+        { (a: A) -> quotMk<B, S>(f(a)) },
+        { (a: A, b: A, related: R(a, b)) -> sound(f(a), f(b), respect(a, b, related)) },
+        q
+    )
+
+private theorem quotLiftSecondRespects<A: Sort u, B: Sort v, C: Sort w,
+    R: A -> A -> Prop, S: B -> B -> Prop>(
+    f: A -> B -> C,
+    left: (a: A) -> (a2: A) -> R(a, a2) -> (b: B) -> f(a, b) == f(a2, b),
+    right: (a: A) -> (b: B) -> (b2: B) -> S(b, b2) -> f(a, b) == f(a, b2),
+    q: Quot<B, S>, a: A, a2: A, related: R(a, a2)
+): quotLift(f(a), right(a), q) == quotLift(f(a2), right(a2), q) by proof {
+    @exact(quotInd<B, S>(
+        { (bq: Quot<B, S>) -> quotLift(f(a), right(a), bq) == quotLift(f(a2), right(a2), bq) },
+        { (b: B) -> left(a, a2, related, b) },
+        q
+    ))
+}
+
+public fun <A: Sort u, B: Sort v, C: Sort w, R: A -> A -> Prop, S: B -> B -> Prop> quotLift2(
+    f: A -> B -> C,
+    left: (a: A) -> (a2: A) -> R(a, a2) -> (b: B) -> f(a, b) == f(a2, b),
+    right: (a: A) -> (b: B) -> (b2: B) -> S(b, b2) -> f(a, b) == f(a, b2),
+    p: Quot<A, R>, q: Quot<B, S>
+): C #transparent =
+    quotLift<A, R, C>(
+        { (a: A) -> quotLift<B, S, C>(f(a), right(a), q) },
+        { (a: A, a2: A, related: R(a, a2)) -> quotLiftSecondRespects(f, left, right, q, a, a2, related) },
+        p
+    )

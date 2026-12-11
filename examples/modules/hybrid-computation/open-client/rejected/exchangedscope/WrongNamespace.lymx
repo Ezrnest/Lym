@@ -1,0 +1,11 @@
+package exchangedscope
+
+import lym.core.*
+import lym.program.identity.*
+import openprovider.*
+
+private inductive class Other: Type { case owner: Other }
+
+// Both public signatures and the numerical ID agree. The issuing namespace differs.
+private fun wrongNamespace(cell: LowRef<Nat>, create: Create<Callback>): Fn<Other,Nat,Answer> =
+    makeCallback<Callback>(cell,4,create,{ f -> f })

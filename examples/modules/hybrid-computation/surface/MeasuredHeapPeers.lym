@@ -1,0 +1,40 @@
+package ranked
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+public class Counter(var count: Nat,var last: Nat)
+public inductive class Vec<size: Nat>: Type {
+    case nil: Vec<Zero>
+    case cons<n: Nat>(head: Nat, tail: Vec<n>): Vec<Succ(n)>
+}
+mutual {
+    public fun left(c: Counter,n: Nat,enabled: Bool): Vec<n> #terminating #nothrow
+        #requires static { enabled == true } #decreases { n } {
+        c.count = Succ(c.count)
+        return right(c,n,17,enabled)
+    }
+    public fun right(c: Counter,n: Nat,seed: Nat,allowed: Bool): Vec<n> #terminating #nothrow
+        #requires static { allowed == true } #decreases { n } {
+        c.count = Succ(c.count)
+        c.last = seed
+        return when (n) {
+            case Zero => Vec.nil
+            case Succ(k) => {
+                val tail = left(c,k,allowed)
+                c.count = Succ(c.count)
+                Vec.cons<k>(seed,tail)
+            }
+        }
+    }
+}
+public fun run(n: Nat): Pair<Vec<n>,Pair<Nat,Nat>> #nothrow {
+    val c = Counter(0,0)
+    val answer = left(c,n,true)
+    return (answer,(c.count,c.last))
+}
+
+public fun runRight(n: Nat): Pair<Vec<n>,Pair<Nat,Nat>> #nothrow {
+    val c = Counter(0,0)
+    val answer = right(c,n,29,true)
+    return (answer,(c.count,c.last))
+}

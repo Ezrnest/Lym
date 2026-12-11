@@ -1,0 +1,3 @@
+package lym.core
+
+public inductive class Char(codeUnit: UInt16): Type

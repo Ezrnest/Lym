@@ -1,0 +1,42 @@
+package staticlinks
+import lym.core.*
+
+public class Node(var data: Nat, var next: Option<Node>, var prev: Option<Node>)
+
+public fun connect(x: Node, y: Node, z: Node): Node #terminating #nothrow
+    #requires static (adjacent : x.next == Option.some<Node>(y))
+    #requires static (apart : sameRef(x,y) == false)
+    #reads {} #modifies {x.next,y.prev}
+    #ensures {x.next == Option.some<Node>(result)} #ensures {y.prev == Option.some<Node>(result)} {
+    x.next = Option.some<Node>(z)
+    y.prev = Option.some<Node>(z)
+    return z
+}
+
+public fun linkAt(x: Node,z: Node): Bool #nothrow #reads {x.next} {
+    val old = x.next
+    when (old) {
+        case Option.none => { return false }
+        case Option.some(y) => {
+            if (sameRef(x,y)) { return false } else {
+                connect(x,y,z)
+                return true
+            }
+        }
+    }
+}
+
+public fun run(empty: Bool, alias: Bool): Pair<Bool,Bool> #nothrow {
+    val left = Node(0,Option.none<Node>,Option.none<Node>)
+    val right = Node(1,Option.none<Node>,Option.none<Node>)
+    val fresh = Node(2,Option.some<Node>(right),Option.some<Node>(left))
+    if (empty) { left.next = Option.none<Node> } else {
+        left.next = Option.some<Node>(if (alias) left else right)
+    }
+    val changed = linkAt(left,fresh)
+    val wroteToNeighbor = when (right.prev) {
+        case Option.none => false
+        case Option.some(actual) => sameRef(fresh,actual)
+    }
+    return (changed,wroteToNeighbor)
+}

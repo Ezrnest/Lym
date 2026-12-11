@@ -1,0 +1,196 @@
+package example.expressionparser
+
+import lym.core.*
+import lym.collections.*
+import lym.collections.listSize
+import lym.math.nat.minus
+import lym.logic.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.core.Nat.Succ
+
+public inductive class Token: Type {
+    case number(value: Nat): Token
+    case plus: Token
+    case star: Token
+    case open: Token
+    case close: Token
+}
+
+public inductive class Tree: Type {
+    case number(value: Nat): Tree
+    case add(left: Tree, right: Tree): Tree
+    case multiply(left: Tree, right: Tree): Tree
+}
+
+public inductive class Tier: Type {
+    case expr: Tier
+    case term: Tier
+    case atom: Tier
+}
+
+// A derivation fixes the input prefix, its syntax tree, and the complete suffix.
+// Binary rules recurse on the right, placing multiplication below addition.
+public inductive class Derivation<tier: Tier, input: List<Token>, tree: Tree, rest: List<Token>>: Prop {
+    case number(value: Nat, rest: List<Token>):
+        Derivation<Tier.atom, List.cons<Token>(Token.number(value), rest), Tree.number(value), rest>
+    case group(input: List<Token>, tree: Tree, rest: List<Token>,
+        inner: Derivation<Tier.expr, input, tree, List.cons<Token>(Token.close, rest)>):
+        Derivation<Tier.atom, List.cons<Token>(Token.open, input), tree, rest>
+    case liftAtom(input: List<Token>, tree: Tree, rest: List<Token>,
+        atom: Derivation<Tier.atom, input, tree, rest>):
+        Derivation<Tier.term, input, tree, rest>
+    case liftTerm(input: List<Token>, tree: Tree, rest: List<Token>,
+        term: Derivation<Tier.term, input, tree, rest>):
+        Derivation<Tier.expr, input, tree, rest>
+    case add(input: List<Token>, rightInput: List<Token>, left: Tree, right: Tree, rest: List<Token>,
+        first: Derivation<Tier.term, input, left, List.cons<Token>(Token.plus, rightInput)>,
+        second: Derivation<Tier.expr, rightInput, right, rest>):
+        Derivation<Tier.expr, input, Tree.add(left, right), rest>
+    case multiply(input: List<Token>, rightInput: List<Token>, left: Tree, right: Tree, rest: List<Token>,
+        first: Derivation<Tier.atom, input, left, List.cons<Token>(Token.star, rightInput)>,
+        second: Derivation<Tier.term, rightInput, right, rest>):
+        Derivation<Tier.term, input, Tree.multiply(left, right), rest>
+}
+
+public inductive class ParseFailure: Type {
+    case expectedAtom(position: Nat): ParseFailure
+    case expectedClose(position: Nat): ParseFailure
+}
+
+public inductive class Answer<tier: Tier, input: List<Token>>: Type {
+    case accepted<tier: Tier, input: List<Token>>(tree: Tree, rest: List<Token>,
+        consumed: natLe(Succ(listSize(rest)), listSize(input)), derivation: Derivation<tier, input, tree, rest>):
+        Answer<tier, input>
+    case rejected<tier: Tier, input: List<Token>>(error: ParseFailure): Answer<tier, input>
+}
+
+private theorem leNext(n: Nat): natLe(n, Succ(n)) by proof {
+    @induct(n) {
+        case Zero => @exact(True.intro)
+        case Succ(previous) with ih => @exact(ih)
+    }
+}
+
+private theorem advanceBound(before: Nat, after: Nat, consumed: natLe(Succ(Succ(after)), before)):
+    natLe(Succ(after), before) by proof {
+    @exact(natLeTransitive(Succ(after))(Succ(Succ(after)), before, leNext(Succ(after)), consumed))
+}
+
+private theorem composeBound(before: Nat, middle: Nat, after: Nat,
+    left: natLe(Succ(middle), before), right: natLe(Succ(after), middle)): natLe(Succ(after), before) by proof {
+    @exact(natLeTransitive(Succ(after))(middle, before, right,
+        natLeTransitive(middle)(Succ(middle), before, leNext(middle), left)))
+}
+
+private theorem suffixWithin(total: Nat, before: Nat, after: Nat,
+    used: natLe(Succ(after), before), within: natLe(before, total)): natLe(after, total) by proof {
+    @exact(natLeTransitive(after)(Succ(after), total, leNext(after),
+        natLeTransitive(Succ(after))(before, total, used, within)))
+}
+
+private fun advance(total: Nat, remaining: List<Token>): Nat #total = minus(total, listSize(remaining))
+
+mutual {
+    public fun expr(tokens: List<Token>, total: Nat): Answer<Tier.expr, tokens> #total
+        #requires(within) { natLe(listSize(tokens), total) }
+        #decreases { listSize(tokens) }
+    = when (term(tokens, total)) {
+        case Answer.rejected(error) => Answer.rejected<Tier.expr, tokens>(error)
+        case Answer.accepted(left, rest, used, derivation) => when (rest) {
+            case List.cons(Token.plus(), more) => {
+                check { natLe(Succ(listSize(more)), listSize(tokens)) } by proof {
+                    @exact(advanceBound(listSize(tokens), listSize(more), used))
+                }
+                check { natLe(listSize(more), total) } by proof {
+                    @exact(suffixWithin(total, listSize(tokens), listSize(more),
+                        advanceBound(listSize(tokens), listSize(more), used), within))
+                }
+                when (expr(more, total)) {
+                    case Answer.rejected(error) => Answer.rejected<Tier.expr, tokens>(error)
+                    case Answer.accepted(right, after, rightUsed, rightProof) =>
+                        Answer.accepted<Tier.expr, tokens>(Tree.add(left, right), after,
+                            composeBound(listSize(tokens), listSize(more), listSize(after),
+                                advanceBound(listSize(tokens), listSize(more), used), rightUsed),
+                            Derivation.add(tokens, more, left, right, after, derivation, rightProof))
+                }
+            }
+            case _ => Answer.accepted<Tier.expr, tokens>(left, rest, used,
+                Derivation.liftTerm(tokens, left, rest, derivation))
+        }
+    }
+
+    private fun term(tokens: List<Token>, total: Nat): Answer<Tier.term, tokens> #total
+        #requires(within) { natLe(listSize(tokens), total) }
+        #decreases { listSize(tokens) }
+    = when (atom(tokens, total)) {
+        case Answer.rejected(error) => Answer.rejected<Tier.term, tokens>(error)
+        case Answer.accepted(left, rest, used, derivation) => when (rest) {
+            case List.cons(Token.star(), more) => {
+                check { natLe(Succ(listSize(more)), listSize(tokens)) } by proof {
+                    @exact(advanceBound(listSize(tokens), listSize(more), used))
+                }
+                check { natLe(listSize(more), total) } by proof {
+                    @exact(suffixWithin(total, listSize(tokens), listSize(more),
+                        advanceBound(listSize(tokens), listSize(more), used), within))
+                }
+                when (term(more, total)) {
+                    case Answer.rejected(error) => Answer.rejected<Tier.term, tokens>(error)
+                    case Answer.accepted(right, after, rightUsed, rightProof) =>
+                        Answer.accepted<Tier.term, tokens>(Tree.multiply(left, right), after,
+                            composeBound(listSize(tokens), listSize(more), listSize(after),
+                                advanceBound(listSize(tokens), listSize(more), used), rightUsed),
+                            Derivation.multiply(tokens, more, left, right, after, derivation, rightProof))
+                }
+            }
+            case _ => Answer.accepted<Tier.term, tokens>(left, rest, used,
+                Derivation.liftAtom(tokens, left, rest, derivation))
+        }
+    }
+
+    private fun atom(tokens: List<Token>, total: Nat): Answer<Tier.atom, tokens> #total
+        #requires(within) { natLe(listSize(tokens), total) }
+        #decreases { listSize(tokens) }
+    = when (tokens) {
+        case List.nil => Answer.rejected<Tier.atom, tokens>(ParseFailure.expectedAtom(total))
+        case List.cons(Token.number(value), rest) =>
+            Answer.accepted<Tier.atom, tokens>(Tree.number(value), rest, natLeReflexive(listSize(rest)),
+                Derivation.number(value, rest))
+        case List.cons(Token.open(), rest) => {
+            check { natLe(Succ(listSize(rest)), listSize(tokens)) } by proof {
+                @exact(natLeReflexive(Succ(listSize(rest))))
+            }
+            check { natLe(listSize(rest), total) } by proof {
+                @exact(suffixWithin(total, listSize(tokens), listSize(rest),
+                    natLeReflexive(Succ(listSize(rest))), within))
+            }
+            when (expr(rest, total)) {
+                case Answer.rejected(error) => Answer.rejected<Tier.atom, tokens>(error)
+                case Answer.accepted(tree, after, used, derivation) => when (after) {
+                    case List.cons(Token.close(), restAfter) =>
+                        Answer.accepted<Tier.atom, tokens>(tree, restAfter,
+                            composeBound(listSize(tokens), listSize(rest), listSize(restAfter),
+                                natLeReflexive(Succ(listSize(rest))), advanceBound(listSize(rest), listSize(restAfter), used)),
+                            Derivation.group(rest, tree, restAfter, derivation))
+                    case _ => Answer.rejected<Tier.atom, tokens>(ParseFailure.expectedClose(advance(total, after)))
+                }
+            }
+        }
+        case _ => Answer.rejected<Tier.atom, tokens>(ParseFailure.expectedAtom(advance(total, tokens)))
+    }
+}
+
+public inductive class Outcome: Type {
+    case parsed(tree: Tree, remaining: List<Token>): Outcome
+    case failed(error: ParseFailure): Outcome
+}
+
+private fun result(tokens: List<Token>): Outcome #total = when (expr(tokens, listSize(tokens))) {
+    case Answer.accepted(tree, rest, _, _) => Outcome.parsed(tree, rest)
+    case Answer.rejected(error) => Outcome.failed(error)
+}
+
+public fun precedence(): Outcome #total = result([Token.number(2), Token.plus, Token.number(3), Token.star, Token.number(4), Token.close])
+public fun grouped(): Outcome #total = result([Token.open, Token.number(2), Token.plus, Token.number(3), Token.close, Token.star, Token.number(4)])
+public fun missingClose(): Outcome #total = result([Token.open, Token.number(2), Token.plus, Token.number(3)])
+public fun missingAtom(): Outcome #total = result([Token.number(2), Token.star, Token.close])

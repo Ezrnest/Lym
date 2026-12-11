@@ -1,0 +1,200 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.optionSomeInjective
+import lym.collections.Option.isSome
+import lym.logic.Exists
+import lym.program.heap.ObjectDescription
+import lym.program.heap.Store
+import lym.program.heap.Location
+import lym.program.heap.Located
+import lym.program.heap.extendLocation
+import lym.program.heap.storeRead
+import lym.program.heap.lookupLocation
+import lym.program.heap.lookupLocationFinds
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+import lym.program.heap.ObjectClassView
+import lym.program.heap.registeredClassView
+import lym.program.heap.registeredVirtualSlot
+
+universe h
+
+public type AllocationOrigins(entries: List<Type h>) =
+    Store<Type h,{ T: Type h -> AllocationOrigin<T> },entries>
+
+public ghost fun emptyAllocationOrigins(): AllocationOrigins(List.nil<Type h>) #transparent =
+    Store.empty<Type h,{ T: Type h -> AllocationOrigin<T> }>
+
+private ghost fun <T: Type h> originDescription(o: AllocationOrigin<T>): Option<ObjectDescription.{h,h}> #transparent = when (o) {
+    case AllocationOrigin.plain(_) => Option.none<ObjectDescription.{h,h}>
+    case AllocationOrigin.nominal(d) => Option.some<ObjectDescription.{h,h}>(d)
+}
+
+private type LocatedCell(world: List<Type h>,number: Nat) =
+    Sigma<Type h,{ T: Type h -> Location<Type h,world,number,T> }>
+
+private ghost fun <world: List<Type h>,number: Nat> selectedDescription(
+    origins: AllocationOrigins(world),selected: Option<LocatedCell(world,number)>):
+    Option<ObjectDescription.{h,h}> #transparent = when (selected) {
+    case Option.none => Option.none<ObjectDescription.{h,h}>
+    case Option.some(found) => when (found) {
+        case Sigma.intro(T,at) => originDescription<T>(storeRead<Type h,{ U: Type h -> AllocationOrigin<U> },world,number,T>(at,origins))
+    }
+}
+
+public ghost fun <world: List<Type h>> allocationDescription(origins: AllocationOrigins(world),number: Nat):
+    Option<ObjectDescription.{h,h}> #transparent =
+    selectedDescription<world,number>(origins,lookupLocation(world,number))
+
+private theorem missingDescriptionIsNotNominal(d: ObjectDescription.{h,h},
+    impossible: Option.none<ObjectDescription.{h,h}> == Option.some<ObjectDescription.{h,h}>(d)): False by proof {
+    @have(clash, false == true) {
+        @exact(congrArg({ choice: Option<ObjectDescription.{h,h}> -> choice.isSome() },
+            Option.none<ObjectDescription.{h,h}>,Option.some<ObjectDescription.{h,h}>(d),impossible))
+    }
+    when (clash) {}
+}
+
+private theorem nominalOriginType<T: Type h>(origin: AllocationOrigin<T>,d: ObjectDescription.{h,h}):
+    originDescription(origin) == Option.some<ObjectDescription.{h,h}>(d) -> T == ObjectValue<d> by proof {
+    when (origin) {
+        case AllocationOrigin.plain(A) => {
+            @intro(missing)
+            when (missingDescriptionIsNotNominal(d,missing)) {}
+        }
+        case AllocationOrigin.nominal(actual) => {
+            @intro(same)
+            @exact(congrArg({ declared: ObjectDescription.{h,h} -> ObjectValue<declared> },actual,d,
+                optionSomeInjective(actual,d,same)))
+        }
+    }
+}
+
+private type NominalLocation(world: List<Type h>,number: Nat,d: ObjectDescription.{h,h}) =
+    Exists<Location<Type h,world,number,ObjectValue<d>>,{ _: Location<Type h,world,number,ObjectValue<d>> -> True }>
+
+private theorem selectedNominalLocation<world: List<Type h>,number: Nat>(origins: AllocationOrigins(world),
+    selected: Option<LocatedCell(world,number)>,d: ObjectDescription.{h,h}):
+    selectedDescription<world,number>(origins,selected) == Option.some<ObjectDescription.{h,h}>(d) ->
+        NominalLocation(world,number,d) by proof {
+    when (selected) {
+        case Option.none => {
+            @intro(missing)
+            when (missingDescriptionIsNotNominal(d,missing)) {}
+        }
+        case Option.some(found) => when (found) {
+            case Sigma.intro(T,at) => {
+                @intro(registered)
+                @exact({
+                    val origin = storeRead<Type h,{ U: Type h -> AllocationOrigin<U> },world,number,T>(at,origins)
+                    val same = nominalOriginType(origin,d)(registered)
+                    val position = transport({ U: Type h -> Location<Type h,world,number,U> },T,ObjectValue<d>,same,at)
+                    Exists(position,True.intro)
+                })
+            }
+        }
+    }
+}
+
+// A nominal descriptor comes from the same directory position used to read the cell.
+public theorem allocationDescriptionHasLocation<world: List<Type h>>(origins: AllocationOrigins(world),number: Nat,
+    d: ObjectDescription.{h,h},registered: allocationDescription(origins,number) == Option.some<ObjectDescription.{h,h}>(d)):
+    Exists<Location<Type h,world,number,ObjectValue<d>>,{ _: Location<Type h,world,number,ObjectValue<d>> -> True }> by proof {
+    @exact(selectedNominalLocation<world,number>(origins,lookupLocation(world,number),d)(registered))
+}
+
+private theorem transportNominalOrigin<found: ObjectDescription.{h,h},declared: ObjectDescription.{h,h}>(same: found == declared):
+    (typed: ObjectValue<found> == ObjectValue<declared>) ->
+    transport({ T: Type h -> AllocationOrigin<T> },ObjectValue<found>,ObjectValue<declared>,typed,
+        AllocationOrigin.nominal(found)) == AllocationOrigin.nominal(declared) by proof {
+    when (same) { case Eq.refl(actual) => { @intro(typed) @exact(refl) } }
+}
+
+private theorem registeredOrigin<T: Type h,actual: ObjectDescription.{h,h}>(origin: AllocationOrigin<T>):
+    originDescription(origin) == Option.some<ObjectDescription.{h,h}>(actual) ->
+    (typed: T == ObjectValue<actual>) ->
+    transport({ U: Type h -> AllocationOrigin<U> },T,ObjectValue<actual>,typed,origin) == AllocationOrigin.nominal(actual) by proof {
+    when (origin) {
+        case AllocationOrigin.plain(A) => {
+            @intro(missing) @intro(typed)
+            when (missingDescriptionIsNotNominal(actual,missing)) {}
+        }
+        case AllocationOrigin.nominal(found) => {
+            @intro(named)
+            @exact(transportNominalOrigin<found,actual>(optionSomeInjective(found,actual,named)))
+        }
+    }
+}
+
+public theorem descriptionOfNominalLocation<world: List<Type h>,number: Nat,actual: ObjectDescription.{h,h}>(
+    origins: AllocationOrigins(world),at: Location<Type h,world,number,ObjectValue<actual>>,
+    named: storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },world,number,ObjectValue<actual>>(at,origins) ==
+        AllocationOrigin.nominal(actual)):
+    allocationDescription(origins,number) == Option.some<ObjectDescription.{h,h}>(actual) by proof {
+    @have(selected,allocationDescription(origins,number) ==
+        originDescription(storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },world,number,ObjectValue<actual>>(at,origins))) {
+        @rewrite(lookupLocationFinds(at)) @exact(refl)
+    }
+    @exact({
+        val found = storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },world,number,ObjectValue<actual>>(at,origins)
+        val get = { o: AllocationOrigin<ObjectValue<actual>> -> originDescription<ObjectValue<actual>>(o) }
+        eqTrans(allocationDescription(origins,number),get(found),Option.some<ObjectDescription.{h,h}>(actual),
+            selected,congrArg(get,found,AllocationOrigin.nominal(actual),named))
+    })
+}
+
+public theorem allocationOriginAt<world: List<Type h>,number: Nat,actual: ObjectDescription.{h,h}>(
+    origins: AllocationOrigins(world),at: Location<Type h,world,number,ObjectValue<actual>>,
+    named: allocationDescription(origins,number) == Option.some<ObjectDescription.{h,h}>(actual)):
+    storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },world,number,ObjectValue<actual>>(at,origins) ==
+        AllocationOrigin.nominal(actual) by proof {
+    @have(selected,allocationDescription(origins,number) ==
+        originDescription(storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },world,number,ObjectValue<actual>>(at,origins))) {
+        @rewrite(lookupLocationFinds(at))
+        @exact(refl)
+    }
+    @exact({
+        val origin = storeRead<Type h,{ T: Type h -> AllocationOrigin<T> },world,number,ObjectValue<actual>>(at,origins)
+        val description = allocationDescription(origins,number)
+        val target = Option.some<ObjectDescription.{h,h}>(actual)
+        registeredOrigin<ObjectValue<actual>,actual>(origin)(
+            eqTrans(originDescription(origin),description,target,eqSym(description,originDescription(origin),selected),named),
+            eqRefl(ObjectValue<actual>))
+    })
+}
+
+public ghost fun viewForDescription(description: Option<ObjectDescription.{h,h}>,name: String):
+    Option<ObjectClassView.{h}> #transparent = when (description) {
+    case Option.none => Option.none<ObjectClassView.{h}>
+    case Option.some(actual) => registeredClassView(actual,name)
+}
+
+public ghost fun <world: List<Type h>> allocatedClassView(origins: AllocationOrigins(world),number: Nat,name: String):
+    Option<ObjectClassView.{h}> #transparent = viewForDescription(allocationDescription(origins,number),name)
+
+public ghost fun slotForDescription(description: Option<ObjectDescription.{h,h}>,key: String): Option<ObjectClassView.{h}> #transparent =
+    when (description) {
+        case Option.none => Option.none<ObjectClassView.{h}>
+        case Option.some(actual) => registeredVirtualSlot(actual,key)
+    }
+
+public ghost fun <world: List<Type h>> allocatedVirtualSlot(origins: AllocationOrigins(world),number: Nat,key: String):
+    Option<ObjectClassView.{h}> #transparent = slotForDescription(allocationDescription(origins,number),key)
+
+public theorem allocationKeepsEarlierDescription<entries: List<Type h>,number: Nat,T: Type h>(
+    origins: AllocationOrigins(entries),at: Location<Type h,entries,number,T>,added: Type h,origin: AllocationOrigin<added>):
+    allocationDescription(Store.extend<Type h,{ U: Type h -> AllocationOrigin<U> },entries>(added,origins,origin),number) ==
+        allocationDescription(origins,number) by proof {
+    @rewrite(lookupLocationFinds(extendLocation(at,added)))
+    @rewrite(lookupLocationFinds(at))
+    @exact(refl)
+}
+
+public theorem nominalDescriptionUnique<world: List<Type h>>(origins: AllocationOrigins(world),number: Nat,
+    a: ObjectDescription.{h,h},b: ObjectDescription.{h,h},
+    first: allocationDescription(origins,number) == Option.some<ObjectDescription.{h,h}>(a),
+    second: allocationDescription(origins,number) == Option.some<ObjectDescription.{h,h}>(b)): a == b by proof {
+    @exact(optionSomeInjective(a,b,eqTrans(Option.some<ObjectDescription.{h,h}>(a),allocationDescription(origins,number),
+        Option.some<ObjectDescription.{h,h}>(b),eqSym(allocationDescription(origins,number),Option.some<ObjectDescription.{h,h}>(a),first),second)))
+}

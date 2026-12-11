@@ -1,0 +1,34 @@
+package unwind
+import lym.core.*
+
+public class Cell(var value: Int32)
+public class Halt(val at: Cell) : Exception("stop")
+
+private fun dive(c: Cell, n: Nat): Nat #throws Halt {
+    return when (n) {
+        case Zero => throw Halt(c)
+        case Succ(rest) => {
+            c.value = c.value + 1
+            try { Nat.Succ(dive(c,rest)) } catch {
+                case e: Halt => {
+                    e.at.value = e.at.value + 1
+                    throw e
+                }
+            }
+        }
+    }
+}
+
+public type Reader = fun(n: Nat): Nat #throws Halt
+public fun make(cell: Cell): Reader #nothrow = { n: Nat -> dive(cell,n) }
+
+public fun run(n: Nat): Int32 #throws Halt {
+    val cell = Cell(0)
+    val callback = make(cell)
+    return try {
+        val ignored = callback(n)
+        0
+    } catch {
+        case e: Halt => cell.value
+    }
+}

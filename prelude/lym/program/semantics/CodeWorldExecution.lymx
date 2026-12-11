@@ -1,0 +1,241 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listAppend
+import lym.collections.listAtValue
+import lym.collections.listGet
+import lym.collections.listGetAt
+import lym.collections.listInBounds
+import lym.collections.listMapAppend
+import lym.collections.listMapAt
+import lym.collections.listMapSize
+import lym.collections.listSize
+import lym.collections.List.map
+import lym.logic.Exists
+import lym.program.computation.ClosureBatch
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.computation.HeapOp
+import lym.program.computation.PublishedCode
+import lym.program.computation.Signature
+import lym.program.computation.linkedBodies
+import lym.program.identity.Fn
+import lym.program.linking.*
+
+universe h
+
+// Every old registry identity keeps its selected code and capture in the actual
+// expanded registry. Newly registered rows may follow the retained identities.
+public type RetainedCodeRows(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>,after: LinkedRegistry<S,E,listAppend(table,added)>) =
+    (id: Nat) -> (at: listInBounds(before.entries,id)) ->
+    listAtValue(after.entries,id,appendedClosureRow(table,added,listGet(before.entries,id,at)))
+
+private theorem retainedCodeCalls<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>,after: LinkedRegistry<S,E,listAppend(table,added)>>(
+    retained: RetainedCodeRows<S,E,table,added,before,after>):
+    SelectedCalls<S,CodeKey<S,E,table>,tableShape<S,E>(table),CodeKey<S,E,listAppend(table,added)>,
+        tableShape<S,E>(listAppend(table,added)),E,before,linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table)),
+        after,linkedBodies<S,E,CodeKey<S,E,listAppend(table,added)>>(tableEntry<S,E>(listAppend(table,added)))> by proof {
+    @intro(X) @intro(B) @intro(f) @intro(valid)
+    @exact({
+        val expanded = listAppend(table,added)
+        val K = CodeKey<S,E,expanded>
+        val spec = tableShape<S,E>(expanded)
+        val present = retained(f.id,valid.bounds)
+        val expected = handleAfterCodeAppend<S,E,table,added,before,after,X,B,f,f>(valid,present)
+        val oldCode = linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table))
+        val newCode = linkedBodies<S,E,K>(tableEntry<S,E>(expanded))
+        Exists<ValidFn<S,K,spec,after,X,B,f>,{ found: ValidFn<S,K,spec,after,X,B,f> -> (x: X) ->
+            resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },X,B>(after,f,newCode,found,x) ==
+            resolveBody<S,CodeKey<S,E,table>,tableShape<S,E>(table),{ Y: Type h -> Computation<S,E,Y> },X,B>(before,f,oldCode,valid,x) }>(expected,
+            { x -> selectedBodyAfterCodeAppend<S,E,table,added,before,after,X,B,f,f>(valid,present,expected,x) })
+    })
+}
+
+public ghost fun <S: Type,E: Type> registryWithAppendedCode(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>): LinkedRegistry<S,E,listAppend(table,added)> #transparent =
+    Registry<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
+        List.map(before.entries,appendedClosureRow(table,added)))
+
+public ghost fun <S: Type,E: Type> stateWithAppendedCode(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: EntryState<S,E,table>): EntryState<S,E,listAppend(table,added)> #transparent =
+    LiveState<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
+        registryWithAppendedCode(table,added,before.table),before.heap)
+
+private theorem mappedCodeRows<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>): RetainedCodeRows<S,E,table,added,before,registryWithAppendedCode(table,added,before)> by proof {
+    @intro(id) @intro(at)
+    @exact(listMapAt(before.entries,appendedClosureRow(table,added))(id,listGet(before.entries,id,at),listGetAt(before.entries)(id,at)))
+}
+
+private theorem mappedRegistrySize<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>): listSize(registryWithAppendedCode(table,added,before).entries) == listSize(before.entries) by proof {
+    @exact(listMapSize(before.entries,appendedClosureRow(table,added)))
+}
+
+private theorem mapRegistration<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>,row: LinkedRow<S,E,table>):
+    registryWithAppendedCode(table,added,extendRegistry(before,row)) ==
+        extendRegistry(registryWithAppendedCode(table,added,before),appendedClosureRow(table,added,row)) by proof {
+    @exact(congrArg({ rows: List<LinkedRow<S,E,listAppend(table,added)>> ->
+        Registry<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(rows) },
+        registryWithAppendedCode(table,added,extendRegistry(before,row)).entries,
+        extendRegistry(registryWithAppendedCode(table,added,before),appendedClosureRow(table,added,row)).entries,
+        listMapAppend(before.entries,[row],appendedClosureRow(table,added))))
+}
+
+private type EntryAtomic(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,op: HeapOp<S,X>,
+    before: EntryState<S,E,table>,reply: X,after: EntryState<S,E,table>) =
+    LiveStep<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+        X,op,before,reply,after>
+
+private theorem mapCreation<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    key: CodeKey<S,E,table>>(site: Nat,env: tableShape<S,E>(table,key).Env,state: EntryState<S,E,table>,
+    resolved: tableSite(table,site) == Option.some<CodeKey<S,E,table>>(key)):
+    EntryAtomic<S,E,listAppend(table,added),EntryFunction<S,E,table,key,env>,
+        HeapOp.create<S,tableShape<S,E>(table,key).Env,tableShape<S,E>(table,key).sig(env).Arg,tableShape<S,E>(table,key).sig(env).Ret>(site,env),
+        stateWithAppendedCode(table,added,state),
+        freshFn(state.table,ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>(key,env)),
+        stateWithAppendedCode(table,added,recordEntryClosure(state,key,env))> by proof {
+    @exact({
+        val codes = listAppend(table,added)
+        val before = stateWithAppendedCode(table,added,state)
+        val row = ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>(key,env)
+        val capture = appendedClosureRow(table,added,row)
+        val finish = extendRegistry(before.table,capture)
+        val mappedFinish = registryWithAppendedCode(table,added,extendRegistry(state.table,row))
+        val sig = tableShape<S,E>(table,key).sig(env)
+        val T = EntryFunction<S,E,table,key,env>
+        val request = HeapOp.create<S,tableShape<S,E>(table,key).Env,sig.Arg,sig.Ret>(site,env)
+        val issued = appendedCreationStep<S,E,table,added,key>(before,site,resolved,env)
+        val id = listSize(before.table.entries)
+        val after = { registry: LinkedRegistry<S,E,codes> -> LiveState<S,CodeKey<S,E,codes>,tableShape<S,E>(codes)>(registry,state.heap) }
+        val same = mapRegistration(table,added,state.table,row)
+        val mapped = transport({ registry: LinkedRegistry<S,E,codes> ->
+            EntryAtomic<S,E,codes,T,request,before,Fn<S,sig.Arg,sig.Ret>(id),after(registry)> },
+            finish,mappedFinish,eqSym(mappedFinish,finish,same),issued)
+        transport({ number: Nat -> EntryAtomic<S,E,codes,T,request,before,Fn<S,sig.Arg,sig.Ret>(number),after(mappedFinish)> },
+            id,listSize(state.table.entries),mappedRegistrySize(table,added,state.table),mapped)
+    })
+}
+
+private theorem mapBatchRows<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    rows: List<LinkedRow<S,E,table>>): (before: LinkedRegistry<S,E,table>) ->
+    appendBatchRows<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
+        List.map(rows,appendedClosureRow(table,added)))(registryWithAppendedCode(table,added,before)) ==
+    registryWithAppendedCode(table,added,appendBatchRows<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(rows)(before)) by proof {
+    @induct(rows) {
+        case List.nil => { @intro(before) @exact(refl) }
+        case List.cons(row,tail) with ih => {
+            @intro(before)
+            @exact({
+                val codes = listAppend(table,added)
+                val issued = extendRegistry(before,row)
+                val left = extendRegistry(registryWithAppendedCode(table,added,before),appendedClosureRow(table,added,row))
+                val right = registryWithAppendedCode(table,added,issued)
+                val finish = appendBatchRows<S,CodeKey<S,E,codes>,tableShape<S,E>(codes)>(List.map(tail,appendedClosureRow(table,added)))
+                val target = registryWithAppendedCode(table,added,appendBatchRows<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tail)(issued))
+                val stable = eqSym(right,left,mapRegistration(table,added,before,row))
+                eqTrans(finish(left),finish(right),target,congrArg(finish,left,right,stable),ih(issued))
+            })
+        }
+    }
+}
+
+private theorem mapBatchStep<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    group: ClosureBatch.{h},state: EntryState<S,E,table>,
+    linked: LinkedBatch<CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),group>):
+    EntryAtomic<S,E,listAppend(table,added),Nat,HeapOp.installGroup.{h}<S>(group),stateWithAppendedCode(table,added,state),
+        listSize(state.table.entries),stateWithAppendedCode(table,added,publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(
+            tableSite<S,E>(table),group,state,linked))> by proof {
+    @destruct(retainedBatchBindings<S,E,group.Capture>(table,added,group.slots)(linked),Exists(checked,kept))
+    @exact({
+        val codes = listAppend(table,added)
+        val K = CodeKey<S,E,codes>
+        val spec = tableShape<S,E>(codes)
+        val sites = tableSite<S,E>(codes)
+        val source = tableSite<S,E>(table)
+        val original = linkedBatchEntries<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(source,group,state.table,linked)
+        val before = stateWithAppendedCode(table,added,state)
+        val first = listSize(before.table.entries)
+        val prior = listSize(state.table.entries)
+        val equal = mappedRegistrySize(table,added,state.table)
+        val assemble = { n: Nat -> batchRows<K,spec,group.Capture>(sites,group.capture(n),group.slots)(checked) }
+        val mapped = List.map(original,appendedClosureRow(table,added))
+        val selected = eqTrans(assemble(first),assemble(prior),mapped,congrArg(assemble,first,prior,equal),kept(group.capture(prior)))
+        val append = { rows: List<ClosureEntry<K,spec>> -> appendBatchRows<S,K,spec>(rows)(before.table) }
+        val target = registryWithAppendedCode(table,added,registerBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(
+            source,group,state.table,linked))
+        val same = eqTrans(append(assemble(first)),append(mapped),target,congrArg(append,assemble(first),mapped,selected),
+            mapBatchRows(table,added,original)(state.table))
+        val request = HeapOp.installGroup.{h}<S>(group)
+        val permit = entryRegistration.{h}<S,E,codes>
+        val edge = LiveStep.installGroup<S,K,spec,sites,permit>(group,before,checked,batchAllowsAll<K,spec>(assemble(first)))
+        val moved = transport({ reg: LinkedRegistry<S,E,codes> -> EntryAtomic<S,E,codes,Nat,request,before,first,
+            LiveState<S,K,spec>(reg,state.heap)> },append(assemble(first)),target,same,edge)
+        transport({ n: Nat -> EntryAtomic<S,E,codes,Nat,request,before,n,LiveState<S,K,spec>(target,state.heap)> },
+            first,prior,equal,moved)
+    })
+}
+
+private theorem mapEntryAtomic<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    X: Type h,op: HeapOp<S,X>,before: EntryState<S,E,table>,reply: X,after: EntryState<S,E,table>>(
+    step: EntryAtomic<S,E,table,X,op,before,reply,after>):
+    EntryAtomic<S,E,listAppend(table,added),X,op,stateWithAppendedCode(table,added,before),reply,stateWithAppendedCode(table,added,after)> by proof {
+    when (step) {
+        case LiveStep.heap(T,request,registry,start,value,finish,edge) =>
+            @exact(LiveStep.heap<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),
+                tableSite<S,E>(listAppend(table,added)),entryRegistration.{h}<S,E,listAppend(table,added)>,T>(
+                request,registryWithAppendedCode(table,added,registry),start,value,finish,edge))
+        case LiveStep.installGroup(group,state,linked,captures) =>
+            @exact(mapBatchStep(table,added,group,state,linked))
+        case LiveStep.create(site,key,env,state,resolved,valid) =>
+            @exact(mapCreation<S,E,table,added,key>(site,env,state,resolved))
+    }
+}
+
+// Appending declarations keeps the registry in issuance order. A paired registration
+// therefore issues the very same native handle, even inside a continuation or worker.
+public theorem liveRunInAppendedCodeTable<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    A: Type h,prepare: Nat -> Computation<S,E,A>,before: EntryState<S,E,table>,outcome: Exit<E,A>,after: EntryState<S,E,table>>(
+    old: EntryRuns<S,E,A,prepareEntry(table,prepare),entryRegistration.{h}<S,E,table>,before,outcome,after>):
+    EntryRuns<S,E,A,prepareEntry(listAppend(table,added),prepare),entryRegistration.{h}<S,E,listAppend(table,added)>,
+        stateWithAppendedCode(table,added,before),outcome,stateWithAppendedCode(table,added,after)> by proof {
+    @exact({
+        val codes = listAppend(table,added)
+        val mapState = { state: EntryState<S,E,table> -> stateWithAppendedCode(table,added,state) }
+        val program = prepare(listSize(before.table.entries))
+        val mapped = mapRun<S,CodeKey<S,E,table>,tableShape<S,E>(table),CodeKey<S,E,codes>,tableShape<S,E>(codes),E,
+            EntryState<S,E,table>,EntryState<S,E,codes>,entryMachine(table),entryMachine(codes),mapState,A,program,before,outcome,after>(old,
+            { X,op,start,reply,finish,step -> mapEntryAtomic<S,E,table,added,X,op,start,reply,finish>(step) },
+            { state -> retainedCodeCalls(retained = mappedCodeRows(table,added,state.table)) })
+        val unchanged = mappedRegistrySize(table,added,before.table)
+        transport({ n: Nat -> Runs<S,CodeKey<S,E,codes>,tableShape<S,E>(codes),E,EntryState<S,E,codes>,entryMachine(codes),
+            A,prepare(n),mapState(before),outcome,mapState(after)> },listSize(before.table.entries),
+            listSize(mapState(before).table.entries),eqSym(listSize(mapState(before).table.entries),listSize(before.table.entries),unchanged),mapped)
+    })
+}
+
+// Replays a finite execution whose operations are steps of the actual heap.
+// Both heaps come from that execution. The live replay uses the expanded
+// registry throughout, so closure creation during the replay needs a separate
+// rule for fresh identity correspondence.
+public theorem runInExtendedCodeTable<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    before: LinkedRegistry<S,E,table>,after: LinkedRegistry<S,E,listAppend(table,added)>,A: Type h,
+    p: Computation<S,E,A>,start: Heap.{h}<S>,outcome: Exit<E,A>,finish: Heap.{h}<S>>(
+    retained: RetainedCodeRows<S,E,table,added,before,after>,
+    old: Runs<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,Heap.{h}<S>,
+        heapMachine<S,CodeKey<S,E,table>,tableShape<S,E>(table),E>(before,
+            linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table))),A,p,start,outcome,finish>):
+    EntryRuns<S,E,A,linkEntry(listAppend(table,added),p),entryRegistration.{h}<S,E,listAppend(table,added)>,
+        LiveState<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(after,start),outcome,
+        LiveState<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(after,finish)> by proof {
+    @exact({
+        val expanded = listAppend(table,added)
+        val calls = retainedCodeCalls(retained = retained)
+        val replay = runWithSelectedCalls(old = old,calls = calls)
+        inLiveHeap(old = replay,sites = tableSite<S,E>(expanded),allowed = entryRegistration.{h}<S,E,expanded>)
+    })
+}

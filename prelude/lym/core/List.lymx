@@ -1,0 +1,8 @@
+package lym.core
+
+universe u
+
+public inductive class List<A: Type u> : Type u {
+    case nil : List<A>
+    case cons(head: A, tail: List<A>) : List<A>
+}

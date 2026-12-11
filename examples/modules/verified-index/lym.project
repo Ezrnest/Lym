@@ -1,0 +1,3 @@
+source src
+run second src/demo/Main.lym main
+run first src/demo/Main.lym first

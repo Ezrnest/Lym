@@ -1,0 +1,44 @@
+package cyclerun
+
+import cycle.Callback
+import cycle.Generator
+import cycle.counterAt
+import cycle.generator
+import cycle.heap
+import cycle.layout
+import cycle.slotAt
+import lym.program.semantics.*
+import lym.collections.*
+import lym.core.*
+import lym.program.heap.Store
+
+public fun cells(count: Nat, spare: Nat, f: Callback): Cells #transparent =
+    [Slot.number(count),Slot.number(spare),Slot.function(f)]
+
+private ghost fun <world: List<Type>,T: Type> addTag(tags: Tags<world>, tag: SlotRep<T>):
+    Tags<List.cons<Type>(T,world)> #transparent =
+    Store.extend<Type,{ A: Type -> SlotRep<A> },world>(T,tags,tag)
+
+public ghost fun generatorTags(): Tags<layout().entries> #transparent =
+    addTag(addTag(addTag(Store.empty<Type,{ A: Type -> SlotRep<A> }>,SlotRep.number),SlotRep.number),SlotRep.function)
+
+public theorem generatorRepresentation(n: Nat,spare: Nat,f: Callback):
+    HeapRep<heap(n,spare,f),generatorTags(),cells(n,spare,f)> by proof { @exact(refl) }
+
+public theorem actualSlotRead(n: Nat,spare: Nat,f: Callback):
+    List.getOrNone(cells(n,spare,f),Size(generator().slot.id)) == Option.some<Slot>(Slot.function(f)) by proof {
+    @exact(simulatedRead<Callback,heap(n,spare,f),generator().slot>(generatorTags(),cells(n,spare,f),
+        generatorRepresentation(n,spare,f),slotAt()))
+}
+
+public theorem actualCounterWrite(n: Nat,spare: Nat,f: Callback,value: Nat):
+    updateSlot(cells(n,spare,f),generator().count.id,Slot.number(value)) == Option.some<Cells>(cells(value,spare,f)) by proof {
+    @exact(simulatedWrite<Nat,heap(n,spare,f),generator().count>(generatorTags(),cells(n,spare,f),
+        generatorRepresentation(n,spare,f),counterAt(),value))
+}
+
+public theorem actualSlotReplacement(n: Nat,spare: Nat,f: Callback,next: Callback):
+    updateSlot(cells(n,spare,f),generator().slot.id,Slot.function(next)) == Option.some<Cells>(cells(n,spare,next)) by proof {
+    @exact(simulatedWrite<Callback,heap(n,spare,f),generator().slot>(generatorTags(),cells(n,spare,f),
+        generatorRepresentation(n,spare,f),slotAt(),next))
+}

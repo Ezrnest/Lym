@@ -1,0 +1,9 @@
+package lym.logic.decidable
+
+import lym.logic.*
+
+// Both decisions remain explicit; this is not a global instance registration.
+public fun decidableXor(a: Prop, b: Prop, decideA: Decidable<a>, decideB: Decidable<b>): Decidable<Xor(a, b)> =
+    decidableOr(And<a, Not<b>>, And<b, Not<a>>,
+        decidableAnd(a, Not<b>, decideA, decidableNot(b, decideB)),
+        decidableAnd(b, Not<a>, decideB, decidableNot(a, decideA)))

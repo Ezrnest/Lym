@@ -1,0 +1,30 @@
+package callbackreplies
+
+import lym.core.*
+import lym.math.nat.compare.natEqual
+
+public class Stopped(): Exception("stopped")
+public type Action = fun(Nat, Stopped): Nat #pure #terminating #throws Stopped
+
+public fun observe(first: Action, second: Action, old: Stopped): Pair<Bool,Bool> #total {
+    val a = Stopped()
+    val b = Stopped()
+    val one = try { val ignored = first(5,a); false } catch {
+        case caught: Stopped => sameRef(caught,old)
+        case other: RuntimeException => false
+    }
+    val two = try { val ignored = second(7,b); false } catch {
+        case caught: Stopped => sameRef(caught,old)
+        case other: RuntimeException => false
+    }
+    return (one,two)
+}
+
+public fun run(): Pair<Bool,Bool> #total {
+    val old = Stopped()
+    val choose: Action = { n, fresh -> if (natEqual(n,5)) { throw old } else { throw fresh } }
+    val raiseNew: Action = { _, fresh -> throw fresh }
+    return observe(choose,raiseNew,old)
+}
+
+public theorem distinguishesReplies(): run() == (true,false) by proof { @exact(refl) }

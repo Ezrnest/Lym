@@ -1,0 +1,210 @@
+package lym.collections.array
+
+import lym.core.*
+import lym.collections.SizeRange
+import lym.logic.*
+import lym.logic.decidable.boolCasesWithEquation
+import lym.logic.decidable.decisionOfBool
+import lym.logic.decidable.dite
+import lym.math.nat.plus
+import lym.math.nat.order.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+// The reference value uses a finite sequence. An execution representation can
+// store the same sequence in contiguous slots.
+public inductive class Array<A: Type u, n: Size>: Type u {
+    private case empty: Array<A, Size(Zero)>
+    private case cons<k: Size>(head: A, tail: Array<A, k>): Array<A, Size(Succ(k.toNat))>
+}
+
+private fun firstIndex(n: Nat): Index<Size(Succ(n))> #transparent =
+    Index<Size(Succ(n))>(0, leZero(n))
+
+private fun <n: Size> nextIndex(i: Index<n>): Index<Size(Succ(n.toNat))> #transparent =
+    Index<Size(Succ(n.toNat))>(Size(Succ(i.value.toNat)), i.valid)
+
+// A concrete position and the number of following slots determine a
+// checked index with a compact witness, including during packed execution.
+private fun tabulationIndex(position: Nat, following: Nat): Index<Size(plus(Succ(position), following))> =
+    Index<Size(plus(Succ(position), following))>(Size(position), natLePlusPrefix(Succ(position))(following))
+
+@intrinsic("array.length")
+public fun <A: Type u, n: Size> arraySize(xs: Array<A, n>): Size #transparent = n
+
+public val <A: Type u, n: Size> Array<A, n>.size: Size #transparent = arraySize(this)
+
+public val <A: Type u, n: Size> Array<A, n>.indices: SizeRange #transparent = SizeRange(0, arraySize(this))
+
+public fun <A: Type u, n: Size> arrayInBounds(xs: Array<A, n>, i: Size): Prop #transparent = Lt<i.toNat, n.toNat>
+
+public theorem arrayBoundsOfIndexBool<A: Type u, n: Size>(xs: Array<A, n>, i: Size,
+    accepted: sizeLess(i, arraySize(xs)) == true): arrayInBounds(xs, i) by proof {
+    @exact(natLeBoolTrue(Succ(i.toNat), n.toNat, accepted))
+}
+
+@decisionFor(arrayInBounds)
+public fun <A: Type u, n: Size> arrayBoundsDecision(xs: Array<A, n>, i: Size): Decidable<arrayInBounds(xs, i)> #transparent =
+    decisionOfBool(arrayInBounds(xs, i), natLeBool(Succ(i.toNat), arraySize(xs).toNat), natLeBoolIff(Succ(i.toNat), n.toNat))
+
+private fun <A: Type u> tabulateNat(n: Nat, element: Index<Size(n)> -> A): Array<A, Size(n)> #transparent = when (n) {
+    case Zero => Array.empty<A>
+    case Succ(k) => Array.cons<A, Size(k)>(element(firstIndex(k)),
+        tabulateNat(k, { i: Index<Size(k)> -> element(nextIndex(i)) }))
+}
+
+@intrinsic("array.tabulate")
+private fun <A: Type u> tabulateSized(size: Size, element: Index<size> -> A): Array<A, size> #transparent {
+    val make: (Index<size> -> A) -> Array<A, size> = when (size) {
+        case Size(n) => { at: (Index<Size(n)> -> A) -> tabulateNat(n, at) }
+    }
+    return make(element)
+}
+
+public fun <A: Type u> tabulate(size: Size, element: Index<size> -> A): Array<A, size> #transparent =
+    tabulateSized(size, element)
+
+@intrinsic("array.read")
+private fun <A: Type u, n: Size> readAt(xs: Array<A, n>, i: Nat): Lt<i, n.toNat> -> A #transparent = when (xs) {
+    case Array.empty => { impossible: Lt<i, Zero> -> falseElim(impossible) }
+    case Array.cons(k, head, tail) => when (i) {
+        case Zero => { valid: Lt<Zero, Succ(k.toNat)> -> head }
+        case Succ(j) => { valid: Lt<Succ(j), Succ(k.toNat)> -> readAt(tail, j)(valid) }
+    }
+}
+
+public fun <A: Type u, n: Size> Array<A, n>.get(i: Size): A #transparent
+    #requires (valid) { arrayInBounds(this, i) }
+= readAt(this, i.toNat)(valid)
+
+public fun <A: Type u, n: Size> Array<A, n>.getOrNone(i: Size): Option<A> #transparent =
+    boolCasesWithEquation<Option<A>>(sizeLess(i, arraySize(this)),
+        { accepted -> Option.some<A>(readAt(this, i.toNat)(arrayBoundsOfIndexBool(this, i, accepted))) },
+        { _ -> Option.none<A> })
+
+public fun <A: Type u, n: Size> Array<A, n>.getIndexed(i: Index<n>): A #transparent =
+    readAt(this, i.value.toNat)(i.valid)
+
+@intrinsic("array.update")
+private fun <A: Type u, n: Size> replaceAt(xs: Array<A, n>, i: Nat, value: A): Lt<i, n.toNat> -> Array<A, n> #transparent = when (xs) {
+    case Array.empty => { impossible: Lt<i, Zero> -> falseElim(impossible) }
+    case Array.cons(k, head, tail) => when (i) {
+        case Zero => { valid: Lt<Zero, Succ(k.toNat)> -> Array.cons<A, k>(value, tail) }
+        case Succ(j) => { valid: Lt<Succ(j), Succ(k.toNat)> -> Array.cons<A, k>(head, replaceAt(tail, j, value)(valid)) }
+    }
+}
+
+public fun <A: Type u, n: Size> Array<A, n>.updated(i: Size, value: A): Array<A, n> #transparent
+    #requires (valid) { arrayInBounds(this, i) }
+= replaceAt(this, i.toNat, value)(valid)
+
+public fun <A: Type u> fill(size: Size, value: A): Array<A, size> #transparent =
+    tabulate(size, { i: Index<size> -> value })
+
+public fun <A: Type u, n: Size> Array<A, n>.updatedIndexed(i: Index<n>, value: A): Array<A, n> #transparent =
+    replaceAt(this, i.value.toNat, value)(i.valid)
+
+private theorem readTabulate<A: Type u>(n: Nat):
+    (element: Index<Size(n)> -> A) -> (i: Nat) -> (valid: Lt<i, n>) ->
+        readAt(tabulateNat(n, element), i)(valid) == element(Index<Size(n)>(Size(i), valid)) by proof {
+    @induct(n) {
+        case Zero => { @intro(element) @intro(i) @intro(impossible) when (impossible) {} }
+        case Succ(k) with ih => {
+            @intro(element) @intro(i)
+            when (i) {
+                case Zero => { @intro(valid) @exact(refl) }
+                case Succ(j) => {
+                    @intro(valid)
+                    @exact(ih({ index: Index<Size(k)> -> element(nextIndex(index)) }, j, valid))
+                }
+            }
+        }
+    }
+}
+
+private theorem readTabulateSized<A: Type u, n: Nat>(element: Index<Size(n)> -> A, i: Size):
+    (valid: Lt<i.toNat, n>) ->
+        readAt(tabulateNat(n, element), i.toNat)(valid) == element(Index<Size(n)>(i, valid)) by proof {
+    when (i) {
+        case Size(position) => { @intro(valid) @exact(readTabulate(n, element, position, valid)) }
+    }
+}
+
+public theorem getTabulate<A: Type u, n: Size>(element: Index<n> -> A, i: Index<n>):
+    Array.getIndexed<A, n>(tabulate<A>(n, element), i) == element(i) by proof {
+    when (n) {
+        case Size(length) => {
+            @intro(element)
+            @intro(i)
+            when (i) { case Index(value, valid) => @exact(readTabulateSized<A, length>(element, value)(valid)) }
+        }
+    }
+}
+
+private theorem readReplaceSame<A: Type u, n: Size>(xs: Array<A, n>):
+    (i: Nat) -> (value: A) -> (valid: Lt<i, n.toNat>) ->
+        readAt(replaceAt(xs, i, value)(valid), i)(valid) == value by proof {
+    @induct(xs) {
+        case Array.empty => { @intro(i) @intro(value) @intro(impossible) when (impossible) {} }
+        case Array.cons(k, head, tail) with ih => {
+            @intro(i) @intro(value)
+            when (i) {
+                case Zero => { @intro(valid) @exact(refl) }
+                case Succ(j) => { @intro(valid) @exact(ih(j, value, valid)) }
+            }
+        }
+    }
+}
+
+public theorem getUpdatedSame<A: Type u, n: Size>(xs: Array<A, n>, i: Index<n>, value: A):
+    Array.getIndexed(Array.updatedIndexed(xs, i, value), i) == value by proof {
+    @exact(readReplaceSame(xs, i.value.toNat, value, i.valid))
+}
+
+private theorem readReplaceOther<A: Type u, n: Size>(xs: Array<A, n>):
+    (i: Nat) -> (j: Nat) -> (value: A) -> (write: Lt<i, n.toNat>) -> (read: Lt<j, n.toNat>) -> Not<i == j> ->
+        readAt(replaceAt(xs, i, value)(write), j)(read) == readAt(xs, j)(read) by proof {
+    @induct(xs) {
+        case Array.empty => {
+            @intro(i) @intro(j) @intro(value) @intro(impossible) when (impossible) {}
+        }
+        case Array.cons(k, head, tail) with ih => {
+            @intro(i)
+            when (i) {
+                case Zero => {
+                    @intro(j)
+                    when (j) {
+                        case Zero => {
+                            @intro(value) @intro(write) @intro(read) @intro(different)
+                            @exact(falseElim(different(eqRefl(Zero))))
+                        }
+                        case Succ(previous) => {
+                            @intro(value) @intro(write) @intro(read) @intro(different) @exact(refl)
+                        }
+                    }
+                }
+                case Succ(prevWrite) => {
+                    @intro(j)
+                    when (j) {
+                        case Zero => {
+                            @intro(value) @intro(write) @intro(read) @intro(different) @exact(refl)
+                        }
+                        case Succ(prevRead) => {
+                            @intro(value) @intro(write) @intro(read) @intro(different)
+                            @exact(ih(prevWrite, prevRead, value, write, read,
+                                { same: prevWrite == prevRead -> different(congrArg(Succ, prevWrite, prevRead, same)) }))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public theorem getUpdatedOther<A: Type u, n: Size>(xs: Array<A, n>, i: Index<n>, j: Index<n>,
+    value: A, different: Not<i.value.toNat == j.value.toNat>):
+    Array.getIndexed(Array.updatedIndexed(xs, i, value), j) == Array.getIndexed(xs, j) by proof {
+    @exact(readReplaceOther(xs, i.value.toNat, j.value.toNat, value, i.valid, j.valid, different))
+}

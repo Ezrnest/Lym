@@ -1,0 +1,36 @@
+package unmeasuredfield
+
+import lym.core.*
+
+public class Counter(var count: Nat)
+
+public fun advance(counter: Counter, keepGoing: Bool): Nat #nothrow {
+    var current = counter.count
+    while (true) #invariant { counter.count == current } {
+        current = Nat.Succ(current)
+        counter.count = current
+        if (keepGoing) { continue } else { break }
+    }
+    return counter.count
+}
+
+public fun run(): Nat #nothrow = advance(Counter(3), false)
+
+public class Halt(val code: Nat) : Exception("halt")
+
+public fun raiseOrRepeat(counter: Counter, keepGoing: Bool, halt: Halt): Nat #throws Halt {
+    var current = counter.count
+    while (true) #invariant { counter.count == current } {
+        current = Nat.Succ(current)
+        counter.count = current
+        if (keepGoing) { continue } else { throw halt }
+    }
+    return counter.count
+}
+
+public fun observeRaised(): Pair<Nat,Nat> #throws Halt {
+    val cell = Counter(3)
+    val stop = Halt(15)
+    return try { val value = raiseOrRepeat(cell,false,stop); Pair<Nat,Nat>(value,0) }
+        catch { case caught: Halt => Pair<Nat,Nat>(cell.count,caught.code) }
+}

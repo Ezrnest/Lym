@@ -1,0 +1,31 @@
+package examples.prototype.universeList
+
+import fixture.reverse.*
+import lym.collections.*
+
+universe v
+
+// The same library theorem applies to lists at any declared Type level.
+public theorem roundTrip<A: Type v>(xs: List<A>): listReverseTail(listReverseTail(xs)) == xs by proof {
+    @apply(listReverseTailInvolution)
+}
+
+// Here the elements themselves are types, so List is instantiated at level 1.
+public val typeCatalog: List<Type 0> = List.cons<Type 0>(Bool, List.cons<Type 0>(Nat, List.nil<Type 0>))
+
+public theorem typeCatalogReverse():
+    listReverseTail(typeCatalog) == List.cons<Type 0>(Nat, List.cons<Type 0>(Bool, List.nil<Type 0>)) by proof {
+    @exact(refl)
+}
+
+public theorem typeCatalogRoundTrip(): listReverseTail(listReverseTail(typeCatalog)) == typeCatalog by proof {
+    @exact(roundTrip.{1}<Type 0>(typeCatalog))
+}
+
+// Runtime output remains ordinary data; type payload erasure is not a backend feature yet.
+public fun main(): List<Bool> #total =
+    listReverseTail(List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>)))
+
+public theorem mainSpec(): main() == List.cons<Bool>(false, List.cons<Bool>(true, List.nil<Bool>)) by proof {
+    @exact(refl)
+}

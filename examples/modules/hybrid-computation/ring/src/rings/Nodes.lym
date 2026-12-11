@@ -1,0 +1,217 @@
+package rings
+import lym.core.*
+import lym.collections.listSize
+import ringmodel.*
+import lym.logic.*
+import lym.math.nat.compare.natEqualFalseIff
+import lym.program.computation.*
+import lym.program.identity.*
+import lym.program.places.*
+import lym.program.heap.*
+import lym.program.semantics.*
+import lym.program.heap.registry.*
+import lym.program.linking.*
+
+public class Node(var data: Nat, var next: Option<Node>, var prev: Option<Node>)
+
+public fun points(link: Option<Node>, expected: Node): Bool #total = when (link) {
+    case Option.none => false
+    case Option.some(n) => sameRef(n,expected)
+}
+
+// Both nodes may have aliases. The modifies clause names the existing slots changed
+// by this operation. Allocation supplies the new node and its initialized links.
+public fun splice(x: Node, y: Node, value: Nat): Node #nothrow
+    #requires static (apart : sameRef(x,y) == false)
+    #requires static (adjacent : x.next == Option.some<Node>(y))
+    #reads {} #modifies { x.next, y.prev }
+    #ensures { result.next == Option.some<Node>(y) }
+    #ensures { result.prev == Option.some<Node>(x) }
+    #ensures { result.data == value }
+    #ensures { x.next == Option.some<Node>(result) }
+    #ensures { y.prev == Option.some<Node>(result) } {
+    val z = Node(value, Option.some<Node>(y), Option.some<Node>(x))
+    ghost val newPrev = z.prev
+    ghost val newNext = z.next
+    ghost val newValue = z.data
+    check { newPrev == Option.some<Node>(x) } by proof { @exact(refl) }
+    check { newNext == Option.some<Node>(y) } by proof { @exact(refl) }
+    check { newValue == value } by proof { @exact(refl) }
+    x.next = Option.some<Node>(z)
+    y.prev = Option.some<Node>(z)
+    return z
+}
+
+public fun insertAfter(x: Node, value: Nat): Option<Node> #nothrow #reads {x.next} {
+    val neighbor = x.next
+    when (neighbor) {
+        case Option.none => { return Option.none<Node> }
+        case Option.some(y) => {
+            if (sameRef(x,y)) { return Option.none<Node> }
+            val z = splice(x,y,value)
+            return Option.some<Node>(z)
+        }
+    }
+}
+
+public fun closePair(left: Nat,right: Nat): Pair<Node,Node> #nothrow {
+    val first = Node(left,Option.none<Node>,Option.none<Node>)
+    val second = Node(right,Option.some<Node>(first),Option.some<Node>(first))
+    first.next = Option.some<Node>(second)
+    first.prev = Option.some<Node>(second)
+    return (first,second)
+}
+
+// The proof interprets the same native class initializer on arbitrary physical replies.
+public fun newNode(previous: Option<Node>,next: Option<Node>,value: Nat): Node #nothrow = Node(value,next,previous)
+
+public ghost fun newEntry(p: Option<Node>,n: Option<Node>,v: Nat): LinkedComputation<Unit,Nothing,Node> #transparent = newNode(p,n,v)
+public ghost fun getConstruction(p: Option<Node>,n: Option<Node>,v: Nat): Option<AllocationBody<Unit,Node>> #transparent =
+    nominalConstruction((newEntry(p,n,v).prepare)(0))
+public theorem capturesActualConstructor(p: Option<Node>,n: Option<Node>,v: Nat): hasSelection(getConstruction(p,n,v)) by proof {
+    @exact(True.intro)
+}
+
+public ghost fun initialized(p: Option<Node>,n: Option<Node>,v: Nat): AllocationBody<Unit,Node> #transparent =
+    fromSome(getConstruction(p,n,v))(capturesActualConstructor(p,n,v))
+
+private ghost fun prototype(): AllocationBody<Unit,Node> #transparent = initialized(Option.none<Node>,Option.none<Node>,0)
+private theorem returnsRef(i: Nat): hasSelection(prototype().result(Ref<Unit,ObjectValue<prototype().description>>(i))) by proof { @exact(True.intro) }
+// This logical handle is the ordinary allocator continuation applied to a physical
+// reply. Membership in the incoming ring supplies its actual field positions.
+public ghost fun nodeAt(i: Nat): Node #transparent = fromSome(prototype().result(Ref<Unit,ObjectValue<prototype().description>>(i)))(returnsRef(i))
+public ghost fun nextSlot(n: Node): NominalSlot<Option<Node>> #transparent = n.next
+public ghost fun prevSlot(n: Node): NominalSlot<Option<Node>> #transparent = n.prev
+public ghost fun dataSlot(n: Node): NominalSlot<Nat> #transparent = n.data
+public type Forward() = nextSlot(nodeAt(0)).Packet
+public type Backward() = prevSlot(nodeAt(0)).Packet
+public type Datum() = dataSlot(nodeAt(0)).Packet
+public ghost fun fields(): Fields<Forward(),Backward(),Datum()> #transparent = {
+    val f = nextSlot(nodeAt(0))
+    val b = prevSlot(nodeAt(0))
+    val d = dataSlot(nodeAt(0))
+    Fields<Forward(),Backward(),Datum()>(f.key,b.key,d.key,{ i -> f.encode(Option.some<Node>(nodeAt(i))) },
+        { i -> b.encode(Option.some<Node>(nodeAt(i))) },{ v -> d.encode(v) },
+        nominalFieldKeysApart(f.key,b.key,eqRefl(false)),nominalFieldKeysApart(d.key,f.key,eqRefl(false)),
+        nominalFieldKeysApart(d.key,b.key,eqRefl(false)))
+}
+public theorem numberOfNode(i: Nat): nextSlot(nodeAt(i)).number == i by proof { @exact(refl) }
+
+private ghost fun linkId(input: Option<Node>): Nat #transparent = when (input) {
+    case Option.none => 0
+    case Option.some(node) => nextSlot(node).number
+}
+public theorem nextIdentity(i: Nat,j: Nat,same: fields().next(i) == fields().next(j)): i == j by proof {
+    @exact(congrArg({ packet: Forward() -> linkId(nextSlot(nodeAt(0)).decode(packet)) },fields().next(i),fields().next(j),same))
+}
+public theorem prevIdentity(i: Nat,j: Nat,same: fields().prev(i) == fields().prev(j)): i == j by proof {
+    @exact(congrArg({ packet: Backward() -> linkId(prevSlot(nodeAt(0)).decode(packet)) },fields().prev(i),fields().prev(j),same))
+}
+
+public ghost fun specObject(x: Nat,y: Nat,v: Nat): AllocationBody<Unit,Node> #transparent =
+    initialized(Option.some<Node>(nodeAt(x)),Option.some<Node>(nodeAt(y)),v)
+
+public ghost fun registeredLinks(x: Nat,y: Nat,v: Nat):
+    InitialLinks<Forward(),Backward(),Datum(),fields(),specObject(x,y,v).description,specObject(x,y,v).initial,x,y,v> #transparent = {
+    val obj = specObject(x,y,v)
+    val d = obj.description
+    val f = fields()
+    val nf = nominalFieldView<Forward()>(f.forward)
+    val nb = nominalFieldView<Backward()>(f.backward)
+    val nd = nominalFieldView<Datum()>(f.payload)
+    val forward = certifyObjectField<d,nf>(selectedObjectField(d,nf)(True.intro),eqRefl(objectBody(nf)))
+    val back = certifyObjectField<d,nb>(selectedObjectField(d,nb)(True.intro),eqRefl(objectBody(nb)))
+    val data = certifyObjectField<d,nd>(selectedObjectField(d,nd)(True.intro),eqRefl(objectBody(nd)))
+    InitialLinks<Forward(),Backward(),Datum(),f,d,obj.initial,x,y,v>(forward,back,data,eqRefl(f.next(y)),eqRefl(f.prev(x)),eqRefl(f.value(v)))
+}
+
+public ghost fun inserting(x: Node,v: Nat): LinkedComputation<Unit,Nothing,Option<Node>> #transparent = insertAfter(x,v)
+public type NodeRing(h: Heap.{0}<Unit>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>) =
+    Ring(Nat,cell<Forward(),Backward(),Datum()>(fields(),h),x,y,rest)
+
+public type Receipt(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,b: Heap.{0}<Unit>,result: Option<Node>,end: Heap.{0}<Unit>) =
+    Inserted(Option<Node>,Forward(),Backward(),Datum(),fields(),x,y,rest,v,b,specObject(x.id,y.id,v).description,specObject(x.id,y.id,v).initial,
+        { ref: Ref<Unit,ObjectValue<specObject(x.id,y.id,v).description>> -> Option.some<Node>(nodeAt(ref.id)) },result,end)
+
+public ghost fun ringPost(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,b: Heap.{0}<Unit>,result: Option<Node>,end: Heap.{0}<Unit>): Prop #transparent = Receipt(x,y,rest,v,b,result,end)
+public ghost fun ringFail(e: Nothing,s: Heap.{0}<Unit>): Prop #transparent = False
+public ghost fun readQuestion(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,size: Nat,b: Heap.{0}<Unit>): HeapQuestion.{0}<Unit> #transparent =
+    fromSome(firstHeapQuestion((inserting(nodeAt(x.id),v).prepare)(size),ringPost(x,y,rest,v,b),ringFail))(True.intro)
+public ghost fun identical(a: Node,b: Node): Bool #transparent = sameRef(a,b)
+private ghost fun knownLayout(d: ObjectDescription.{0,0}): SeparatedObjectFieldLayout<d>
+    #requires static (layout : SeparatedObjectFieldLayout<d>) = layout
+public ghost fun layoutFor(x: Nat,y: Nat,v: Nat): SeparatedObjectFieldLayout<specObject(x,y,v).description> =
+    knownLayout(specObject(x,y,v).description)
+
+public theorem afterRead(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,size: Nat,b: Heap.{0}<Unit>,
+    ring: NodeRing(b,x,y,rest),layouts: nativeHeapLayouts(b),
+    packet: Forward(),mid: Heap.{0}<Unit>,read: HeapStep<Unit,Forward(),HeapOp.readField<Unit,Forward()>(x.id,fields().forward),b,packet,mid>):
+    readQuestion(x,y,rest,v,size,b).resume(packet,mid) by proof {
+    @have(seen,And<packet == fields().next(y.id), mid == b>) {
+        @exact(knownNominalFieldRead<Unit,Forward(),b,x.id,fields().forward>(fields().next(y.id),packet,mid,
+            selectedRows<Nat>(cell<Forward(),Backward(),Datum()>(fields(),b),x,y,rest,ring).left.forward,read))
+    }
+    @have(reply,packet == fields().next(y.id)) { @exact(seen.left) }
+    @have(sameHeap,mid == b) { @exact(seen.right) }
+    @rewrite(reply) @rewrite(sameHeap)
+    @have(other,identical(nodeAt(x.id),nodeAt(y.id)) == false) {
+        @exact(natEqualFalseIff(x.id,y.id).right(neighborsDiffer<Nat>(cell<Forward(),Backward(),Datum()>(fields(),b),x,y,rest,ring)))
+    }
+    @rewrite(other)
+    @exact(spliceCases<Nothing,Option<Node>,Forward(),Backward(),Datum()>(fields(),x,y,rest,v,b,
+        specObject(x.id,y.id,v).description,specObject(x.id,y.id,v).initial,
+        { r -> Option.some<Node>(nodeAt(r.id)) },ring,layouts,layoutFor(x.id,y.id,v),nextIdentity,prevIdentity,registeredLinks(x.id,y.id,v)))
+}
+public theorem actualCases(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,size: Nat,b: Heap.{0}<Unit>,
+    ring: NodeRing(b,x,y,rest),layouts: nativeHeapLayouts(b)):
+    finiteHeapCases((inserting(nodeAt(x.id),v).prepare)(size),
+        { result: Option<Node>,end: Heap.{0}<Unit> -> Receipt(x,y,rest,v,b,result,end) },
+        { _: Nothing,_: Heap.{0}<Unit> -> False },b) by proof {
+    @exact(And(True.intro,{ packet,mid,read -> afterRead(x,y,rest,v,size,b,ring,layouts,packet,mid,read) }))
+}
+public theorem memberCases(input: Node,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,size: Nat,b: Heap.{0}<Unit>,
+    at: input == nodeAt(x.id),ring: NodeRing(b,x,y,rest),
+    layouts: nativeHeapLayouts(b)):
+    finiteHeapCases((inserting(input,v).prepare)(size),ringPost(x,y,rest,v,b),ringFail,b) by proof {
+    @exact(transport({ arg: Node -> finiteHeapCases((inserting(arg,v).prepare)(size),ringPost(x,y,rest,v,b),ringFail,b) },
+        nodeAt(x.id),input,eqSym(input,nodeAt(x.id),at),actualCases(x,y,rest,v,size,b,ring,layouts)))
+}
+
+// The input may be any alias of the selected member. Every old payload and
+// both links of every row are interpreted in the real final heap.
+public theorem insertAfterPreservesRing(input: Node,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,
+    b: EntryState<Unit,Nothing,inserting(input,v).table>,at: input == nodeAt(x.id),
+    ring: NodeRing(b.heap,x,y,rest),layouts: nativeHeapLayouts(b.heap),
+    exit: Exit<Nothing,Option<Node>>,a: EntryState<Unit,Nothing,inserting(input,v).table>,
+    run: EntryRuns<Unit,Nothing,Option<Node>,inserting(input,v),entryRegistration.{0}<Unit,Nothing,inserting(input,v).table>,b,exit,a>):
+    exitCondition<Nothing,Option<Node>,Heap.{0}<Unit>>(ringPost(x,y,rest,v,b.heap),ringFail,exit,a.heap) by proof {
+    @exact(eliminateFiniteHeapEntry<Unit,Nothing,Option<Node>>(inserting(input,v),b,ringPost(x,y,rest,v,b.heap),ringFail,
+        memberCases(input,x,y,rest,v,listSize(b.table.entries),b.heap,at,ring,layouts),exit,a,run))
+}
+
+public ghost fun pairEntry(left: Nat,right: Nat): LinkedComputation<Unit,Nothing,Pair<Node,Node>>
+    #transparent = closePair(left,right)
+
+public type ClosedPair(left: Nat,right: Nat,reply: Pair<Node,Node>,end: Heap.{0}<Unit>) =
+    Exists<Nat,{ i: Nat -> Exists<Nat,{ j: Nat -> And<reply == Pair<Node,Node>(nodeAt(i),nodeAt(j)),
+        NodeRing(end,Row<Nat>(i,left),Row<Nat>(j,right),List.nil<Row<Nat>>)> }> }>
+
+private theorem pairCases(left: Nat,right: Nat,size: Nat,h: Heap.{0}<Unit>,layouts: nativeHeapLayouts(h)):
+    finiteHeapCases((pairEntry(left,right).prepare)(size),
+        { reply: Pair<Node,Node>,end: Heap.{0}<Unit> -> ClosedPair(left,right,reply,end) },ringFail,h) by proof {
+    @exact({
+        val first = initialized(Option.none<Node>,Option.none<Node>,left)
+        buildPairCases<Nothing,Pair<Node,Node>,Forward(),Backward(),Datum()>(fields(),first.description,first.initial,
+            { id -> specObject(id,id,right).initial },{ i -> { j -> Pair<Node,Node>(nodeAt(i),nodeAt(j)) } },left,right,h,
+            layouts,layoutFor(0,0,left),{ id -> registeredLinks(id,id,right) },{ _ -> eqRefl(fields().value(left)) })
+    })
+}
+
+public theorem closePairBuildsRing(left: Nat,right: Nat,b: EntryState<Unit,Nothing,pairEntry(left,right).table>,layouts: nativeHeapLayouts(b.heap),
+    exit: Exit<Nothing,Pair<Node,Node>>,a: EntryState<Unit,Nothing,pairEntry(left,right).table>,
+    run: EntryRuns<Unit,Nothing,Pair<Node,Node>,pairEntry(left,right),entryRegistration.{0}<Unit,Nothing,pairEntry(left,right).table>,b,exit,a>):
+    exitCondition<Nothing,Pair<Node,Node>,Heap.{0}<Unit>>({ reply: Pair<Node,Node>,end: Heap.{0}<Unit> -> ClosedPair(left,right,reply,end) },ringFail,exit,a.heap) by proof {
+    @exact(eliminateFiniteHeapEntry<Unit,Nothing,Pair<Node,Node>>(pairEntry(left,right),b,
+        { reply: Pair<Node,Node>,end: Heap.{0}<Unit> -> ClosedPair(left,right,reply,end) },ringFail,
+        pairCases(left,right,listSize(b.table.entries),b.heap,layouts),exit,a,run))
+}

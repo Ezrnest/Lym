@@ -1,0 +1,71 @@
+package lym.program.iteration
+
+import lym.core.*
+
+universe u, v, w
+
+public inductive class Reach<A: Type u, C: Type w, it: Iterator.{u, w}<A, C>, start: C, at: C>: Prop {
+    case initial: Reach.{u, w}<A, C, it, start, start>
+    case advance<before: C, after: C>(
+        reached: Reach.{u, w}<A, C, it, start, before>, edge: Next.{u, w}<A, C>(it, after, before)
+    ): Reach.{u, w}<A, C, it, start, after>
+}
+
+public inductive class StepLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C>(
+    model: C -> spec.state,
+    initialModel: model(start) == spec.initial,
+    yielded: (current: C) -> (item: A) -> (next: C) -> Reach.{u, w}<A, C, it, start, current> ->
+        it.next(current) == PullResult.item.{u, w}<A, C>(item, next) -> spec.yielded(model(current), item, model(next)),
+    completed: (current: C) -> Reach.{u, w}<A, C, it, start, current> ->
+        it.next(current) == PullResult.end.{u, w}<A, C> -> spec.completed(model(current))
+): Type max(v, w)
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> stepSatisfies(
+    model: C -> spec.state, current: C, actual: PullResult.{u, w}<A, C>
+): Prop #transparent = when (actual) {
+    case PullResult.end => spec.completed(model(current))
+    case PullResult.item(item, next) => spec.yielded(model(current), item, model(next))
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>> ActualStepLaw(model: C -> spec.state): Prop #transparent =
+    (current: C) -> Reach.{u, w}<A, C, it, it.initial, current> ->
+        stepSatisfies<A, spec, C>(model, current, it.next(current))
+
+public theorem observedStepSatisfies<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(
+    model: C -> spec.state, current: C, actual: PullResult.{u, w}<A, C>, observed: PullResult.{u, w}<A, C>,
+    same: actual == observed, holds: stepSatisfies<A, spec, C>(model, current, actual)
+): stepSatisfies<A, spec, C>(model, current, observed) by proof {
+    @exact(subst<PullResult.{u, w}<A, C>>({ step -> stepSatisfies<A, spec, C>(model, current, step) }, actual, observed, same, holds))
+}
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C> lawsForActualSteps(
+    model: C -> spec.state, initial: model(start) == spec.initial,
+    checked: (current: C) -> Reach.{u, w}<A, C, it, start, current> ->
+        stepSatisfies<A, spec, C>(model, current, it.next(current))
+): StepLaws.{u, v, w}<A, spec, C, it, start> = {
+    val change = { current: C, reached: Reach.{u, w}<A, C, it, start, current>,
+        observed: PullResult.{u, w}<A, C>, same: it.next(current) == observed ->
+            observedStepSatisfies<A, spec, C>(model, current,
+                it.next(current), observed, same, checked(current, reached))
+    }
+    StepLaws.{u, v, w}<A, spec, C, it, start>(model, initial,
+        { current, item, next, reached, same -> change(current, reached, PullResult.item<A, C>(item, next), same) },
+        { current, reached, same -> change(current, reached, PullResult.end<A, C>, same) })
+}
+
+public inductive class IteratorWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(
+    iterator: Iterator.{u, w}<A, C>,
+    laws: StepLaws.{u, v, w}<A, spec, C, iterator, iterator.initial>
+): Type max(max(u, v), w)
+
+public inductive class TraversalWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(
+    iterator: Iterator.{u, w}<A, C>,
+    laws: StepLaws.{u, v, w}<A, spec, C, iterator, iterator.initial>,
+    ghost finite: Finite.{u, w}<A, C, iterator, iterator.initial>
+): Type max(max(u, v), w)
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> IteratorWithLaws.{u, v, w}<A, spec, C>.traversal():
+    IteratorWithLaws.{u, v, w}<A, spec, C> #transparent = this
+
+public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> TraversalWithLaws.{u, v, w}<A, spec, C>.traversal():
+    TraversalWithLaws.{u, v, w}<A, spec, C> #transparent = this

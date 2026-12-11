@@ -1,0 +1,35 @@
+package effectscan
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+import effectsum.*
+
+public fun visit(n: Size, xs: MutableArray<Nat,n>, acc: Tally, log: Log, model: Mapper, box: Holder<model>): Nat
+    #terminating #nothrow
+    #reads {xs[0 ..< n],acc.sum,acc.count,box.action,log.calls}
+    #modifies {acc.sum,acc.count,log.last,log.calls} {
+    var rest = n.toNat
+    check { natLe(rest,n.toNat) } by proof { @exact(natLeReflexive(rest)) }
+    while (true) #invariant { natLe(rest,n.toNat) } #decreases { rest } {
+        when (rest) {
+            case Zero => {break}
+            case Succ(k) => {
+                check(valid) {Lt<k,n.toNat>} by proof { @assumption() }
+                val i: Index<n> = Index<n>(Size(k),valid)
+                val x = xs.getIndexed(i)
+                val callback = box.action
+                val y = callback(log,x)
+                check(mapped) { y == model(x) } by proof { @assumption() }
+                val total = acc.sum
+                acc.sum = plus(total,y)
+                acc.count = Nat.Succ(acc.count)
+                check {natLe(k,n.toNat)} by proof { @exact(natLeOfSucc(k,n.toNat,valid)) }
+                rest = k
+                continue
+            }
+        }
+    }
+    return acc.sum
+}

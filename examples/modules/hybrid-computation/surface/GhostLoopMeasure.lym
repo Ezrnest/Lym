@@ -1,0 +1,27 @@
+package gmeasure
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.program.loop.*
+public inductive class Budget(left: Nat): Type 3
+public class Cell(var value: Nat)
+public fun countDown(cell: Cell, seed: Nat): Nat #nothrow #terminating {
+    var rest = seed
+    ghost var budget = Budget(seed)
+    while (true) #decreases { budget.left }
+        #invariant { budget.left == rest } {
+        when (rest) {
+            case Nat.Zero => { break }
+            case Nat.Succ(tail) => {
+                ghost val before = rest
+                rest = tail
+                cell.value = rest
+                budget = Budget(rest)
+                check { Lt<rest,before> } by proof { @exact(ltSucc(tail)) }
+                continue
+            }
+        }
+    }
+    return rest
+}
+public fun run(): Nat #nothrow = countDown(Cell(10),3)

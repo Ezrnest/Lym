@@ -1,0 +1,203 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h,w,u
+
+public type OperationBound(S: Type) = (T: Type h) -> HeapOp<S,T> -> Prop
+
+// A worker with no unresolved call can be checked before its catalogue is known.
+// Every possible reply leads to a checked continuation. Issuing the request
+// itself needs permission, including when there is no corresponding heap step.
+public ghost fun <S: Type,E: Type,A: Type h> boundedWorker(bound: OperationBound.{h}<S>,p: Computation<S,E,A>): Prop #transparent =
+    Computation.rec.{h,1}(S,E,{ X: Type h,part: Computation<S,E,X> -> Prop },
+        { X,x -> True },{ T,X,op,cont,next -> And<bound(T,op),(v: T) -> next(v)> },
+        { X,B,f,arg -> False },{ T,X,head,first,cont,next -> And<first,(v: T) -> next(v)> },
+        { X,err -> True },{ X,head,first,handle,next -> And<first,(e: E) -> next(e)> },A,p)
+
+public type FiniteRequestTree(S: Type,E: Type,A: Type h,p: Computation<S,E,A>) =
+    boundedWorker({ T: Type h,_: HeapOp<S,T> -> True },p)
+
+// The published request tree remains finite when its access bound is forgotten.
+// The caller must still establish that requests at its actual prefixes are enabled.
+public theorem unrestrictedWorker<S: Type,E: Type,A: Type h>(bound: OperationBound.{h}<S>,p: Computation<S,E,A>,
+    known: boundedWorker(bound,p)): boundedWorker({ T: Type h,_: HeapOp<S,T> -> True },p) by proof {
+    @exact(Computation.rec.{h,0}(S,E,
+        { X: Type h,q: Computation<S,E,X> -> boundedWorker(bound,q) -> boundedWorker({ T: Type h,_: HeapOp<S,T> -> True },q) },
+        { X,v,ok -> ok },
+        { T,X,op,cont,next,ok -> when (ok) { case And(allowed,tails) => And(True.intro,{ v: T -> next(v,tails(v)) }) } },
+        { T,B,f,arg,impossible -> impossible },
+        { T,X,head,first,cont,next,ok -> when (ok) { case And(done,tails) => And(first(done),{ v: T -> next(v,tails(v)) }) } },
+        { X,e,ok -> ok },
+        { X,head,first,handler,next,ok -> when (ok) { case And(done,tails) => And(first(done),{ e: E -> next(e,tails(e)) }) } },A,p)(known))
+}
+
+private ghost fun <S: Type,E: Type,A: Type h,X: Type h> boundedStack(
+    bound: OperationBound.{h}<S>,stack: Stack<S,E,A,X>): Prop #transparent = when (stack) {
+    case Stack.empty => True
+    case Stack.bind(T,Y,next,rest) => And<(v: T) -> boundedWorker(bound,next(v)),boundedStack(bound,rest)>
+    case Stack.handle(Y,handler,rest) => And<(e: E) -> boundedWorker(bound,handler(e)),boundedStack(bound,rest)>
+}
+
+private ghost fun <S: Type,E: Type,St: Type w,A: Type h> boundedCursor(bound: OperationBound.{h}<S>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+    case Cursor.active(X,p,k,s) => And<boundedWorker(bound,p),boundedStack(bound,k)>
+    case Cursor.yielded(X,out,k,s) => boundedStack(bound,k)
+}
+
+private theorem nextBounded<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    b: Cursor<S,E,St,A>,a: Cursor<S,E,St,A>>(bound: OperationBound.{h}<S>,edge: Step<S,K,spec,E,St,m,A,b,a>):
+    boundedCursor(bound,b) -> boundedCursor(bound,a) by proof {
+    when (edge) {
+        case Step.done(_,_,_,_) => { @intro(ok) @destruct(ok,And(_,rest)) @exact(rest) }
+        case Step.perform(_,_,_,_,_,_,v,_,_) => { @intro(ok) @destruct(ok,And(action,rest)) @destruct(action,And(_,tail)) @exact(And(tail(v),rest)) }
+        case Step.invoke(_,_,_,_,_,_,_) => { @intro(ok) @destruct(ok,And(impossible,_)) @exact(falseElim(impossible)) }
+        case Step.bind(_,_,_,_,_,_) => { @intro(ok) @destruct(ok,And(action,rest)) @destruct(action,And(first,tail)) @exact(And(first,And(tail,rest))) }
+        case Step.raise(_,_,_,_) => { @intro(ok) @destruct(ok,And(_,rest)) @exact(rest) }
+        case Step.handle(_,_,_,_,_) => { @intro(ok) @destruct(ok,And(action,rest)) @destruct(action,And(first,tail)) @exact(And(first,And(tail,rest))) }
+        case Step.resume(_,_,v,_,_,_) => { @intro(ok) @destruct(ok,And(next,rest)) @exact(And(next(v),rest)) }
+        case Step.unwind(_,_,_,_,_,_) => { @intro(ok) @destruct(ok,And(_,rest)) @exact(rest) }
+        case Step.pass(_,_,_,_,_) => { @intro(ok) @destruct(ok,And(_,rest)) @exact(rest) }
+        case Step.catchError(_,e,_,_,_) => { @intro(ok) @destruct(ok,And(next,rest)) @exact(And(next(e),rest)) }
+    }
+}
+
+private theorem activeBounded<S: Type,E: Type,St: Type w,A: Type h,X: Type h>(
+    bound: OperationBound.{h}<S>,p: Computation<S,E,X>,s: St):
+    (k: Stack<S,E,A,X>) -> boundedWorker(bound,p) -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> bound(T,op) },Cursor.active<S,E,St,A,X>(p,k,s)) by proof {
+    when (p) {
+        case Computation.perform(_,_,_,_) => { @intro(k) @intro(ok) @destruct(ok,And(first,_)) @exact(first) }
+        case _ => { @intro(k) @intro(ok) @exact(True.intro) }
+    }
+}
+
+private theorem cursorPermitted<S: Type,E: Type,St: Type w,A: Type h>(bound: OperationBound.{h}<S>,c: Cursor<S,E,St,A>):
+    boundedCursor(bound,c) -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: St -> bound(T,op) },c) by proof {
+    when (c) {
+        case Cursor.active(X,p,k,s) => { @intro(ok) @destruct(ok,And(action,_)) @exact(activeBounded<S,E,St,A,X>(bound,p,s)(k,action)) }
+        case Cursor.yielded(_,_,_,_) => { @intro(ok) @exact(True.intro) }
+    }
+}
+
+public theorem workerRequests<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    bound: OperationBound.{h}<S>,p: Computation<S,E,A>,checked: boundedWorker(bound,p),s: St):
+    RequestSafe<S,K,spec,E,St,m,A,{ T: Type h,op: HeapOp<S,T>,_: St -> bound(T,op) },start(p,s)> by proof {
+    @intro(c) @intro(reached) @destruct(reached,Exists(n,path))
+    @exact(cursorPermitted(bound,c)(preservesInvariant(
+        { at: Cursor<S,E,St,A> -> boundedCursor(bound,at) },{ b,a,step -> nextBounded(bound,step) },path)(And(checked,True.intro))))
+}
+
+// The caller only supplies resources for cursors reached by this invocation.
+// A bind keeps its actual continuation, and a handler receives the heap after
+// the protected computation. Neither case needs a bound on the number of steps.
+private type Delivered(S: Type,E: Type,St: Type w,R: Type h,X: Type h,P: Cursor<S,E,St,R> -> Prop,k: Stack<S,E,R,X>,G: Prop) =
+    (out: Exit<E,X>) -> (s: St) -> P(Cursor.yielded<S,E,St,R,X>(out,k,s)) -> G
+
+private type Finishes(S: Type,E: Type,St: Type w,R: Type h,X: Type h,P: Cursor<S,E,St,R> -> Prop,p: Computation<S,E,X>,G: Prop) =
+    (k: Stack<S,E,R,X>) -> (s: St) -> P(Cursor.active<S,E,St,R,X>(p,k,s)) -> Delivered<S,E,St,R,X,P,k,G> -> G
+
+private type Advance(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,P: Cursor<S,E,St,R> -> Prop) =
+    (from: Cursor<S,E,St,R>) -> (to: Cursor<S,E,St,R>) -> Step<S,K,spec,E,St,m,R,from,to> -> P(from) -> P(to)
+
+private theorem afterStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,
+    b: Cursor<S,E,St,R>,a: Cursor<S,E,St,R>>(
+    step: Step<S,K,spec,E,St,m,R,b,a>,P: Cursor<S,E,St,R> -> Prop,advance: Advance<S,K,spec,E,St,m,R,P>,here: P(b)): P(a) by proof {
+    @exact(advance(b,a,step,here))
+}
+
+private theorem followBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,T: Type h,X: Type h>(
+    P: Cursor<S,E,St,R> -> Prop,G: Prop,advance: Advance<S,K,spec,E,St,m,R,P>,next: T -> Computation<S,E,X>,k: Stack<S,E,R,X>,
+    finish: (v: T) -> Finishes<S,E,St,R,X,P,next(v),G>,give: Delivered<S,E,St,R,X,P,k,G>,out: Exit<E,T>,s: St):
+    P(Cursor.yielded<S,E,St,R,T>(out,Stack.bind<S,E,R,T,X>(next,k),s)) -> G by proof {
+    when (out) {
+        case Exit.ok(v) => { @intro(here) @exact(finish(v,k,s,afterStep(Step.resume<S,K,spec,E,St,m,R,T,X>(v,next,k,s),P,advance,here),give)) }
+        case Exit.failed(e) => { @intro(here) @exact(give(Exit.failed<E,X>(e),s,afterStep(Step.unwind<S,K,spec,E,St,m,R,T,X>(e,next,k,s),P,advance,here))) }
+    }
+}
+
+private theorem followHandler<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,X: Type h>(
+    P: Cursor<S,E,St,R> -> Prop,G: Prop,advance: Advance<S,K,spec,E,St,m,R,P>,handler: E -> Computation<S,E,X>,k: Stack<S,E,R,X>,
+    finish: (e: E) -> Finishes<S,E,St,R,X,P,handler(e),G>,give: Delivered<S,E,St,R,X,P,k,G>,out: Exit<E,X>,s: St):
+    P(Cursor.yielded<S,E,St,R,X>(out,Stack.handle<S,E,R,X>(handler,k),s)) -> G by proof {
+    when (out) {
+        case Exit.ok(v) => { @intro(here) @exact(give(Exit.ok<E,X>(v),s,afterStep(Step.pass<S,K,spec,E,St,m,R,X>(v,handler,k,s),P,advance,here))) }
+        case Exit.failed(e) => { @intro(here) @exact(finish(e,k,s,afterStep(Step.catchError<S,K,spec,E,St,m,R,X>(e,handler,k,s),P,advance,here),give)) }
+    }
+}
+
+private theorem finiteWorker<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h>(
+    P: Cursor<S,E,St,R> -> Prop,G: Prop,advance: Advance<S,K,spec,E,St,m,R,P>,ready: (c: Cursor<S,E,St,R>) -> P(c) -> cursorEnabled(m,c),
+    bound: OperationBound.{h}<S>,p: Computation<S,E,A>): boundedWorker(bound,p) -> Finishes<S,E,St,R,A,P,p,G> by proof {
+    @exact(Computation.rec.{h,0}(S,E,
+        { X: Type h,q: Computation<S,E,X> -> boundedWorker(bound,q) -> Finishes<S,E,St,R,X,P,q,G> },
+        { X,v,ok,k,s,here,give -> give(Exit.ok<E,X>(v),s,afterStep(Step.done<S,K,spec,E,St,m,R,X>(v,k,s),P,advance,here)) },
+        { T,X,op,cont,next,ok,k,s,here,give -> when (ok) { case And(allowed,tails) =>
+            when (ready(Cursor.active<S,E,St,R,X>(Computation.perform<S,E,T,X>(op,cont),k,s),here)) { case AtomicReady.ready(v,after,edge) =>
+                next(v,tails(v),k,after,afterStep(Step.perform<S,K,spec,E,St,m,R,T,X>(op,cont,k,s,v,after,edge),P,advance,here),give)
+            }
+        } },
+        { T,B,f,x,impossible,k,s,here,give -> falseElim(impossible) },
+        { T,X,first,head,cont,next,ok,k,s,here,give -> when (ok) { case And(bounded,tails) =>
+            head(bounded,Stack.bind<S,E,R,T,X>(cont,k),s,afterStep(Step.bind<S,K,spec,E,St,m,R,T,X>(first,cont,k,s),P,advance,here),
+                followBind<S,K,spec,E,St,m,R,T,X>(P,G,advance,cont,k,{ v -> next(v,tails(v)) },give))
+        } },
+        { X,e,ok,k,s,here,give -> give(Exit.failed<E,X>(e),s,afterStep(Step.raise<S,K,spec,E,St,m,R,X>(e,k,s),P,advance,here)) },
+        { X,first,head,handler,next,ok,k,s,here,give -> when (ok) { case And(bounded,tails) =>
+            head(bounded,Stack.handle<S,E,R,X>(handler,k),s,afterStep(Step.handle<S,K,spec,E,St,m,R,X>(first,handler,k,s),P,advance,here),
+                followHandler<S,K,spec,E,St,m,R,X>(P,G,advance,handler,k,{ e -> next(e,tails(e)) },give))
+        } },A,p))
+}
+
+public theorem workerCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    bound: OperationBound.{h}<S>,p: Computation<S,E,A>,checked: boundedWorker(bound,p),s: St,
+    ready: AtEveryPrefix<S,K,spec,E,St,m,A,start(p,s),{ c: Cursor<S,E,St,A> -> cursorEnabled(m,c) }>):
+    HasCompletion(S,K,spec,E,St,m,A,p,s) by proof {
+    @exact({
+        val first = start(p,s)
+        val seen = { c: Cursor<S,E,St,A> -> Reaches<S,K,spec,E,St,m,A,first,c> }
+        val goal = HasCompletion(S,K,spec,E,St,m,A,p,s)
+        finiteWorker<S,K,spec,E,St,m,A,A>(seen,goal,{ b,a,step,at -> joinPrefixes(at,singleStep(step)) },ready,bound,p)(
+            checked,Stack.empty<S,E,A>,s,reflexivePrefix<S,K,spec,E,St,m,A>(first),{ out,after,path ->
+                Exists(Completed<S,K,spec,E,St,m,A,p,s>(out,after,prefixCompletion(path)),True.intro) })
+    })
+}
+
+// Pass the actual outer prefix to the selected worker and transport its checked
+// completion, including both the original payload and the final machine state.
+public theorem selectedBodyCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h>(
+    call: (x: A) -> Computation<S,E,B(x)>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St,
+    selected: IssuedSourceSelection<S,K,spec,E,St,m,A,B,call,worker,issued>,x: A,at: St,
+    growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(at)>,post: Exit<E,B(x)> -> St -> Prop,
+    checked: AtEveryPrefix<S,K,spec,E,St,m,B(x),start(worker(x),at),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }> ->
+        CompletionPost(S,K,spec,E,St,m,B(x),worker(x),at,post),
+    ready: AtEveryPrefix<S,K,spec,E,St,m,B(x),start(call(x),at),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }>):
+    CompletionPost(S,K,spec,E,St,m,B(x),call(x),at,post) by proof {
+    @destruct(selected,Exists(raw,established)) @destruct(established,And(calls,selects))
+    @destruct(selects(at,growth,x),Exists(valid,same))
+    @exact({
+        val body = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(m.registry(at),raw,m.bodies,valid,x)
+        val invoke = Computation.invoke<S,E,A,B>(raw,x)
+        val enabled = { p: Computation<S,E,B(x)> -> AtEveryPrefix<S,K,spec,E,St,m,B(x),start(p,at),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }> }
+        val finished = { p: Computation<S,E,B(x)> -> CompletionPost(S,K,spec,E,St,m,B(x),p,at,post) }
+        val prefixes = transport(enabled,call(x),invoke,calls(x),ready)
+        val edge = Step.invoke<S,K,spec,E,St,m,B(x),A,B>(raw,x,Stack.empty<S,E,B(x)>,at,valid)
+        val enabledBody: enabled(body) = { c,path -> prefixes(c,prependStep(edge,path)) }
+        val ran = checked(transport(enabled,body,worker(x),same,enabledBody))
+        val inside = transport(finished,worker(x),body,eqSym(body,worker(x),same),ran)
+        transport(finished,invoke,call(x),eqSym(call(x),invoke,calls(x)),
+            invocationCompletion(m = m,callee = raw,arg = x,before = at,valid = valid,post = post,finished = inside))
+    })
+}
+
+public theorem selectedWorkerCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h>(
+    call: (x: A) -> Computation<S,E,B(x)>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St,
+    selected: IssuedSourceSelection<S,K,spec,E,St,m,A,B,call,worker,issued>,bound: A -> OperationBound.{h}<S>,
+    checked: (x: A) -> boundedWorker<S,E,B(x)>(bound(x),worker(x)),x: A,at: St,
+    growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(at)>,
+    ready: AtEveryPrefix<S,K,spec,E,St,m,B(x),start(call(x),at),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }>):
+    HasCompletion(S,K,spec,E,St,m,B(x),call(x),at) by proof {
+    @exact(selectedBodyCompletion<S,K,spec,E,St,m,A,B>(call,worker,issued,selected,x,at,growth,{ _,_ -> True },
+        { each -> workerCompletion<S,K,spec,E,St,m,B(x)>(bound(x),worker(x),checked(x),at,each) },ready))
+}

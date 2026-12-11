@@ -1,0 +1,71 @@
+package callbackworlds
+import lym.core.*
+public class Stopped(): Exception("stopped")
+private class Counter(var value: Nat)
+
+public type Action = fun(Nat,Stopped): Nat #pure #terminating #throws Stopped
+
+public fun make(f: Action): Nat -> Nat #total #transparent = { n ->
+    val fresh = Stopped()
+    try { f(n,fresh) } catch {
+        case caught: Stopped => 9
+        case other: RuntimeException => 1
+    }
+}
+
+public fun attempt(f: Action, old: Stopped, n: Nat): Nat #pure #terminating #throws Stopped {
+    val local = Counter(n)
+    local.value = Nat.Succ(local.value)
+    return when (n) {
+        case Zero => throw old
+        case Succ(_) => try { f(local.value,old) } catch {
+            case caught: Stopped => throw old
+            case other: RuntimeException => throw old
+        }
+    }
+}
+
+public fun use(f: Action, old: Stopped, n: Nat): Nat #total #transparent =
+    try { attempt(f,old,n) } catch {
+        case stopped: Stopped => if (sameRef(stopped,old)) 9 else 8
+        case other: RuntimeException => 1
+    }
+
+public fun cases(): Pair<Pair<Nat,Nat>,Pair<Nat,Nat>> #nothrow {
+    val old = Stopped()
+    val choose: Action = { n,e -> if (sameRef(e,old)) n else 77 }
+    val throwing: Action = { _,e -> throw old }
+    return ((make(choose)(5),make(throwing)(5)),(use(choose,old,3),use(throwing,old,3)))
+}
+
+public theorem catchesForwarded(input: Nat):
+    make({ _,e -> throw e })(input) == 9 by proof { @exact(refl) }
+
+public fun distinct(): Nat #total #transparent {
+    val old = Stopped()
+    val f: Action = { _,e -> if (sameRef(old,e)) 88 else 77 }
+    return make(f)(0)
+}
+
+public theorem seesFresh(): distinct() == 77 by proof { @exact(refl) }
+
+public fun tryFresh(f: Action, old: Stopped, n: Nat): Nat #pure #terminating #throws Stopped {
+    val fresh = Stopped()
+    return try { f(n,fresh) } catch {
+        case caught: Stopped => throw old
+        case other: RuntimeException => throw old
+    }
+}
+
+public fun useFresh(f: Action, old: Stopped, n: Nat): Nat #total #transparent =
+    try { tryFresh(f,old,n) } catch {
+        case stopped: Stopped => if (sameRef(stopped,old)) 9 else 8
+        case other: RuntimeException => 1
+    }
+
+public fun freshCases(): Pair<Nat,Nat> #nothrow {
+    val old = Stopped()
+    val choose: Action = { n,e -> if (sameRef(e,old)) n else 77 }
+    val throwing: Action = { _,e -> throw e }
+    return (useFresh(choose,old,3),useFresh(throwing,old,0))
+}

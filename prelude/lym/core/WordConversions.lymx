@@ -1,0 +1,7 @@
+package lym.core
+
+public fun widenUInt16(value: UInt16): Int32 = int32FromIntWrapping(Int.NonNeg(uint16ToNat(value)))
+public fun widenInt32(value: Int32): Int64 = int64FromIntWrapping(int32ToInt(value))
+
+public fun narrowInt64Wrapping(value: Int64): Int32 = int32FromIntWrapping(int64ToInt(value))
+public fun narrowInt32ToUInt16Wrapping(value: Int32): UInt16 = uint16FromIntWrapping(int32ToInt(value))

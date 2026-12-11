@@ -1,0 +1,136 @@
+package lym.program.places
+
+import lym.program.computation.RawProjection
+import lym.program.computation.ProjectionPath
+import lym.program.computation.PlaceAddress
+import lym.program.computation.resolvePlace
+
+import lym.collections.array.Array
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.Not
+import lym.program.heap.ObjectArrayBody
+import lym.program.heap.objectArrayBody
+import lym.program.heap.arrayBodySlotLens
+import lym.program.heap.arrayBodySlotsSeparate
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.objectFieldKey
+import lym.program.heap.ObjectDescription
+import lym.program.heap.indexedArrayDescription
+import lym.program.heap.indexedArrayAccess
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.StoreLens
+import lym.program.heap.composeStoreLens
+import lym.program.heap.objectBody
+import lym.program.heap.registeredObjectFieldLens
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.registeredFieldsOfSeparatedLayout
+import lym.program.heap.storeComposedPartsPreserve
+import lym.program.heap.storeIdentityLens
+import lym.program.heap.storeLensPreserves
+
+universe h,u,v
+
+public inductive class Projection<Whole: Type h,Part: Type h>: Type (h + 1) {
+    case whole<T: Type h>: Projection<T,T>
+    private case member<W: Type h,P: Type h>(owner: String,field: String,
+        read: W -> P,write: W -> P -> W,ghost law: (obj: W) -> (v: P) -> read(write(obj,v)) == v): Projection<W,P>
+    case indexed<Root: Type h,Backing: Type h,Element: Type h,length: Size>(
+        parent: Projection<Root,Backing>,ghost operations: ObjectArrayBody<Backing,Element,length>,index: Index<length>): Projection<Root,Element>
+    case arrayRoot<Backing: Type h,Element: Type h,length: Size>(ghost access: ObjectArrayBody<Backing,Element,length>):
+        Projection<ObjectValue<ObjectDescription.indexed.{h,h}<Backing,Element,length>(access)>,Backing>
+}
+
+private ghost fun <actual: ObjectDescription.{h,h}> bodyLens(): StoreLens<ObjectValue<actual>,objectBody(actual)> #transparent =
+    StoreLens<ObjectValue<actual>,objectBody(actual)>({ obj -> obj.body },{ _,body -> ObjectValue<actual>(body) },{ _,value -> eqRefl(value) })
+
+// The only constructor of a field path obtains its name and operations from the same registration.
+public ghost fun <actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h}> fieldProjection(selected: RegisteredObjectField<actual,view>,
+    key: ObjectFieldKey, named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)):
+    Projection<ObjectValue<actual>,objectBody(view)> #transparent = {
+    val lens = composeStoreLens(bodyLens<actual>(),registeredObjectFieldLens(selected))
+    return Projection.member<ObjectValue<actual>,objectBody(view)>(key.owner,key.field,lens.read,lens.write,lens.readWritten)
+}
+
+public fun <Root: Type h,Element: Type h,length: Size> Projection<Root,Array<Element,length>>.slot(index: Index<length>):
+    Projection<Root,Element> #transparent =
+    Projection.indexed<Root,Array<Element,length>,Element,length>(this,objectArrayBody<Element,length>(),index)
+
+public ghost fun <Element: Type h,length: Size> indexLens(i: Index<length>): StoreLens<Array<Element,length>,Element> #transparent =
+    arrayBodySlotLens(objectArrayBody<Element,length>(),i)
+
+public ghost fun <Element: Type u,length: Size> indexedArrayRoot():
+    Projection.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Array.{u}<Element,length>> #transparent =
+    Projection.arrayRoot.{max(u,v)}<Array.{u}<Element,length>,Element,length>(indexedArrayAccess.{u,v}<Element,length>())
+
+public ghost fun <Element: Type u,length: Size> indexedProjection(i: Index<length>):
+    Projection.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Element> #transparent =
+    Projection.indexed.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,
+        Array.{u}<Element,length>,Element,length>(indexedArrayRoot.{u,v}<Element,length>(),indexedArrayAccess.{u,v}<Element,length>(),i)
+
+public ghost fun <Whole: Type h,Part: Type h> projectionLens(path: Projection<Whole,Part>): StoreLens<Whole,Part> #transparent = when (path) {
+    case Projection.whole(T) => storeIdentityLens<T>()
+    case Projection.member(W,P,owner,field,read,write,law) => StoreLens<W,P>(read,write,law)
+    case Projection.indexed(R,B,A,n,parent,operations,i) => composeStoreLens(projectionLens(parent),arrayBodySlotLens(operations,i))
+    case Projection.arrayRoot(Backing,Element,length,access) => bodyLens<ObjectDescription.indexed.{h,h}<Backing,Element,length>(access)>()
+}
+
+public theorem registeredFieldPathsSeparate<actual: ObjectDescription.{h,h},readView: ObjectDescription.{h,h},writeView: ObjectDescription.{h,h}>(
+    layout: SeparatedObjectFieldLayout<actual>,
+    reader: RegisteredObjectField<actual,readView>,readKey: ObjectFieldKey,readNamed: objectFieldKey(readView) == Option.some<ObjectFieldKey>(readKey),
+    writer: RegisteredObjectField<actual,writeView>,writeKey: ObjectFieldKey,writeNamed: objectFieldKey(writeView) == Option.some<ObjectFieldKey>(writeKey),
+    different: Not<reader.index == writer.index>):
+    storeLensPreserves(projectionLens(fieldProjection(reader,readKey,readNamed)),projectionLens(fieldProjection(writer,writeKey,writeNamed))) by proof {
+    @exact(storeComposedPartsPreserve(bodyLens<actual>(),registeredObjectFieldLens(reader),registeredObjectFieldLens(writer),
+        registeredFieldsOfSeparatedLayout(layout,reader,writer,different)))
+}
+
+public theorem separateSlots<Element: Type h,length: Size>(i: Index<length>,j: Index<length>,
+    different: Not<i.value.toNat == j.value.toNat>):
+    storeLensPreserves(indexLens<Element,length>(j),indexLens<Element,length>(i)) by proof {
+    @exact(arrayBodySlotsSeparate(objectArrayBody<Element,length>(),i,j,different))
+}
+
+public theorem indexedObjectSlotReadsWritten<Element: Type u,length: Size>(
+    body: ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,i: Index<length>,value: Element):
+    Eq.{max(u,v) + 1}<Element,projectionLens(indexedProjection.{u,v}<Element,length>(i)).read(
+        projectionLens(indexedProjection.{u,v}<Element,length>(i)).write(body,value)),value> by proof {
+    @exact(projectionLens(indexedProjection.{u,v}<Element,length>(i)).readWritten(body,value))
+}
+
+public theorem separateIndexedObjectSlots<Element: Type u,length: Size>(i: Index<length>,j: Index<length>,
+    different: Not<i.value.toNat == j.value.toNat>):
+    storeLensPreserves(projectionLens(indexedProjection.{u,v}<Element,length>(j)),
+        projectionLens(indexedProjection.{u,v}<Element,length>(i))) by proof {
+    @exact({
+        val access = indexedArrayAccess.{u,v}<Element,length>()
+        storeComposedPartsPreserve(bodyLens<indexedArrayDescription.{u,v}<Element,length>()>(),
+            arrayBodySlotLens(access,j),arrayBodySlotLens(access,i),arrayBodySlotsSeparate(access,i,j,different))
+    })
+}
+
+public fun <W: Type h,P: Type h> projectionPath(path: Projection<W,P>): ProjectionPath #transparent = when (path) {
+    case Projection.whole(T) => ProjectionPath.whole
+    case Projection.member(T,X,owner,field,read,write,law) => ProjectionPath.field(owner,field)
+    case Projection.indexed(T,B,A,n,parent,_,index) => ProjectionPath.slot(projectionPath(parent),index.value.toNat)
+    case Projection.arrayRoot(_,_,_,_) => ProjectionPath.whole
+}
+
+public ghost fun <W: Type h,P: Type h> rawProjection(path: Projection<W,P>): RawProjection<W,P> #transparent = {
+    val lens = projectionLens(path)
+    return RawProjection<W,P>(projectionPath(path),lens.read,lens.write)
+}
+
+public ghost fun <Element: Type u,length: Size> rawIndexedProjection(i: Index<length>):
+    RawProjection.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Element> #transparent =
+    rawProjection(indexedProjection.{u,v}<Element,length>(i))
+
+public fun <S: Type,W: Type h,P: Type h> placeAddress(id: Nat,path: Projection<W,P>): PlaceAddress<S> #transparent =
+    resolvePlace<S>(id,projectionPath(path))
+
+public theorem indexedObjectSlotAddress<S: Type,Element: Type u,length: Size>(id: Nat,i: Index<length>):
+    placeAddress.{max(u,v)}<S,ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Element>(
+        id,indexedProjection.{u,v}<Element,length>(i)) ==
+        PlaceAddress.slot<S>(PlaceAddress.whole<S>(id),i.value.toNat) by proof {
+    @exact(refl)
+}

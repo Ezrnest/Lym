@@ -1,0 +1,180 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.Exit
+import lym.program.identity.*
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElim
+import lym.logic.wellfounded.AccessibilityTree
+
+universe h,w
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w> atomicUnique(m: Machine<S,K,spec,E,St>): Prop #transparent =
+    (T: Type h) -> (op: HeapOp<S,T>) -> (before: St) -> (x: T) -> (g: St) -> (first: m.atomic(T,op,before,x,g)) ->
+    (y: T) -> (k: St) -> (second: m.atomic(T,op,before,y,k)) -> And<x == y,g == k>
+
+// Characterize the successor by inspecting the control already in the cursor.
+// For a primitive or a call, permit any actual witness for that same instruction.
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,X: Type h>
+    activeTarget(p: Program<S,E,X>): (k: Stack<S,E,A,X>) -> (s: St) -> (end: Cursor<S,E,St,A>) -> Prop #transparent = when (p) {
+        case Program.done(T,v) => { k,s,end -> end == Cursor.yielded<S,E,St,A,T>(Exit.ok<E,T>(v),k,s) }
+        case Program.raise(T,e) => { k,s,end -> end == Cursor.yielded<S,E,St,A,T>(Exit.failed<E,T>(e),k,s) }
+        case Program.bind(T,Y,first,next) => { k,s,end -> end == Cursor.active<S,E,St,A,T>(first,Stack.bind<S,E,A,T,Y>(next,k),s) }
+        case Program.handle(T,first,handler) => { k,s,end -> end == Cursor.active<S,E,St,A,T>(first,Stack.handle<S,E,A,T>(handler,k),s) }
+        case Program.perform(T,Y,op,next) => { k,s,end -> (v: T) -> (t: St) -> m.atomic(T,op,s,v,t) ->
+            end == Cursor.active<S,E,St,A,Y>(next(v),k,t) }
+        case Program.invoke(T,B,f,arg) => { k,s,end -> (valid: ValidFn<S,K,spec,m.registry(s),T,B,f>) ->
+            end == Cursor.active<S,E,St,A,B(arg)>(resolveBody<S,K,spec,{ Y: Type h -> Program<S,E,Y> },T,B>(
+                m.registry(s),f,m.bodies,valid,arg),k,s) }
+    }
+
+private ghost fun <S: Type,E: Type,St: Type w,A: Type h,X: Type h> returnedTarget(stack: Stack<S,E,A,X>):
+    (exit: Exit<E,X>) -> (s: St) -> (end: Cursor<S,E,St,A>) -> Prop #transparent = when (stack) {
+        case Stack.empty => { _,_,_ -> False }
+        case Stack.bind(T,Y,next,rest) => { exit,s,end -> when (exit) {
+            case Exit.ok(v) => Eq<Cursor<S,E,St,A>,end,Cursor.active<S,E,St,A,Y>(next(v),rest,s)>
+            case Exit.failed(e) => Eq<Cursor<S,E,St,A>,end,Cursor.yielded<S,E,St,A,Y>(Exit.failed<E,Y>(e),rest,s)>
+        } }
+        case Stack.handle(T,handler,rest) => { exit,s,end -> when (exit) {
+            case Exit.ok(v) => Eq<Cursor<S,E,St,A>,end,Cursor.yielded<S,E,St,A,T>(Exit.ok<E,T>(v),rest,s)>
+            case Exit.failed(e) => Eq<Cursor<S,E,St,A>,end,Cursor.active<S,E,St,A,T>(handler(e),rest,s)>
+        } }
+    }
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
+    target(before: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>): Prop #transparent = when (before) {
+        case Cursor.active(T,p,k,s) => activeTarget<S,K,spec,E,St,m,A,T>(p)(k,s,end)
+        case Cursor.yielded(T,x,k,s) => returnedTarget<S,E,St,A,T>(k)(x,s,end)
+    }
+
+private theorem sameContinuation<S: Type,E: Type,St: Type w,A: Type h,T: Type h,X: Type h>(next: T -> Program<S,E,X>,
+    stack: Stack<S,E,A,X>, x: T,s: St,y: T,t: St,both: And<x == y,s == t>):
+    Cursor.active<S,E,St,A,X>(next(x),stack,s) == Cursor.active<S,E,St,A,X>(next(y),stack,t) by proof {
+    @rewrite(both.left)
+    @rewrite(both.right)
+    @exact(refl)
+}
+
+private theorem actualTarget<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,before: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>>(unique: atomicUnique(m),
+    step: Step<S,K,spec,E,St,m,A,before,end>): target<S,K,spec,E,St,m,A>(before,end) by proof {
+    when (step) {
+        case Step.done(_,_,_,_) => @exact(refl)
+        case Step.raise(_,_,_,_) => @exact(refl)
+        case Step.bind(_,_,_,_,_,_) => @exact(refl)
+        case Step.handle(_,_,_,_,_) => @exact(refl)
+        case Step.invoke(_,_,_,_,_,_,_) => { @intro(valid) @exact(refl) }
+        case Step.perform(T,Y,op,next,k,s,x,g,atomic) => {
+            @intro(y) @intro(t) @intro(second)
+            @exact(sameContinuation<S,E,St,A,T,Y>(next,k,x,g,y,t,unique(T,op,s,x,g,atomic)(y,t,second)))
+        }
+        case Step.resume(_,_,_,_,_,_) => @exact(refl)
+        case Step.unwind(_,_,_,_,_,_) => @exact(refl)
+        case Step.pass(_,_,_,_,_) => @exact(refl)
+        case Step.catchError(_,_,_,_,_) => @exact(refl)
+    }
+}
+
+public theorem stepUnique<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,before: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>>(unique: atomicUnique(m),
+    first: Step<S,K,spec,E,St,m,A,before,end>): (other: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,before,other> -> other == end by proof {
+    when (first) {
+        case Step.done(_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.raise(_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.bind(_,_,_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.handle(_,_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.perform(T,Y,op,next,k,s,x,g,proof) => {
+            @intro(other) @intro(second) @exact(actualTarget(unique,second)(x,g,proof))
+        }
+        case Step.invoke(T,B,f,x,k,s,valid) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)(valid)) }
+        case Step.resume(_,_,_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.unwind(_,_,_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.pass(_,_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+        case Step.catchError(_,_,_,_,_) => { @intro(other) @intro(second) @exact(actualTarget(unique,second)) }
+    }
+}
+
+public type StepTree(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    c: Cursor<S,E,St,A>) = AccessibilityTree<Cursor<S,E,St,A>,
+        { next: Cursor<S,E,St,A>, current: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,current,next> },c>
+
+public type Terminates(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    c: Cursor<S,E,St,A>) = Exists<StepTree<S,K,spec,E,St,m,A,c>,{ _: StepTree<S,K,spec,E,St,m,A,c> -> True }>
+
+private theorem atFinal<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    unique: atomicUnique(m),outcome: Exit<E,A>,state: St): Terminates<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(outcome,state)> by proof {
+    @exact(Exists<StepTree<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(outcome,state)>,
+        { _: StepTree<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(outcome,state)> -> True }>(
+        AccessibilityTree.step<Cursor<S,E,St,A>,{ next: Cursor<S,E,St,A>,current: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,current,next> },
+            finalCursor<S,E,St,A>(outcome,state)>({ next,edge ->
+                falseElim<StepTree<S,K,spec,E,St,m,A,next>>(actualTarget(unique,edge)) }),True.intro))
+}
+
+private theorem beforeStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    start: Cursor<S,E,St,A>,mid: Cursor<S,E,St,A>>(unique: atomicUnique(m),head: Step<S,K,spec,E,St,m,A,start,mid>,
+    access: Terminates<S,K,spec,E,St,m,A,mid>): Terminates<S,K,spec,E,St,m,A,start> by proof {
+    @destruct(access,Exists(tree,_))
+    @exact(Exists<StepTree<S,K,spec,E,St,m,A,start>,{ _: StepTree<S,K,spec,E,St,m,A,start> -> True }>(
+        AccessibilityTree.step<Cursor<S,E,St,A>,{ next: Cursor<S,E,St,A>,current: Cursor<S,E,St,A> -> Step<S,K,spec,E,St,m,A,current,next> },start>(
+            { next,edge -> transport({ q: Cursor<S,E,St,A> -> StepTree<S,K,spec,E,St,m,A,q> },mid,next,
+                eqSym(next,mid,stepUnique(unique,head)(next,edge)),tree) }),True.intro))
+}
+
+private theorem beforePrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    start: Cursor<S,E,St,A>,len: Nat,end: Cursor<S,E,St,A>>(unique: atomicUnique(m),steps: Prefix<S,K,spec,E,St,m,A,start,len,end>):
+    Terminates<S,K,spec,E,St,m,A,end> -> Terminates<S,K,spec,E,St,m,A,start> by proof {
+    @induct(steps) {
+        case Prefix.empty(c) => { @intro(access) @exact(access) }
+        case Prefix.advance(first,mid,last,n,head,tail) with ih => { @intro(access) @exact(beforeStep(unique,head,ih(access))) }
+    }
+}
+
+// Accessibility quantifies over every actual successor, including every alternative
+// choice of location/registry evidence. No progress or uniqueness axiom is used.
+public theorem completedTerminates<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    unique: atomicUnique(m),run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>): Terminates<S,K,spec,E,St,m,A,start(p,before)> by proof {
+    @have(reached, Reaches<S,K,spec,E,St,m,A,start(p,before),finalCursor<S,E,St,A>(outcome,after)>) { @exact(completedPrefix(run)) }
+    @destruct(reached, Exists(len,path))
+    @exact(beforePrefix(unique,path,atFinal<S,K,spec,E,St,m,A>(unique,outcome,after)))
+}
+
+public theorem heapAtomicUnique<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type>(reg: Registry<S,K,spec>,
+    code: Bodies<K,spec,{ T: Type h -> Program<S,E,T> }>): atomicUnique(heapMachine<S,K,spec,E>(reg,code)) by proof {
+    @intro(T) @intro(op) @intro(s) @intro(x) @intro(g) @intro(first) @intro(y) @intro(k) @intro(second)
+    @exact(heapStepUnique(first)(y,k,second))
+}
+
+// A successor supplied at every position gives a constructive counterexample to
+// accessibility. This direction needs no determinism assumption.
+private theorem noTreeAlong<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,I: Type,c: Cursor<S,E,St,A>>(at: I -> Cursor<S,E,St,A>,next: I -> I,
+    advances: (i: I) -> Step<S,K,spec,E,St,m,A,at(i),at(next(i))>,tree: StepTree<S,K,spec,E,St,m,A,c>):
+    (i: I) -> c == at(i) -> False by proof {
+    @induct(tree) {
+        case AccessibilityTree.step(current,below) with ih => {
+            @intro(i) @intro(same)
+            @have(edge, Step<S,K,spec,E,St,m,A,current,at(next(i))>) { @rewrite(same) @exact(advances(i)) }
+            @exact(ih(at(next(i)),edge,next(i),eqRefl(at(next(i)))))
+        }
+    }
+}
+
+public theorem persistentStepsDoNotTerminate<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,I: Type>(at: I -> Cursor<S,E,St,A>,next: I -> I,
+    advances: (i: I) -> Step<S,K,spec,E,St,m,A,at(i),at(next(i))>,i: I,
+    claimed: Terminates<S,K,spec,E,St,m,A,at(i)>): False by proof {
+    @destruct(claimed,Exists(tree,_))
+    @exact(noTreeAlong<S,K,spec,E,St,m,A,I,at(i)>(at,next,advances,tree)(i,eqRefl(at(i))))
+}
+
+public theorem noStepFromFinal<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,outcome: Exit<E,A>,state: St,next: Cursor<S,E,St,A>>(unique: atomicUnique(m),
+    impossible: Step<S,K,spec,E,St,m,A,finalCursor<S,E,St,A>(outcome,state),next>): False by proof {
+    @exact(actualTarget(unique,impossible))
+}

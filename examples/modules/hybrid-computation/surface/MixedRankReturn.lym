@@ -1,0 +1,29 @@
+package mixedrank
+import lym.core.*
+
+public inductive class Box<n: Nat>(value: Nat): Type 1
+public type Read = fun(n: Nat): Box<n> #nothrow #ensures { result.value == n }
+public type Plain = fun(n: Nat): Box<n> #nothrow
+public type Observe = fun(b: Box<3>): Nat #nothrow #ensures { result == b.value }
+
+public fun make(): Read #nothrow = { n -> Box<n>(n) }
+public fun observe(): Observe #nothrow = { b -> b.value }
+public fun forget(f: Read): Plain #total = f
+
+public fun use(f: Read, n: Nat): Nat #nothrow {
+    val r = f(n)
+    check { r.value == n } by proof { @assumption() }
+    return r.value
+}
+
+public fun checked(n: Nat): Nat #nothrow {
+    val f = make()
+    return use(f,n)
+}
+
+public fun run(): Pair<Nat,Nat> #nothrow {
+    val f = make()
+    val raw = forget(f)
+    val observed = observe()
+    return (checked(11),observed(raw(3)))
+}

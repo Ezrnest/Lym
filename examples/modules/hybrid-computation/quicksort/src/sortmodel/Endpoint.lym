@@ -1,0 +1,14 @@
+package sortmodel
+
+import lym.core.*
+import lym.math.nat.order.*
+import lym.logic.falseElim
+
+public inductive class FinalSlot<n: Size,lo: Nat,hi: Nat>(offset: Nat,lower: natLe(lo,offset),
+    bound: natLe(Nat.Succ(offset),n.toNat),atEnd: Nat.Succ(offset) == hi): Type
+
+public fun lastOfInterval(n: Size,lo: Nat,hi: Nat,nonempty: natLe(Nat.Succ(lo),hi),bounded: natLe(hi,n.toNat)):
+    FinalSlot<n,lo,hi> #pure #terminating #nothrow = when (hi) {
+    case Zero => falseElim<FinalSlot<n,lo,Nat.Zero>>(nonempty)
+    case Succ(last) => FinalSlot<n,lo,Nat.Succ(last)>(last,nonempty,bounded,Eq.refl<Nat>(Nat.Succ(last)))
+}

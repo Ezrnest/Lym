@@ -1,0 +1,12 @@
+package lym.logic
+
+universe u
+
+public theorem proofIrrelevance<P: Prop>(first: P, second: P): first == second by proof {
+    @exact(refl)
+}
+
+public theorem proofArgumentIrrelevance<P: Prop, A: Type u>(f: P -> A, first: P, second: P):
+    f(first) == f(second) by proof {
+    @exact(refl)
+}

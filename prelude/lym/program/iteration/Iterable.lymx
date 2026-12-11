@@ -1,0 +1,43 @@
+package lym.program.iteration
+
+import lym.core.eqRefl
+
+universe u, v, w, z
+
+public interface Iterable<S: Type z, A: Type u, C: Type w> {
+    public fun iterator(source: S): Iterator.{u, w}<A, C>
+}
+
+public interface FiniteFor<S: Type z, A: Type u, C: Type w, ops: Iterable.{u, w, z}<S, A, C>> {
+    public fun at(source: S, iterator: Iterator.{u, w}<A, C>, selected: ops.iterator(source) == iterator):
+        Finite.{u, w}<A, C, iterator, iterator.initial>
+}
+
+public fun <S: Type z, A: Type u, C: Type w> finiteTraversal(source: S,
+    context ops: Iterable.{u, w, z}<S, A, C>, context ghost finite: FiniteFor.{u, w, z}<S, A, C, ops>
+): Traversal.{u, w}<A, C> = {
+    val it = ops.iterator(source)
+    Traversal.{u, w}<A, C>(it, finite.at(source, it, eqRefl(it)))
+}
+
+public interface SpecFor<S: Type z, A: Type u, C: Type w, ops: Iterable.{u, w, z}<S, A, C>> {
+    public fun spec(source: S): TraversalSpec.{u, v}<A>
+    public fun laws(source: S, it: Iterator.{u, w}<A, C>, selected: ops.iterator(source) == it):
+        StepLaws.{u, v, w}<A, spec(source), C, it, it.initial>
+}
+
+public fun <S: Type z, A: Type u, C: Type w> iteratorWithLaws(source: S,
+    context ops: Iterable.{u, w, z}<S, A, C>, context facts: SpecFor.{u, v, w, z}<S, A, C, ops>
+): IteratorWithLaws.{u, v, w}<A, facts.spec(source), C> = {
+    val it = ops.iterator(source)
+    IteratorWithLaws.{u, v, w}<A, facts.spec(source), C>(it, facts.laws(source, it, eqRefl(it)))
+}
+
+public fun <S: Type z, A: Type u, C: Type w> traversalWithLaws(source: S,
+    context ops: Iterable.{u, w, z}<S, A, C>, context ghost finite: FiniteFor.{u, w, z}<S, A, C, ops>,
+    context facts: SpecFor.{u, v, w, z}<S, A, C, ops>
+): TraversalWithLaws.{u, v, w}<A, facts.spec(source), C> = {
+    val it = ops.iterator(source)
+    val chosen = eqRefl(it)
+    TraversalWithLaws.{u, v, w}<A, facts.spec(source), C>(it, facts.laws(source, it, chosen), finite.at(source, it, chosen))
+}

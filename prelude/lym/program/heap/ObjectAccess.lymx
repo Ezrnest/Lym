@@ -1,0 +1,281 @@
+package lym.program.heap
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.Exists
+
+universe u, v
+
+internal fun <Whole: Type v> objectMemberLookupKey(member: ObjectMemberProjection.{v}<Whole>): Option<ObjectFieldKey> #transparent =
+    member.key
+
+internal ghost fun objectFieldRegistryLookup(actual: ObjectDescription.{u, v}, candidate: Option<ObjectFieldKey>):
+    ObjectRegistryLookup<ObjectMemberProjection.{v}<objectBody(actual)>, objectMemberProjections(actual),
+        objectMemberLookupKey.{v}<objectBody(actual)>, candidate> #transparent = when (candidate) {
+    case Option.none => ObjectRegistryLookup.missing<ObjectMemberProjection.{v}<objectBody(actual)>, objectMemberProjections(actual),
+        objectMemberLookupKey.{v}<objectBody(actual)>, Option.none<ObjectFieldKey>>
+    case Option.some(key) => resolveObjectRegistryKey(objectMemberProjections(actual),
+        objectMemberLookupKey.{v}<objectBody(actual)>, key)
+}
+
+public ghost fun resolveObjectFieldIndex(actual: ObjectDescription.{u, v}, view: ObjectDescription.{u, v}):
+    ObjectFieldResolution #transparent = objectRegistryResolution(objectFieldRegistryLookup(actual, objectFieldKey(view)))
+
+// Keep the computation out of dependent store eliminators. The constructor
+// checks that this exact registry resolves the requested view at the index.
+public inductive class ObjectFieldIndexResolved<actual: ObjectDescription.{u, v},
+    view: ObjectDescription.{u, v}, index: Nat,member: ObjectMemberProjection.{v}<objectBody(actual)>>(
+    resolution: resolveObjectFieldIndex(actual,view) == ObjectFieldResolution.found(index),
+    matched: member.key == objectFieldKey(view),
+    present: Exists<ObjectFieldKey,{ key: ObjectFieldKey -> member.key == Option.some<ObjectFieldKey>(key) }>
+): Prop
+
+public theorem resolvedObjectFieldIndexUnique<actual: ObjectDescription.{u, v}, view: ObjectDescription.{u, v},
+    first: Nat, second: Nat,reader: ObjectMemberProjection.{v}<objectBody(actual)>,writer: ObjectMemberProjection.{v}<objectBody(actual)>>(
+    left: ObjectFieldIndexResolved<actual,view,first,reader>,right: ObjectFieldIndexResolved<actual,view,second,writer>): first == second by proof {
+    @exact(objectFieldResolutionUnique(resolveObjectFieldIndex(actual,view),first,second,left.resolution,right.resolution))
+}
+
+public inductive class ObjectBodyPath<Actual: Type u, Viewed: Type u, depth: Nat>: Type (u + 1) {
+    case here<Body: Type u>: ObjectBodyPath<Body, Body, Zero>
+    case own<Parent: Type u, Own: Type u>: ObjectBodyPath<Pair<Parent, Own>, Own, Zero>
+    case smallOwn<Parent: Type, Own: Type>: ObjectBodyPath<Pair.{1, 1}<Parent, Own>, Own, Zero>
+    case parent<Parent: Type u, Own: Type u, Viewed: Type u, depth: Nat>(
+        prior: ObjectBodyPath<Parent, Viewed, depth>): ObjectBodyPath<Pair<Parent, Own>, Viewed, Succ(depth)>
+    case smallParent<Parent: Type, Own: Type, Viewed: Type u, depth: Nat>(
+        prior: ObjectBodyPath<Parent, Viewed, depth>): ObjectBodyPath<Pair.{1, 1}<Parent, Own>, Viewed, Succ(depth)>
+}
+
+public fun <Actual: Type u, Viewed: Type u, depth: Nat> objectBodyPathLens(path: ObjectBodyPath<Actual, Viewed, depth>):
+    StoreLens<Actual, Viewed> #transparent = when (path) {
+    case ObjectBodyPath.here(Body) => storeIdentityLens<Body>()
+    case ObjectBodyPath.own(Parent, Own) => storeSecondLens<Parent, Own>()
+    case ObjectBodyPath.smallOwn(Parent, Own) =>
+        StoreLens.{u, u}<Pair.{1, 1}<Parent, Own>, Own>(
+            { body -> body.second }, { body, own -> (body.first, own) }, { _, own -> eqRefl.{u + 1}<Own>(own) })
+    case ObjectBodyPath.parent(Parent, Own, _, _, prior) =>
+        composeStoreLens(storeFirstLens<Parent, Own>(), objectBodyPathLens(prior))
+    case ObjectBodyPath.smallParent(Parent, Own, _, _, prior) => {
+        val first = StoreLens.{u, u}<Pair.{1, 1}<Parent, Own>, Parent>(
+            { body -> body.first }, { body, parent -> (parent, body.second) }, { _, parent -> eqRefl.{u + 1}<Parent>(parent) })
+        return composeStoreLens(first, objectBodyPathLens(prior))
+    }
+}
+
+public inductive class ObjectViewLocation<
+    world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}, depth: Nat
+>(
+    actual: ObjectDescription.{u, u},
+    at: Location<ObjectDescription.{u, u}, world, number, actual>,
+    path: ObjectBodyPath<objectBody(actual), objectBody(view), depth>
+): Type (u + 1)
+
+// A base-typed reference does not know the depth of its declaring body in the
+// actual allocation. Package that depth with the checked path from the store.
+public inductive class ObjectMemberLocation<
+    world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}
+>: Type (u + 1) {
+    case atPath(depth: Nat, located: ObjectViewLocation<world, number, view, depth>):
+        ObjectMemberLocation<world, number, view>
+    case atProjection(actual: ObjectDescription.{u, u},
+        at: Location<ObjectDescription.{u, u}, world, number, actual>, index: Nat,
+        member: ObjectMemberProjection.{u}<objectBody(actual)>,
+        listed: Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, member>,
+        same: member.Part == objectBody(view)): ObjectMemberLocation<world, number, view>
+}
+
+// A field can only be selected through its registered projection, including
+// when its declaring class is an ancestor of the actual allocation.
+public inductive class ObjectFieldLocation<
+    world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}
+>: Type (u + 1) {
+    case atProjection(actual: ObjectDescription.{u, u},
+        at: Location<ObjectDescription.{u, u}, world, number, actual>, index: Nat,
+        member: ObjectMemberProjection.{u}<objectBody(actual)>,
+        listed: Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, member>,
+        same: member.Part == objectBody(view),
+        resolved: ObjectFieldIndexResolved<actual,view,index,member>): ObjectFieldLocation<world, number, view>
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    objectFieldProjectionIndex(location: ObjectFieldLocation<world, number, view>): Nat #transparent = when (location) {
+    case ObjectFieldLocation.atProjection(_, _, index, _, _, _, _) => index
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    extendObjectFieldLocation(location: ObjectFieldLocation<world, number, view>, added: ObjectDescription.{u, u}):
+    ObjectFieldLocation<List.cons<ObjectDescription.{u, u}>(added, world), number, view> #transparent = when (location) {
+    case ObjectFieldLocation.atProjection(actual, at, index, member, listed, same, resolved) =>
+        ObjectFieldLocation.atProjection<List.cons<ObjectDescription.{u, u}>(added, world), number, view>(
+            actual, extendLocation(at, added), index, member, listed, same, resolved)
+}
+
+public theorem extendedObjectFieldKeepsIndex<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>, added: ObjectDescription.{u, u}):
+    objectFieldProjectionIndex(extendObjectFieldLocation(location, added)) == objectFieldProjectionIndex(location) by proof {
+    when (location) {
+        case ObjectFieldLocation.atProjection(_, _, _, _, _, _, _) => @exact(refl)
+    }
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}, depth: Nat>
+    readObjectView(location: ObjectViewLocation<world, number, view, depth>,
+        store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>): objectBody(view) #transparent =
+    objectBodyPathLens(location.path).read(
+        storeRead<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, location.actual>(location.at, store))
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}, depth: Nat>
+    modifyObjectView(location: ObjectViewLocation<world, number, view, depth>,
+        store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>, update: objectBody(view) -> objectBody(view)):
+    Store<ObjectDescription.{u, u}, objectBody.{u, u}, world> #transparent = {
+    val whole = storeRead<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, location.actual>(location.at, store)
+    val lens = objectBodyPathLens(location.path)
+    return storeWrite<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, location.actual>(
+        location.at, store, lens.write(whole, update(lens.read(whole))))
+}
+
+internal fun <Whole: Type u, View: Type u> objectMemberLens(member: ObjectMemberProjection.{u}<Whole>,
+    same: member.Part == View): StoreLens<Whole, View> #transparent =
+    transport({ Part: Type u -> StoreLens<Whole, Part> }, member.Part, View, same, member.lens)
+
+// A projection's registration and its read/write behavior belong to the
+// same actual allocation descriptor.
+public inductive class RegisteredObjectField<actual: ObjectDescription.{u, u}, view: ObjectDescription.{u, u}>(
+    index: Nat, projection: ObjectMemberProjection.{u}<objectBody(actual)>,
+    registered: Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, projection>,
+    same: projection.Part == objectBody(view),
+    resolved: ObjectFieldIndexResolved<actual,view,index,projection>
+): Type (u + 1)
+
+public inductive class ObjectFieldCandidate<actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}>(
+    index: Nat,
+    selected: Located<ObjectMemberProjection.{u}<objectBody(actual)>,objectMemberProjections(actual),index>,
+    resolved: ObjectFieldIndexResolved<actual,view,index,selected.first>
+): Type (u + 1)
+
+private ghost fun <actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}> candidateAt(
+    choice: ObjectRegistryLookup<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual),
+        objectMemberLookupKey.{u}<objectBody(actual)>, objectFieldKey(view)>):
+    resolveObjectFieldIndex(actual,view) == objectRegistryResolution(choice) -> Option<ObjectFieldCandidate<actual,view>> #transparent =
+    when (choice) {
+        case ObjectRegistryLookup.found(key,requested,index,selected,matched) => { same ->
+            val named = eqTrans(selected.first.key,objectFieldKey(view),Option.some<ObjectFieldKey>(key),matched,requested)
+            val present = Exists<ObjectFieldKey,{ name: ObjectFieldKey -> selected.first.key == Option.some<ObjectFieldKey>(name) }>(key,named)
+            val resolved = ObjectFieldIndexResolved<actual,view,index,selected.first>(same,matched,present)
+            Option.some<ObjectFieldCandidate<actual,view>>(ObjectFieldCandidate<actual,view>(index,selected,resolved))
+        }
+        case _ => { _ -> Option.none<ObjectFieldCandidate<actual,view>> }
+    }
+
+public ghost fun selectObjectField(actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}):
+    Option<ObjectFieldCandidate<actual,view>> #transparent = {
+    val choice = objectFieldRegistryLookup(actual,objectFieldKey(view))
+    return candidateAt<actual,view>(choice)(eqRefl(objectRegistryResolution(choice)))
+}
+
+public ghost fun <actual: ObjectDescription.{u,u},view: ObjectDescription.{u,u}> certifyObjectField(
+    candidate: ObjectFieldCandidate<actual,view>,same: candidate.selected.first.Part == objectBody(view)):
+    RegisteredObjectField<actual,view> #transparent =
+    RegisteredObjectField<actual,view>(candidate.index,candidate.selected.first,candidate.selected.second,same,candidate.resolved)
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}, view: ObjectDescription.{u, u}>
+    registeredObjectFieldAt(at: Location<ObjectDescription.{u, u}, world, number, actual>, field: RegisteredObjectField<actual, view>):
+    ObjectFieldLocation<world, number, view> #transparent =
+    ObjectFieldLocation.atProjection<world, number, view>(actual, at, field.index, field.projection, field.registered, field.same, field.resolved)
+
+public fun <actual: ObjectDescription.{u, u}, view: ObjectDescription.{u, u}>
+    registeredObjectFieldLens(field: RegisteredObjectField<actual, view>): StoreLens<objectBody(actual), objectBody(view)> #transparent =
+    objectMemberLens<objectBody(actual), objectBody(view)>(field.projection, field.same)
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    readObjectField(location: ObjectFieldLocation<world, number, view>,
+        store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>): objectBody(view) #transparent = when (location) {
+    case ObjectFieldLocation.atProjection(actual, at, _, member, _, same, _) =>
+        objectMemberLens<objectBody(actual), objectBody(view)>(member, same).read(
+            storeRead<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(at, store))
+}
+
+// Specifications select an explicit heap version. This projection is the
+// same one used by a field request, and requires a location in that world.
+public ghost fun <scope: Nat, number: Nat, view: ObjectDescription.{u, u}> objectFieldAt(
+    state: StoreState<ObjectDescription.{u, u}, objectBody.{u, u}, scope>,
+    location: ObjectFieldLocation<state.world, number, view>
+): objectBody(view) #transparent = readObjectField(location, state.contents)
+
+public ghost fun <scope: Nat, view: ObjectDescription.{u, u}> objectFieldLocationAt(
+    state: StoreState<ObjectDescription.{u, u}, objectBody.{u, u}, scope>,
+    ref: StoreReference.{u + 1, u}<ObjectDescription.{u, u}, scope, view>
+): Type (u + 1) #transparent = ObjectFieldLocation<state.world, allocationNumber(ref), view>
+
+public ghost fun <scope: Nat, view: ObjectDescription.{u, u}> objectFieldReadAt(
+    state: StoreState<ObjectDescription.{u, u}, objectBody.{u, u}, scope>,
+    ref: StoreReference.{u + 1, u}<ObjectDescription.{u, u}, scope, view>,
+    at: objectFieldLocationAt(state, ref)
+): objectBody(view) #transparent = objectFieldAt.{u}<scope, allocationNumber(ref), view>(state, at)
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    writeObjectField(location: ObjectFieldLocation<world, number, view>,
+        store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>, value: objectBody(view)):
+    Store<ObjectDescription.{u, u}, objectBody.{u, u}, world> #transparent = when (location) {
+    case ObjectFieldLocation.atProjection(actual, at, _, member, _, same, _) => {
+        val lens = objectMemberLens<objectBody(actual), objectBody(view)>(member, same)
+        val whole = storeRead<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(at, store)
+        return storeWrite<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(
+            at, store, lens.write(whole, value))
+    }
+}
+
+private theorem readWrittenObjectProjection<world: List<ObjectDescription.{u, u}>, number: Nat,
+    actual: ObjectDescription.{u, u}, Part: Type u>(at: Location<ObjectDescription.{u, u}, world, number, actual>,
+    store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>,
+    lens: StoreLens<objectBody(actual), Part>, value: Part):
+    lens.read(storeRead(at, storeWrite(at, store, lens.write(storeRead(at, store), value)))) == value by proof {
+    @rewrite(readWrittenStore<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(at)(
+        store, lens.write(storeRead(at, store), value)))
+    @exact(lens.readWritten(storeRead(at, store), value))
+}
+
+public theorem readWrittenObjectField<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>,
+    store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>, value: objectBody(view)):
+    readObjectField(location, writeObjectField(location, store, value)) == value by proof {
+    when (location) {
+        case ObjectFieldLocation.atProjection(actual, at, _, member, _, same, _) =>
+            @exact(readWrittenObjectProjection(at, store,
+                objectMemberLens<objectBody(actual), objectBody(view)>(member, same), value))
+    }
+}
+
+public theorem readExtendedObjectField<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>,
+    store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>, added: ObjectDescription.{u, u}, initial: objectBody(added)):
+    readObjectField(extendObjectFieldLocation(location, added),
+        Store.extend<ObjectDescription.{u, u}, objectBody.{u, u}, world>(added, store, initial))
+        == readObjectField(location, store) by proof {
+    when (location) {
+        case ObjectFieldLocation.atProjection(_, _, _, _, _, _, _) => @exact(refl)
+    }
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    readObjectMember(location: ObjectMemberLocation<world, number, view>,
+        store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>): objectBody(view) #transparent = when (location) {
+    case ObjectMemberLocation.atPath(depth, at) => readObjectView.{u}<world, number, view, depth>(at, store)
+    case ObjectMemberLocation.atProjection(actual, at, _, member, _, same) =>
+        objectMemberLens<objectBody(actual), objectBody(view)>(member, same).read(
+            storeRead<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(at, store))
+}
+
+public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
+    modifyObjectMember(location: ObjectMemberLocation<world, number, view>,
+        store: Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>, update: objectBody(view) -> objectBody(view)):
+    Store<ObjectDescription.{u, u}, objectBody.{u, u}, world> #transparent = when (location) {
+    case ObjectMemberLocation.atPath(depth, at) => modifyObjectView.{u}<world, number, view, depth>(at, store, update)
+    case ObjectMemberLocation.atProjection(actual, at, _, member, _, same) => {
+        val lens = objectMemberLens<objectBody(actual), objectBody(view)>(member, same)
+        val whole = storeRead<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(at, store)
+        return storeWrite<ObjectDescription.{u, u}, objectBody.{u, u}, world, number, actual>(
+            at, store, lens.write(whole, update(lens.read(whole))))
+    }
+}

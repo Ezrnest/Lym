@@ -1,0 +1,22 @@
+package lowersample
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+class Generator(var count: Nat, var slot: fun(k: Nat): Word<k> #nothrow, var spare: Nat)
+
+fun generate(g: Generator, n: Nat): Word<n> #nothrow {
+    val old = g.count
+    g.count = Succ(old)
+    when (n) {
+        case Zero => Word.empty
+        case Succ(k) => {
+            val tail = g.slot(k)
+            Word.cons<k>(Succ(k), tail)
+        }
+    }
+}
+
+fun makeGenerator(g: Generator): (fun(k: Nat): Word<k> #nothrow) #nothrow =
+    { n: Nat -> generate(g,n) }

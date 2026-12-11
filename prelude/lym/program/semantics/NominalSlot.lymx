@@ -1,0 +1,18 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+
+universe h
+
+// A source field interpreted at its checked slot type supplies the physical
+// packet and both conversions. A heap observation still requires a real slot.
+public inductive class NominalSlot<V: Type h>(Packet: Type h,key: ObjectFieldKey,number: Nat,
+    encode: V -> Packet,decode: Packet -> V): Type (h + 1)
+
+public ghost fun <S: Type,V: Type h> slotHoldsAt(field: NominalSlot<V>,h: Heap.{h}<S>,id: Nat,value: V): Prop #transparent =
+    nominalFieldHolds(h,id,nominalFieldView<field.Packet>(field.key),field.key,field.encode(value))
+
+public ghost fun <S: Type,V: Type h> slotHolds(field: NominalSlot<V>,h: Heap.{h}<S>,value: V): Prop #transparent =
+    slotHoldsAt(field,h,field.number,value)

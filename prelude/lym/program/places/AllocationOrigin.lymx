@@ -1,0 +1,15 @@
+package lym.program.places
+
+import lym.program.heap.ObjectDescription
+import lym.program.heap.objectBody
+
+universe h
+
+// The descriptor indexes the actual allocation, so an equal body type cannot change its field map.
+public inductive class ObjectValue<actual: ObjectDescription.{h,h}>(body: objectBody(actual)): Type h
+
+// Each nominal row can accompany only the native cell type allocated for its descriptor.
+public inductive class AllocationOrigin<T: Type h>: Type (h + 1) {
+    case plain<T: Type h>: AllocationOrigin<T>
+    case nominal(ghost actual: ObjectDescription.{h,h}): AllocationOrigin<ObjectValue<actual>>
+}

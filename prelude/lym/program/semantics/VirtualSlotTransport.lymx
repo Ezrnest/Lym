@@ -1,0 +1,68 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.Option.isSome
+import lym.logic.Exists
+import lym.program.heap.Location
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectClassView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.identity.Ref
+import lym.program.places.ObjectValue
+
+universe h
+
+private theorem slotDirectoryKept<S: Type,H: Type h,b: Heap.{h}<S>,a: Heap.{h}<S>>(
+    directory: KeepsDescriptions(S,b,a),id: Nat,key: String,choice: Option<ObjectDescription.{h,h}>,reply: H):
+    allocationDescription(b.origins,id) == choice ->
+    (typed: objectClassViewEvidence<H>(slotForDescription(choice,key))) ->
+    recoverObjectClassView<H>(slotForDescription(choice,key))(typed) == Option.some<H>(reply) ->
+    allocationDescription(a.origins,id) == choice by proof {
+    when (choice) {
+        case Option.none => {
+            @intro(origin) @intro(typed) @intro(absent)
+            @have(impossible,false == true) {
+                @exact(congrArg({ v: Option<H> -> v.isSome() },Option.none<H>,Option.some<H>(reply),absent))
+            }
+            when (impossible) {}
+        }
+        case Option.some(description) => {
+            @intro(origin) @intro(typed) @intro(present)
+            @destruct(allocationDescriptionHasLocation(b.origins,id,description,origin),Exists(location,_))
+            @exact({
+                val ref = Ref<S,ObjectValue<description>>(id)
+                val at = RefAt<S,ObjectValue<description>,b.world,ref>(location)
+                eqTrans(allocationDescription(a.origins,id),allocationDescription(b.origins,id),
+                    Option.some<ObjectDescription.{h,h}>(description),directory(ObjectValue<description>,ref,at),origin)
+            })
+        }
+    }
+}
+
+// A successful selection identifies an allocated nominal receiver even if its
+// interface hides the implementation type. Keep its exact activation at the new heap.
+public ghost fun <S: Type,H: Type h> retainedVirtualSlotAt(b: Heap.{h}<S>,a: Heap.{h}<S>,id: Nat,key: String,
+    directory: KeepsDescriptions(S,b,a),saved: VirtualSlotAt<S,H,b,id,key>): VirtualSlotAt<S,H,a,id,key> #transparent = {
+    val old = allocatedVirtualSlot(b.origins,id,key)
+    val fresh = allocatedVirtualSlot(a.origins,id,key)
+    val declared = allocationDescription(b.origins,id)
+    val kept = slotDirectoryKept<S,H,b,a>(directory,id,key,declared,saved.reply)(eqRefl(declared),saved.typed,saved.present)
+    val same = congrArg({ d: Option<ObjectDescription.{h,h}> -> slotForDescription(d,key) },
+        declared,allocationDescription(a.origins,id),eqSym(allocationDescription(a.origins,id),declared,kept))
+    val checked = transport({ row: Option<ObjectClassView.{h}> -> objectClassViewEvidence<H>(row) },old,fresh,same,saved.typed)
+    val holds = { row: Option<ObjectClassView.{h}> -> (ok: objectClassViewEvidence<H>(row)) ->
+        recoverObjectClassView<H>(row)(ok) == Option.some<H>(saved.reply) }
+    val observed = transport(holds,old,fresh,same,{ _: objectClassViewEvidence<H>(old) -> saved.present })
+    VirtualSlotAt<S,H,a,id,key>(saved.reply,checked,observed(checked))
+}
+
+public theorem retainedVirtualSlotReply<S: Type,H: Type h,b: Heap.{h}<S>,a: Heap.{h}<S>>(
+    receiver: Nat,key: String,expected: H,directory: KeepsDescriptions(S,b,a),
+    saved: VirtualSlotReply.{h}<S,H,b,receiver,key,expected>): VirtualSlotReply.{h}<S,H,a,receiver,key,expected> by proof {
+    @destruct(saved,Exists(slot,same))
+    @exact({
+        val kept = retainedVirtualSlotAt.{h}<S,H>(b,a,receiver,key,directory,slot)
+        Exists<VirtualSlotAt.{h}<S,H,a,receiver,key>,{ location: VirtualSlotAt.{h}<S,H,a,receiver,key> -> location.reply == expected }>(kept,same)
+    })
+}

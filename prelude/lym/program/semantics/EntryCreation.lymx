@@ -1,0 +1,88 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.program.computation.*
+import lym.program.heap.Store
+import lym.program.identity.Fn
+import lym.program.linking.*
+
+universe h
+
+// Ordinary reference execution starts with no cells or closure instances.
+public ghost fun <S: Type,E: Type> emptyEntryState(table: List<PublishedCode.{h}<S,E>>): EntryState.{h}<S,E,table> #transparent =
+    LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(
+        Registry<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>([]),
+        Heap.{h}<S>(RefWorld.{0,h}<S>([]),emptyAllocationOrigins.{h}(),Store.empty<Type h,{ T: Type h -> T }>))
+
+public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> recordEntryClosure(
+    state: EntryState.{h}<S,E,table>,key: CodeKey.{h}<S,E,table>,env: tableShape.{h}<S,E>(table,key).Env): EntryState.{h}<S,E,table> #transparent =
+    LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(
+        extendRegistry(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env)),state.heap)
+
+public type EntryReturned(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,value: A,after: EntryState.{h}<S,E,entry.table>) =
+    EntryRuns.{h}<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,Exit.ok.{h}<E,A>(value),after>
+
+public type EntryRaised(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,error: E,after: EntryState.{h}<S,E,entry.table>) =
+    EntryRuns.{h}<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,Exit.failed.{h}<E,A>(error),after>
+
+public type EntryFunction(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,key: CodeKey.{h}<S,E,table>,
+    env: tableShape.{h}<S,E>(table,key).Env) =
+    Fn<S,tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret>
+
+public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> freshEntryValid(
+    state: EntryState.{h}<S,E,table>,key: CodeKey.{h}<S,E,table>,env: tableShape.{h}<S,E>(table,key).Env):
+    ValidFn<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),recordEntryClosure.{h}<S,E,table>(state,key,env).table,
+        tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret,
+        freshFn(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env))> #transparent =
+    registerFn(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env))
+
+public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,B: X -> Type h> keepEntryValid(
+    state: EntryState.{h}<S,E,table>,f: Fn<S,X,B>,valid: ValidFn<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),state.table,X,B,f>,
+    key: CodeKey.{h}<S,E,table>,env: tableShape.{h}<S,E>(table,key).Env):
+    ValidFn<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),recordEntryClosure.{h}<S,E,table>(state,key,env).table,X,B,f> #transparent =
+    weakenFn(state.table,f,valid,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env))
+
+public theorem entryCreateStep<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
+    key: CodeKey.{h}<S,E,table>,slot: Nat,env: tableShape.{h}<S,E>(table,key).Env,state: EntryState.{h}<S,E,table>,
+    resolved: tableSite.{h}<S,E>(table,slot) == Option.some<CodeKey.{h}<S,E,table>>(key)):
+    LiveStep<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),tableSite.{h}<S,E>(table),entryRegistration.{h}<S,E,table>,
+        EntryFunction.{h}<S,E,table,key,env>,HeapOp.create.{h}<S,tableShape.{h}<S,E>(table,key).Env,
+            tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret>(slot,env),
+        state,freshFn(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env)),
+        recordEntryClosure.{h}<S,E,table>(state,key,env)> by proof {
+    @exact(LiveStep.create.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),tableSite.{h}<S,E>(table),entryRegistration.{h}<S,E,table>>(
+        slot,key,env,state,resolved,True.intro))
+}
+
+public theorem issueEntryReturn<S: Type,E: Type,A: Type h>(
+    table: List<PublishedCode.{h}<S,E>>,key: CodeKey.{h}<S,E,table>,slot: Nat,env: tableShape.{h}<S,E>(table,key).Env,
+    finish: EntryFunction.{h}<S,E,table,key,env> -> A,state: EntryState.{h}<S,E,table>,resolved: tableSite.{h}<S,E>(table,slot) == Option.some<CodeKey.{h}<S,E,table>>(key)):
+    EntryReturned.{h}<S,E,A,linkEntry.{h}<S,E,A>(table,Computation.perform.{h}<S,E,EntryFunction.{h}<S,E,table,key,env>,A>(
+        HeapOp.create.{h}<S,tableShape.{h}<S,E>(table,key).Env,tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret>(slot,env),
+        { f: EntryFunction.{h}<S,E,table,key,env> -> Computation.done.{h}<S,E,A>(finish(f)) })),state,
+        finish(freshFn(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env))),recordEntryClosure.{h}<S,E,table>(state,key,env)> by proof {
+    @exact({
+        val m = linkedMachine.{h}<S,E,CodeKey.{h}<S,E,table>>(tableEntry.{h}<S,E>(table),tableSite.{h}<S,E>(table),entryRegistration.{h}<S,E,table>)
+        val row = ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env)
+        val handle = freshFn(state.table,row)
+        val after = recordEntryClosure.{h}<S,E,table>(state,key,env)
+        val op = HeapOp.create.{h}<S,tableShape.{h}<S,E>(table,key).Env,tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret>(slot,env)
+        val step = entryCreateStep.{h}<S,E,table>(key,slot,env,state,resolved)
+        Runs.perform.{h,h + 1}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),E,EntryState.{h}<S,E,table>,m,EntryFunction.{h}<S,E,table,key,env>,A>(
+            op,{ f: EntryFunction.{h}<S,E,table,key,env> -> Computation.done.{h}<S,E,A>(finish(f)) },state,handle,after,Exit.ok.{h}<E,A>(finish(handle)),after,step,
+            Runs.done.{h,h + 1}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),E,EntryState.{h}<S,E,table>,m,A>(finish(handle),after))
+    })
+}
+
+public theorem entryInstallGroup<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,group: ClosureBatch.{h},
+    before: EntryState<S,E,table>,linked: LinkedBatch<CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),group>):
+    LiveStep<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+        Nat,HeapOp.installGroup.{h}<S>(group),before,listSize(before.table.entries),
+        publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tableSite<S,E>(table),group,before,linked)> by proof {
+    @exact(LiveStep.installGroup<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>>(
+        group,before,linked,batchAllowsAll<CodeKey<S,E,table>,tableShape<S,E>(table)>(
+            linkedBatchEntries<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tableSite<S,E>(table),group,before.table,linked))))
+}

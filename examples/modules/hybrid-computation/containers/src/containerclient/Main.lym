@@ -1,0 +1,25 @@
+package containerclient
+
+import lym.core.*
+import lym.collections.array.*
+import containerlib.*
+
+public fun <A: Type> normalize(policy: Canonical<A>, input: A): A #total
+    #ensures { result == policy.canonical(input) } {
+    val first = policy.canonical(input)
+    val next = policy.canonical(first)
+    check { next == policy.canonical(input) } by proof { @exact(policy.stable(input)) }
+    return next
+}
+
+public fun run(): Pair<Nat,Pair<Bool,Bool>> #nothrow {
+    val first: Index<2> = Index(0,True.intro)
+    val second: Index<2> = Index(1,True.intro)
+    val keys = Box<Index<2>>(first)
+    select(keys,second)
+    val observed = get(keys)
+    val flags = Box<Bool>(true)
+    put<Bool>(flags,normalize<Bool>(Clear,true))
+    val cleared = get<Bool>(flags)
+    return (observed.value.toNat,(cleared,normalize<Bool>(Unchanged,true)))
+}

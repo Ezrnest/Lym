@@ -1,0 +1,58 @@
+package receiverregions
+
+import lym.core.*
+import lym.collections.array.*
+
+public class Cell(var visits: Nat,var mark: Nat)
+
+public fun mark(c: Cell,value: Nat): Unit #terminating #nothrow #reads {} #modifies {c} #ensures {c.mark == value} {
+    c.mark = value
+}
+
+public fun markBoth(c: Cell,other: Cell,value: Nat): Unit #terminating #nothrow #reads {} #modifies {other,c} {
+    mark(c,value)
+    mark(other,value)
+}
+
+mutual {
+    public fun walk(c: Cell,other: Cell,n: Nat): Nat #terminating #nothrow #decreases {n}
+        #reads {c} #modifies {other.mark,c} = when (n) {
+        case Zero => {
+            val alias = c
+            alias.visits = 4
+            alias.mark = 1
+            alias.visits
+        }
+        case Succ(k) => relay(c,Nat.Succ(k))
+    }
+    public fun relay(c: Cell,n: Nat): Nat #terminating #nothrow #decreases {n}
+        #reads {c} #modifies {c} = when (n) {
+        case Zero => { c.mark = 1; c.mark }
+        case Succ(k) => walk(c,c,k)
+    }
+}
+
+mutual {
+    public fun count(n: Size,a: MutableArray<Nat,n>,other: MutableArray<Nat,n>,i: Index<n>,rounds: Nat): Nat
+        #terminating #nothrow #decreases {rounds} #reads {a} #modifies {a} = when (rounds) {
+        case Zero => a.getIndexed(i)
+        case Succ(k) => {
+            val alias = a
+            val v = alias.getIndexed(i)
+            alias.setIndexed(i,Nat.Succ(v))
+            count(n,a,other,i,k)
+        }
+    }
+}
+
+public fun main(): List<Nat> #nothrow {
+    val c = Cell(0,0)
+    val d = Cell(8,9)
+    val a = MutableArray<Nat,Size(2)>(fill<Nat>(2,3))
+    val b = MutableArray<Nat,Size(2)>(fill<Nat>(2,6))
+    val i = Index<Size(2)>(Size(0),True.intro)
+    markBoth(c,d,3)
+    val result = walk(c,d,2)
+    val total = count(2,a,b,i,2)
+    return [result,c.mark,d.visits,total,b[0]]
+}

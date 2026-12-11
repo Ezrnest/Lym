@@ -1,0 +1,42 @@
+package validityexample
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.semantics.*
+
+universe h
+private ghost fun <S: Type,T: Type h> notSingleCreation(op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.create(Env,A,B,site,env) => False
+    case _ => True
+}
+private theorem heapCannotCreate<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,r: T,a: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,b,r,a>): notSingleCreation<S,T>(op) by proof {
+    when (step) {
+        case HeapStep.read(X,h,r,p) => @exact(True.intro)
+        case HeapStep.write(X,h,r,p,v) => @exact(True.intro)
+        case HeapStep.inspect(W,P,h,r,path,p) => @exact(True.intro)
+        case HeapStep.update(W,P,h,r,path,p,v) => @exact(True.intro)
+        case HeapStep.readField(_,_,_,_,_) => @exact(True.intro)
+        case HeapStep.writeField(_,_,_,_,_,_) => @exact(True.intro)
+        case HeapStep.selectVirtual(_,_,_,_,_) => @exact(True.intro)
+        case HeapStep.view(To,hp,source,r,sourceName,target,declared,present,ev) => @exact(True.intro)
+        case HeapStep.allocate(X,h,origin,v) => @exact(True.intro)
+    }
+}
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> denyRegistration(row: ClosureEntry<K,spec>,state: LiveState<S,K,spec>): Prop #transparent = False
+private theorem deniedCannotCreate<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,T: Type h,op: HeapOp<S,T>,
+    b: LiveState<S,K,spec>,r: T,a: LiveState<S,K,spec>>(step: LiveStep<S,K,spec,sites,denyRegistration<S,K,spec>,T,op,b,r,a>): notSingleCreation<S,T>(op) by proof {
+    when (step) {
+        case LiveStep.heap(X,request,reg,h,reply,last,actual) => @exact(heapCannotCreate(actual))
+        case LiveStep.installGroup(_,_,_,_) => @exact(True.intro)
+        case LiveStep.create(site,key,env,initial,resolved,valid) => @exact(valid)
+    }
+}
+// A complete row binding may coexist with a registration policy that gives this creation no successor.
+public theorem boundCodeStillNeedsRegistration<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,code: PublishedCode.{h}<S,E>,slot: Nat>(
+    binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env,b: LiveState<S,K,linkedSpec<S,E,K>(image)>,
+    reply: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,a: LiveState<S,K,linkedSpec<S,E,K>(image)>,
+    attempted: LiveStep<S,K,linkedSpec<S,E,K>(image),sites,denyRegistration<S,K,linkedSpec<S,E,K>(image)>,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
+        linkedCreation(slot,binding,env),b,reply,a>): False by proof {
+    @exact(deniedCannotCreate(attempted))
+}

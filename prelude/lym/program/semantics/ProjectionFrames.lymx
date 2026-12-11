@@ -1,0 +1,166 @@
+package lym.program.semantics
+
+import lym.program.computation.HeapOp
+import lym.program.places.AllocationOrigin
+import lym.program.places.projectionLens
+import lym.program.places.Projection
+import lym.program.places.Projection.slot
+import lym.program.heap.ObjectArrayBody
+import lym.program.heap.objectArrayBody
+import lym.program.heap.arrayBodySlotLens
+import lym.program.heap.arrayBodySlotsSeparate
+import lym.program.identity.Ref
+import lym.collections.array.Array
+import lym.collections.array.Array.updatedIndexed
+import lym.collections.array.Index
+import lym.core.*
+import lym.logic.Exists
+import lym.logic.Not
+import lym.program.heap.readAfterSeparateStoreWrite
+import lym.program.heap.readExtendedStore
+import lym.program.heap.separateStoreLocationsWithDifferentNumbers
+import lym.program.heap.StoreLens
+import lym.program.heap.composeStoreLens
+import lym.program.heap.storeComposedPartsPreserve
+import lym.program.heap.storeLensPreserves
+import lym.program.heap.storeRead
+import lym.program.heap.storeWrite
+
+universe h
+
+// A prefix may change the heap's world. Its witness still names the original receiver and field.
+public ghost fun <S: Type,W: Type h,Q: Type h> partHolds(
+    r: Ref<S,W>,reader: Projection<W,Q>,saved: Q,heap: Heap.{h}<S>): Prop #transparent =
+    Exists<RefAt<S,W,heap.world,r>,{ pos: RefAt<S,W,heap.world,r> -> readPart<S,W,Q,heap,r>(reader,pos) == saved }>
+
+public theorem partHoldsAt<S: Type,W: Type h,Q: Type h,r: Ref<S,W>,reader: Projection<W,Q>,saved: Q,heap: Heap.{h}<S>>(
+    pos: RefAt<S,W,heap.world,r>,same: readPart<S,W,Q,heap,r>(reader,pos) == saved): partHolds(r,reader,saved,heap) by proof {
+    @exact(Exists<RefAt<S,W,heap.world,r>,{ at: RefAt<S,W,heap.world,r> -> readPart<S,W,Q,heap,r>(reader,at) == saved }>(pos,same))
+}
+
+public theorem partHoldsRead<S: Type,W: Type h,Q: Type h,r: Ref<S,W>,reader: Projection<W,Q>,saved: Q,heap: Heap.{h}<S>>(
+    known: partHolds(r,reader,saved,heap),pos: RefAt<S,W,heap.world,r>): readPart<S,W,Q,heap,r>(reader,pos) == saved by proof {
+    @destruct(known,Exists(at,same))
+    @exact(eqTrans(readPart<S,W,Q,heap,r>(reader,pos),readPart<S,W,Q,heap,r>(reader,at),saved,
+        congrArg({ loc: RefAt<S,W,heap.world,r> -> readPart<S,W,Q,heap,r>(reader,loc) },pos,at,positionUnique(pos,at)),same))
+}
+
+public theorem readPartAfterAllocation<S: Type,W: Type h,P: Type h,X: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    path: Projection<W,P>,at: RefAt<S,W,b.world,r>,origin: AllocationOrigin<X>,value: X,
+    reached: RefAt<S,W,allocateCellWithOrigin(b,origin,value).world,r>):
+    readPart<S,W,P,allocateCellWithOrigin(b,origin,value),r>(path,reached) == readPart<S,W,P,b,r>(path,at) by proof {
+    @exact({
+        val after = allocateCellWithOrigin(b,origin,value)
+        val kept = keepHeapPosition<S,W,X>(b,r,at)
+        val read = { pos: RefAt<S,W,after.world,r> -> readPart<S,W,P,after,r>(path,pos) }
+        val sameCell: readRef(kept,after.cells) == readRef(at,b.cells) =
+            readExtendedStore<Type h,{ T: Type h -> T },b.world.entries,r.id,W>(at.location,b.cells,X,value)
+        eqTrans(read(reached),read(kept),readPart<S,W,P,b,r>(path,at),
+            congrArg(read,reached,kept,positionUnique(reached,kept)),
+            congrArg(projectionLens(path).read,readRef(kept,after.cells),readRef(at,b.cells),sameCell))
+    })
+}
+
+public theorem readUpdatedPart<S: Type,W: Type h,P: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    path: Projection<W,P>,pos: RefAt<S,W,b.world,r>,v: P):
+    readPart<S,W,P,putPart<S,W,P,b,r>(path,pos,v),r>(path,pos) == v by proof {
+    @rewrite(readAfterWrite(pos,b.cells,projectionLens(path).write(readRef(pos,b.cells),v)))
+    @exact(projectionLens(path).readWritten(readRef(pos,b.cells),v))
+}
+
+// Updating a composed projection updates the parent observation by the child lens.
+public theorem readParentAfterComposedWrite<S: Type,W: Type h,B: Type h,P: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    parent: Projection<W,B>,child: StoreLens<B,P>,at: RefAt<S,W,b.world,r>,value: P):
+    readPart<S,W,B,putCell<S,W,b,r>(at,composeStoreLens(projectionLens(parent),child).write(readRef(at,b.cells),value)),r>(parent,at)
+        == child.write(readPart<S,W,B,b,r>(parent,at),value) by proof {
+    @rewrite(readAfterWrite(at,b.cells,composeStoreLens(projectionLens(parent),child).write(readRef(at,b.cells),value)))
+    @exact(projectionLens(parent).readWritten(readRef(at,b.cells),child.write(readPart<S,W,B,b,r>(parent,at),value)))
+}
+
+public theorem advanceComposedProjection<S: Type,W: Type h,B: Type h,P: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    parent: Projection<W,B>,child: StoreLens<B,P>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    value: P,saved: B,was: readPart<S,W,B,b,r>(parent,rp) == saved):
+    readPart<S,W,B,putCell<S,W,b,r>(wp,composeStoreLens(projectionLens(parent),child).write(readRef(wp,b.cells),value)),r>(parent,rp)
+        == child.write(saved,value) by proof {
+    @rewrite(positionUnique(wp,rp))
+    @exact({
+        val oldData = readPart<S,W,B,b,r>(parent,rp)
+        val after = putCell<S,W,b,r>(rp,composeStoreLens(projectionLens(parent),child).write(readRef(rp,b.cells),value))
+        eqTrans(readPart<S,W,B,after,r>(parent,rp),child.write(oldData,value),child.write(saved,value),
+            readParentAfterComposedWrite<S,W,B,P,b,r>(parent,child,rp,value),
+            congrArg({ data: B -> child.write(data,value) },oldData,saved,was))
+    })
+}
+
+// A saved field value survives a write to another allocation in the same actual heap.
+public theorem keepReadAcrossUpdate<S: Type,W: Type h,P: Type h,V: Type h,Q: Type h,b: Heap.{h}<S>,r: Ref<S,W>,t: Ref<S,V>>(
+    reader: Projection<W,P>,rp: RefAt<S,W,b.world,r>,writer: Projection<V,Q>,wp: RefAt<S,V,b.world,t>,
+    updated: Q,saved: P,was: readPart<S,W,P,b,r>(reader,rp) == saved,apart: Not<r.id == t.id>):
+    readPart<S,W,P,putPart<S,V,Q,b,t>(writer,wp,updated),r>(reader,rp) == saved by proof {
+    @exact({
+        val replacement = projectionLens(writer).write(readRef(wp,b.cells),updated)
+        val same = readAfterSeparateStoreWrite<Type h,{ D: Type h -> D },b.world.entries,r.id,W,t.id,V,rp.location,wp.location>(
+            separateStoreLocationsWithDifferentNumbers(rp.location,wp.location,apart))(b.cells,replacement)
+        eqTrans(readPart<S,W,P,putPart<S,V,Q,b,t>(writer,wp,updated),r>(reader,rp),readPart<S,W,P,b,r>(reader,rp),saved,
+            congrArg(projectionLens(reader).read,readRef(rp,writeRef(wp,b.cells,replacement)),readRef(rp,b.cells),same),was)
+    })
+}
+
+// Same allocation. Separation here is a property of the actual setters and getters.
+public theorem readSeparatePart<S: Type,W: Type h,P: Type h,Q: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    reader: Projection<W,P>,writer: Projection<W,Q>,pos: RefAt<S,W,b.world,r>,v: Q,
+    apart: storeLensPreserves(projectionLens(reader),projectionLens(writer))):
+    readPart<S,W,P,putPart<S,W,Q,b,r>(writer,pos,v),r>(reader,pos) == readPart<S,W,P,b,r>(reader,pos) by proof {
+    @rewrite(readAfterWrite(pos,b.cells,projectionLens(writer).write(readRef(pos,b.cells),v)))
+    @exact(apart(readRef(pos,b.cells),v))
+}
+
+// Preserve an established value through a different projection of the same receiver.
+public theorem keepReadAcrossSeparatedUpdate<S: Type,W: Type h,P: Type h,Q: Type h,b: Heap.{h}<S>,r: Ref<S,W>>(
+    reader: Projection<W,P>,rp: RefAt<S,W,b.world,r>,writer: Projection<W,Q>,wp: RefAt<S,W,b.world,r>,
+    updated: Q,saved: P,was: readPart<S,W,P,b,r>(reader,rp) == saved,
+    apart: storeLensPreserves(projectionLens(reader),projectionLens(writer))):
+    readPart<S,W,P,putPart<S,W,Q,b,r>(writer,wp,updated),r>(reader,rp) == saved by proof {
+    @rewrite(positionUnique(wp,rp))
+    @exact(eqTrans(readPart<S,W,P,putPart<S,W,Q,b,r>(writer,rp,updated),r>(reader,rp),readPart<S,W,P,b,r>(reader,rp),saved,
+        readSeparatePart<S,W,P,Q,b,r>(reader,writer,rp,updated,apart),was))
+}
+
+// A snapshot can carry a different proof of the same receiver's position.
+public theorem keepReadAcrossIndexedUpdate<S: Type,W: Type h,B: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,B>,ops: ObjectArrayBody<B,A,n>,wp: RefAt<S,W,b.world,r>,rp: RefAt<S,W,b.world,r>,
+    i: Index<n>,j: Index<n>,v: A,saved: A,
+    was: readPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved,
+    different: Not<i.value.toNat == j.value.toNat>):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,i),wp,v),r>(
+        Projection.indexed<W,B,A,n>(backing,ops,j),rp) == saved by proof {
+    @exact(keepReadAcrossSeparatedUpdate<S,W,A,A,b,r>(Projection.indexed<W,B,A,n>(backing,ops,j),rp,
+        Projection.indexed<W,B,A,n>(backing,ops,i),wp,v,saved,was,
+        storeComposedPartsPreserve(projectionLens(backing),arrayBodySlotLens(ops,j),arrayBodySlotLens(ops,i),arrayBodySlotsSeparate(ops,i,j,different))))
+}
+
+public theorem otherIndexedSlotFramed<S: Type,W: Type h,Backing: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    backing: Projection<W,Backing>,ops: ObjectArrayBody<Backing,A,n>,pos: RefAt<S,W,b.world,r>,i: Index<n>,j: Index<n>,v: A,
+    different: Not<i.value.toNat == j.value.toNat>):
+    readPart<S,W,A,putPart<S,W,A,b,r>(Projection.indexed<W,Backing,A,n>(backing,ops,i),pos,v),r>(
+        Projection.indexed<W,Backing,A,n>(backing,ops,j),pos) ==
+        readPart<S,W,A,b,r>(Projection.indexed<W,Backing,A,n>(backing,ops,j),pos) by proof {
+    @exact(keepReadAcrossIndexedUpdate<S,W,Backing,A,n,b,r>(backing,ops,pos,pos,i,j,v,
+        readPart<S,W,A,b,r>(Projection.indexed<W,Backing,A,n>(backing,ops,j),pos),
+        eqRefl(readPart<S,W,A,b,r>(Projection.indexed<W,Backing,A,n>(backing,ops,j),pos)),different))
+}
+
+public theorem otherArraySlotFramed<S: Type,W: Type h,Element: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    array: Projection<W,Array<Element,n>>,pos: RefAt<S,W,b.world,r>,i: Index<n>,j: Index<n>,v: Element,
+    different: Not<i.value.toNat == j.value.toNat>):
+    readPart<S,W,Element,putPart<S,W,Element,b,r>(Projection.slot<W,Element,n>(array,i),pos,v),r>(
+        Projection.slot<W,Element,n>(array,j),pos) == readPart<S,W,Element,b,r>(Projection.slot<W,Element,n>(array,j),pos) by proof {
+    @exact(otherIndexedSlotFramed<S,W,Array<Element,n>,Element,n,b,r>(array,objectArrayBody<Element,n>(),pos,i,j,v,different))
+}
+
+public theorem arrayAfterSlotUpdate<S: Type,W: Type h,A: Type h,n: Size,b: Heap.{h}<S>,r: Ref<S,W>>(
+    array: Projection<W,Array<A,n>>,pos: RefAt<S,W,b.world,r>,i: Index<n>,v: A):
+    readPart<S,W,Array<A,n>,putPart<S,W,A,b,r>(Projection.slot<W,A,n>(array,i),pos,v),r>(array,pos) ==
+        Array.updatedIndexed(readPart<S,W,Array<A,n>,b,r>(array,pos),i,v) by proof {
+    @exact(readParentAfterComposedWrite<S,W,Array<A,n>,A,b,r>(array,arrayBodySlotLens(objectArrayBody<A,n>(),i),pos,v))
+}

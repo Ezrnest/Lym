@@ -1,0 +1,184 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Fn
+
+universe h,u
+
+// A particular instance keeps the worker selected at its creation across
+// later registry extension. Every observed exit keeps its own two states.
+public type IssuedWorkerExecution(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    A: Type h,B: A -> Type h,call: (x: A) -> Computation<S,E,B(x)>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St) =
+    (before: St) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(before)> -> (x: A) -> (ex: Exit<E,B(x)>) -> (after: St) ->
+        Runs<S,K,spec,E,St,m,B(x),call(x),before,ex,after> -> Runs<S,K,spec,E,St,m,B(x),worker(x),before,ex,after>
+
+// This receipt identifies the real worker at a fully dependent registered instance.
+// It provides both a valid dispatch and the selected-body equality for forward and backward reasoning.
+public type IssuedWorkerSelection(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    A: Type h,B: A -> Type h,f: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St) =
+    (s: St) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> -> (x: A) ->
+    Exists<ValidFn<S,K,spec,m.registry(s),A,B,f>,{ valid: ValidFn<S,K,spec,m.registry(s),A,B,f> ->
+        resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(m.registry(s),f,m.bodies,valid,x) == worker(x) }>
+
+public type IssuedSourceSelection(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    A: Type h,B: A -> Type h,call: (x: A) -> Computation<S,E,B(x)>,worker: (x: A) -> Computation<S,E,B(x)>,issued: St) =
+    Exists<Fn<S,A,B>,{ f: Fn<S,A,B> -> And<(x: A) -> call(x) == Computation.invoke<S,E,A,B>(f,x),
+        IssuedWorkerSelection<S,K,spec,E,St,m,A,B,f,worker,issued>> }>
+
+public theorem createdWorkerSelection<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<S,E,K>(image)> -> LiveState<S,K,linkedSpec<S,E,K>(image)> -> Prop,
+    code: PublishedCode.{h}<S,E>>(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>):
+    (env: code.shape.Env) -> (before: LiveState<S,K,linkedSpec<S,E,K>(image)>) -> (f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>) ->
+    (at: LiveState<S,K,linkedSpec<S,E,K>(image)>) -> LiveStep<S,K,linkedSpec<S,E,K>(image),sites,allowed,
+        Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,linkedCreation<S,E,K,image,sites,code>(slot,binding,env),before,f,at> ->
+    IssuedWorkerSelection<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,linkedMachine(image,sites,allowed),
+        code.shape.sig(env).Arg,code.shape.sig(env).Ret,
+        f,code.worker(env),at> by proof {
+    when (binding) { case CodeBinding.resolved(key,index,where) => {
+        @intro(env) @intro(before) @intro(f) @intro(at) @intro(step)
+        @exact({
+            val spec = linkedSpec<S,E,K>(image)
+            val state = LiveState<S,K,spec>
+            val m = linkedMachine(image,sites,allowed)
+            val row = ClosureEntry<K,spec>(key,env)
+            val sig = image(key).shape.sig(env)
+            val issued = freshFn(before.table,row)
+            val reg = extendRegistry(before.table,row)
+            val created = LiveState<S,K,spec>(reg,before.heap)
+            val seen = createdInstance<S,K,spec,sites,allowed>(key,index,where,env,before,f,at,step)
+            val lease = { g: Fn<S,sig.Arg,sig.Ret>,s: state ->
+                IssuedWorkerSelection<S,K,spec,E,state,m,sig.Arg,sig.Ret,g,image(key).worker(env),s> }
+            val exact: IssuedWorkerSelection<S,K,spec,E,state,m,sig.Arg,sig.Ret,issued,image(key).worker(env),created> = { later: state,growth: RegistryGrowth<S,K,spec,reg,later.table>,x: sig.Arg -> {
+                val valid = validAfterGrowth<S,K,spec,reg,later.table,sig.Arg,sig.Ret,issued>(growth)(registerFn(before.table,row))
+                val selected = issuedBodyAfterGrowth<S,K,spec,{ Y: Type h -> Computation<S,E,Y> }>(before.table,row,later.table,growth,m.bodies,x)
+                Exists(valid,selected)
+            } }
+            val reached = transport({ s: state -> lease(issued,s) },created,at,eqSym(at,created,seen.right),exact)
+            transport.{h + 1,0}({ g: Fn<S,sig.Arg,sig.Ret> -> lease(g,at) },issued,f,eqSym.{h + 1}(f,issued,seen.left),reached)
+        })
+    } }
+}
+
+public theorem createdWorkerExecution<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<S,E,K>(image)> -> LiveState<S,K,linkedSpec<S,E,K>(image)> -> Prop,
+    code: PublishedCode.{h}<S,E>>(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>):
+    (env: code.shape.Env) -> (before: LiveState<S,K,linkedSpec<S,E,K>(image)>) -> (f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>) ->
+    (at: LiveState<S,K,linkedSpec<S,E,K>(image)>) -> LiveStep<S,K,linkedSpec<S,E,K>(image),sites,allowed,
+        Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,linkedCreation<S,E,K,image,sites,code>(slot,binding,env),before,f,at> ->
+    IssuedWorkerExecution<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,linkedMachine(image,sites,allowed),
+        code.shape.sig(env).Arg,code.shape.sig(env).Ret,
+        { x: code.shape.sig(env).Arg -> Computation.invoke<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(f,x) },code.worker(env),at> by proof {
+    @intro(env) @intro(before) @intro(f) @intro(at) @intro(step) @intro(later) @intro(grow) @intro(x)
+    @intro(ex) @intro(end) @intro(called)
+    @destruct(createdWorkerSelection<S,E,K,image,sites,allowed,code>(slot,binding)(env,before,f,at,step)(later,grow,x),Exists(valid,selected))
+    @exact(selectedInvocationRun<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,linkedMachine(image,sites,allowed),
+        code.shape.sig(env).Arg,code.shape.sig(env).Ret>(f,x,later,valid,code.worker(env,x),selected,ex,end,called))
+}
+
+public type SignatureWorker(S: Type,E: Type,sig: Signature.{h}) =
+    (x: Signature.Arg(sig)) -> Computation<S,E,Signature.Ret(sig)(x)>
+
+public ghost fun <S: Type,E: Type> alignedWorker(from: Signature.{h},to: Signature.{h},same: from == to,
+    worker: SignatureWorker<S,E,from>): SignatureWorker<S,E,to> #transparent =
+    transport({ s: Signature.{h} -> SignatureWorker<S,E,s> },from,to,same,worker)
+
+private type ReplySelection(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    sig: Signature.{h},request: HeapOp.{h}<S,Fn<S,sig.Arg,sig.Ret>>,worker: SignatureWorker<S,E,sig>,initial: St) =
+    (reply: Fn<S,sig.Arg,sig.Ret>) -> (at: St) -> Machine.atomic<S,K,spec,E,St>(m)(Fn<S,sig.Arg,sig.Ret>,request,initial,reply,at) ->
+        IssuedWorkerSelection<S,K,spec,E,St,m,sig.Arg,sig.Ret,reply,worker,at>
+
+private theorem alignSelectedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,initial: St>(
+    from: Signature.{h},to: Signature.{h},same: from == to):
+    (op: HeapOp.{h}<S,Fn<S,from.Arg,from.Ret>>) -> (worker: SignatureWorker<S,E,from>) -> ReplySelection<S,K,spec,E,St,m,from,op,worker,initial> ->
+    ReplySelection<S,K,spec,E,St,m,to,
+        transport({ s: Signature.{h} -> HeapOp.{h}<S,Fn<S,s.Arg,s.Ret>> },from,to,same,op),
+        transport({ s: Signature.{h} -> SignatureWorker<S,E,s> },from,to,same,worker),initial> by proof {
+    when (same) { case Eq.refl(shape) => { @intro(op) @intro(worker) @intro(observed) @exact(observed) } }
+}
+
+private theorem mappedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    X: Type h,F: Type h,op: HeapOp<S,X>,wrap: X -> F,before: St,Q: F -> St -> Prop>(
+    unique: atomicUnique(m),observe: (x: X) -> (s: St) -> m.atomic(X,op,before,x,s) -> Q(wrap(x),s),
+    f: F,after: St,returned: Returns<S,K,spec,E,St,m,F,Computation.perform<S,E,X,F>(op,{ x: X -> Computation.done<S,E,F>(wrap(x)) }),before,f,after>):
+    Q(f,after) by proof {
+    @exact({
+        val next = { x: X -> Computation.done<S,E,F>(wrap(x)) }
+        val issue = Computation.perform<S,E,X,F>(op,next)
+        val permit = { _: Cursor<S,E,St,F> -> True }
+        val post = { ex: Exit<E,F>,s: St -> exitCondition<E,F,St>(Q,{ _: E,t: St -> False },ex,s) }
+        observePerformReply<S,K,spec,E,St,m,X,F,op,next,before,Exit.ok<E,F>(f),after,Q(f,after)>(returned,{ reply,at,step -> {
+            val value = wrap(reply)
+            val ok = Exit.ok<E,F>(value)
+            val witnessed = Runs.perform<S,K,spec,E,St,m,X,F>(op,next,before,reply,at,ok,at,step,Runs.done<S,K,spec,E,St,m,F>(value,at))
+            val completion = Completed<S,K,spec,E,St,m,F,issue,before>(ok,at,witnessed)
+            witnessedWp<S,K,spec,E,St,m,F,issue,before,permit,post>(unique,completion,observe(reply,at,step),{ _,_ -> True.intro })
+                .left.right(Exit.ok<E,F>(f),after,returned)
+        } })
+    })
+}
+
+// Observe the public source handle through its creation and calls only. Its
+// native signature can be smaller than the universe of the executing machine.
+public theorem sourceIssuedSelection<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,
+    env: code.shape.Env,same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,f: ClosureHandle.{u,u}<A,B,E>,at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        ClosureHandle.{u,u}<A,B,E>,receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same),before,f,at>):
+    IssuedSourceSelection<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),A,B,
+        { x: A -> closureCall.{h,u,u}<E,A,B>(f,x) },transport({ s: Signature.{max(h,u)} -> SignatureWorker<Unit,E,s> },
+            code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),at> by proof {
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = LiveState<Unit,K,spec>
+        val m = linkedMachine(image,sites,allowed)
+        val sig = code.shape.sig(env)
+        val target = Signature.{max(h,u)}(A,B)
+        val handle = ClosureHandle.{u,u}<A,B,E>
+        val native = Fn.{0,max(h,u),max(h,u)}<Unit,A,B>
+        val creation = linkedCreation<Unit,E,K,image,sites,code>(slot,binding,env)
+        val op = transport({ s: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<Unit,Fn<Unit,s.Arg,s.Ret>> },sig,target,same,creation)
+        val worker = transport({ s: Signature.{max(h,u)} -> SignatureWorker<Unit,E,s> },sig,target,same,code.worker(env))
+        val seen = alignSelectedReply<Unit,K,spec,E,state,m,before>(sig,target,same)(creation,code.worker(env),
+            createdWorkerSelection<Unit,E,K,image,sites,allowed,code>(slot,binding)(env,before))
+        val property = { g: handle,s: state -> IssuedSourceSelection<Unit,K,spec,E,state,m,A,B,{ x: A -> closureCall.{h,u,u}<E,A,B>(g,x) },worker,s> }
+        val issue = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
+        observeLinkedClosure.{h,u}<E,A,B,K,image,sites,code,property(f,at)>(slot,binding,env,same,{ wrap,shape,invokes -> {
+            val actual = Computation.perform.{max(h,u)}<Unit,E,native,handle>(op,{ reply: native -> Computation.done.{max(h,u)}<Unit,E,handle>(wrap(reply)) })
+            val full = transport({ p: Computation.{max(h,u)}<Unit,E,handle> -> Returns<Unit,K,spec,E,state,m,handle,p,before,f,at> },issue,actual,shape,returned)
+            mappedReply<Unit,K,spec,E,state,m,native,handle,op,wrap,before,property>(
+                liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),{ reply,s,step -> Exists(reply,And(invokes(reply),seen(reply,s,step))) },f,at,full)
+        } })
+    })
+}
+
+public theorem sourceIssuedWorker<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,
+    env: code.shape.Env,same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,f: ClosureHandle.{u,u}<A,B,E>,at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        ClosureHandle.{u,u}<A,B,E>,receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same),before,f,at>):
+    IssuedWorkerExecution<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),A,B,
+        { x: A -> closureCall.{h,u,u}<E,A,B>(f,x) },transport({ s: Signature.{max(h,u)} -> SignatureWorker<Unit,E,s> },
+            code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),at> by proof {
+    @intro(later) @intro(growth) @intro(x) @intro(ex) @intro(end) @intro(called)
+    @destruct(sourceIssuedSelection.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,allowed,before,f,at,returned),Exists(raw,issued))
+    @destruct(issued,And(calls,selection))
+    @destruct(selection(later,growth,x),Exists(valid,selected))
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = LiveState<Unit,K,spec>
+        val m = linkedMachine(image,sites,allowed)
+        val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
+        val action = closureCall.{h,u,u}<E,A,B>(f,x)
+        val invoke = Computation.invoke.{max(h,u)}<Unit,E,A,B>(raw,x)
+        val native = transport({ p: Computation.{max(h,u)}<Unit,E,B(x)> -> Runs<Unit,K,spec,E,state,m,B(x),p,later,ex,end> },
+            action,invoke,calls(x),called)
+        selectedInvocationRun<Unit,K,spec,E,state,m,A,B>(raw,x,later,valid,worker(x),selected,ex,end,native)
+    })
+}

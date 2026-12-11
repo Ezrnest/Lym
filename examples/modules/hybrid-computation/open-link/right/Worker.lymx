@@ -1,0 +1,10 @@
+package right
+
+import lym.core.*
+import lym.program.computation.*
+
+public fun runWorker(capture: Nat,arg: Nat): Nat #transparent = arg
+
+public ghost fun published(): PublishedCode.{0}<Unit,Unit> #transparent =
+    PublishedCode.{0}<Unit,Unit>("right.factory",0,CodeSpec.{0}(Nat,{ env -> Signature.{0}(Nat,{ x -> Nat }) }),
+        { capture,arg -> Computation.done<Unit,Unit,Nat>(runWorker(capture,arg)) })

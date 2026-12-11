@@ -1,0 +1,87 @@
+package mappedhistory
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.Not
+import lym.collections.array.Array
+import lym.collections.array.Array.getIndexed
+import lym.collections.array.Index
+import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.program.computation.HeapOp
+import lym.program.heap.StoreLens
+import lym.program.heap.ObjectArrayBody
+import lym.program.heap.arrayBodySlotLens
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.objectBody
+import lym.program.identity.Ref
+import lym.program.places.Projection
+import lym.program.places.rawProjection
+import lym.program.semantics.*
+import summed.*
+
+universe h
+
+// Heap events for the descending scan. A read carries only its actual machine step.
+// A write to the accumulator carries its actual position and the separation of the two objects.
+public inductive class ScanPrefix<S: Type,W: Type h,B: Type h,n: Size,r: Ref<S,W>,backing: Projection<W,B>,
+    operations: ObjectArrayBody<B,Nat,n>,
+    entry: Heap.{h}<S>,current: Heap.{h}<S>,left: Nat,samples: List<Nat>>: Prop {
+    case start: ScanPrefix<S,W,B,n,r,backing,operations,entry,entry,n.toNat,List.nil<Nat>>
+    case inspect<before: Heap.{h}<S>,after: Heap.{h}<S>,k: Nat,prior: List<Nat>>(bound: Lt<k,n.toNat>,x: Nat,
+        step: HeapStep.{h}<S,Nat,HeapOp.inspect.{h}<S,W,Nat>(r,rawProjection(Projection.indexed<W,B,Nat,n>(backing,operations,Index<n>(Size(k),bound)))),before,x,after>,
+        previous: ScanPrefix<S,W,B,n,r,backing,operations,entry,before,Nat.Succ(k),prior>):
+        ScanPrefix<S,W,B,n,r,backing,operations,entry,after,k,List.cons<Nat>(x,prior)>
+    case write<before: Heap.{h}<S>,k: Nat,prior: List<Nat>,target: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey>(
+        at: NominalFieldAt<S,before,target,view,key>,value: objectBody(view),apart: Not<r.id == target>,
+        previous: ScanPrefix<S,W,B,n,r,backing,operations,entry,before,k,prior>):
+        ScanPrefix<S,W,B,n,r,backing,operations,entry,putNominalField(at,value),k,prior>
+}
+
+// Instantiating a machine-wide reply with Nat leaves its equality at the machine level.
+private theorem natReplyEquality(x: Nat,y: Nat,path: Eq.{h + 1}<Nat,x,y>): x == y by proof {
+    when (path) { case Eq.refl(at) => @exact(refl) }
+}
+
+public theorem scannedFromEntry<S: Type,W: Type h,B: Type h,n: Size,r: Ref<S,W>,backing: Projection<W,B>,
+    operations: ObjectArrayBody<B,Nat,n>,
+    entry: Heap.{h}<S>,current: Heap.{h}<S>,left: Nat,samples: List<Nat>,saved: B,snapshot: Array<Nat,n>>(
+    reads: ScanPrefix<S,W,B,n,r,backing,operations,entry,current,left,samples>,atEntry: RefAt<S,W,entry.world,r>,
+    initial: readPart<S,W,B,entry,r>(backing,atEntry) == saved,
+    represents: (i: Index<n>) -> arrayBodySlotLens(operations,i).read(saved) == snapshot.getIndexed(i)):
+    And<partHolds(r,backing,saved,current),ReadsSnapshot<n,snapshot,left,samples>> by proof {
+    @induct(reads) {
+        case ScanPrefix.start => @exact(And(partHoldsAt(atEntry,initial),ReadsSnapshot.start<n,snapshot>))
+        case ScanPrefix.inspect(before,after,k,prior,bound,x,step,previous) with ih => {
+            @destruct(ih,And(held,seen))
+            @destruct(held,Exists(at,observed))
+            @exact({
+                val i = Index<n>(Size(k),bound)
+                val actual = indexedBackingReply<S,W,B,Nat,n,before,r>(backing,operations,at,saved,i,observed,x,after,step)
+                val kept = transport({ b: Heap.{h}<S> -> partHolds(r,backing,saved,b) },before,after,
+                    eqSym(after,before,actual.right),partHoldsAt(at,observed))
+                And(kept,ReadsSnapshot.read<n,snapshot,k,prior>(bound,x,
+                    eqTrans(x,arrayBodySlotLens(operations,i).read(saved),snapshot.getIndexed(i),
+                        natReplyEquality.{h}(x,arrayBodySlotLens(operations,i).read(saved),actual.left),represents(i)),seen))
+            })
+        }
+        case ScanPrefix.write(before,k,prior,target,view,key,written,value,apart,previous) with ih => {
+            @destruct(ih,And(held,seen))
+            @destruct(held,Exists(at,observed))
+            @exact(And(partHoldsAt<S,W,B,r,backing,saved,putNominalField(written,value)>(at,
+                keepProjectionAcrossNominalField<S,W,B,before,r,target,view,key>(backing,at,written,value,saved,observed,apart)),seen))
+        }
+    }
+}
+
+public theorem completedScanSum<S: Type,W: Type h,B: Type h,n: Size,r: Ref<S,W>,backing: Projection<W,B>,
+    operations: ObjectArrayBody<B,Nat,n>,
+    entry: Heap.{h}<S>,after: Heap.{h}<S>,saved: B,xs: Array<Nat,n>,map: Mapper>(subtotal: RunningSum<map>,
+    reads: ScanPrefix<S,W,B,n,r,backing,operations,entry,after,Nat.Zero,subtotal.samples>,at: RefAt<S,W,entry.world,r>,
+    initial: readPart<S,W,B,entry,r>(backing,at) == saved,
+    represents: (i: Index<n>) -> arrayBodySlotLens(operations,i).read(saved) == xs.getIndexed(i)):
+    subtotal.value == plus(subtotal.initial,mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat))) by proof {
+    @exact(snapshotTotal<n,xs,map>(subtotal,scannedFromEntry(reads,at,initial,represents).right))
+}

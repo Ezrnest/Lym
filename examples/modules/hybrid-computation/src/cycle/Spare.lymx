@@ -1,0 +1,180 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.Exists
+import lym.logic.falseElim
+import lym.program.heap.extendLocation
+
+private type K(root: Nat,k: Nat) = Stack<Unit,Nat,Word<root>,Word<k>>
+private type C(root: Nat) = Cursor<Unit,Nat,Heap.{0}<Unit>,Word<root>>
+private type Moves(root: Nat,x: C<root>,y: C<root>) = Step<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<root>,x,y>
+
+private fun <root: Nat,k: Nat> push(s: K<root,Succ(k)>): K<root,k> #transparent =
+    Stack.bind<Unit,Nat,Word<root>,Word<k>,Word<Succ(k)>>({ tail -> prepend(k,tail) },s)
+
+// Only the actual cons continuation is installed while the callback recurses.
+private inductive class StackForm<root: Nat,k: Nat,s: K<root,k>>: Prop {
+    case empty(root: Nat): StackForm<root,root,Stack.empty<Unit,Nat,Word<root>>>
+    case pushed(root: Nat,k: Nat,s: K<root,Succ(k)>,rest: StackForm<root,Succ(k),s>): StackForm<root,k,push<root,k>(s)>
+}
+
+private ghost fun <root: Nat,k: Nat> running(p: Action<Word<k>>,s: K<root,k>,count: Nat,spare: Nat): C<root> #transparent =
+    Cursor.active<Unit,Nat,Heap.{0}<Unit>,Word<root>,Word<k>>(p,s,heap(count,spare,callback(1)))
+private ghost fun <root: Nat,k: Nat> yielded(v: Word<k>,s: K<root,k>,count: Nat,spare: Nat): C<root> #transparent =
+    Cursor.yielded<Unit,Nat,Heap.{0}<Unit>,Word<root>,Word<k>>(Exit.ok<Nat,Word<k>>(v),s,heap(count,spare,callback(1)))
+
+// A predicate on the existing cursor, with the complete heap as an index. It covers
+// short prefixes that stop inside an invocation, update, bind or return continuation.
+private inductive class Reachable<root: Nat,spare: Nat,c: C<root>>: Prop {
+    case lookup(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
+        Reachable<root,b,running<root,k>(generate(k),s,a,b)>
+    case invoke(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
+        Reachable<root,b,running<root,k>(invoke(callback(1),k),s,a,b)>
+    case count(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
+        Reachable<root,b,running<root,k>(worker(true,generator(),k),s,a,b)>
+    case update(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
+        Reachable<root,b,running<root,k>(increment(generator(),k,a),s,a,b)>
+    case choose(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
+        Reachable<root,b,running<root,k>(produce(generator(),k),s,a,b)>
+    case finish(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>,v: Word<k>):
+        Reachable<root,b,running<root,k>(Program.done<Unit,Nat,Word<k>>(v),s,a,b)>
+    case returned(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>,v: Word<k>):
+        Reachable<root,b,yielded<root,k>(v,s,a,b)>
+}
+
+private theorem follows<root: Nat,b: Nat,x: C<root>,y: C<root>,other: C<root>>(
+    head: Moves<root,x,y>,seen: Reachable<root,b,y>,actual: Moves<root,x,other>): Reachable<root,b,other> by proof {
+    @rewrite(stepUnique(heapAtomicUnique<Unit,Bool,definition,Nat>(table(),worker),head)(other,actual))
+    @exact(seen)
+}
+
+private theorem chooseStep(root: Nat,k: Nat,a: Nat,b: Nat): (s: K<root,k>) -> StackForm<root,k,s> ->
+    (end: C<root>) -> Moves<root,running<root,k>(produce(generator(),k),s,a,b),end> -> Reachable<root,b,end> by proof {
+    when (k) {
+        case Zero => {
+            @intro(s) @intro(ok) @intro(end) @intro(actual)
+            @exact(follows(Step.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<root>,Word<Zero>>(
+                Word.empty,s,heap(a,b,callback(1))),Reachable.returned(root,Zero,a,b,s,ok,Word.empty),actual))
+        }
+        case Succ(i) => {
+            @intro(s) @intro(ok) @intro(end) @intro(actual)
+            @exact(follows(Step.bind<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<root>,Word<i>,Word<Succ(i)>>(
+                generate(i),{ xs -> prepend(i,xs) },s,heap(a,b,callback(1))),Reachable.lookup(root,i,a,b,push<root,i>(s),StackForm.pushed(root,i,s,ok)),actual))
+        }
+    }
+}
+
+private theorem afterReturn<root: Nat,k: Nat,s: K<root,k>>(a: Nat,b: Nat,ok: StackForm<root,k,s>):
+    (v: Word<k>) -> (end: C<root>) -> Moves<root,yielded<root,k>(v,s,a,b),end> -> Reachable<root,b,end> by proof {
+    when (ok) {
+        case StackForm.empty(n) => {
+            @intro(v) @intro(end) @intro(actual)
+            @exact(falseElim<Reachable<n,b,end>>(noStepFromFinal<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),
+                Word<n>,Exit.ok<Nat,Word<n>>(v),heap(a,b,callback(1)),end>(heapAtomicUnique<Unit,Bool,definition,Nat>(table(),worker),actual)))
+        }
+        case StackForm.pushed(n,i,rest,restOk) => {
+            @intro(v) @intro(end) @intro(actual)
+            @exact(follows(Step.resume<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Word<i>,Word<Succ(i)>>(
+                v,{ xs -> prepend(i,xs) },rest,heap(a,b,callback(1))),
+                Reachable.finish(n,Succ(i),a,b,rest,restOk,Word.cons<i>(Succ(i),v)),actual))
+        }
+    }
+}
+
+private theorem next<root: Nat,b: Nat,at: C<root>>(seen: Reachable<root,b,at>):
+    (end: C<root>) -> Moves<root,at,end> -> Reachable<root,b,end> by proof {
+    when (seen) {
+        case Reachable.lookup(n,k,c,s,stk,ok) => {
+            @intro(end) @intro(actual)
+            @exact(follows(Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Callback,Word<k>>(
+                HeapOp.read<Unit,Callback>(generator().slot),{ f -> invoke(f,k) },stk,heap(c,s,callback(1)),callback(1),heap(c,s,callback(1)),
+                HeapStep.read<Unit,Callback>(heap(c,s,callback(1)),generator().slot,slotAt())),Reachable.invoke(n,k,c,s,stk,ok),actual))
+        }
+        case Reachable.invoke(n,k,c,s,stk,ok) => {
+            @intro(end) @intro(actual)
+            @exact(follows(Step.invoke<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Nat,{ i: Nat -> Word<i> }>(
+                callback(1),k,stk,heap(c,s,callback(1)),registerFn(initialTable(),captures(generator()))),
+                Reachable.count(n,k,c,s,stk,ok),actual))
+        }
+        case Reachable.count(n,k,c,s,stk,ok) => {
+            @intro(end) @intro(actual)
+            @exact(follows(Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Nat,Word<k>>(
+                HeapOp.read<Unit,Nat>(generator().count),{ x -> increment(generator(),k,x) },stk,heap(c,s,callback(1)),c,heap(c,s,callback(1)),
+                HeapStep.read<Unit,Nat>(heap(c,s,callback(1)),generator().count,counterAt())),Reachable.update(n,k,c,s,stk,ok),actual))
+        }
+        case Reachable.update(n,k,c,s,stk,ok) => {
+            @intro(end) @intro(actual)
+            @exact(follows(Step.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Unit,Word<k>>(
+                HeapOp.write<Unit,Nat>(generator().count,Succ(c)),{ _ -> produce(generator(),k) },stk,heap(c,s,callback(1)),Unit.unit,heap(Succ(c),s,callback(1)),
+                HeapStep.write<Unit,Nat>(heap(c,s,callback(1)),generator().count,counterAt(),Succ(c))),Reachable.choose(n,k,Succ(c),s,stk,ok),actual))
+        }
+        case Reachable.choose(n,k,c,s,stk,ok) => { @intro(end) @intro(actual) @exact(chooseStep(n,k,c,s)(stk,ok,end,actual)) }
+        case Reachable.finish(n,k,c,s,stk,ok,v) => {
+            @intro(end) @intro(actual)
+            @exact(follows(Step.done<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Word<k>>(v,stk,heap(c,s,callback(1))),
+                Reachable.returned(n,k,c,s,stk,ok,v),actual))
+        }
+        case Reachable.returned(n,k,c,s,stk,ok,v) => { @intro(end) @intro(actual) @exact(afterReturn(c,s,ok)(v,end,actual)) }
+    }
+}
+
+private theorem along<n: Nat,s: Nat,c: C<n>,len: Nat,end: C<n>>(
+    path: Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,c,len,end>):
+    Reachable<n,s,c> -> Reachable<n,s,end> by proof {
+    @induct(path) {
+        case Prefix.empty(at) => { @intro(seen) @exact(seen) }
+        case Prefix.advance(first,mid,last,k,head,tail) with ih => { @intro(seen) @exact(ih(next(seen,mid,head))) }
+    }
+}
+
+public ghost fun spareReads(h: Heap.{0}<Unit>,s: Nat): Prop #transparent =
+    cellHolds(generator().spare,s,h)
+
+public theorem generatorHeapSpare(c: Nat,s: Nat): spareReads(heap(c,s,callback(1)),s) by proof {
+    @exact(Exists<RefAt<Unit,Nat,layout(),generator().spare>,{ at: RefAt<Unit,Nat,layout(),generator().spare> ->
+        readRef(at,heap(c,s,callback(1)).cells) == s }>(RefAt<Unit,Nat,layout(),generator().spare>(
+            extendLocation(newestPosition<Unit,Nat>(addedWorld<Unit,Nat>(blank())).location,Callback)),eqRefl(s)))
+}
+
+public fun protectsSpare(): RequestPolicy.{0,1}<Unit,Heap.{0}<Unit>> #transparent =
+    { T,op,hp -> avoidsCellWrite(generator().spare,op) }
+
+private theorem distinctCells(same: Succ(Zero) == Zero): False by proof { when (same) {} }
+
+private theorem requestsRespectSpare<n: Nat,s: Nat,c: C<n>>(seen: Reachable<n,s,c>):
+    requestPermitted(protectsSpare(),c) by proof {
+    when (seen) {
+        case Reachable.lookup(_,_,a,b,_,_) => @exact(True.intro)
+        case Reachable.invoke(_,_,a,b,_,_) => @exact(True.intro)
+        case Reachable.count(_,_,a,b,_,_) => @exact(True.intro)
+        case Reachable.update(_,_,a,b,_,_) => { @intro(same) @exact(distinctCells(same)) }
+        case Reachable.choose(n,k,a,b,stk,ok) => {
+            when (k) {
+                case Zero => { @intro(stack) @intro(valid) @exact(True.intro) }
+                case Succ(i) => { @intro(stack) @intro(valid) @exact(True.intro) }
+            }
+        }
+        case Reachable.finish(_,_,a,b,_,_,_) => @exact(True.intro)
+        case Reachable.returned(_,_,a,b,_,_,_) => @exact(True.intro)
+    }
+}
+
+public theorem generatorProtectsSpare(n: Nat,count: Nat,spare: Nat):
+    RequestSafe<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,protectsSpare(),start(generate(n),heap(count,spare,callback(1)))> by proof {
+    @intro(end) @intro(reached) @destruct(reached, Exists(len,path))
+    @exact(requestsRespectSpare(along<n,spare,start(generate(n),heap(count,spare,callback(1))),len,end>(path)(
+        Reachable.lookup(n,n,count,spare,Stack.empty<Unit,Nat,Word<n>>,StackForm.empty(n)))))
+}
+
+public theorem prefixKeepsSpare(n: Nat,count: Nat,spare: Nat,len: Nat,end: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>,
+    path: Prefix<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,start(generate(n),heap(count,spare,callback(1))),len,end>):
+    spareReads(cursorState(end),spare) by proof {
+    @exact(prefixFrame<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,protectsSpare(),
+        { hp: Heap.{0}<Unit> -> spareReads(hp,spare) },start(generate(n),heap(count,spare,callback(1))),len,end>(
+            { T,op,b,r,a,ok,step -> heapStepFramesCell<Unit,Nat,T,op,b,r,a>(generator().spare,spare,step)(ok) },path)(
+                generatorProtectsSpare(n,count,spare),generatorHeapSpare(count,spare)))
+}

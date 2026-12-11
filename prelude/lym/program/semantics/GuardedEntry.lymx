@@ -1,0 +1,108 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+
+universe h
+
+public type PreparedCursor(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>) =
+    Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>
+
+public type GuardedEntryBody(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    member: PreparedCursor(S,E,A,entry) -> PreparedCursor(S,E,A,entry) -> Prop,
+    permit: PreparedCursor(S,E,A,entry) -> Prop,post: Exit<E,A> -> EntryState.{h}<S,E,entry.table> -> Prop,c: PreparedCursor(S,E,A,entry)) =
+    GuardedBody<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+        entryMachine<S,E>(entry.table),A,member,permit,post,c>
+
+// A client chooses the invariant/contract at real call sites. It must close
+// every guarded member and prove the exact residual program at the actual
+// installed state. Every registration must be permitted by the same policy.
+public type GuardedEntryRule(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    initial: EntryState.{h}<S,E,entry.table>,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>) =
+    (member: PreparedCursor(S,E,A,entry) -> PreparedCursor(S,E,A,entry) -> Prop) ->
+    (permit: PreparedCursor(S,E,A,entry) -> Prop) -> (post: Exit<E,A> -> EntryState.{h}<S,E,entry.table> -> Prop) ->
+    ((at: PreparedCursor(S,E,A,entry)) -> registrationCursor(at) -> permit(at)) ->
+    ((site: PreparedCursor(S,E,A,entry)) -> (at: PreparedCursor(S,E,A,entry)) -> member(site,at) ->
+        GuardedEntryBody(S,E,A,entry,member,permit,post,at)) ->
+    GuardedEntryBody(S,E,A,entry,member,permit,post,start(body,ready)) ->
+    Wlp<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,entryMachine<S,E>(entry.table),
+        A,entryProgram(entry,initial),initial,permit,post>
+
+private theorem rewindPreparation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
+    allow: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,
+    p: Computation.{h}<S,E,A>,before: LiveState.{h}<S,K,spec>,n: Nat,body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>>(
+    prepared: RegistrationPreparation.{h}<S,K,spec,E,sites,allow,A,p,before,n,body,ready>,
+    permit: Cursor<S,E,LiveState.{h}<S,K,spec>,A> -> Prop,post: Exit<E,A> -> LiveState.{h}<S,K,spec> -> Prop,
+    registrations: (at: Cursor<S,E,LiveState.{h}<S,K,spec>,A>) -> registrationCursor(at) -> permit(at)):
+    CursorWlp<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allow),A,permit,post,start(body,ready)> ->
+    CursorWlp<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allow),A,permit,post,start(p,before)> by proof {
+    @induct(prepared) {
+        case RegistrationPreparation.complete(p,s) => { @intro(bodyWlp) @exact(bodyWlp) }
+        case RegistrationPreparation.publish(group,state,reply,after,atomic,next,n,body,ready,tail) with ih => {
+            @intro(bodyWlp)
+            @exact({
+                val op = HeapOp.installGroup.{h}<S>(group)
+                val initial = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(Computation.perform.{h}<S,E,Nat,A>(op,next),state)
+                val edge = Step.perform<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allow),A,Nat,A>(
+                    op,next,Stack.empty<S,E,A>,state,reply,after,atomic)
+                stepVc(permit = permit,post = post,unique = liveAtomicUnique<S,K,spec,E>(sites,code,allow),step = edge,
+                    allowed = registrations(initial,True.intro),later = ih(bodyWlp))
+            })
+        }
+        case RegistrationPreparation.register(key,site,env,state,resolved,here,next,n,body,ready,tail) with ih => {
+            @intro(bodyWlp)
+            @exact({
+                val op = HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(site,env)
+                val program = Computation.perform.{h}<S,E,Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,A>(op,next)
+                val at = start.{h,h + 1}<S,E,LiveState.{h}<S,K,spec>,A>(program,state)
+                val step = actualRegistrationStep<S,K,spec,E,sites,code,allow,A>(key,site,env,state,resolved,here,next)
+                stepVc(permit = permit,post = post,unique = liveAtomicUnique<S,K,spec,E>(sites,code,allow),step = step,
+                    allowed = registrations(at,True.intro),later = ih(bodyWlp))
+            })
+        }
+    }
+}
+
+public theorem checkedGuardedEntry<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>>(
+    prepared: RegistrationPreparation.{h}<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,
+        tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,n,body,ready>):
+    GuardedEntryRule(S,E,A,entry,before,body,ready) by proof {
+    @intro(member) @intro(permit) @intro(post) @intro(registrations) @intro(members) @intro(root)
+    @exact({
+        val sites = tableSite<S,E>(entry.table)
+        val workers = linkedBodies<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table))
+        val unique = liveAtomicUnique<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E>(
+            sites,workers,entryRegistration.{h}<S,E,entry.table>)
+        val closed = guardedGroupCursor(member = member,unique = unique,bodies = members,entry = root)
+        dischargeWlp<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+            entryMachine<S,E>(entry.table),A,permit,post,entryProgram(entry,before),before>(
+            rewindPreparation(code = workers,prepared = prepared,permit = permit,post = post,registrations = registrations)(closed))
+    })
+}
+
+// Keep the precise body and prepared state available to separately checked
+// clients. Both projections share the same registration proof and initial state.
+public type PreparedGroup(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>) =
+    And<RegistrationPreparation.{h}<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,
+        tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,n,body,ready>,
+        GuardedEntryRule(S,E,A,entry,before,body,ready)>
+
+public theorem checkedPreparedGroup<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>>(
+    prepared: RegistrationPreparation.{h}<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,
+        tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,n,body,ready>):
+    PreparedGroup(S,E,A,entry,before,n,body,ready) by proof {
+    @exact(And(prepared,checkedGuardedEntry<S,E,A,entry,before,n,body,ready>(prepared)))
+}
+
+public theorem groupRegistrationPreparation<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    before: EntryState.{h}<S,E,entry.table>,n: Nat,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>>(
+    group: PreparedGroup(S,E,A,entry,before,n,body,ready)): EntryRegistrationPreparation<S,E,A,entry,before,n> by proof {
+    @exact(certifyRegistrationPreparation<S,E,A,entry,before,n,body,ready>(group.left))
+}

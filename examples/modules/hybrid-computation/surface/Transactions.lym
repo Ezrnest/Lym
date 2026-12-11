@@ -1,0 +1,121 @@
+package transactions
+
+import lym.core.*
+import lym.math.nat.*
+import lym.math.nat.order.*
+
+public class Account(var balance: Nat, var reserve: Nat)
+public class Declined(): RuntimeException("transfer declined")
+
+public fun transfer(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Unit
+    #terminating #throws RuntimeException
+    #requires static (apart : sameRef(src,dst) == false)
+    #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
+    #ensures { fail == false }
+    #ensures { src.balance == minus(old(src.balance),amount) }
+    #ensures { dst.balance == plus(old(dst.balance),amount) }
+    #ensures throws { (src.balance == minus(old(src.balance),amount)) ∧ (dst.balance == old(dst.balance)) ∧ (error == issue) ∧ (fail == true) }
+{
+    src.balance = minus(src.balance,amount)
+    if (fail) { throw issue }
+    dst.balance = plus(dst.balance,amount)
+}
+
+private fun restore(src: Account, saved: Nat): Unit #terminating #throws RuntimeException
+    #reads {} #modifies {src.balance} #ensures { src.balance == saved } {
+    src.balance = saved
+}
+
+public fun transferOrRollback(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Option<Exception>
+    #terminating #nothrow #requires static (apart : sameRef(src,dst) == false)
+    #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
+    #ensures { result == if (fail) Option.some<Exception>(issue) else Option.none<Exception> }
+    #ensures { src.balance == if (fail) old(src.balance) else minus(old(src.balance),amount) }
+    #ensures { dst.balance == if (fail) old(dst.balance) else plus(old(dst.balance),amount) } {
+    val saved = src.balance
+    ghost val entryBalance = src.balance
+    check { entryBalance == saved } by proof { @exact(refl) }
+    try {
+        transfer(src,dst,amount,fail,issue)
+        return Option.none<Exception>
+    } catch { case caught: Exception => {
+        restore(src,saved)
+        return Option.some<Exception>(caught)
+    } }
+}
+
+public fun run(fail: Bool): Pair<Bool,Pair<Nat,Nat>> #throws RuntimeException {
+    val src = Account(19,11)
+    val dst = Account(7,13)
+    if (sameRef(src,dst)) { return (false,(0,0)) }
+    val issue = Declined()
+    val receipt = transferOrRollback(src,dst,5,fail,issue)
+    val returnedIssue = when(receipt) {
+        case Option.none => false
+        case Option.some(reason) => sameRef(reason,issue)
+    }
+    return (returnedIssue,(src.balance,dst.balance))
+}
+
+public fun observeDebit(fail: Bool): Pair<Bool,Pair<Nat,Nat>> #throws RuntimeException {
+    val src = Account(19,11)
+    val dst = Account(7,13)
+    val issue = Declined()
+    if (sameRef(src,dst)) { return (false,(0,0)) }
+    try {
+        transfer(src,dst,5,fail,issue)
+        return (false,(src.balance,dst.balance))
+    } catch { case caught: Exception => {
+        return (sameRef(caught,issue),(src.balance,dst.balance))
+    } }
+}
+
+public class Book(var attempts: Nat)
+
+public fun sameAccount(src: Account, dst: Account): Bool #total #transparent = sameRef(src,dst)
+
+public inductive class Accepted<src: Account, dst: Account, amount: Nat>(
+    balance: Nat,
+    ghost apart: sameAccount(src,dst) == false,
+    ghost funded: natLe(amount,balance)): Type
+
+private fun reserve(src: Account, dst: Account, amount: Nat, balance: Nat,
+    apart: sameAccount(src,dst) == false, funded: natLeBool(amount,balance) == true): Accepted<src,dst,amount> #total =
+    Accepted<src,dst,amount>(balance,apart,natLeBoolTrue(amount,balance,funded))
+
+public fun admit(book: Book, src: Account, dst: Account, amount: Nat, denied: RuntimeException): Accepted<src,dst,amount>
+    #terminating #throws RuntimeException #reads {book.attempts,src.balance} #modifies {book.attempts}
+    #ensures { src.balance == result.balance }
+    #ensures { book.attempts == Nat.Succ(old(book.attempts)) }
+    #ensures throws { (book.attempts == Nat.Succ(old(book.attempts))) ∧ (error == denied) }
+{
+    book.attempts = Nat.Succ(book.attempts)
+    if (sameAccount(src,dst)) { throw denied } else {
+        check(apart) { sameAccount(src,dst) == false } by proof { @assumption() }
+        val balance = src.balance
+        if (natLeBool(amount,balance)) {
+            check(funded) { natLeBool(amount,balance) == true } by proof { @assumption() }
+            return reserve(src,dst,amount,balance,apart,funded)
+        }
+        throw denied
+    }
+}
+
+public fun checkedTransfer(book: Book, src: Account, dst: Account, amount: Nat, fail: Bool,
+    issue: RuntimeException, denied: RuntimeException): Unit #throws RuntimeException {
+    val accepted = admit(book,src,dst,amount,denied)
+    transfer(src,dst,amount,fail,issue) using (apart = accepted.apart)
+}
+
+public fun admission(alias: Bool, amount: Nat, fail: Bool): Pair<Nat,Pair<Nat,Pair<Nat,Nat>>> #nothrow {
+    val book = Book(12)
+    val src = Account(19,3)
+    val other = Account(7,4)
+    val dst = if (alias) src else other
+    val issue = Declined()
+    val denied = Declined()
+    val observed: Nat = try { checkedTransfer(book,src,dst,amount,fail,issue,denied); 0 } catch {
+        case caught: Exception => if (sameRef(caught,denied)) 1 else if (sameRef(caught,issue)) 2 else 3
+    }
+    return (observed,(book.attempts,(src.balance,other.balance)))
+}

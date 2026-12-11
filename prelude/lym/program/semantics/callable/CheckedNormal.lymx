@@ -1,0 +1,144 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.falseElim
+import lym.logic.And
+import lym.logic.andLeft
+import lym.logic.andRight
+import lym.program.computation.*
+import lym.program.semantics.valueCondition
+import lym.program.semantics.NormalValueCondition
+import lym.program.semantics.CompletionPost
+import lym.program.semantics.bindCompletionWithPost
+import lym.program.semantics.doneCompletion
+import lym.program.semantics.Machine
+
+universe h,b,w
+
+// Keep the actual source request and both continuations. A handler attached to
+// an unknown invocation must finish before the caller's continuation runs.
+public fun <S: Type,E: Type,A: Type h,Z: Type h> checkedBind(
+    p: Computation<S,E,A>,ok: A -> Prop,bad: E -> Prop,known: valueCondition(p,ok,bad),
+    returned: (v: A) -> ok(v) -> Computation<S,E,Z>,failed: (e: E) -> bad(e) -> Computation<S,E,Z>):
+    Computation<S,E,Z> #transparent =
+    Computation.rec.{h,h + 1 + 1}(S,E,
+        { X: Type h,part: Computation<S,E,X> -> (P: X -> Prop) -> (Q: E -> Prop) -> valueCondition(part,P,Q) ->
+            ((v: X) -> P(v) -> Computation<S,E,Z>) -> ((e: E) -> Q(e) -> Computation<S,E,Z>) -> Computation<S,E,Z> },
+        { X,v,P,Q,law,yes,no -> yes(v,law) },
+        { T,X,op,next,tail,P,Q,law,yes,no -> Computation.perform<S,E,T,Z>(op,{ reply -> tail(reply)(P,Q,law(reply),yes,no) }) },
+        { T,B,f,arg,P,Q,law,yes,no -> {
+            val actual = Computation.invoke<S,E,T,B>(f,arg)
+            val exit = Computation.handle<S,E,Exit<E,B(arg)>>(
+                Computation.bind<S,E,B(arg),Exit<E,B(arg)>>(actual,{ value -> Computation.done<S,E,Exit<E,B(arg)>>(Exit.ok<E,B(arg)>(value)) }),
+                { error -> Computation.done<S,E,Exit<E,B(arg)>>(Exit.failed<E,B(arg)>(error)) })
+            Computation.bind<S,E,Exit<E,B(arg)>,Z>(exit,{ outcome -> when (outcome) {
+                case Exit.ok(value) => yes(value,andLeft((v: B(arg)) -> P(v),(e: E) -> Q(e),law)(value))
+                case Exit.failed(error) => no(error,andRight((v: B(arg)) -> P(v),(e: E) -> Q(e),law)(error))
+            } })
+        } },
+        { T,X,first,prefix,next,tail,P,Q,law,yes,no -> {
+            ghost val goals = { v: T -> valueCondition(next(v),P,Q) }
+            prefix(goals,Q,law,{ v,held -> tail(v)(P,Q,held,yes,no) },no) } },
+        { X,e,P,Q,law,yes,no -> no(e,law) },
+        { X,first,prefix,handler,tail,P,Q,law,yes,no -> {
+            ghost val goals = { e: E -> valueCondition(handler(e),P,Q) }
+            prefix(P,goals,law,yes,{ e,held -> tail(e)(P,Q,held,yes,no) }) } },
+        A,p)(ok,bad,known,returned,failed)
+
+// Changing the representation of a checked reply keeps the original requests.
+// Both continuations must also respect the same bound at every possible exit.
+public theorem boundedCheckedBind<S: Type,E: Type,A: Type h,Z: Type h>(bound: OperationBound.{h}<S>,
+    p: Computation<S,E,A>,allowed: boundedWorker(bound,p)):
+    (P: A -> Prop) -> (Q: E -> Prop) -> (known: valueCondition(p,P,Q)) ->
+    (yes: (v: A) -> P(v) -> Computation<S,E,Z>) -> (no: (e: E) -> Q(e) -> Computation<S,E,Z>) ->
+    ((v: A) -> (ok: P(v)) -> boundedWorker(bound,yes(v,ok))) ->
+    ((e: E) -> (bad: Q(e)) -> boundedWorker(bound,no(e,bad))) ->
+    boundedWorker(bound,checkedBind(p,P,Q,known,yes,no)) by proof {
+    @exact(Computation.rec.{h,0}(S,E,
+        { X: Type h,part: Computation<S,E,X> -> boundedWorker(bound,part) ->
+            (P: X -> Prop) -> (Q: E -> Prop) -> (known: valueCondition(part,P,Q)) ->
+            (yes: (v: X) -> P(v) -> Computation<S,E,Z>) -> (no: (e: E) -> Q(e) -> Computation<S,E,Z>) ->
+            ((v: X) -> (ok: P(v)) -> boundedWorker(bound,yes(v,ok))) ->
+            ((e: E) -> (bad: Q(e)) -> boundedWorker(bound,no(e,bad))) ->
+            boundedWorker(bound,checkedBind(part,P,Q,known,yes,no)) },
+        { X,v,_,P,Q,known,yes,no,good,bad -> good(v,known) },
+        { T,X,op,cont,tail,admit,P,Q,known,yes,no,good,bad ->
+            And(andLeft(bound(T,op),(v: T) -> boundedWorker(bound,cont(v)),admit),
+                { v: T -> tail(v)(andRight(bound(T,op),(x: T) -> boundedWorker(bound,cont(x)),admit)(v),
+                    P,Q,known(v),yes,no,good,bad) }) },
+        { T,B,f,arg,absent,P,Q,known,yes,no,good,bad -> falseElim(absent) },
+        { T,X,first,prefix,next,tail,admit,P,Q,known,yes,no,good,bad ->
+            prefix(andLeft(boundedWorker(bound,first),(v: T) -> boundedWorker(bound,next(v)),admit),
+                { v: T -> valueCondition(next(v),P,Q) },Q,known,
+                { v,held -> checkedBind(next(v),P,Q,held,yes,no) },no,
+                { v,held -> tail(v)(andRight(boundedWorker(bound,first),(x: T) -> boundedWorker(bound,next(x)),admit)(v),
+                    P,Q,held,yes,no,good,bad) },bad) },
+        { X,e,_,P,Q,known,yes,no,good,bad -> bad(e,known) },
+        { X,first,prefix,handler,tail,admit,P,Q,known,yes,no,good,bad ->
+            prefix(andLeft(boundedWorker(bound,first),(e: E) -> boundedWorker(bound,handler(e)),admit),
+                P,{ e: E -> valueCondition(handler(e),P,Q) },known,yes,
+                { e,held -> checkedBind(handler(e),P,Q,held,yes,no) },good,
+                { e,held -> tail(e)(andRight(boundedWorker(bound,first),(x: E) -> boundedWorker(bound,handler(x)),admit)(e),
+                    P,Q,held,yes,no,good,bad) }) },A,p)(allowed))
+}
+
+// Carry a checked normal condition across an open call without exposing it in the source ABI.
+public fun <S: Type,E: Type,A: Type b> checkedNormal(p: Computation.{max(h,b)}<S,E,A>,P: A -> Prop,
+    known: NormalValueCondition.{max(h,b)}<S,E,A,p,P>): Computation.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>> #transparent =
+    checkedBind.{max(h,b)}<S,E,A,Subtype.{b + 1}<A,P>>(p,P,{ _: E -> True },known,
+        { value,property -> Computation.done.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>(Subtype.{b + 1}<A,P>(value,property)) },
+        { error,_ -> Computation.raise.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>(error) })
+
+public theorem boundedCheckedNormal<S: Type,E: Type,A: Type b>(bound: OperationBound.{max(h,b)}<S>,
+    p: Computation.{max(h,b)}<S,E,A>,P: A -> Prop,known: NormalValueCondition.{max(h,b)}<S,E,A,p,P>,
+    admitted: boundedWorker(bound,p)): boundedWorker(bound,checkedNormal.{h,b}<S,E,A>(p,P,known)) by proof {
+    @exact(boundedCheckedBind.{max(h,b)}<S,E,A,Subtype.{b + 1}<A,P>>(bound,p,admitted)(P,{ _: E -> True },known,
+        { v,ok -> Computation.done.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>(Subtype.{b + 1}<A,P>(v,ok)) },
+        { e,_ -> Computation.raise.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>(e) },{ _,_ -> True.intro },{ _,_ -> True.intro }))
+}
+
+private theorem unconditionalValues<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>):
+    (P: A -> Prop) -> (Q: E -> Prop) -> ((v: A) -> P(v)) -> ((e: E) -> Q(e)) -> valueCondition(p,P,Q) by proof {
+    @exact(Computation.rec.{h,0}(S,E,
+        { X: Type h,part: Computation<S,E,X> -> (P: X -> Prop) -> (Q: E -> Prop) ->
+            ((v: X) -> P(v)) -> ((e: E) -> Q(e)) -> valueCondition(part,P,Q) },
+        { X,v,P,Q,ok,err -> ok(v) },
+        { T,X,op,next,tail,P,Q,ok,err -> { reply: T -> tail(reply)(P,Q,ok,err) } },
+        { T,B,f,arg,P,Q,ok,err -> And<(v: B(arg)) -> P(v),(e: E) -> Q(e)>(ok,err) },
+        { T,X,first,prefix,next,tail,P,Q,ok,err ->
+            prefix({ v: T -> valueCondition(next(v),P,Q) },Q,{ v -> tail(v)(P,Q,ok,err) },err) },
+        { X,e,P,Q,ok,err -> err(e) },
+        { X,first,prefix,handler,tail,P,Q,ok,err ->
+            prefix(P,{ e: E -> valueCondition(handler(e),P,Q) },ok,{ e -> tail(e)(P,Q,ok,err) }) },A,p))
+}
+
+// The public dispatcher exposes exactly the original native reply.
+public fun <S: Type,E: Type,A: Type b,P: A -> Prop> forgetNormal(
+    p: Computation.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>): Computation.{max(h,b)}<S,E,A> #transparent =
+    Computation.bind.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>,A>(p,
+        { actual -> Computation.done.{max(h,b)}<S,E,A>(actual.value) })
+
+public theorem forgotNormalValue<S: Type,E: Type,A: Type b,P: A -> Prop,
+    p: Computation.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>>():
+    NormalValueCondition.{max(h,b)}<S,E,A,forgetNormal.{h,b}<S,E,A,P>(p),P> by proof {
+    @exact(unconditionalValues.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>(p)(
+        { actual -> P(actual.value) },{ _: E -> True },{ actual -> actual.property },{ _ -> True.intro }))
+}
+
+public ghost fun <E: Type,A: Type b,P: A -> Prop,St: Type w> checkedNormalPost(
+    post: Exit.{max(h,b)}<E,A> -> St -> Prop,outcome: Exit.{max(h,b)}<E,Subtype.{b + 1}<A,P>>,state: St): Prop #transparent =
+    when (outcome) {
+        case Exit.ok(value) => post(Exit.ok.{max(h,b)}<E,A>(value.value),state)
+        case Exit.failed(error) => post(Exit.failed.{max(h,b)}<E,A>(error),state)
+    }
+
+public theorem forgetNormalCompletion<S: Type,K: Type,spec: K -> CodeSpec.{max(h,b)},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type b,P: A -> Prop,
+    p: Computation.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>,before: St,post: Exit.{max(h,b)}<E,A> -> St -> Prop>(
+    completed: CompletionPost(S,K,spec,E,St,m,Subtype.{b + 1}<A,P>,p,before,checkedNormalPost.{h,b,w}<E,A,P,St>(post))):
+    CompletionPost(S,K,spec,E,St,m,A,forgetNormal.{h,b}<S,E,A,P>(p),before,post) by proof {
+    @exact(bindCompletionWithPost(m = m,first = p,next = { actual: Subtype.{b + 1}<A,P> ->
+        Computation.done.{max(h,b)}<S,E,A>(actual.value) },before = before,known = checkedNormalPost.{h,b,w}<E,A,P,St>(post),
+        post = post,completed = completed,continues = { actual,after,ok -> doneCompletion(m = m,value = actual.value,state = after,post = post,holds = ok) },
+        fails = { _,_,bad -> bad }))
+}

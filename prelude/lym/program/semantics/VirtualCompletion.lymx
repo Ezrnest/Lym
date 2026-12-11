@@ -1,0 +1,137 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.logic.Exists
+import lym.program.identity.Ref
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectClassView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.registeredClassView
+import lym.program.heap.nearestClassView
+import lym.program.heap.sourceClassView
+
+universe h, v
+
+// A downcast consults the directory of the very allocation whose identity it keeps.
+public theorem classViewFromDescription<S: Type,To: Type h>(heap: Heap.{h}<S>,actual: ObjectDescription.{h,h},
+    source: ObjectDescription.{h,h},r: Ref<S,ObjectValue<source>>,name: String,target: String,reply: Option<To>,
+    named: RegisteredDescription<S,heap,r.id,actual>,
+    declared: nearestClassView(source) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
+    present: registeredClassView(actual,name) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
+    typed: objectClassViewEvidence<To>(registeredClassView(actual,target)),
+    recovered: recoverObjectClassView<To>(registeredClassView(actual,target))(typed) == reply):
+    HeapStep<S,Option<To>,HeapOp.view<S,To>(source,r,name,target),heap,reply,heap> by proof {
+    @exact({
+        val directory = { key: String -> congrArg({ desc: Option<ObjectDescription.{h,h}> -> viewForDescription(desc,key) },
+            allocationDescription(heap.origins,r.id),Option.some<ObjectDescription.{h,h}>(actual),named) }
+        val origin = eqTrans(allocatedClassView(heap.origins,r.id,name),registeredClassView(actual,name),
+            Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),directory(name),present)
+        val original = registeredClassView(actual,target)
+        val selected = allocatedClassView(heap.origins,r.id,target)
+        val same = eqSym(selected,original,directory(target))
+        val checked = transport({ row: Option<ObjectClassView.{h}> -> objectClassViewEvidence<To>(row) },original,selected,same,typed)
+        val holds = { row: Option<ObjectClassView.{h}> -> (ok: objectClassViewEvidence<To>(row)) -> recoverObjectClassView<To>(row)(ok) == reply }
+        val recoveredAt = transport(holds,original,selected,same,{ _: objectClassViewEvidence<To>(original) -> recovered })
+        transport({ v: Option<To> -> HeapStep<S,Option<To>,HeapOp.view<S,To>(source,r,name,target),heap,v,heap> },
+            recoverObjectClassView<To>(selected)(checked),reply,recoveredAt(checked),
+            HeapStep.view<S,To>(heap,source,r,name,target,declared,origin,checked))
+    })
+}
+
+// Select the actual activation from the allocation without changing the state.
+// Its continuation must complete from that same state with the selected reply.
+public theorem virtualSelectionCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ A: Type h -> Computation<S,E,A> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,H: Type h,A: Type h>(
+    registry: Registry<S,K,spec>,heap: Heap.{h}<S>,receiver: Nat,key: String,
+    selected: VirtualSlotAt<S,H,heap,receiver,key>,next: H -> Computation<S,E,A>,
+    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
+    finished: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),
+        A,next(selected.reply),LiveState<S,K,spec>(registry,heap),post)):
+    CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allowed),A,
+        Computation.perform<S,E,H,A>(HeapOp.selectVirtual<S,H>(receiver,key),next),LiveState<S,K,spec>(registry,heap),post) by proof {
+    @exact({
+        val before = LiveState<S,K,spec>(registry,heap)
+        val op = HeapOp.selectVirtual<S,H>(receiver,key)
+        val edge = LiveStep.heap<S,K,spec,sites,allowed,H>(op,registry,heap,selected.reply,heap,
+            HeapStep.selectVirtual<S,H>(heap,receiver,key,selected))
+        performCompletion(m = liveMachine<S,K,spec,E>(sites,code,allowed),post = post,op = op,next = next,before = before,
+            reply = selected.reply,middle = before,step = edge,rest = finished)
+    })
+}
+
+
+private type SlotValue(H: Type h,view: Option<ObjectClassView.{h}>,value: H) =
+    Exists<objectClassViewEvidence<H>(view),{ typed: objectClassViewEvidence<H>(view) ->
+        recoverObjectClassView<H>(view)(typed) == Option.some<H>(value) }>
+
+// Transport the actual selected value, including any captured metadata. An
+// unrelated object with the same method type does not establish this premise.
+public theorem keepVirtualSelection<S: Type,T: Type h,H: Type h,b: Heap.{h}<S>,a: Heap.{h}<S>>(
+    transportFacts: AllocationTransport(S,b,a),r: Ref<S,T>,allocated: RefAt<S,T,b.world,r>,key: String,
+    saved: VirtualSlotAt<S,H,b,r.id,key>):
+    Exists<VirtualSlotAt<S,H,a,r.id,key>,{ after: VirtualSlotAt<S,H,a,r.id,key> -> after.reply == saved.reply }> by proof {
+    @destruct(transportFacts,Exists(_,directory))
+    @have(same,allocatedVirtualSlot(a.origins,r.id,key) == allocatedVirtualSlot(b.origins,r.id,key)) {
+        @exact(congrArg({ desc: Option<ObjectDescription.{h,h}> -> slotForDescription(desc,key) },
+            allocationDescription(a.origins,r.id),allocationDescription(b.origins,r.id),directory(T,r,allocated)))
+    }
+    @have(here,SlotValue(H,allocatedVirtualSlot(a.origins,r.id,key),saved.reply)) {
+        @exact(transport({ view: Option<ObjectClassView.{h}> -> SlotValue(H,view,saved.reply) },
+            allocatedVirtualSlot(b.origins,r.id,key),allocatedVirtualSlot(a.origins,r.id,key),
+            eqSym(allocatedVirtualSlot(a.origins,r.id,key),allocatedVirtualSlot(b.origins,r.id,key),same),
+            Exists(saved.typed,saved.present)))
+    }
+    @destruct(here,Exists(typed,present))
+    @exact(Exists(VirtualSlotAt<S,H,a,r.id,key>(saved.reply,typed,present),eqRefl(saved.reply)))
+}
+
+// The lookup depends on the receiver's registered allocation, independently of cell writes.
+public inductive class ClassViewAt<S: Type,To: Type h,b: Heap.{h}<S>,source: ObjectDescription.{h,h},ref: Ref<S,ObjectValue<source>>,name: String,target: String>(
+    reply: Option<To>, transition: (other: Heap.{h}<S>) ->
+        allocationDescription(other.origins,ref.id) == allocationDescription(b.origins,ref.id) ->
+        HeapStep<S,Option<To>,HeapOp.view<S,To>(source,ref,name,target),other,reply,other>
+): Type (h + 1)
+
+public ghost fun <S: Type,To: Type h> classViewAtFromDescription(heap: Heap.{h}<S>,actual: ObjectDescription.{h,h},
+    source: ObjectDescription.{h,h},r: Ref<S,ObjectValue<source>>,name: String,target: String,reply: Option<To>,
+    named: RegisteredDescription<S,heap,r.id,actual>,
+    declared: nearestClassView(source) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
+    present: registeredClassView(actual,name) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
+    typed: objectClassViewEvidence<To>(registeredClassView(actual,target)),
+    recovered: recoverObjectClassView<To>(registeredClassView(actual,target))(typed) == reply):
+    ClassViewAt<S,To,heap,source,r,name,target> #transparent =
+    ClassViewAt<S,To,heap,source,r,name,target>(reply,{ other,same ->
+        classViewFromDescription<S,To>(other,actual,source,r,name,target,reply,
+            eqTrans(allocationDescription(other.origins,r.id),allocationDescription(heap.origins,r.id),
+                Option.some<ObjectDescription.{h,h}>(actual),same,named),declared,present,typed,recovered)
+    })
+
+public theorem classViewStep<S: Type,To: Type h,b: Heap.{h}<S>,source: ObjectDescription.{h,h},r: Ref<S,ObjectValue<source>>,name: String,target: String>(
+    at: ClassViewAt<S,To,b,source,r,name,target>):
+    HeapStep<S,Option<To>,HeapOp.view<S,To>(source,r,name,target),b,at.reply,b> by proof {
+    @exact(at.transition(b,eqRefl(allocationDescription(b.origins,r.id))))
+}
+
+// A field required only after a successful cast imposes no position on a miss.
+public ghost fun <A: Type v> selectedPosition(required: A -> Type (h + 1),answer: Option<A>): Type (h + 1) #transparent =
+    when (answer) { case Option.none => Unit; case Option.some(x) => required(x) }
+
+public inductive class OptionalPosition<A: Type v,required: A -> Type (h + 1),answer: Option<A>>(
+    evidence: selectedPosition<A>(required,answer)
+): Type (h + 1)
+
+public ghost fun <A: Type v,required: A -> Type (h + 1),answer: Option<A>> selectedPositionAt(
+    held: OptionalPosition<A,required,answer>,x: A,chosen: answer == Option.some<A>(x)): required(x) #transparent =
+    transport({ candidate: Option<A> -> selectedPosition(required,candidate) },answer,Option.some<A>(x),chosen,held.evidence)
+
+public ghost fun <A: Type v,old: A -> Type (h + 1),fresh: A -> Type (h + 1)> mapSelectedPosition(
+    answer: Option<A>,move: (x: A) -> old(x) -> fresh(x)): OptionalPosition<A,old,answer> -> OptionalPosition<A,fresh,answer> #transparent =
+    when (answer) {
+        case Option.none => { _ -> OptionalPosition<A,fresh,Option.none<A>>(Unit.unit) }
+        case Option.some(x) => { have -> OptionalPosition<A,fresh,Option.some<A>(x)>(move(x,have.evidence)) }
+    }

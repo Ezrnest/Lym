@@ -1,0 +1,43 @@
+package examples.prototype.verifiedNonemptyVector
+
+import fixture.vector.*
+
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u, v
+
+public fun <A: Type u, n: Nat> second(xs: Vec<A, Succ(Succ(n))>): A #total = vecHead(vecTail(xs))
+
+public theorem secondCons<A: Type u, n: Nat>(a: A, b: A, tail: Vec<A, n>):
+    second(Vec.cons<A, Succ(n)>(a, Vec.cons<A, n>(b, tail))) == b by proof {
+    @exact(refl)
+}
+
+public theorem secondReplicate<A: Type u>(n: Nat, value: A):
+    second(vecReplicate(Succ(Succ(n)), value)) == value by proof {
+    @exact(refl)
+}
+
+public theorem tailLength<A: Type u, n: Nat>(xs: Vec<A, Succ(n)>): vecLength(vecTail(xs)) == n by proof {
+    @exact(refl)
+}
+
+public theorem reconstructSpec<A: Type u, n: Nat>(xs: Vec<A, Succ(n)>):
+    Vec.cons<A, n>(vecHead(xs), vecTail(xs)) == xs by proof {
+    when (xs) { case Vec.cons(k, first, tail) => @exact(refl) }
+}
+
+public theorem secondMap<A: Type u, B: Type v, n: Nat>(xs: Vec<A, Succ(Succ(n))>, f: A -> B):
+    second(vecMap(xs, f)) == f(second(xs)) by proof {
+    when (xs) {
+        case Vec.cons(k, first, tail) => {
+            when (tail) { case Vec.cons(j, next, rest) => @exact(refl) }
+        }
+    }
+}
+
+public fun main(): Bool #total = second(vecMap(Vec.cons<Bool, Succ(Zero)>(false, vecReplicate(Succ(Zero), true)), { value: Bool -> value }))
+
+public theorem mainSpec(): main() == true by proof { @exact(refl) }

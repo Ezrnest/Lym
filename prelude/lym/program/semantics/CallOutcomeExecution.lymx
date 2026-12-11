@@ -1,0 +1,455 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Exists
+import lym.logic.falseElim
+import lym.program.computation.Bodies
+import lym.program.computation.Computation as Program
+import lym.program.computation.Exit
+import lym.program.computation.CodeSpec
+import lym.program.computation.HeapOp
+import lym.program.computation.captureCall
+import lym.program.computation.continueAfterCleanup
+import lym.program.computation.continueAfterCleanupIndexed
+import lym.program.computation.continueAfterCleanupWith
+import lym.program.computation.continueCall
+import lym.program.computation.interpretCallOutcomes
+import lym.program.computation.returnedCallValue
+import lym.program.computation.raisedCallValue
+import lym.program.computation.resumeCallOutcome
+import lym.program.computation.resumeCallValue
+import lym.program.computation.restoreCallValue
+import lym.program.computation.withCleanup
+import lym.program.identity.Fn
+
+universe h,w
+
+public theorem captureCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,call: Program<S,E,X>,before: St,outcome: Exit<E,X>,middle: St>(
+    first: Runs<S,K,spec,E,St,m,X,call,before,outcome,middle>):
+    Runs<S,K,spec,E,St,m,Exit<E,X>,captureCall(call),before,Exit.ok<E,Exit<E,X>>(outcome),middle> by proof {
+    when (outcome) {
+        case Exit.ok(x) => {
+            @intro(first)
+            @exact({
+                val wrapped = Program.bind<S,E,X,Exit<E,X>>(call,returnedCallValue<S,E,X>)
+                val tagged = Exit.ok<E,X>(x)
+                val end = Exit.ok<E,Exit<E,X>>(tagged)
+                val returned = Runs.bindOk<S,K,spec,E,St,m,X,Exit<E,X>>(call,returnedCallValue<S,E,X>,before,x,middle,end,middle,
+                    first,Runs.done<S,K,spec,E,St,m,Exit<E,X>>(tagged,middle))
+                Runs.handleOk<S,K,spec,E,St,m,Exit<E,X>>(wrapped,raisedCallValue<S,E,X>,before,tagged,middle,returned)
+            })
+        }
+        case Exit.failed(e) => {
+            @intro(first)
+            @exact({
+                val wrapped = Program.bind<S,E,X,Exit<E,X>>(call,returnedCallValue<S,E,X>)
+                val tagged = Exit.failed<E,X>(e)
+                val failed = Runs.bindFailed<S,K,spec,E,St,m,X,Exit<E,X>>(call,returnedCallValue<S,E,X>,before,e,middle,first)
+                Runs.handleFailed<S,K,spec,E,St,m,Exit<E,X>>(wrapped,raisedCallValue<S,E,X>,before,e,middle,
+                    Exit.ok<E,Exit<E,X>>(tagged),middle,failed,Runs.done<S,K,spec,E,St,m,Exit<E,X>>(tagged,middle))
+            })
+        }
+    }
+}
+
+// Every completed capture returns its protected computation's actual exit and state.
+public theorem captureCallRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,call: Program<S,E,X>,before: St,outcome: Exit<E,Exit<E,X>>,after: St>(
+    run: Runs<S,K,spec,E,St,m,Exit<E,X>,captureCall(call),before,outcome,after>):
+    exitCondition<E,Exit<E,X>,St>(
+        { pending: Exit<E,X>,end: St -> Runs<S,K,spec,E,St,m,X,call,before,pending,end> },
+        { _: E,_: St -> False },outcome,after) by proof {
+    @exact({
+        val saved = { pending: Exit<E,X>,end: St -> Runs<S,K,spec,E,St,m,X,call,before,pending,end> }
+        val beforeHandler = { out: Exit<E,Exit<E,X>>,end: St ->
+            exitCondition<E,Exit<E,X>,St>(saved,{ e: E,at: St -> saved(Exit.failed<E,X>(e),at) },out,end) }
+        val afterHandler = { out: Exit<E,Exit<E,X>>,end: St ->
+            exitCondition<E,Exit<E,X>,St>(saved,{ _: E,_: St -> False },out,end) }
+        val wrapped = Program.bind<S,E,X,Exit<E,X>>(call,returnedCallValue<S,E,X>)
+        val observe = bindExitPost<S,K,spec,E,St,m,X,Exit<E,X>,call,returnedCallValue<S,E,X>,before,beforeHandler>(
+            { v,mid,left,out,end,right -> observeHead(right)(beforeHandler,left) },{ _,_,left -> left })
+        handleExitPost<S,K,spec,E,St,m,Exit<E,X>,wrapped,raisedCallValue<S,E,X>,before,afterHandler>(
+            { pending,end,left -> observe(Exit.ok<E,Exit<E,X>>(pending),end,left) },
+            { e,mid,left,out,end,right -> observeHead(right)(afterHandler,observe(Exit.failed<E,Exit<E,X>>(e),mid,left)) }
+        )(outcome,after,run)
+    })
+}
+
+// Only the exit that the callee produced selects a continuation. Both
+// continuations use the actual post-state, and may in turn raise or return.
+public theorem resumeCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,call: Program<S,E,X>,ok: X -> Program<S,E,A>,bad: E -> Program<S,E,A>,
+    before: St,outcome: Exit<E,X>,middle: St,final: Exit<E,A>,after: St>(
+    first: Runs<S,K,spec,E,St,m,X,call,before,outcome,middle>,
+    continuation: Runs<S,K,spec,E,St,m,A,resumeCallValue(ok,bad,outcome),middle,final,after>):
+    Runs<S,K,spec,E,St,m,A,continueCall(call,ok,bad),before,final,after> by proof {
+    @exact({
+        val next = { pending: Exit<E,X> -> resumeCallValue(ok,bad,pending) }
+        Runs.bindOk<S,K,spec,E,St,m,Exit<E,X>,A>(captureCall(call),next,
+            before,outcome,middle,final,after,captureCallExit<S,K,spec,E,St,m,X,call,before,outcome,middle>(first),continuation)
+    })
+}
+
+// Each translated heap transition uses the same source state, reply and successor.
+// The invocation premise transports the actual registered call, including its whole run.
+public theorem interpretCallOutcomesRuns<S: Type,E: Type,F: Type,St: Type w,
+    K: Type,spec: K -> CodeSpec.{h},m: Machine<S,K,spec,E,St>,
+    L: Type,shape: L -> CodeSpec.{h},target: Machine<S,L,shape,F,St>,
+    invoke: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> Program<S,F,Exit<E,B(x)>>,
+    A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
+    atomic: (X: Type h) -> (op: HeapOp<S,X>) -> (b: St) -> (reply: X) -> (a: St) ->
+        m.atomic(X,op,b,reply,a) -> target.atomic(X,op,b,reply,a),
+    actualCall: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) ->
+        (b: St) -> (ex: Exit<E,B(x)>) -> (a: St) ->
+        Runs<S,K,spec,E,St,m,B(x),Program.invoke<S,E,X,B>(f,x),b,ex,a> ->
+        Runs<S,L,shape,F,St,target,Exit<E,B(x)>,invoke(X,B,f,x),b,Exit.ok<F,Exit<E,B(x)>>(ex),a>,
+    run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
+    Runs<S,L,shape,F,St,target,Exit<E,A>,interpretCallOutcomes<S,E,F,A>(p,invoke),
+        before,Exit.ok<F,Exit<E,A>>(outcome),after> by proof {
+    @induct(run) {
+        case Runs.done(T,value,s) => @exact(Runs.done<S,L,shape,F,St,target,Exit<E,T>>(Exit.ok<E,T>(value),s))
+        case Runs.perform(X,T,op,next,s,reply,mid,ex,end,step,rest) with ih => {
+            @exact(Runs.perform<S,L,shape,F,St,target,X,Exit<E,T>>(op,
+                { actual: X -> interpretCallOutcomes<S,E,F,T>(next(actual),invoke) },
+                s,reply,mid,Exit.ok<F,Exit<E,T>>(ex),end,atomic(X,op,s,reply,mid,step),ih))
+        }
+        case Runs.invoke(X,B,f,x,s,valid,ex,end,body) with ih => {
+            @exact(actualCall(X,B,f,x,s,ex,end,Runs.invoke<S,K,spec,E,St,m,X,B>(f,x,s,valid,ex,end,body)))
+        }
+        case Runs.bindOk(X,T,first,next,s,value,mid,ex,end,left,right) with l,r => {
+            @exact({
+                val prefix = interpretCallOutcomes<S,E,F,X>(first,invoke)
+                val resume = { pending: Exit<E,X> -> resumeCallOutcome<S,E,F,X,Exit<E,T>>(
+                    { actual: X -> interpretCallOutcomes<S,E,F,T>(next(actual),invoke) },
+                    { error: E -> Program.done<S,F,Exit<E,T>>(Exit.failed<E,T>(error)) },pending) }
+                Runs.bindOk<S,L,shape,F,St,target,Exit<E,X>,Exit<E,T>>(
+                    prefix,resume,s,Exit.ok<E,X>(value),mid,Exit.ok<F,Exit<E,T>>(ex),end,l,r)
+            })
+        }
+        case Runs.bindFailed(X,T,first,next,s,error,end,left) with l => {
+            @exact({
+                val prefix = interpretCallOutcomes<S,E,F,X>(first,invoke)
+                val resume = { pending: Exit<E,X> -> resumeCallOutcome<S,E,F,X,Exit<E,T>>(
+                    { actual: X -> interpretCallOutcomes<S,E,F,T>(next(actual),invoke) },
+                    { actual: E -> Program.done<S,F,Exit<E,T>>(Exit.failed<E,T>(actual)) },pending) }
+                val failed = Exit.failed<E,T>(error)
+                Runs.bindOk<S,L,shape,F,St,target,Exit<E,X>,Exit<E,T>>(prefix,resume,s,Exit.failed<E,X>(error),end,
+                    Exit.ok<F,Exit<E,T>>(failed),end,l,Runs.done<S,L,shape,F,St,target,Exit<E,T>>(failed,end))
+            })
+        }
+        case Runs.raise(T,error,s) => @exact(Runs.done<S,L,shape,F,St,target,Exit<E,T>>(Exit.failed<E,T>(error),s))
+        case Runs.handleOk(T,first,handler,s,value,end,left) with l => {
+            @exact({
+                val prefix = interpretCallOutcomes<S,E,F,T>(first,invoke)
+                val resume = { pending: Exit<E,T> -> resumeCallOutcome<S,E,F,T,Exit<E,T>>(
+                    { actual: T -> Program.done<S,F,Exit<E,T>>(Exit.ok<E,T>(actual)) },
+                    { error: E -> interpretCallOutcomes<S,E,F,T>(handler(error),invoke) },pending) }
+                val returned = Exit.ok<E,T>(value)
+                Runs.bindOk<S,L,shape,F,St,target,Exit<E,T>,Exit<E,T>>(prefix,resume,s,returned,end,
+                    Exit.ok<F,Exit<E,T>>(returned),end,l,Runs.done<S,L,shape,F,St,target,Exit<E,T>>(returned,end))
+            })
+        }
+        case Runs.handleFailed(T,first,handler,s,error,mid,ex,end,left,right) with l,r => {
+            @exact({
+                val prefix = interpretCallOutcomes<S,E,F,T>(first,invoke)
+                val resume = { pending: Exit<E,T> -> resumeCallOutcome<S,E,F,T,Exit<E,T>>(
+                    { actual: T -> Program.done<S,F,Exit<E,T>>(Exit.ok<E,T>(actual)) },
+                    { actual: E -> interpretCallOutcomes<S,E,F,T>(handler(actual),invoke) },pending) }
+                Runs.bindOk<S,L,shape,F,St,target,Exit<E,T>,Exit<E,T>>(
+                    prefix,resume,s,Exit.failed<E,T>(error),mid,Exit.ok<F,Exit<E,T>>(ex),end,l,r)
+            })
+        }
+    }
+}
+
+private theorem restoreCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,outcome: Exit<E,A>,state: St>():
+    Runs<S,K,spec,E,St,m,A,restoreCallValue<S,E,A>(outcome),state,outcome,state> by proof {
+    when (outcome) {
+        case Exit.ok(value) => @exact(Runs.done<S,K,spec,E,St,m,A>(value,state))
+        case Exit.failed(error) => @exact(Runs.raise<S,K,spec,E,St,m,A>(error,state))
+    }
+}
+
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine.{h,w}<S,K,spec,E,St>,
+    A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h> cleanupCompletionPost(
+    cleanup: (pending: Exit.{h}<E,A>) -> Program.{h}<S,E,C(pending)>,
+    resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Program.{h}<S,E,R>,
+    post: Exit.{h}<E,R> -> St -> Prop,pending: Exit.{h}<E,A>,middle: St): Prop #transparent =
+    CompletionPost.{h,w}(S,K,spec,E,St,m,C(pending),cleanup(pending),middle,
+        bindCompletionPost.{h,w}<S,K,spec,E,St,m,C(pending),R>(resume(pending),post))
+
+// Start cleanup with the protected run's actual exit and state. A cleanup exception skips resumption.
+public theorem continueAfterCleanupIndexedCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine.{h,w}<S,K,spec,E,St>,A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h,first: Program.{h}<S,E,A>,
+    cleanup: (pending: Exit.{h}<E,A>) -> Program.{h}<S,E,C(pending)>,
+    resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Program.{h}<S,E,R>,before: St,post: Exit.{h}<E,R> -> St -> Prop>(
+    protected: CompletionPost.{h,w}(S,K,spec,E,St,m,A,first,before,
+        { pending: Exit.{h}<E,A>,middle: St -> cleanupCompletionPost.{h,w}<S,K,spec,E,St,m,A,C,R>(cleanup,resume,post,pending,middle) })):
+    CompletionPost.{h,w}(S,K,spec,E,St,m,R,continueAfterCleanupIndexed.{h}<S,E,A,C,R>(first,cleanup,resume),before,post) by proof {
+    @destruct(protected,Exists(run,cleaning))
+    @exact({
+        val saved = run.outcome
+        val mid = run.after
+        val prefix = captureCall.{h}<S,E,A>(first)
+        val next = { pending: Exit.{h}<E,A> -> Program.bind.{h}<S,E,C(pending),R>(cleanup(pending),resume(pending)) }
+        val captured = captureCallExit.{h,w}<S,K,spec,E,St,m,A,first,before,saved,mid>(run.evidence)
+        val rest = continueBindCompletion.{h,w}<S,K,spec,E,St,m,C(saved),R,post,cleanup(saved),resume(saved),mid>(cleaning)
+        when (rest) {
+            case Exists(finish,holds) => Exists(
+                Completed.{h,w}<S,K,spec,E,St,m,R,continueAfterCleanupIndexed.{h}<S,E,A,C,R>(first,cleanup,resume),before>(
+                    finish.outcome,finish.after,Runs.bindOk.{h,w}<S,K,spec,E,St,m,Exit.{h}<E,A>,R>(
+                        prefix,next,before,saved,mid,finish.outcome,finish.after,captured,finish.evidence)),holds)
+        }
+    })
+}
+
+public theorem continueAfterCleanupIndexedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Exit<E,A> -> Type h,R: Type h,call: Program<S,E,A>,
+    cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
+    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,before: St,post: Exit<E,R> -> St -> Prop>(
+    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (value: C(pending)) -> (cleaned: St) -> Returns<S,K,spec,E,St,m,C(pending),cleanup(pending),middle,value,cleaned> ->
+        ExitPost<S,K,spec,E,St,m,R,resume(pending,value),cleaned,post>,
+    raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C(pending),cleanup(pending),middle,e,after> -> post(Exit.failed<E,R>(e),after)):
+    ExitPost<S,K,spec,E,St,m,R,continueAfterCleanupIndexed(call,cleanup,resume),before,post> by proof {
+    @exact({
+        val first = captureCall<S,E,A>(call)
+        val next = { pending: Exit<E,A> -> Program.bind<S,E,C(pending),R>(cleanup(pending),resume(pending)) }
+        bindExitPost<S,K,spec,E,St,m,Exit<E,A>,R,first,next,before,post>(
+            { pending,middle,run ->
+                val protected = captureCallRuns<S,K,spec,E,St,m,A,call,before,Exit.ok<E,Exit<E,A>>(pending),middle>(run)
+                bindExitPost<S,K,spec,E,St,m,C(pending),R,cleanup(pending),resume(pending),middle,post>(
+                    returned(pending,middle,protected),raised(pending,middle,protected)) },
+            { e,after,run -> falseElim<post(Exit.failed<E,R>(e),after)>(
+                captureCallRuns<S,K,spec,E,St,m,A,call,before,Exit.failed<E,Exit<E,A>>(e),after>(run)) })
+    })
+}
+
+public theorem continueAfterCleanupWithExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,R: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,
+    resume: Exit<E,A> -> C -> Program<S,E,R>,before: St,post: Exit<E,R> -> St -> Prop>(
+    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (value: C) -> (cleaned: St) -> Returns<S,K,spec,E,St,m,C,cleanup(pending),middle,value,cleaned> ->
+        ExitPost<S,K,spec,E,St,m,R,resume(pending,value),cleaned,post>,
+    raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C,cleanup(pending),middle,e,after> -> post(Exit.failed<E,R>(e),after)):
+    ExitPost<S,K,spec,E,St,m,R,continueAfterCleanupWith(call,cleanup,resume),before,post> by proof {
+    @exact(continueAfterCleanupIndexedExitPost<S,K,spec,E,St,m,A,{ _: Exit<E,A> -> C },R,call,cleanup,resume,before,post>(
+        returned,raised))
+}
+
+public theorem continueAfterCleanupExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,R: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,
+    resume: Exit<E,A> -> C -> Program<S,E,R>,before: St,post: Exit<E,R> -> St -> Prop>(
+    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (value: C) -> (cleaned: St) -> Returns<S,K,spec,E,St,m,C,cleanup,middle,value,cleaned> ->
+        ExitPost<S,K,spec,E,St,m,R,resume(pending,value),cleaned,post>,
+    raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C,cleanup,middle,e,after> -> post(Exit.failed<E,R>(e),after)):
+    ExitPost<S,K,spec,E,St,m,R,continueAfterCleanup(call,cleanup,resume),before,post> by proof {
+    @exact({
+        val fixed = { _: Exit<E,A> -> cleanup }
+        continueAfterCleanupWithExitPost<S,K,spec,E,St,m,A,C,R,call,fixed,resume,before,post>(returned,raised)
+    })
+}
+
+// For each actual pending exit, start the cleanup from the heap reached by the protected run.
+public ghost fun <S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h> cleanupIndexedWorkerPost(
+    cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,
+    post: Exit<E,R> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
+    { pending: Exit<E,A>,b: Heap.{h}<S> -> WorkerFromHeap<S,E,C(pending),cleanup(pending),b,bindWorkerPost(resume(pending),post)> }
+
+public ghost fun <S: Type,E: Type,A: Type h,C: Type h,R: Type h> cleanupWithWorkerPost(
+    cleanup: Exit<E,A> -> Program<S,E,C>,resume: Exit<E,A> -> C -> Program<S,E,R>,
+    post: Exit<E,R> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
+    cleanupIndexedWorkerPost<S,E,A,{ _: Exit<E,A> -> C },R>(cleanup,resume,post)
+
+public theorem workerContinueAfterCleanupIndexedExit<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h>(
+    first: Program<S,E,A>,cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,
+    pre: Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop,
+    law: WorkerExitLaw<S,E,A,first,pre,cleanupIndexedWorkerPost<S,E,A,C,R>(cleanup,resume,post)>):
+    WorkerExitLaw<S,E,R,continueAfterCleanupIndexed(first,cleanup,resume),pre,post> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(outcome) @intro(after)
+    @intro(known) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        val q = { ex: Exit<E,R>,end: St -> post(ex,end.heap) }
+        continueAfterCleanupIndexedExitPost<S,K,spec,E,St,m,A,C,R,first,cleanup,resume,before,q>(
+            { pending,middle,left,value,cleaned,completed,out,end,rest ->
+                law(K,spec,sites,bodies,allowed,before,pending,middle,known,left)(
+                    K,spec,sites,bodies,allowed,middle,Exit.ok<E,C(pending)>(value),cleaned,eqRefl(middle.heap),completed)(
+                    K,spec,sites,bodies,allowed,cleaned,out,end,eqRefl(cleaned.heap),rest) },
+            { pending,middle,left,error,end,raised ->
+                law(K,spec,sites,bodies,allowed,before,pending,middle,known,left)(
+                    K,spec,sites,bodies,allowed,middle,Exit.failed<E,C(pending)>(error),end,eqRefl(middle.heap),raised) })(outcome,after,run)
+    })
+}
+
+public theorem workerContinueAfterCleanupWithExit<S: Type,E: Type,A: Type h,C: Type h,R: Type h>(
+    first: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,resume: Exit<E,A> -> C -> Program<S,E,R>,
+    pre: Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop,
+    law: WorkerExitLaw<S,E,A,first,pre,cleanupWithWorkerPost(cleanup,resume,post)>):
+    WorkerExitLaw<S,E,R,continueAfterCleanupWith(first,cleanup,resume),pre,post> by proof {
+    @exact(workerContinueAfterCleanupIndexedExit<S,E,A,{ _: Exit<E,A> -> C },R>(first,cleanup,resume,pre,post,law))
+}
+
+private theorem restoreCallExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,pending: Exit<E,A>,at: St,post: Exit<E,A> -> St -> Prop>(saved: post(pending,at)):
+    ExitPost<S,K,spec,E,St,m,A,restoreCallValue<S,E,A>(pending),at,post> by proof {
+    when (pending) {
+        case Exit.ok(value) => { @intro(saved) @intro(outcome) @intro(after) @intro(run) @exact(observeHead(run)(post,saved)) }
+        case Exit.failed(error) => { @intro(saved) @intro(outcome) @intro(after) @intro(run) @exact(observeHead(run)(post,saved)) }
+    }
+}
+
+public theorem withCleanupWithExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,before: St,post: Exit<E,A> -> St -> Prop>(
+    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (value: C) -> (after: St) -> Returns<S,K,spec,E,St,m,C,cleanup(pending),middle,value,after> -> post(pending,after),
+    raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C,cleanup(pending),middle,e,after> -> post(Exit.failed<E,A>(e),after)):
+    ExitPost<S,K,spec,E,St,m,A,continueAfterCleanupWith(call,cleanup,
+        { pending: Exit<E,A>,_: C -> restoreCallValue<S,E,A>(pending) }),before,post> by proof {
+    @exact({
+        val resume = { pending: Exit<E,A>,_: C -> restoreCallValue<S,E,A>(pending) }
+        continueAfterCleanupWithExitPost<S,K,spec,E,St,m,A,C,A,call,cleanup,resume,before,post>(
+            { pending,mid,first,value,after,second -> restoreCallExitPost<S,K,spec,E,St,m,A,pending,after,post>(
+                returned(pending,mid,first,value,after,second)) },raised)
+    })
+}
+
+public theorem withCleanupExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,before: St,post: Exit<E,A> -> St -> Prop>(
+    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (value: C) -> (after: St) -> Returns<S,K,spec,E,St,m,C,cleanup,middle,value,after> -> post(pending,after),
+    raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C,cleanup,middle,e,after> -> post(Exit.failed<E,A>(e),after)):
+    ExitPost<S,K,spec,E,St,m,A,withCleanup(call,cleanup),before,post> by proof {
+    @exact(withCleanupWithExitPost<S,K,spec,E,St,m,A,C,call,{ _: Exit<E,A> -> cleanup },before,post>(returned,raised))
+}
+
+public theorem normalSavedCase<E: Type,A: Type h,pending: Exit<E,A>,goal: Exit<E,A> -> Prop>(
+    savedNormal: normalExit(pending),
+    supplied: (saved: A) -> goal(Exit.ok<E,A>(saved))): goal(pending) by proof {
+    when (pending) {
+        case Exit.ok(value) => {
+            @intro(savedNormal)
+            @exact(supplied(value))
+        }
+        case Exit.failed(error) => {
+            @intro(savedNormal)
+            @exact(falseElim<goal(Exit.failed<E,A>(error))>(savedNormal))
+        }
+    }
+}
+
+public theorem continueAfterCleanupIndexedNormalPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Exit<E,A> -> Type h,R: Type h,call: Program<S,E,A>,
+    cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
+    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,before: St>(
+    first: ExitPost<S,K,spec,E,St,m,A,call,before,{ out: Exit<E,A>,_: St -> normalExit(out) }>,
+    second: (saved: A) -> (middle: St) -> Returns<S,K,spec,E,St,m,A,call,before,saved,middle> ->
+        ExitPost<S,K,spec,E,St,m,C(Exit.ok<E,A>(saved)),cleanup(Exit.ok<E,A>(saved)),middle,
+            { out: Exit<E,C(Exit.ok<E,A>(saved))>,_: St -> normalExit(out) }>,
+    rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
+    ExitPost<S,K,spec,E,St,m,R,continueAfterCleanupIndexed(call,cleanup,resume),before,{ out: Exit<E,R>,_: St -> normalExit(out) }> by proof {
+    @exact({
+        val post = { ex: Exit<E,R>,_: St -> normalExit(ex) }
+        continueAfterCleanupIndexedExitPost<S,K,spec,E,St,m,A,C,R,call,cleanup,resume,before,post>(
+            { pending,middle,ran,reply,at,_ ->
+                val resumed = { saved: Exit<E,A> -> (cleaned: C(saved)) -> ExitPost<S,K,spec,E,St,m,R,resume(saved,cleaned),at,post> }
+                normalSavedCase<E,A,pending,resumed>(first(pending,middle,ran),
+                    { value,cleaned,out,end,run ->
+                        normalExitConditionSound<S,K,spec,E,St,m,R,resume(Exit.ok<E,A>(value),cleaned),at,out,end>(
+                            run,rest(value,cleaned)) })(reply) },
+            { pending,middle,ran,error,end,failed ->
+                val cleanupFailed = { saved: Exit<E,A> -> Runs<S,K,spec,E,St,m,A,call,before,saved,middle> ->
+                    Throws<S,K,spec,E,St,m,C(saved),cleanup(saved),middle,error,end> -> post(Exit.failed<E,R>(error),end) }
+                normalSavedCase<E,A,pending,cleanupFailed>(first(pending,middle,ran),
+                    { value,left,raised ->
+                        second(value,middle,left)(Exit.failed<E,C(Exit.ok<E,A>(value))>(error),end,raised) })(ran,failed) })
+    })
+}
+
+public theorem continueAfterCleanupWithNormalPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,R: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,
+    resume: Exit<E,A> -> C -> Program<S,E,R>,before: St>(
+    first: ExitPost<S,K,spec,E,St,m,A,call,before,{ out: Exit<E,A>,_: St -> normalExit(out) }>,
+    second: (saved: A) -> (middle: St) -> Returns<S,K,spec,E,St,m,A,call,before,saved,middle> ->
+        ExitPost<S,K,spec,E,St,m,C,cleanup(Exit.ok<E,A>(saved)),middle,{ out: Exit<E,C>,_: St -> normalExit(out) }>,
+    rest: (saved: A) -> (cleaned: C) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
+    ExitPost<S,K,spec,E,St,m,R,continueAfterCleanupWith(call,cleanup,resume),before,{ out: Exit<E,R>,_: St -> normalExit(out) }> by proof {
+    @exact(continueAfterCleanupIndexedNormalPost<S,K,spec,E,St,m,A,{ _: Exit<E,A> -> C },R,call,cleanup,resume,before>(
+        first,second,rest))
+}
+
+public theorem workerContinueAfterCleanupIndexedNormal<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h>(
+    call: Program<S,E,A>,cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
+    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,
+    first: WorkerNormalExits<S,E,A,call>,
+    second: (saved: A) -> WorkerNormalExits<S,E,C(Exit.ok<E,A>(saved)),cleanup(Exit.ok<E,A>(saved))>,
+    rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
+    WorkerNormalExits<S,E,R,continueAfterCleanupIndexed(call,cleanup,resume)> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
+    @intro(outcome) @intro(after) @intro(ready) @intro(run)
+    @exact({
+        val St = LiveState<S,K,spec>
+        val m = liveMachine<S,K,spec,E>(sites,bodies,allowed)
+        continueAfterCleanupIndexedNormalPost<S,K,spec,E,St,m,A,C,R,call,cleanup,resume,before>(
+            { pending,middle,ran -> first(K,spec,sites,bodies,allowed,before,pending,middle,ready,ran) },
+            { saved,middle,_,out,end,ran ->
+                second(saved)(K,spec,sites,bodies,allowed,middle,out,end,True.intro,ran) },rest
+        )(outcome,after,run)
+    })
+}
+
+public theorem workerContinueAfterCleanupWithNormal<S: Type,E: Type,A: Type h,C: Type h,R: Type h>(
+    call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,resume: Exit<E,A> -> C -> Program<S,E,R>,
+    first: WorkerNormalExits<S,E,A,call>,second: (saved: A) -> WorkerNormalExits<S,E,C,cleanup(Exit.ok<E,A>(saved))>,
+    rest: (saved: A) -> (cleaned: C) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
+    WorkerNormalExits<S,E,R,continueAfterCleanupWith(call,cleanup,resume)> by proof {
+    @exact(workerContinueAfterCleanupIndexedNormal<S,E,A,{ _: Exit<E,A> -> C },R>(call,cleanup,resume,first,second,rest))
+}
+
+public theorem withCleanupReturned<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,
+    before: St,outcome: Exit<E,A>,middle: St,cleaned: C,after: St>(
+    first: Runs<S,K,spec,E,St,m,A,call,before,outcome,middle>,
+    second: Runs<S,K,spec,E,St,m,C,cleanup,middle,Exit.ok<E,C>(cleaned),after>):
+    Runs<S,K,spec,E,St,m,A,withCleanup(call,cleanup),before,outcome,after> by proof {
+    @exact({
+        val resume = { pending: Exit<E,A> -> { _: C -> restoreCallValue<S,E,A>(pending) } }
+        val next = { pending: Exit<E,A> -> Program.bind<S,E,C,A>(cleanup,resume(pending)) }
+        val captured = captureCallExit<S,K,spec,E,St,m,A,call,before,outcome,middle>(first)
+        val completed = Runs.bindOk<S,K,spec,E,St,m,C,A>(cleanup,resume(outcome),middle,cleaned,after,outcome,after,second,
+            restoreCallExit<S,K,spec,E,St,m,A,outcome,after>())
+        Runs.bindOk<S,K,spec,E,St,m,Exit<E,A>,A>(captureCall(call),next,before,outcome,middle,outcome,after,captured,completed)
+    })
+}
+
+public theorem withCleanupRaised<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,
+    before: St,outcome: Exit<E,A>,middle: St,error: E,after: St>(
+    first: Runs<S,K,spec,E,St,m,A,call,before,outcome,middle>,
+    second: Runs<S,K,spec,E,St,m,C,cleanup,middle,Exit.failed<E,C>(error),after>):
+    Runs<S,K,spec,E,St,m,A,withCleanup(call,cleanup),before,Exit.failed<E,A>(error),after> by proof {
+    @exact({
+        val resume = { pending: Exit<E,A> -> { _: C -> restoreCallValue<S,E,A>(pending) } }
+        val next = { pending: Exit<E,A> -> Program.bind<S,E,C,A>(cleanup,resume(pending)) }
+        val captured = captureCallExit<S,K,spec,E,St,m,A,call,before,outcome,middle>(first)
+        val raised = Runs.bindFailed<S,K,spec,E,St,m,C,A>(cleanup,resume(outcome),middle,error,after,second)
+        Runs.bindOk<S,K,spec,E,St,m,Exit<E,A>,A>(captureCall(call),next,before,outcome,middle,Exit.failed<E,A>(error),after,captured,raised)
+    })
+}
+
+// The native calling convention dispatches on the actual exit. Certify the
+// two continuations once, without re-expanding their code in a case motive.
+public theorem normalResumption<S: Type,E: Type,X: Type h,A: Type h>(ok: X -> Program<S,E,A>,bad: E -> Program<S,E,A>,
+    outcome: Exit<E,X>,yes: (v: X) -> normalExitCondition(ok(v)),no: (e: E) -> normalExitCondition(bad(e))):
+    normalExitCondition(resumeCallValue(ok,bad,outcome)) by proof {
+    when (outcome) { case Exit.ok(value) => @exact(yes(value)) case Exit.failed(error) => @exact(no(error)) }
+}

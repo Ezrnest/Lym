@@ -1,0 +1,154 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+// Every request is checked in the deployed table, including an issued request without a reply.
+public type LinkedWorkerRequests(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,p: Computation<S,E,A>) =
+    (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> ->
+        RequestSafe<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,
+            requestPolicyFor.{h,h + 1}<S,EntryState.{h}<S,E,table>>(allowed),start(p,at)>
+
+public theorem linkedWorkerExistingRequests<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>>(allowed: (T: Type h) -> HeapOp<S,T> -> Prop,p: Computation<S,E,A>,
+    checked: requestCondition(allowed,p)): LinkedWorkerRequests<S,E,A,table,base,allowed,p> by proof {
+    @intro(at) @intro(grew)
+    @exact(checkedRequestSafe<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,p,at>(allowed,checked))
+}
+
+public theorem linkedWorkerInvokeRequests<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,A: Type h,B: A -> Type h>(f: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,arg: A,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,select: SelectedWorkerFrom<S,E,table,A,B,f,worker,base>,
+    child: LinkedWorkerRequests<S,E,B(arg),table,base,allowed,worker(arg)>):
+    LinkedWorkerRequests<S,E,B(arg),table,base,allowed,Computation.invoke<S,E,A,B>(f,arg)> by proof {
+    @intro(at) @intro(grew)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val X = B(arg)
+        val invoke = Computation.invoke<S,E,A,B>(f,arg)
+        val entry = linkEntry<S,E,X>(table,invoke)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>(allowed)
+        val permitted = { c: Cursor<S,E,St,X> -> requestPermitted(policy,c) }
+        val selected = select(at,grew)
+        val actual = resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },A,B>(at.table,f,m.bodies,selected.valid,arg)
+        val advance = { p: Computation<S,E,X> -> Step<S,K,spec,E,St,m,X,start(invoke,at),start(p,at)> }
+        val step = Step.invoke<S,K,spec,E,St,m,X,A,B>(f,arg,Stack.empty<S,E,X>,at,selected.valid)
+        val enter = transport(advance,actual,worker(arg),selected.body(arg),step)
+        entryEveryBefore<S,E,X,entry,permitted,start(invoke,at),start(worker(arg),at)>(enter,True.intro,child(at,grew))
+    })
+}
+
+public theorem linkedWorkerBindRequests<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,X: Type h>(p: Computation<S,E,X>,next: X -> Computation<S,E,R>,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,first: LinkedWorkerRequests<S,E,X,table,base,allowed,p>,
+    tail: (v: X) -> LinkedWorkerRequests<S,E,R,table,base,allowed,next(v)>):
+    LinkedWorkerRequests<S,E,R,table,base,allowed,Computation.bind<S,E,X,R>(p,next)> by proof {
+    @intro(at) @intro(grew)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val program = Computation.bind<S,E,X,R>(p,next)
+        val entry = linkEntry<S,E,R>(table,program)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>(allowed)
+        val permitted = { c: Cursor<S,E,St,R> -> requestPermitted(policy,c) }
+        val empty = Stack.empty<S,E,R>
+        val waiting = Stack.bind<S,E,R,X,R>(next,empty)
+        val started = Cursor.active<S,E,St,R,X>(p,waiting,at)
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(table),m.bodies,entryRegistration.{h}<S,E,table>)
+        val known = first(at,grew)
+        val running = workerPrefixWithReturn<S,E,R,entry,X,p,at,waiting,permitted>(
+            { c,seen -> inCallerRequest<S,E,St,R,X>(policy,c,waiting)(known(c,seen)) },
+            { out,end,extended,_ -> workerBindRequestResume<S,K,spec,E,St,m,R,X,next,policy,end>(unique,
+                { value -> tail(value)(end,concatenateGrowth(grew,extended)) },out) })
+        entryEveryBefore<S,E,R,entry,permitted,start(program,at),started>(
+            Step.bind<S,K,spec,E,St,m,R,X,R>(p,next,empty,at),True.intro,running)
+    })
+}
+
+public theorem linkedWorkerHandleRequests<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>>(first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,
+    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: LinkedWorkerRequests<S,E,A,table,base,allowed,first>,
+    handler: (error: E) -> LinkedWorkerRequests<S,E,A,table,base,allowed,recover(error)>):
+    LinkedWorkerRequests<S,E,A,table,base,allowed,Computation.handle<S,E,A>(first,recover)> by proof {
+    @intro(at) @intro(grew)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val program = Computation.handle<S,E,A>(first,recover)
+        val entry = linkEntry<S,E,A>(table,program)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>(allowed)
+        val permitted = { c: Cursor<S,E,St,A> -> requestPermitted(policy,c) }
+        val empty = Stack.empty<S,E,A>
+        val waiting = Stack.handle<S,E,A,A>(recover,empty)
+        val started = Cursor.active<S,E,St,A,A>(first,waiting,at)
+        val known = body(at,grew)
+        val running = workerPrefixWithReturn<S,E,A,entry,A,first,at,waiting,permitted>(
+            { c,seen -> inCallerRequest<S,E,St,A,A>(policy,c,waiting)(known(c,seen)) },
+            { outcome,end,extended,_ -> when (outcome) {
+                case Exit.ok(value) => {
+                    val out = Exit.ok<E,A>(value)
+                    val from = Cursor.yielded<S,E,St,A,A>(out,waiting,end)
+                    entryEveryBefore<S,E,A,entry,permitted,from,finalCursor<S,E,St,A>(out,end)>(
+                        Step.pass<S,K,spec,E,St,m,A,A>(value,recover,empty,end),True.intro,
+                        entryEveryFinal<S,E,A,entry,permitted>(out,end,True.intro))
+                }
+                case Exit.failed(error) => {
+                    val from = Cursor.yielded<S,E,St,A,A>(Exit.failed<E,A>(error),waiting,end)
+                    entryEveryBefore<S,E,A,entry,permitted,from,start(recover(error),end)>(
+                        Step.catchError<S,K,spec,E,St,m,A,A>(error,recover,empty,end),True.intro,
+                        handler(error)(end,concatenateGrowth(grew,extended)))
+                }
+            } })
+        entryEveryBefore<S,E,A,entry,permitted,start(program,at),started>(
+            Step.handle<S,K,spec,E,St,m,A,A>(first,recover,empty,at),True.intro,running)
+    })
+}
+
+public theorem linkedWorkerContinueAfterCleanupIndexedRequests<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,A: Type h,C: Exit<E,A> -> Type h>(body: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,
+    resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    bodyLaw: LinkedWorkerRequests<S,E,A,table,base,allowed,body>,
+    cleanupLaw: (pending: Exit<E,A>) -> LinkedWorkerRequests<S,E,C(pending),table,base,allowed,cleanup(pending)>,
+    resumeCondition: (pending: Exit<E,A>) -> (reply: C(pending)) -> requestCondition(allowed,resume(pending,reply))):
+    LinkedWorkerRequests<S,E,R,table,base,allowed,continueAfterCleanupIndexed(body,cleanup,resume)> by proof {
+    @exact({
+        val Saved = Exit<E,A>
+        val tagReturn = returnedCallValue<S,E,A>
+        val tagRaise = raisedCallValue<S,E,A>
+        val wrapped = Computation.bind<S,E,A,Saved>(body,tagReturn)
+        val wrappedLaw = linkedWorkerBindRequests<S,E,Saved,table,base,A>(body,tagReturn,allowed,bodyLaw,
+            { value -> linkedWorkerExistingRequests<S,E,Saved,table,base>(allowed,tagReturn(value),True.intro) })
+        val captured = captureCall<S,E,A>(body)
+        val capturedLaw = linkedWorkerHandleRequests<S,E,Saved,table,base>(wrapped,tagRaise,allowed,wrappedLaw,
+            { error -> linkedWorkerExistingRequests<S,E,Saved,table,base>(allowed,tagRaise(error),True.intro) })
+        val next = { pending: Saved -> Computation.bind<S,E,C(pending),R>(cleanup(pending),resume(pending)) }
+        linkedWorkerBindRequests<S,E,R,table,base,Saved>(captured,next,allowed,capturedLaw,{ pending ->
+            linkedWorkerBindRequests<S,E,R,table,base,C(pending)>(cleanup(pending),resume(pending),allowed,cleanupLaw(pending),{ reply ->
+                linkedWorkerExistingRequests<S,E,R,table,base>(allowed,resume(pending,reply),resumeCondition(pending,reply)) }) })
+    })
+}
+
+public theorem linkedWorkerContinueAfterCleanupWithRequests<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,A: Type h,C: Type h>(body: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,
+    resume: Exit<E,A> -> C -> Computation<S,E,R>,allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    bodyLaw: LinkedWorkerRequests<S,E,A,table,base,allowed,body>,
+    cleanupLaw: (pending: Exit<E,A>) -> LinkedWorkerRequests<S,E,C,table,base,allowed,cleanup(pending)>,
+    resumeCondition: (pending: Exit<E,A>) -> (reply: C) -> requestCondition(allowed,resume(pending,reply))):
+    LinkedWorkerRequests<S,E,R,table,base,allowed,continueAfterCleanupWith(body,cleanup,resume)> by proof {
+    @exact(linkedWorkerContinueAfterCleanupIndexedRequests<S,E,R,table,base,A,{ _: Exit<E,A> -> C }>(
+        body,cleanup,resume,allowed,bodyLaw,cleanupLaw,resumeCondition))
+}

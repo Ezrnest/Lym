@@ -1,0 +1,60 @@
+package lym.program.computation
+
+import lym.core.String
+import lym.core.Option
+import lym.core.Pair
+import lym.program.places.ObjectValue
+import lym.program.places.AllocationOrigin
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+
+import lym.core.Nat
+import lym.core.Unit
+import lym.program.identity.Ref
+import lym.program.identity.Fn
+
+universe h
+
+// The reply index is a native type. A cell operation never resolves or invokes a function.
+public inductive class HeapOp<S: Type, X: Type h>: Type (h + 1) {
+    case read<T: Type h>(cell: Ref<S,T>): HeapOp<S,T>
+    case write<T: Type h>(cell: Ref<S,T>, value: T): HeapOp<S,Unit>
+    case inspect<W: Type h,P: Type h>(cell: Ref<S,W>,path: RawProjection<W,P>): HeapOp<S,P>
+    case update<W: Type h,P: Type h>(cell: Ref<S,W>,path: RawProjection<W,P>,value: P): HeapOp<S,Unit>
+    case readField<P: Type h>(receiver: Nat,ghost key: ObjectFieldKey): HeapOp<S,P>
+    case writeField<P: Type h>(receiver: Nat,ghost key: ObjectFieldKey,value: P): HeapOp<S,Unit>
+    case allocate<T: Type h>(origin: AllocationOrigin<T>,value: T): HeapOp<S,Ref<S,T>>
+    case view<To: Type h>(ghost source: ObjectDescription.{h,h},receiver: Ref<S,ObjectValue<source>>,sourceName: String,target: String): HeapOp<S,Option<To>>
+    case selectVirtual<Handle: Type h>(receiver: Nat,key: String): HeapOp<S,Handle>
+    case installGroup(group: ClosureBatch.{h}): HeapOp<S,Nat>
+    case create<Env: Type h, X: Type h, B: X -> Type h>(site: Nat, env: Env): HeapOp<S,Fn<S,X,B>>
+}
+
+public fun <S: Type,T: Type h> plainAllocation(value: T): HeapOp.{h}<S,Ref.{0,h}<S,T>> #transparent =
+    HeapOp.allocate.{h}<S,T>(AllocationOrigin.plain<T>,value)
+
+// The interpreter chooses a payload bound h when it instantiates a body. The syntax depends on neither heap worlds nor code tables.
+public inductive class Computation<S: Type, E: Type, A: Type h>: Type (h + 1) {
+    case done<A: Type h>(value: A): Computation<S,E,A>
+    case perform<X: Type h, A: Type h>(op: HeapOp<S,X>, next: X -> Computation<S,E,A>): Computation<S,E,A>
+    case invoke<X: Type h, B: X -> Type h>(callee: Fn<S,X,B>, arg: X): Computation<S,E,B(arg)>
+    case bind<X: Type h, A: Type h>(first: Computation<S,E,X>, next: X -> Computation<S,E,A>): Computation<S,E,A>
+    case raise<A: Type h>(error: E): Computation<S,E,A>
+    case handle<A: Type h>(first: Computation<S,E,A>, handler: E -> Computation<S,E,A>): Computation<S,E,A>
+}
+
+// Select the handle from the actual allocation, then pass that same address to its worker.
+public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h> invokeVirtualSlot(
+    receiver: Nat,key: String,arg: A): Computation.{h}<S,E,B(arg)> #transparent = {
+    val Packet = Pair.{1,h + 1}<Nat,A>
+    val Returns = { request: Packet -> B(request.second) }
+    val Handle = Fn.{0,h,h}<S,Packet,Returns>
+    val request = Pair.{1,h + 1}<Nat,A>(receiver,arg)
+    return Computation.perform.{h}<S,E,Handle,B(arg)>(HeapOp.selectVirtual.{h}<S,Handle>(receiver,key),
+        { handle: Handle -> Computation.invoke.{h}<S,E,Packet,Returns>(handle,request) })
+}
+
+public inductive class Exit<E: Type, A: Type h>: Type h {
+    case ok(value: A): Exit<E,A>
+    case failed(error: E): Exit<E,A>
+}

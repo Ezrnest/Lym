@@ -1,0 +1,201 @@
+package lym.program.semantics
+
+import lym.program.computation.Signature
+import lym.program.computation.CodeSpec
+import lym.program.computation.Bodies
+import lym.program.computation.Computation as Program
+import lym.program.computation.ClosureBatch
+import lym.program.computation.HeapOp
+import lym.program.computation.RawProjection
+import lym.program.identity.*
+import lym.collections.listSize
+import lym.collections.optionSomeInjective
+import lym.core.*
+import lym.logic.And
+import lym.program.heap.ObjectClassView
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nearestClassView
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectClassViewEvidence
+import lym.program.heap.recoverObjectClassView
+import lym.program.heap.sourceClassView
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.rawProjection
+
+universe h
+
+private type Agreement(S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h,x: T,g: LiveState<S,K,spec>,y: T,k: LiveState<S,K,spec>) =
+    And<x == y,g == k>
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h> heapExpected(op: HeapOp<S,X>,
+    b: LiveState<S,K,spec>,x: X,g: LiveState<S,K,spec>): Prop #transparent =
+    (y: X) -> (k: Heap.{h}<S>) -> HeapStep<S,X,op,b.heap,y,k> ->
+    Agreement<S,K,spec,X,x,g,y,LiveState<S,K,spec>(b.table,k)>
+
+// For any proposed decoding of the same request, the request's Env must be
+// the linked code's native capture type. This transport is only used in the proof.
+private fun <K: Type,spec: K -> CodeSpec.{h},Env: Type h> observedRow(key: K,env: Env,same: Env == spec(key).Env):
+    ClosureEntry<K,spec> #transparent = ClosureEntry<K,spec>(key,transport({ T: Type h -> T },Env,spec(key).Env,same,env))
+
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h> expected(sites: Nat -> Option<K>,op: HeapOp<S,X>):
+    (before: LiveState<S,K,spec>) -> (reply: X) -> (after: LiveState<S,K,spec>) -> Prop #transparent = when (op) {
+    case HeapOp.read(T,r) => heapExpected<S,K,spec,T>(HeapOp.read<S,T>(r))
+    case HeapOp.write(T,r,v) => heapExpected<S,K,spec,Unit>(HeapOp.write<S,T>(r,v))
+    case HeapOp.inspect(W,P,r,path) => heapExpected<S,K,spec,P>(HeapOp.inspect<S,W,P>(r,path))
+    case HeapOp.update(W,P,r,path,v) => heapExpected<S,K,spec,Unit>(HeapOp.update<S,W,P>(r,path,v))
+    case HeapOp.readField(P,receiver,key) => heapExpected<S,K,spec,P>(HeapOp.readField<S,P>(receiver,key))
+    case HeapOp.writeField(P,receiver,key,v) => heapExpected<S,K,spec,Unit>(HeapOp.writeField<S,P>(receiver,key,v))
+    case HeapOp.allocate(T,origin,v) => heapExpected<S,K,spec,Ref<S,T>>(HeapOp.allocate<S,T>(origin,v))
+    case HeapOp.view(To,source,r,sourceName,target) => heapExpected<S,K,spec,Option<To>>(HeapOp.view<S,To>(source,r,sourceName,target))
+    case HeapOp.selectVirtual(Handle,receiver,key) => heapExpected<S,K,spec,Handle>(HeapOp.selectVirtual<S,Handle>(receiver,key))
+    case HeapOp.installGroup(group) => { before,reply,after -> (linked: LinkedBatch<K,spec,sites,group>) ->
+        Agreement<S,K,spec,Nat,reply,after,listSize(before.table.entries),publishedBatch<S,K,spec>(sites,group,before,linked)> }
+    case HeapOp.create(Env,A,B,site,env) => { before,reply,after ->
+        (key: K) -> sites(site) == Option.some<K>(key) -> (same: Env == spec(key).Env) ->
+        Agreement<S,K,spec,Fn<S,A,B>,reply,after,Fn<S,A,B>(listSize(before.table.entries)),
+            LiveState<S,K,spec>(extendRegistry(before.table,observedRow<K,spec,Env>(key,env,same)),before.heap)> }
+}
+
+private theorem matchRow<K: Type,spec: K -> CodeSpec.{h}>(key: K,other: K,linked: key == other):
+    (env: spec(key).Env) -> (same: spec(key).Env == spec(other).Env) ->
+    ClosureEntry<K,spec>(key,env) == observedRow<K,spec,spec(key).Env>(other,env,same) by proof {
+    when (linked) { case Eq.refl(at) => { @intro(env) @intro(same) @exact(refl) } }
+}
+
+private theorem heapAgrees<S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h,op: HeapOp<S,T>,
+    b: Heap.{h}<S>,x: T,g: Heap.{h}<S>>(reg: Registry<S,K,spec>,first: HeapStep<S,T,op,b,x,g>):
+    heapExpected<S,K,spec,T>(op,LiveState<S,K,spec>(reg,b),x,LiveState<S,K,spec>(reg,g)) by proof {
+    @intro(y) @intro(k) @intro(second)
+    @have(pair,And<x == y,g == k>) { @exact(heapStepUnique(first)(y,k,second)) }
+    @exact(And<x == y,LiveState<S,K,spec>(reg,g) == LiveState<S,K,spec>(reg,k)>(pair.left,
+        congrArg({ cells: Heap.{h}<S> -> LiveState<S,K,spec>(reg,cells) },g,k,pair.right)))
+}
+
+private theorem describeHeapStep<S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h,op: HeapOp<S,T>,
+    b: Heap.{h}<S>,x: T,g: Heap.{h}<S>>(sites: Nat -> Option<K>,table: Registry<S,K,spec>,first: HeapStep<S,T,op,b,x,g>):
+    expected<S,K,spec,T>(sites,op)(LiveState<S,K,spec>(table,b),x,LiveState<S,K,spec>(table,g)) by proof {
+    when (first) {
+        case HeapStep.read(Y,b,r,at) => @exact(heapAgrees(table,HeapStep.read<S,Y>(b,r,at)))
+        case HeapStep.write(Y,b,r,at,v) => @exact(heapAgrees(table,HeapStep.write<S,Y>(b,r,at,v)))
+        case HeapStep.inspect(W,P,b,r,path,at) => @exact(heapAgrees(table,HeapStep.inspect<S,W,P>(b,r,path,at)))
+        case HeapStep.update(W,P,b,r,path,at,v) => @exact(heapAgrees(table,HeapStep.update<S,W,P>(b,r,path,at,v)))
+        case HeapStep.readField(P,b,receiver,key,at) => @exact(heapAgrees(table,HeapStep.readField<S,P>(b,receiver,key,at)))
+        case HeapStep.writeField(P,b,receiver,key,at,v) => @exact(heapAgrees(table,HeapStep.writeField<S,P>(b,receiver,key,at,v)))
+        case HeapStep.allocate(Y,b,origin,v) => @exact(heapAgrees(table,HeapStep.allocate<S,Y>(b,origin,v)))
+        case HeapStep.view(To,b,source,r,sourceName,target,declared,present,ev) =>
+            @exact(heapAgrees(table,HeapStep.view<S,To>(b,source,r,sourceName,target,declared,present,ev)))
+        case HeapStep.selectVirtual(Handle,b,receiver,key,at) =>
+            @exact(heapAgrees(table,HeapStep.selectVirtual<S,Handle>(b,receiver,key,at)))
+    }
+}
+
+private theorem describesLive<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,b: LiveState<S,K,spec>,
+    x: T,g: LiveState<S,K,spec>>(first: LiveStep<S,K,spec,sites,allowed,T,op,b,x,g>):
+    expected<S,K,spec,T>(sites,op)(b,x,g) by proof {
+    when (first) {
+        case LiveStep.heap(Y,req,reg,initial,reply,last,step) => @exact(describeHeapStep(sites,reg,step))
+        case LiveStep.installGroup(group,initial,linked,captures) => {
+            @intro(other)
+            @exact(And(eqRefl(listSize(initial.table.entries)),eqRefl(publishedBatch<S,K,spec>(sites,group,initial,linked))))
+        }
+        case LiveStep.create(site,key,env,initial,resolved,valid) => {
+            @intro(other) @intro(linked) @intro(same)
+            @have(keys,key == other) { @exact(optionSomeInjective(key,other,eqTrans(Option.some<K>(key),sites(site),Option.some<K>(other),
+                eqSym(sites(site),Option.some<K>(key),resolved),linked))) }
+            @have(rows,ClosureEntry<K,spec>(key,env) == observedRow<K,spec,spec(key).Env>(other,env,same)) {
+                @exact(matchRow<K,spec>(key,other,keys)(env,same))
+            }
+            @exact(And<Eq.{h + 1}<Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,
+                freshFn(initial.table,ClosureEntry<K,spec>(key,env)),freshFn(initial.table,ClosureEntry<K,spec>(key,env))>,
+                LiveState<S,K,spec>(extendRegistry(initial.table,ClosureEntry<K,spec>(key,env)),initial.heap) ==
+                    LiveState<S,K,spec>(extendRegistry(initial.table,observedRow<K,spec,spec(key).Env>(other,env,same)),initial.heap)>(
+                Eq.refl.{h + 1}<Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>>(freshFn(initial.table,ClosureEntry<K,spec>(key,env))),
+                congrArg({ row: ClosureEntry<K,spec> -> LiveState<S,K,spec>(extendRegistry(initial.table,row),initial.heap) },
+                    ClosureEntry<K,spec>(key,env),observedRow<K,spec,spec(key).Env>(other,env,same),rows)))
+        }
+    }
+}
+
+private theorem compareWithHeap<S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h,op: HeapOp<S,T>,
+    b: Heap.{h}<S>,x: T,g: Heap.{h}<S>>(sites: Nat -> Option<K>,table: Registry<S,K,spec>,first: HeapStep<S,T,op,b,x,g>):
+    (y: T) -> (k: LiveState<S,K,spec>) -> expected<S,K,spec,T>(sites,op)(LiveState<S,K,spec>(table,b),y,k) ->
+        Agreement<S,K,spec,T,y,k,x,LiveState<S,K,spec>(table,g)> by proof {
+    when (first) {
+        case HeapStep.read(Y,b,r,at) => { @intro(y) @intro(k) @intro(desc) @exact(desc(readRef(at,b.cells),b,HeapStep.read<S,Y>(b,r,at))) }
+        case HeapStep.write(Y,b,r,at,v) => { @intro(y) @intro(k) @intro(desc) @exact(desc(Unit.unit,putCell<S,Y,b,r>(at,v),HeapStep.write<S,Y>(b,r,at,v))) }
+        case HeapStep.inspect(W,P,b,r,path,at) => {
+            @intro(y) @intro(k) @intro(desc) @exact(desc(readPart<S,W,P,b,r>(path,at),b,HeapStep.inspect<S,W,P>(b,r,path,at)))
+        }
+        case HeapStep.update(W,P,b,r,path,at,v) => {
+            @intro(y) @intro(k) @intro(desc) @exact(desc(Unit.unit,putPart<S,W,P,b,r>(path,at,v),HeapStep.update<S,W,P>(b,r,path,at,v)))
+        }
+        case HeapStep.readField(P,b,receiver,key,at) => {
+            @intro(y) @intro(k) @intro(desc)
+            @exact(desc(readNominalField(at),b,HeapStep.readField<S,P>(b,receiver,key,at)))
+        }
+        case HeapStep.writeField(P,b,receiver,key,at,v) => {
+            @intro(y) @intro(k) @intro(desc)
+            @exact(desc(Unit.unit,putNominalField(at,v),HeapStep.writeField<S,P>(b,receiver,key,at,v)))
+        }
+        case HeapStep.allocate(Y,b,origin,v) => { @intro(y) @intro(k) @intro(desc) @exact(desc(newestRef<S,Y>(b.world),allocateCellWithOrigin(b,origin,v),HeapStep.allocate<S,Y>(b,origin,v))) }
+        case HeapStep.view(To,b,source,r,sourceName,target,declared,present,ev) => {
+            @intro(y) @intro(k) @intro(desc)
+            @exact(desc(recoverObjectClassView<To>(allocatedClassView(b.origins,r.id,target))(ev),b,HeapStep.view<S,To>(b,source,r,sourceName,target,declared,present,ev)))
+        }
+        case HeapStep.selectVirtual(Handle,b,receiver,key,at) => {
+            @intro(y) @intro(k) @intro(desc)
+            @exact(desc(at.reply,b,HeapStep.selectVirtual<S,Handle>(b,receiver,key,at)))
+        }
+    }
+}
+
+private theorem uniqueLiveResult<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,b: LiveState<S,K,spec>,
+    x: T,g: LiveState<S,K,spec>>(first: LiveStep<S,K,spec,sites,allowed,T,op,b,x,g>):
+    (y: T) -> (k: LiveState<S,K,spec>) -> LiveStep<S,K,spec,sites,allowed,T,op,b,y,k> ->
+        Agreement<S,K,spec,T,y,k,x,g> by proof {
+    when (first) {
+        case LiveStep.heap(Y,req,reg,initial,reply,last,heap) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(compareWithHeap(sites,reg,heap)(y,k,describesLive(second)))
+        }
+        case LiveStep.installGroup(group,initial,linked,captures) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(describesLive(second)(linked))
+        }
+        case LiveStep.create(site,key,env,initial,resolved,valid) => {
+            @intro(y) @intro(k) @intro(second)
+            @exact(describesLive(second)(key,resolved,eqRefl(spec(key).Env)))
+        }
+    }
+}
+
+// The same operation, initial heap and linked site determine the entire next
+// state and reply. Arbitrary independent proofs of capture validity agree.
+public theorem liveAtomicUnique<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type>(
+    sites: Nat -> Option<K>,code: Bodies<K,spec,{ X: Type h -> Program<S,E,X> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop):
+    atomicUnique(liveMachine<S,K,spec,E>(sites,code,allowed)) by proof {
+    @intro(T) @intro(op) @intro(b) @intro(x) @intro(g) @intro(first)
+    @intro(y) @intro(k) @intro(second)
+    @have(back,Agreement<S,K,spec,T,y,k,x,g>) {
+        @exact(uniqueLiveResult<S,K,spec,sites,allowed,T,op,b,x,g>(first)(y,k,second))
+    }
+    @exact(And<x == y,g == k>(eqSym(y,x,back.left),eqSym(k,g,back.right)))
+}
+
+// A successful create selects the linked row even when registration is restricted.
+// No readiness assumption is required to inspect a step that actually occurred.
+public theorem createdInstance<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop>(key: K,slot: Nat,selected: sites(slot) == Option.some<K>(key),
+    env: spec(key).Env,before: LiveState<S,K,spec>,reply: Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,after: LiveState<S,K,spec>,
+    actual: LiveStep<S,K,spec,sites,allowed,Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,
+        HeapOp.create.{h}<S,spec(key).Env,spec(key).sig(env).Arg,spec(key).sig(env).Ret>(slot,env),before,reply,after>):
+    And<Eq.{h + 1}<Fn<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret>,reply,freshFn(before.table,ClosureEntry<K,spec>(key,env))>,
+        after == LiveState<S,K,spec>(extendRegistry(before.table,ClosureEntry<K,spec>(key,env)),before.heap)> by proof {
+    @exact(describesLive(actual)(key,selected,eqRefl(spec(key).Env)))
+}

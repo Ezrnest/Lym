@@ -1,0 +1,70 @@
+package euclidtarget
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.decidableOfNotNot
+import lym.math.nat.*
+import lym.math.nat.DivRem.quotient
+import lym.math.nat.DivRem.remainder
+import lym.math.nat.compare.natDecidableEq
+import lym.math.nat.divisibility.Divides
+import lym.math.nat.divrem.divRemDecomposition
+import lym.math.nat.divrem.divRemRemainderBound
+import lym.math.nat.gcd.*
+import lym.math.nat.order.Lt
+import lym.program.loop.*
+
+public fun gcd(a: Nat, b: Nat): Nat #pure #terminating #nothrow
+    #ensures { IsGcd<result, a, b> } {
+    var left: Nat = a
+    var right: Nat = b
+
+    check { SameCommonDivisors<a, b, left, right> } by proof {
+        @exact(sameCommonDivisorsRefl(a, b))
+    }
+
+    while (right != 0)
+        #invariant { SameCommonDivisors<a, b, left, right> }
+        #decreases { right } {
+        check(nonzero) { natDivisorNonzero(right) } by proof { @assumption() }
+        val remainder = left % right
+        // The quotient is used in the proof of invariant preservation.
+        ghost val division = divRem(left, right)
+
+        check(sameRemainder) { remainder == division.remainder } by proof {
+            @exact(refl)
+        }
+        check { Lt<remainder, right> } by proof {
+            @rewrite(sameRemainder)
+            @exact(divRemRemainderBound(left, right, nonzero))
+        }
+        check { SameCommonDivisors<a, b, right, remainder> } by proof {
+            @have(current, SameCommonDivisors<a, b, left, right>) { @assumption() }
+            @have(decomposition, left == plus(times(right, division.quotient), remainder)) {
+                @rewrite(sameRemainder)
+                @exact(divRemDecomposition(left, right, nonzero))
+            }
+            @exact(sameCommonDivisorsTrans(a, b, left, right, right, remainder, current,
+                euclidCommonDivisors(left, right, division.quotient, remainder, decomposition)))
+        }
+
+        left = right
+        right = remainder
+    }
+
+    check(zero) { right == 0 } by proof {
+        @have(stopped, Not<Not<right == 0>>) { @assumption() }
+        @exact(decidableOfNotNot(right == 0, natDecidableEq(right, 0), stopped))
+    }
+    check { IsGcd<left, a, b> } by proof {
+        @have(actual, SameCommonDivisors<a, b, left, right>) { @assumption() }
+        @have(same, SameCommonDivisors<a, b, left, 0>) {
+            @exact(subst({ divisor: Nat -> SameCommonDivisors<a, b, left, divisor> }, right, 0, zero, actual))
+        }
+        @exact(gcdFromCommonDivisorsZero(a, b, left, same))
+    }
+    return left
+}
+
+public fun main(): List<Nat> =
+    [gcd(1071, 462), gcd(462, 1071), gcd(21, 0), gcd(0, 0), gcd(35, 64)]

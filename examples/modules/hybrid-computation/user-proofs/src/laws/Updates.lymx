@@ -1,0 +1,34 @@
+package laws
+import lym.core.*
+import lym.program.linking.*
+import lym.program.computation.Exit
+import lym.program.semantics.*
+import act.*
+
+public ghost fun SamePreparation(left: LinkedComputation<Unit,Nothing,Nat>, right: LinkedComputation<Unit,Nothing,Nat>): Prop #transparent =
+    (base: Nat) -> left.prepare(base) == right.prepare(base)
+
+public theorem sameReceiver(first: Meter, second: Meter, amount: Nat, identified: first == second):
+    SamePreparation(record(first,amount),record(second,amount)) by proof {
+    @rewrite(identified) @intro(base) @exact(refl)
+}
+
+public theorem equalAmounts(m: Meter, offered: Nat, wanted: Nat, amounts: offered == wanted):
+    SamePreparation(record(m,offered),record(m,wanted)) by proof {
+    @rewrite(amounts) @intro(base) @exact(refl)
+}
+
+public ghost fun IssuedRowsSurvive(entry: LinkedComputation<Unit,Nothing,Nat>): Prop #transparent =
+    (before: EntryState<Unit,Nothing,entry.table>) -> (out: Exit<Nothing,Nat>) -> (after: EntryState<Unit,Nothing,entry.table>) ->
+    EntryRuns<Unit,Nothing,Nat,entry,entryRegistration<Unit,Nothing,entry.table>,before,out,after> ->
+    RegistryGrowth<Unit,CodeKey<Unit,Nothing,entry.table>,tableShape<Unit,Nothing>(entry.table),before.table,after.table>
+
+public theorem issuedRowsSurviveUpdate(m: Meter, n: Nat): IssuedRowsSurvive(record(m,n)) by proof {
+    @intro(before) @intro(out) @intro(after) @intro(ran)
+    @exact(runRegistryGrowth(ran))
+}
+
+// Mentioning the program only in a premise does not attach this conclusion to it.
+public theorem discardObservation(m: Meter, n: Nat, certified: IssuedRowsSurvive(record(m,n))): True by proof {
+    @exact(True.intro)
+}

@@ -1,0 +1,10 @@
+package higherclient
+import lym.core.*
+import upoly.*
+
+public fun compare(): Pair<Nat,Nat> #nothrow {
+    val a = make.{0}<Nat>(11)
+    val b = make<Higher>(Higher(29))
+    val read = b(4)
+    return (a(4),read.value)
+}

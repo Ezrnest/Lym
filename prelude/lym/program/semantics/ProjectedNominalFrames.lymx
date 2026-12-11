@@ -1,0 +1,39 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.existsElim
+import lym.logic.Not
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.objectBody
+import lym.program.identity.Ref
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.fieldProjection
+
+universe h
+
+public theorem keepNominalFieldAcrossProjection<S: Type,W: Type h,Q: Type h,b: Heap.{h}<S>,
+    observed: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,written: Ref<S,W>>(
+    writer: Projection<W,Q>,pos: RefAt<S,W,b.world,written>,value: Q,saved: objectBody(view),
+    known: nominalFieldHolds(b,observed,view,key,saved),apart: Not<observed == written.id>):
+    nominalFieldHolds(putPart<S,W,Q,b,written>(writer,pos,value),observed,view,key,saved) by proof {
+    @exact(existsElim<NominalFieldAt<S,b,observed,view,key>>(
+        { at: NominalFieldAt<S,b,observed,view,key> -> readNominalField(at) == saved },
+        nominalFieldHolds(putPart<S,W,Q,b,written>(writer,pos,value),observed,view,key,saved),known,{ reader,prior ->
+        val after = putPart<S,W,Q,b,written>(writer,pos,value)
+        val kept = NominalFieldAt<S,after,observed,view,key>(reader.actual,reader.declared,reader.position,reader.field,reader.named)
+        nominalFieldHoldsAt<S,after,observed,view,key>(kept,saved,
+            keepReadAcrossUpdate<S,ObjectValue<reader.actual>,objectBody(view),W,Q,b,Ref<S,ObjectValue<reader.actual>>(observed),written>(
+                fieldProjection(reader.field,key,reader.named),reader.position,writer,pos,value,saved,prior,apart))
+    }))
+}
+
+public theorem keepProjectionAcrossNominalField<S: Type,W: Type h,P: Type h,b: Heap.{h}<S>,
+    observed: Ref<S,W>,written: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey>(
+    reader: Projection<W,P>,pos: RefAt<S,W,b.world,observed>,writer: NominalFieldAt<S,b,written,view,key>,
+    value: objectBody(view),saved: P,known: readPart<S,W,P,b,observed>(reader,pos) == saved,apart: Not<observed.id == written>):
+    readPart<S,W,P,putNominalField(writer,value),observed>(reader,pos) == saved by proof {
+    @exact(keepReadAcrossUpdate<S,W,P,ObjectValue<writer.actual>,objectBody(view),b,observed,Ref<S,ObjectValue<writer.actual>>(written)>(
+        reader,pos,fieldProjection(writer.field,key,writer.named),writer.position,value,saved,known,apart))
+}

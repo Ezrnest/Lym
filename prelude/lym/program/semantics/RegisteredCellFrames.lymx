@@ -1,0 +1,44 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.Not
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.heap.*
+import lym.program.identity.Ref
+import lym.program.places.*
+
+universe h
+
+// A typed cell position and the actual nominal allocation at that same address.
+public inductive class RegisteredCellAt<S: Type,W: Type h,b: Heap.{h}<S>,r: Ref<S,W>,actual: ObjectDescription.{h,h}>(
+    position: RefAt<S,W,b.world,r>, declared: RegisteredDescription<S,b,r.id,actual>
+): Type (h + 1)
+
+public theorem projectedFieldAfterRegisteredWrite<S: Type,b: Heap.{h}<S>,actual: ObjectDescription.{h,h},r: Nat,
+    readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,w: Nat,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    at: RegisteredCellAt<S,ObjectValue<actual>,b,Ref<S,ObjectValue<actual>>(r),actual>,
+    position: RefAt<S,ObjectValue<actual>,b.world,Ref<S,ObjectValue<actual>>(r)>,
+    field: RegisteredObjectField<actual,readView>,named: objectFieldKey(readView) == Option.some<ObjectFieldKey>(readKey),
+    writer: NominalFieldAt<S,b,w,writeView,writeKey>,v: objectBody(writeView),layouts: nativeHeapLayouts(b),
+    keys: Not<readKey == writeKey>):
+    readPart<S,ObjectValue<actual>,objectBody(readView),putNominalField(writer,v),Ref<S,ObjectValue<actual>>(r)>(
+        fieldProjection(field,readKey,named),position) ==
+    readPart<S,ObjectValue<actual>,objectBody(readView),b,Ref<S,ObjectValue<actual>>(r)>(
+        fieldProjection(field,readKey,named),position) by proof {
+    @exact(registeredBackingAfterFieldWrite<S,b,r,w,readView,readKey,writeView,writeKey>(
+        NominalFieldAt<S,b,r,readView,readKey>(actual,at.declared,position,field,named),writer,v,layouts,keys))
+}
+
+// A real return transports both the old position and its immutable allocation origin.
+public theorem returnedCellDescription<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,
+    before: EntryState<S,E,entry.table>,out: Exit<E,A>,after: EntryState<S,E,entry.table>,
+    W: Type h,r: Ref<S,W>,actual: ObjectDescription.{h,h}>(
+    run: EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,out,after>,
+    cell: RegisteredCellAt<S,W,before.heap,r,actual>): RegisteredDescription<S,after.heap,r.id,actual> by proof {
+    @destruct(executionPositions<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,tableSite<S,E>(entry.table),
+        entryMachine<S,E>(entry.table).bodies,entryRegistration.{h}<S,E,entry.table>,A,entryProgram(entry,before),before,out,after>(run),Exists(_,origins))
+    @exact(eqTrans(allocationDescription(after.heap.origins,r.id),allocationDescription(before.heap.origins,r.id),
+        Option.some<ObjectDescription.{h,h}>(actual),origins(W,r,cell.position),cell.declared))
+}

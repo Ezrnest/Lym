@@ -1,0 +1,117 @@
+package lym.logic.decidable
+
+import lym.core.True
+import lym.core.eqRefl
+import lym.logic.*
+
+universe u
+
+public fun <P: Prop> decide(decision: Decidable<P>): Bool #transparent = when (decision) {
+    case Decidable.isTrue(proof) => true
+    case Decidable.isFalse(refutation) => false
+}
+
+public theorem decideTrueIff(P: Prop, decision: Decidable<P>): Iff<decide(decision) == true, P> by proof {
+    when (decision) {
+        case Decidable.isTrue(property) => {
+            @exact(And({ same: true == true -> property }, { h: P -> eqRefl(true) }))
+        }
+        case Decidable.isFalse(refutation) => {
+            @have(forward, false == true -> P) { @intro(impossible) when (impossible) {} }
+            @have(backward, P -> false == true) { @intro(h) @have(impossible, False) { @exact(refutation(h)) } when (impossible) {} }
+            @exact(And(forward, backward))
+        }
+    }
+}
+
+public theorem decideFalseIff(P: Prop, decision: Decidable<P>): Iff<decide(decision) == false, Not<P>> by proof {
+    when (decision) {
+        case Decidable.isTrue(property) => {
+            @have(forward, true == false -> Not<P>) { @intro(impossible) when (impossible) {} }
+            @have(backward, Not<P> -> true == false) { @intro(noP) @have(impossible, False) { @exact(noP(property)) } when (impossible) {} }
+            @exact(And(forward, backward))
+        }
+        case Decidable.isFalse(refutation) => {
+            @exact(And({ same: false == false -> refutation }, { noP: Not<P> -> eqRefl(false) }))
+        }
+    }
+}
+
+public fun boolTrueProof(P: Prop, same: Iff<true == true, P>): P #transparent by proof {
+    @destruct(same, And(toP, fromP)) @exact(toP(eqRefl(true)))
+}
+
+public theorem boolFalseRefutation(P: Prop, same: Iff<false == true, P>): Not<P> by proof {
+    @intro(property) @destruct(same, And(toP, fromP))
+    @have(impossible, false == true) { @exact(fromP(property)) } when (impossible) {}
+}
+
+public fun decisionOfBool(P: Prop, flag: Bool, same: Iff<flag == true, P>): Decidable<P> #transparent = when (flag) {
+    case true => Decidable.isTrue<P>(boolTrueProof(P, same))
+    case false => Decidable.isFalse<P>(boolFalseRefutation(P, same))
+}
+
+public theorem decideOfBool(P: Prop, flag: Bool): (same: Iff<flag == true, P>) -> decide(decisionOfBool(P, flag, same)) == flag by proof {
+    when (flag) {
+        case true => { @intro(same) @exact(refl) }
+        case false => { @intro(same) @exact(refl) }
+    }
+}
+
+public fun decidableTrue(): Decidable<True> #transparent = Decidable.isTrue<True>(True.intro)
+public fun decidableFalse(): Decidable<False> #transparent = Decidable.isFalse<False>({ impossible: False -> impossible })
+
+public fun decidableNot(P: Prop, decision: Decidable<P>): Decidable<Not<P>> #transparent = when (decision) {
+    case Decidable.isTrue(property) => Decidable.isFalse<Not<P>>({ refutation: Not<P> -> refutation(property) })
+    case Decidable.isFalse(refutation) => Decidable.isTrue<Not<P>>(refutation)
+}
+
+public fun decidableOfNotNot(P: Prop, decision: Decidable<P>, proof: Not<Not<P>>): P = when (decision) {
+    case Decidable.isTrue(witness) => witness
+    case Decidable.isFalse(refutation) => falseElim<P>(proof(refutation))
+}
+
+public fun decidableAnd(P: Prop, Q: Prop, left: Decidable<P>, right: Decidable<Q>): Decidable<And<P, Q>> #transparent = when (left) {
+    case Decidable.isFalse(noP) => Decidable.isFalse<And<P, Q>>({ both: And<P, Q> -> noP(andLeft(P, Q, both)) })
+    case Decidable.isTrue(p) => when (right) {
+        case Decidable.isFalse(noQ) => Decidable.isFalse<And<P, Q>>({ both: And<P, Q> -> noQ(andRight(P, Q, both)) })
+        case Decidable.isTrue(q) => Decidable.isTrue<And<P, Q>>(And(p, q))
+    }
+}
+
+public fun decidableOr(P: Prop, Q: Prop, left: Decidable<P>, right: Decidable<Q>): Decidable<Or<P, Q>> #transparent = when (left) {
+    case Decidable.isTrue(p) => Decidable.isTrue<Or<P, Q>>(Or.inl<P, Q>(p))
+    case Decidable.isFalse(noP) => when (right) {
+        case Decidable.isTrue(q) => Decidable.isTrue<Or<P, Q>>(Or.inr<P, Q>(q))
+        case Decidable.isFalse(noQ) => Decidable.isFalse<Or<P, Q>>({ either: Or<P, Q> -> orElim(P, Q, False, either, noP, noQ) })
+    }
+}
+
+public fun decidableAndThen(P: Prop, Q: Prop, left: Decidable<P>, right: Unit -> Decidable<Q>): Decidable<And<P, Q>> =
+    when (left) {
+        case Decidable.isFalse(noP) =>
+            Decidable.isFalse<And<P, Q>>({ both: And<P, Q> -> noP(andLeft(P, Q, both)) })
+        case Decidable.isTrue(_) => decidableAnd(P, Q, left, right(unit))
+    }
+
+public fun decidableOrElse(P: Prop, Q: Prop, left: Decidable<P>, right: Unit -> Decidable<Q>): Decidable<Or<P, Q>> =
+    when (left) {
+        case Decidable.isTrue(p) => Decidable.isTrue<Or<P, Q>>(Or.inl<P, Q>(p))
+        case Decidable.isFalse(_) => decidableOr(P, Q, left, right(unit))
+    }
+
+public fun decidableImp(P: Prop, Q: Prop, left: Decidable<P>, right: Decidable<Q>): Decidable<P -> Q> #transparent = when (left) {
+    case Decidable.isFalse(noP) => Decidable.isTrue<P -> Q>({ p: P -> falseElim<Q>(noP(p)) })
+    case Decidable.isTrue(p) => when (right) {
+        case Decidable.isTrue(q) => Decidable.isTrue<P -> Q>({ ignored: P -> q })
+        case Decidable.isFalse(noQ) => Decidable.isFalse<P -> Q>({ implication: (P -> Q) -> noQ(implication(p)) })
+    }
+}
+
+public fun decidableIff(P: Prop, Q: Prop, left: Decidable<P>, right: Decidable<Q>): Decidable<Iff<P, Q>> #transparent =
+    decidableAnd(P -> Q, Q -> P, decidableImp(P, Q, left, right), decidableImp(Q, P, right, left))
+
+public fun decidableMap(P: Prop, Q: Prop, same: Iff<P, Q>, decision: Decidable<P>): Decidable<Q> #transparent = when (decision) {
+    case Decidable.isTrue(property) => Decidable.isTrue<Q>(andLeft(P -> Q, Q -> P, same)(property))
+    case Decidable.isFalse(refutation) => Decidable.isFalse<Q>({ property: Q -> refutation(andRight(P -> Q, Q -> P, same)(property)) })
+}

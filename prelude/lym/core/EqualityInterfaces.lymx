@@ -1,0 +1,17 @@
+package lym.core
+
+public import lym.logic.bool.boolDecidableEq
+public import lym.math.nat.compare.natDecidableEq
+public import lym.math.int.intZeroDecision
+
+universe u
+
+public fun <A: Sort u, B: Sort u> cast(path: A == B, value: A): B #transparent =
+    transport({ T: Sort u -> T }, A, B, path, value)
+
+public theorem castRefl<A: Sort u>(value: A): cast(eqRefl(A), value) == value by proof { @exact(refl) }
+
+public theorem castSymm<A: Sort u, B: Sort u>(path: A == B, value: A):
+    cast(eqSym(A, B, path), cast(path, value)) == value by proof {
+    @exact(transportSymm({ T: Sort u -> T }, A, B, path, value))
+}

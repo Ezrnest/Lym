@@ -1,0 +1,30 @@
+package chainedreplies
+
+import lym.core.*
+import lym.math.nat.compare.natEqual
+
+public class Stopped(): Exception("stopped")
+public type Action = fun(Nat,Stopped): Nat #pure #terminating #throws Stopped
+
+public fun observe(first: Action, second: Action, old: Stopped): Bool #total {
+    val a = Stopped()
+    val b = Stopped()
+    val n: Nat = try { first(5,a) } catch {
+        case caught: Stopped => 0
+        case other: RuntimeException => 1
+    }
+    return try { val ignored = second(n,b); false } catch {
+        case caught: Stopped => sameRef(caught,old)
+        case other: RuntimeException => false
+    }
+}
+
+public fun run(): Pair<Bool,Bool> #total {
+    val old = Stopped()
+    val next: Action = { n,e -> Nat.Succ(n) }
+    val stop: Action = { n,e -> throw e }
+    val select: Action = { n,e -> if (natEqual(n,6)) { throw old } else { throw e } }
+    return (observe(next,select,old),observe(stop,select,old))
+}
+
+public theorem continued(): run() == (true,false) by proof { @exact(refl) }

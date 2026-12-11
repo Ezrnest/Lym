@@ -1,0 +1,76 @@
+package lymc.cli.check
+
+import java.io.PrintStream
+import java.nio.file.Path
+import kotlin.system.exitProcess
+import lymc.toolchain.CompilationSession
+
+private val maintenanceUsage = """
+    lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold]
+    lym-maintenance replay NAME [--dependencies] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+""".trimIndent()
+
+internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
+    "prelude" -> runPrelude(args.drop(1), out, err)
+    "replay" -> replayLocalProof(args.drop(1), maintenanceUsage, out, err)
+    else -> { err.println(maintenanceUsage); 2 }
+}
+
+private fun runPrelude(args: List<String>, out: PrintStream, err: PrintStream): Int =
+    logicDiagnostics(reject = { _, message -> err.println(message); 1 }) {
+        var sourceRoot: Path? = null
+        var source: String? = null
+        var packageName: String? = null
+        var reportWork = false
+        var json = false
+        var cold = false
+        val options = args.iterator()
+        while (options.hasNext()) {
+            when (val option = options.next()) {
+                "--work" -> reportWork = true
+                "--json" -> json = true
+                "--cold" -> cold = true
+                "--source-root", "--source", "--package" -> {
+                    val value = if (options.hasNext()) options.next() else ""
+                    if (value.isBlank() || value.startsWith('-')) {
+                        err.println("missing value for $option")
+                        return 2
+                    }
+                    if (option == "--source-root") {
+                        if (sourceRoot != null) {
+                            err.println("prelude accepts at most one --source-root")
+                            return 2
+                        }
+                        sourceRoot = Path.of(value)
+                    } else {
+                        if (source != null || packageName != null) {
+                            err.println("prelude takes one --source PATH or --package NAME")
+                            return 2
+                        }
+                        if (option == "--source") source = value else packageName = value
+                    }
+                }
+                else -> { err.println(maintenanceUsage); return 2 }
+            }
+        }
+        val evidence = json || source != null || packageName != null
+        if (reportWork && evidence) {
+            err.println("use --work with the Prelude module summary")
+            return 2
+        }
+        CompilationSession.forProject(emptyList(), standardLibrary = null, persist = !cold).use { session ->
+            if (evidence) {
+                val report = session.checkPreludeEvidence(sourceRoot, packageName = packageName, source = source)
+                out.println(if (json) report.renderJson() else report.renderText())
+            } else {
+                val checked = sourceRoot?.let { session.checkPrelude(it) } ?: session.checkPrelude()
+                out.printCheckedPackages(checked)
+                if (reportWork) out.printCheckWork(checked)
+            }
+        }
+        0
+    }
+
+fun main(args: Array<String>) {
+    exitProcess(runMaintenance(args.toList(), System.out, System.err))
+}

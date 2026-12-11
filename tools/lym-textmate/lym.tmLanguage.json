@@ -1,0 +1,248 @@
+{
+  "name": "Lym",
+  "scopeName": "source.lym",
+  "fileTypes": ["lym", "lymx"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#annotations-and-actions" },
+    { "include": "#contextual-keywords" },
+    { "include": "#keywords" },
+    { "include": "#tokens" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.lym",
+          "match": "//.*"
+        },
+        {
+          "name": "comment.block.lym",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.lym",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "include": "#escape" }]
+        },
+        {
+          "name": "string.quoted.single.lym",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "include": "#escape" }]
+        }
+      ]
+    },
+    "escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.lym",
+          "match": "\\\\(?:[nrtbf'\"\\\\]|u[\\p{Nd}A-Fa-fＡ-Ｆａ-ｆ&&[\\x{0}-\\x{FFFF}]]{4})"
+        },
+        {
+          "name": "invalid.illegal.escape.lym",
+          "match": "\\\\(?:.|$)"
+        }
+      ]
+    },
+    "annotations-and-actions": {
+      "patterns": [
+        {
+          "name": "storage.type.annotation.lym",
+          "match": "@[ \\t]*(?:(?:intrinsic|decisionFor)(?=[ \\t]*\\()|tactic(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])(?![ \\t]*[.(<]))"
+        },
+        {
+          "name": "entity.name.function.proof.lym",
+          "match": "@[ \\t]*[_\\p{L}&&[\\x{0}-\\x{FFFF}]][_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]]*(?:[ \\t]*\\.[ \\t]*[_\\p{L}&&[\\x{0}-\\x{FFFF}]][_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]]*)*"
+        }
+      ]
+    },
+    "contextual-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.other.contract.lym",
+          "match": "#[ \\t]*(?:requires|ensures(?:[ \\t]+throws)?|reads|modifies|throws|nothrow|pure|terminating|total|invariant|decreases|exits)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        { "include": "#operator-spec" },
+        { "include": "#for-header" },
+        {
+          "comment": "The parser accepts call evidence on the line where the call or trailing lambda ends.",
+          "match": "(?<=[)}])((?:[ \\t]|/\\*(?:[^*\\r\\n]|\\*(?!/))*\\*/)*)(using|gives)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])(?=[ \\t]*(?:\\(|/\\*|//|$))",
+          "captures": {
+            "1": { "patterns": [{ "include": "#comments" }] },
+            "2": { "name": "keyword.other.contract.lym" }
+          }
+        },
+        {
+          "name": "keyword.control.lym",
+          "match": "(?<!\\.)motive(?=[ \\t]*\\([^()]*\\)[ \\t]*\\{)"
+        },
+        {
+          "name": "keyword.other.proof.lym",
+          "match": "rulegroup(?=[ \\t]+[_\\p{L}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "keyword.other.lym",
+          "match": "(?:native(?=[ \\t]+[_\\p{L}&&[\\x{0}-\\x{FFFF}]])|assumes(?=[ \\t]+[_\\p{L}&&[\\x{0}-\\x{FFFF}]]))"
+        },
+        {
+          "match": "(using)[ \\t]+(jvm)(?=[ \\t]*\")",
+          "captures": {
+            "1": { "name": "keyword.other.lym" },
+            "2": { "name": "support.constant.lym" }
+          }
+        }
+      ]
+    },
+    "operator-spec": {
+      "begin": "(operator)[ \\t]*(\\()",
+      "beginCaptures": {
+        "1": { "name": "storage.modifier.lym" },
+        "2": { "name": "punctuation.section.group.begin.lym" }
+      },
+      "end": "(\\))|(?=\\{|\\bfun\\b)",
+      "endCaptures": { "1": { "name": "punctuation.section.group.end.lym" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "keyword.other.operator-fixity.lym",
+          "match": "(?:prefix|infix|infixl|infixr)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        { "include": "#tokens" }
+      ]
+    },
+    "for-header": {
+      "begin": "(for)(?=[ \\t]*(?:\\(|/\\*|//|$))",
+      "beginCaptures": { "1": { "name": "keyword.control.lym" } },
+      "end": "(?=\\S)(?!(?:\\(|/\\*|//|(?:progress|yield|skip|done)[ \\t]*\\(|by(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])|proof[ \\t]*\\{))",
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#parentheses" },
+        {
+          "name": "keyword.other.contract.lym",
+          "match": "(?:progress|yield|skip|done)(?=[ \\t]*\\()"
+        },
+        {
+          "name": "keyword.other.proof.lym",
+          "match": "by(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "begin": "(proof)[ \\t]*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.other.proof.lym" },
+            "2": { "name": "punctuation.section.block.begin.lym" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.end.lym" } },
+          "patterns": [{ "include": "#braces" }, { "include": "$self" }]
+        }
+      ]
+    },
+    "parentheses": {
+      "begin": "\\(",
+      "beginCaptures": { "0": { "name": "punctuation.section.group.begin.lym" } },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.section.group.end.lym" } },
+      "patterns": [{ "include": "#parentheses" }, { "include": "#braces" }, { "include": "$self" }]
+    },
+    "braces": {
+      "begin": "\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.block.begin.lym" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.lym" } },
+      "patterns": [{ "include": "#braces" }, { "include": "$self" }]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.lym",
+          "match": "(?:if|else|when|case|is|in|return|throw|try|catch|while|for|break|continue)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "keyword.other.proof.lym",
+          "match": "(?:theorem|axiom|law|proof|by|forall|exists)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "keyword.other.contract.lym",
+          "match": "(?:result|check)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "keyword.other.lym",
+          "match": "(?:package|import|as|with|where|withContext)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "storage.type.lym",
+          "match": "(?:fun|mutual|val|var|type|class|inductive|object|interface|universe)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "storage.modifier.lym",
+          "match": "(?:public|private|internal|trusted|ghost|operator|context)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "support.type.lym",
+          "match": "(?:Prop|Type|Sort|Unit|Nothing|False|Bool|Int|Nat|UInt8|UInt16|Int32|Int64|Float64|String|Char|Sigma|Pair|List|Option|Result|Decidable|RuntimeException|Array)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "constant.language.lym",
+          "match": "(?:true|false|unit)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "name": "variable.language.lym",
+          "match": "(?:this|super|_)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        }
+      ]
+    },
+    "tokens": {
+      "patterns": [
+        {
+          "comment": "Consume ordinary identifiers before trying rules at a later character.",
+          "match": "[_\\p{L}&&[\\x{0}-\\x{FFFF}]][_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]]*"
+        },
+        {
+          "name": "constant.numeric.integer.decimal.lym",
+          "match": "[\\p{Nd}&&[\\x{0}-\\x{FFFF}]]+"
+        },
+        {
+          "name": "keyword.operator.lym",
+          "match": "\\.\\.<|==|!=|<=|>=|&&|\\|\\||->|=>|<-|[-+*/%=!<>|]|[\\p{Sm}&&[\\x{0}-\\x{FFFF}]]"
+        },
+        {
+          "name": "punctuation.section.block.begin.lym",
+          "match": "\\{"
+        },
+        {
+          "name": "punctuation.section.block.end.lym",
+          "match": "\\}"
+        },
+        {
+          "name": "punctuation.section.group.begin.lym",
+          "match": "\\("
+        },
+        {
+          "name": "punctuation.section.group.end.lym",
+          "match": "\\)"
+        },
+        {
+          "name": "punctuation.section.brackets.begin.lym",
+          "match": "\\["
+        },
+        {
+          "name": "punctuation.section.brackets.end.lym",
+          "match": "\\]"
+        },
+        {
+          "name": "punctuation.separator.lym",
+          "match": "[.,:;]"
+        }
+      ]
+    }
+  }
+}

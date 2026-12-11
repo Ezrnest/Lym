@@ -1,0 +1,93 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.collections.listAppend
+import lym.collections.List.map
+import lym.program.computation.CodeSpec
+import lym.program.computation.PublishedCode
+import lym.program.linking.*
+
+universe h
+
+private type LiftSlot(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    Env: Type h,old: Option<CodeKey<S,E,table>>,new: Option<CodeKey<S,E,listAppend(table,added)>>) =
+    (was: acceptsBatchCapture<CodeKey<S,E,table>,tableShape<S,E>(table),Env>(old)) ->
+    Exists<acceptsBatchCapture<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),Env>(new),
+        { linked: acceptsBatchCapture<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),Env>(new) ->
+            (env: Env) -> capturedBatchRow<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),Env>(new,env)(linked) ==
+                appendedClosureRow(table,added,capturedBatchRow<CodeKey<S,E,table>,tableShape<S,E>(table),Env>(old,env)(was)) }>
+
+private theorem retainedSlot<S: Type,E: Type,Env: Type h>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    key: CodeKey<S,E,table>): LiftSlot<S,E,table,added,Env,Option.some<CodeKey<S,E,table>>(key),
+        Option.some<CodeKey<S,E,listAppend(table,added)>>(appendedCodeKey(table,added,key))> by proof {
+    @intro(was)
+    @exact({
+        val expanded = listAppend(table,added)
+        val mapped = appendedCodeKey(table,added,key)
+        val code = tableEntry(table,key)
+        val other = tableEntry(expanded,mapped)
+        val same = eqSym(other,code,appendedTableEntry(table,added,key))
+        val kept = congrArg({ c: PublishedCode.{h}<S,E> -> c.shape.Env },code,other,same)
+        val together = eqTrans(Env,code.shape.Env,other.shape.Env,was,kept)
+        Exists(together,{ value: Env ->
+            val original = transport({ T: Type h -> T },Env,code.shape.Env,was,value)
+            val one = transport({ T: Type h -> T },Env,other.shape.Env,together,value)
+            val two = transport({ T: Type h -> T },code.shape.Env,other.shape.Env,kept,original)
+            val combined = transportTrans({ T: Type h -> T },Env,code.shape.Env,other.shape.Env,was,kept,value)
+            congrArg({ env: other.shape.Env -> ClosureEntry<CodeKey<S,E,expanded>,tableShape<S,E>(expanded)>(mapped,env) },
+                one,two,eqSym(two,one,combined)) })
+    })
+}
+
+private theorem liftAtSlot<S: Type,E: Type,Env: Type h>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+    site: Nat,old: Option<CodeKey<S,E,table>>): tableSite(table,site) == old ->
+    LiftSlot<S,E,table,added,Env,old,tableSite(listAppend(table,added),site)> by proof {
+    when (old) {
+        case Option.none => { @intro(selected) @intro(missing) when (missing) {} }
+        case Option.some(key) => {
+            @intro(resolved)
+            @have(selected,tableSite(listAppend(table,added),site) ==
+                Option.some<CodeKey<S,E,listAppend(table,added)>>(appendedCodeKey(table,added,key))) {
+                @rewrite(resolvedTableSlot(table,site,key,resolved))
+                @exact(tableSiteAtKey(listAppend(table,added),appendedCodeKey(table,added,key)))
+            }
+            @rewrite(selected)
+            @exact(retainedSlot<S,E,Env>(table,added,key))
+        }
+    }
+}
+
+private theorem consEqual<A: Type h,x: A,y: A,xs: List<A>,ys: List<A>>(
+    head: x == y,tail: xs == ys): List.cons<A>(x,xs) == List.cons<A>(y,ys) by proof {
+    @rewrite(head) @rewrite(tail) @exact(refl)
+}
+
+public theorem retainedBatchBindings<S: Type,E: Type,Capture: Nat -> Type h>(table: List<PublishedCode.{h}<S,E>>,
+    added: List<PublishedCode.{h}<S,E>>,slots: List<Nat>):
+    (was: batchBindings<CodeKey<S,E,table>,tableShape<S,E>(table),Capture>(tableSite<S,E>(table),slots)) ->
+    Exists<batchBindings<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),Capture>(
+        tableSite<S,E>(listAppend(table,added)),slots),
+        { linked: batchBindings<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),Capture>(
+            tableSite<S,E>(listAppend(table,added)),slots) ->
+            (capture: (i: Nat) -> Capture(i)) ->
+            batchRows<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added)),Capture>(
+                tableSite<S,E>(listAppend(table,added)),capture,slots)(linked) ==
+            List.map(batchRows<CodeKey<S,E,table>,tableShape<S,E>(table),Capture>(
+                tableSite<S,E>(table),capture,slots)(was),appendedClosureRow(table,added)) }> by proof {
+    @induct(slots) {
+        case List.nil => {
+            @intro(was)
+            @exact(Exists(True.intro,{ capture -> eqRefl(List.nil<LinkedRow<S,E,listAppend(table,added)>>) }))
+        }
+        case List.cons(site,tail) with ih => {
+            @intro(was)
+            @have(parts,And<acceptsBatchCapture<CodeKey<S,E,table>,tableShape<S,E>(table),Capture(site)>(tableSite(table,site)),
+                batchBindings<CodeKey<S,E,table>,tableShape<S,E>(table),Capture>(tableSite<S,E>(table),tail)>) { @exact(was) }
+            @destruct(liftAtSlot<S,E,Capture(site)>(table,added,site,tableSite(table,site))(eqRefl(tableSite(table,site)))(parts.left),Exists(head,keepHead))
+            @destruct(ih(parts.right),Exists(rest,keepRest))
+            @exact(Exists(And(head,rest),{ capture -> consEqual(keepHead(capture(site)),keepRest(capture)) }))
+        }
+    }
+}

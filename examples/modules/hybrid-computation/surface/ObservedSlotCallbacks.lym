@@ -1,0 +1,56 @@
+package observedslots
+
+import lym.core.*
+import lym.collections.array.*
+import boundedslot.make
+import twoslots.Holder
+import twoslots.Seeded
+import twoslots.holderView
+import lym.math.nat.compare.natEqual
+
+public class Spare(var value: Nat) : Seeded {
+    public fun initial(): Nat #total = 0
+}
+public fun spareView(s: Spare): Seeded #total #transparent = s
+
+public fun observeBoth(h: Holder, left: MutableArray<Nat,3>, right: MutableArray<Nat,3>, spare: Spare, i: Index<3>, j: Index<3>, k: Index<3>, replacement: Nat): Pair<Nat,Nat>
+    #requires static (apart: sameRef(holderView(h),left) == false)
+    #requires static (arraysApart: sameRef(left,right) == false)
+    #requires static (spareHolder: sameRef(holderView(h),spareView(spare)) == false)
+    #requires static (spareLeft: sameRef(left,spareView(spare)) == false)
+    #requires static (spareRight: sameRef(right,spareView(spare)) == false)
+    #requires static (slotsApart: natEqual(i.value.toNat,k.value.toNat) == false)
+    #ensures {left.getIndexed(i) == h.initial()}
+    #ensures {right.getIndexed(j) == replacement}
+    #ensures {left.getIndexed(i) == result.first}
+    #ensures {right.getIndexed(j) == result.second}
+    #ensures {left.getIndexed(k) == old(left.getIndexed(k))}
+    #ensures {spare.value == old(spare.value)}
+    #nothrow #reads {h.action,left[i],right[j]} #modifies {h.action,left[i],right[j]} {
+    h.action = make(left,h.initial())
+    val first = h.action
+    h.action = make(right,replacement)
+    val a = first(i)
+    val second = h.action
+    val b = second(j)
+    return Pair(a,b)
+}
+
+public fun runSeeds(first: Nat, replacement: Nat): Pair<Pair<Nat,Nat>,Pair<Nat,Nat>> #nothrow {
+    val left = makeMutableArray<Nat>(3,3)
+    val right = makeMutableArray<Nat>(3,5)
+    val spare = Spare(47)
+    val h = Holder(make(right,7),first)
+    val i: Index<3> = Index(0,True.intro)
+    val j: Index<3> = Index(2,True.intro)
+    val k: Index<3> = Index(1,True.intro)
+    if (sameRef(holderView(h),left)) { return Pair(Pair(0,0),Pair(0,0)) }
+    if (sameRef(left,right)) { return Pair(Pair(0,0),Pair(0,0)) }
+    if (sameRef(holderView(h),spareView(spare))) { return Pair(Pair(0,0),Pair(0,0)) }
+    if (sameRef(left,spareView(spare))) { return Pair(Pair(0,0),Pair(0,0)) }
+    if (sameRef(right,spareView(spare))) { return Pair(Pair(0,0),Pair(0,0)) }
+    observeBoth(h,left,right,spare,i,j,k,replacement)
+    return Pair(Pair(left.getIndexed(k),spare.value),Pair(left.getIndexed(i),right.getIndexed(j)))
+}
+
+public fun run(): Pair<Pair<Nat,Nat>,Pair<Nat,Nat>> #nothrow = runSeeds(11,29)

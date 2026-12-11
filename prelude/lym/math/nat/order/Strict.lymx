@@ -1,0 +1,25 @@
+package lym.math.nat.order
+
+import lym.core.Nat.Succ
+
+public theorem leSuccMono(lower: Nat, upper: Nat, bound: natLe(lower, upper)):
+    natLe(Succ(lower), Succ(upper)) by proof { @exact(bound) }
+
+public theorem ltSucc(lower: Nat): Lt<lower, Succ(lower)> by proof {
+    @exact(natLeReflexive(lower))
+}
+
+public theorem ltTrans(lower: Nat, middle: Nat, upper: Nat, first: Lt<lower, middle>, second: Lt<middle, upper>):
+    Lt<lower, upper> by proof {
+    @have(middleStep, natLe(middle, Succ(middle))) {
+        @exact(natLeStep(middle, middle, natLeReflexive(middle)))
+    }
+    @exact(natLeTransitive(Succ(lower), middle, upper, first,
+        natLeTransitive(middle, Succ(middle), upper, middleStep, second)))
+}
+
+public theorem ltSuccMono(lower: Nat, upper: Nat, bound: Lt<lower, upper>):
+    Lt<Succ(lower), Succ(upper)> by proof { @exact(bound) }
+
+public theorem ltFromLeSucc(lower: Nat, upper: Nat, bound: natLe(lower, upper)):
+    Lt<lower, Succ(upper)> by proof { @exact(bound) }

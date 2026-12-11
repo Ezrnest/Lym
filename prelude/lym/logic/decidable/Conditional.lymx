@@ -1,0 +1,71 @@
+package lym.logic.decidable
+
+import lym.core.eqSym
+import lym.core.eqRefl
+import lym.logic.*
+
+universe u
+
+// Both branches return the same Sort; each branch receives its checked condition.
+public fun <A: Sort u> dite(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A): A #transparent = when (decision) {
+    case Decidable.isTrue(proof) => yes(proof)
+    case Decidable.isFalse(refutation) => no(refutation)
+}
+
+public fun <A: Sort u> ite(P: Prop, decision: Decidable<P>, yes: A, no: A): A #transparent =
+    dite<A>(P, decision, { proof: P -> yes }, { refutation: Not<P> -> no })
+
+public theorem dif_pos<A: Sort u>(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A, proof: P):
+    dite(P, decision, yes, no) == yes(proof) by proof {
+    when (decision) {
+        case Decidable.isTrue(other) => @exact(refl)
+        case Decidable.isFalse(refutation) => { @have(impossible, False) { @exact(refutation(proof)) } when (impossible) {} }
+    }
+}
+
+public theorem dif_neg<A: Sort u>(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A, refutation: Not<P>):
+    dite(P, decision, yes, no) == no(refutation) by proof {
+    when (decision) {
+        case Decidable.isTrue(proof) => { @have(impossible, False) { @exact(refutation(proof)) } when (impossible) {} }
+        case Decidable.isFalse(other) => @exact(refl)
+    }
+}
+
+public theorem if_pos<A: Sort u>(P: Prop, decision: Decidable<P>, yes: A, no: A, proof: P):
+    ite(P, decision, yes, no) == yes by proof {
+    @exact(dif_pos(P, decision, { h: P -> yes }, { h: Not<P> -> no }, proof))
+}
+
+public theorem if_neg<A: Sort u>(P: Prop, decision: Decidable<P>, yes: A, no: A, refutation: Not<P>):
+    ite(P, decision, yes, no) == no by proof {
+    @exact(dif_neg(P, decision, { h: P -> yes }, { h: Not<P> -> no }, refutation))
+}
+
+public theorem dite_spec<A: Sort u>(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A,
+    R: A -> Prop, onTrue: (proof: P) -> R(yes(proof)), onFalse: (refutation: Not<P>) -> R(no(refutation))):
+    R(dite(P, decision, yes, no)) by proof {
+    when (decision) {
+        case Decidable.isTrue(proof) => @exact(onTrue(proof))
+        case Decidable.isFalse(refutation) => @exact(onFalse(refutation))
+    }
+}
+
+public theorem dite_decision_irrelevant<A: Sort u>(P: Prop, first: Decidable<P>, second: Decidable<P>, yes: P -> A, no: Not<P> -> A):
+    dite(P, first, yes, no) == dite(P, second, yes, no) by proof {
+    when (first) {
+        case Decidable.isTrue(proof) => @exact(eqSym(dite(P, second, yes, no), yes(proof), dif_pos(P, second, yes, no, proof)))
+        case Decidable.isFalse(refutation) => @exact(eqSym(dite(P, second, yes, no), no(refutation), dif_neg(P, second, yes, no, refutation)))
+    }
+}
+
+public theorem ite_spec<A: Sort u>(P: Prop, decision: Decidable<P>, yes: A, no: A,
+    R: A -> Prop, onTrue: P -> R(yes), onFalse: Not<P> -> R(no)): R(ite(P, decision, yes, no)) by proof {
+    @exact(dite_spec(P, decision, { h: P -> yes }, { h: Not<P> -> no }, R, onTrue, onFalse))
+}
+
+// Bool is data. Its recursor can compute a result while passing branch equations.
+public fun <A: Sort u> boolCasesWithEquation(flag: Bool,
+    yes: flag == true -> A, no: flag == false -> A): A #transparent =
+    Bool.rec.{u}({ selected: Bool -> flag == selected -> A },
+        { equality: flag == true -> yes(equality) },
+        { equality: flag == false -> no(equality) }, flag)(eqRefl(flag))

@@ -1,0 +1,25 @@
+package dependentlaw
+
+import lym.core.*
+import lym.collections.array.*
+
+public type Keep = fun(n: Nat, left: Array<Nat,Size(n)>, right: Array<Nat,Size(n)>):
+    Array<Nat,Size(n)> #nothrow #ensures { result == right }
+
+public fun make(): Keep #nothrow = { n, left, right -> right }
+
+public fun use(f: Keep,n: Nat,a: Array<Nat,Size(n)>,b: Array<Nat,Size(n)>): Array<Nat,Size(n)> #nothrow {
+    val r = f(n,a,b)
+    check { r == b } by proof { @assumption() }
+    return r
+}
+
+public fun selected(n: Nat,a: Array<Nat,Size(n)>,b: Array<Nat,Size(n)>): Array<Nat,Size(n)> #nothrow {
+    val f = make()
+    return use(f,n,a,b)
+}
+
+public fun run(): Nat #nothrow {
+    val values = selected(2,fill(Size(2),11),fill(Size(2),29))
+    return values[1]
+}

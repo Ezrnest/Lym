@@ -1,0 +1,23 @@
+package lym.core
+
+public fun uint16FromIntChecked(value: Int): UInt16 #throws ArithmeticException {
+    requireWordRange(wordUnsignedFits(value, 65535), "unsigned 16-bit overflow")
+    return uint16FromIntWrapping(value)
+}
+
+public fun uint16AddChecked(left: UInt16, right: UInt16): UInt16 #throws ArithmeticException {
+    val sum = uint16Add(left, right)
+    if (uint16Less(sum, left)) { throw ArithmeticException("unsigned 16-bit overflow") }
+    return sum
+}
+
+public fun uint16SubtractChecked(left: UInt16, right: UInt16): UInt16 #throws ArithmeticException {
+    if (uint16Less(left, right)) { throw ArithmeticException("unsigned 16-bit overflow") }
+    return uint16Subtract(left, right)
+}
+
+public fun uint16NegateChecked(value: UInt16): UInt16 #throws ArithmeticException {
+    val zero: UInt16 = 0
+    if (uint16Equal(value, zero)) { return zero }
+    throw ArithmeticException("unsigned 16-bit overflow")
+}

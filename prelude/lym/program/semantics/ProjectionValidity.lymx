@@ -1,0 +1,44 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.ClosureBatch
+import lym.program.computation.HeapOp
+import lym.program.computation.RawProjection
+import lym.program.computation.CodeSpec
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.projectionLens
+import lym.program.places.rawProjection
+import lym.program.heap.StoreLens
+
+universe h,w
+
+public ghost fun <S: Type,T: Type h> accessorsReadWritten(op: HeapOp<S,T>): Prop #transparent = when (op) {
+    case HeapOp.inspect(W,P,r,raw) => (obj: W) -> (v: P) -> raw.read(raw.write(obj,v)) == v
+    case HeapOp.update(W,P,r,raw,v) => (obj: W) -> (p: P) -> raw.read(raw.write(obj,p)) == p
+    case _ => True
+}
+
+// Every interpreter must authenticate the named path, including those with a custom atomic relation.
+public theorem registeredAccessors<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    T: Type h,op: HeapOp<S,T>,before: Registry<S,K,spec>,reply: T,after: Registry<S,K,spec>>(
+    effect: RegistryEffect<S,K,spec,sites,T,op,before,reply,after>): accessorsReadWritten(op) by proof {
+    when (effect) {
+        case RegistryEffect.read(X,b,r,v) => @exact(True.intro)
+        case RegistryEffect.write(X,b,r,v) => @exact(True.intro)
+        case RegistryEffect.inspect(W,P,b,r,path,value) => @exact(projectionLens(path).readWritten)
+        case RegistryEffect.update(W,P,b,r,path,value) => @exact(projectionLens(path).readWritten)
+        case RegistryEffect.readField(_,b,receiver,key,value) => @exact(True.intro)
+        case RegistryEffect.writeField(_,b,receiver,key,value) => @exact(True.intro)
+        case RegistryEffect.view(To,b,source,r,sourceName,target,reply) => @exact(True.intro)
+        case RegistryEffect.selectVirtual(Handle,b,receiver,key,reply) => @exact(True.intro)
+        case RegistryEffect.allocate(X,b,origin,value,r) => @exact(True.intro)
+        case RegistryEffect.installed(group,b,checked) => @exact(True.intro)
+        case RegistryEffect.created(b,site,key,env,resolved) => @exact(True.intro)
+    }
+}

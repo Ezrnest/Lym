@@ -1,0 +1,26 @@
+package factories
+import lym.core.*
+
+public class Cell(var value: Nat)
+public type Write = fun(n: Nat): Nat #nothrow #ensures { result == n }
+public type Select = fun(useFirst: Bool): Write #nothrow
+public type Open = fun(other: Cell): Select #nothrow
+
+private fun writer(cell: Cell): Write #nothrow = { n: Nat -> cell.value = n; n }
+private fun selector(first: Cell, other: Cell): Select #nothrow =
+    { useFirst: Bool -> writer(if (useFirst) first else other) }
+
+public fun factory(first: Cell): Open #nothrow = { other: Cell -> selector(first,other) }
+
+public type Start = fun(first: Cell): Open #nothrow
+public fun start(): Start #nothrow = { first: Cell -> factory(first) }
+
+public fun selectFor(first: Cell,other: Cell): Select #nothrow {
+    val open = factory(first)
+    return open(other)
+}
+
+public fun selectWriter(first: Cell,other: Cell,pickFirst: Bool): Write #nothrow {
+    val select = selectFor(first,other)
+    return select(pickFirst)
+}

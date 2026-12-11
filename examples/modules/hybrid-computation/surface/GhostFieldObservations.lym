@@ -1,0 +1,32 @@
+package observedfields
+
+import lym.core.*
+
+public class Cell(var value: Nat)
+
+public fun store(a: Cell,b: Cell,n: Nat): Unit #terminating #nothrow
+    #reads {} #modifies {a.value,b.value}
+    #ensures { b.value == Nat.Succ(n) }
+{
+    a.value = n
+    ghost val first = a.value
+    b.value = Nat.Succ(n)
+    ghost val second = b.value
+    check { first == n } by proof { @exact(refl) }
+    check { second == Nat.Succ(first) } by proof { @exact(refl) }
+}
+
+public fun read(c: Cell): Nat #nothrow {
+    val result = c.value
+    ghost val remembered = c.value
+    check { remembered == result } by proof { @exact(refl) }
+    return result
+}
+
+public fun run(n: Nat): Nat #nothrow {
+    val c = Cell(n)
+    ghost val created = c.value
+    check { created == n } by proof { @exact(refl) }
+    store(c,c,n)
+    return read(c)
+}

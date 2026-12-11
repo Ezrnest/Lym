@@ -1,0 +1,369 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.optionSomeInjective
+import lym.logic.And
+import lym.logic.Decidable
+import lym.logic.Exists
+import lym.logic.Not
+import lym.logic.bool.boolAnd
+import lym.math.nat.compare.natDecidableEq
+import lym.program.computation.Bodies
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.PlaceAddress
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.RegisteredObjectField
+import lym.program.heap.Store
+import lym.program.heap.StoreLens
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.nominalFieldView
+import lym.program.heap.objectBody
+import lym.program.heap.registeredObjectFieldLens
+import lym.program.heap.objectFieldKey
+import lym.program.heap.registeredOrdinalDeterminesKey
+import lym.program.heap.storeRead
+import lym.program.identity.Ref
+import lym.program.places.AllocationOrigin
+import lym.program.places.ObjectValue
+import lym.program.places.Projection
+import lym.program.places.fieldProjection
+import lym.program.places.registeredFieldPathsSeparate
+import lym.text.textEqual
+import lym.text.textEqualSelf
+
+universe h
+
+// Field writes retain the directory and typed positions of every allocation.
+public ghost fun <S: Type,b: Heap.{h}<S>,written: Nat,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey,
+    observed: Nat,readView: ObjectDescription.{h,h},readKey: ObjectFieldKey> nominalFieldAfterWrite(
+    writer: NominalFieldAt<S,b,written,writeView,writeKey>,value: objectBody(writeView),
+    reader: NominalFieldAt<S,b,observed,readView,readKey>):
+    NominalFieldAt<S,putNominalField(writer,value),observed,readView,readKey> #transparent =
+    NominalFieldAt<S,putNominalField(writer,value),observed,readView,readKey>(
+        reader.actual,reader.declared,reader.position,reader.field,reader.named)
+
+public ghost fun <S: Type,b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,A: Type h>
+    nominalFieldAfterAllocation(at: NominalFieldAt<S,b,receiver,view,key>,origin: AllocationOrigin<A>,value: A):
+    NominalFieldAt<S,allocateCellWithOrigin(b,origin,value),receiver,view,key> #transparent {
+    val after = allocateCellWithOrigin(b,origin,value)
+    val kept = allocationKeepsEarlierDescription(b.origins,at.position.location,A,origin)
+    val declared = eqTrans(allocationDescription(after.origins,receiver),allocationDescription(b.origins,receiver),
+        Option.some<ObjectDescription.{h,h}>(at.actual),kept,at.declared)
+    val position = keepHeapPosition<S,ObjectValue<at.actual>,A>(b,Ref<S,ObjectValue<at.actual>>(receiver),at.position)
+    return NominalFieldAt<S,after,receiver,view,key>(at.actual,declared,position,at.field,at.named)
+}
+
+public theorem readWrittenNominalField<S: Type,b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)):
+    readNominalField(nominalFieldAfterWrite(at,value,at)) == value by proof {
+    @exact(readUpdatedPart<S,ObjectValue<at.actual>,objectBody(view),b,Ref<S,ObjectValue<at.actual>>(receiver)>(
+        fieldProjection(at.field,key,at.named),at.position,value))
+}
+
+public ghost fun <S: Type> nominalFieldHolds(b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,
+    value: objectBody(view)): Prop #transparent =
+    Exists<NominalFieldAt<S,b,receiver,view,key>,{ at: NominalFieldAt<S,b,receiver,view,key> -> readNominalField(at) == value }>
+
+public theorem nominalFieldHoldsAt<S: Type,b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view),observed: readNominalField(at) == value):
+    nominalFieldHolds(b,receiver,view,key,value) by proof {
+    @exact(Exists<NominalFieldAt<S,b,receiver,view,key>,{ p: NominalFieldAt<S,b,receiver,view,key> -> readNominalField(p) == value }>(at,observed))
+}
+
+public theorem heldNominalAllocation<S: Type,P: Type h,b: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey,
+    descriptor: ObjectDescription.{h,h},value: P>(
+    declared: RegisteredDescription<S,b,receiver,descriptor>,
+    held: nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value)):
+    NominalAllocationReady<S,b,receiver,descriptor,True> by proof {
+    @destruct(held,Exists(at,observed))
+    @exact({
+        val same = nominalDescriptionUnique(b.origins,receiver,at.actual,descriptor,at.declared,declared)
+        val position = transport({ d: ObjectDescription.{h,h} -> NominalAllocationPosition<S,b,receiver,d> },
+            at.actual,descriptor,same,at.position)
+        nominalAllocationReadyIntro<S>(b,receiver,descriptor,True,position,declared,True.intro)
+    })
+}
+
+public theorem keepNominalFieldAcrossAllocation<S: Type,P: Type h,A: Type h>(b: Heap.{h}<S>,id: Nat,key: ObjectFieldKey,
+    prior: P,origin: AllocationOrigin<A>,value: A,known: nominalFieldHolds(b,id,nominalFieldView<P>(key),key,prior)):
+    nominalFieldHolds(allocateCellWithOrigin(b,origin,value),id,nominalFieldView<P>(key),key,prior) by proof {
+    @destruct(known,Exists(at,observed))
+    @exact(nominalFieldHoldsAt(nominalFieldAfterAllocation<S,b,id,nominalFieldView<P>(key),key,A>(at,origin,value),prior,observed))
+}
+
+public theorem initializedNominalField<S: Type,P: Type h>(b: Heap.{h}<S>,d: ObjectDescription.{h,h},v: ObjectValue<d>,
+    key: ObjectFieldKey,member: RegisteredObjectField<d,nominalFieldView<P>(key)>):
+    nominalFieldHolds(allocateCellWithOrigin(b,AllocationOrigin.nominal(d),v),newestRef<S,ObjectValue<d>>(b.world).id,
+        nominalFieldView<P>(key),key,registeredObjectFieldLens(member).read(v.body)) by proof {
+    @exact({
+        val r = newestRef<S,ObjectValue<d>>(b.world)
+        val a = allocateCellWithOrigin(b,AllocationOrigin.nominal(d),v)
+        val view = nominalFieldView<P>(key)
+        val read = registeredObjectFieldLens(member).read(v.body)
+        val loc = fieldAtAllocation<S>(a,r.id,d,view,key,newestPosition<S,ObjectValue<d>>(b.world),member,
+            eqRefl(Option.some<ObjectFieldKey>(key)),eqRefl(AllocationOrigin.nominal(d)))
+        nominalFieldHoldsAt<S,a,r.id,view,key>(loc,read,eqRefl(read))
+    })
+}
+
+public theorem nominalFieldReadStep<S: Type,P: Type h,b: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,receiver,nominalFieldView<P>(key),key>,value: P,observed: readNominalField(at) == value):
+    HeapStep<S,P,HeapOp.readField<S,P>(receiver,key),b,value,b> by proof {
+    @exact(transport({ reply: P -> HeapStep<S,P,HeapOp.readField<S,P>(receiver,key),b,reply,b> },
+        readNominalField(at),value,observed,HeapStep.readField<S,P>(b,receiver,key,at)))
+}
+
+public theorem readKnownNominalField<S: Type,P: Type h,b: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey>(
+    value: P,known: nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value)):
+    HeapStep<S,P,HeapOp.readField<S,P>(receiver,key),b,value,b> by proof {
+    @destruct(known,Exists(at,observed))
+    @exact(nominalFieldReadStep<S,P,b,receiver,key>(at,value,observed))
+}
+
+public theorem knownNominalFieldRead<S: Type,P: Type h,b: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey>(
+    value: P,reply: P,after: Heap.{h}<S>,
+    known: nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value),
+    actual: HeapStep<S,P,HeapOp.readField<S,P>(receiver,key),b,reply,after>):
+    And<reply == value,after == b> by proof {
+    @exact(heapStepUnique(actual)(value,b,readKnownNominalField<S,P,b,receiver,key>(value,known)))
+}
+
+public theorem readNominalFieldInEqualHeap<S: Type,P: Type h,before: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,key: ObjectFieldKey>(
+    prior: NominalFieldAt<S,before,receiver,nominalFieldView<P>(key),key>,
+    actual: NominalFieldAt<S,after,receiver,nominalFieldView<P>(key),key>,same: after == before):
+    readNominalField(actual) == readNominalField(prior) by proof {
+    @exact({
+        val saved = readNominalField(prior)
+        val held = nominalFieldHoldsAt(prior,saved,eqRefl(saved))
+        val here = transport({ at: Heap.{h}<S> -> nominalFieldHolds(at,receiver,nominalFieldView<P>(key),key,saved) },
+            before,after,eqSym(after,before,same),held)
+        knownNominalFieldRead<S,P,after,receiver,key>(saved,readNominalField(actual),after,here,
+            HeapStep.readField<S,P>(after,receiver,key,actual)).left
+    })
+}
+
+// Reuse a field observation only at the heap in which it was established.
+// The request itself still requires permission, before a reply is available.
+public theorem observedReadDataAccess<S: Type,E: Type,A: Type h,P: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    receiver: Nat,key: ObjectFieldKey,saved: P,next: P -> Program<S,E,A>,pre: Heap.{h}<S> -> Prop,
+    observed: (b: Heap.{h}<S>) -> pre(b) -> nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,saved),
+    permitted: reads(nominalFieldPlace<S>(receiver,key)),
+    tail: WorkerDataAccessFrom<S,E,A,reads,writes,next(saved),pre>):
+    WorkerDataAccessFrom<S,E,A,reads,writes,Program.perform<S,E,P,A>(HeapOp.readField<S,P>(receiver,key),next),pre> by proof {
+    @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(admission) @intro(before)
+    @destruct(before, LiveState(reg,b))
+    @intro(prior)
+    @exact({
+        val op = HeapOp.readField<S,P>(receiver,key)
+        val St = LiveState<S,K,spec>
+        val state = LiveState<S,K,spec>(reg,b)
+        val machine = liveMachine<S,K,spec,E>(sites,bodies,admission)
+        val policy = requestPolicyFor.{h,h + 1}<S,St>({ T: Type h,request: HeapOp<S,T> -> dataAccessAllowed(reads,writes,request) })
+        val local = readKnownNominalField<S,P,b,receiver,key>(saved,observed(b,prior))
+        val atomic = LiveStep.heap<S,K,spec,sites,admission,P>(op,reg,b,saved,b,local)
+        val edge = Step.perform<S,K,spec,E,St,machine,A,P,A>(op,next,Stack.empty<S,E,A>,state,saved,state,atomic)
+        beforeCheckedStep<S,K,spec,E,St,machine,A,{ c: Cursor<S,E,St,A> -> requestPermitted(policy,c) },
+            start(Program.perform<S,E,P,A>(op,next),state),start(next(saved),state)>(
+            liveAtomicUnique<S,K,spec,E>(sites,bodies,admission),edge,permitted,tail(K,spec,sites,bodies,admission,state,prior))
+    })
+}
+
+public theorem readNominalFieldAcrossAllocations<S: Type,b: Heap.{h}<S>,
+    observed: Nat,readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,
+    written: Nat,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    reader: NominalFieldAt<S,b,observed,readView,readKey>,writer: NominalFieldAt<S,b,written,writeView,writeKey>,
+    value: objectBody(writeView),apart: Not<observed == written>):
+    readNominalField(nominalFieldAfterWrite(writer,value,reader)) == readNominalField(reader) by proof {
+    @exact(keepReadAcrossUpdate<S,ObjectValue<reader.actual>,objectBody(readView),ObjectValue<writer.actual>,objectBody(writeView),
+        b,Ref<S,ObjectValue<reader.actual>>(observed),Ref<S,ObjectValue<writer.actual>>(written)>(
+        fieldProjection(reader.field,readKey,reader.named),reader.position,
+        fieldProjection(writer.field,writeKey,writer.named),writer.position,value,readNominalField(reader),eqRefl(readNominalField(reader)),apart))
+}
+
+private theorem preserveNominalObservation<S: Type,b: Heap.{h}<S>,after: Heap.{h}<S>,r: Nat,view: ObjectDescription.{h,h},k: ObjectFieldKey>(
+    saved: objectBody(view),known: nominalFieldHolds(b,r,view,k,saved),
+    locate: NominalFieldAt<S,b,r,view,k> -> NominalFieldAt<S,after,r,view,k>,
+    unchanged: (at: NominalFieldAt<S,b,r,view,k>) -> readNominalField(locate(at)) == readNominalField(at)):
+    nominalFieldHolds(after,r,view,k,saved) by proof {
+    @destruct(known,Exists(at,observed))
+    @exact(nominalFieldHoldsAt.{h}<S,after,r,view,k>(locate(at),saved,
+        eqTrans<objectBody(view)>(readNominalField(locate(at)),readNominalField(at),saved,unchanged(at),observed)))
+}
+
+public theorem keepNominalFieldAcrossAllocations<S: Type,b: Heap.{h}<S>,
+    observed: Nat,readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,
+    written: Nat,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    writer: NominalFieldAt<S,b,written,writeView,writeKey>,value: objectBody(writeView),saved: objectBody(readView),
+    known: nominalFieldHolds(b,observed,readView,readKey,saved),apart: Not<observed == written>):
+    nominalFieldHolds(putNominalField(writer,value),observed,readView,readKey,saved) by proof {
+    @exact({
+        val after = putNominalField(writer,value)
+        val locate = { at: NominalFieldAt<S,b,observed,readView,readKey> ->
+            nominalFieldAfterWrite.{h}<S,b,written,writeView,writeKey,observed,readView,readKey>(writer,value,at) }
+        preserveNominalObservation.{h}<S,b,after,observed,readView,readKey>(saved,known,locate,
+            { at -> readNominalFieldAcrossAllocations.{h}<S,b,observed,readView,readKey,written,writeView,writeKey>(at,writer,value,apart) })
+    })
+}
+
+public theorem nominalFieldKeysApart(first: ObjectFieldKey,second: ObjectFieldKey,
+    different: boolAnd(textEqual(first.owner,second.owner),textEqual(first.field,second.field)) == false):
+    Not<first == second> by proof {
+    @intro(same)
+    @have(agrees,boolAnd(textEqual(first.owner,second.owner),textEqual(first.field,second.field)) == true) {
+        @rewrite(same)
+        @rewrite(textEqualSelf(second.owner))
+        @rewrite(textEqualSelf(second.field))
+        @exact(refl)
+    }
+    @have(impossible,false == true) {
+        @exact(eqTrans(false,boolAnd(textEqual(first.owner,second.owner),textEqual(first.field,second.field)),true,
+            eqSym(boolAnd(textEqual(first.owner,second.owner),textEqual(first.field,second.field)),false,different),agrees))
+    }
+    when (impossible) {}
+}
+
+private theorem frameInNominalAllocation<S: Type,b: Heap.{h}<S>,receiver: Nat,
+    readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey,
+    readActual: ObjectDescription.{h,h},writeActual: ObjectDescription.{h,h}>(same: readActual == writeActual):
+    (rd: allocationDescription(b.origins,receiver) == Option.some<ObjectDescription.{h,h}>(readActual)) ->
+    (rp: RefAt<S,ObjectValue<readActual>,b.world,Ref<S,ObjectValue<readActual>>(receiver)>) ->
+    (rf: RegisteredObjectField<readActual,readView>) ->
+    (rn: objectFieldKey(readView) == Option.some<ObjectFieldKey>(readKey)) ->
+    (wd: allocationDescription(b.origins,receiver) == Option.some<ObjectDescription.{h,h}>(writeActual)) ->
+    (wp: RefAt<S,ObjectValue<writeActual>,b.world,Ref<S,ObjectValue<writeActual>>(receiver)>) ->
+    (wf: RegisteredObjectField<writeActual,writeView>) ->
+    (wn: objectFieldKey(writeView) == Option.some<ObjectFieldKey>(writeKey)) ->
+    (value: objectBody(writeView)) -> SeparatedObjectFieldLayout<writeActual> -> Not<readKey == writeKey> ->
+    readNominalField(nominalFieldAfterWrite(NominalFieldAt<S,b,receiver,writeView,writeKey>(writeActual,wd,wp,wf,wn),value,
+        NominalFieldAt<S,b,receiver,readView,readKey>(readActual,rd,rp,rf,rn))) ==
+    readNominalField(NominalFieldAt<S,b,receiver,readView,readKey>(readActual,rd,rp,rf,rn)) by proof {
+    when (same) {
+        case Eq.refl(actual) => {
+            @intro(rd) @intro(rp) @intro(rf) @intro(rn)
+            @intro(wd) @intro(wp) @intro(wf) @intro(wn)
+            @intro(value) @intro(layout) @intro(apart)
+            @exact({
+                val reader = fieldProjection(rf,readKey,rn)
+                val writer = fieldProjection(wf,writeKey,wn)
+                val ref = Ref<S,ObjectValue<actual>>(receiver)
+                val saved = readPart<S,ObjectValue<actual>,objectBody(readView),b,ref>(reader,rp)
+                val distinct = { sameIndex: rf.index == wf.index ->
+                    apart(optionSomeInjective(readKey,writeKey,eqTrans(Option.some<ObjectFieldKey>(readKey),objectFieldKey(readView),
+                        Option.some<ObjectFieldKey>(writeKey),eqSym(objectFieldKey(readView),Option.some<ObjectFieldKey>(readKey),rn),
+                        eqTrans(objectFieldKey(readView),objectFieldKey(writeView),Option.some<ObjectFieldKey>(writeKey),
+                            registeredOrdinalDeterminesKey(rf,wf,sameIndex),wn)))) }
+                keepReadAcrossSeparatedUpdate<S,ObjectValue<actual>,objectBody(readView),objectBody(writeView),b,ref>(
+                    reader,rp,writer,wp,value,saved,eqRefl(saved),registeredFieldPathsSeparate(layout,rf,readKey,rn,wf,writeKey,wn,distinct))
+            })
+        }
+    }
+}
+
+public theorem readSeparateNominalField<S: Type,b: Heap.{h}<S>,receiver: Nat,
+    readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    reader: NominalFieldAt<S,b,receiver,readView,readKey>,writer: NominalFieldAt<S,b,receiver,writeView,writeKey>,
+    value: objectBody(writeView),layout: SeparatedObjectFieldLayout<writer.actual>,apart: Not<readKey == writeKey>):
+    readNominalField(nominalFieldAfterWrite(writer,value,reader)) == readNominalField(reader) by proof {
+    @destruct(reader,NominalFieldAt(readActual,rd,rp,rf,rn))
+    @destruct(writer,NominalFieldAt(writeActual,wd,wp,wf,wn))
+    @exact(frameInNominalAllocation<S,b,receiver,readView,readKey,writeView,writeKey,readActual,writeActual>(
+        nominalDescriptionUnique(b.origins,receiver,readActual,writeActual,rd,wd))(rd,rp,rf,rn,wd,wp,wf,wn,value,layout,apart))
+}
+
+// Separate keys preserve physical field reads under the native layout of this heap.
+public theorem readSiblingInNativeHeap<S: Type,b: Heap.{h}<S>,r: Nat,readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,
+    writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    reader: NominalFieldAt<S,b,r,readView,readKey>,writer: NominalFieldAt<S,b,r,writeView,writeKey>,value: objectBody(writeView),
+    layouts: nativeHeapLayouts(b),apart: Not<readKey == writeKey>):
+    readNominalField(nominalFieldAfterWrite(writer,value,reader)) == readNominalField(reader) by proof {
+    @exact({
+        val named = allocationOriginAt(b.origins,writer.position.location,writer.declared)
+        val layout = nativeNominalLayoutAt<S,writer.actual,b,Ref<S,ObjectValue<writer.actual>>(r)>(writer.position,layouts,named)
+        readSeparateNominalField(reader,writer,value,layout,apart)
+    })
+}
+
+private theorem equalReceiverFields<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,rv: ObjectDescription.{h,h},rk: ObjectFieldKey,
+    wv: ObjectDescription.{h,h},wk: ObjectFieldKey>(same: r == t):
+    (reader: NominalFieldAt<S,b,r,rv,rk>) -> (writer: NominalFieldAt<S,b,t,wv,wk>) -> (v: objectBody(wv)) ->
+    SeparatedObjectFieldLayout<writer.actual> -> Not<rk == wk> ->
+    readNominalField(nominalFieldAfterWrite(writer,v,reader)) == readNominalField(reader) by proof {
+    when (same) { case Eq.refl(id) => {
+        @intro(reader) @intro(writer) @intro(v) @intro(layout) @intro(keys)
+        @exact(readSeparateNominalField(reader,writer,v,layout,keys))
+    } }
+}
+
+// Different registered keys retain the field value even when the receivers may alias.
+public theorem readDistinctFieldAfterWrite<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,
+    rv: ObjectDescription.{h,h},rk: ObjectFieldKey,wv: ObjectDescription.{h,h},wk: ObjectFieldKey>(
+    reader: NominalFieldAt<S,b,r,rv,rk>,writer: NominalFieldAt<S,b,t,wv,wk>,v: objectBody(wv),
+    layout: SeparatedObjectFieldLayout<writer.actual>,keys: Not<rk == wk>):
+    readNominalField(nominalFieldAfterWrite(writer,v,reader)) == readNominalField(reader) by proof {
+    when (natDecidableEq(r,t)) {
+        case Decidable.isTrue(same) => @exact(equalReceiverFields<S,b,r,t,rv,rk,wv,wk>(same)(reader,writer,v,layout,keys))
+        case Decidable.isFalse(apart) => @exact(readNominalFieldAcrossAllocations(reader,writer,v,apart))
+    }
+}
+
+public theorem registeredBackingAfterFieldWrite<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,
+    rv: ObjectDescription.{h,h},rk: ObjectFieldKey,wv: ObjectDescription.{h,h},wk: ObjectFieldKey>(
+    reader: NominalFieldAt<S,b,r,rv,rk>,writer: NominalFieldAt<S,b,t,wv,wk>,v: objectBody(wv),
+    layouts: nativeHeapLayouts(b),keys: Not<rk == wk>):
+    readNominalField(nominalFieldAfterWrite(writer,v,reader)) == readNominalField(reader) by proof {
+    @exact({
+        val named = allocationOriginAt(b.origins,writer.position.location,writer.declared)
+        val layout = nativeNominalLayoutAt<S,writer.actual,b,Ref<S,ObjectValue<writer.actual>>(t)>(writer.position,layouts,named)
+        readDistinctFieldAfterWrite(reader,writer,v,layout,keys)
+    })
+}
+
+public theorem keepNominalFieldAcrossDistinctKeys<S: Type,b: Heap.{h}<S>,observed: Nat,written: Nat,
+    readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    writer: NominalFieldAt<S,b,written,writeView,writeKey>,value: objectBody(writeView),saved: objectBody(readView),
+    known: nominalFieldHolds(b,observed,readView,readKey,saved),layouts: nativeHeapLayouts(b),apart: Not<readKey == writeKey>):
+    nominalFieldHolds(putNominalField(writer,value),observed,readView,readKey,saved) by proof {
+    @exact({
+        val after = putNominalField(writer,value)
+        val locate = { at: NominalFieldAt<S,b,observed,readView,readKey> ->
+            nominalFieldAfterWrite.{h}<S,b,written,writeView,writeKey,observed,readView,readKey>(writer,value,at) }
+        preserveNominalObservation.{h}<S,b,after,observed,readView,readKey>(saved,known,locate,
+            { at -> registeredBackingAfterFieldWrite<S,b,observed,written,readView,readKey,writeView,writeKey>(at,writer,value,layouts,apart) })
+    })
+}
+
+public theorem keepSeparateNominalField<S: Type,b: Heap.{h}<S>,receiver: Nat,
+    readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    writer: NominalFieldAt<S,b,receiver,writeView,writeKey>,value: objectBody(writeView),saved: objectBody(readView),
+    known: nominalFieldHolds(b,receiver,readView,readKey,saved),layouts: nativeHeapLayouts(b),apart: Not<readKey == writeKey>):
+    nominalFieldHolds(putNominalField(writer,value),receiver,readView,readKey,saved) by proof {
+    @exact({
+        val named = allocationOriginAt(b.origins,writer.position.location,writer.declared)
+        val layout = nativeNominalLayoutAt<S,writer.actual,b,Ref<S,ObjectValue<writer.actual>>(receiver)>(writer.position,layouts,named)
+        val after = putNominalField(writer,value)
+        val locate = { at: NominalFieldAt<S,b,receiver,readView,readKey> ->
+            nominalFieldAfterWrite.{h}<S,b,receiver,writeView,writeKey,receiver,readView,readKey>(writer,value,at) }
+        preserveNominalObservation.{h}<S,b,after,receiver,readView,readKey>(saved,known,locate,
+            { at -> readSeparateNominalField.{h}<S,b,receiver,readView,readKey,writeView,writeKey>(at,writer,value,layout,apart) })
+    })
+}
+
+public theorem keepOwnedNominalField<S: Type,b: Heap.{h}<S>,receiver: Nat,actual: ObjectDescription.{h,h},
+    readView: ObjectDescription.{h,h},readKey: ObjectFieldKey,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey>(
+    writer: NominalFieldAt<S,b,receiver,writeView,writeKey>,value: objectBody(writeView),saved: objectBody(readView),
+    known: nominalFieldHolds(b,receiver,readView,readKey,saved),
+    named: RegisteredDescription<S,b,receiver,actual>,layout: SeparatedObjectFieldLayout<actual>,apart: Not<readKey == writeKey>):
+    nominalFieldHolds(putNominalField(writer,value),receiver,readView,readKey,saved) by proof {
+    @exact({
+        val same = nominalDescriptionUnique(b.origins,receiver,actual,writer.actual,named,writer.declared)
+        val selected = transport({ d: ObjectDescription.{h,h} -> SeparatedObjectFieldLayout<d> },actual,writer.actual,same,layout)
+        val after = putNominalField(writer,value)
+        val locate = { at: NominalFieldAt<S,b,receiver,readView,readKey> ->
+            nominalFieldAfterWrite.{h}<S,b,receiver,writeView,writeKey,receiver,readView,readKey>(writer,value,at) }
+        preserveNominalObservation.{h}<S,b,after,receiver,readView,readKey>(saved,known,locate,
+            { at -> readSeparateNominalField.{h}<S,b,receiver,readView,readKey,writeView,writeKey>(at,writer,value,selected,apart) })
+    })
+}

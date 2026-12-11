@@ -1,0 +1,26 @@
+package recursivewindow
+
+import lym.core.*
+import lym.collections.array.*
+import lym.math.nat.order.*
+
+mutual {
+    public fun restore(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,ordered: natLe(lo,hi),
+        room: natLe(Nat.Succ(hi),n.toNat),remaining: Nat): Unit #terminating #nothrow #decreases {remaining}
+        #reads {a[hi]} #modifies {a[lo ..< hi]} = when (remaining) {
+        case Zero => {
+            val endpoint = Index<n>(Size(hi),room)
+            val alias = a
+            val saved = alias.getIndexed(endpoint)
+            alias.setIndexed(endpoint,Nat.Succ(saved))
+            alias.setIndexed(endpoint,saved)
+        }
+        case Succ(k) => {
+            check(current) { remaining == Nat.Succ(k) } by proof { @assumption() }
+            check { natLe(Nat.Succ(k),remaining) } by proof {
+                @rewrite(current) @exact(natLeReflexive(Nat.Succ(k)))
+            }
+            restore(n,a,lo,hi,ordered,room,k)
+        }
+    }
+}

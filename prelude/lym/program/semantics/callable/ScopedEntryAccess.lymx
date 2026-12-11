@@ -1,0 +1,89 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h,u,w
+
+private theorem borrowedAllowsData<A: Type u,T: Type max(h,u)>(packets: A -> List<Type u>,x: A,r: PlaceAddress<Unit> -> Prop,
+    writes: PlaceAddress<Unit> -> Prop,op: HeapOp<Unit,T>):
+    scopedRequest.{h,u}<A,T>(FieldPayloadPolicy.borrowed<A>(List.nil<Nat>(),packets),x,r,writes,op) -> dataAccessAllowed(r,writes,op) by proof {
+    when (op) {
+        case HeapOp.readField(_,_,_) => { @intro(p) @exact(p) }
+        case HeapOp.writeField(_,_,_,_) => { @intro(p) @destruct(p,And(held,_)) @exact(held) }
+        case _ => { @intro(p) when (p) {} }
+    }
+}
+
+private theorem scopeAllowsData<A: Type u,T: Type max(h,u)>(policy: FieldPayloadPolicy<A>,x: A,r: PlaceAddress<Unit> -> Prop,
+    writes: PlaceAddress<Unit> -> Prop,op: HeapOp<Unit,T>): scopedRequest.{h,u}<A,T>(policy,x,r,writes,op) -> dataAccessAllowed(r,writes,op) by proof {
+    when (policy) {
+        case FieldPayloadPolicy.unrestricted => { @intro(p) @exact(p) }
+        case FieldPayloadPolicy.borrowed(_,packets) => { @exact(borrowedAllowsData.{h,u}<A,T>(packets,x,r,writes,op)) }
+        case FieldPayloadPolicy.borrowedCaptures(_,_,packets) => { @exact(borrowedAllowsData.{h,u}<A,T>(packets,x,r,writes,op)) }
+    }
+}
+
+private theorem scopeAllowsCursor<A: Type u,E: Type,St: Type w,Y: Type max(h,u)>(
+    policy: FieldPayloadPolicy<A>,x: A,r: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,c: Cursor<Unit,E,St,Y>):
+    requestPermitted({ T: Type max(h,u),op: HeapOp<Unit,T>,_: St -> scopedRequest.{h,u}<A,T>(policy,x,r,writes,op) },c) ->
+    requestPermitted({ T: Type max(h,u),op: HeapOp<Unit,T>,_: St -> dataAccessAllowed(r,writes,op) },c) by proof {
+    when (c) {
+        case Cursor.yielded(_,_,_,_) => { @intro(ok) @exact(True.intro) }
+        case Cursor.active(_,p,_,_) => {
+            when (p) {
+                case Computation.perform(_,_,op,_) => { @intro(k) @exact(scopeAllowsData.{h,u}(policy,x,r,writes,op)) }
+                case _ => { @intro(k) @intro(ok) @exact(True.intro) }
+            }
+        }
+    }
+}
+
+private theorem unrestrictedExit<E: Type,St: Type w,X: Type h>(c: Cursor<Unit,E,St,X>):
+    cursorPost<Unit,E,St,X>({ _,_ -> True },c) by proof {
+    when (c) {
+        case Cursor.active(_,_,_,_) => @exact(True.intro)
+        case Cursor.yielded(_,out,k,_) => { when (k) { case _ => { @intro(out) @exact(True.intro) } } }
+    }
+}
+
+private theorem plainExit<E: Type,A: Type h>(out: Exit<E,A>): valueExit<E,A>({ _: A -> True },{ _: E -> True },out) by proof {
+    when (out) { case _ => @exact(True.intro) }
+}
+
+// A scope-only source value already carries the same actual completion and access evidence.
+// Its two unconstrained exit predicates can be supplied to the common finite-call rule.
+public theorem scopeExitReceipt<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,allowed: CallbackLivePolicy<E,K,image>,
+    f: FieldScopedClosure<A,B,E,R,W,policy>,issued: CallbackLiveState<E,K,image>>(
+    known: fieldScopeProperty.{h,u}<E,A,B,R,W,policy,K,image,sites>()(allowed,f,issued)):
+    FieldExitReceipt.{max(h,u)}<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
+        { x: A -> closureCall.{h,u,u}<E,A,B>(forgetFieldScope(f),x) },
+        { x: A,T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) },
+        { x: A,_: B(x) -> True },{ _: A,_: E -> True },issued> by proof {
+    @intro(x) @intro(state) @intro(grow)
+    @exact(And(known.left(x,state,grow),And({ out,_,_ -> plainExit.{max(h,u)}(out) },known.right(x,state,grow))))
+}
+
+// Use the receipt of this handle in the caller's actual deployment.
+public theorem scopedEntryObservation<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,
+    policy: FieldPayloadPolicy<A>,table: List<PublishedCode.{max(h,u)}<Unit,E>>,f: FieldScopedClosure<A,B,E,R,W,policy>,
+    issued: EntryState.{max(h,u)}<Unit,E,table>,before: EntryState.{max(h,u)}<Unit,E,table>,x: A>(
+    known: fieldScopeProperty.{h,u}<E,A,B,R,W,policy,CodeKey.{max(h,u)}<Unit,E,table>,tableEntry.{max(h,u)}<Unit,E>(table),
+        tableSite.{max(h,u)}<Unit,E>(table)>()(entryRegistration.{max(h,u)}<Unit,E,table>,f,issued),
+    growth: RegistryGrowth<Unit,CodeKey.{max(h,u)}<Unit,E,table>,tableShape.{max(h,u)}<Unit,E>(table),issued.table,before.table>):
+    EntryEvery.{max(h,u)}<Unit,E,B(x),linkEntry.{max(h,u)}<Unit,E,B(x)>(table,closureCall.{h,u,u}<E,A,B>(forgetFieldScope(f),x)),
+        EntryObservedAt.{max(h,u)}<Unit,E,B(x),linkEntry.{max(h,u)}<Unit,E,B(x)>(table,closureCall.{h,u,u}<E,A,B>(forgetFieldScope(f),x)),
+            R(x),W(x),{ _: Exit.{max(h,u)}<E,B(x)>,_: Heap.{max(h,u)}<Unit> -> True }>,start(closureCall.{h,u,u}<E,A,B>(forgetFieldScope(f),x),before)> by proof {
+    @intro(c) @intro(path)
+    @exact({
+        val selected = scopeExitReceipt.{h,u}<E,A,B,R,W,policy,CodeKey.{max(h,u)}<Unit,E,table>,
+            tableEntry.{max(h,u)}<Unit,E>(table),tableSite.{max(h,u)}<Unit,E>(table),entryRegistration.{max(h,u)}<Unit,E,table>,f,issued>(known)
+        val raw = selected(x,before,growth).left(c,path)
+        And(scopeAllowsCursor.{h,u,max(h,u) + 1}(policy,x,R(x),W(x),c)(raw),
+            unrestrictedExit.{max(h,u),max(h,u) + 1}(c))
+    })
+}

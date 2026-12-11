@@ -1,0 +1,11 @@
+package indexed
+
+import lym.core.*
+
+universe u
+
+public inductive class Captured<A: Type u, index: Nat>(value: A): Type u
+public inductive class Reply<A: Type u, index: Nat, request: Nat>(value: A): Type u
+
+public fun <A: Type u> make(index: Nat, seed: Captured<A, index>): (fun(n: Nat): Reply<A, index, n> #nothrow) #nothrow =
+    { n: Nat -> Reply<A, index, n>(seed.value) }

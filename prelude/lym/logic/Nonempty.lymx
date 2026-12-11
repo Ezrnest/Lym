@@ -1,0 +1,53 @@
+package lym.logic
+
+import lym.core.True
+import lym.core.congr
+
+universe u, v, w
+
+public inductive class Nonempty<A: Sort u>(
+    witness: A
+) : Prop
+
+public theorem nonemptyIntro<A: Sort u>(value: A): Nonempty<A> by proof {
+    @exact(Nonempty(value))
+}
+
+public theorem nonemptyElim<A: Sort u>(P: Prop, inhabited: Nonempty<A>, each: A -> P): P by proof {
+    @destruct(inhabited, Nonempty(value))
+    @exact(each(value))
+}
+
+public theorem Nonempty.map<A: Sort u, B: Sort v>(f: A -> B, inhabited: Nonempty<A>): Nonempty<B> by proof {
+    @destruct(inhabited, Nonempty(value))
+    @exact(Nonempty(f(value)))
+}
+
+public theorem Nonempty.map2<A: Sort u, B: Sort v, C: Sort w>(f: A -> B -> C,
+    left: Nonempty<A>, right: Nonempty<B>): Nonempty<C> by proof {
+    @destruct(left, Nonempty(a))
+    @destruct(right, Nonempty(b))
+    @exact(Nonempty(f(a, b)))
+}
+
+public theorem Nonempty.congr<A: Sort u, B: Sort v>(f: A -> B, g: B -> A): Iff<Nonempty<A>, Nonempty<B>> by proof {
+    @exact(And({ h: Nonempty<A> -> Nonempty.map(f, h) }, { h: Nonempty<B> -> Nonempty.map(g, h) }))
+}
+
+public theorem nonemptyOfExists<A: Sort u>(P: A -> Prop, witness: Exists<A, P>): Nonempty<A> by proof {
+    @destruct(witness, Exists(value, property))
+    @exact(Nonempty(value))
+}
+
+public theorem nonemptyIffExistsTrue<A: Sort u>(): Iff<Nonempty<A>, Exists<A, { x: A -> True }>> by proof {
+    @have(forward, Nonempty<A> -> Exists<A, { x: A -> True }>) {
+        @intro(Nonempty(value))
+        @exact(Exists(value, True.intro))
+    }
+    @exact(And(forward, { h: Exists<A, { x: A -> True }> -> nonemptyOfExists({ x: A -> True }, h) }))
+}
+
+// Elimination returns a proof, never an arbitrary computational witness.
+public theorem nonemptyProp(P: Prop, inhabited: Nonempty<P>): P by proof {
+    @exact(nonemptyElim(P, inhabited, { p: P -> p }))
+}

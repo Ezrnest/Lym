@@ -1,0 +1,5 @@
+package lym.core
+
+universe u, v
+
+public inductive class Coercion<S: Sort u, T: Sort v>(convert: S -> T): Sort max(1, max(u, v))

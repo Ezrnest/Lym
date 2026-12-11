@@ -1,0 +1,28 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+
+universe h,z
+
+public ghost fun <E: Type,T: Type h,St: Type z> exactExitAndState(wantedOut: Exit<E,T>,wantedAfter: St,
+    out: Exit<E,T>,after: St): Prop #transparent = And<out == wantedOut,after == wantedAfter>
+
+public theorem exactCompletionRun<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,T: Type h>(
+    action: Computation<S,E,T>,before: St,wantedOut: Exit<E,T>,wantedAfter: St,
+    known: CompletionPost(S,K,code,E,St,m,T,action,before,exactExitAndState<E,T,St>(wantedOut,wantedAfter))):
+    Runs<S,K,code,E,St,m,T,action,before,wantedOut,wantedAfter> by proof {
+    @destruct(known,Exists(completed,same))
+    @exact(transport({ after: St -> Runs<S,K,code,E,St,m,T,action,before,wantedOut,after> },
+        completed.after,wantedAfter,same.right,
+        transport({ out: Exit<E,T> -> Runs<S,K,code,E,St,m,T,action,before,out,completed.after> },
+            completed.outcome,wantedOut,same.left,completed.evidence)))
+}
+
+public theorem completionFromRun<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,T: Type h>(
+    action: Computation<S,E,T>,before: St,out: Exit<E,T>,after: St,post: Exit<E,T> -> St -> Prop,
+    run: Runs<S,K,code,E,St,m,T,action,before,out,after>,holds: post(out,after)):
+    CompletionPost(S,K,code,E,St,m,T,action,before,post) by proof {
+    @exact(Exists(Completed<S,K,code,E,St,m,T,action,before>(out,after,run),holds))
+}

@@ -1,0 +1,46 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+
+universe h, u, v
+
+// A pure entry has one statically selected worker. Its body is the shallow
+// checked application itself; the registry and caller state survive the call.
+public ghost fun <A: Type h,B: A -> Type h> pureSpec(key: Unit): CodeSpec.{h} #transparent =
+    CodeSpec.{h}(Unit,{ _: Unit -> Signature.{h}(A,B) })
+
+private ghost fun <A: Type h,B: A -> Type h> pureImage(owner: String,callee: (x: A) -> B(x),key: Unit):
+    PublishedCode.{h}<Unit,Unit> #transparent =
+    PublishedCode.{h}<Unit,Unit>(owner,0,pureSpec<A,B>(key),
+        { env,x -> Computation.done.{h}<Unit,Unit,B(x)>(callee(x)) })
+
+private ghost fun <A: Type h,B: A -> Type h> emptyPureRegistry(): Registry<Unit,Unit,pureSpec<A,B>> #transparent =
+    Registry<Unit,Unit,pureSpec<A,B>>([])
+private ghost fun <A: Type h,B: A -> Type h> pureRow(): ClosureEntry<Unit,pureSpec<A,B>> #transparent =
+    ClosureEntry<Unit,pureSpec<A,B>>(Unit.unit,Unit.unit)
+public ghost fun <A: Type h,B: A -> Type h> directTarget(): Fn.{0,h,h}<Unit,A,B> #transparent =
+    freshFn(emptyPureRegistry<A,B>(),pureRow<A,B>())
+
+public ghost fun <A: Type h,B: A -> Type h> pureMachine(owner: String,callee: (x: A) -> B(x)):
+    Machine<Unit,Unit,pureSpec<A,B>,Unit,Unit> #transparent =
+    Machine<Unit,Unit,pureSpec<A,B>,Unit,Unit>(
+        { _: Unit -> extendRegistry(emptyPureRegistry<A,B>(),pureRow<A,B>()) },
+        linkedBodies<Unit,Unit,Unit>(pureImage<A,B>(owner,callee)),
+        { X: Type h,op: HeapOp.{h}<Unit,X>,s: Unit,reply: X,t: Unit -> False },
+        { slot: Nat -> Option.none<Unit> },
+        { X,op,s,reply,t,impossible -> when (impossible) {} })
+
+public type PureCallReturns(A: Type h,B: A -> Type h,owner: String,callee: (x: A) -> B(x),arg: A,value: B(arg)) =
+    Returns<Unit,Unit,pureSpec<A,B>,Unit,Unit,pureMachine<A,B>(owner,callee),B(arg),
+        Computation.invoke.{h}<Unit,Unit,A,B>(directTarget<A,B>(),arg),Unit.unit,value,Unit.unit>
+
+public theorem pureCallReturns<A: Type u,B: A -> Type v>(owner: String,callee: (x: A) -> B(x),arg: A,value: B(arg),
+    evaluated: callee(arg) == value): PureCallReturns.{max(u,v)}<A,B,owner,callee,arg,value> by proof {
+    @exact(transport({ result: B(arg) -> PureCallReturns.{max(u,v)}<A,B,owner,callee,arg,result> },callee(arg),value,evaluated,
+        Runs.invoke.{max(u,v),0}<Unit,Unit,pureSpec.{max(u,v)}<A,B>,Unit,Unit,pureMachine.{max(u,v)}<A,B>(owner,callee),A,B>(
+            directTarget.{max(u,v)}<A,B>(),arg,Unit.unit,registerFn(emptyPureRegistry.{max(u,v)}<A,B>(),pureRow.{max(u,v)}<A,B>()),
+            Exit.ok.{max(u,v)}<Unit,B(arg)>(callee(arg)),Unit.unit,
+            Runs.done.{max(u,v),0}<Unit,Unit,pureSpec.{max(u,v)}<A,B>,Unit,Unit,pureMachine.{max(u,v)}<A,B>(owner,callee),B(arg)>(callee(arg),Unit.unit))))
+}

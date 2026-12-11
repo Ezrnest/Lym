@@ -1,0 +1,244 @@
+package recursion
+
+import lym.core.*
+import lym.collections.listInBounds
+import lym.collections.listSize
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.existsElim
+import lym.math.nat.order.ltSucc
+import lym.program.computation.*
+import lym.program.control.LoopStep
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.nominalFieldView
+import lym.program.linking.*
+import lym.program.semantics.*
+
+private inductive class Cell(identity: Nat): Type
+public ghost fun countDownField(): ObjectFieldKey #transparent = ObjectFieldKey("recursion.Cell","count")
+private ghost fun fieldView(): ObjectDescription.{0,0} #transparent = nominalFieldView<Nat>(countDownField())
+public ghost fun countDownSpare(): ObjectFieldKey #transparent = ObjectFieldKey("recursion.Cell","spare")
+private ghost fun spareView(): ObjectDescription.{0,0} #transparent = nominalFieldView<Nat>(countDownSpare())
+private inductive class Positions<cell: Cell,h: Heap.{0}<Unit>>(
+    writer: NominalFieldAt<Unit,h,cell.identity,fieldView(),countDownField()>,
+    reader: NominalFieldAt<Unit,h,cell.identity,spareView(),countDownSpare()>,
+    layout: SeparatedObjectFieldLayout<writer.actual>): Type 1
+private ghost fun reading(cell: Cell,h: Heap.{0}<Unit>,count: Nat,spare: Nat,at: Positions<cell,h>): Prop #transparent =
+    And<readNominalField(at.writer) == count,readNominalField(at.reader) == spare>
+private type Matches(cell: Cell,h: Heap.{0}<Unit>,count: Nat,spare: Nat) =
+    Exists<Positions<cell,h>,reading(cell,h,count,spare)>
+private type Input = Pair<Cell,Nat>
+private type Result(_: Input) = Nat
+private type Handle = Fn<Unit,Input,Result>
+private type Iteration = LoopStep.{1,1}<Nat,Nat>
+private type Action(A: Type) = Computation<Unit,Nat,A>
+
+private fun finish(value: Nat): Action<Iteration> #transparent =
+    Computation.done<Unit,Nat,Iteration>(LoopStep.exit.{1,1}<Nat,Nat>(value))
+private fun advance(count: Nat,_: Unit): Action<Iteration> #transparent =
+    Computation.done<Unit,Nat,Iteration>(LoopStep.next.{1,1}<Nat,Nat>(count))
+
+private ghost fun iteration(cell: Cell,count: Nat): Action<Iteration> #transparent = when (count) {
+    case Nat.Zero => Computation.perform<Unit,Nat,Nat,Iteration>(HeapOp.readField<Unit,Nat>(cell.identity,countDownField()),finish)
+    case Nat.Succ(rest) => Computation.perform<Unit,Nat,Unit,Iteration>(HeapOp.writeField<Unit,Nat>(cell.identity,countDownField(),rest),advance(rest))
+}
+
+private fun repeat(self: Handle,cell: Cell,count: Nat): Action<Nat> #transparent =
+    Computation.invoke<Unit,Nat,Input,Result>(self,Pair(cell,count))
+private ghost fun worker(self: Handle,input: Input): Action<Nat> #transparent =
+    resumeLoopIteration<Unit,Nat,Nat,Nat>(iteration(input.first,input.second),repeat(self,input.first))
+private fun measure(count: Nat): Nat #transparent = count
+
+private ghost fun code(): PublishedCode.{0}<Unit,Nat> #transparent = recursiveCode<Unit,Nat,Input,Result>("recursion.countDown",0,worker)
+public ghost fun countDownTable(): List<PublishedCode.{0}<Unit,Nat>> #transparent = [code()]
+private type Key = CodeKey<Unit,Nat,countDownTable()>
+private ghost fun key(): Key #transparent = Subtype<Nat,{ n: Nat -> listInBounds(countDownTable(),n) }>(0,True.intro)
+private ghost fun Spec(k: Key): CodeSpec.{0} #transparent = tableShape<Unit,Nat>(countDownTable(),k)
+private type World = EntryState<Unit,Nat,countDownTable()>
+public type CountDownRegistry = LinkedRegistry<Unit,Nat,countDownTable()>
+private ghost fun machine(): Machine<Unit,Key,Spec,Nat,World> #transparent = entryMachine(countDownTable())
+private ghost fun self(before: World): Handle #transparent = Fn<Unit,Input,Result>(listSize(before.table.entries))
+private ghost fun installed(before: World): World #transparent = recordEntryClosure(before,key(),self(before))
+private ghost fun registration(before: World): ClosureEntry<Key,Spec> #transparent = ClosureEntry<Key,Spec>(key(),self(before))
+private type Run(A: Type,action: Action<A>,before: World,outcome: Exit<Nat,A>,after: World) =
+    Runs<Unit,Key,Spec,Nat,World,machine(),A,action,before,outcome,after>
+
+private ghost fun Invariant(cell: Cell,origin: World,spare: Nat): Nat -> World -> Prop #transparent =
+    { count, state -> And<RegistryGrowth<Unit,Key,Spec,installed(origin).table,state.table>,Matches(cell,state.heap,count,spare)> }
+
+private ghost fun finishedWithField(cell: Cell,spare: Nat,exit: Exit<Nat,Nat>,after: World): Prop #transparent = when (exit) {
+    case Exit.failed(_) => False
+    case Exit.ok(value) => And<value == Nat.Zero,Matches(cell,after.heap,0,spare)>
+}
+
+private theorem writtenFields(cell: Cell,h: Heap.{0}<Unit>,at: Positions<cell,h>,rest: Nat,spare: Nat,
+    prior: readNominalField(at.reader) == spare): Matches(cell,putNominalField(at.writer,rest),rest,spare) by proof {
+    @exact({
+        val updated = putNominalField(at.writer,rest)
+        val positions = Positions<cell,updated>(nominalFieldAfterWrite(at.writer,rest,at.writer),
+            nominalFieldAfterWrite(at.writer,rest,at.reader),at.layout)
+        val frame = readSeparateNominalField(at.reader,at.writer,rest,at.layout,
+            nominalFieldKeysApart(countDownSpare(),countDownField(),eqRefl(false)))
+        val unchanged = eqTrans(readNominalField(positions.reader),readNominalField(at.reader),spare,frame,prior)
+        Exists(positions,And(readWrittenNominalField(at.writer,rest),unchanged))
+    })
+}
+
+private ghost fun postAt(cell: Cell,origin: World,spare: Nat,count: Nat): Exit<Nat,Iteration> -> World -> Prop #transparent =
+    measuredIterationPost.{0,1}<Nat,World,Nat,Nat>(measure,Invariant(cell,origin,spare),finishedWithField(cell,spare),count)
+private type IterationRun(cell: Cell,origin: World,spare: Nat,count: Nat,state: World) =
+    CompletionPost(Unit,Key,Spec,Nat,World,machine(),Iteration,iteration(cell,count),state,postAt(cell,origin,spare,count))
+
+private theorem finishAtZero(cell: Cell,origin: World,spare: Nat,registry: CountDownRegistry,current: Heap.{0}<Unit>,at: Positions<cell,current>,
+    observed: And<readNominalField(at.writer) == Nat.Zero,readNominalField(at.reader) == spare>):
+    IterationRun(cell,origin,spare,0,LiveState<Unit,Key,Spec>(registry,current)) by proof {
+    @exact({
+        val state = LiveState<Unit,Key,Spec>(registry,current)
+        val op = HeapOp.readField<Unit,Nat>(cell.identity,countDownField())
+        val reply = readNominalField(at.writer)
+        val heap = HeapStep.readField<Unit,Nat>(current,cell.identity,countDownField(),at.writer)
+        val edge = entryHeapEffect<Unit,Nat,countDownTable(),Nat>(registry,current,op,reply,current,heap)
+        val post = postAt(cell,origin,spare,0)
+        val matches: Matches(cell,current,0,spare) = Exists(at,observed)
+        val done = doneCompletion<Unit,Key,Spec,Nat,World,machine(),Iteration,post>(
+            LoopStep.exit.{1,1}<Nat,Nat>(reply),state,And(observed.left,matches))
+        performCompletion<Unit,Key,Spec,Nat,World,machine(),Nat,Iteration,post>(op,finish,state,reply,state,edge,done)
+    })
+}
+
+private theorem advanceToRest(cell: Cell,origin: World,spare: Nat,registry: CountDownRegistry,current: Heap.{0}<Unit>,rest: Nat,at: Positions<cell,current>,
+    observed: And<readNominalField(at.writer) == Nat.Succ(rest),readNominalField(at.reader) == spare>,
+    growth: RegistryGrowth<Unit,Key,Spec,installed(origin).table,registry>):
+    IterationRun(cell,origin,spare,Nat.Succ(rest),LiveState<Unit,Key,Spec>(registry,current)) by proof {
+    @exact({
+        val state = LiveState<Unit,Key,Spec>(registry,current)
+        val currentCount = Nat.Succ(rest)
+        val op = HeapOp.writeField<Unit,Nat>(cell.identity,countDownField(),rest)
+        val updated = putNominalField(at.writer,rest)
+        val next = LiveState<Unit,Key,Spec>(registry,updated)
+        val heap = HeapStep.writeField<Unit,Nat>(current,cell.identity,countDownField(),at.writer,rest)
+        val edge = entryHeapEffect<Unit,Nat,countDownTable(),Unit>(registry,current,op,Unit.unit,updated,heap)
+        val matches = writtenFields(cell,current,at,rest,spare,observed.right)
+        val goodNext = And<RegistryGrowth<Unit,Key,Spec,installed(origin).table,next.table>,Matches(cell,next.heap,rest,spare)>(
+            growth,matches)
+        val post = postAt(cell,origin,spare,currentCount)
+        val done = doneCompletion<Unit,Key,Spec,Nat,World,machine(),Iteration,post>(
+            LoopStep.next.{1,1}<Nat,Nat>(rest),next,And(ltSucc(rest),goodNext))
+        performCompletion<Unit,Key,Spec,Nat,World,machine(),Unit,Iteration,post>(op,advance(rest),state,Unit.unit,next,edge,done)
+    })
+}
+
+private theorem iterationInHeap(cell: Cell,origin: World,spare: Nat,registry: CountDownRegistry,current: Heap.{0}<Unit>,count: Nat):
+    Invariant(cell,origin,spare)(count,LiveState<Unit,Key,Spec>(registry,current)) ->
+    IterationRun(cell,origin,spare,count,LiveState<Unit,Key,Spec>(registry,current)) by proof {
+    when (count) {
+        case Nat.Zero => {
+            @intro(good)
+            @exact(existsElim<Positions<cell,current>>(reading(cell,current,0,spare),
+                IterationRun(cell,origin,spare,0,LiveState<Unit,Key,Spec>(registry,current)),good.right,
+                finishAtZero(cell,origin,spare,registry,current)))
+        }
+        case Nat.Succ(rest) => {
+            @intro(good)
+            @exact(existsElim<Positions<cell,current>>(reading(cell,current,Nat.Succ(rest),spare),
+                IterationRun(cell,origin,spare,Nat.Succ(rest),LiveState<Unit,Key,Spec>(registry,current)),good.right,
+                { at,observed -> advanceToRest(cell,origin,spare,registry,current,rest,at,observed,good.left) }))
+        }
+    }
+}
+
+private theorem iterationCompletes(cell: Cell,origin: World,spare: Nat):
+    MeasuredIterationPost<Unit,Key,Spec,Nat,World,machine(),Nat,Nat,iteration(cell),measure,Invariant(cell,origin,spare),finishedWithField(cell,spare)> by proof {
+    @intro(count) @intro(whole)
+    when (whole) { case LiveState(registry,current) => @exact(iterationInHeap(cell,origin,spare,registry,current,count)) }
+}
+
+private theorem reenterLoop(cell: Cell,origin: World,spare: Nat):
+    LoopEntryRule<Unit,Key,Spec,Nat,World,machine(),Nat,Nat,iteration(cell),repeat(self(origin),cell),Invariant(cell,origin,spare)> by proof {
+    @intro(count) @intro(state) @intro(good) @intro(outcome) @intro(after) @intro(executed)
+    @exact({
+        val grown = good.left
+        val row = registration(origin)
+        val callable = validAfterGrowth<Unit,Key,Spec,installed(origin).table,state.table,Input,Result,self(origin)>(grown)(registerFn(origin.table,row))
+        val input: Input = Pair(cell,count)
+        val body = resumeLoopIteration<Unit,Nat,Nat,Nat>(iteration(cell,count),repeat(self(origin),cell))
+        val chosen = resolveBody<Unit,Key,Spec,Action,Input,Result>(state.table,self(origin),machine().bodies,callable,input)
+        val same = issuedBodyAfterGrowth<Unit,Key,Spec,Action>(origin.table,row,state.table,grown,machine().bodies,input)
+        val run = transport({ p: Action<Nat> -> Run<Nat,p,state,outcome,after> },body,chosen,eqSym(chosen,body,same),executed)
+        Runs.invoke<Unit,Key,Spec,Nat,World,machine(),Input,Result>(self(origin),input,state,callable,outcome,after,run)
+    })
+}
+
+private ghost fun prepare(cell: Cell,count: Nat,fresh: Nat): Action<Nat> #transparent =
+    installNamed<Unit,Nat,Key,tableEntry<Unit,Nat>(countDownTable()),tableSite<Unit,Nat>(countDownTable()),Input,Result,Nat>(
+        "recursion.countDown",0,worker,0,boundTableEntry(countDownTable(),0,True.intro),fresh,
+        { actual -> callRegistered<Unit,Nat,Input,Result,code()>(actual,Pair(cell,count)) })
+private ghost fun entry(cell: Cell,count: Nat): LinkedComputation<Unit,Nat,Nat> #transparent = prepareEntry(countDownTable(),prepare(cell,count))
+
+private theorem preparedLoopCompletes(cell: Cell,count: Nat,spare: Nat,before: World,present: Matches(cell,before.heap,count,spare)):
+    CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,entryProgram(entry(cell,count),before),before,finishedWithField(cell,spare)) by proof {
+    @have(good,Invariant(cell,before,spare)(count,installed(before))) {
+        @exact(And(RegistryGrowth.same<Unit,Key,Spec>(installed(before).table),present))
+    }
+    @have(completed,CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,repeat(self(before),cell,count),
+        installed(before),finishedWithField(cell,spare))) {
+        @exact(measuredLoopCompletionPost.{0,1}<Unit,Key,Spec,Nat,World,machine(),Nat,Nat>(iteration(cell),repeat(self(before),cell),
+            measure,Invariant(cell,before,spare),finishedWithField(cell,spare),reenterLoop(cell,before,spare),iterationCompletes(cell,before,spare),count,installed(before),good))
+    }
+    @exact({
+        val op = HeapOp.create<Unit,Handle,Input,Result>(0,self(before))
+        val issued = entryCreateStep<Unit,Nat,countDownTable()>(key(),0,self(before),before,eqRefl(Option.some<Key>(key())))
+        performCompletion<Unit,Key,Spec,Nat,World,machine(),Handle,Nat,finishedWithField(cell,spare)>(op,
+            { f -> repeat(f,cell,count) },before,self(before),installed(before),issued,completed)
+    })
+}
+
+private ghost fun startFromHeap(cell: Cell,fresh: Nat): Action<Nat> #transparent =
+    Computation.perform<Unit,Nat,Nat,Nat>(HeapOp.readField<Unit,Nat>(cell.identity,countDownField()),
+        { count -> prepare(cell,count,fresh) })
+private ghost fun observedEntry(cell: Cell): LinkedComputation<Unit,Nat,Nat> #transparent =
+    prepareEntry(countDownTable(),startFromHeap(cell))
+
+private theorem completionWp(program: Action<Nat>,state: World,post: Exit<Nat,Nat> -> World -> Prop,
+    completed: CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,program,state,post)):
+    Wp(Unit,Key,Spec,Nat,World,machine(),Nat,program,state,{ _: Cursor<Unit,Nat,World,Nat> -> True },post) by proof {
+    @exact({
+        val result = Completed<Unit,Key,Spec,Nat,World,machine(),Nat,program,state>
+        val allow = { _: Cursor<Unit,Nat,World,Nat> -> True }
+        val goal = Wp(Unit,Key,Spec,Nat,World,machine(),Nat,program,state,allow,post)
+        val unique = liveAtomicUnique<Unit,Key,Spec,Nat>(tableSite<Unit,Nat>(countDownTable()),machine().bodies,entryRegistration.{0}<Unit,Nat,countDownTable()>)
+        existsElim<result>({ run -> post(run.outcome,run.after) },goal,completed,{ run,holds ->
+            witnessedWp.{0,1}<Unit,Key,Spec,Nat,World,machine(),Nat,program,state,allow,post>(unique,run,holds,{ _,_ -> True.intro }) })
+    })
+}
+
+public ghost fun countDownWp(receiver: Nat,registry: CountDownRegistry,fields: FieldRecursionContext<Nat,Nat,receiver,countDownField(),countDownSpare()>): Prop #transparent = {
+    val cell = Cell(receiver)
+    val state = LiveState<Unit,Key,Spec>(registry,fields.heap)
+    return Wp(Unit,Key,Spec,Nat,World,machine(),Nat,entryProgram(observedEntry(cell),state),state,
+        { _: Cursor<Unit,Nat,World,Nat> -> True },finishedWithField(cell,readNominalField(fields.reader)))
+}
+
+// The registered worker takes its initial loop local from the reply to its entry's heap request.
+public theorem observedMeasuredLoop(receiver: Nat,registry: CountDownRegistry,fields: FieldRecursionContext<Nat,Nat,receiver,countDownField(),countDownSpare()>):
+    countDownWp(receiver,registry,fields) by proof {
+    @exact({
+        val cell = Cell(receiver)
+        val h = fields.heap
+        val at = Positions<cell,h>(fields.writer,fields.reader,fields.layout)
+        val state = LiveState<Unit,Key,Spec>(registry,h)
+        val initial = readNominalField(at.writer)
+        val spare = readNominalField(at.reader)
+        val matches: Matches(cell,h,initial,spare) = Exists(at,And(eqRefl(initial),eqRefl(spare)))
+        val op = HeapOp.readField<Unit,Nat>(cell.identity,countDownField())
+        val read = HeapStep.readField<Unit,Nat>(h,cell.identity,countDownField(),at.writer)
+        val edge = entryHeapEffect<Unit,Nat,countDownTable(),Nat>(registry,h,op,initial,h,read)
+        val completed: CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,entryProgram(observedEntry(cell),state),state,finishedWithField(cell,spare)) =
+            performCompletion<Unit,Key,Spec,Nat,World,machine(),Nat,Nat,finishedWithField(cell,spare)>(op,
+                { count -> prepare(cell,count,listSize(registry.entries)) },state,initial,state,edge,
+                preparedLoopCompletes(cell,initial,spare,state,matches))
+        completionWp(entryProgram(observedEntry(cell),state),state,finishedWithField(cell,spare),completed)
+    })
+}

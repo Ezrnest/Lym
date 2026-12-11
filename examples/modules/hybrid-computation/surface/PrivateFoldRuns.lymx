@@ -1,0 +1,52 @@
+package privatefoldlaw
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.iteration.*
+import lym.program.semantics.*
+import lym.program.semantics.traversal.*
+
+public ghost fun noFields(s: Nat): Type #transparent = Unit
+public type Row = PrivateFoldState<Bool,Nat,Nat,noFields>
+private ghost fun row(out: Exit<Bool,Nat>,after: Nat): Row #transparent =
+    PrivateFoldState<Bool,Nat,Nat,noFields>(out,after,Unit.unit)
+
+public ghost fun planned(range: SizeRange,cell: Ref<Unit,Nat>):
+    SpecifiedStep<Unit,Bool,Nat,Size,sizeRangeTraversalSpec(range)> #transparent =
+    { n,p,item,q,t,x -> Computation.perform<Unit,Bool,Unit,Nat>(HeapOp.write<Unit,Nat>(cell,item.toNat),{ _ -> Computation.done<Unit,Bool,Nat>(Nat.Succ(x)) }) }
+
+private ghost fun updated(range: SizeRange): PrivateFoldUpdate<Bool,Nat,Size,sizeRangeTraversalSpec(range),Nat,noFields> #transparent =
+    { n,p,item,q,t,x,s,at -> row(Exit.ok<Bool,Nat>(Nat.Succ(x)),Nat.Succ(s)) }
+
+public ghost fun finished(range: SizeRange,seed: Row): Row #transparent =
+    privateFoldResult<Bool,Nat,Size,sizeRangeTraversalSpec(range),Nat,noFields>(specifiedSizeRangeTraversal(range),updated(range),seed)
+
+// The machine records one write per delivered item. The initial computation may already have failed.
+public theorem observedWrite<K: Type,code: K -> CodeSpec.{0},m: Machine<Unit,K,code,Bool,Nat>>(
+    range: SizeRange,cell: Ref<Unit,Nat>,
+    wrote: (item: Size) -> (s: Nat) -> m.atomic(Unit,HeapOp.write<Unit,Nat>(cell,item.toNat),s,Unit.unit,Nat.Succ(s)),
+    initial: Computation<Unit,Bool,Nat>,before: Nat,seed: Row,start: Runs<Unit,K,code,Bool,Nat,m,Nat,initial,before,seed.out,seed.after>):
+    Runs<Unit,K,code,Bool,Nat,m,Nat,specifiedFold<Unit,Bool,Nat,Size,sizeRangeTraversalSpec(range)>(
+        specifiedSizeRangeTraversal(range),planned(range,cell),initial),before,finished(range,seed).out,finished(range,seed).after> by proof {
+    @exact({
+        val spec = sizeRangeTraversalSpec(range)
+        val traversal = specifiedSizeRangeTraversal(range)
+        val step = planned(range,cell)
+        val onOk = updated(range)
+        val actual = privateFoldResult<Bool,Nat,Size,spec,Nat,noFields>(traversal,onOk,seed)
+        val program = specifiedFold<Unit,Bool,Nat,Size,spec>(traversal,step,initial)
+        val run: Runs<Unit,K,code,Bool,Nat,m,Nat,program,before,actual.out,actual.after> =
+            privateFoldRuns<Unit,K,code,Bool,Nat,m,Nat,Size,spec,noFields>(
+                traversal,step,initial,before,onOk,seed,{ n,p,item,q,t,x,s,at ->
+                    Runs.perform<Unit,K,code,Bool,Nat,m,Unit,Nat>(HeapOp.write<Unit,Nat>(cell,item.toNat),{ _ -> Computation.done<Unit,Bool,Nat>(Nat.Succ(x)) },
+                        s,Unit.unit,Nat.Succ(s),Exit.ok<Bool,Nat>(Nat.Succ(x)),Nat.Succ(s),wrote(item,s),
+                        Runs.done<Unit,K,code,Bool,Nat,m,Nat>(Nat.Succ(x),Nat.Succ(s))) },start)
+        val promise = exactExitAndState<Bool,Nat,Nat>(actual.out,actual.after)
+        val closed = completionFromRun<Unit,K,code,Bool,Nat,m,Nat>(program,before,actual.out,actual.after,promise,run,
+            And(eqRefl(actual.out),eqRefl(actual.after)))
+        exactCompletionRun<Unit,K,code,Bool,Nat,m,Nat>(program,before,actual.out,actual.after,closed)
+    })
+}

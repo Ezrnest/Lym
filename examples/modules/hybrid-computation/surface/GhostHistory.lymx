@@ -1,0 +1,93 @@
+package ghosthistory
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.Not
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.semantics.*
+
+universe h,w,u
+
+// The history can contain the entire real cursor, including its stack. This
+// potentially expensive model is quantified only in the proof.
+public type Recorded(C: Type u,c: C,xs: List<C>) = Exists<List<C>,{ tail: List<C> -> xs == List.cons<C>(c,tail) }>
+public type RecordStep(C: Type u,before: C,xs: List<C>,after: C,ys: List<C>) = ys == List.cons<C>(after,xs)
+
+public theorem recordsEveryStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>():
+    CoversGhostSteps<S,K,spec,E,St,m,A,List<Cursor<S,E,St,A>>,RecordStep<Cursor<S,E,St,A>>,Recorded<Cursor<S,E,St,A>>> by proof {
+    @intro(before) @intro(xs) @intro(initial) @intro(after) @intro(step)
+    @exact({
+        val next = List.cons<Cursor<S,E,St,A>>(after,xs)
+        Exists(next,And(eqRefl(next),Exists(xs,eqRefl(next))))
+    })
+}
+
+public type Avoids(C: Type u,forbidden: C,before: C,x: Unit,after: C,y: Unit) = Not<after == forbidden>
+
+// A completed throw must also have a logical successor if one promises coverage.
+// An observer that forbids recording this exit cannot discharge that obligation.
+public theorem cannotHideThrow<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(error: E,state: St):
+    Not<CoversGhostSteps<S,K,spec,E,St,m,A,Unit,
+        Avoids<Cursor<S,E,St,A>,finalCursor<S,E,St,A>(Exit.failed<E,A>(error),state)>,{ c: Cursor<S,E,St,A> -> { x: Unit -> True } }>> by proof {
+    @intro(cover)
+    @destruct(cover(start(Computation.raise<S,E,A>(error),state),Unit.unit,True.intro,
+        finalCursor<S,E,St,A>(Exit.failed<E,A>(error),state),Step.raise<S,K,spec,E,St,m,A,A>(error,Stack.empty<S,E,A>,state)),
+        Exists(y,valid))
+    @exact(valid.left(eqRefl(finalCursor<S,E,St,A>(Exit.failed<E,A>(error),state))))
+}
+
+// Histories include the actual final outcome and heap of this call. No auxiliary
+// observation is requested from the execution engine.
+public theorem completedHistory<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,out: Exit<E,A>,after: St>(
+    run: Runs<S,K,spec,E,St,m,A,p,before,out,after>):
+    Exists<Nat,{ n: Nat -> Exists<List<Cursor<S,E,St,A>>,{ xs: List<Cursor<S,E,St,A>> ->
+        And<GhostPrefix<S,K,spec,E,St,m,A,List<Cursor<S,E,St,A>>,RecordStep<Cursor<S,E,St,A>>,
+            start(p,before),List.cons<Cursor<S,E,St,A>>(start(p,before),List.nil<Cursor<S,E,St,A>>),n,
+            finalCursor<S,E,St,A>(out,after),xs>,Recorded<Cursor<S,E,St,A>,finalCursor<S,E,St,A>(out,after),xs>> }> }> by proof {
+    @destruct(completedPrefix(run),Exists(n,path))
+    @exact({
+        val tail = List.nil<Cursor<S,E,St,A>>
+        val first = List.cons<Cursor<S,E,St,A>>(start(p,before),tail)
+        Exists(n,liftGhostPrefix<S,K,spec,E,St,m,A,List<Cursor<S,E,St,A>>,RecordStep<Cursor<S,E,St,A>>,
+            Recorded<Cursor<S,E,St,A>>,start(p,before),n,finalCursor<S,E,St,A>(out,after)>(
+                recordsEveryStep<S,K,spec,E,St,m,A>(),path)(first,Exists(tail,eqRefl(first))))
+    })
+}
+
+public theorem eraseCompletedHistory<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,before: St,out: Exit<E,A>,after: St,
+    first: List<Cursor<S,E,St,A>>,last: List<Cursor<S,E,St,A>>,n: Nat>(
+    path: GhostPrefix<S,K,spec,E,St,m,A,List<Cursor<S,E,St,A>>,RecordStep<Cursor<S,E,St,A>>,
+        start(p,before),first,n,finalCursor<S,E,St,A>(out,after),last>): Runs<S,K,spec,E,St,m,A,p,before,out,after> by proof {
+    @exact(prefixCompletion(Exists(n,projectGhostPrefix(path))))
+}
+
+// Freeze a mathematical observation of the entry state. Reusing the snapshot
+// at a normal or exceptional exit needs a frame proof for every actual step.
+public type FrozenAt(C: Type u,V: Type w,view: C -> V,initial: V,c: C,saved: V) =
+    And<view(c) == saved,saved == initial>
+public type Keeps(C: Type u,V: Type w,c: C,saved: V,d: C,next: V) = next == saved
+
+public theorem frozenObservationAtExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,V: Type u,p: Computation<S,E,A>,before: St,out: Exit<E,A>,after: St>(
+    view: St -> V,frame: (c: Cursor<S,E,St,A>) -> (d: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,c,d> ->
+        view(cursorState(d)) == view(cursorState(c)),run: Runs<S,K,spec,E,St,m,A,p,before,out,after>):
+    view(after) == view(before) by proof {
+    @have(cover,CoversGhostSteps<S,K,spec,E,St,m,A,V,Keeps<Cursor<S,E,St,A>,V>,
+        FrozenAt<Cursor<S,E,St,A>,V,{ c: Cursor<S,E,St,A> -> view(cursorState(c)) },view(before)>>) {
+        @intro(c) @intro(saved) @intro(at) @intro(d) @intro(edge)
+        @exact(Exists(saved,And(eqRefl(saved),And(
+            eqTrans(view(cursorState(d)),view(cursorState(c)),saved,frame(c,d,edge),at.left),at.right))))
+    }
+    @exact(ghostExitPost<S,K,spec,E,St,m,A,V,Keeps<Cursor<S,E,St,A>,V>,
+        FrozenAt<Cursor<S,E,St,A>,V,{ c: Cursor<S,E,St,A> -> view(cursorState(c)) },view(before)>,p,before,out,after>(
+        cover,view(before),And(eqRefl(view(before)),eqRefl(view(before))),
+        { outcome,end -> view(end) == view(before) },
+        { saved,at -> eqTrans(view(after),saved,view(before),at.left,at.right) },run))
+}

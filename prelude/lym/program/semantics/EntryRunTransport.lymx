@@ -1,0 +1,173 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.Not
+import lym.program.computation.*
+import lym.program.heap.Location
+import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectFieldKey
+import lym.program.heap.SeparatedObjectFieldLayout
+import lym.program.heap.nominalFieldView
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.places.ObjectValue
+
+universe h
+
+public type EntryAtomicStep(S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>,
+    op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>) =
+    entryMachine<S,E>(table).atomic(T,op,before,reply,after)
+
+public theorem entryRunKeepsDirectory<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    p: Computation<S,E,X>,before: EntryState<S,E,table>,out: Exit<E,X>,after: EntryState<S,E,table>>(
+    run: Runs<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,out,after>):
+    KeepsDescriptions(S,before.heap,after.heap) by proof {
+    @destruct(executionPositions<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,tableSite<S,E>(table),
+        entryMachine<S,E>(table).bodies,entryRegistration.{h}<S,E,table>,X,p,before,out,after>(run),Exists(_,directory))
+    @exact(directory)
+}
+
+public theorem entryRunKeepsRegistry<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    p: Computation<S,E,X>,before: EntryState<S,E,table>,out: Exit<E,X>,after: EntryState<S,E,table>>(
+    run: Runs<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,out,after>):
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,after.table> by proof {
+    @exact(runRegistryGrowth(run))
+}
+
+public theorem entryRunKeepsNominalDescription<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    p: Computation<S,E,X>,before: EntryState.{h}<S,E,table>,out: Exit<E,X>,after: EntryState.{h}<S,E,table>>(
+    id: Nat,actual: ObjectDescription.{h,h},held: RegisteredDescription.{h}<S,before.heap,id,actual>,
+    run: Runs<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),X,p,before,out,after>):
+    RegisteredDescription.{h}<S,after.heap,id,actual> by proof {
+    @destruct(allocationDescriptionHasLocation(before.heap.origins,id,actual,held),Exists(location,_))
+    @exact({
+        val directory = entryRunKeepsDirectory<S,E,X,table,p,before,out,after>(run)
+        val ref = Ref<S,ObjectValue<actual>>(id)
+        val at = RefAt<S,ObjectValue<actual>,before.heap.world,ref>(location)
+        keptAllocationDescription<S,ObjectValue<actual>,before.heap,after.heap>(directory,ref,at,actual,held)
+    })
+}
+
+public theorem entryAtomicRun<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,T,table,op,before,reply,after>):
+    EntryRuns<S,E,T,linkEntry<S,E,T>(table,Computation.perform<S,E,T,T>(op,{ value: T -> Computation.done<S,E,T>(value) })),
+        entryRegistration.{h}<S,E,table>,before,Exit.ok<E,T>(reply),after> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val next = { value: T -> Computation.done<S,E,T>(value) }
+        val out = Exit.ok<E,T>(reply)
+        Runs.perform.{h,h + 1}<S,K,spec,E,St,m,T,T>(op,next,before,reply,after,out,after,step,
+            Runs.done.{h,h + 1}<S,K,spec,E,St,m,T>(reply,after))
+    })
+}
+
+public theorem entryAtomicKeepsRegistry<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,T,table,op,before,reply,after>):
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,after.table> by proof {
+    @exact(runRegistryGrowth(entryAtomicRun<S,E,T,table>(op,before,reply,after,step)))
+}
+
+public theorem entryNominalReadState<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: ObjectFieldKey,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,T,table,HeapOp.readField<S,T>(receiver,key),before,reply,after>): after == before by proof {
+    @destruct(before,LiveState(reg,b))
+    @destruct(liveRequestLocation.{h}<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+        T,HeapOp.readField<S,T>(receiver,key),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,b),reply,after>(step),Exists(at,_))
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val before = LiveState<S,K,spec>(reg,b)
+        val op = HeapOp.readField<S,T>(receiver,key)
+        val value = readNominalField(at)
+        val actual = LiveStep.heap.{h}<S,K,spec,tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,T>(op,reg,b,value,b,
+            HeapStep.readField<S,T>(b,receiver,key,at))
+        liveAtomicUnique.{h}<S,K,spec,E>(tableSite<S,E>(table),entryMachine<S,E>(table).bodies,entryRegistration.{h}<S,E,table>)(
+            T,op,before,reply,after,step)(value,before,actual).right
+    })
+}
+
+private ghost fun <S: Type,T: Type h> storedFieldAfter(op: HeapOp<S,T>,after: Heap.{h}<S>): Prop #transparent = when (op) {
+    case HeapOp.writeField(P,receiver,key,value) => nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,value)
+    case _ => True
+}
+
+private theorem actualFieldAfter<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>,
+    op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>>(
+    step: EntryAtomicStep.{h}<S,E,T,table,op,before,reply,after>): storedFieldAfter(op,after.heap) by proof {
+    when (step) {
+        case LiveStep.heap(_,_,_,_,_,_,actual) => when (actual) {
+            case HeapStep.writeField(P,b,r,k,at,v) => @exact(nominalFieldHoldsAt(
+                nominalFieldAfterWrite(at,v,at),v,readWrittenNominalField(at,v)))
+            case _ => @exact(True.intro)
+        }
+        case _ => @exact(True.intro)
+    }
+}
+
+public theorem entryAtomicNominalFieldWritten<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: ObjectFieldKey,value: T,before: EntryState.{h}<S,E,table>,reply: Unit,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,Unit,table,HeapOp.writeField<S,T>(receiver,key,value),before,reply,after>):
+    nominalFieldHolds(after.heap,receiver,nominalFieldView<T>(key),key,value) by proof {
+    @exact(actualFieldAfter.{h}<S,E,Unit,table,HeapOp.writeField<S,T>(receiver,key,value),before,reply,after>(step))
+}
+
+private ghost fun <S: Type,T: Type h,P: Type h> sameReceiverFieldFrame(op: HeapOp<S,T>,after: Heap.{h}<S>,
+    receiver: Nat,key: ObjectFieldKey,saved: P): Prop #transparent = when (op) {
+    case HeapOp.writeField(W,written,member,_) => written == receiver -> Not<key == member> ->
+        nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,saved)
+    case _ => True
+}
+
+private theorem actualOwnedFieldAfter<S: Type,T: Type h,P: Type h,op: HeapOp<S,T>,before: Heap.{h}<S>,reply: T,after: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,before,reply,after>,receiver: Nat,key: ObjectFieldKey,saved: P,actual: ObjectDescription.{h,h},
+    layout: SeparatedObjectFieldLayout<actual>): RegisteredDescription<S,before,receiver,actual> ->
+    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,saved) -> sameReceiverFieldFrame(op,after,receiver,key,saved) by proof {
+    when (step) {
+        case HeapStep.writeField(W,b,written,member,at,value) => {
+            @intro(named) @intro(held) @intro(same) @intro(apart)
+            @exact({
+                val owned = { number: Nat -> And<RegisteredDescription<S,b,number,actual>,
+                    nominalFieldHolds(b,number,nominalFieldView<P>(key),key,saved)> }
+                val current = transport(owned,receiver,written,eqSym(written,receiver,same),And(named,held))
+                val savedHere = keepOwnedNominalField(at,value,saved,current.right,current.left,layout,apart)
+                transport({ number: Nat -> nominalFieldHolds(putNominalField(at,value),number,nominalFieldView<P>(key),key,saved) },
+                    written,receiver,same,savedHere)
+            })
+        }
+        case _ => { @intro(_named) @intro(_held) @exact(True.intro) }
+    }
+}
+
+public theorem entryAtomicKeepsSiblingField<S: Type,E: Type,P: Type h,W: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    receiver: Nat,key: ObjectFieldKey,written: ObjectFieldKey,saved: P,value: W,actual: ObjectDescription.{h,h},
+    before: EntryState.{h}<S,E,table>,reply: Unit,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,Unit,table,HeapOp.writeField<S,W>(receiver,written,value),before,reply,after>,
+    layout: SeparatedObjectFieldLayout<actual>,named: RegisteredDescription<S,before.heap,receiver,actual>,
+    held: nominalFieldHolds(before.heap,receiver,nominalFieldView<P>(key),key,saved),apart: Not<key == written>):
+    nominalFieldHolds(after.heap,receiver,nominalFieldView<P>(key),key,saved) by proof {
+    @exact({
+        val op = HeapOp.writeField<S,W>(receiver,written,value)
+        val heap = actualHeapRequest.{h}<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),
+            entryRegistration.{h}<S,E,table>,Unit,op,before,reply,after>(step)(True.intro)
+        actualOwnedFieldAfter.{h}<S,Unit,P,op,before.heap,reply,after.heap>(heap,receiver,key,saved,actual,layout)(named,held)(eqRefl(receiver),apart)
+    })
+}
+
+public theorem entryAtomicKeepsNominalDescription<S: Type,E: Type,T: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp<S,T>,before: EntryState.{h}<S,E,table>,reply: T,after: EntryState.{h}<S,E,table>,
+    step: EntryAtomicStep.{h}<S,E,T,table,op,before,reply,after>,
+    id: Nat,actual: ObjectDescription.{h,h},held: RegisteredDescription.{h}<S,before.heap,id,actual>):
+    RegisteredDescription.{h}<S,after.heap,id,actual> by proof {
+    @exact({
+        val program = Computation.perform<S,E,T,T>(op,{ value: T -> Computation.done<S,E,T>(value) })
+        entryRunKeepsNominalDescription<S,E,T,table,program,before,Exit.ok<E,T>(reply),after>(id,actual,held,
+            entryAtomicRun<S,E,T,table>(op,before,reply,after,step))
+    })
+}

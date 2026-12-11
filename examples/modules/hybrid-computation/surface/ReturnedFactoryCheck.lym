@@ -1,0 +1,57 @@
+package stage
+import lym.core.*
+public class Cell(var value: Nat)
+public type Echo = fun(n: Nat): Nat #nothrow #ensures { result == n }
+public type Factory = fun(cell: Cell): Echo #nothrow
+public fun make(cell: Cell): Echo #nothrow = { n: Nat -> cell.value = n; n }
+public fun factory(): Factory #nothrow = { cell: Cell -> make(cell) }
+
+public fun again(cell: Cell): Echo #nothrow {
+    val outer = factory()
+    return outer(cell)
+}
+public fun use(cb: Echo,n: Nat): Nat #nothrow {
+    val v = cb(n)
+    check { v == n } by proof { @assumption() }
+    return v
+}
+public fun forward(cell: Cell,n: Nat): Nat #nothrow {
+    val inner = again(cell)
+    return use(inner,n)
+}
+public fun run(): Pair<Nat,Nat> #nothrow {
+    val c = Cell(11)
+    val result = forward(c,29)
+    return (result,c.value)
+}
+public fun direct(): Pair<Nat,Nat> #nothrow {
+    val cell = Cell(11)
+    val f = factory()
+    val g = f(cell)
+    val r = g(29)
+    check { r == 29 } by proof { @assumption() }
+    return (r,cell.value)
+}
+
+public inductive class Box<n: Nat>(value: Nat): Type 1
+public inductive class Reply<n: Nat>(observed: Nat, box: Box<observed>): Type 1
+
+public fun higher(cell: Cell,n: Nat): Reply<n> #nothrow #ensures { result.observed == n } {
+    val outer = factory()
+    val inner = outer(cell)
+    val r = inner(n)
+    return Reply<n>(r,Box<r>(r))
+}
+
+public fun higherForwarded(cell: Cell,n: Nat): Reply<n> #nothrow #ensures { result.observed == n } {
+    val inner = again(cell)
+    val r = inner(n)
+    return Reply<n>(r,Box<r>(r))
+}
+
+public fun higherRun(): Pair<Nat,Nat> #nothrow {
+    val cell = Cell(11)
+    val issued = higher(cell,29)
+    val result = higherForwarded(cell,Nat.Succ(issued.box.value))
+    return (result.box.value,cell.value)
+}

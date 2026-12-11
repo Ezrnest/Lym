@@ -1,0 +1,13 @@
+package examples.tactics.strategies
+
+import lym.proof.plan.*
+
+@tactic
+public fun tacticWithBudget(generation: Nat, output: Nat, execution: Nat, body: ProofPlan): ProofPlan =
+    ProofPlan.withBudget(generation, output, execution, body)
+
+@tactic
+public fun mustClose(body: ProofPlan): ProofPlan = ProofPlan.complete(body)
+
+@tactic
+public fun allGoals(body: ProofPlan): ProofPlan = ProofPlan.allGoals(body)

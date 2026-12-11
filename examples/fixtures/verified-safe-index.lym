@@ -1,0 +1,42 @@
+package examples.verifiedSafeIndex
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// Use a caller-selected fallback only when the zero-based position is absent.
+public fun readFlag(flags: List<Bool>, index: Nat, fallback: Bool): Bool #total =
+    Option.getOrElse(List.getOrNone(flags, Size(index)), { _: Unit -> fallback })
+
+public theorem readFlagAt(flags: List<Bool>, index: Nat, fallback: Bool, value: Bool, at: listAtValue(flags, index, value)):
+    readFlag(flags, index, fallback) == value by proof {
+    @have(found, List.getOrNone(flags, Size(index)) == Option.some<Bool>(value)) {
+        @exact(andRight(List.getOrNone(flags, Size(index)) == Option.some<Bool>(value) -> listAtValue(flags, index, value),
+            listAtValue(flags, index, value) -> List.getOrNone(flags, Size(index)) == Option.some<Bool>(value),
+            listGetOrNoneSomeIff(flags, index, value))(at))
+    }
+    @rewrite(found) @exact(refl)
+}
+
+public theorem readFlagValid(flags: List<Bool>, index: Nat, fallback: Bool, valid: listInBounds(flags, index)):
+    readFlag(flags, index, fallback) == listGet(flags, index, valid) by proof {
+    @exact(readFlagAt(flags, index, fallback, listGet(flags, index, valid), listGetAt(flags, index, valid)))
+}
+
+public theorem readFlagMissing(flags: List<Bool>, index: Nat, fallback: Bool, invalid: Not<listInBounds(flags, index)>):
+    readFlag(flags, index, fallback) == fallback by proof {
+    @rewrite(listGetOrNoneInvalid(flags, index, invalid)) @exact(refl)
+}
+
+public fun flags(): List<Bool> #total = List.cons<Bool>(true, List.cons<Bool>(false, List.nil<Bool>))
+public fun main(): Bool #total = readFlag(flags(), Succ(Zero), true)
+public fun pastEnd(): Bool #total = readFlag(flags(), Succ(Succ(Zero)), true)
+public fun empty(): Bool #total = readFlag(List.nil<Bool>, Zero, true)
+public fun first(): Bool #total = readFlag(flags(), Zero, false)
+
+public theorem mainSpec(): main() == false by proof { @exact(refl) }
+public theorem pastEndSpec(): pastEnd() == true by proof { @exact(refl) }
+public theorem emptySpec(): empty() == true by proof { @exact(refl) }
+public theorem firstSpec(): first() == true by proof { @exact(refl) }

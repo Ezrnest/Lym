@@ -1,0 +1,35 @@
+package lym.math.nat
+
+import lym.core.ArithmeticException
+import lym.core.Pair.first
+import lym.core.Pair.second
+import lym.logic.Decidable
+import lym.logic.Not
+import lym.logic.decidable.decidableNot
+import lym.math.nat.compare.natDecidableEq
+import lym.math.nat.divrem.natDivRemValues
+
+public inductive class DivRem<A: Type>(quotient: A, remainder: A): Type
+
+public fun natDivisorNonzero(divisor: Nat): Prop #total #transparent = Not<divisor == 0>
+
+@decisionFor(natDivisorNonzero)
+public fun natDivisorNonzeroDecision(divisor: Nat): Decidable<natDivisorNonzero(divisor)> #total =
+    decidableNot(divisor == 0, natDecidableEq(divisor, 0))
+
+public fun divRem(dividend: Nat, divisor: Nat): DivRem<Nat> #total #transparent
+    #requires (nonzero) { natDivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero") {
+    val parts = natDivRemValues(dividend, divisor) using (nonzero)
+    return DivRem(parts.first, parts.second)
+}
+
+public operator("/", infixl) fun natDivide(dividend: Nat, divisor: Nat): Nat #total #transparent
+    #requires (nonzero) { natDivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero")
+= divRem(dividend, divisor).quotient
+
+public operator("%", infixl) fun natRemainder(dividend: Nat, divisor: Nat): Nat #total #transparent
+    #requires (nonzero) { natDivisorNonzero(divisor) }
+        else throw ArithmeticException("division by zero")
+= divRem(dividend, divisor).remainder

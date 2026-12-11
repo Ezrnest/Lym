@@ -1,0 +1,89 @@
+package lym.program.semantics
+
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation as Program
+import lym.program.computation.HeapOp
+import lym.program.computation.Exit
+import lym.program.identity.*
+import lym.core.*
+import lym.logic.Exists
+
+universe h, w
+
+// A stack consumes an exit of type X and ultimately delivers an exit of type A.
+public inductive class Stack<S: Type, E: Type, A: Type h, X: Type h>: Type (h + 1) {
+    case empty: Stack<S,E,A,A>
+    case bind<X: Type h, Y: Type h>(next: X -> Program<S,E,Y>, rest: Stack<S,E,A,Y>): Stack<S,E,A,X>
+    case handle<X: Type h>(handler: E -> Program<S,E,X>, rest: Stack<S,E,A,X>): Stack<S,E,A,X>
+}
+
+public inductive class Cursor<S: Type, E: Type, St: Type w, A: Type h>: Type max(h + 1,w) {
+    case active<X: Type h>(p: Program<S,E,X>, stack: Stack<S,E,A,X>, state: St): Cursor<S,E,St,A>
+    case yielded<X: Type h>(outcome: Exit<E,X>, stack: Stack<S,E,A,X>, state: St): Cursor<S,E,St,A>
+}
+
+public fun <S: Type, E: Type, St: Type w, A: Type h> start(p: Program<S,E,A>, state: St): Cursor<S,E,St,A> #transparent =
+    Cursor.active<S,E,St,A,A>(p,Stack.empty<S,E,A>,state)
+
+public fun <S: Type, E: Type, St: Type w, A: Type h> finalCursor(outcome: Exit<E,A>, state: St): Cursor<S,E,St,A> #transparent =
+    Cursor.yielded<S,E,St,A,A>(outcome,Stack.empty<S,E,A>,state)
+
+public fun <S: Type, E: Type, St: Type w, A: Type h> cursorState(c: Cursor<S,E,St,A>): St #transparent =
+    when (c) {
+        case Cursor.active(_, _, _, state) => state
+        case Cursor.yielded(_, _, _, state) => state
+    }
+
+// A symbolic tail call keeps the current continuation; a preceding bind, if present,
+// has already installed the return frame. Exceptions use those same frames.
+public inductive class Step<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type h, before: Cursor<S,E,St,A>, after: Cursor<S,E,St,A>>: Prop {
+    case done<X: Type h>(value: X, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.done<S,E,X>(value),stack,state),
+            Cursor.yielded<S,E,St,A,X>(Exit.ok<E,X>(value),stack,state)>
+    case perform<T: Type h, X: Type h>(op: HeapOp<S,T>, next: T -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St,
+        reply: T, middle: St, atomic: m.atomic(T,op,state,reply,middle)):
+        Step<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.perform<S,E,T,X>(op,next),stack,state),
+            Cursor.active<S,E,St,A,X>(next(reply),stack,middle)>
+    case invoke<T: Type h, B: T -> Type h>(f: Fn<S,T,B>, arg: T, stack: Stack<S,E,A,B(arg)>, state: St,
+        valid: ValidFn<S,K,spec,m.registry(state),T,B,f>):
+        Step<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,B(arg)>(Program.invoke<S,E,T,B>(f,arg),stack,state),
+            Cursor.active<S,E,St,A,B(arg)>(resolveBody<S,K,spec,{ X: Type h -> Program<S,E,X> },T,B>(
+                m.registry(state),f,m.bodies,valid,arg),stack,state)>
+    case bind<T: Type h, X: Type h>(first: Program<S,E,T>, next: T -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.bind<S,E,T,X>(first,next),stack,state),
+            Cursor.active<S,E,St,A,T>(first,Stack.bind<S,E,A,T,X>(next,stack),state)>
+    case raise<X: Type h>(error: E, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.raise<S,E,X>(error),stack,state),
+            Cursor.yielded<S,E,St,A,X>(Exit.failed<E,X>(error),stack,state)>
+    case handle<X: Type h>(first: Program<S,E,X>, handler: E -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.handle<S,E,X>(first,handler),stack,state),
+            Cursor.active<S,E,St,A,X>(first,Stack.handle<S,E,A,X>(handler,stack),state)>
+    case resume<T: Type h, X: Type h>(value: T, next: T -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,T>(Exit.ok<E,T>(value),Stack.bind<S,E,A,T,X>(next,stack),state),
+            Cursor.active<S,E,St,A,X>(next(value),stack,state)>
+    case unwind<T: Type h, X: Type h>(error: E, next: T -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,T>(Exit.failed<E,T>(error),Stack.bind<S,E,A,T,X>(next,stack),state),
+            Cursor.yielded<S,E,St,A,X>(Exit.failed<E,X>(error),stack,state)>
+    case pass<X: Type h>(value: X, handler: E -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,X>(Exit.ok<E,X>(value),Stack.handle<S,E,A,X>(handler,stack),state),
+            Cursor.yielded<S,E,St,A,X>(Exit.ok<E,X>(value),stack,state)>
+    case catchError<X: Type h>(error: E, handler: E -> Program<S,E,X>, stack: Stack<S,E,A,X>, state: St):
+        Step<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,X>(Exit.failed<E,X>(error),Stack.handle<S,E,A,X>(handler,stack),state),
+            Cursor.active<S,E,St,A,X>(handler(error),stack,state)>
+}
+
+public inductive class Prefix<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type h, before: Cursor<S,E,St,A>, length: Nat, after: Cursor<S,E,St,A>>: Prop {
+    case empty(c: Cursor<S,E,St,A>): Prefix<S,K,spec,E,St,m,A,c,Nat.Zero,c>
+    case advance(start: Cursor<S,E,St,A>, middle: Cursor<S,E,St,A>, end: Cursor<S,E,St,A>, n: Nat,
+        head: Step<S,K,spec,E,St,m,A,start,middle>, tail: Prefix<S,K,spec,E,St,m,A,middle,n,end>):
+        Prefix<S,K,spec,E,St,m,A,start,Nat.Succ(n),end>
+}
+
+public type Reaches(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    start: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>) = Exists<Nat,{ n: Nat -> Prefix<S,K,spec,E,St,m,A,start,n,end> }>
+
+public type AtEveryPrefix(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    first: Cursor<S,E,St,A>,P: Cursor<S,E,St,A> -> Prop) =
+    (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,at> -> P(at)

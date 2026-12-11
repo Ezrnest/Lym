@@ -1,0 +1,22 @@
+package swapclient
+
+import lym.core.*
+import lym.collections.array.*
+import swap.swap
+import sortbag.exchanged
+
+public fun exchange(n: Size,a: MutableArray<Nat,n>,i: Index<n>,j: Index<n>): Unit
+    #terminating #nothrow #reads {a[i],a[j]} #modifies {a[i],a[j]}
+    #ensures {a.snapshot() == exchanged(old(a.snapshot()),i,j)} {
+    swap(a,i,j)
+}
+
+public fun main(): List<Nat> #nothrow {
+    val a = MutableArray<Nat,Size(3)>(fill<Nat>(3,2))
+    val other = a
+    a[1] = 4
+    a[2] = 7
+    exchange(3,a,Index(0,True.intro),Index(2,True.intro))
+    exchange(3,a,Index(1,True.intro),Index(1,True.intro))
+    return [other[0],other[1],other[2]]
+}

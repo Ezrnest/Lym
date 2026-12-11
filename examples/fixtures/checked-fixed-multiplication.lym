@@ -1,0 +1,26 @@
+package examples.checkedFixedMultiplication
+
+import lym.core.*
+
+private val min32: Int32 = -2147483648
+private val min64: Int64 = -9223372036854775808
+private val max64: Int64 = 9223372036854775807
+
+public fun exact32(): Int32 #throws ArithmeticException = int32MultiplyChecked(-3, 2)
+public fun expected32(): Int32 = -6
+public fun exact64(): Int64 #throws ArithmeticException = int64MultiplyChecked(3, 3)
+public fun expected64(): Int64 = 9
+public fun denseExact64(): Int64 #throws ArithmeticException = int64MultiplyChecked(2147483647, -2147483647)
+public fun expectedDenseExact64(): Int64 = -4611686014132420609
+public fun minimum64(): Int64 #throws ArithmeticException = int64MultiplyChecked(min64, 1)
+public fun expectedMinimum64(): Int64 = min64
+public fun zero64(): Int64 #throws ArithmeticException = int64MultiplyChecked(0, min64)
+public fun expectedZero64(): Int64 = 0
+public fun overflowAbove64(): Int64 #throws ArithmeticException = int64MultiplyChecked(max64, max64)
+public fun overflowBelow64(): Int64 #throws ArithmeticException = int64MultiplyChecked(max64, -2)
+
+public fun recover32(): Int32 #nothrow =
+    try { int32MultiplyChecked(min32, 3) }
+    catch { case ignoredFailure: ArithmeticException => min32 case ignoredFailure: RuntimeException => min32 }
+
+public fun expectedRecovery32(): Int32 = min32

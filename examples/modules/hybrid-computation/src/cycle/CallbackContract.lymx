@@ -1,0 +1,30 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import hybridexample.copies
+import lym.core.*
+import lym.logic.And
+
+// This registered worker returns a word indexed by the actual argument and
+// leaves even a heap that stores a different callback unchanged.
+public ghost fun fallbackContract(): CallContract<Unit,Nat,Heap.{0}<Unit>,Nat,{ n: Nat -> Word<n> }> #transparent =
+    CallContract<Unit,Nat,Heap.{0}<Unit>,Nat,{ n: Nat -> Word<n> }>(
+        { n,entry -> True },{ n,entry,at -> True },
+        { n,entry,exit,after -> And<exit == Exit.ok<Nat,Word<n>>(copies(n,0)),after == entry> },{ n,entry -> True })
+
+public theorem checkedFallback():
+    FnSatisfies<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,{ n: Nat -> Word<n> },callback(0),fallbackContract()> by proof {
+    @intro(n) @intro(entry) @intro(pre)
+    @have(total,Wp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,invoke(callback(0),n),entry,
+        permits(fallbackContract(),n,entry),ensuresExit(fallbackContract(),n,entry)>) {
+        @exact(witnessedWp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,invoke(callback(0),n),entry,
+            permits(fallbackContract(),n,entry),ensuresExit(fallbackContract(),n,entry)>(
+            heapAtomicUnique<Unit,Bool,definition,Nat>(table(),worker),
+            Completed<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,invoke(callback(0),n),entry>(
+                Exit.ok<Nat,Word<n>>(copies(n,0)),entry,fallbackRuns(n,entry)),
+            And(eqRefl(Exit.ok<Nat,Word<n>>(copies(n,0))),eqRefl(entry)),{ c,path -> True.intro }))
+    }
+    @exact(And(weakenFn(initialTable(),callback(0),fallbackValid(),captures(generator())),
+        And(total.left,{ _: True -> total.right })))
+}

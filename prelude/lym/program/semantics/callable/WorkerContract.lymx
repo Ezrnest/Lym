@@ -1,0 +1,68 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+
+universe h,w
+
+public type BodyContract(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,B: X -> Type h,worker: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,
+    failed: X -> E -> Prop,demand: Prop) =
+    (x: X) -> (s: St) -> And<RequestWlp<S,K,spec,E,St,m,B(x),{ T: Type h,_: HeapOp<S,T>,_: St -> True },
+        { out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },worker(x),s>,
+        demand -> HasCompletion(S,K,spec,E,St,m,B(x),worker(x),s)>
+
+public type LinkedContract(E: Type,X: Type h,B: X -> Type h,worker: (x: X) -> Computation<Unit,E,B(x)>,
+    ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop) =
+    (K: Type) -> (image: K -> PublishedCode.{h}<Unit,E>) -> (sites: Nat -> Option<K>) ->
+    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    BodyContract<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
+        X,B,worker,ok,failed,demand>
+
+// This common introduction covers a worker ending in a typed return or throw after
+// reducing its pure control flow. Written effects require their own checked body law.
+public ghost fun <S: Type,E: Type,A: Type h> immediate(p: Computation<S,E,A>):
+    (A -> Prop) -> (E -> Prop) -> Prop #transparent = when (p) {
+        case Computation.done(T,v) => { ok,_ -> ok(v) }
+        case Computation.raise(T,e) => { _,failed -> failed(e) }
+        case _ => { _,_ -> False }
+    }
+
+private type At(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,s: St,ok: A -> Prop,bad: E -> Prop) =
+    And<RequestWlp<S,K,spec,E,St,m,A,{ T: Type h,_: HeapOp<S,T>,_: St -> True },{ out: Exit<E,A>,_: St -> valueExit<E,A>(ok,bad,out) },p,s>,
+        HasCompletion(S,K,spec,E,St,m,A,p,s)>
+
+private theorem immediateAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    p: Computation<S,E,A>,s: St,unique: atomicUnique(m)):
+    (ok: A -> Prop) -> (bad: E -> Prop) -> immediate(p)(ok,bad) -> At<S,K,spec,E,St,m,A,p,s,ok,bad> by proof {
+    when (p) {
+        case Computation.done(T,v) => {
+            @intro(ok) @intro(bad) @intro(holds)
+            @exact(And(doneWlp<S,K,spec,E,St,m,T,{ T: Type h,_: HeapOp<S,T>,_: St -> True },{ out: Exit<E,T>,_: St -> valueExit<E,T>(ok,bad,out) }>(
+                v,s,unique,holds),doneCompletion<S,K,spec,E,St,m,T,{ _: Exit<E,T>,_: St -> True }>(v,s,True.intro)))
+        }
+        case Computation.raise(T,e) => {
+            @intro(ok) @intro(bad) @intro(holds)
+            @exact(And(raiseWlp<S,K,spec,E,St,m,T,{ T: Type h,_: HeapOp<S,T>,_: St -> True },{ out: Exit<E,T>,_: St -> valueExit<E,T>(ok,bad,out) }>(
+                e,s,unique,holds),raisedCompletion<S,K,spec,E,St,m,T,{ _: Exit<E,T>,_: St -> True }>(e,s,True.intro)))
+        }
+        case _ => { @intro(ok) @intro(bad) @intro(absent) @exact(falseElim(absent)) }
+    }
+}
+
+public theorem immediateContract<E: Type,X: Type h,B: X -> Type h>(worker: (x: X) -> Computation<Unit,E,B(x)>,
+    ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop,
+    checked: (x: X) -> immediate.{h}<Unit,E,B(x)>(worker(x))(ok(x),failed(x))): LinkedContract<E,X,B,worker,ok,failed,demand> by proof {
+    @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(x) @intro(s)
+    @exact({
+        val spec = linkedSpec<Unit,E,K>(image)
+        val state = LiveState<Unit,K,spec>
+        val machine = linkedMachine(image,sites,allowed)
+        val actual = immediateAt<Unit,K,spec,E,state,machine,B(x)>(
+            worker(x),s,liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed))(ok(x),failed(x),checked(x))
+        And(actual.left,{ _: demand -> actual.right })
+    })
+}

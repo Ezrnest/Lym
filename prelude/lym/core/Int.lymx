@@ -1,0 +1,6 @@
+package lym.core
+
+public inductive class Int: Type {
+    case NonNeg(value: Nat): Int
+    case NegSucc(value: Nat): Int
+}

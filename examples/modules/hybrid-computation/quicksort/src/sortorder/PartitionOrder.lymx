@@ -1,0 +1,400 @@
+package sortorder
+
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.natDecidableEq
+import lym.math.nat.compare.natSuccInjective
+import lym.collections.array.*
+import lym.collections.array.index.indexEqOfValue
+import sortbag.multiplicity
+import sortbag.equalWindowMultiplicity
+import sortbag.exchangeMultiplicity
+import sortbag.exchanged
+import sortbag.outsideExchange
+
+public type EverySlot(n: Size,xs: Array<Nat,n>,lo: Nat,hi: Nat,accept: Nat -> Prop) =
+    (i: Index<n>) -> natLe(lo,i.value.toNat) -> natLe(Succ(i.value.toNat),hi) -> accept(xs.getIndexed(i))
+
+public type ScanOrder(n: Size,xs: Array<Nat,n>,lo: Nat,w: Nat,r: Nat,pivot: Nat) =
+    And<EverySlot(n,xs,lo,w,{ x: Nat -> natLe(x,pivot) }),
+        EverySlot(n,xs,w,r,{ x: Nat -> natLe(Succ(pivot),x) })>
+
+public type PartitionOrder(n: Size,xs: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,pivot: Nat) =
+    And<EverySlot(n,xs,lo,p.value.toNat,{ x: Nat -> natLe(x,pivot) }),
+        And<xs.getIndexed(p) == pivot,EverySlot(n,xs,Succ(p.value.toNat),hi,{ x: Nat -> natLe(Succ(pivot),x) })>>
+
+public type SortedBetween(n: Size,xs: Array<Nat,n>,lo: Nat,hi: Nat) =
+    (i: Index<n>) -> (j: Index<n>) -> natLe(lo,i.value.toNat) -> natLe(i.value.toNat,j.value.toNat) ->
+        natLe(Succ(j.value.toNat),hi) -> natLe(xs.getIndexed(i),xs.getIndexed(j))
+
+private theorem strictDifferent(a: Nat,b: Nat,less: natLe(Succ(a),b)): Not<a == b> by proof {
+    @intro(same) @exact(natLeSuccIrreflexive(a)(transport({ k: Nat -> natLe(Succ(a),k) },b,a,eqSym(a,b,same),less)))
+}
+
+private theorem atLast(k: Nat,end: Nat,within: natLe(Succ(k),Succ(end))): Or<k == end,natLe(Succ(k),end)> by proof {
+    when (natDecidableEq(k,end)) {
+        case Decidable.isTrue(same) => @exact(Or.inl<k == end,natLe(Succ(k),end)>(same))
+        case Decidable.isFalse(apart) => @exact(Or.inr<k == end,natLe(Succ(k),end)>(
+            natLeBeforeSuccessor(Succ(k))(end,within,{ e: Succ(k) == Succ(end) -> apart(natSuccInjective(k,end,e)) })))
+    }
+}
+
+private theorem emptySlots<n: Size>(xs: Array<Nat,n>,lo: Nat,P: Nat -> Prop): EverySlot(n,xs,lo,lo,P) by proof {
+    @intro(i) @intro(lower) @intro(upper)
+    @exact(falseElim<P(xs.getIndexed(i))>(natLeSuccIrreflexive(i.value.toNat)(
+        natLeTransitive(Succ(i.value.toNat))(lo,i.value.toNat,upper,lower))))
+}
+
+public theorem scanEmpty<n: Size>(xs: Array<Nat,n>,lo: Nat,pivot: Nat): ScanOrder(n,xs,lo,lo,lo,pivot) by proof {
+    @exact(And(emptySlots(xs,lo,{ x: Nat -> natLe(x,pivot) }),emptySlots(xs,lo,{ x: Nat -> natLe(Succ(pivot),x) })))
+}
+
+private theorem appendSlot<n: Size>(xs: Array<Nat,n>,lo: Nat,end: Index<n>,P: Nat -> Prop,
+    prefix: EverySlot(n,xs,lo,end.value.toNat,P),next: P(xs.getIndexed(end))):
+    EverySlot(n,xs,lo,Succ(end.value.toNat),P) by proof {
+    @intro(i) @intro(lower) @intro(upper)
+    when (atLast(i.value.toNat,end.value.toNat,upper)) {
+        case Or.inl(same) => { @rewrite(indexEqOfValue<n>(i,end)(same)) @exact(next) }
+        case Or.inr(before) => @exact(prefix(i,lower,before))
+    }
+}
+
+public theorem scanReject<n: Size>(xs: Array<Nat,n>,lo: Nat,w: Nat,r: Index<n>,pivot: Nat,
+    previous: ScanOrder(n,xs,lo,w,r.value.toNat,pivot),tooBig: natLe(Succ(pivot),xs.getIndexed(r))):
+    ScanOrder(n,xs,lo,w,Succ(r.value.toNat),pivot) by proof {
+    @exact(And(previous.left,appendSlot(xs,w,r,{ x: Nat -> natLe(Succ(pivot),x) },previous.right,tooBig)))
+}
+
+private theorem aboveDifferent(a: Nat,b: Nat,less: natLe(Succ(a),b)): Not<b == a> by proof {
+    @intro(same) @exact(strictDifferent(a,b,less)(eqSym(b,a,same)))
+}
+
+private theorem exchangedLeft<n: Size>(xs: Array<Nat,n>,after: Array<Nat,n>,w: Index<n>,r: Index<n>,
+    actual: after == exchanged(xs,w,r)): after.getIndexed(w) == xs.getIndexed(r) by proof {
+    @rewrite(actual)
+    when (natDecidableEq(w.value.toNat,r.value.toNat)) {
+        case Decidable.isTrue(same) => {
+            @rewrite(indexEqOfValue<n>(w,r)(same))
+            @exact(getUpdatedSame(xs.updatedIndexed(r,xs.getIndexed(r)),r,xs.getIndexed(r)))
+        }
+        case Decidable.isFalse(apart) => @exact({
+            val old = xs.getIndexed(w)
+            val picked = xs.getIndexed(r)
+            val first = xs.updatedIndexed(w,picked)
+            eqTrans(exchanged(xs,w,r).getIndexed(w),first.getIndexed(w),picked,
+                getUpdatedOther(first,r,w,old,{ e: r.value.toNat == w.value.toNat -> apart(eqSym(r.value.toNat,w.value.toNat,e)) }),
+                getUpdatedSame(xs,w,picked))
+        })
+    }
+}
+
+private theorem exchangedRight<n: Size>(xs: Array<Nat,n>,after: Array<Nat,n>,w: Index<n>,r: Index<n>,
+    actual: after == exchanged(xs,w,r)): after.getIndexed(r) == xs.getIndexed(w) by proof {
+    @rewrite(actual) @exact(getUpdatedSame(xs.updatedIndexed(w,xs.getIndexed(r)),r,xs.getIndexed(w)))
+}
+
+private theorem untouchedPrefix<n: Size>(xs: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,w: Index<n>,r: Index<n>,P: Nat -> Prop,
+    ordered: natLe(w.value.toNat,r.value.toNat),actual: after == exchanged(xs,w,r),
+    known: EverySlot(n,xs,lo,w.value.toNat,P)): EverySlot(n,after,lo,w.value.toNat,P) by proof {
+    @intro(k) @intro(lower) @intro(upper)
+    @rewrite(outsideExchange(xs,after,w,r,k,aboveDifferent(k.value.toNat,w.value.toNat,upper),
+        aboveDifferent(k.value.toNat,r.value.toNat,natLeTransitive(Succ(k.value.toNat))(w.value.toNat,r.value.toNat,upper,ordered)),actual))
+    @exact(known(k,lower,upper))
+}
+
+private theorem shiftedMiddle<n: Size>(xs: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,w: Index<n>,r: Index<n>,pivot: Nat,
+    previous: ScanOrder(n,xs,lo,w.value.toNat,r.value.toNat,pivot),actual: after == exchanged(xs,w,r)):
+    EverySlot(n,after,Succ(w.value.toNat),Succ(r.value.toNat),{ x: Nat -> natLe(Succ(pivot),x) }) by proof {
+    @intro(k) @intro(lower) @intro(upper)
+    when (atLast(k.value.toNat,r.value.toNat,upper)) {
+        case Or.inl(same) => {
+            @rewrite(indexEqOfValue<n>(k,r)(same))
+            @rewrite(exchangedRight(xs,after,w,r,actual))
+            @exact(previous.right(w,natLeReflexive(w.value.toNat),transport({ j: Nat -> natLe(Succ(w.value.toNat),j) },
+                k.value.toNat,r.value.toNat,same,lower)))
+        }
+        case Or.inr(before) => {
+            @rewrite(outsideExchange(xs,after,w,r,k,strictDifferent(w.value.toNat,k.value.toNat,lower),
+                aboveDifferent(k.value.toNat,r.value.toNat,before),actual))
+            @exact(previous.right(k,natLeOfSucc(w.value.toNat)(k.value.toNat,lower),before))
+        }
+    }
+}
+
+// A physical exchange advances both regions. When w == r the middle region is empty.
+public theorem scanAccept<n: Size>(xs: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,w: Index<n>,r: Index<n>,pivot: Nat,
+    ordered: natLe(w.value.toNat,r.value.toNat),previous: ScanOrder(n,xs,lo,w.value.toNat,r.value.toNat,pivot),
+    accepted: natLe(xs.getIndexed(r),pivot),actual: after == exchanged(xs,w,r)):
+    ScanOrder(n,after,lo,Succ(w.value.toNat),Succ(r.value.toNat),pivot) by proof {
+    @exact(And(appendSlot(after,lo,w,{ x: Nat -> natLe(x,pivot) },
+        untouchedPrefix(xs,after,lo,w,r,{ x: Nat -> natLe(x,pivot) },ordered,actual,previous.left),
+        transport({ x: Nat -> natLe(x,pivot) },xs.getIndexed(r),after.getIndexed(w),
+            eqSym(after.getIndexed(w),xs.getIndexed(r),exchangedLeft(xs,after,w,r,actual)),accepted)),
+        shiftedMiddle(xs,after,lo,w,r,pivot,previous,actual)))
+}
+
+public theorem finishPartition<n: Size>(xs: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,w: Index<n>,last: Index<n>,pivot: Nat,
+    ordered: natLe(w.value.toNat,last.value.toNat),previous: ScanOrder(n,xs,lo,w.value.toNat,last.value.toNat,pivot),
+    held: xs.getIndexed(last) == pivot,actual: after == exchanged(xs,w,last)):
+    PartitionOrder(n,after,lo,w,Succ(last.value.toNat),pivot) by proof {
+    @exact({
+        val accepted = transport({ x: Nat -> natLe(x,pivot) },pivot,xs.getIndexed(last),eqSym(xs.getIndexed(last),pivot,held),natLeReflexive(pivot))
+        val moved = scanAccept(xs,after,lo,w,last,pivot,ordered,previous,accepted,actual)
+        And(untouchedPrefix(xs,after,lo,w,last,{ x: Nat -> natLe(x,pivot) },ordered,actual,previous.left),
+            And(eqTrans(after.getIndexed(w),xs.getIndexed(last),pivot,exchangedLeft(xs,after,w,last,actual),held),moved.right))
+    })
+}
+
+private theorem splitAt(k: Nat,p: Nat): Or<natLe(Succ(k),p),natLe(p,k)> by proof {
+    when (boolCases(natLeBool(Succ(k),p))) {
+        case Or.inl(yes) => @exact(Or.inl<natLe(Succ(k),p),natLe(p,k)>(natLeBoolTrue(Succ(k))(p,yes)))
+        case Or.inr(no) => @exact(Or.inr<natLe(Succ(k),p),natLe(p,k)>(natLeBoolFalseLt(Succ(k))(p,no)))
+    }
+}
+
+private theorem fromPivot<n: Size>(xs: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,pivot: Nat,
+    parts: PartitionOrder(n,xs,lo,p,hi,pivot),j: Index<n>,lower: natLe(p.value.toNat,j.value.toNat),upper: natLe(Succ(j.value.toNat),hi)):
+    natLe(pivot,xs.getIndexed(j)) by proof {
+    when (atLast(p.value.toNat,j.value.toNat,lower)) {
+        case Or.inl(same) => {
+            @rewrite(indexEqOfValue<n>(j,p)(eqSym(p.value.toNat,j.value.toNat,same)))
+            @rewrite(parts.right.left)
+            @exact(natLeReflexive(pivot))
+        }
+        case Or.inr(inside) => @exact(natLeOfSucc(pivot)(xs.getIndexed(j),parts.right.right(j,inside,upper)))
+    }
+}
+
+// Both recursive runs have finished on this backing. Classification and sortedness
+// are consumed on the same final array; callers must preserve classification across each run.
+public theorem joinSorted<n: Size>(xs: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,pivot: Nat,
+    parts: PartitionOrder(n,xs,lo,p,hi,pivot),left: SortedBetween(n,xs,lo,p.value.toNat),
+    right: SortedBetween(n,xs,Succ(p.value.toNat),hi)): SortedBetween(n,xs,lo,hi) by proof {
+    @intro(i) @intro(j) @intro(lower) @intro(ordered) @intro(upper)
+    when (splitAt(i.value.toNat,p.value.toNat)) {
+        case Or.inl(before) => {
+            when (splitAt(j.value.toNat,p.value.toNat)) {
+                case Or.inl(both) => @exact(left(i,j,lower,ordered,both))
+                case Or.inr(across) => @exact(natLeTransitive(xs.getIndexed(i))(pivot,xs.getIndexed(j),
+                    parts.left(i,lower,before),fromPivot(xs,lo,p,hi,pivot,parts,j,across,upper)))
+            }
+        }
+        case Or.inr(afterOrAt) => {
+            when (atLast(p.value.toNat,i.value.toNat,afterOrAt)) {
+                case Or.inl(same) => {
+                    @rewrite(indexEqOfValue<n>(i,p)(eqSym(p.value.toNat,i.value.toNat,same)))
+                    @rewrite(parts.right.left)
+                    @exact(fromPivot(xs,lo,p,hi,pivot,parts,j,natLeTransitive(p.value.toNat)(i.value.toNat,j.value.toNat,afterOrAt,ordered),upper))
+                }
+                case Or.inr(after) => @exact(right(i,j,after,ordered,upper))
+            }
+        }
+    }
+}
+
+// These three observations compose under a subrange call. Counts apply to every
+// containing window, including windows containing repeated values.
+public type Rearranged(n: Size,before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat) =
+    And<(k: Index<n>) -> Or<natLe(Succ(k.value.toNat),lo),natLe(hi,k.value.toNat)> -> after.getIndexed(k) == before.getIndexed(k),
+        And<(a: Nat) -> (b: Nat) -> natLe(a,lo) -> natLe(hi,b) -> (wanted: Nat) ->
+                multiplicity(after,a,b,wanted) == multiplicity(before,a,b,wanted),
+            (a: Nat) -> (b: Nat) -> natLe(a,lo) -> natLe(hi,b) -> (P: Nat -> Prop) ->
+                EverySlot(n,before,a,b,P) -> EverySlot(n,after,a,b,P)>>
+
+public theorem originalOrder<n: Size>(xs: Array<Nat,n>,lo: Nat,hi: Nat): Rearranged(n,xs,xs,lo,hi) by proof {
+    @exact(And({ k,outside -> eqRefl(xs.getIndexed(k)) },And({ a,b,lower,upper,wanted -> eqRefl(multiplicity(xs,a,b,wanted)) },
+        { a,b,lower,upper,P,known -> known })))
+}
+
+public theorem chainOrder<n: Size>(before: Array<Nat,n>,middle: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,
+    first: Rearranged(n,before,middle,lo,hi),second: Rearranged(n,middle,after,lo,hi)): Rearranged(n,before,after,lo,hi) by proof {
+    @exact(And({ k,outside -> eqTrans(after.getIndexed(k),middle.getIndexed(k),before.getIndexed(k),second.left(k,outside),first.left(k,outside)) },
+        And({ a,b,lower,upper,wanted -> eqTrans(multiplicity(after,a,b,wanted),multiplicity(middle,a,b,wanted),multiplicity(before,a,b,wanted),
+                second.right.left(a,b,lower,upper,wanted),first.right.left(a,b,lower,upper,wanted)) },
+            { a,b,lower,upper,P,known -> second.right.right(a,b,lower,upper,P,first.right.right(a,b,lower,upper,P,known)) })))
+}
+
+private theorem fartherOutside(k: Nat,a: Nat,b: Nat,lo: Nat,hi: Nat,lower: natLe(a,lo),upper: natLe(hi,b),
+    outside: Or<natLe(Succ(k),a),natLe(b,k)>): Or<natLe(Succ(k),lo),natLe(hi,k)> by proof {
+    when (outside) {
+        case Or.inl(left) => @exact(Or.inl<natLe(Succ(k),lo),natLe(hi,k)>(natLeTransitive(Succ(k))(a,lo,left,lower)))
+        case Or.inr(right) => @exact(Or.inr<natLe(Succ(k),lo),natLe(hi,k)>(natLeTransitive(hi)(b,k,upper,right)))
+    }
+}
+
+public theorem widenOrder<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,a: Nat,b: Nat,
+    lower: natLe(a,lo),upper: natLe(hi,b),known: Rearranged(n,before,after,lo,hi)): Rearranged(n,before,after,a,b) by proof {
+    @exact(And({ k,outside -> known.left(k,fartherOutside(k.value.toNat,a,b,lo,hi,lower,upper,outside)) },
+        And({ x,y,l,u,v -> known.right.left(x,y,natLeTransitive(x)(a,lo,l,lower),natLeTransitive(hi)(b,y,upper,u),v) },
+            { x,y,l,u,P,prior -> known.right.right(x,y,natLeTransitive(x)(a,lo,l,lower),natLeTransitive(hi)(b,y,upper,u),P,prior) })))
+}
+
+private theorem outsideIndex(k: Nat,i: Nat,lo: Nat,hi: Nat,lower: natLe(lo,i),upper: natLe(Succ(i),hi),
+    outside: Or<natLe(Succ(k),lo),natLe(hi,k)>): Not<i == k> by proof {
+    when (outside) {
+        case Or.inl(left) => @exact(aboveDifferent(k,i,natLeTransitive(Succ(k))(lo,i,left,lower)))
+        case Or.inr(right) => @exact(strictDifferent(i,k,natLeTransitive(Succ(i))(hi,k,upper,right)))
+    }
+}
+
+private theorem exchangeEvery<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,i: Index<n>,j: Index<n>,a: Nat,b: Nat,
+    iLow: natLe(a,i.value.toNat),iHigh: natLe(Succ(i.value.toNat),b),
+    jLow: natLe(a,j.value.toNat),jHigh: natLe(Succ(j.value.toNat),b),actual: after == exchanged(before,i,j),
+    P: Nat -> Prop,prior: EverySlot(n,before,a,b,P)): EverySlot(n,after,a,b,P) by proof {
+    @intro(k) @intro(lower) @intro(upper)
+    when (natDecidableEq(i.value.toNat,k.value.toNat)) {
+        case Decidable.isTrue(same) => {
+            @rewrite(indexEqOfValue<n>(k,i)(eqSym(i.value.toNat,k.value.toNat,same)))
+            @rewrite(exchangedLeft(before,after,i,j,actual)) @exact(prior(j,jLow,jHigh))
+        }
+        case Decidable.isFalse(notI) => {
+            when (natDecidableEq(j.value.toNat,k.value.toNat)) {
+                case Decidable.isTrue(same) => {
+                    @rewrite(indexEqOfValue<n>(k,j)(eqSym(j.value.toNat,k.value.toNat,same)))
+                    @rewrite(exchangedRight(before,after,i,j,actual)) @exact(prior(i,iLow,iHigh))
+                }
+                case Decidable.isFalse(notJ) => {
+                    @rewrite(outsideExchange(before,after,i,j,k,notI,notJ,actual)) @exact(prior(k,lower,upper))
+                }
+            }
+        }
+    }
+}
+
+public theorem exchangeOrder<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,i: Index<n>,j: Index<n>,
+    iLow: natLe(lo,i.value.toNat),iHigh: natLe(Succ(i.value.toNat),hi),
+    jLow: natLe(lo,j.value.toNat),jHigh: natLe(Succ(j.value.toNat),hi),actual: after == exchanged(before,i,j)):
+    Rearranged(n,before,after,lo,hi) by proof {
+    @exact(And({ k,outside -> outsideExchange(before,after,i,j,k,outsideIndex(k.value.toNat,i.value.toNat,lo,hi,iLow,iHigh,outside),
+            outsideIndex(k.value.toNat,j.value.toNat,lo,hi,jLow,jHigh,outside),actual) },
+        And({ a,b,l,u,v -> exchangeMultiplicity(before,after,i,j,a,b,v,natLeTransitive(a)(lo,i.value.toNat,l,iLow),
+                natLeTransitive(Succ(i.value.toNat))(hi,b,iHigh,u),natLeTransitive(a)(lo,j.value.toNat,l,jLow),
+                natLeTransitive(Succ(j.value.toNat))(hi,b,jHigh,u),actual) },
+            { a,b,l,u,P,prior -> exchangeEvery(before,after,i,j,a,b,natLeTransitive(a)(lo,i.value.toNat,l,iLow),
+                natLeTransitive(Succ(i.value.toNat))(hi,b,iHigh,u),natLeTransitive(a)(lo,j.value.toNat,l,jLow),
+                natLeTransitive(Succ(j.value.toNat))(hi,b,jHigh,u),actual,P,prior) })))
+}
+
+private theorem leftOfRun<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,
+    run: Rearranged(n,before,after,lo,hi),k: Index<n>,outside: natLe(Succ(k.value.toNat),lo)):
+    after.getIndexed(k) == before.getIndexed(k) by proof {
+    @exact(run.left(k,Or.inl<natLe(Succ(k.value.toNat),lo),natLe(hi,k.value.toNat)>(outside)))
+}
+
+private theorem rightOfRun<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,
+    run: Rearranged(n,before,after,lo,hi),k: Index<n>,outside: natLe(hi,k.value.toNat)):
+    after.getIndexed(k) == before.getIndexed(k) by proof {
+    @exact(run.left(k,Or.inr<natLe(Succ(k.value.toNat),lo),natLe(hi,k.value.toNat)>(outside)))
+}
+
+// Two disjoint recursive calls preserve the intervening pivot and each original subrange bag.
+public theorem pivotAfterCalls<n: Size>(before: Array<Nat,n>,middle: Array<Nat,n>,after: Array<Nat,n>,
+    lo: Nat,p: Index<n>,hi: Nat,left: Rearranged(n,before,middle,lo,p.value.toNat),
+    right: Rearranged(n,middle,after,Succ(p.value.toNat),hi)): after.getIndexed(p) == before.getIndexed(p) by proof {
+    @exact(eqTrans(after.getIndexed(p),middle.getIndexed(p),before.getIndexed(p),
+        leftOfRun(middle,after,Succ(p.value.toNat),hi,right,p,natLeReflexive(Succ(p.value.toNat))),
+        rightOfRun(before,middle,lo,p.value.toNat,left,p,natLeReflexive(p.value.toNat))))
+}
+
+public theorem leftBagAfterCalls<n: Size>(before: Array<Nat,n>,middle: Array<Nat,n>,after: Array<Nat,n>,
+    lo: Nat,p: Nat,hi: Nat,left: Rearranged(n,before,middle,lo,p),
+    right: Rearranged(n,middle,after,Succ(p),hi),wanted: Nat):
+    multiplicity(after,lo,p,wanted) == multiplicity(before,lo,p,wanted) by proof {
+    @exact(eqTrans(multiplicity(after,lo,p,wanted),multiplicity(middle,lo,p,wanted),multiplicity(before,lo,p,wanted),
+        equalWindowMultiplicity(middle,after,lo,p,wanted,{ k,low,high ->
+            leftOfRun(middle,after,Succ(p),hi,right,k,natLeStep(Succ(k.value.toNat))(p,high)) }),
+        left.right.left(lo,p,natLeReflexive(lo),natLeReflexive(p),wanted)))
+}
+
+public theorem rightBagAfterCalls<n: Size>(before: Array<Nat,n>,middle: Array<Nat,n>,after: Array<Nat,n>,
+    lo: Nat,p: Nat,hi: Nat,left: Rearranged(n,before,middle,lo,p),
+    right: Rearranged(n,middle,after,Succ(p),hi),wanted: Nat):
+    multiplicity(after,Succ(p),hi,wanted) == multiplicity(before,Succ(p),hi,wanted) by proof {
+    @exact(eqTrans(multiplicity(after,Succ(p),hi,wanted),multiplicity(middle,Succ(p),hi,wanted),multiplicity(before,Succ(p),hi,wanted),
+        right.right.left(Succ(p),hi,natLeReflexive(Succ(p)),natLeReflexive(hi),wanted),
+        equalWindowMultiplicity(before,middle,Succ(p),hi,wanted,{ k,low,high ->
+            rightOfRun(before,middle,lo,p,left,k,natLeOfSucc(p)(k.value.toNat,low)) })))
+}
+
+private theorem readAfter<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,i: Index<n>,P: Nat -> Prop,
+    same: after.getIndexed(i) == before.getIndexed(i),was: P(before.getIndexed(i))): P(after.getIndexed(i)) by proof {
+    @rewrite(same) @exact(was)
+}
+
+public theorem partitionAfterLeft<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,pivot: Nat,
+    parts: PartitionOrder(n,before,lo,p,hi,pivot),run: Rearranged(n,before,after,lo,p.value.toNat)):
+    PartitionOrder(n,after,lo,p,hi,pivot) by proof {
+    @exact(And(run.right.right(lo,p.value.toNat,natLeReflexive(lo),natLeReflexive(p.value.toNat),{ x: Nat -> natLe(x,pivot) },parts.left),
+        And(eqTrans(after.getIndexed(p),before.getIndexed(p),pivot,rightOfRun(before,after,lo,p.value.toNat,run,p,natLeReflexive(p.value.toNat)),parts.right.left),
+            { k,l,u -> readAfter(before,after,k,{ x: Nat -> natLe(Succ(pivot),x) },
+                rightOfRun(before,after,lo,p.value.toNat,run,k,natLeOfSucc(p.value.toNat)(k.value.toNat,l)),parts.right.right(k,l,u)) })))
+}
+
+public theorem partitionAfterRight<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,pivot: Nat,
+    parts: PartitionOrder(n,before,lo,p,hi,pivot),run: Rearranged(n,before,after,Succ(p.value.toNat),hi)):
+    PartitionOrder(n,after,lo,p,hi,pivot) by proof {
+    @exact(And({ k,l,u -> readAfter(before,after,k,{ x: Nat -> natLe(x,pivot) },
+            leftOfRun(before,after,Succ(p.value.toNat),hi,run,k,natLeStep(Succ(k.value.toNat))(p.value.toNat,u)),parts.left(k,l,u)) },
+        And(eqTrans(after.getIndexed(p),before.getIndexed(p),pivot,
+                leftOfRun(before,after,Succ(p.value.toNat),hi,run,p,natLeReflexive(Succ(p.value.toNat))),parts.right.left),
+            run.right.right(Succ(p.value.toNat),hi,natLeReflexive(Succ(p.value.toNat)),natLeReflexive(hi),
+                { x: Nat -> natLe(Succ(pivot),x) },parts.right.right))))
+}
+
+// The caller freezes the pivot and both counting functions immediately after partition.
+public type SplitPreserved(n: Size,after: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,pivot: Nat,
+    leftBefore: Nat -> Nat,rightBefore: Nat -> Nat) =
+    And<PartitionOrder(n,after,lo,p,hi,pivot),
+        And<(wanted: Nat) -> multiplicity(after,lo,p.value.toNat,wanted) == leftBefore(wanted),
+            (wanted: Nat) -> multiplicity(after,Succ(p.value.toNat),hi,wanted) == rightBefore(wanted)>>
+
+public theorem splitPreservedAfterCalls<n: Size>(before: Array<Nat,n>,middle: Array<Nat,n>,after: Array<Nat,n>,
+    lo: Nat,p: Index<n>,hi: Nat,originalPivot: Nat,
+    parts: PartitionOrder(n,before,lo,p,hi,originalPivot),
+    left: Rearranged(n,before,middle,lo,p.value.toNat),right: Rearranged(n,middle,after,Succ(p.value.toNat),hi)):
+    SplitPreserved(n,after,lo,p,hi,before.getIndexed(p),
+        { wanted: Nat -> multiplicity(before,lo,p.value.toNat,wanted) },
+        { wanted: Nat -> multiplicity(before,Succ(p.value.toNat),hi,wanted) }) by proof {
+    @exact({
+        val kept = partitionAfterRight(middle,after,lo,p,hi,originalPivot,
+            partitionAfterLeft(before,middle,lo,p,hi,originalPivot,parts,left),right)
+        val centered = transport({ x: Nat -> PartitionOrder(n,after,lo,p,hi,x) },originalPivot,before.getIndexed(p),
+            eqSym(before.getIndexed(p),originalPivot,parts.right.left),kept)
+        And(centered,And({ wanted: Nat -> leftBagAfterCalls(before,middle,after,lo,p.value.toNat,hi,left,right,wanted) },
+            { wanted: Nat -> rightBagAfterCalls(before,middle,after,lo,p.value.toNat,hi,left,right,wanted) }))
+    })
+}
+
+private theorem sortedLeftSurvives<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,p: Nat,hi: Nat,
+    left: SortedBetween(n,before,lo,p),run: Rearranged(n,before,after,Succ(p),hi)): SortedBetween(n,after,lo,p) by proof {
+    @intro(i) @intro(j) @intro(lower) @intro(ordered) @intro(upper)
+    @rewrite(leftOfRun(before,after,Succ(p),hi,run,i,natLeTransitive(Succ(i.value.toNat))(Succ(j.value.toNat),Succ(p),ordered,
+        natLeStep(Succ(j.value.toNat))(p,upper))))
+    @rewrite(leftOfRun(before,after,Succ(p),hi,run,j,natLeStep(Succ(j.value.toNat))(p,upper)))
+    @exact(left(i,j,lower,ordered,upper))
+}
+
+// The left certificate belongs to the intermediate state. Use the right frame
+// and both actual permutation summaries before claiming final sortedness.
+public theorem joinAfterCalls<n: Size>(partitioned: Array<Nat,n>,middle: Array<Nat,n>,after: Array<Nat,n>,
+    lo: Nat,p: Index<n>,hi: Nat,pivot: Nat,parts: PartitionOrder(n,partitioned,lo,p,hi,pivot),
+    leftRun: Rearranged(n,partitioned,middle,lo,p.value.toNat),leftSorted: SortedBetween(n,middle,lo,p.value.toNat),
+    rightRun: Rearranged(n,middle,after,Succ(p.value.toNat),hi),rightSorted: SortedBetween(n,after,Succ(p.value.toNat),hi)):
+    SortedBetween(n,after,lo,hi) by proof {
+    @exact(joinSorted(after,lo,p,hi,pivot,partitionAfterRight(middle,after,lo,p,hi,pivot,
+        partitionAfterLeft(partitioned,middle,lo,p,hi,pivot,parts,leftRun),rightRun),
+        sortedLeftSurvives(middle,after,lo,p.value.toNat,hi,leftSorted,rightRun),rightSorted))
+}
+
+public theorem shortSorted<n: Size>(xs: Array<Nat,n>,lo: Nat,hi: Nat,short: natLe(hi,Succ(lo))): SortedBetween(n,xs,lo,hi) by proof {
+    @intro(i) @intro(j) @intro(lower) @intro(ordered) @intro(upper)
+    when (atLast(i.value.toNat,j.value.toNat,ordered)) {
+        case Or.inl(same) => { @rewrite(indexEqOfValue<n>(i,j)(same)) @exact(natLeReflexive(xs.getIndexed(j))) }
+        case Or.inr(strict) => @exact(falseElim<natLe(xs.getIndexed(i),xs.getIndexed(j))>(natLeSuccIrreflexive(i.value.toNat)(
+            natLeTransitive(Succ(i.value.toNat))(j.value.toNat,i.value.toNat,strict,
+                natLeTransitive(j.value.toNat)(lo,i.value.toNat,
+                    natLeTransitive(Succ(j.value.toNat))(hi,Succ(lo),upper,short),lower)))))
+    }
+}

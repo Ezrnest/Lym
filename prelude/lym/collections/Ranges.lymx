@@ -1,0 +1,6 @@
+package lym.collections
+
+import lym.core.Size
+
+public inductive class NatRange(start: Nat, end: Nat): Type
+public inductive class SizeRange(start: Size, end: Size): Type

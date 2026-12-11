@@ -1,0 +1,270 @@
+package lymc.core
+
+/**
+ * Decides positive congruences of well-typed terms using weak-head closures.
+ * A local beta or let step extends the captured environment. Neither stepping
+ * under a binder nor inspecting one operand copies its siblings. Unresolved
+ * equations (including eta and native computation) go to typed conversion.
+ */
+internal class ClosureConversion(
+    private val unfold: (LymTerm.Const) -> LymTerm?,
+    private val recursor: (LName) -> CoreRecursor?,
+    private val proofParameter: (LymTerm.Const, Int) -> Boolean,
+    private var remaining: Int,
+    private val projection: (LymTerm.Proj) -> LymTerm,
+    private val charge: () -> Unit,
+) {
+    private companion object {
+        const val MEMO_SIZE = 128
+    }
+
+    private class Environment(
+        val parent: Environment?,
+        val level: Int,
+        val value: LymTerm? = null,
+        val valueEnv: Environment? = null,
+    )
+
+    /** A captured operand and the remaining operands in call order. */
+    private class Operand(val term: LymTerm, val env: Environment?, val next: Operand?) {
+        val size: Int = 1 + (next?.size ?: 0)
+
+        fun drop(count: Int): Operand? {
+            var tail: Operand? = this
+            repeat(count) { tail = checkNotNull(tail).next }
+            return tail
+        }
+    }
+
+    /** A bound variable is identified by its absolute level. */
+    private class Head(
+        val term: LymTerm,
+        val env: Environment?,
+        val arguments: Operand?,
+        val variable: Int? = null,
+    ) {
+        val arity: Int get() = arguments?.size ?: 0
+    }
+
+    private class Equation(
+        val left: LymTerm,
+        val leftEnv: Environment?,
+        val right: LymTerm,
+        val rightEnv: Environment?,
+        val depth: Int,
+    ) {
+        fun matches(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?, depth: Int): Boolean =
+            this.left === left && this.leftEnv === leftEnv &&
+                this.right === right && this.rightEnv === rightEnv && this.depth == depth
+    }
+
+    // A closure retains its entire lexical environment. Keep only a small
+    // direct-mapped set of completed equations for diamonds in the proof DAG.
+    private var completed: Array<Equation?>? = null
+
+    private fun scopeOf(term: LymTerm, env: Environment?): Environment? =
+        if (env == null || term.maxLooseBVarIndex < 0) null else env
+
+    /** Actuals are in the ambient scope, in telescope order from outermost to innermost. */
+    fun equal(
+        left: LymTerm, right: LymTerm, arguments: List<LymTerm> = emptyList(), start: Int = 0, end: Int = 0,
+    ): Boolean {
+        var env: Environment? = null
+        for (i in start until end) {
+            if (!step()) return false
+            env = Environment(env, level = 0, value = arguments[i])
+        }
+        return compare(left, null, right, env, 0)
+    }
+
+    private fun step(): Boolean {
+        charge()
+        return remaining-- > 0
+    }
+
+    private fun expose(
+        initial: LymTerm, captured: Environment?, pending: Operand? = null,
+    ): Head? {
+        // Walking the head visits applications in reverse call order.
+        // Prepending each operand keeps its scope with it and shares the tail.
+        var term = initial
+        var scope = captured
+        var arguments = pending
+        while (step()) {
+            when (term) {
+                is LymTerm.App -> {
+                    arguments = Operand(term.argument, scopeOf(term.argument, scope), arguments)
+                    term = term.function
+                    scope = scopeOf(term, scope)
+                }
+                is LymTerm.Let -> {
+                    scope = Environment(scope, 0, term.value, scopeOf(term.value, scope))
+                    term = term.body
+                }
+                is LymTerm.Lam -> {
+                    val argument = arguments ?: return Head(term, scope, null)
+                    scope = Environment(scope, 0, argument.term, argument.env)
+                    arguments = argument.next
+                    term = term.body
+                }
+                is LymTerm.BVar -> {
+                    var env = scope
+                    var index = term.index
+                    while (env != null && index > 0) {
+                        if (!step()) return null
+                        env = env.parent
+                        index--
+                    }
+                    // Negative levels refer to the ambient context of this comparison.
+                    if (env == null) return Head(term, scope, arguments, -1 - index)
+                    val value = env.value ?: return Head(term, scope, arguments, env.level)
+                    term = value
+                    scope = env.valueEnv
+                }
+                else -> return Head(term, scope, arguments)
+            }
+        }
+        return null
+    }
+
+    private fun compare(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?, depth: Int): Boolean {
+        if (depth >= 128 || !step()) return false
+        if ((leftEnv === rightEnv || left.maxLooseBVarIndex < 0 && right.maxLooseBVarIndex < 0) &&
+            left.sameStructure(right)) return true
+        val hash = (31 * System.identityHashCode(left) + System.identityHashCode(leftEnv)) * 31 +
+            37 * System.identityHashCode(right) + System.identityHashCode(rightEnv) + depth
+        val slot = hash and (MEMO_SIZE - 1)
+        if (completed?.get(slot)?.matches(left, leftEnv, right, rightEnv, depth) == true) return true
+        var a = expose(left, leftEnv) ?: return false
+        var b = expose(right, rightEnv) ?: return false
+        while (step()) {
+            if (congruent(a, b, depth)) {
+                val equations = completed ?: arrayOfNulls<Equation>(MEMO_SIZE).also { completed = it }
+                equations[slot] = Equation(left, leftEnv, right, rightEnv, depth)
+                return true
+            }
+            // The common head can discard a differing argument. Typed conversion
+            // can decide that after inspecting its domain. Expanding it independently
+            // on both sides here would duplicate the same declaration body.
+            if (sameConstant(a, b)) return false
+            // Each reduction below is an ordinary delta or iota step. Try a
+            // common head after one side moves so aliases do not force both bodies.
+            val nextA = advance(a, depth)
+            if (nextA != null && sameConstant(nextA, b)) {
+                a = nextA
+                continue
+            }
+            val nextB = advance(b, depth)
+            if (nextA == null && nextB == null) return false
+            if (nextB != null && sameConstant(a, nextB)) b = nextB else {
+                a = nextA ?: a
+                b = nextB ?: b
+            }
+        }
+        return false
+    }
+
+    private fun sameConstant(left: Head, right: Head): Boolean {
+        val x = left.term as? LymTerm.Const ?: return false
+        val y = right.term as? LymTerm.Const ?: return false
+        return x.name == y.name && left.arity == right.arity &&
+            x.levels.size == y.levels.size && x.levels.indices.all { x.levels[it].equivalentTo(y.levels[it]) }
+    }
+
+    private fun congruent(a: Head, b: Head, depth: Int): Boolean {
+        if (a.arity != b.arity) return false
+        val x = a.term
+        val y = b.term
+        val same = when {
+            a.variable != null -> a.variable == b.variable
+            x is LymTerm.Const -> sameConstant(a, b)
+            x is LymTerm.Sort && y is LymTerm.Sort -> x.level.equivalentTo(y.level)
+            x is LymTerm.Literal && y is LymTerm.Literal -> x.value == y.value
+            x is LymTerm.Lam && y is LymTerm.Lam ->
+                compareBinder(a.env, b.env, x.domain, y.domain, x.body, y.body, depth)
+            x is LymTerm.Pi && y is LymTerm.Pi ->
+                compareBinder(a.env, b.env, x.domain, y.domain, x.codomain, y.codomain, depth)
+            x is LymTerm.Proj && y is LymTerm.Proj ->
+                x.structureName == y.structureName && x.fieldName == y.fieldName &&
+                    compare(x.target, scopeOf(x.target, a.env), y.target, scopeOf(y.target, b.env), depth + 1)
+            else -> false
+        }
+        if (!same) return false
+        var leftArgs = a.arguments
+        var rightArgs = b.arguments
+        for (i in 0 until a.arity) {
+            val first = checkNotNull(leftArgs)
+            val second = checkNotNull(rightArgs)
+            leftArgs = first.next
+            rightArgs = second.next
+            if (first.env === second.env && first.term.sameStructure(second.term)) continue
+            // Previous operands agree and both applications were checked. Only
+            // an instantiated proof parameter can discharge the comparison here.
+            if (x is LymTerm.Const && proofParameter(x, i)) continue
+            if (!compare(first.term, first.env, second.term, second.env, depth + 1)) return false
+        }
+        return true
+    }
+
+    private fun compareBinder(
+        leftEnv: Environment?, rightEnv: Environment?, domain: LymTerm, otherDomain: LymTerm,
+        body: LymTerm, otherBody: LymTerm, depth: Int,
+    ): Boolean {
+        if (!compare(domain, scopeOf(domain, leftEnv), otherDomain, scopeOf(otherDomain, rightEnv), depth + 1)) return false
+        val first = Environment(leftEnv, depth)
+        val second = if (leftEnv === rightEnv) first else Environment(rightEnv, depth)
+        return compare(body, first, otherBody, second, depth + 1)
+    }
+
+    private fun advance(head: Head, depth: Int): Head? {
+        val term = head.term
+        if (term is LymTerm.Proj) {
+            val projected = projection(term)
+            return expose(projected, scopeOf(projected, head.env), head.arguments)
+        }
+        val constant = term as? LymTerm.Const ?: return null
+        unfold(constant)?.let { return expose(it, null, head.arguments) }
+        val rule = recursor(constant.name) ?: return null
+        val operands = head.arguments ?: return null
+        if (depth >= 128 || constant.levels.size != rule.universeParameters.size ||
+            operands.size < rule.fixedArgumentCount) return null
+        val scrutinee = checkNotNull(operands.drop(rule.targetArgumentOffset))
+        var target = expose(scrutinee.term, scrutinee.env) ?: return null
+        while (step()) {
+            val constructor = target.term as? LymTerm.Const ?: return null
+            val index = rule.constructorCaseIndex(constructor.name)
+            if (index == null) {
+                target = advance(target, depth + 1) ?: return null
+                continue
+            }
+            val case = rule.constructorCases[index]
+            if (case.inductiveName != rule.inductiveName || case.recursiveFields.isNotEmpty() ||
+                target.arity != rule.parameterCount + case.fieldCount) return null
+            // The scrutinee is the last required operand. Preserve the caller's
+            // remaining operands after the constructor fields of the case.
+            val fields = target.arguments?.drop(rule.parameterCount)
+            val arguments = prepend(fields, scrutinee.next)
+            val handler = checkNotNull(operands.drop(rule.caseArgumentOffset + index))
+            return expose(handler.term, handler.env, arguments)
+        }
+        return null
+    }
+
+    private fun prepend(prefix: Operand?, tail: Operand?): Operand? {
+        if (prefix == null) return tail
+        if (tail == null) return prefix
+
+        val fields = ArrayList<Operand>(prefix.size)
+        var current: Operand? = prefix
+        while (current != null) {
+            fields += current
+            current = current.next
+        }
+        var result: Operand = tail
+        for (index in fields.indices.reversed()) {
+            val field = fields[index]
+            result = Operand(field.term, field.env, result)
+        }
+        return result
+    }
+}

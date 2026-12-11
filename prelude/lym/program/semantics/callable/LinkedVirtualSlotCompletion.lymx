@@ -1,0 +1,116 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+// The selected activation is stable under registry growth. Readiness is evidence
+// for the actual argument and entry state of each invocation.
+public type LinkedVirtualHandleCompletionAt(S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    base: LinkedRegistry<S,E,table>,receiver: Nat,
+    handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) =
+    (arg: A) -> (before: EntryState.{h}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+    (prepared: Ready(arg,before)) ->
+    CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        B(arg),Computation.invoke.{h}<S,E,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>(
+            handle,Pair.{1,h + 1}<Nat,A>(receiver,arg)),before,Post(arg,before,prepared))
+
+public type LinkedVirtualSlotCompletionAt(S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    base: LinkedRegistry<S,E,table>,receiver: Nat,key: String,at: EntryState.{h}<S,E,table>) =
+    Exists<Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+        { handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }> ->
+            And<VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+                at.heap,receiver,key,handle>, LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,handle>> }>
+
+public theorem linkedVirtualSlotCompletionIntro<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    base: LinkedRegistry<S,E,table>>(
+    receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,
+    handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+    declared: VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+        at.heap,receiver,key,handle>,completion: LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,handle>):
+    LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,key,at> by proof {
+    @exact(Exists(handle,And(declared,completion)))
+}
+
+public theorem withLinkedVirtualSlotCompletion<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    base: LinkedRegistry<S,E,table>>(
+    receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,P: Prop,
+    receipt: LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,key,at>,
+    use: (handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) ->
+        VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+            at.heap,receiver,key,handle> -> LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,handle> -> P): P by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,completion))
+    @exact(use(handle,declared,completion))
+}
+
+public theorem linkedVirtualSlotInvocationCompletionAt<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    base: LinkedRegistry<S,E,table>>(
+    receiver: Nat,key: String,arg: A,before: EntryState.{h}<S,E,table>,
+    grew: LinkedCompletionGrowth<S,E,table,base,before>,
+    receipt: LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,key,before>,prepared: Ready(arg,before)):
+    CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        B(arg),invokeVirtualSlot.{h}<S,E,A,B>(receiver,key,arg),before,Post(arg,before,prepared)) by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,completion))
+    @exact(linkedKnownVirtualInvokeCompletion.{h}<S,E,A,B,table>(receiver,key,arg,before,handle,declared,Post(arg,before,prepared),
+        completion(arg,before,grew,prepared)))
+}
+
+public theorem linkedVirtualSlotCompletionAfter<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    base: LinkedRegistry<S,E,table>>(
+    receiver: Nat,key: String,before: EntryState.{h}<S,E,table>,after: EntryState.{h}<S,E,table>,
+    directory: KeepsDescriptions(S,before.heap,after.heap),
+    receipt: LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,key,before>):
+    LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,key,after> by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,completion))
+    @exact({
+        val Packet = Pair.{1,h + 1}<Nat,A>
+        val Returns = { request: Packet -> B(request.second) }
+        val H = Fn.{0,h,h}<S,Packet,Returns>
+        val retained = retainedVirtualSlotReply.{h}<S,H,before.heap,after.heap>(receiver,key,handle,directory,declared)
+        linkedVirtualSlotCompletionIntro<S,E,A,B,table,Ready,Post,base>(receiver,key,after,handle,retained,completion)
+    })
+}
+
+public theorem linkedVirtualHandleCompletionAfterGrowth<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    oldBase: LinkedRegistry<S,E,table>>(
+    newBase: LinkedRegistry<S,E,table>,receiver: Nat,
+    handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),oldBase,newBase>,
+    completion: LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,oldBase,receiver,handle>):
+    LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,newBase,receiver,handle> by proof {
+    @intro(arg) @intro(before) @intro(more) @intro(prepared)
+    @exact(completion(arg,before,concatenateGrowth(growth,more),prepared))
+}
+
+public theorem linkedVirtualSlotCompletionAfterGrowth<S: Type,E: Type,A: Type h,B: A -> Type h,
+    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    oldBase: LinkedRegistry<S,E,table>>(
+    newBase: LinkedRegistry<S,E,table>,receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),oldBase,newBase>,
+    receipt: LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,oldBase,receiver,key,at>):
+    LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,newBase,receiver,key,at> by proof {
+    @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,completion))
+    @exact(linkedVirtualSlotCompletionIntro<S,E,A,B,table,Ready,Post,newBase>(receiver,key,at,handle,declared,
+        linkedVirtualHandleCompletionAfterGrowth<S,E,A,B,table,Ready,Post,oldBase>(newBase,receiver,handle,growth,completion)))
+}

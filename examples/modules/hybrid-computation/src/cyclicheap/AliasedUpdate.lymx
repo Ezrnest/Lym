@@ -1,0 +1,132 @@
+package cyclicheap
+
+import lym.core.*
+import lym.logic.And
+import lym.program.heap.Store
+import lym.program.computation.CodeSpec
+import lym.program.computation.Signature
+import lym.program.places.*
+import lym.program.semantics.*
+
+public type State = Heap.{0}<Unit>
+public type Action = Program<Unit,Unit,Packet>
+public ghost fun spec(_: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Unit,{ _ -> Signature.{0}(Unit,{ _ -> Unit }) })
+private ghost fun registry(): Registry<Unit,Unit,spec> #transparent = Registry<Unit,Unit,spec>([])
+private fun code(_: Unit,_: Unit,_: Unit): Program<Unit,Unit,Unit> #transparent = Program.done<Unit,Unit,Unit>(unit)
+public ghost fun machine(): Machine<Unit,Unit,spec,Unit,State> #transparent = heapMachine<Unit,Unit,spec,Unit>(registry(),code)
+private theorem unique(): atomicUnique(machine()) by proof { @exact(heapAtomicUnique<Unit,Unit,spec,Unit>(registry(),code)) }
+
+private ghost fun alloc(peer: Peer,payload: Packet): HeapOp<Unit,Ref<Unit,Node>> #transparent =
+    HeapOp.allocate<Unit,Node>(AllocationOrigin.nominal(nodeLayout()),ObjectValue<nodeLayout()>(Pair(peer,payload)))
+private ghost fun writePeer(target: Ref<Unit,Node>,peer: Peer): HeapOp<Unit,Unit> #transparent =
+    HeapOp.writeField<Unit,Peer>(target.id,peerKey(),peer)
+private ghost fun readPeer(target: Ref<Unit,Node>): HeapOp<Unit,Peer> #transparent =
+    HeapOp.readField<Unit,Peer>(target.id,peerKey())
+private ghost fun writePacket(target: Ref<Unit,Node>,value: Packet): HeapOp<Unit,Unit> #transparent =
+    HeapOp.writeField<Unit,Packet>(target.id,packetKey(),value)
+
+private ghost fun readPacket(root: Ref<Unit,Node>): Action #transparent =
+    Program.perform<Unit,Unit,Packet,Packet>(HeapOp.readField<Unit,Packet>(root.id,packetKey()),{ p -> Program.done<Unit,Unit,Packet>(p) })
+
+// The write uses the handle loaded from the second node. Read-back uses the
+// separately retained result of the first allocation.
+private ghost fun change(root: Ref<Unit,Node>,value: Packet,peer: Peer): Action #transparent = when (peer) {
+    case Option.none => Program.raise<Unit,Unit,Packet>(unit)
+    case Option.some(link) => Program.perform<Unit,Unit,Unit,Packet>(writePacket(nodeRef(link),value),
+        { _ -> readPacket(root) })
+}
+private ghost fun close(root: Ref<Unit,Node>,value: Packet,other: Ref<Unit,Node>): Action #transparent =
+    Program.perform<Unit,Unit,Unit,Packet>(writePeer(root,Option.some<NodeRef>(NodeRef(other.id))),{ _ ->
+        Program.perform<Unit,Unit,Peer,Packet>(readPeer(other),change(root,value)) })
+private ghost fun allocatePeer(b: Packet,value: Packet,root: Ref<Unit,Node>): Action #transparent =
+    Program.perform<Unit,Unit,Ref<Unit,Node>,Packet>(alloc(Option.some<NodeRef>(NodeRef(root.id)),b),close(root,value))
+public ghost fun throughPeer(a: Packet,b: Packet,value: Packet): Action #transparent =
+    Program.perform<Unit,Unit,Ref<Unit,Node>,Packet>(alloc(Option.none<NodeRef>,a),allocatePeer(b,value))
+
+public type Control = Cursor<Unit,Unit,State,Packet>
+public type ValidAt(c: Control) = HeapValid<cursorState(c)>
+public type CheckedRun(p: Action,s: State,value: Packet,end: State) =
+    And<Returns<Unit,Unit,spec,Unit,State,machine(),Packet,p,s,value,end>,
+        AtEveryPrefix<Unit,Unit,spec,Unit,State,machine(),Packet,start(p,s),ValidAt>>
+
+private theorem finish(value: Packet,s: State,good: HeapValid<s>):
+    CheckedRun<Program.done<Unit,Unit,Packet>(value),s,value,s> by proof {
+    @exact({
+        val run = Runs.done<Unit,Unit,spec,Unit,State,machine(),Packet>(value,s)
+        val exit = Exit.ok<Unit,Packet>(value)
+        val terminal = atFinalPrefix<Unit,Unit,spec,Unit,State,machine(),Packet,ValidAt,exit,s>(unique(),good)
+        val edge = Step.done(m = machine(),A = Packet,value = value,stack = Stack.empty<Unit,Unit,Packet>,state = s)
+        And(run,beforeCheckedStep(m = machine(),P = ValidAt,unique = unique(),edge = edge,now = good,later = terminal))
+    })
+}
+
+private theorem request<T: Type>(op: HeapOp<Unit,T>,next: T -> Action,before: State,reply: T,after: State,value: Packet,end: State,
+    good: HeapValid<before>,step: HeapStep<Unit,T,op,before,reply,after>,rest: CheckedRun<next(reply),after,value,end>):
+    CheckedRun<Program.perform<Unit,Unit,T,Packet>(op,next),before,value,end> by proof {
+    @exact({
+        val run = Runs.perform<Unit,Unit,spec,Unit,State,machine(),T,Packet>(op,next,before,reply,after,
+            Exit.ok<Unit,Packet>(value),end,step,rest.left)
+        val edge = Step.perform<Unit,Unit,spec,Unit,State,machine(),Packet,T,Packet>(op,next,Stack.empty<Unit,Unit,Packet>,
+            before,reply,after,step)
+        And(run,beforeCheckedStep(m = machine(),P = ValidAt,unique = unique(),edge = edge,now = good,later = rest.right))
+    })
+}
+
+public theorem aliasRun(a: Packet,b: Packet,value: Packet): CheckedRun<throughPeer(a,b,value),empty(),value,cycleHeap(value,b)> by proof {
+    @exact({
+        val root = nodeRef(left())
+        val other = nodeRef(right())
+        val one = addNode(empty(),Option.none<NodeRef>,a)
+        val two = allocated(a,b)
+        val cycle = cycleHeap(a,b)
+        val end = cycleHeap(value,b)
+        val endValid = updatedValid(a,b,value,end,packetWritten(a,b,value))
+        val read = request<Packet>(HeapOp.readField<Unit,Packet>(root.id,packetKey()),
+            { v -> Program.done<Unit,Unit,Packet>(v) },end,value,end,value,end,endValid,
+            HeapStep.readField<Unit,Packet>(end,root.id,packetKey(),locatePacket<end,root.id>(
+                leftAt(a,b),eqRefl(AllocationOrigin.nominal(nodeLayout())))),finish(value,end,endValid))
+        val write = request<Unit>(writePacket(root,value),{ _ -> readPacket(root) },
+            cycle,unit,end,value,end,cycleValid(a,b),packetWritten(a,b,value),read)
+        val load = request<Peer>(readPeer(other),change(root,value),cycle,Option.some<NodeRef>(left()),cycle,value,end,cycleValid(a,b),
+            HeapStep.readField<Unit,Peer>(cycle,other.id,peerKey(),locatePeer<cycle,other.id>(rightAt(a,b),eqRefl(AllocationOrigin.nominal(nodeLayout())))),write)
+        val link = request<Unit>(writePeer(root,Option.some<NodeRef>(right())),
+            { _ -> Program.perform<Unit,Unit,Peer,Packet>(readPeer(other),change(root,value)) },
+            two,unit,cycle,value,end,allocatedValid(a,b),closeCycle(a,b),load)
+        val firstValid = NodeStoreValid.snoc<one.world,List.nil<Type>,Store.empty<Type,{ T: Type -> T }>>(
+            NodeStoreValid.nil<one.world>,ObjectValue<nodeLayout()>(Pair(Option.none<NodeRef>,a)),True.intro)
+        val secondAlloc = request<Ref<Unit,Node>>(alloc(Option.some<NodeRef>(left()),b),close(root,value),one,other,two,value,end,
+            firstValid,HeapStep.allocate<Unit,Node>(one,AllocationOrigin.nominal(nodeLayout()),ObjectValue<nodeLayout()>(Pair(Option.some<NodeRef>(left()),b))),link)
+        request<Ref<Unit,Node>>(alloc(Option.none<NodeRef>,a),allocatePeer(b,value),empty(),root,one,value,end,
+            NodeStoreValid.nil<empty().world>,HeapStep.allocate<Unit,Node>(empty(),AllocationOrigin.nominal(nodeLayout()),
+                ObjectValue<nodeLayout()>(Pair(Option.none<NodeRef>,a))),secondAlloc)
+    })
+}
+
+public theorem aliasProgress(a: Packet,b: Packet,value: Packet,at: Control,
+    reached: Reaches<Unit,Unit,spec,Unit,State,machine(),Packet,start(throughPeer(a,b,value),empty()),at>):
+    And<Progress<Unit,Unit,spec,Unit,State,machine(),Packet,at>,ValidAt<at>> by proof {
+    @exact({
+        val checked = aliasRun(a,b,value)
+        val safe = completedPrefixFacts(m = machine(),post = { _,_ -> True },unique = unique(),run = checked.left,holds = True.intro)
+        And(safe(at,reached).left,checked.right(at,reached))
+    })
+}
+
+public theorem aliasStepPreserves(a: Packet,b: Packet,value: Packet,before: Control,after: Control,
+    reached: Reaches<Unit,Unit,spec,Unit,State,machine(),Packet,start(throughPeer(a,b,value),empty()),before>,
+    edge: Step<Unit,Unit,spec,Unit,State,machine(),Packet,before,after>): ValidAt<after> by proof {
+    @exact(aliasProgress(a,b,value,after,joinPrefixes(reached,singleStep(edge))).right)
+}
+
+// Both directions refer to the identical exit, packet and heap.
+public theorem aliasCompletion(a: Packet,b: Packet,value: Packet):
+    And<Reaches<Unit,Unit,spec,Unit,State,machine(),Packet,start(throughPeer(a,b,value),empty()),
+            finalCursor<Unit,Unit,State,Packet>(Exit.ok<Unit,Packet>(value),cycleHeap(value,b))>,
+        Returns<Unit,Unit,spec,Unit,State,machine(),Packet,throughPeer(a,b,value),empty(),value,cycleHeap(value,b)>> by proof {
+    @exact({
+        val prefix = completedPrefix(aliasRun(a,b,value).left)
+        val run = prefixCompletion<Unit,Unit,spec,Unit,State,machine(),Packet,throughPeer(a,b,value),empty(),
+            Exit.ok<Unit,Packet>(value),cycleHeap(value,b)>(prefix)
+        And(prefix,run)
+    })
+}

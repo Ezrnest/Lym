@@ -1,0 +1,43 @@
+package lowersample
+
+import hybridexample.Word
+import hybridexample.copies
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+private fun initialSlot(): (fun(k: Nat): Word<k> #nothrow) #nothrow = { k: Nat -> copies(k,0) }
+
+private fun markedGenerator(g: Generator, seed: Nat): (fun(n: Nat): Word<n> #nothrow) #nothrow = { n: Nat ->
+    g.count = Succ(g.count)
+    when (n) {
+        case Zero => Word.empty
+        case Succ(k) => {
+            ghost val modelTail: Word<k> = copies(k,seed)
+            check { Word.cons<k>(seed,modelTail) == copies(Succ(k),seed) }
+            val tail = g.slot(k)
+            Word.cons<k>(seed, tail)
+        }
+    }
+}
+
+public inductive class Crossing(afterSaved: Pair<Nat,Nat>, afterReplacement: Pair<Nat,Nat>,
+    word: Word<2>, counts: Pair<Nat,Nat>, spares: Pair<Nat,Nat>)
+
+public fun replaceGenerator(): Crossing #nothrow {
+    val left = Generator(0,initialSlot(),17)
+    val right = Generator(10,initialSlot(),31)
+    left.slot = markedGenerator(left,11)
+    val saved = left.slot
+    left.slot = markedGenerator(right,29)
+    right.slot = saved
+
+    val oldResult: Word<0> = saved(0)
+    val afterSaved = Pair<Nat,Nat>(left.count,right.count)
+    val newResult: Word<1> = left.slot(1)
+    val afterReplacement = Pair<Nat,Nat>(left.count,right.count)
+    val crossed: Word<2> = right.slot(2)
+    val counts = Pair<Nat,Nat>(left.count,right.count)
+    val spares = Pair<Nat,Nat>(left.spare,right.spare)
+    return Crossing(afterSaved,afterReplacement,crossed,counts,spares)
+}

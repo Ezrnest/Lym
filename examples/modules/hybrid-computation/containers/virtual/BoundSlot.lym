@@ -1,0 +1,71 @@
+package virtualcontainer
+import lym.core.*
+
+universe u
+
+public inductive class Stored<A: Type u,x: A>(value: A, same: value == x): Type u
+
+public open class Slot<A: Type u>(var current: A) {
+    public open fun store(next: A): Stored<A,next> #terminating #nothrow #reads {this} #modifies {this}
+        #ensures {result.value == next} by proof { @exact(result.same) } {
+        this.current = next
+        return Stored.{u}<A,next>(next,eqRefl(next))
+    }
+}
+public class Marked(initial: Nat, var uses: Nat): Slot<Nat>(initial) {
+    public override fun store(next: Nat): Stored<Nat,next> #terminating #nothrow #reads {this.uses} #modifies {this.uses,this.current}
+        #ensures {result.value == next} by proof { @exact(result.same) } {
+        this.uses = Nat.Succ(this.uses)
+        this.current = next
+        return Stored<Nat,next>(next,eqRefl(next))
+    }
+}
+public fun <A: Type u,x: A> readBack(stored: Stored<A,x>): A #total
+    #ensures { result == x } {
+    check { stored.value == x } by proof { @exact(stored.same) }
+    return stored.value
+}
+
+public fun run(seed: Nat, next: Nat): List<Nat> #nothrow {
+    val first = Marked(seed,2)
+    val idle = Marked(11,7)
+    val active: Slot<Nat> = first
+    val alias: Slot<Nat> = first
+    val saved: fun(n: Nat): Stored<Nat,n> #nothrow = active.store
+    val observed = saved(next)
+    return [readBack(observed),first.uses,alias.current,idle.current,idle.uses]
+}
+
+public open class Gate<A: Type u>(val accepted: A,var latest: A) {
+    public open fun submit(next: A): Stored<A,next> #terminating #nothrow
+        #requires static { next == this.accepted }
+        #reads {this} #modifies {this}
+        #ensures {result.value == next} by proof { @exact(result.same) } {
+        this.latest = next
+        return Stored.{u}<A,next>(next,eqRefl(next))
+    }
+}
+public class Journal(initial: Nat,var updates: Nat): Gate<Nat>(initial,initial) {
+    public override fun submit(next: Nat): Stored<Nat,next> #terminating #nothrow
+        #requires static { next == next }
+        #reads {this.updates} #modifies {this.updates,this.latest}
+        #ensures {result.value == next} by proof { @exact(result.same) } {
+        this.updates = Nat.Succ(this.updates)
+        this.latest = next
+        return Stored<Nat,next>(next,eqRefl(next))
+    }
+}
+
+public fun admitted(view: Gate<Nat>): Stored<Nat,view.accepted> #nothrow #reads {view} #modifies {view}
+    #ensures { result.value == view.accepted } by proof { @exact(result.same) } {
+    val accepted = view.accepted
+    val got = view.submit(accepted)
+    return got
+}
+
+public fun guardedRun(seed: Nat): Pair<Nat,Nat> #nothrow {
+    val journal = Journal(seed,Nat.Zero)
+    val view: Gate<Nat> = journal
+    val got = admitted(view)
+    return (got.value,journal.updates)
+}

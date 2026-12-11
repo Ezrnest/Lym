@@ -1,0 +1,25 @@
+package containerclient
+import lym.core.*
+
+import containerlib.Box
+
+public fun <A: Type> admit(box: Box<A>, expected: A): A #total
+    #requires static (coherent: box.value == expected) = expected
+
+public fun <A: Type> publish(box: Box<A>, interim: A, expected: A): A #nothrow #terminating
+    #reads {} #modifies {box.value} #ensures {box.value == expected} {
+    box.value = interim
+    box.value = expected
+    return admit<A>(box,expected)
+}
+
+public fun <A: Type> retarget(root: Box<Box<A>>, old: Box<A>, replacement: Box<A>): Box<A> #nothrow #reads {} #modifies {root.value} {
+    root.value = old
+    admit<Box<A>>(root,old)
+    root.value = replacement
+    return admit<Box<A>>(root,replacement)
+}
+
+// Object identity is meaningful across generic views. The value retains its own type.
+public fun <A: Type,B: Type> keep(left: Box<A>,right: Box<B>,x: A): A #total
+    #requires static (alias: sameRef(left,right) == true) = x

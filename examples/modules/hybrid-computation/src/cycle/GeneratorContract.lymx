@@ -1,0 +1,47 @@
+package cycle
+
+import lym.program.semantics.*
+import hybridexample.Word
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.math.nat.plus
+
+// A Type-valued result tied to the run. Both the word and the final heap can
+// be projected in logic without eliminating a propositional existence proof.
+public ghost fun checkedGeneration(n: Nat,count: Nat,spare: Nat):
+    Completed<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,generate(n),heap(count,spare,callback(1))> #transparent =
+    Completed<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,generate(n),heap(count,spare,callback(1))>(
+        Exit.ok<Nat,Word<n>>(descending(n)),heap(Nat.Succ(plus(count,n)),spare,callback(1)),generated(n,spare)(count))
+
+public ghost fun generatedPost(n: Nat,count: Nat,spare: Nat,outcome: Exit<Nat,Word<n>>,after: Heap.{0}<Unit>): Prop #transparent =
+    And<outcome == Exit.ok<Nat,Word<n>>(descending(n)),after == heap(Nat.Succ(plus(count,n)),spare,callback(1))>
+
+public theorem generatorWp(n: Nat,count: Nat,spare: Nat):
+    Wp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,generate(n),heap(count,spare,callback(1)),
+        { c: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> spareReads(cursorState(c),spare) },
+        { exit: Exit<Nat,Word<n>>, s: Heap.{0}<Unit> -> generatedPost(n,count,spare,exit,s) }> by proof {
+    @have(holds,generatedPost(n,count,spare,checkedGeneration(n,count,spare).outcome,checkedGeneration(n,count,spare).after)) {
+        @have(word,checkedGeneration(n,count,spare).outcome == Exit.ok<Nat,Word<n>>(descending(n))) { @exact(refl) }
+        @have(state,checkedGeneration(n,count,spare).after == heap(Nat.Succ(plus(count,n)),spare,callback(1))) { @exact(refl) }
+        @exact(And(word,state))
+    }
+    @have(frame,(c: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>>) -> Reaches<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,start(generate(n),heap(count,spare,callback(1))),c> -> spareReads(cursorState(c),spare)) {
+        @intro(c) @intro(reached) @destruct(reached,Exists(len,path))
+        @exact(prefixKeepsSpare(n,count,spare,len,c,path))
+    }
+    @exact(witnessedWp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,generate(n),heap(count,spare,callback(1)),
+        { c: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> spareReads(cursorState(c),spare) },
+        { exit: Exit<Nat,Word<n>>,s: Heap.{0}<Unit> -> generatedPost(n,count,spare,exit,s) }>(
+        heapAtomicUnique<Unit,Bool,definition,Nat>(table(),worker),checkedGeneration(n,count,spare),holds,frame))
+}
+
+// The same public signature can dispatch to a nondecreasing worker. Its actual
+// steps refute every total contract, even one with a trivial postcondition.
+public theorem repeatedWpImpossible(n: Nat,count: Nat,spare: Nat,permit: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> Prop,
+    post: Exit<Nat,Word<n>> -> Heap.{0}<Unit> -> Prop,
+    claimed: Wp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,generate(n),heap(count,spare,callback(1)),permit,post>):
+    False by proof {
+    @destruct(claimed,And(partial,terminates))
+    @exact(noRepeatedTermination(n,count,spare,terminates))
+}

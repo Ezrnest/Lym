@@ -1,0 +1,56 @@
+package scanlog
+
+import lym.core.*
+import lym.collections.*
+import lym.collections.array.*
+import lym.program.loop.*
+import lym.math.nat.order.*
+
+public inductive class ReadsSnapshot<n: Size,xs: Array<Nat,n>,left: Nat,samples: List<Nat>>: Prop {
+    case start: ReadsSnapshot<n,xs,n.toNat,List.nil<Nat>>
+    case read<k: Nat,prior: List<Nat>>(valid: Lt<k,n.toNat>,x: Nat,
+        same: x == xs.getIndexed(Index<n>(Size(k),valid)),
+        seen: ReadsSnapshot<n,xs,Nat.Succ(k),prior>): ReadsSnapshot<n,xs,k,List.cons<Nat>(x,prior)>
+}
+
+public inductive class Visited(count: Nat, ghost samples: List<Nat>): Type
+
+public fun walk(n: Size, xs: MutableArray<Nat,n>): Nat #terminating #nothrow {
+    ghost val before = xs.snapshot()
+    var remaining = n.toNat
+    var visited = Visited(0,[])
+    check { ReadsSnapshot<n,before,remaining,visited.samples> } by proof { @exact(ReadsSnapshot.start<n,before>) }
+    check { natLe(remaining,n.toNat) } by proof { @exact(natLeReflexive(remaining)) }
+    while (true)
+        #invariant { xs.snapshot() == before }
+        #invariant { natLe(remaining,n.toNat) }
+        #invariant { ReadsSnapshot<n,before,remaining,visited.samples> }
+        #decreases { remaining } {
+        when (remaining) {
+            case Zero => { break }
+            case Succ(k) => {
+                check(valid) { Lt<k,n.toNat> } by proof { @assumption() }
+                val i: Index<n> = Index<n>(Size(k),valid)
+                val x = xs.getIndexed(i)
+                check(observed) { x == before.getIndexed(i) } by proof { @assumption() }
+                check(seen) { ReadsSnapshot<n,before,Nat.Succ(k),visited.samples> } by proof { @assumption() }
+                ghost val oldItems = visited.samples
+                visited = Visited(Nat.Succ(visited.count),List.cons<Nat>(x,oldItems))
+                check { ReadsSnapshot<n,before,k,visited.samples> } by proof {
+                    @exact(ReadsSnapshot.read<n,before,k,oldItems>(valid,x,observed,seen))
+                }
+                check { natLe(k,n.toNat) } by proof { @exact(natLeOfSucc(k,n.toNat,valid)) }
+                remaining = k
+                continue
+            }
+        }
+    }
+    return visited.count
+}
+
+public fun run(): Nat #nothrow {
+    val xs = makeMutableArray<Nat>(2,4)
+    val middle: Index<2> = Index(1,True.intro)
+    xs.setIndexed(middle,7)
+    return walk(2,xs)
+}

@@ -1,0 +1,24 @@
+package refclient
+import lym.core.*
+import refslot.Adjust
+import refslot.Counter
+import refslot.set
+import refslot.update
+import refslot.UpdateFailure
+
+public fun relay(view: Adjust,n: Nat): Nat #nothrow #reads {} #modifies {view} = set(view,n)
+
+public fun main(): List<Nat> #nothrow {
+    val first = Counter(11)
+    val second = Counter(19)
+    val a: Adjust = first
+    val b: Adjust = second
+    val result = relay(b,31)
+    val saved: fun(n: Nat): Nat #nothrow = a.put
+    val called = saved(23)
+    return [result,called,first.count,second.count]
+}
+
+public fun guarded(cell: Counter,other: Counter,n: Nat,fail: Bool,issue: UpdateFailure): Nat
+    #throws Exception #reads {} #modifies {cell.count} =
+    try { update(cell,n,fail,issue) } catch { case caught: Exception => { throw caught } }

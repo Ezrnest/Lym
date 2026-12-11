@@ -1,0 +1,131 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.collections.listSize
+import lym.logic.*
+import lym.math.nat.order.natLeSuccIrreflexive
+import lym.program.computation.*
+import lym.program.heap.storeLocationNumberInBounds
+import lym.program.identity.*
+import lym.program.linking.*
+import lym.program.places.*
+
+universe h,w
+
+public type PartIfPresent(S: Type,W: Type h,Q: Type h,r: Ref<S,W>,field: Projection<W,Q>,saved: Q,heap: Heap.{h}<S>) =
+    (pos: RefAt<S,W,heap.world,r>) -> readPart<S,W,Q,heap,r>(field,pos) == saved
+
+public theorem beforeFreshField<S: Type,W: Type h,Q: Type h,field: Projection<W,Q>,saved: Q,heap: Heap.{h}<S>>():
+    PartIfPresent<S,W,Q,newestRef<S,W>(heap.world),field,saved,heap> by proof {
+    @intro(pos)
+    @exact(falseElimProp(readPart<S,W,Q,heap,newestRef<S,W>(heap.world)>(field,pos) == saved,
+        natLeSuccIrreflexive(listSize(heap.world.entries),storeLocationNumberInBounds<Type h,heap.world.entries,listSize(heap.world.entries),W>(pos.location))))
+}
+
+private type FreshFieldContinuation(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    W: Type h,Q: Type h,field: Projection<W,Q>,saved: Q,before: EntryState.{h}<S,E,entry.table>,
+    v: A,end: EntryState.{h}<S,E,entry.table>) =
+    ExitPrefixFrame<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,entryMachine<S,E>(entry.table),
+        A,entryProgram(entry,before),before,Exit.ok<E,A>(v),end,{ state: EntryState.{h}<S,E,entry.table> ->
+            PartIfPresent<S,W,Q,newestRef<S,W>(before.heap.world),field,saved,state.heap> }>
+
+// The witnesses require the returned heap to contain this actual fresh reference at the specified value.
+public type FreshFieldFrameAt(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
+    W: Type h,Q: Type h,field: Projection<W,Q>,saved: Q,before: EntryState.{h}<S,E,entry.table>) =
+    Exists<A,{ v: A -> Exists<EntryState.{h}<S,E,entry.table>,{ end: EntryState.{h}<S,E,entry.table> ->
+        And<EntryReturned<S,E,A,entry,before,v,end>,And<partHolds(newestRef<S,W>(before.heap.world),field,saved,end.heap),
+        ExitPrefixFrame<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,entryMachine<S,E>(entry.table),
+            A,entryProgram(entry,before),before,Exit.ok<E,A>(v),end,{ state: EntryState.{h}<S,E,entry.table> ->
+                PartIfPresent<S,W,Q,newestRef<S,W>(before.heap.world),field,saved,state.heap> }>>> }> }>
+
+public type FreshFieldFrame(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,W: Type h,Q: Type h,field: Projection<W,Q>,savedAt: EntryState.{h}<S,E,entry.table> -> Q) =
+    (before: EntryState.{h}<S,E,entry.table>) -> FreshFieldFrameAt<S,E,A,entry,W,Q,field,savedAt(before),before>
+
+// A prefix frame records a genuine normal return on this entry and initial state.
+public theorem freshFrameCompletion<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,W: Type h,Q: Type h,
+    field: Projection<W,Q>,savedAt: EntryState.{h}<S,E,entry.table> -> Q>(
+    frame: FreshFieldFrame<S,E,A,entry,W,Q,field,savedAt>): EntryCompletionFromAnyState(S,E,A,entry) by proof {
+    @intro(before)
+    @have(witness,FreshFieldFrameAt<S,E,A,entry,W,Q,field,savedAt(before),before>) { @exact(frame(before)) }
+    @destruct(witness,Exists(v,found)) @destruct(found,Exists(end,facts))
+    @exact(observedEntryCompletion<S,E,A,entry,before,Exit.ok<E,A>(v),end>(facts.left))
+}
+
+private theorem assembleFreshFieldFrame<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,W: Type h,Q: Type h,
+    field: Projection<W,Q>,saved: Q,before: EntryState.{h}<S,E,entry.table>,v: A,end: EntryState.{h}<S,E,entry.table>>(
+    returned: EntryReturned<S,E,A,entry,before,v,end>,present: partHolds(newestRef<S,W>(before.heap.world),field,saved,end.heap),
+    framed: FreshFieldContinuation<S,E,A,entry,W,Q,field,saved,before,v,end>):
+    FreshFieldFrameAt<S,E,A,entry,W,Q,field,saved,before> by proof {
+    @exact(Exists(v,Exists(end,And(returned,And(present,framed)))))
+}
+
+public theorem checkedFreshFieldFrameAt<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,W: Type h,Q: Type h,
+    field: Projection<W,Q>,saved: Q,before: EntryState.{h}<S,E,entry.table>,v: A,end: EntryState.{h}<S,E,entry.table>>(
+    returned: EntryReturned<S,E,A,entry,before,v,end>,present: partHolds(newestRef<S,W>(before.heap.world),field,saved,end.heap),
+    observed: EntryEvery<S,E,A,entry,{ c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> ->
+        PartIfPresent<S,W,Q,newestRef<S,W>(before.heap.world),field,saved,cursorState(c).heap> },entryCursor(entry,before)>):
+    FreshFieldFrameAt<S,E,A,entry,W,Q,field,saved,before> by proof {
+    @have(framed,FreshFieldContinuation<S,E,A,entry,W,Q,field,saved,before,v,end>) {
+        @exact({
+            val K = CodeKey<S,E,entry.table>
+            val spec = tableShape<S,E>(entry.table)
+            val St = EntryState.{h}<S,E,entry.table>
+            val image = tableEntry<S,E>(entry.table)
+            val sites = tableSite<S,E>(entry.table)
+            val allowed = entryRegistration.{h}<S,E,entry.table>
+            val m = entryMachine<S,E>(entry.table)
+            val unique = liveAtomicUnique<S,K,spec,E>(sites,linkedBodies<S,E,K>(image),allowed)
+            val H = { state: St -> PartIfPresent<S,W,Q,newestRef<S,W>(before.heap.world),field,saved,state.heap> }
+            framedCompletedRun<S,K,spec,E,St,m,A,entryProgram(entry,before),before,Exit.ok<E,A>(v),end,H>(
+                unique,returned,observed)
+        })
+    }
+    @exact(assembleFreshFieldFrame<S,E,A,entry,W,Q,field,saved,before,v,end>(returned,present,framed))
+}
+
+public theorem weakenPresentPrefixes<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,W: Type h,Q: Type h,r: Ref<S,W>,field: Projection<W,Q>,saved: Q,heapOf: St -> Heap.{h}<S>,c: Cursor<S,E,St,A>>(
+    known: AtEveryPrefix<S,K,spec,E,St,m,A,c,{ at: Cursor<S,E,St,A> -> partHolds(r,field,saved,heapOf(cursorState(at))) }>):
+    AtEveryPrefix<S,K,spec,E,St,m,A,c,{ at: Cursor<S,E,St,A> -> PartIfPresent<S,W,Q,r,field,saved,heapOf(cursorState(at))> }> by proof {
+    @intro(at) @intro(reached) @intro(pos)
+    @exact(partHoldsRead<S,W,Q,r,field,saved,heapOf(cursorState(at))>(known(at,reached),pos))
+}
+
+private theorem mapCompletedFreshField<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,W: Type h,Q: Type h,field: Projection<W,Q>,saved: Q,
+    before: EntryState.{h}<S,E,table>,v: X,mid: EntryState.{h}<S,E,table>,result: A>(
+    returned: EntryReturned<S,E,X,linkEntry<S,E,X>(table,first),before,v,mid>,
+    kept: partHolds(newestRef<S,W>(before.heap.world),field,saved,mid.heap),
+    framed: FreshFieldContinuation<S,E,X,linkEntry<S,E,X>(table,first),W,Q,field,saved,before,v,mid>,
+    pure: next(v) == Computation.done<S,E,A>(result)):
+    FreshFieldFrameAt<S,E,A,linkEntry<S,E,A>(table,Computation.bind<S,E,X,A>(first,next)),W,Q,field,saved,before> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val sites = tableSite<S,E>(table)
+        val image = tableEntry<S,E>(table)
+        val allowed = entryRegistration.{h}<S,E,table>
+        val m = linkedMachine<S,E,K>(image,sites,allowed)
+        val unique = liveAtomicUnique<S,K,spec,E>(sites,linkedBodies<S,E,K>(image),allowed)
+        val r = newestRef<S,W>(before.heap.world)
+        val H = { state: EntryState.{h}<S,E,table> -> PartIfPresent<S,W,Q,r,field,saved,state.heap> }
+        val atFirst = beforeFreshField<S,W,Q,field,saved,before.heap>()
+        val atReturn = { pos: RefAt<S,W,mid.heap.world,r> -> partHoldsRead<S,W,Q,r,field,saved,mid.heap>(kept,pos) }
+        val mapped = mapReturnedPrefixFrame<S,K,spec,E,EntryState.{h}<S,E,table>,m,X,A,H,first,next,before,v,mid,result>(
+            unique,atFirst,atReturn,returned,framed,pure)
+        assembleFreshFieldFrame<S,E,A,linkEntry<S,E,A>(table,Computation.bind<S,E,X,A>(first,next)),W,Q,field,saved,
+            before,result,mid>(mapped.left,kept,mapped.right)
+    })
+}
+
+public theorem mapFreshFieldFrame<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,first: Computation<S,E,X>,
+    next: X -> Computation<S,E,A>,project: X -> A,W: Type h,Q: Type h,field: Projection<W,Q>,savedAt: EntryState.{h}<S,E,table> -> Q>(
+    called: FreshFieldFrame<S,E,X,linkEntry<S,E,X>(table,first),W,Q,field,savedAt>,
+    pure: (v: X) -> next(v) == Computation.done<S,E,A>(project(v))):
+    FreshFieldFrame<S,E,A,linkEntry<S,E,A>(table,Computation.bind<S,E,X,A>(first,next)),W,Q,field,savedAt> by proof {
+    @intro(before)
+    @destruct(called(before),Exists(v,completed))
+    @destruct(completed,Exists(mid,known))
+    @exact(mapCompletedFreshField<S,E,X,A,table,first,next,W,Q,field,savedAt(before),before,v,mid,project(v)>(
+        known.left,known.right.left,known.right.right,pure(v)))
+}

@@ -1,0 +1,152 @@
+package lym.math.nat.order
+
+import lym.core.True
+import lym.core.congrArg
+import lym.math.nat.minus
+import lym.math.nat.natMinusSelf
+import lym.math.nat.plus
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public theorem natMinusLe(left: Nat): (right: Nat) -> natLe(minus(left, right), left) by proof {
+    @induct(left) {
+        case Zero => {
+            @intro(right) when (right) {
+                case Zero => @exact(True.intro)
+                case Succ(previous) => @exact(True.intro)
+            }
+        }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => @exact(natLeReflexive(Succ(previousLeft)))
+                case Succ(previousRight) => @exact(natLeStep(minus(previousLeft, previousRight), previousLeft, ih(previousRight)))
+            }
+        }
+    }
+}
+
+public theorem natMinusOfLe(left: Nat):
+    (right: Nat) -> natLe(left, right) -> minus(left, right) == Zero by proof {
+    @induct(left) {
+        case Zero => { @intro(right) when (right) { case Zero => { @intro(bounded) @exact(refl) }; case Succ(previousRight) => { @intro(bounded) @exact(refl) } } }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => { @intro(bounded) @exact(ih(previousRight, bounded)) }
+            }
+        }
+    }
+}
+
+public theorem natAddMinusCancelLeft(start: Nat):
+    (end: Nat) -> natLe(start, end) -> plus(start, minus(end, start)) == end by proof {
+    @induct(start) {
+        case Zero => { @intro(end) @intro(bounded) @exact(refl) }
+        case Succ(previousStart) with ih => {
+            @intro(end) when (end) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousEnd) => {
+                    @intro(bounded)
+                    @exact(congrArg({ value: Nat -> Succ(value) }, plus(previousStart, minus(previousEnd, previousStart)), previousEnd, ih(previousEnd, bounded)))
+                }
+            }
+        }
+    }
+}
+
+public theorem natLeOfPositiveMinus(start: Nat):
+    (end: Nat) -> (index: Nat) -> natLe(Succ(index), minus(end, start)) -> natLe(start, end) by proof {
+    @induct(start) {
+        case Zero => { @intro(end) @intro(index) @intro(nonempty) @exact(True.intro) }
+        case Succ(previousStart) with ih => {
+            @intro(end) when (end) {
+                case Zero => { @intro(index) @intro(impossible) when (impossible) {} }
+                case Succ(previousEnd) => { @intro(index) @intro(nonempty) @exact(ih(previousEnd, index, nonempty)) }
+            }
+        }
+    }
+}
+
+public theorem natMinusMono(count: Nat):
+    (left: Nat) -> (right: Nat) -> natLe(left, right) -> natLe(minus(left, count), minus(right, count)) by proof {
+    @induct(count) {
+        case Zero => { @intro(left) @intro(right) @intro(bound) @exact(bound) }
+        case Succ(previous) with ih => {
+            @intro(left) when (left) {
+                case Zero => { @intro(right) @intro(bound) @exact(True.intro) }
+                case Succ(previousLeft) => {
+                    @intro(right) when (right) {
+                        case Zero => { @intro(impossible) when (impossible) {} }
+                        case Succ(previousRight) => { @intro(bound) @exact(ih(previousLeft, previousRight, bound)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public theorem natSuccMinusOfLe(right: Nat):
+    (left: Nat) -> natLe(right, left) -> minus(Succ(left), right) == Succ(minus(left, right)) by proof {
+    @induct(right) {
+        case Zero => { @intro(left) @intro(bound) @exact(refl) }
+        case Succ(previousRight) with ih => {
+            @intro(left) when (left) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousLeft) => { @intro(bound) @exact(ih(previousLeft, bound)) }
+            }
+        }
+    }
+}
+
+public theorem natMinusComplement(left: Nat): (right: Nat) -> natLe(right, left) -> minus(left, minus(left, right)) == right by proof {
+    @induct(left) {
+        case Zero => {
+            @intro(right) when (right) {
+                case Zero => { @intro(bound) @exact(refl) }
+                case Succ(previous) => { @intro(impossible) when (impossible) {} }
+            }
+        }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(bound) @exact(natMinusSelf(Succ(previousLeft))) }
+                case Succ(previousRight) => {
+                    @intro(bound)
+                    @rewrite(natSuccMinusOfLe(minus(previousLeft, previousRight), previousLeft,
+                        natMinusLe(previousLeft, previousRight)))
+                    @rewrite(ih(previousRight, bound))
+                    @exact(refl)
+                }
+            }
+        }
+    }
+}
+
+public theorem natMinusAntitone(left: Nat):
+    (smaller: Nat) -> (larger: Nat) -> natLe(smaller, larger) -> natLe(minus(left, larger), minus(left, smaller)) by proof {
+    @induct(left) {
+        case Zero => {
+            @intro(smaller) @intro(larger)
+            when (larger) {
+                case Zero => { @intro(bound) @exact(True.intro) }
+                case Succ(previous) => { @intro(bound) @exact(True.intro) }
+            }
+        }
+        case Succ(previousLeft) with ih => {
+            @intro(smaller) @intro(larger)
+            when (smaller) {
+                case Zero => { @intro(bound) @exact(natMinusLe(Succ(previousLeft), larger)) }
+                case Succ(previousSmaller) => when (larger) {
+                    case Zero => { @intro(impossible) when (impossible) {} }
+                    case Succ(previousLarger) => { @intro(bound) @exact(ih(previousSmaller, previousLarger, bound)) }
+                }
+            }
+        }
+    }
+}
+
+public theorem natAddMinusPrefix(prefix: Nat): (suffix: Nat) -> minus(plus(prefix, suffix), prefix) == suffix by proof {
+    @induct(prefix) {
+        case Zero => { @intro(suffix) @exact(refl) }
+        case Succ(previous) with ih => @exact(ih)
+    }
+}

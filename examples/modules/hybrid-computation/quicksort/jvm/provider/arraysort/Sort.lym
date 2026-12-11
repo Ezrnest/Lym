@@ -1,0 +1,64 @@
+package arraysort
+
+import lym.collections.array.*
+import lym.core.*
+import lym.logic.Decidable
+import lym.math.nat.order.natLeBool
+
+private inductive class Buffer(ghost size: Size, values: MutableArray<Nat,size>): Type
+
+private fun <n: Size> exchange(values: MutableArray<Nat,n>, source: Index<n>, value: Nat, target: Size): Unit #nothrow {
+    if (sizeEqual(source.value,target)) { return unit }
+    return when (mutableArrayBoundsDecision(values,target)) {
+        case Decidable.isTrue(valid) => {
+            val destination = Index<n>(target,valid)
+            val second = values.getIndexed(destination)
+            values.setIndexed(source,second)
+            values.setIndexed(destination,value)
+        }
+        case Decidable.isFalse(_) => unit
+    }
+}
+
+private fun partition(buffer: Buffer, low: Size, last: Size): Size #nothrow {
+    val values = buffer.values
+    return when (mutableArrayBoundsDecision(values,last)) {
+        case Decidable.isTrue(lastValid) => {
+            val lastSlot = Index<buffer.size>(last,lastValid)
+            val pivot = values.getIndexed(lastSlot)
+            var next: Size = low
+            var scan: Size = low
+            while (sizeLess(scan,last)) {
+                next = when (mutableArrayBoundsDecision(values,scan)) {
+                    case Decidable.isTrue(valid) => {
+                        val slot = Index<buffer.size>(scan,valid)
+                        val item = values.getIndexed(slot)
+                        if (natLeBool(item,pivot)) {
+                            exchange(values,slot,item,next)
+                            sizeAdd(next,1)
+                        } else next
+                    }
+                    case Decidable.isFalse(_) => next
+                }
+                scan = sizeAdd(scan,1)
+            }
+            exchange(values,lastSlot,pivot,next)
+            next
+        }
+        case Decidable.isFalse(_) => low
+    }
+}
+
+private fun sort(buffer: Buffer, low: Size, high: Size): Unit #nothrow {
+    if (sizeLessEqual(sizeSubtract(high,low),1)) { return unit }
+    val pivot = partition(buffer,low,sizeSubtract(high,1))
+    sort(buffer,low,pivot)
+    sort(buffer,sizeAdd(pivot,1),high)
+}
+
+// Sort a half-open window in place. A window outside the array is left unchanged.
+public fun <n: Size> sortWindow(values: MutableArray<Nat,n>, low: Size, high: Size): Unit #nothrow {
+    if (sizeLessEqual(high,values.size)) {
+        sort(Buffer(n,values),low,high)
+    }
+}

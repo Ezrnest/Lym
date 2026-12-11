@@ -1,0 +1,449 @@
+package lymc.elab
+
+import lymc.core.CoreContext
+import lymc.core.LName
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.bound
+import lymc.core.instantiateArguments
+import lymc.core.normalize
+import lymc.core.outerBinders
+import lymc.core.prop
+import lymc.core.usesOuterBinder
+import lymc.core.weaken
+import lymc.frontend.ast.CheckStmt
+import lymc.frontend.ast.Expr
+import lymc.frontend.ast.ProofBlock
+import lymc.frontend.ast.ProofStmt
+import lymc.frontend.ast.ValStmt
+import lymc.signature.RuntimeDecisionArgument
+import lymc.signature.RuntimeRequirementArgument
+import lymc.sir.EffectEntryObservation
+import lymc.sir.IndexedObjectOperand
+import lymc.sir.IndexedOperation
+import lymc.sir.NominalArraySlotOperand
+import lymc.sir.NominalFieldOperand
+import lymc.sir.SirHeapObservation
+import lymc.sir.SirHeapPhase
+import lymc.sir.SirHeapPost
+import lymc.sir.SirHeapPredicate
+import lymc.sir.SirHeapProjection
+import lymc.sir.SirHeapReceiver
+import lymc.sir.SirPostExit
+import lymc.sir.SirProofHeapInput
+import lymc.sir.SirProofHeapObservation
+import lymc.sir.SirValue
+
+internal class LogicalHeapObservationScope(
+    private val phase: SirHeapPhase,
+    private val observation: (HeapObservationSyntax, LogicScope, LymTerm?, SirHeapPhase) -> LymTerm?,
+) {
+    fun resolve(expression: HeapObservationSyntax, scope: LogicScope, expected: LymTerm?): LymTerm? =
+        observation(expression, scope, expected, phase)
+
+    fun at(phase: SirHeapPhase) = LogicalHeapObservationScope(phase, observation)
+}
+
+internal fun elaborateHeapPost(
+    expression: Expr,
+    source: LogicScope,
+    parameters: IntRange,
+    terms: LogicTerms,
+    kernel: LymKernel,
+    checkedField: (LogicScope, LymTerm, String) -> NominalFieldOperand?,
+    indexedObject: (CoreContext, LymTerm) -> IndexedObjectOperand?,
+    indexedSlot: (CoreContext, LymTerm) -> NominalArraySlotOperand?,
+    declaration: LName,
+    declaredOperation: IndexedOperation?,
+    pending: Set<LName>,
+    exit: SirPostExit,
+): SirHeapPost {
+    val plan = planDeclarationHeapObservations(listOf(expression), source, parameters, terms, kernel, checkedField,
+        SirHeapPhase.EXIT, exitBinding = source.bindings.lastIndex, observeResult = exit == SirPostExit.RETURNED,
+        indexedObject = indexedObject, indexedSlot = indexedSlot, declaration = declaration,
+        declaredOperation = declaredOperation, pending = pending)
+    val proposition = terms.proposition(expression, plan.scope)
+    kernel.checkTerm(plan.scope.context, proposition, prop())
+    val closed = plan.close(proposition)
+    return SirHeapPost(closed.observations, closed.proposition, exit)
+}
+
+/** Prepare the authored scope plus the observation binders before elaborating a contract proposition. */
+internal fun planDeclarationHeapObservations(
+    expressions: List<Expr>,
+    source: LogicScope,
+    parameters: IntRange,
+    terms: LogicTerms,
+    kernel: LymKernel,
+    checkedField: (LogicScope, LymTerm, String) -> NominalFieldOperand?,
+    livePhase: SirHeapPhase,
+    exitBinding: Int? = null,
+    observeResult: Boolean = false,
+    indexedObject: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
+    indexedSlot: (CoreContext, LymTerm) -> NominalArraySlotOperand? = { _, _ -> null },
+    declaration: LName? = null,
+    declaredOperation: IndexedOperation? = null,
+    pending: Set<LName> = emptySet(),
+): PlannedDeclarationHeapObservations {
+    if (expressions.isEmpty()) return PlannedDeclarationHeapObservations(source, source, emptyList())
+    fun receiver(receiver: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): SirHeapReceiver? {
+        val entry = if (exitBinding != null && "old" !in shadowed) receiver.oldArgument(terms, scope) else null
+        val name = (entry ?: receiver).name() ?: return null
+        if (name.resolution != null || name.value in shadowed) return null
+        val position = scope.local(name.value)?.let(scope::localPosition) ?: return null
+        return when {
+            position in parameters -> SirHeapReceiver.Parameter(position - parameters.first)
+            observeResult && position == exitBinding && entry == null -> SirHeapReceiver.Result
+            else -> null
+        }
+    }
+
+    fun position(receiver: SirHeapReceiver): Int = when (receiver) {
+        is SirHeapReceiver.Parameter -> parameters.first + receiver.index
+        SirHeapReceiver.Result -> checkNotNull(exitBinding)
+    }
+
+    fun receiverType(reference: LymTerm, scope: LogicScope): LymTerm =
+        kernel.whnf(scope.context, kernel.infer(scope.context, reference))
+
+    val potentials = LinkedHashMap<Pair<SirHeapReceiver, String>, NominalFieldOperand>()
+    val arrays = LinkedHashMap<SirHeapReceiver, IndexedObjectOperand>()
+    // Reserve the telescope before elaborating the proposition, then retain only the observations it uses.
+    fun collect(candidate: HeapObservationSyntax, shadowed: Set<String>) {
+        val member = candidate.member()
+        if (member != null) {
+            val receiver = receiver(member.receiver, source, shadowed) ?: return
+            val key = receiver to member.name
+            if (key !in potentials) {
+                val reference = source.valueAt(position(receiver))
+                checkedField(source, reference, member.name)?.let { potentials[key] = it }
+            }
+        } else {
+            val call = candidate.indexedHeapRead() ?: return
+            val receiver = receiver(call.member.receiver, source, shadowed) ?: return
+            if (receiver !in arrays) {
+                val reference = source.valueAt(position(receiver))
+                indexedObject(source.context, receiverType(reference, source))?.let { arrays[receiver] = it }
+            }
+        }
+    }
+    expressions.forEach { it.visitHeapObservationSyntax(visit = ::collect) }
+    val slots = LinkedHashMap<SirHeapObservation, Int>()
+    val phases = if (exitBinding == null) listOf(livePhase) else SirHeapPhase.entries
+    fun observe(receiver: SirHeapReceiver, projection: SirHeapProjection, type: LymTerm, initial: LogicScope): LogicScope =
+        phases.filter { receiver != SirHeapReceiver.Result || it == SirHeapPhase.EXIT }.fold(initial) { scope, phase ->
+            val observation = SirHeapObservation(phase, receiver, projection)
+            if (slots.putIfAbsent(observation, scope.bindings.size) == null) {
+                scope.extend(null, type.weaken(scope.bindings.size - source.bindings.size), isGhost = true)
+            } else scope
+        }
+
+    var scope = source
+    for ((key, field) in potentials) {
+        scope = observe(key.first, SirHeapProjection.Field(field.field), field.type, scope)
+    }
+    for ((receiver, array) in arrays) {
+        scope = observe(receiver, SirHeapProjection.IndexedContents, array.arrayType, scope)
+    }
+    val observations = LogicalHeapObservationScope(livePhase) { ast, at, expected, phase ->
+        fun value(receiver: SirHeapReceiver, projection: SirHeapProjection): LymTerm? =
+            slots[SirHeapObservation(phase, receiver, projection)]?.let(at::valueAt)
+
+        if (exitBinding != null) {
+            ast.oldArgument(terms, at, recordLookup = true)?.let { old ->
+                val entry = at.hideBindings(listOf(exitBinding))
+                    .copy(heapObservation = checkNotNull(at.heapObservation).at(SirHeapPhase.ENTRY))
+                return@LogicalHeapObservationScope old.elaborate(terms, entry, expected)
+            }
+        }
+        ast.member()?.let { member ->
+            return@LogicalHeapObservationScope receiver(member.receiver, at)?.let { receiver ->
+                potentials[receiver to member.name]?.let { value(receiver, SirHeapProjection.Field(it.field)) }
+            }
+        }
+        val call = ast.indexedHeapRead() ?: return@LogicalHeapObservationScope null
+        val receiver = receiver(call.member.receiver, at)?.takeIf { it in arrays } ?: return@LogicalHeapObservationScope null
+        val type = receiverType(at.valueAt(position(receiver)), at)
+        val self = declaredOperation?.takeIf { declaration == IndexedObjectOperand.preludeName.child(call.member.name) }
+        val operation = self ?: terms.nominalEffectMember(call.member.name, call.member.span, type, at.context, pending)?.indexedOperation
+        if (operation != call.operation) return@LogicalHeapObservationScope null
+        val contents = value(receiver, SirHeapProjection.IndexedContents) ?: return@LogicalHeapObservationScope null
+        call.index?.let { index ->
+            val slot = checkNotNull(indexedSlot(at.context, type))
+            val offset = index.elaborate(terms, at, slot.indexType)
+            LymTerm.App(LymTerm.App(slot.readBacking, contents), offset)
+        } ?: contents
+    }
+    return PlannedDeclarationHeapObservations(source, scope.copy(heapObservation = observations), slots.keys.toList())
+}
+
+/** Observation binders follow the source bindings in this order. */
+internal class PlannedDeclarationHeapObservations(
+    private val source: LogicScope, val scope: LogicScope, val observations: List<SirHeapObservation>,
+) {
+    private val sourceDepth = source.bindings.size
+    data class Closed(val observations: List<SirHeapObservation>, val proposition: LymTerm)
+    data class EntryRequirements(val observations: List<EffectEntryObservation>, val requirements: BoundCallRequirements)
+
+    fun close(proposition: LymTerm): Closed {
+        val (kept, actual) = compactHeapObservations(sourceDepth, observations, listOf(proposition))
+        return Closed(kept, proposition.instantiateArguments(actual))
+    }
+
+    /** Retain the logical values referenced by a checked premise or its signed runtime decision. */
+    fun closeEntryRequirements(elaborated: BoundCallRequirements, kernel: LymKernel): EntryRequirements {
+        if (observations.isEmpty()) return EntryRequirements(emptyList(), elaborated)
+        check(observations.all { it.phase == SirHeapPhase.ENTRY })
+        val used = BooleanArray(observations.size)
+        fun retain(term: LymTerm, depth: Int) {
+            for (binder in term.outerBinders()) {
+                val observation = depth - 1 - binder - sourceDepth
+                if (observation in observations.indices) used[observation] = true
+            }
+        }
+        for (clause in elaborated.clauses) {
+            retain(clause.proposition, clause.precedingBinders)
+            val runtime = clause.declaration.runtime ?: continue
+            for (argument in runtime.decisionStaticArguments) retain(argument, clause.precedingBinders)
+            for (operand in runtime.decisionArguments.filterIsInstance<RuntimeDecisionArgument.Observation>()) {
+                used[operand.position] = true
+            }
+        }
+        for (index in observations.indices.reversed()) {
+            if (used[index]) retain(scope.bindings[sourceDepth + index].type, sourceDepth + index)
+        }
+
+        val positions = IntArray(observations.size) { -1 }
+        val retainedBefore = IntArray(observations.size + 1)
+        for (index in observations.indices) {
+            if (used[index]) positions[index] = retainedBefore[index]
+            retainedBefore[index + 1] = retainedBefore[index] + if (used[index]) 1 else 0
+        }
+        fun compact(term: LymTerm, observed: Int, proofs: Int): LymTerm {
+            val retained = retainedBefore[observed]
+            if (retained == observed) return term
+            return term.instantiateArguments(object : AbstractList<LymTerm>() {
+                override val size = sourceDepth + observed + proofs
+                override fun get(index: Int): LymTerm = when (index) {
+                    in 0 until sourceDepth -> bound(sourceDepth + retained + proofs - 1 - index)
+                    in sourceDepth until sourceDepth + observed -> {
+                        val position = positions[index - sourceDepth]
+                        check(position >= 0) { "a removed heap observation is still referenced" }
+                        bound(retained + proofs - 1 - position)
+                    }
+                    else -> bound(size - 1 - index)
+                }
+            })
+        }
+
+        var closed = source
+        val entry = observations.mapIndexedNotNull { index, observation ->
+            if (!used[index]) return@mapIndexedNotNull null
+            val type = compact(scope.bindings[sourceDepth + index].type, index, proofs = 0)
+            val sort = kernel.whnf(closed.context, kernel.infer(closed.context, type)) as LymTerm.Sort
+            closed = closed.extend(null, type, isGhost = true)
+            val receiver = observation.receiver as SirHeapReceiver.Parameter
+            EffectEntryObservation(receiver.index, observation.projection, type, sort.level.normalize())
+        }
+        val originalFirstProof = sourceDepth + observations.size
+        val removedCount = observations.size - entry.size
+        fun sourceSlot(position: Int): Int = if (position >= originalFirstProof) position - removedCount else position
+        val clauses = elaborated.clauses.mapIndexed { index, clause ->
+            val proposition = compact(clause.proposition, observations.size, index)
+            val runtime = clause.declaration.runtime?.let { decision ->
+                decision.copy(
+                    decisionArguments = decision.decisionArguments.map { operand ->
+                        when (operand) {
+                            is RuntimeDecisionArgument.Parameter -> operand.copy(position = sourceSlot(operand.position))
+                            is RuntimeDecisionArgument.Observation -> operand.copy(position = positions[operand.position])
+                            is RuntimeDecisionArgument.Literal -> operand
+                        }
+                    },
+                    failure = decision.failure.copy(arguments = decision.failure.arguments.map { operand ->
+                        if (operand is RuntimeRequirementArgument.Parameter) operand.copy(position = sourceSlot(operand.position))
+                        else operand
+                    }),
+                    decisionStaticArguments = decision.decisionStaticArguments.map { compact(it, observations.size, index) },
+                )
+            }
+            val requirement = clause.copy(declaration = clause.declaration.copy(runtime = runtime), proposition = proposition,
+                precedingBinders = closed.bindings.size)
+            closed = closed.extend(requirement.declaration.name, proposition).withFact(bound(0))
+            requirement
+        }
+        return EntryRequirements(entry, BoundCallRequirements(closed, clauses))
+    }
+}
+
+internal class EffectHeapProofElaborator(
+    private val terms: LogicTerms,
+    private val kernel: LymKernel,
+    private val checkedField: (LogicScope, LymTerm, String) -> NominalFieldOperand?,
+    private val indexedObject: (CoreContext, LymTerm) -> IndexedObjectOperand?,
+    private val indexedSlot: (CoreContext, LymTerm) -> NominalArraySlotOperand?,
+    private val pending: Set<LName>,
+) {
+    private data class Projection(
+        val observation: SirProofHeapObservation, val type: LymTerm, val receiver: String, val index: HeapObservationSyntax? = null,
+    )
+
+    private fun projection(expression: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): Projection? {
+        val call = expression.indexedHeapRead()
+        val member = call?.member ?: expression.member() ?: return null
+        val receiver = member.receiver.name()?.takeIf { it.resolution == null && it.value !in shadowed }?.value ?: return null
+        val actual = scope.local(receiver) ?: return null
+        val slot = SirValue.Local(scope.localPosition(actual) ?: return null)
+        if (call == null) {
+            val field = checkedField(scope, actual, member.name) ?: return null
+            return Projection(SirProofHeapObservation(slot, SirHeapProjection.Field(field.field)), field.type, receiver)
+        }
+        val type = kernel.whnf(scope.context, kernel.infer(scope.context, actual))
+        val array = indexedObject(scope.context, type) ?: return null
+        if (terms.nominalEffectMember(member.name, member.span, type, scope.context, pending)?.indexedOperation != call.operation) return null
+        return Projection(SirProofHeapObservation(slot, SirHeapProjection.IndexedContents), array.arrayType, receiver, call.index)
+    }
+
+    fun plan(expressions: List<Expr>, source: LogicScope): PlannedHeapProof = plan(source) { visit ->
+        expressions.forEach { it.visitHeapObservationSyntax(visit = visit) }
+    }
+
+    fun planBinding(statement: ValStmt, source: LogicScope): PlannedHeapProof = plan(source) { visit ->
+        statement.type?.visitHeapObservationSyntax(emptySet(), visit)
+        statement.value.visitHeapObservationSyntax(visit = visit)
+    }
+
+    private fun plan(
+        source: LogicScope, premises: MutableMap<String, LogicScope.ScopedHeapFact>? = null,
+        scan: ((HeapObservationSyntax, Set<String>) -> Unit) -> Unit,
+    ): PlannedHeapProof {
+        val observed = LinkedHashMap<SirProofHeapInput, LymTerm>()
+        val direct = java.util.IdentityHashMap<Any, Projection>()
+        scan { candidate, shadowed ->
+            val name = candidate.bindingName()?.takeUnless { it in shadowed }
+            if (name != null && premises != null) source.heapFact(name)?.let { premises.putIfAbsent(name, it) }
+            val frozen = name?.let(source::heapValue)
+            if (frozen != null) {
+                for ((input, type) in frozen.types) {
+                    observed.putIfAbsent(input, type.weaken(source.bindings.size - frozen.depth))
+                }
+            } else {
+                val projection = projection(candidate, source, shadowed) ?: return@scan
+                direct[candidate.source] = projection
+                observed.putIfAbsent(SirProofHeapInput.Reached(projection.observation), projection.type)
+            }
+        }
+        val types = LinkedHashMap<SirProofHeapInput, LymTerm>()
+        for (premise in premises?.values.orEmpty()) {
+            for ((input, type) in premise.types) types.putIfAbsent(input, type.weaken(source.bindings.size - premise.depth))
+        }
+        observed.forEach(types::putIfAbsent)
+        val inputs = types.keys.toList()
+        val slots = inputs.withIndex().associate { it.value to source.bindings.size + it.index }
+        val boundScope = types.values.fold(source) { current, type ->
+            current.extend(null, type.weaken(current.bindings.size - source.bindings.size), isGhost = true)
+        }
+        val observations = LogicalHeapObservationScope(SirHeapPhase.EXIT) { ast, at, _, _ ->
+            val frozen = ast.name()?.let { at.heapValue(it.value) }
+            if (frozen != null) {
+                val lexical = List(frozen.depth) { bound(at.bindings.lastIndex - it) }
+                val observed = frozen.types.keys.map { at.valueAt(slots[it] ?: return@LogicalHeapObservationScope null) }
+                return@LogicalHeapObservationScope frozen.value.instantiateArguments(lexical + observed)
+            }
+            val planned = direct[ast.source] ?: return@LogicalHeapObservationScope null
+            val resolved = at.local(planned.receiver)?.let(at::localPosition)
+            if (resolved != planned.observation.receiver.index) return@LogicalHeapObservationScope null
+            val contents = at.valueAt(slots.getValue(SirProofHeapInput.Reached(planned.observation)))
+            planned.index?.let { index ->
+                val receiverType = kernel.infer(at.context, at.valueAt(planned.observation.receiver.index))
+                val slot = checkNotNull(indexedSlot(at.context, receiverType))
+                LymTerm.App(LymTerm.App(slot.readBacking, contents), index.elaborate(terms, at, slot.indexType))
+            } ?: contents
+        }
+        return PlannedHeapProof(source.bindings.size, boundScope.copy(heapObservation = observations), types)
+    }
+
+    fun planAssertion(statement: CheckStmt, source: LogicScope): Pair<PlannedHeapProof, Map<String, LogicScope.ScopedHeapFact>> {
+        val premises = LinkedHashMap<String, LogicScope.ScopedHeapFact>()
+        val planned = plan(source, premises) { visit ->
+            statement.proposition.visitHeapObservationSyntax(visit = visit)
+            statement.proof?.visitHeapObservationSyntax(emptySet(), visit)
+        }
+        return planned to premises
+    }
+}
+
+internal class PlannedHeapProof(
+    private val lexicalDepth: Int, val scope: LogicScope, private val types: Map<SirProofHeapInput, LymTerm>,
+) {
+    private val inputs = types.keys.toList()
+    val hasHeap get() = inputs.isNotEmpty()
+    fun usesHeap(term: LymTerm): Boolean = inputs.indices.any { term.usesOuterBinder(it) }
+
+    internal data class Closed(val predicate: SirHeapPredicate, val proof: LymTerm?, val premises: List<LymTerm>)
+
+    fun domain(premise: LogicScope.ScopedHeapFact): LymTerm {
+        val lexical = List(premise.depth) { bound(scope.bindings.lastIndex - it) }
+        val observations = premise.predicate.inputs.map { input ->
+            scope.valueAt(lexicalDepth + inputs.indexOf(input).also { check(it >= 0) })
+        }
+        return premise.predicate.proposition.instantiateArguments(lexical + observations)
+    }
+
+    fun captureTypes(predicate: SirHeapPredicate): Map<SirProofHeapInput, LymTerm> =
+        predicate.inputs.associateWith(types::getValue)
+
+    internal data class ClosedValue(val term: LymTerm, val type: LymTerm, val observations: Map<SirProofHeapInput, LymTerm>)
+
+    fun closeValue(value: LymTerm, type: LymTerm): ClosedValue {
+        if (inputs.isEmpty()) return ClosedValue(value, type, emptyMap())
+        // Retain observations used only by the checked type as well as those used by the value.
+        val typed = if (usesHeap(type)) LymTerm.Let(type, value, bound(0)) else value
+        val (kept, actual) = compactHeapObservations(lexicalDepth, inputs, listOf(typed))
+        return ClosedValue(typed.instantiateArguments(actual), type.instantiateArguments(actual), kept.associateWith(types::getValue))
+    }
+
+    fun close(proposition: LymTerm, proof: LymTerm? = null, premises: List<LymTerm> = emptyList()): Closed {
+        if (inputs.isEmpty()) return Closed(SirHeapPredicate(emptyList(), proposition), proof, premises)
+        val (kept, actual) = compactHeapObservations(lexicalDepth, inputs, listOfNotNull(proposition, proof) + premises)
+        return Closed(SirHeapPredicate(kept, proposition.instantiateArguments(actual)),
+            proof?.instantiateArguments(actual), premises.map { it.instantiateArguments(actual) })
+    }
+}
+
+private fun <T> compactHeapObservations(sourceDepth: Int, inputs: List<T>, terms: List<LymTerm>): Pair<List<T>, List<LymTerm>> {
+    val indices = inputs.indices.filter { position -> terms.any { it.usesOuterBinder(inputs.lastIndex - position) } }
+    val positions = indices.withIndex().associate { it.value to indices.lastIndex - it.index }
+    val authored = (sourceDepth - 1 downTo 0).map { bound(it + indices.size) }
+    val actual = authored + inputs.indices.map { bound(positions[it] ?: 0) }
+    return indices.map(inputs::get) to actual
+}
+
+private fun ProofBlock.visitHeapObservationSyntax(shadowed: Set<String>, visit: (HeapObservationSyntax, Set<String>) -> Unit) {
+    for (statement in statements) {
+        val branches = when (statement) {
+            is ProofStmt.Action -> {
+                statement.call.visitHeapObservationSyntax(shadowed, visit)
+                statement.caseBlock.orEmpty()
+            }
+            is ProofStmt.When -> {
+                statement.subject.visitHeapObservationSyntax(shadowed, visit)
+                statement.branches
+            }
+            is ProofStmt.Unsupported -> emptyList()
+        }
+        for (branch in branches) {
+            val locals = shadowed + branch.pattern.heapBindingNames() + branch.inductionHypotheses
+            branch.proof.visitHeapObservationSyntax(locals, visit)
+        }
+    }
+}
+
+private data class IndexedHeapRead(val member: HeapObservationSyntax.Member, val index: HeapObservationSyntax?) {
+    val operation: IndexedOperation get() = if (index == null) IndexedOperation.SNAPSHOT else IndexedOperation.READ
+}
+
+private fun HeapObservationSyntax.indexedHeapRead(): IndexedHeapRead? {
+    val call = call() ?: return null
+    val member = call.target.member() ?: return null
+    return IndexedHeapRead(member, call.argument)
+}

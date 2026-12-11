@@ -1,0 +1,29 @@
+package machine
+
+import bytecode.*
+import lym.core.Nat.Succ
+
+public fun <input: Layout, output: Layout> step(operation: Instruction<input, output>): Stack<input> -> Stack<output> #total #transparent =
+    when (operation) motive (before, after, _) { Stack<before> -> Stack<after> } {
+        case Instruction.pushNumber(rest, value) =>
+            { stack: Stack<rest> -> Stack.push<Tag.number, rest>(value, stack) }
+        case Instruction.pushFlag(rest, value) =>
+            { stack: Stack<rest> -> Stack.push<Tag.flag, rest>(value, stack) }
+        case Instruction.dropFlag(rest) =>
+            { stack: Stack<Layout.cell(Tag.flag, rest)> -> when (stack) {
+                case Stack.push(tag, layout, value, tail) => tail
+            } }
+        case Instruction.increment(rest) =>
+            { stack: Stack<Layout.cell(Tag.number, rest)> -> when (stack) {
+                case Stack.push(tag, layout, value, tail) => Stack.push<Tag.number, rest>(Succ(value), tail)
+            } }
+        case Instruction.pushSigned(rest, value) =>
+            { stack: Stack<rest> -> Stack.push<Tag.signed, rest>(value, stack) }
+    }
+
+public fun <input: Layout, output: Layout> execute(program: Sequence<input, output>): Stack<input> -> Stack<output> #total #transparent =
+    when (program) {
+        case Sequence.done(layout) => { stack: Stack<layout> -> stack }
+        case Sequence.then(before, middle, after, first, rest) =>
+            { stack: Stack<before> -> execute<middle, after>(rest)(step<before, middle>(first)(stack)) }
+    }

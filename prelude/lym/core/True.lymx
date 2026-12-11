@@ -1,0 +1,5 @@
+package lym.core
+
+public inductive class True : Prop {
+    case intro : True
+}

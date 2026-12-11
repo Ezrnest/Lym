@@ -1,0 +1,204 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.falseElimProp
+import lym.program.computation.*
+import lym.program.identity.Fn
+
+universe h,w
+
+// Inverting a bind reveals the actual intermediate value, state and both subruns.
+// An exception from the first computation does not execute the continuation.
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>
+    bindCases(m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
+    when (p) {
+        case Computation.bind(X,A,first,next) => { ex: Exit<E,A>,t: St -> (R: Prop) ->
+            ((v: X) -> (u: St) -> Returns<S,K,spec,E,St,m,X,first,s,v,u> ->
+                Runs<S,K,spec,E,St,m,A,next(v),u,ex,t> -> R) ->
+            ((e: E) -> Throws<S,K,spec,E,St,m,X,first,s,e,t> -> ex == Exit.failed<E,A>(e) -> R) -> R }
+        case _ => { _,_ -> True }
+    }
+
+private theorem bindSubruns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St>(run: Runs<S,K,spec,E,St,m,A,p,s,ex,t>):
+    bindCases(m,p,s)(ex,t) by proof {
+    when (run) {
+        case Runs.bindOk(X,T,first,next,at,v,middle,ex,end,left,right) => {
+            @intro(R) @intro(normal) @intro(failed) @exact(normal(v,middle,left,right))
+        }
+        case Runs.bindFailed(X,T,first,next,at,e,end,left) => {
+            @intro(R) @intro(normal) @intro(failed) @exact(failed(e,left,eqRefl(Exit.failed<E,T>(e))))
+        }
+        case _ => @exact(True.intro)
+    }
+}
+
+public theorem bindExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,s: St,post: Exit<E,A> -> St -> Prop>(
+    normal: (v: X) -> (middle: St) -> Returns<S,K,spec,E,St,m,X,first,s,v,middle> -> ExitPost<S,K,spec,E,St,m,A,next(v),middle,post>,
+    failed: (e: E) -> (t: St) -> Throws<S,K,spec,E,St,m,X,first,s,e,t> -> post(Exit.failed<E,A>(e),t)):
+    ExitPost<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),s,post> by proof {
+    @intro(ex) @intro(t) @intro(run)
+    @exact(bindSubruns(run)(post(ex,t),
+        { v: X,middle: St,called: Returns<S,K,spec,E,St,m,X,first,s,v,middle>,
+            rest: Runs<S,K,spec,E,St,m,A,next(v),middle,ex,t> -> normal(v,middle,called)(ex,t,rest) },
+        { e: E,raised: Throws<S,K,spec,E,St,m,X,first,s,e,t>,same: ex == Exit.failed<E,A>(e) ->
+            transport({ end: Exit<E,A> -> post(end,t) },Exit.failed<E,A>(e),ex,eqSym(ex,Exit.failed<E,A>(e),same),failed(e,t,raised)) }))
+}
+
+public theorem observeBindFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St,R: Prop>(
+    full: Runs<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),s,ex,t>,
+    use: (outcome: Exit<E,X>) -> (after: St) -> Runs<S,K,spec,E,St,m,X,first,s,outcome,after> -> R): R by proof {
+    @exact(bindSubruns(full)(R,
+        { v: X,middle: St,called: Returns<S,K,spec,E,St,m,X,first,s,v,middle>,rest: Runs<S,K,spec,E,St,m,A,next(v),middle,ex,t> ->
+            use(Exit.ok<E,X>(v),middle,called) },
+        { e: E,raised: Throws<S,K,spec,E,St,m,X,first,s,e,t>,same: ex == Exit.failed<E,A>(e) -> use(Exit.failed<E,X>(e),t,raised) }))
+}
+
+// Recover the actual first atomic reply and continuation, or eliminate an immediately raised outcome.
+public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
+    headOutcome(p: Computation<S,E,A>): St -> Exit<E,A> -> St -> Prop #transparent = when (p) {
+    case Computation.done(R,v) => { b,ex,end ->
+        (F: Exit<E,R> -> St -> Prop) -> F(Exit.ok<E,R>(v),b) -> F(ex,end) }
+    case Computation.perform(T,R,op,next) => { b,ex,end -> Exists<T,{ reply: T -> Exists<St,{ middle: St ->
+        And<Machine.atomic<S,K,spec,E,St>(m)(T,op,b,reply,middle),Runs<S,K,spec,E,St,m,R,next(reply),middle,ex,end>> }> }> }
+    case Computation.raise(R,e) => { b,ex,end ->
+        (F: Exit<E,R> -> St -> Prop) -> F(Exit.failed<E,R>(e),b) -> F(ex,end) }
+    case _ => { _,_,_ -> True }
+}
+
+public theorem observeHead<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,b: St,ex: Exit<E,A>,end: St>(run: Runs<S,K,spec,E,St,m,A,p,b,ex,end>):
+    headOutcome<S,K,spec,E,St,m,A>(p)(b,ex,end) by proof {
+    when (run) {
+        case Runs.done(R,v,s) => { @intro(F) @intro(holds) @exact(holds) }
+        case Runs.perform(T,R,op,next,s,reply,middle,outcome,last,step,tail) => @exact(Exists(reply,Exists(middle,And(step,tail))))
+        case Runs.raise(R,error,s) => { @intro(F) @intro(holds) @exact(holds) }
+        case _ => @exact(True.intro)
+    }
+}
+
+public theorem bindDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,value: X,next: X -> Computation<S,E,A>,before: St,post: Exit<E,A> -> St -> Prop>(
+    tail: ExitPost<S,K,spec,E,St,m,A,next(value),before,post>):
+    ExitPost<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(Computation.done<S,E,X>(value),next),before,post> by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact({
+        val accepts = exitCondition<E,X,St>(
+            { reply,at -> ExitPost<S,K,spec,E,St,m,A,next(reply),at,post> },{ _,_ -> False })
+        bindSubruns(run)(post(outcome,after),
+            { _,_,returned,rest -> observeHead(returned)(accepts,tail)(outcome,after,rest) },
+            { _,raised,_ -> falseElimProp(post(outcome,after),observeHead(raised)(accepts,tail)) })
+    })
+}
+
+public theorem observePerformReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h,op: HeapOp<S,X>,next: X -> Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St,R: Prop>(
+    full: Runs<S,K,spec,E,St,m,A,Computation.perform<S,E,X,A>(op,next),s,ex,t>,
+    use: (v: X) -> (after: St) -> m.atomic(X,op,s,v,after) -> R): R by proof {
+    @destruct(observeHead(full),Exists(reply,at)) @destruct(at,Exists(mid,both)) @destruct(both,And(step,rest))
+    @exact(use(reply,mid,step))
+}
+
+public theorem returnedAfterRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,A: Type h,op: HeapOp<S,T>,next: T -> Computation<S,E,A>,s: St,reply: T,mid: St,out: Exit<E,A>,end: St>(
+    unique: atomicUnique(m),selected: m.atomic(T,op,s,reply,mid),run: Runs<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,next),s,out,end>):
+    Runs<S,K,spec,E,St,m,A,next(reply),mid,out,end> by proof {
+    @destruct(observeHead(run),Exists(v,found)) @destruct(found,Exists(state,both)) @destruct(both,And(observed,rest))
+    @exact({
+        val same = unique(T,op,s,v,state,observed)(reply,mid,selected)
+        val got = transport({ x: T -> Runs<S,K,spec,E,St,m,A,next(x),state,out,end> },v,reply,same.left,rest)
+        transport({ t: St -> Runs<S,K,spec,E,St,m,A,next(reply),t,out,end> },state,mid,same.right,got)
+    })
+}
+
+public theorem performExactExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    T: Type h,A: Type h>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,before: St,reply: T,middle: St,
+    post: Exit<E,A> -> St -> Prop,unique: atomicUnique(m),edge: m.atomic(T,op,before,reply,middle),
+    tail: ExitPost<S,K,spec,E,St,m,A,next(reply),middle,post>):
+    ExitPost<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,next),before,post> by proof {
+    @intro(outcome) @intro(after) @intro(run)
+    @exact(tail(outcome,after,returnedAfterRequest<S,K,spec,E,St,m,T,A,op,next,before,reply,middle,outcome,after>(unique,edge,run)))
+}
+
+// Invert a finite call through the worker selected by that run's registry.
+private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>
+    invocationPost(m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
+    when (p) {
+        case Computation.invoke(A,B,f,x) => { ex: Exit<E,B(x)>,t: St ->
+            (post: Exit<E,B(x)> -> St -> Prop) ->
+            ((valid: ValidFn<S,K,spec,m.registry(s),A,B,f>) ->
+                ExitPost<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
+                    m.registry(s),f,m.bodies,valid,x),s,post>) -> post(ex,t) }
+        case _ => { ex,t -> True }
+    }
+
+private theorem runInvocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St>(run: Runs<S,K,spec,E,St,m,A,p,s,ex,t>):
+    invocationPost(m,p,s)(ex,t) by proof {
+    when (run) {
+        case Runs.invoke(X,B,f,x,before,valid,outcome,after,body) => {
+            @intro(post) @intro(worker) @exact(worker(valid)(outcome,after,body))
+        }
+        case _ => @exact(True.intro)
+    }
+}
+
+public theorem observeInvocation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,B: A -> Type h>(f: Fn<S,A,B>,x: A,before: St,outcome: Exit<E,B(x)>,after: St,
+    called: Runs<S,K,spec,E,St,m,B(x),Computation.invoke<S,E,A,B>(f,x),before,outcome,after>):
+    Exists<ValidFn<S,K,spec,m.registry(before),A,B,f>,{ valid: ValidFn<S,K,spec,m.registry(before),A,B,f> ->
+        Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
+            m.registry(before),f,m.bodies,valid,x),before,outcome,after> }> by proof {
+    @exact(runInvocationPost(called)({ ex: Exit<E,B(x)>,end: St ->
+        Exists<ValidFn<S,K,spec,m.registry(before),A,B,f>,{ valid: ValidFn<S,K,spec,m.registry(before),A,B,f> ->
+            Runs<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
+                m.registry(before),f,m.bodies,valid,x),before,ex,end> }> },
+        { valid,_,_,body -> Exists(valid,body) }))
+}
+
+public theorem selectedInvocationRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,B: A -> Type h>(f: Fn<S,A,B>,x: A,before: St,valid: ValidFn<S,K,spec,m.registry(before),A,B,f>,
+    worker: Computation<S,E,B(x)>,selected: resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
+        m.registry(before),f,m.bodies,valid,x) == worker,outcome: Exit<E,B(x)>,after: St,
+    called: Runs<S,K,spec,E,St,m,B(x),Computation.invoke<S,E,A,B>(f,x),before,outcome,after>):
+    Runs<S,K,spec,E,St,m,B(x),worker,before,outcome,after> by proof {
+    @destruct(observeInvocation<S,K,spec,E,St,m,A,B>(f,x,before,outcome,after,called),Exists(entered,run))
+    @exact({
+        val actual = resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(m.registry(before),f,m.bodies,valid,x)
+        transport({ p: Computation<S,E,B(x)> -> Runs<S,K,spec,E,St,m,B(x),p,before,outcome,after> },actual,worker,selected,run)
+    })
+}
+
+public theorem normallyObserved<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
+    T: Type h,p: Computation<S,E,T>,before: St,Q: T -> St -> Prop>(
+    observe: (v: T) -> (at: St) -> Returns<S,K,spec,E,St,m,T,p,before,v,at> -> Q(v,at)):
+    ExitPost<S,K,spec,E,St,m,T,p,before,{ ex: Exit<E,T>,after: St -> exitCondition<E,T,St>(Q,{ _: E,s: St -> True },ex,after) }> by proof {
+    @intro(ex)
+    when (ex) {
+        case Exit.ok(v) => { @intro(after) @intro(run) @exact(observe(v,after,run)) }
+        case Exit.failed(e) => { @intro(after) @intro(run) @exact(True.intro) }
+    }
+}
+
+// A pure wrapping continuation keeps the precise state and observation of the
+// actual returned value. A failed first computation cannot produce a wrapped reply.
+public theorem observeMappedReturn<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
+    first: Computation<S,E,X>,wrap: X -> A,before: St,Q: A -> St -> Prop,
+    observe: (x: X) -> (s: St) -> Returns<S,K,spec,E,St,m,X,first,before,x,s> -> Q(wrap(x),s),
+    a: A,after: St,
+    full: Returns<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,{ x: X -> Computation.done<S,E,A>(wrap(x)) }),before,a,after>):
+    Q(a,after) by proof {
+    @exact({
+        val post = { ex: Exit<E,A>,state: St -> exitCondition<E,A,St>(Q,{ _,_ -> True },ex,state) }
+        bindSubruns(full)(Q(a,after),{ x: X,s: St,called: Returns<S,K,spec,E,St,m,X,first,before,x,s>,
+            rest: Returns<S,K,spec,E,St,m,A,Computation.done<S,E,A>(wrap(x)),s,a,after> ->
+            observeHead(rest)(post,observe(x,s,called)) },
+            { e: E,raised: Throws<S,K,spec,E,St,m,X,first,before,e,after>,same: Exit.ok<E,A>(a) == Exit.failed<E,A>(e) ->
+                transport({ ex: Exit<E,A> -> post(ex,after) },Exit.failed<E,A>(e),Exit.ok<E,A>(a),
+                eqSym(Exit.ok<E,A>(a),Exit.failed<E,A>(e),same),True.intro) })
+    })
+}

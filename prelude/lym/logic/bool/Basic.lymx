@@ -1,0 +1,280 @@
+package lym.logic.bool
+
+import lym.core.eqRefl
+import lym.core.eqSym
+import lym.core.eqTrans
+import lym.logic.*
+import lym.logic.decidable.*
+
+// Explicit interpretation of Lean's Bool-to-Prop coercion.
+public type BoolProp(value: Bool) = value == true
+
+public fun boolNot(value: Bool): Bool #transparent = when (value) {
+    case true => false
+    case false => true
+}
+
+public fun boolAnd(left: Bool, right: Bool): Bool #transparent = when (left) {
+    case true => right
+    case false => false
+}
+
+public fun boolOr(left: Bool, right: Bool): Bool #transparent = when (left) {
+    case true => true
+    case false => right
+}
+
+public fun boolAndThen(left: Bool, right: Unit -> Bool): Bool #transparent = when (left) {
+    case true => right(unit)
+    case false => false
+}
+
+public fun boolOrElse(left: Bool, right: Unit -> Bool): Bool = when (left) {
+    case true => true
+    case false => right(unit)
+}
+
+public fun boolXor(left: Bool, right: Bool): Bool #transparent = when (left) {
+    case true => boolNot(right)
+    case false => right
+}
+
+public theorem Bool.true_eq_false_eq_False(): Not<true == false> by proof {
+    @intro(impossible) when (impossible) {}
+}
+
+public theorem Bool.false_eq_true_eq_False(): Not<false == true> by proof {
+    @intro(impossible) when (impossible) {}
+}
+
+@decisionFor(Eq)
+public fun boolDecidableEq(left: Bool, right: Bool): Decidable<left == right> #transparent = when (left) {
+    case true => when (right) {
+        case true => Decidable.isTrue<true == true>(eqRefl(true))
+        case false => Decidable.isFalse<true == false>(Bool.true_eq_false_eq_False())
+    }
+    case false => when (right) {
+        case true => Decidable.isFalse<false == true>(Bool.false_eq_true_eq_False())
+        case false => Decidable.isTrue<false == false>(eqRefl(false))
+    }
+}
+
+public theorem Bool.eq_false_of_not_eq_true(b: Bool): Not<b == true> -> b == false by proof {
+    when (b) {
+        case true => { @intro(negative) @have(impossible, False) { @exact(negative(eqRefl(true))) } when (impossible) {} }
+        case false => { @intro(negative) @exact(refl) }
+    }
+}
+
+public theorem Bool.eq_true_of_not_eq_false(b: Bool): Not<b == false> -> b == true by proof {
+    when (b) {
+        case true => { @intro(negative) @exact(refl) }
+        case false => { @intro(negative) @have(impossible, False) { @exact(negative(eqRefl(false))) } when (impossible) {} }
+    }
+}
+
+public theorem Bool.bool_iff_false(b: Bool): Iff<Not<BoolProp<b>>, b == false> by proof {
+    @exact(And(Bool.eq_false_of_not_eq_true(b), { isFalse: b == false -> { isTrue: b == true ->
+        Bool.false_eq_true_eq_False()(eqTrans(false, b, true, eqSym(b, false, isFalse), isTrue)) } }))
+}
+
+public theorem Bool.bool_eq_false(b: Bool, negative: Not<BoolProp<b>>): b == false by proof {
+    @exact(Bool.eq_false_of_not_eq_true(b, negative))
+}
+
+public theorem boolNotEqFalseIffEqTrue(b: Bool): Iff<Not<b == false>, b == true> by proof {
+    @exact(And(Bool.eq_true_of_not_eq_false(b), { isTrue: b == true -> { isFalse: b == false ->
+        Bool.true_eq_false_eq_False()(eqTrans(true, b, false, eqSym(b, true, isTrue), isFalse)) } }))
+}
+
+// These constructive Iff helpers can be used by computed guards without propExt.
+public theorem boolAndTrueIff(a: Bool, b: Bool): Iff<boolAnd(a, b) == true, And<a == true, b == true>> by proof {
+    when (a) {
+        case true => @exact(And(
+            { hb: b == true -> And(eqRefl(true), hb) },
+            { both: And<true == true, b == true> -> andRight(true == true, b == true, both) }))
+        case false => {
+            @have(forward, false == true -> And<false == true, b == true>) {
+                @intro(impossible) when (impossible) {}
+            }
+            @exact(And(forward, { both: And<false == true, b == true> -> andLeft(false == true, b == true, both) }))
+        }
+    }
+}
+
+public theorem boolAndFalseIff(a: Bool, b: Bool): Iff<boolAnd(a, b) == false, Or<a == false, b == false>> by proof {
+    when (a) {
+        case true => {
+            @have(backward, Or<true == false, b == false> -> b == false) {
+                @intro(either) when (either) {
+                    case Or.inl(impossible) => when (impossible) {}
+                    case Or.inr(hb) => @exact(hb)
+                }
+            }
+            @exact(And({ hb: b == false -> Or.inr<true == false, b == false>(hb) }, backward))
+        }
+        case false => @exact(And(
+            { same: false == false -> Or.inl<false == false, b == false>(same) },
+            { either: Or<false == false, b == false> -> eqRefl(false) }))
+    }
+}
+
+public theorem boolOrTrueIff(a: Bool, b: Bool): Iff<boolOr(a, b) == true, Or<a == true, b == true>> by proof {
+    when (a) {
+        case true => @exact(And(
+            { same: true == true -> Or.inl<true == true, b == true>(same) },
+            { either: Or<true == true, b == true> -> eqRefl(true) }))
+        case false => {
+            @have(backward, Or<false == true, b == true> -> b == true) {
+                @intro(either) when (either) {
+                    case Or.inl(impossible) => when (impossible) {}
+                    case Or.inr(hb) => @exact(hb)
+                }
+            }
+            @exact(And({ hb: b == true -> Or.inr<false == true, b == true>(hb) }, backward))
+        }
+    }
+}
+
+public theorem boolOrFalseIff(a: Bool, b: Bool): Iff<boolOr(a, b) == false, And<a == false, b == false>> by proof {
+    when (a) {
+        case true => {
+            @have(forward, true == false -> And<true == false, b == false>) {
+                @intro(impossible) when (impossible) {}
+            }
+            @exact(And(forward, { both: And<true == false, b == false> -> andLeft(true == false, b == false, both) }))
+        }
+        case false => @exact(And(
+            { hb: b == false -> And(eqRefl(false), hb) },
+            { both: And<false == false, b == false> -> andRight(false == false, b == false, both) }))
+    }
+}
+
+public theorem boolNotTrueIff(a: Bool): Iff<boolNot(a) == true, a == false> by proof {
+    when (a) {
+        case true => {
+            @have(forward, false == true -> true == false) { @intro(impossible) when (impossible) {} }
+            @have(backward, true == false -> false == true) { @intro(impossible) when (impossible) {} }
+            @exact(And(forward, backward))
+        }
+        case false => @exact(And({ same: true == true -> eqRefl(false) }, { same: false == false -> eqRefl(true) }))
+    }
+}
+
+public theorem boolNotFalseIff(a: Bool): Iff<boolNot(a) == false, a == true> by proof {
+    when (a) {
+        case true => @exact(And({ same: false == false -> eqRefl(true) }, { same: true == true -> eqRefl(false) }))
+        case false => {
+            @have(forward, true == false -> false == true) { @intro(impossible) when (impossible) {} }
+            @have(backward, false == true -> true == false) { @intro(impossible) when (impossible) {} }
+            @exact(And(forward, backward))
+        }
+    }
+}
+
+// Bool.decide_iff and Bool.decide_false_iff reuse decideTrueIff/decideFalseIff.
+public theorem Bool.decide_true(p: Prop, decision: Decidable<p>, proof: p): BoolProp<decide(decision)> by proof {
+    @exact(andRight(decide(decision) == true -> p, p -> decide(decision) == true, decideTrueIff(p, decision))(proof))
+}
+
+public theorem Bool.of_decide_true(p: Prop, decision: Decidable<p>, proof: BoolProp<decide(decision)>): p by proof {
+    @exact(andLeft(decide(decision) == true -> p, p -> decide(decision) == true, decideTrueIff(p, decision))(proof))
+}
+
+public theorem Bool.decide_false(p: Prop, decision: Decidable<p>, negative: Not<p>): decide(decision) == false by proof {
+    @exact(andRight(decide(decision) == false -> Not<p>, Not<p> -> decide(decision) == false, decideFalseIff(p, decision))(negative))
+}
+
+public theorem Bool.of_decide_false(p: Prop, decision: Decidable<p>, proof: decide(decision) == false): Not<p> by proof {
+    @exact(andLeft(decide(decision) == false -> Not<p>, Not<p> -> decide(decision) == false, decideFalseIff(p, decision))(proof))
+}
+
+public theorem Bool.coe_xor_iff(a: Bool, b: Bool): Iff<BoolProp<boolXor(a, b)>, Xor(a == true, b == true)> by proof {
+    when (a) {
+        case true => when (b) {
+            case true => {
+                @have(forward, false == true -> Xor(true == true, true == true)) { @intro(impossible) when (impossible) {} }
+                @have(backward, Xor(true == true, true == true) -> false == true) {
+                    @intro(either) when (either) {
+                        case Or.inl(And(positive, negative)) => @exact(falseElim<false == true>(negative(eqRefl(true))))
+                        case Or.inr(And(positive, negative)) => @exact(falseElim<false == true>(negative(eqRefl(true))))
+                    }
+                }
+                @exact(And(forward, backward))
+            }
+            case false => @exact(And(
+                { same: true == true -> Or.inl<And<true == true, Not<false == true>>, And<false == true, Not<true == true>>>(
+                    And(same, Bool.false_eq_true_eq_False())) },
+                { exclusive: Xor(true == true, false == true) -> eqRefl(true) }))
+        }
+        case false => when (b) {
+            case true => @exact(And(
+                { same: true == true -> Or.inr<And<false == true, Not<true == true>>, And<true == true, Not<false == true>>>(
+                    And(same, Bool.false_eq_true_eq_False())) },
+                { exclusive: Xor(false == true, true == true) -> eqRefl(true) }))
+            case false => {
+                @have(forward, false == true -> Xor(false == true, false == true)) { @intro(impossible) when (impossible) {} }
+                @have(backward, Xor(false == true, false == true) -> false == true) {
+                    @intro(either) when (either) {
+                        case Or.inl(And(positive, negative)) => @exact(positive)
+                        case Or.inr(And(positive, negative)) => @exact(positive)
+                    }
+                }
+                @exact(And(forward, backward))
+            }
+        }
+    }
+}
+
+public operator("==", infix) fun boolEqual(left: Bool, right: Bool): Bool = when (left) {
+    case true => right
+    case false => boolNot(right)
+}
+
+public theorem boolEqualSelf(value: Bool): boolEqual(value, value) == true by proof {
+    when (value) { case true => @exact(refl); case false => @exact(refl) }
+}
+
+public theorem boolEqualSound(left: Bool, right: Bool, accepted: boolEqual(left, right) == true): left == right by proof {
+    when (left) {
+        case true => { @intro(result) @exact(eqSym(right, true, result)) }
+        case false => {
+            when (right) {
+                case true => { @intro(impossible) when (impossible) {} }
+                case false => { @intro(accepted) @exact(refl) }
+            }
+        }
+    }
+}
+
+public theorem boolOrBranchEquation(left: Bool, right: Bool):
+    (when (left) { case true => true; case false => right }) == boolOr(left, right) by proof {
+    when (left) { case true => @exact(refl); case false => @exact(refl) }
+}
+
+public theorem boolAndBranchEquation(left: Bool, right: Bool):
+    (when (left) { case true => right; case false => false }) == boolAnd(left, right) by proof {
+    when (left) { case true => @exact(refl); case false => @exact(refl) }
+}
+
+private theorem boolAndThenEquation(left: Bool, right: Unit -> Bool):
+    boolAndThen(left, right) == boolAnd(left, right(unit)) by proof {
+    when (left) { case true => @exact(refl); case false => @exact(refl) }
+}
+
+private theorem boolOrElseEquation(left: Bool, right: Unit -> Bool):
+    boolOrElse(left, right) == boolOr(left, right(unit)) by proof {
+    when (left) { case true => @exact(refl); case false => @exact(refl) }
+}
+
+public theorem boolAndThenTrueIff(left: Bool, right: Unit -> Bool):
+    Iff<boolAndThen(left, right) == true, And<left == true, right(unit) == true>> by proof {
+    @rewrite(boolAndThenEquation(left, right))
+    @exact(boolAndTrueIff(left, right(unit)))
+}
+
+public theorem boolOrElseFalseIff(left: Bool, right: Unit -> Bool):
+    Iff<boolOrElse(left, right) == false, And<left == false, right(unit) == false>> by proof {
+    @rewrite(boolOrElseEquation(left, right))
+    @exact(boolOrFalseIff(left, right(unit)))
+}

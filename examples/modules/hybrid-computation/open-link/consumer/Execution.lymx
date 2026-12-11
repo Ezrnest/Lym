@@ -1,0 +1,38 @@
+package consumer
+
+import lym.program.semantics.*
+import lym.core.*
+import lym.program.computation.CodeBinding
+import lym.program.computation.PublishedCode
+import lym.program.computation.createLinkedClosure
+import lym.program.computation.linkedSpec
+import lym.program.identity.Fn
+import right.published as rightWorker
+
+public ghost fun Shape(key: Bool): CodeSpec.{0} #transparent = linkedSpec<Unit,Unit,Bool>(image,key)
+public type State = LiveState<Unit,Bool,Shape>
+public type Handle = Fn<Unit,Nat,{ _: Nat -> Nat }>
+public fun accepts(row: ClosureEntry<Bool,Shape>,s: State): Prop #transparent = True
+public ghost fun machine(): Machine<Unit,Bool,Shape,Unit,State> #transparent = linkedMachine<Unit,Unit,Bool>(image,sites,accepts)
+public ghost fun empty(): Registry<Unit,Bool,Shape> #transparent = Registry<Unit,Bool,Shape>([])
+public fun invokeAt(arg: Nat): Handle -> Program<Unit,Unit,Nat> #transparent =
+    { f -> Program.invoke<Unit,Unit,Nat,{ _: Nat -> Nat }>(f,arg) }
+public ghost fun issueRight(capture: Nat): Program<Unit,Unit,Handle> #transparent =
+    createLinkedClosure<Unit,Unit,Bool,image,sites,rightWorker()>(1,bindRight(),capture)
+
+public theorem rightFactoryRuns(capture: Nat,arg: Nat,hp: Heap.{0}<Unit>):
+    Returns<Unit,Bool,Shape,Unit,State,machine(),Nat,
+        Program.bind<Unit,Unit,Handle,Nat>(issueRight(capture),invokeAt(arg)),LiveState<Unit,Bool,Shape>(empty(),hp),arg,
+        LiveState<Unit,Bool,Shape>(extendRegistry(empty(),ClosureEntry<Bool,Shape>(true,capture)),hp)> by proof {
+    @exact({
+        val row = ClosureEntry<Bool,Shape>(true,capture)
+        val f = freshFn(empty(),row)
+        val s = LiveState<Unit,Bool,Shape>(empty(),hp)
+        val t = LiveState<Unit,Bool,Shape>(extendRegistry(empty(),row),hp)
+        val made = issueInLinkedMachine<Unit,Unit,Bool,image,sites,accepts>(true,1,eqRefl(Option.some<Bool>(true)),capture,s,True.intro)
+        val called = Runs.invoke<Unit,Bool,Shape,Unit,State,machine(),Nat,{ _: Nat -> Nat }>(f,arg,t,registerFn(empty(),row),
+            Exit.ok<Unit,Nat>(arg),t,Runs.done<Unit,Bool,Shape,Unit,State,machine(),Nat>(arg,t))
+        Runs.bindOk<Unit,Bool,Shape,Unit,State,machine(),Handle,Nat>(issueRight(capture),invokeAt(arg),s,f,t,
+            Exit.ok<Unit,Nat>(arg),t,made,called)
+    })
+}
