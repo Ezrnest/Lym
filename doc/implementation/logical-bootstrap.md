@@ -146,6 +146,8 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 上例的 `digest` 是发布命令报告的摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
+[核心项编码](../../src/semantics/src/main/kotlin/lymc/artifact/CoreTermCodec.kt)按层级构造子和有序子节点编号共享相同的层级表达式。首次定型和缓存恢复时，即使相同层级使用了不同数量的对象，这一差异也不会改变发布摘要。编码保留 `max`、`imax` 和原操作数顺序。解码格式不变。重新发布后若摘要变化，请同步更新所固定的接口及配套附件。见[层级编码回归](../../src/semantics/src/test/kotlin/lymc/artifact/CoreTermCodecTest.kt)。
+
 当前工具链要求普通函数使用带规范化参数签名的声明身份，并在所有合法层级代入下核对归纳族的消去权限。两个开发分支先前使用了相同的接口格式号 `0x4C594D2E`，对声明身份及编译期策略实现的约定不同。当前公开接口使用 `0x4C594D30`。旧接口没有足够的材料重建这些保证，导入时会被拒绝。请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
 
 发布模块时，已独立发行的依赖以所导入的包和接口发行物摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。

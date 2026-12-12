@@ -42,7 +42,7 @@ class CoreTermCodec(private val limits: CoreTermLimits = CoreTermLimits()) {
             is LymTerm.Sort -> sequenceOf(term.level)
             is LymTerm.Const -> term.levels.asSequence()
             else -> emptySequence()
-        } }, limits.nodes - terms.nodes.size, CoreLevel::forEachChild)
+        } }, limits.nodes - terms.nodes.size, CoreLevel::forEachChild, CoreLevel::levelKey)
         val bytes = BoundedBytes(limits.bytes)
         val output = DataOutputStream(bytes)
         val refs = ReferenceBudget(limits.references)
@@ -259,8 +259,21 @@ fun CoreLevel.forEachChild(consume: (CoreLevel) -> Unit) {
     }
 }
 
+// Source checking and replay may share different instances of the same universe syntax.
+// Use already numbered children so deep levels and shared maxima never need recursive hashing.
+private data class LevelKey(val tag: LevelTag, val first: Int, val second: Int = -1)
+
+private fun CoreLevel.levelKey(id: (CoreLevel) -> Int): LevelKey = when (this) {
+    is CoreLevel.Fixed -> LevelKey(LevelTag.FIXED, value)
+    is CoreLevel.Param -> LevelKey(LevelTag.PARAM, this.id)
+    is CoreLevel.Succ -> LevelKey(LevelTag.SUCC, id(level))
+    is CoreLevel.Max -> LevelKey(LevelTag.MAX, id(left), id(right))
+    is CoreLevel.IMax -> LevelKey(LevelTag.IMAX, id(left), id(right))
+}
+
 private class NodeOrder<N : Any>(
     roots: Sequence<N>, limit: Int, children: (N, (N) -> Unit) -> Unit,
+    key: ((N, (N) -> Int) -> Any)? = null,
 ) {
     private val ids = IdentityHashMap<N, Int>()
     val nodes = ArrayList<N>()
@@ -268,14 +281,17 @@ private class NodeOrder<N : Any>(
     init {
         data class Visit<N>(val node: N, val close: Boolean)
         val work = ArrayDeque<Visit<N>>()
+        val interned = HashMap<Any, Int>()
+        val childId = ::id
         for (root in roots) {
             work.addLast(Visit(root, false))
             while (work.isNotEmpty()) {
                 val (node, close) = work.removeLast()
                 val known = ids[node]
                 if (close) {
-                    ids[node] = nodes.size
-                    nodes.add(node)
+                    val index = if (key == null) nodes.size else interned.getOrPut(key(node, childId)) { nodes.size }
+                    ids[node] = index
+                    if (index == nodes.size) nodes.add(node)
                 } else if (known == null) {
                     if (ids.size >= limit) throw CoreTermNodeLimitExceeded()
                     ids[node] = -1
