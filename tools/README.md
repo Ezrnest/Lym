@@ -37,3 +37,28 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.sam
 ```
 
 依赖报告列出本次重放的本地证明及采信的公开声明。普通库客户通过公开 `check` 使用签发的接口。 [标准库证据](../doc/implementation/stdlib-check.md)
+
+### 独立复核普通定理
+
+`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明。使用与签发接口相同的模块名、源文件和已固定的库。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
+
+以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。第一次把外部定理列入 `opaque`，第二次要求全部外部定理及不透明定义都已消除。
+
+```sh
+checker=src/toolchain/build/install/lymc-checker
+maintenance="$checker/libexec/lym-maintenance"
+fixtures=tests/installed-toolchain/formalization
+provider="$fixtures/provider/trees/Tree.lymx"
+receipt=$("$checker/bin/lymc" publish --module trees --source-root "$fixtures/provider" --output Trees.lymlib "$provider")
+library_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
+receipt=$("$maintenance" export-proof trees.mapSize --module trees --source-root "$fixtures/provider" --output tree.lymproof "$provider")
+tree_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
+receipt=$("$maintenance" export-proof customer.preservedSize --library Trees.lymlib "$library_sha" --output client.lymproof "$fixtures/client/customer/TreeProofs.lymx")
+client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
+"$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha"
+"$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha" --with-proof tree.lymproof "$tree_sha" --complete
+```
+
+`verified` 仅列已核验的公开定理。私有辅助引理在独立作用域内检查。`opaque` 列出仍采信的签发定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
+
+当前支持能由公开逻辑方程和附件中的同模块引理核验的普通定理。需要未公开的计算定义、工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。

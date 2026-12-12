@@ -94,8 +94,23 @@ internal class PublishedLogicLibrary private constructor(
             if (ArtifactIdentity.content(bytes) != expected) {
                 throw LogicInputError("library '$path': SHA-256 does not match the requested publication")
             }
+            return decode(path, expected, bytes, standardLibrary, input.localBuildSnapshot)
+        }
+
+        /** Only the separately pinned proof record binds these logical bytes to the original archive. */
+        fun forProofAudit(record: Path, publication: ArtifactIdentity, bytes: ByteArray): PublishedLogicLibrary {
+            val library = decode(record, publication, bytes, standardLibrary = false, localSnapshot = false)
+            if (library.contents.modules.values.any { it.surface?.tacticImplementations?.isEmpty() != true }) {
+                library.reject("proof audit requires public interfaces without tactic implementations")
+            }
+            return library
+        }
+
+        private fun decode(
+            path: Path, expected: ArtifactIdentity, bytes: ByteArray, standardLibrary: Boolean, localSnapshot: Boolean,
+        ): PublishedLogicLibrary {
             val contents = try {
-                LogicLibraryCodec.decode(DataInputStream(ByteArrayInputStream(bytes)), allowLocalSnapshot = input.localBuildSnapshot)
+                LogicLibraryCodec.decode(DataInputStream(ByteArrayInputStream(bytes)), allowLocalSnapshot = localSnapshot)
             } catch (failure: IOException) {
                 throw LogicInputError("library '$path': invalid archive (${failure.message})")
             } catch (failure: IllegalArgumentException) {
@@ -153,10 +168,16 @@ internal class LogicLibraryCapture(
 
     fun write(output: Path): String = write(output) {}.first
 
-    fun <T> write(output: Path, prepare: () -> T): Pair<String, T> {
+    fun contents(): LogicLibraryContents {
         if (modules.isEmpty()) throw LogicInputError("a library needs at least one named source package")
+        return LogicLibraryContents(bootstrap, modules)
+    }
+
+    fun <T> write(output: Path, prepare: () -> T): Pair<String, T> =
+        writeBytes(output, LogicLibraryCodec.encode(contents()), prepare)
+
+    fun <T> writeBytes(output: Path, bytes: ByteArray, prepare: () -> T): Pair<String, T> {
         checkOutput(output)
-        val bytes = LogicLibraryCodec.encode(LogicLibraryContents(bootstrap, modules))
         val digest = ArtifactIdentity.content(bytes).hex
         val staging = Files.createTempFile(output.parent, "lym-library-", ".tmp")
         return try {

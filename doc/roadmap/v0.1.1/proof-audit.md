@@ -1,12 +1,16 @@
 # v0.1.1 独立证明复核
 
-客户引用 `trees.mapSize` 后，维护工具可以重放客户证明，并把这条外部定理列为不透明前提。要回答“接收方自己验证了什么”，还需要把选定的核心证明交给一个没有生成现场的核验者。本页规定 M1 起要验证的行为。文件布局和命令行接口待实现评审。
+客户引用 `trees.mapSize` 后，可以先核验客户证书，保留这条由提供方签发的前提。补入提供方的证书后，再由内核检查原命题及其私有辅助引理。命令和可运行示例见[独立复核普通定理](../../../tools/README.md#独立复核普通定理)。
 
 ## 现有边界
 
-[公开接口](../../implementation/logical-bootstrap.md#独立发布与无源码导入)包含签发定理的命题，发行方保留证明项。编译期策略实现已经分段编码，仍参与同一个发布物的摘要。[现有重放](../../../src/kernel/src/main/kotlin/lymc/core/TheoremReplay.kt)重检本地证明，遇到导入定理时记录其身份，并沿签发接口提供的依赖收集公理。该公理信息在核验者取得外部证明之前来自发行方。
+[普通发布](../../implementation/logical-bootstrap.md#独立发布与无源码导入)仍把策略实现计入整个发布物的摘要，签发定理只公开命题。维护入口 `replay` 使用客户源码和完整库。[安装版对照](../../../tools/check_installed_toolchain.py)分别记录提供方和客户的结果。
 
-[安装版用例](../../../tools/check_installed_toolchain.py)调用 `replay` 时仍提供客户源码和完整库。提供方的 `trees.mapSize` 也在移出源码前重放。现有结果能作为对照，缺少的是在新进程中从交付材料重建同一判断的证据。
+`export-proof` 针对普通定理导出[证明附件](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAttachment.kt)，携带选定的核心证书、本模块所需的辅助定理、规则清单、原发布身份及去掉策略执行段的逻辑接口。逻辑接口以整个归档为单位保留，尚未缩减为逐声明的最小集合。接收方须预先选定根附件摘要。这份摘要绑定原发布身份和裁剪结果，不能由原库摘要单独推导出这种对应关系。
+
+`verify-proof` 在[新会话](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAudit.kt)中安装根附件指定的逻辑接口。补充附件只能核验已有依赖，不能替换根附件列出的逻辑内容。[独立检查](../../../src/semantics/src/main/kotlin/lymc/installation/TheoremEvidence.kt)从实际命题和证明中取得引用，按公开权限重建所需定义、归纳块和方程。逐项核对公开命题及层级，排除本地定理占位后按依赖顺序检查证明。私有引理只存在于该次检查中。未公开计算定义、工作体或布局等额外证据的交付仍待扩展。
+
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)覆盖 Fold、Tree、缺少私有引理、循环依赖、层级不符、错误发布和无关附件。区分包公理、已核验部分所用公理、仍由签发者报告的公理、尚未核验的定理与不透明定义。`--complete` 要求不再采信不透明前提。显式公理仍单列。完整的依赖路径和工作体绑定见下列验收目标。
 
 ## 三类材料
 

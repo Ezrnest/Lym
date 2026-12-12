@@ -76,6 +76,10 @@ class CheckedCompilation internal constructor(
     })
 
     internal fun libraryPublicationOf(module: CheckedModule): String? = libraryPublications[module]
+    internal fun proofOwner(name: LName): CheckedModule =
+        libraryPublications.keys.singleOrNull { name in it.exports }
+            ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
+
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
         libraryInterfaces.map { (module, identity) ->
             TrustedInterfacePublication(module.name, identity, libraryPublications.getValue(module))
@@ -197,6 +201,13 @@ class CompilationSession internal constructor(
             } == true
         }
 
+        /** No local snapshots, project discovery or execution materials participate in an audit. */
+        internal fun forProofAudit(records: List<PublishedLogicLibrary>): CompilationSession =
+            CompilationSession(replayCache = null, useBundledPrelude = true,
+                sharedSourcePrelude = checkedSourcePrelude.takeIf { expandedToolchain }).apply {
+                selectedLibraries = selectLibraries(records)
+            }
+
         fun installed(libraries: List<LogicLibraryInput> = emptyList()): CompilationSession = installed(libraries, emptyList())
 
         fun installed(libraries: List<LogicLibraryInput>, modules: List<SourceModule>): CompilationSession =
@@ -222,11 +233,13 @@ class CompilationSession internal constructor(
     private val libraryInputPaths get() = selectedLibraries.inputPaths
     private val libraries get() = selectedLibraries.byPackage
 
-    private fun readLibraries(inputs: List<LogicLibraryInput>): LibrarySelection {
+    private fun readLibraries(inputs: List<LogicLibraryInput>): LibrarySelection =
+        selectLibraries(listOfNotNull(standardLibrary?.let { PublishedLogicLibrary.read(it) }) + inputs.map { PublishedLogicLibrary.read(it) })
+
+    private fun selectLibraries(selected: List<PublishedLogicLibrary>): LibrarySelection {
         val inputPaths = linkedSetOf<Path>()
         val moduleOwners = mutableMapOf<String, PublishedLogicLibrary>()
         val byPackage = linkedMapOf<String, PublishedLogicLibrary>()
-        val selected = listOfNotNull(standardLibrary?.let { PublishedLogicLibrary.read(it) }) + inputs.map { PublishedLogicLibrary.read(it) }
         for (library in selected) {
             inputPaths.add(library.origin)
             for (name in library.contents.modules.keys) {
@@ -345,6 +358,17 @@ class CompilationSession internal constructor(
         files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
         checkpoint: () -> Unit = {},
     ): LibraryInterfacePublication = publishSurface(files, roots, output, module, checkpoint, project = null)
+
+    @Synchronized internal fun exportProof(
+        target: String, files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
+    ): String = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
+        val selected = checked.selectExport(target)
+        val dependencies = libraries.values.distinct().filter { library ->
+            checked.trustedInterfacePublications().any { it.sha256 == library.identity.hex }
+        }
+        val attachment = ProofAttachment.create(selected, capture.contents(), dependencies)
+        capture.writeBytes(destination, attachment.encode()) {}.first
+    }
 
     @Synchronized fun publishProjectInterface(
         project: ProjectPlan, output: Path, module: String? = null, checkpoint: () -> Unit = {},

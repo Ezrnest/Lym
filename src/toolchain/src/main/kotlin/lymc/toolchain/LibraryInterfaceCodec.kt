@@ -34,7 +34,8 @@ import lymc.sir.RecordFieldBinding
 internal object LibraryInterfaceCodec {
     private const val tacticImplementationVersion = 1
 
-    fun encode(surface: PublishedModuleInterface): ByteArray {
+    fun encode(surface: PublishedModuleInterface, includeTactics: Boolean = true): ByteArray {
+        val implementations = if (includeTactics) surface.tacticImplementations else emptyMap()
         val metadata = BoundedBytes(LogicLibraryCodec.maxBytes)
         val writer = ReplayWriter(metadata)
         with(writer) {
@@ -118,16 +119,16 @@ internal object LibraryInterfaceCodec {
                 name(theorem)
             }
             val admitted = surface.effects.filter { it.callbackFieldAdmissions.isNotEmpty() }.sortedBy { it.name }
-            if (admitted.isNotEmpty() || surface.tacticImplementations.isNotEmpty()) values(admitted) { effect ->
+            if (admitted.isNotEmpty() || implementations.isNotEmpty()) values(admitted) { effect ->
                 name(effect.name)
                 values(effect.callbackFieldAdmissions) { field ->
                     writeInt(field.parameter)
                     nominalField(field.field)
                 }
             }
-            if (surface.tacticImplementations.isNotEmpty()) {
+            if (implementations.isNotEmpty()) {
                 writeInt(tacticImplementationVersion)
-                values(surface.tacticImplementations.toSortedMap().entries) { (entry, implementation) ->
+                values(implementations.toSortedMap().entries) { (entry, implementation) ->
                     name(entry)
                     val bytes = CoreInterfaceCodec().encode(implementation)
                     writeInt(bytes.size)

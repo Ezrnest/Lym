@@ -1,0 +1,196 @@
+package lymc.toolchain
+
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import lymc.artifact.ArtifactIdentity
+import lymc.cli.check.runMaintenance
+import lymc.core.LymTerm
+import org.junit.jupiter.api.io.TempDir
+
+class ProofAuditTest {
+    @TempDir lateinit var root: Path
+
+    private val fixtures = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+        .map { it.resolve("tests/installed-toolchain/formalization") }
+        .first { Files.isDirectory(it) }
+
+    private fun source(relative: String): Path {
+        val destination = root.resolve(relative)
+        Files.createDirectories(destination.parent)
+        return Files.copy(fixtures.resolve(relative), destination)
+    }
+
+    private fun maintain(args: List<String>, expected: Int = 0): String {
+        val buffer = ByteArrayOutputStream()
+        PrintStream(buffer).use { output ->
+            val status = runMaintenance(args, output, output)
+            assertEquals(expected, status, "$args\n$buffer")
+        }
+        return buffer.toString()
+    }
+
+    private data class Proof(val target: String, val file: Path, val digest: String)
+
+    private fun export(target: String, inputs: List<String>, file: String = target): Proof {
+        val output = root.resolve("$file.lymproof")
+        val receipt = maintain(listOf("export-proof", target, "--output", output.toString()) + inputs)
+        val digest = ArtifactIdentity.file(output).hex
+        assertContains(receipt, "sha256=$digest")
+        return Proof(target, output, digest)
+    }
+
+    private fun publish(module: String, sources: List<Path>, output: Path): String =
+        CompilationSession().use { session ->
+            session.publishInterface(sources, listOf(root.resolve("provider")), output, module).sha256
+        }
+
+    private fun providerInputs(module: String, sources: List<Path>) =
+        listOf("--module", module, "--source-root", root.resolve("provider").toString()) + sources.map { it.toString() }
+
+    private fun clientInputs(source: Path, library: Path, digest: String) =
+        listOf("--source-root", root.resolve("client").toString(), "--library", library.toString(), digest, source.toString())
+
+    private fun verify(proof: Proof, extra: Proof? = null, complete: Boolean = false, expected: Int = 0): String {
+        val args = mutableListOf("verify-proof", proof.target, proof.file.toString(), proof.digest)
+        if (extra != null) args.addAll(listOf("--with-proof", extra.file.toString(), extra.digest))
+        if (complete) args.add("--complete")
+        return maintain(args, expected)
+    }
+
+    private fun assertReport(report: String, opaque: String, vararg verified: String) {
+        val names = report.lineSequence().single { it.startsWith("verified=[") }
+            .removePrefix("verified=[").removeSuffix("]").split(',').map { it.trim() }
+        for (name in verified) assertContains(names, name)
+        if (opaque.isNotEmpty()) assertFalse(opaque in names, report)
+        assertContains(report, "opaque=[$opaque]")
+        assertContains(report, "axioms=[]")
+        assertContains(report, "reportedAxioms=[]")
+    }
+
+    // Give malformed evidence a correct container digest: it must fail at the proof boundary.
+    private fun tamper(proof: Proof, change: (ProofAttachment) -> ProofAttachment): Proof {
+        val altered = change(ProofAttachment.read(ProofInput(proof.file, proof.digest))).encode()
+        val path = Files.write(root.resolve("altered.lymproof"), altered)
+        return Proof(proof.target, path, ArtifactIdentity.content(altered).hex)
+    }
+
+    private fun checkDependency(client: Proof, provider: Proof) {
+        assertReport(verify(client), provider.target, client.target)
+        assertContains(verify(client, complete = true, expected = 1), provider.target)
+        assertReport(verify(client, provider, complete = true), "", client.target, provider.target)
+    }
+
+    @Test fun foldProofNeedsOnlyTheMatchingPublicationAndNoStrategyImplementation() {
+        val monoid = source("provider/algebra/Monoid.lymx")
+        val sources = listOf(monoid, source("provider/strategies/Apply.lymx"))
+        val library = root.resolve("formalization.lymlib")
+        val digest = publish("formalization", sources, library)
+        val inputs = providerInputs("formalization", sources)
+        val provider = export("algebra.monoidFoldAppend", inputs)
+
+        // The theorem and its type are unchanged, but the public interface belongs to another release.
+        Files.writeString(monoid, Files.readString(monoid) + "\npublic fun marker(): Bool = true\n")
+        val other = export(provider.target, inputs, "other")
+        assertNotEquals(provider.digest, other.digest)
+        sources.forEach(Files::delete)
+
+        val fold = source("client/customer/Fold.lymx")
+        val client = clientInputs(fold, library, digest)
+        val application = export("customer.explicitUniverse", client)
+        val computation = export("customer.selectedFoldResults", client)
+        Files.delete(fold)
+        Files.delete(library)
+
+        checkDependency(application, provider)
+        assertReport(verify(computation, complete = true), "", computation.target)
+        val materials = ProofAttachment.read(ProofInput(application.file, application.digest))
+        val imported = PublishedLogicLibrary.forProofAudit(application.file, ArtifactIdentity.parse(digest),
+            materials.interfaces.getValue(ArtifactIdentity.parse(digest)))
+        assertEquals(emptySet(), imported.contents.modules.getValue("formalization").surface!!.tacticImplementations.keys)
+        verify(application, other, expected = 1)
+        verify(application.copy(target = computation.target), expected = 1)
+        verify(application.copy(digest = computation.digest), expected = 1)
+        verify(application, provider.copy(digest = other.digest), expected = 1)
+    }
+
+    @Test fun sharedTheoremIsDischargedOnlyByItsOwnerAndReportedAxiomsBecomeChecked() {
+        val provider = root.resolve("provider/laws/Rules.lymx")
+        Files.createDirectories(provider.parent)
+        Files.writeString(provider, """
+            package laws
+            import lym.core.*
+            import lym.logic.*
+            import lym.logic.classical.excludedMiddle
+            public theorem first(P: Prop): Or<P, Not(P)> by proof { @exact(excludedMiddle(P)) }
+            public theorem second(P: Prop): Or<P, Not(P)> by proof { @exact(first(P)) }
+            public ghost fun hidden(x: Nat): Nat = x
+        """.trimIndent())
+        val sources = listOf(provider)
+        val library = root.resolve("laws.lymlib")
+        val digest = publish("laws", sources, library)
+        val supplement = export("laws.second", providerInputs("laws", sources))
+        val client = root.resolve("client/users/Proofs.lymx")
+        Files.createDirectories(client.parent)
+        Files.writeString(client, """
+            package users
+            import lym.core.*
+            import lym.logic.*
+            import laws.*
+            public theorem useBoth(P: Prop, f: Or<P, Not(P)> -> Or<P, Not(P)> -> True): True by proof {
+                @exact(f(first(P), second(P)))
+            }
+            public theorem usesSignature(x: Nat): hidden(x) == hidden(x) by proof { @exact(refl) }
+        """.trimIndent())
+        val inputs = clientInputs(client, library, digest)
+        val proof = export("users.useBoth", inputs)
+        val signature = export("users.usesSignature", inputs)
+        val partial = verify(proof)
+        assertContains(partial, "opaque=[laws.first, laws.second]")
+        assertContains(partial, "packageAxioms=[lym.logic.classical.excludedMiddle]")
+        assertContains(partial, "axioms=[]")
+        assertContains(partial, "reportedAxioms=[lym.logic.classical.excludedMiddle]")
+        val complete = verify(proof, supplement, complete = true)
+        assertContains(complete, "verified=[laws.first, laws.second, users.useBoth]")
+        assertContains(complete, "opaque=[]")
+        assertContains(complete, "axioms=[lym.logic.classical.excludedMiddle]")
+        assertContains(complete, "reportedAxioms=[]")
+        assertContains(verify(signature), "opaqueDefinitions=[laws.hidden")
+        assertContains(verify(signature, complete = true, expected = 1), "laws.hidden")
+    }
+
+    @Test fun treeProofCanBeCompletedWithTheNestedInductionAndItsPrivateLemmas() {
+        val tree = source("provider/trees/Tree.lymx")
+        val library = root.resolve("trees.lymlib")
+        val digest = publish("trees", listOf(tree), library)
+        val inputs = providerInputs("trees", listOf(tree))
+        val provider = export("trees.mapSize", inputs)
+        val unrelated = export("trees.mapNode", inputs)
+        Files.delete(tree)
+
+        val client = source("client/customer/TreeProofs.lymx")
+        val proof = export("customer.preservedSize", clientInputs(client, library, digest))
+        Files.delete(client)
+        Files.delete(library)
+
+        checkDependency(proof, provider)
+        verify(proof, unrelated, expected = 1)
+        val missing = tamper(provider) { it.copy(evidence = it.evidence.drop(1)) }
+        assertContains(verify(proof, missing, expected = 1), "missing dependency")
+        val circular = tamper(provider) {
+            val target = it.evidence.last()
+            it.copy(evidence = listOf(target.copy(proof = LymTerm.Const(target.name, emptyList()))))
+        }
+        assertContains(verify(proof, circular, expected = 1), "circular")
+        val wrongLevels = tamper(provider) {
+            it.copy(evidence = listOf(it.evidence.last().copy(universes = emptyList())))
+        }
+        assertContains(verify(proof, wrongLevels, expected = 1), "does not match published theorem")
+    }
+}

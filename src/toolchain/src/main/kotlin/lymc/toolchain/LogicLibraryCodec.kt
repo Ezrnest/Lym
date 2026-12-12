@@ -29,7 +29,7 @@ internal object LogicLibraryCodec {
         return ArtifactIdentity.content(encode(LogicLibraryContents(emptyMap(), mapOf(claim.name to claim))))
     }
 
-    fun encode(contents: LogicLibraryContents): ByteArray {
+    fun encode(contents: LogicLibraryContents, includeTactics: Boolean = true): ByteArray {
         val bytes = BoundedBytes(maxBytes)
         val isInterface = contents.modules.values.all { it.surface != null }
         require(isInterface || contents.modules.values.none { it.surface != null }) { "cannot mix replay and public interface sections" }
@@ -63,7 +63,7 @@ internal object LogicLibraryCodec {
                         writeString(alias.owner)
                     }
                 }
-                val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface))
+                val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface), includeTactics)
                     else ModuleReplayCodec.encode(claim.steps)
                 writeInt(payload.size)
                 write(payload)

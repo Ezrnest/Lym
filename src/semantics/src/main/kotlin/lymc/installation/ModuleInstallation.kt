@@ -398,6 +398,7 @@ class CheckedModule private constructor(
     private val constructorParameters: Map<LName, Int>,
     private val tacticImplementations: Map<LName, CheckedCoreImplementation>,
     internal val imports: List<CheckedModule>,
+    private val interfaceImports: Set<LName>?,
 ) {
     val kernelRules: List<String> get() = checked.environment.primitiveRuleIds
 
@@ -826,6 +827,31 @@ class CheckedModule private constructor(
         return CheckedProofReplay(java.util.Collections.unmodifiableMap(owners), replay.opaqueTheorems, replay.axioms)
     }
 
+    /** Retain only the selected ordinary theorem and its own module's checked proof dependencies. */
+    fun exportTheoremEvidence(target: LName): List<TheoremEvidence> {
+        if (target !in exports || target !in certificates ||
+            checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
+            throw CoreKernelException("no exported theorem certificate for '$target'")
+        }
+        return replayDependencies(target).certificates.mapNotNull { (name, owner) ->
+            if (owner !== this) return@mapNotNull null
+            val declaration = checkNotNull(checked.environment.lookup(name))
+            TheoremEvidence(name, declaration.universeParameters, declaration.type, certificates.getValue(name))
+        }
+    }
+
+    /** Recheck a selected proof on a fresh transaction, never making its private helpers public. */
+    fun verifyTheoremEvidence(target: LName, evidence: List<TheoremEvidence>): VerifiedTheoremEvidence {
+        if (interfaceImports == null || target !in exports ||
+            checked.environment.lookup(target)?.kind != LDeclarationKind.IMPORTED_THEOREM) {
+            throw CoreKernelException("expected a published theorem '$target' in '$name'")
+        }
+        val verified = check(name, imports, emptySet(), {}, interfaceImports, bundledPrelude = false) {
+            installTheoremEvidence(checked, target, evidence)
+        }
+        return verified.checked.environment.evidenceReport(target, verified.certificates.keys)
+    }
+
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {
         if (name in exports) {
             val roots = certificatesOf(name, modules)
@@ -967,7 +993,7 @@ class CheckedModule private constructor(
                     buildMap {
                         for (dependency in imports) putAll(dependency.constructorParameters)
                         putAll(tx.constructorParameters)
-                    }, java.util.Map.copyOf(tx.tacticImplementations), imports)
+                    }, java.util.Map.copyOf(tx.tacticImplementations), imports, visibleImports)
             } finally {
                 tx.close()
             }
@@ -2598,6 +2624,17 @@ class InstallationTransaction internal constructor(
 
     fun theorem(declaration: UncheckedDeclaration, exported: Boolean = true): Unit =
         submit { installTheorem(declaration, exported) }
+
+    internal fun installTheoremEvidence(
+        publication: LymKernel, target: LName, evidence: List<TheoremEvidence>,
+    ): Unit = submit {
+        val support = publication.theoremSupport(priorEnvironment, target, evidence)
+        if (support.isNotEmpty()) localNames.addAll(kernel.installPinnedCoreInterface(support))
+        for (item in evidence) {
+            val declaration = UncheckedDeclaration(item.name, item.proposition, item.proof, universeParameters = item.universes)
+            installTheorem(declaration, exported = false)
+        }
+    }
 
     private fun installTheorem(
         declaration: UncheckedDeclaration, exported: Boolean, checkedCompilerReferences: Set<LName> = emptySet(),

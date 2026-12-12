@@ -45,13 +45,16 @@ fun runLogic(args: List<String>, out: PrintStream, err: PrintStream): Int {
     return runSourceAction(action, args.drop(1), logicUsage, out, err)
 }
 
-internal fun replayLocalProof(args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int =
-    runSourceAction("replay", args, usage, out, err)
+internal fun runProofSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
+    require(action == "replay" || action == "export-proof")
+    return runSourceAction(action, args, usage, out, err)
+}
 
 private fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
     val proofGoal = action == "goal"
     val replay = action == "replay"
-    val named = action == "lookup" || replay
+    val exportProof = action == "export-proof"
+    val named = action == "lookup" || replay || exportProof
     val symbol = if (named) args.firstOrNull() else null
     if (named && (symbol == null || symbol.startsWith("-"))) { err.println(usage); return 2 }
     val line = args.getOrNull(0)?.toIntOrNull() ?: 0
@@ -91,8 +94,8 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                     if (!tail.hasNext()) { err.println(usage); return 2 }
                     libraries.add(LogicLibraryInput(location, tail.next()))
                 }
-                arg == "--output" && action == "publish" && output == null && tail.hasNext() -> output = Path.of(tail.next())
-                arg == "--project" && !replay &&
+                arg == "--output" && (action == "publish" || exportProof) && output == null && tail.hasNext() -> output = Path.of(tail.next())
+                arg == "--project" && !replay && !exportProof &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
                     if (directory.startsWith('-')) { err.println(usage); return 2 }
@@ -138,6 +141,16 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
             plan to plan?.extension?.let { InstalledStandardLibrary.resolve(it) }
         }
         val limits = tacticLimits ?: TacticLimits()
+        if (exportProof) {
+            val destination = output ?: run { err.println(usage); return 2 }
+            if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
+            val digest = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
+                session.exportProof(checkNotNull(symbol), files, roots, destination, module)
+            }
+            out.println("exported proof $symbol")
+            out.println("sha256=$digest")
+            return 0
+        }
         if (action == "publish") {
             val destination = output ?: run { err.println(usage); return 2 }
             val publication = CompilationSession.forProject(libraries, extension, persist = !cold, tacticLimits = limits).use { session ->
