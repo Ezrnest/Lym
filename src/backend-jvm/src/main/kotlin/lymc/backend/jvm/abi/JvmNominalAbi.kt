@@ -51,7 +51,7 @@ internal class JvmNominalAbi(
 ) {
     private val internalNames: Map<Int, String> = run {
         if (roots.isEmpty() && templates.isEmpty()) return@run emptyMap()
-        val byOwner = layouts.indices.groupBy { layouts[it].owner }
+        val byOwner by lazy(LazyThreadSafetyMode.NONE) { layouts.indices.groupBy { layouts[it].owner } }
         val reachable = linkedMapOf<Int, String>()
         val pending = ArrayDeque(roots)
         for (template in templates) {

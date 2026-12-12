@@ -19,6 +19,7 @@ import lymc.core.termDependencies
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
+import lymc.signature.preludeName
 import lymc.sir.SirAccessPath
 import lymc.sir.SirDeclaredAccess
 import lymc.sir.SirEffectTerminator
@@ -66,15 +67,15 @@ class EffectAccessTest {
         val checked = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
         val direct = checked.selectExport("api.choose")
         val directProofs = direct.owner.replayDependencies(direct.name)
-        assertContains(directProofs.certificates.keys, LName("api.choose.\$ensures\$0"))
+        assertContains(directProofs.certificates.keys, direct.name.child("\$ensures\$0"))
         assertTrue(directProofs.axioms.isEmpty())
 
         val caller = checked.selectExport("api.callChoice")
         caller.owner.replay(caller.name)
         val access = caller.owner.linkedEffectAccessOf(caller.name)
         val normal = caller.owner.linkedEffectNormalExitsOf(caller.name)
-        assertContains(termDependencies(access.proof, null), LName("api.choose.\$dataAccess"))
-        assertContains(termDependencies(normal.proof, null), LName("api.choose.\$normalExits"))
+        assertContains(termDependencies(access.proof, null), direct.name.child("\$dataAccess"))
+        assertContains(termDependencies(normal.proof, null), direct.name.child("\$normalExits"))
         assertTrue(access.axioms.isEmpty())
         assertTrue(normal.axioms.isEmpty())
     }
@@ -137,13 +138,14 @@ class EffectAccessTest {
     @Test fun replaysBothContractsAndRejectsReplacingTheEntryReceiver() {
         val providerRoot = root.resolve("provider")
         val source = file("provider/api/Recover.lym", worker)
+        val declared = source.functionNames()
         val archive = root.resolve("access.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val original = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(original).contents
         val provider = contents.modules.getValue("api")
         val altered = provider.steps.map { step ->
-            if (step.candidate.replayName != LName("api.recover")) step else {
+            if (step.candidate.replayName != declared("api.recover")) step else {
                 val work = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
                 val bound = assertNotNull(work.access)
                 val wrongWrites = assertNotNull(bound.modifies).map { SirAccessPath(1, it.fields) }
@@ -239,7 +241,8 @@ class EffectAccessTest {
         val deployed = linked.owner.linkedEffectAccessOf(linked.name)
         val dependencies = termDependencies(deployed.proof, null)
         val workers = effectTargets(assertNotNull(linked.owner.effectProgramOf(linked.name)).blocks)
-        assertEquals(listOf("inspect", "repair"), workers.map { it.value.substringAfterLast('.') })
+        val declared = source.functionNames()
+        assertEquals(listOf(declared("api.inspect"), declared("api.repair")), workers)
         for (worker in workers) assertContains(dependencies, worker.child("\$dataAccess"))
         assertEquals(emptySet(), deployed.axioms)
 
@@ -269,8 +272,8 @@ class EffectAccessTest {
         val untouched = checked.selectExport("api.untouched")
         untouched.owner.replay(untouched.name)
         val linked = untouched.owner.linkedEffectAccessOf(untouched.name)
-        assertContains(termDependencies(linked.proposition, null), LName("lym.program.semantics.EntryDataBound"))
-        assertContains(termDependencies(linked.proof, null), LName("lym.program.semantics.workerDataAccessWithEntry"))
+        assertContains(termDependencies(linked.proposition, null), preludeName("lym.program.semantics.EntryDataBound"))
+        assertContains(termDependencies(linked.proof, null), preludeName("lym.program.semantics.workerDataAccessWithEntry"))
         assertEquals(emptySet(), linked.axioms)
 
         source.writeText("""
@@ -300,6 +303,7 @@ class EffectAccessTest {
             }
         """.trimIndent()
         val source = file("provider/api/Child.lym", worker)
+        val declared = source.functionNames()
         val archive = root.resolve("frozen.lymlib")
         val digest = CompilationSession().use { session ->
             // Source variants share the checked Prelude. The detached archive consumers below start fresh.
@@ -352,12 +356,12 @@ class EffectAccessTest {
         entry.owner.replay(entry.name)
         assertEquals(emptySet(), entry.owner.axiomsOf(entry.name))
         val linked = entry.owner.linkedEffectAccessOf(entry.name)
-        assertContains(termDependencies(linked.proposition, null), LName("lym.program.semantics.nominalFieldHolds"))
+        assertContains(termDependencies(linked.proposition, null), preludeName("lym.program.semantics.nominalFieldHolds"))
         assertEquals(emptySet(), linked.axioms)
 
         val contents = PublishedLogicLibrary.read(original).contents
         val provider = contents.modules.getValue("api")
-        val child = provider.steps.single { it.candidate.replayName == LName("api.child") }
+        val child = provider.steps.single { it.candidate.replayName == declared("api.child") }
         val proofs = assertNotNull(child.effectProofs)
         assertNotNull(proofs.normalExits)
         assertNotNull(proofs.dataAccess)
@@ -445,8 +449,8 @@ class EffectAccessTest {
             val entry = verified.selectExport(symbol)
             val linked = entry.owner.linkedEffectAccessOf(entry.name)
             assertEquals(emptySet(), linked.axioms)
-            assertTrue(LName("lym.program.semantics.callable.SelectedWorkerFrom") !in termDependencies(linked.proposition, null))
-            assertContains(termDependencies(linked.proof, null), LName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
+            assertTrue(preludeName("lym.program.semantics.callable.SelectedWorkerFrom") !in termDependencies(linked.proposition, null))
+            assertContains(termDependencies(linked.proof, null), preludeName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
         }
     }
 
@@ -588,7 +592,7 @@ class EffectAccessTest {
     }
 
     @Test fun keepsBothActualCalleeQualifiersAcrossAllocation() {
-        file("provider/api/Update.lym", """
+        val provider = file("provider/api/Update.lym", """
             package api
             public class Cell(var value: Nat)
             public class Head(var next: Cell)
@@ -623,7 +627,7 @@ class EffectAccessTest {
 
         source.writeText(program.replace("val seenSecond = second.next", "val seenSecond = first.next"))
         val failure = assertFailsWith<LogicDiagnostic> { checkSource() }
-        assertContains(failure.message.orEmpty(), "call to 'api.update': cannot establish the current value of qualifier 'api.Head.next'")
+        assertContains(failure.message.orEmpty(), "call to '${provider.functionName("api.update")}': cannot establish the current value of qualifier 'api.Head.next'")
     }
 
     @Test fun appliesPublishedChildAccessToTheCurrentReceiver() {
@@ -636,6 +640,7 @@ class EffectAccessTest {
                 return value
             }
         """.trimIndent())
+        val childName = source.functionName("api.child")
         val archive = root.resolve("child.lymlib")
         val providerText = source.readText()
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive) }
@@ -656,6 +661,7 @@ class EffectAccessTest {
             }
         """.trimIndent()
         val client = file("consumer/use/Parent.lym", caller)
+        val parentName = client.functionName("use.parent")
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val callerArchive = root.resolve("parent.lymlib")
         val callerDigest = CompilationSession(listOf(input)).use {
@@ -664,7 +670,7 @@ class EffectAccessTest {
 
         client.writeText(caller.replace("return child(head,value)", "head.next = other\n    return child(head,value)"))
         val rejected = assertFailsWith<LogicDiagnostic> { check(client, input) }
-        assertContains(rejected.message.orEmpty(), "call to 'api.child'")
+        assertContains(rejected.message.orEmpty(), "call to '${childName}'")
         assertContains(rejected.message.orEmpty(), "#modifies")
 
         Files.delete(client)
@@ -677,19 +683,19 @@ class EffectAccessTest {
         val linked = entry.owner.linkedEffectAccessOf(entry.name)
         assertEquals(emptySet(), linked.axioms)
         val premises = termDependencies(linked.proposition, null)
-        assertTrue(LName("lym.program.semantics.nominalFieldHolds") in premises)
-        assertTrue(LName("lym.program.semantics.callable.SelectedWorkerFrom") !in premises)
+        assertTrue(preludeName("lym.program.semantics.nominalFieldHolds") in premises)
+        assertTrue(preludeName("lym.program.semantics.callable.SelectedWorkerFrom") !in premises)
         val normal = entry.owner.linkedEffectNormalExitsOf(entry.name)
         assertEquals(emptySet(), normal.axioms)
         val normalClaim = termDependencies(normal.proposition, null)
-        assertTrue(LName("lym.program.semantics.EntryNormalExits") in normalClaim)
-        assertTrue(LName("lym.program.semantics.callable.SelectedWorkerFrom") !in normalClaim)
+        assertTrue(preludeName("lym.program.semantics.EntryNormalExits") in normalClaim)
+        assertTrue(preludeName("lym.program.semantics.callable.SelectedWorkerFrom") !in normalClaim)
         val relay = verified.selectExport("verify.relay")
         relay.owner.replay(relay.name)
         val nestedAccess = relay.owner.linkedEffectAccessOf(relay.name)
         val nestedProofs = termDependencies(nestedAccess.proof, null)
-        assertTrue(LName("use.parent.\$dataAccess") in nestedProofs)
-        assertTrue(LName("api.child.\$dataAccess") in nestedProofs)
+        assertTrue(parentName.child("\$dataAccess") in nestedProofs)
+        assertTrue(childName.child("\$dataAccess") in nestedProofs)
 
         val contents = PublishedLogicLibrary.read(published).contents
         val parent = contents.modules.getValue("use")
@@ -707,7 +713,7 @@ class EffectAccessTest {
         assertEquals(emptySet(), rebound.owner.linkedEffectAccessOf(rebound.name).axioms)
 
         val altered = parent.steps.map { step ->
-            if (step.candidate.replayName != LName("use.parent")) step else {
+            if (step.candidate.replayName != parentName) step else {
                 val work = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
                 val bounds = assertNotNull(work.access)
                 val otherRange = assertNotNull(bounds.modifies).filter { it.fields.size == 1 }
@@ -733,6 +739,7 @@ class EffectAccessTest {
             }
             public fun peek(cell: Cell): Nat #reads {cell.value} #modifies {} = cell.value
         """.trimIndent())
+        val put = provider.functionName("api.put")
         val providerArchive = root.resolve("cells.lymlib")
         val providerDigest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), providerArchive) }
         val imported = LogicLibraryInput.localSnapshot(providerArchive, providerDigest)
@@ -791,23 +798,24 @@ class EffectAccessTest {
             }
         """.trimIndent()
         val client = file("consumer/use/Loop.lym", clientText)
+        val declared = client.functionNames()
         val clientArchive = root.resolve("loops.lymlib")
         val digest = CompilationSession(listOf(imported)).use { it.writeLocalBuildSnapshot(listOf(client), listOf(clientRoot), clientArchive) }
         val published = LogicLibraryInput.localSnapshot(clientArchive, digest)
         val steps = PublishedLogicLibrary.read(published).contents.modules.getValue("use").steps
         for ((name, law) in listOf("linked" to "measuredComputationLinkedAccess", "portable" to "measuredComputationAccess")) {
-            val step = steps.single { it.candidate.replayName == LName("use.$name") }
+            val step = steps.single { it.candidate.replayName == declared("use.$name") }
             val access = assertNotNull(assertNotNull(step.effectProofs).dataAccess)
             val references = termDependencies(access, null)
-            assertContains(references, LName("lym.program.loop.$law"))
-            assertContains(references, LName("lym.program.semantics.atomicReplyForget"))
+            assertContains(references, preludeName("lym.program.loop.$law"))
+            assertContains(references, preludeName("lym.program.semantics.atomicReplyForget"))
         }
 
-        val reread = steps.single { it.candidate.replayName == LName("use.reread") }
+        val reread = steps.single { it.candidate.replayName == declared("use.reread") }
         val framedAccess = assertNotNull(assertNotNull(reread.effectProofs).dataAccess)
         val references = termDependencies(framedAccess, null)
-        assertContains(references, LName("lym.program.loop.measuredComputationLinkedAccessFramed"))
-        assertContains(references, LName("lym.program.semantics.callable.linkedWorkerBindAccessWithPost"))
+        assertContains(references, preludeName("lym.program.loop.measuredComputationLinkedAccessFramed"))
+        assertContains(references, preludeName("lym.program.semantics.callable.linkedWorkerBindAccessWithPost"))
 
         client.writeText(clientText.replace("val observed = put(saved,remaining)", """
             head.next = alternate
@@ -816,7 +824,7 @@ class EffectAccessTest {
             head.next = saved
         """.trimIndent().prependIndent("        ").trimStart()))
         val rejected = assertFailsWith<LogicDiagnostic> { check(client, imported) }
-        assertContains(rejected.message.orEmpty(), "call to 'api.put'")
+        assertContains(rejected.message.orEmpty(), "call to '${put}'")
         assertContains(rejected.message.orEmpty(), "#modifies")
 
         Files.delete(client)
@@ -854,16 +862,16 @@ class EffectAccessTest {
         assertEquals(emptySet(), linked.axioms)
         val normal = entry.owner.linkedEffectNormalExitsOf(entry.name)
         assertEquals(emptySet(), normal.axioms)
-        assertTrue(LName("lym.program.linking.entryNormalInstallLinkedName") in termDependencies(normal.proof, null))
+        assertTrue(preludeName("lym.program.linking.entryNormalInstallLinkedName") in termDependencies(normal.proof, null))
         val proofs = termDependencies(linked.proof, null)
-        assertTrue(LName("lym.program.linking.entryDataInstallLinkedName") in proofs)
-        assertTrue(LName("lym.program.semantics.callable.selectedWorkerAfterGrowth") in proofs)
+        assertTrue(preludeName("lym.program.linking.entryDataInstallLinkedName") in proofs)
+        assertTrue(preludeName("lym.program.semantics.callable.selectedWorkerAfterGrowth") in proofs)
 
         workers.writeText(workers.readText().replace("second(value: Nat): Nat #nothrow", "second(value: Nat): Nat"))
         val rejected = assertFailsWith<LogicDiagnostic> {
             CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
         }
-        assertContains(rejected.message.orEmpty(), "call to 'workers.second' needs a checked #nothrow proof")
+        assertContains(rejected.message.orEmpty(), "call to '${workers.functionName("workers.second")}' needs a checked #nothrow proof")
     }
 
     private fun check(client: Path, input: LogicLibraryInput) = CompilationSession(listOf(input)).use {

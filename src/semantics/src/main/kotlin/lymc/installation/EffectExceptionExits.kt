@@ -108,7 +108,7 @@ private class ExceptionExits(
         is SirEffectTerminator.Raise -> CheckedRegionExits(raised = locals[end.value.index]
             ?: alternatives(body.exceptionSites.typesAt(end)))
         is SirEffectTerminator.Invocation -> {
-            val errors = body.invocations[end]?.escapingType?.let { declaredCallErrors(end) }.orEmpty()
+            val errors = body.calls.direct(end)?.escapingType?.let { declaredCallErrors(end) }.orEmpty()
             CheckedRegionExits(normal = true, raised = alternatives(errors))
         }
         is SirEffectTerminator.FunctionReturn -> CheckedRegionExits(returns = true)

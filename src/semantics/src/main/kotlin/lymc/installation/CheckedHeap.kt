@@ -9,6 +9,7 @@ import lymc.core.LymTerm
 import lymc.core.level
 import lymc.core.succ
 import lymc.core.type
+import lymc.signature.preludeName
 
 /** A closed Heap term in the same checked scope as its computation. */
 class CheckedHeap internal constructor(internal val scope: ComputationScope, val term: LymTerm) {
@@ -33,8 +34,8 @@ private val rawProjection = LName("lym.program.places.rawProjection")
 private val allocationDescription = LName("lym.program.semantics.allocationDescription")
 private val allocatedVirtualSlot = LName("lym.program.semantics.allocatedVirtualSlot")
 private val virtualSlotAt = LName("lym.program.semantics.VirtualSlotAt")
-private val objectClassViewEvidence = LName("lym.program.heap.objectClassViewEvidence")
-private val recoverObjectClassView = LName("lym.program.heap.recoverObjectClassView")
+private val objectClassViewEvidence = preludeName("lym.program.heap.objectClassViewEvidence")
+private val recoverObjectClassView = preludeName("lym.program.heap.recoverObjectClassView")
 private val nominalFieldAt = LName("lym.program.semantics.NominalFieldAt")
 private val nominalFieldView = LName("lym.program.heap.nominalFieldView")
 private val selectObjectField = LName("lym.program.heap.selectObjectField")
@@ -43,7 +44,7 @@ private val objectValue = LName("lym.program.places.ObjectValue")
 private val refAt = LName("lym.program.semantics.RefAt")
 private val ref = LName("lym.program.identity.Ref")
 private val refWorld = LName("lym.program.semantics.RefWorld")
-private val lookupLocation = LName("lym.program.heap.lookupLocation")
+private val lookupLocation = preludeName("lym.program.heap.lookupLocation")
 private val sigma = LName("lym.core.Sigma")
 private val option = LName("lym.core.Option")
 private val truth = LName("lym.core.True")

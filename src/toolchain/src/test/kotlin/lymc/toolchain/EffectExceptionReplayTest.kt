@@ -16,6 +16,7 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.SirCleanupTransfers
 import lymc.sir.SirEffectBlock
@@ -388,7 +389,7 @@ class EffectExceptionReplayTest {
         assertNotNull(normal.cleanupProof)
         assertEquals(loop.carriedTypes.size, normal.state.size)
 
-        val wrongProof = SirValue.Proof(LymTerm.Const(LName("lym.core.Unit.unit")))
+        val wrongProof = SirValue.Proof(LymTerm.Const(preludeName("lym.core.Unit.unit")))
         val unproved = completed.copy(end = SirEffectTerminator.Return(normal.value, normal.state, wrongProof))
         val wrongCleanup = SirEffectTerminator.Cleanup(cleanup.protected,
             SirEffectRegion(cleanup.cleanup.blocks.dropLast(1) + unproved), cleanup.protectedResult, cleanup.cleanupResult,
@@ -442,6 +443,7 @@ class EffectExceptionReplayTest {
         val archive = root.resolve("failure-state.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(producerRoot), archive) }
         val original = LogicLibraryInput.localSnapshot(archive, digest)
+        val writeThenThrow = provider.functionName("api.writeThenThrow")
         Files.delete(provider)
         val receiver = source("consumer/use/Main.lymx", """
             package use
@@ -475,7 +477,7 @@ class EffectExceptionReplayTest {
         val atThrow = SirValue.Local(EffectCore.ambientBinders + 4)
         val atCall = SirValue.Local(EffectCore.ambientBinders + 5)
         assertEquals(listOf(atThrow), raise.failureState)
-        assertEquals("writeThenThrow", call.target.value.substringAfterLast('.'))
+        assertEquals(writeThenThrow, call.target)
         assertEquals(atCall, call.arguments.last())
         assertEquals(listOf(atCall), call.failureState)
 
@@ -606,7 +608,7 @@ class EffectExceptionReplayTest {
         val cleanup = effectTerminators(opened.blocks).filterIsInstance<SirEffectTerminator.Cleanup>().single()
         val openCatch = effectTerminators(cleanup.protected.blocks).filterIsInstance<SirEffectTerminator.Handle>().single()
         assertEquals(1, assertNotNull(openCatch.state).types.size)
-        assertEquals(LymTerm.Const(LName("lym.core.RuntimeException")), openCatch.caughtType)
+        assertEquals(LymTerm.Const(preludeName("lym.core.RuntimeException")), openCatch.caughtType)
         val view = effectTerminators(openCatch.handler.blocks).filterIsInstance<SirEffectTerminator.MatchException>().single()
         assertEquals(LymTerm.Const(LName("api.Signal")), view.targetType)
         val openProof = open.owner.replayDependencies(open.name)
@@ -664,12 +666,13 @@ class EffectExceptionReplayTest {
             public fun cleanNormally(first: Signal, second: Signal): Nat #nothrow =
                 try { first.marker } finally { second.marker = first.marker }
         """)
+        val declared = producer.functionNames()
         val archive = root.resolve("signal.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(producer), listOf(producerRoot), archive) }
         val original = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(original).contents
         val publication = contents.modules.getValue("api")
-        val step = publication.steps.single { it.candidate.replayName == LName("api.recover") }
+        val step = publication.steps.single { it.candidate.replayName == declared("api.recover") }
         val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val sir = candidate.sir
         val carrier = LymTerm.Const(LName("api.Signal"))
@@ -683,7 +686,7 @@ class EffectExceptionReplayTest {
         val read = assertIs<SirEffectTerminator.ReadField>(firstHandlerBlock.end)
         assertEquals(SirValue.Local(9), read.receiver)
 
-        val selectedStep = publication.steps.single { it.candidate.replayName == LName("api.recoverSelected") }
+        val selectedStep = publication.steps.single { it.candidate.replayName == declared("api.recoverSelected") }
         val selected = assertIs<DeclarationCandidate.EffectProgram>(selectedStep.candidate)
         val selectedHandler = assertIs<SirEffectTerminator.Handle>(selected.sir.blocks.first().end)
         val branchBlock = selectedHandler.protected.blocks.single()
@@ -691,7 +694,7 @@ class EffectExceptionReplayTest {
         val swapped = branch.copy(whenTrue = branch.whenFalse, whenFalse = branch.whenTrue)
         val wrongSelection = selectedHandler.copy(protected = SirEffectRegion(listOf(branchBlock.copy(end = swapped))))
 
-        val redirectedStep = publication.steps.single { it.candidate.replayName == LName("api.recoverRedirected") }
+        val redirectedStep = publication.steps.single { it.candidate.replayName == declared("api.recoverRedirected") }
         val redirected = assertIs<DeclarationCandidate.EffectProgram>(redirectedStep.candidate)
         val outer = assertIs<SirEffectTerminator.Handle>(redirected.sir.blocks.first().end)
         val terminalBlock = outer.protected.blocks.single()
@@ -708,7 +711,7 @@ class EffectExceptionReplayTest {
                 outer.copy(protected = SirEffectRegion(listOf(terminalBlock.copy(end = wrongTerminal)))))
         }
 
-        val cleanupStep = publication.steps.single { it.candidate.replayName == LName("api.cleanNormally") }
+        val cleanupStep = publication.steps.single { it.candidate.replayName == declared("api.cleanNormally") }
         val cleaned = assertIs<DeclarationCandidate.EffectProgram>(cleanupStep.candidate)
         assertNotNull(assertNotNull(cleanupStep.effectProofs).normalExits)
         val cleanup = assertCleanupOperands(cleaned.sir)

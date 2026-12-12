@@ -17,6 +17,8 @@ native encoder for app.encode
 
 JAR 路径相对声明文件。入口是该 JAR 中公开类声明的 `public static` 方法。后端从已验证摘要的同一份字节加载类。JAR 提供自身需要的应用类，JVM 提供平台类。编译器检查入口签名，方法体在执行时调用。`Nat` 和 `Int` 对应 `BigInteger`，`String` 对应 `String`，`Bool` 对应 `boolean`。已检查的证明参数擦除。结果必须符合声明的类型和表示，包括 `Nat` 的非负范围。当前绑定支持这些类型之间的单态纯函数。
 
+一次项目检查中，相同规范化路径和摘要的绑定共用一份已核对的 JAR。归档和全部条目展开后的总量各限 32 MiB。检查器一次索引所有基础类，在实际选择的类上读取公开静态方法。重复基础类会使整个绑定失败，即使重复的是依赖类。`META-INF/` 下的版本条目和 `module-info.class` 不参与类选择，但其内容仍计入展开总量。检查结束后只为导出保留原始归档和选定的描述符。运行器独立核对实际加载的归档、类与方法。 [绑定检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/CheckedNativeTarget.kt) · [运行时装载](../../src/runtime-jvm/src/main/kotlin/lymc/launcher/JvmNativeHost.kt)
+
 项目的执行目标通过 `use-native` 选择绑定。例如，同一个入口可以声明为两个目标。
 
 ```text

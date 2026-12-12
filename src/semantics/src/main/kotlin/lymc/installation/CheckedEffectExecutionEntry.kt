@@ -26,6 +26,16 @@ class CheckedEffectField internal constructor(val owner: RuntimeNominalType, val
 /** The retained position of the Size carried by a checked Index for an installed slot request. */
 class CheckedEffectArrayIndex internal constructor(val type: RuntimeDataType, val valueSlot: Int)
 
+/** All runtime projections of a request come from the same installed layout. */
+private sealed interface RuntimeHeapRequest {
+    class Allocation(val instance: RuntimeNominalType) : RuntimeHeapRequest
+    open class Field(val field: CheckedEffectField) : RuntimeHeapRequest
+    class ArraySlot(field: CheckedEffectField, val index: CheckedEffectArrayIndex) : Field(field)
+    sealed class Indexed(val array: RuntimeDataType) : RuntimeHeapRequest
+    class IndexedStorage(array: RuntimeDataType, val contents: RuntimeDataType) : Indexed(array)
+    class IndexedSlot(array: RuntimeDataType, val index: CheckedEffectArrayIndex) : Indexed(array)
+}
+
 /** An installed final member and the exact operation that binds one of its receivers. */
 class CheckedBoundMethod internal constructor(val site: SirEffectTerminator.BindMethod, val target: CheckedEffectTarget)
 
@@ -235,24 +245,14 @@ private fun checkedEffectRuntimeType(
 /** A sealed effect worker reached from an exported entry, with its checked implementation layouts. */
 class CheckedEffectExecutionEntry private constructor(
     private val installed: CheckedEffectProgram,
-    val directTargets: List<LName>,
-    val executionTargets: List<LName>,
-    override val mayEscape: Boolean,
-    private val allocations: Map<SirEffectTerminator.AllocateObject, RuntimeNominalType>,
-    private val fields: Map<SirEffectTerminator.FieldRequest, CheckedEffectField>,
+    private val requests: Map<SirEffectTerminator.Request, RuntimeHeapRequest>,
     private val stableFields: Map<SirEffectTerminator.Evaluate, CheckedNominalStableField>,
     private val nominalUpcasts: Map<SirEffectTerminator.Evaluate, CheckedNominalConversion>,
-    private val arrayIndices: Map<SirEffectTerminator.ArraySlotRequest, CheckedEffectArrayIndex>,
-    private val indexedArrays: Map<SirEffectTerminator.Request, RuntimeDataType>,
-    private val indexedContents: Map<SirEffectTerminator.Request, RuntimeDataType>,
-    private val indexedIndices: Map<SirEffectTerminator.IndexedSlotRequest, CheckedEffectArrayIndex>,
     private val nominalParameters: List<RuntimeNominalType?>,
     override val nominalReturnType: RuntimeNominalType?,
     private val localStates: Map<SirEffectTerminator, LocalState>,
     private val graph: CheckedEffectExecutionGraph,
     private val callEdges: Map<LName, Int>,
-    private val methodBindings: Set<SirEffectTerminator.BindMethod>,
-    private val invocations: Map<SirEffectTerminator.Invocation, CheckedEffectInvocationSite>,
     private val virtualBindings: Map<SirEffectTerminator.BindMethod, CheckedRuntimeVirtualInvocation>,
     private val virtualInvocations: Map<SirEffectTerminator.Invocation, CheckedRuntimeVirtualInvocation>,
     val referencedNominalTypes: List<RuntimeNominalType>,
@@ -263,13 +263,11 @@ class CheckedEffectExecutionEntry private constructor(
     private val runtimeTypes: RuntimeTypeBindings,
     private val implementationTypes: Set<LymTerm>,
     private val replyTypes: Map<SirEffectTerminator, LymTerm>,
-    private val matches: Map<SirEffectTerminator.Match, List<CheckedEffectValueType>>,
     private val cleanupSites: Set<SirEffectTerminator.Cleanup>,
-    private val pureCalls: Map<SirEffectTerminator, CheckedCallSite>,
-    private val applications: Map<SirEffectTerminator.Evaluate, List<CheckedEffectApplication>>,
-    private val decisions: Map<SirEffectTerminator.Selection, CheckedEffectDecision>,
-    private val constructions: Map<EffectConstructionSite, List<CheckedEffectValueType>>,
 ) : CheckedEffectTarget {
+    val directTargets get() = installed.directTargets
+    val executionTargets get() = installed.executionTargets
+    override val mayEscape get() = installed.mayEscape
     val sir: SirEffectFunction get() = installed.sir
     override val name get() = installed.name
     override val sourceInterface get() = installed.sourceInterface
@@ -312,14 +310,16 @@ class CheckedEffectExecutionEntry private constructor(
     override val executableTypeBinders get() = runtimeSignature.typeBinders
     override val callbackLayout by lazy { closedCallbackLayout() }
 
-    fun allocationOf(site: SirEffectTerminator.AllocateObject): RuntimeNominalType? = allocations[site]
+    fun allocationOf(site: SirEffectTerminator.AllocateObject): RuntimeNominalType? =
+        (requests[site] as? RuntimeHeapRequest.Allocation)?.instance
 
-    fun fieldOf(site: SirEffectTerminator.FieldRequest): CheckedEffectField? = fields[site]
+    fun fieldOf(site: SirEffectTerminator.FieldRequest): CheckedEffectField? =
+        (requests[site] as? RuntimeHeapRequest.Field)?.field
 
     fun stableFieldOf(site: SirEffectTerminator.Evaluate): CheckedNominalStableField? = stableFields[site]
 
     fun projectionOf(site: SirEffectTerminator.Evaluate): RuntimeProjection? {
-        val occurrences = installed.projections[site] ?: return null
+        val occurrences = installed.values.projections[site] ?: return null
         runtimeProjections[site]?.let { return it }
         val field = (site.value as SirValue.Projection).field
         val family = implementation.environment.lookupInductive(field.family) as LRecordClass
@@ -334,14 +334,18 @@ class CheckedEffectExecutionEntry private constructor(
 
     fun nominalUpcastOf(site: SirEffectTerminator.Evaluate): CheckedNominalConversion? = nominalUpcasts[site]
 
-    fun arrayIndexOf(site: SirEffectTerminator.ArraySlotRequest): CheckedEffectArrayIndex? = arrayIndices[site]
+    fun arrayIndexOf(site: SirEffectTerminator.ArraySlotRequest): CheckedEffectArrayIndex? =
+        (requests[site] as? RuntimeHeapRequest.ArraySlot)?.index
 
     /** Runtime representation of the checked root object used by an indexed request or allocation. */
-    fun indexedArrayOf(site: SirEffectTerminator.Request): RuntimeDataType? = indexedArrays[site]
+    fun indexedArrayOf(site: SirEffectTerminator.Request): RuntimeDataType? =
+        (requests[site] as? RuntimeHeapRequest.Indexed)?.array
 
-    fun indexedContentsOf(site: SirEffectTerminator.Request): RuntimeDataType? = indexedContents[site]
+    fun indexedContentsOf(site: SirEffectTerminator.Request): RuntimeDataType? =
+        (requests[site] as? RuntimeHeapRequest.IndexedStorage)?.contents
 
-    fun indexedIndexOf(site: SirEffectTerminator.IndexedSlotRequest): CheckedEffectArrayIndex? = indexedIndices[site]
+    fun indexedIndexOf(site: SirEffectTerminator.IndexedSlotRequest): CheckedEffectArrayIndex? =
+        (requests[site] as? RuntimeHeapRequest.IndexedSlot)?.index
 
     override fun nominalParameterOf(index: Int): RuntimeNominalType? = nominalParameters.getOrNull(index)
 
@@ -352,7 +356,7 @@ class CheckedEffectExecutionEntry private constructor(
     override fun runtimeReturnType(): RuntimeValueType? = runtimeSignature.result
 
     /** Whether the verified evaluation contributes a value to the executable region. */
-    fun retainsEvaluation(site: SirEffectTerminator.Evaluate): Boolean = site !in installed.erasedObservations
+    fun retainsEvaluation(site: SirEffectTerminator.Evaluate): Boolean = site !in installed.values.erasedObservations
 
     /** Runtime representation of a checked ordinary binding or region join in this worker. */
     fun runtimeReplyTypeOf(site: SirEffectTerminator): RuntimeValueType? {
@@ -360,7 +364,7 @@ class CheckedEffectExecutionEntry private constructor(
             val projection = projectionOf(site) ?: return null
             return checkNotNull(projection.receiverType.record).fields[projection.slot].type
         }
-        installed.openReplies[site]?.let { return runtimeOpenReply(site, it) }
+        installed.values.openReplies[site]?.let { return runtimeOpenReply(site, it) }
         return replyTypes[site]?.let(::runtimeReply)
     }
 
@@ -409,10 +413,11 @@ class CheckedEffectExecutionEntry private constructor(
     fun calleeOf(target: LName): CheckedEffectExecutionEntry? = targetOf(target) as? CheckedEffectExecutionEntry
 
     fun boundMethodOf(site: SirEffectTerminator.BindMethod): CheckedBoundMethod? =
-        if (site in methodBindings) CheckedBoundMethod(site, graph.memberAt(callEdges.getValue(site.target))) else null
+        if (installed.calls.bindings[site] === CheckedMethodBinding.Direct)
+            CheckedBoundMethod(site, graph.memberAt(callEdges.getValue(site.target))) else null
 
     fun callbackBindingOf(site: SirEffectTerminator.BindFunction): CheckedCallbackBinding? {
-        if (site !in installed.callbackSites) return null
+        if (site !in installed.calls.callbackSites) return null
         runtimeCallbacks[site.instance]?.let { return it }
         val target = graph.memberAt(callEdges.getValue(site.target))
         val supplied = site.instance.typeArguments
@@ -429,7 +434,7 @@ class CheckedEffectExecutionEntry private constructor(
     }
 
     private fun runtimeCallbackInvocation(site: SirEffectTerminator.InvokeCallback): RuntimeApplication? {
-        val invocation = installed.callbackInvocations[site] ?: return null
+        val invocation = installed.calls.callbackInvocations[site] ?: return null
         fun apply(type: RuntimeCallable, retained: List<Int>): RuntimeApplication? {
             val operands = retained.map(site.arguments::get)
             if (type.effectApplications != maxOf(1, operands.size)) return null
@@ -460,7 +465,7 @@ class CheckedEffectExecutionEntry private constructor(
     }
 
     fun invocationOf(site: SirEffectTerminator.Invocation): CheckedEffectInvocation? {
-        val checked = invocations[site] ?: return null
+        val checked = installed.calls.direct(site) ?: return null
         val target = graph.memberAt(callEdges.getValue(site.target))
         val exception = checked.escapingType?.let { exceptionLayouts.getValue(it.name) }
         if (checked.typeArguments.isEmpty() && checked.nominalArguments.isEmpty() && checked.nominalResult == null) {
@@ -517,7 +522,7 @@ class CheckedEffectExecutionEntry private constructor(
 
     /** A private ordinary worker constructs the checked closure from its evaluated source captures. */
     fun lambdaOf(site: SirEffectTerminator.Evaluate): RuntimeCall? {
-        val occurrences = installed.lambdas[site] ?: return null
+        val occurrences = installed.values.lambdas[site] ?: return null
         return runtimeLambdas.computeIfAbsent(site) {
             val name = sir.name.child("\$lambda${lambdaOrdinals.getValue(site)}")
             fun lift(expression: CheckedPureExpression): PureRuntimeFunction =
@@ -537,7 +542,7 @@ class CheckedEffectExecutionEntry private constructor(
     /** Runtime arguments and reply of a checked application of an ordinary local function. */
     fun applicationOf(site: SirEffectTerminator.Evaluate): RuntimeApplication? {
         runtimeApplications[site]?.let { return it }
-        val occurrences = applications[site] ?: return null
+        val occurrences = installed.values.applications[site] ?: return null
         val value = site.value as SirValue.Apply
         val checker = implementation.copy()
         fun layout(context: CoreContext, type: LymTerm): RuntimeValueType? =
@@ -555,14 +560,14 @@ class CheckedEffectExecutionEntry private constructor(
 
     /** A proposition may mention local values while the installed decision layout only retains its tag. */
     fun decisionDataTypeOf(site: SirEffectTerminator.Selection): RuntimeDataType? {
-        val decision = decisions[site] ?: return null
+        val decision = installed.values.decisions[site] ?: return null
         return implementation.copy().runtimeType(decision.context, decision.type, runtimeTypes) as? RuntimeDataType
     }
 
     /** Constructor tags and their retained source fields in the installed case order. */
     fun matchOf(site: SirEffectTerminator.Match): CheckedEffectMatch? {
         runtimeMatches[site]?.let { return it }
-        val occurrences = matches[site] ?: return null
+        val occurrences = installed.values.matches[site] ?: return null
         val checker = implementation.copy()
         fun layout(occurrence: CheckedEffectValueType) =
             checker.runtimeType(occurrence.context, occurrence.type, runtimeTypes, runtimeTypeSlots) as? RuntimeDataType
@@ -580,7 +585,7 @@ class CheckedEffectExecutionEntry private constructor(
     fun constructionOf(site: SirEffectTerminator, value: SirValue.Constructor): RuntimeConstruction? {
         val key = EffectConstructionSite(site, value)
         runtimeConstructions[key]?.let { return it }
-        val occurrences = constructions[key] ?: return null
+        val occurrences = installed.values.constructions[key] ?: return null
         val checker = implementation.copy()
         fun runtimeType(occurrence: CheckedEffectValueType): RuntimeDataType? =
             checker.runtimeType(occurrence.context, occurrence.type, runtimeTypes, runtimeTypeSlots) as? RuntimeDataType
@@ -592,7 +597,7 @@ class CheckedEffectExecutionEntry private constructor(
     }
 
     private fun runtimeCallOf(call: SirEffectTerminator): RuntimeCall? {
-        val site = pureCalls[call] ?: return null
+        val site = installed.values.pureCalls[call] ?: return null
         return runtimeCalls.computeIfAbsent(call) {
             site.quotient?.let {
                 return@computeIfAbsent it.resolve(site.call, implementation.copy(), runtimeTypes, it.context, runtimeTypeSlots)
@@ -639,37 +644,13 @@ class CheckedEffectExecutionEntry private constructor(
             fun nominalOf(checked: CheckedEffectValueType): RuntimeNominalType? =
                 if (checked.type.maxLooseBVarIndex < 0) nominalType(checked.type)
                 else runtimeTypes.nominalLayouts.resolveScoped(checked.context, checked.type, staticSlots)
-            val allocationSites = terminators.filterIsInstance<SirEffectTerminator.AllocateObject>()
-            val indexedArrays = IdentityHashMap<SirEffectTerminator.Request, RuntimeDataType>()
-            val allocations = linkedMapOf<SirEffectTerminator.AllocateObject, RuntimeNominalType>()
-            fun indexedType(checked: CheckedEffectValueType): RuntimeDataType =
-                checkNotNull(dataOf(checked)?.takeIf { it.indexedArray != null }) {
-                    "installed indexed request has no indexed object layout"
-                }
-            for (site in allocationSites) {
-                val type = program.allocationTypes.getValue(site)
-                if (site in program.indexedContentsTypes) indexedArrays[site] = indexedType(type)
-                else allocations[site] = checkNotNull(nominalOf(type))
-            }
-            for ((site, type) in program.indexedRequestTypes) indexedArrays[site] = indexedType(type)
-            val indexedContents = IdentityHashMap<SirEffectTerminator.Request, RuntimeDataType>()
-            for ((site, type) in program.indexedContentsTypes) {
-                val contents = checkNotNull(dataOf(type)) { "installed indexed request has no backing array layout" }
-                val objectElement = checkNotNull(indexedArrays.getValue(site).indexedArray).element
-                check(contents.array?.element == objectElement) { "installed indexed object and backing array have different element layouts" }
-                indexedContents[site] = contents
-            }
-            val indexedIndices = IdentityHashMap<SirEffectTerminator.IndexedSlotRequest, CheckedEffectArrayIndex>()
-            for ((site, type) in program.indexedIndexTypes) {
-                indexedIndices[site] = checkedArrayIndex(checker, runtimeTypes, type.context, type.type)
-            }
-            val fields = java.util.IdentityHashMap<SirEffectTerminator.FieldRequest, CheckedEffectField>()
-            val arrayIndices = java.util.IdentityHashMap<SirEffectTerminator.ArraySlotRequest, CheckedEffectArrayIndex>()
+            val requests = IdentityHashMap<SirEffectTerminator.Request, RuntimeHeapRequest>(program.requests.size)
+            val allocations = mutableListOf<RuntimeNominalType>()
+            val fieldOwners = mutableListOf<RuntimeNominalType>()
             val arrayIndexCache = mutableMapOf<Pair<RuntimeNominalType, Int>, CheckedEffectArrayIndex>()
-            val fieldOwners = terminators.filterIsInstance<SirEffectTerminator.FieldRequest>().map { site ->
-                val request = program.fieldRequests.getValue(site)
-                val receiver = request.receiver
+            fun fieldOf(site: SirEffectTerminator.FieldRequest, receiver: CheckedEffectValueType): CheckedEffectField {
                 val nominal = checkNotNull(nominalOf(receiver))
+                fieldOwners.add(nominal)
                 val selector = site.field
                 val declared = nominal.declaration.sourceField(selector.spelling, nominal.declaration)
                 check(nominal.name == selector.owner && declared != null) {
@@ -678,22 +659,49 @@ class CheckedEffectExecutionEntry private constructor(
                 val owner = generateSequence(nominal) { it.parent }.first { it.name == declared.storageOwner }
                 val slot = owner.declaration.fields.indexOfFirst { it.spelling == selector.spelling }
                 check(slot >= 0) { "installed field '${selector.spelling}' has no storage in '${owner.name}'" }
-                fields[site] = CheckedEffectField(owner, slot)
-                if (site is SirEffectTerminator.ArraySlotRequest) {
-                    arrayIndices[site] = arrayIndexCache.getOrPut(owner to slot) {
-                        checkedArrayIndex(checker, runtimeTypes, receiver.context, checkNotNull(request.indexType))
+                return CheckedEffectField(owner, slot)
+            }
+            fun indexedType(checked: CheckedEffectValueType): RuntimeDataType =
+                checkNotNull(dataOf(checked)?.takeIf { it.indexedArray != null }) {
+                    "installed indexed request has no indexed object layout"
+                }
+            fun indexOf(checked: CheckedEffectValueType) = checkedArrayIndex(checker, runtimeTypes, checked.context, checked.type)
+            for (site in terminators) {
+                if (site !is SirEffectTerminator.Request || site in requests) continue
+                val request = program.requests.getValue(site)
+                val receiver = request.receiver
+                requests[site] = when (request) {
+                    is CheckedHeapRequest.Allocation -> {
+                        val layout = checkNotNull(nominalOf(receiver))
+                        allocations.add(layout)
+                        RuntimeHeapRequest.Allocation(layout)
+                    }
+                    is CheckedHeapRequest.Field ->
+                        RuntimeHeapRequest.Field(fieldOf(site as SirEffectTerminator.FieldRequest, receiver))
+                    is CheckedHeapRequest.ArraySlot -> {
+                        val field = fieldOf(site as SirEffectTerminator.ArraySlotRequest, receiver)
+                        val index = arrayIndexCache.getOrPut(field.owner to field.slot) { indexOf(request.index) }
+                        RuntimeHeapRequest.ArraySlot(field, index)
+                    }
+                    is CheckedHeapRequest.IndexedSlot -> RuntimeHeapRequest.IndexedSlot(indexedType(receiver), indexOf(request.index))
+                    is CheckedHeapRequest.IndexedStorage -> {
+                        val array = indexedType(receiver)
+                        val contents = checkNotNull(dataOf(request.contents)) { "installed indexed request has no backing array layout" }
+                        check(contents.array?.element == checkNotNull(array.indexedArray).element) {
+                            "installed indexed object and backing array have different element layouts"
+                        }
+                        RuntimeHeapRequest.IndexedStorage(array, contents)
                     }
                 }
-                nominal
             }
             val stableFields = IdentityHashMap<SirEffectTerminator.Evaluate, CheckedNominalStableField>()
-            for ((site, read) in program.stableFields) {
-                if (site in program.erasedObservations) continue
+            for ((site, read) in program.values.stableFields) {
+                if (site in program.values.erasedObservations) continue
                 stableFields[site] = CheckedNominalStableField(checkNotNull(nominalOf(read.receiver)), read.slot)
             }
             val nominalUpcasts = IdentityHashMap<SirEffectTerminator.Evaluate, CheckedNominalConversion>()
-            for ((site, view) in program.nominalUpcasts) {
-                if (site in program.erasedObservations) continue
+            for ((site, view) in program.values.nominalUpcasts) {
+                if (site in program.values.erasedObservations) continue
                 val value = site.value as SirValue.NominalUpcast
                 nominalUpcasts[site] = CheckedNominalConversion(value.receiver,
                     checkNotNull(nominalType(view.sourceType)), checkNotNull(nominalType(view.targetType)))
@@ -709,12 +717,16 @@ class CheckedEffectExecutionEntry private constructor(
                     member.signature, binding)
             }
             val virtualBindings = IdentityHashMap<SirEffectTerminator.BindMethod, CheckedRuntimeVirtualInvocation>()
-            for ((site, call) in program.virtualBindings) {
-                virtualBindings[site] = runtimeVirtualCall(call, site.receiver, site)
+            for ((site, binding) in program.calls.bindings) {
+                if (binding is CheckedMethodBinding.Virtual) {
+                    virtualBindings[site] = runtimeVirtualCall(binding.call, site.receiver, site)
+                }
             }
-            val virtualInvocations = program.virtualInvocations.mapValues { (site, checked) ->
+            val virtualInvocations = linkedMapOf<SirEffectTerminator.Invocation, CheckedRuntimeVirtualInvocation>()
+            for ((site, checked) in program.calls.invocations) {
+                if (checked !is CheckedVirtualInvocationSite) continue
                 val origin = checked.binding
-                if (origin != null) virtualBindings.getValue(origin)
+                virtualInvocations[site] = if (origin != null) virtualBindings.getValue(origin)
                 else runtimeVirtualCall(checked.call, (site as SirEffectTerminator.InvokeVirtual).receiver, null)
             }
             val localStates = java.util.IdentityHashMap<SirEffectTerminator, LocalState>()
@@ -745,11 +757,11 @@ class CheckedEffectExecutionEntry private constructor(
                 }
             }
             val checkedExceptions = listOfNotNull(program.sir.errorType, publicCarrier) +
-                program.invocations.values.mapNotNull { it.escapingType } + catches + viewTypes
+                program.calls.invocations.values.mapNotNull { (it as? CheckedEffectInvocationSite)?.escapingType } + catches + viewTypes
             val virtualSites = virtualBindings.values + virtualInvocations.values
             val virtualOperandTypes = virtualSites.flatMap { it.argumentTypes + it.returnType }
             val reachedLayouts = linkedSetOf<RuntimeNominalType>()
-            val pending = ArrayDeque(allocations.values + fieldOwners + stableFields.values.map { it.owner } +
+            val pending = ArrayDeque(allocations + fieldOwners + stableFields.values.map { it.owner } +
                 nominalUpcasts.values.flatMap { listOf(it.source, it.target) } +
                 nominalParameters.filterNotNull() + listOfNotNull(nominalReturnType) + orderedStates.flatMap { it.nominalTypes.filterNotNull() } +
                 virtualSites.map { it.receiverType } + virtualOperandTypes.mapNotNull(nominalType) +
@@ -779,7 +791,7 @@ class CheckedEffectExecutionEntry private constructor(
                     is SirEffectTerminator.Match -> site.join?.let { put(site, it.joinedType) }
                     is SirEffectTerminator.Handle -> put(site, site.joinedType)
                     is SirEffectTerminator.Cleanup -> if (site.next != null) put(site, checkNotNull(site.protectedResult))
-                    is SirEffectTerminator.Evaluate -> if (site !in program.erasedObservations && site.value !is SirValue.Call) {
+                    is SirEffectTerminator.Evaluate -> if (site !in program.values.erasedObservations && site.value !is SirValue.Call) {
                         put(site, site.result)
                     }
                     else -> Unit
@@ -794,19 +806,15 @@ class CheckedEffectExecutionEntry private constructor(
                     addAll(layout.stableFieldTypes)
                 }
                 addAll(replyTypes.values)
-                program.matches.keys.forEach { add(it.subjectType) }
+                program.values.matches.keys.forEach { add(it.subjectType) }
                 cleanupSites.forEach { addAll(listOfNotNull(it.protectedResult, it.cleanupResult)) }
                 orderedStates.forEach { addAll(it.types) }
             }
-            return CheckedEffectExecutionEntry(program, program.directTargets, program.executionTargets, program.mayEscape,
-                allocations, fields, stableFields, nominalUpcasts, arrayIndices, indexedArrays, indexedContents, indexedIndices,
-                nominalParameters, nominalReturnType, localStates, graph,
-                java.util.Map.copyOf(callEdges), program.methodBindings, program.invocations,
-                java.util.Collections.unmodifiableMap(virtualBindings), java.util.Map.copyOf(virtualInvocations),
-                java.util.List.copyOf(reachedLayouts),
-                errorLayout, exceptionLayouts, implementation,
-                worker.visibleNames, runtimeTypes, implementationTypes, replyTypes, program.matches, cleanupSites, program.pureCalls, program.applications,
-                program.decisions, program.constructions)
+            return CheckedEffectExecutionEntry(program, requests, stableFields, nominalUpcasts,
+                nominalParameters, nominalReturnType, localStates, graph, java.util.Map.copyOf(callEdges),
+                virtualBindings, virtualInvocations, java.util.List.copyOf(reachedLayouts),
+                errorLayout, exceptionLayouts, implementation, worker.visibleNames, runtimeTypes,
+                implementationTypes, replyTypes, cleanupSites)
         }
 
         private fun checkedArrayIndex(

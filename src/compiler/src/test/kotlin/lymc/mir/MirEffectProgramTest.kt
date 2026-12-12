@@ -32,6 +32,29 @@ class MirEffectProgramTest {
         assertFailsWith<IllegalArgumentException> { program(read, update.copy(replacement = falseValue)) }
     }
 
+    @Test fun anArrayFieldReadRetainsTheNominalTypeOfTheCallArgument() {
+        val box = MirNominalType("fixture.Box")
+        val cell = MirNominalType("fixture.Cell")
+        val contents = MirEffectField(box, "contents", MirEffectType.Data(MirDataType("fixture.Array", MirArray(cell))))
+        val value = MirEffectField(cell, "value", MirEffectType.Data(MirBuiltinScalars.naturalType))
+        val parameters = listOf(MirEffectType.Nominal(box), MirEffectType.Data(MirBuiltinScalars.sizeType))
+        val element = MirEffectBinding(2, MirEffectType.Nominal(cell))
+        val result = MirEffectBinding(3, value.type)
+        val read = MirEffectInstruction.ReadArrayField(element, contents, MirValue.BlockLocal(0), MirValue.BlockLocal(1))
+        val call = MirEffectInstruction.Call(result, 1, listOf(MirValue.BlockLocal(element.slot)))
+        val entry = MirEffectBlock(0, parameters.mapIndexed(::MirEffectBinding), listOf(read, call),
+            MirEffectTerminator.Return(MirValue.BlockLocal(result.slot)))
+        val body = MirEffectBlock(0, listOf(MirEffectBinding(0, element.type)),
+            listOf(MirEffectInstruction.Read(MirEffectBinding(1, value.type), value, MirValue.BlockLocal(0))),
+            MirEffectTerminator.Return(MirValue.BlockLocal(1)))
+        val program = MirProgram(listOf(
+            MirFunction("fixture.entry", parameters, MirBuiltinScalars.naturalType, listOf(entry)),
+            MirFunction("fixture.read", listOf(element.type), MirBuiltinScalars.naturalType, listOf(body)),
+        ), listOf(MirNominalLayout(box, listOf(contents)), MirNominalLayout(cell, listOf(value))))
+
+        assertEquals(mapOf(0 to box, element.slot to cell), program.functions.first().nominalLocalTypes())
+    }
+
     @Test fun anArmCanForwardItsOwnReplyButCannotUseItsSiblingsReply() {
         val bool = MirDataType("lym.core.Bool")
         val nat = MirDataType("lym.core.Nat")

@@ -5,6 +5,7 @@ import java.nio.file.Path
 import lymc.elab.LogicDiagnostic
 import lymc.sir.SirValue
 import lymc.toolchain.CompilationSession
+import lymc.toolchain.functionName
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -43,7 +44,7 @@ class ReceiverMembersTest {
     private fun CompilationSession.check(path: Path) = check(listOf(path), listOf(root))
 
     @Test fun reexportedAliasesUseTheCheckedOverloadAndItsActualReceiver() = CompilationSession().use { session ->
-        library()
+        val provider = library()
         write("facade/Exports.lymx", """
             package facade
             public import provider.Box.pick as choose
@@ -65,7 +66,7 @@ class ReceiverMembersTest {
         assertTrue(byBool.name != byNat.name)
         assertEquals(2, byBool.arguments.size)
         val receiver = assertIs<SirValue.Call>(byBool.arguments[0])
-        assertEquals("provider.make", receiver.name.value)
+        assertEquals(provider.functionName("provider.make"), receiver.name)
         assertEquals(1, assertIs<SirValue.Call>(checked.program("noArg").sir.returned).arguments.size)
 
         Files.writeString(client, Files.readString(client).replace("choose<Bool>", "pick<Bool>"))

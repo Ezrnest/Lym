@@ -65,6 +65,8 @@ tasks.register<Exec>("measureColdPrelude") {
 }
 
 val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
+    // Keep the 30-second cold check clear of concurrent host compilers on small machines.
+    if (Runtime.getRuntime().availableProcessors() <= 4) mustRunAfter(":backend-jvm:integrationTest", ":toolchain:test")
     description = "Verifies installed Prelude evidence, independent JVM clients, and extension loading."
     group = "verification"
     dependsOn(":toolchain:installDist", ":toolchain:installJvmDist", ":runtime-jvm:installDist")
@@ -126,7 +128,7 @@ tasks.check {
 // JVMs let the longest classes run concurrently without changing individual cases.
 val availableProcessors = Runtime.getRuntime().availableProcessors()
 project(":toolchain").tasks.withType<Test>().configureEach {
-    maxParallelForks = (availableProcessors / 3).coerceIn(1, 4)
+    maxParallelForks = (availableProcessors / 2).coerceIn(1, 4)
 }
 project(":backend-jvm").tasks.withType<Test>().matching { it.name == "integrationTest" }.configureEach {
     maxParallelForks = (availableProcessors / 4).coerceIn(1, 3)
@@ -136,4 +138,28 @@ tasks.register("releaseCheck") {
     description = "Builds the distributions and checks compiler modules, JVM integration and installed toolchain."
     group = "verification"
     dependsOn(tasks.assemble, tasks.check, ":backend-jvm:integrationTest", checkInstalledToolchain)
+}
+
+// Compile only the syntax layer for the build-time index. Linking against the full
+// frontend here would introduce a cycle through the installation of the Prelude.
+val preludeIndex = sourceSets.create("preludeIndex")
+kotlin.sourceSets.named(preludeIndex.name) {
+    kotlin.srcDir("src/frontend/src/main/kotlin")
+    kotlin.include("lymc/frontend/**", "lymc/indexer/**")
+}
+dependencies {
+    add(preludeIndex.implementationConfigurationName, "org.jetbrains.kotlinx:kotlinx-collections-immutable:0.4.0")
+}
+val indexPrelude = tasks.register<JavaExec>("indexPrelude") {
+    val root = layout.projectDirectory.dir("prelude")
+    val manifest = layout.projectDirectory.file("src/toolchain/src/main/resources/META-INF/lym-prelude-sources")
+    val output = layout.buildDirectory.file("generated/prelude-index/META-INF/lym-prelude-callables")
+    inputs.file(manifest)
+    inputs.files(root.asFileTree.matching { include("**/*.lym", "**/*.lymx") }).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(output)
+    javaLauncher.set(previewJava)
+    jvmArgs("--enable-preview")
+    classpath = preludeIndex.runtimeClasspath
+    mainClass.set("lymc.indexer.PreludeIndexKt")
+    args(root.asFile, manifest.asFile, output.get().asFile)
 }

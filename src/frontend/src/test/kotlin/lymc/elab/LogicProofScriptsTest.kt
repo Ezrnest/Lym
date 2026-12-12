@@ -17,6 +17,26 @@ import kotlin.test.assertTrue
 
 class LogicProofScriptsTest {
     @Test
+    fun leavingADeepValueBlockRestoresShadowedNamesWithoutLosingReplySlots() {
+        val root = LogicScope().extend("x", prop(), isContext = true)
+        var branch = root.withAlias("other", root.valueAt(0))
+        repeat(128) { branch = branch.extend("v$it", prop()) }
+        branch = branch.extend("x", prop(), isGhost = true)
+        assertTrue(branch.isGhostLocal("x"))
+        assertTrue(branch.localPosition(checkNotNull(branch.local("x"))) == 129)
+        assertTrue(branch.localPosition(checkNotNull(branch.local("other"))) == 0)
+        val restored = branch.leaveValueBlock(root)
+        assertTrue(restored.context === branch.context)
+        assertTrue(restored.bindings.size == 130)
+        assertTrue(restored.localPosition(checkNotNull(restored.local("x"))) == 0)
+        assertTrue(restored.visibleContextPositions().single() == 0)
+        assertNull(restored.local("other"))
+        assertNull(restored.local("v127"))
+        assertTrue(branch.isGhostLocal("x"))
+        assertTrue(root.bindings.size == 1)
+    }
+
+    @Test
     fun returningFromATailRestoresTheSelectedGoalsVisibility() {
         val root = LogicScope().extend("shared", prop())
         val captured = root.extend("first", prop()).hideBindings(listOf(0))

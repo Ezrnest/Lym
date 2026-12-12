@@ -2580,7 +2580,9 @@ class Parser private constructor(
     companion object {
         internal fun standaloneType(text: String, span: SourceSpan): TypeAst {
             val tokens = Lexer(SourceFile("<type>", text)).lex()
-            return Parser(tokens).parseTypeTokens(tokens.dropLast(1), span)
+            val parser = Parser(tokens)
+            if (parser.diagnostics.size != 0) return TypeAst.Error(span)
+            return parser.parseTypeTokens(tokens.dropLast(1), span)
         }
 
         private const val castPrecedence = 75
@@ -2917,8 +2919,8 @@ private class TypeParser(
             startsCallableType(tokens, index - 1) -> parseCallable(token)
             token.kind == TokenKind.IDENT && token.text == "_" -> TypeAst.Hole(token.span)
             token.kind == TokenKind.INT -> TypeAst.Literal(token.text, token.span)
-            token.text == "Prop" -> TypeAst.Sort(SortName.PROP, token.span)
-            token.text == "Type" || token.text == "Sort" -> {
+            token.isKeyword("Prop") -> TypeAst.Sort(SortName.PROP, token.span)
+            token.isKeyword("Type") || token.isKeyword("Sort") -> {
                 val name = if (token.text == "Type") SortName.TYPE else SortName.SORT
                 val level = if (peek()?.kind in setOf(TokenKind.IDENT, TokenKind.INT) || peekIsSymbol("(")) {
                     val parser = UniverseLevelParser(tokens, index, diagnostics)

@@ -15,6 +15,7 @@ import lymc.core.level
 import lymc.core.succ
 import lymc.core.type
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.CallableContract
 import lymc.sir.EffectArgumentTelescope
@@ -108,11 +109,11 @@ private val recursiveLoopCompletion = callable.child("linkedWorkerLoopCompletion
 private val recursiveLoopInvariantCompletion = callable.child("linkedWorkerLoopCompletionWithInvariantFromEntry")
 private val accessibilityTree = LName("lym.logic.wellfounded.AccessibilityTree")
 private val accessibilityStep = accessibilityTree.child("step")
-private val falseElim = LName("lym.logic.falseElim")
+private val falseElim = preludeName("lym.logic.falseElim")
 private val conjunction = LName("lym.logic.And")
 private val exists = LName("lym.logic.Exists")
-private val proofTransport = LName("lym.core.transport")
-private val proofEqSym = LName("lym.core.eqSym")
+private val proofTransport = preludeName("lym.core.transport")
+private val proofEqSym = preludeName("lym.core.eqSym")
 private val entryState = semantics.child("EntryState")
 private val liveState = semantics.child("LiveState")
 private val liveRegistryProjection = liveState.child("table")
@@ -318,7 +319,7 @@ internal fun effectCompletionGoal(
             val source = linkedWorkers.callee(target).sourceInterface
             admit(target, source.arguments, source.returnType, source.contract)
         }
-        for ((target, method) in body.boundSignatures) {
+        for ((target, method) in body.calls.boundSignatures) {
             val signature = method.signature
             signature.contract?.let { admit(target, signature.arguments, signature.returnType, it) }
         }
@@ -333,7 +334,7 @@ internal fun effectCompletionGoal(
     val createsFactories = body.factorySlots.isNotEmpty() || body.callbackSlots.isNotEmpty() || body.callbackAdapterSlots.isNotEmpty()
     // The existing value-call interface has no admission binders at the entry state.
     val jointValues = valuePosts.takeIf { heapPosts == null && !ownObjects.hasPositions && !usesVirtualAdmissions && !measured }.orEmpty()
-    if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.virtualInvocations.isNotEmpty() ||
+    if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.calls.hasVirtualCalls ||
         body.proofPoints.accessibleLoops.isNotEmpty() ||
         proveHeapRequests || needsPositions || heapPosts != null || proveHeapDirectives || jointValues.isNotEmpty()) {
         // A saved portable proof can already exclude a handler that contains a registered call.
@@ -346,7 +347,7 @@ internal fun effectCompletionGoal(
                 if (ownObjects.openEntries.isNotEmpty() || callObjects.values.any { it.openEntries.isNotEmpty() }) {
                     completionBorrowedFieldProjections.associateWithTo(this, accessor)
                 }
-                if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.virtualInvocations.isNotEmpty()) {
+                if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.calls.hasVirtualCalls) {
                     completionTransportProjections.associateWithTo(this, accessor)
                 }
                 if (createsFactories || usesVirtualAdmissions || body.registeredCalls.keys.any { call ->
@@ -399,9 +400,9 @@ private fun linkedCompletionGoal(
     val factories = body.factorySlots.keys.toList()
     val requirements = LinkedWorkerRequirements(targets, factories, loops = body.proofPoints.accessibleLoops,
         callbacks = body.callbackSlots.keys.toList(), callbackAdapters = body.callbackAdapterSlots.keys.toList())
-    val boundTargets = if (heapLayouts == null) emptySet() else body.invocations.keys.asSequence()
+    val boundTargets = if (heapLayouts == null) emptySet() else body.calls.directSites
         .filterIsInstance<SirEffectTerminator.InvokeBound>().mapNotNull { invocation ->
-            val method = body.boundSignatures.getValue(invocation.target)
+            val method = body.calls.boundSignatures.getValue(invocation.target)
             if (method.allocationSlot != null) return@mapNotNull null
             val callee = linkedWorkers.callee(invocation.target)
             method.signature.instance.takeIf { callee.virtualMethod == null && callee.sourceInterface.contract.hasRunLaw(runProof) }

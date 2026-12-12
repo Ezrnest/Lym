@@ -32,8 +32,11 @@ class JvmLinkInput internal constructor(
     }
 
     fun write(output: Path): String = stageOutput(output) { temporary, destination ->
-        writeJvmArchive(temporary, mapOf(KOTLIN_EXECUTABLE_MANIFEST to jvmManifest(commandLine = false)) +
-            files + linkPlanResource(plan))
+        // The reader counts every entry, but charges only client resources to the expanded byte budget.
+        require(files.values.sumOf { it.size.toLong() } <= maxClientBytes) { "expanded JVM client exceeds the byte limit" }
+        val entries = mapOf(KOTLIN_EXECUTABLE_MANIFEST to jvmManifest(commandLine = false)) + files + linkPlanResource(plan)
+        require(entries.size <= maxArchiveEntries) { "JVM link input '$output' has too many archive entries" }
+        writeJvmArchive(temporary, entries)
         val digest = ArtifactIdentity.file(temporary).hex
         Files.move(temporary, destination)
         digest

@@ -116,7 +116,7 @@ def check_decrease(compiler, scratch):
     reject_same_range(compiler, root)
 
 
-def reject_same_range(compiler, root, libraries=()):
+def reject_same_range(compiler, root, libraries=(), identity=None):
     file = root / "src" / SORT
     original = file.read_text()
     calls = {
@@ -124,6 +124,9 @@ def reject_same_range(compiler, root, libraries=()):
         "right": "quicksort(n,a,Nat.Succ(p),Nat.Succ(last),split.upper,windowBound)",
     }
     same = "quicksort(n,a,lo,Nat.Succ(last),natLeStep(lo)(last,natLeOfSucc(lo)(last,nontrivial)),bounded)"
+    decrease_error = re.compile(
+        r"recursive call to '(sortengine\.quicksort\$overload[0-9a-f]{64})' needs evidence that its actual measure decreases"
+    )
     try:
         for side, call in calls.items():
             assert original.count(call) == 1
@@ -132,10 +135,12 @@ def reject_same_range(compiler, root, libraries=()):
             line = next(i for i, row in enumerate(changed.splitlines(), 1) if same in row)
             data = check_case(compiler, f"nonshrinking {side} recursive interval",
                               ["--project", root, *publication_inputs(libraries, include_jvm=False)], 1)
-            if not any(diagnostic["message"] == "recursive call to 'sortengine.quicksort' needs evidence that its actual measure decreases"
-                       and (span := diagnostic.get("span")) and span["sourcePath"] == str(file)
-                       and span["line"] == line for diagnostic in data["diagnostics"]):
+            targets = {match[1] for diagnostic in data["diagnostics"]
+                       if (match := decrease_error.fullmatch(diagnostic["message"]))
+                       and (span := diagnostic.get("span")) and span["sourcePath"] == str(file) and span["line"] == line}
+            if len(targets) != 1 or (identity is not None and identity not in targets):
                 raise SystemExit(f"the {side} nondecreasing call did not fail its descent obligation: {data['diagnostics']}")
+            identity, = targets
     finally:
         file.write_text(original)
 
@@ -206,15 +211,16 @@ def published_method(implementation, symbol):
     with zipfile.ZipFile(implementation) as jar:
         receipt = dict(line.split("=", 1) for line in jar.read("META-INF/lym/jvm-library.properties").decode().splitlines())
     exports = [key.removesuffix(".symbol") for key, value in receipt.items()
-               if key.startswith("export.") and key.endswith(".symbol") and value == symbol]
+               if re.fullmatch(r"export\.\d+\.symbol", key)
+               and re.fullmatch(re.escape(symbol) + r"\$overload[0-9a-f]{64}", value)]
     if len(exports) != 1:
         raise SystemExit(f"expected one checked JVM implementation for {symbol} in {implementation}")
     export = exports[0]
-    return receipt[export + ".owner"], receipt[export + ".method"]
+    return receipt[export + ".symbol"], receipt[export + ".owner"], receipt[export + ".method"]
 
 
 def require_published_call(code, implementation, symbol):
-    owner, method = published_method(implementation, symbol)
+    _, owner, method = published_method(implementation, symbol)
     call = owner.replace(".", "/") + "." + method + ":"
     if not any("invokestatic" in line and "// Method " + call in line for line in code.splitlines()):
         raise SystemExit(f"missing physical call to the published {symbol} entry {call}")
@@ -222,7 +228,7 @@ def require_published_call(code, implementation, symbol):
 
 
 def check_sort_bytecode(implementation, partition):
-    sort_owner, sort_method = published_method(implementation, "sortengine.quicksort")
+    identity, sort_owner, sort_method = published_method(implementation, "sortengine.quicksort")
     owner_path = sort_owner.replace(".", "/")
     with zipfile.ZipFile(implementation) as jar:
         classes = [name for name in jar.namelist() if name.endswith(".class") and
@@ -239,6 +245,7 @@ def check_sort_bytecode(implementation, partition):
     code = run_timed("inspect sort's linked partition call and proof erasure",
                      ["javap", "-c", "-p", "-classpath", implementation, *names])
     require_published_call(code, partition, "partitionloop.partition")
+    return identity
 
 
 def jvm_launcher(compiler, runtime):
@@ -347,8 +354,8 @@ def check_sorting_publication(compiler, scratch, runtime):
     if actual.strip().removeprefix("result: ").replace(" ", "") != json.dumps(expected, separators=(",", ":")):
         raise SystemExit(f"sort client expected {expected}, got {actual.strip()!r}")
     check_partition_erasure(partition.jar, swap.jar)
-    check_sort_bytecode(sort.jar, partition.jar)
-    reject_same_range(compiler, disconnected, (swap, partition))
+    identity = check_sort_bytecode(sort.jar, partition.jar)
+    reject_same_range(compiler, disconnected, (swap, partition), identity)
     reject_stale_right_entry(compiler, disconnected, (swap, partition))
     check_partition_back_edge(compiler, partition_project, (swap,))
 

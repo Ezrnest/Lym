@@ -9,6 +9,8 @@ import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreKernelException
 import lymc.core.LName
 import lymc.toolchain.CompilationSession
+import lymc.toolchain.functionName
+import lymc.toolchain.functionNames
 import lymc.toolchain.ModuleChecker
 import lymc.toolchain.LogicInputError
 import lymc.toolchain.ModuleSources
@@ -142,7 +144,7 @@ class LogicCheckTest {
 
         val current = Files.readAllBytes(interfaceFile)
         // This theorem-only archive has no nominal classes or effects. Only the header differs in the previous formats.
-        for (version in listOf(0x4C594D2B, 0x4C594D2C)) {
+        for (version in listOf(0x4C594D2B, 0x4C594D2C, 0x4C594D2D)) {
             val obsolete = current.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
             val path = root.resolve("obsolete-$version.lymlib")
             Files.write(path, obsolete)
@@ -265,6 +267,9 @@ class LogicCheckTest {
         }
         val effect = run(0, "lookup", "control", "--source-root", root.toString(), file)
         assertContains(effect, ".control :")
+        val identity = Path.of(file).functionName("consumer.control")
+        assertContains(effect, "identity=$identity")
+        assertEquals(effect, run(0, "lookup", identity.value, "--source-root", root.toString(), file))
         assertContains(effect, "#nothrow")
         assertContains(effect, "source=${Path.of(file).toRealPath()}")
         assertFalse(effect.contains("Computation"), effect)
@@ -294,6 +299,8 @@ class LogicCheckTest {
             val firstHidden = hidden(first)
             val secondHidden = hidden(second)
             assertNotEquals(firstHidden, secondHidden)
+            assertEquals(firstHidden, session.lookupSource(first, roots, firstHidden.value, null).sourceLookup?.name)
+            assertFailsWith<LogicInputError> { session.lookupSource(second, roots, firstHidden.value, null) }
             assertEquals(first.toRealPath().toString(), checked.origin(firstHidden))
             assertEquals(second.toRealPath().toString(), checked.origin(secondHidden))
         }
@@ -833,7 +840,7 @@ class LogicCheckTest {
             private fun secret(i: Size, evidence: Lt<i.toNat, 2>): Bool #total = true
             public fun main(): Bool #total = secret(1, True.intro)
         """))
-        assertEquals("example.main", checkApplication(listOf(input), emptyList(), "example.main").sir.name.value)
+        assertEquals(input.functionName("example.main"), checkApplication(listOf(input), emptyList(), "example.main").sir.name)
         assertContains(assertFailsWith<LogicInputError> {
             checkApplication(listOf(input), emptyList(), "law")
         }.message.orEmpty(), "not an executable program")
@@ -1047,7 +1054,7 @@ class LogicCheckTest {
             public fun keep(n: Nat): Nat #total #transparent = helper(n)
             public fun unused(n: Nat): Nat #total #transparent = n
         """
-        source("api/Definitions.lymx", provider("n"))
+        val declared = Path.of(source("api/Definitions.lymx", provider("n"))).functionNames()
         source("client/Main.lymx", """
             package client
             import api.keep as preserved
@@ -1060,10 +1067,10 @@ class LogicCheckTest {
         source("excluded/Broken.lymx", "not valid Lym")
         val arguments = arrayOf("--project", root.resolve("client").toString())
         val reads = run(0, "check", "--reads", *arguments)
-        assertContains(reads, "preserved -> [api.keep]")
+        assertContains(reads, "preserved -> [${declared("api.keep")}]")
         val equations = reads.lineSequence().single { it.contains("client.actual unfolds ") }
-        assertContains(equations, "api.keep")
-        assertContains(equations, "api.helper")
+        assertContains(equations, declared("api.keep").value)
+        assertContains(equations, declared("api.helper").value)
         assertFalse(equations.contains("api.unused"), equations)
         val json = run(0, "check", "--reads", "--json", *arguments)
         assertContains(json, "\"dependencyReads\":[")

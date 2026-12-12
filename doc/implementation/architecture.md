@@ -12,47 +12,34 @@
 | 效果证明的程序点 | 同一作用域内的证明共享已实例化的操作数。进入分支时，连续增加的绑定和已有实参一起代入，整项守卫替换保留在原来的位置 | 原 Core 项、实际绑定和实参决定所得语法。证明还须对应原程序点及其正常或异常出口 |
 | 完成证明的堆事实 | 一次调用的两个出口共用进入调用前的事实。同一出口的多条后置条件共用当前堆和已知等式。匹配时可打开直接应用的局部 λ | 各出口分别用本次的位置、目录和增长见证搬运对象。事实匹配保留实际堆、对象、索引和作用域，生成的证书由 Kernel 独立检查 |
 | 项目模块 | 对支持投影的提供方，客户端只绑定自己查询的候选及相应受检声明、必要的类型依赖和实际展开的方程 | 记录空查询、重载及成员候选的改变。同包和跨包分别使用各自可见的接口。隐式依赖未被投影覆盖时，使用完整工件身份 |
-| 同一受检程序的多个入口 | 无堆、布局见证或原生依赖的标量函数可以复用已通过核验的局部结果。调用目标按已核验的被调函数对齐，因此两个入口可以有不同的函数编号 | 候选指令、寄存器、签名、调用依赖和核验模式必须匹配。完整模式仍会从受检程序重新降级整条入口，核对效果与求值顺序 |
-| 同一编译会话的 JVM 生成 | 固定工具链下，完全相同的入口 Kotlin 源码共用成功编译的类文件。并发请求共用一次 K2 调用。缓存按估算占用限制为 8 MiB | 每次编译重新组装本次的原生资源和元数据，每次装载创建独立类加载器，每次调用使用本次实参。源码改变、缓存淘汰或会话关闭后重新编译 |
+| 同一批库导出 | 同一模块的纯函数共享本次可见名字集合，效果入口共享可达工作体图 | 逐项核对入口、声明身份、受检参数、效果与实际布局 |
+| JVM 客户 | 已编译的客户可以保留类文件和已检查的链接计划 | 重新链接时核对本次提供方的公开接口、物理调用约定、传递依赖和类定义冲突 |
 
-项目模块可在新进程中从本机工件恢复。函数核验结果随受检程序释放，入口类文件随会话释放。两次独立编译各自承担入口的 K2 编译成本。同一 JAR 的重复启动只承担 JVM 装载和运行成本。
+[会话快照与工件恢复](compiler-sessions.md)由 `CompilationSession` 管理。宿主编译由 [Kotlin 编译服务](../../src/backend-jvm/src/main/kotlin/lymc/compiler/backend/KotlinJvmCompiler.kt) 对本次源码与类路径调用 K2。跨构建的宿主编译缓存仍是[候选优化](../roadmap/compiler-refactoring.md#检查与编译复用优化)。
 
 互递归组的正常出口证明直接使用部署记录中各成员的参数类型、工作体和准入条件来构造证明。链接定理仍要求同一成员表、捕获环境、注册见证和入口状态，Kernel 对整份证明核验这些条件。[成员证明构造](../../src/semantics/src/main/kotlin/lymc/installation/GroupNormalLink.kt) · [链接核验](../../src/semantics/src/main/kotlin/lymc/installation/EffectLinkContracts.kt)
 
 ## 前端职责
 
-实现按以下职责组织，包方向由 `ArchitectureDependencyTest` 检查：
+[构建配置](../../settings.gradle.kts) 装配七个子项目。[架构测试](../../src/foundationTest/kotlin/lymc/ArchitectureDependencyTest.kt) 扫描生产源码的包归属和显式依赖。它不解析 Gradle 的传递依赖图。下表中的包名省略 `lymc.`。
 
-| 包 | 职责与依赖边界 |
+| 项目 | 包与职责 |
 | --- | --- |
-| `frontend` | Lexer、Parser、源码 AST 与位置；不依赖编译、证明或 kernel |
-| `core` | 通用核心项、检查规则与通用 LCC 构造器；不依赖标准库、源码层或执行器 |
-| `expr` | 通用表达式、约束、证明动作、证书与 AST/core 适配；不依赖源码编译或执行器 |
-| `source` | 源码语义检查、表达式与调用、SSA/控制流、证明翻译和共享；不反向依赖编译器 |
-| `compiler` | 统一源码加载、名称解析、会话、prelude 和模块工件。`compiler.backend` 负责 IR 降级与核验、运行布局、Kotlin 生成及 JVM 编译。 |
-| `runtime` | 已检查核心项的参考执行、宿主适配、结果认证与解码，独立于源码 AST 和证明动作。 |
-| `cli` | 源码检查、查询及编译命令 |
-| `launcher` | 独立发行的 JVM 装载、宿主调用和 `lym` 入口 |
+| `kernel` | `core` 检查核心项、声明、归纳族和证明。`intrinsic` 给出原语操作的公共标识。 |
+| `semantics` | `signature` 和 `sir` 描述调用与程序。`installation` 在事务内核验候选、安装证据、生成公开接口及受检执行入口。`artifact` 提供工件身份和本机存储。 |
+| `frontend` | `frontend` 负责词法、语法、位置和项目清单。`elab` 结合当前作用域和受检信息生成 Core、证明与 SIR 候选。 |
+| `compiler` | `erasure` 根据受检入口生成 `mir` 候选，`translation.validation` 核对它与输入的对应关系。 |
+| `backend-jvm` | `backend.jvm` 负责 JVM 布局、降级、独立核验、Kotlin 生成与链接。`compiler.backend` 调用宿主编译器并写出工件。 |
+| `runtime-jvm` | `launcher` 和 `runtime` 负责装载、主入口和运行支持，独立运行器不需要前端或 kernel。 |
+| `toolchain` | `toolchain` 编排源码发现、模块、会话和发布。`cli.check` 提供轻量检查入口，单独的 JVM 源码集通过 `cli.jvm` 接入后端。 |
 
-`analysis` 只读取核心结构，用于项规模测量。资源测试在调用端测量完整操作，内部热点用 JFR 排查。
+[ModuleSources](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleSources.kt) 发现输入并取得语法树。[LogicModuleScope](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt) 组织文件可见性、导入、别名和重导出。[ModuleChecker](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt) 按依赖调度声明，调用 `SourceElaborator` 构造候选。遇到尚未安装的依赖时，当前尝试回滚并等候重试。
 
-通用 `EProofModuleSnapshot` 只保存表达式/证明模块状态；`source.CheckedSourceSnapshot` 在此之上保存源码语义元数据。两个快照各有明确所有者，通用证明模块不会反向引用源码层。标准库检查服务位于 `compiler`，普通标准库加载器不依赖它。
+[模块安装器](../../src/semantics/src/main/kotlin/lymc/installation/ModuleInstallation.kt) 核对实际定义、证据与 SIR 的对应关系。核心声明由 `LymKernel` 检查。模块完成后，`CheckedModule` 提供声明查询、接口投影和运行入口。批量导出只在本次选择内共享纯函数可见名字。导入薄接口时，构造器的 ghost 字段位置须落在已检查的字段范围内，安装器保存不可变副本。
 
-项目检查可以请求声明查询、证明查询、校验报告或编译所需的受检入口。项目校验检查清单入口是否可选，编译时再核对实际 JVM 启动签名。含显式原生绑定的目标还要检查绑定条件。逐声明审计只保留报告与重放证据。
+分别发布时，工具链从 `.lymlib` 装入签发的公开签名、契约、定理和选定的透明方程。客户端依据公开签名生成调用边，由提供方的 JAR 提供实现。查询纯函数的公理依赖时，薄接口中的后置条件也作为依赖起点。导入方可以查到这些依赖，但无法据此重放未发布的证明。链接器按公开接口身份和 JVM ABI 选择库实现。 [发布与链接](kotlin-library.md#分别发布接口与实现)
 
-解析器保留语法结构与源码位置。模块加载解析显式源码根目录、标准库依赖、导入别名、重导出和可见性；无法解析或错误的依赖阻止入口运行。
-
-`SourceDeclarationIndex` 按模块依赖顺序登记声明；`SourceElaborationContext` 保存词法和SSA状态。`SourceExpressionElaborator` 明确VALUE/PROPOSITION模式，`SourceCallElaborator` 处理泛型、层级、期望约束、context与requires插入，`SourceControlFlow` 管理块、continuation和循环。`SourceProofTranslator` 为每个 proof block 保存独立词法状态，通过窄服务访问当前声明信息，不能安装声明。具体边界见 [前端结构](source-elaboration.md)。
-
-源码先经过名称解析，再交给 `SourceChecker` 验证公开接口、可见性和声明结构，并进入同一 elaboration。它不是第二套类型系统，也没有未解析源码的平行检查模式。
-
-分别发布时，工具链从 `.lymlib` 装入签发的公开签名、契约、定理和选定的透明方程。客户端依据公开签名生成调用边，由提供方的 JAR 提供实现。链接器按公开接口身份和 JVM ABI 选择库实现。 [发布与链接](kotlin-library.md#分别发布接口与实现)
-
-`SourcePatternPlanner` 共享值/证明匹配的构造器、字段、分支和索引规划。它只查询归纳元数据；词法作用域、分支精化、递归降低与证书装配仍由各自的翻译器负责。
-
-elaboration 决定名称、类型参数、universe、预期类型、接收者和上下文实参，构造实际调用前提与证明项。字面量、布尔运算和命题运算必须在明确上下文中解释，所有未解约束在声明提交前关闭。
-
-控制流把局部值、赋值、分支、循环和有限遍历转成普通核心函数及已有源码 runner。局部依赖、不可变快照、不变量和下降证明属于同一条检查链。绑定的严格顺序和运行共享必须与逻辑定义相容，不能从等式认证推断执行次数。
+[前端](source-elaboration.md) 通过 `LogicScope` 保存词法绑定。`LogicTerms` 结合预期类型解释表达式和命题，`LogicElimination` 处理模式与消去。普通程序和效果程序各自保留运行时需要的求值顺序、绑定与出口。所有证明项都要经过 kernel 核验，返回值相等不能单独说明求值次数和效果顺序。
 
 分支汇合可共用后继，循环边和函数出口可分别产生以局部值与路径事实为参数的定理。其证明项可以独立保存、重放，引用同一定理的多个目标在一次审计中共用内核核验结果。编译后端消费同一份受检声明。 [表达式](daily-elaboration.md) · [契约](function-contracts.md) · [局部状态](checked-local-state.md) · [循环](checked-while.md) · [绑定共享](checked-source-sharing.md)
 
@@ -66,75 +53,53 @@ elaboration 决定名称、类型参数、universe、预期类型、接收者和
 
 应用从受检入口追踪可达工作体，库发布从受检公开导出根开始。擦除按受检声明确定运行值来源并生成候选 MIR。独立核验逐项检查实际操作数、调用目标、布局、块参数及正常和异常控制边。核验通过后，JVM 后端才能消费已签发的 MIR。 [受检 MIR](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedExecutableMir.kt)
 
-每次 JVM 编译都独立核对目标 IR 中实际的参数、结果、运行布局和控制流。Kotlin 生成器消费受检 JVM IR。生成 Kotlin、K2 和 JVM 的正确性仍属实现假设。安装版验收直接观察 JVM 产物的返回值、异常、可见写入与提前退出。显式原生绑定沿用目标报告的宿主等价假设。 [JVM 目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt) · [部署与导出](project-cli.md#导出-kotlin-和-jvm-产物) · [目标公理集](native-execution.md#目标公理集)
+核验范围取决于实际传入的图。[效果 MIR 核验](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedEffectMir.kt) 先核对完整候选，再[投影不再使用的状态](../../src/compiler/src/main/kotlin/lymc/mir/MirStateProjection.kt)。新图构造时检查类型、支配关系及控制边形状。[纯函数](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedMir.kt) 的循环和尾递归还可从受检表达式生成块图。JVM 层以这些结果为输入。投影前后和表达式转块图前后的行为等价目前仍依赖转换实现与回归测试。[MIR 转换的人工审查](../roadmap/compiler-refactoring.md#mir-转换的人工审查)
+
+[纯函数目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmReturn.kt) 和[效果目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt) 检查实际 JVM IR。随后生成 Kotlin 源码并交给 K2。源码生成、K2 和 JVM 的正确性属于实现假设，显式原生绑定另有[宿主等价假设](native-execution.md#目标公理集)。
 
 ## 数据与运行布局
 
-运行布局由实际保留的字段确定。`Subtype<Int32, P>` 中的证明可以依赖本次输入，擦除后可直接采用载荷的表示。依赖前置类型字段的数据仍须保留，IR 在转换处按受检类型核验实际操作数。Kotlin 优先复用已有表示，仅在不同存储转换需要运行区分时保留布局信息。若结果的类型已擦除，而 `Int32` 和 `Size` 的实际载荷均为机器整数，结果接口按实际载荷编码。 [阶段与擦除规则](../language-reference/18-erasure-semantics.md) · [库的 JVM 布局](kotlin-library.md#运行布局与跨库调用)
+运行布局由实际保留的字段确定。`Subtype<Int32, P>` 中的证明可以依赖本次输入，擦除后可直接采用载荷的表示。依赖前置类型字段的数据仍须保留，IR 在转换处按受检类型核验实际操作数。Kotlin 优先复用已有表示，仅在不同存储转换需要运行区分时保留布局信息。即使 `Int32` 与 `Size` 都由 JVM `Int` 承载，命令行结果编码仍按受检类型区分两者。 [阶段与擦除规则](../language-reference/18-erasure-semantics.md) · [库的 JVM 布局](kotlin-library.md#运行布局与跨库调用)
 
-依赖匹配的分支可以在各自的构造器参数下得出抽象类型的结果。此时分支先把实际数据交给汇合块，调用方再按具体被匹配值确定的布局解箱。将调用实参传入分支的前提是各分支在抽象参数下都有相容的函数签名。
+[运行类型](../../src/semantics/src/main/kotlin/lymc/installation/RuntimeDataType.kt) 保留记录字段、归纳构造器和数组元素的运行类型。字段根据受检构造器的参数位置、类型及 ghost 标记选择。MIR 的名义类型按局部槽位传递，从对象数组字段读取的引用也保留其名义身份，供后续调用核对。
 
-依赖闭包在两种可核验的调用布局之间转换时，IR 用普通闭包捕获已求值的函数。调用适配闭包时，先把实参转换成被捕获函数的布局，调用一次，再转换返回值。若返回值本身是闭包，可继续按同一规则适配，已经发生的部分应用仍在原求值位置执行。编译器在同一个受检函数类型的依赖上下文中核对这些操作。两端都擦除的参数使用同一个逻辑绑定。
+[JVM 布局](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValue.kt) 区分标量、记录、变体、数组、函数等表示。[值适配](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValueAdaptation.kt) 按签名处理泛型擦除、引用视图和函数参数及结果。独立库通过接口身份和 JVM ABI 绑定实际提供方。名义类在跨库传递时必须保持同一对象的身份和可见写入。
 
-不可变数组在依赖字段、调用或分支汇合处可以转换布局。例如，槽位按抽象元素类型装箱的数组可以在确认元素为 `Int32` 后重建为 `IntArray`。IR 的 `RepackArray` 核对两种布局对应同一个受检 `Array<A,n>`。生成代码从实际底层长度分配新数组，按槽位顺序转换已有值。嵌套转换在同一次操作内复用重复的子数组和构造器值。
+已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
-`RepackData` 为同一归纳族的已知布局转换构造器载荷。核验沿原始字段顺序扩展类型上下文，保留构造器标签和擦除位置。转换规则可进入字段中的数组、构造器和闭包。闭包转换捕获已求值的函数，调用时把实参转换至原布局，调用一次，再转换返回值。循环引用只沿已检查为递归的字段复用转换规则，统一参数保持相同，索引仍按原字段类型检查。生成代码通过显式续体推进深值的转换。空归纳族可出现在续体的参数签名中，匹配它时没有可执行的构造器分支。
+## 效果程序的受检事实
 
-运行布局转换保持数据中的原对象引用。`RepackArray` 重建不可变序列的物理槽位时，元素中的引用仍与原值共享同一对象。可变数组的别名则须使用同一对象的当前存储。跨类视图适配、冻结和并发分区的表示条件在后续设计中维护。  · [布局设计](../roadmap/value-reference-semantics.md#运行布局与工件)
+[程序对应检查](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt)逐点比对 SIR 与 Core 工作体，核对操作数、求值顺序及后继。安装事务在整项检查成功后提交。[受检程序点](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectSites.kt)随工作体传给证明组合、链接和执行入口。构造证明时用到的临时上下文和回调适配器登记表由对应的检查阶段管理。
 
-IR 验证器跟踪数据构造、投影、分支和直接调用产生的布局与构造器信息。来源未知时纳入所有可能的生产布局。需要转换时，递归核对归纳族、构造器字段和擦除位置，对数组按元素布局转换，对闭包在实际调用时转换实参和返回值。物理布局计划可消去表示兼容的中间包装。
+- `CheckedHeapRequest` 以 SIR 请求对象为键。数组槽位带接收者和下标的受检类型，索引对象的分配与快照带对象和底层数组的受检类型。同一请求在不同路径重用时须核对完整布局，含自由变量的类型还须核对上下文。[执行入口](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectExecutionEntry.kt)从同一请求生成运行布局，并核对索引对象与底层数组的元素表示。
+- `CheckedEffectCalls` 为每个方法绑定和调用点保留唯一的分派决定。重用同一调用点时，接收者绑定和异常出口必须一致。只有各路径一致的参数来源才能用于证明接收者满足调用条件。回调按实际捕获和登记目标解析。
+- `CheckedEffectValues` 保存纯调用、构造、投影、模式和求值的受检信息。一个程序点可能有多次定型，执行入口选择布局时须核对相应实例。
 
-递归的来源摘要由各构造器分支的返回值决定。延迟的归纳假设从所属递归取得摘要，高阶归纳假设按实际调用层数展开。闭包调用按实际参数替换相应形参，保留每层闭包的词法捕获。循环用初始值与已核验的更新分支求解状态摘要，再核对正常完成和提前退出携带的值。验证器沿依赖更新这些摘要，只有摘要覆盖所有已核验的转移时才用于拆箱。无法取得足够精度时扩大为未知来源。
+[请求与调用的重用边界](../../src/semantics/src/test/kotlin/lymc/installation/CheckedEffectSitesTest.kt) · [数组读写及工件重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)
 
 ## 共享堆与程序控制流
 
 `#pure` 为受检工作体增加请求约束。普通函数即使承诺纯性，也沿用相同的调用目标、实参、控制流和运行表示。只有满足全性要求的计算才进入逻辑归约。具名登记调用的纯性、权限和退出保证从同一受检调用点和登记句柄组合。 [纯性与终止](../language-reference/08-effects-purity-termination.md) · [计算证书](logical-bootstrap.md)
 
-有状态的受检程序使用依赖签名、不透明闭包句柄、当前登记表与实际堆。读出对象字段中的回调后，参考执行按该句柄查找工作体及捕获，返回值按本次实参确定类型。JVM 上，独立工厂的客户端可以把同一个闭包复制到另一字段，更新所捕获的单元后从两个字段读出同一新值。倒序生成器通过对象字段再次进入工作体，在原调用栈上构造结果。虚调用和跨层布局的接入范围按实际入口核验。 [代码名与闭包实例](../language-reference/07-expressions-statements.md#代码名与闭包实例) · [独立工厂](../../tests/fixtures/program-contracts/open-client/README.md) · [倒序生成器](../../tests/fixtures/program-contracts/models/lowersample/CountdownGenerator.lym) · [生产接入条件](../language-reference/capabilities.md)
+有状态的受检程序使用依赖签名、不透明闭包句柄、当前登记表与实际堆。读出对象字段中的回调后，受检计算按该句柄查找工作体及捕获，返回值按本次实参确定类型。JVM 上，独立工厂的客户端可以把同一个闭包复制到另一字段，更新所捕获的单元后从两个字段读出同一新值。倒序生成器通过对象字段再次进入工作体，在原调用栈上构造结果。虚调用和跨层布局的接入范围按实际入口核验。 [代码名与闭包实例](../language-reference/07-expressions-statements.md#代码名与闭包实例) · [独立工厂](../../tests/fixtures/program-contracts/open-client/README.md) · [倒序生成器](../../tests/fixtures/program-contracts/models/lowersample/CountdownGenerator.lym) · [生产接入条件](../language-reference/capabilities.md)
 
-纯 `Nat` 结构递归按编译出的读取指令请求归纳结果。原始数据假设在同一层共享求值结果。源码的递归调用各自激活，可由实际分支跳过。核验器从候选输入、零和后继分支以及实际递归结果的读取重建 `Nat.rec`。当后继分支首先求值前驱且恰好读取一次时，Kotlin 可用 `while` 自底向上推进。其他结构保留当前层的求值顺序。生成的递归代码通过每次调用独立的续体队列推进，包括归纳结果返回闭包后才发出的递归请求。 [源码绑定的计算共享](checked-source-sharing.md)
+效果控制流的块参数明确承载每条路径上的局部状态。[MirStateTransfers](../../src/compiler/src/main/kotlin/lymc/mir/MirStateTransfers.kt) 将跳转实参与目标参数对应。异常对象隐式传入目标块的首个参数，异常边的显式实参仅对应其余局部状态。清理路径另行记录要恢复的出口及状态位置。投影时须共同保留各清理端口相互对应的状态列。即使结果无人读取，可能失败的操作也须执行。
 
-忽略归纳结果的 `Nat` 匹配只执行零或后继中的实际分支。后继分支收到精确的任意精度前驱。验证器按实际后继分支重建带归纳结果绑定的消去器。已核验的 `Size` 构造使用 JVM `Int`，构造超出容量时沿用系统错误，`.toNat` 恢复精确自然数。 [尺寸定义](../../prelude/lym/core/Size.lymx)
+纯程序可由表达式或结构化循环描述。适用时，[纯循环](../../src/compiler/src/main/kotlin/lymc/mir/MirPureLoop.kt) 和[尾递归](../../src/compiler/src/main/kotlin/lymc/mir/MirTailLoop.kt) 转成块图，共用目标层的控制流检查和生成。循环回边须以本轮原值计算所有实参，再更新下一轮的局部绑定。
 
-对于 `List<A>` 等具有直接自递归字段的归纳类型，字段可引用当前实例的运行布局。核验构造器分支时，从已检查消去器读取参数顺序，包括夹在数据字段之间的归纳假设。普通匹配仅绑定实际字段。结构递归在用到归纳结果时才求值对应子树，核验器按实际构造器分支和递归字段重建消去器。同一递归体内的直接请求由 Kotlin 保存续体。匹配得到的函数可在选中分支后继续接收实际参数。高阶递归字段保留数据参数的闭包链，擦除下降证明等纯证明参数。对这类字段的归纳假设会等到实际参数提供后再取得子树，通过同一续体队列递归，未选中的子树无需计算。
-
-固定索引递归生成的归纳假设保留形参的来源。原来写在 `<...>` 中的索引仍可参与类型和相等证明。实际读取索引时才需要为它取得运行值，普通形参照常接收运行数据。含擦除索引的共享绑定保留在原作用域。
-
-一般良基递归在 IR 中有独立的递归体和返回续点。相互递归的各成员有各自的实际参数和结果布局。递归调用只能引用所在作用域内的递归体。核验器按实参重建已检查的回调调用，把递减证据放回原来的参数位置，再从候选块重建整个步骤函数。度量和 `AccessibilityTree` 见证只在编译器保留。Kotlin 生成局部函数，深调用由续体队列保持栈安全。
-
-带索引归纳值的布局按已检查的构造器字段生成。同一类型参数下，直接递归字段可引用同一布局，即使递归字段的索引不同。核验器从候选主体的类型恢复索引，并用索引、动机和实际分支重建消去器。
-
-证明消去的目标在编译期归约到实际构造器时，可以生成该分支。已有的数据字段直接复用，只在类型中出现的字段继续留在编译期。尚未求值且被分支读取的数据字段编译为无运行时实参的闭包，在首次读取时计算，并在本次消去中复用结果。如果普通调用擦除了数据消去所需的证明，降级器会在调用点用实际证明重新核验，并保留数据实参的严格求值。显式公理和不透明定理缺少构造器时，生成与参考执行相同的诊断。当证明通过已求值的布尔值选择且两个分支的结果类型相同时，IR 只保留布尔分支。核验器从原证明消去项恢复并分别检查两个分支。选择可以穿过透明的证明消去链；若选中证明在链上因不透明构造器而卡住，生成代码保留原诊断。对于仅出现在证明中的布尔条件，后端可以保留已登记的精确自然数运算。它按内核的逻辑语义把 `Size` 构造器的投影还原为自然数，并核对得到的条件与原条件相等。普通 `Size` 求值仍执行容量检查。一般证明计算和证明归纳的递归字段仍待支持。 [证明擦除语义](../language-reference/18-erasure-semantics.md)
-
-固定索引匹配向选中的分支传递已求值的数据实参。核验器按原位置把这些数据与编译期保存的证明合并，重建分支调用。索引等式确定证明构造器后，编译器可以用实际类型参数和字面闭包专门化所选分支，再把已经求值的续参和实际证明传到剩余的绑定位置。如果直接替换证明会破坏后续参数的依赖类型，核验器在原证明绑定的作用域内检查其计算体，运行块只取得体的结果。能从索引恢复的构造器字段只用在类型专门化中。核验器独立重建所选分支，核对传入的寄存器和计算，保留原始消去及完整应用作为逻辑结果。生成的 Kotlin 直接执行已核验的分支。
-
-`UInt16` 用 JVM `Int` 携带无符号十六位值，运算结果按宽度回绕。`Float64` 使用 JVM `Double`，保留带符号零并采用规范 NaN 编码。二者复用已经登记的核心原语。定宽整数的商余运算按截断规则产生商与余数，核验器检查非零证明及实际结果布局。核验器还为浮点比较核对实际顺序构造器。`UInt8` 保存一个 `Size` 字段并沿用其机器整数布局，范围证明留在编译期。启动器可以直接从字节构造这个布局。
-
-任意精度 `Int` 的构造和匹配复用受检的 `NonNeg` 与 `NegSucc` 视图。Kotlin 使用 `BigInteger` 存放有符号值，负分支恢复精确的前驱幅度。若源码调用先取得一个函数再应用实参，后端保留这两个求值阶段，包括第一阶段可能先报告的错误。
-
-布尔匹配和无需归纳结果的自然数匹配可将已求值的续参绑定给实际分支。布局须与各分支的受检参数相符。仍需要计算的实参沿原调用顺序求值。核验器用候选寄存器和保留的证明重建原消去器及其应用，prelude 的参考定义与原语指纹沿用已检查的核心项。生成代码直接引用已有的数据变量。
-
-`String` 的列表构造和模式匹配可在 JVM 字符串与受检的 `List<Char>` 间转换。核验器用标准 UTF-16 构造器重建对应的核心项。生成代码按原顺序逐个转换 UTF-16 码元，保留未配对代理项。
-
-对已登记的数组填充、读取和持久更新，后端按实际元素布局分配 JVM 数组，`Array<Int32, n>` 使用 `IntArray`。填充按从零开始的下标运行实际回调。验证器以有 `Size` 类型的长度实参 `n` 为回调恢复 `Index<n>`，并从实际块重建回调。`.size` 与 `.indices` 的上界取底层数组的实际长度。验证器用候选的数组、下标和范围证明重建受检调用。`Size` 下标直接进入 JVM 数组读取，JVM 报越界时沿用参考执行的诊断。持久更新复制底层数组，再在副本上替换目标元素。 [核心数组定义](../../prelude/lym/collections/array/Basic.lymx)
-
-对于由严格下降量证明终止的 `LoopStep`，`runCheckedWhileStepMatchesAccessibility` 证明按步运行与任意合适的可访问性树计算相同。编译器用候选 IR 的实际循环体实例化 `runCheckedWhileStepUnfold`，并按实际构造器字段分别核验回边状态和退出结果。Kotlin 根据实际状态执行循环步进和数据分派。度量和下降证据在编译期间由 kernel 检查。 [循环模型和证明](../../prelude/lym/program/loop/Basic.lymx)
-
-`for` 用实际游标调用一次 `next`，按耗尽或交付一项分支。容器主动调用用户函数使用显式回调接口。`runTraversalWithLaws` 沿实际交付及完成关系传递进度不变量，并使用有限性证据继续到下一项。 [游标驱动器](../../prelude/lym/program/loop/Cursor.lymx) · [带位置的遍历执行](../../prelude/lym/program/iteration/TraversalLaws.lymx)
-
-`Finite`、`SpecifiedFinite` 及其提供者通过 `ghost` 形参和字段携带任意起点的可访问性见证。逻辑递归仍使用已检查核心中的见证。运行布局擦除这些字段和只为提供见证而求值的实参，保留实际游标、取项函数和运行期限额。树遍历回归核对完整遍历和首项提前退出的结果，并检查生成的 Kotlin 已擦除下降秩和可访问性见证。 [有限性接口](../../prelude/lym/program/iteration/Finite.lymx)
+[效果集成回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt) 覆盖同类型字段的顺序、调用前失败、循环进度、嵌套清理和异常前的写入。[跨库回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt) 覆盖分别编译、泛型调用和实现替换。
 
 ## Kotlin 生成与装载
 
-后端从受检共同计算读取递归调用、闭包与异常后继，生成对应的栈协议。生成入口时按实际用到的辅助项写入导入与运行支持，同一份函数体只为这项选择生成一次。独立库先对具备泛型表示候选的函数选择其调用约定，再按确定的签名组装 Kotlin 文件。入口、库和共享运行库的 Kotlin 编译共用 JVM 目标、编译器标志和诊断入口，库调用另传本次模块名及依赖。 · [Kotlin 编译服务](../../src/backend-jvm/src/main/kotlin/lymc/compiler/backend/KotlinJvmCompiler.kt)
+[GeneratedJvmApplication](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/GeneratedJvmApplication.kt) 从单个受检入口准备 JVM 目标、链接要求和 Kotlin 源码。`compile()` 生成可写入目录或 JAR 的类文件。若先编译客户再选择实现，`compileLinkInput` 保存客户类和链接计划。写出与读取 [JVM 链接输入](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/JvmLinkInput.kt) 时，归档最多有 65,536 个条目，客户资源展开后最多 64 MiB。清单和链接计划计入条目数，计划内容另有 8 MiB 的限制。
 
-Kotlin 后端按已核验的块和操作生成结构化代码，保留可用的源码函数名和参数名。绑定到已登记原语的定义作为入口时，也使用与普通调用一致的原语操作。生成器将同一次生成的文本交给 Kotlin 编译器。回归使用同一套生成规则检查外部修改后的文本，并用独立编译运行覆盖生成规则的行为。`LymCompiler.compileKotlin` 返回生成结果。Kotlin 编译器在本进程产生的类文件可写入目录和 JAR，也可装载后多次调用。进程内可通过 `evaluate` 或 `evaluateByteChunks` 取得结构化返回值或语言错误。启动器负责解释命令行实参和显示结果。宿主失败与求值失败沿用异常路径。独立启动器和进程内接口从同一份结果编码读取构造器标签和保留字段。编码、进程内解码和显示按显式栈处理嵌套数据。  ·  · [编译导出](project-cli.md#导出-kotlin-和-jvm-产物)
-
-对于 `List<List<UInt8>>` 入口，核验器从实际签名恢复两层列表和字节构造器，检查列表字段顺序及全部 256 个字节值的范围证明。JVM 调用传入 `List<ByteArray>`，生成的入口按给定的分块边界和已核验的布局构造两层列表。
+[命令行签名检查](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmCommandLine.kt) 接受无参数入口或单个 `List<String>` 参数，并按结果的实际类型核对显示编码。独立运行器检查归档与链接信息，装载生成的入口并转交参数。[编译导出](project-cli.md#导出-kotlin-和-jvm-产物)
 
 ## 工具链与库
 
 工具链组装检查器、JVM 编译器和独立运行器。检查器的类路径包含定型、安装器和 kernel。JVM 编译器在同一检查服务上接入擦除、转换核验与目标后端。独立运行器只加载已链接的执行工件。[安装与项目命令](project-cli.md) · [项目依赖约束](../../src/foundationTest/kotlin/lymc/ArchitectureDependencyTest.kt)
+
+构建任务 [indexPrelude](../../build.gradle.kts) 复用不依赖语义层的解析器与签名编码器，从构造性源码生成[宿主绑定索引](../../src/preludeIndex/kotlin/lymc/indexer/PreludeIndex.kt)。安装版只读取定义[绑定代码](../../src/semantics/src/main/kotlin/lymc/signature/PreludeNames.kt)的归档内的索引。用短名指定的宿主绑定如有多个签名，会在解析绑定时报错。索引只确定宿主需要引用的名字，实际定义和证明仍由安装器与 kernel 检查。
 
 发行构建从两份清单读取 Prelude 源码。构造性 Prelude 先由工具链引导检查，随包保存源码、清单和可重新核验的声明输入。普通检查会话用同一清单安装这些输入。安装验证还关闭复用，重新通过完整源码取得逐声明 Core 证据。可选公理按用户显式导入独立安装。[逻辑引导与信任](logical-bootstrap.md#构建与信任边界) · [源码覆盖](stdlib-check.md)
 
@@ -144,13 +109,11 @@ LymStdlib 通过项目选定的发行版本与摘要进入编译。说明、类�
 
 `LymKernel` 检查普通核心项与声明，包括依赖函数、归纳定义、消去器、等式和转换。源码库、自动化与执行器不增加隐式可信规则。核验后的公理汇总以命题和证明引用的全部声明为起点，在本次环境中共同遍历传递依赖。遍历包括已擦除证明的依赖和不透明导入记录的公理。
 
-证书构造失败、未解 wildcard、错误类型或失败证明都不能产生可执行 checked program。逐声明状态与整体成功分别记录，见 [声明证据](declaration-evidence.md)。
+证书构造失败、未解的占位符、错误类型或未通过核验的证明都会阻止生成可执行的受检程序。逐声明状态与整体成功分别记录，见 [声明证据](declaration-evidence.md)。
 
 ## 执行与资源
 
-执行器位于可信 kernel 之外。它从已检查定义计算候选值。内部认证在解码前由 kernel 核验原入口应用与实际结果的等式。类型和证明作为 ghost 处理，数据遵守严格应用、局部共享和每次源码调用的动态激活。 [执行模式与证据](checked-core-execution.md)
-
-编译、运行和结果认证使用明确的会话。运行缓存不永久积累到编译后的程序对象；大型测试 fixture 在测试类结束后释放。通用深项遍历与对象身份元数据用于控制堆栈成本，不按具体数学名字优化。
+v0.1.0 的实际运行入口是已编译的 JVM 程序。`src/reference` 保留[参考执行设计](checked-core-execution.md)及相关代码，当前 Gradle 构建和发行验收均未装配这个项目。JVM 集成测试和安装版运行结果只为测试所覆盖的输入提供执行证据。[验证范围](../../tools/README.md#选择回归测试) · [资源度量](performance-validation.md)
 
 ## 当前限制与后续方向
 

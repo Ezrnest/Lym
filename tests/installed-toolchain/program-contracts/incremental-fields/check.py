@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -13,7 +14,9 @@ from cold_check import timed_process
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures/program-contracts/incremental-fields"
 WORK = ("elaborationAttempts", "generatedContractConditions", "cachePublications")
-RANGE_ERROR = "call to 'model.child': callee #modifies is not contained in the caller's entry #modifies range"
+RANGE_ERROR = re.compile(
+    r"call to '(model\.child\$overload[0-9a-f]{64})': callee #modifies is not contained in the caller's entry #modifies range"
+)
 
 
 def verify(compiler, launcher, scratch):
@@ -51,12 +54,15 @@ def verify(compiler, launcher, scratch):
             raise SystemExit(f"{label}: expected {expected}, got {output}")
         print(f"  {output}", flush=True)
 
-    def rejects_at_call(label):
+    def rejects_at_call(label, child=None):
         for flags, mode in (([], "local recovery enabled"), (["--cold"], "cold")):
             output = run(f"reject {label} ({mode})", [compiler, "check", "--json", *flags], expected_exit=1)
             diagnostics = json.loads(output)["diagnostics"]
-            if not any(RANGE_ERROR in diagnostic["message"] for diagnostic in diagnostics):
-                raise SystemExit(f"{label}: expected the range obligation at the child call, got {diagnostics}")
+            targets = {target for diagnostic in diagnostics for target in RANGE_ERROR.findall(diagnostic["message"])}
+            if len(targets) != 1 or (child is not None and child not in targets):
+                raise SystemExit(f"{label} ({mode}): expected the range obligation at the child call, got {diagnostics}")
+            child, = targets
+        return child
 
     provider = project / "model/Model.lym"
     client = project / "client/Main.lym"
@@ -81,10 +87,10 @@ def verify(compiler, launcher, scratch):
     jvm("provider replacement", "[8, 5]")
 
     provider.write_text(model.replace("#modifies { head.next.value }", "#modifies *"))
-    rejects_at_call("provider widens the contract")
+    child = rejects_at_call("provider widens the contract")
     provider.write_text(model)
     client.write_text(main.replace("child(head)", "head.next = other\n    child(head)"))
-    rejects_at_call("client rewires the qualifier")
+    rejects_at_call("client rewires the qualifier", child)
 
 
 if __name__ == "__main__":

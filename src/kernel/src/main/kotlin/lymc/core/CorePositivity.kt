@@ -1,17 +1,12 @@
 package lymc.core
 
 class LymPositivityChecker(
-    knownInductives: Collection<CoreInductiveFamilyShape> = emptyList(),
+    private val knownByName: Map<LName, CoreInductiveFamilyShape> = emptyMap(),
 ) {
-    private val knownByName: Map<LName, CoreInductiveFamilyShape> =
-        LinkedHashMap<LName, CoreInductiveFamilyShape>(knownInductives.size).also { inductivesByName ->
-            for (inductive in knownInductives) {
-                inductivesByName[inductive.name] = inductive
-            }
-        }
     private lateinit var blockByName: Map<LName, UncheckedInductive>
     private lateinit var recursiveNames: Set<LName>
-    private val positiveArgumentCache = mutableMapOf<LName, Set<Int>>()
+    private data class Parameter(val family: LName, val index: Int)
+    private val positiveParameters = mutableSetOf<Parameter>()
 
     fun check(inductive: UncheckedInductive) {
         check(UncheckedInductiveBlock(listOf(inductive)))
@@ -87,12 +82,10 @@ class LymPositivityChecker(
             return
         }
 
-        val knownInductive = headName?.let { blockByName[it] ?: knownByName[it] }
-        if (knownInductive != null) {
-            val positiveArguments = positiveArguments(knownInductive)
+        if (headName != null && headName in knownByName) {
             spine.arguments.forEachIndexed { index, argument ->
                 if (!argument.containsAnyConst(recursiveNames)) return@forEachIndexed
-                if (index !in positiveArguments) {
+                if (!isPositiveParameter(Parameter(headName, index))) {
                     throw CorePositivityException(
                         "recursive occurrence appears in a non-positive argument of $headName",
                     )
@@ -112,67 +105,49 @@ class LymPositivityChecker(
         throw CorePositivityException("inductive $recursiveName occurs in a negative position: $position")
     }
 
-    private fun positiveArguments(inductive: CoreInductiveFamilyShape): Set<Int> =
-        positiveArgumentCache.getOrPut(inductive.name) {
-            val binderCount = inductive.familyArity
-            (0 until binderCount).filterTo(mutableSetOf()) { binderIndex ->
-                isPositiveInConstructorFields(inductive, binderIndex)
-            }
-        }
-
-    private fun isPositiveInConstructorFields(inductive: CoreInductiveFamilyShape, binderIndex: Int): Boolean {
-        for (constructor in inductive.constructors) {
-            val telescope = constructor.telescope
-            val fieldCount = telescope.parameters.size - inductive.parameterCount
-            for (fieldOffset in 0 until fieldCount) {
-                val oldBinderIndex = inductive.parameterCount + fieldOffset
-                val field = telescope.parameters[oldBinderIndex]
-                val targetIndex = oldBinderIndex - 1 - binderIndex
-                if (targetIndex >= 0 && hasBinderOccurrence(field.type, targetIndex, Polarity.POSITIVE)) {
-                    return false
+    // A recursive container can pass its parameter to itself or another family in the
+    // same block. Certify the entire reachable set together, never a partial cycle.
+    private fun isPositiveParameter(root: Parameter): Boolean {
+        if (root in positiveParameters) return true
+        val pending = ArrayDeque(listOf(root))
+        val seen = mutableSetOf<Parameter>()
+        while (pending.isNotEmpty()) {
+            val parameter = pending.removeLast()
+            if (parameter in positiveParameters || !seen.add(parameter)) continue
+            val family = knownByName[parameter.family] ?: return false
+            if (parameter.index >= family.parameterCount) return false
+            for (constructor in family.constructors) {
+                val fields = constructor.telescope.parameters
+                for (i in family.parameterCount until fields.size) {
+                    if (!strictlyPositiveIn(fields[i].type, i - 1 - parameter.index, pending)) return false
                 }
             }
         }
+        positiveParameters.addAll(seen)
         return true
     }
 
-    private fun hasBinderOccurrence(term: LymTerm, targetIndex: Int, polarity: Polarity): Boolean {
-        when (term) {
-            is LymTerm.Sort -> return false
-            is LymTerm.BVar -> return term.index == targetIndex && polarity == Polarity.NEGATIVE
-            is LymTerm.Const -> {
-                return false
-            }
-            is LymTerm.Pi -> {
-                return hasBinderOccurrence(term.domain, targetIndex, polarity.flip()) ||
-                    hasBinderOccurrence(term.codomain, targetIndex + 1, polarity)
-            }
-            is LymTerm.Lam -> {
-                return hasBinderOccurrence(term.domain, targetIndex, polarity) ||
-                    hasBinderOccurrence(term.body, targetIndex + 1, polarity)
-            }
+    private fun strictlyPositiveIn(term: LymTerm, index: Int, pending: ArrayDeque<Parameter>): Boolean {
+        if (term.maxLooseBVarIndex < index) return true
+        return when (term) {
+            is LymTerm.Pi -> !term.domain.usesOuterBinder(index) && strictlyPositiveIn(term.codomain, index + 1, pending)
+            is LymTerm.Lam -> !term.domain.usesOuterBinder(index) && strictlyPositiveIn(term.body, index + 1, pending)
+            is LymTerm.Let -> !term.type.usesOuterBinder(index) && !term.value.usesOuterBinder(index) &&
+                strictlyPositiveIn(term.body, index + 1, pending)
             is LymTerm.App -> {
-                return hasBinderOccurrence(term.function, targetIndex, polarity) ||
-                    hasBinderOccurrence(term.argument, targetIndex, polarity)
+                val spine = term.applicationSpine()
+                // A family parameter can itself be applied, as in the second field B(first) of Sigma.
+                if (spine.head !is LymTerm.BVar && spine.head.usesOuterBinder(index)) return false
+                for ((position, argument) in spine.arguments.withIndex()) {
+                    if (!argument.usesOuterBinder(index)) continue
+                    val owner = spine.head.headConst() ?: return false
+                    pending.addLast(Parameter(owner, position))
+                    if (!strictlyPositiveIn(argument, index, pending)) return false
+                }
+                true
             }
-            is LymTerm.Let -> {
-                return hasBinderOccurrence(term.type, targetIndex, polarity) ||
-                    hasBinderOccurrence(term.value, targetIndex, polarity) ||
-                    hasBinderOccurrence(term.body, targetIndex + 1, polarity)
-            }
-            is LymTerm.Literal -> return false
-            is LymTerm.Proj -> return hasBinderOccurrence(term.target, targetIndex, polarity)
-        }
-    }
-
-    private enum class Polarity {
-        POSITIVE,
-        NEGATIVE,
-        ;
-
-        fun flip(): Polarity = when (this) {
-            POSITIVE -> NEGATIVE
-            NEGATIVE -> POSITIVE
+            is LymTerm.Proj -> !term.target.usesOuterBinder(index)
+            is LymTerm.BVar, is LymTerm.Const, is LymTerm.Sort, is LymTerm.Literal -> true
         }
     }
 }

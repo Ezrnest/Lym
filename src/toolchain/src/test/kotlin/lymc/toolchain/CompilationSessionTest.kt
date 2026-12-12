@@ -1,5 +1,7 @@
 package lymc.toolchain
 
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
@@ -21,10 +23,15 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.sourceTextDigest
+import lymc.signature.preludeName
 import org.junit.jupiter.api.io.TempDir
 
 class CompilationSessionTest {
     @TempDir lateinit var root: Path
+
+    private companion object {
+        val checkedPrelude by lazy { CompilationSession().use { it.checkPrelude() } }
+    }
 
     @Test fun failedUserCheckCanShareThePreludeItInstalled() {
         val shared = AtomicReference<CheckedModuleSnapshot>()
@@ -60,9 +67,15 @@ class CompilationSessionTest {
         val warm = CompilationSession.forProject(emptyList(), standardLibrary = null).use {
             it.check(listOf(source), listOf(root))
         }
-        val cold = CompilationSession.forProject(emptyList(), standardLibrary = null, persist = false).use {
+        val log = ByteArrayOutputStream()
+        val cold = CompilationSession.forProject(emptyList(), standardLibrary = null, persist = false,
+            timings = CompilationTimings(PrintStream(log))).use {
             it.check(listOf(source), listOf(root))
         }
+        for (phase in listOf("source-inputs", "prelude-read-parse", "prelude-scope", "prelude-install", "source-check")) {
+            assertContains(log.toString(), "timing $phase finished")
+        }
+        assertTrue("prelude-reuse" !in log.toString() && "prelude-decode" !in log.toString())
 
         assertEquals(listOf("<prelude>"), warm.reusedModules)
         assertEquals(listOf("client"), warm.rebuiltModules)
@@ -73,7 +86,49 @@ class CompilationSessionTest {
         assertTrue(cold.rebuiltModules.contains("<prelude>"))
         assertTrue(cold.moduleWork.getValue("<prelude>").elaborationAttempts > 0)
         assertNotSame(cold.selectExport("client.boolDecidableEq").owner, prelude)
-        assertEquals(cold.module("client").typeOf(LName("client.answer")), warm.module("client").typeOf(LName("client.answer")))
+        val answer = cold.declarationName("client.answer")
+        assertEquals(assertNotNull(cold.module("client").typeOf(answer)), warm.module("client").typeOf(answer))
+    }
+
+    @Test fun aWorkspaceGoalRechecksItsSourceWithoutReinstallingTheBundledPrelude() {
+        val file = source("client/Proof.lymx", """
+            package client
+            public theorem keeps(n: Nat): n == n by proof { @exact(refl) }
+        """)
+        val sources = listOf(file)
+        val roots = listOf(root)
+        val before = CompilationSession().use { it.check(sources, roots) }
+        val goal = LogicObservations(file.toRealPath().toString(), line = 2, column = 51)
+        CompilationSession.forProject(emptyList(), null, persist = false).use { session ->
+            val observed = session.inspect(sources, roots, goal)
+            assertContains(assertNotNull(goal.describeGoals()), "⊢")
+            assertEquals(listOf("<prelude>"), observed.reusedModules)
+            assertEquals(listOf("client"), observed.rebuiltModules)
+            assertNotSame(before.module("client"), observed.module("client"))
+            assertTrue(observed.publishedModules.isEmpty())
+        }
+    }
+
+    @Test fun sourceFreeClientsReuseThePreludeAndIndependentlyInstallTheSelectedPublication() {
+        val file = source("provider/Answer.lymx", """
+            package provider
+            public import lym.core.boolDecidableEq
+            public ghost fun answer(): Nat = 1
+        """)
+        val archive = root.resolve("provider.lymlib")
+        val (original, digest) = CompilationSession().use { publisher ->
+            val checked = publisher.check(listOf(file), listOf(root))
+            checked to publisher.publish(listOf(file), listOf(root), archive)
+        }
+        Files.delete(file)
+        val checked = CompilationSession(listOf(LogicLibraryInput(archive, digest))).use {
+            it.checkLibraryFor("provider.answer")
+        }
+        assertEquals(listOf("<prelude>"), checked.reusedModules)
+        assertSame(original.selectExport("provider.boolDecidableEq").owner, checked.selectExport("provider.boolDecidableEq").owner)
+        assertNotSame(original.module("provider"), checked.module("provider"))
+        assertEquals(listOf("provider"), checked.importedPackages)
+        assertEquals(ModuleCheckWork(0, 0, 0), checked.moduleWork.getValue("<prelude>"))
     }
 
     @Test fun anInterfaceLawRequiresAnInstanceAndAnInvalidLawBlocksPublication() {
@@ -152,12 +207,12 @@ class CompilationSessionTest {
             val checked = session.checkPrelude()
             assertEquals(listOf("<prelude>"), checked.rebuiltModules)
             val fromCore = checked.selectExport("lym.core.boolDecidableEq")
-            assertEquals(LName("lym.logic.bool.boolDecidableEq"), fromCore.name)
+            assertEquals(preludeName("lym.logic.bool.boolDecidableEq"), fromCore.name)
             assertSame(checked.modules.single(), fromCore.owner)
             assertTrue(fromCore.owner.trustedAxioms.isEmpty())
             assertFailsWith<LogicInputError> { checked.selectExport("lym.math.nat.boolDecidableEq") }
-            assertEquals(LName("lym.program.computation.Computation"), checked.selectExport("lym.program.computation.Computation").name)
-            assertEquals(LName("lym.collections.array.getUpdatedOther"), checked.selectExport("lym.collections.array.getUpdatedOther").name)
+            assertEquals(preludeName("lym.program.computation.Computation"), checked.selectExport("lym.program.computation.Computation").name)
+            assertEquals(preludeName("lym.collections.array.getUpdatedOther"), checked.selectExport("lym.collections.array.getUpdatedOther").name)
             val indexEquality = checked.selectExport("lym.collections.array.index.indexEqOfValue")
             assertSame(fromCore.owner, indexEquality.owner)
             indexEquality.owner.replay(indexEquality.name)
@@ -178,7 +233,7 @@ class CompilationSessionTest {
             val file = report.files.single()
             val text = checkNotNull(javaClass.getResourceAsStream("/$arithmetic")).bufferedReader().use { it.readText() }
             assertEquals(sourceTextDigest(text), file.sourceTextSha256)
-            val theorem = file.declarations.single { it.name == LName("lym.math.nat.plusZeroLeft") }
+            val theorem = file.declarations.single { it.name == preludeName("lym.math.nat.plusZeroLeft") }
             assertEquals(LDeclarationKind.CHECKED_THEOREM, theorem.evidence?.kind)
             assertTrue(report.trustedAxioms.isEmpty())
 
@@ -197,7 +252,7 @@ class CompilationSessionTest {
     }
 
     @Test fun installsCoreDeclarationsWithoutExtensionDeclarations() {
-        val checked = CompilationSession().use { it.checkPrelude() }
+        val checked = checkedPrelude
         val prelude = checked.modules.single()
         val theorem = checked.selectExport("lym.core.uint8InRange")
         assertSame(prelude, theorem.owner)
@@ -215,7 +270,7 @@ class CompilationSessionTest {
     }
 
     @Test fun checksPreludeProofPlanAndReplaysStructuralProgramContracts() {
-        val checked = CompilationSession().use { it.checkPrelude() }
+        val checked = checkedPrelude
         val prelude = checked.modules.single()
         for (name in listOf("lym.proof.plan.ProofPlan", "lym.proof.plan.proofStepping")) {
             val declaration = checked.selectExport(name)
@@ -278,19 +333,20 @@ class CompilationSessionTest {
             public fun entry(): Nat #ensures { result == 7 } = readBox(Box(7))
         """.trimIndent()
         val client = source("client/Main.lymx", text)
+        val entry = client.functionName("client.entry")
         val files = listOf(client, provider)
         CompilationSession().use { session ->
             val first = session.check(files, listOf(root))
-            first.module("client").replay(LName("client.entry"))
+            first.module("client").replay(entry)
 
             client.writeText(text.replace('7', '8'))
             val changed = session.check(files, listOf(root))
             assertEquals(listOf("client"), changed.rebuiltModules)
             assertEquals(setOf("api", "<prelude>"), changed.reusedModules.toSet())
             assertSame(first.module("api"), changed.module("api"))
-            changed.module("client").replay(LName("client.entry"))
-            assertEquals(LName("client.entry"), changed.program("client.entry").sir.name)
-            assertEquals(client.toRealPath().toString(), changed.origin(LName("client.entry")))
+            changed.module("client").replay(entry)
+            assertEquals(entry, changed.program("client.entry").sir.name)
+            assertEquals(client.toRealPath().toString(), changed.origin(entry))
         }
     }
 
@@ -313,7 +369,7 @@ class CompilationSessionTest {
             assertEquals(modified, Files.getLastModifiedTime(provider))
             assertFailsWith<LogicDiagnostic> { session.check(files, listOf(root)) }
 
-            accepted.module("client").replay(LName("client.entry"))
+            accepted.module("client").replay(accepted.declarationName("client.entry"))
             provider.writeText(library)
             val retry = session.check(files, listOf(root))
             assertEquals(emptyList(), retry.rebuiltModules)
@@ -331,22 +387,23 @@ class CompilationSessionTest {
         CompilationSession().use { session ->
             session.check(files, roots)
             val added = source("api/Added.lymx", "package api\npublic fun added(): Nat = 2")
+            val addedName = added.functionName("api.added")
+            val value = provider.functionName("api.value")
             val expanded = session.check(files, roots)
             assertEquals(listOf("api", "client"), expanded.rebuiltModules)
-            assertNotNull(expanded.module("api").typeOf(LName("api.added")))
+            assertNotNull(expanded.module("api").typeOf(addedName))
 
             val reads = LogicObservations(recordReads = true)
             session.inspect(files, roots, reads)
-            assertTrue(reads.reads().any { "value -> [api.value]" in it })
+            assertTrue(reads.reads().any { "value -> [$value]" in it })
             assertSame(expanded.module("client"), session.check(files, roots).module("client"))
 
             Files.delete(added)
             val reduced = session.check(files, roots)
             assertEquals(listOf("api", "client"), reduced.rebuiltModules)
-            assertNull(reduced.module("api").typeOf(LName("api.added")))
-            assertNull(reduced.origin(LName("api.added")))
+            assertNull(reduced.module("api").typeOf(addedName))
+            assertNull(reduced.origin(addedName))
 
-            val value = LName("api.value")
             assertEquals(provider.toRealPath().toString(), reduced.origin(value))
             val moved = Files.move(provider, provider.resolveSibling("Moved.lymx"))
             val movedPath = moved.toRealPath().toString()

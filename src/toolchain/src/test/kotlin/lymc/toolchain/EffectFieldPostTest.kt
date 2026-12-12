@@ -12,11 +12,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
-import lymc.core.LName
 import lymc.core.termDependencies
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
+import lymc.signature.preludeName
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirFieldPost
@@ -86,8 +86,9 @@ class EffectFieldPostTest {
                     (heldLeaf(cell).prepare)(size),{ v -> Computation.done<Unit,Nothing,Nat>(v) }) by proof { @exact(refl) }
         """.trimIndent()
         val provider = file("source/readers/Entry.lym", source)
-        val caller = LName("readers.caller")
-        val leaf = LName("readers.leaf")
+        val declared = provider.functionNames()
+        val caller = declared("readers.caller")
+        val leaf = declared("readers.leaf")
         val archive = root.resolve("readers.lymlib")
         val snapshot = root.resolve("readers.snapshot")
         val (published, local) = CompilationSession().use { session ->
@@ -478,12 +479,13 @@ class EffectFieldPostTest {
     @Test fun replaysBothFieldClaimsAgainstThePublishedWorker() {
         val providerRoot = root.resolve("provider")
         val source = file("provider/api/Caught.lym", worker)
+        val declared = source.functionNames()
         val archive = root.resolve("caught.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val original = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(original).contents
         val provider = contents.modules.getValue("api")
-        val caught = provider.steps.single { it.candidate.replayName == LName("api.setCaught") }
+        val caught = provider.steps.single { it.candidate.replayName == declared("api.setCaught") }
         val work = assertIs<DeclarationCandidate.EffectProgram>(caught.candidate)
         val (returned, preserved) = work.postconditions.map { assertIs<SirFieldPost>(it) }
         assertEquals(SirFieldPostKind.RESULT, returned.kind)
@@ -609,7 +611,7 @@ class EffectFieldPostTest {
         assertEquals(listOf(SirFieldPostKind.RESULT, SirFieldPostKind.OLD), linked.map { it.claim.kind })
         for (claim in linked) {
             assertEquals(emptySet(), claim.axioms)
-            assertContains(termDependencies(claim.proof, null), LName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
+            assertContains(termDependencies(claim.proof, null), preludeName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
         }
         val recover = replay.selectExport("verify.recover")
         assertEquals(emptySet(), recover.owner.linkedEffectFieldPostconditionsOf(recover.name).single().axioms)
@@ -633,6 +635,7 @@ class EffectFieldPostTest {
                 return save(n)
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val archive = root.resolve("cell.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive) }
         Files.delete(source)
@@ -661,7 +664,7 @@ class EffectFieldPostTest {
         }
         client.writeText(caller.replace("return bridge(cell,read)", "return bridge(other,read)"))
         val failure = assertFailsWith<LogicDiagnostic> { check(client, input) }
-        assertContains(failure.message.orEmpty(), "call to 'api.bridge' without a checked postcondition for this actual field")
+        assertContains(failure.message.orEmpty(), "call to '${declared("api.bridge")}' without a checked postcondition for this actual field")
 
         Files.delete(client)
         val consumer = file("consumer/verify/Entry.lymx", """
@@ -677,19 +680,19 @@ class EffectFieldPostTest {
         for ((index, post) in posts.withIndex()) {
             assertEquals(emptySet(), post.axioms)
             val dependencies = termDependencies(post.proof, null)
-            assertContains(dependencies, LName("lym.program.linking.entryExitInstallLinkedName"))
-            assertContains(dependencies, LName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
-            assertContains(dependencies, LName("api.bridge.\$ensures\$$index"))
+            assertContains(dependencies, preludeName("lym.program.linking.entryExitInstallLinkedName"))
+            assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedFactorySelectionsAtCode"))
+            assertContains(dependencies, declared("api.bridge").child("\$ensures\$$index"))
         }
         val preserve = replay.selectExport("verify.preserve")
         val old = preserve.owner.linkedEffectFieldPostconditionsOf(preserve.name).single()
         assertEquals(emptySet(), old.axioms)
-        assertContains(termDependencies(old.proof, null), LName("api.inspect.\$ensures\$1"))
+        assertContains(termDependencies(old.proof, null), declared("api.inspect").child("\$ensures\$1"))
 
         val contents = PublishedLogicLibrary.read(published).contents
         val provider = contents.modules.getValue("api")
         val withoutOld = provider.steps.map { step ->
-            if (step.candidate.replayName != LName("api.inspect")) step else {
+            if (step.candidate.replayName != declared("api.inspect")) step else {
                 val work = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
                 val proofs = assertNotNull(step.effectProofs)
                 step.copy(candidate = work.copy(postconditions = work.postconditions.filterIndexed { index, _ -> index != 1 }),

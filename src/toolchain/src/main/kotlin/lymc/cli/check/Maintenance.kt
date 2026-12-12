@@ -4,9 +4,10 @@ import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.system.exitProcess
 import lymc.toolchain.CompilationSession
+import lymc.toolchain.CompilationTimings
 
 private val maintenanceUsage = """
-    lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold]
+    lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold] [--timings]
     lym-maintenance replay NAME [--dependencies] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
 """.trimIndent()
 
@@ -24,12 +25,14 @@ private fun runPrelude(args: List<String>, out: PrintStream, err: PrintStream): 
         var reportWork = false
         var json = false
         var cold = false
+        var timings: CompilationTimings? = null
         val options = args.iterator()
         while (options.hasNext()) {
             when (val option = options.next()) {
                 "--work" -> reportWork = true
                 "--json" -> json = true
                 "--cold" -> cold = true
+                "--timings" -> timings = CompilationTimings(err)
                 "--source-root", "--source", "--package" -> {
                     val value = if (options.hasNext()) options.next() else ""
                     if (value.isBlank() || value.startsWith('-')) {
@@ -58,7 +61,7 @@ private fun runPrelude(args: List<String>, out: PrintStream, err: PrintStream): 
             err.println("use --work with the Prelude module summary")
             return 2
         }
-        CompilationSession.forProject(emptyList(), standardLibrary = null, persist = !cold).use { session ->
+        CompilationSession.forProject(emptyList(), standardLibrary = null, persist = !cold, timings = timings).use { session ->
             if (evidence) {
                 val report = session.checkPreludeEvidence(sourceRoot, packageName = packageName, source = source)
                 out.println(if (json) report.renderJson() else report.renderText())

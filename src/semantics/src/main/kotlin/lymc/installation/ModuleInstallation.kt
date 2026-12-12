@@ -10,6 +10,7 @@ import lymc.core.CoreRecursorMotivePolicy
 import lymc.core.CoreTransparency
 import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
+import lymc.core.LInductiveClass
 import lymc.core.LName
 import lymc.core.LRecordClass
 import lymc.core.LymEnvironment
@@ -41,6 +42,8 @@ import lymc.intrinsic.IntrinsicOperation
 import lymc.signature.CallPhase
 import lymc.signature.NominalFieldName
 import lymc.signature.ParameterField
+import lymc.signature.preludeMember
+import lymc.signature.preludeName
 import lymc.sir.CallableContract
 import lymc.sir.RuntimeDecisionProjection
 import lymc.sir.preludeText
@@ -292,48 +295,23 @@ internal class CheckedEffectProgram(
     val normalExits: CheckedEffectNormal?,
     val dataAccess: CheckedEffectAccess?,
     val postconditions: List<CheckedEffectFieldPost>,
-    val fieldRequests: Map<SirEffectTerminator.FieldRequest, CheckedFieldRequest>,
-    val pureCalls: Map<SirEffectTerminator, CheckedCallSite>,
-    val applications: Map<SirEffectTerminator.Evaluate, List<CheckedEffectApplication>>,
-    val decisions: Map<SirEffectTerminator.Selection, CheckedEffectDecision>,
-    val matches: Map<SirEffectTerminator.Match, List<CheckedEffectValueType>>,
-    val constructions: Map<EffectConstructionSite, List<CheckedEffectValueType>>,
-    val projections: Map<SirEffectTerminator.Evaluate, List<CheckedEffectValueType>>,
-    val boundSignatures: Map<LName, EffectBoundMethod>,
-    val methodBindings: Set<SirEffectTerminator.BindMethod>,
-    val invocations: Map<SirEffectTerminator.Invocation, CheckedEffectInvocationSite>,
+    val requests: Map<SirEffectTerminator.Request, CheckedHeapRequest>,
+    val calls: CheckedEffectCalls,
+    val values: CheckedEffectValues,
     override val nominalOwner: LName?,
     val purity: CheckedEffectPurity?,
     val partialLoops: List<CheckedPartialLoopWorker>,
     val hasPartialDeployment: Boolean,
     val recursiveGroup: CheckedEffectGroup?,
     val hasRecursiveDeployment: Boolean,
-    override val accessPolicy: CheckedAccessPolicy? = dataAccess?.policy,
-    override val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = dataAccess?.virtualAdmissions.orEmpty(),
-    override val fieldPostconditions: List<CheckedFieldPostcondition> = postconditions.map(CheckedEffectFieldPost::condition),
-    val stableFields: Map<SirEffectTerminator.Evaluate, CheckedEffectStableFieldRead> = emptyMap(),
-    val nominalUpcasts: Map<SirEffectTerminator.Evaluate, CheckedNominalUpcast> = emptyMap(),
-    override val virtualMethod: PublishedVirtualMethod? = null,
-    val virtualBindings: Map<SirEffectTerminator.BindMethod, VirtualEffectCall> = emptyMap(),
-    val virtualInvocations: Map<SirEffectTerminator.Invocation, CheckedVirtualInvocationSite> = emptyMap(),
-    val callbackBindings: Map<EffectCallInstance, RegisteredEffectCallback> = emptyMap(),
-    val callbackAdapters: Map<Int, AdaptedEffectCallback> = emptyMap(),
-    val callbackSites: Set<SirEffectTerminator.BindFunction> = emptySet(),
-    val callbackInvocations: Map<SirEffectTerminator.InvokeCallback, CheckedCallbackInvocation> = emptyMap(),
-    val publicObservation: LName? = null,
-    val typeSlots: List<Int> = emptyList(),
-    val openReplies: Map<SirEffectTerminator, List<CheckedEffectValueType>> = emptyMap(),
-    override val constructorOwner: LName? = null,
-    val allocationTypes: Map<SirEffectTerminator.AllocateObject, CheckedEffectValueType> = emptyMap(),
-    val indexedRequestTypes: Map<SirEffectTerminator.IndexedRequest, CheckedEffectValueType> = emptyMap(),
-    val indexedIndexTypes: Map<SirEffectTerminator.IndexedSlotRequest, CheckedEffectValueType> = emptyMap(),
-    val indexedContentsTypes: Map<SirEffectTerminator.Request, CheckedEffectValueType> = emptyMap(),
+    override val virtualMethod: PublishedVirtualMethod?,
+    val publicObservation: LName?,
+    val typeSlots: List<Int>,
+    override val constructorOwner: LName?,
     val termination: LName? = null,
-    val lambdas: Map<SirEffectTerminator.Evaluate, List<CheckedPureExpression>> = emptyMap(),
     val valuePostTheorems: List<LName> = emptyList(),
     val heapPostTheorems: List<LName> = emptyList(),
     val indexedOperation: IndexedOperation? = null,
-    val erasedObservations: Set<SirEffectTerminator.Evaluate> = emptySet(),
     val staticLeaf: CheckedStaticEffectWorker? = null,
     override val publicNominalAdmissions: List<CheckedNominalAdmission> = emptyList(),
     val returnedClosure: CheckedReturnedClosure? = null,
@@ -341,6 +319,9 @@ internal class CheckedEffectProgram(
     val measuredFieldCompletion: CheckedMeasuredFieldCompletion? = null,
     val returnedClosureCompletion: CheckedReturnedClosureCompletion? = null,
 ) : EffectCallBinding {
+    override val accessPolicy get() = dataAccess?.policy
+    override val virtualAccessAdmissions = dataAccess?.virtualAdmissions.orEmpty()
+    override val fieldPostconditions = postconditions.map(CheckedEffectFieldPost::condition)
     override val returnsNormalClosure get() = returnedClosure != null && returnedClosure.measuredField == null
     override val returnedMeasuredField get() = returnedClosure?.measuredField
     override val hasNormalExitProof get() = normalExits != null
@@ -350,10 +331,11 @@ internal class CheckedEffectProgram(
     /** Actual group calls, in order of their hidden handles in the checked worker. */
     val recursiveTargets: List<LName> = java.util.List.copyOf(recursiveTargets)
     val executionTargets: List<LName> = java.util.List.copyOf(
-        (this.directTargets + sir.staticCalls.sorted() + this.recursiveTargets + boundSignatures.filterValues { it.allocationSlot == null }.keys).distinct())
+        (this.directTargets + sir.staticCalls.sorted() + this.recursiveTargets +
+            calls.boundSignatures.filterValues { it.allocationSlot == null }.keys).distinct())
     internal val virtualNormalTargets: List<LName> get() =
         (normalExits as? CheckedEffectNormal.Linked)?.requirements?.factoryNormals.orEmpty()
-            .filter { boundSignatures[it]?.allocationSlot != null }
+            .filter { calls.boundSignatures[it]?.allocationSlot != null }
     val hasDirectImplementation: Boolean get() = virtualMethod == null
 }
 
@@ -566,11 +548,12 @@ class CheckedModule private constructor(
         }
         val effectRoots = selected.mapNotNull { (effectPrograms[it] as? CheckedEffectProgram)?.takeIf(CheckedEffectProgram::hasDirectImplementation) }
         val entries by lazy { openEffectExecutionEntries(effectRoots) }
+        val visibleNames by lazy(LazyThreadSafetyMode.NONE) { executionNames() }
         val effectNames = effectRoots.mapTo(hashSetOf()) { it.sir.name }
         return buildMap {
             for (name in selected) {
                 val pure = programs[name]
-                if (pure != null) put(name, CheckedExecutable.Pure(openProgram(pure)))
+                if (pure != null) put(name, CheckedExecutable.Pure(openProgram(pure, visibleNames)))
                 else if (name in effectNames) put(name, CheckedExecutable.Effect(name) { entries.getValue(name) })
             }
         }
@@ -674,9 +657,9 @@ class CheckedModule private constructor(
 
     fun programOf(name: LName): CheckedProgram? = programs[name]?.takeIf { name in exports }?.let(::openProgram)
 
-    private fun openProgram(program: ProgramBinding): CheckedProgram =
+    private fun openProgram(program: ProgramBinding, visibleNames: Set<LName> = executionNames()): CheckedProgram =
         CheckedProgram.fromInstalled(program, publication = checked, implementation = implementation,
-            visibleNames = executionNames(), runtimeTypes = runtimeTypes)
+            visibleNames = visibleNames, runtimeTypes = runtimeTypes)
 
     /** Open an explicitly declared Core computation without assigning it a heap interpretation. */
     fun computationOf(
@@ -765,6 +748,8 @@ class CheckedModule private constructor(
         if (trustedAxioms.isEmpty()) return emptySet()
         val modules = executionModules()
         val roots = certificatesOf(name, modules).ifEmpty { listOf(recordAccessors[name]?.accessor ?: name) }.toMutableSet()
+        // A thin interface retains the postcondition's trust dependencies without a replayable certificate.
+        publishedPureCalls[name]?.postcondition?.let(roots::add)
         return buildSet {
             for (program in deployedEffectPrograms(name, modules)) {
                 when (program) {
@@ -1343,7 +1328,7 @@ class InstallationTransaction internal constructor(
             }
         }
         restoredClasses.values.forEach(::checkReferenceProtocolImplementation)
-        ghostParameters.putAll(surface.ghostParameters)
+        installGhostParameters(imported.asSequence().mapNotNull(kernel.environment::lookupInductive), surface.ghostParameters)
         val constructors = restoredClasses.values.mapNotNull { layout ->
             layout.opaqueConstructor?.let { it to layout }
         }.toMap().toMutableMap()
@@ -2275,7 +2260,9 @@ class InstallationTransaction internal constructor(
     fun bindPreludeFixedWidthLiterals(kind: FixedWidthInteger): Unit = submit {
         val name = kind.preludeFamily
         if (name !in localNames) throw CoreKernelException("Prelude literal binding requires a locally checked '$name'")
-        kernel.bindPreludeFixedWidthLiterals(kind)
+        val range = preludeName("lym.core.wordSignedFits")
+        if (kind.signed && range !in localNames) throw CoreKernelException("Prelude literal binding requires a locally checked '$range'")
+        kernel.bindPreludeFixedWidthLiterals(kind, range)
     }
 
     /** Register the checked Float64 and Float64Bits layouts from this Prelude transaction. */
@@ -3185,8 +3172,8 @@ class InstallationTransaction internal constructor(
         }.toSet()
         val and = LName("lym.logic.And")
         val conjunctionRules = listOf(and, and.child("intro"), and.child("left"), and.child("right"))
-        val eqTrans = LName("lym.core.eqTrans")
-        val equalityTransport = listOf(LName("lym.core.subst"), LName("lym.core.eqSym"), eqTrans)
+        val eqTrans = preludeName("lym.core.eqTrans")
+        val equalityTransport = listOf(LName("lym.core.subst"), preludeName("lym.core.eqSym"), eqTrans)
         if (terminators.any { it is SirEffectTerminator.Match && it.observesSubject }) {
             allowControlProofReferences(listOf(eqTrans))
         }
@@ -3200,7 +3187,7 @@ class InstallationTransaction internal constructor(
         }
         if (reach in invariantDependencies) {
             allowControlProofReferences(equalityTransport + listOf(reach, reach.child("initial"), reach.child("advance"),
-                iteration.child("stepLeadsTo"), iteration.child("observedIteratorAdvance")))
+                iteration.preludeMember("stepLeadsTo"), iteration.child("observedIteratorAdvance")))
             for (field in listOf("IteratorWithLaws.laws", "TraversalWithLaws.laws", "StepLaws.yielded", "StepLaws.completed")) {
                 allowControlProofReferences(listOf(effectArgumentProjection(iteration.child(field))))
             }
@@ -3208,9 +3195,9 @@ class InstallationTransaction internal constructor(
         val accessibleLoops = loops.mapNotNull { (it.control as? SirLoopControl.Partial)?.accessibility }
         if (accessibleLoops.isNotEmpty()) {
             val wellFounded = LName("lym.logic.wellfounded")
-            allowControlProofReferences(conjunctionRules + listOf(iteration.child("Next"), iteration.child("observedIteratorAdvance"),
-                LName("lym.core.transport"), eqTrans))
-            compilerReferences.addAll(listOf(wellFounded.child("AccessibilityTree"), wellFounded.child("accessibilityPullback")))
+            allowControlProofReferences(conjunctionRules + listOf(iteration.preludeMember("Next"), iteration.child("observedIteratorAdvance"),
+                preludeName("lym.core.transport"), eqTrans))
+            compilerReferences.addAll(listOf(wellFounded.child("AccessibilityTree"), wellFounded.preludeMember("accessibilityPullback")))
             for (field in listOf("Traversal.finite", "TraversalWithLaws.finite", "Finite.access", "Iterator.initial", "Iterator.next")) {
                 findRecordAccessor(iteration.child(field))?.accessor?.let(compilerReferences::add)
             }
@@ -3225,7 +3212,7 @@ class InstallationTransaction internal constructor(
         val stepModel = findRecordAccessor(iteration.child("StepLaws.model"))?.accessor
         if (stepModel != null && stepModel in invariantDependencies) {
             allowControlProofReferences(equalityTransport + listOf(
-                LName("lym.core.congrArg"), effectArgumentProjection(iteration.child("StepLaws.initialModel")),
+                preludeName("lym.core.congrArg"), effectArgumentProjection(iteration.child("StepLaws.initialModel")),
                 effectArgumentProjection(iteration.child("TraversalSpec.initial")),
                 effectArgumentProjection(iteration.child("IteratorWithLaws.laws")),
                 effectArgumentProjection(iteration.child("TraversalWithLaws.laws"))))
@@ -3235,7 +3222,7 @@ class InstallationTransaction internal constructor(
                 (it.value as? SirValue.Projection)?.field?.family == traversalPositions
             }) {
             allowControlProofReferences(equalityTransport + listOf(
-                LName("lym.core.congrArg"), effectArgumentProjection(traversalPositions.child("initialModel")),
+                preludeName("lym.core.congrArg"), effectArgumentProjection(traversalPositions.child("initialModel")),
                 effectArgumentProjection(iteration.child("TraversalSpec.initial")),
                 effectArgumentProjection(iteration.child("TraversalSpec.yielded")),
                 effectArgumentProjection(iteration.child("TraversalSpec.completed"))))
@@ -3306,7 +3293,7 @@ class InstallationTransaction internal constructor(
                 ?: throw CoreKernelException("binding '$target' needs an installed instance method")
             val program = findEffectProgram(target) as? CheckedEffectProgram
             if (program != null &&
-                (program.executionTargets.isNotEmpty() || program.boundSignatures.isNotEmpty() || program.partialLoops.isNotEmpty())) {
+                (program.executionTargets.isNotEmpty() || program.calls.boundSignatures.isNotEmpty() || program.partialLoops.isNotEmpty())) {
                 throw CoreKernelException("binding '$target' needs a method with no linked calls, method bindings or recursive loops")
             }
             method
@@ -3364,8 +3351,8 @@ class InstallationTransaction internal constructor(
                 it is SirEffectTerminator.Cleanup || (it is SirEffectTerminator.Invocation && it.capturesFailure)
             }) {
             compilerReferences.addAll(listOf(EffectCore.exit, EffectCore.exit.child("rec"), EffectCore.exit.child("ok"), EffectCore.exit.child("failed"),
-                LName("lym.program.computation.captureCall"), LName("lym.program.computation.returnedCallValue"),
-                LName("lym.program.computation.raisedCallValue")))
+                preludeName("lym.program.computation.captureCall"), preludeName("lym.program.computation.returnedCallValue"),
+                preludeName("lym.program.computation.raisedCallValue")))
         }
         if (observesCallOutcome) compilerReferences.add(EffectCore.raise)
         for (terminator in terminators) when (terminator) {
@@ -3554,7 +3541,7 @@ class InstallationTransaction internal constructor(
                 })
             checkedBody
         }
-        val accessesVirtualSlots = boundedAccess != null && (body.virtualInvocations.isNotEmpty() ||
+        val accessesVirtualSlots = boundedAccess != null && (body.calls.hasVirtualCalls ||
             checkedCallees.values.any { it.virtualAccessAdmissions.isNotEmpty() })
         val ordinaryNominalProof = group == null && body.workUniverse == level(0) && body.arguments.typeParameters.isEmpty() &&
             sir.universeParameters.isEmpty() && normalCallbackParameters(body.arguments).isEmpty() &&
@@ -3571,9 +3558,9 @@ class InstallationTransaction internal constructor(
         val admitsNominalParameters = ordinaryNominalProof && !exported && memberOwner == null
         val parameterAdmissions = publicAdmissions.takeIf { ordinaryNominalProof }.orEmpty()
         val hasParameterVirtualCall = parameterAdmissions.isNotEmpty() || admitsNominalParameters &&
-            body.virtualInvocations.values.any { it.nominalAdmission != null }
+            body.calls.virtualCalls.any { it.nominalAdmission != null }
         val unsupportedVirtualNormal = noThrow && (virtualMethods.isEmpty() && !hasParameterVirtualCall || preparedGroup != null)
-        if (body.virtualInvocations.isNotEmpty() && unsupportedVirtualNormal) {
+        if (body.calls.hasVirtualCalls && unsupportedVirtualNormal) {
             throw CoreKernelException("program '${sir.name}' needs checked contract composition for virtual slots")
         }
         if (accessesVirtualSlots && (memberOwner != null || !exported || parameterAdmissions.isEmpty())) {
@@ -3583,18 +3570,18 @@ class InstallationTransaction internal constructor(
         if (privateNominalTargets.isNotEmpty() && (!ordinaryNominalProof || !noThrow || privateNominalTargets.any { it in boundTargets })) {
             throw CoreKernelException("program '${sir.name}' needs a #nothrow call with checked nominal arguments")
         }
-        if (!noThrow && body.callbackInvocations.values.any { it.parameter != null }) {
+        if (!noThrow && body.calls.callbackInvocations.values.any { it.parameter != null }) {
             throw CoreKernelException("invoking an effect callback parameter needs a checked #nothrow declaration to carry its receipt")
         }
-        if (!noThrow && body.callbackInvocations.values.any { it.fieldRead != null }) {
+        if (!noThrow && body.calls.callbackInvocations.values.any { it.fieldRead != null }) {
             throw CoreKernelException("invoking a callback read from a mutable field needs a checked #nothrow declaration")
         }
-        if (!noThrow && body.invocations.keys.any { checkedCallees[it.target]?.fieldCallbackNormalAdmissions()?.isNotEmpty() == true }) {
+        if (!noThrow && body.calls.directSites.any { checkedCallees[it.target]?.fieldCallbackNormalAdmissions()?.isNotEmpty() == true }) {
             throw CoreKernelException("a call that admits callback fields needs a checked #nothrow declaration to carry their receipts")
         }
         val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }.mapValues { it.value.noThrow } +
             group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
-        if (callbackCallees.isNotEmpty()) for (call in body.invocations.keys) {
+        if (callbackCallees.isNotEmpty()) for (call in body.calls.directSites) {
             val signed = callbackCallees[call.target] ?: continue
             if (!noThrow || !signed || call !is SirEffectTerminator.Invoke) {
                 throw CoreKernelException("call to '${call.target}' needs checked #nothrow argument receipts for the actual callbacks")
@@ -3637,7 +3624,7 @@ class InstallationTransaction internal constructor(
                 references.decisionStatic.forEach(::addAll)
                 addAll(references.decisionProjections.values)
             }
-            for (site in body.decisions.keys.filterIsInstance<SirEffectTerminator.Decide>()) {
+            for (site in body.values.decisions.keys.filterIsInstance<SirEffectTerminator.Decide>()) {
                 if (site.runtimeGuard != null) add((site.decision as SirValue.Call).name)
             }
         }
@@ -3692,7 +3679,7 @@ class InstallationTransaction internal constructor(
             (normal?.normal as? CheckedEffectNormal.Linked)?.requirements, certificateReferences, supplied)
         val measuredCompletion = certifyMeasuredFieldCompletion(kernel, linkedWorkers, measuredField?.first?.field,
             certificateReferences, supplied)
-        val returned = if (noThrow && normal != null && body.callbackSites.isNotEmpty()) {
+        val returned = if (noThrow && normal != null && body.calls.callbackSites.isNotEmpty()) {
             val references = (certificateReferences + returnedClosureReferences).toMutableSet()
             returnedClosureGoal(kernel, linkedWorkers, effectArgumentAccessor(references))?.let { goal ->
                 goal.measuredField?.let { field ->
@@ -3751,7 +3738,7 @@ class InstallationTransaction internal constructor(
         val linkedPublicExit = normal?.linkedExit?.takeIf {
             observationName != null && !sir.pure && (boundedAccess == null || dataAccess?.linkedAccess != null) &&
                 (postconditions.isEmpty() || (valuePostLink != null && valuePosts.size == postconditions.size)) &&
-                body.invocations.keys.any { call -> call is SirEffectTerminator.Invoke && call.instance in body.registeredCalls }
+                body.calls.directSites.any { call -> call is SirEffectTerminator.Invoke && call.instance in body.registeredCalls }
         }
         val needsStoredProjection = observationName != null && linkedPublicExit == null
         if (supplied != null && (supplied.publicObservation != null) != needsStoredProjection) {
@@ -3769,11 +3756,11 @@ class InstallationTransaction internal constructor(
         }
         val escapes = normal == null && if (group != null) sir.name in group.escaping else
             effectRegionExitsAtCalls(sir.blocks) { invocation ->
-                body.invocations[invocation]?.escapingType != null
+                body.calls.direct(invocation)?.escapingType != null
             }.mayEscape
         if (escapes && (carrier == null || installedExceptionLineage(carrier).none(declaredErrors::contains))) {
             val unadmitted = checkedExceptionExits(sir.blocks, body, { invocation ->
-                val checked = body.invocations[invocation]
+                val checked = body.calls.direct(invocation)
                 if (invocation.target in peers) {
                     if (invocation.target !in checkNotNull(group).escaping) emptyList()
                     else peers.getValue(invocation.target).declaredExceptions + runtimeExceptionClass
@@ -3822,22 +3809,17 @@ class InstallationTransaction internal constructor(
             }
             CheckedStaticEffectWorker(body.proofPoints.forStaticCall(), references)
         } else null
-        effectPrograms[sourceName] = CheckedEffectProgram(sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target),
-            recursiveTargets, escapes, normal?.normal, dataAccess?.access,
-            fieldPosts.toList(), body.fieldRequests, body.pureCalls, body.applications, body.decisions, body.matches,
-            body.constructions, body.projections, body.boundSignatures, body.methodBindings, body.invocations, memberOwner?.name, purity?.purity,
-            body.partialLoops.map { it.first }, hasPartialDeployment, group?.identity, hasRecursiveDeployment,
-            stableFields = body.stableFields, nominalUpcasts = body.nominalUpcasts, virtualMethod = virtualMember?.second,
-            virtualBindings = body.virtualBindings, virtualInvocations = body.virtualInvocations,
-            callbackBindings = body.callbackBindings, callbackAdapters = body.callbackAdapters,
-            callbackSites = body.callbackSites, callbackInvocations = body.callbackInvocations,
-            publicObservation = observationName, typeSlots = body.typeSlots, openReplies = body.openReplies,
-            constructorOwner = constructorOwner, allocationTypes = body.allocationTypes, termination = termination?.name,
-            indexedRequestTypes = body.indexedRequestTypes, indexedIndexTypes = body.indexedIndexTypes,
-            indexedContentsTypes = body.indexedContentsTypes,
-            lambdas = body.lambdas, valuePostTheorems = valuePosts.map { it.certificate.name }, heapPostTheorems = heapPosts,
-            erasedObservations = body.erasedObservations, indexedOperation = indexedOperation, staticLeaf = staticLeaf,
-            publicNominalAdmissions = publicAdmissions, returnedClosure = returned?.first, measuredFieldNormal = measuredField?.first,
+        effectPrograms[sourceName] = CheckedEffectProgram(
+            sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target), recursiveTargets,
+            mayEscape = escapes, normalExits = normal?.normal, dataAccess = dataAccess?.access, postconditions = fieldPosts.toList(),
+            requests = body.requests, calls = body.calls, values = body.values, nominalOwner = memberOwner?.name, purity = purity?.purity,
+            partialLoops = body.partialLoops.map { it.first }, hasPartialDeployment = hasPartialDeployment,
+            recursiveGroup = group?.identity, hasRecursiveDeployment = hasRecursiveDeployment,
+            virtualMethod = virtualMember?.second, publicObservation = observationName, typeSlots = body.typeSlots,
+            constructorOwner = constructorOwner, termination = termination?.name,
+            valuePostTheorems = valuePosts.map { it.certificate.name }, heapPostTheorems = heapPosts,
+            indexedOperation = indexedOperation, staticLeaf = staticLeaf, publicNominalAdmissions = publicAdmissions,
+            returnedClosure = returned?.first, measuredFieldNormal = measuredField?.first,
             measuredFieldCompletion = measuredCompletion?.first, returnedClosureCompletion = returnedCompletion?.first)
         if (virtualMember != null) {
             virtualWorkerNames.add(sir.name)
@@ -3980,7 +3962,7 @@ class InstallationTransaction internal constructor(
         val calledVirtualAdmissions = body.registeredCalls.keys.asSequence().map { it.target }.distinct()
             .map(linkedWorkers::callee).filter { it.sourceInterface.terminating }
             .flatMap { it.publicNominalAdmissions.completionAdmissions() }.toList()
-        if (body.virtualInvocations.isNotEmpty() || body.virtualBindings.isNotEmpty() || virtualAdmissions.isNotEmpty() ||
+        if (body.calls.hasVirtualCalls || body.calls.hasVirtualBindings || virtualAdmissions.isNotEmpty() ||
             calledVirtualAdmissions.isNotEmpty()) {
             references.addAll(virtualCompletionReferences + virtualSlotCompletionReferences)
         }
@@ -4136,7 +4118,7 @@ class InstallationTransaction internal constructor(
                     references.addAll(callbackNormalExitReferences)
                     references.addAll(boundNormalExitReferences)
                 }
-                val virtualEvidence = body.virtualInvocations.isNotEmpty() || requirements.nominalCalls.isNotEmpty()
+                val virtualEvidence = body.calls.hasVirtualCalls || requirements.nominalCalls.isNotEmpty()
                 val nominalEvidence = requirements.nominalAdmissions.isNotEmpty() || requirements.nominalCalls.isNotEmpty()
                 val observesState = virtualEvidence || requirements.returnedCalls.isNotEmpty()
                 if (observesState || nominalEvidence || requirements.fieldCallbacks) references.add(effectArgumentProjection(liveHeapProjection))
@@ -4195,7 +4177,7 @@ class InstallationTransaction internal constructor(
         }
         return try {
             // Group and stateful virtual-dispatch proofs still quantify over authored handler continuations.
-            val prunedHandlers = if (group == null && body.virtualInvocations.isEmpty()) {
+            val prunedHandlers = if (group == null && !body.calls.hasVirtualCalls) {
                 body.proofPoints.unreachableHandlers
             } else emptySet()
             when {
@@ -4223,7 +4205,7 @@ class InstallationTransaction internal constructor(
         references: MutableSet<LName>, factories: List<LName>, body: CheckedEffectBody, callees: Map<LName, EffectCallBinding>,
     ) {
         for (target in factories) {
-            if (body.boundSignatures.getValue(target).allocationSlot != null) continue
+            if (body.calls.boundSignatures.getValue(target).allocationSlot != null) continue
             val callee = callees.getValue(target) as? CheckedEffectProgram ?: continue
             references.add(target)
             callee.normalExits?.let { references.add(it.theorem) }
@@ -4248,8 +4230,8 @@ class InstallationTransaction internal constructor(
         val statements = goalsInOrder.map { closeEffectCertificate(it.context, it.proposition, LymTerm::Pi) }
         val and = LName("lym.logic.And")
         val types = groupNormalStatementTails(goals, statements)
-        val loopReferences = references + goals.iterations.keys + setOf(LName("lym.program.computation.resumeLoopIteration"),
-            LName("lym.program.computation.continueLoopIteration"))
+        val loopReferences = references + goals.iterations.keys + setOf(preludeName("lym.program.computation.resumeLoopIteration"),
+            preludeName("lym.program.computation.continueLoopIteration"))
         val bundle = installEffectCertificate(name.child("\$workers"), CoreContext.empty, types.first(), loopReferences, supplied) {
             val proofs = goalsInOrder.map { closeEffectCertificate(it.context, it.prove(), LymTerm::Lam) }
             var proof = proofs.last()
@@ -4304,7 +4286,7 @@ class InstallationTransaction internal constructor(
                     throw CoreKernelException("call to '$target' needs a direct invocation with the actual virtual receiver receipts")
                 }
             }
-            val virtual = (linkedWorkers.body.virtualInvocations.values.map { it.call } +
+            val virtual = (linkedWorkers.body.calls.virtualCalls.map { it.call } +
                 forwarded.values.flatMap { it.admissions }.map { it.call }).distinct()
                 .associateWith(::checkedVirtualAccess)
             val policies = listOf(policy) + linkedWorkers.callees.values.mapNotNull { it.accessPolicy } + virtual.values.map { it.policy }
@@ -4408,7 +4390,7 @@ class InstallationTransaction internal constructor(
             posts.indices.filter { matchingField(posts[it]) }
         }
         val direct = body.registeredCalls.keys.associateWith { matchingClauses(it.target) }
-        val bound = body.invocations.keys.filterIsInstance<SirEffectTerminator.InvokeBound>().map { it.target }
+        val bound = body.calls.directSites.filterIsInstance<SirEffectTerminator.InvokeBound>().map { it.target }
             .distinct().associateWith(::matchingClauses)
         val directTargets = direct.keys.mapTo(linkedSetOf(), EffectCallInstance::target)
         val normalTargets = (directTargets + bound.filterValues { it.isNotEmpty() }.keys)
@@ -4417,7 +4399,7 @@ class InstallationTransaction internal constructor(
             it.target in normalTargets || body.registeredCalls.getValue(it).outcomeCarrier != null
         }
         val factoryNormals = normalTargets.intersect(bound.keys) + bound.keys.filter {
-            body.boundSignatures[it]?.outcomeCarrier != null
+            body.calls.boundSignatures[it]?.outcomeCarrier != null
         }
         val linked = if (body.factorySlots.isEmpty() && direct.isEmpty()) null else
             LinkedFieldPostRequirements(direct, body.factorySlots.keys.toList(), normal, factoryNormals, bound)
@@ -4478,7 +4460,7 @@ class InstallationTransaction internal constructor(
         fun hasValuePost(target: LName): Boolean =
             callees.getValue(target).sourceInterface.postconditions.any { it is SirValuePost }
         val targets = body.registeredCalls.keys.filter { hasValuePost(it.target) }
-        val bound = body.invocations.keys.filterIsInstance<SirEffectTerminator.InvokeBound>().map { it.target }.toSet()
+        val bound = body.calls.directSites.filterIsInstance<SirEffectTerminator.InvokeBound>().map { it.target }.toSet()
         val boundPosts = bound.filterTo(linkedSetOf(), ::hasValuePost)
         if (targets.isEmpty() && boundPosts.isEmpty()) return null
         val references = (compilerReferences + normalExitReferences + normalValuePostReferences +
@@ -4713,6 +4695,21 @@ class InstallationTransaction internal constructor(
         }
     }
 
+    private fun installGhostParameters(families: Sequence<LInductiveClass>, declared: Map<LName, Set<Int>>) {
+        if (declared.isEmpty()) return
+        val pending = declared.toMutableMap()
+        for (family in families) for (case in family.recursor.constructorCases) {
+            val constructor = case.constructorName
+            val positions = java.util.Set.copyOf(pending.remove(constructor) ?: continue)
+            if (positions.any { it !in family.parameterCount until family.parameterCount + case.fieldCount }) {
+                throw CoreKernelException("ghost field position outside the checked constructor '$constructor'")
+            }
+            if (positions.isNotEmpty()) ghostParameters[constructor] = positions
+            if (pending.isEmpty()) return
+        }
+        throw CoreKernelException("ghost fields of unknown constructor '${pending.keys.first()}'")
+    }
+
     fun inductive(
         inductive: UncheckedInductive,
         exported: Boolean = true,
@@ -4723,15 +4720,7 @@ class InstallationTransaction internal constructor(
         for (constructor in inductive.constructors) checkReferences(constructor.type)
         kernel.checkInductiveBlock(UncheckedInductiveBlock(listOf(inductive)), checkpoint)
         val family = checkNotNull(kernel.environment.lookupInductive(inductive.name))
-        val cases = family.recursor.constructorCases.associateBy { it.constructorName }
-        for ((constructor, declaredPositions) in ghostParameters) {
-            val case = cases[constructor] ?: throw CoreKernelException("ghost fields of unknown constructor '$constructor'")
-            val positions = java.util.Set.copyOf(declaredPositions)
-            if (positions.any { it !in family.parameterCount until family.parameterCount + case.fieldCount }) {
-                throw CoreKernelException("ghost field position outside the checked constructor '$constructor'")
-            }
-            if (positions.isNotEmpty()) this.ghostParameters[constructor] = positions
-        }
+        installGhostParameters(sequenceOf(family), ghostParameters)
         recordName(family.name, exported)
         for (constructor in family.constructors) recordName(constructor.name, exported && constructor.name !in hiddenMembers)
         if (family is LRecordClass) {

@@ -15,6 +15,7 @@ import lymc.core.level
 import lymc.core.succ
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCallbackType
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallPacketArguments
@@ -28,9 +29,9 @@ private val composeNominalSiblingFrames = semantics.child("composeNominalSibling
 private val nominalFieldUpdateAt = semantics.child("NominalFieldUpdateAt")
 private val and = LName("lym.logic.And")
 internal val measuredResultAt = semantics.child("MeasuredResultAt")
-private val eqTrans = LName("lym.core.eqTrans")
-private val eqSym = LName("lym.core.eqSym")
-private val congrArg = LName("lym.core.congrArg")
+private val eqTrans = preludeName("lym.core.eqTrans")
+private val eqSym = preludeName("lym.core.eqSym")
+private val congrArg = preludeName("lym.core.congrArg")
 private val natRec = CorePrelude.NAT.child("rec")
 internal val heldNominalAllocation = semantics.child("heldNominalAllocation")
 private val smallerClosureCompletion = semantics.child("callable.LinkedSmallerClosureCompletion")

@@ -33,13 +33,15 @@ import lymc.intrinsic.FixedWidthInteger
 import lymc.intrinsic.FixedWidthIntrinsic
 import lymc.intrinsic.IntrinsicOperation
 import lymc.intrinsic.ScalarOpcode
+import lymc.signature.privatePreludeSpelling
+import lymc.signature.preludeName
 
 private val fixedWidthResources = FixedWidthInteger.entries.associateBy { "lym/core/${it.sourceName}.lymx" }
 private val fixedWidthIntrinsics = fixedWidthResources.mapValues { (_, kind) ->
     val prefix = "lym.core.${kind.sourceName.lowercase()}"
     buildMap<LName, IntrinsicOperation> {
         fun bind(suffix: String, opcode: ScalarOpcode) {
-            put(LName(prefix + suffix), FixedWidthIntrinsic(kind, opcode))
+            put(preludeName(prefix + suffix), FixedWidthIntrinsic(kind, opcode))
         }
         bind("Add", ScalarOpcode.ADD)
         bind("Subtract", ScalarOpcode.SUBTRACT)
@@ -61,10 +63,10 @@ private val fixedWidthIntrinsics = fixedWidthResources.mapValues { (_, kind) ->
 
 private val preludeIntrinsics = mapOf<String, Map<LName, IntrinsicOperation>>(
     "lym/core/Float64.lymx" to mapOf(
-        LName("lym.core.float64Zero") to BuiltinIntrinsic.FLOAT64_ZERO,
-        LName("lym.core.float64Infinity") to BuiltinIntrinsic.FLOAT64_INFINITY,
+        preludeName("lym.core.float64Zero") to BuiltinIntrinsic.FLOAT64_ZERO,
+        preludeName("lym.core.float64Infinity") to BuiltinIntrinsic.FLOAT64_INFINITY,
         LName("lym.core.float64Negate") to BuiltinIntrinsic.FLOAT64_NEGATE,
-        LName("lym.core.float64Compare") to BuiltinIntrinsic.FLOAT64_COMPARE,
+        preludeName("lym.core.float64Compare") to BuiltinIntrinsic.FLOAT64_COMPARE,
         LName("lym.core.float64NumericEqual") to BuiltinIntrinsic.FLOAT64_EQUAL,
         LName("lym.core.float64Less") to BuiltinIntrinsic.FLOAT64_LESS,
         LName("lym.core.float64LessEqual") to BuiltinIntrinsic.FLOAT64_LE,
@@ -76,31 +78,31 @@ private val preludeIntrinsics = mapOf<String, Map<LName, IntrinsicOperation>>(
         LName("lym.core.float64Divide") to BuiltinIntrinsic.FLOAT64_DIVIDE,
     ),
     "lym/core/Float64Conversions.lymx" to mapOf(
-        LName("lym.core.float64FromNat") to BuiltinIntrinsic.FLOAT64_FROM_NAT,
-        LName("lym.core.float64FromInt") to BuiltinIntrinsic.FLOAT64_FROM_INT,
-        LName("lym.core.float64FromDecimal") to BuiltinIntrinsic.FLOAT64_FROM_DECIMAL,
-        LName("lym.core.float64TruncateToInt") to BuiltinIntrinsic.FLOAT64_TRUNCATE_TO_INT,
-        LName("lym.core.float64ToIntExact") to BuiltinIntrinsic.FLOAT64_TO_INT_EXACT,
-        LName("lym.core.float64ToNatExact") to BuiltinIntrinsic.FLOAT64_TO_NAT_EXACT,
+        preludeName("lym.core.float64FromNat") to BuiltinIntrinsic.FLOAT64_FROM_NAT,
+        preludeName("lym.core.float64FromInt") to BuiltinIntrinsic.FLOAT64_FROM_INT,
+        preludeName("lym.core.float64FromDecimal") to BuiltinIntrinsic.FLOAT64_FROM_DECIMAL,
+        preludeName("lym.core.float64TruncateToInt") to BuiltinIntrinsic.FLOAT64_TRUNCATE_TO_INT,
+        preludeName("lym.core.float64ToIntExact") to BuiltinIntrinsic.FLOAT64_TO_INT_EXACT,
+        preludeName("lym.core.float64ToNatExact") to BuiltinIntrinsic.FLOAT64_TO_NAT_EXACT,
     ),
     "lym/math/int/Arithmetic.lymx" to mapOf(
-        LName("lym.math.int.intFromDifference") to BuiltinIntrinsic.INT_DIFFERENCE,
+        preludeName("lym.math.int.intFromDifference") to BuiltinIntrinsic.INT_DIFFERENCE,
     ),
     "lym/math/int/Division.lymx" to mapOf(
-        LName("lym.math.int.intDivRem") to BuiltinIntrinsic.INT_DIVREM,
+        preludeName("lym.math.int.intDivRem") to BuiltinIntrinsic.INT_DIVREM,
     ),
     "lym/math/int/EuclideanDivision.lym" to mapOf(
         LName("lym.math.int.intDivide") to BuiltinIntrinsic.INT_DIVIDE,
         LName("lym.math.int.intRemainder") to BuiltinIntrinsic.INT_REMAINDER,
     ),
     "lym/math/int/TruncatingDivision.lymx" to mapOf(
-        LName("lym.math.int.intTruncatingDivRem") to BuiltinIntrinsic.INT_TRUNCATING_DIVREM,
+        preludeName("lym.math.int.intTruncatingDivRem") to BuiltinIntrinsic.INT_TRUNCATING_DIVREM,
     ),
     "lym/math/nat/Arithmetic.lymx" to mapOf(
         LName("lym.math.nat.plus") to BuiltinIntrinsic.NAT_ADD,
         LName("lym.math.nat.times") to BuiltinIntrinsic.NAT_MULTIPLY,
         LName("lym.math.nat.minus") to BuiltinIntrinsic.NAT_SUBTRACT,
-        LName("lym.math.nat.natMinimum") to BuiltinIntrinsic.NAT_MINIMUM,
+        preludeName("lym.math.nat.natMinimum") to BuiltinIntrinsic.NAT_MINIMUM,
     ),
     "lym/math/nat/Division.lym" to mapOf(
         LName("lym.math.nat.natDivide") to BuiltinIntrinsic.NAT_DIVIDE,
@@ -108,24 +110,24 @@ private val preludeIntrinsics = mapOf<String, Map<LName, IntrinsicOperation>>(
     ),
     "lym/math/nat/compare/Basic.lymx" to mapOf(
         LName("lym.math.nat.compare.natEqual") to BuiltinIntrinsic.NAT_EQUAL,
-        LName("lym.math.nat.compare.natPredecessor") to BuiltinIntrinsic.NAT_PREDECESSOR,
+        preludeName("lym.math.nat.compare.natPredecessor") to BuiltinIntrinsic.NAT_PREDECESSOR,
     ),
     "lym/math/nat/divrem/Basic.lymx" to mapOf(
-        LName("lym.math.nat.divrem.natDivRemValues") to BuiltinIntrinsic.NAT_DIVREM,
-        LName("lym.math.nat.divrem.natDivRemSuccValues") to BuiltinIntrinsic.NAT_DIVREM_SUCC,
+        preludeName("lym.math.nat.divrem.natDivRemValues") to BuiltinIntrinsic.NAT_DIVREM,
+        preludeName("lym.math.nat.divrem.natDivRemSuccValues") to BuiltinIntrinsic.NAT_DIVREM_SUCC,
     ),
     "lym/math/nat/order/Basic.lymx" to mapOf(
         LName("lym.math.nat.order.natLeBool") to BuiltinIntrinsic.NAT_LE,
     ),
     "lym/text/Basic.lymx" to mapOf(
-        LName("lym.text.textLength") to BuiltinIntrinsic.TEXT_LENGTH,
-        LName("lym.text.textConcat") to BuiltinIntrinsic.TEXT_CONCAT,
+        preludeName("lym.text.textLength") to BuiltinIntrinsic.TEXT_LENGTH,
+        preludeName("lym.text.textConcat") to BuiltinIntrinsic.TEXT_CONCAT,
         LName("lym.text.textEqual") to BuiltinIntrinsic.TEXT_EQUAL,
-        LName("lym.text.textTake") to BuiltinIntrinsic.TEXT_TAKE,
-        LName("lym.text.textDrop") to BuiltinIntrinsic.TEXT_DROP,
-        LName("lym.text.textGet") to BuiltinIntrinsic.TEXT_GET,
-        LName("lym.text.textGetOrNone") to BuiltinIntrinsic.TEXT_GET_OPTION,
-        LName("lym.text.textSubstring") to BuiltinIntrinsic.TEXT_SUBSTRING,
+        preludeName("lym.text.textTake") to BuiltinIntrinsic.TEXT_TAKE,
+        preludeName("lym.text.textDrop") to BuiltinIntrinsic.TEXT_DROP,
+        preludeName("lym.text.textGet") to BuiltinIntrinsic.TEXT_GET,
+        preludeName("lym.text.textGetOrNone") to BuiltinIntrinsic.TEXT_GET_OPTION,
+        preludeName("lym.text.textSubstring") to BuiltinIntrinsic.TEXT_SUBSTRING,
     ),
 ) + fixedWidthIntrinsics
 
@@ -172,6 +174,7 @@ internal class ModuleChecker(
     private val capturePrelude: ((List<LogicSourceRevision>, List<ModuleReplayStep>) -> Unit)? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onPreludeInstalled: ((CheckedModuleSnapshot) -> Unit)? = null,
+    private val timings: CompilationTimings? = null,
 ) {
     private val installation = ModuleInstallation()
     private val complete = linkedMapOf<String, CheckedModuleSnapshot>()
@@ -240,12 +243,13 @@ internal class ModuleChecker(
             sourceAxioms.forEach { text(it.value) }
         }
         return selected.mapValues { (target, bindings) ->
-            val entry = project.runTargets.getValue(target).entry
+            val run = project.runTargets.getValue(target)
+            val entry = run.checkedEntry(complete.values.asSequence().flatMap { it.packages.values })
             val identity = ArtifactIdentity.build("v0.43 native execution target") {
                 hash(sourceBuild)
                 text(target)
-                path(entry.path)
-                text(entry.name)
+                path(run.entry.path)
+                text(entry.name.value)
                 count(bindings.size)
                 for (binding in bindings.sortedBy(CheckedNativeBinding::name)) {
                     text(binding.name)
@@ -355,8 +359,13 @@ internal class ModuleChecker(
     private fun checkSourceModule(source: LogicSourceModule): CheckedModuleSnapshot {
         val cached = previous[source.name]?.takeIf { artifacts == null || it.artifactIdentity != null }
         // Bundled Prelude sources and their manifest belong to this session's immutable class loader.
-        if (cached?.bundledPrelude == true && sources.isResourcePrelude(source)) return reuse(source.name, cached)
-        val inputs = source.packages.associateWith(sources::packageSources)
+        val measurePrelude = if (source.isPrelude) timings else null
+        if (cached?.bundledPrelude == true && sources.isResourcePrelude(source)) {
+            return measurePrelude.measurePhase("prelude-reuse") { reuse(source.name, cached) }
+        }
+        val inputs = measurePrelude.measurePhase("prelude-read-parse") {
+            source.packages.associateWith(sources::packageSources)
+        }
         for ((name, files) in inputs) {
             if (files.isEmpty()) throw LogicInputError("module '${source.name}' has no source for package '$name'")
         }
@@ -375,7 +384,9 @@ internal class ModuleChecker(
             return dependencies.getOrPut(name) { check(name, from) }.names
         }
         if (!source.isPrelude) external("lym.core", null)
-        val plan = LogicModuleScope(programs, sources::packageFor, ::external)
+        val plan = measurePrelude.measurePhase("prelude-scope") {
+            LogicModuleScope(programs, sources::packageFor, ::external)
+        }
         if (plan.files.any { it.nativeBindings.isNotEmpty() }) source.packages.forEach { nativeScopes[it] = plan }
         val providers = dependencies.values.map(LogicPackage::module).distinct()
         val projectPublication = publication?.project
@@ -394,7 +405,9 @@ internal class ModuleChecker(
         val quotientFile = if (source.isPrelude) fileScopes.indexOfFirst { it.origin == quotientOrigin } else -1
         val recursiveGroups = plan.files.map(Program::recursiveEffectGroups)
         fun install(poll: () -> Unit, build: InstallationTransaction.(List<InstallationFileScope>) -> Unit): CheckedModule =
-            installModule(source.name, providers, scopes, poll, plan.decisionReexports, bundled = source.isPrelude, build = build)
+            measurePrelude.measurePhase("prelude-install") {
+                installModule(source.name, providers, scopes, poll, plan.decisionReexports, bundled = source.isPrelude, build = build)
+            }
 
         val sourceTacticLimits = if (source.isToolchainOwned) TacticLimits() else tacticLimits
         val imports = if (artifacts != null) providers.map {
@@ -403,7 +416,9 @@ internal class ModuleChecker(
         } else emptyList()
         val identity = artifacts?.identity(source.name, source.isPrelude, revisions, imports, sourceTacticLimits)
         val bundled = sources.isResourcePrelude(source)
-        val bundledSteps = if (bundled && useBundledPrelude) BundledPreludeReplay.load(revisions) else null
+        val bundledSteps = if (bundled && useBundledPrelude) {
+            measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(revisions) }
+        } else null
         val restoredModule = if (bundledSteps != null) {
             bundledSteps.sourceMismatch(fileScopes, recursiveGroups)?.let { throw LogicInputError("invalid installed Prelude replay: $it") }
             install(checkpoint) { sessions -> replaySteps(sessions, bundledSteps, resourceOrigins, quotientFile) }
@@ -731,7 +746,9 @@ internal class ModuleChecker(
         val jobs = plan.files.flatMapIndexed { file, program ->
             val elab = elaborators[file]
             val (fileScope, permissions) = fileScopes[file]
-            val visible = fileScope.declarations.flatten().mapTo(permissions.toMutableSet()) { it.name }
+            val visible by lazy(LazyThreadSafetyMode.NONE) {
+                fileScope.declarations.asSequence().flatten().mapTo(permissions.toMutableSet()) { it.name }
+            }
             fun InstallationTransaction.decisions(
                 current: LName?, read: ProofGroupReads?, proposition: LName, nominals: Map<Int, LName>, span: SourceSpan,
             ): List<DefaultDecisionCandidate> {
@@ -910,7 +927,7 @@ internal class ModuleChecker(
             val fixedWidth = fixedWidthResources[origin]
             if (fixedWidth != null && name.value == "lym.core.${fixedWidth.sourceName}") bindPreludeFixedWidthLiterals(fixedWidth)
             if (origin == "lym/core/Float64.lymx" && name == CorePrelude.FLOAT64) {
-                bindPreludeFloat64Literals(logicDeclarationName("lym.core", origin, "bitsIsNaN", Visibility.PRIVATE))
+                bindPreludeFloat64Literals(logicDeclarationName("lym.core", origin, privatePreludeSpelling(origin, "bitsIsNaN"), Visibility.PRIVATE))
             }
             if (origin == "lym/core/String.lymx" && name.value == "lym.core.String") bindPreludeTextLiterals()
         }
@@ -922,7 +939,8 @@ internal class ModuleChecker(
         recursiveGroups: List<Map<Int, Int>>, resourceOrigins: List<String>, quotientFile: Int,
         install: (() -> Unit, InstallationTransaction.(List<InstallationFileScope>) -> Unit) -> CheckedModule,
     ): CheckedModule? {
-        val steps = request.load(name, identity) ?: return null
+        val measurePrelude = if (name == sources.preludeModule.name) timings else null
+        val steps = measurePrelude.measurePhase("prelude-cache-load") { request.load(name, identity) } ?: return null
         val mismatch = steps.sourceMismatch(files, recursiveGroups)
         if (mismatch != null) return request.reject(name, ArtifactRestoreFailure.DECLARATION_ORDER, mismatch)
         var interrupted = false

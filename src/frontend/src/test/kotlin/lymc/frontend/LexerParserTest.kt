@@ -9,6 +9,18 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class LexerParserTest {
+    @Test fun mapsDistinguishDifferentRevisionsOfOneSourceFile() {
+        fun parse(value: Int): Program {
+            val file = SourceFile("same.lymx", "fun answer(): Nat = $value")
+            val (program, diagnostics) = Parser(Lexer(file).lex()).parseProgram()
+            assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+            return program
+        }
+        val revisions = mapOf(parse(1) to "first", parse(2) to "second")
+        assertEquals("first", revisions[parse(1)])
+        assertEquals("second", revisions[parse(2)])
+    }
+
     @Test fun specificationsUseTheirOwnCallableLayer() {
         val source = SourceFile("specifications.lym", """
             fun build(flag: Bool): (fun(x: Nat): Nat #pure #nothrow #reads {} #ensures { result == x })
@@ -401,6 +413,40 @@ class LexerParserTest {
         val returnToken = tokens.first { it.text == "return" }
         assertEquals(2, returnToken.span.start.line)
         assertEquals(3, returnToken.span.start.column)
+    }
+
+    @Test
+    fun blockCommentsRequireAClosingDelimiter() {
+        val source = SourceFile("comment.lym", "fun first(): Nat = 1\n  /*\nfun hidden(): Nat = 2")
+        val tokens = Lexer(source).lex()
+        assertEquals(TokenKind.EOF, tokens.last().kind)
+        val (_, errors) = Parser(tokens).parseProgram()
+        val error = errors.single()
+        assertEquals("unterminated block comment", error.message)
+        assertEquals(spanOf(source.text, source.text.indexOf("/*"), source.text.length, source.path), error.span)
+        assertIs<TypeAst.Error>(parseTypeAstText("Nat /*", spanOf("Nat /*", 0, 6)))
+
+        val closed = source.copy(text = source.text + " /* */ fun last(): Nat = 3")
+        val (program, diagnostics) = Parser(Lexer(closed).lex()).parseProgram()
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        assertEquals(listOf("first", "last"), program.declarations.map { assertIs<FunDecl>(it).name })
+    }
+
+    @Test
+    fun sortSyntaxRequiresKeywords() {
+        for (name in listOf("Type", "Prop", "Sort")) {
+            val level = if (name == "Sort") " 1" else ""
+            val source = SourceFile("sort.lym", "type T = $name$level")
+            val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+            assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+            assertIs<TypeAst.Sort>(assertIs<TypeAliasDecl>(program.declarations.single()).body)
+
+            val quoted = source.copy(text = "type T = \"$name\"$level")
+            val (_, errors) = Parser(Lexer(quoted).lex()).parseProgram()
+            val error = errors.first()
+            assertTrue("expected type name" in error.message)
+            assertEquals(quoted.text.indexOf('"'), error.span?.start?.offset)
+        }
     }
 
     @Test

@@ -19,6 +19,7 @@ import lymc.core.prop
 import lymc.core.type
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
+import lymc.signature.preludeName
 import lymc.sir.NominalFieldOperand
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
@@ -138,7 +139,7 @@ class ArrayBindingTest {
             val arrayFamily = LName("lym.collections.array.Array")
             slots(arrayFamily = arrayFamily)
             val indexName = LName("lym.collections.array.Index")
-            val order = LName("lym.math.nat.order.natLe")
+            val order = preludeName("lym.math.nat.order.natLe")
             val strictOrder = LName("lym.math.nat.order.Lt")
             val orderType = LymTerm.Pi(nat, LymTerm.Pi(nat, prop()))
             val holder = LName("m.Holder")

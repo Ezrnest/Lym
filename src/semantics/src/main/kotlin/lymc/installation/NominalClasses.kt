@@ -29,6 +29,7 @@ import lymc.core.termDependencies
 import lymc.core.type
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalExceptionView
@@ -774,7 +775,7 @@ private fun installNominalLayout(
     val virtualAllocationDescriptor = if (hasVirtualSlots) {
         val rowType = apply(LName("lym.core.List"), listOf(listRank), viewType)
         // The first row must remain the most specific source class view.
-        val combined = apply(LName("lym.collections.listAppend"), listOf(listRank), viewType, views.weaken(1), bound(0))
+        val combined = apply(preludeName("lym.collections.listAppend"), listOf(listRank), viewType, views.weaken(1), bound(0))
         define(name.child("\$allocationDescriptor"), metadataPi(LymTerm.Pi(rowType, descriptionType)),
             metadataLam(LymTerm.Lam(rowType, describe(combined, addedBinders = 1))))
     } else null
@@ -876,7 +877,7 @@ private fun nominalFieldSeparation(
     return apply(heap("separatedObjectFieldLayoutFromProduct"), rank, descriptor, product.shape, pack, layout)
 }
 
-private fun heap(name: String) = LName("lym.program.heap.$name")
+private fun heap(name: String) = preludeName("lym.program.heap.$name")
 
 private fun apply(name: LName, levels: List<CoreLevel>, vararg arguments: LymTerm): LymTerm =
     arguments.fold(LymTerm.Const(name, levels) as LymTerm, LymTerm::App)

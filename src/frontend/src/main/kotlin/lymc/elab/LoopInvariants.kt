@@ -8,6 +8,7 @@ import lymc.core.weaken
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.CheckStmt
 import lymc.frontend.ast.Exits
+import lymc.signature.preludeName
 import lymc.sir.EffectValueRefinement
 
 internal class LoopInvariantClause(
@@ -69,7 +70,7 @@ internal class CheckedLoopInvariants(
         val (position, toModel) = if (initial) view.initial(at) else {
             val observed = view.followingAlias?.let(at::local) ?: return null
             val equality = terms.implicitEvidence(at, CorePrelude.eqType(view.type, model, observed)) ?: return null
-            val reversed = apply(LymTerm.Const(LName("lym.core.eqSym"), listOf(level(1))), view.type, model, observed, equality)
+            val reversed = apply(LymTerm.Const(preludeName("lym.core.eqSym"), listOf(level(1))), view.type, model, observed, equality)
             observed to reversed
         }
         val proof = terms.implicitEvidence(at, LymTerm.App(family, position)) ?: return null

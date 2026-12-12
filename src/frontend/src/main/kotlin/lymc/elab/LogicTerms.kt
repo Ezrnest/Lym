@@ -24,6 +24,7 @@ import lymc.signature.RuntimeRequirement
 import lymc.signature.RuntimeRequirementArgument
 import lymc.signature.RuntimeRequirementFailure
 import lymc.signature.ScopedCallRequirement
+import lymc.signature.preludeName
 import lymc.signature.proofPlanName
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallbackType
@@ -220,10 +221,10 @@ private val negativeSuccessorInteger = CorePrelude.INT.child("NegSucc")
 private val fixedWidthLiteralTypes: Map<LymTerm, FixedWidthInteger> =
     FixedWidthInteger.entries.associateBy { LymTerm.Const(LName("lym.core.${it.sourceName}")) }
 private val fixedWidthWrappingFunctions =
-    FixedWidthInteger.entries.associateWith { LName("lym.core.${it.sourceName.lowercase()}FromIntWrapping") }
+    FixedWidthInteger.entries.associateWith { preludeName("lym.core.${it.sourceName.lowercase()}FromIntWrapping") }
 internal val decisionFamily = LName("lym.logic.Decidable")
 private val negationFamily = LName("lym.logic.Not")
-private val decisionNegation = LName("lym.logic.decidable.decidableNot")
+private val decisionNegation = preludeName("lym.logic.decidable.decidableNot")
 internal val iteratorFamily = LName("lym.program.iteration.Iterator")
 internal val pullResultFamily = LName("lym.program.iteration.PullResult")
 
@@ -2119,6 +2120,7 @@ internal class LogicTerms(
         call: Expr.Call, target: LName, receiver: Expr?, scope: LogicScope, expected: LymTerm?, evaluation: ProgramCallEvaluation,
     ): ContextOverload<() -> PureValue>? {
         if (checkedCallable(target)?.phase != CallPhase.PROGRAM) return null
+        if (receiver != null) rejectNamedArguments(call.argumentNames, call.span)
         val operands = listOfNotNull(receiver) + call.args
         val trial = CallTrial(target)
         val staged = stageEffectCall {
@@ -2154,15 +2156,20 @@ internal class LogicTerms(
         return selected
     }
 
-    fun namedCallSlots(target: LName, call: Expr.Call, arity: Int, contextSlots: Set<Int>, typeCount: Int = 0): List<Int> {
-        require(call.argumentNames.size == call.args.size)
+    fun namedCallSlots(target: LName, call: Expr.Call, arity: Int, contextSlots: Set<Int>, typeCount: Int = 0): List<Int> =
+        namedCallSlots(target, call.span, call.argumentNames, call.args.map { it.span }, arity, contextSlots, typeCount)
+
+    private fun namedCallSlots(
+        target: LName, span: SourceSpan, labels: List<String?>, spans: List<SourceSpan>,
+        arity: Int, contextSlots: Set<Int>, typeCount: Int,
+    ): List<Int> {
+        require(labels.size == spans.size)
         val parameters = sourceParameters[target]
-            ?: throw LogicDiagnostic(call.span, "'$target' has no named source parameters")
+            ?: throw LogicDiagnostic(span, "'$target' has no named source parameters")
         if (parameters.size != typeCount + arity) {
-            throw LogicDiagnostic(call.span, "named source parameters of '$target' differ from its checked declaration")
+            throw LogicDiagnostic(span, "named source parameters of '$target' differ from its checked declaration")
         }
-        return bindAuthoredArgumentSlots(target, parameters.drop(typeCount), 0, call.argumentNames.zip(call.args.map { it.span }),
-            contextSlots = contextSlots)
+        return bindAuthoredArgumentSlots(target, parameters.drop(typeCount), 0, labels.zip(spans), contextSlots = contextSlots)
     }
 
     private fun call(head: Expr, args: List<LogicArgument>, scope: LogicScope, span: SourceSpan,
@@ -3120,8 +3127,8 @@ internal class LogicTerms(
         val signature = callable.takeIf { family == null }
         val theorem = declaration.kind == LDeclarationKind.CHECKED_THEOREM || declaration.kind == LDeclarationKind.IMPORTED_THEOREM
         val logicalCall = theorem || signature?.phase == CallPhase.LOGIC_ONLY
-        if (labels.isNotEmpty() && !logicalCall) {
-            throw LogicDiagnostic(span, "named arguments in this fragment require a logical call")
+        if (labels.isNotEmpty() && !logicalCall && signature?.phase != CallPhase.PROGRAM) {
+            throw LogicDiagnostic(span, "named arguments require a checked function call")
         }
         if (!explicitCall) {
             if (projectionParameters != null) {
@@ -3152,10 +3159,25 @@ internal class LogicTerms(
         }
         val explicit = applied?.args.orEmpty()
         val directCount = arity - staticCount
-        val partial = allowPartial && signature?.phase == CallPhase.PROGRAM &&
+        val partial = allowPartial && labels.isEmpty() && signature?.phase == CallPhase.PROGRAM &&
             signature.requirements.isEmpty() && signature.contextParameters.isEmpty() && signature.ghostParameters.isEmpty() &&
             arguments.size in 1 until directCount
-        val contextPlan = signature?.takeIf { labels.isEmpty() }?.let { contextArgumentPlan(it, arguments.size, span) }
+        var writtenSlots: List<Int>? = null
+        val contextPlan = when {
+            labels.isEmpty() -> signature?.let { contextArgumentPlan(it, arguments.size, span) }
+            logicalCall -> null
+            else -> {
+                val contexts = checkNotNull(signature).contextParameters.mapTo(mutableSetOf()) { it - staticCount }
+                val slots = namedCallSlots(target, span, labels, arguments.map { it.span }, directCount, contexts, staticCount)
+                writtenSlots = slots
+                val plan = MutableList<Int?>(directCount) { null }
+                slots.forEachIndexed { index, slot -> plan[slot] = index }
+                if (plan.indices.any { plan[it] == null && it !in contexts }) {
+                    throw LogicDiagnostic(span, "missing argument for '$spelling'")
+                }
+                plan
+            }
+        }
         val callOperands = contextPlan?.map { position -> position?.let(arguments::get) } ?: arguments
         val mayApplyResult = field != null || signature?.phase == CallPhase.PROGRAM
         val wrongValueArity = (callOperands.size < directCount && !partial) ||
@@ -3274,7 +3296,9 @@ internal class LogicTerms(
                     }
                 }
             }
-            application.resolvePrefix(expectedResult, { currentScope().context }, constraints, deferredProofs = deferred)
+            val order = writtenSlots?.let { slots -> (0 until staticCount).toList() + slots.map { staticCount + it } }
+            application.resolvePrefix(expectedResult, { currentScope().context }, constraints, deferredProofs = deferred,
+                evaluationOrder = order)
         }
         val finalScope = currentScope()
         val inputs = values.take(directCount).mapIndexed { i, operand ->

@@ -13,6 +13,7 @@ import lymc.frontend.ast.Invariant
 import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.VarStmt
 import lymc.frontend.ast.WhileStmt
+import lymc.signature.preludeName
 import lymc.sir.EffectLoopOperands
 import lymc.sir.EffectValuePacket
 import lymc.sir.EffectValueRefinement
@@ -65,7 +66,7 @@ internal class PureLoopElaboration(
     private fun visible(name: String, scope: LogicScope): Local? = names[name]?.takeIf {
         val version = versions.getValue(it)
         scope.local(name)?.let(scope::localPosition) == version ||
-            scope.matchedSubject(name) != null && scope.bindings.indexOfLast { binding -> binding.nameHint == name } == version
+            scope.matchedSubject(name) != null && scope.lastNamedPosition(name) == version
     }
 
     private fun bind(frame: BlockFrame<PureValue>, local: Local, value: PureValue) {
@@ -234,7 +235,7 @@ internal class PureLoopElaboration(
 
     private companion object {
         val loopStep = LName("lym.program.control.LoopStep")
-        val runner = LName("lym.program.loop.runCheckedWhileStep")
+        val runner = preludeName("lym.program.loop.runCheckedWhileStep")
         val not = LName("lym.logic.Not")
 
         fun apply(head: LymTerm, arguments: List<LymTerm>): LymTerm = arguments.fold(head, LymTerm::App)

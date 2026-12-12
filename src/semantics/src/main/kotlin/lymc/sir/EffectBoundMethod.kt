@@ -7,6 +7,7 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.level
 import lymc.core.weaken
+import lymc.signature.preludeName
 
 /** Registration of an installed instance method with its capture and actual argument packet. */
 class EffectBoundMethod private constructor(
@@ -108,7 +109,7 @@ class EffectBoundMethod private constructor(
 
     companion object {
         internal val factory = LName("lym.program.computation.BoundFactory")
-        internal val create = LName("lym.program.computation.bindLinkedFactory")
+        internal val create = preludeName("lym.program.computation.bindLinkedFactory")
         internal val signatureType = LName("lym.program.computation.Signature")
         private val signatureConstructor = signatureType.child("intro")
         // Ordinal zero is the ordinary call adapter, whose receiver is still an argument.

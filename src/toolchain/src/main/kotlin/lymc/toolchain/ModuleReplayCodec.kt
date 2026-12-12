@@ -133,10 +133,15 @@ internal val DeclarationCandidate.replayName: LName get() = when (this) {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 59
+    internal const val formatVersion = 60
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, terms::encode)
+
+    // Spend the cost of interning once at distribution build time. Every fresh checker decodes this graph.
+    fun encodeBundled(steps: List<ModuleReplayStep>): ByteArray = encode(steps) { roots ->
+        terms.encode(shareSubterms(roots))
+    }
 
     fun encodeLocal(steps: List<ModuleReplayStep>): ByteArray = encode(steps) { roots ->
         try {
@@ -178,7 +183,7 @@ internal object ModuleReplayCodec {
         format(input.available() <= maxBytes, "module replay exceeds the byte limit")
         format(input.readInt() == formatVersion, "unknown module replay format")
         val sectionSize = input.readCount(input.available() - Int.SIZE_BYTES)
-        val core = terms.decode(input.readNBytes(sectionSize))
+        val core = terms.decode(ByteArray(sectionSize).also(input::readFully))
         val reader = ReplayReader(input, core.roots)
         val steps = reader.values {
             val file = reader.index()

@@ -15,6 +15,7 @@ import lymc.core.instantiateArguments
 import lymc.core.level
 import lymc.core.termDependencies
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallOperands
@@ -78,9 +79,9 @@ internal class EffectDispatchImage(
         val stages = mutableListOf<EffectDeployment>()
         val preparedCallbacks = mutableMapOf<EffectCallInstance, CallbackFactoryRow>()
         fun callbackTypes(program: CheckedEffectProgram, dependencies: List<EffectNamedRow>): Map<EffectCallInstance, LymTerm> {
-            if (program.callbackBindings.isEmpty()) return emptyMap()
+            if (program.calls.callbackBindings.isEmpty()) return emptyMap()
             val named = dependencies.associateBy { it.program.sir.name }
-            return program.callbackBindings.mapValues { (instance, callback) ->
+            return program.calls.callbackBindings.mapValues { (instance, callback) ->
                 val target = instance.target
                 if (instance.typeArguments.isNotEmpty()) {
                     reject("the closed Core dispatch image cannot register generic effect callbacks in '${program.sir.name}'")
@@ -116,8 +117,8 @@ internal class EffectDispatchImage(
         fun programAt(name: LName): CheckedEffectProgram {
             val program = (if (name == entry.sir.name) entry else findProgram(name))
                 ?: reject("no installed effectful declaration '$name'")
-            if (program.sir.arguments.typeParameters.isNotEmpty() || program.invocations.values.any { it.typeArguments.isNotEmpty() } ||
-                program.callbackBindings.keys.any { it.typeArguments.isNotEmpty() }) {
+            if (program.sir.arguments.typeParameters.isNotEmpty() || program.calls.invocations.values.any { it is CheckedEffectInvocationSite && it.typeArguments.isNotEmpty() } ||
+                program.calls.callbackBindings.keys.any { it.typeArguments.isNotEmpty() }) {
                 reject("the closed Core dispatch image cannot register generic effect calls in '$name'")
             }
             val carrier = program.sir.coreErrorType
@@ -170,14 +171,14 @@ internal class EffectDispatchImage(
         deployment = stages.toList()
         // A provider and a caller may bind the same method through different checked reply conventions.
         val boundMethods = (listOf(entry) + entries.values.map { it.program })
-            .flatMap { it.boundSignatures.values }.associateBy(::factoryKey)
+            .flatMap { it.calls.boundSignatures.values }.associateBy(::factoryKey)
         val boundRows = boundMethods.values.mapIndexed { index, method ->
             val name = method.signature.name
             val program = programAt(name)
             if (program.virtualMethod?.slot != method.allocationSlot || program.nominalOwner != method.signature.nominalOwner ||
                 program.sir.parameterTypes != method.signature.parameterTypes || program.sir.returnType != method.returnType ||
                 program.executionTargets.isNotEmpty() || program.sir.arguments.requirements != method.signature.arguments.requirements ||
-                program.boundSignatures.isNotEmpty() || program.partialLoops.isNotEmpty()) {
+                program.calls.boundSignatures.isNotEmpty() || program.partialLoops.isNotEmpty()) {
                 reject("no installed leaf instance method '$name' for this factory")
             }
             if (method.allocationSlot != null && program.sir.coreErrorType != null) {
@@ -189,7 +190,7 @@ internal class EffectDispatchImage(
             BoundMethodRow(name, rows.size + index, method, program, definition, parameters, adapter)
         }
         val callbackRows = (listOf(entry) + entries.values.map { it.program })
-            .flatMap { it.callbackBindings.keys }.distinct().map { it to preparedCallbacks.getValue(it) }
+            .flatMap { it.calls.callbackBindings.keys }.distinct().map { it to preparedCallbacks.getValue(it) }
         val element = applyConstant(EffectCore.publishedCode, rank, ambient)
         table = coreList(element, listRank, rows.map { it.code } + boundRows.map { it.code } + callbackRows.map { it.second.code })
         key = linking("CodeKey", system, error, table)
@@ -374,13 +375,13 @@ internal class EffectDispatchImage(
         val group = linking("RecursiveGroup.intro", system, error, environment, members, reserve)
         val issuedParameters = memberTypes + group.weaken(1)
         for ((position, row) in stage.members.withIndex()) {
-            val registered = applyConstant(LName("lym.program.linking.registeredGroupMember"), rank,
+            val registered = applyConstant(preludeName("lym.program.linking.registeredGroupMember"), rank,
                 issuedParameters + listOf(bound(0), natural(position), LymTerm.Const(LName("lym.core.True.intro"))))
             val projection = when (row) {
                 is EffectRecursiveRow -> "registeredMemberName"
                 is EffectGroupLoop -> "memberHandle"
             }
-            val ready = applyConstant(LName("lym.program.linking.$projection"), rank,
+            val ready = applyConstant(preludeName("lym.program.linking.$projection"), rank,
                 issuedParameters + listOf(row.member, registered))
             issued[row.index] = IssuedRow(replyDepth, ready)
         }
@@ -411,7 +412,7 @@ internal class EffectDispatchImage(
         listOf(table.weaken(depth), base) + requirements.calls.flatMap { call ->
             if (call in requirements.returnedCalls) listOf(directLaw(call.target), returnedClosure(call.target)) else listOf(directLaw(call.target))
         } + requirements.factories.flatMap { target ->
-            val method = program.boundSignatures.getValue(target)
+            val method = program.calls.boundSignatures.getValue(target)
             val factory = factories.getValue(factoryKey(method))
             val selection = applyConstant(factorySelectionsAtCode, rank, factory.bindingOperands)
             buildList {
@@ -518,11 +519,11 @@ internal class EffectDispatchImage(
         method.signature.workerCarrier, method.signatureFamily(::accessor))
 
     private fun tickets(program: CheckedEffectProgram): List<LymTerm> =
-        program.boundSignatures.values.map { factories.getValue(factoryKey(it)).ticket } +
-            program.callbackBindings.keys.map { callbackFactories.getValue(it).ticket }
+        program.calls.boundSignatures.values.map { factories.getValue(factoryKey(it)).ticket } +
+            program.calls.callbackBindings.keys.map { callbackFactories.getValue(it).ticket }
 
     private fun methodFactoryTypes(program: CheckedEffectProgram): List<LymTerm> =
-        program.boundSignatures.values.map { it.factoryType(system, error, ::accessor) }
+        program.calls.boundSignatures.values.map { it.factoryType(system, error, ::accessor) }
 
     private fun namedRow(
         index: Int, program: CheckedEffectProgram, dependencies: List<EffectNamedRow>, factoryTypes: List<LymTerm>,
@@ -554,7 +555,7 @@ internal class EffectDispatchImage(
         callbacks: Map<EffectCallInstance, LymTerm>,
     ): EffectDeployment.Group {
         val dependencies = memberDependencies.values.flatten().distinctBy { it.index }
-        val methods = programs.flatMap { it.boundSignatures.values }.associateBy(::factoryKey)
+        val methods = programs.flatMap { it.calls.boundSignatures.values }.associateBy(::factoryKey)
         val named = programs.filter { it.recursiveGroup != null }.associate { program ->
             program.sir.name to RecursiveSignature(program.sir.arguments.resultFamily(program.sir.returnType, ::accessor))
         }
@@ -577,8 +578,8 @@ internal class EffectDispatchImage(
             val sir = program.sir
             val exterior = memberDependencies.getValue(sir.name)
             val captures = exterior.map { names.getValue(it.index) } +
-                program.boundSignatures.values.map { tickets.getValue(factoryKey(it)) } +
-                program.callbackBindings.keys.map(callbackTickets::getValue) +
+                program.calls.boundSignatures.values.map { tickets.getValue(factoryKey(it)) } +
+                program.calls.callbackBindings.keys.map(callbackTickets::getValue) +
                 program.recursiveTargets.map(peers::getValue)
             val localLoops = program.partialLoops.map { peers.getValue(it.name) }
             val signature = named[sir.name]
@@ -809,7 +810,7 @@ private fun listCons(type: LymTerm, levels: List<CoreLevel>, value: LymTerm, tai
     applyConstant(LName("lym.core.List.cons"), levels, listOf(type, value, tail))
 
 private fun linking(name: String, vararg arguments: LymTerm): LymTerm =
-    applyConstant(LName("lym.program.linking.$name"), rank, arguments.toList())
+    applyConstant(preludeName("lym.program.linking.$name"), rank, arguments.toList())
 
 private fun computation(name: String, vararg arguments: LymTerm): LymTerm =
-    applyConstant(LName("lym.program.computation.$name"), rank, arguments.toList())
+    applyConstant(preludeName("lym.program.computation.$name"), rank, arguments.toList())

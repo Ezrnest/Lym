@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,12 +18,14 @@ import lym.core.*
 public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
 public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
 public fun off(): Bool #total #ensures { result == false } = identity(false)
+public fun pick(n: Nat): Nat #total = n
+public fun pick(b: Bool): Bool #total = b
 """
 
 CLIENT = """package client
 import lym.core.*
 import installed.*
-public fun implementation(args: List<String>): Pair<Pair<Nat, Bool>, List<String>> #total = ((seven(), off()), args)
+public fun implementation(args: List<String>): Pair<Pair<Nat, Bool>, List<String>> #total = ((pick(seven()), pick(off())), args)
 public fun both(args: List<String>): Pair<Pair<Nat, Bool>, List<String>> #total = implementation(args)
 public theorem same(args: List<String>): both(args) == implementation(args) by proof { @exact(refl) }
 """
@@ -243,6 +246,17 @@ def properties(data):
     return result
 
 
+def exported_functions(jvm, spelling, count):
+    with ZipFile(jvm) as jar:
+        fields = properties(jar.read(JVM_LIBRARY_RECEIPT))
+    symbols = [value for key, value in fields.items() if re.fullmatch(r"export\.\d+\.symbol", key)
+               and value.split("$overload", 1)[0] == spelling]
+    if (len(symbols) != count or len(set(symbols)) != count or
+            not all(re.fullmatch(re.escape(spelling) + r"\$overload[0-9a-f]{64}", name) for name in symbols)):
+        raise RuntimeError(f"expected {count} distinct signed names for {spelling}, got {symbols}")
+    return symbols
+
+
 def publish_extension(compiler, publisher, release_source, publication, provider, version, environment):
     publication.mkdir()
     published, elapsed = run(compiler, [
@@ -287,13 +301,17 @@ def check_installed_extension(checker, compiler, launcher, directory, toolchain_
         compiler, publisher, source_release, publication, provider, EXTENSION_VERSION, publisher_environment,
     )
     logical_digest = descriptor["interface.sha256"]
+    selected, = exported_functions(publication / descriptor["jvm"], "lym.acceptance.selected", 1)
     alternate = directory / "alternate-extension"
-    provider.write_text(EXTENSION_PROVIDER + "public fun extra(): Nat #total = 7\n", encoding="utf-8")
+    provider.write_text(EXTENSION_PROVIDER + "public fun extra(): Nat #total = 7\n"
+                        "public fun selected(n: Nat): Nat #total = n\n", encoding="utf-8")
     alternate_descriptor, alternate_interface, alternate_time = publish_extension(
         compiler, publisher, source_release, alternate, provider, EXTENSION_VERSION, publisher_environment,
     )
     if alternate_interface == module_interface:
         raise RuntimeError("alternate extension did not produce a different public interface")
+    if selected not in exported_functions(alternate / alternate_descriptor["jvm"], "lym.acceptance.selected", 2):
+        raise RuntimeError("adding an overload changed the original declaration identity")
     shutil.rmtree(publisher)
 
     releases = toolchain_home / "extensions/LymStdlib"
@@ -312,7 +330,7 @@ def check_installed_extension(checker, compiler, launcher, directory, toolchain_
         "interfaceSha256": logical_digest, "jvmSha256": descriptor["jvm.sha256"],
         "moduleInterfaceSha256": module_interface, "publishedDescriptor": descriptor,
         "rejections": check_extension_rejections(checker, compiler, client, installed, descriptor, alternate,
-                                                  alternate_descriptor, environment),
+                                                  alternate_descriptor, selected, environment),
     })
     evidence["seconds"].update(publish=publish_time, publishAlternate=alternate_time)
     return evidence
@@ -351,7 +369,8 @@ def check_extension_client(checker, compiler, launcher, project, source_path, cl
     }
 
 
-def check_extension_rejections(checker, compiler, project, installed, descriptor, alternate, alternate_descriptor, environment):
+def check_extension_rejections(checker, compiler, project, installed, descriptor, alternate, alternate_descriptor,
+                               selected, environment):
     descriptor_file = installed / EXTENSION_DESCRIPTOR
     descriptor_data = descriptor_file.read_bytes()
     shutil.copyfile(alternate / alternate_descriptor["jvm"], installed / "alternate.jar")
@@ -364,7 +383,7 @@ def check_extension_rejections(checker, compiler, project, installed, descriptor
          {"jvm.sha256": "0" * 64}, ("JVM library", "SHA-256 does not match")),
         ("differentJvmPublication", compiler, ["main"],
          {"jvm": "alternate.jar", "jvm.sha256": alternate_descriptor["jvm.sha256"]},
-         ("public interface or ABI differs for 'lym.acceptance.selected'",)),
+         (f"public interface or ABI differs for '{selected}'",)),
     )
     evidence = {}
     try:
@@ -479,6 +498,10 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         ], directory, environment)
         interface_digest = receipt(publication, "interface-sha256")
         library_digest = receipt(publication, "sha256")
+        identity, = exported_functions(directory / "Identity.jar", "installed.identity", 1)
+        if [line for line in proof if line.startswith("identity=")] != [f"identity={identity}"]:
+            raise RuntimeError("source replay and JVM publication disagree on the declaration identity")
+        picks = exported_functions(directory / "Identity.jar", "installed.pick", 2)
         provider.unlink()
         (directory / "Client.lym").write_text(CLIENT, encoding="utf-8")
         exported, export_time = run(compiler, [
@@ -503,7 +526,8 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         extension = check_installed_extension(checker, compiler, launcher, directory, toolchain_home, environment,
                                               opt_in_packages)
         report["installedLymStdlib"] = extension
-        report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected}
+        report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected,
+                                     "replayedIdentity": identity, "overloadedEntries": picks}
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

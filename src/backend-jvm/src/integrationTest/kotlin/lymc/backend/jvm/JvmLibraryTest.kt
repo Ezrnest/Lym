@@ -92,9 +92,10 @@ class JvmLibraryTest {
             public fun make(cell: Cell): (fun(n: Nat): Nat #nothrow) #nothrow =
                 { n: Nat -> { val previous = cell.value; cell.value = n; previous } }
         """.trimIndent())
-        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("factories.jar"), listOf("factories.make"))
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("factories.jar"), listOf("factories.make"))
+        val make = functions["factories.make"]
         Files.delete(provider)
-        val factory = LibrarySnapshot.read(library).exports.getValue("factories.make")
+        val factory = LibrarySnapshot.read(library).exports.getValue(make)
         URLClassLoader(arrayOf(library.file.toUri().toURL()), javaClass.classLoader).use { loader ->
             val method = loader.loadClass(factory.getValue("owner")).methods.single { it.name == factory.getValue("method") }
             val constructor = method.parameterTypes.single().getConstructor(BigInteger::class.java)
@@ -180,7 +181,8 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(lowered, selected.logicSha256, clientJar, listOf(JvmLibraryInput(providerJar, jvm)), selected.libraryOrigins)
             }
         }
-        val entry = LibrarySnapshot.read(JvmLibraryInput(clientJar, clientDigest)).exports.getValue("use.select")
+        val exports = LibrarySnapshot.read(JvmLibraryInput(clientJar, clientDigest)).exports
+        val entry = exports.getValue(FixtureFunctions(exports.keys)["use.select"])
         URLClassLoader(arrayOf(clientJar.toUri().toURL(), providerJar.toUri().toURL()), javaClass.classLoader).use { loader ->
             val select = loader.loadClass(entry.getValue("owner")).methods.single { it.name == entry.getValue("method") }
             val apply = select.returnType.declaredMethods.single { it.parameterCount == 1 }
@@ -225,6 +227,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, jar, logicOrigins = selected.libraryOrigins)
             }
         }
+        val readName = FixtureFunctions(source)["contracts.read"]
         Files.delete(source)
         val library = JvmLibraryInput(jar, jvm)
         val providerExports = LibrarySnapshot.read(library).exports
@@ -245,6 +248,7 @@ class JvmLibraryTest {
                 }
             """.trimIndent()
         })
+        val clientNames = FixtureFunctions(client)
         val clientJar = root.resolve("client.jar")
         val (_, clientJvm) = CompilationSession(listOf(LogicLibraryInput(archive, logic))).use { publisher ->
             publisher.publishExecutables(listOf(client), listOf(clientRoot), root.resolve("client.lymlib")) { selected ->
@@ -255,7 +259,7 @@ class JvmLibraryTest {
                     val target = LName("contracts.Cell.update")
                     val guard = sites.filterIsInstance<SirEffectTerminator.Decide>().mapNotNull { it.runtimeGuard }.single()
                     assertEquals(target, assertIs<RuntimeGuardCallee.Effect>(guard.target).instance.target)
-                    val invocation = if (entry.sir.name == LName("use.direct")) {
+                    val invocation = if (entry.sir.name == LName(clientNames["use.direct"])) {
                         sites.filterIsInstance<SirEffectTerminator.Invoke>().single()
                     } else {
                         sites.filterIsInstance<SirEffectTerminator.InvokeBound>().single()
@@ -285,10 +289,10 @@ class JvmLibraryTest {
             fun method(entry: Map<String, String>) = loader.loadClass(entry.getValue("owner")).methods
                 .single { it.name == entry.getValue("method") }
 
-            val read = method(providerExports.getValue("contracts.read"))
+            val read = method(providerExports.getValue(readName))
             val cell = read.parameterTypes.single().getConstructor(BigInteger::class.java)
             for (name in wrappers) {
-                val call = method(clientExports.getValue("use.$name"))
+                val call = method(clientExports.getValue(clientNames["use.$name"]))
                 val issue = call.parameterTypes[2].getConstructor(String::class.java).newInstance("write failed")
                 val receiver = cell.newInstance(BigInteger.ONE)
                 assertEquals(BigInteger.TWO, call.invoke(null, receiver, BigInteger.TWO, issue, false, true, true))
@@ -355,6 +359,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, selectorJar)
             }
         }
+        val second = FixtureFunctions(selector)["selection.second"]
         Files.delete(selector)
         val selectorInterface = LogicLibraryInput(selectorArchive, selectorLogic)
         val selectorLibrary = JvmLibraryInput(selectorJar, selectorJvm)
@@ -389,7 +394,7 @@ class JvmLibraryTest {
                 assertContains(assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(effect, candidate) }.message.orEmpty(),
                     "application entry needs a checked type instantiation")
                 val worker = CheckedExecutableMir.verifyLibraryErasure(roots, candidate, classes)
-                val imported = candidate.functions.withIndex().single { it.value.name == "selection.second" }
+                val imported = candidate.functions.withIndex().single { it.value.name == second }
                 assertTrue(imported.value.importedInterface)
                 val calls = candidate.functions[candidate.roots.single()].blocks.flatMap { it.instructions }
                     .filterIsInstance<MirEffectInstruction.Bind>()
@@ -401,6 +406,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(worker, selected.logicSha256, library, listOf(selectorLibrary), selected.libraryOrigins)
             }
         }
+        val keepAndSet = FixtureFunctions(source)["api.keepAndSet"]
         Files.delete(source)
         JarFile(selectorJar.toFile()).use { pure ->
             val receipt = pure.getInputStream(pure.getJarEntry(JVM_TARGET_LIBRARY)).bufferedReader().useLines { lines ->
@@ -456,10 +462,10 @@ class JvmLibraryTest {
             val guard = effectTerminators(relay.sir.blocks).filterIsInstance<SirEffectTerminator.Decide>()
                 .mapNotNull { it.runtimeGuard }.single()
             val guarded = assertIs<RuntimeGuardCallee.Effect>(guard.target).instance
-            assertEquals(LName("api.keepAndSet"), guarded.target)
+            assertEquals(LName(keepAndSet), guarded.target)
             assertEquals(listOf(bound(0), bound(1)), guarded.typeArguments)
             val candidate = lowerEffectToMir(entry)
-            assertEquals(1, candidate.functions.count { it.name == "api.keepAndSet" })
+            assertEquals(1, candidate.functions.count { it.name == keepAndSet })
             val worker = CheckedEffectMir.verifyErasure(entry, candidate)
             compileJvmFixtureLinkInput(worker, checked.libraryOrigins)
                 .link(listOf(selectorLibrary, JvmLibraryInput(library, jvm))).writeJar(output)
@@ -703,6 +709,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, library, logicOrigins = selected.libraryOrigins)
             }
         }
+        val keepSecond = FixtureFunctions(source)["cells.keepSecond"]
         Files.delete(source)
 
         val clientRoot = root.resolve("client")
@@ -733,7 +740,7 @@ class JvmLibraryTest {
             val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
             val candidate = lowerEffectToMir(entry)
             val checked = CheckedEffectMir.verifyErasure(entry, candidate)
-            val imported = candidate.functions.withIndex().single { it.value.name == "cells.keepSecond" }
+            val imported = candidate.functions.withIndex().single { it.value.name == keepSecond }
             assertTrue(imported.value.importedInterface)
             assertTrue(imported.value.blocks.isEmpty())
             val call = candidate.functions.flatMap { it.blocks }.flatMap { it.instructions }
@@ -782,6 +789,7 @@ class JvmLibraryTest {
                 return write(cell, identity<A>(), next)
             }
         """.trimIndent())
+        val providerNames = FixtureFunctions(source)
         val archive = root.resolve("provider.lymlib")
         val library = root.resolve("provider.jar")
         val (logic, jvm) = CompilationSession().use { session ->
@@ -789,7 +797,7 @@ class JvmLibraryTest {
                 val roots = selected.programs.values.toList()
                 val classes = selected.publicClasses
                 val candidate = lowerLibraryToMir(roots, classes)
-                val wrapper = candidate.functions.single { it.name == "cells.recordUsingCallback" }
+                val wrapper = candidate.functions.single { it.name == providerNames["cells.recordUsingCallback"] }
                 assertEquals(setOf(0), wrapper.typeBinders)
                 assertEquals(listOf(MirEffectType.Nominal(MirNominalType("cells.Counter")),
                     MirEffectType.Data(MirBuiltinScalars.naturalType)), wrapper.parameterTypes)
@@ -847,11 +855,11 @@ class JvmLibraryTest {
         CompilationSession(listOf(LogicLibraryInput(archive, logic))).use { session ->
             val compilation = session.check(listOf(client), listOf(clientRoot))
             val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
-            val apply = assertIs<CheckedExternalEffectTarget>(entry.targetOf(LName("cells.applyFlag")))
+            val apply = assertIs<CheckedExternalEffectTarget>(entry.targetOf(LName(providerNames["cells.applyFlag"])))
             assertEquals(LymTerm.Const(LName("cells.FlagUpdate")), apply.sourceInterface.arguments.parameterTypes.first())
             val candidate = lowerEffectToMir(entry)
             val checked = CheckedEffectMir.verifyErasure(entry, candidate)
-            val imported = candidate.functions.withIndex().single { it.value.name == "cells.keepAndSet" }
+            val imported = candidate.functions.withIndex().single { it.value.name == providerNames["cells.keepAndSet"] }
             assertTrue(imported.value.importedInterface)
             val bindings = candidate.functions.flatMap { it.blocks }.flatMap { it.instructions }
                 .filterIsInstance<MirEffectInstruction.BindCallable>().filter { it.function == imported.index }
@@ -860,16 +868,16 @@ class JvmLibraryTest {
                 mapOf(0 to MirBuiltinScalars.booleanType), mapOf(0 to MirNominalType("cells.Counter")),
                 mapOf(0 to MirTypeParameter(0)),
             ), bindings.map { it.typeArguments }.toSet())
-            val record = candidate.functions.withIndex().single { it.value.name == "cells.recordUsingCallback" }
+            val record = candidate.functions.withIndex().single { it.value.name == providerNames["cells.recordUsingCallback"] }
             assertTrue(record.value.importedInterface)
             val calls = candidate.functions[candidate.roots.single()].blocks.flatMap { it.instructions }
                 .filterIsInstance<MirEffectInstruction.Call>()
             val recordCall = calls.single { it.function == record.index }
             assertTrue(recordCall.typeArguments.isEmpty())
-            val runUpdate = candidate.functions.withIndex().single { it.value.name == "cells.runUpdate" }
+            val runUpdate = candidate.functions.withIndex().single { it.value.name == providerNames["cells.runUpdate"] }
             val updates = calls.filter { it.function == runUpdate.index }
             assertEquals(2, updates.size)
-            val applyFlag = candidate.functions.withIndex().single { it.value.name == "cells.applyFlag" }
+            val applyFlag = candidate.functions.withIndex().single { it.value.name == providerNames["cells.applyFlag"] }
             assertEquals(calls.single { it.function == applyFlag.index }.arguments.first(), updates.first().arguments.first())
             compileJvmFixtureLinkInput(checked, compilation.libraryOrigins)
                 .link(listOf(JvmLibraryInput(library, jvm))).writeJar(output)
@@ -906,7 +914,8 @@ class JvmLibraryTest {
                 val classes = selected.publicClasses
                 val checked = CheckedExecutableMir.verifyLibraryErasure(roots, lowerLibraryToMir(roots, classes), classes)
                 assertEquals(2, checked.roots.size)
-                assertEquals(1, checked.program.functions.count { it.name.substringAfterLast('.') == "worker$generation" },
+                val worker = FixtureFunctions(provider)["api.worker$generation"]
+                assertEquals(1, checked.program.functions.count { it.name == worker },
                     checked.program.functions.joinToString { it.name })
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, jar, logicOrigins = selected.libraryOrigins)
             }
@@ -917,6 +926,7 @@ class JvmLibraryTest {
         }
         val (originalInterface, originalJar) = first
         val (newInterface, newJar) = second
+        val read = LName(FixtureFunctions(provider)["api.read"])
         Files.delete(provider)
         assertEquals(originalInterface.sha256, newInterface.sha256)
         assertTrue(originalJar.sha256 != newJar.sha256)
@@ -943,8 +953,7 @@ class JvmLibraryTest {
         val clientDigest = CompilationSession(listOf(originalInterface)).use { session ->
             val checked = session.check(listOf(client), listOf(clientRoot))
             val entry = checkNotNull(checked.effectExecutionEntry("use.entry"))
-            val name = LName("api.read")
-            val imported = assertIs<CheckedExternalEffectTarget>(entry.targetOf(name))
+            val imported = assertIs<CheckedExternalEffectTarget>(entry.targetOf(read))
             assertNotNull(imported.publicationIdentity)
             assertEquals(1, imported.sourceInterface.arguments.typeParameters.size)
             assertEquals(1, imported.sourceInterface.arguments.requirements.size)
@@ -979,7 +988,7 @@ class JvmLibraryTest {
     @Test fun relinksALowClientToAProviderWithHigherPrivateComputation() {
         val providerRoot = root.resolve("provider")
         val provider = Files.createDirectories(providerRoot.resolve("rankbump")).resolve("Counter.lym")
-        val bump = LName("rankbump.bump")
+
         fun assertComputationRank(owner: CheckedModule, name: LName, rank: Int) {
             var head = assertNotNull(owner.localDeclarationEvidence(name)).type
             while (head is LymTerm.Pi) head = head.codomain
@@ -1019,7 +1028,9 @@ class JvmLibraryTest {
                     $update
                 }
             """.trimIndent())
-            val providerModule = session.check(listOf(provider), listOf(providerRoot)).modules.single { bump in it.exports }
+            val checkedProvider = session.check(listOf(provider), listOf(providerRoot))
+            val bump = checkedProvider.declarationName("rankbump.bump")
+            val providerModule = checkedProvider.modules.single { bump in it.exports }
             assertComputationRank(providerModule, bump, if (higher) 1 else 0)
             if (higher) {
                 val observation = assertNotNull(providerModule.localDeclarationEvidence(bump.child("\$publicObservation")))
@@ -1052,6 +1063,7 @@ class JvmLibraryTest {
         val (original, replacement) = CompilationSession().use { publisher ->
             publish(publisher, "Before", higher = false) to publish(publisher, "After", higher = true)
         }
+        val bump = LName(FixtureFunctions(provider)["rankbump.bump"])
         Files.delete(provider)
         assertEquals(original.first.sha256, replacement.first.sha256)
         assertTrue(original.second.sha256 != replacement.second.sha256)
@@ -1073,7 +1085,7 @@ class JvmLibraryTest {
                 return (observed, (alias.value, alias.armed))
             }
         """.trimIndent())
-        val observe = LName("use.observe")
+        val observe = LName(FixtureFunctions(client)["use.observe"])
         val input = root.resolve("client-input.jar")
         val clientDigest = CompilationSession(listOf(original.first)).use { session ->
             val checked = session.check(listOf(client), listOf(clientRoot))
@@ -1366,8 +1378,8 @@ class JvmLibraryTest {
             }
         """.trimIndent()
         Files.writeString(provider, source)
-        val symbol = "exchange.swap"
-        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("exchange.jar"), listOf(symbol)) { selected ->
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("exchange.jar"), listOf("exchange.swap")) { selected ->
+            val symbol = FixtureFunctions(selected.programs.keys)["exchange.swap"]
             val entry = assertIs<CheckedExecutable.Effect>(selected.programs.getValue(symbol)).entry
             val requests = effectTerminators(entry.sir.blocks).filterIsInstance<SirEffectTerminator.IndexedRequest>().toList()
             assertEquals(4, requests.size)
@@ -1389,7 +1401,7 @@ class JvmLibraryTest {
             val mir = lowerEffectLibraryToMir(entry)
             assertTrue(mir.functions.flatMap { it.blocks }.flatMap { it.instructions }.none { it is MirEffectInstruction.SnapshotIndexed })
         }
-        val export = LibrarySnapshot.read(library).exports.getValue(symbol)
+        val export = LibrarySnapshot.read(library).exports.getValue(functions["exchange.swap"])
         assertEquals("(Ljava/lang/Object;II)V", export.getValue("descriptor"))
         Files.writeString(provider, source.replace("values.setIndexed(j,a)", "unit"))
         CompilationSession().use { session ->
@@ -1495,14 +1507,14 @@ class JvmLibraryTest {
             public fun <n: Size, A: Type> read(slot: Index<n>, value: A): A #terminating #nothrow = value
         """.trimIndent())
         val entries = listOf("dependent.create", "dependent.revise", "dependent.capture", "dependent.read")
-        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("dependent.jar"), entries)
+        val (logic, library, providerNames) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("dependent.jar"), entries)
         Files.delete(provider)
 
         val exports = LibrarySnapshot.read(library).exports
-        assertEquals("(ILjava/lang/Object;)Ljava/lang/Object;", exports.getValue("dependent.create").getValue("descriptor"))
-        assertEquals("(Ljava/lang/Object;ILjava/lang/Object;)Ljava/lang/Object;", exports.getValue("dependent.revise").getValue("descriptor"))
-        assertEquals("(Ljava/lang/Object;)Ljava/lang/Object;", exports.getValue("dependent.capture").getValue("descriptor"))
-        assertEquals("(ILjava/lang/Object;)Ljava/lang/Object;", exports.getValue("dependent.read").getValue("descriptor"))
+        assertEquals("(ILjava/lang/Object;)Ljava/lang/Object;", exports.getValue(providerNames["dependent.create"]).getValue("descriptor"))
+        assertEquals("(Ljava/lang/Object;ILjava/lang/Object;)Ljava/lang/Object;", exports.getValue(providerNames["dependent.revise"]).getValue("descriptor"))
+        assertEquals("(Ljava/lang/Object;)Ljava/lang/Object;", exports.getValue(providerNames["dependent.capture"]).getValue("descriptor"))
+        assertEquals("(ILjava/lang/Object;)Ljava/lang/Object;", exports.getValue(providerNames["dependent.read"]).getValue("descriptor"))
 
         val clientRoot = root.resolve("client")
         val client = Files.createDirectories(clientRoot.resolve("withindices")).resolve("Main.lym")
@@ -1561,10 +1573,11 @@ class JvmLibraryTest {
 
             public fun sameTickets(left: Ticket, right: Ticket): Bool #total = sameRef(left, right)
         """.trimIndent())
-        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("identities.jar"),
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("identities.jar"),
             listOf("identities.sameArrays", "identities.sameTickets"))
+        val sameArrays = functions["identities.sameArrays"]
         Files.delete(provider)
-        val identity = LibrarySnapshot.read(library).exports.getValue("identities.sameArrays")
+        val identity = LibrarySnapshot.read(library).exports.getValue(sameArrays)
         assertEquals("(Ljava/lang/Object;Ljava/lang/Object;)Z", identity.getValue("descriptor"))
 
         val clientRoot = root.resolve("client")
@@ -1765,7 +1778,7 @@ class JvmLibraryTest {
         """.trimIndent())
         val providerJar = root.resolve("boxes.jar")
         val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf("boxes.update")) { selected ->
-            val workerEntry = assertIs<CheckedExecutable.Effect>(selected.programs.getValue("boxes.update")).entry
+            val workerEntry = assertIs<CheckedExecutable.Effect>(selected.programs.getValue(FixtureFunctions(selected.programs.keys)["boxes.update"])).entry
             val program = lowerEffectLibraryToMir(workerEntry)
             val layout = program.layouts.first()
             val changed = MirNominalLayout(layout.nominal, layout.fields, layout.exceptionMessage,
@@ -1911,9 +1924,9 @@ class JvmLibraryTest {
             }
             private fun prior(value: Nat): Nat #total = natPredecessor(value)
         """.trimIndent())
-        val symbol = "rounds.step"
+        val symbol = FixtureFunctions(provider)["rounds.step"]
         val providerJar = root.resolve("rounds.jar")
-        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf(symbol)) { selected ->
+        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf("rounds.step")) { selected ->
             val step = assertIs<CheckedExecutable.Effect>(selected.programs.getValue(symbol)).entry
             val bump = checkNotNull(step.calleeOf(step.executionTargets.single()))
             assertSame(step, bump.calleeOf(step.sir.name))
@@ -1961,7 +1974,7 @@ class JvmLibraryTest {
         val app = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val generated = generateJvmFixture(app, listOf(published), client.libraryOrigins)
         assertEquals(setOf(symbol), generated.checked.target.effectExternals.keys)
-        assertEquals(listOf("client.main"), generated.checked.target.functions.map { it.sourceName })
+        assertEquals(listOf(client.declarationName("client.main").value), generated.checked.target.functions.map { it.sourceName })
         val output = root.resolve("client.jar")
         generated.compile().writeJar(output)
         withJvmFixture(output) { executable ->
@@ -1973,7 +1986,7 @@ class JvmLibraryTest {
 
     @Test fun independentlyPublishedPrivateErrorsShareThePublicCatch() {
         val providerRoot = root.resolve("provider")
-        fun publish(packageName: String, issue: String): Pair<LogicLibraryInput, JvmLibraryInput> {
+        fun publish(packageName: String, issue: String): Triple<LogicLibraryInput, JvmLibraryInput, String> {
             val provider = Files.createDirectories(providerRoot.resolve(packageName)).resolve("Worker.lym")
             Files.writeString(provider, """
                 package $packageName
@@ -1983,13 +1996,14 @@ class JvmLibraryTest {
                     return Nat.Succ(value)
                 }
             """.trimIndent())
-            val publication = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("$packageName.jar"),
+            val (logic, jvm, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("$packageName.jar"),
                 listOf("$packageName.update"))
+            val update = functions["$packageName.update"]
             Files.delete(provider)
-            return publication
+            return Triple(logic, jvm, update)
         }
-        val (firstLogic, firstJvm) = publish("first", "FirstIssue")
-        val (secondLogic, secondJvm) = publish("second", "SecondIssue")
+        val (firstLogic, firstJvm, firstUpdate) = publish("first", "FirstIssue")
+        val (secondLogic, secondJvm, secondUpdate) = publish("second", "SecondIssue")
 
         val clientRoot = root.resolve("consumer")
         val clientFile = Files.createDirectories(clientRoot.resolve("client")).resolve("Main.lym")
@@ -2012,8 +2026,8 @@ class JvmLibraryTest {
         val mir = CheckedEffectMir.verifyErasure(source, lowerEffectToMir(source))
         val application = generateJvmFixture(mir, listOf(firstJvm, secondJvm), client.libraryOrigins)
         val externals = application.checked.target.effectExternals
-        assertEquals(setOf("first.update", "second.update"), externals.keys)
-        assertEquals(externals.getValue("first.update").exceptionLayout, externals.getValue("second.update").exceptionLayout)
+        assertEquals(setOf(firstUpdate, secondUpdate), externals.keys)
+        assertEquals(externals.getValue(firstUpdate).exceptionLayout, externals.getValue(secondUpdate).exceptionLayout)
         val output = root.resolve("client.jar")
         application.compile().writeJar(output)
         withJvmFixture(output) {
@@ -2053,7 +2067,7 @@ class JvmLibraryTest {
                 return n
             }
         """.trimIndent())
-        val (firstLogic, firstJvm) = publishJvmFixtureLibrary(first, firstRoot, root.resolve("first.jar"),
+        val (firstLogic, firstJvm, firstNames) = publishJvmFixtureLibrary(first, firstRoot, root.resolve("first.jar"),
             listOf("first.update", "first.makeCell", "first.putArray"))
         Files.delete(first)
 
@@ -2082,6 +2096,7 @@ class JvmLibraryTest {
             }
             LogicLibraryInput(secondSurface, logic) to JvmLibraryInput(secondJar, jvm)
         }
+        val secondUpdate = FixtureFunctions(LibrarySnapshot.read(secondJvm).exports.keys)["second.update"]
         Files.delete(second)
 
         val clientRoot = root.resolve("consumer")
@@ -2163,7 +2178,8 @@ class JvmLibraryTest {
                 return try { firstUpdate(cell, first, firstFails) } catch { case caught: RuntimeException => 22 }
             """.trimIndent()))
             val recovered = assertFailsWith<IllegalArgumentException> { session.check(listOf(source), listOf(clientRoot)) }
-            assertContains(recovered.message.orEmpty(), "program 'client.verifiedField' could not establish #ensures")
+            val verifiedName = compiled.declarationName("client.verifiedField")
+            assertContains(recovered.message.orEmpty(), "program '$verifiedName' could not establish #ensures")
             assertContains(recovered.message.orEmpty(), "no established nominal field observation matches this normal exit")
             compiled
         }
@@ -2171,18 +2187,18 @@ class JvmLibraryTest {
         assertFalse(entry.mayEscape)
         val route = assertNotNull(client.effectExecutionEntry("client.route"))
         assertNotNull(route.sourceInterface.access)
-        for ((target, carrier) in listOf("first.update" to "RuntimeException", "second.update" to "Exception")) {
+        for ((target, carrier) in listOf(firstNames["first.update"] to "RuntimeException", secondUpdate to "Exception")) {
             val imported = assertIs<CheckedExternalEffectTarget>(route.targetOf(LName(target)))
             assertEquals(LName("lym.core.$carrier"), imported.publicExceptionBound)
         }
         val verifiedHeap = assertNotNull(client.effectExecutionEntry("client.verifiedHeap"))
         assertIs<SirHeapPost>(verifiedHeap.sourceInterface.postconditions.single())
-        val putArray = assertIs<CheckedExternalEffectTarget>(verifiedHeap.targetOf(LName("first.putArray")))
+        val putArray = assertIs<CheckedExternalEffectTarget>(verifiedHeap.targetOf(LName(firstNames["first.putArray"])))
         assertIs<SirHeapPost>(putArray.sourceInterface.postconditions.single())
         val verifiedField = assertNotNull(client.effectExecutionEntry("client.verifiedField"))
         assertEquals(LymTerm.Const(LName("lym.core.Exception")), verifiedField.sir.coreErrorType)
         assertIs<SirFieldPost>(verifiedField.sourceInterface.postconditions.single())
-        val fieldUpdater = assertIs<CheckedExternalEffectTarget>(verifiedField.targetOf(LName("first.update")))
+        val fieldUpdater = assertIs<CheckedExternalEffectTarget>(verifiedField.targetOf(LName(firstNames["first.update"])))
         assertEquals(LName("lym.core.RuntimeException"), fieldUpdater.publicExceptionBound)
         assertIs<SirFieldPost>(fieldUpdater.sourceInterface.postconditions.single())
         val propagates = assertNotNull(client.effectExecutionEntry("client.propagates"))
@@ -2275,9 +2291,9 @@ class JvmLibraryTest {
                 return result
             }
         """.trimIndent())
-        val symbol = "rounds.walk"
+        val symbol = FixtureFunctions(provider)["rounds.walk"]
         val providerJar = root.resolve("rounds.jar")
-        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf(symbol)) { selected ->
+        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf("rounds.walk")) { selected ->
             assertTrue(assertIs<CheckedExecutable.Effect>(selected.programs.getValue(symbol)).entry.mayEscape)
         }
         Files.delete(provider)
@@ -2407,6 +2423,7 @@ class JvmLibraryTest {
                 head.next.value = nextValue
             }
         """.trimIndent())
+        val child = FixtureFunctions(provider)["model.child"]
         val archive = root.resolve("model.lymlib")
         val providerJar = root.resolve("model.jar")
 
@@ -2443,7 +2460,7 @@ class JvmLibraryTest {
         }
         val installed = checkNotNull(client.effectExecutionEntry("client.main"))
         val app = CheckedEffectMir.verifyErasure(installed, lowerEffectToMir(installed))
-        assertTrue(app.program.functions.single { it.name == "model.child" }.importedInterface)
+        assertTrue(app.program.functions.single { it.name == child }.importedInterface)
         val link = compileJvmFixtureLinkInput(app, client.libraryOrigins)
         val output = root.resolve("client.jar")
         link.link(listOf(published)).writeJar(output)
@@ -2515,13 +2532,14 @@ class JvmLibraryTest {
             public fun <S: Sort u> restore(action: S -> Nat): S -> Nat #total = action
             public fun <P: Prop> knownProof(evidence: P, action: P -> Nat): Nat #total = action(evidence)
         """.trimIndent())
+        val providerNames = FixtureFunctions(provider)
         val surface = root.resolve("sorts.lymlib")
         val library = root.resolve("sorts.jar")
         val (logic, jvm) = CompilationSession().use { publisher ->
             publisher.publishExecutables(listOf(provider), listOf(providerRoot), surface) { selected ->
                 val roots = selected.programs.values.toList()
                 val candidate = lowerLibraryToMir(roots)
-                val knownProof = candidate.functions.single { it.name == "sorts.knownProof" }
+                val knownProof = candidate.functions.single { it.name == providerNames["sorts.knownProof"] }
                 assertEquals(listOf(MirCallable(null, MirBuiltinScalars.naturalType)), knownProof.ordinaryParameterTypes)
                 val checked = CheckedExecutableMir.verifyLibraryErasure(roots, candidate)
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, library)
@@ -2529,7 +2547,7 @@ class JvmLibraryTest {
         }
         val providerLibrary = JvmLibraryInput(library, jvm)
         val exports = LibrarySnapshot.read(providerLibrary).exports
-        assertEquals(setOf("sorts.apply", "sorts.feed", "sorts.knownProof", "sorts.restore"), exports.keys)
+        assertEquals(listOf("sorts.apply", "sorts.feed", "sorts.knownProof", "sorts.restore").mapTo(mutableSetOf(), providerNames::get), exports.keys)
         Files.delete(provider)
 
         val clientRoot = root.resolve("client")
@@ -2562,14 +2580,15 @@ class JvmLibraryTest {
                 return plus(summary, plus(present, plus(known, composedAgain)))
             }
         """.trimIndent())
+        val clientNames = FixtureFunctions(client)
         val clientJar = root.resolve("client.jar")
         val (_, clientJvm) = CompilationSession(listOf(LogicLibraryInput(surface, logic))).use { publisher ->
             publisher.publishExecutables(listOf(client), listOf(clientRoot), root.resolve("client.lymlib")) { selected ->
                 val roots = selected.programs.values.toList()
                 val candidate = lowerLibraryToMir(roots)
-                val apply = candidate.functions.withIndex().single { it.value.name == "sorts.apply" }
+                val apply = candidate.functions.withIndex().single { it.value.name == providerNames["sorts.apply"] }
                 assertTrue(apply.value.importedInterface)
-                val forwarding = assertIs<MirValue.Call>(candidate.functions.single { it.name == "use.forward" }.returnExpression)
+                val forwarding = assertIs<MirValue.Call>(candidate.functions.single { it.name == clientNames["use.forward"] }.returnExpression)
                 assertEquals(apply.index, forwarding.target)
                 assertEquals(mapOf(0 to MirTypeParameter(0)), forwarding.typeArguments)
                 assertEquals(listOf(MirValue.Parameter(0), MirValue.Parameter(1)), forwarding.arguments)
@@ -2601,11 +2620,11 @@ class JvmLibraryTest {
             assertEquals(2, uses)
         }
         URLClassLoader(arrayOf(clientJar.toUri().toURL(), library.toUri().toURL()), javaClass.classLoader).use { loader ->
-            val entry = clientExports.getValue("use.entry")
+            val entry = clientExports.getValue(clientNames["use.entry"])
             val method = loader.loadClass(entry.getValue("owner")).getMethod(entry.getValue("method"), BigInteger::class.java)
             assertEquals(8804.toBigInteger(), method.invoke(null, 7.toBigInteger()))
 
-            val open = clientExports.getValue("use.forward")
+            val open = clientExports.getValue(clientNames["use.forward"])
             val relay = loader.loadClass(open.getValue("owner")).methods.single { it.name == open.getValue("method") }
             assertEquals(Any::class.java, relay.parameterTypes.first())
             for (value in listOf(7.toBigInteger(), Unit)) {
@@ -2675,7 +2694,7 @@ class JvmLibraryTest {
         Files.writeString(client, source)
         CompilationSession(listOf(LogicLibraryInput(surface, logic))).use { compiler ->
             val compiled = compiler.check(listOf(client), listOf(clientRoot))
-            val read = LName("caller.readBack")
+            val read = compiled.declarationName("caller.readBack")
             val module = compiled.modules.single { read in it.exports }
             val replay = module.replayDependencies(read)
             assertContains(replay.certificates.keys, read.child("\$ensures\$0"))
@@ -2780,9 +2799,10 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, jar, logicOrigins = selected.libraryOrigins)
             }
         }
+        val writeAndReturn = FixtureFunctions(provider)["effectsorts.writeAndReturn"]
         Files.delete(provider)
         val library = JvmLibraryInput(jar, jvm)
-        assertEquals(setOf("effectsorts.writeAndReturn"), LibrarySnapshot.read(library).exports.keys)
+        assertEquals(setOf(writeAndReturn), LibrarySnapshot.read(library).exports.keys)
 
         val clientRoot = root.resolve("client")
         val client = Files.createDirectories(clientRoot.resolve("caller")).resolve("Entry.lym")
@@ -2805,9 +2825,9 @@ class JvmLibraryTest {
         }
         val entry = assertNotNull(compiled.effectExecutionEntry("caller.entry"))
         val candidate = lowerEffectToMir(entry)
-        val worker = candidate.functions.withIndex().single { it.value.name == "effectsorts.writeAndReturn" }
+        val worker = candidate.functions.withIndex().single { it.value.name == writeAndReturn }
         assertTrue(worker.value.importedInterface)
-        val calls = candidate.functions.single { it.name == "caller.entry" }.blocks.flatMap { it.instructions }
+        val calls = candidate.functions.single { it.name == entry.sir.name.value }.blocks.flatMap { it.instructions }
             .filterIsInstance<MirEffectInstruction.Call>().filter { it.function == worker.index }
         assertEquals(2, calls.size)
         assertNotNull(calls[0].target)
@@ -2845,6 +2865,7 @@ class JvmLibraryTest {
                 return operation(input)
             }
         """.trimIndent())
+        val providerNames = FixtureFunctions(source)
         val surface = root.resolve("higher.lymlib")
         val library = root.resolve("higher.jar")
         val (logic, jvm) = CompilationSession().use { publisher ->
@@ -2853,7 +2874,7 @@ class JvmLibraryTest {
                 val classes = selected.publicClasses
                 val templates = selected.nominalTemplates
                 val candidate = lowerLibraryToMir(roots, classes, nominalTemplates = templates)
-                val preserveFlag = candidate.functions.single { it.name == "higher.preserveFlag" }
+                val preserveFlag = candidate.functions.single { it.name == providerNames["higher.preserveFlag"] }
                 assertEquals(setOf(0), preserveFlag.typeBinders)
                 assertEquals(listOf(MirBuiltinScalars.booleanType), preserveFlag.ordinaryParameterTypes)
                 assertEquals(MirBuiltinScalars.booleanType, preserveFlag.ordinaryReturnType)
@@ -2907,22 +2928,22 @@ class JvmLibraryTest {
             val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
             val candidate = lowerEffectToMir(entry)
             for (name in listOf("higher.apply", "higher.applyAndCount", "higher.keep")) {
-                assertTrue(candidate.functions.single { it.name == name }.importedInterface)
+                assertTrue(candidate.functions.single { it.name == providerNames[name] }.importedInterface)
             }
-            val preserveFlag = candidate.functions.withIndex().single { it.value.name == "higher.preserveFlag" }
+            val preserveFlag = candidate.functions.withIndex().single { it.value.name == providerNames["higher.preserveFlag"] }
             assertTrue(preserveFlag.value.importedInterface)
             assertEquals(setOf(0), preserveFlag.value.typeBinders)
             val preserveCall = candidate.functions[candidate.roots.single()].blocks.flatMap { it.instructions }
                 .filterIsInstance<MirEffectInstruction.Bind>().mapNotNull { it.value as? MirValue.Call }
                 .single { it.target == preserveFlag.index }
             assertTrue(preserveCall.typeArguments.isEmpty())
-            val nominalFactory = candidate.functions.single { it.name == "higher.counterIdentity" }
+            val nominalFactory = candidate.functions.single { it.name == providerNames["higher.counterIdentity"] }
             assertTrue(nominalFactory.importedInterface)
             val callable = assertIs<MirCallable>(nominalFactory.returnType)
             val counter = MirNominalType("higher.Counter")
             assertEquals(counter, callable.parameter)
             assertEquals(counter, callable.result)
-            val genericFactory = candidate.functions.single { it.name == "higher.boxIdentity" }
+            val genericFactory = candidate.functions.single { it.name == providerNames["higher.boxIdentity"] }
             assertTrue(genericFactory.importedInterface)
             val boxCallback = assertIs<MirCallable>(genericFactory.returnType)
             val box = assertIs<MirNominalType>(boxCallback.parameter)
@@ -2967,6 +2988,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, providerJar)
             }
         }
+        val providerNames = FixtureFunctions(provider)
         Files.delete(provider)
 
         val clientRoot = root.resolve("client")
@@ -2995,7 +3017,7 @@ class JvmLibraryTest {
             val source = assertNotNull(compilation.effectExecutionEntry("use.entry"))
             val candidate = lowerEffectToMir(source)
             for (name in listOf("chains.prepend", "chains.select")) {
-                assertTrue(candidate.functions.single { it.name == name }.importedInterface)
+                assertTrue(candidate.functions.single { it.name == providerNames[name] }.importedInterface)
             }
             val checked = CheckedEffectMir.verifyErasure(source, candidate)
             compileJvmFixtureLinkInput(checked, compilation.libraryOrigins)
@@ -3055,6 +3077,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, providerJar)
             }
         }
+        val providerNames = FixtureFunctions(provider)
         Files.delete(provider)
 
         val clientRoot = root.resolve("client")
@@ -3094,7 +3117,7 @@ class JvmLibraryTest {
             val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
             val candidate = lowerEffectToMir(entry)
             for (name in listOf("listapi.concatenate", "listapi.firstOr")) {
-                assertTrue(candidate.functions.single { it.name == name }.importedInterface)
+                assertTrue(candidate.functions.single { it.name == providerNames[name] }.importedInterface)
             }
             val checked = CheckedEffectMir.verifyErasure(entry, candidate)
             compileJvmFixtureLinkInput(checked, compilation.libraryOrigins)
@@ -3149,6 +3172,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, library)
             }
         }
+        val providerNames = FixtureFunctions(provider)
         Files.delete(provider)
 
         val clientRoot = root.resolve("client")
@@ -3182,7 +3206,7 @@ class JvmLibraryTest {
             val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
             val candidate = lowerEffectToMir(entry)
             for (name in listOf("fallback.optionValue", "fallback.resultValue", "fallback.resultError")) {
-                assertTrue(candidate.functions.single { it.name == name }.importedInterface)
+                assertTrue(candidate.functions.single { it.name == providerNames[name] }.importedInterface)
             }
             val checked = CheckedEffectMir.verifyErasure(entry, candidate)
             compileJvmFixtureLinkInput(checked, compilation.libraryOrigins)
@@ -3240,6 +3264,7 @@ class JvmLibraryTest {
                 publishJvmInterfaceLibrary(checked, selected.logicSha256, providerJar, logicOrigins = selected.libraryOrigins)
             }
         }
+        val openView = FixtureFunctions(provider)["pullapi.openView"]
         Files.delete(provider)
 
         val clientRoot = root.resolve("consumer")
@@ -3276,7 +3301,7 @@ class JvmLibraryTest {
         }
         val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        assertTrue(checked.program.functions.single { it.name == "pullapi.openView" }.importedInterface)
+        assertTrue(checked.program.functions.single { it.name == openView }.importedInterface)
         val link = compileJvmFixtureLinkInput(checked, compilation.libraryOrigins)
         val jar = root.resolve("client.jar")
         link.link(listOf(JvmLibraryInput(providerJar, jvmDigest))).writeJar(jar)
@@ -3458,9 +3483,9 @@ class JvmLibraryTest {
                 return callback(state)
             }
         """.trimIndent())
-        val symbol = "callbacks.applySaved"
+        val symbol = FixtureFunctions(provider)["callbacks.applySaved"]
         val providerJar = root.resolve("callbacks.jar")
-        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf(symbol))
+        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf("callbacks.applySaved"))
         Files.delete(provider)
 
         val clientRoot = root.resolve("consumer")
@@ -3531,9 +3556,9 @@ class JvmLibraryTest {
                 return capture(saved)
             }
         """.trimIndent())
-        val symbol = "closures.snapshot"
+        val symbol = FixtureFunctions(provider)["closures.snapshot"]
         val providerJar = root.resolve("closures.jar")
-        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf(symbol)) { selected ->
+        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf("closures.snapshot")) { selected ->
             val worker = assertIs<CheckedExecutable.Effect>(selected.programs.getValue(symbol)).entry
             val program = lowerEffectLibraryToMir(worker)
             val result = program.functions[program.roots.single()].returnType

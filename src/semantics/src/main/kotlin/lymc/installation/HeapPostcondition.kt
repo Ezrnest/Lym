@@ -14,6 +14,7 @@ import lymc.core.succ
 import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
+import lymc.signature.preludeName
 import lymc.sir.IndexedObjectOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.SirHeapPhase
@@ -37,9 +38,9 @@ private val nominalFieldKeysApart = LName("lym.program.semantics.nominalFieldKey
 private val slotLens = LName("lym.program.heap.arrayBodySlotLens")
 private val lensWrite = LName("lym.program.heap.StoreLens.write.\$accessor")
 private val lensReadWritten = LName("lym.program.heap.StoreLens.readWritten.\$accessor")
-private val eqSym = LName("lym.core.eqSym")
-private val eqTrans = LName("lym.core.eqTrans")
-private val transport = LName("lym.core.transport")
+private val eqSym = preludeName("lym.core.eqSym")
+private val eqTrans = preludeName("lym.core.eqTrans")
+private val transport = preludeName("lym.core.transport")
 internal val readNominalFieldInEqualHeap = LName("lym.program.semantics.readNominalFieldInEqualHeap")
 
 internal val heapPostconditionReferences = setOf(heap, readPart, exists, exists.child("intro"), observedAtNominalPosition, advanceProjection,

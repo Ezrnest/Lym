@@ -12,6 +12,7 @@ import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.succ
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCore
 import lymc.sir.EffectCallInstance
@@ -27,8 +28,8 @@ private val linkedFactorySelections = callable.child("LinkedFactorySelections")
 private val selectedWorkerFrom = callable.child("SelectedWorkerFrom")
 private val selectedWorkerAfterGrowth = callable.child("selectedWorkerAfterGrowth")
 private val selectedWorkerEntryStep = callable.child("selectedWorkerEntryStep")
-private val resumeLoopIteration = LName("lym.program.computation.resumeLoopIteration")
-internal val namedEffectHandle = LName("lym.program.linking.namedHandle")
+private val resumeLoopIteration = preludeName("lym.program.computation.resumeLoopIteration")
+internal val namedEffectHandle = preludeName("lym.program.linking.namedHandle")
 
 internal val linkedCallReferences = setOf(linkedRegistry, codeTable, EffectCore.publishedCode, EffectCore.callRegistered)
 internal val linkedFactoryReferences = setOf(linkedFactorySelections, selectedWorkerFrom, selectedWorkerAfterGrowth,
@@ -365,7 +366,7 @@ internal class LinkedWorkerCalls private constructor(
                 laws[target] = RegisteredCallPremise(slot, call, valuePosts, accessSlot, returnedClosureSlot)
             }
             val factories = requirements.factories.associateWith { name ->
-                val method = body.boundSignatures.getValue(name)
+                val method = body.calls.boundSignatures.getValue(name)
                 val callee = if (method.allocationSlot == null) callees.getValue(name) else null
                 val ordinary = callee?.takeIf { it.virtualMethod == null }
                 val slot = body.factorySlots.getValue(name)
@@ -442,7 +443,7 @@ internal class LinkedWorkerCalls private constructor(
             }
             val callbacks = requirements.callbacks.associateWith { instance ->
                 val typeDepth = body.typeSlots.lastOrNull()?.plus(1) ?: scope.size
-                val callback = body.callbackBindings.getValue(instance).weakenAmbient(scope.size - typeDepth)
+                val callback = body.calls.callbackBindings.getValue(instance).weakenAmbient(scope.size - typeDepth)
                 val code = scope.termAt(body.registeredCalls.getValue(instance).codeSlot)
                 val ticket = scope.termAt(body.callbackSlots.getValue(instance))
                 val world = system(scope)

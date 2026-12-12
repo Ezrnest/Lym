@@ -72,6 +72,8 @@ import lymc.signature.NominalFieldName
 import lymc.signature.ParameterField
 import lymc.signature.RuntimeRequirementArgument
 import lymc.signature.RuntimeRequirementFailure
+import lymc.signature.preludeMember
+import lymc.signature.preludeName
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCallbackType
@@ -3543,7 +3545,7 @@ internal fun elaborateEffectBody(
                     val at = case.scope
                     val observed = evaluated.observation
                     if (observed == null) RegionMatchArm(at) else {
-                        val transitivity: LymTerm = LymTerm.Const(LName("lym.core.eqTrans"), listOf(evaluated.sort))
+                        val transitivity: LymTerm = LymTerm.Const(preludeName("lym.core.eqTrans"), listOf(evaluated.sort))
                         val evidence = listOf(bool, observed.initializer(at), observed.local(at).term,
                             LymTerm.Const(case.constructor), observed.equality(at), bound(0)).fold(transitivity, LymTerm::App)
                         RegionMatchArm(at.withFact(evidence))
@@ -4383,7 +4385,7 @@ internal fun elaborateEffectBody(
                 fun initialAt(at: LogicScope): LymTerm = field(at, if (effectView) positionsAt(at) else iteratorAt(at), "initial")
                 fun elementType(at: LogicScope): LymTerm = checkNotNull(itemType).weaken(at.bindings.size - selectedDepth)
                 fun effectSuccessorAt(at: LogicScope): LymTerm = viewTypes[4].weaken(at.bindings.size - selectedDepth)
-                val transport = LymTerm.Const(LName("lym.core.transport"), listOf(level(1), level(1)))
+                val transport = LymTerm.Const(preludeName("lym.core.transport"), listOf(level(1), level(1)))
                 fun effectViewAccess(at: LogicScope, accessAtCursor: LymTerm, start: LymTerm): LymTerm {
                     fun evidence(goal: LymTerm) = terms.assumption(at, goal, includeGhostValues = true)
                         ?: throw LogicDiagnostic(span, "#terminating for needs accessibility evidence for the selected view's actual initial cursor")
@@ -4399,7 +4401,7 @@ internal fun elaborateEffectBody(
                         observed.equality(at), evidence(application(accessAtView, source)))
                 }
                 fun finiteAccessibility(at: LogicScope): LoopAccessibility {
-                    val relation = if (effectView) effectSuccessorAt(at) else application(LymTerm.Const(iteration.child("Next"), levels),
+                    val relation = if (effectView) effectSuccessorAt(at) else application(LymTerm.Const(iteration.preludeMember("Next"), levels),
                         elementType(at), cursorType, iteratorAt(at))
                     val tree = LymTerm.Const(LName("lym.logic.wellfounded.AccessibilityTree"), listOf(level(0)))
                     val family = LymTerm.Lam(cursorType, application(tree, cursorType, relation.weaken(1), bound(0)))
@@ -4430,11 +4432,11 @@ internal fun elaborateEffectBody(
                     val model = modelAt(at)
                     val from = application(model, start)
                     val to = application(model, actual.local(at).term)
-                    val specToStart = application(LymTerm.Const(LName("lym.core.eqSym"), listOf(level(1))),
+                    val specToStart = application(LymTerm.Const(preludeName("lym.core.eqSym"), listOf(level(1))),
                         type, from, initial, field(at, positionsAt(at), "initialModel"))
-                    val startToActual = application(LymTerm.Const(LName("lym.core.congrArg"), listOf(level(1), level(1))),
+                    val startToActual = application(LymTerm.Const(preludeName("lym.core.congrArg"), listOf(level(1), level(1))),
                         cursorType, type, model, start, actual.local(at).term, actual.equality(at))
-                    val path = application(LymTerm.Const(LName("lym.core.eqTrans"), listOf(level(1))),
+                    val path = application(LymTerm.Const(preludeName("lym.core.eqTrans"), listOf(level(1))),
                         type, initial, from, to, specToStart, startToActual)
                     return initial to path
                 }
@@ -4532,7 +4534,7 @@ internal fun elaborateEffectBody(
                     val before = checkNotNull(at.local(cursor.value))
                     val constructor = application(LymTerm.Const(case.constructor, levels), elementType(at), cursorType)
                     val result = if (itemCase) application(constructor, item, next) else constructor
-                    val same = application(LymTerm.Const(LName("lym.core.eqTrans"), listOf(level(1))), subject.type,
+                    val same = application(LymTerm.Const(preludeName("lym.core.eqTrans"), listOf(level(1))), subject.type,
                         initializer, actual, result, pullObservation.equality(at), bound(0))
                     val prior = if (!usesStepLaws) null else {
                         terms.assumption(at, reaches(at, before))

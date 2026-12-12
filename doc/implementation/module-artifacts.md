@@ -6,6 +6,12 @@
 
 模块身份绑定源码修订、提供方、工具链和检查策略。逐声明证明组另外核对本次查询的名字、候选集、已展开方程和证据的信任依赖。恢复时的证据仍须在当前提供方环境中安装。损坏、来源不匹配或不兼容的本地记录只会使当前请求从源码重新检查。[跨进程模块恢复](logical-bootstrap.md#跨进程模块恢复) · [恢复回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
+## 普通函数身份迁移
+
+普通顶层函数从首个声明起使用包含规范化参数签名摘要的身份。相同包与源码名下，增加另一个重载不会重命名原函数。导入和重导出按源码名保留候选，选中后的调用、派生证书和 JVM 链接都绑定完整身份。候选集合或契约变化仍会影响客户检查与接口摘要。[签名编码](../../src/frontend/src/main/kotlin/lymc/frontend/SourceCallableSignature.kt) · [公开名称解析](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt)
+
+从使用短名身份的工具链升级时，按依赖顺序从源码重新发布逻辑接口和配套 JVM 实现，更新选用的摘要并重建客户。旧逻辑库及本地快照的格式会被拒绝。本机模块与证明组缓存失效后由源码重建。检查器不会按短名猜测旧链接指向哪一个重载。[逻辑库格式](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [安装版独立链接检查](../../tools/check_installed_toolchain.py)
+
 ## 恢复边界
 
 允许恢复时，系统先暂存本地记录。在发布边界核对当前源码和取消状态，通过后才提交。失败或取消保留已完成的发布。外部客户选择已签发的薄接口及文件摘要；本机工件、私有证明归档、公开接口和目标实现各自有明确的入口。[三种逻辑工件的使用](logical-bootstrap.md#独立发布与无源码导入) · [分别发布接口与实现](kotlin-library.md#分别发布接口与实现)

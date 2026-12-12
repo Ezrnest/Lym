@@ -14,6 +14,7 @@ import lymc.core.level
 import lymc.core.universeParam
 import lymc.core.weaken
 import lymc.signature.ParameterField
+import lymc.signature.preludeName
 
 /** Find the declaration head of a nominal type, retaining the application in the caller. */
 fun nominalTypeHead(type: LymTerm): LymTerm.Const? {
@@ -992,9 +993,9 @@ object EffectCore {
     val raise = computation.child("raise")
     val handle = computation.child("handle")
     val exit = LName("lym.program.computation.Exit")
-    val continueAfterCleanupWith = LName("lym.program.computation.continueAfterCleanupWith")
-    val continueAfterCleanupIndexed = LName("lym.program.computation.continueAfterCleanupIndexed")
-    val restoreCallValue = LName("lym.program.computation.restoreCallValue")
+    val continueAfterCleanupWith = preludeName("lym.program.computation.continueAfterCleanupWith")
+    val continueAfterCleanupIndexed = preludeName("lym.program.computation.continueAfterCleanupIndexed")
+    val restoreCallValue = preludeName("lym.program.computation.restoreCallValue")
     private val heapOperation = LName("lym.program.computation.HeapOp")
     val readField = heapOperation.child("readField")
     val writeField = heapOperation.child("writeField")
@@ -1007,7 +1008,7 @@ object EffectCore {
     val nominalOrigin = LName("lym.program.places.AllocationOrigin.nominal")
     val publishedCode = LName("lym.program.computation.PublishedCode")
     val registeredName = LName("lym.program.linking.RegisteredName")
-    val callRegistered = LName("lym.program.linking.callRegistered")
+    val callRegistered = preludeName("lym.program.linking.callRegistered")
     const val ambientBinders = 2
     const val callCapabilityBinders = 3
 

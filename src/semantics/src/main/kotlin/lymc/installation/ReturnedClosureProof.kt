@@ -58,7 +58,7 @@ internal class ReturnedClosureGoal(
 )
 
 internal fun CheckedLinkedWorkers.directlyReturnedCallback(): EffectProofCallbackCreation? {
-    if (body.callbackSites.isEmpty()) return null
+    if (body.calls.callbackSites.isEmpty()) return null
     val entry = entry(0)
     val bind = entry.checkedStep() as? EffectProofStep.Bind ?: return null
     val creation = bind.callbackCreation ?: return null

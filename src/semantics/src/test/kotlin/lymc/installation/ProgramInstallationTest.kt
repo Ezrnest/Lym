@@ -142,6 +142,33 @@ class ProgramInstallationTest {
         assertContains(error.message.orEmpty(), "ghost operand requires a checked ghost position")
     }
 
+    @Test fun thinInterfacesCheckAndFreezeConstructorGhostPositions() {
+        val tag = LymTerm.Const(LName("m.Tag"))
+        val step = tag.name.child("step")
+        val supplier = ModuleInstallation().install("m") {
+            inductive(UncheckedInductive(tag.name, type(0), listOf(
+                UncheckedConstructor(tag.name.child("base"), tag),
+                UncheckedConstructor(step, LymTerm.Pi(tag, tag)),
+            )), ghostParameters = mapOf(step to setOf(0)))
+        }
+        val surface = supplier.publicationInterface()
+        val store = ModuleInstallation()
+        fun install(constructor: LName, positions: Set<Int>): CheckedModule {
+            val candidate = PublishedModuleInterface(surface.core, surface.effects, surface.signatures, surface.accessors,
+                mapOf(constructor to positions))
+            return store.installInterface("m", emptyList(), emptySet(), supplier.exports, candidate)
+        }
+        val positions = surface.ghostParameters.getValue(step).toMutableSet()
+        val thin = install(step, positions)
+        positions.clear()
+        store.install("client", listOf(thin)) { assertEquals(setOf(0), queryGhostParameters(step)) }
+        assertContains(assertFailsWith<CoreKernelException> { install(step, setOf(1)) }.message.orEmpty(),
+            "ghost field position outside the checked constructor")
+        assertContains(assertFailsWith<CoreKernelException> { install(tag.name, setOf(0)) }.message.orEmpty(),
+            "ghost fields of unknown constructor")
+        assertSame(thin, store.lookup("m"))
+    }
+
     @Test fun ghostLocalsMustMatchCoreAndStayOutOfRuntimeOperands() {
         val tag = LymTerm.Const(LName("m.Tag"))
         val entry = LName("m.keep")
@@ -534,6 +561,12 @@ class ProgramInstallationTest {
         assertEquals(setOf(assumption), installed.axiomsOf(name))
         assertNull(installed.axiomsOf(assumption))
         installed.replay(name)
+
+        val thin = ModuleInstallation().installInterface("m", emptyList(), emptySet(), installed.exports, installed.publicationInterface())
+        assertEquals(setOf(assumption), thin.axiomsOf(name))
+        assertNull(thin.axiomsOf(assumption))
+        assertFailsWith<CoreKernelException> { thin.replay(name) }
+        assertFailsWith<CoreKernelException> { thin.replayDependencies(name) }
 
         val unpublished = LName("m.PrivateClaim")
         val privateCondition = LymTerm.Const(unpublished)

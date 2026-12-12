@@ -29,6 +29,7 @@ import lymc.installation.RuntimeNominalType
 import lymc.installation.RuntimeDataType
 import lymc.installation.RuntimeParentArgument
 import lymc.installation.RuntimeTypeParameter
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalParent
@@ -60,6 +61,7 @@ class NominalEffectProgramTest {
 
     @Test fun ordinaryFieldWriteAndReadUseTheSameCheckedStorage() {
         val source = provider()
+        val replace = source.functionName("api.replace")
         CompilationSession().use { session ->
             val module = session.check(listOf(source), listOf(root.resolve("producer"))).modules.single()
             val entry = assertNotNull(module.effectExecutionEntryOf(replace))
@@ -155,6 +157,7 @@ class NominalEffectProgramTest {
     @Test fun libraryReplayRechecksFieldIdentityAndPreservesEffectfulCallPhase() {
         val archive = root.resolve("provider.lymlib")
         val producer = provider()
+        val replace = producer.functionName("api.replace")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(producer), listOf(root.resolve("producer")), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(input).contents
@@ -198,7 +201,7 @@ class NominalEffectProgramTest {
         val source = allocationProvider()
         CompilationSession().use { session ->
             val module = session.check(listOf(source), listOf(root.resolve("producer"))).modules.single()
-            val name = LName("api.allocateAndWrite")
+            val name = source.functionName("api.allocateAndWrite")
             val entry = assertNotNull(module.effectExecutionEntryOf(name))
             val sir = entry.sir
             val allocation = assertIs<SirEffectTerminator.AllocateObject>(sir.blocks[1].end)
@@ -254,12 +257,13 @@ class NominalEffectProgramTest {
                 return count.value
             }
         """)
+        val declared = provider.functionNames()
         val archive = root.resolve("instances.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(producerRoot), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(input).contents
         val publication = contents.modules.getValue("api")
-        val entry = LName("api.allocateBoth")
+        val entry = declared("api.allocateBoth")
         val steps = publication.steps.map { step ->
             val item = step.candidate as? DeclarationCandidate.EffectProgram ?: return@map step
             if (item.sir.name != entry) return@map step
@@ -300,8 +304,8 @@ class NominalEffectProgramTest {
             val forwarding = reopened.selectExport("use.callStore")
             val proof = forwarding.owner.linkedEffectAccessOf(forwarding.name)
             assertTrue(proof.axioms.isEmpty())
-            val post = forwarding.owner.replayDependencies(LName("api.store"))
-            assertContains(post.certificates.keys, LName("api.store.\$ensures\$0"))
+            val post = forwarding.owner.replayDependencies(declared("api.store"))
+            assertContains(post.certificates.keys, declared("api.store").child("\$ensures\$0"))
             assertTrue(post.axioms.isEmpty())
             val exported = reopened.selectExport("use.allocateBoth")
             val execution = assertNotNull(exported.owner.effectExecutionEntryOf(entry))
@@ -480,6 +484,7 @@ class NominalEffectProgramTest {
             private fun <B: Type> keep(value: B): B #nothrow = value
             public fun <B: Type> openWith(value: B, spare: B): Box<B> #nothrow = Box<B>(keep<B>(value), spare)
         """)
+        val declared = provider.functionNames()
         val exchange = LName("api.Box.exchange")
         CompilationSession().use { compiler ->
             val checked = compiler.check(listOf(provider), listOf(providerRoot))
@@ -492,7 +497,7 @@ class NominalEffectProgramTest {
             val write = assertIs<SirEffectTerminator.WriteField>(fields.last())
             assertEquals(SirValue.Local(worker.firstValueSlot + 1), write.value)
 
-            val relay = LName("api.relay")
+            val relay = declared("api.relay")
             val caller = assertNotNull(module.effectProgramOf(relay))
             val call = caller.blocks.mapNotNull { it.end as? SirEffectTerminator.Invoke }.single()
             assertEquals(exchange, call.target)
@@ -502,7 +507,7 @@ class NominalEffectProgramTest {
             assertTrue(evidence.localProofAvailable)
             assertEquals(emptySet(), evidence.trustedAxioms)
 
-            val open = assertNotNull(module.effectProgramOf(LName("api.openWith")))
+            val open = assertNotNull(module.effectProgramOf(declared("api.openWith")))
             val allocation = open.blocks.mapNotNull { it.end as? SirEffectTerminator.AllocateObject }.single()
             assertEquals(LymTerm.App(LymTerm.Const(LName("api.Box")), bound(3)), allocation.nominalType)
             assertEquals(listOf(SirValue.Local(open.firstValueSlot + 2), SirValue.Local(open.firstValueSlot + 1)), allocation.arguments)
@@ -523,6 +528,7 @@ class NominalEffectProgramTest {
                 return issue
             }
         """.trimIndent())
+        val declared = producer.functionNames()
         val archive = root.resolve("failure.lymlib")
         val interfaceFile = root.resolve("failure.lymi")
         val (digest, interfaceDigest) = CompilationSession().use { session ->
@@ -558,7 +564,7 @@ class NominalEffectProgramTest {
         }
         assertContains(illTypedParent, "lym.core.String")
         val wrongSourceArgument = rejected { candidate ->
-            if (candidate is DeclarationCandidate.EffectProgram && candidate.sir.name == LName("api.forward")) {
+            if (candidate is DeclarationCandidate.EffectProgram && candidate.sir.name == declared("api.forward")) {
                 val sir = candidate.sir
                 val blocks = sir.blocks.toMutableList()
                 val allocation = assertIs<SirEffectTerminator.AllocateObject>(blocks.first().end)
@@ -579,12 +585,12 @@ class NominalEffectProgramTest {
             assertTrue(layout.isException)
             val parentInput = assertIs<RuntimeParentArgument.Constant>(assertNotNull(layout.parentConstructor).single())
             assertEquals("caught", assertIs<RuntimeConstant.Text>(parentInput.value).value)
-            assertEquals(LName("lym.core.Exception"), assertNotNull(layout.parent).name)
+            assertEquals(preludeName("lym.core.Exception"), assertNotNull(layout.parent).name)
             val forward = assertNotNull(checked.effectExecutionEntry("use.forward"))
             val forwarded = forward.sir.blocks.mapNotNull { it.end as? SirEffectTerminator.AllocateObject }.single()
             val forwardedLayout = assertNotNull(forward.allocationOf(forwarded))
             assertTrue(forwardedLayout.isException)
-            assertEquals(listOf(LymTerm.Const(LName("lym.core.String"))), forwardedLayout.argumentTypes)
+            assertEquals(listOf(LymTerm.Const(preludeName("lym.core.String"))), forwardedLayout.argumentTypes)
             assertEquals(listOf(SirValue.Local(2)), forwarded.arguments)
         }
         val constructor = source("consumer/use/Construct.lym", """
@@ -599,7 +605,7 @@ class NominalEffectProgramTest {
             val layout = assertNotNull(entry.allocationOf(site))
             assertTrue(layout.isException)
             assertTrue(layout.importedConstructor)
-            assertEquals(LName("lym.core.Exception"), assertNotNull(layout.parent).name)
+            assertEquals(preludeName("lym.core.Exception"), assertNotNull(layout.parent).name)
             assertNull(layout.parentConstructor)
         }
     }
@@ -609,7 +615,7 @@ class NominalEffectProgramTest {
         val module = CompilationSession().use { session ->
             session.check(listOf(producer), listOf(root.resolve("producer"))).modules.single()
         }
-        val entry = LName("api.observe")
+        val entry = producer.functionName("api.observe")
         val program = assertNotNull(module.effectProgramOf(entry))
         val branch = assertIs<SirEffectTerminator.Branch>(program.blocks[1].end)
         assertEquals(2, branch.next.target)
@@ -645,12 +651,14 @@ class NominalEffectProgramTest {
                 return observed
             }
         """)
+        val declared = fixedProducer.functionNames()
         val archive = root.resolve("conditional.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(producer), listOf(root.resolve("producer")), archive) }
         val original = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(original).contents
         val publication = contents.modules.getValue("api")
-        val step = publication.steps.single { it.candidate.replayName == LName("api.observe") }
+        val observe = producer.functionName("api.observe")
+        val step = publication.steps.single { it.candidate.replayName == observe }
         val claim = step.candidate as DeclarationCandidate.EffectProgram
         val sir = claim.sir
         val branch = assertIs<SirEffectTerminator.Branch>(sir.blocks[1].end)
@@ -661,7 +669,7 @@ class NominalEffectProgramTest {
         wrongGuard[1] = wrongGuard[1].copy(end = branch.copy(guard = trueValue))
         val wrongJoin = sir.blocks.toMutableList()
         wrongJoin[2] = wrongJoin[2].copy(end = SirEffectTerminator.Return(SirValue.Local(3)))
-        val decidedStep = publication.steps.single { it.candidate.replayName == LName("api.decided") }
+        val decidedStep = publication.steps.single { it.candidate.replayName == declared("api.decided") }
         val decidedSir = assertIs<DeclarationCandidate.EffectProgram>(decidedStep.candidate).sir
         val decision = assertIs<SirEffectTerminator.Decide>(decidedSir.blocks.first().end)
         val wrongProposition = CorePrelude.eqType(CorePrelude.boolType(), bound(0), bound(1))
@@ -707,7 +715,7 @@ class NominalEffectProgramTest {
             assertTrue(evaluationIndex >= 0)
             val evaluation = assertIs<SirEffectTerminator.Evaluate>(fixedBlocks[evaluationIndex].end)
             val call = assertIs<SirValue.Call>(evaluation.value)
-            assertEquals(LName("api.keepNat"), call.name)
+            assertEquals(declared("api.keepNat"), call.name)
             assertEquals(listOf(SirValue.Natural(BigInteger.valueOf(37))), call.arguments)
             assertEquals(LymTerm.Const(CorePrelude.NAT), evaluation.result)
             assertEquals(evaluationIndex + 1, evaluation.next.target)
@@ -723,7 +731,7 @@ class NominalEffectProgramTest {
             val replayed = assertIs<SirEffectTerminator.Decide>(decisionBlocks.first().end)
             assertEquals(CorePrelude.eqType(CorePrelude.boolType(), bound(1), bound(0)), replayed.proposition)
             assertEquals(LymTerm.Const(CorePrelude.NAT), replayed.joinedType)
-            assertEquals(LName("lym.logic.bool.boolDecidableEq"), assertIs<SirValue.Call>(replayed.decision).name)
+            assertEquals(preludeName("lym.logic.bool.boolDecidableEq"), assertIs<SirValue.Call>(replayed.decision).name)
             for ((arm, value) in listOf(replayed.whenTrue to 37L, replayed.whenFalse to 73L)) {
                 val write = assertIs<SirEffectTerminator.WriteField>(arm.blocks[1].end)
                 val read = assertIs<SirEffectTerminator.ReadField>(arm.blocks[2].end)
@@ -809,5 +817,4 @@ class NominalEffectProgramTest {
     }
 
     private fun natural(value: Long) = CorePrelude.natLiteral(BigInteger.valueOf(value))
-    private val replace = LName("api.replace")
 }

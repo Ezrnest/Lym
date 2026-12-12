@@ -11,7 +11,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.sir.SirEffectTerminator
 import lymc.sir.effectTerminators
@@ -48,6 +47,7 @@ class FieldLoadedCallbackTest {
             }
         """.trimIndent()
         source.writeText(programs)
+        val follow = source.functionName("reentry.follow")
         val snapshot = root.resolve("reentry.snapshot")
         val digest = CompilationSession().use { session ->
             session.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot)
@@ -56,9 +56,9 @@ class FieldLoadedCallbackTest {
         CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
             val checked = session.checkLibraryFor("reentry.run").selectExport("reentry.run")
             val proof = checked.owner.replayDependencies(checked.name)
-            assertTrue(proof.certificates.keys.any { it.value.endsWith(".follow.\$returnedClosure") })
-            assertTrue(proof.certificates.keys.any { it.value.endsWith(".follow.\$returnedClosureCompletion") })
-            assertTrue(proof.certificates.keys.any { it.value.endsWith(".follow.\$literal\$0.\$measuredFieldNormal") })
+            assertTrue(follow.child("\$returnedClosure") in proof.certificates)
+            assertTrue(follow.child("\$returnedClosureCompletion") in proof.certificates)
+            assertTrue(follow.child("\$literal\$0").child("\$measuredFieldNormal") in proof.certificates)
             assertEquals(emptySet(), proof.axioms)
         }
         val replaced = programs.replace("here.action = follow(here)\n    return here.action(n)",
@@ -95,8 +95,9 @@ class FieldLoadedCallbackTest {
                 }
             }
         """.trimIndent()
-        val proofName = LName("measured.descend.\$measuredFieldNormal")
-        val completionName = LName("measured.descend.\$measuredFieldCompletion")
+        val declared = source.functionNames(worker)
+        val proofName = declared("measured.descend").child("\$measuredFieldNormal")
+        val completionName = declared("measured.descend").child("\$measuredFieldCompletion")
         source.writeText(worker)
         val snapshot = root.resolve("descend.snapshot")
         val digest = CompilationSession().use { session ->

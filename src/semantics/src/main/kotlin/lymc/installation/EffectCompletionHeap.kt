@@ -12,6 +12,7 @@ import lymc.core.level
 import lymc.core.succ
 import lymc.core.type
 import lymc.core.weaken
+import lymc.signature.preludeMember
 import lymc.sir.EffectCore
 import lymc.sir.NominalFieldOperand
 
@@ -146,7 +147,7 @@ private val semantics = LName("lym.program.semantics")
 private val objectHeap = LName("lym.program.heap")
 private val heapType = semantics.child("Heap")
 private val heapStep = semantics.child("HeapStep")
-private val newestRef = semantics.child("newestRef")
+private val newestRef = semantics.preludeMember("newestRef")
 private val freshHeapPosition = semantics.child("freshHeapPosition")
 private val keepHeapPosition = semantics.child("keepHeapPosition")
 private val allocateCellWithOrigin = semantics.child("allocateCellWithOrigin")

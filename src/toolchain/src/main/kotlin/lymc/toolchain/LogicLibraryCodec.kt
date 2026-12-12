@@ -19,8 +19,9 @@ import lymc.sir.NominalMemberKind
 /** Public logical interfaces and explicitly requested source-free local snapshots. */
 internal object LogicLibraryCodec {
     const val maxBytes = 64 * 1024 * 1024
-    private const val snapshotVersion = 0x4C594D1E
-    private const val interfaceVersion = 0x4C594D2D
+    // Ordinary function identities include the normalized parameter signature even for a single declaration.
+    private const val interfaceVersion = 0x4C594D2E
+    private const val snapshotVersion = 0x4C594D2F
 
     fun interfaceIdentity(claim: PublishedLogicModule): ArtifactIdentity {
         check(claim.surface != null)

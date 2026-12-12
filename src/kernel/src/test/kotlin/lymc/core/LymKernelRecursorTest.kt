@@ -246,6 +246,38 @@ class LymKernelRecursorTest {
     }
 
     @Test
+    fun nestedParametersMustRemainStrictlyPositiveThroughWrappers() {
+        val kernel = kernelWithNat()
+        fun wrapper(name: String, payload: LccTermScope.(LymTerm) -> LymTerm) {
+            kernel.checkInductive(lccInductive(name, lccTerm { type() to type() }, parameterCount = 1) {
+                constructor("$name.mk", pi("A", type()) { payload("A".v) to const(name)("A".v) })
+            })
+        }
+        fun nested(name: String, container: String) = lccInductive(name, type(0)) {
+            constructor("$name.mk", const(container)(const(name)) to const(name))
+        }
+
+        wrapper("Contra") { it to nat }
+        wrapper("WrappedContra") { const("Contra")(it) }
+        wrapper("DoubleNegative") { (it to nat) to nat }
+        for (container in listOf("WrappedContra", "DoubleNegative")) {
+            assertFailsWith<CorePositivityException> { kernel.checkInductive(nested("Bad", container)) }
+            assertEquals(null, kernel.environment.lookupInductive(LName("Bad")))
+        }
+
+        kernel.checkInductive(lccInductive("Chain", lccTerm { type() to type() }, parameterCount = 1) {
+            constructor("Chain.empty", pi("A", type()) { const("Chain")("A".v) })
+            constructor("Chain.cons", pi("A", type()) {
+                val chain = const("Chain")("A".v)
+                "A".v to (chain to chain)
+            })
+        })
+        wrapper("WrappedChain") { const("Chain")(it) }
+        kernel.checkInductive(nested("Tree", "WrappedChain"))
+        assertNotNull(kernel.environment.lookupRecursorForInductive(LName("Tree")))
+    }
+
+    @Test
     fun strictPositivityRejectsNegativeHigherOrderAndNonPositiveNestedArguments() {
         val kernel = kernelWithTestData()
         val contra = LName("KernelRecursor.Contra")

@@ -1,75 +1,61 @@
 # checked 源码前端
 
-普通源码进入 `CheckedSourceFrontend`，声明与证明仍通过 `EProofModuleBuilder` 生成 core 项并交 kernel 检查。前端的推断、自动证明与运行共享提示均不增加可信规则。
+[源码加载器](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleSources.kt) 调用 [`parseLogic`](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) 解析文件。`Lexer` 和 `Parser` 保留源码位置，词法或语法错误转为 `LogicDiagnostic`。成功后，`freezeSourceTree` 将语法树中的集合与解析器的可变状态分离。前端根据源码和当前可见的声明构造候选项。只有通过模块安装检查的声明才能进入受检环境。
 
 ## 模块边界
 
-`SourceDeclarationIndex` 按依赖顺序引入每个文件的签名、构造器、契约与接口信息。同文件先建立签名索引以支持递归；尚未检查的后续入口不能覆盖库前缀使用的元数据。
+[`LogicModuleScope`](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt) 通过 `logicSymbolsByDeclaration` 建立文件与声明的符号索引，处理导入、别名、公开重导出和包内可见性。索引允许找到尚未安装的名字。声明类型、构造器、字段访问器和调用签名取自安装事务提供的查询接口。记录投影还要根据受检归纳族的消去权限确认。
 
-每个生成声明用 `GeneratedDeclarationKey` 记录所属入口和角色。涉及参数、契约序号或指定成员的角色还记录相应的位置或成员名。函数、常量、归纳族和定理在检查成功后登记其核心身份。角色、字段访问摘要和逃逸摘要随同一次声明尝试提交或回滚。模块恢复逐项比对绑定种类、核心身份和声明名，并核对访问证明及摘要对应的工作体。类引用、存储布局、虚方法参数、记录和接口字段 getter 均保存实际绑定。执行后端按受检的记录族及字段取回 getter。库接口从角色选择允许导出的类记录、构造方程和虚槽协议。
+[普通顶层函数](../../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)即使只有一个声明，也使用限定名、`$overload` 和 64 位十六进制 SHA-256 摘要组成 Core 身份。源代码里的 `pick` 和导入别名仍然查询可见的整个重载组。增加另一个签名不会更改原声明的身份，但可能改变某次调用的选择。私有声明仍以文件为可见性边界。扩展成员、运算符、固有操作、`ghost`、策略及决策登记沿用各自的声明规则。
 
-函数签名先按源码顺序检查 `requires`。遇到读取堆的运行时前提后，入口接管所有运行时判断，静态值前提仍成为调用者提供的证明参数。读取堆的静态前提在实际存储入口取得观察值和证明，一次降级尝试失败时一并丢弃。
+[源码签名编码](../../src/frontend/src/main/kotlin/lymc/frontend/SourceCallableSignature.kt)涵盖泛型约束和有序参数类型，包括参数的 `ghost` 和 `context` 标志。局部名字按绑定位置、宇宙变量按签名中的首次出现次序编码，类型名按声明文件的导入范围解析。具名导入、通配导入和转导出的别名都使用原声明的归属。函数参数标签、返回类型和函数体不区分重载。参数标签保留在公开接口中，供具名调用核对。这里编码源码类型结构，后续仍须检查依赖类型和实际操作数。参见[跨文件身份与调用测试](../../src/frontend/src/test/kotlin/lymc/elab/OrdinaryCallableTest.kt)。
 
-共同计算的降低保留实际堆请求、登记工作体和原生返回类型。类初始化的检查可在具体源码位置提出更高的堆 universe。每次重试扩大对应需求。字段布局证明按共同计算构造器追踪调用、绑定和实际续体。
+[`ModuleChecker`](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt) 为各文件创建 `SourceElaborator`。`installInDependencyOrder` 调度声明，遇到 `LogicPendingDeclaration` 时暂存当前工作，待依赖安装后重试。互递归效果函数组由 `elaborateEffectGroup` 先准备成员签名，再检查各自的函数体，整组提交。
 
-`SourceValue` 是带类型的轻量 elaboration 结果，不是一套重复的源码 AST，也不代表 kernel 已认证。表达式与已解调用结果、局部绑定、SSA 当前值、控制流结果及共享 payload 使用同一表示；调用约束本身仍保留其独立的解算上下文。已知的块和遍历视图类型随结果传递，不靠再次推断整个项找回。
+`SourceElaborator.elaborate` 返回 `DeclarationCandidate`。逻辑定义和定理携带待检查的核心声明，可执行函数还携带语义中间表示（SIR）。[模块安装](../../src/semantics/src/main/kotlin/lymc/installation/ModuleInstallation.kt) 在 `InstallationFileScope.declaration` 中启动子事务，使用独立的 kernel 副本。核验成功后才把声明、程序、证书、访问器和可见名字合并到模块事务。失败尝试不能把这些结果留给下一次检查。
 
-不可变的 `EModuleContext` 持有全局符号、核心名、显示名和 universe 参数的持久索引。普通声明增量登记自己的绑定，归纳声明只登记本次 kernel 安装的族、构造器、递归器和投影。各上下文共享未变的索引。活动 universe 覆盖反向翻译时的同一编号，局部 telescope 在模块提供的基础上下文上逐次建立。
-
-`SourceElaborationContext` 是阶段间传递的不可变词法作用域与 SSA 状态。可变绑定有独立槽位身份，类型随当前 `SourceValue` 保留；分支恢复只更新外层已有槽位，不让分支局部名称逸出。分支精化统一变换词法值、SSA、递归替代与待闭合 producer 的值和类型。
-
-构造器模式中省略的隐式字段保留在核心 telescope 中，以内部符号身份参与类型依赖和索引精化，不以生成名字进入用户作用域。普通匹配与固定索引匹配遵循同一规则；只有源码显式写出的字段绑定可以遮蔽外层变量。
-
-`SourcePatternPlanner` 为值匹配和证明匹配共用归纳族视图、参数/索引划分、构造器解析、字段 telescope 与嵌套分支规划。`SourcePatternRow` 保存尚未处理的模式列、原始分支来源、源码绑定到内部字段的别名以及诊断路径。每次在当前精化后的实际字段类型上选择一个构造子列进行拆分，得到共同外层构造子的 continuation；没有剩余构造子列时才进入原始分支体。它允许同一外层构造子的互斥内层分支，不把顶层构造子相同直接判为重复。
-
-变量与 `_` 列不需要额外消去，变量在叶子分支建立源码别名。多个模式行落到同一叶子时报告重叠或重复；缺失的普通构造子沿嵌套路径报告覆盖错误。原始模式先检查重复绑定和嵌套限定名语法。字段计划区分核心符号、显式源码名字和可暴露的字段偏移；省略字段、wildcard 与嵌套中间值均使用内部身份。规划器只读取归纳元数据，不持有词法状态、kernel 或声明安装接口。构造子的类型 telescope 与分支绑定身份分开；同一次 typed split 内复用构造子实例化结果与生成浅分支的字段计划，消费者沿用该计划。分支符号保持独立，复用不延长为跨会话的全局可变缓存。
-
-整体别名在同一模式列记录名字到实际 subject 的映射，再规划其右侧构造子或 `_`。根部和内层别名均随普通精化恢复，不重建构造子。唯一末尾兜底保留在未被显式行选中的 continuation；叶子先验证显式行之间没有重叠，再选择唯一显式行或兜底。每个匹配独占剩余覆盖记录，声明完整 elaboration 后拒绝未使用的兜底；失败证明未访问完所有延迟分支时不误报不可达。覆盖记录在声明结束清除，不进入快照。即使仅有兜底，根部也通过普通消去保留 subject 的严格执行和索引检查。
-
-值匹配仍由前端生成 motive、递归替代和核心项；证明匹配仍由各 proof block 翻译步骤并建立延迟分支作用域。每层先建立实际消去后的字段与局部事实，再继续内层规划，不预先用未精化的字段类型翻译整棵嵌套模式。固定/复合索引继续由通用 `EIndexedElimination` 构造转换证书；规划阶段的索引分类不构成不可达性证明，缺少的索引分支必须由该证书路径证明不可达。
-
-每次拆分记录构造子是否由该列的源码模式点名。索引消去证明矛盾时，关闭未点名的合成路径，显式点名则报告不可达。只有实际选中的叶更新兜底覆盖记录。计算 subject 的根别名需要可精化的词法身份，值匹配用带类型的普通 let 绑定该 subject，再沿消去器精化整体与字段。类型推断使用对应的分支作用域。
-
-叶子名字与真实字段身份分开：显式绑定可以遮蔽外层名字，省略字段及 `_` 不暴露源码名字。结构递归替换和证明归纳假设仍跟随真实 recursor 字段；内层拆解不向任意名字授予下降资格。模式分组不能重复求值 subject，也不能提前执行未选分支体。语义与正反验收范围见 [嵌套模式与分支覆盖](../language-reference/07-expressions-statements.md#74-when-表达式)。
-
-`SourceSharingLowering` 为一次源码绑定分配 producer/use 身份，输出普通带类型的 let。共享 payload 尽量闭合为普通透明 checked 辅助定义；优先把已生产的共享值作为参数，再捕获剩余自由变量及其类型依赖。只抽象身份、类型和值都与当前 producer 精确匹配的 use，调用处保留原 use 以读取已生产值。辅助定义进入同一声明审计、信任检查和前缀快照，不增加 trusted primitive。
-
-提升是非受信优化。候选先在独立 kernel 副本中检查，不安装失败的声明、诊断或信任；不能安全闭合时保留原 denotation。证明值及带命题/谓词参数的数据族保留具体表示，供当前依赖分支精化使用。自由变量捕获涉及原生递归 IH 时也保留原表示，避免普通严格参数提前强制原本惰性的递归计算；读取已经生产的共享值不增加强制次数。最终函数、证明和运行结果仍照常检查。
-
-只有本阶段登记的 self-let 和辅助定义对结构递归别名资格分析透明；资格分析只沿应用头恢复原别名，不展开任意用户函数。相关元数据随快照复用。sidecar 只影响严格求值的共享，不改变 core 转换与最终结果等式认证；当前不保证所有依赖类型程序的项体积线性。
+kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespondence`](../../src/semantics/src/main/kotlin/lymc/installation/ProgramCorrespondence.kt) 和 [`checkEffectProgramCorrespondence`](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) 核对 SIR 与实际定义的对应关系，包括绑定、操作数、调用目标和控制流。证明结果相等本身不能保证求值次数、状态更新或异常顺序。
 
 ## 表达式、调用和控制流
 
-`SourceExpressionElaborator` 用 `SourceExpressionMode.VALUE` 与 `PROPOSITION` 统一选择运算符解释。期望类型是 `Prop` 的实参、返回表达式与显式命题使用相同 Bool 反射；嵌套命题等式仍构造普通 core `Eq`。`synthesize` 取得推断类型，`check` 根据期望类型降低并执行 core 检查。本地 val、var 和赋值走同一个 binding 检查入口；`ghost val` 还要求其类型本身是命题。运行时是否为 ghost 值仍由已检查 core 类型决定，不能由源码标记扩大消去权限。
+### 局部作用域与共享
 
-`SourceTypeInference` 集中拥有表达式、类型语法和 ETerm 的类型/sort 综合规则，包括 Pi、应用 telescope、别名、逻辑运算符、字面量结构约束和匹配结果查询。所有入口使用同一 `TYPE_INFERENCE` 测量，递归调用不重复累计。`SourceLogicalOperators` 为模式选择、综合和降低共享逻辑运算符分类；它不增加运算或证明规则。
+`LogicScope` 保存局部绑定、别名、事实、上下文候选和递归来源。对应的 `CoreContext` 供 kernel 按 de Bruijn 索引查询类型。`LexicalBindings` 以持久列表保存源码槽位，并用持久映射记录每个名字最后绑定的位置。进入绑定时与已有作用域共享未修改的结构。离开值块时 `leaveValueBlock` 复用外层的名字索引和事实，后续核心项需要的新增槽位以匿名形式保留。分支精化要同步处理依赖被消去值的绑定和证据。
 
-推断服务只提供名字解析、当前声明元数据和专门 elaboration 边界：扩展调用、递归调用、primary constructor、普通调用各自提供实际调用类型，block/if 由控制流服务提供类型，运算符仍通过真实候选解析。推断对象不持有 kernel、模块构建器或注册声明接口。没有外部预期类型的 `when` 通过现有 typed 消去取得各叶的实际精化作用域，再综合普通共同结果；变量、数字、列表与二元组分支按各自作用域参与组约束，不在外层作用域查询一个尚未绑定的名字，也不因换序改变结果。返回候选不能包含分支局部类型身份；没有足够预期类型的 lambda 与一般依赖 motive 仍要求明确类型。
+[`LogicTerms`](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) 用 `typeTerm`、`expr` 和 `proposition` 处理类型、表达式与命题。命题位置的布尔值通过与 `true` 相等来解释。`localLiteralType` 为缺少显式标注的局部绑定推断数字、列表和二元组字面量的类型。`ghost` 绑定可用于逻辑推导，`runtimeLocal` 拒绝在运行位置读取它们。
 
-`SourceLiteralInference` 遇到块时，向控制流服务请求已检查局部声明后的块尾及不可变作用域。遇到内层 `if` 或 `when` 时，通过实际消去路径取得分支作用域，并保留计算条件的等式前提。嵌套结果叶和外层结果一同收集列表、二元组和数字约束，再确定字面量类型。声明的类型、SSA 限制、调用前提和局部证明仍走原有 binding 检查。局部声明独立确定的类型约束自身的值。
+`PureValue` 同时保存 SIR 值、核心项和可选的后件证据。纯程序块通过 `programLet` 为同一次绑定生成 `SirValue.Let` 和 `LymTerm.Let`。[`ProgramLocalDefinition.use`](../../src/semantics/src/main/kotlin/lymc/sir/ProgramLocalDefinition.kt) 让核心项保留已求值槽位的身份，归约时可见绑定的初始化项。运行时读取该槽位，不能因归约展开而重复执行初始化。
 
-`SourceCallElaborator` 根据本文件及已加载依赖的签名收集实参、回调和期望结果约束，插入词法 context 实参和已证明的 requires 实参。每个 `SourceApplicationConstraints` 独占其类型与宇宙占位符状态，调用完成后返回项、类型和解出的上下文。期望结果先做结构匹配，再用可独立推断的实参及其类型的 sort 求解约束。约束仍未解时才对期望结果尝试完整归约，随后按各实参类型检查和降低实际实参。同一调用可复用已归约的期望结果类型。同一模块快照内有限地复用已实例化的透明定义体，声明或活动 universe 改变后重新建立。
+### 调用与试探
 
-`SourceProofObligations` 拥有自动证明搜索、局部前提定理应用与义务记录。搜索依次尝试当前事实、反身性、矛盾、命题构造器和可见定理；每个成功候选仍装配普通证书并交 kernel 检查。显式 proof block 由声明所有者提供翻译，声明注册也留在所有者；服务不另建受信证明路径。前缀快照只复制义务记录。
+[`LogicApplication`](../../src/frontend/src/main/kotlin/lymc/elab/LogicApplication.kt) 按已检查的参数顺序实例化依赖类型，通过 `TelescopeInference` 从实际参数和预期结果求解参数及宇宙层级。具名实参先由 `bindAuthoredArgumentSlots` 映射到声明位置，求值仍遵循源码顺序。后续实参可以提供类型约束，不能为取得约束而提前执行。未解参数或层级会产生诊断。
 
-`SourceProofTranslator` 拥有 proof block、action、分支及嵌套模式的翻译规则。每个证明和延迟分支分别创建词法状态，嵌套 `have` 的局部事实不会逸出，失败的证明也不会把目标或名字留给后续证明。服务只提供表达式与类型查询、名字解析、只读归纳元数据、作用域精化和诊断；翻译器没有模块构建器、kernel 或声明安装接口。输出仍是普通 `EProofDslStep`，随后由原证明执行器和证书构造器检查；翻译状态和服务不进入 checked 快照。
+省略的 `context` 实参按所需类型和当前词法层查找。重载试探分别保存层级使用记录和有序求值产生的步骤。效果程序用 `RegionEmission` 暂存作用域、局部版本、操作、证明指令、异常及出口状态。只有选中的候选能提交这些变更。被拒候选的名字查询仍可进入依赖记录，因为候选变化可能改变选择。见[上下文实参](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt)、[重载排序](../../src/frontend/src/main/kotlin/lymc/elab/ContextOverloads.kt)和[具名调用回归](../../src/frontend/src/test/kotlin/lymc/elab/NamedCallElaborationTest.kt)。
 
-`@intro` 的后续源码在执行器完成实际引入后翻译，使用当前 `EGoal` 的 telescope 和符号身份。顺序解构及内部模式拆分会恢复当前词法作用域已拥有、被消去器泛化的局部 binder，避免连续解构后在最终证书中残留内部模式符号。显式证明 `when` 中被泛化的用户参数由 `@intro` 恢复。别名指向的实际整体及其后续依赖证据都按真实 telescope 恢复，恢复不创建未知类型或额外可信事实。
+`bindRequirements` 按声明顺序检查 `#requires`，让后续前提可以引用先前证据。调用处的 `establishCallRequirements` 使用实际操作数、需要的入口堆观察和先前证明实例化各项前提。静态位置必须提供证据。允许运行判定的调用使用已绑定的判定程序和失败行为。详见[契约规则](../language-reference/10-contracts.md)。
 
-`SourceControlFlow` 接收不可变作用域，产生 `SourceControlResult`。它拥有 block、return、分支 continuation、局部 SSA 与有限 for/可终止 while 的降低。普通与可失败函数使用同一块、分支和循环的降低过程。可失败调用使用解析后的目标与错误分支数；声明的错误类型和前提随函数签名检查。其服务接口只允许请求表达式/类型检查、分支精化、证明和已检查辅助函数，没有 kernel 或模块构建器。循环初始化、保持和严格下降义务继续产生真实证书；闭合循环辅助函数仍由声明所有者交 kernel 检查。
+### 模式与证明
 
-含循环内返回的函数提供词法出口及返回类型。控制流将已检查的返回载荷沿嵌套循环传递，声明检查负责构造各返回路径的后置条件证书，并保留整函数的显式后置条件证明入口。
+[`LogicElimination`](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) 处理值匹配、证明匹配、解构和归纳，并为效果程序生成匹配计划。嵌套模式通过 `PatternRow` 保留待检查的字段与绑定，按当前分支中实际字段的类型继续拆分。显式名字可以遮蔽外层绑定，`_` 不引入可见名字。整体别名指向本次匹配的值。共享外层构造器的分支可由内层模式区分，守卫失败后沿同一构造器路径继续，不能重新计算被匹配的表达式。
+
+覆盖检查区分分支重叠、缺失和不可达的兜底。固定索引消去需要由实际索引等式导出矛盾，才能用空消去关闭相应分支。结构递归的下降资格和归纳假设跟随递归字段的实际位置。见[模式与分支覆盖](../language-reference/07-expressions-statements.md#74-when-表达式)和[依赖消去回归](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)。
+
+[`LogicProofScripts`](../../src/frontend/src/main/kotlin/lymc/elab/LogicProofScripts.kt) 按当前目标处理证明块和策略动作。[`ProofProgress`](../../src/frontend/src/main/kotlin/lymc/elab/proof/ProofExecution.kt) 保存未解决的目标、焦点和装配证据所需的后续步骤。`@intro` 后的动作使用扩展后的实际上下文。切换目标时按上下文的共同前缀恢复可用捕获，已失效的捕获不能悄悄改指同名声明。失败备选恢复证明状态，已经消耗的策略预算仍计入本次执行。闭合证明产生普通核心项，最终由 kernel 核验。
+
+### 程序与出口
+
+[全函数程序](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt) 由 `elaboratePureProgram` 生成 `SirFunction` 和核心定义。存在成功后件时，证书中的 `result` 绑定到该函数的实际应用。[`PureLoopElaboration`](../../src/frontend/src/main/kotlin/lymc/elab/PureLoopElaboration.kt) 把支持的局部赋值和 `while` 转换为新的局部版本与受检循环调用。
+
+[效果程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt) 先由 `prepareEffectSource` 准备参数、前提和结果，再由 `elaborateEffectBody` 构造核心计算与 `SirEffectFunction`。可变局部以独立身份跟踪当前槽位。分支汇合传递外层仍可见的状态，循环区分回边、退出和函数返回。异常路径保留抛出前的更新，清理代码须处理实际到达的出口。安装时根据声明要求核验访问范围、退出、终止和后件证据。支持范围见[效果与终止](../language-reference/08-effects-purity-termination.md)。
 
 ## 未实现声明
 
-默认成员和未知成员会报错。普通接口须声明方法或规律。对象必须声明显式源码接口类型，提供相应的字段。law 由对应记录的证明字段携带。 [接口与规律](checked-interface-laws.md#方法与规律)
+[普通接口](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) 至少声明一个方法或规律，当前拒绝父接口列表、默认实现、默认证明及 `context val` 字段。`object` 必须给出具体目标接口类型，按记录构造器的字段顺序核对方法实现和规律证明。缺失、重复或未知成员会产生诊断。引用协议经 `elaborateReferenceProtocol` 单独处理。见[接口与规律](checked-interface-laws.md#方法与规律)。
 
 ## 已检查库前缀
 
-`CheckedSourceSnapshot` 只能由成功的前缀检查产生，目前仅在进程内使用。它保存已检查 kernel 环境、模块全局信息、别名、定理事实、信任与声明证据，以及源码契约、接口、声明索引和共享身份分配状态。恢复会复制 kernel，保留已检查声明而不共享查询缓存。
+[`CompilationSession`](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) 在检查请求成功提交后更新会话快照。`CheckedModuleSnapshot` 记录源码修订、实际导入的受检模块、包信息与工件身份。普通源码模块复用要求源码修订和导入提供方匹配。随工具链装载的 Prelude 在同一不可变资源环境中可直接复用。
 
-`CheckedSourceFrontend` 的 `baseline` 必须与源码依赖前缀和实际 `baseKernel.environment` 身份匹配；入口始终重新检查。`snapshotAfter` 与 `onSnapshot` 允许调用者在入口之前取得成功前缀。编译会话负责内容失效、容量与生命周期；此接口不接受外部序列化的未检查声明。
+`CheckedCompilation` 分别用 `rebuiltModules`、`reusedModules` 和 `restoredModules` 报告重建、会话内复用与工件恢复。会话复用不表示本次重新证明。跨进程恢复本机模块时，工具链核对当前源码和依赖身份，在安装事务中重放候选与证据。本机工件被拒后按当前源码重新检查。逐声明重放效果函数的证据时，前端仍须依据当前源码生成候选。见[会话内模块复用](logical-bootstrap.md#会话内模块复用)和[工件恢复](module-artifacts.md#恢复边界)。
 
-证明分支的尝试与效果推断使用同一模块事务。证明分支成功时保留已检查声明；失败或仅推断效果时恢复模块及局部义务、共享绑定和模式计划。tactic 动作的来源保存在结构化的绑定元数据中，随核心工件恢复。
-
-库声明证据的 `origin` 区分 `CHECKED_NOW` 与 `REUSED_MODULE`。复用不代表本次重新证明；用户程序的新声明、新义务和运行结果仍必须通过原有认证。
+[无源码导入](logical-bootstrap.md#独立发布与无源码导入)使用发行方的公开接口。客户端核对摘要和公开类型的良构性，采信发行方签发的契约和定理。公开接口不包含供客户端重放的私有证明项。

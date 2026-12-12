@@ -108,6 +108,10 @@ Conversion includes function η, proof irrelevance for terms whose expected type
 
 ## 5. Soundness obligations tracked by tests
 
+消去器在整个宇宙参数范围内使用同一种策略。仅当每个实例都处于数据层级时，才能凭族的层级直接允许大消去。`Sort u` 可以实例化到 `Prop`，此时仍须满足命题消去的例外条件。非互归纳单例的字段层级若均不高于族层级，则族在零层级时所有字段都为证明。[消去正反例](../src/kernel/src/test/kotlin/lymc/core/PropEliminationTest.kt)
+
+嵌套严格正性沿已检查归纳族的参数位置追踪。构造器字段的函数域不得出现待查参数，双重负位置同样不合格。若参数继续传入其他归纳族，须核对对应参数及其传递依赖。全部可达位置通过后才能复用检查结果。未知类型函数的实参和归纳族索引不能作为已知严格正参数。[递归容器与负位置](../src/kernel/src/test/kotlin/lymc/core/LymKernelRecursorTest.kt)
+
 Universe comparison includes two successor bounds for non-negative levels: a positive concrete `k <= succ(u)` reduces to `k - 1 <= u`; a verified `a <= u` implies `a <= succ(u)`. In particular, `1 <= succ(u)` allows ordinary data fields in an indexed family at `Type u`. This does not identify `u` with `succ(u)` or permit downward cumulativity. `CoreLevelComparisonTest` checks positive/negative boundaries and accepted inequalities under bounded concrete assignments; this is regression evidence, not a formal verification of the Kotlin implementation. Source indexed recursion continues to use existing checked recursors, with no data-type-name exception or new axiom.
 
 `Sort` 和常量的层级实参使用同一比较。若已有规则核验 `u ≤ v` 及 `v ≤ u`，层级值的反对称性给出定义相等。层级取自然数，故 `max(u, v) + 1 = max(u + 1, v + 1)`。比较左侧的后继与右侧的最大值时，可以分别核验这两个分量的上界。堆请求映射因此可以将 `max(u, v)` 作为共同层级，并接受从各来源推导出的等价层级表达式。

@@ -11,10 +11,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreKernelException
-import lymc.core.LName
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.sir.SirAccessBound
@@ -78,10 +78,11 @@ class IndexedEffectProgramTest {
         Files.writeString(source, program)
         CompilationSession().use { compiler ->
             val module = compiler.check(listOf(source), listOf(root)).modules.single()
+            val declared = source.functionNames()
             for (name in listOf("relay", "forward")) {
-                val worker = assertNotNull(module.effectProgramOf(LName("indexed.$name")))
+                val worker = assertNotNull(module.effectProgramOf(declared("indexed.$name")))
                 val call = worker.blocks.mapNotNull { it.end as? SirEffectTerminator.Invoke }.single()
-                assertEquals(LName("indexed.keep"), call.target)
+                assertEquals(declared("indexed.keep"), call.target)
                 assertTrue(call.typeArguments.isEmpty())
                 assertEquals(1, call.valueIndices.size)
                 assertTrue(call.instance.packsValueIndices)
@@ -169,7 +170,7 @@ class IndexedEffectProgramTest {
 
         val image = PublishedLogicLibrary.read(input).contents
         val publication = image.modules.getValue("arrayrange")
-        val entry = LName("arrayrange.replaceThenRestore")
+        val entry = publication.functionName("arrayrange.replaceThenRestore")
         val steps = publication.steps.map { step ->
             val candidate = step.candidate
             if (candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != entry) return@map step
@@ -248,7 +249,7 @@ class IndexedEffectProgramTest {
         val input = LogicLibraryInput.localSnapshot(library, identity)
         val image = PublishedLogicLibrary.read(input).contents
         val publication = image.modules.getValue("arraybox")
-        val entry = LName("arraybox.change")
+        val entry = publication.functionName("arraybox.change")
         val steps = publication.steps.map { step ->
             val candidate = step.candidate
             if (candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != entry) return@map step
@@ -280,12 +281,15 @@ class IndexedEffectProgramTest {
             val program = assertNotNull(selected.owner.effectProgramOf(entry))
             val reads = program.blocks.mapNotNull { it.end as? SirEffectTerminator.ReadArraySlot }
             assertEquals(2, reads.size)
-            val wide = assertNotNull(selected.owner.effectProgramOf(LName("arraybox.getLifted")))
+            val wide = assertNotNull(selected.owner.effectProgramOf(publication.functionName("arraybox.getLifted")))
             assertEquals(1, wide.blocks.count { it.end is SirEffectTerminator.ReadArraySlot })
             assertEquals(1, wide.universeParameters.size)
             val execution = assertNotNull(selected.owner.effectExecutionEntryOf(entry))
             val retainedIndex = assertNotNull(execution.arrayIndexOf(reads.first()))
             assertEquals(0, retainedIndex.valueSlot)
+            val detached = reads.first().copy()
+            assertNull(execution.fieldOf(detached))
+            assertNull(execution.arrayIndexOf(detached))
             assertEquals(1, assertNotNull(retainedIndex.type.record).fields.size)
             val write = program.blocks.mapNotNull { it.end as? SirEffectTerminator.WriteArraySlot }.single()
             assertEquals(reads.first().index, write.index)
