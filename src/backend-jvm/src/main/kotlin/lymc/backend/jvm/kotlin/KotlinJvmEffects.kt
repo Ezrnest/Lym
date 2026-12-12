@@ -159,6 +159,8 @@ internal fun StringBuilder.writeJvmMethods(
         .map { (index, function) -> function to hasExpressionWorker(index) }
         .partition { (_, expression) -> expression }
     val cleanupTags = regions.map { it.first }.cleanupTags()
+    val workers = target.staticWorkers().associate { (_, worker) -> worker.method to worker }
+    for ((function, expression) in regions + expressions) values.directApplications.register(function, expression)
     writeCleanupSupport(cleanupTags, "    ")
     for ((function, expression) in regions + expressions) {
         val parameters = function.parameters.mapIndexed { slot, type -> "p$slot: ${typeName(type)}" }
@@ -191,10 +193,11 @@ internal fun StringBuilder.writeJvmMethods(
             val modifier = if (tailrec) " tailrec" else ""
             appendLine("    $visibility$modifier $signature {")
             if (returned != null) appendLine("        ${values.render(returned, returning = true)}")
-            else writeRegionBody(function, values, target.layouts, nominalAbi, cleanupTags, "        ")
+            else writeRegionBody(function, values, target.layouts, nominalAbi, cleanupTags, "        ", workers = workers)
             appendLine("    }")
         }
     }
+    values.directApplications.writeMethods(this, values)
 }
 
 private fun KotlinValues.resultTypeName(
@@ -280,9 +283,132 @@ private fun StringBuilder.writeCleanupSupport(cleanupTags: Set<JvmCleanupTag>, i
     appendLine("$indent}")
 }
 
+/** A checked method whose entire body is the construction of one forwarding closure. */
+private class ForwardingFactory(
+    val captures: List<Int>, val worker: JvmStaticMethod, val arguments: List<Int?>,
+)
+
+private fun JvmFunction.forwarder(application: JvmValue.Invoke): ForwardingFactory? {
+    if (nativeBridge != null || exceptionLayout != null || result != application.type) return null
+    val block = blocks.singleOrNull() ?: return null
+    val binding = block.instructions.singleOrNull() as? JvmEffectInstruction.Bind ?: return null
+    val returned = (block.terminator as? JvmEffectTerminator.Return)?.value ?: return null
+    if (returned != JvmValue.Local(binding.target)) return null
+    val closure = binding.value as? JvmValue.CapturedClosure
+    val captures = closure?.captures.orEmpty().map {
+        (it as? JvmValue.Parameter)?.slot?.takeIf { slot -> slot in parameters.indices } ?: return null
+    }
+    var body = closure?.body ?: binding.value
+    var signature: JvmResultType = application.type
+    var arity = 0
+    repeat(application.steps) {
+        val lambda = body as? JvmValue.Lambda ?: return null
+        if (lambda.type != signature) return null
+        if (lambda.type.parameter != null) arity++
+        signature = lambda.type.result
+        body = lambda.body
+    }
+    if (arity != application.arguments.size) return null
+    val call = body as? JvmValue.Call ?: return null
+    // Slots in the forwarding lambda are lexical. Do not confuse these with caller SSA slots.
+    // The verified ABI can also contain erased arguments at fixed physical positions.
+    val arguments = call.arguments.map { operand ->
+        when (operand) {
+            is JvmValue.Local -> operand.slot
+            JvmValue.UnitValue -> null
+            else -> return null
+        }
+    }
+    if (arguments.filterNotNull() != (0 until captures.size + arity).toList()) return null
+    return ForwardingFactory(captures, call.method, arguments)
+}
+
+private fun JvmEffectInstruction.application(): JvmValue.Invoke? = when (this) {
+    is JvmEffectInstruction.Bind -> value as? JvmValue.Invoke
+    is JvmEffectInstruction.Evaluate -> value as? JvmValue.Invoke
+    else -> null
+}
+
+/** Elide only a uniquely consumed local handle in the same straight-line block. Each argument
+ * is evaluated at its original instruction, including arguments the next closure does not use. */
+private fun StringBuilder.writeApplications(
+    instructions: List<JvmEffectInstruction>, workers: Map<JvmStaticMethod, JvmFunction>,
+    uses: Map<Int, Int>, values: KotlinValues, indent: String, ordinary: (JvmEffectInstruction) -> Unit,
+) {
+    if (workers.isEmpty()) return instructions.forEach(ordinary)
+    val consumers = mutableMapOf<Int, JvmEffectInstruction>()
+    for (instruction in instructions) {
+        val invocation = instruction.application() ?: continue
+        val slot = (invocation.function as? JvmValue.Local)?.slot ?: continue
+        if (uses[slot] == 1) consumers[slot] = instruction
+    }
+    if (consumers.isEmpty()) return instructions.forEach(ordinary)
+
+    class Pending(
+        val method: JvmStaticMethod, val captured: List<String>, val remaining: Int,
+        val arguments: List<Int?>? = null,
+    )
+    val pending = mutableMapOf<Int, Pending>()
+    fun retain(target: Int, arguments: List<String>): List<String> = arguments.mapIndexed { index, argument ->
+        val local = "group${target}_$index"
+        appendLine("${indent}val $local = $argument")
+        local
+    }
+
+    fun save(target: Int?, method: JvmStaticMethod, arguments: () -> List<String>): Boolean {
+        if (target == null) return false
+        val consumer = consumers[target] ?: return false
+        val worker = workers[method] ?: return false
+        val factory = worker.forwarder(checkNotNull(consumer.application()))
+        if (factory != null) {
+            if (factory.worker !in workers) return false
+            val saved = retain(target, arguments())
+            pending[target] = Pending(factory.worker, factory.captures.map(saved::get), 1, factory.arguments)
+        } else {
+            // A total function called from a program has a separate instruction per application.
+            val chain = generateSequence(consumer) { use ->
+                (use as? JvmEffectInstruction.Bind)?.target?.let(consumers::get)
+            }.map { checkNotNull(it.application()) }.toList()
+            val direct = values.directApplications.resolve(method, chain) ?: return false
+            pending[target] = Pending(direct, retain(target, arguments()), chain.size)
+        }
+        return true
+    }
+
+    for (instruction in instructions) {
+        if (instruction is JvmEffectInstruction.Call && instruction.exceptional == null &&
+            instruction.resultAdapter == null &&
+            save(instruction.target, instruction.method) { instruction.arguments.map { values.render(it) } }) continue
+        if (instruction is JvmEffectInstruction.Bind && instruction.value is JvmValue.Call) {
+            val call = instruction.value
+            if (save(instruction.target, call.method) { call.arguments.map { values.render(it) } }) continue
+        }
+        val invocation = instruction.application()
+        val handle = invocation?.function as? JvmValue.Local
+        val prior = handle?.let { pending.remove(it.slot) }
+        if (prior == null) {
+            ordinary(instruction)
+            continue
+        }
+        val arguments = checkNotNull(invocation).arguments.map { values.render(it) }
+        val target = (instruction as? JvmEffectInstruction.Bind)?.target
+        if (prior.remaining > 1) {
+            checkNotNull(target)
+            pending[target] = Pending(prior.method, prior.captured + retain(target, arguments), prior.remaining - 1)
+            continue
+        }
+        val slots = prior.captured + arguments
+        val operands = prior.arguments?.map { it?.let(slots::get) ?: "kotlin.Unit" } ?: slots
+        if (save(target, prior.method) { operands }) continue
+        val binding = target?.let { "val v$it = " }.orEmpty()
+        appendLine("$indent$binding${values.staticCall(prior.method, operands)}")
+    }
+}
+
 internal fun StringBuilder.writeRegionBody(
     function: JvmFunction, values: KotlinValues, layouts: List<JvmNominalLayout>, nominalAbi: JvmNominalAbi?,
     cleanupTags: Set<JvmCleanupTag>, bodyIndent: String, returnLabel: String? = null,
+    workers: Map<JvmStaticMethod, JvmFunction> = emptyMap(),
 ) {
     fun typeName(type: JvmEffectType): String = values.nominalTypeName(type, layouts, nominalAbi)
 
@@ -354,10 +480,10 @@ internal fun StringBuilder.writeRegionBody(
     }
 
     val blocks = function.blocks.associateBy { it.id }
-    val usedLocals by lazy(LazyThreadSafetyMode.NONE) {
-        buildSet {
+    val localUses by lazy(LazyThreadSafetyMode.NONE) {
+        buildMap<Int, Int> {
             for (operand in function.operands()) operand.anyValue {
-                if (it is JvmValue.Local) add(it.slot)
+                if (it is JvmValue.Local) put(it.slot, (get(it.slot) ?: 0) + 1)
                 false
             }
         }
@@ -485,7 +611,7 @@ internal fun StringBuilder.writeRegionBody(
         var current = first
         while (true) {
             val block = blocks.getValue(current)
-            for (instruction in block.instructions) {
+            writeApplications(block.instructions, workers, localUses, values, indent) { instruction ->
                 writeInstruction(instruction, indent) { writeExceptionEdge(it, handler, indent) }
             }
             when (val end = block.terminator) {
@@ -534,7 +660,7 @@ internal fun StringBuilder.writeRegionBody(
 
                     fun writeArm(arm: JvmEffectCase, armIndent: String) {
                         for ((slot, projection) in arm.bindings) {
-                            if (slot !in usedLocals) continue
+                            if (slot !in localUses) continue
                             val field = when (projection) {
                                 JvmMatchProjection.Scalar.SUBJECT -> subject
                                 JvmMatchProjection.Scalar.PREDECESSOR -> values.naturalPredecessor(subject)

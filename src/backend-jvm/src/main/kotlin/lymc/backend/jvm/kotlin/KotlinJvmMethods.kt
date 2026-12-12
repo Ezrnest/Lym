@@ -214,6 +214,7 @@ internal class KotlinValues(
     private val privateTypePrefix: String = "",
     private val nominalAbi: JvmNominalAbi? = null,
 ) {
+    val directApplications = DirectApplications()
     private val interfaces = linkedMapOf<JvmValueType.Callable, String>()
     private val proofCallables = linkedMapOf<JvmValueType.Callable, String>()
     private val records = linkedMapOf<JvmValueType.Product, String>()
@@ -734,6 +735,7 @@ internal class KotlinValues(
         }
 
     private fun invocation(call: JvmValue.Invoke, depth: Int): String {
+        directApplications.render(call, this, depth)?.let { return it }
         val function = render(call.function, depth)
         if (call.steps == 1) {
             val argument = call.arguments.singleOrNull()?.let { render(it, depth) }.orEmpty()

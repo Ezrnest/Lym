@@ -46,10 +46,9 @@ internal class DynamicGroupCall(
     val inputs: List<SirValue>,
     val depth: Int,
 ) {
-    fun advance(application: PureValue, scope: LogicScope): DynamicGroupCall {
-        val operands = (application.sir as SirValue.Apply).arguments
+    fun advance(application: LymTerm, operands: List<SirValue>, scope: LogicScope): DynamicGroupCall {
         val added = scope.bindings.size - depth
-        var term = application.term
+        var term = application
         val tail = List(operands.size) {
             val step = term as LymTerm.App
             term = step.function

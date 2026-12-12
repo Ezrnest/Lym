@@ -3050,6 +3050,7 @@ internal class LogicTerms(
     ): PureValue {
         if (ast.args.isEmpty()) throw LogicDiagnostic(ast.span, "application of a function value needs an argument")
         if (evaluation == null) {
+            if (ast.callee is Expr.Call) directDynamicCall(ast, genericCount, scope, null)?.let { return it }
             val function = programValue(ast.callee, scope, null, genericCount)
             val callable = programCallable(scope, function, ast.callee.span, genericCount)
             return applyProgram(callable, ast.args.map { programOperand(it, scope, genericCount) }, scope,
@@ -3058,35 +3059,107 @@ internal class LogicTerms(
         return applyEvaluatedFunction(ast, orderedArgument(evaluation, ast.callee, null), genericCount, evaluation)
     }
 
-    fun applyEvaluatedFunction(
-        ast: Expr.Call, function: PureValue, genericCount: Int, evaluation: ProgramCallEvaluation,
-    ): PureValue {
+    /** Resolve the first group in isolation. Later arguments cannot disambiguate its overloads. */
+    fun directDynamicCall(
+        call: Expr.Call, genericCount: Int, scope: LogicScope, evaluation: ProgramCallEvaluation?,
+    ): PureValue? {
+        if (parameterGroups.isEmpty() || call.callee !is Expr.Call) return null
+        val following = mutableListOf<Expr.Call>()
+        var first = call
+        while (true) {
+            val previous = first.callee as? Expr.Call ?: break
+            following.add(first)
+            first = previous
+        }
+        val base = (first.callee as? Expr.TypeApply)?.callee ?: first.callee
+        val head = logicName(base)?.let { lexicalCallHead(it, scope, base.span) } ?: return null
+        if (head.shadowed && first.callee is Expr.Name && evaluation != null) {
+            val slot = scope.runtimeLocal(head.spelling, base.span)?.let(scope::localPosition) ?: return null
+            val prefix = scope.dynamicGroupCalls[slot] ?: return null
+            if (prefix.next + following.size >= prefix.groups.sizes.size) return null
+            val saved = orderedArgument(evaluation, base, null)
+            if ((saved.sir as? SirValue.Local)?.index != slot) return null
+            return withinCall {
+                applyDynamicGroups(prefix, listOf(first) + following.asReversed(), scope, genericCount, evaluation, saved)
+            }
+        }
+        if (!head.isQualified) return null
+        for (binding in head.candidates) {
+            val groups = parameterGroups[binding.name] ?: return null
+            if (groups.sizes.size <= following.size) return null
+            // In a pure body the arguments of a stored prefix must still run at its creation.
+            if (evaluation == null && groups.sizes.size != following.size + 1) return null
+            val signature = checkedCallable(binding.name) ?: return null
+            if (signature.phase != CallPhase.PROGRAM || signature.requirements.none { it.runtime != null }) return null
+        }
+        if (first.gives != null) throw LogicDiagnostic(first.span, "this call does not support a gives assertion")
+        val operands = first.args.map { programOperand(it, scope, genericCount) }
+        val ordered = evaluation?.let { OrderedCall(it, first.args) }
+        return namedCall(head, operands.size, first.span, evaluation) { target ->
+            programNamedApplication(target, head.spelling, first.callee as? Expr.TypeApply, operands, first.span, scope,
+                expected = null, explicitCall = true, using = first.using, labels = first.argumentNames, ordered = ordered) { prefix ->
+                applyDynamicGroups(prefix, following.asReversed(), scope, genericCount, evaluation)
+            }
+        }
+    }
+
+    private fun groupOperands(
+        ast: Expr.Call, scope: LogicScope, genericCount: Int, evaluation: ProgramCallEvaluation?,
+    ): List<ProgramOperand> {
         rejectNamedArguments(ast.argumentNames, ast.span)
         if (ast.gives != null) throw LogicDiagnostic(ast.span, "this call does not support a gives assertion")
         if (ast.args.isEmpty()) throw LogicDiagnostic(ast.span, "application of a function value needs an argument")
-        val callable = programCallable(evaluation.scope(), function, ast.callee.span, genericCount, evaluation)
-        val functionScope = evaluation.scope()
-        val operands = ast.args.map { argument ->
+        if (evaluation == null) return ast.args.map { programOperand(it, scope, genericCount) }
+        return ast.args.map { argument ->
             ProgramOperand(argument.span, { expr(argument, evaluation.scope(), it) }) { type ->
                 orderedArgument(evaluation, argument, type)
             }
         }
-        val prefix = (callable.sir as? SirValue.Local)?.let { functionScope.dynamicGroupCalls[it.index] }
-        if (prefix != null) {
-            val name = prefix.declaration.name.sourceDeclarationSpelling()
+    }
+
+    private fun dynamicGroupValue(prefix: DynamicGroupCall, scope: LogicScope, span: SourceSpan): PureValue {
+        val count = prefix.signature.explicitParameterCount + prefix.signature.requirements.size
+        return programFunctionValue(prefix.declaration, prefix.checked, count - prefix.checked.arguments.size, scope, span,
+            captured = prefix.inputs).copy(dynamicGroup = prefix)
+    }
+
+    /** Arguments still run a group at a time. Only an escaping prefix needs a runtime function value. */
+    private fun applyDynamicGroups(
+        start: DynamicGroupCall, calls: List<Expr.Call>, scope: LogicScope, genericCount: Int,
+        evaluation: ProgramCallEvaluation?, saved: PureValue? = null,
+    ): PureValue {
+        val name = start.declaration.name.sourceDeclarationSpelling()
+        val current = evaluation?.scope ?: { scope }
+        var prefix = start
+        for (ast in calls) {
+            val operands = groupOperands(ast, current(), genericCount, evaluation)
             checkGroup(name, prefix.groups, operands.size, ast.span, prefix.next)
             val final = prefix.next == prefix.groups.sizes.lastIndex
             if (!final) rejectUsing(ast.using)
-            val stage = applyProgram(callable.term, operands, functionScope, evaluation.scope) { arguments ->
-                SirValue.Apply(callable.sir, arguments)
+            val function = if (prefix === start && saved != null) saved.term else prefix.checked.term()
+            val (term, arguments) = applyOperands(function, operands, current(), evaluation?.scope)
+            prefix = prefix.advance(term, arguments, current())
+            if (final) {
+                val proofs = requirementProofPositions(prefix.signature.requirements, ast.using)
+                return programCallWithGuards(prefix.declaration, prefix.checked, prefix.signature, prefix.inputs,
+                    proofs, current, evaluation, ast.span)
             }
-            val advanced = prefix.advance(stage, evaluation.scope())
-            if (!final) return stage.copy(dynamicGroup = advanced)
-            val proofs = requirementProofPositions(prefix.signature.requirements, ast.using)
-            return programCallWithGuards(prefix.declaration, advanced.checked, prefix.signature, advanced.inputs,
-                proofs, evaluation.scope, evaluation, ast.span)
+            if (saved != null && calls.size == 1) {
+                return PureValue(SirValue.Apply(saved.sir, arguments), term, dynamicGroup = prefix)
+            }
         }
-        return applyProgram(callable, operands, functionScope, evaluation.scope, functionScope.aliasGroups(ast.callee), ast.using)
+        return dynamicGroupValue(prefix, current(), calls.last().span)
+    }
+
+    fun applyEvaluatedFunction(
+        ast: Expr.Call, function: PureValue, genericCount: Int, evaluation: ProgramCallEvaluation,
+    ): PureValue {
+        val callable = programCallable(evaluation.scope(), function, ast.callee.span, genericCount, evaluation)
+        val functionScope = evaluation.scope()
+        val prefix = (callable.sir as? SirValue.Local)?.let { functionScope.dynamicGroupCalls[it.index] }
+        if (prefix != null) return applyDynamicGroups(prefix, listOf(ast), functionScope, genericCount, evaluation, callable)
+        return applyProgram(callable, groupOperands(ast, functionScope, genericCount, evaluation), functionScope, evaluation.scope,
+            functionScope.aliasGroups(ast.callee), ast.using)
     }
 
     private fun programCallable(
@@ -3131,7 +3204,14 @@ internal class LogicTerms(
         currentScope: (() -> LogicScope)? = null,
         applied: (List<SirValue>) -> SirValue,
     ): PureValue {
-        if (operands.isEmpty()) return PureValue(applied(emptyList()), function)
+        val (term, arguments) = applyOperands(function, operands, scope, currentScope)
+        return PureValue(applied(arguments), term)
+    }
+
+    private fun applyOperands(
+        function: LymTerm, operands: List<ProgramOperand>, scope: LogicScope, currentScope: (() -> LogicScope)?,
+    ): Pair<LymTerm, List<SirValue>> {
+        if (operands.isEmpty()) return function to emptyList()
         var term = function
         var context = scope.context
         var signature = kernel.infer(context, term)
@@ -3154,7 +3234,7 @@ internal class LogicTerms(
         val scopedArguments = if (depths == null) arguments else arguments.mapIndexed { i, argument ->
             weakenStaticOperand(argument, context.size - depths[i])
         }
-        return PureValue(applied(scopedArguments), term)
+        return term to scopedArguments
     }
 
     private fun programApplication(
@@ -3335,6 +3415,7 @@ internal class LogicTerms(
         inferredOwnerArguments: Int = 0,
         ordered: OrderedCall? = null,
         allowPartial: Boolean = false,
+        continueDynamic: ((DynamicGroupCall) -> PureValue)? = null,
     ): PureValue {
         if (resolved in virtualMembers) rejectVirtualCall(resolved, span)
         val trial = takeCallTrial(resolved)
@@ -3577,12 +3658,15 @@ internal class LogicTerms(
         }
         if (guarded != null) {
             val worker = checkNotNull(signature)
-            val count = worker.explicitParameterCount + worker.requirements.size
-            if (orderedCall != null) {
+            if (orderedCall != null || continueDynamic != null) {
                 val prefix = DynamicGroupCall(declaration, worker, guarded, 1, checked, inputs, finalScope.bindings.size)
-                return programFunctionValue(declaration, checked, count - checked.arguments.size, finalScope, span,
-                    captured = inputs).copy(dynamicGroup = prefix)
+                if (continueDynamic != null) {
+                    if (trial != null) throw SelectedCallContinuation { continueDynamic(prefix) }
+                    return continueDynamic(prefix)
+                }
+                return dynamicGroupValue(prefix, finalScope, span)
             }
+            val count = worker.explicitParameterCount + worker.requirements.size
             val reference = programFunctionValue(declaration, checked.copy(arguments = checked.arguments.take(staticCount)),
                 count - staticCount, finalScope, span)
             if (inputs.isEmpty()) return reference

@@ -34,6 +34,12 @@ JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总�
 
 泛型运行类和函数值使用已检查的参数、结果和运行载荷。证明、`ghost` 实参及纯逻辑数据按阶段规则擦除。泛型数组按当前发布约定保持对象身份与别名。[阶段与擦除](../language-reference/18-erasure-semantics.md) · [运行布局](architecture.md#数据与运行布局)
 
+### 连续应用的直接调用
+
+源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。程序函数在同一基本块内只转发一次的中间值可以省去，实参仍在原指令处求值。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
+
+可复用的部分应用保留捕获值。已发布的函数签名不变，只有外部签名而看不到实现时仍通过原入口调用。测试沿生成字节码中从程序入口可达的调用检查闭包分配和调用，同时执行成功、失败与复用路径。 [全函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SaturatedPureJvmTest.kt) · [程序函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/DirectEffectApplicationJvmTest.kt) · [运行前提](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/DynamicGroupJvmTest.kt)
+
 ## Kotlin 调用与重新编译
 
 Kotlin 客户按发布库中的有类型 JVM 入口调用，实际载荷由公开 ABI 确定。Lym 客户可以先用薄接口编译，部署时重新链接兼容实现。当公开接口身份保持一致，已受检的客户调用可以继续使用，运行采用本次链接选择的实现。升级工具链后用源码重新签发不兼容的接口及实现。[替换实现的回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt) · [模块恢复](module-artifacts.md)

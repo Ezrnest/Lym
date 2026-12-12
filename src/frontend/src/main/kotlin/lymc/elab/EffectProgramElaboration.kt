@@ -3259,6 +3259,9 @@ internal fun elaborateEffectBody(
                 arraySlotRequest(expression, binding = binding)?.let { return it }
                 val entered = scope.bindings.size
                 if (expression.callee is Expr.Call) {
+                    terms.directDynamicCall(expression, EffectCore.ambientBinders, scope, callEvaluation)?.let { value ->
+                        return recordComputed(value, expected, entered, expression.span, binding)
+                    }
                     // Finish each application before evaluating the next group's arguments.
                     // The computed value, rather than the original declaration, determines the next call.
                     val function = evaluateOperand(expression.callee, null)
