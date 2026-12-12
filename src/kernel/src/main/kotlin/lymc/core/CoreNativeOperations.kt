@@ -153,10 +153,13 @@ internal enum class CoreNativeOperation(
         ruleId = "scalar.float64.to-int-exact.v1", intrinsic = BuiltinIntrinsic.FLOAT64_TO_INT_EXACT, reducesInKernel = false),
     FLOAT64_TO_NAT_EXACT(listOf(CoreNativeOperand.FLOAT64),
         ruleId = "scalar.float64.to-nat-exact.v1", intrinsic = BuiltinIntrinsic.FLOAT64_TO_NAT_EXACT, reducesInKernel = false),
+    // Execution only. Logical reduction uses the checked Float64 constructor cases.
+    FLOAT64_VALUE_EQUAL(floatingPair, ruleId = "scalar.float64.value-equal.v1",
+        intrinsic = BuiltinIntrinsic.FLOAT64_VALUE_EQUAL, reducesInKernel = false),
     ;
 
     val returnsBoolean: Boolean get() = when (this) {
-        EQUAL, NAT_EQUAL, NAT_LE -> true
+        EQUAL, NAT_EQUAL, NAT_LE, FLOAT64_VALUE_EQUAL -> true
         else -> scalar?.returnsBoolean == true
     }
 
@@ -415,6 +418,7 @@ internal class CoreNativeRule private constructor(
             return when (intrinsicType) {
                 IntrinsicType.NAT -> environment.natPrimitives?.type
                 IntrinsicType.INT -> integer
+                IntrinsicType.BOOL -> bool
                 IntrinsicType.FLOAT64 -> environment.scalars.byType[CoreScalarType.FLOAT64]?.type
                 IntrinsicType.FLOAT64_DECIMAL_FAILURE -> checkedTargetVariant(environment, CorePrelude.FLOAT64_DECIMAL_FAILURE,
                     listOf("coefficientTooWide" to emptyList(), "overflow" to listOf(bool), "underflow" to listOf(bool)))

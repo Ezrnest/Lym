@@ -1,7 +1,11 @@
 package lym.core
 
 import lym.core.Option
+import lym.logic.And
+import lym.logic.Iff
+import lym.logic.Decidable
 import lym.logic.bool.*
+import lym.logic.decidable.decisionOfBool
 import lym.math.int.intFromDifference
 import lym.math.nat.*
 import lym.math.nat.compare.*
@@ -43,11 +47,31 @@ public fun float64BitsToNat(bits: Float64Bits): Nat #transparent = when (bits) {
     case Float64Bits.packed(raw, _) => raw
 }
 
-public fun float64BitsEqual(left: Float64Bits, right: Float64Bits): Bool =
+public fun float64BitsEqual(left: Float64Bits, right: Float64Bits): Bool #transparent =
     natEqual(float64BitsToNat(left), float64BitsToNat(right))
 
 public theorem float64BitsEqualSelf(bits: Float64Bits): float64BitsEqual(bits, bits) == true by proof {
     @exact(natEqualSelf(float64BitsToNat(bits)))
+}
+
+private theorem packedBitsEqual(a: Nat, b: Nat, same: a == b):
+    (fitsA: natLeBool(a, largestRaw()) == true) -> (fitsB: natLeBool(b, largestRaw()) == true) ->
+        Float64Bits.packed(a, fitsA) == Float64Bits.packed(b, fitsB) by proof {
+    when (same) {
+        case Eq.refl(_) => { @intro(fitsA) @intro(fitsB) @exact(refl) }
+    }
+}
+
+public theorem float64BitsEqualSound(left: Float64Bits, right: Float64Bits):
+    float64BitsEqual(left, right) == true -> left == right by proof {
+    when (left) {
+        case Float64Bits.packed(a, fitsA) => when (right) {
+            case Float64Bits.packed(b, fitsB) => {
+                @intro(accepted)
+                @exact(packedBitsEqual(a, b, natEqualSound(a, b, accepted), fitsA, fitsB))
+            }
+        }
+    }
 }
 
 private fun rawSign(raw: Nat): Bool #transparent = boolNot(natLeBool(raw, largestMagnitude()))
@@ -259,7 +283,64 @@ public fun float64Compare(left: Float64, right: Float64): Float64Ordering #trans
     }
 }
 
-public operator("==", infix) fun float64NumericEqual(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
+// Float64 has a single NaN constructor. All other encodings retain their bits, including the sign of zero.
+public operator("==", infix) fun float64Equal(left: Float64, right: Float64): Bool #transparent = when (left) {
+    case Float64.nan => when (right) {
+        case Float64.nan => true
+        case Float64.number(_, _) => false
+    }
+    case Float64.number(a, _) => when (right) {
+        case Float64.nan => false
+        case Float64.number(b, _) => float64BitsEqual(a, b)
+    }
+}
+
+private theorem orderedNumbersEqual(a: Float64Bits, b: Float64Bits, same: a == b):
+    (orderedA: bitsIsNaN(a) == false) -> (orderedB: bitsIsNaN(b) == false) ->
+        Float64.number(a, orderedA) == Float64.number(b, orderedB) by proof {
+    when (same) {
+        case Eq.refl(_) => { @intro(orderedA) @intro(orderedB) @exact(refl) }
+    }
+}
+
+public theorem float64EqualSound(left: Float64, right: Float64):
+    float64Equal(left, right) == true -> left == right by proof {
+    when (left) {
+        case Float64.nan => when (right) {
+            case Float64.nan => { @intro(accepted) @exact(refl) }
+            case Float64.number(_, _) => { @intro(impossible) when (impossible) {} }
+        }
+        case Float64.number(a, orderedA) => when (right) {
+            case Float64.nan => { @intro(impossible) when (impossible) {} }
+            case Float64.number(b, orderedB) => {
+                @intro(accepted)
+                @exact(orderedNumbersEqual(a, b, float64BitsEqualSound(a, b)(accepted), orderedA, orderedB))
+            }
+        }
+    }
+}
+
+public theorem float64EqualSelf(value: Float64): float64Equal(value, value) == true by proof {
+    when (value) {
+        case Float64.nan => @exact(refl)
+        case Float64.number(bits, _) => @exact(float64BitsEqualSelf(bits))
+    }
+}
+
+public theorem float64EqualIff(left: Float64, right: Float64):
+    Iff<float64Equal(left, right) == true, left == right> by proof {
+    @have(complete, left == right -> float64Equal(left, right) == true) {
+        @intro(same) @rewrite(same) @exact(float64EqualSelf(right))
+    }
+    @exact(And(float64EqualSound(left, right), complete))
+}
+
+@decisionFor(Eq)
+public fun float64DecidableEq(left: Float64, right: Float64): Decidable<left == right> #transparent =
+    decisionOfBool(left == right, float64Equal(left, right), float64EqualIff(left, right))
+
+// IEEE numeric equality treats both zeros as equal and every comparison with NaN as false.
+public fun float64NumericEqual(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
     case Float64Ordering.equal => true
     case _ => false
 }

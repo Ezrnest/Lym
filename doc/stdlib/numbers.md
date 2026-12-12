@@ -80,13 +80,23 @@
 
 `float64FromBits` 将所有 NaN 编码归一为同一个 `Float64` 值，`float64ToBits` 将其编码为 `0x7ff8000000000000`。其他编码原样往返，包含正负零、次正规值和无穷。`float64FiniteParts` 返回有限值的独立符号位、整数有效数和二进制指数，其幅值为有效数乘以对应的二的幂。带符号零的有效数为零。
 
-逻辑 `Eq` 对每个 `Float64` 值自反，且区分两个零。`float64Compare` 对包含 NaN 的操作数返回 `unordered`，对正负零返回 `equal`。`float64NumericEqual`、`float64Less` 和 `float64LessEqual` 在无序时均返回假。 [JLS §4.2.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3) · [Java 25 的编码约定](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#doubleToLongBits(double))
+导入 `lym.core.*` 后，`Float64` 的 `==` 用 `float64Equal` 判定核心等式 `Eq`，`!=` 取其否定。需要 IEEE 754 数值相等语义时，显式调用 `float64NumericEqual(a, b)`。
+
+| 操作数 `a` 与 `b` | `a == b` | `float64NumericEqual(a, b)` | `float64Compare(a, b)` |
+| --- | --- | --- | --- |
+| 两者都是 `float64NaN` | `true` | `false` | `unordered` |
+| 仅一个是 NaN | `false` | `false` | `unordered` |
+| 正零 `float64Zero(false)` 与负零 `float64Zero(true)` | `false` | `true` | `equal` |
+
+其余输入的两种相等判定一致。遇到 NaN 时，`float64Less` 和 `float64LessEqual` 也返回 `false`。 [JLS §4.2.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3) · [Java 25 的编码约定](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#doubleToLongBits(double))
+
+`float64EqualIff(a, b)` 证明 `float64Equal(a, b) == true` 与 `a == b` 等价。`float64DecidableEq(a, b)` 据此提供 `Decidable<a == b>`。数值相等本身不能用于等式改写，例如正负零的符号位不同。 [等式与改写](../language-reference/06-types-and-propositions.md#66-等式类型)
 
 定宽数值的装箱和原生布局须保持各自的值、运算与比较规则。具体比较能否用于逻辑替换取决于声明的规律。 [逻辑等式和引用身份](../roadmap/value-reference-semantics.md#等式身份比较和哈希)
 
 `float64Add` 和 `float64Subtract` 将两个有限值的有效数对齐到较小的二进制指数，先求精确整数和或差。`float64Multiply` 与 `float64Divide` 保留精确的整数乘积或有理商及相应的二进制指数。四种运算复用同一个参考舍入函数，按精确值选择输出指数，通过有界按位商余数执行一次最近偶数舍入。比较余数的两倍与除数决定舍入方向，正中时保留末位偶数。结果包含正常、次正规、带符号零或无穷，未定义的特殊值组合返回规范 NaN。导入这些定义即可用 `+`、`-`、`*` 和 `/`，求值按源码顺序逐步舍入。 [参考舍入](../../prelude/lym/core/Float64Rounding.lymx) · [JVMS §2.8](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-2.html#jvms-2.8)
 
-具体 `Float64` 的四则运算、取负和比较由内核和执行器使用 JVM `double` 运算，结果按规范编码返回。参考定义用于符号归约和证明。
+具体 `Float64` 的四则运算、取负和 IEEE 数值比较由内核和执行器使用 JVM `double` 运算，浮点结果按规范编码返回。参考定义用于符号归约和证明。
 
 ### 数值转换
 

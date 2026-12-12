@@ -564,6 +564,7 @@ internal class KotlinValues(
         BuiltinIntrinsic.FLOAT64_MULTIPLY -> canonicalFloat64("$receiver * (${argument(1)})")
         BuiltinIntrinsic.FLOAT64_DIVIDE -> canonicalFloat64("$receiver / (${argument(1)})")
         BuiltinIntrinsic.FLOAT64_NEGATE -> canonicalFloat64("-$receiver")
+        BuiltinIntrinsic.FLOAT64_VALUE_EQUAL -> "(($receiver).toBits() == (${argument(1)}).toBits())"
         BuiltinIntrinsic.FLOAT64_EQUAL -> "($receiver == (${argument(1)}))"
         BuiltinIntrinsic.FLOAT64_LESS -> "($receiver < (${argument(1)}))"
         BuiltinIntrinsic.FLOAT64_LE -> "($receiver <= (${argument(1)}))"

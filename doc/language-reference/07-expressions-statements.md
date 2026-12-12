@@ -42,6 +42,8 @@
 
 普通值表达式中的 `==` 返回 `Bool`。编译器先查找类型匹配的词法 `context` 比较函数 `A -> A -> Bool`，再查找可见的 `operator("==", infix)`。匹配多个词法比较函数时报告歧义。自然数、整数、文本和布尔值比较分别从 `lym.math.nat.compare`、`lym.math.int`、`lym.text` 和 `lym.logic.bool` 导入。`Char` 比较也从 `lym.text` 导入，`UInt16` 比较从 `lym.core` 导入。 [数系](../stdlib/numbers.md)
 
+`lym.core` 为 `Float64` 提供的 `==` 判定核心等式。NaN 与自身相等，正零与负零不相等。需要 IEEE 754 数值比较时，用 `float64NumericEqual(a, b)`，它对任何包含 NaN 的输入都返回 `false`，对正负零返回 `true`。 [浮点比较与等式证据](../stdlib/numbers.md#binary64-值与比较)
+
 `!=` 对值相等结果取布尔否定。布尔 `&&`、`||` 按短路分支检查，右侧可使用左侧分支提供的等式证据；`!` 计算布尔否定。例如 `0 < xs.size && xs[0] == xs[0]` 的右侧索引须由实际左侧条件取得边界证明。
 
 在 `#requires`、`#ensures`、`check`、不变式、定理命题及期望 `Prop` 的位置，`==` 表示核心命题等式。逻辑连接词可以组合命题，布尔条件按 `condition == true` 解释。在要求可执行的前提和对应局部证据中，纯布尔操作数可直接用 `&&`、`||` 和 `!` 组成一个布尔条件。函数类型和依赖 `Pi` 的定义域、值域也属于类型或命题位置。Lambda 先按调用者提供的函数类型检查，再从已完成的核心项推断结果。
