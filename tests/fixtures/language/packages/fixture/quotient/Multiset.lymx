@@ -14,19 +14,19 @@ public inductive class ListSwap<A: Type u, left: List<A>, right: List<A>>: Prop 
         ListSwap<A, List.cons.{u}<A>(a, xs), List.cons.{u}<A>(a, ys)>
 }
 
-public fun <A: Type u> swaps(xs: List<A>, ys: List<A>): Prop #transparent = ListSwap<A, xs, ys>
+public fun swaps<A: Type u>(xs: List<A>, ys: List<A>): Prop #transparent = ListSwap<A, xs, ys>
 
 public type Multiset(A: Type u) = Quot<List<A>, swaps.{u}<A>>
 
-public fun <A: Type u> ofList(xs: List<A>): Multiset<A> #transparent =
+public fun ofList<A: Type u>(xs: List<A>): Multiset<A> #transparent =
     quotMk<List<A>, swaps.{u}<A>>(xs)
 
-public fun <A: Type u> length(xs: List<A>): Nat #transparent = when (xs) {
+public fun length<A: Type u>(xs: List<A>): Nat #transparent = when (xs) {
     case List.nil => Nat.Zero
     case List.cons(head, rest) => Nat.Succ(length(rest))
 }
 
-public fun <A: Type u> append(xs: List<A>, ys: List<A>): List<A> #transparent = when (xs) {
+public fun append<A: Type u>(xs: List<A>, ys: List<A>): List<A> #transparent = when (xs) {
     case List.nil => ys
     case List.cons(head, rest) => List.cons.{u}<A>(head, append(rest, ys))
 }
@@ -58,7 +58,7 @@ private theorem appendRightStable<A: Type u>(prefix: List<A>, xs: List<A>, ys: L
     }
 }
 
-public fun <A: Type u> card(m: Multiset<A>): Nat #transparent =
+public fun card<A: Type u>(m: Multiset<A>): Nat #transparent =
     quotLift<List<A>, swaps.{u}<A>, Nat>(length.{u}<A>, sizeStable.{u}<A>, m)
 
 private theorem leftCompatible<A: Type u>(xs: List<A>, ys: List<A>, step: swaps(xs, ys), suffix: List<A>):
@@ -71,7 +71,7 @@ private theorem rightCompatible<A: Type u>(prefix: List<A>, xs: List<A>, ys: Lis
     @exact(quotSound<List<A>, swaps.{u}<A>>(append(prefix, xs), append(prefix, ys), appendRightStable(prefix, xs, ys, step)))
 }
 
-public operator("+", infixl) fun <A: Type u> multisetAdd(s: Multiset<A>, t: Multiset<A>): Multiset<A> #transparent =
+public operator("+", infixl) fun multisetAdd<A: Type u>(s: Multiset<A>, t: Multiset<A>): Multiset<A> #transparent =
     quotLift2<List<A>, List<A>, Multiset<A>, swaps.{u}<A>, swaps.{u}<A>>(
         { (xs: List<A>, ys: List<A>) -> ofList(append(xs, ys)) },
         leftCompatible.{u}<A>, rightCompatible.{u}<A>, s, t

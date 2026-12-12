@@ -19,7 +19,7 @@ universe u
 
 各类顶层声明的用途见[第 5 章](05-declarations.md)。下文说明声明在类型检查和证明中的用法。
 
-顶层 `val` 与局部绑定共用推断和检查规则。省略类型时从值推断；提供类型时该类型参与泛型、构造器和字面量检查。未解决的类型参数或错误内容必须拒绝。
+普通顶层 `val` 与局部绑定共用推断和检查规则。省略类型时从值推断。提供类型时，该类型参与泛型、构造器和字面量检查。[扩展属性](05-declarations.md#扩展属性)须显式声明结果类型。
 
 ```lym
 val enabled = true
@@ -66,7 +66,7 @@ Sort u
 ```lym
 import lym.logic.*
 
-type HasReflexiveWitness(A: Type) = Exists<A, { x: A -> x == x }>
+type HasReflexiveWitness<A> = Exists<A, { x: A -> x == x }>
 ```
 
 构造器和析构器根据预期类型补齐参数，失败时要求显式实参或标注，不用全局搜索猜测依赖谓词。

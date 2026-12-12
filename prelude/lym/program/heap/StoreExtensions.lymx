@@ -22,7 +22,7 @@ public theorem storeExtensionSize<D: Type u, start: List<D>, end: List<D>>(exten
     }
 }
 
-private fun <D: Type u, middle: List<D>, end: List<D>> appendStoreExtensionFrom(start: List<D>,
+private fun appendStoreExtensionFrom<D: Type u, middle: List<D>, end: List<D>>(start: List<D>,
     first: StoreExtension<D, start, middle>, second: StoreExtension<D, middle, end>
 ): StoreExtension<D, start, end> #transparent = when (second) {
     case StoreExtension.same(_) => first
@@ -30,21 +30,21 @@ private fun <D: Type u, middle: List<D>, end: List<D>> appendStoreExtensionFrom(
         StoreExtension.add<D>(start, prior, appendStoreExtensionFrom(start, first, growth), entry)
 }
 
-public fun <D: Type u, start: List<D>, middle: List<D>, end: List<D>> appendStoreExtension(
+public fun appendStoreExtension<D: Type u, start: List<D>, middle: List<D>, end: List<D>>(
     first: StoreExtension<D, start, middle>, second: StoreExtension<D, middle, end>
 ): StoreExtension<D, start, end> #transparent = when (first) {
     case StoreExtension.same(_) => second
     case StoreExtension.add(origin, _, _, _) => appendStoreExtensionFrom(origin, first, second)
 }
 
-public fun <D: Type u, start: List<D>, end: List<D>> extendStoreLocation(
+public fun extendStoreLocation<D: Type u, start: List<D>, end: List<D>>(
     number: Nat, entry: D, location: Location<D, start, number, entry>, growth: StoreExtension<D, start, end>
 ): Location<D, end, number, entry> #transparent = when (growth) {
     case StoreExtension.same(_) => location
     case StoreExtension.add(_, _, prior, added) => extendLocation(extendStoreLocation(number, entry, location, prior), added)
 }
 
-public fun <D: Type u, scope: Nat, anchor: List<D>, world: List<D>>
-    extendStoreReferenceLocation(entry: D, ref: StoreReference.{u, v}<D, scope, entry>,
+public fun extendStoreReferenceLocation<D: Type u, scope: Nat, anchor: List<D>, world: List<D>>(
+    entry: D, ref: StoreReference.{u, v}<D, scope, entry>,
         at: storeReferenceLocation(anchor, ref), growth: StoreExtension<D, anchor, world>):
     storeReferenceLocation(world, ref) #transparent = extendStoreLocation(allocationNumber(ref), entry, at, growth)

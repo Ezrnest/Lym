@@ -24,7 +24,7 @@ private type High = Heap.{1}<Unit>
 private fun dataCell(): LowRef<Nat> #transparent = Ref.{0,0}<Unit,Nat>(0)
 
 // Rebuild just the operation's address, preserving the type of the public handle.
-private fun <T: Type> ambientCell(r: LowRef<T>): Ref.{0,1}<Unit,T> #transparent = referenceFor.{0,1}<Unit,T>(r)
+private fun ambientCell<T: Type>(r: LowRef<T>): Ref.{0,1}<Unit,T> #transparent = referenceFor.{0,1}<Unit,T>(r)
 private fun ambientCall(f: Callback): Fn.{0,1,1}<Unit,Nat,Answer> #transparent = callbackFor.{0,0,1}<Unit,Nat,Answer>(f)
 
 private fun captured(): Captured #transparent = captureSample(dataCell(),4)
@@ -52,7 +52,7 @@ private theorem lowBinding():
     @exact(registerFn(lowTable(),lowRow()))
 }
 
-private fun <T: Type 1> readCaptured(r: LowRef<Nat>, next: Nat -> Action<T>): Action<T> #transparent =
+private fun readCaptured<T: Type 1>(r: LowRef<Nat>, next: Nat -> Action<T>): Action<T> #transparent =
     Program.perform.{1}<Unit,Unit,Nat,T>(HeapOp.read.{1}<Unit,Nat>(ambientCell(r)),next)
 
 private fun worker(key: Unit, env: Captured, n: Nat): Action<Sample.{0}<Nat,env.count,n>> #transparent =

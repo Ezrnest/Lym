@@ -7,7 +7,7 @@ import lym.math.nat.order.natLeBool
 
 private inductive class Buffer(ghost size: Size, values: MutableArray<Nat,size>): Type
 
-private fun <n: Size> exchange(values: MutableArray<Nat,n>, source: Index<n>, value: Nat, target: Size): Unit #nothrow {
+private fun exchange<n: Size>(values: MutableArray<Nat,n>, source: Index<n>, value: Nat, target: Size): Unit #nothrow {
     if (sizeEqual(source.value,target)) { return unit }
     return when (mutableArrayBoundsDecision(values,target)) {
         case Decidable.isTrue(valid) => {
@@ -57,7 +57,7 @@ private fun sort(buffer: Buffer, low: Size, high: Size): Unit #nothrow {
 }
 
 // Sort a half-open window in place. A window outside the array is left unchanged.
-public fun <n: Size> sortWindow(values: MutableArray<Nat,n>, low: Size, high: Size): Unit #nothrow {
+public fun sortWindow<n: Size>(values: MutableArray<Nat,n>, low: Size, high: Size): Unit #nothrow {
     if (sizeLessEqual(high,values.size)) {
         sort(Buffer(n,values),low,high)
     }

@@ -60,7 +60,7 @@ public inductive class RankedGroup<S: Type,E: Type,St: Type w,I: Type u,R: Type 
     post: (i: I) -> (x: sig(i).Arg) -> St -> Exit.{h}<E,sig(i).Ret(x)> -> St -> Prop
 ): Type max(h + 1,max(w,max(u,v)))
 
-public fun <S: Type,E: Type,St: Type w,I: Type u> naturalRankedGroup(g: MeasuredGroup.{h,w,u}<S,E,St,I>):
+public fun naturalRankedGroup<S: Type,E: Type,St: Type w,I: Type u>(g: MeasuredGroup.{h,w,u}<S,E,St,I>):
     RankedGroup.{h,w,u,0}<S,E,St,I,Nat> #transparent =
     RankedGroup.{h,w,u,0}<S,E,St,I,Nat>(g.sig,g.handle,g.measure,g.ready,g.post)
 

@@ -6,7 +6,7 @@ import lym.program.computation.*
 
 universe h,z
 
-public ghost fun <E: Type,T: Type h,St: Type z> exactExitAndState(wantedOut: Exit<E,T>,wantedAfter: St,
+public ghost fun exactExitAndState<E: Type,T: Type h,St: Type z>(wantedOut: Exit<E,T>,wantedAfter: St,
     out: Exit<E,T>,after: St): Prop #transparent = And<out == wantedOut,after == wantedAfter>
 
 public theorem exactCompletionRun<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,T: Type h>(

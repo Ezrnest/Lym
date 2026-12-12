@@ -21,7 +21,7 @@ import lym.logic.Exists
 
 universe h, w
 
-public ghost fun <E: Type,A: Type h,St: Type w> exitCondition(
+public ghost fun exitCondition<E: Type,A: Type h,St: Type w>(
     normal: A -> St -> Prop,failed: E -> St -> Prop,ex: Exit<E,A>,state: St): Prop #transparent = when (ex) {
     case Exit.ok(value) => normal(value,state)
     case Exit.failed(error) => failed(error,state)

@@ -84,8 +84,8 @@ public theorem matchingFieldWriteAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat
 }
 
 // A field on this receiver is usable only with the actual registration and descriptor equality.
-public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
-    descriptor: ObjectDescription.{h,h},T: Type h,key: ObjectFieldKey> fieldOnRecursionReceiver(
+public ghost fun fieldOnRecursionReceiver<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,
+    descriptor: ObjectDescription.{h,h},T: Type h,key: ObjectFieldKey>(
     member: RegisteredObjectField<descriptor,nominalFieldView<T>(key)>,
     at: FieldRecursionContext<P,Q,r,w,k>,layout: at.writer.actual == descriptor):
     NominalFieldAt<Unit,at.heap,r,nominalFieldView<T>(key),key> #transparent by proof {

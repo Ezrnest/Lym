@@ -544,7 +544,7 @@ class ThinLibraryInterfaceTest {
             package api
             import lym.core.*
             public inductive class Stored<n: Nat>(value: Nat, same: value == n): Type
-            public fun <n: Nat> preserve(input: Stored<n>, unrelated: Nat, early: Bool): Stored<n> #nothrow
+            public fun preserve<n: Nat>(input: Stored<n>, unrelated: Nat, early: Bool): Stored<n> #nothrow
                 #ensures {result.value == n} by proof { @exact(result.same) } {
                 if (early) { return input }
                 return input
@@ -586,7 +586,7 @@ class ThinLibraryInterfaceTest {
             package api
             import lym.core.*
             public class Box<A: Type>(var value: A)
-            public fun <A: Type> keep(box: Box<A>, value: A): A #nothrow
+            public fun keep<A: Type>(box: Box<A>, value: A): A #nothrow
                 #reads {box} #modifies {box} #ensures {box.value == result} {
                 box.value = value
                 return box.value
@@ -604,7 +604,7 @@ class ThinLibraryInterfaceTest {
             package use
             import lym.core.*
             import api.*
-            public fun <A: Type> relay(left: Box<A>, right: Box<A>, value: A): A #nothrow
+            public fun relay<A: Type>(left: Box<A>, right: Box<A>, value: A): A #nothrow
                 #reads {left,right} #modifies {left,right} #ensures {left.value == result} = keep(left, value)
         """.trimIndent()
         CompilationSession(listOf(input)).use { compiler ->
@@ -622,7 +622,7 @@ class ThinLibraryInterfaceTest {
                 package use
                 import lym.core.*
                 import api.*
-                public fun <A: Type> relay(outer: Box<Box<A>>, value: A): A #nothrow
+                public fun relay<A: Type>(outer: Box<Box<A>>, value: A): A #nothrow
                     #reads {outer} #modifies {outer} = keep(outer.value, value)
             """.trimIndent())
             val escaped = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
@@ -1278,7 +1278,7 @@ class ThinLibraryInterfaceTest {
         source.writeText("""
             package api
             public class Cell(var value: Nat)
-            public fun <A: Type> keep(cell: Cell, value: A, mirror: A): A #nothrow
+            public fun keep<A: Type>(cell: Cell, value: A, mirror: A): A #nothrow
                 #requires static (same: value == mirror)
                 #reads {cell.value} #modifies {} #ensures {cell.value == old(cell.value)} {
                 val before = cell.value
@@ -1436,7 +1436,7 @@ class ThinLibraryInterfaceTest {
         provider.parent.createDirectories()
         provider.writeText("""
             package api
-            public fun <A: Type> identity(marker: Nat, x: A): A #total #ensures { result == x } = x
+            public fun identity<A: Type>(marker: Nat, x: A): A #total #ensures { result == x } = x
         """.trimIndent())
         val clientRoot = root.resolve("consumer")
         val client = clientRoot.resolve("use/Main.lym")
@@ -1662,7 +1662,7 @@ class ThinLibraryInterfaceTest {
         client.writeText("""
             package use
             import api.Holder
-            public fun <n: Size, m: Size, k: Size> length(other: Holder<k,m>, actual: Holder<n,m>): Size #total #transparent = n
+            public fun length<n: Size, m: Size, k: Size>(other: Holder<k,m>, actual: Holder<n,m>): Size #total #transparent = n
         """.trimIndent())
         CompilationSession(listOf(LogicLibraryInput(archive, digest))).use { compiler ->
             val checked = compiler.check(listOf(client), listOf(root))
@@ -1773,7 +1773,7 @@ class ThinLibraryInterfaceTest {
                 return withContext(counter) { current() }
             }
             public fun inspectAgain(counter: Counter): Nat #nothrow = current(counter)
-            internal fun Counter.echo(value: Nat): Nat #total = Nat.Succ(value)
+            internal fun echo(this: Counter, value: Nat): Nat #total = Nat.Succ(value)
             public fun ordinary(counter: Counter, value: Nat): Nat #total = counter.echo(value)
         """.trimIndent())
 

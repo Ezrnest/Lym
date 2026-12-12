@@ -13,31 +13,31 @@ public inductive class RegisteredName<S: Type,E: Type,A: Type h,B: A -> Type h,c
     private case installed(f: Fn.{0,h,h}<S,A,B>): RegisteredName.{h}<S,E,A,B,code>
 }
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
-    namedHandle(name: RegisteredName.{h}<S,E,A,B,code>): Fn.{0,h,h}<S,A,B> #transparent =
+public fun namedHandle<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>(
+    name: RegisteredName.{h}<S,E,A,B,code>): Fn.{0,h,h}<S,A,B> #transparent =
     when (name) { case RegisteredName.installed(f) => f }
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
-    callRegistered(name: RegisteredName.{h}<S,E,A,B,code>,arg: A): Computation.{h}<S,E,B(arg)> #transparent =
+public fun callRegistered<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>(
+    name: RegisteredName.{h}<S,E,A,B,code>,arg: A): Computation.{h}<S,E,B(arg)> #transparent =
     Computation.invoke.{h}<S,E,A,B>(namedHandle<S,E,A,B,code>(name),arg)
 
 // Bridge the authored packet to the existing named call without replacing its installed handle.
-public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>>
-    registeredCallbackWorker(unpack: P -> A,name: RegisteredName.{h}<S,E,A,B,target>,packet: P):
+public ghost fun registeredCallbackWorker<S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>>(
+    unpack: P -> A,name: RegisteredName.{h}<S,E,A,B,target>,packet: P):
     Computation.{h}<S,E,B(unpack(packet))> #transparent =
     callRegistered.{h}<S,E,A,B,target>(name,unpack(packet))
 
-public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>>
-    registeredCallbackCode(owner: String,ordinal: Nat,unpack: P -> A): PublishedCode.{h}<S,E> #transparent = {
+public ghost fun registeredCallbackCode<S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>>(
+    owner: String,ordinal: Nat,unpack: P -> A): PublishedCode.{h}<S,E> #transparent = {
     val Capture = RegisteredName.{h}<S,E,A,B,target>
     val signature = { _: Capture -> Signature.{h}(P,{ packet: P -> B(unpack(packet)) }) }
     PublishedCode.{h}<S,E>(owner,ordinal,CodeSpec.{h}(Capture,signature),
         { name: Capture,packet: P -> registeredCallbackWorker.{h}<S,E,A,B,P,target>(unpack,name,packet) })
 }
 
-public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>,
-    K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>>
-    registeredCallbackFactory(owner: String,ordinal: Nat,unpack: P -> A,slot: Nat,
+public ghost fun registeredCallbackFactory<S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>,
+    K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>>(
+    owner: String,ordinal: Nat,unpack: P -> A,slot: Nat,
         binding: CodeBinding.{h}<S,E,K,image,sites,registeredCallbackCode.{h}<S,E,A,B,P,target>(owner,ordinal,unpack),slot>):
     BoundFactory.{h}<S,E,RegisteredName.{h}<S,E,A,B,target>,
         { _: RegisteredName.{h}<S,E,A,B,target> -> Signature.{h}(P,{ packet: P -> B(unpack(packet)) }) },owner,ordinal> #transparent = {
@@ -48,9 +48,9 @@ public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: Pub
 }
 
 // The ghost view has the authored public carrier. The selected worker's normal law is checked at invocation.
-public ghost fun <S: Type,E: Type,F: Type,A: Type max(max(u,v),h),B: A -> Type v,P: Type u,
-    target: PublishedCode.{max(max(u,v),h)}<S,E>,owner: String,ordinal: Nat>
-    bindRegisteredCallback(unpack: P -> A,
+public ghost fun bindRegisteredCallback<S: Type,E: Type,F: Type,A: Type max(max(u,v),h),B: A -> Type v,P: Type u,
+    target: PublishedCode.{max(max(u,v),h)}<S,E>,owner: String,ordinal: Nat>(
+    unpack: P -> A,
         factory: BoundFactory.{max(max(u,v),h)}<S,E,RegisteredName.{max(max(u,v),h)}<S,E,A,B,target>,
             { _: RegisteredName.{max(max(u,v),h)}<S,E,A,B,target> ->
                 Signature.{max(max(u,v),h)}(P,{ packet: P -> B(unpack(packet)) }) },owner,ordinal>,
@@ -59,14 +59,14 @@ public ghost fun <S: Type,E: Type,F: Type,A: Type max(max(u,v),h),B: A -> Type v
     bindNativeClosureFactory.{h,u,v}<S,E,F,RegisteredName.{max(max(u,v),h)}<S,E,A,B,target>,
         P,{ packet: P -> B(unpack(packet)) },owner,ordinal>(factory,name)
 
-public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>
-    registeredMemberName(ready: RegisteredMember.{h}<S,E,Env,group,member>):
+public fun registeredMemberName<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>(
+    ready: RegisteredMember.{h}<S,E,Env,group,member>):
     RegisteredName.{h}<S,E,member.A,member.B,memberCode.{h}<S,E,Env>(member)> #transparent =
     RegisteredName.installed.{h}<S,E,member.A,member.B,memberCode.{h}<S,E,Env>(member)>(
         memberHandle.{h}<S,E,Env,group,member>(ready))
 
-public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    code: PublishedCode.{h}<S,E>,R: Type h> installLinkedName(slot: Nat,
+public fun installLinkedName<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>,R: Type h>(slot: Nat,
     bound: CodeBinding.{h}<S,E,K,image,sites,code,slot>,env: code.shape.Env,
     next: RegisteredName.{h}<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation.{h}<S,E,R>):
     Computation.{h}<S,E,R> #transparent =
@@ -75,8 +75,8 @@ public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Na
         { actual: Fn.{0,h,h}<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret> ->
             next(RegisteredName.installed.{h}<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(actual)) })
 
-public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    A: Type h,B: A -> Type h,R: Type h> installNamed(owner: String,ordinal: Nat,
+public fun installNamed<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    A: Type h,B: A -> Type h,R: Type h>(owner: String,ordinal: Nat,
     body: Fn.{0,h,h}<S,A,B> -> (a: A) -> Computation.{h}<S,E,B(a)>,slot: Nat,
     bound: CodeBinding.{h}<S,E,K,image,sites,recursiveCode.{h}<S,E,A,B>(owner,ordinal,body),slot>,fresh: Nat,
     next: RegisteredName.{h}<S,E,A,B,recursiveCode.{h}<S,E,A,B>(owner,ordinal,body)> -> Computation.{h}<S,E,R>):

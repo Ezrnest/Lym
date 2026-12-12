@@ -10,14 +10,14 @@ import lym.program.identity.Ref
 import lym.program.semantics.*
 import lym.program.semantics.callable.*
 
-public fun <E: Type> handle(out: ExceptionCallbackResult<Nat,E,Nat.Succ(Nat.Zero)>,caught: Nat): Nat #transparent =
+public fun handle<E: Type>(out: ExceptionCallbackResult<Nat,E,Nat.Succ(Nat.Zero)>,caught: Nat): Nat #transparent =
     when (exceptionCallbackOutcome(out)) {
         case Result.ok(value) => value
         case Result.err(error) => caught
     }
 
 // The thrown payload is exactly the argument. Its identity changes with i.
-public fun <E: Type> bump(input: Nat,argument: E): ExceptionCallbackResult<Nat,E,Nat.Succ(Nat.Zero)> #transparent =
+public fun bump<E: Type>(input: Nat,argument: E): ExceptionCallbackResult<Nat,E,Nat.Succ(Nat.Zero)> #transparent =
     when (input) {
         case Nat.Zero => ExceptionCallbackResult.pack<Nat,E,Nat.Succ(Nat.Zero)>(Result.err<Nat,E>(argument))
         case Nat.Succ(_) => ExceptionCallbackResult.pack<Nat,E,Nat.Succ(Nat.Zero)>(Result.ok<Nat,E>(Nat.Succ(input)))

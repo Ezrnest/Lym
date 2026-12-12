@@ -17,6 +17,6 @@ public class EffectTraversalView<R: Type r, A: Type u, spec: TraversalSpec.{u, v
     val positions: TraversalPositions.{u, v, w}<A, spec, C, successor>
 )
 
-public fun <R: Type r, A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, successor: C -> C -> Prop>
-    EffectTraversalView.{r, u, v, w}<R, A, spec, C, successor>.traversal():
+public fun traversal<R: Type r, A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, successor: C -> C -> Prop>(
+    this: EffectTraversalView.{r, u, v, w}<R, A, spec, C, successor>):
     EffectTraversalView.{r, u, v, w}<R, A, spec, C, successor> #transparent = this

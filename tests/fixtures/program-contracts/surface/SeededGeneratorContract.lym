@@ -8,7 +8,7 @@ import dependentgenerator.vecReplicate
 
 class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow, var spare: Nat)
 
-fun <A: Type> following(g: Generator<A>): (fun(n: Nat): Vec<A, n> #nothrow) #nothrow =
+fun following<A: Type>(g: Generator<A>): (fun(n: Nat): Vec<A, n> #nothrow) #nothrow =
     { n: Nat -> {
         g.calls = Succ(g.calls)
         when (n) {
@@ -21,7 +21,7 @@ fun <A: Type> following(g: Generator<A>): (fun(n: Nat): Vec<A, n> #nothrow) #not
         }
     } }
 
-public fun <A: Type> generate(seed: A, n: Nat, initial: Nat, spare: Nat): Pair<Vec<A, n>, Pair<Nat, Nat>> #terminating #nothrow
+public fun generate<A: Type>(seed: A, n: Nat, initial: Nat, spare: Nat): Pair<Vec<A, n>, Pair<Nat, Nat>> #terminating #nothrow
     #ensures { result.first == vecReplicate(n, seed) } by proof { @assumption() }
     #ensures { result.second.first == Succ(plus(initial, n)) } by proof { @assumption() }
     #ensures { result.second.second == spare } by proof { @assumption() } {

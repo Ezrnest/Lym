@@ -29,7 +29,7 @@ import lym.program.heap.storeWrite
 universe h
 
 // A prefix may change the heap's world. Its witness still names the original receiver and field.
-public ghost fun <S: Type,W: Type h,Q: Type h> partHolds(
+public ghost fun partHolds<S: Type,W: Type h,Q: Type h>(
     r: Ref<S,W>,reader: Projection<W,Q>,saved: Q,heap: Heap.{h}<S>): Prop #transparent =
     Exists<RefAt<S,W,heap.world,r>,{ pos: RefAt<S,W,heap.world,r> -> readPart<S,W,Q,heap,r>(reader,pos) == saved }>
 

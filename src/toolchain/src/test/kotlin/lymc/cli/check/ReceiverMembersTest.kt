@@ -30,15 +30,15 @@ class ReceiverMembersTest {
         universe u
         public inductive class Box<A: Type u>(value: A): Type u
         public fun make(): Box<Bool> #transparent = Box<Bool>(true)
-        public fun <A: Type u> Box<A>.pick(flag: Bool): A #transparent = this.value
-        public fun <A: Type u> Box<A>.pick(number: Nat): Bool #transparent = false
-        public fun <A: Type u> Box<A>.pick(): A #transparent = this.value
-        public fun Size.pick(flag: Bool): Bool #transparent = false
-        public fun <A: Type u> Box<A>.ambiguous(number: Nat): Bool = false
-        public fun <A: Type u> Box<A>.ambiguous(number: Size): Bool = true
-        public val <A: Type u> Box<A>.value: Bool #transparent = false
-        public val <A: Type u> Box<A>.view: A #transparent = this.value
-        internal fun <A: Type u> Box<A>.hidden(): A = this.value
+        public fun pick<A: Type u>(this: Box<A>, flag: Bool): A #transparent = this.value
+        public fun pick<A: Type u>(this: Box<A>, number: Nat): Bool #transparent = false
+        public fun pick<A: Type u>(this: Box<A>): A #transparent = this.value
+        public fun pick(this: Size, flag: Bool): Bool #transparent = false
+        public fun ambiguous<A: Type u>(this: Box<A>, number: Nat): Bool = false
+        public fun ambiguous<A: Type u>(this: Box<A>, number: Size): Bool = true
+        public val value<A: Type u>(this: Box<A>): Bool #transparent = false
+        public val view<A: Type u>(this: Box<A>): A #transparent = this.value
+        internal fun hidden<A: Type u>(this: Box<A>): A = this.value
     """)
 
     private fun CompilationSession.check(path: Path) = check(listOf(path), listOf(root))

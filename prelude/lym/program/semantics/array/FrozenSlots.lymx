@@ -12,7 +12,7 @@ import lym.program.computation.PlaceAddress
 universe u
 
 // A mutable receiver selection grants an address only through a field position in the entry heap.
-public ghost fun <S: Type,W: Sort u> includeSelectedGrant(at: W -> PlaceAddress<S> -> Prop,
+public ghost fun includeSelectedGrant<S: Type,W: Sort u>(at: W -> PlaceAddress<S> -> Prop,
     rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>): Prop #transparent =
     Or<Exists<W,{ w: W -> at(w,requested) }>,rest(requested)>
 
@@ -31,7 +31,7 @@ public inductive class InsideFrozenSlots<S: Type,parent: PlaceAddress<S>,lo: Nat
     case at(i: Nat,lower: natLe(lo,i),upper: natLe(Nat.Succ(i),hi)): InsideFrozenSlots<S,parent,lo,hi,PlaceAddress.slot<S>(parent,i)>
 }
 
-public ghost fun <S: Type> includeFrozenSlots(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
+public ghost fun includeFrozenSlots<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
     address: PlaceAddress<S>): Prop #transparent = Or<InsideFrozenSlots<S,parent,lo,hi,address>,rest(address)>
 
 public theorem frozenSlotsHere<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,

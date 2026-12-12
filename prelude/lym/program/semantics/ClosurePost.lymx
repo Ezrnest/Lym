@@ -12,8 +12,8 @@ public inductive class SpecifiedClosure<A: Type h,B: A -> Type h,E: Type,P: (x: 
     private case checked(raw: ClosureHandle<A,B,E>): SpecifiedClosure<A,B,E,P>
 }
 
-public fun <A: Type h,B: A -> Type h,E: Type,P: (x: A) -> B(x) -> Prop>
-    forgetClosure(f: SpecifiedClosure<A,B,E,P>): ClosureHandle<A,B,E> #transparent = when (f) {
+public fun forgetClosure<A: Type h,B: A -> Type h,E: Type,P: (x: A) -> B(x) -> Prop>(
+    f: SpecifiedClosure<A,B,E,P>): ClosureHandle<A,B,E> #transparent = when (f) {
     case SpecifiedClosure.checked(raw) => raw
 }
 
@@ -94,8 +94,8 @@ public theorem selectedValuePost<E: Type,code: PublishedCode.{h}<Unit,E>,env: co
 }
 
 // Package the actual creation after checking that it matches the linked proof.
-private fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
-    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveSpecifiedClosure(
+private fun receiveSpecifiedClosure<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
     slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,
     law: LinkedValueLaw<E,code,env,transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },
@@ -147,8 +147,8 @@ public theorem normalReturnCheck<E: Type,T: Type h,call: Computation<Unit,E,T>,P
 }
 
 // A logical name for the very program emitted at an ordinary factory site.
-public ghost fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
-    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> specifiedFactory(
+public ghost fun specifiedFactory<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
     slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,
     law: LinkedValueLaw<E,code,env,transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },

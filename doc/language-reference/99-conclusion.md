@@ -11,7 +11,7 @@
 | 写法 | 查阅 |
 | --- | --- |
 | `_` | [类型实参占位](06-types-and-propositions.md#61-sort) · [忽略字段](13-formal-declarations.md#1361-嵌套构造子模式) · [兜底分支](13-formal-declarations.md#1362-覆盖与分支次序) |
-| `.{u}`、`<A, n>` | [宇宙层级与实参](06-types-and-propositions.md#61-sort) · [类型索引的擦除](18-erasure-semantics.md#类型索引的默认擦除) |
+| `.{u}`、`<A, n>` | [泛型参数](05-declarations.md#泛型与接收者) · [宇宙层级与实参](06-types-and-propositions.md#61-sort) · [类型索引的擦除](18-erasure-semantics.md#类型索引的默认擦除) |
 | `->` | [函数类型与依赖函数](06-types-and-propositions.md#64-函数类型) · [蕴含和全称量词](06-types-and-propositions.md#67-逻辑连接词) · [匿名函数](07-expressions-statements.md#75-lambda) |
 | `==`、`!=`、`!`、`∧`、`∨`、`↔` | [优先级与结合性](07-expressions-statements.md#运算符优先级与结合性) · [布尔比较](07-expressions-statements.md#日常比较与布尔值) · [命题等式](06-types-and-propositions.md#66-等式类型) |
 | `[]`、`..<` | [字面量](07-expressions-statements.md#71-字面量) · [下标调用](07-expressions-statements.md#76-调用) · [数组读写区间](08-effects-purity-termination.md#88-数组的槽位模型) |
@@ -23,8 +23,10 @@
 | 写法 | 查阅 |
 | --- | --- |
 | `package`、`import`、`as`、`public import` | [导入与重导出](04-source-files-packages.md#42-包与导入) · [可见性](04-source-files-packages.md#43-可见性) |
-| `val`、`var`、`type` | [顶层定义和扩展属性](05-declarations.md#51-类型与值) · [局部绑定](09-state-heap-snapshots.md#局部绑定与显式堆) · [解构](07-expressions-statements.md#局部解构) · [赋值](07-expressions-statements.md#77-赋值) |
+| `type Endo<A>`、`type At<A>(x: A)` | [类型与命题别名](05-declarations.md#51-类型与值) · [声明语法](14-ebnf.md#文件与顶层声明) |
+| `val`、`var` | [顶层定义](05-declarations.md#51-类型与值) · [局部绑定](09-state-heap-snapshots.md#局部绑定与显式堆) · [解构](07-expressions-statements.md#局部解构) · [赋值](07-expressions-statements.md#77-赋值) |
 | `fun`、`operator`、`mutual` | [函数声明](05-declarations.md#52-函数与契约) · [运算符声明](05-declarations.md#运算符声明) · [互递归](08-effects-purity-termination.md#互递归) |
+| `fun f<A>`、`this: T` | [泛型与接收者](05-declarations.md#泛型与接收者) · [扩展属性](05-declarations.md#扩展属性) · [导入扩展](04-source-files-packages.md#导入扩展) · [调用](07-expressions-statements.md#76-调用) |
 | `f(a)(b, c)` | [参数分组](05-declarations.md#参数分组) · [分组求值](07-expressions-statements.md#分组调用) · [回调类型](06-types-and-propositions.md#64-函数类型) |
 | `class`、`inductive class`、`open`、`override` | [归纳数据](05-declarations.md#53-归纳数据) · [对象身份与字段](09-state-heap-snapshots.md#对象字段与引用) · [继承与方法选择](09-state-heap-snapshots.md#普通类的父视图) |
 | `interface`、`object`、`ref interface` | [接口与实例](05-declarations.md#55-接口对象与-context) · [引用协议](09-state-heap-snapshots.md#引用协议与身份) |

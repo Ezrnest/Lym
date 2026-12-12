@@ -10,9 +10,9 @@ import lym.program.semantics.*
 
 universe h,a,b
 
-public ghost fun <S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
-    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>>
-    completedClosureSelection(before: EntryState.{max(max(a,b),h)}<S,E,table>,
+public ghost fun completedClosureSelection<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>>(
+    before: EntryState.{max(max(a,b),h)}<S,E,table>,
         outcome: Exit.{max(max(a,b),h)}<E,ClosureHandle.{a,b}<A,B,F>>,
         after: EntryState.{max(max(a,b),h)}<S,E,table>): Prop #transparent = when (outcome) {
     case Exit.ok(wrapped) => And<LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,after.table,wrapped>,after.heap == before.heap>

@@ -14,8 +14,8 @@ public inductive class AtomicReady<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
     case ready(reply: T, after: St, evidence: m.atomic(T,op,state,reply,after)): AtomicReady<S,K,spec,E,St,m,T,op,state>
 }
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,X: Type h>
-    enabled(m: Machine<S,K,spec,E,St>, p: Program<S,E,X>, state: St): Prop #transparent = when (p) {
+public fun enabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,X: Type h>(
+    m: Machine<S,K,spec,E,St>, p: Program<S,E,X>, state: St): Prop #transparent = when (p) {
         case Program.perform(T,Y,op,next) => AtomicReady<S,K,spec,E,St,m,T,op,state>
         case Program.invoke(T,B,f,arg) => ValidFn<S,K,spec,m.registry(state),T,B,f>
         case _ => True
@@ -81,8 +81,8 @@ private theorem yieldedProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
     }
 }
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>
-    cursorEnabled(m: Machine<S,K,spec,E,St>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+public fun cursorEnabled<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>(
+    m: Machine<S,K,spec,E,St>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
         case Cursor.active(X,p,k,state) => enabled(m,p,state)
         case Cursor.yielded(X,outcome,k,state) => True
     }

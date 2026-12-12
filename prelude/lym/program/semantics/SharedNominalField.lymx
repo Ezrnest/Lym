@@ -106,7 +106,7 @@ public inductive class SharedFieldMember<P: Type u,key: ObjectFieldKey,fields: S
         selected: SharedFieldMember.{u}<P,key,rest>): SharedFieldMember.{u}<P,key,SharedFieldSet.field.{u}(Q,other,rest)>
 }
 
-public ghost fun <S: Type> sharedFieldObservations(receiver: Nat,fields: SharedFieldSet.{u},
+public ghost fun sharedFieldObservations<S: Type>(receiver: Nat,fields: SharedFieldSet.{u},
     low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>): Prop #transparent = when (fields) {
     case SharedFieldSet.empty => True
     case SharedFieldSet.field(P,key,rest) => And<SharedNominalField.{u,v}<S,P,receiver,key,low,high>,

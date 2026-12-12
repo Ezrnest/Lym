@@ -19,7 +19,7 @@ universe h,w
 
 // At a backedge only the proof supplies the next rank. Different ranks may be
 // valid for the same actual locals and heap. No rank is an operand of step.
-public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> rankedIterationPost(
+public ghost fun rankedIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
     ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,bound: Nat,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent = when (outcome) {
     case Exit.failed(error) => post(Exit.failed<E,A>(error),after)

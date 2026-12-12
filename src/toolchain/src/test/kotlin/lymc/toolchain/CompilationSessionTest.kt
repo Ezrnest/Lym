@@ -324,7 +324,7 @@ class CompilationSessionTest {
         val provider = source("api/Box.lymx", """
             package api
             public inductive class Box<A: Type>(item: A): Type
-            public fun <A: Type> readBox(box: Box<A>): A #transparent = box.item
+            public fun readBox<A: Type>(box: Box<A>): A #transparent = box.item
         """)
         val text = """
             package client

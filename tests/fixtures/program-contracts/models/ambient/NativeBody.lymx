@@ -10,7 +10,7 @@ universe u, v, h, w
 public inductive class Sample<A: Type u, n: Nat>(item: A): Type u
 
 // Only this instruction's address is re-instantiated. The reply retains the native A.
-public fun <A: Type u> fetch(r: Ref.{0,u}<Unit,A>, n: Nat):
+public fun fetch<A: Type u>(r: Ref.{0,u}<Unit,A>, n: Nat):
     Program.{max(u,h)}<Unit,Unit,Sample.{u}<A,n>> #transparent =
     Program.perform.{max(u,h)}<Unit,Unit,A,Sample.{u}<A,n>>(
         HeapOp.read.{max(u,h)}<Unit,A>(referenceFor.{u,h}<Unit,A>(r)),

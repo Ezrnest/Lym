@@ -18,10 +18,10 @@ universe h,w
 public inductive class IndexedPlace<S: Type,A: Type h>(Whole: Type h,Backing: Type h,width: Size,
     receiver: Ref<S,Whole>,backing: Projection<Whole,Backing>,ghost operations: ObjectArrayBody<Backing,A,width>,index: Index<width>): Type (h + 1)
 
-public ghost fun <S: Type,A: Type h> indexedPart(p: IndexedPlace<S,A>,i: Index<p.width>): Projection<p.Whole,A> #transparent =
+public ghost fun indexedPart<S: Type,A: Type h>(p: IndexedPlace<S,A>,i: Index<p.width>): Projection<p.Whole,A> #transparent =
     Projection.indexed<p.Whole,p.Backing,A,p.width>(p.backing,p.operations,i)
 
-public ghost fun <S: Type,A: Type h> indexedAddress(p: IndexedPlace<S,A>): PlaceAddress<S> #transparent =
+public ghost fun indexedAddress<S: Type,A: Type h>(p: IndexedPlace<S,A>): PlaceAddress<S> #transparent =
     placeAddress<S,p.Whole,A>(p.receiver.id,indexedPart(p,p.index))
 
 // This equation is issued under the actual publication's capture and argument telescope.
@@ -55,7 +55,7 @@ public type IndexedSlotFrame(S: Type,A: Type h,p: IndexedPlace<S,A>,value: A,b: 
         readPart<S,p.Whole,A,b,p.receiver>(indexedPart(p,j),pos)
 
 // The exact normal exit and final state identify which heap the sibling equation describes.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h> indexedReadBackExit(
+public ghost fun indexedReadBackExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h>(
     p: IndexedPlace<S,A>,value: A,table: Registry<S,K,spec>,b: Heap.{h}<S>,pos: RefAt<S,p.Whole,b.world,p.receiver>,
     ex: Exit<E,A>,end: LiveState<S,K,spec>): Prop #transparent = {
     val after = putPart<S,p.Whole,A,b,p.receiver>(indexedPart(p,p.index),pos,value)

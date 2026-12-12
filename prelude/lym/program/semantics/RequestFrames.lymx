@@ -32,14 +32,14 @@ universe h,w
 
 public type RequestPolicy(S: Type,St: Type w) = (T: Type h) -> HeapOp<S,T> -> St -> Prop
 
-private fun <S: Type,E: Type,St: Type w,A: Type h> permitsProgram(
+private fun permitsProgram<S: Type,E: Type,St: Type w,A: Type h>(
     policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,state: St): Prop #transparent = when (p) {
         case Program.perform(T,X,op,next) => policy(T,op,state)
         case _ => True
     }
 
 // The current request is visible before any reply or transition has been supplied.
-public fun <S: Type,E: Type,St: Type w,A: Type h> requestPermitted(
+public fun requestPermitted<S: Type,E: Type,St: Type w,A: Type h>(
     policy: RequestPolicy.{h,w}<S,St>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
         case Cursor.active(X,p,stack,state) => permitsProgram(policy,p,state)
         case Cursor.yielded(X,outcome,stack,state) => True
@@ -49,10 +49,10 @@ public type RequestSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,first: Cursor<S,E,St,A>) =
     (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,at> -> requestPermitted(policy,at)
 
-public ghost fun <S: Type,St: Type w> requestPolicyFor(allowed: (T: Type h) -> HeapOp<S,T> -> Prop):
+public ghost fun requestPolicyFor<S: Type,St: Type w>(allowed: (T: Type h) -> HeapOp<S,T> -> Prop):
     RequestPolicy.{h,w}<S,St> #transparent = { T: Type h,op: HeapOp<S,T>,_: St -> allowed(T,op) }
 
-public ghost fun <S: Type,St: Type w> nameInstallationPolicy(): RequestPolicy.{h,w}<S,St> #transparent =
+public ghost fun nameInstallationPolicy<S: Type,St: Type w>(): RequestPolicy.{h,w}<S,St> #transparent =
     { T: Type h,op: HeapOp<S,T>,_: St -> when (op) {
         case HeapOp.create(_,_,_,_,_) => True
         case _ => False
@@ -107,7 +107,7 @@ public theorem requestSafeDoneBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 
 // Every operation must be permitted before its reply. Entering an unknown callee
 // needs separate evidence connecting the authorized body to the current registry.
-public ghost fun <S: Type,E: Type,A: Type h> requestCondition(allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+public ghost fun requestCondition<S: Type,E: Type,A: Type h>(allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
     p: Program<S,E,A>): Prop #transparent =
     Program.rec.{h,1}(S,E,{ X: Type h,part: Program<S,E,X> -> Prop },
         { X,x -> True },
@@ -169,14 +169,14 @@ public theorem withCleanupRequestCondition<S: Type,E: Type,A: Type h,C: Type h,
             { _: C -> restoreCallValueRequestCondition<S,E,A,allowed>(pending) } }))
 }
 
-private ghost fun <S: Type,E: Type,A: Type h,X: Type h> stackRequestCondition(
+private ghost fun stackRequestCondition<S: Type,E: Type,A: Type h,X: Type h>(
     allowed: (T: Type h) -> HeapOp<S,T> -> Prop,stack: Stack<S,E,A,X>): Prop #transparent = when (stack) {
     case Stack.empty => True
     case Stack.bind(T,Y,next,rest) => And<(v: T) -> requestCondition(allowed,next(v)),stackRequestCondition(allowed,rest)>
     case Stack.handle(Y,handler,rest) => And<(e: E) -> requestCondition(allowed,handler(e)),stackRequestCondition(allowed,rest)>
 }
 
-private ghost fun <S: Type,E: Type,St: Type w,A: Type h> cursorRequestCondition(
+private ghost fun cursorRequestCondition<S: Type,E: Type,St: Type w,A: Type h>(
     allowed: (T: Type h) -> HeapOp<S,T> -> Prop,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
     case Cursor.active(X,p,stack,s) => And<requestCondition(allowed,p),stackRequestCondition(allowed,stack)>
     case Cursor.yielded(X,ex,stack,s) => stackRequestCondition(allowed,stack)
@@ -235,7 +235,7 @@ public theorem checkedRequestSafe<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
     @exact(currentRequestCondition(at,allowed)(prefixRequestCondition(path,allowed)(And(checked,True.intro))))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w> atomicFrame(
+public ghost fun atomicFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w>(
     m: Machine<S,K,spec,E,St>,policy: RequestPolicy.{h,w}<S,St>,observed: St -> Prop): Prop #transparent =
     (X: Type h) -> (op: HeapOp<S,X>) -> (before: St) -> (reply: X) -> (after: St) ->
     policy(X,op,before) -> m.atomic(X,op,before,reply,after) -> observed(before) -> observed(after)
@@ -291,12 +291,12 @@ public theorem completionFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
     @exact(prefixFrame<S,K,spec,E,St,m,A,policy,observed,start(p,before),n,finalCursor<S,E,St,A>(outcome,after)>(frame,path)(safe,fact))
 }
 
-public ghost fun <S: Type> nominalFieldPlace(receiver: Nat,key: ObjectFieldKey): PlaceAddress<S> #transparent =
+public ghost fun nominalFieldPlace<S: Type>(receiver: Nat,key: ObjectFieldKey): PlaceAddress<S> #transparent =
     PlaceAddress.field<S>(receiver,key.owner,key.field)
 
 // Frozen sets of source places govern accesses before a reply, even for an invalid allocation.
 // Allocation and closure registration have their own validity and resource conditions.
-public ghost fun <S: Type,T: Type h> dataAccessAllowed(reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+public ghost fun dataAccessAllowed<S: Type,T: Type h>(reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.read(X,r) => reads(PlaceAddress.whole<S>(r.id))
     case HeapOp.write(X,r,v) => writes(PlaceAddress.whole<S>(r.id))
@@ -311,7 +311,7 @@ public ghost fun <S: Type,T: Type h> dataAccessAllowed(reads: PlaceAddress<S> ->
     case HeapOp.create(Env,X,B,site,env) => True
 }
 
-public ghost fun <S: Type,E: Type,A: Type h> dataAccessCondition(reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+public ghost fun dataAccessCondition<S: Type,E: Type,A: Type h>(reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     p: Program<S,E,A>): Prop #transparent =
     requestCondition<S,E,A>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) },p)
 

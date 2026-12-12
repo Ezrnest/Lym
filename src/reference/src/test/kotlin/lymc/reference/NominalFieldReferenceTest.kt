@@ -39,7 +39,7 @@ class NominalFieldReferenceTest {
             public ghost fun initial(): Heap.{0}<Unit> #transparent =
                 Heap.{0}<Unit>(RefWorld.{0,0}<Unit>([]), emptyAllocationOrigins.{0}(), Store.empty<Type,{ T: Type -> T }>)
 
-            private fun <A: Type> withCell(next: Ref<Unit,ObjectValue<description()>> -> Computation<Unit,Bool,A>):
+            private fun withCell<A: Type>(next: Ref<Unit,ObjectValue<description()>> -> Computation<Unit,Bool,A>):
                 Computation<Unit,Bool,A> #transparent =
                 Computation.perform<Unit,Bool,Ref<Unit,ObjectValue<description()>>,A>(
                     HeapOp.allocate<Unit,ObjectValue<description()>>(AllocationOrigin.nominal(description()),

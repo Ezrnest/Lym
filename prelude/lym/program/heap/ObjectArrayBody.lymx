@@ -23,17 +23,17 @@ public inductive class ObjectArrayBody<Backing: Type u, Element: Type u, length:
             read(write(body, index, value), other) == read(body, other)): ObjectArrayBody<Backing, Element, length>
 }
 
-public fun <Element: Type u, length: Size> objectArrayBody(): ObjectArrayBody<Array<Element, length>, Element, length> #transparent =
+public fun objectArrayBody<Element: Type u, length: Size>(): ObjectArrayBody<Array<Element, length>, Element, length> #transparent =
     ObjectArrayBody.indexed<Array<Element, length>, Element, length>(
         Array.getIndexed<Element, length>, Array.updatedIndexed<Element, length>,
         getUpdatedSame<Element, length>, getUpdatedOther<Element, length>)
 
-internal fun <Backing: Type u, Element: Type u, length: Size> readArrayFieldSlot(
+internal fun readArrayFieldSlot<Backing: Type u, Element: Type u, length: Size>(
     array: ObjectArrayBody<Backing, Element, length>, body: Backing, at: Index<length>): Element #transparent = when (array) {
     case ObjectArrayBody.indexed(read, _, _, _) => read(body, at)
 }
 
-internal fun <Backing: Type u, Element: Type u, length: Size> writeArrayFieldSlot(
+internal fun writeArrayFieldSlot<Backing: Type u, Element: Type u, length: Size>(
     array: ObjectArrayBody<Backing, Element, length>, body: Backing, at: Index<length>, value: Element): Backing #transparent = when (array) {
     case ObjectArrayBody.indexed(_, write, _, _) => write(body, at, value)
 }
@@ -55,7 +55,7 @@ internal theorem objectArrayBodyRetainsOther<Backing: Type u, Element: Type u, l
     }
 }
 
-public ghost fun <Backing: Type u, Element: Type u, length: Size> arrayBodySlotLens(
+public ghost fun arrayBodySlotLens<Backing: Type u, Element: Type u, length: Size>(
     operations: ObjectArrayBody<Backing,Element,length>, slot: Index<length>): StoreLens<Backing,Element> #transparent =
     StoreLens<Backing,Element>({ body -> readArrayFieldSlot(operations,body,slot) },
         { body,value -> writeArrayFieldSlot(operations,body,slot,value) },
@@ -68,7 +68,7 @@ public theorem arrayBodySlotsSeparate<Backing: Type u, Element: Type u, length: 
     @intro(body) @intro(value) @exact(objectArrayBodyRetainsOther(operations,body,i,j,value,different))
 }
 
-internal fun <Backing: Type u, Element: Type u, length: Size> widenArrayBody(
+internal fun widenArrayBody<Backing: Type u, Element: Type u, length: Size>(
     array: ObjectArrayBody<Backing, Element, length>): ObjectArrayBody.{max(u, v)}<Backing, Element, length> #transparent = when (array) {
     case ObjectArrayBody.indexed(read, write, same, other) => ObjectArrayBody.indexed.{max(u, v)}<Backing, Element, length>(read, write,
         { body, index, value -> widenStoreEquality.{u, v}<Element, read(write(body, index, value), index), value>(same(body, index, value)) },

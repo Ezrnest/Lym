@@ -10,7 +10,7 @@ import lym.program.semantics.*
 
 universe h
 
-public fun <S: Type,E: Type,X: Type h,A: Type h> captureThenPublish(get: Computation.{h}<S,E,X>,
+public fun captureThenPublish<S: Type,E: Type,X: Type h,A: Type h>(get: Computation.{h}<S,E,X>,
     batch: X -> ClosureBatch.{h},resume: X -> Nat -> Computation.{h}<S,E,A>): Computation.{h}<S,E,A> #transparent =
     Computation.bind.{h}<S,E,X,A>(get,{ x -> Computation.perform.{h}<S,E,Nat,A>(HeapOp.installGroup.{h}<S>(batch(x)),resume(x)) })
 

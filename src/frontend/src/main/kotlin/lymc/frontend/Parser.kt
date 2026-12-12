@@ -454,14 +454,17 @@ class Parser private constructor(
     ): FunDecl {
         val functionModifiers = modifiers.toMutableSet()
         expectKeyword("fun")
-        val typeParams = parseTypeParams()
-        val receiver = parseReceiver("(")
-        val methodName = expectIdentifier("function name")
-        val params = listOfNotNull(receiver) + parseParamList()
+        val (methodName, typeParams) = parseCallableName("function")
+        val params = parseParamList()
+        val receiver = receiverParameter(params)
         val groups = buildList {
             while (checkSymbol("(")) {
                 val open = current().span.start
-                add(ParameterGroup(open, parseParamList()))
+                val parameters = parseParamList()
+                for (parameter in parameters) if (parameter.name == "this") {
+                    diagnostics.error("receiver 'this' must be the first parameter of the first group", parameter.span)
+                }
+                add(ParameterGroup(open, parameters))
             }
         }
         val name = if (receiver == null) methodName else extensionName(methodName, typeParams, params)
@@ -651,38 +654,34 @@ class Parser private constructor(
     private fun extensionName(member: String, typeParams: List<TypeParam>, params: List<Param>, property: Boolean = false): String =
         "${params.first().type.headName()}.$member\$overload${sourceCallableSignature(typeParams, params, property)}"
 
-    private fun parseReceiver(terminator: String): Param? {
-        val dot = receiverSeparatorIndex(terminator)?.takeIf { it > index } ?: return null
-        val receiverTokens = tokens.subList(index, dot)
-        index = dot + 1
-        val span = SourceSpan(receiverTokens.first().span.start, receiverTokens.last().span.end)
-        return Param("this", parseTypeTokens(receiverTokens, span), false, span)
+    private fun parseCallableName(kind: String): Pair<String, List<TypeParam>> {
+        if (checkSymbol("<")) {
+            diagnostics.error("type parameters must follow the $kind name, as in name<A>(...)", current().span)
+            parseTypeParams()
+        }
+        val name = expectIdentifier("$kind name")
+        val parameters = parseTypeParams()
+        if (!checkSymbol(".")) return name to parameters
+
+        // Recover at the member name so the old receiver spelling gives one focused diagnostic.
+        diagnostics.error("declare the receiver as the first parameter 'this: $name' after the $kind name", current().span)
+        var member = name
+        while (matchSymbol(".")) {
+            if (checkSymbol("{")) parseUniverseArguments() else member = expectIdentifier("$kind name")
+            parseTypeParams()
+        }
+        return member to emptyList()
     }
 
-    private fun receiverSeparatorIndex(terminator: String): Int? {
-        var angle = 0
-        var universes = false
-        var dot: Int? = null
-        for (position in index until tokens.size) {
-            val token = tokens[position]
-            if (universes) {
-                if (token.kind == TokenKind.EOF) return null
-                if (token.isSymbol("}")) universes = false
-                continue
+    private fun receiverParameter(params: List<Param>): Param? {
+        for ((position, parameter) in params.withIndex()) {
+            if (parameter.name != "this") continue
+            if (position != 0) diagnostics.error("receiver 'this' must be the first parameter", parameter.span)
+            if (parameter.isGhost || parameter.isContext) {
+                diagnostics.error("receiver 'this' cannot be a ghost or context parameter", parameter.span)
             }
-            if (token.isSymbol("{") && tokens.getOrNull(position - 1)?.isSymbol(".") == true) {
-                universes = true
-                if (dot == position - 1) dot = null
-                continue
-            }
-            if (angle == 0 && token.isSymbol(terminator)) return dot
-            if (token.isSymbol("<")) angle += 1
-            if (token.isSymbol(">")) angle -= 1
-            if (token.isSymbol(".") && angle == 0) dot = position
-            if (token.isSymbol("=") && terminator == ":") return dot
-            if (token.kind == TokenKind.EOF || token.isSymbol("{") || token.isSymbol("=")) return null
         }
-        return null
+        return params.firstOrNull()?.takeIf { it.name == "this" }
     }
 
     private fun parseCoercionRoles(): Set<CoercionRole> {
@@ -713,9 +712,16 @@ class Parser private constructor(
 
     private fun parseTopVal(start: SourceLocation, explicitVisibility: Visibility?, coercionRoles: Set<CoercionRole>): Decl {
         expectKeyword("val")
-        val typeParams = parseTypeParams()
-        val receiver = parseReceiver(":")
-        val name = expectIdentifier("value name")
+        val (name, typeParams) = parseCallableName("value")
+        val receiver = if (checkSymbol("(")) {
+            val open = current()
+            val parameters = parseParamList()
+            val parameter = receiverParameter(parameters)
+            if (parameters.size != 1 || parameter == null) {
+                diagnostics.error("extension val requires exactly one receiver parameter '(this: T)'", open.span)
+            }
+            parameter
+        } else null
         val type = if (matchSymbol(":")) parseTypeAstUntil(stopSymbols = setOf("="), stopAtSpecification = true) else null
         if (receiver == null && typeParams.isNotEmpty()) {
             diagnostics.error("type parameters on val require a receiver", SourceSpan(start, previousOrCurrent().span.end))
@@ -777,6 +783,7 @@ class Parser private constructor(
     private fun parseTypeAliasDecl(start: SourceLocation, visibility: Visibility): TypeAliasDecl {
         expectKeyword("type")
         val name = expectIdentifier("type alias name")
+        val typeParams = parseTypeParams()
         val params = if (checkSymbol("(")) parseParamList() else emptyList()
         expectSymbol("=")
         val body = parseTypeAstUntil(
@@ -784,7 +791,7 @@ class Parser private constructor(
             stopKeywords = topDeclKeywords,
         )
         matchSymbol(";")
-        return TypeAliasDecl(name, params, body, SourceSpan(start, previousOrCurrent().span.end), visibility)
+        return TypeAliasDecl(name, params, body, SourceSpan(start, previousOrCurrent().span.end), visibility, typeParams)
     }
 
     private fun parseQuotientDecl(start: SourceLocation, visibility: Visibility): QuotientDecl {

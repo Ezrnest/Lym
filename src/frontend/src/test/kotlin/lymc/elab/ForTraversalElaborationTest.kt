@@ -86,7 +86,7 @@ class ForTraversalElaborationTest {
             }
             public inductive class Iterator(initial: Tag, next: Tag -> PullResult<Tag, Tag>)
             public inductive class TraversalWithLaws<spec: Tag>(iterator: Iterator)
-            public fun Tag.traversal(): TraversalWithLaws<this> #total =
+            public fun traversal(this: Tag): TraversalWithLaws<this> #total =
                 TraversalWithLaws<this>(Iterator(this, { _: Tag -> PullResult.end<Tag, Tag> }))
             public fun entry(input: Tag): Tag #nothrow {
                 for (_ in input) { break }

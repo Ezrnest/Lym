@@ -32,7 +32,7 @@ universe h
 public inductive class LiveState<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
     table: Registry<S,K,spec>, heap: Heap.{h}<S>): Type (h + 1)
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> publishedBatch(sites: Nat -> Option<K>,
+public ghost fun publishedBatch<S: Type,K: Type,spec: K -> CodeSpec.{h}>(sites: Nat -> Option<K>,
     group: ClosureBatch.{h},before: LiveState<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): LiveState<S,K,spec> #transparent =
     LiveState<S,K,spec>(registerBatch<S,K,spec>(sites,group,before.table,checked),before.heap)
 
@@ -76,7 +76,7 @@ private theorem liveEffect<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat ->
     }
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type> liveMachine(
+public ghost fun liveMachine<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type>(
     sites: Nat -> Option<K>,code: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,
     allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop): Machine<S,K,spec,E,LiveState<S,K,spec>> #transparent =
     Machine<S,K,spec,E,LiveState<S,K,spec>>({ st -> st.table },code,
@@ -112,7 +112,7 @@ internal theorem liveRequestLocation<S: Type,K: Type,spec: K -> CodeSpec.{h},sit
 public type VirtualSlotReply(S: Type,Handle: Type h,before: Heap.{h}<S>,receiver: Nat,key: String,reply: Handle) =
     Exists<VirtualSlotAt<S,Handle,before,receiver,key>,{ at: VirtualSlotAt<S,Handle,before,receiver,key> -> at.reply == reply }>
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h> liveVirtualReplyResult(
+private ghost fun liveVirtualReplyResult<S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h>(
     op: HeapOp<S,T>,before: LiveState<S,K,spec>,reply: T,after: LiveState<S,K,spec>): Prop #transparent = when (op) {
     case HeapOp.selectVirtual(Handle,receiver,key) => And<VirtualSlotReply(S,Handle,before.heap,receiver,key,reply),after == before>
     case _ => True

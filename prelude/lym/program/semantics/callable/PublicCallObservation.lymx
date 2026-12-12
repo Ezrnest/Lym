@@ -12,7 +12,7 @@ universe u,h,w
 
 // The low observation has the exact normal reply. The actual run still has
 // its own state and error carrier, which are absent from the public relation.
-public ghost fun <E: Type,A: Type u,St: Type w,View: Type u> publicNormalExit(
+public ghost fun publicNormalExit<E: Type,A: Type u,St: Type w,View: Type u>(
     observe: St -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,
     before: St,outcome: Exit.{max(u,h)}<E,A>,after: St): Prop #transparent =
     exitCondition.{max(u,h),w}<E,A,St>(

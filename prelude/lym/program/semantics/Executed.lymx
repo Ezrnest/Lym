@@ -94,8 +94,8 @@ public theorem closureCallCompletion<E: Type,K: Type,spec: K -> CodeSpec.{max(ma
     }))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h> bindCompletionPost(next: X -> Program<S,E,A>,
+public ghost fun bindCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(next: X -> Program<S,E,A>,
     post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => CompletionPost(S,K,spec,E,St,m,A,next(value),state,post)
     case Exit.failed(error) => post(Exit.failed<E,A>(error),state)
@@ -187,8 +187,8 @@ public theorem bindCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
         completed = completed,continues = { reply,state,_ -> continues(reply,state) },fails = { error,after,_ -> fails(error,after) }))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h> handlerCompletionPost(handler: E -> Program<S,E,A>,
+public ghost fun handlerCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(handler: E -> Program<S,E,A>,
     post: Exit<E,A> -> St -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => post(Exit.ok<E,A>(value),state)
     case Exit.failed(error) => CompletionPost(S,K,spec,E,St,m,A,handler(error),state,post)
@@ -224,8 +224,8 @@ public theorem continueHandlerCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h}
         outcome = left.outcome)(left.evidence,needed))
 }
 
-private fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w, m: Machine<S,K,spec,E,St>,
-    A: Type h, program: Program<S,E,A>, initial: St> observed(outcome: Exit<E,A>, after: St,
+private fun observed<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w, m: Machine<S,K,spec,E,St>,
+    A: Type h, program: Program<S,E,A>, initial: St>(outcome: Exit<E,A>, after: St,
     evidence: Runs<S,K,spec,E,St,m,A,program,initial,outcome,after>):
     Option<Completed<S,K,spec,E,St,m,A,program,initial>> #transparent =
     Option.some<Completed<S,K,spec,E,St,m,A,program,initial>>(
@@ -233,8 +233,8 @@ private fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w, m: 
 
 // This finite evaluator handles exactly terminal bodies. An unexamined control or
 // heap operation has no observation; its answer cannot become a call result.
-public fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
-    m: Machine<S,K,spec,E,St>, A: Type h> terminal(program: Program<S,E,A>, initial: St):
+public fun terminal<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    m: Machine<S,K,spec,E,St>, A: Type h>(program: Program<S,E,A>, initial: St):
     Option<Completed<S,K,spec,E,St,m,A,program,initial>> #transparent =
     when (program) {
         case Program.done(Output,value) => observed<S,K,spec,E,St,m,Output,Program.done<S,E,Output>(value),initial>(
@@ -244,8 +244,8 @@ public fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
         case _ => Option.none.{max(h,w)}<Completed<S,K,spec,E,St,m,A,program,initial>>
     }
 
-public fun <S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
-    X: Type h, B: X -> Type h> invokeTerminal(m: Machine<S,K,spec,E,St>, callee: Fn<S,X,B>, arg: X, initial: St,
+public fun invokeTerminal<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,
+    X: Type h, B: X -> Type h>(m: Machine<S,K,spec,E,St>, callee: Fn<S,X,B>, arg: X, initial: St,
     valid: ValidFn<S,K,spec,m.registry(initial),X,B,callee>):
     Option<Completed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(callee,arg),initial>> #transparent {
     val body = resolveBody<S,K,spec,{ A: Type h -> Program<S,E,A> },X,B>(m.registry(initial),callee,m.bodies,valid,arg)

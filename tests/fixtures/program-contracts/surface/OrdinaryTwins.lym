@@ -3,7 +3,7 @@ import lym.core.*
 
 class Cell<A: Type>(var action: fun(Unit): A #nothrow)
 
-private fun <A: Type> follow(cell: Cell<A>): (fun(Unit): A #nothrow) #nothrow =
+private fun follow<A: Type>(cell: Cell<A>): (fun(Unit): A #nothrow) #nothrow =
     { _: Unit -> cell.action(unit) }
 
 public fun main(): List<Nat> #nothrow {

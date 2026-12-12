@@ -19,7 +19,7 @@ universe u, v
 public type Located(D: Type u, world: List<D>, number: Nat) =
     Sigma<D, { entry: D -> Location<D, world, number, entry> }>
 
-private fun <D: Type u, previous: List<D>, number: Nat> extendLocated(entry: D, found: Located<D, previous, number>):
+private fun extendLocated<D: Type u, previous: List<D>, number: Nat>(entry: D, found: Located<D, previous, number>):
     Located<D, List.cons<D>(entry, previous), number> #transparent = when (found) {
     case Sigma.intro(description, at) => Sigma.intro<D,
         { desc: D -> Location<D, List.cons<D>(entry, previous), number, desc> }>(description, extendLocation(at, entry))
@@ -27,7 +27,7 @@ private fun <D: Type u, previous: List<D>, number: Nat> extendLocated(entry: D, 
 
 // Select the maker at the actual length by induction on the list and number.
 // The last case needs no transport: both indices reduce to Zero at the same time.
-private fun <D: Type u> matchLength(world: List<D>, number: Nat,
+private fun matchLength<D: Type u>(world: List<D>, number: Nat,
     Target: (items: List<D>) -> Nat -> Type v,
     make: (items: List<D>) -> Target(items, listSize(items))): Option<Target(world, number)> #transparent = when (world) {
     case List.nil => when (number) {
@@ -63,7 +63,7 @@ by proof {
     }
 }
 
-private fun <D: Type u, previous: List<D>> locateLast(entry: D, number: Nat):
+private fun locateLast<D: Type u, previous: List<D>>(entry: D, number: Nat):
     Option<Located<D, List.cons<D>(entry, previous), number>> #transparent =
     matchLength<D>(previous, number,
         { items: List<D>, id: Nat -> Located<D, List.cons<D>(entry, items), id> },
@@ -71,7 +71,7 @@ private fun <D: Type u, previous: List<D>> locateLast(entry: D, number: Nat):
             { desc: D -> Location<D, List.cons<D>(entry, items), listSize(items), desc> }>(
             entry, Location.last<D, items>(entry)) })
 
-private fun <D: Type u> locateIn(world: List<D>, number: Nat, size: Nat):
+private fun locateIn<D: Type u>(world: List<D>, number: Nat, size: Nat):
     Option<Located<D, world, number>> #transparent = when (world) {
     case List.nil => Option.none<Located<D, List.nil<D>, number>>
     case List.cons(entry, previous) => {
@@ -86,7 +86,7 @@ private fun <D: Type u> locateIn(world: List<D>, number: Nat, size: Nat):
 
 // Shared object lowering uses this lookup to find the descriptor of an actual
 // allocation and its typed location. The descriptor may contain types or closures.
-public fun <D: Type u> lookupLocation(world: List<D>, number: Nat): Option<Located<D, world, number>> #transparent =
+public fun lookupLocation<D: Type u>(world: List<D>, number: Nat): Option<Located<D, world, number>> #transparent =
     locateIn(world, number, listSize(world))
 
 private theorem locationInBounds<D: Type u, world: List<D>, number: Nat, entry: D>(
@@ -131,12 +131,12 @@ public theorem lookupLocationFinds<D: Type u, world: List<D>, number: Nat, entry
     }
 }
 
-public fun <D: Type u, world: List<D>, number: Nat, actual: D, expected: D>
-    alignLocation(location: Location<D, world, number, actual>, same: actual == expected):
+public fun alignLocation<D: Type u, world: List<D>, number: Nat, actual: D, expected: D>(
+    location: Location<D, world, number, actual>, same: actual == expected):
     Location<D, world, number, expected> #transparent =
     transport({ entry: D -> Location<D, world, number, entry> }, actual, expected, same, location)
 
-public fun <D: Type u> checkLocation(world: List<D>, number: Nat, expected: D,
+public fun checkLocation<D: Type u>(world: List<D>, number: Nat, expected: D,
     compare: (actual: D) -> Decidable<actual == expected>): Option<Location<D, world, number, expected>> #transparent =
     when (lookupLocation(world, number)) {
         case Option.none => Option.none<Location<D, world, number, expected>>

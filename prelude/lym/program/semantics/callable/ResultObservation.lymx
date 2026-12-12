@@ -10,8 +10,8 @@ universe h,u
 public type ReplyProperty(E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,R: Type h) =
     CallbackLivePolicy<E,K,image> -> R -> CallbackLiveState<E,K,image> -> Prop
 
-public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,R: Type h>
-    observesResult(program: Computation<Unit,E,R>,post: ReplyProperty<E,K,image,R>): Prop #transparent =
+public ghost fun observesResult<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,R: Type h>(
+    program: Computation<Unit,E,R>,post: ReplyProperty<E,K,image,R>): Prop #transparent =
     (allowed: CallbackLivePolicy<E,K,image>) -> (before: CallbackLiveState<E,K,image>) ->
     (v: R) -> (after: CallbackLiveState<E,K,image>) ->
     Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),R,program,before,v,after> ->
@@ -19,8 +19,8 @@ public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: N
 
 // A reply can itself be a callable. Its result property may be another callable
 // property at any finite source nesting depth. Both use the same live machine.
-public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,A: Type u,B: A -> Type u>
-    callableProperty(post: (x: A) -> ReplyProperty<E,K,image,B(x)>):
+public ghost fun callableProperty<E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,A: Type u,B: A -> Type u>(
+    post: (x: A) -> ReplyProperty<E,K,image,B(x)>):
     ReplyProperty<E,K,image,ClosureHandle.{u,u}<A,B,E>> #transparent =
     { allowed,f,issued ->
         (before: CallbackLiveState<E,K,image>) ->
@@ -43,8 +43,8 @@ public theorem observeIssuedCallable<E: Type,K: Type,image: K -> PublishedCode.{
         slot,binding,env,same,allowed,before,f,at,made)(later,growth,x,Exit.ok.{max(h,u)}<E,B(x)>(reply),end,called)))
 }
 
-public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,A: Type u,B: A -> Type u>
-    specifiedProperty(P: (x: A) -> B(x) -> Prop): ReplyProperty<E,K,image,SpecifiedClosure.{u}<A,B,E,P>> #transparent =
+public ghost fun specifiedProperty<E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,A: Type u,B: A -> Type u>(
+    P: (x: A) -> B(x) -> Prop): ReplyProperty<E,K,image,SpecifiedClosure.{u}<A,B,E,P>> #transparent =
     { allowed,f,at -> CallbackEntry<E,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),
         A,B,specifiedCall.{h,u}<E,A,B,P>(f),P,at> }
 
@@ -57,8 +57,8 @@ public theorem observeSpecified<E: Type,K: Type,image: K -> PublishedCode.{max(h
 
 // These rules follow the actual, right-nested bind tree. A failure before
 // reaching a reply does not supply a handle to the continuation.
-public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>
-    observesPrefixAt(prefix: IssuePrefix<E,F>,property: ReplyProperty<E,K,image,F>,
+public ghost fun observesPrefixAt<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>(
+    prefix: IssuePrefix<E,F>,property: ReplyProperty<E,K,image,F>,
         allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>): Prop #transparent =
     (post: F -> CallbackLiveState<E,K,image> -> Prop) ->
     ((f: F) -> (at: CallbackLiveState<E,K,image>) -> property(allowed,f,at) ->

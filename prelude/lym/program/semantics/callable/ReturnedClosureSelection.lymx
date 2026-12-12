@@ -54,9 +54,9 @@ public theorem carryLinkedSelectedClosure<S: Type,E: Type,F: Type,A: Type a,B: A
         { at,more -> known.right.right(at,concatenateGrowth(growth,more)) })))))
 }
 
-public ghost fun <S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
-    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>>
-    returnedClosureSelection(outcome: Exit.{max(max(a,b),h)}<E,ClosureHandle.{a,b}<A,B,F>>,
+public ghost fun returnedClosureSelection<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>>(
+    outcome: Exit.{max(max(a,b),h)}<E,ClosureHandle.{a,b}<A,B,F>>,
         after: EntryState.{max(max(a,b),h)}<S,E,table>): Prop #transparent =
     valueExit.{max(max(a,b),h)}(
         { f: ClosureHandle.{a,b}<A,B,F> -> LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,after.table,f> },

@@ -31,8 +31,8 @@ public inductive class ClosureHandle<A: Type u, B: A -> Type v, E: Type>: Type 0
 }
 
 // Keep the checked site and capture when the native signature is presented at a different rank.
-public ghost fun <S: Type,E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<S,E>,
-    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<S,E>> linkedClosureRequest(
+public ghost fun linkedClosureRequest<S: Type,E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<S,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<S,E>>(
     slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B)):
     HeapOp.{max(h,u)}<S,Fn.{0,max(h,u),max(h,u)}<S,A,B>> #transparent =
@@ -40,8 +40,8 @@ public ghost fun <S: Type,E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> P
         { _: Unit -> code.shape.sig(env) },Signature.{max(h,u)}(A,B),same,
         linkedCreation.{max(h,u)}<S,E,K,image,sites,code>(slot,binding,env))
 
-public fun <S: Type,E: Type,A: Type u,B: A -> Type v>
-    invokeClosureHandle(f: Fn.{0,u,v}<S,A,B>,x: A): Computation.{max(max(u,v),h)}<S,E,B(x)> #transparent =
+public fun invokeClosureHandle<S: Type,E: Type,A: Type u,B: A -> Type v>(
+    f: Fn.{0,u,v}<S,A,B>,x: A): Computation.{max(max(u,v),h)}<S,E,B(x)> #transparent =
     Computation.invoke.{max(max(u,v),h)}<S,E,A,B>(callbackFor.{u,v,h}<S,A,B>(f),x)
 
 // Workers receive the slot of an admitted code row. The checked code shape
@@ -50,14 +50,14 @@ public inductive class BoundFactory<S: Type,E: Type,C: Type h,sig: C -> Signatur
     private case bound(slot: Nat): BoundFactory<S,E,C,sig,owner,ordinal>
 }
 
-public fun <S: Type,E: Type,C: Type h,sig: C -> Signature.{h},K: Type,
-    image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,code: PublishedCode.{h}<S,E>>
-    makeBoundFactory(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,shape: code.shape == CodeSpec.{h}(C,sig)):
+public fun makeBoundFactory<S: Type,E: Type,C: Type h,sig: C -> Signature.{h},K: Type,
+    image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,code: PublishedCode.{h}<S,E>>(
+    slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,shape: code.shape == CodeSpec.{h}(C,sig)):
     BoundFactory.{h}<S,E,C,sig,code.owner,code.ordinal> #transparent =
     BoundFactory.bound.{h}<S,E,C,sig,code.owner,code.ordinal>(slot)
 
-public fun <S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat>
-    bindLinkedFactory(factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C):
+public fun bindLinkedFactory<S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat>(
+    factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C):
     Computation.{h}<S,E,Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>> #transparent = when (factory) {
     case BoundFactory.bound(slot) => Computation.perform.{h}<S,E,
         Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>,Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>>(
@@ -89,12 +89,12 @@ public theorem withBoundFactoryCreation<S: Type,E: Type,C: Type h,sig: C -> Sign
 
 // The create instruction supplies the registered instance. Only this operation's
 // native reply enters the continuation. No surface primitive wraps an input id.
-private fun <S: Type,E: Type,A: Type u,B: A -> Type v>
-    closureFromReply(reply: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>): ClosureHandle<A,B,E> #transparent =
+private fun closureFromReply<S: Type,E: Type,A: Type u,B: A -> Type v>(
+    reply: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>): ClosureHandle<A,B,E> #transparent =
     ClosureHandle.registered<A,B,E>(Fn.{0,u,v}<Unit,A,B>(reply.id))
 
-private fun <S: Type,E: Type,A: Type u,B: A -> Type v>
-    receiveClosureReply(creation: HeapOp.{max(max(u,v),h)}<S,Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>>):
+private fun receiveClosureReply<S: Type,E: Type,A: Type u,B: A -> Type v>(
+    creation: HeapOp.{max(max(u,v),h)}<S,Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>>):
     Computation.{max(max(u,v),h)}<S,E,ClosureHandle<A,B,E>> #transparent =
     Computation.perform.{max(max(u,v),h)}<S,E,Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>,ClosureHandle<A,B,E>>(
         creation,
@@ -102,29 +102,29 @@ private fun <S: Type,E: Type,A: Type u,B: A -> Type v>
             Computation.done.{max(max(u,v),h)}<S,E,ClosureHandle<A,B,E>>(
                 closureFromReply.{h,u,v}<S,E,A,B>(reply)) })
 
-private fun <E: Type, A: Type u, B: A -> Type v>
-    receiveSourceClosure(creation: HeapOp.{max(max(u,v),h)}<Unit,Fn.{0,max(max(u,v),h),max(max(u,v),h)}<Unit,A,B>>): Computation.{max(max(u,v),h)}<Unit,E,ClosureHandle<A,B,E>> #transparent =
+private fun receiveSourceClosure<E: Type, A: Type u, B: A -> Type v>(
+    creation: HeapOp.{max(max(u,v),h)}<Unit,Fn.{0,max(max(u,v),h),max(max(u,v),h)}<Unit,A,B>>): Computation.{max(max(u,v),h)}<Unit,E,ClosureHandle<A,B,E>> #transparent =
     receiveClosureReply.{h,u,v}<Unit,E,A,B>(creation)
 
-private fun <S: Type,F: Type,A: Type u,B: A -> Type v>
-    closureInstanceIn(f: ClosureHandle<A,B,F>): Fn.{0,u,v}<S,A,B> #transparent = when (f) {
+private fun closureInstanceIn<S: Type,F: Type,A: Type u,B: A -> Type v>(
+    f: ClosureHandle<A,B,F>): Fn.{0,u,v}<S,A,B> #transparent = when (f) {
     case ClosureHandle.registered(handle) => Fn.{0,u,v}<S,A,B>(handle.id)
 }
 
-private fun <E: Type, A: Type u, B: A -> Type v>
-    invokeSourceClosure(f: ClosureHandle<A,B,E>, x: A): Computation.{max(max(u,v),h)}<Unit,E,B(x)> #transparent =
+private fun invokeSourceClosure<E: Type, A: Type u, B: A -> Type v>(
+    f: ClosureHandle<A,B,E>, x: A): Computation.{max(max(u,v),h)}<Unit,E,B(x)> #transparent =
     invokeClosureHandle.{h,u,v}<Unit,E,A,B>(closureInstanceIn.{u,v}<Unit,E,A,B>(f),x)
 
-public ghost fun <S: Type,E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<S,E>,
-    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<S,E>> receiveClosureIn(
+public ghost fun receiveClosureIn<S: Type,E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<S,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<S,E>>(
     slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B)):
     Computation.{max(h,u)}<S,E,ClosureHandle.{u,u}<A,B,E>> #transparent =
     receiveClosureReply.{h,u,u}<S,E,A,B>(linkedClosureRequest.{h,u}<S,E,A,B,K,image,sites,code>(slot,binding,env,same))
 
 // A source view of the actual factory reply. F states the public carrier and supplies no execution law.
-public ghost fun <S: Type,E: Type,F: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat>
-    bindClosureFactoryIn(factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C):
+public ghost fun bindClosureFactoryIn<S: Type,E: Type,F: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat>(
+    factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C):
     Computation.{h}<S,E,ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>> #transparent = {
     val signature = sig(capture)
     val Handle = Fn.{0,h,h}<S,signature.Arg,signature.Ret>
@@ -134,8 +134,8 @@ public ghost fun <S: Type,E: Type,F: Type,C: Type h,sig: C -> Signature.{h},owne
 }
 
 // Registration belongs to the current machine, while the callback keeps its authored ranks.
-public ghost fun <S: Type,E: Type,F: Type,C: Type max(max(u,v),h),A: Type u,B: A -> Type v,owner: String,ordinal: Nat>
-    bindNativeClosureFactory(factory: BoundFactory.{max(max(u,v),h)}<S,E,C,
+public ghost fun bindNativeClosureFactory<S: Type,E: Type,F: Type,C: Type max(max(u,v),h),A: Type u,B: A -> Type v,owner: String,ordinal: Nat>(
+    factory: BoundFactory.{max(max(u,v),h)}<S,E,C,
         { _: C -> Signature.{max(max(u,v),h)}(A,B) },owner,ordinal>,capture: C):
     Computation.{max(max(u,v),h)}<S,E,ClosureHandle.{u,v}<A,B,F>> #transparent = {
     val Raw = Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>
@@ -146,14 +146,14 @@ public ghost fun <S: Type,E: Type,F: Type,C: Type max(max(u,v),h),A: Type u,B: A
 }
 
 // The syntax uses the stored identifier in this machine. Validity and the selected body's laws are execution premises.
-public ghost fun <S: Type,E: Type,F: Type,A: Type u,B: A -> Type v> callClosureIn(f: ClosureHandle<A,B,F>,x: A):
+public ghost fun callClosureIn<S: Type,E: Type,F: Type,A: Type u,B: A -> Type v>(f: ClosureHandle<A,B,F>,x: A):
     Computation.{max(max(u,v),h)}<S,E,B(x)> #transparent =
     invokeClosureHandle.{h,u,v}<S,E,A,B>(closureInstanceIn.{u,v}<S,F,A,B>(f),x)
 
 // Transport the request only across an equality of the entire dependent signature.
 // Its slot, actual capture and checked image are the ones supplied to linkedCreation.
-public ghost fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
-    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveLinkedClosure(
+public ghost fun receiveLinkedClosure<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
     slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B)):
     Computation.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>> #transparent =
@@ -162,22 +162,22 @@ public ghost fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> Published
 
 // Proofs about ordinary callbacks use the same instruction as source application.
 // Inspecting this term identifies the call without exposing the numeric handle as a value.
-public ghost fun <E: Type,A: Type u,B: A -> Type v> closureCall(f: ClosureHandle<A,B,E>,x: A):
+public ghost fun closureCall<E: Type,A: Type u,B: A -> Type v>(f: ClosureHandle<A,B,E>,x: A):
     Computation.{max(max(u,v),h)}<Unit,E,B(x)> #transparent = invokeSourceClosure.{h,u,v}<E,A,B>(f,x)
 
 // The registered Fn is independent of the ambient exception type. Only callers
 // with evidence for the selected worker may publish a narrower source contract.
-private fun <E: Type,F: Type,A: Type u,B: A -> Type v> changeClosureCarrier(f: ClosureHandle<A,B,E>):
+private fun changeClosureCarrier<E: Type,F: Type,A: Type u,B: A -> Type v>(f: ClosureHandle<A,B,E>):
     ClosureHandle<A,B,F> #transparent = when (f) {
     case ClosureHandle.registered(handle) => ClosureHandle.registered<A,B,F>(handle)
 }
 
 // A proof may name the same identifier at a different carrier. This observation
 // provides no registration, safety, completion or exceptional postcondition.
-public ghost fun <E: Type,A: Type u,B: A -> Type v> nonthrowingHandleIdentity(f: ClosureHandle<A,B,E>):
+public ghost fun nonthrowingHandleIdentity<E: Type,A: Type u,B: A -> Type v>(f: ClosureHandle<A,B,E>):
     ClosureHandle<A,B,Nothing> #transparent = changeClosureCarrier<E,Nothing,A,B>(f)
 
-public ghost fun <E: Type,A: Type u,B: A -> Type v> callNonthrowingHandle(f: ClosureHandle<A,B,Nothing>,x: A):
+public ghost fun callNonthrowingHandle<E: Type,A: Type u,B: A -> Type v>(f: ClosureHandle<A,B,Nothing>,x: A):
     Computation.{max(max(u,v),h)}<Unit,E,B(x)> #transparent =
     closureCall.{h,u,v}<E,A,B>(changeClosureCarrier<Nothing,E,A,B>(f),x)
 
@@ -204,7 +204,7 @@ public theorem observeClosureInvocation<E: Type,A: Type u,B: A -> Type v,R: Prop
 
 // A contract uses one bound for both sides of its native signature. Recover
 // the two public ranks from the types themselves without issuing another instance.
-public fun <E: Type,A: Type u,B: A -> Type v> nativeClosureView(
+public fun nativeClosureView<E: Type,A: Type u,B: A -> Type v>(
     f: ClosureHandle.{max(u,v),max(u,v)}<A,B,E>): ClosureHandle.{u,v}<A,B,E> #transparent =
     when (f) {
         case ClosureHandle.registered(handle) => ClosureHandle.registered.{u,v}<A,B,E>(Fn.{0,u,v}<Unit,A,B>(handle.id))

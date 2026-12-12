@@ -11,7 +11,7 @@ import lym.program.computation.PublishedCode
 
 universe h
 
-public ghost fun <S: Type,E: Type> appendedCodeKey(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+public ghost fun appendedCodeKey<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
     old: CodeKey<S,E,table>): CodeKey<S,E,listAppend(table,added)> #transparent =
     Subtype<Nat,{ slot: Nat -> listInBounds(listAppend(table,added),slot) }>(old.value,listInBoundsAppend(table,added)(old.value,old.property))
 

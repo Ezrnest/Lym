@@ -14,7 +14,7 @@ public inductive class FieldRecursionContext<P: Type h,Q: Type h,r: Nat,w: Objec
     reader: NominalFieldAt<Unit,heap,r,nominalFieldView<Q>(k),k>,layout: SeparatedObjectFieldLayout<writer.actual>
 ): Type (h + 1)
 
-public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> advanceFields(
+public ghost fun advanceFields<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey>(
     change: P -> P,at: FieldRecursionContext<P,Q,r,w,k>): FieldRecursionContext<P,Q,r,w,k> #transparent = {
     val value = change(readNominalField(at.writer))
     return FieldRecursionContext<P,Q,r,w,k>(putNominalField(at.writer,value),

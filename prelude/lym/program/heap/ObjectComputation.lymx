@@ -28,11 +28,11 @@ internal ghost fun declaredIndexedSlotAddress(identity: StoreIdentity<Nat.Zero>,
 
 // A nominal source receiver already carries an allocation identity. A heap
 // access checks that exact position in its entry heap against ObjectValue<actual>.
-internal fun <actual: ObjectDescription.{h,h}> computationReceiver(
+internal fun computationReceiver<actual: ObjectDescription.{h,h}>(
     address: StoreReference.{h + 1,h}<ObjectDescription.{h,h},Nat.Zero,actual>): Ref.{0,h}<Unit,ObjectValue<actual>> #transparent =
     Ref.{0,h}<Unit,ObjectValue<actual>>(allocationNumber(address))
 
-internal ghost fun <E: Type,actual: ObjectDescription.{h,h}> allocateComputationObject(contents: objectBody(actual)):
+internal ghost fun allocateComputationObject<E: Type,actual: ObjectDescription.{h,h}>(contents: objectBody(actual)):
     Computation.{h}<Unit,E,StoreReference.{h + 1,h}<ObjectDescription.{h,h},Nat.Zero,actual>> #transparent =
     allocateNominal<E,ObjectDescription.{h,h},{ d: ObjectDescription.{h,h} -> ObjectValue<d> },actual>(
         AllocationOrigin.nominal(actual),ObjectValue<actual>(contents))
@@ -43,35 +43,35 @@ private type IndexedArrayReference(Element: Type h,length: Size) =
 private type IndexedArrayCell(Element: Type h,length: Size) =
     ObjectValue.{max(h,v)}<indexedArrayDescription.{h,v}<Element,length>()>
 
-internal ghost fun <E: Type,Element: Type h,length: Size> allocateIndexedComputation(contents: Array.{h}<Element,length>):
+internal ghost fun allocateIndexedComputation<E: Type,Element: Type h,length: Size>(contents: Array.{h}<Element,length>):
     Computation.{max(h,v)}<Unit,E,IndexedArrayReference.{h,v}(Element,length)> #transparent =
     allocateComputationObject.{max(h,v)}<E,indexedArrayDescription.{h,v}<Element,length>()>(contents)
 
-private ghost fun <Element: Type h,length: Size> indexedArrayReceiver(ref: IndexedArrayReference.{h,v}(Element,length)):
+private ghost fun indexedArrayReceiver<Element: Type h,length: Size>(ref: IndexedArrayReference.{h,v}(Element,length)):
     Ref.{0,max(h,v)}<Unit,IndexedArrayCell.{h,v}(Element,length)> #transparent =
     computationReceiver.{max(h,v)}<indexedArrayDescription.{h,v}<Element,length>()>(ref)
 
-private ghost fun <E: Type,T: Type h> replyComputation(op: HeapOp.{h}<Unit,T>): Computation.{h}<Unit,E,T> #transparent =
+private ghost fun replyComputation<E: Type,T: Type h>(op: HeapOp.{h}<Unit,T>): Computation.{h}<Unit,E,T> #transparent =
     Computation.perform.{h}<Unit,E,T,T>(op,{ reply -> Computation.done.{h}<Unit,E,T>(reply) })
 
-internal ghost fun <E: Type,Element: Type h,length: Size> inspectIndexedComputation(
+internal ghost fun inspectIndexedComputation<E: Type,Element: Type h,length: Size>(
     ref: IndexedArrayReference.{h,v}(Element,length),i: Index<length>): Computation.{max(h,v)}<Unit,E,Element> #transparent =
     replyComputation.{max(h,v)}<E,Element>(HeapOp.inspect.{max(h,v)}<Unit,IndexedArrayCell.{h,v}(Element,length),Element>(
         indexedArrayReceiver.{h,v}<Element,length>(ref),rawIndexedProjection.{h,v}<Element,length>(i)))
 
-internal ghost fun <E: Type,Element: Type h,length: Size> updateIndexedComputation(
+internal ghost fun updateIndexedComputation<E: Type,Element: Type h,length: Size>(
     ref: IndexedArrayReference.{h,v}(Element,length),i: Index<length>,value: Element): Computation.{max(h,v)}<Unit,E,Unit> #transparent =
     replyComputation.{max(h,v)}<E,Unit>(HeapOp.update.{max(h,v)}<Unit,IndexedArrayCell.{h,v}(Element,length),Element>(
         indexedArrayReceiver.{h,v}<Element,length>(ref),rawIndexedProjection.{h,v}<Element,length>(i),value))
 
-internal ghost fun <E: Type,Element: Type h,length: Size> snapshotIndexedComputation(
+internal ghost fun snapshotIndexedComputation<E: Type,Element: Type h,length: Size>(
     ref: IndexedArrayReference.{h,v}(Element,length)): Computation.{max(h,v)}<Unit,E,Array.{h}<Element,length>> #transparent =
     replyComputation.{max(h,v)}<E,Array.{h}<Element,length>>(HeapOp.inspect.{max(h,v)}<Unit,
         IndexedArrayCell.{h,v}(Element,length),Array.{h}<Element,length>>(
         indexedArrayReceiver.{h,v}<Element,length>(ref),rawProjection(indexedArrayRoot.{h,v}<Element,length>())))
 
 // A high-universe directory can produce a native option at the receiver's own result universe.
-internal ghost fun <E: Type,Metadata: Type max(h,v),Target: Type v,source: ObjectDescription.{max(h,v),max(h,v)}> narrowNativeObject(
+internal ghost fun narrowNativeObject<E: Type,Metadata: Type max(h,v),Target: Type v,source: ObjectDescription.{max(h,v),max(h,v)}>(
     ref: StoreReference.{max(h,v) + 1,max(h,v)}<ObjectDescription.{max(h,v),max(h,v)},Nat.Zero,source>,sourceName: String,targetName: String,
     make: StoreIdentity<Nat.Zero> -> Metadata -> Target): Computation.{max(h,v)}<Unit,E,Option.{v}<Target>> #transparent =
     Computation.perform.{max(h,v)}<Unit,E,Option.{max(h,v)}<Metadata>,Option.{v}<Target>>(
@@ -82,7 +82,7 @@ internal ghost fun <E: Type,Metadata: Type max(h,v),Target: Type v,source: Objec
         }) })
 
 // A successful class test combines the original receiver identity with the registered metadata.
-internal ghost fun <E: Type,Metadata: Type h,Target: Type h,source: ObjectDescription.{h,h}> narrowComputationObject(
+internal ghost fun narrowComputationObject<E: Type,Metadata: Type h,Target: Type h,source: ObjectDescription.{h,h}>(
     ref: StoreReference.{h + 1,h}<ObjectDescription.{h,h},Nat.Zero,source>,sourceName: String,targetName: String,
     make: StoreIdentity<Nat.Zero> -> Metadata -> Target): Computation.{h}<Unit,E,Option<Target>> #transparent =
     Computation.perform.{h}<Unit,E,Option<Metadata>,Option<Target>>(

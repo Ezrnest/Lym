@@ -7,6 +7,7 @@ import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.frontend.ordinaryCallableSpelling
+import lymc.frontend.sourceCallableSignature
 import lymc.sir.NominalMemberKind
 
 /** A lexically resolved name whose declaration has not yet been checked in this package transaction. */
@@ -48,6 +49,13 @@ data class LogicSymbol(
         null -> if ('$' in spelling) spelling.replace(ordinaryOverloadSuffix, "") else spelling
         else -> spelling
     }
+
+    /** One installed function has both a receiver-qualified spelling and a direct call spelling. */
+    val sourceSpellings: List<String> get() {
+        val source = sourceSpelling
+        return if (member?.kind == ReceiverMemberKind.EXTENSION_FUNCTION) listOf(source, source.substringAfterLast('.'))
+        else listOf(source)
+    }
 }
 
 private val ordinaryOverloadSuffix = Regex("\\\$overload[0-9a-f]{64}$")
@@ -58,21 +66,33 @@ fun LName.sourceDeclarationSpelling(): String =
 
 internal fun List<LogicNameBinding>.isOrdinaryOverloadFamily(): Boolean {
     if (size < 2) return false
-    val owner = first().name.sourceDeclarationSpelling()
-    return all { it.member == null && it.name.value != owner && it.name.sourceDeclarationSpelling() == owner }
+    val owner = firstOrNull { it.member == null }?.name?.sourceDeclarationSpelling() ?: return false
+    return all {
+        val source = it.name.sourceDeclarationSpelling()
+        it.name.value != source && when (it.member?.kind) {
+            null -> source == owner
+            ReceiverMemberKind.EXTENSION_FUNCTION -> {
+                val receiver = source.substringBeforeLast('.')
+                receiver.substringBeforeLast('.', "") == owner.substringBeforeLast('.', "") &&
+                    source.substringAfterLast('.') == owner.substringAfterLast('.')
+            }
+            else -> false
+        }
+    }
 }
 
 /** Qualifying a lexical binding never creates a second receiver spelling. */
 fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String, List<LogicNameBinding>> {
     val bindings = linkedMapOf<String, MutableList<LogicNameBinding>>()
     for (symbol in symbols) {
-        val spelling = symbol.sourceSpelling
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
             parameterGroupSizes = symbol.parameterGroupSizes)
-        bindings.getOrPut(spelling, ::mutableListOf).add(binding)
-        if (packageName != null) {
-            bindings.getOrPut("$packageName.$spelling", ::mutableListOf).add(binding.copy(receiverLookup = false))
+        for (spelling in symbol.sourceSpellings) {
+            bindings.getOrPut(spelling, ::mutableListOf).add(binding)
+            if (packageName != null) {
+                bindings.getOrPut("$packageName.$spelling", ::mutableListOf).add(binding.copy(receiverLookup = false))
+            }
         }
     }
     return bindings.mapValues { it.value.distinct() }
@@ -119,14 +139,25 @@ fun logicSymbolsByDeclaration(
         program.declarations.map { declaration ->
             val symbols = logicSymbols(program, declaration, scope)
             val symbol = symbols.firstOrNull() ?: return@map symbols
-            val ordinary = declaration is FunDecl && declaration.name != symbol.spelling
-            val key = if (ordinary) LName(symbol.name.sourceDeclarationSpelling()) else symbol.name
+            // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
+            val direct = when {
+                declaration !is FunDecl -> null
+                symbol.member?.kind == ReceiverMemberKind.EXTENSION_FUNCTION -> {
+                    val signature = sourceCallableSignature(declaration.typeParams, declaration.params,
+                        owner = program.packageName, references = scope.references(program))
+                    logicDeclarationName(program.packageName, program.sourcePath,
+                        "${declaration.extensionMemberName}\$overload$signature", declaration.visibility)
+                }
+                declaration.name != symbol.spelling -> symbol.name
+                else -> null
+            }
+            val key = direct?.let { LName(it.sourceDeclarationSpelling()) } ?: symbol.name
             val prior = first.putIfAbsent(key, symbol)
-            if (prior != null && ordinary != (prior.name != key)) {
+            if (prior != null && (direct != null) != (prior.name != key)) {
                 throw LogicDiagnostic(declaration.span, "ordinary function '$key' conflicts with another declaration")
             }
-            if (ordinary && !assigned.add(symbol.name)) {
-                throw LogicDiagnostic(declaration.span, "duplicate callable signature for '${symbol.sourceSpelling}'")
+            if (direct != null && !assigned.add(direct)) {
+                throw LogicDiagnostic(declaration.span, "duplicate callable signature for '${symbol.sourceSpellings.last()}'")
             }
             symbols
         }
@@ -159,6 +190,7 @@ fun logicSymbols(
             is ProofDecl -> decl.typeParams.size
             is FunDecl -> decl.typeParams.size
             is AxiomDecl -> decl.typeParams.size
+            is TypeAliasDecl -> decl.typeParams.size
             is ClassDecl -> decl.typeParams.size
             else -> 0
         }
@@ -175,7 +207,7 @@ fun logicSymbols(
             is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
             is AxiomDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
             is FunDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
-            is TypeAliasDecl -> decl.params.map { it.name }
+            is TypeAliasDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
             is QuotientDecl -> decl.params.map { it.name }
             is FormalInterfaceDecl -> decl.typeParams.map { it.name }
             is InductiveClassDecl -> decl.typeParams.map { it.name }

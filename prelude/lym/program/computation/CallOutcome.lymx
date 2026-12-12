@@ -4,27 +4,27 @@ import lym.program.identity.Fn
 
 universe h
 
-public fun <S: Type,E: Type,X: Type h> returnedCallValue(x: X): Computation.{h}<S,E,Exit.{h}<E,X>> #transparent =
+public fun returnedCallValue<S: Type,E: Type,X: Type h>(x: X): Computation.{h}<S,E,Exit.{h}<E,X>> #transparent =
     Computation.done.{h}<S,E,Exit.{h}<E,X>>(Exit.ok.{h}<E,X>(x))
-public fun <S: Type,E: Type,X: Type h> raisedCallValue(e: E): Computation.{h}<S,E,Exit.{h}<E,X>> #transparent =
+public fun raisedCallValue<S: Type,E: Type,X: Type h>(e: E): Computation.{h}<S,E,Exit.{h}<E,X>> #transparent =
     Computation.done.{h}<S,E,Exit.{h}<E,X>>(Exit.failed.{h}<E,X>(e))
 
-public fun <S: Type,E: Type,F: Type,X: Type h,A: Type h> resumeCallOutcome(
+public fun resumeCallOutcome<S: Type,E: Type,F: Type,X: Type h,A: Type h>(
     ok: X -> Computation<S,F,A>,bad: E -> Computation<S,F,A>,outcome: Exit<E,X>): Computation<S,F,A> #transparent =
     // Keep the motive at the ambient computation universe when X is instantiated with a smaller native type.
     Exit.rec.{h,(h + 1) + 1}(E,X,{ _: Exit<E,X> -> Computation.{h}<S,F,A> },ok,bad,outcome)
 
-public fun <S: Type,E: Type,X: Type h,A: Type h> resumeCallValue(ok: X -> Computation<S,E,A>,bad: E -> Computation<S,E,A>,
+public fun resumeCallValue<S: Type,E: Type,X: Type h,A: Type h>(ok: X -> Computation<S,E,A>,bad: E -> Computation<S,E,A>,
     outcome: Exit<E,X>): Computation<S,E,A> #transparent =
     resumeCallOutcome<S,E,E,X,A>(ok,bad,outcome)
 
-public fun <S: Type,E: Type,X: Type h> captureCall(first: Computation.{h}<S,E,X>): Computation.{h}<S,E,Exit.{h}<E,X>> #transparent =
+public fun captureCall<S: Type,E: Type,X: Type h>(first: Computation.{h}<S,E,X>): Computation.{h}<S,E,Exit.{h}<E,X>> #transparent =
     Computation.handle.{h}<S,E,Exit.{h}<E,X>>(
         Computation.bind.{h}<S,E,X,Exit.{h}<E,X>>(first,returnedCallValue<S,E,X>),raisedCallValue<S,E,X>)
 
 // Reify source exits while interpreting effects in another carrier. The caller supplies the
 // interpretation of actual registered invocations; heap operations keep their original operands.
-public fun <S: Type,E: Type,F: Type,A: Type h> interpretCallOutcomes(source: Computation<S,E,A>,
+public fun interpretCallOutcomes<S: Type,E: Type,F: Type,A: Type h>(source: Computation<S,E,A>,
     invoke: (X: Type h) -> (B: X -> Type h) -> (callee: Fn<S,X,B>) -> (argument: X) -> Computation<S,F,Exit<E,B(argument)>>):
     Computation<S,F,Exit<E,A>> #transparent =
     Computation.rec.{h,(h + 1) + 1}(S,E,
@@ -43,34 +43,34 @@ public fun <S: Type,E: Type,F: Type,A: Type h> interpretCallOutcomes(source: Com
 
 // Only the callee is under the handler. Either continuation resumes on the
 // state left by that call. A new exception from a continuation propagates out.
-public fun <S: Type,E: Type,X: Type h,A: Type h> continueCall(first: Computation.{h}<S,E,X>,
+public fun continueCall<S: Type,E: Type,X: Type h,A: Type h>(first: Computation.{h}<S,E,X>,
     success: X -> Computation.{h}<S,E,A>,failure: E -> Computation.{h}<S,E,A>): Computation.{h}<S,E,A> #transparent =
     Computation.bind.{h}<S,E,Exit.{h}<E,X>,A>(
         captureCall<S,E,X>(first),{ outcome: Exit<E,X> -> resumeCallValue<S,E,X,A>(success,failure,outcome) })
 
-public fun <S: Type,E: Type,A: Type h> restoreCallValue(outcome: Exit<E,A>): Computation.{h}<S,E,A> #transparent =
+public fun restoreCallValue<S: Type,E: Type,A: Type h>(outcome: Exit<E,A>): Computation.{h}<S,E,A> #transparent =
     resumeCallValue<S,E,A,A>({ value: A -> Computation.done<S,E,A>(value) },
         { error: E -> Computation.raise<S,E,A>(error) },outcome)
 
 // Only the first computation is captured. An error in cleanup skips resumption.
 // The cleanup and resumption both use the same pending exit.
-public fun <S: Type,E: Type,A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h> continueAfterCleanupIndexed(
+public fun continueAfterCleanupIndexed<S: Type,E: Type,A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h>(
     first: Computation.{h}<S,E,A>,
     cleanup: (pending: Exit.{h}<E,A>) -> Computation.{h}<S,E,C(pending)>,
     resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Computation.{h}<S,E,R>): Computation.{h}<S,E,R> #transparent =
     Computation.bind.{h}<S,E,Exit.{h}<E,A>,R>(captureCall<S,E,A>(first),{ pending: Exit.{h}<E,A> ->
         Computation.bind.{h}<S,E,C(pending),R>(cleanup(pending),resume(pending)) })
 
-public fun <S: Type,E: Type,A: Type h,C: Type h,R: Type h> continueAfterCleanupWith(first: Computation.{h}<S,E,A>,
+public fun continueAfterCleanupWith<S: Type,E: Type,A: Type h,C: Type h,R: Type h>(first: Computation.{h}<S,E,A>,
     cleanup: Exit.{h}<E,A> -> Computation.{h}<S,E,C>,
     resume: Exit.{h}<E,A> -> C -> Computation.{h}<S,E,R>): Computation.{h}<S,E,R> #transparent =
     continueAfterCleanupIndexed<S,E,A,{ _: Exit.{h}<E,A> -> C },R>(first,cleanup,resume)
 
-public fun <S: Type,E: Type,A: Type h,C: Type h,R: Type h> continueAfterCleanup(first: Computation.{h}<S,E,A>,
+public fun continueAfterCleanup<S: Type,E: Type,A: Type h,C: Type h,R: Type h>(first: Computation.{h}<S,E,A>,
     cleanup: Computation.{h}<S,E,C>,resume: Exit.{h}<E,A> -> C -> Computation.{h}<S,E,R>): Computation.{h}<S,E,R> #transparent =
     continueAfterCleanupWith<S,E,A,C,R>(first,{ _: Exit.{h}<E,A> -> cleanup },resume)
 
-public fun <S: Type,E: Type,A: Type h,C: Type h> withCleanup(first: Computation.{h}<S,E,A>,
+public fun withCleanup<S: Type,E: Type,A: Type h,C: Type h>(first: Computation.{h}<S,E,A>,
     cleanup: Computation.{h}<S,E,C>): Computation.{h}<S,E,A> #transparent =
     continueAfterCleanup<S,E,A,C,A>(first,cleanup,{ pending: Exit.{h}<E,A> ->
         { _: C -> restoreCallValue<S,E,A>(pending) } })

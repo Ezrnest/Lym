@@ -41,10 +41,10 @@ public theorem checkContractUse<E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(
 
 // The checked statement remains attached to its exact source invocation; only
 // the original computation and its original exception carrier reach execution.
-public fun <E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
+public fun checkedUse<E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
     K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
-    factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>>
-    checkedUse(f: ContractedClosure.{u}<A,B,E,P,Q,D>,x: A,call: Computation.{max(h,u)}<Unit,E,B(x)>,
+    factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>>(
+    f: ContractedClosure.{u}<A,B,E,P,Q,D>,x: A,call: Computation.{max(h,u)}<Unit,E,B(x)>,
         T: Type (max(h,u)),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
         checked: UseEvidence.{h,u}<E,A,B,P,Q,D,K,image,sites,factory,f,x,call,T,tag,claim>):
     Computation.{max(h,u)}<Unit,E,B(x)> #transparent = call

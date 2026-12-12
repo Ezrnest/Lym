@@ -17,7 +17,7 @@ private type LinkedEdge(S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<
     from: LinkedCursor(S,E,R,table),to: LinkedCursor(S,E,R,table)) =
     Step.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,from,to>
 
-public ghost fun <E: Type,St: Type w,R: Type h> normalLoopExitPost(
+public ghost fun normalLoopExitPost<E: Type,St: Type w,R: Type h>(
     accepted: R -> St -> Prop,outcome: Exit.{h}<E,R>,after: St): Prop #transparent =
     valueExit.{h}<E,R>({ value: R -> accepted(value,after) },{ _: E -> False },outcome)
 
@@ -83,7 +83,7 @@ public type LinkedLoopRoundEntry(S: Type,E: Type,X: Type h,R: Type h,
     Step.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,
         start(call(input),before),start(resumeLoopIteration.{h}<S,E,X,R>(step(input),again(input)),before)>
 
-private fun <S: Type,E: Type,X: Type h,R: Type h> roundStack(repeat: X -> Computation.{h}<S,E,R>):
+private fun roundStack<S: Type,E: Type,X: Type h,R: Type h>(repeat: X -> Computation.{h}<S,E,R>):
     Stack<S,E,R,RoundResult(X,R)> #transparent =
     Stack.bind<S,E,R,RoundResult(X,R),R>(
         { reply: RoundResult(X,R) -> continueLoopIteration<S,E,X,R>(repeat,reply) },Stack.empty<S,E,R>)

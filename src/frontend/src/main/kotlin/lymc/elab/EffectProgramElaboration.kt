@@ -2672,7 +2672,7 @@ internal fun elaborateEffectBody(
             val concreteError = when (invocation) {
                 is EffectInvocation.Named, is EffectInvocation.Peer -> {
                     val target = named?.target
-                    if (hasLabels && (target?.nominalOwner != null || invocation.arguments.size != call.args.size)) {
+                    if (hasLabels && target?.nominalOwner != null) {
                         throw LogicDiagnostic(call.span, "an effect method needs its authored positional arguments")
                     }
                     if (call.gives != null) {
@@ -2702,7 +2702,8 @@ internal fun elaborateEffectBody(
             val signature = telescope.callSignature
             val slots = if (hasLabels) {
                 val contexts = signature.contextParameters.mapTo(mutableSetOf()) { it - typeCount }
-                val labeled = named?.writtenSlots ?: terms.namedCallSlots(invocation.name, call, parameterTypes.size, contexts, typeCount)
+                val labeled = named?.writtenSlots ?: terms.namedCallSlots(invocation.name, call, invocation.arguments,
+                    parameterTypes.size, contexts, typeCount)
                 if (labeled.size + contexts.count { it !in labeled } != parameterTypes.size) {
                     throw LogicDiagnostic(call.span, "effectful call needs the authored arguments")
                 }

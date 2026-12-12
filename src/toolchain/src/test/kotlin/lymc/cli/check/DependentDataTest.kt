@@ -25,14 +25,14 @@ class DependentDataTest {
 
     @Test fun expectedFamiliesAndOperandsSolveGenericsAndUniverses() {
         check(0, """
-            public ghost fun <A: Type u, B: Type v> keep(f: A -> B, x: A): A = x
-            public ghost fun <A: Type u, B: Type v> higher(f: A -> B, x: A): A = keep(f, x)
-            public ghost fun <A: Type u> nothing(): Option<A> = Option.none
-            public ghost fun <A: Type u> identity(x: A): A = x
-            public ghost fun <A: Type u> inferred(x: A): Option<A> = Option.some(identity<_>(x))
-            public ghost fun <A: Type u, B: A -> Type v> pack(x: A, y: B(x)): Sigma<A, B> = Sigma.intro(x, y)
-            public ghost fun <A: Type u, P: A -> Prop> refine(x: A, p: P(x)): Subtype<A, P> = Subtype(x, p)
-            public ghost fun <A: Type u, P: A -> Prop> project(r: Subtype<A, P>): A = r.value
+            public ghost fun keep<A: Type u, B: Type v>(f: A -> B, x: A): A = x
+            public ghost fun higher<A: Type u, B: Type v>(f: A -> B, x: A): A = keep(f, x)
+            public ghost fun nothing<A: Type u>(): Option<A> = Option.none
+            public ghost fun identity<A: Type u>(x: A): A = x
+            public ghost fun inferred<A: Type u>(x: A): Option<A> = Option.some(identity<_>(x))
+            public ghost fun pack<A: Type u, B: A -> Type v>(x: A, y: B(x)): Sigma<A, B> = Sigma.intro(x, y)
+            public ghost fun refine<A: Type u, P: A -> Prop>(x: A, p: P(x)): Subtype<A, P> = Subtype(x, p)
+            public ghost fun project<A: Type u, P: A -> Prop>(r: Subtype<A, P>): A = r.value
             public theorem selected<A: Type u, P: A -> Prop>(x: A, p: P(x)):
                 Subtype<A, P>(x, p).value == x by proof { @exact(refl) }
         """)
@@ -40,8 +40,8 @@ class DependentDataTest {
 
     @Test fun actualIndexControlsBothDependentPayloads() {
         for (definition in listOf(
-            "public ghost fun <A: Type u, B: A -> Type v> bad(x: A, z: A, y: B(z)): Sigma<A, B> = Sigma.intro(x, y)",
-            "public ghost fun <A: Type u, P: A -> Prop> bad(x: A, z: A, q: P(z)): Subtype<A, P> = Subtype(x, q)",
+            "public ghost fun bad<A: Type u, B: A -> Type v>(x: A, z: A, y: B(z)): Sigma<A, B> = Sigma.intro(x, y)",
+            "public ghost fun bad<A: Type u, P: A -> Prop>(x: A, z: A, q: P(z)): Subtype<A, P> = Subtype(x, q)",
         )) assertContains(check(1, definition), "Data.lymx:3:${definition.lastIndexOf(')')}")
     }
 
@@ -50,8 +50,8 @@ class DependentDataTest {
             public inductive class Token<n: Nat>(flag: Bool): Type
             public inductive class Other<n: Nat>(flag: Bool): Type
             public type Hidden(n: Nat) = Token<n>
-            public fun <n: Nat> make(): Hidden<n> #transparent = Token<n>(true)
-            public fun <n: Nat> through(value: Hidden<n>): Hidden<n> #transparent = value
+            public fun make<n: Nat>(): Hidden<n> #transparent = Token<n>(true)
+            public fun through<n: Nat>(value: Hidden<n>): Hidden<n> #transparent = value
         """.trimIndent()
         assertContains(check(0, declarations + "\n" + """
             public fun expected(): Hidden<Nat.Zero> = make()
@@ -75,8 +75,8 @@ class DependentDataTest {
             public inductive class Token<A: Type u, n: A>(flag: Bool): Type u
             public inductive class Other<A: Type u, n: A>(flag: Bool): Type u
             public type Hidden(A: Type u, n: A) = Token<A,n>
-            public fun <A: Type u, n: A> make(): Hidden<A,n> #transparent = Token<A,n>(true)
-            public fun <A: Type u, n: A> through(value: Hidden<A,n>): Hidden<A,n> #transparent = value
+            public fun make<A: Type u, n: A>(): Hidden<A,n> #transparent = Token<A,n>(true)
+            public fun through<A: Type u, n: A>(value: Hidden<A,n>): Hidden<A,n> #transparent = value
         """.trimIndent()
         assertContains(check(0, declarations + "\n" + """
             public fun expected(): Token<Bool,true> = make()
@@ -115,23 +115,23 @@ class DependentDataTest {
                 case empty: Box<0>
                 case cons<k: Size>(head: Bool, tail: Box<k>): Box<Size(Nat.Succ(k.toNat))>
             }
-            public fun <n: Size> keep(box: Box<n>): Box<n> #transparent = when (box) {
+            public fun keep<n: Size>(box: Box<n>): Box<n> #transparent = when (box) {
                 case Box.empty => box
                 case Box.cons(_, _, _) => box
             }
-            private fun <A: Sort u> absurd(p: False): A #transparent by proof {
+            private fun absurd<A: Sort u>(p: False): A #transparent by proof {
                 when (p) {}
             }
-            private fun <n: Size> read(box: Box<n>, i: Nat): Lt<i, n.toNat> -> Bool #transparent = when (box) {
+            private fun read<n: Size>(box: Box<n>, i: Nat): Lt<i, n.toNat> -> Bool #transparent = when (box) {
                 case Box.empty => { impossible: Lt<i, Nat.Zero> -> absurd(impossible) }
                 case Box.cons(k, head, tail) => when (i) {
                     case Nat.Zero => { valid: Lt<Nat.Zero, Nat.Succ(k.toNat)> -> head }
                     case Nat.Succ(j) => { valid: Lt<Nat.Succ(j), Nat.Succ(k.toNat)> -> read(tail, j)(valid) }
                 }
             }
-            private fun <n: Size> getIndexed(box: Box<n>, i: Index<n>): Bool #transparent =
+            private fun getIndexed<n: Size>(box: Box<n>, i: Index<n>): Bool #transparent =
                 read(box, i.value.toNat)(i.valid)
-            private fun <n: Size> headOr(box: Box<n>, head: Bool): Bool #transparent = when (box) {
+            private fun headOr<n: Size>(box: Box<n>, head: Bool): Bool #transparent = when (box) {
                 case Box.empty => head
                 case Box.cons(_, head, _) => head
             }
@@ -150,15 +150,15 @@ class DependentDataTest {
 
     @Test fun noGuessForPhantomParameterAndNoSameUniverseType() {
         assertContains(check(1, """
-            public ghost fun <A: Type u, B: Type v> phantom(x: A): A = x
-            public ghost fun <A: Type u> bad(x: A): A = phantom(x)
+            public ghost fun phantom<A: Type u, B: Type v>(x: A): A = x
+            public ghost fun bad<A: Type u>(x: A): A = phantom(x)
         """), "unresolved")
         assertContains(check(1, """
-            public ghost fun <A: Type u, B: Type v> keep(f: A -> B, x: A): A = x
-            public ghost fun <A: Type u, F: A -> Type v> bad(f: (y: A) -> F(y), x: A): A = keep(f, x)
+            public ghost fun keep<A: Type u, B: Type v>(f: A -> B, x: A): A = x
+            public ghost fun bad<A: Type u, F: A -> Type v>(f: (y: A) -> F(y), x: A): A = keep(f, x)
         """), "unresolved")
         assertContains(check(1, "public ghost fun bad(): Type u = Type u"), "Data.lymx")
-        assertContains(check(1, "public ghost fun <A: Type u> loop(x: A): A = loop(x)"), "termination")
+        assertContains(check(1, "public ghost fun loop<A: Type u>(x: A): A = loop(x)"), "termination")
     }
 
     @Test fun emptyEqualityMatchUsesCheckedDisjointnessOfIndexedConstructors() {
@@ -173,7 +173,7 @@ class DependentDataTest {
                 by proof { when (p) {} }
         """.trimIndent()
         val program = """
-            public fun <A: Type u> impossible(value: Nat, p: Choice.present(value) == Choice.absent): A
+            public fun impossible<A: Type u>(value: Nat, p: Choice.present(value) == Choice.absent): A
                 #transparent by proof { when (p) {} }
         """.trimIndent()
         val source = listOf(declarations, proof, program).joinToString("\n")
@@ -192,12 +192,12 @@ class DependentDataTest {
                 case extend<previous: List<D>>(entry: D, prior: Store<D, Body, previous>, value: Body(entry)):
                     Store<D, Body, List.cons<D>(entry, previous)>
             }
-            private fun <D: Type u, Body: D -> Type v, previous: List<D>, entry: D>
-                lastValue(store: Store<D, Body, List.cons<D>(entry, previous)>): Body(entry) #transparent = when (store) {
+            private fun lastValue<D: Type u, Body: D -> Type v, previous: List<D>, entry: D>(
+                store: Store<D, Body, List.cons<D>(entry, previous)>): Body(entry) #transparent = when (store) {
                 case Store.extend(_, _, prior, value) => value
             }
-            private fun <D: Type u, Body: D -> Type v, previous: List<D>, entry: D>
-                priorStore(store: Store<D, Body, List.cons<D>(entry, previous)>): Store<D, Body, previous> #transparent = when (store) {
+            private fun priorStore<D: Type u, Body: D -> Type v, previous: List<D>, entry: D>(
+                store: Store<D, Body, List.cons<D>(entry, previous)>): Store<D, Body, previous> #transparent = when (store) {
                 case Store.extend(_, _, prior, value) => prior
             }
             public fun sample(): Nat #ensures { result == 7 } =
@@ -213,7 +213,7 @@ class DependentDataTest {
 
     @Test fun rewriteInfersScopedRuleArgumentsFromTheSelectedSide() {
         val source = """
-            public ghost fun <A: Sort u> select(flag: Bool, value: A): A #transparent = when (flag) {
+            public ghost fun select<A: Sort u>(flag: Bool, value: A): A #transparent = when (flag) {
                 case true => value
                 case false => value
             }

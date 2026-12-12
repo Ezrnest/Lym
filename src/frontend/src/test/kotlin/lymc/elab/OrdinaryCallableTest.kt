@@ -47,11 +47,11 @@ class OrdinaryCallableTest {
     @Test fun theSignatureUsesBoundVariablesAndParameterRoles() {
         val generic = symbol("""
             universe u
-            public fun <T: Type u> apply(f: (x: T) -> T, y: T): T = f(y)
+            public fun apply<T: Type u>(f: (x: T) -> T, y: T): T = f(y)
         """)
         val renamed = symbol("""
             universe unused, v
-            public fun <U: Type v> apply(g: (z: U) -> U, z: U): U = z
+            public fun apply<U: Type v>(g: (z: U) -> U, z: U): U = z
         """)
         assertEquals(generic.name, renamed.name)
         assertNotEquals(generic.parameterNames, renamed.parameterNames)

@@ -11,7 +11,7 @@ import lym.program.semantics.*
 
 // The result wrapper, the nominal packets, both writes and the initial body
 // remain native to the source class. Only the finite identity sequence is ghost.
-public ghost fun <E: Type,A: Type,F: Type,B: Type,D: Type> spliceProgram(f: Fields<F,B,D>,x: Nat,y: Nat,
+public ghost fun spliceProgram<E: Type,A: Type,F: Type,B: Type,D: Type>(f: Fields<F,B,D>,x: Nat,y: Nat,
     desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,wrap: Ref<Unit,ObjectValue<desc>> -> A): Computation.{0}<Unit,E,A> #transparent =
     Computation.perform<Unit,E,Ref<Unit,ObjectValue<desc>>,A>(HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),obj),{ z ->
         Computation.perform<Unit,E,Unit,A>(HeapOp.writeField<Unit,F>(x,f.forward,f.next(z.id)),{ _ ->

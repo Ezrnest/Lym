@@ -13,23 +13,36 @@
 
 ## 5.1 类型与值
 
+`type` 声明透明的类型或命题别名。可推断的泛型参数用尖括号，显式传入的值参数用圆括号。两者同时出现时，先写泛型参数。
+
 ```lym
-type Predicate(A: Type) = A -> Prop
-val origin: Nat = Nat.Zero
+import lym.core.*
+
+inductive class Tag: Type { case mark: Tag }
+
+type Endo<A> = A -> A
+type IsZero(n: Nat) = n == Nat.Zero
+type At<A>(x: A) = Endo<A>
+type Explicit(x: Tag) = At<Tag>(x)
+type Inferred(x: Tag) = At(x)
 ```
 
-`type` 是透明的类型或命题别名。顶层 `val` 必须有定义体。要让其他文件在证明中展开取值，须声明 [`#transparent`](04-source-files-packages.md#跨文件展开)。顶层和局部 `val` 都可以省略能够推断的类型标注。
+`Endo<Tag>` 展开为 `Tag -> Tag`。`IsZero(n)` 是关于 `n` 的命题。给定 `x: Tag`，`At<Tag>(x)` 显式指定 `A`，`At(x)` 从 `x` 推断出 `A`，两者都展开为 `Tag -> Tag`。
 
-带接收者的顶层 `val` 声明扩展属性。它需要显式结果类型，结果类型和定义体均可引用 `this`。
+顶层 `val` 必须有定义体，例如 `val origin: Nat = Nat.Zero`。普通顶层值不能声明泛型参数。顶层和局部 `val` 都可省略能够推断的类型标注。要让其他文件在证明中展开取值，须声明 [`#transparent`](04-source-files-packages.md#跨文件展开)。
+
+### 扩展属性
+
+带接收者的顶层 `val` 声明只读扩展属性。属性名后可以写泛型参数。圆括号中必须恰有一个接收者 `this: T`。结果类型必须显式写出，结果类型和定义体均可引用 `this`。
 
 ```lym
 universe u
 
 inductive class Box<A: Type u>(value: A): Type u
-val <A: Type u> Box<A>.content: A = this.value
+val content<A: Type u>(this: Box<A>): A = this.value
 ```
 
-用 `box.content` 读取属性。读取先查找字段，再按作用域和接收者类型选择扩展属性，沿用接收者声明的导入与别名规则。每次读取求值接收者一次。扩展属性按 `total` 检查，读取可用在程序、类型、契约和证明中，并按其透明定义归约。
+用 `box.content` 读取属性。读取时只求值一次接收者，先查找字段，再按作用域和接收者类型选择扩展属性。扩展属性按 `#total` 检查，可用在程序、类型、契约和证明中，并按可见的透明定义归约。 [导入扩展](04-source-files-packages.md#导入扩展)
 
 源类型的定义模块可为公开的归纳记录字段或只读扩展属性标注 `@coercion`。该声明将投影随源类型的公开接口发布。 [注解角色与转换规则](16-elaboration.md#1621-隐式参数与受控转换)
 
@@ -41,7 +54,7 @@ fun keep(flag: Bool): Bool
 = flag
 ```
 
-函数签名可包含泛型参数、依赖参数和 `context` 参数。返回类型缺省为 `Unit`。函数体可写为 `= 表达式`、语句块或 `by proof { … }`，都须通过检查。接收者函数以 `this` 为隐含的首个值参数。
+函数签名可包含[泛型参数与接收者](#泛型与接收者)、依赖参数和 `context` 参数。返回类型缺省为 `Unit`。函数体可写为 `= 表达式`、语句块或 `by proof { … }`，都须通过检查。
 
 签名后的 `#requires` 约束本次调用，`#ensures` 约束正常出口。`result` 指实际返回值。上例的函数体直接返回 `flag`，故可用自反性证明返回保证。写法和适用位置见[函数规格](14-ebnf.md#函数与规格)与[契约](10-contracts.md)。
 
@@ -85,7 +98,7 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
 
 ### 重载与函数值
 
-同一包内的普通顶层函数可以同名，参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [调用选择](07-expressions-statements.md#76-调用) · [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
+同一包内的普通顶层函数和扩展函数可以同名，计入接收者后的参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [调用选择](07-expressions-statements.md#76-调用) · [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
 
 ### 阶段与异常
 
@@ -95,15 +108,28 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
 
 ### 泛型与接收者
 
+泛型参数紧跟声明名，位于第一组值参数之前。`<A>` 是 `<A: Type>` 的简写。前面的参数在后续参数的类型中可见。
+
 ```lym
 import lym.core.*
 universe u
 
-fun <A: Type u> chooseLeft(left: A, right: A): A = left
-fun <A: Type> List<A>.keep(): List<A> = this
+fun id<A>(x: A): A = x
+fun chooseLeft<A: Type u>(left: A, right: A): A = left
+fun keep<A>(this: List<A>): List<A> = this
+fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 ```
 
-`chooseLeft` 的类型参数可在不同宇宙层级实例化。`keep` 的接收者类型为 `List<A>`，在作用域中可用 `xs.keep()` 调用。
+调用时可显式写出泛型实参，如 `id<Bool>(true)`，也可由检查器推断，如 `id(true)`。`chooseLeft` 的 `A` 可在不同的[宇宙层级](06-types-and-propositions.md#61-sort)实例化。泛型实参只用于实例化，每组圆括号对应一次[函数应用](#参数分组)。
+
+扩展函数把接收者写成第一组的首个值参数 `this: T`。`this` 不能带 `ghost` 或 `context`。在[类方法](09-state-heap-snapshots.md#对象字段与引用)中，类已提供 `this`，不能再次声明。
+
+| 接收者调用 | 普通调用 | 传给 `this` 的值 |
+| --- | --- | --- |
+| `xs.keep()` | `keep(xs)` | 列表 `xs` |
+| `flag.choose(1, 2)` | `choose(flag, 1, 2)` | 布尔值 `flag` |
+
+两种写法都只求值一次接收者，再按书写顺序求值其余实参。 [导入扩展](04-source-files-packages.md#导入扩展) · [调用与重载](07-expressions-statements.md#76-调用)
 
 ### 运算符声明
 

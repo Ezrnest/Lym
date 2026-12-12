@@ -8,13 +8,13 @@ import lym.program.identity.Fn
 
 universe h,w
 
-public ghost fun <E: Type,A: Type h> valueExit(ok: A -> Prop,failed: E -> Prop,outcome: Exit<E,A>): Prop #transparent =
+public ghost fun valueExit<E: Type,A: Type h>(ok: A -> Prop,failed: E -> Prop,outcome: Exit<E,A>): Prop #transparent =
     when (outcome) {
         case Exit.ok(value) => ok(value)
         case Exit.failed(error) => failed(error)
     }
 
-public ghost fun <E: Type,St: Type w,X: Type h,R: Type h> loopIterationPost(
+public ghost fun loopIterationPost<E: Type,St: Type w,X: Type h,R: Type h>(
     next: X -> St -> Prop,post: Exit.{h}<E,R> -> St -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: St): Prop #transparent =
     valueExit<E,LoopStep.{h + 1,h + 1}<X,R>>({ reply: LoopStep.{h + 1,h + 1}<X,R> -> when (reply) {
@@ -24,7 +24,7 @@ public ghost fun <E: Type,St: Type w,X: Type h,R: Type h> loopIterationPost(
 
 // A sufficient condition for value-only guarantees on arbitrary machines. A
 // request may return any native reply. An unknown call may have any typed exit.
-public ghost fun <S: Type,E: Type,A: Type h> valueCondition(p: Computation<S,E,A>,ok: A -> Prop,failed: E -> Prop): Prop #transparent =
+public ghost fun valueCondition<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,ok: A -> Prop,failed: E -> Prop): Prop #transparent =
     Computation.rec.{h,h + 1}(S,E,
         { X: Type h,part: Computation<S,E,X> -> (X -> Prop) -> (E -> Prop) -> Prop },
         { X,v -> { normal,error -> normal(v) } },

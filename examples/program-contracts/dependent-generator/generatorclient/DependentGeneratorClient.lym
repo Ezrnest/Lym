@@ -4,6 +4,6 @@ import lym.core.*
 import dependentgenerator.Vec
 import dependentgenerator.generate
 
-public fun <A: Type> forward(seed: A, n: Nat): Pair<Vec<A,n>,Nat> #nothrow = generate<A>(seed,n)
+public fun forward<A: Type>(seed: A, n: Nat): Pair<Vec<A,n>,Nat> #nothrow = generate<A>(seed,n)
 
 public fun sample(): Pair<Vec<Nat,3>,Nat> #nothrow = forward<Nat>(17,3)

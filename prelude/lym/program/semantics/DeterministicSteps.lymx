@@ -14,14 +14,14 @@ import lym.logic.wellfounded.AccessibilityTree
 
 universe h,w
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w> atomicUnique(m: Machine<S,K,spec,E,St>): Prop #transparent =
+public ghost fun atomicUnique<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w>(m: Machine<S,K,spec,E,St>): Prop #transparent =
     (T: Type h) -> (op: HeapOp<S,T>) -> (before: St) -> (x: T) -> (g: St) -> (first: m.atomic(T,op,before,x,g)) ->
     (y: T) -> (k: St) -> (second: m.atomic(T,op,before,y,k)) -> And<x == y,g == k>
 
 // Characterize the successor by inspecting the control already in the cursor.
 // For a primitive or a call, permit any actual witness for that same instruction.
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,X: Type h>
-    activeTarget(p: Program<S,E,X>): (k: Stack<S,E,A,X>) -> (s: St) -> (end: Cursor<S,E,St,A>) -> Prop #transparent = when (p) {
+private ghost fun activeTarget<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,X: Type h>(
+    p: Program<S,E,X>): (k: Stack<S,E,A,X>) -> (s: St) -> (end: Cursor<S,E,St,A>) -> Prop #transparent = when (p) {
         case Program.done(T,v) => { k,s,end -> end == Cursor.yielded<S,E,St,A,T>(Exit.ok<E,T>(v),k,s) }
         case Program.raise(T,e) => { k,s,end -> end == Cursor.yielded<S,E,St,A,T>(Exit.failed<E,T>(e),k,s) }
         case Program.bind(T,Y,first,next) => { k,s,end -> end == Cursor.active<S,E,St,A,T>(first,Stack.bind<S,E,A,T,Y>(next,k),s) }
@@ -33,7 +33,7 @@ private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m:
                 m.registry(s),f,m.bodies,valid,arg),k,s) }
     }
 
-private ghost fun <S: Type,E: Type,St: Type w,A: Type h,X: Type h> returnedTarget(stack: Stack<S,E,A,X>):
+private ghost fun returnedTarget<S: Type,E: Type,St: Type w,A: Type h,X: Type h>(stack: Stack<S,E,A,X>):
     (exit: Exit<E,X>) -> (s: St) -> (end: Cursor<S,E,St,A>) -> Prop #transparent = when (stack) {
         case Stack.empty => { _,_,_ -> False }
         case Stack.bind(T,Y,next,rest) => { exit,s,end -> when (exit) {
@@ -46,8 +46,8 @@ private ghost fun <S: Type,E: Type,St: Type w,A: Type h,X: Type h> returnedTarge
         } }
     }
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
-    target(before: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>): Prop #transparent = when (before) {
+private ghost fun target<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    before: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>): Prop #transparent = when (before) {
         case Cursor.active(T,p,k,s) => activeTarget<S,K,spec,E,St,m,A,T>(p)(k,s,end)
         case Cursor.yielded(T,x,k,s) => returnedTarget<S,E,St,A,T>(k)(x,s,end)
     }

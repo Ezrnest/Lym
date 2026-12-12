@@ -11,8 +11,8 @@ import lym.program.computation.resumeCallValue
 universe h,w
 
 // The caller resumes on precisely the outcome and state produced by this invocation.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    X: Type h,A: Type h> callCompletionPost(ok: X -> Program<S,E,A>,bad: E -> Program<S,E,A>,
+public ghost fun callCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    X: Type h,A: Type h>(ok: X -> Program<S,E,A>,bad: E -> Program<S,E,A>,
     post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent =
     CompletionPost(S,K,spec,E,St,m,A,resumeCallValue(ok,bad,outcome),state,post)
 

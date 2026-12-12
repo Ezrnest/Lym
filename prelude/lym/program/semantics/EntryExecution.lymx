@@ -11,7 +11,7 @@ import lym.program.linking.*
 
 universe h
 
-public ghost fun <S: Type,E: Type> tableShape(table: List<PublishedCode.{h}<S,E>>,key: CodeKey<S,E,table>): CodeSpec.{h}
+public ghost fun tableShape<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,key: CodeKey<S,E,table>): CodeSpec.{h}
     #transparent = linkedSpec<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table),key)
 
 public type LinkedRegistry(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
@@ -21,14 +21,14 @@ public type EntryState(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
     LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>
 
 // This machine registers every typed capture. Contracts on subsequent calls are a separate judgment.
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> entryRegistration(
+public ghost fun entryRegistration<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     row: ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>,state: EntryState.{h}<S,E,table>): Prop #transparent = True
 
-public ghost fun <S: Type,E: Type> entryMachine(table: List<PublishedCode.{h}<S,E>>):
+public ghost fun entryMachine<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>):
     Machine<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>> #transparent =
     linkedMachine<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>)
 
-public ghost fun <S: Type,E: Type,A: Type h> entryProgram(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
+public ghost fun entryProgram<S: Type,E: Type,A: Type h>(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
     Computation.{h}<S,E,A> #transparent = entry.prepare(listSize(before.table.entries))
 
 // The entry fixes the image used by both creation and invocation. The host may

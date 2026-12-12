@@ -12,7 +12,7 @@ universe h
 
 // Pure assembly has no intermediate machine cursor. Each row already carries
 // its exact linked code key and a capture of the dependent environment type.
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> installRows(rows: List<ClosureEntry<K,spec>>):
+public fun installRows<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
     Registry<S,K,spec> -> Registry<S,K,spec> #transparent =
     appendBatchRows<S,K,spec>(rows)
 
@@ -26,11 +26,11 @@ public theorem installRowsGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: 
 public inductive class GroupRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h>(
     assemble: X -> Nat -> List<ClosureEntry<K,spec>>, reply: X -> Nat -> H): Type h
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h> groupState(
+public ghost fun groupState<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h>(
     group: GroupRequest<S,K,spec,X,H>,x: X,state: LiveState<S,K,spec>): LiveState<S,K,spec> #transparent =
     LiveState<S,K,spec>(installRows<S,K,spec>(group.assemble(x,listSize(state.table.entries)))(state.table),state.heap)
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h> groupReply(
+public ghost fun groupReply<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h>(
     group: GroupRequest<S,K,spec,X,H>,x: X,state: LiveState<S,K,spec>): H #transparent =
     group.reply(x,listSize(state.table.entries))
 
@@ -53,13 +53,13 @@ public theorem groupStepGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h
 
 // These are the new identities in member order. The public reply's handle
 // projections must give exactly these IDs, including when a registry is nonempty.
-public fun <T: Type h> reservedIds(rows: List<T>): Nat -> List<Nat> #transparent =
+public fun reservedIds<T: Type h>(rows: List<T>): Nat -> List<Nat> #transparent =
     when (rows) {
         case List.nil => { _ -> List.nil<Nat> }
         case List.cons(_,tail) => { first -> List.cons<Nat>(first,reservedIds(tail)(Nat.Succ(first))) }
     }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> installedCaptures(
+public ghost fun installedCaptures<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
     rows: List<ClosureEntry<K,spec>>,validEnv: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop):
     Nat -> LiveState<S,K,spec> -> Prop #transparent =
     when (rows) {

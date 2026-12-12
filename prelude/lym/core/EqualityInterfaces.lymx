@@ -6,7 +6,7 @@ public import lym.math.int.intZeroDecision
 
 universe u
 
-public fun <A: Sort u, B: Sort u> cast(path: A == B, value: A): B #transparent =
+public fun cast<A: Sort u, B: Sort u>(path: A == B, value: A): B #transparent =
     transport({ T: Sort u -> T }, A, B, path, value)
 
 public theorem castRefl<A: Sort u>(value: A): cast(eqRefl(A), value) == value by proof { @exact(refl) }

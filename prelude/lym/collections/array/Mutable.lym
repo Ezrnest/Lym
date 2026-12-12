@@ -24,42 +24,42 @@ public class MutableArray<A: Type u, n: Size>(initial: Array<A, n>) {
 }
 
 @intrinsic("indexed.length")
-public fun <A: Type u, n: Size> mutableArraySize(xs: MutableArray<A, n>): Size #total #transparent = n
+public fun mutableArraySize<A: Type u, n: Size>(xs: MutableArray<A, n>): Size #total #transparent = n
 
-public val <A: Type u, n: Size> MutableArray<A, n>.size: Size #transparent = mutableArraySize(this)
+public val size<A: Type u, n: Size>(this: MutableArray<A, n>): Size #transparent = mutableArraySize(this)
 
-public val <A: Type u, n: Size> MutableArray<A, n>.indices: SizeRange #transparent = SizeRange(0, this.size)
+public val indices<A: Type u, n: Size>(this: MutableArray<A, n>): SizeRange #transparent = SizeRange(0, this.size)
 
-public fun <A: Type u, n: Size> mutableArrayInBounds(xs: MutableArray<A, n>, i: Size): Prop #total #transparent =
+public fun mutableArrayInBounds<A: Type u, n: Size>(xs: MutableArray<A, n>, i: Size): Prop #total #transparent =
     Lt<i.toNat, n.toNat>
 
 @decisionFor(mutableArrayInBounds)
-public fun <A: Type u, n: Size> mutableArrayBoundsDecision(xs: MutableArray<A, n>, i: Size):
+public fun mutableArrayBoundsDecision<A: Type u, n: Size>(xs: MutableArray<A, n>, i: Size):
     Decidable<mutableArrayInBounds(xs, i)> #total #transparent =
     decisionOfBool(mutableArrayInBounds(xs, i), sizeLess(i, mutableArraySize(xs)), natLeBoolIff(Nat.Succ(i.toNat), n.toNat))
 
-private fun <A: Type u, n: Size> checkedIndex(xs: MutableArray<A, n>, i: Size): Option<Index<n>> #total =
+private fun checkedIndex<A: Type u, n: Size>(xs: MutableArray<A, n>, i: Size): Option<Index<n>> #total =
     when (mutableArrayBoundsDecision(xs, i)) {
         case Decidable.isTrue(valid) => Option.some<Index<n>>(Index<n>(i, valid))
         case Decidable.isFalse(_) => Option.none<Index<n>>
     }
 
-public fun <A: Type u, n: Size> MutableArray<A, n>.get(i: Size): A #terminating #nothrow
+public fun get<A: Type u, n: Size>(this: MutableArray<A, n>, i: Size): A #terminating #nothrow
     #requires (valid: mutableArrayInBounds(this, i))
     #reads { this[i] } #modifies {}
 = this.getIndexed(Index<n>(i, valid))
 
-public fun <A: Type u, n: Size> MutableArray<A, n>.set(i: Size, value: A): Unit #terminating #nothrow
+public fun set<A: Type u, n: Size>(this: MutableArray<A, n>, i: Size, value: A): Unit #terminating #nothrow
     #requires (valid: mutableArrayInBounds(this, i))
     #reads {} #modifies { this[i] }
 = this.setIndexed(Index<n>(i, valid), value)
 
-public fun <A: Type u, n: Size> MutableArray<A, n>.getOrNone(i: Size): Option<A> #nothrow = when (checkedIndex(this, i)) {
+public fun getOrNone<A: Type u, n: Size>(this: MutableArray<A, n>, i: Size): Option<A> #nothrow = when (checkedIndex(this, i)) {
     case Option.none => Option.none<A>
     case Option.some(index) => Option.some<A>(this.getIndexed(index))
 }
 
-public fun <A: Type u, n: Size> MutableArray<A, n>.getOrThrow(i: Int32): A #throws ArrayIndexOutOfBoundsException =
+public fun getOrThrow<A: Type u, n: Size>(this: MutableArray<A, n>, i: Int32): A #throws ArrayIndexOutOfBoundsException =
     when (int32ToInt(i).toNatOrNone()) {
         case Option.none => throw ArrayIndexOutOfBoundsException("array index out of bounds")
         case Option.some(position) => when (checkedIndex(this, Size(position))) {
@@ -68,8 +68,8 @@ public fun <A: Type u, n: Size> MutableArray<A, n>.getOrThrow(i: Int32): A #thro
         }
     }
 
-public fun <A: Type u, n: Size> Array<A, n>.toMutableArray(): MutableArray<A, n> #terminating #nothrow =
+public fun toMutableArray<A: Type u, n: Size>(this: Array<A, n>): MutableArray<A, n> #terminating #nothrow =
     MutableArray<A, n>(this)
 
-public fun <A: Type u> makeMutableArray(size: Size, value: A): MutableArray<A, size> #terminating #nothrow =
+public fun makeMutableArray<A: Type u>(size: Size, value: A): MutableArray<A, size> #terminating #nothrow =
     MutableArray<A, size>(fill(size, value))

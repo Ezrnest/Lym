@@ -14,7 +14,7 @@ universe h
 
 // Rows keep declaration order. The first new identity is the incoming size
 // even when older closures already exist, and every capture is the one linked.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> batchPlaced(rows: List<ClosureEntry<K,spec>>):
+public ghost fun batchPlaced<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
     Nat -> Registry<S,K,spec> -> Prop #transparent =
     when (rows) {
         case List.nil => { _,_ -> True }

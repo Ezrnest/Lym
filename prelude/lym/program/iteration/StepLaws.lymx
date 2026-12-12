@@ -20,14 +20,14 @@ public inductive class StepLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Typ
         it.next(current) == PullResult.end.{u, w}<A, C> -> spec.completed(model(current))
 ): Type max(v, w)
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> stepSatisfies(
+public fun stepSatisfies<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(
     model: C -> spec.state, current: C, actual: PullResult.{u, w}<A, C>
 ): Prop #transparent = when (actual) {
     case PullResult.end => spec.completed(model(current))
     case PullResult.item(item, next) => spec.yielded(model(current), item, model(next))
 }
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>> ActualStepLaw(model: C -> spec.state): Prop #transparent =
+public fun ActualStepLaw<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>>(model: C -> spec.state): Prop #transparent =
     (current: C) -> Reach.{u, w}<A, C, it, it.initial, current> ->
         stepSatisfies<A, spec, C>(model, current, it.next(current))
 
@@ -38,7 +38,7 @@ public theorem observedStepSatisfies<A: Type u, spec: TraversalSpec.{u, v}<A>, C
     @exact(subst<PullResult.{u, w}<A, C>>({ step -> stepSatisfies<A, spec, C>(model, current, step) }, actual, observed, same, holds))
 }
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C> lawsForActualSteps(
+public fun lawsForActualSteps<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C>(
     model: C -> spec.state, initial: model(start) == spec.initial,
     checked: (current: C) -> Reach.{u, w}<A, C, it, start, current> ->
         stepSatisfies<A, spec, C>(model, current, it.next(current))
@@ -64,8 +64,8 @@ public inductive class TraversalWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A
     ghost finite: Finite.{u, w}<A, C, iterator, iterator.initial>
 ): Type max(max(u, v), w)
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> IteratorWithLaws.{u, v, w}<A, spec, C>.traversal():
+public fun traversal<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(this: IteratorWithLaws.{u, v, w}<A, spec, C>):
     IteratorWithLaws.{u, v, w}<A, spec, C> #transparent = this
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> TraversalWithLaws.{u, v, w}<A, spec, C>.traversal():
+public fun traversal<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(this: TraversalWithLaws.{u, v, w}<A, spec, C>):
     TraversalWithLaws.{u, v, w}<A, spec, C> #transparent = this

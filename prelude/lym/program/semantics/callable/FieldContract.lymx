@@ -13,8 +13,8 @@ public inductive class FieldContract<A: Type u,B: A -> Type u,E: Type,R: AccessB
     private case issued(raw: ClosureHandle<A,B,E>): FieldContract<A,B,E,R,W,policy,P,Q,D>
 }
 
-public fun <A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
-    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop> fieldContractHandle(f: FieldContract<A,B,E,R,W,policy,P,Q,D>):
+public fun fieldContractHandle<A: Type u,B: A -> Type u,E: Type,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>(f: FieldContract<A,B,E,R,W,policy,P,Q,D>):
     ClosureHandle<A,B,E> #transparent = when (f) { case FieldContract.issued(raw) => raw }
 
 public type FieldExitReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h,
@@ -43,8 +43,8 @@ public theorem selectedFieldExits<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
             } } }, selectedWorkerCompletion<S,K,spec,E,St,m,A,B>(call,worker,issued,selected,permit,access)(x,s,grow))))
 }
 
-public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>
-    receiveFieldContract(slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
+public fun receiveFieldContract<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
+    slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
     P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
     access: WorkerFieldPolicy.{h,u}<E,A,B,R,W,policy,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))>,
@@ -55,8 +55,8 @@ public fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{
     Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,FieldContract<A,B,E,R,W,policy,P,Q,D>>(first,
         { raw -> Computation.done.{max(h,u)}<Unit,E,FieldContract<A,B,E,R,W,policy,P,Q,D>>(FieldContract.issued<A,B,E,R,W,policy,P,Q,D>(raw)) })
 
-public ghost fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
-    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>> fieldContractProperty():
+public ghost fun fieldContractProperty<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>>():
     ReplyProperty<E,K,image,FieldContract<A,B,E,R,W,policy,P,Q,D>> #transparent = { allowed,f,issued ->
     FieldExitReceipt<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
         { x: A -> closureCall.{h,u,u}<E,A,B>(fieldContractHandle<A,B,E,R,W,policy,P,Q,D>(f),x) },
@@ -116,8 +116,8 @@ public theorem fieldContractUseSound<E: Type,A: Type u,B: A -> Type u,R: AccessB
             actual,closureCall.{h,u,u}<E,A,B>(fieldContractHandle<A,B,E,R,W,policy,P,Q,D>(f),x),same,ran))))
 }
 
-public fun <E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
-    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop> fieldContractUse(f: FieldContract<A,B,E,R,W,policy,P,Q,D>,x: A,
+public fun fieldContractUse<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,
+    P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>(f: FieldContract<A,B,E,R,W,policy,P,Q,D>,x: A,
     actual: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type max(h,u),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
     checked: FieldUseEvidence.{h,u}<E,A,B,R,W,policy,P,Q,D,f,x,actual,T,tag,claim>): Computation.{max(h,u)}<Unit,E,B(x)> #transparent = actual
 

@@ -49,7 +49,7 @@ public theorem closeTwoNodes<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,h: Heap.{
     })
 }
 
-public ghost fun <E: Type,A: Type,F: Type,B: Type,D: Type> pairProgram(f: Fields<F,B,D>,desc: ObjectDescription.{0,0},
+public ghost fun pairProgram<E: Type,A: Type,F: Type,B: Type,D: Type>(f: Fields<F,B,D>,desc: ObjectDescription.{0,0},
     initial: ObjectValue<desc>,next: Nat -> ObjectValue<desc>,wrap: Nat -> Nat -> A): Computation.{0}<Unit,E,A> #transparent =
     Computation.perform<Unit,E,Ref<Unit,ObjectValue<desc>>,A>(HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),initial),{ x ->
         Computation.perform<Unit,E,Ref<Unit,ObjectValue<desc>>,A>(HeapOp.allocate<Unit,ObjectValue<desc>>(AllocationOrigin.nominal(desc),next(x.id)),{ y ->

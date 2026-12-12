@@ -2,13 +2,13 @@ package lym.logic.wellfounded
 
 universe u, v, w
 
-public fun <A: Type u, r: (y: A) -> (x: A) -> Prop, x: A> accessibilityBelow(
+public fun accessibilityBelow<A: Type u, r: (y: A) -> (x: A) -> Prop, x: A>(
     tree: AccessibilityTree<A, r, x>, smaller: A, decrease: r(smaller, x)
 ): AccessibilityTree<A, r, smaller> = when (tree) {
     case AccessibilityTree.step(at, below) => below(smaller, decrease)
 }
 
-public fun <A: Type u, r: (y: A) -> (x: A) -> Prop, B: A -> Sort v> wellFoundedRec(
+public fun wellFoundedRec<A: Type u, r: (y: A) -> (x: A) -> Prop, B: A -> Sort v>(
     x: A,
     ghost tree: AccessibilityTree<A, r, x>,
     step: (at: A) -> (call: (y: A) -> (edge: r(y, at)) -> B(y)) -> B(at)

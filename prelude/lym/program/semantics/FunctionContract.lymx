@@ -17,16 +17,16 @@ public inductive class CallContract<S: Type,E: Type,St: Type w,X: Type h,B: X ->
     ensuresExit: (arg: X) -> St -> Exit<E,B(arg)> -> St -> Prop,
     requiresTermination: X -> St -> Prop): Type max(h + 1,w)
 
-public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> requiresEntry(
+public ghost fun requiresEntry<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
     contract: CallContract<S,E,St,X,B>,x: X,s: St): Prop #transparent = contract.requiresEntry(x,s)
 
-public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> permits(
+public ghost fun permits<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
     contract: CallContract<S,E,St,X,B>,x: X,s: St): Cursor<S,E,St,B(x)> -> Prop #transparent = contract.permits(x,s)
 
-public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> ensuresExit(
+public ghost fun ensuresExit<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
     contract: CallContract<S,E,St,X,B>,x: X,s: St): Exit<E,B(x)> -> St -> Prop #transparent = contract.ensuresExit(x,s)
 
-public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> requiresTermination(
+public ghost fun requiresTermination<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
     contract: CallContract<S,E,St,X,B>,x: X,s: St): Prop #transparent = contract.requiresTermination(x,s)
 
 public type FnSatisfies(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,

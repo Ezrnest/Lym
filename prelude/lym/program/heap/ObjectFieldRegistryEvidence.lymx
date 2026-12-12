@@ -29,13 +29,13 @@ public theorem registeredObjectMemberKeyPresent<actual: ObjectDescription.{u,u},
 private type RegistryAllocation(world: List<ObjectDescription.{u, u}>, number: Nat) =
     Located<ObjectDescription.{u, u}, world, number>
 
-private fun <world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}>
-    registryAllocation(at: Location<ObjectDescription.{u, u}, world, number, actual>): RegistryAllocation<world, number> =
+private fun registryAllocation<world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}>(
+    at: Location<ObjectDescription.{u, u}, world, number, actual>): RegistryAllocation<world, number> =
     Sigma.intro<ObjectDescription.{u, u}, { entry: ObjectDescription.{u, u} ->
         Location<ObjectDescription.{u, u}, world, number, entry> }>(actual, at)
 
-private fun <actual: ObjectDescription.{u, u}, index: Nat, member: ObjectMemberProjection.{u}<objectBody(actual)>>
-    registryMember(at: Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, member>):
+private fun registryMember<actual: ObjectDescription.{u, u}, index: Nat, member: ObjectMemberProjection.{u}<objectBody(actual)>>(
+    at: Location<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index, member>):
     Located<ObjectMemberProjection.{u}<objectBody(actual)>, objectMemberProjections(actual), index> =
     Sigma.intro<ObjectMemberProjection.{u}<objectBody(actual)>,
         { entry: ObjectMemberProjection.{u}<objectBody(actual)> ->

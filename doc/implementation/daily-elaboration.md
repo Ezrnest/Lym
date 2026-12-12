@@ -13,7 +13,7 @@
 ## Lambda 参数
 
 ```lym
-fun <A: Type, B: Type> transform(x: A, f: A -> B): B = f(x)
+fun transform<A: Type, B: Type>(x: A, f: A -> B): B = f(x)
 fun answer(): Nat = transform(true, { flag -> if (flag) 2 else 0 })
 ```
 
@@ -33,7 +33,7 @@ fun answer(): Nat = transform(true, { flag -> if (flag) 2 else 0 })
 
 列表字面量按元素类型构造源码 `List`。空列表从预期类型取得元素类型，缺少信息时要求标注。`Pair` 是现有 `Pair` 的源码别名，二元字面量与解构使用其 checked 构造器和投影。
 
-Kotlin 风格接收者声明由 parser 转为带 `this` 首参和 extension 元数据的普通函数。`value.member(args)` 按接收者类型、作用域和可见性寻找该函数，再走普通实参推断与前提检查。索引 `value[i]` 使用相同机制调用 `get`，要求真实边界证书。
+解析器识别函数第一组中的首个形参 `this: T`，为声明添加扩展标记。`value.member(args)` 按接收者类型、作用域和可见性寻找扩展，把 `value` 作为第一个实参。普通调用 `member(value, args)` 也能选中该声明。两种写法共用实参推断与前提检查。索引 `value[i]` 使用相同机制调用 `get`，要求真实边界证书。
 
 同一接收者、同样实参数量的重载也按实参类型筛选。定型先比较接收者和已写实参产生的普通适用性，再为普通排序相同的候选收集省略的 `context` 实参。查找使用实例化后的槽类型和调用点可见的实际绑定。一个槽先比词法层，再比精确匹配和已核验父视图。重载层级取各槽使用的最外侧层。该层级相同时，全部精确匹配优先。缺少候选与最高优先级的歧义分别处理，后者会阻止用默认重载掩盖问题。 [调用和上下文重载](../language-reference/07-expressions-statements.md#76-调用)
 
@@ -41,7 +41,7 @@ Kotlin 风格接收者声明由 parser 转为带 `this` 首参和 extension 元�
 
 每次重载试探保存自身的类型约束及候选实参。唯一选中后才提交调用目标和有序求值的实参。沿用该目标的普通应用与父视图转换，按声明顺序传递已经选中的上下文值，随后核验同一调用的 `#requires`。逻辑、纯函数和效果程序使用同一选择规则。已发布签名提供槽的参数位置，后续阶段直接消费选中的目标和实参。
 
-多文件模块中，导入类型包括其构造器和实际成员。外部接收者扩展有自己的导入，`import lib.Box.pick as choose` 只以 `choose` 暴露该接收者族。`CheckedReceiverCallsTest` 实际编译运行同参量的 Bool/Nat 重载，并拒绝未导入成员、原别名和私有索引器。
+多文件模块中，导入类型包括其构造器和实际成员。外部扩展另行导入。`import lib.Box.pick as choose` 允许 `box.choose()` 和 `choose(box)`，只引入 `Box` 上的重载。`CheckedReceiverCallsTest` 实际编译运行同参量的 Bool/Nat 重载，并拒绝未导入成员、原别名和私有索引器。 [导入扩展](../language-reference/04-source-files-packages.md#导入扩展)
 
 列表、文本、可选值及结果的方法从各自定义和算法所在的包导入。数学运算、反射定理和循环规格由调用方从各自包显式导入。`CheckedDailyProgramsTest` 还使用用户自定义的 `Container.read` 检查接收者机制的通用性。
 

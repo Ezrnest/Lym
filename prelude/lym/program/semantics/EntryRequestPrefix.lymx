@@ -6,7 +6,7 @@ import lym.program.computation.*
 
 universe h
 
-public ghost fun <S: Type,E: Type,A: Type h> recordingEntryCursor(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
+public ghost fun recordingEntryCursor<S: Type,E: Type,A: Type h>(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
     Cursor<S,E,RequestState.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>,A> #transparent =
     start(entryProgram(entry,before),RequestState.{h,h + 1}<S,EntryState.{h}<S,E,entry.table>>(before,emptyResponses.{h}<S>()))
 

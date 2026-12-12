@@ -24,8 +24,8 @@ private type CallCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
 
 // Compute obligations on the syntax of one body. Indirect calls stop at a
 // contract obligation, so an ordinary recursive program needs no expansion bound.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
-    structuralCondition(policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,post: Exit<E,A> -> St -> Prop,s: St): Prop #transparent =
+public ghost fun structuralCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,post: Exit<E,A> -> St -> Prop,s: St): Prop #transparent =
     Program.rec.{h,max(h + 1,w + 1)}(S,E,
         { X: Type h, part: Program<S,E,X> -> (Exit<E,X> -> St -> Prop) -> St -> Prop },
         { X,x -> { q,at -> q(Exit.ok<E,X>(x),at) } },

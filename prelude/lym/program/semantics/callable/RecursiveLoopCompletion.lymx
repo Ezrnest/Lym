@@ -11,18 +11,18 @@ import lym.program.semantics.*
 
 universe h,w
 
-public ghost fun <E: Type,St: Type w,X: Type h,R: Type h> accessibleIterationPostWithInvariant(
+public ghost fun accessibleIterationPostWithInvariant<E: Type,St: Type w,X: Type h,R: Type h>(
     ready: X -> St -> Prop,relation: X -> X -> Prop,current: X,post: Exit.{h}<E,R> -> St -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: St): Prop #transparent =
     loopIterationPost.{h,w}<E,St,X,R>({ next: X,at: St -> And<relation(next,current),ready(next,at)> },post,outcome,after)
 
-public ghost fun <E: Type,St: Type w,X: Type h,R: Type h> accessibleIterationPost(
+public ghost fun accessibleIterationPost<E: Type,St: Type w,X: Type h,R: Type h>(
     ready: St -> Prop,relation: X -> X -> Prop,current: X,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: St): Prop #transparent =
     accessibleIterationPostWithInvariant.{h,w}<E,St,X,R>({ _: X,at: St -> ready(at) },relation,current,
         { _: Exit.{h}<E,R>,at: St -> ready(at) },outcome,after)
 
-public ghost fun <S: Type,E: Type,X: Type h,R: Type h> accessibleIterationReady(table: List<PublishedCode.{h}<S,E>>,
+public ghost fun accessibleIterationReady<S: Type,E: Type,X: Type h,R: Type h>(table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,relation: X -> X -> Prop,current: X,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: EntryState.{h}<S,E,table>): Prop #transparent =
     accessibleIterationPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,X,R>(

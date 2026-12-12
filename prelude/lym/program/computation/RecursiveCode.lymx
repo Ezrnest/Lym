@@ -9,16 +9,16 @@ universe h
 // A named worker receives its linked handle in its environment. Its result
 // family depends only on the actual argument. The body can therefore invoke
 // itself without containing its own definition or referencing a future body.
-public fun <S: Type,A: Type h,B: A -> Type h> recursiveSignature(): CodeSpec.{h} #transparent =
+public fun recursiveSignature<S: Type,A: Type h,B: A -> Type h>(): CodeSpec.{h} #transparent =
     CodeSpec.{h}(Fn<S,A,B>,{ _: Fn<S,A,B> -> Signature.{h}(A,B) })
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h> recursiveCode(
+public fun recursiveCode<S: Type,E: Type,A: Type h,B: A -> Type h>(
     owner: String, ordinal: Nat, body: Fn<S,A,B> -> (a: A) -> Computation<S,E,B(a)>): PublishedCode.{h}<S,E> #transparent =
     PublishedCode.{h}<S,E>(owner,ordinal,recursiveSignature<S,A,B>(),body)
 
 public type SelfHandle(S: Type,A: Type h,B: A -> Type h) = Fn<S,A,B>
 
-public fun <S: Type,E: Type,X: Type h,A: Type h> continueLoopIteration(
+public fun continueLoopIteration<S: Type,E: Type,X: Type h,A: Type h>(
     repeat: X -> Computation.{h}<S,E,A>,result: LoopStep.{h + 1,h + 1}<X,A>): Computation.{h}<S,E,A> #transparent =
     when (result) {
         case LoopStep.next(state) => repeat(state)
@@ -27,7 +27,7 @@ public fun <S: Type,E: Type,X: Type h,A: Type h> continueLoopIteration(
 
 // Each iteration either returns the final value or enters the registered
 // worker again. The caller's continuation and heap are retained by bind.
-public fun <S: Type,E: Type,X: Type h,A: Type h> resumeLoopIteration(
+public fun resumeLoopIteration<S: Type,E: Type,X: Type h,A: Type h>(
     step: Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
     repeat: X -> Computation.{h}<S,E,A>): Computation.{h}<S,E,A> #transparent =
     Computation.bind.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>,A>(step,

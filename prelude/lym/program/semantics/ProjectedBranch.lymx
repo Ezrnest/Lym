@@ -7,7 +7,7 @@ import lym.program.heap.nominalFieldView
 
 universe h
 
-public ghost fun <S: Type,E: Type,P: Type h,R: Type h> modifyReturning(
+public ghost fun modifyReturning<S: Type,E: Type,P: Type h,R: Type h>(
     r: Nat,key: ObjectFieldKey,change: P -> P,answer: P -> R): Computation<S,E,R> #transparent =
     Computation.perform.{h}<S,E,P,R>(HeapOp.readField.{h}<S,P>(r,key),{ old: P ->
         Computation.perform.{h}<S,E,Unit,R>(HeapOp.writeField.{h}<S,P>(r,key,change(old)),{ _: Unit -> Computation.done.{h}<S,E,R>(answer(old)) }) })

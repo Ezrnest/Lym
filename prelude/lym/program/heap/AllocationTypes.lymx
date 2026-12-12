@@ -38,7 +38,7 @@ public inductive class ObjectDescription: Type max(u + 1, v + 1) {
         ghost access: ObjectArrayBody<Backing,Element,length>): ObjectDescription.{u, v}
 }
 
-public ghost fun <P: Type u> nominalFieldView(key: ObjectFieldKey): ObjectDescription.{u,u} #transparent =
+public ghost fun nominalFieldView<P: Type u>(key: ObjectFieldKey): ObjectDescription.{u,u} #transparent =
     ObjectDescription.fieldView.{u,u}(Unit,Unit.unit,{ _: Unit -> P },key)
 
 public fun objectBody(entry: ObjectDescription.{u, v}): Type v #transparent = when (entry) {
@@ -49,10 +49,10 @@ public fun objectBody(entry: ObjectDescription.{u, v}): Type v #transparent = wh
     case indexed(Backing, _, _, _) => Backing
 }
 
-public ghost fun <Element: Type u,length: Size> indexedArrayAccess():
+public ghost fun indexedArrayAccess<Element: Type u,length: Size>():
     ObjectArrayBody.{max(u,v)}<Array.{u}<Element,length>,Element,length> #transparent =
     widenArrayBody.{u,v}<Array.{u}<Element,length>,Element,length>(objectArrayBody.{u}<Element,length>())
 
-public ghost fun <Element: Type u,length: Size> indexedArrayDescription():
+public ghost fun indexedArrayDescription<Element: Type u,length: Size>():
     ObjectDescription.{max(u,v),max(u,v)} #transparent =
     ObjectDescription.indexed.{max(u,v),max(u,v)}<Array.{u}<Element,length>,Element,length>(indexedArrayAccess.{u,v}<Element,length>())

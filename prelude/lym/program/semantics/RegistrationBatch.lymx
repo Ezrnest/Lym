@@ -15,20 +15,20 @@ universe h
 
 // A declared source site must exist in the active code image and receive a
 // native environment of precisely that row's capture type.
-public ghost fun <K: Type,spec: K -> CodeSpec.{h},Env: Type h> acceptsBatchCapture(selected: Option<K>): Prop #transparent =
+public ghost fun acceptsBatchCapture<K: Type,spec: K -> CodeSpec.{h},Env: Type h>(selected: Option<K>): Prop #transparent =
     when (selected) {
         case Option.none => False
         case Option.some(key) => Env == spec(key).Env
     }
 
-internal fun <K: Type,spec: K -> CodeSpec.{h},Env: Type h> capturedBatchRow(selected: Option<K>,env: Env):
+internal fun capturedBatchRow<K: Type,spec: K -> CodeSpec.{h},Env: Type h>(selected: Option<K>,env: Env):
     acceptsBatchCapture<K,spec,Env>(selected) -> ClosureEntry<K,spec> #transparent =
     when (selected) {
         case Option.none => { absent -> falseElim<ClosureEntry<K,spec>>(absent) }
         case Option.some(key) => { same -> ClosureEntry<K,spec>(key,transport({ A: Type h -> A },Env,spec(key).Env,same,env)) }
     }
 
-public ghost fun <K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h> batchBindings(
+public ghost fun batchBindings<K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h>(
     sites: Nat -> Option<K>,slots: List<Nat>): Prop #transparent =
     when (slots) {
         case List.nil => True
@@ -37,7 +37,7 @@ public ghost fun <K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h> batchB
 
 // The capture values have already been evaluated. The result is a pure list
 // of actual linked rows, with each dependent argument/result family intact.
-public fun <K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h> batchRows(
+public fun batchRows<K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h>(
     sites: Nat -> Option<K>,capture: (site: Nat) -> Capture(site),slots: List<Nat>):
     batchBindings<K,spec,Capture>(sites,slots) -> List<ClosureEntry<K,spec>> #transparent =
     when (slots) {
@@ -48,7 +48,7 @@ public fun <K: Type,spec: K -> CodeSpec.{h},Capture: Nat -> Type h> batchRows(
                 batchRows<K,spec,Capture>(sites,capture,tail)(checked.right)) }
     }
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> appendBatchRows(rows: List<ClosureEntry<K,spec>>):
+public fun appendBatchRows<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
     Registry<S,K,spec> -> Registry<S,K,spec> #transparent =
     when (rows) {
         case List.nil => { registry -> registry }
@@ -66,7 +66,7 @@ public theorem appendBatchRowsConcat<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
     }
 }
 
-public ghost fun <K: Type,spec: K -> CodeSpec.{h}> batchAllows(
+public ghost fun batchAllows<K: Type,spec: K -> CodeSpec.{h}>(
     allow: ClosureEntry<K,spec> -> Prop,rows: List<ClosureEntry<K,spec>>): Prop #transparent =
     when (rows) {
         case List.nil => True
@@ -76,10 +76,10 @@ public ghost fun <K: Type,spec: K -> CodeSpec.{h}> batchAllows(
 public type LinkedBatch(K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,group: ClosureBatch.{h}) =
     batchBindings<K,spec,group.Capture>(sites,group.slots)
 
-public fun <Env: Type h> commonCaptureBatch(slots: List<Nat>,reserve: Nat -> Env): ClosureBatch.{h} #transparent =
+public fun commonCaptureBatch<Env: Type h>(slots: List<Nat>,reserve: Nat -> Env): ClosureBatch.{h} #transparent =
     ClosureBatch.{h}({ _: Nat -> Env },slots,{ first,_ -> reserve(first) })
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> linkedBatchEntries(sites: Nat -> Option<K>,
+public fun linkedBatchEntries<S: Type,K: Type,spec: K -> CodeSpec.{h}>(sites: Nat -> Option<K>,
     group: ClosureBatch.{h},before: Registry<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): List<ClosureEntry<K,spec>> #transparent =
     batchRows<K,spec,group.Capture>(sites,group.capture(listSize(before.entries)),group.slots)(checked)
 
@@ -156,7 +156,7 @@ public theorem batchMemberRows<K: Type,spec: K -> CodeSpec.{h},key: K>(sites: Na
     }
 }
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> registerBatch(sites: Nat -> Option<K>,
+public fun registerBatch<S: Type,K: Type,spec: K -> CodeSpec.{h}>(sites: Nat -> Option<K>,
     group: ClosureBatch.{h},before: Registry<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): Registry<S,K,spec> #transparent =
     appendBatchRows<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,group,before,checked))(before)
 

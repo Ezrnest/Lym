@@ -7,7 +7,7 @@ import lym.logic.bool.boolAndTrueIff
 
 universe u
 
-public fun <A: Type u> listEqualBy(left: List<A>, right: List<A>, equal: A -> A -> Bool): Bool #transparent = when (left) {
+public fun listEqualBy<A: Type u>(left: List<A>, right: List<A>, equal: A -> A -> Bool): Bool #transparent = when (left) {
     case List.nil => when (right) {
         case List.nil => true
         case List.cons(head, tail) => false

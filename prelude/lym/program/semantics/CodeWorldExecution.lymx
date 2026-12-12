@@ -54,12 +54,12 @@ private theorem retainedCodeCalls<S: Type,E: Type,table: List<PublishedCode.{h}<
     })
 }
 
-public ghost fun <S: Type,E: Type> registryWithAppendedCode(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+public ghost fun registryWithAppendedCode<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
     before: LinkedRegistry<S,E,table>): LinkedRegistry<S,E,listAppend(table,added)> #transparent =
     Registry<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
         List.map(before.entries,appendedClosureRow(table,added)))
 
-public ghost fun <S: Type,E: Type> stateWithAppendedCode(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+public ghost fun stateWithAppendedCode<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
     before: EntryState<S,E,table>): EntryState<S,E,listAppend(table,added)> #transparent =
     LiveState<S,CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
         registryWithAppendedCode(table,added,before.table),before.heap)

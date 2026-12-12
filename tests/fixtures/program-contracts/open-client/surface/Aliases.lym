@@ -5,7 +5,7 @@ import lym.core.*
 
 public class Box(val callback: fun(n: Nat): Answer<n> #nothrow)
 
-private fun <n: Nat> head(xs: Series<Nat,n>): Option<Nat> #total = when (xs) {
+private fun head<n: Nat>(xs: Series<Nat,n>): Option<Nat> #total = when (xs) {
     case Series.empty => Option.none<Nat>
     case Series.cons(k,x,rest) => Option.some<Nat>(x)
 }

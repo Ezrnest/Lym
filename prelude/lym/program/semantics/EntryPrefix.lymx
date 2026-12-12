@@ -5,7 +5,7 @@ import lym.program.linking.*
 
 universe h
 
-public ghost fun <S: Type,E: Type,A: Type h> entryCursor(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
+public ghost fun entryCursor<S: Type,E: Type,A: Type h>(entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>):
     Cursor<S,E,EntryState.{h}<S,E,entry.table>,A> #transparent =
     start(entryProgram(entry,before),before)
 

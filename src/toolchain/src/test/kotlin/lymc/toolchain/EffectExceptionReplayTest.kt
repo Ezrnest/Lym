@@ -61,7 +61,7 @@ class EffectExceptionReplayTest {
                     local = 41
                 }
             }
-            public fun <A: Sort u> saveOpen(cell: Cell, initial: Nat, early: Bool, first: A, second: A): A
+            public fun saveOpen<A: Sort u>(cell: Cell, initial: Nat, early: Bool, first: A, second: A): A
                 #nothrow #modifies {cell.value} {
                 var local = initial
                 return try {
@@ -309,7 +309,7 @@ class EffectExceptionReplayTest {
                 return carry
             }
 
-            public fun <A: Sort u> loopOpen(rounds: Nat, leave: Bool, restart: Bool, exhausted: A, stopped: A): A
+            public fun loopOpen<A: Sort u>(rounds: Nat, leave: Bool, restart: Bool, exhausted: A, stopped: A): A
                 #nothrow #terminating {
                 var remaining = rounds
                 var next = prior(remaining)
@@ -542,7 +542,7 @@ class EffectExceptionReplayTest {
                 } catch { case caught: Signal => { return local } }
             }
 
-            public fun <A: Sort u> recoverOpen(cell: Cell, issue: RuntimeException, abort: Bool, initial: Nat, first: A, second: A): A
+            public fun recoverOpen<A: Sort u>(cell: Cell, issue: RuntimeException, abort: Bool, initial: Nat, first: A, second: A): A
                 #nothrow #modifies {cell.afterwards} {
                 var local = initial
                 return try {

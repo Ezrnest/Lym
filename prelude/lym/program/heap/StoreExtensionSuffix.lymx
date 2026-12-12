@@ -11,7 +11,7 @@ import lym.math.nat.order.natSuccMinusOfLe
 
 universe u
 
-internal fun <D: Type u> storeWorldSuffix(start: List<D>, end: List<D>): List<D> #transparent =
+internal fun storeWorldSuffix<D: Type u>(start: List<D>, end: List<D>): List<D> #transparent =
     listDrop(end, minus(listSize(end), listSize(start)))
 
 internal theorem storeExtensionSuffix<D: Type u, start: List<D>, end: List<D>>(growth: StoreExtension<D, start, end>):
@@ -30,7 +30,7 @@ by proof {
     }
 }
 
-private fun <D: Type u> dropStoreExtension(end: List<D>, removed: Nat): StoreExtension<D, listDrop(end, removed), end> = when (end) {
+private fun dropStoreExtension<D: Type u>(end: List<D>, removed: Nat): StoreExtension<D, listDrop(end, removed), end> = when (end) {
     case List.nil => StoreExtension.same<D>(List.nil<D>)
     case List.cons(entry, prior) => when (removed) {
         case Zero => StoreExtension.same<D>(List.cons<D>(entry, prior))
@@ -40,7 +40,7 @@ private fun <D: Type u> dropStoreExtension(end: List<D>, removed: Nat): StoreExt
 
 // The extension is reconstructed from the actual world. Its index is aligned
 // by the checked suffix equation, which can be obtained from a Prop trace.
-internal ghost fun <D: Type u> storeExtensionFromSuffix(start: List<D>, end: List<D>, suffix: storeWorldSuffix(start, end) == start):
+internal ghost fun storeExtensionFromSuffix<D: Type u>(start: List<D>, end: List<D>, suffix: storeWorldSuffix(start, end) == start):
     StoreExtension<D, start, end> #transparent =
     transport({ retained: List<D> -> StoreExtension<D, retained, end> }, storeWorldSuffix(start, end), start, suffix,
         dropStoreExtension(end, minus(listSize(end), listSize(start))))

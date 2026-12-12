@@ -2,16 +2,16 @@ package lym.core
 
 universe u, v, w
 
-public fun <A: Sort u> eqRefl(value: A): value == value #transparent by proof {
+public fun eqRefl<A: Sort u>(value: A): value == value #transparent by proof {
     @exact(refl)
 }
 
-public fun <A: Sort u> eqSym(left: A, right: A, path: left == right): right == left #transparent by proof {
+public fun eqSym<A: Sort u>(left: A, right: A, path: left == right): right == left #transparent by proof {
     @rewrite(path)
     @exact(refl)
 }
 
-public fun <A: Sort u> eqTrans(
+public fun eqTrans<A: Sort u>(
     left: A,
     middle: A,
     right: A,
@@ -22,7 +22,7 @@ public fun <A: Sort u> eqTrans(
     @exact(second)
 }
 
-public fun <A: Sort u, B: Sort v> congrArg(
+public fun congrArg<A: Sort u, B: Sort v>(
     f: A -> B,
     left: A,
     right: A,
@@ -59,12 +59,12 @@ public theorem subst<A: Sort u>(
 }
 
 // Transport keeps the value in the same family while changing its index by a checked equality.
-public fun <A: Sort u> transport(B: A -> Sort v, left: A, right: A, path: left == right, value: B(left)): B(right) #transparent = when (path) {
+public fun transport<A: Sort u>(B: A -> Sort v, left: A, right: A, path: left == right, value: B(left)): B(right) #transparent = when (path) {
     case Eq.refl(at) => value
 }
 
 // Delay the defining expression when it is needed only by the equality index.
-public fun <A: Sort u, B: A -> Sort v> transportFrom(left: Unit -> A, right: A, path: left(unit) == right,
+public fun transportFrom<A: Sort u, B: A -> Sort v>(left: Unit -> A, right: A, path: left(unit) == right,
     value: B(left(unit))): B(right) #transparent =
     Eq.rec.{u, v}(A, { a: A, b: A, same: a == b -> B(a) -> B(b) },
         { a: A, value: B(a) -> value }, left(unit), right, path, value)

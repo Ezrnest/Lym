@@ -16,7 +16,7 @@ public type RankAt(X: Type h,relation: Nat -> X -> Prop,x: X) = Exists<Nat,{ k: 
 public type RankAdvance(X: Type h,relation: Nat -> X -> Prop,x: X,y: X) =
     (n: Nat) -> relation(n,x) -> Exists<Nat,{ k: Nat -> And<Lt<k,n>,relation(k,y)> }>
 
-public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> ghostRankIterationPost(
+public ghost fun ghostRankIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
     relation: Nat -> X -> Prop,ready: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,x: X,
     outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<X,A>>,after: St): Prop #transparent = when (outcome) {
     case Exit.failed(error) => post(Exit.failed<E,A>(error),after)

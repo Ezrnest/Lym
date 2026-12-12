@@ -67,14 +67,14 @@ public theorem observedPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 }
 
 // Read a postcondition only after the actual control stack has been exhausted.
-private ghost fun <S: Type,E: Type,St: Type w,A: Type h,X: Type h> stackPost(
+private ghost fun stackPost<S: Type,E: Type,St: Type w,A: Type h,X: Type h>(
     post: Exit<E,A> -> St -> Prop,k: Stack<S,E,A,X>): Exit<E,X> -> St -> Prop #transparent = when (k) {
         case Stack.empty => post
         case Stack.bind(_,_,_,_) => { _,_ -> True }
         case Stack.handle(_,_,_) => { _,_ -> True }
     }
 
-public ghost fun <S: Type,E: Type,St: Type w,A: Type h> cursorPost(post: Exit<E,A> -> St -> Prop,
+public ghost fun cursorPost<S: Type,E: Type,St: Type w,A: Type h>(post: Exit<E,A> -> St -> Prop,
     c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
         case Cursor.active(_,_,_,_) => True
         case Cursor.yielded(X,outcome,k,state) => stackPost<S,E,St,A,X>(post,k)(outcome,state)

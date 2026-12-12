@@ -21,7 +21,7 @@ public theorem listInBoundsAppend<A: Type u>(prefix: List<A>,suffix: List<A>):
 }
 
 // Compute on a known prefix so dependent lookup transports can still reduce.
-public fun <A: Type u> listGetAppendPrefix(prefix: List<A>,suffix: List<A>):
+public fun listGetAppendPrefix<A: Type u>(prefix: List<A>,suffix: List<A>):
     (index: Nat) -> (before: listInBounds(prefix,index)) -> (after: listInBounds(listAppend(prefix,suffix),index)) ->
         listGet(listAppend(prefix,suffix),index,after) == listGet(prefix,index,before) #transparent by proof {
     @induct(prefix) {

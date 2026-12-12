@@ -11,8 +11,8 @@ universe h,w
 
 // Inverting a bind reveals the actual intermediate value, state and both subruns.
 // An exception from the first computation does not execute the continuation.
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>
-    bindCases(m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
+private ghost fun bindCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>(
+    m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
         case Computation.bind(X,A,first,next) => { ex: Exit<E,A>,t: St -> (R: Prop) ->
             ((v: X) -> (u: St) -> Returns<S,K,spec,E,St,m,X,first,s,v,u> ->
@@ -59,8 +59,8 @@ public theorem observeBindFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
 }
 
 // Recover the actual first atomic reply and continuation, or eliminate an immediately raised outcome.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
-    headOutcome(p: Computation<S,E,A>): St -> Exit<E,A> -> St -> Prop #transparent = when (p) {
+public ghost fun headOutcome<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    p: Computation<S,E,A>): St -> Exit<E,A> -> St -> Prop #transparent = when (p) {
     case Computation.done(R,v) => { b,ex,end ->
         (F: Exit<E,R> -> St -> Prop) -> F(Exit.ok<E,R>(v),b) -> F(ex,end) }
     case Computation.perform(T,R,op,next) => { b,ex,end -> Exists<T,{ reply: T -> Exists<St,{ middle: St ->
@@ -125,8 +125,8 @@ public theorem performExactExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 }
 
 // Invert a finite call through the worker selected by that run's registry.
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>
-    invocationPost(m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
+private ghost fun invocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>(
+    m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
         case Computation.invoke(A,B,f,x) => { ex: Exit<E,B(x)>,t: St ->
             (post: Exit<E,B(x)> -> St -> Prop) ->

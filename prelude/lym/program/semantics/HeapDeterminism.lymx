@@ -90,7 +90,7 @@ private theorem nominalFieldsAgree<S: Type,b: Heap.{u}<S>,receiver: Nat,view: Ob
         ld,lp,lf,ln,rd,rp,rf,rn))
 }
 
-private ghost fun <S: Type,X: Type u> atomicResult(op: HeapOp<S,X>,h: Heap.{u}<S>,reply: X,after: Heap.{u}<S>): Prop #transparent =
+private ghost fun atomicResult<S: Type,X: Type u>(op: HeapOp<S,X>,h: Heap.{u}<S>,reply: X,after: Heap.{u}<S>): Prop #transparent =
     when (op) {
         case HeapOp.installGroup(group) => False
         case HeapOp.create(Env,A,B,site,env) => False

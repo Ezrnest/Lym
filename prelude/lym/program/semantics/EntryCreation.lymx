@@ -10,12 +10,12 @@ import lym.program.linking.*
 universe h
 
 // Ordinary reference execution starts with no cells or closure instances.
-public ghost fun <S: Type,E: Type> emptyEntryState(table: List<PublishedCode.{h}<S,E>>): EntryState.{h}<S,E,table> #transparent =
+public ghost fun emptyEntryState<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>): EntryState.{h}<S,E,table> #transparent =
     LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(
         Registry<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>([]),
         Heap.{h}<S>(RefWorld.{0,h}<S>([]),emptyAllocationOrigins.{h}(),Store.empty<Type h,{ T: Type h -> T }>))
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> recordEntryClosure(
+public ghost fun recordEntryClosure<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     state: EntryState.{h}<S,E,table>,key: CodeKey.{h}<S,E,table>,env: tableShape.{h}<S,E>(table,key).Env): EntryState.{h}<S,E,table> #transparent =
     LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(
         extendRegistry(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env)),state.heap)
@@ -32,14 +32,14 @@ public type EntryFunction(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,ke
     env: tableShape.{h}<S,E>(table,key).Env) =
     Fn<S,tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret>
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> freshEntryValid(
+public ghost fun freshEntryValid<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     state: EntryState.{h}<S,E,table>,key: CodeKey.{h}<S,E,table>,env: tableShape.{h}<S,E>(table,key).Env):
     ValidFn<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),recordEntryClosure.{h}<S,E,table>(state,key,env).table,
         tableShape.{h}<S,E>(table,key).sig(env).Arg,tableShape.{h}<S,E>(table,key).sig(env).Ret,
         freshFn(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env))> #transparent =
     registerFn(state.table,ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(key,env))
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,B: X -> Type h> keepEntryValid(
+public ghost fun keepEntryValid<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,B: X -> Type h>(
     state: EntryState.{h}<S,E,table>,f: Fn<S,X,B>,valid: ValidFn<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),state.table,X,B,f>,
     key: CodeKey.{h}<S,E,table>,env: tableShape.{h}<S,E>(table,key).Env):
     ValidFn<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table),recordEntryClosure.{h}<S,E,table>(state,key,env).table,X,B,f> #transparent =

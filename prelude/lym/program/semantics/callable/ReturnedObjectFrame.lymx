@@ -11,13 +11,13 @@ import lym.program.semantics.*
 
 universe h
 
-public ghost fun <S: Type> addressObject(place: PlaceAddress<S>): Nat #transparent = when (place) {
+public ghost fun addressObject<S: Type>(place: PlaceAddress<S>): Nat #transparent = when (place) {
     case PlaceAddress.whole(id) => id
     case PlaceAddress.field(id,_,_) => id
     case PlaceAddress.slot(parent,_) => addressObject(parent)
 }
 
-public ghost fun <S: Type> outsideAddress(id: Nat,p: PlaceAddress<S>): Prop #transparent = Not<id == addressObject(p)>
+public ghost fun outsideAddress<S: Type>(id: Nat,p: PlaceAddress<S>): Prop #transparent = Not<id == addressObject(p)>
 
 public type WritesOutsideObject(S: Type,id: Nat,writes: PlaceAddress<S> -> Prop) =
     (p: PlaceAddress<S>) -> writes(p) -> Not<id == addressObject(p)>
@@ -152,7 +152,7 @@ public theorem returnedField<S: Type,E: Type,X: Type h,table: List<PublishedCode
     })
 }
 
-public ghost fun <S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,P: Type h> addNominalExitFrame(
+public ghost fun addNominalExitFrame<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,P: Type h>(
     post: Exit<E,X> -> EntryState<S,E,table> -> Prop,id: Nat,key: ObjectFieldKey,saved: P,
     outcome: Exit<E,X>,after: EntryState<S,E,table>): Prop #transparent =
     And<post(outcome,after),nominalFieldHolds(after.heap,id,nominalFieldView<P>(key),key,saved)>

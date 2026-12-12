@@ -103,8 +103,8 @@ public theorem startLinkedWorkerFrom<S: Type,E: Type,A: Type h,table: List<Publi
         law,{ at,same -> transport(pre,b,at,eqSym(at,b,same),holds) },{ _,_,known -> known }))
 }
 
-public ghost fun <S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>
-    bindLinkedWorkerPost(next: X -> Computation<S,E,A>,post: Exit<E,A> -> Heap.{h}<S> -> Prop):
+public ghost fun bindLinkedWorkerPost<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    next: X -> Computation<S,E,A>,post: Exit<E,A> -> Heap.{h}<S> -> Prop):
     Exit<E,X> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,X,Heap.{h}<S>>({ x,b -> LinkedWorkerFromHeap<S,E,A,table,base,next(x),b,post> },
         { e,b -> post(Exit.failed<E,A>(e),b) })
@@ -126,15 +126,15 @@ public theorem linkedWorkerBindExit<S: Type,E: Type,X: Type h,A: Type h,table: L
     })
 }
 
-public ghost fun <S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
-    base: LinkedRegistry<S,E,table>> cleanupIndexedLinkedWorkerPost(cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,
+public ghost fun cleanupIndexedLinkedWorkerPost<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>>(cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,
     resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,post: Exit<E,R> -> Heap.{h}<S> -> Prop):
     Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     { pending: Exit<E,A>,b: Heap.{h}<S> -> LinkedWorkerFromHeap<S,E,C(pending),table,base,cleanup(pending),b,
         bindLinkedWorkerPost<S,E,C(pending),R,table,base>(resume(pending),post)> }
 
-public ghost fun <S: Type,E: Type,A: Type h,C: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
-    base: LinkedRegistry<S,E,table>> cleanupWithLinkedWorkerPost(cleanup: Exit<E,A> -> Computation<S,E,C>,
+public ghost fun cleanupWithLinkedWorkerPost<S: Type,E: Type,A: Type h,C: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>>(cleanup: Exit<E,A> -> Computation<S,E,C>,
     resume: Exit<E,A> -> C -> Computation<S,E,R>,post: Exit<E,R> -> Heap.{h}<S> -> Prop):
     Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     cleanupIndexedLinkedWorkerPost<S,E,A,{ _: Exit<E,A> -> C },R,table,base>(cleanup,resume,post)
@@ -175,8 +175,8 @@ public theorem linkedWorkerContinueAfterCleanupWithExit<S: Type,E: Type,A: Type 
     @exact(linkedWorkerContinueAfterCleanupIndexedExit<S,E,A,{ _: Exit<E,A> -> C },R,table,base>(first,cleanup,resume,pre,post,law))
 }
 
-public ghost fun <S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>
-    handleLinkedWorkerPost(recover: E -> Computation<S,E,A>,post: Exit<E,A> -> Heap.{h}<S> -> Prop):
+public ghost fun handleLinkedWorkerPost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    recover: E -> Computation<S,E,A>,post: Exit<E,A> -> Heap.{h}<S> -> Prop):
     Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,A,Heap.{h}<S>>({ v,b -> post(Exit.ok<E,A>(v),b) },
         { e,b -> LinkedWorkerFromHeap<S,E,A,table,base,recover(e),b,post> })

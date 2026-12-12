@@ -7,14 +7,14 @@ import lym.program.control.*
 
 universe u, w, x, y
 
-public fun <A: Type u, C: Type w> finiteByAccess(
+public fun finiteByAccess<A: Type u, C: Type w>(
     ghost defining: Unit -> Iterator.{u, w}<A, C>, ghost it: Iterator.{u, w}<A, C>, same: defining(unit) == it,
     ghost access: IteratorAccessibility.{u, w}<A, C>(defining(unit))
 ): Finite.{u, w}<A, C, it, it.initial> #total =
     Finite.{u, w}<A, C, it, it.initial>(
         transportFrom<Iterator.{u, w}<A, C>, IteratorAccessibility.{u, w}<A, C>>(defining, it, same, access)(it.initial))
 
-private fun <A: Type u, C: Type w, S: Sort x, R: Sort y> consumeStep(actual: PullResult<A, C>, state: S,
+private fun consumeStep<A: Type u, C: Type w, S: Sort x, R: Sort y>(actual: PullResult<A, C>, state: S,
     advance: (next: C) -> stepLeadsTo(actual, next) -> S -> R, yielded: A -> S -> LoopStep<S, R>, completed: S -> R
 ): R = when (actual) {
     case PullResult.end => completed(state)
@@ -22,7 +22,7 @@ private fun <A: Type u, C: Type w, S: Sort x, R: Sort y> consumeStep(actual: Pul
         advance(next, eqRefl<C>(next)), { result -> result })
 }
 
-public fun <A: Type u, C: Type w, S: Sort x, R: Sort y> runTraversal(
+public fun runTraversal<A: Type u, C: Type w, S: Sort x, R: Sort y>(
     traversal: Traversal.{u, w}<A, C>, yielded: A -> S -> LoopStep<S, R>, completed: S -> R, initial: S
 ): R = {
     val it = traversal.iterator

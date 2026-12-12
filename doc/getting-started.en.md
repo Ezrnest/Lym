@@ -56,7 +56,7 @@ Save this as `build/demo/Main.lym`. The generic `identity` function promises to 
 package demo
 import lym.core.*
 
-public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
+public fun identity<A: Type>(x: A): A #total #ensures { result == x } = x
 public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
 public fun off(): Bool #total #ensures { result == false } = identity(false)
 public fun main(): Pair<Nat, Bool> #total = (seven(), off())

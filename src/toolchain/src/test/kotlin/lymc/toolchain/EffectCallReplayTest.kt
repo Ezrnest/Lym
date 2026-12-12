@@ -155,9 +155,9 @@ class EffectCallReplayTest {
         val provider = source("producer/guards/Calls.lym", """
             package guards
             import lym.math.nat.order.*
-            public fun <A: Type> keep(value: A, index: Size, limit: Size): A
+            public fun keep<A: Type>(value: A, index: Size, limit: Size): A
                 #requires { Lt(index.toNat, limit.toNat) } #nothrow = value
-            public fun <B: Type> selected(value: B, flagIndex: Size, valueIndex: Size, limit: Size): B {
+            public fun selected<B: Type>(value: B, flagIndex: Size, valueIndex: Size, limit: Size): B {
                 val flag = keep<Bool>(true, flagIndex, limit)
                 return keep<B>(value, valueIndex, limit)
             }
@@ -232,10 +232,10 @@ class EffectCallReplayTest {
             package callbacks
             import lym.core.*
             universe u
-            public fun <A: Type> keep(value: A): A #nothrow = value
+            public fun keep<A: Type>(value: A): A #nothrow = value
             public fun observe(input: Nat): Subtype<Nat, {value: Nat -> value == input}> #nothrow =
                 Subtype<Nat, {value: Nat -> value == input}>(input, eqRefl(input))
-            public fun <B: Type> selected(value: B): B #nothrow {
+            public fun selected<B: Type>(value: B): B #nothrow {
                 val fixed: fun(input: Nat): Nat #nothrow = keep<Nat>
                 val first = fixed(17)
                 val forwarded: fun(input: B): B #nothrow = keep<B>
@@ -247,7 +247,7 @@ class EffectCallReplayTest {
                 return read(n)
             }
 
-            public fun <A: Type u> widened(
+            public fun widened<A: Type u>(
                 read: fun(input: Nat): Subtype<Nat, {value: Nat -> value == input}> #nothrow, n: Nat, tag: A
             ): A #nothrow {
                 val value = read(n)
@@ -259,7 +259,7 @@ class EffectCallReplayTest {
                 return widened(read, n, n)
             }
 
-            public fun <S: Sort u> applyOpen(update: fun(input: S): S #nothrow, value: S): S #nothrow =
+            public fun applyOpen<S: Sort u>(update: fun(input: S): S #nothrow, value: S): S #nothrow =
                 update(value)
 
             public fun runOpen(update: fun(input: Bool): Bool #nothrow, value: Bool): Bool #nothrow {

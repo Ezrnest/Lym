@@ -31,8 +31,8 @@ class IndexedEliminationTest {
                     case zero: Length
                     case succ(rest: Length): Length
                 }
-                public fun <T: Type v> keep(value: Length): Length = value
-                public fun <T: Type u> copy(value: Length): Length = when (value) {
+                public fun keep<T: Type v>(value: Length): Length = value
+                public fun copy<T: Type u>(value: Length): Length = when (value) {
                     case Length.zero => Length.zero
                     case Length.succ(rest) => {
                         val copied = $recursiveCall
@@ -102,7 +102,7 @@ class IndexedEliminationTest {
         val source = parseLogic(SourceFile("Levels.lymx", """
             universe u
             public inductive class Box<A: Type u>(value: A): Type u
-            public fun <A: Type u> box(a: A): Box.{u}<A> = Box.{u}<A>(a)
+            public fun box<A: Type u>(a: A): Box.{u}<A> = Box.{u}<A>(a)
         """.trimIndent()))
         val call = assertIs<Expr.Call>(assertIs<FunDecl>(source.declarations[1]).body)
         val callee = assertIs<Expr.TypeApply>(call.callee)
@@ -123,7 +123,7 @@ class IndexedEliminationTest {
         val source = """
             universe u,v
             public inductive class Code(value: Type u): Type (u + 1)
-            public ghost fun <Key: Type> picked(table: Key -> Code.{u}, key: Key): Code.{u} #transparent = table(key)
+            public ghost fun picked<Key: Type>(table: Key -> Code.{u}, key: Key): Code.{u} #transparent = table(key)
             public type Image(Key: Type, image: Key -> Code.{u}) = Key
             public type Pick(Key: Type, table: Key -> Code.{v}) = Image<Key,picked<Key>(table)>
             public type Explicit(Key: Type, table: Key -> Code.{v}) = Image<Key,picked.{v}<Key>(table)>
@@ -139,7 +139,7 @@ class IndexedEliminationTest {
         val source = """
             universe unused, u, v
             public inductive class Flag: Type { case on: Flag }
-            public fun <B: Type v, A: Type u> first(b: B, a: A): B #total #transparent = b
+            public fun first<B: Type v, A: Type u>(b: B, a: A): B #total #transparent = b
             public fun specialization(): Type 0 #total #transparent = first.{0, 1}<Type 0, Flag>(Flag, Flag.on)
         """
         val kernel = check(source)
@@ -226,7 +226,7 @@ class IndexedEliminationTest {
                 case first: Token<Stage.first>
                 case second: Token<Stage.second>
             }
-            public fun <B: Stage -> Type> choose(stage: Stage, subject: Token<stage>, value: B(stage),
+            public fun choose<B: Stage -> Type>(stage: Stage, subject: Token<stage>, value: B(stage),
                 D: (token: Token<stage>) -> B(stage) -> Type, payload: D(subject, value)): D(subject, value) =
                 when (subject) motive (index, current) { D(current, value) } {
                 case Token.first => payload
@@ -337,7 +337,7 @@ class IndexedEliminationTest {
                 case zero: Count
                 case next(previous: Count): Count
             }
-            public ghost fun <A: Type> keep(n: Count, value: A): A = when (n) {
+            public ghost fun keep<A: Type>(n: Count, value: A): A = when (n) {
                 case Count.zero => value
                 case Count.next(previous) => keep<A>(previous, value)
             }
@@ -388,7 +388,7 @@ class IndexedEliminationTest {
                 case empty: Chain<A, Length.zero>
                 case cons<k: Length>(head: A, tail: Chain<A, k>): Chain<A, Length.suc(k)>
             }
-            public ghost fun <A: Type u, n: Length> copy(index: Length, witness: Chain<A, index>, xs: Chain<A, n>,
+            public ghost fun copy<A: Type u, n: Length>(index: Length, witness: Chain<A, index>, xs: Chain<A, n>,
                 finish: Chain<A, n> -> Chain<A, n>): Chain<A, n> #transparent = when (xs) {
                 case Chain.empty => finish(xs)
                 case Chain.cons(k, head, tail) =>
@@ -418,7 +418,7 @@ class IndexedEliminationTest {
             public inductive class Packed<t: Tag, c: Code<t>>: Type {
                 case pack<index: Tag>(code: Code<index>): Packed<index, code>
             }
-            public ghost fun <t: Tag, c: Code<t>> unpack(value: Packed<t, c>): Code<t> =
+            public ghost fun unpack<t: Tag, c: Code<t>>(value: Packed<t, c>): Code<t> =
                 when (value) motive (index, _, _) { Code<index> } {
                     case Packed.pack(index, code) => code
                 }

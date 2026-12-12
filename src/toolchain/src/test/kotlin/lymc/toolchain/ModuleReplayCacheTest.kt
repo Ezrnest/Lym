@@ -493,8 +493,8 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
 
             public ghost fun same(left: Nat, right: Nat): Prop #transparent = left == right
             public fun identity(value: Nat): Nat #transparent = value
-            public ghost fun <A: Type> sameValue(left: A, right: A): Prop #transparent = left == right
-            public fun <A: Type> packValue(value: A): Quot<A, sameValue<A>> = quotMk<A, sameValue<A>>(value)
+            public ghost fun sameValue<A: Type>(left: A, right: A): Prop #transparent = left == right
+            public fun packValue<A: Type>(value: A): Quot<A, sameValue<A>> = quotMk<A, sameValue<A>>(value)
 
             public theorem liftRepresentative(): quotLift<Nat, same, Nat>(identity,
                 { (a: Nat, b: Nat, equality: same(a, b)) -> equality }, quotMk<Nat, same>(7)) == 7
@@ -711,7 +711,7 @@ internal class ModuleReplayCacheTransactionTest : ReplayCacheFixture() {
         """)
         val api = source("api/ClientView.lymx", """
             package api
-            public fun <A: Type> readBox(box: Box<A>): A #transparent = box.item
+            public fun readBox<A: Type>(box: Box<A>): A #transparent = box.item
             public theorem reflexive(n: Nat): n == n by proof { @exact(localProof(n)) }
             private theorem localProof(n: Nat): n == n by proof { @exact(refl) }
         """)

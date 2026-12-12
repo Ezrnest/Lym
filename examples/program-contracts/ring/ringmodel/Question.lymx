@@ -9,7 +9,7 @@ public inductive class HeapQuestion<S: Type>(Reply: Type h,op: HeapOp<S,Reply>,r
 
 // Expose the next request while retaining the actual normal and exceptional exits.
 // Its reply continuation is the finite heap predicate of the remaining worker.
-public ghost fun <S: Type,E: Type,A: Type h> firstHeapQuestion(p: Computation<S,E,A>,
+public ghost fun firstHeapQuestion<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,
     ok: A -> Heap.{h}<S> -> Prop,bad: E -> Heap.{h}<S> -> Prop): Option<HeapQuestion.{h}<S>> #transparent = {
     val Result = Option<HeapQuestion.{h}<S>>
     Computation.rec.{h,h + 1 + 1}(S,E,{ T: Type h,_: Computation<S,E,T> -> (T -> Heap.{h}<S> -> Prop) ->

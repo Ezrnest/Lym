@@ -62,7 +62,7 @@ public theorem composeNominalSiblingFrames<S: Type,before: Heap.{h}<S>,middle: H
     @exact(tail(P,sibling,saved,apart,head(P,sibling,saved,apart,held)))
 }
 
-public ghost fun <P: Type h> iterateFieldUpdate(change: P -> P,steps: Nat,old: P): P #transparent =
+public ghost fun iterateFieldUpdate<P: Type h>(change: P -> P,steps: Nat,old: P): P #transparent =
     Nat.rec.{h + 1}({ _: Nat -> P -> P },{ value: P -> value },{ _,prior,value -> prior(change(value)) },steps)(old)
 
 public theorem iteratedSuccUpdates(steps: Nat):
@@ -92,7 +92,7 @@ public theorem countedNominalField<S: Type,before: Heap.{h}<S>,after: Heap.{h}<S
 
 public type MeasuredResultAt(R: Type h,index: Nat,value: R,expected: R) = value == expected
 
-public ghost fun <S: Type,E: Type,R: Type h,P: Type h,table: List<PublishedCode.{h}<S,E>>> measuredFieldCallPost(
+public ghost fun measuredFieldCallPost<S: Type,E: Type,R: Type h,P: Type h,table: List<PublishedCode.{h}<S,E>>>(
     receiver: Nat,key: ObjectFieldKey,index: Nat,change: P -> P,expected: R,before: EntryState.{h}<S,E,table>,
     outcome: Exit<E,R>,after: EntryState.{h}<S,E,table>): Prop #transparent = when (outcome) {
     case Exit.ok(value) => And<MeasuredResultAt<R,index,value,expected>,

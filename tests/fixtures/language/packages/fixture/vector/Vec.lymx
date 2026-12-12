@@ -9,24 +9,24 @@ public inductive class Vec<A: Type u, size: Nat>: Type u {
     case cons<n: Nat>(head: A, tail: Vec<A, n>): Vec<A, Succ(n)>
 }
 
-public fun <A: Type u, n: Nat> vecHead(xs: Vec<A, Succ(n)>): A #transparent = when (xs) {
+public fun vecHead<A: Type u, n: Nat>(xs: Vec<A, Succ(n)>): A #transparent = when (xs) {
     case Vec.cons(k, head, tail) => head
 }
 
-public fun <A: Type u, n: Nat> vecTail(xs: Vec<A, Succ(n)>): Vec<A, n> #transparent = when (xs) {
+public fun vecTail<A: Type u, n: Nat>(xs: Vec<A, Succ(n)>): Vec<A, n> #transparent = when (xs) {
     case Vec.cons(k, head, tail) => tail
 }
 
-public fun <A: Type u, n: Nat> vecLength(xs: Vec<A, n>): Nat #transparent = n
+public fun vecLength<A: Type u, n: Nat>(xs: Vec<A, n>): Nat #transparent = n
 
 public theorem vecLengthEq<A: Type u, n: Nat>(xs: Vec<A, n>): vecLength(xs) == n by proof { @exact(refl) }
 
-public fun <A: Type u> vecReplicate(n: Nat, item: A): Vec<A, n> #transparent = when (n) {
+public fun vecReplicate<A: Type u>(n: Nat, item: A): Vec<A, n> #transparent = when (n) {
     case Zero => Vec.nil<A>
     case Succ(k) => Vec.cons<A, k>(item, vecReplicate(k, item))
 }
 
-public fun <A: Type u, B: Type v, n: Nat> vecMap(xs: Vec<A, n>, transform: A -> B): Vec<B, n> #transparent = when (xs) {
+public fun vecMap<A: Type u, B: Type v, n: Nat>(xs: Vec<A, n>, transform: A -> B): Vec<B, n> #transparent = when (xs) {
     case Vec.nil => Vec.nil<B>
     case Vec.cons(k, head, tail) => Vec.cons<B, k>(transform(head), vecMap(tail, transform))
 }

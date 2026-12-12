@@ -20,7 +20,7 @@ public inductive class BoundSelection<S: Type,E: Type,table: List<PublishedCode.
 
 // The code address belongs to the surrounding image. The handle and new registry
 // are computed from the state at this particular creation.
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>> boundIssuedHandle(
+public ghost fun boundIssuedHandle<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>>(
     env: code.shape.Env,before: EntryState.{h}<S,E,table>): Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret> #transparent =
     Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(listSize(before.table.entries))
 

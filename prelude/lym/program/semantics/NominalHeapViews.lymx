@@ -134,7 +134,7 @@ public theorem entryNominalAllocationField<S: Type,E: Type,P: Type h,table: List
     @exact(initializedNominalField.{h}<S,P>(before.heap,actual,value,key,member))
 }
 
-private ghost fun <S: Type,Handle: Type h> virtualSlotFromDescription(
+private ghost fun virtualSlotFromDescription<S: Type,Handle: Type h>(
     heap: Heap.{h}<S>,id: Nat,actual: ObjectDescription.{h,h},key: String,reply: Handle,
     named: RegisteredDescription.{h}<S,heap,id,actual>,
     typed: objectClassViewEvidence<Handle>(registeredVirtualSlot(actual,key)),
@@ -176,7 +176,7 @@ public theorem fieldWriteKeepsDescription<S: Type,W: Type h,P: Type h>(b: Heap.{
     registered: RegisteredDescription<S,b,number,d>):
     RegisteredDescription<S,putPart<S,W,P,b,r>(path,loc,value),number,d> by proof { @exact(registered) }
 
-public ghost fun <S: Type> fieldAtAllocation(b: Heap.{h}<S>,number: Nat,actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h},
+public ghost fun fieldAtAllocation<S: Type>(b: Heap.{h}<S>,number: Nat,actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h},
     key: ObjectFieldKey,pos: RefAt<S,ObjectValue<actual>,b.world,Ref<S,ObjectValue<actual>>(number)>,
     member: RegisteredObjectField<actual,view>,
     named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key),
@@ -184,8 +184,8 @@ public ghost fun <S: Type> fieldAtAllocation(b: Heap.{h}<S>,number: Nat,actual: 
         AllocationOrigin.nominal(actual)): NominalFieldAt<S,b,number,view,key> #transparent =
     NominalFieldAt<S,b,number,view,key>(actual,descriptionOfNominalLocation(b.origins,pos.location,origin),pos,member,named)
 
-public ghost fun <S: Type,b: Heap.{h}<S>,number: Nat,oldView: ObjectDescription.{h,h},oldKey: ObjectFieldKey>
-    fieldAtSameAllocation(known: NominalFieldAt<S,b,number,oldView,oldKey>,actual: ObjectDescription.{h,h},same: known.actual == actual,
+public ghost fun fieldAtSameAllocation<S: Type,b: Heap.{h}<S>,number: Nat,oldView: ObjectDescription.{h,h},oldKey: ObjectFieldKey>(
+    known: NominalFieldAt<S,b,number,oldView,oldKey>,actual: ObjectDescription.{h,h},same: known.actual == actual,
     view: ObjectDescription.{h,h},key: ObjectFieldKey,member: RegisteredObjectField<actual,view>,
     named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)): NominalFieldAt<S,b,number,view,key> #transparent = {
     val located = { d: ObjectDescription.{h,h} -> RefAt<S,ObjectValue<d>,b.world,Ref<S,ObjectValue<d>>(number)> }

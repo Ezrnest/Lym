@@ -13,7 +13,7 @@ private type K(root: Nat,k: Nat) = Stack<Unit,Nat,Word<root>,Word<k>>
 private type C(root: Nat) = Cursor<Unit,Nat,Heap.{0}<Unit>,Word<root>>
 private type Moves(root: Nat,x: C<root>,y: C<root>) = Step<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<root>,x,y>
 
-private fun <root: Nat,k: Nat> push(s: K<root,Succ(k)>): K<root,k> #transparent =
+private fun push<root: Nat,k: Nat>(s: K<root,Succ(k)>): K<root,k> #transparent =
     Stack.bind<Unit,Nat,Word<root>,Word<k>,Word<Succ(k)>>({ tail -> prepend(k,tail) },s)
 
 // Only the actual cons continuation is installed while the callback recurses.
@@ -22,9 +22,9 @@ private inductive class StackForm<root: Nat,k: Nat,s: K<root,k>>: Prop {
     case pushed(root: Nat,k: Nat,s: K<root,Succ(k)>,rest: StackForm<root,Succ(k),s>): StackForm<root,k,push<root,k>(s)>
 }
 
-private ghost fun <root: Nat,k: Nat> running(p: Action<Word<k>>,s: K<root,k>,count: Nat,spare: Nat): C<root> #transparent =
+private ghost fun running<root: Nat,k: Nat>(p: Action<Word<k>>,s: K<root,k>,count: Nat,spare: Nat): C<root> #transparent =
     Cursor.active<Unit,Nat,Heap.{0}<Unit>,Word<root>,Word<k>>(p,s,heap(count,spare,callback(1)))
-private ghost fun <root: Nat,k: Nat> yielded(v: Word<k>,s: K<root,k>,count: Nat,spare: Nat): C<root> #transparent =
+private ghost fun yielded<root: Nat,k: Nat>(v: Word<k>,s: K<root,k>,count: Nat,spare: Nat): C<root> #transparent =
     Cursor.yielded<Unit,Nat,Heap.{0}<Unit>,Word<root>,Word<k>>(Exit.ok<Nat,Word<k>>(v),s,heap(count,spare,callback(1)))
 
 // A predicate on the existing cursor, with the complete heap as an index. It covers

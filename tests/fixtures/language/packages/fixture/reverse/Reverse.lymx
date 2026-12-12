@@ -5,7 +5,7 @@ import lym.collections.*
 
 universe u
 
-public fun <A: Type u> listReverse(value: List<A>): List<A> #transparent =
+public fun listReverse<A: Type u>(value: List<A>): List<A> #transparent =
     when (value) {
         case List.nil => List.nil<A>
         case List.cons(head, tail) => listAppend<A>(listReverse<A>(tail), List.cons<A>(head, List.nil<A>))
@@ -37,13 +37,13 @@ public theorem listReverseInvolution<A: Type u>(xs: List<A>): listReverse<A>(lis
     }
 }
 
-public fun <A: Type u> listReverseAcc(value: List<A>, acc: List<A>): List<A> #transparent =
+public fun listReverseAcc<A: Type u>(value: List<A>, acc: List<A>): List<A> #transparent =
     when (value) {
         case List.nil => acc
         case List.cons(head, tail) => listReverseAcc<A>(tail, List.cons<A>(head, acc))
     }
 
-public fun <A: Type u> listReverseTail(value: List<A>): List<A> #transparent = listReverseAcc<A>(value, List.nil<A>)
+public fun listReverseTail<A: Type u>(value: List<A>): List<A> #transparent = listReverseAcc<A>(value, List.nil<A>)
 
 // Quantify the accumulator after the induction subject, so the hypothesis can
 // be applied to the updated accumulator in the recursive branch.

@@ -2,7 +2,7 @@ package upoly
 import lym.core.*
 universe u
 public inductive class Higher(value: Nat): Type 1
-public fun <A: Type u> make(seed: A): (fun(n: Nat): A #nothrow) #nothrow = { n: Nat -> seed }
+public fun make<A: Type u>(seed: A): (fun(n: Nat): A #nothrow) #nothrow = { n: Nat -> seed }
 public fun low(): Nat #nothrow {
     val f = make.{0}<Nat>(11)
     return f(7)

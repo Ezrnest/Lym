@@ -14,8 +14,8 @@ import lym.logic.proofIrrelevance
 
 universe h, w, k, p, v
 
-private fun <K: Type k, spec: K -> CodeSpec.{h}, P: Type h -> Type p, A: Type h, B: A -> Type h>
-    enterAt(row: ClosureEntry<K,spec>, bodies: Bodies<K,spec,P>,
+private fun enterAt<K: Type k, spec: K -> CodeSpec.{h}, P: Type h -> Type p, A: Type h, B: A -> Type h>(
+    row: ClosureEntry<K,spec>, bodies: Bodies<K,spec,P>,
         signature: entrySignature(row) == Signature.{h}(A,B), arg: A): P(B(arg)) #transparent =
     transport({ sig: Signature.{h} -> (x: sig.Arg) -> P(sig.Ret(x)) },entrySignature(row),Signature.{h}(A,B),
         signature,bodies(row.code,row.env))(arg)

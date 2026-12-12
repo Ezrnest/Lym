@@ -12,7 +12,7 @@ public inductive class CursorAdvance<C: Type u, S: C -> Type v, edge: C -> C -> 
     cursor: C, accepted: edge(cursor, at), state: S(cursor)
 ): Type max(u, v)
 
-public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C> applyCursorStep(
+public fun applyCursorStep<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C>(
     action: LoopStep<CursorAdvance<C, S, edge, at>, R>,
     advance: (next: C) -> edge(next, at) -> S(next) -> R
 ): R #transparent = when (action) {
@@ -20,7 +20,7 @@ public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C> a
     case LoopStep.exit(value) => value
 }
 
-public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w> runAccessibleCursor(
+public fun runAccessibleCursor<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w>(
     at: C,
     ghost tree: AccessibilityTree<C, edge, at>,
     step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
@@ -28,7 +28,7 @@ public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w> runAcces
 ): R #transparent = wellFoundedRec<C, edge, { current: C -> S(current) -> R }>(
     at, tree, { current, advance -> { data -> applyCursorStep<C, S, edge, R, current>(step(current, data), advance) } })(state)
 
-private fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C, rank: C -> Nat> rankedCursorAction(
+private fun rankedCursorAction<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C, rank: C -> Nat>(
     decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
     action: LoopStep<CursorAdvance<C, S, edge, at>, R>
 ): LoopStep<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<rank(next.first), rank(at)> }>, R> = when (action) {
@@ -40,17 +40,17 @@ private fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, at: C, 
         LoopStep.exit<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<rank(next.first), rank(at)> }>, R>(result)
 }
 
-private fun <C: Type u, S: C -> Type v> cursorRank(rank: C -> Nat, current: Sigma<C, S>): Nat #transparent =
+private fun cursorRank<C: Type u, S: C -> Type v>(rank: C -> Nat, current: Sigma<C, S>): Nat #transparent =
     rank(current.first)
 
-private fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat> rankedCursorStep(
+private fun rankedCursorStep<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat>(
     decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
     step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     current: Sigma<C, S>
 ): LoopStep<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<cursorRank<C, S>(rank, next), cursorRank<C, S>(rank, current)> }>, R> =
     rankedCursorAction<C, S, edge, R, current.first, rank>(decrease, step(current.first, current.second))
 
-public fun <C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat> runRankedCursor(
+public fun runRankedCursor<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w, rank: C -> Nat>(
     decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
     step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     at: C, state: S(at)

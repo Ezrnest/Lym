@@ -8,12 +8,12 @@ import lym.program.heap.selectObjectField
 
 universe u
 
-public ghost fun <A: Type u> hasSelection(value: Option<A>): Prop #transparent = when (value) {
+public ghost fun hasSelection<A: Type u>(value: Option<A>): Prop #transparent = when (value) {
     case Option.none => False
     case Option.some(_) => True
 }
 
-private ghost fun <A: Type u> selected(value: Option<A>): hasSelection(value) -> A #transparent = when (value) {
+private ghost fun selected<A: Type u>(value: Option<A>): hasSelection(value) -> A #transparent = when (value) {
     case Option.none => { invalid: False -> falseElim<A>(invalid) }
     case Option.some(answer) => { _: True -> answer }
 }

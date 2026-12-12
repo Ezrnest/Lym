@@ -81,7 +81,7 @@ public theorem createdWorkerExecution<S: Type,E: Type,K: Type,image: K -> Publis
 public type SignatureWorker(S: Type,E: Type,sig: Signature.{h}) =
     (x: Signature.Arg(sig)) -> Computation<S,E,Signature.Ret(sig)(x)>
 
-public ghost fun <S: Type,E: Type> alignedWorker(from: Signature.{h},to: Signature.{h},same: from == to,
+public ghost fun alignedWorker<S: Type,E: Type>(from: Signature.{h},to: Signature.{h},same: from == to,
     worker: SignatureWorker<S,E,from>): SignatureWorker<S,E,to> #transparent =
     transport({ s: Signature.{h} -> SignatureWorker<S,E,s> },from,to,same,worker)
 

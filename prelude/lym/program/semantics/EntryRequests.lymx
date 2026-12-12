@@ -12,18 +12,18 @@ universe h,w
 public inductive class HeapResponse<S: Type>(Result: Type h,request: HeapOp<S,Result>,reply: Result): Type (h + 1)
 public inductive class RequestState<S: Type,St: Type w>(base: St,newestFirst: List<HeapResponse.{h}<S>>): Type max(h + 1,w)
 
-public fun <S: Type,X: Type h> recordResponse(log: List<HeapResponse.{h}<S>>,op: HeapOp<S,X>,reply: X):
+public fun recordResponse<S: Type,X: Type h>(log: List<HeapResponse.{h}<S>>,op: HeapOp<S,X>,reply: X):
     List<HeapResponse.{h}<S>> #transparent = List.cons<HeapResponse.{h}<S>>(HeapResponse.{h}<S>(X,op,reply),log)
 
 // The underlying interpreter checks each request. Its registry, code table and workers remain authoritative.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w>
-    recordingMachine(m: Machine<S,K,spec,E,St>): Machine<S,K,spec,E,RequestState.{h,w}<S,St>> #transparent =
+public ghost fun recordingMachine<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w>(
+    m: Machine<S,K,spec,E,St>): Machine<S,K,spec,E,RequestState.{h,w}<S,St>> #transparent =
     Machine<S,K,spec,E,RequestState.{h,w}<S,St>>({ state -> m.registry(state.base) },m.bodies,
         { X: Type h,op: HeapOp<S,X>,before: RequestState.{h,w}<S,St>,reply: X,after: RequestState.{h,w}<S,St> ->
             And<m.atomic(X,op,before.base,reply,after.base),after.newestFirst == recordResponse<S,X>(before.newestFirst,op,reply)> },
         m.sites,{ X,op,before,reply,after,step -> m.registryEffect(X,op,before.base,reply,after.base,step.left) })
 
-public fun <S: Type> emptyResponses(): List<HeapResponse.{h}<S>> #transparent = List.nil<HeapResponse.{h}<S>>
+public fun emptyResponses<S: Type>(): List<HeapResponse.{h}<S>> #transparent = List.nil<HeapResponse.{h}<S>>
 
 public theorem recordStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h>(
     before: St,log: List<HeapResponse.{h}<S>>,op: HeapOp<S,X>,reply: X,after: St,step: m.atomic(X,op,before,reply,after)):
@@ -32,7 +32,7 @@ public theorem recordStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Ty
         step,eqRefl(recordResponse<S,X>(log,op,reply))))
 }
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h> performedRequest(
+private ghost fun performedRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h>(
     op: HeapOp<S,X>,before: RequestState.{h,w}<S,St>,reply: X,after: RequestState.{h,w}<S,St>,
     both: And<m.atomic(X,op,before.base,reply,after.base),after.newestFirst == recordResponse<S,X>(before.newestFirst,op,reply)>):
     m.atomic(X,op,before.base,reply,after.base) = both.left

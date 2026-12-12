@@ -5,8 +5,8 @@ import lym.core.*
 
 universe u
 
-private fun <D: Type u, world: List<D>, number: Nat>
-    locatedEntryPath(left: Located<D, world, number>, right: Located<D, world, number>, same: left == right):
+private fun locatedEntryPath<D: Type u, world: List<D>, number: Nat>(
+    left: Located<D, world, number>, right: Located<D, world, number>, same: left == right):
     left.first == right.first = congrArg({ item: Located<D, world, number> -> item.first }, left, right, same)
 
 private theorem locatedSecondEqual<D: Type u, world: List<D>, number: Nat>(
@@ -17,8 +17,8 @@ by proof {
     when (same) { case Eq.refl(_) => @exact(refl) }
 }
 
-private fun <D: Type u, world: List<D>, number: Nat, entry: D>
-    packStoreLocation(location: Location<D, world, number, entry>): Located<D, world, number> =
+private fun packStoreLocation<D: Type u, world: List<D>, number: Nat, entry: D>(
+    location: Location<D, world, number, entry>): Located<D, world, number> =
     Sigma.intro<D, { candidate: D -> Location<D, world, number, candidate> }>(entry, location)
 
 private theorem transportSameStoreLocation<D: Type u, world: List<D>, number: Nat, entry: D>(

@@ -23,7 +23,7 @@ public type LinkedContract(E: Type,X: Type h,B: X -> Type h,worker: (x: X) -> Co
 
 // This common introduction covers a worker ending in a typed return or throw after
 // reducing its pure control flow. Written effects require their own checked body law.
-public ghost fun <S: Type,E: Type,A: Type h> immediate(p: Computation<S,E,A>):
+public ghost fun immediate<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>):
     (A -> Prop) -> (E -> Prop) -> Prop #transparent = when (p) {
         case Computation.done(T,v) => { ok,_ -> ok(v) }
         case Computation.raise(T,e) => { _,failed -> failed(e) }

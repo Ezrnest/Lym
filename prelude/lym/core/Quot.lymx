@@ -5,10 +5,10 @@ universe u, v
 @primitive("quotient")
 public type Quot(A: Sort u, R: A -> A -> Prop): Sort u
 
-public fun <A: Sort u, R: A -> A -> Prop> quotMk(value: A): Quot<A, R> #transparent =
+public fun quotMk<A: Sort u, R: A -> A -> Prop>(value: A): Quot<A, R> #transparent =
     Quot.mk.{u}(A, R, value)
 
-public fun <A: Sort u, R: A -> A -> Prop, B: Sort v> quotLift(
+public fun quotLift<A: Sort u, R: A -> A -> Prop, B: Sort v>(
     f: A -> B,
     respect: (a: A) -> (b: A) -> R(a, b) -> f(a) == f(b),
     q: Quot<A, R>
@@ -17,7 +17,7 @@ public fun <A: Sort u, R: A -> A -> Prop, B: Sort v> quotLift(
         subst(P, f(a), f(b), respect(a, b, related), proof)
     }, q)
 
-public fun <A: Sort u, R: A -> A -> Prop> quotInd(
+public fun quotInd<A: Sort u, R: A -> A -> Prop>(
     P: Quot<A, R> -> Prop,
     onRepresentative: (a: A) -> P(quotMk<A, R>(a)),
     q: Quot<A, R>

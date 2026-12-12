@@ -10,13 +10,13 @@ import lym.program.places.*
 
 universe h
 
-public ghost fun <E: Type,A: Type h,P: Type h,Q: Type h> readBeforeFieldUpdate(r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
+public ghost fun readBeforeFieldUpdate<E: Type,A: Type h,P: Type h,Q: Type h>(r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
     change: P -> P,tail: Q -> P -> Unit -> Computation<Unit,E,A>): Computation<Unit,E,A> #transparent =
     Computation.perform.{h}<Unit,E,Q,A>(HeapOp.readField.{h}<Unit,Q>(r,reader),{ seen: Q ->
         Computation.perform.{h}<Unit,E,P,A>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->
             Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(old)),tail(seen,old)) }) })
 
-public ghost fun <E: Type,A: Type h,P: Type h,Q: Type h> readAfterFieldUpdate(r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
+public ghost fun readAfterFieldUpdate<E: Type,A: Type h,P: Type h,Q: Type h>(r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
     change: P -> P,tail: Q -> P -> Unit -> Computation<Unit,E,A>): Computation<Unit,E,A> #transparent =
     Computation.perform.{h}<Unit,E,P,A>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->
         Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(old)),{ u: Unit ->

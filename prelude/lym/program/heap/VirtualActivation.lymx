@@ -25,8 +25,8 @@ public inductive class VirtualActivationPlan<E: Type,A: Type a,Result: A -> Type
 
 public ghost fun virtualReceiverAddress(id: StoreIdentity<Nat.Zero>): Nat #transparent = identityNumber(id)
 
-public ghost fun <E: Type,A: Type a,Result: A -> Type b>
-    activateVirtualSlot(id: StoreIdentity<Nat.Zero>,key: String,arg: A):
+public ghost fun activateVirtualSlot<E: Type,A: Type a,Result: A -> Type b>(
+    id: StoreIdentity<Nat.Zero>,key: String,arg: A):
     Computation.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,E,Result(arg)> #transparent =
     Computation.perform.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,E,VirtualActivationPlan.{a,b,r,m}<E,A,Result>,Result(arg)>(
         HeapOp.selectVirtual.{max(max(r + 1,m + 1),max(max(a,b),h))}<Unit,VirtualActivationPlan.{a,b,r,m}<E,A,Result>>(identityNumber(id),key),

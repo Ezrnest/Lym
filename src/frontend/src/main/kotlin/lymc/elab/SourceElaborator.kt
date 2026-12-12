@@ -638,7 +638,7 @@ class SourceElaborator(
                     DeclarationCandidate.Inductive(inductive, exported, hidden, ghosts)
                 }
                 is TypeAliasDecl -> {
-                    val scope = terms.bind(root, emptyList(), declaration.params)
+                    val scope = terms.bind(root, declaration.typeParams, declaration.params)
                     val value = terms.typeTerm(declaration.body, scope)
                     val sort = kernel.whnf(scope.context, kernel.infer(scope.context, value)) as? LymTerm.Sort
                         ?: throw LogicDiagnostic(declaration.body.span, "a type alias must denote a type")

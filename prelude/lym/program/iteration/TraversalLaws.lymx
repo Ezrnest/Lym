@@ -15,11 +15,11 @@ public inductive class ModelEvidence<C: Type w, Q: Type v, P: (C -> Q) -> Prop>(
     model: C -> Q, property: P(model)
 ): Type max(v, w)
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> StepLawEvidence(it: Iterator.{u, w}<A, C>): Type max(v, w) #transparent =
+public fun StepLawEvidence<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(it: Iterator.{u, w}<A, C>): Type max(v, w) #transparent =
     ModelEvidence.{v, w}<C, spec.state,
         { model: StepModel(C, spec.state) -> And<model(it.initial) == spec.initial, ActualStepLaw<A, spec, C, it>(model)> }>
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> lawsByEvidence(
+public fun lawsByEvidence<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(
     ghost defining: Unit -> Iterator.{u, w}<A, C>, it: Iterator.{u, w}<A, C>, same: defining(unit) == it,
     evidence: StepLawEvidence<A, spec, C>(defining(unit))
 ): StepLaws.{u, v, w}<A, spec, C, it, it.initial> = {
@@ -30,15 +30,15 @@ public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> lawsByEvidence(
     lawsForActualSteps<A, spec, C, it, it.initial>(model, checked.left, checked.right)
 }
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w> selectedIteratorWithLaws(
+public fun selectedIteratorWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(
     traversal: TraversalWithLaws.{u, v, w}<A, spec, C>
 ): IteratorWithLaws.{u, v, w}<A, spec, C> #transparent = {
     val TraversalWithLaws(iterator, laws, _) = traversal
     IteratorWithLaws.{u, v, w}<A, spec, C>(iterator, laws)
 }
 
-private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C,
-    laws: StepLaws.{u, v, w}<A, spec, C, it, start>, R: Sort y, current: C> matchStepWithLaws(
+private fun matchStepWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C,
+    laws: StepLaws.{u, v, w}<A, spec, C, it, start>, R: Sort y, current: C>(
     reached: Reach.{u, w}<A, C, it, start, current>,
     actual: PullResult.{u, w}<A, C>, same: it.next(current) == actual,
     done: spec.completed(laws.model(current)) -> R,
@@ -50,7 +50,7 @@ private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{
         laws.yielded(current, item, next, reached, same))
 }
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, R: Sort y> stepWithLaws(
+public fun stepWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, R: Sort y>(
     it: Iterator.{u, w}<A, C>, ghost start: C,
     ghost laws: StepLaws.{u, v, w}<A, spec, C, it, start>, current: C,
     reached: Reach.{u, w}<A, C, it, start, current>,
@@ -62,7 +62,7 @@ public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, R: Sort y> step
     matchStepWithLaws<A, spec, C, it, start, laws, R, current>(reached, actual, eqRefl(actual), done, emit)
 }
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, S: Sort x, R: Sort y> runTraversalWithLaws(
+public fun runTraversalWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, S: Sort x, R: Sort y>(
     traversal: TraversalWithLaws.{u, v, w}<A, spec, C>,
     invariant: Nat -> spec.state -> S -> Prop,
     yielded: (count: Nat) -> (position: spec.state) -> (item: A) -> (next: spec.state) ->

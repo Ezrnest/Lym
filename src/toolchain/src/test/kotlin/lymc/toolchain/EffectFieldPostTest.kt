@@ -195,12 +195,12 @@ class EffectFieldPostTest {
             public class Cell(var value: Nat,var spare: Nat)
             public fun make(value: Nat): Cell #nothrow = Cell(value,0)
             public ghost fun entry(value: Nat): LinkedComputation<Unit,Nothing,Cell> #transparent = make(value)
-            private ghost fun <T: Type> allocated(origin: AllocationOrigin<T>,fallback: Description()): Description() #transparent =
+            private ghost fun allocated<T: Type>(origin: AllocationOrigin<T>,fallback: Description()): Description() #transparent =
                 when (origin) {
                     case AllocationOrigin.plain(_) => fallback
                     case AllocationOrigin.nominal(d) => d
                 }
-            private ghost fun <T: Type> requested(op: HeapOp<Unit,T>,fallback: Description()): Description() #transparent =
+            private ghost fun requested<T: Type>(op: HeapOp<Unit,T>,fallback: Description()): Description() #transparent =
                 when (op) {
                     case HeapOp.allocate(X,origin,initial) => allocated<X>(origin,fallback)
                     case _ => fallback
@@ -250,9 +250,9 @@ class EffectFieldPostTest {
         val provider = file("library/api/Box.lym", """
             package api
             public class Box<A: Type>(var value: A)
-            public fun <A: Type> admit(box: Box<A>, expected: A): A #total
+            public fun admit<A: Type>(box: Box<A>, expected: A): A #total
                 #requires static (coherent: box.value == expected) = expected
-            public fun <A: Type> relay(box: Box<A>, expected: A): A #total
+            public fun relay<A: Type>(box: Box<A>, expected: A): A #total
                 #requires static (coherent: box.value == expected) = admit<A>(box,expected)
         """.trimIndent())
         val artifact = root.resolve("boxes.lymi")
@@ -262,14 +262,14 @@ class EffectFieldPostTest {
             package use
             import api.*
             import lym.core.*
-            public fun <A: Type> publish(box: Box<A>, other: Box<A>, a: A, b: A): A #nothrow
+            public fun publish<A: Type>(box: Box<A>, other: Box<A>, a: A, b: A): A #nothrow
                 #reads {} #modifies { box.value } {
                 box.value = a
                 admit<A>(box,a)
                 box.value = b
                 return relay<A>(box,b)
             }
-            public fun <A: Type> install(box: Box<Option<A>>, a: A): Option<A> #nothrow {
+            public fun install<A: Type>(box: Box<Option<A>>, a: A): Option<A> #nothrow {
                 box.value = Option.some<A>(a)
                 return relay<Option<A>>(box,Option.some<A>(a))
             }

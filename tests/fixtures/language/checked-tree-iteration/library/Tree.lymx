@@ -42,7 +42,7 @@ private type Tasks(root: Tree) = List<Work<root>>
 private fun seed(root: Tree): Tasks(root) #transparent =
     List.cons<Work<root>>(Work.visit<root>(root, { key, proof -> proof }), List.nil<Work<root>>)
 
-private fun <root: Tree> expand(preorder: Bool, left: Tree, key: Nat, right: Tree,
+private fun expand<root: Tree>(preorder: Bool, left: Tree, key: Nat, right: Tree,
     lift: (item: Nat) -> contains(Tree.node(left, key, right))(item) -> contains(root)(item), tail: Tasks(root)
 ): Tasks(root) = {
     val first = Work.visit<root>(left, { item: Nat, proof ->
@@ -67,7 +67,7 @@ private fun rankTree(tree: Tree, preorder: Bool, tail: Nat): Nat = when (tree) {
     }
 }
 
-private fun <root: Tree> rankTasks(tasks: Tasks(root), preorder: Bool): Nat = when (tasks) {
+private fun rankTasks<root: Tree>(tasks: Tasks(root), preorder: Bool): Nat = when (tasks) {
     case List.nil => Zero
     case List.cons(work, rest) => {
         val tail = rankTasks<root>(rest, preorder)
@@ -88,7 +88,7 @@ private fun keysOfTree(tree: Tree, preorder: Bool, tail: List<Nat>): List<Nat> =
     }
 }
 
-private fun <root: Tree> keysOfTasks(tasks: Tasks(root), preorder: Bool): List<Nat> = when (tasks) {
+private fun keysOfTasks<root: Tree>(tasks: Tasks(root), preorder: Bool): List<Nat> = when (tasks) {
     case List.nil => List.nil<Nat>
     case List.cons(work, rest) => {
         val tail = keysOfTasks<root>(rest, preorder)
@@ -105,15 +105,15 @@ public fun treeSpec(preorder: Bool, root: Tree): TraversalSpec.{0, 0}<Nat> #tran
             keysOfTasks<root>(before, preorder) == List.cons<Nat>(key, keysOfTasks<root>(after, preorder)), contains(root)(key)> },
         { at -> keysOfTasks<root>(at, preorder) == List.nil<Nat> })
 
-private fun <root: Tree> model(at: Tasks(root)): Tasks(root) = at
+private fun model<root: Tree>(at: Tasks(root)): Tasks(root) = at
 
-private fun <root: Tree, preorder: Bool> treeSuccessor(next: Tasks(root), current: Tasks(root)): Prop =
+private fun treeSuccessor<root: Tree, preorder: Bool>(next: Tasks(root), current: Tasks(root)): Prop =
     Lt(rankTasks<root>(next, preorder), rankTasks<root>(current, preorder))
 
 private type TreePull(root: Tree, preorder: Bool, at: Tasks(root)) =
     SpecifiedPull.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, at>
 
-private fun <root: Tree, preorder: Bool, current: Tasks(root)> widenOrder(at: Tasks(root),
+private fun widenOrder<root: Tree, preorder: Bool, current: Tasks(root)>(at: Tasks(root),
     same: keysOfTasks<root>(current, preorder) == keysOfTasks<root>(at, preorder),
     key: Nat, next: Tasks(root), law: treeSpec(preorder, root).yielded(at, key, next)):
     treeSpec(preorder, root).yielded(current, key, next) = {
@@ -125,7 +125,7 @@ private fun <root: Tree, preorder: Bool, current: Tasks(root)> widenOrder(at: Ta
     And(eqTrans(before, middle, after, same, ordered), member)
 }
 
-private fun <root: Tree, preorder: Bool, current: Tasks(root)> widenItem(at: Tasks(root),
+private fun widenItem<root: Tree, preorder: Bool, current: Tasks(root)>(at: Tasks(root),
     smaller: treeSuccessor<root, preorder>(at, current),
     same: keysOfTasks<root>(current, preorder) == keysOfTasks<root>(at, preorder),
     key: Nat, next: Tasks(root), edge: treeSuccessor<root, preorder>(next, at),
@@ -136,7 +136,7 @@ private fun <root: Tree, preorder: Bool, current: Tasks(root)> widenItem(at: Tas
         key, next, advance, widenOrder<root, preorder, current>(at, same, key, next, law))
 }
 
-private fun <root: Tree, preorder: Bool, current: Tasks(root)> afterNavigation(at: Tasks(root),
+private fun afterNavigation<root: Tree, preorder: Bool, current: Tasks(root)>(at: Tasks(root),
     smaller: treeSuccessor<root, preorder>(at, current),
     same: keysOfTasks<root>(current, preorder) == keysOfTasks<root>(at, preorder),
     actual: TreePull(root, preorder, at)): TreePull(root, preorder, current) = when (actual) {
@@ -147,7 +147,7 @@ private fun <root: Tree, preorder: Bool, current: Tasks(root)> afterNavigation(a
         widenItem<root, preorder, current>(at, smaller, same, key, next, edge, law)
 }
 
-private fun <root: Tree> nextKey(preorder: Bool, current: Tasks(root)):
+private fun nextKey<root: Tree>(preorder: Bool, current: Tasks(root)):
     TreePull(root, preorder, current) #decreases { rankTasks<root>(current, preorder) } = when (current) {
     case List.nil =>
         SpecifiedPull.end.{0, 0, 0}<Nat, treeSpec(preorder, root), Tasks(root), model<root>, treeSuccessor<root, preorder>, current>(
@@ -191,7 +191,7 @@ public fun treeIterator(preorder: Bool, root: Tree): SpecifiedIterator.{0, 0, 0}
 public fun treeOps(preorder: Bool): SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat> #transparent =
     SpecifiedIterable.mk.{0, 0, 0, 0}<Tree, Nat>({ root -> treeSpec(preorder, root) }, { root -> treeIterator(preorder, root) })
 
-private ghost fun <root: Tree, preorder: Bool> treeAccess(at: Tasks(root)):
+private ghost fun treeAccess<root: Tree, preorder: Bool>(at: Tasks(root)):
     AccessibilityTree<Tasks(root), treeSuccessor<root, preorder>, at> =
     accessibilityPullback<Tasks(root), Nat, Lt, treeSuccessor<root, preorder>>(
         { cursor: Tasks(root) -> rankTasks<root>(cursor, preorder) },
@@ -206,8 +206,8 @@ public ghost fun treeFinite(preorder: Bool):
             it, selected, treeAccess<root, preorder>)
     }
 
-public fun Tree.inOrder(): SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(false, this)> =
+public fun inOrder(this: Tree): SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(false, this)> =
     specifiedTraversal.{0, 0, 0, 0}<Tree, Nat>(this, treeOps(false), treeFinite(false))
 
-public fun Tree.preOrder(): SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(true, this)> =
+public fun preOrder(this: Tree): SpecifiedTraversal.{0, 0, 0}<Nat, treeSpec(true, this)> =
     specifiedTraversal.{0, 0, 0, 0}<Tree, Nat>(this, treeOps(true), treeFinite(true))

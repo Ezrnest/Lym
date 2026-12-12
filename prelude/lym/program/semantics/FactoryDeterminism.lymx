@@ -30,17 +30,17 @@ universe h
 private type Agreement(S: Type,K: Type,spec: K -> CodeSpec.{h},T: Type h,x: T,g: LiveState<S,K,spec>,y: T,k: LiveState<S,K,spec>) =
     And<x == y,g == k>
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h> heapExpected(op: HeapOp<S,X>,
+private ghost fun heapExpected<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h>(op: HeapOp<S,X>,
     b: LiveState<S,K,spec>,x: X,g: LiveState<S,K,spec>): Prop #transparent =
     (y: X) -> (k: Heap.{h}<S>) -> HeapStep<S,X,op,b.heap,y,k> ->
     Agreement<S,K,spec,X,x,g,y,LiveState<S,K,spec>(b.table,k)>
 
 // For any proposed decoding of the same request, the request's Env must be
 // the linked code's native capture type. This transport is only used in the proof.
-private fun <K: Type,spec: K -> CodeSpec.{h},Env: Type h> observedRow(key: K,env: Env,same: Env == spec(key).Env):
+private fun observedRow<K: Type,spec: K -> CodeSpec.{h},Env: Type h>(key: K,env: Env,same: Env == spec(key).Env):
     ClosureEntry<K,spec> #transparent = ClosureEntry<K,spec>(key,transport({ T: Type h -> T },Env,spec(key).Env,same,env))
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h> expected(sites: Nat -> Option<K>,op: HeapOp<S,X>):
+private ghost fun expected<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h>(sites: Nat -> Option<K>,op: HeapOp<S,X>):
     (before: LiveState<S,K,spec>) -> (reply: X) -> (after: LiveState<S,K,spec>) -> Prop #transparent = when (op) {
     case HeapOp.read(T,r) => heapExpected<S,K,spec,T>(HeapOp.read<S,T>(r))
     case HeapOp.write(T,r,v) => heapExpected<S,K,spec,Unit>(HeapOp.write<S,T>(r,v))

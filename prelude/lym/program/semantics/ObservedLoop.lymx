@@ -22,7 +22,7 @@ public inductive class InstalledWorker<S: Type,E: Type,A: Type h,B: A -> Type h,
         resolveBody<S,CodeKey<S,E,table>,tableShape<S,E>(table),{ T: Type h -> Computation<S,E,T> },A,B>(
             s.table,self,entryMachine<S,E>(table).bodies,valid(s,growth),x) == worker(self,x)): Prop
 
-public ghost fun <S: Type,E: Type,X: Type h> observedLoopReady(table: List<PublishedCode.{h}<S,E>>,
+public ghost fun observedLoopReady<S: Type,E: Type,X: Type h>(table: List<PublishedCode.{h}<S,E>>,
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
     observe: (x: X) -> (heap: Heap.{h}<S>) -> (held: positions(heap)) -> Prop): X -> EntryState<S,E,table> -> Prop #transparent =
     { x,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,

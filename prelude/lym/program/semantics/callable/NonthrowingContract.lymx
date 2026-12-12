@@ -6,8 +6,8 @@ import lym.program.semantics.alignedWorker
 
 universe h,u
 
-public ghost fun <E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
-    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>> receiveNonthrowingContract(
+public ghost fun receiveNonthrowingContract<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
+    sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
     slot: Nat,binding: CodeBinding<Unit,E,K,image,sites,code,slot>,env: code.shape.Env,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),P: (x: A) -> B(x) -> Prop,Q: A -> Nothing -> Prop,D: Prop,
     law: FiniteWorkerContract.{max(h,u)}<E,A,B,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),

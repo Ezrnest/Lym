@@ -41,12 +41,17 @@ internal data class Export(
     )
 }
 
-internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> =
-    symbols.filter { it.visibility == Visibility.PUBLIC }
-        .groupBy(LogicSymbol::sourceSpelling) {
-            Export(it.name, name, member = it.member, operatorName = it.operatorName, parameterNames = it.parameterNames,
-                recordProjectionOf = it.recordProjectionOf, parameterGroupSizes = it.parameterGroupSizes)
-        }
+internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> {
+    val exports = linkedMapOf<String, MutableList<Export>>()
+    for (symbol in symbols) {
+        if (symbol.visibility != Visibility.PUBLIC) continue
+        val binding = Export(symbol.name, name, member = symbol.member, operatorName = symbol.operatorName,
+            parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
+            parameterGroupSizes = symbol.parameterGroupSizes)
+        for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
+    }
+    return exports
+}
 
 internal fun Map<String, List<Export>>.withoutUnavailable(names: Set<LName>): Map<String, List<Export>> =
     if (names.isEmpty()) this else buildMap {
@@ -154,7 +159,7 @@ internal class LogicModuleScope(
             for ((provider, spellings) in listOf("lym.core" to defaultCoreSpellings, "lym.logic" to defaultLogicConnectiveSpellings)) {
                 for ((spelling, symbols) in index(provider, null)) {
                     if (spelling !in spellings) continue
-                    val bindings = symbols.filter { it.declaringPackage == provider }
+                    val bindings = symbols.filter { it.declaringPackage == provider && it.member?.kind != ReceiverMemberKind.EXTENSION_FUNCTION }
                         .map { it.binding().copy(receiverLookup = false) }
                     if (bindings.isEmpty()) continue
                     put(spelling, bindings)

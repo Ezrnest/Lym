@@ -37,16 +37,16 @@ import lym.text.textEqualSelf
 universe h
 
 // Field writes retain the directory and typed positions of every allocation.
-public ghost fun <S: Type,b: Heap.{h}<S>,written: Nat,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey,
-    observed: Nat,readView: ObjectDescription.{h,h},readKey: ObjectFieldKey> nominalFieldAfterWrite(
+public ghost fun nominalFieldAfterWrite<S: Type,b: Heap.{h}<S>,written: Nat,writeView: ObjectDescription.{h,h},writeKey: ObjectFieldKey,
+    observed: Nat,readView: ObjectDescription.{h,h},readKey: ObjectFieldKey>(
     writer: NominalFieldAt<S,b,written,writeView,writeKey>,value: objectBody(writeView),
     reader: NominalFieldAt<S,b,observed,readView,readKey>):
     NominalFieldAt<S,putNominalField(writer,value),observed,readView,readKey> #transparent =
     NominalFieldAt<S,putNominalField(writer,value),observed,readView,readKey>(
         reader.actual,reader.declared,reader.position,reader.field,reader.named)
 
-public ghost fun <S: Type,b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,A: Type h>
-    nominalFieldAfterAllocation(at: NominalFieldAt<S,b,receiver,view,key>,origin: AllocationOrigin<A>,value: A):
+public ghost fun nominalFieldAfterAllocation<S: Type,b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,A: Type h>(
+    at: NominalFieldAt<S,b,receiver,view,key>,origin: AllocationOrigin<A>,value: A):
     NominalFieldAt<S,allocateCellWithOrigin(b,origin,value),receiver,view,key> #transparent {
     val after = allocateCellWithOrigin(b,origin,value)
     val kept = allocationKeepsEarlierDescription(b.origins,at.position.location,A,origin)
@@ -63,7 +63,7 @@ public theorem readWrittenNominalField<S: Type,b: Heap.{h}<S>,receiver: Nat,view
         fieldProjection(at.field,key,at.named),at.position,value))
 }
 
-public ghost fun <S: Type> nominalFieldHolds(b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,
+public ghost fun nominalFieldHolds<S: Type>(b: Heap.{h}<S>,receiver: Nat,view: ObjectDescription.{h,h},key: ObjectFieldKey,
     value: objectBody(view)): Prop #transparent =
     Exists<NominalFieldAt<S,b,receiver,view,key>,{ at: NominalFieldAt<S,b,receiver,view,key> -> readNominalField(at) == value }>
 

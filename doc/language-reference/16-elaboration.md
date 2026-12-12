@@ -45,7 +45,7 @@ universe u, v
 public inductive class Subgroup<G: Type u>(contains: G -> Prop): Type u
 
 @coercion(type)
-public val <G: Type u> Subgroup<G>.carrier: Type u =
+public val carrier<G: Type u>(this: Subgroup<G>): Type u =
     Subtype<G, this.contains>
 
 public inductive class GroupHom<G: Type u, K: Type v>(
@@ -56,7 +56,7 @@ public inductive class GroupHom<G: Type u, K: Type v>(
 Prelude 的 [`Subtype`](../../prelude/lym/core/Subtype.lymx) 的 `value: A` 字段标有 `@coercion(value)`。给定 `H: Subgroup<G>` 和 `φ: GroupHom<G, K>`，可以直接写下列调用。
 
 ```lym
-fun <G: Type u, K: Type v> applyToMember(
+fun applyToMember<G: Type u, K: Type v>(
     H: Subgroup<G>, φ: GroupHom<G, K>, x: H
 ): K #total = φ(x)
 ```

@@ -16,17 +16,17 @@ public inductive class Expression<meaning: Meaning.{u}>: Type (u + 1) {
     case annotated<key: Meaning.{u}>(line: Nat, expression: Expression<key>): Expression<key>
 }
 
-public fun <A: Sort u, value: A> evaluate(expression: Expression<Meaning.value<A>(value)>): A #total = when (expression) {
+public fun evaluate<A: Sort u, value: A>(expression: Expression<Meaning.value<A>(value)>): A #total = when (expression) {
     case Expression.literal(B, item) => item
     case Expression.annotated(key, line, inner) => evaluate<A, value>(inner)
 }
 
-public fun <key: Meaning.{u}> stripAnnotations(expression: Expression<key>): Expression<key> #total = when (expression) {
+public fun stripAnnotations<key: Meaning.{u}>(expression: Expression<key>): Expression<key> #total = when (expression) {
     case Expression.literal(A, value) => Expression.literal<A>(value)
     case Expression.annotated(line, inner) => stripAnnotations(inner)
 }
 
-public fun <key: Meaning.{u}> annotationCount(expression: Expression<key>): Nat #total = when (expression) {
+public fun annotationCount<key: Meaning.{u}>(expression: Expression<key>): Nat #total = when (expression) {
     case Expression.literal(A, value) => Zero
     case Expression.annotated(line, inner) => Succ(annotationCount(inner))
 }

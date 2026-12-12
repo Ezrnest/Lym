@@ -3,7 +3,7 @@ package lym.core
 universe u, v
 
 // Fix one endpoint by eliminating into the family of dependent substitutions.
-internal fun <A: Sort u> eqElim(
+internal fun eqElim<A: Sort u>(
     left: A,
     motive: (right: A) -> (path: Eq<A, left, right>) -> Sort v,
     atRefl: motive(left, Eq.refl<A>(left)),

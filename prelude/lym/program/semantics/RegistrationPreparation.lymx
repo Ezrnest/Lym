@@ -14,7 +14,7 @@ import lym.program.places.ObjectValue
 
 universe h
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> afterRegistration(
+public ghost fun afterRegistration<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
     state: LiveState.{h}<S,K,spec>,row: ClosureEntry<K,spec>): LiveState.{h}<S,K,spec> #transparent =
     LiveState.{h}<S,K,spec>(extendRegistry(state.table,row),state.heap)
 
@@ -143,7 +143,7 @@ public theorem allocateAfterRegistration<S: Type,K: Type,spec: K -> CodeSpec.{h}
     })
 }
 
-public ghost fun <S: Type,E: Type,St: Type (h + 1),A: Type h> registrationCursor(cursor: Cursor<S,E,St,A>): Prop #transparent =
+public ghost fun registrationCursor<S: Type,E: Type,St: Type (h + 1),A: Type h>(cursor: Cursor<S,E,St,A>): Prop #transparent =
     when (cursor) {
         case Cursor.active(T,program,stack,state) => when (program) {
             case Computation.perform(X,Y,op,next) => when (op) {

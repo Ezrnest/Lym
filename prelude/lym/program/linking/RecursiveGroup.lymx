@@ -22,16 +22,16 @@ universe h
 public inductive class RecursiveMember<S: Type,E: Type,Env: Type h>(
     owner: String,A: Type h,B: A -> Type h,worker: Env -> (a: A) -> Computation.{h}<S,E,B(a)>): Type (h + 1)
 
-public fun <S: Type,E: Type,Env: Type h> memberCode(member: RecursiveMember.{h}<S,E,Env>): PublishedCode.{h}<S,E> #transparent =
+public fun memberCode<S: Type,E: Type,Env: Type h>(member: RecursiveMember.{h}<S,E,Env>): PublishedCode.{h}<S,E> #transparent =
     PublishedCode.{h}<S,E>(member.owner,0,CodeSpec.{h}(Env,{ _: Env -> Signature.{h}(member.A,member.B) }),member.worker)
 
 public inductive class RecursiveGroup<S: Type,E: Type,Env: Type h>(
     members: List<RecursiveMember.{h}<S,E,Env>>,reserve: Nat -> Env): Type (h + 1)
 
-public fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> recursiveGroupFirstAt(
+public fun recursiveGroupFirstAt<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     before: EntryState.{h}<S,E,table>): Nat #transparent = listSize(before.table.entries)
 
-public fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h> recursiveGroupCaptureAt(
+public fun recursiveGroupCaptureAt<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h>(
     group: RecursiveGroup.{h}<S,E,Env>,before: EntryState.{h}<S,E,table>): Env #transparent =
     group.reserve(recursiveGroupFirstAt<S,E,table>(before))
 
@@ -40,16 +40,16 @@ public inductive class RegisteredMember<S: Type,E: Type,Env: Type h,
     private case installed(handle: Fn.{0,h,h}<S,member.A,member.B>): RegisteredMember<S,E,Env,group,member>
 }
 
-public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>
-    memberHandle(installed: RegisteredMember.{h}<S,E,Env,group,member>): Fn.{0,h,h}<S,member.A,member.B> #transparent =
+public fun memberHandle<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>(
+    installed: RegisteredMember.{h}<S,E,Env,group,member>): Fn.{0,h,h}<S,member.A,member.B> #transparent =
     when (installed) { case RegisteredMember.installed(f) => f }
 
-public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>
-    invokeMember(installed: RegisteredMember.{h}<S,E,Env,group,member>,arg: member.A): Computation.{h}<S,E,member.B(arg)> #transparent =
+public fun invokeMember<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,member: RecursiveMember.{h}<S,E,Env>>(
+    installed: RegisteredMember.{h}<S,E,Env,group,member>,arg: member.A): Computation.{h}<S,E,member.B(arg)> #transparent =
     Computation.invoke.{h}<S,E,member.A,member.B>(memberHandle<S,E,Env,group,member>(installed),arg)
 
-public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    Env: Type h,R: Type h> installMember(group: RecursiveGroup.{h}<S,E,Env>,index: Nat,at: listInBounds(group.members,index),
+public fun installMember<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    Env: Type h,R: Type h>(group: RecursiveGroup.{h}<S,E,Env>,index: Nat,at: listInBounds(group.members,index),
     slot: Nat,bound: CodeBinding.{h}<S,E,K,image,sites,memberCode<S,E,Env>(listGet(group.members,index,at)),slot>,
     first: Nat,next: RegisteredMember.{h}<S,E,Env,group,listGet(group.members,index,at)> -> Computation.{h}<S,E,R>):
     Computation.{h}<S,E,R> #transparent =
@@ -107,15 +107,15 @@ public inductive class RegisteredGroup<S: Type,E: Type,Env: Type h,group: Recurs
     private case issued(first: Nat): RegisteredGroup.{h}<S,E,Env,group>
 }
 
-public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> registeredGroupStart(
+public fun registeredGroupStart<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     registered: RegisteredGroup.{h}<S,E,Env,group>): Nat #transparent =
     when (registered) { case RegisteredGroup.issued(first) => first }
 
-public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> registeredGroupCapture(
+public fun registeredGroupCapture<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     registered: RegisteredGroup.{h}<S,E,Env,group>): Env #transparent =
     group.reserve(registeredGroupStart<S,E,Env,group>(registered))
 
-public fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> registeredGroupMember(
+public fun registeredGroupMember<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     issued: RegisteredGroup.{h}<S,E,Env,group>,i: Nat,at: listInBounds(group.members,i)):
     RegisteredMember.{h}<S,E,Env,group,listGet(group.members,i,at)> #transparent =
     RegisteredMember.installed.{h}<S,E,Env,group,listGet(group.members,i,at)>(
@@ -135,11 +135,11 @@ public ghost fun groupAdmitsAt(flags: List<Bool>,index: Nat): Prop #transparent 
         }
     }
 
-public ghost fun <S: Type,E: Type,Env: Type h> groupAdmissionsFromFlags(
+public ghost fun groupAdmissionsFromFlags<S: Type,E: Type,Env: Type h>(
     members: List<RecursiveMember.{h}<S,E,Env>>,flags: List<Bool>): MemberAdmissions<S,E,Env,members> #transparent =
     { index,at,arg -> groupAdmitsAt(flags,index) }
 
-public ghost fun <S: Type,E: Type,Env: Type h> consMemberAdmissions(
+public ghost fun consMemberAdmissions<S: Type,E: Type,Env: Type h>(
     member: RecursiveMember.{h}<S,E,Env>,rest: List<RecursiveMember.{h}<S,E,Env>>,
     head: member.A -> Prop,tail: MemberAdmissions<S,E,Env,rest>):
     MemberAdmissions<S,E,Env,List.cons(member,rest)> #transparent =
@@ -155,8 +155,8 @@ public inductive class GroupCalls<S: Type,E: Type,Env: Type h,group: RecursiveGr
             Fn.{0,h,h}<S,listGet(group.members,index,at).A,listGet(group.members,index,at).B>(plus(index,first)),arg>
 }
 
-public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,Env: Type h,R: Type h>
-    installGroupMembers(group: RecursiveGroup.{h}<S,E,Env>,slots: List<Nat>,bindings: GroupBindings.{h}<S,E,K,image,sites,Env,group.members,slots>,
+public fun installGroupMembers<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,Env: Type h,R: Type h>(
+    group: RecursiveGroup.{h}<S,E,Env>,slots: List<Nat>,bindings: GroupBindings.{h}<S,E,K,image,sites,Env,group.members,slots>,
         next: RegisteredGroup.{h}<S,E,Env,group> -> Computation.{h}<S,E,R>): Computation.{h}<S,E,R> #transparent =
     Computation.perform.{h}<S,E,Nat,R>(HeapOp.installGroup.{h}<S>(
         commonCaptureBatch(slots,group.reserve)),
@@ -235,15 +235,15 @@ public theorem entryEveryInstallGroupMembers<S: Type,E: Type,R: Type h,entry: Li
     })
 }
 
-public ghost fun <S: Type,E: Type,C: Type h,A: Type h,B: A -> Type h> singletonRecursiveGroup(
+public ghost fun singletonRecursiveGroup<S: Type,E: Type,C: Type h,A: Type h,B: A -> Type h>(
     member: RecursiveMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>,capture: C):
     RecursiveGroup.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>> #transparent =
     RecursiveGroup.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>(
         [member],{ first: Nat -> Pair.{h + 1,1}(capture,Fn.{0,h,h}<S,A,B>(first)) })
 
-public ghost fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    C: Type h,A: Type h,B: A -> Type h,T: Type h>
-    installRecursiveSingleton(member: RecursiveMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>,
+public ghost fun installRecursiveSingleton<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    C: Type h,A: Type h,B: A -> Type h,T: Type h>(
+    member: RecursiveMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>>,
         slot: Nat,binding: CodeBinding.{h}<S,E,K,image,sites,memberCode(member),slot>,capture: C,
         next: RegisteredMember.{h}<S,E,Pair.{h + 1,1}<C,Fn.{0,h,h}<S,A,B>>,
             singletonRecursiveGroup.{h}<S,E,C,A,B>(member,capture),member> -> Computation.{h}<S,E,T>):

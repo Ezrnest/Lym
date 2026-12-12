@@ -9,7 +9,7 @@ universe u
 // Source class names and generated slot keys occupy disjoint row namespaces.
 internal fun virtualSlotRowName(key: String): String #transparent = textConcat("$virtual:",key)
 
-public ghost fun <Handle: Type u> virtualSlotView(key: String,handle: Handle): ObjectClassView.{u} #transparent =
+public ghost fun virtualSlotView<Handle: Type u>(key: String,handle: Handle): ObjectClassView.{u} #transparent =
     ObjectClassView.{u}(virtualSlotRowName(key),Handle,handle)
 
 // Nearest class first. The class checker supplies the specialized metadata for
@@ -23,12 +23,12 @@ public fun findObjectClassView(views: List<ObjectClassView.{u}>, target: String)
     }
 }
 
-public fun <Metadata: Type u> objectClassViewEvidence(view: Option<ObjectClassView.{u}>): Prop #transparent = when (view) {
+public fun objectClassViewEvidence<Metadata: Type u>(view: Option<ObjectClassView.{u}>): Prop #transparent = when (view) {
     case Option.none => True
     case Option.some(found) => found.Metadata == Metadata
 }
 
-public fun <Metadata: Type u> recoverObjectClassView(view: Option<ObjectClassView.{u}>):
+public fun recoverObjectClassView<Metadata: Type u>(view: Option<ObjectClassView.{u}>):
     objectClassViewEvidence<Metadata>(view) -> Option<Metadata> #transparent = when (view) {
     case Option.none => { _: True -> Option.none<Metadata> }
     case Option.some(found) => { same: found.Metadata == Metadata ->

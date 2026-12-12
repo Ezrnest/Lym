@@ -319,7 +319,7 @@ class JvmLibraryTest {
             package prefix
             import lym.math.nat.plus
 
-            private fun <A: Type> choose(first: A, second: A, useFirst: Bool): A #total =
+            private fun choose<A: Type>(first: A, second: A, useFirst: Bool): A #total =
                 if (useFirst) first else second
 
             public fun entry(value: Nat): Pair<Nat, Nat> #total {
@@ -348,7 +348,7 @@ class JvmLibraryTest {
         val selector = Files.createDirectories(selectorRoot.resolve("selection")).resolve("Select.lym")
         Files.writeString(selector, """
             package selection
-            public fun <X: Type, Y: Type> second(first: X, value: Y): Y #total = value
+            public fun second<X: Type, Y: Type>(first: X, value: Y): Y #total = value
         """.trimIndent())
         val selectorArchive = root.resolve("selector.lymlib")
         val selectorJar = root.resolve("selector.jar")
@@ -370,7 +370,7 @@ class JvmLibraryTest {
             import lym.logic.bool.boolDecidableEq
             import selection.second
             public class Counter(var value: Nat)
-            public fun <A: Type, B: Type> keepAndSet(
+            public fun keepAndSet<A: Type, B: Type>(
                 cell: Counter, preparation: Unit, value: A, mirror: A, witness: B, next: Nat, ready: Bool, expected: Bool
             ): A
                 #nothrow #requires static { value == mirror } #requires { ready == expected }
@@ -437,7 +437,7 @@ class JvmLibraryTest {
 
             public class Token(var value: Nat)
             private fun tick(marker: Counter): Unit #nothrow { marker.value = Nat.Succ(marker.value) }
-            private fun <W: Type, V: Type> guarded(cell: Counter, marker: Counter, value: V, witness: W, next: Nat, ready: Bool): V {
+            private fun guarded<W: Type, V: Type>(cell: Counter, marker: Counter, value: V, witness: W, next: Nat, ready: Bool): V {
                 return keepAndSet<V, W>(cell, tick(marker), value, value, witness, next, ready, true)
             }
 
@@ -693,7 +693,7 @@ class JvmLibraryTest {
         Files.writeString(source, """
             package cells
             public class Cell(var value: Nat)
-            public fun <X: Type, Y: Type> keepSecond(cell: Cell, first: X, value: Y, mirror: Y, next: Nat): Y
+            public fun keepSecond<X: Type, Y: Type>(cell: Cell, first: X, value: Y, mirror: Y, next: Nat): Y
                 #nothrow #requires static { value == mirror } #reads {} #modifies {cell.value} {
                 cell.value = next
                 return value
@@ -719,7 +719,7 @@ class JvmLibraryTest {
             import cells.Cell
             import cells.keepSecond
 
-            private fun <A: Type, B: Type> relay(cell: Cell, seen: Cell, value: A, witness: B, next: Nat): A
+            private fun relay<A: Type, B: Type>(cell: Cell, seen: Cell, value: A, witness: B, next: Nat): A
                 #nothrow #reads {} #modifies {cell.value, seen.value} {
                 seen.value = 34
                 return keepSecond<B, A>(cell, witness, value, value, next)
@@ -762,7 +762,7 @@ class JvmLibraryTest {
             package cells
             universe u
             public class Counter(var value: Nat)
-            public fun <A: Type> keepAndSet(cell: Counter, value: A, next: Nat): A
+            public fun keepAndSet<A: Type>(cell: Counter, value: A, next: Nat): A
                 #nothrow #reads {} #modifies {cell.value} {
                 cell.value = next
                 return value
@@ -771,20 +771,20 @@ class JvmLibraryTest {
             public type FlagUpdate = fun(target: Counter, input: Bool, mark: Nat): Bool #nothrow
             public fun applyFlag(update: FlagUpdate, cell: Counter, value: Bool, next: Nat): Bool #nothrow =
                 update(cell, value, next)
-            public fun <A: Type> keepFlag(ignored: A, value: Bool): Bool #nothrow = value
-            public fun <S: Sort u> runUpdate(
+            public fun keepFlag<A: Type>(ignored: A, value: Bool): Bool #nothrow = value
+            public fun runUpdate<S: Sort u>(
                 update: fun(target: Counter, input: S, mark: Nat): S #nothrow,
                 cell: Counter, value: S, next: Nat
             ): S #nothrow = update(cell, value, next)
 
-            private fun <A: Type> identity(): A -> A #total = { value: A -> value }
+            private fun identity<A: Type>(): A -> A #total = { value: A -> value }
 
-            private fun <A: Type> putWith(cell: Counter, witness: A -> A, next: Nat): Nat #nothrow {
+            private fun putWith<A: Type>(cell: Counter, witness: A -> A, next: Nat): Nat #nothrow {
                 cell.value = next
                 return next
             }
 
-            public fun <A: Type> recordUsingCallback(cell: Counter, next: Nat): Nat #nothrow {
+            public fun recordUsingCallback<A: Type>(cell: Counter, next: Nat): Nat #nothrow {
                 val write: fun(target: Counter, witness: A -> A, mark: Nat): Nat #nothrow = putWith<A>
                 return write(cell, identity<A>(), next)
             }
@@ -823,7 +823,7 @@ class JvmLibraryTest {
             import cells.runUpdate
             import lym.core.True
 
-            private fun <A: Type> relay(cell: Counter, value: A, next: Nat): A #nothrow {
+            private fun relay<A: Type>(cell: Counter, value: A, next: Nat): A #nothrow {
                 val throughGeneric: fun(target: Counter, input: A, mark: Nat): A #nothrow = keepAndSet<A>
                 return throughGeneric(cell, value, next)
             }
@@ -899,7 +899,7 @@ class JvmLibraryTest {
                 private fun worker$generation(n: Nat): Nat #total = $result
                 private fun pack(n: Nat): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}> #total =
                     Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>(Nat.Succ(n), eqRefl(Nat.Succ(n)))
-                public fun <A: Type> read(cell: Cell, n: Nat, witness: A): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>
+                public fun read<A: Type>(cell: Cell, n: Nat, witness: A): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>
                     #nothrow #requires static (valid: witness == witness) #reads {} #modifies {cell.marker} {
                     cell.marker = worker$generation(n)
                     return pack(n)
@@ -1369,7 +1369,7 @@ class JvmLibraryTest {
             import lym.collections.array.*
             import lym.core.*
 
-            public fun <n: Size> swap(values: MutableArray<Nat,n>, i: Index<n>, j: Index<n>): Unit
+            public fun swap<n: Size>(values: MutableArray<Nat,n>, i: Index<n>, j: Index<n>): Unit
                 $contract {
                 val a = values.getIndexed(i)
                 val b = values.getIndexed(j)
@@ -1418,7 +1418,7 @@ class JvmLibraryTest {
             import lym.collections.array.*
             import lym.core.*
 
-            public fun <n: Size> relay(values: MutableArray<Nat,n>, i: Index<n>, j: Index<n>): Unit
+            public fun relay<n: Size>(values: MutableArray<Nat,n>, i: Index<n>, j: Index<n>): Unit
                 $contract = swap(values,i,j)
 
             private fun firstIndex(): Index<3> #total = Index<3>(0,True.intro)
@@ -1494,17 +1494,17 @@ class JvmLibraryTest {
             import lym.collections.array.*
             import lym.core.*
 
-            public fun <A: Type> create(size: Size, initial: A): MutableArray<A,size> #terminating #nothrow =
+            public fun create<A: Type>(size: Size, initial: A): MutableArray<A,size> #terminating #nothrow =
                 makeMutableArray<A>(size, initial)
 
-            public fun <A: Type, n: Size> revise(xs: MutableArray<A,n>, slot: Index<n>, value: A): A #terminating #nothrow {
+            public fun revise<A: Type, n: Size>(xs: MutableArray<A,n>, slot: Index<n>, value: A): A #terminating #nothrow {
                 xs.setIndexed(slot, value)
                 return xs.getIndexed(slot)
             }
 
-            public fun <A: Type, n: Size> capture(xs: MutableArray<A,n>): Array<A,n> #terminating #nothrow = xs.snapshot()
+            public fun capture<A: Type, n: Size>(xs: MutableArray<A,n>): Array<A,n> #terminating #nothrow = xs.snapshot()
 
-            public fun <n: Size, A: Type> read(slot: Index<n>, value: A): A #terminating #nothrow = value
+            public fun read<n: Size, A: Type>(slot: Index<n>, value: A): A #terminating #nothrow = value
         """.trimIndent())
         val entries = listOf("dependent.create", "dependent.revise", "dependent.capture", "dependent.read")
         val (logic, library, providerNames) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("dependent.jar"), entries)
@@ -1565,7 +1565,7 @@ class JvmLibraryTest {
             import lym.collections.array.*
             import lym.core.*
 
-            public fun <A: Type,n: Size,B: Type,m: Size> sameArrays(
+            public fun sameArrays<A: Type,n: Size,B: Type,m: Size>(
                 left: MutableArray<A,n>, right: MutableArray<B,m>
             ): Bool #total = sameRef(left, right)
 
@@ -1720,7 +1720,7 @@ class JvmLibraryTest {
             package localbridge
             import lym.core.*
             private class Cell<A: Type>(val initial: A, var current: A)
-            private fun <A: Type> change(cell: Cell<A>, value: A): Cell<A> #nothrow {
+            private fun change<A: Type>(cell: Cell<A>, value: A): Cell<A> #nothrow {
                 cell.current = value
                 return cell
             }
@@ -2527,10 +2527,10 @@ class JvmLibraryTest {
             import lym.core.*
             universe u
 
-            public fun <S: Sort u> apply(value: S, action: S -> Nat): Nat #total = action(value)
-            public fun <S: Sort u> feed(make: Nat -> S, consume: S -> Nat, seed: Nat): Nat #total = consume(make(seed))
-            public fun <S: Sort u> restore(action: S -> Nat): S -> Nat #total = action
-            public fun <P: Prop> knownProof(evidence: P, action: P -> Nat): Nat #total = action(evidence)
+            public fun apply<S: Sort u>(value: S, action: S -> Nat): Nat #total = action(value)
+            public fun feed<S: Sort u>(make: Nat -> S, consume: S -> Nat, seed: Nat): Nat #total = consume(make(seed))
+            public fun restore<S: Sort u>(action: S -> Nat): S -> Nat #total = action
+            public fun knownProof<P: Prop>(evidence: P, action: P -> Nat): Nat #total = action(evidence)
         """.trimIndent())
         val providerNames = FixtureFunctions(provider)
         val surface = root.resolve("sorts.lymlib")
@@ -2560,7 +2560,7 @@ class JvmLibraryTest {
             import sorts.*
             universe u
 
-            public fun <S: Sort u> forward(value: S, action: S -> Nat): Nat #total = apply.{u}<S>(value, action)
+            public fun forward<S: Sort u>(value: S, action: S -> Nat): Nat #total = apply.{u}<S>(value, action)
             private fun proofItems(): List.{0}<True> #total = [True.intro]
             private fun nonempty(xs: List.{0}<True>): Nat #total = when (xs) {
                 case List.nil => 0
@@ -2722,13 +2722,13 @@ class JvmLibraryTest {
             universe u
             public class Box<A: Type u>(var value: A)
             public inductive class Stored<A: Type, x: A>(value: A, same: value == x): Type
-            public fun <A: Type> store(box: Box<A>, next: A): Stored<A,next> #terminating #nothrow
+            public fun store<A: Type>(box: Box<A>, next: A): Stored<A,next> #terminating #nothrow
                 #reads {} #modifies {box.value}
                 #ensures {result.value == next} by proof { @exact(result.same) } {
                 box.value = next
                 return Stored<A,next>(next,eqRefl(next))
             }
-            public fun <A: Type u> update(box: Box<A>, next: A): A #terminating #nothrow
+            public fun update<A: Type u>(box: Box<A>, next: A): A #terminating #nothrow
                 #reads {} #modifies {box.value} #ensures {box.value == result} {
                 box.value = next
                 return next
@@ -2755,7 +2755,7 @@ class JvmLibraryTest {
             import lym.core.*
             import boxes.*
             universe u
-            public fun <A: Type u> relay(box: Box<A>, next: A): A #terminating #nothrow
+            public fun relay<A: Type u>(box: Box<A>, next: A): A #terminating #nothrow
                 #reads {} #modifies {box.value} #ensures {box.value == result} = update(box,next)
             public fun entry(): Pair<Pair<Nat,Bool>,Pair<Nat,Bool>> #nothrow {
                 val natural = Box<Nat>(0)
@@ -2783,7 +2783,7 @@ class JvmLibraryTest {
             universe u
 
             public class Cell(var value: Nat)
-            public fun <A: Sort u> writeAndReturn(cell: Cell, value: A, next: Nat): A
+            public fun writeAndReturn<A: Sort u>(cell: Cell, value: A, next: Nat): A
                 #nothrow #requires static (valid: next == next) #reads {} #modifies {cell.value} {
                 cell.value = next
                 return value
@@ -2849,17 +2849,17 @@ class JvmLibraryTest {
 
             public fun counterIdentity(): (formal: Counter) -> Counter #total = { actual: Counter -> actual }
             public fun boxIdentity(): (formal: Box<Nat>) -> Box<Nat> #total = { actual: Box<Nat> -> actual }
-            public fun <A: Type, B: Type> keep(operation: A -> A -> B): A -> A -> B #total = operation
-            public fun <A: Type, B: Type> apply(operation: A -> B, input: A): B #total {
+            public fun keep<A: Type, B: Type>(operation: A -> A -> B): A -> A -> B #total = operation
+            public fun apply<A: Type, B: Type>(operation: A -> B, input: A): B #total {
                 val closure: A -> B = { argument: A -> operation(argument) }
                 return closure(input)
             }
-            private fun <T: Type> observe(callback: (T -> T) -> Bool): Bool #total = callback({ value: T -> value })
-            public fun <A: Type> preserveFlag(flag: Bool): Bool #total {
+            private fun observe<T: Type>(callback: (T -> T) -> Bool): Bool #total = callback({ value: T -> value })
+            public fun preserveFlag<A: Type>(flag: Bool): Bool #total {
                 val callback: (A -> A) -> Bool = { ignored -> flag }
                 return observe<A>(callback)
             }
-            public fun <A: Type, B: Type> applyAndCount(operation: A -> B, input: A, cell: Counter, next: Nat): B
+            public fun applyAndCount<A: Type, B: Type>(operation: A -> B, input: A, cell: Counter, next: Nat): B
                 #nothrow #reads {} #modifies {cell.value} {
                 cell.value = next
                 return operation(input)
@@ -2897,7 +2897,7 @@ class JvmLibraryTest {
             import higher.keep
             import higher.preserveFlag
 
-            private fun <A: Type, B: Type> relay(input: A, captured: B): B #total {
+            private fun relay<A: Type, B: Type>(input: A, captured: B): B #total {
                 val closure: A -> A -> B = { first: A -> { second: A -> captured } }
                 val restored = keep(closure)
                 val partial = restored(input)
@@ -2969,12 +2969,12 @@ class JvmLibraryTest {
                 case link(first: A, second: A, tail: Chain<A>): Chain<A>
             }
 
-            public fun <A: Type> prepend(first: A, second: A, tail: Chain<A>): Chain<A> #total =
+            public fun prepend<A: Type>(first: A, second: A, tail: Chain<A>): Chain<A> #total =
                 Chain.link<A>(first, second, tail)
 
-            public fun <A: Type> counted(chain: Chain<A>, count: Nat): Pair<Chain<A>,Nat> #nothrow = (chain,count)
+            public fun counted<A: Type>(chain: Chain<A>, count: Nat): Pair<Chain<A>,Nat> #nothrow = (chain,count)
 
-            public fun <A: Type> select(chain: Chain<A>, right: Bool, fallback: A): A #total = when (chain) {
+            public fun select<A: Type>(chain: Chain<A>, right: Bool, fallback: A): A #total = when (chain) {
                 case Chain.empty => fallback
                 case Chain.link(first, second, tail) => if (right) second else first
             }
@@ -3062,8 +3062,8 @@ class JvmLibraryTest {
             import lym.collections.listAppend
             universe u
 
-            public fun <A: Type u> concatenate(left: List<A>, right: List<A>): List<A> = listAppend(left, right)
-            public fun <A: Type u> firstOr(values: List<A>, fallback: A): A = when (values) {
+            public fun concatenate<A: Type u>(left: List<A>, right: List<A>): List<A> = listAppend(left, right)
+            public fun firstOr<A: Type u>(values: List<A>, fallback: A): A = when (values) {
                 case List.nil => fallback
                 case List.cons(head, tail) => head
             }
@@ -3148,17 +3148,17 @@ class JvmLibraryTest {
             import lym.core.*
             universe u, v
 
-            public fun <A: Type u> optionValue(reply: Option<A>, default: A): A = when (reply) {
+            public fun optionValue<A: Type u>(reply: Option<A>, default: A): A = when (reply) {
                 case Option.some(value) => value
                 case Option.none => default
             }
 
-            public fun <A: Type u, E: Type v> resultValue(reply: Result<A, E>, default: A): A = when (reply) {
+            public fun resultValue<A: Type u, E: Type v>(reply: Result<A, E>, default: A): A = when (reply) {
                 case Result.ok(value) => value
                 case Result.err(_) => default
             }
 
-            public fun <A: Type u, E: Type v> resultError(reply: Result<A, E>, default: E): E = when (reply) {
+            public fun resultError<A: Type u, E: Type v>(reply: Result<A, E>, default: E): E = when (reply) {
                 case Result.ok(_) => default
                 case Result.err(error) => error
             }
@@ -3247,7 +3247,7 @@ class JvmLibraryTest {
                         item, true, True.intro, eqRefl(item))
                 }
 
-            public fun EffectTraversalView.{0, 0, 0, 0}<Cell, Nat, spec(), Bool, advances>.next(at: Bool):
+            public fun next(this: EffectTraversalView.{0, 0, 0, 0}<Cell, Nat, spec(), Bool, advances>, at: Bool):
                 SpecifiedPull.{0, 0, 0}<Nat, spec(), Bool, this.positions.model, advances, at> #nothrow {
                 val cell = this.receiver
                 cell.visits = Nat.Succ(cell.visits)
@@ -3381,7 +3381,7 @@ class JvmLibraryTest {
             import boxes.Vault
             public inductive class Token(payload: Nat)
             private type View(A: Type) = Vault<A>
-            private fun <A: Type> identity(value: View<A>): View<A> #nothrow = value
+            private fun identity<A: Type>(value: View<A>): View<A> #nothrow = value
             public fun entry(): Pair<Bool, Pair<Bool, Pair<Nat, Nat>>> #nothrow {
                 val flags = Vault<Bool>(right = true, left = false)
                 val alias = identity<Bool>(flags)

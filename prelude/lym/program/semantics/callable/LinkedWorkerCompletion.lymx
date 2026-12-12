@@ -236,7 +236,7 @@ public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<Publis
     })
 }
 
-public ghost fun <E: Type,A: Type h,State: Type w> normalCompletionPost(post: A -> State -> Prop):
+public ghost fun normalCompletionPost<E: Type,A: Type h,State: Type w>(post: A -> State -> Prop):
     Exit.{h}<E,A> -> State -> Prop #transparent = { outcome,after -> when (outcome) {
         case Exit.ok(value) => post(value,after)
         case Exit.failed(_) => True
@@ -304,8 +304,8 @@ public theorem linkedCompletionPost<S: Type,E: Type,A: Type h,table: List<Publis
         concatenateGrowth(entry,runRegistryGrowth(run.evidence)),normal,failed)))
 }
 
-private ghost fun <S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
-    program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>> captureCompletedCall(
+private ghost fun captureCompletedCall<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>>(
     run: Completed.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
         A,program,before>):
     Completed.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),

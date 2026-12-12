@@ -17,7 +17,7 @@ universe h,b,w
 
 // Keep the actual source request and both continuations. A handler attached to
 // an unknown invocation must finish before the caller's continuation runs.
-public fun <S: Type,E: Type,A: Type h,Z: Type h> checkedBind(
+public fun checkedBind<S: Type,E: Type,A: Type h,Z: Type h>(
     p: Computation<S,E,A>,ok: A -> Prop,bad: E -> Prop,known: valueCondition(p,ok,bad),
     returned: (v: A) -> ok(v) -> Computation<S,E,Z>,failed: (e: E) -> bad(e) -> Computation<S,E,Z>):
     Computation<S,E,Z> #transparent =
@@ -83,7 +83,7 @@ public theorem boundedCheckedBind<S: Type,E: Type,A: Type h,Z: Type h>(bound: Op
 }
 
 // Carry a checked normal condition across an open call without exposing it in the source ABI.
-public fun <S: Type,E: Type,A: Type b> checkedNormal(p: Computation.{max(h,b)}<S,E,A>,P: A -> Prop,
+public fun checkedNormal<S: Type,E: Type,A: Type b>(p: Computation.{max(h,b)}<S,E,A>,P: A -> Prop,
     known: NormalValueCondition.{max(h,b)}<S,E,A,p,P>): Computation.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>> #transparent =
     checkedBind.{max(h,b)}<S,E,A,Subtype.{b + 1}<A,P>>(p,P,{ _: E -> True },known,
         { value,property -> Computation.done.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>(Subtype.{b + 1}<A,P>(value,property)) },
@@ -113,7 +113,7 @@ private theorem unconditionalValues<S: Type,E: Type,A: Type h>(p: Computation<S,
 }
 
 // The public dispatcher exposes exactly the original native reply.
-public fun <S: Type,E: Type,A: Type b,P: A -> Prop> forgetNormal(
+public fun forgetNormal<S: Type,E: Type,A: Type b,P: A -> Prop>(
     p: Computation.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>>): Computation.{max(h,b)}<S,E,A> #transparent =
     Computation.bind.{max(h,b)}<S,E,Subtype.{b + 1}<A,P>,A>(p,
         { actual -> Computation.done.{max(h,b)}<S,E,A>(actual.value) })
@@ -125,7 +125,7 @@ public theorem forgotNormalValue<S: Type,E: Type,A: Type b,P: A -> Prop,
         { actual -> P(actual.value) },{ _: E -> True },{ actual -> actual.property },{ _ -> True.intro }))
 }
 
-public ghost fun <E: Type,A: Type b,P: A -> Prop,St: Type w> checkedNormalPost(
+public ghost fun checkedNormalPost<E: Type,A: Type b,P: A -> Prop,St: Type w>(
     post: Exit.{max(h,b)}<E,A> -> St -> Prop,outcome: Exit.{max(h,b)}<E,Subtype.{b + 1}<A,P>>,state: St): Prop #transparent =
     when (outcome) {
         case Exit.ok(value) => post(Exit.ok.{max(h,b)}<E,A>(value.value),state)

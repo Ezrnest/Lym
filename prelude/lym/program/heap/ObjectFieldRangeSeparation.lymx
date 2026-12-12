@@ -7,14 +7,14 @@ universe u
 private type FoundObject(world: List<ObjectDescription.{u, u}>, number: Nat) =
     Located<ObjectDescription.{u, u}, world, number>
 
-private ghost fun <world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}>
-    foundObject(at: Location<ObjectDescription.{u, u}, world, number, actual>): FoundObject<world, number> =
+private ghost fun foundObject<world: List<ObjectDescription.{u, u}>, number: Nat, actual: ObjectDescription.{u, u}>(
+    at: Location<ObjectDescription.{u, u}, world, number, actual>): FoundObject<world, number> =
     Sigma.intro<ObjectDescription.{u, u}, { description: ObjectDescription.{u, u} ->
         Location<ObjectDescription.{u, u}, world, number, description> }>(actual, at)
 
-private ghost fun <world: List<ObjectDescription.{u, u}>, number: Nat, readView: ObjectDescription.{u, u},
-    writeView: ObjectDescription.{u, u}>
-    independentWriterAt(origin: FoundObject<world, number>, reader: RegisteredObjectField<origin.first, readView>,
+private ghost fun independentWriterAt<world: List<ObjectDescription.{u, u}>, number: Nat, readView: ObjectDescription.{u, u},
+    writeView: ObjectDescription.{u, u}>(
+    origin: FoundObject<world, number>, reader: RegisteredObjectField<origin.first, readView>,
     actual: FoundObject<world, number>, index: Nat): Prop =
     (writer: RegisteredObjectField<actual.first, writeView>) -> writer.index == index ->
     IndependentObjectFieldWrite<world, number, readView, number, writeView,

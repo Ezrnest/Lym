@@ -23,10 +23,10 @@ import lym.logic.Exists
 
 universe h,w
 
-public ghost fun <S: Type,E: Type,W: Type h,P: Type h> inspectValue(r: Ref<S,W>,path: Projection<W,P>): Computation<S,E,P> #transparent =
+public ghost fun inspectValue<S: Type,E: Type,W: Type h,P: Type h>(r: Ref<S,W>,path: Projection<W,P>): Computation<S,E,P> #transparent =
     Computation.perform.{h}<S,E,P,P>(HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),{ v: P -> Computation.done.{h}<S,E,P>(v) })
 
-public ghost fun <S: Type,E: Type,W: Type h,P: Type h> updateThenInspect(
+public ghost fun updateThenInspect<S: Type,E: Type,W: Type h,P: Type h>(
     r: Ref<S,W>,path: Projection<W,P>,value: P): Computation<S,E,P> #transparent =
     Computation.perform.{h}<S,E,Unit,P>(HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),{ _: Unit -> inspectValue.{h}<S,E,W,P>(r,path) })
 
@@ -59,9 +59,9 @@ private theorem readWrittenStep<S: Type,W: Type h,P: Type h,b: Heap.{h}<S>,r: Re
     @exact(observedPartStep<S,W,P,putPart.{h}<S,W,P,b,r>(path,pos,value),r>(path,pos,value,readUpdatedPart<S,W,P,b,r>(path,pos,value)))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
-    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,W: Type h,P: Type h,Q: Type h>
-    updatedReads(table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,pos: RefAt<S,W,b.world,r>,
+public ghost fun updatedReads<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,W: Type h,P: Type h,Q: Type h>(
+    table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,pos: RefAt<S,W,b.world,r>,
         writer: Projection<W,P>,value: P,reader: Projection<W,Q>,saved: Q): Prop #transparent = {
     val before = LiveState<S,K,spec>(table,b)
     val after = LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(writer,pos,value))
@@ -132,7 +132,7 @@ public theorem liveProjectedContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
     })
 }
 
-public ghost fun <S: Type,T: Type h> writtenField(op: HeapOp<S,T>,heap: Heap.{h}<S>): Prop #transparent = when (op) {
+public ghost fun writtenField<S: Type,T: Type h>(op: HeapOp<S,T>,heap: Heap.{h}<S>): Prop #transparent = when (op) {
     case HeapOp.update(W,P,r,path,v) => Exists<RefAt<S,W,heap.world,r>,{ pos: RefAt<S,W,heap.world,r> -> path.read(readRef(pos,heap.cells)) == v }>
     case HeapOp.writeField(P,receiver,key,value) => nominalFieldHolds(heap,receiver,nominalFieldView<P>(key),key,value)
     case _ => True

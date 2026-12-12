@@ -26,8 +26,8 @@ public theorem raisedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
     @exact(observeHead(run)(post,holds))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h> bindObservedExitCondition(next: X -> Computation<S,E,A>,
+public ghost fun bindObservedExitCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(next: X -> Computation<S,E,A>,
     post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => ExitPost(S,K,spec,E,St,m,A,next(value),state,post)
     case Exit.failed(error) => post(Exit.failed<E,A>(error),state)
@@ -61,8 +61,8 @@ public theorem bindObservedDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},
         next = { packet: Subtype<X,predicate> -> next(packet.value,packet.property) },before = before,tail = tail))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h> handleObservedExitCondition(handler: E -> Computation<S,E,A>,
+public ghost fun handleObservedExitCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h>(handler: E -> Computation<S,E,A>,
     post: Exit<E,A> -> St -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => post(Exit.ok<E,A>(value),state)
     case Exit.failed(error) => ExitPost(S,K,spec,E,St,m,A,handler(error),state,post)
@@ -78,8 +78,8 @@ public theorem handleObservedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
         { error,after,run -> prefix(Exit.failed<E,A>(error),after,run) }))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine.{h,w}<S,K,spec,E,St>,
-    A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h> cleanupObservedExitCondition(
+public ghost fun cleanupObservedExitCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine.{h,w}<S,K,spec,E,St>,
+    A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h>(
     cleanup: (pending: Exit.{h}<E,A>) -> Computation.{h}<S,E,C(pending)>,
     resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Computation.{h}<S,E,R>,
     post: Exit.{h}<E,R> -> St -> Prop,pending: Exit.{h}<E,A>,middle: St): Prop #transparent =

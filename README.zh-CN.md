@@ -17,7 +17,7 @@ Lym 是一门以依赖类型和机器可核验证明为基础的通用编程语�
 ### 列表下标与返回值保证
 
 ```lym source=examples/safe-indexing/verified/access/Index.lym
-public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
+public fun elementAt<A: Type u>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))
@@ -30,7 +30,7 @@ public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
 ### 可变对象也能产生依赖类型的结果
 
 ```lym source=examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
-public fun <A: Type> generate(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
+public fun generate<A: Type>(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
     val g = Generator<A>(seed, 0, { k: Nat -> vecReplicate(k, seed) })
     g.action = following<A>(g)
     val result = g.action(n)

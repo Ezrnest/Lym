@@ -17,7 +17,7 @@ Lym lets you state that guarantee about the actual routine and publish it alongs
 ### A list lookup with an exact result
 
 ```lym source=examples/safe-indexing/verified/access/Index.lym
-public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
+public fun elementAt<A: Type u>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))
@@ -30,7 +30,7 @@ The named precondition supplies evidence that the index is in bounds. The postco
 ### A dependent result from a mutable object
 
 ```lym source=examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
-public fun <A: Type> generate(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
+public fun generate<A: Type>(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
     val g = Generator<A>(seed, 0, { k: Nat -> vecReplicate(k, seed) })
     g.action = following<A>(g)
     val result = g.action(n)

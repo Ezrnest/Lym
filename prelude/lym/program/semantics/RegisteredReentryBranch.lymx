@@ -10,7 +10,7 @@ import lym.program.heap.*
 
 universe h
 
-public ghost fun <E: Type,P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h> modifyThenInvoke(
+public ghost fun modifyThenInvoke<E: Type,P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h>(
     r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,callee: Q -> Fn<Unit,A,B>,arg: Q -> A,
     resume: (q: Q) -> B(arg(q)) -> Computation<Unit,E,R>): Computation<Unit,E,R> #transparent =
     Computation.perform.{h}<Unit,E,P,R>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->

@@ -300,8 +300,8 @@ class EverydaySyntaxParserTest {
     @Test
     fun receiverDeclarationsBecomeExplicitFirstParameters() {
         val (program, diagnostics) = parse("""
-            public fun <A: Type, B: Type> List<A>.map(transform: A -> B): List<B> = this
-            public fun String.empty(): Bool = false
+            public fun map<A: Type, B: Type>(this: List<A>, transform: A -> B): List<B> = this
+            public fun empty(this: String): Bool = false
         """)
         assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
         val mapped = assertIs<FunDecl>(program.declarations[0])
@@ -319,11 +319,11 @@ class EverydaySyntaxParserTest {
     @Test
     fun receiverOverloadsUseStableAlphaNormalizedParameterSignatures() {
         val (program, diagnostics) = parse("""
-            public fun Box.pick(): Bool = true
-            public fun Box.pick(value: Bool): Bool = value
-            public fun Box.pick(value: Nat): Nat = value
-            public fun <A: Type> Box<A>.map(convert: A -> A): Box<A> = this
-            public fun <B: Type> Box<B>.map(renamed: B -> B): Bool = true
+            public fun pick(this: Box): Bool = true
+            public fun pick(this: Box, value: Bool): Bool = value
+            public fun pick(this: Box, value: Nat): Nat = value
+            public fun map<A: Type>(this: Box<A>, convert: A -> A): Box<A> = this
+            public fun map<B: Type>(this: Box<B>, renamed: B -> B): Bool = true
             public fun ordinary(value: Bool): Bool = value
         """)
         assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
@@ -333,7 +333,7 @@ class EverydaySyntaxParserTest {
         assertEquals(functions[3].name, functions[4].name, "result types and binder spelling cannot distinguish overloads")
         assertEquals("ordinary", functions.last().name)
         assertEquals(null, functions.last().extensionMemberName)
-        val (repeated, repeatedDiagnostics) = parse("public fun Box.pick(renamed : Nat) : Nat = renamed")
+        val (repeated, repeatedDiagnostics) = parse("public fun pick(this: Box, renamed : Nat) : Nat = renamed")
         assertTrue(repeatedDiagnostics.isEmpty(), repeatedDiagnostics.joinToString("\n"))
         assertEquals(functions[2].name, assertIs<FunDecl>(repeated.declarations.single()).name)
     }

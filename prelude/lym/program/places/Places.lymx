@@ -41,34 +41,34 @@ public inductive class Projection<Whole: Type h,Part: Type h>: Type (h + 1) {
         Projection<ObjectValue<ObjectDescription.indexed.{h,h}<Backing,Element,length>(access)>,Backing>
 }
 
-private ghost fun <actual: ObjectDescription.{h,h}> bodyLens(): StoreLens<ObjectValue<actual>,objectBody(actual)> #transparent =
+private ghost fun bodyLens<actual: ObjectDescription.{h,h}>(): StoreLens<ObjectValue<actual>,objectBody(actual)> #transparent =
     StoreLens<ObjectValue<actual>,objectBody(actual)>({ obj -> obj.body },{ _,body -> ObjectValue<actual>(body) },{ _,value -> eqRefl(value) })
 
 // The only constructor of a field path obtains its name and operations from the same registration.
-public ghost fun <actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h}> fieldProjection(selected: RegisteredObjectField<actual,view>,
+public ghost fun fieldProjection<actual: ObjectDescription.{h,h},view: ObjectDescription.{h,h}>(selected: RegisteredObjectField<actual,view>,
     key: ObjectFieldKey, named: objectFieldKey(view) == Option.some<ObjectFieldKey>(key)):
     Projection<ObjectValue<actual>,objectBody(view)> #transparent = {
     val lens = composeStoreLens(bodyLens<actual>(),registeredObjectFieldLens(selected))
     return Projection.member<ObjectValue<actual>,objectBody(view)>(key.owner,key.field,lens.read,lens.write,lens.readWritten)
 }
 
-public fun <Root: Type h,Element: Type h,length: Size> Projection<Root,Array<Element,length>>.slot(index: Index<length>):
+public fun slot<Root: Type h,Element: Type h,length: Size>(this: Projection<Root,Array<Element,length>>, index: Index<length>):
     Projection<Root,Element> #transparent =
     Projection.indexed<Root,Array<Element,length>,Element,length>(this,objectArrayBody<Element,length>(),index)
 
-public ghost fun <Element: Type h,length: Size> indexLens(i: Index<length>): StoreLens<Array<Element,length>,Element> #transparent =
+public ghost fun indexLens<Element: Type h,length: Size>(i: Index<length>): StoreLens<Array<Element,length>,Element> #transparent =
     arrayBodySlotLens(objectArrayBody<Element,length>(),i)
 
-public ghost fun <Element: Type u,length: Size> indexedArrayRoot():
+public ghost fun indexedArrayRoot<Element: Type u,length: Size>():
     Projection.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Array.{u}<Element,length>> #transparent =
     Projection.arrayRoot.{max(u,v)}<Array.{u}<Element,length>,Element,length>(indexedArrayAccess.{u,v}<Element,length>())
 
-public ghost fun <Element: Type u,length: Size> indexedProjection(i: Index<length>):
+public ghost fun indexedProjection<Element: Type u,length: Size>(i: Index<length>):
     Projection.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Element> #transparent =
     Projection.indexed.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,
         Array.{u}<Element,length>,Element,length>(indexedArrayRoot.{u,v}<Element,length>(),indexedArrayAccess.{u,v}<Element,length>(),i)
 
-public ghost fun <Whole: Type h,Part: Type h> projectionLens(path: Projection<Whole,Part>): StoreLens<Whole,Part> #transparent = when (path) {
+public ghost fun projectionLens<Whole: Type h,Part: Type h>(path: Projection<Whole,Part>): StoreLens<Whole,Part> #transparent = when (path) {
     case Projection.whole(T) => storeIdentityLens<T>()
     case Projection.member(W,P,owner,field,read,write,law) => StoreLens<W,P>(read,write,law)
     case Projection.indexed(R,B,A,n,parent,operations,i) => composeStoreLens(projectionLens(parent),arrayBodySlotLens(operations,i))
@@ -109,23 +109,23 @@ public theorem separateIndexedObjectSlots<Element: Type u,length: Size>(i: Index
     })
 }
 
-public fun <W: Type h,P: Type h> projectionPath(path: Projection<W,P>): ProjectionPath #transparent = when (path) {
+public fun projectionPath<W: Type h,P: Type h>(path: Projection<W,P>): ProjectionPath #transparent = when (path) {
     case Projection.whole(T) => ProjectionPath.whole
     case Projection.member(T,X,owner,field,read,write,law) => ProjectionPath.field(owner,field)
     case Projection.indexed(T,B,A,n,parent,_,index) => ProjectionPath.slot(projectionPath(parent),index.value.toNat)
     case Projection.arrayRoot(_,_,_,_) => ProjectionPath.whole
 }
 
-public ghost fun <W: Type h,P: Type h> rawProjection(path: Projection<W,P>): RawProjection<W,P> #transparent = {
+public ghost fun rawProjection<W: Type h,P: Type h>(path: Projection<W,P>): RawProjection<W,P> #transparent = {
     val lens = projectionLens(path)
     return RawProjection<W,P>(projectionPath(path),lens.read,lens.write)
 }
 
-public ghost fun <Element: Type u,length: Size> rawIndexedProjection(i: Index<length>):
+public ghost fun rawIndexedProjection<Element: Type u,length: Size>(i: Index<length>):
     RawProjection.{max(u,v)}<ObjectValue.{max(u,v)}<indexedArrayDescription.{u,v}<Element,length>()>,Element> #transparent =
     rawProjection(indexedProjection.{u,v}<Element,length>(i))
 
-public fun <S: Type,W: Type h,P: Type h> placeAddress(id: Nat,path: Projection<W,P>): PlaceAddress<S> #transparent =
+public fun placeAddress<S: Type,W: Type h,P: Type h>(id: Nat,path: Projection<W,P>): PlaceAddress<S> #transparent =
     resolvePlace<S>(id,projectionPath(path))
 
 public theorem indexedObjectSlotAddress<S: Type,Element: Type u,length: Size>(id: Nat,i: Index<length>):

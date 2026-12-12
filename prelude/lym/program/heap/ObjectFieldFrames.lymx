@@ -6,19 +6,19 @@ universe u, d
 
 public type ObjectContents(world: List<ObjectDescription.{u, u}>) = Store<ObjectDescription.{u, u}, objectBody.{u, u}, world>
 
-public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
-    objectFieldAllocation(location: ObjectFieldLocation<world, number, view>): ObjectDescription.{u, u} #transparent = when (location) {
+public fun objectFieldAllocation<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>): ObjectDescription.{u, u} #transparent = when (location) {
     case ObjectFieldLocation.atProjection(actual, _, _, _, _, _, _) => actual
 }
 
-public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
-    objectFieldAddress(location: ObjectFieldLocation<world, number, view>):
+public fun objectFieldAddress<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>):
     Location<ObjectDescription.{u, u}, world, number, objectFieldAllocation(location)> #transparent = when (location) {
     case ObjectFieldLocation.atProjection(_, at, _, _, _, _, _) => at
 }
 
-public fun <world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>
-    objectFieldLens(location: ObjectFieldLocation<world, number, view>):
+public fun objectFieldLens<world: List<ObjectDescription.{u, u}>, number: Nat, view: ObjectDescription.{u, u}>(
+    location: ObjectFieldLocation<world, number, view>):
     StoreLens<objectBody(objectFieldAllocation(location)), objectBody(view)> = when (location) {
     case ObjectFieldLocation.atProjection(actual, _, _, member, _, same, _) =>
         objectMemberLens<objectBody(actual), objectBody(view)>(member, same)

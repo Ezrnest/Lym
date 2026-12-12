@@ -16,7 +16,7 @@ import lym.program.linking.*
 
 universe h,w
 
-public ghost fun <S: Type> includeFrozenPlace(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>): Prop #transparent =
+public ghost fun includeFrozenPlace<S: Type>(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>): Prop #transparent =
     Or<requested == place,rest(requested)>
 
 public theorem frozenPlaceHere<S: Type>(place: PlaceAddress<S>,rest: PlaceAddress<S> -> Prop):

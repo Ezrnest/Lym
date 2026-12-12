@@ -137,7 +137,7 @@ private theorem factoryEntryFromReplies<E: Type,A: Type u,B: A -> Type u,Img: Ty
     })
 }
 
-private ghost fun <E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),X: Type h> atomAt(
+private ghost fun atomAt<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),X: Type h>(
     m: Machine<Unit,K,spec,E,St>,op: HeapOp.{h}<Unit,X>,before: St,reply: X,after: St): Prop #transparent =
     m.atomic(X,op,before,reply,after)
 

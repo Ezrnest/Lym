@@ -8,7 +8,7 @@ import lym.core.Nat.Succ
 
 universe u, v
 
-public fun <A: Type u, n: Nat> second(xs: Vec<A, Succ(Succ(n))>): A #total = vecHead(vecTail(xs))
+public fun second<A: Type u, n: Nat>(xs: Vec<A, Succ(Succ(n))>): A #total = vecHead(vecTail(xs))
 
 public theorem secondCons<A: Type u, n: Nat>(a: A, b: A, tail: Vec<A, n>):
     second(Vec.cons<A, Succ(n)>(a, Vec.cons<A, n>(b, tail))) == b by proof {

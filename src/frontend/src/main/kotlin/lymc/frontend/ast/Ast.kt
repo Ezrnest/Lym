@@ -162,6 +162,7 @@ data class TypeAliasDecl(
     val body: TypeAst,
     override val span: SourceSpan,
     val visibility: Visibility = Visibility.INTERNAL,
+    val typeParams: List<TypeParam> = emptyList(),
 ) : Decl
 
 data class QuotientDecl(

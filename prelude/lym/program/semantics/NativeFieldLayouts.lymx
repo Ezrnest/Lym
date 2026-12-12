@@ -25,30 +25,30 @@ import lym.program.linking.*
 
 universe h,w
 
-public ghost fun <T: Type h> nativeOriginLayout(origin: AllocationOrigin<T>): Prop #transparent = when (origin) {
+public ghost fun nativeOriginLayout<T: Type h>(origin: AllocationOrigin<T>): Prop #transparent = when (origin) {
     case AllocationOrigin.plain(_) => True
     case AllocationOrigin.nominal(actual) => SeparatedObjectFieldLayout<actual>
 }
 
-public ghost fun <S: Type,T: Type h> nativeRequestLayout(op: HeapOp<S,T>): Prop #transparent = when (op) {
+public ghost fun nativeRequestLayout<S: Type,T: Type h>(op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.allocate(X,origin,value) => nativeOriginLayout(origin)
     case _ => True
 }
 
 // Every allocation request carries its layout evidence before the heap replies.
-public ghost fun <S: Type,E: Type,A: Type h> nativeFieldLayouts(p: Computation<S,E,A>): Prop #transparent =
+public ghost fun nativeFieldLayouts<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>): Prop #transparent =
     requestCondition<S,E,A>({ T: Type h,op: HeapOp<S,T> -> nativeRequestLayout(op) },p)
 
-public ghost fun <S: Type,St: Type w> nativeLayoutPolicy(): RequestPolicy.{h,w}<S,St> #transparent =
+public ghost fun nativeLayoutPolicy<S: Type,St: Type w>(): RequestPolicy.{h,w}<S,St> #transparent =
     requestPolicyFor.{h,w}<S,St>({ T: Type h,op: HeapOp<S,T> -> nativeRequestLayout(op) })
 
-public ghost fun <world: List<Type h>> nativeOriginLayouts(origins: AllocationOrigins(world)): Prop #transparent =
+public ghost fun nativeOriginLayouts<world: List<Type h>>(origins: AllocationOrigins(world)): Prop #transparent =
     when (origins) {
         case Store.empty => True
         case Store.extend(previous,T,prior,origin) => And<nativeOriginLayout<T>(origin),nativeOriginLayouts(prior)>
     }
 
-public ghost fun <S: Type> nativeHeapLayouts(heap: Heap.{h}<S>): Prop #transparent =
+public ghost fun nativeHeapLayouts<S: Type>(heap: Heap.{h}<S>): Prop #transparent =
     nativeOriginLayouts(heap.origins)
 
 // The inner position and its induction hypothesis use the predecessor selected by the store case.

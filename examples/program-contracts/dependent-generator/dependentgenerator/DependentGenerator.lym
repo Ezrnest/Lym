@@ -10,14 +10,14 @@ public inductive class Vec<A: Type u, size: Nat>: Type u {
     case cons<n: Nat>(head: A, tail: Vec<A, n>): Vec<A, Succ(n)>
 }
 
-public fun <A: Type u> vecReplicate(n: Nat, item: A): Vec<A, n> #total #transparent = when (n) {
+public fun vecReplicate<A: Type u>(n: Nat, item: A): Vec<A, n> #total #transparent = when (n) {
     case Zero => Vec.nil<A>
     case Succ(k) => Vec.cons<A, k>(item, vecReplicate(k, item))
 }
 
 class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow)
 
-fun <A: Type> following(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
+fun following<A: Type>(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
     g.calls = Succ(g.calls)
     when (n) {
         case Zero => Vec.nil<A>
@@ -29,7 +29,7 @@ fun <A: Type> following(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
     }
 }
 
-public fun <A: Type> generate(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
+public fun generate<A: Type>(seed: A, n: Nat): Pair<Vec<A, n>, Nat> #nothrow {
     val g = Generator<A>(seed, 0, { k: Nat -> vecReplicate(k, seed) })
     g.action = following<A>(g)
     val result = g.action(n)

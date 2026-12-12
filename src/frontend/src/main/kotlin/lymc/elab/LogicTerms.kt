@@ -1413,12 +1413,16 @@ internal class LogicTerms(
         }
     }
 
+    /** A dot call contributes a positional receiver before any authored argument labels. */
+    private fun List<String?>.withReceiver(): List<String?> = if (isEmpty()) this else listOf(null) + this
+
     private fun logicalMemberCall(
         receiver: LogicArgument, member: String, levels: List<LevelAst>?, generics: List<LogicArgument>,
         args: List<LogicArgument>, scope: LogicScope, span: SourceSpan, expected: LymTerm?,
-        using: List<RequireArgument> = emptyList(),
+        using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(),
     ): LymTerm {
         nominalReceiver(scope, member, span, { receiver.build?.invoke(null) }, { it })?.let { (value, method) ->
+            rejectNamedArguments(labels, span)
             onLookup(member, span, listOf(method.name))
             val ownerArguments = List(method.ownerParameterCount) { LogicArgument(span, null) }
             val argument = receiver.copy(build = { type -> parentView(scope, value, type)?.term ?: value })
@@ -1434,7 +1438,7 @@ internal class LogicTerms(
             parentView(scope, typedReceiver, type)?.term ?: typedReceiver
         })
         return overload(member, span, candidates, fallback = { failure ->
-            if (!levels.isNullOrEmpty() || generics.isNotEmpty() || using.isNotEmpty()) throw failure
+            if (!levels.isNullOrEmpty() || generics.isNotEmpty() || using.isNotEmpty() || labels.isNotEmpty()) throw failure
             val callable = try {
                 logicalRead(receiverOperand, member, scope, span)
             } catch (pending: LogicPendingDeclaration) {
@@ -1445,7 +1449,7 @@ internal class LogicTerms(
             applyChecked(kernel, scope.context, logicalCallable(scope, callable, span), args)
         }) {
             namedApplication(it, member, levels, generics, listOf(receiverOperand) + args, scope, span, expected,
-                valueCall = true, using = using)
+                valueCall = true, using = using, labels = labels.withReceiver())
         }
     }
 
@@ -1534,8 +1538,8 @@ internal class LogicTerms(
                 ?: throw LogicDiagnostic(where, "ghost heap binding '$first' needs its checked proof point")
         } else scope.local(first)
         if (local != null) {
-            rejectNamedArguments(labels, where)
             val fields = name.split('.').drop(1)
+            if (fields.isEmpty() || !valueCall) rejectNamedArguments(labels, where)
             if (fields.isEmpty()) {
                 rejectUsing(using)
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(where, "local '$first' has no universe parameters")
@@ -1549,7 +1553,7 @@ internal class LogicTerms(
                 logicalRead(LogicArgument(where) { term }, field, scope, where)
             }
             val receiver = LogicArgument(where) { target }
-            return if (valueCall) logicalMemberCall(receiver, fields.last(), levels, generics, operands, scope, where, expected, using)
+            return if (valueCall) logicalMemberCall(receiver, fields.last(), levels, generics, operands, scope, where, expected, using, labels)
             else withinCall {
                 applyChecked(kernel, scope.context, logicalRead(receiver, fields.last(), scope, where, expected, levels, generics), operands)
             }
@@ -1983,9 +1987,8 @@ internal class LogicTerms(
             callee is TypeAst.Name -> application(callee.parts.joinToString("."), levels, generics, operands,
                 scope, ast.span, expected, valueCall = ast.isValueApplication, labels = ast.argumentNames)
             callee is TypeAst.Field && ast.isValueApplication -> {
-                rejectNamedArguments(ast.argumentNames, ast.span)
                 val receiver = LogicArgument(callee.target.span) { typeTerm(callee.target, scope, it) }
-                logicalMemberCall(receiver, callee.name, levels, generics, operands, scope, ast.span, expected)
+                logicalMemberCall(receiver, callee.name, levels, generics, operands, scope, ast.span, expected, labels = ast.argumentNames)
             }
             else -> {
                 rejectNamedArguments(ast.argumentNames, ast.span)
@@ -2248,8 +2251,8 @@ internal class LogicTerms(
         call: Expr.Call, target: LName, receiver: Expr?, scope: LogicScope, expected: LymTerm?, evaluation: ProgramCallEvaluation,
     ): ContextOverload<() -> PureValue>? {
         if (checkedCallable(target)?.phase != CallPhase.PROGRAM) return null
-        if (receiver != null) rejectNamedArguments(call.argumentNames, call.span)
         val operands = listOfNotNull(receiver) + call.args
+        val labels = if (receiver == null) call.argumentNames else call.argumentNames.withReceiver()
         val trial = CallTrial(target)
         val staged = stageEffectCall {
             val previous = callTrial
@@ -2257,7 +2260,7 @@ internal class LogicTerms(
             try {
                 val value = programNamedApplication(target, target.value, call.callee as? Expr.TypeApply,
                     operands.map { programOperand(it, scope, EffectCore.ambientBinders) }, call.span, scope, expected,
-                    explicitCall = true, using = call.using, labels = call.argumentNames,
+                    explicitCall = true, using = call.using, labels = labels,
                     ordered = OrderedCall(evaluation, operands))
                 val finish: () -> PureValue = { value }
                 finish
@@ -2284,8 +2287,12 @@ internal class LogicTerms(
         return selected
     }
 
-    fun namedCallSlots(target: LName, call: Expr.Call, arity: Int, contextSlots: Set<Int>, typeCount: Int = 0): List<Int> =
-        namedCallSlots(target, call.span, call.argumentNames, call.args.map { it.span }, arity, contextSlots, typeCount)
+    fun namedCallSlots(
+        target: LName, call: Expr.Call, arguments: List<Expr>, arity: Int, contextSlots: Set<Int>, typeCount: Int,
+    ): List<Int> {
+        val labels = if (arguments.size == call.args.size) call.argumentNames else call.argumentNames.withReceiver()
+        return namedCallSlots(target, call.span, labels, arguments.map { it.span }, arity, contextSlots, typeCount)
+    }
 
     private fun namedCallSlots(
         target: LName, span: SourceSpan, labels: List<String?>, spans: List<SourceSpan>,
@@ -2317,9 +2324,10 @@ internal class LogicTerms(
                     }
                 }
             }
-            rejectNamedArguments(labels, span)
+            if (!valueCall) rejectNamedArguments(labels, span)
             val receiver = operand(base.target, scope)
-            return if (valueCall) logicalMemberCall(receiver, base.name, applied?.universeArgs, generics, args, scope, span, expected, using)
+            return if (valueCall) logicalMemberCall(receiver, base.name, applied?.universeArgs, generics, args, scope, span,
+                expected, using, labels)
             else logicalRead(receiver, base.name, scope, span, expected, applied?.universeArgs, generics)
         }
         if (target != null) return application(target, applied?.universeArgs, generics, args, scope, span, expected,
@@ -3074,7 +3082,7 @@ internal class LogicTerms(
         val head = logicName(base)?.let { lexicalCallHead(it, scope, base.span) }
         val operands = arguments.map { programOperand(it, scope, genericCount) }
         if (base is Expr.Field && head?.isQualified != true) {
-            rejectNamedArguments(labels, span)
+            if (!explicitCall) rejectNamedArguments(labels, span)
             if (!explicitCall) return programRead(base, applied, scope, expected, genericCount)
             val argument = programOperand(base.target, scope, genericCount)
             val ordered = callEvaluation?.let { OrderedCall(it, listOf(base.target) + arguments) }
@@ -3083,6 +3091,7 @@ internal class LogicTerms(
                 lookupPureNominalMember(scope, type, base.name, span)
             }
             if (method != null) {
+                rejectNamedArguments(labels, span)
                 onLookup(base.name, span, listOf(method.name))
                 val receiver = nominal?.first?.let { value ->
                     ProgramOperand(argument.span) { type -> programNominalUpcast(scope, value, type) ?: value }
@@ -3099,7 +3108,7 @@ internal class LogicTerms(
                 programNominalUpcast(scope, typedReceiver, type) ?: typedReceiver
             }
             return overload(base.name, span, candidates, evaluation = callEvaluation, fallback = { failure ->
-                if (applied != null || operands.isEmpty() || using.isNotEmpty()) throw failure
+                if (applied != null || operands.isEmpty() || using.isNotEmpty() || labels.isNotEmpty()) throw failure
                 val callable = try {
                     programRead(base, null, scope, null, genericCount)
                 } catch (pending: LogicPendingDeclaration) {
@@ -3110,7 +3119,7 @@ internal class LogicTerms(
                 applyProgram(programCallable(scope, callable, base.span, genericCount), operands, scope)
             }) {
                 programNamedApplication(it, base.name, applied, listOf(receiver) + operands, span, scope, expected,
-                    explicitCall = true, using = using, ordered = ordered)
+                    explicitCall = true, using = using, labels = labels.withReceiver(), ordered = ordered)
             }
         }
         if (head == null) throw LogicDiagnostic(span, "expected a named constructor or total program function")

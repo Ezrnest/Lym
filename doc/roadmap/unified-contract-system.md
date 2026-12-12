@@ -99,8 +99,8 @@ SpecUse  ::= '#' SpecName ['(' Arguments ')'] ['by' ProofBlock]
 `C: Contract(S)` 可作静态参数。高阶程序使用调用者实际提供的契约和证据，并由受检的规格层函数生成自己的契约。例如 `#satisfies(mapContract(xs, C))` 可引用一个通用变换器。先支持显式参数和结构化约束。以下候选写法用 `Contract<A, B>` 简记固定输入、输出的签名。
 
 ```text
-fun <A: Type, B: Type, D: Type,
-     F: Contract<A, B>, G: Contract<B, D>> compose(
+fun compose<A: Type, B: Type, D: Type,
+            F: Contract<A, B>, G: Contract<B, D>>(
     f: (fun(x: A): B #satisfies(F)),
     g: (fun(y: B): D #satisfies(G))
 ): (fun(x: A): D #satisfies(composeContract(F, G))) =

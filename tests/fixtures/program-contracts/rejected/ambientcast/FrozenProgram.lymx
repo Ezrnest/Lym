@@ -3,4 +3,4 @@ package ambientcast
 import lym.core.*
 import lym.program.semantics.*
 
-private fun <A: Type> frozen(p: Program.{0}<Unit,Unit,A>): Program.{1}<Unit,Unit,A> #transparent = p
+private fun frozen<A: Type>(p: Program.{0}<Unit,Unit,A>): Program.{1}<Unit,Unit,A> #transparent = p

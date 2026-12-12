@@ -19,7 +19,7 @@ The generator below combines ordinary objects with a dependent function type. It
 ```lym source=../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
 class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow)
 
-fun <A: Type> following(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
+fun following<A: Type>(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
     g.calls = Succ(g.calls)
     when (n) {
         case Zero => Vec.nil<A>
@@ -54,13 +54,13 @@ The `u` in `Type u` is a universe parameter. It lets the definition apply across
 Consider looking up the element at a zero-based list index. The simplest interface can accept any index and return an `Option<A>`. The Prelude's `listLookupAt` returns the element as `some` when it is present and `none` when the index is out of bounds. Its caller handles the outcome.
 
 ```lym source=../prelude/lym/collections/ListIndex.lymx
-public fun <A: Type u> listLookupAt(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
+public fun listLookupAt<A: Type u>(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
 ```
 
 A caller that already knows the index is valid can use a more precise interface. The Prelude's `listGet` takes evidence of `listInBounds(xs, index)` and returns an `A` directly. The evidence refers to the actual list and index. In the empty-list branch it would be a proof of `False`, so that branch is impossible for a valid call. On a nonempty list the function either returns the head or recurses on the tail with the smaller index. [Both lookup interfaces](../prelude/lym/collections/ListIndex.lymx)
 
 ```lym source=../prelude/lym/collections/ListIndex.lymx
-public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
+public fun listGet<A: Type u>(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
     case List.nil => falseElim<A>(valid)
     case List.cons(head, tail) => when (index) {
         case Zero => head
@@ -72,7 +72,7 @@ public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, 
 The [safe-indexing project](../examples/safe-indexing) packages that lookup as `elementAt`. Its contract names the admission evidence `valid` so the function can pass it to `listGet`. Its postcondition says the returned value is the one at the requested position. This guarantee is stronger than returning a value of type `A` after a valid access.
 
 ```lym source=../examples/safe-indexing/verified/access/Index.lym
-public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
+public fun elementAt<A: Type u>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))

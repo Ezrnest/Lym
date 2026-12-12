@@ -8,22 +8,22 @@ universe h, u, v
 
 // A pure entry has one statically selected worker. Its body is the shallow
 // checked application itself; the registry and caller state survive the call.
-public ghost fun <A: Type h,B: A -> Type h> pureSpec(key: Unit): CodeSpec.{h} #transparent =
+public ghost fun pureSpec<A: Type h,B: A -> Type h>(key: Unit): CodeSpec.{h} #transparent =
     CodeSpec.{h}(Unit,{ _: Unit -> Signature.{h}(A,B) })
 
-private ghost fun <A: Type h,B: A -> Type h> pureImage(owner: String,callee: (x: A) -> B(x),key: Unit):
+private ghost fun pureImage<A: Type h,B: A -> Type h>(owner: String,callee: (x: A) -> B(x),key: Unit):
     PublishedCode.{h}<Unit,Unit> #transparent =
     PublishedCode.{h}<Unit,Unit>(owner,0,pureSpec<A,B>(key),
         { env,x -> Computation.done.{h}<Unit,Unit,B(x)>(callee(x)) })
 
-private ghost fun <A: Type h,B: A -> Type h> emptyPureRegistry(): Registry<Unit,Unit,pureSpec<A,B>> #transparent =
+private ghost fun emptyPureRegistry<A: Type h,B: A -> Type h>(): Registry<Unit,Unit,pureSpec<A,B>> #transparent =
     Registry<Unit,Unit,pureSpec<A,B>>([])
-private ghost fun <A: Type h,B: A -> Type h> pureRow(): ClosureEntry<Unit,pureSpec<A,B>> #transparent =
+private ghost fun pureRow<A: Type h,B: A -> Type h>(): ClosureEntry<Unit,pureSpec<A,B>> #transparent =
     ClosureEntry<Unit,pureSpec<A,B>>(Unit.unit,Unit.unit)
-public ghost fun <A: Type h,B: A -> Type h> directTarget(): Fn.{0,h,h}<Unit,A,B> #transparent =
+public ghost fun directTarget<A: Type h,B: A -> Type h>(): Fn.{0,h,h}<Unit,A,B> #transparent =
     freshFn(emptyPureRegistry<A,B>(),pureRow<A,B>())
 
-public ghost fun <A: Type h,B: A -> Type h> pureMachine(owner: String,callee: (x: A) -> B(x)):
+public ghost fun pureMachine<A: Type h,B: A -> Type h>(owner: String,callee: (x: A) -> B(x)):
     Machine<Unit,Unit,pureSpec<A,B>,Unit,Unit> #transparent =
     Machine<Unit,Unit,pureSpec<A,B>,Unit,Unit>(
         { _: Unit -> extendRegistry(emptyPureRegistry<A,B>(),pureRow<A,B>()) },

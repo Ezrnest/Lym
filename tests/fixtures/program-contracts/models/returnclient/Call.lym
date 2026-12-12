@@ -13,8 +13,8 @@ public ghost fun call(f: Id,n: Nat): Computation.{0}<Unit,Nothing,Nat> #total #t
 
 // The same source instance, argument, initial state, native reply and final state
 // occur in both the invocation and the caller's check.
-public ghost fun <K: Type,spec: K -> CodeSpec.{0},St: Type 1,m: Machine<Unit,K,spec,Nothing,St>>
-    checkedReply(f: Id,n: Nat,s: St,r: Nat,t: St,unique: atomicUnique(m),
+public ghost fun checkedReply<K: Type,spec: K -> CodeSpec.{0},St: Type 1,m: Machine<Unit,K,spec,Nothing,St>>(
+    f: Id,n: Nat,s: St,r: Nat,t: St,unique: atomicUnique(m),
         selected: SelectedNormalEntry<Nothing,K,spec,St,m,Nat,call(f,n),s,kept(n)>,
         actual: Returns<Unit,K,spec,Nothing,St,m,Nat,call(f,n),s,r,t>): Subtype<Nat,kept(n)> #total {
     val matches = check { r == n } by proof {

@@ -12,17 +12,17 @@ public inductive class IssuePrefix<E: Type,F: Type h>: Type (h + 1) {
     case bind<X: Type h>(first: Computation<Unit,E,X>,next: X -> IssuePrefix<E,F>): IssuePrefix<E,F>
 }
 
-public ghost fun <E: Type,F: Type h,R: Type h> resumeIssuePrefix(prefix: IssuePrefix<E,F>,done: F -> Computation<Unit,E,R>):
+public ghost fun resumeIssuePrefix<E: Type,F: Type h,R: Type h>(prefix: IssuePrefix<E,F>,done: F -> Computation<Unit,E,R>):
     Computation<Unit,E,R> #transparent =
     IssuePrefix.rec.{h,(h + 1) + 1}(E,F,{ _: IssuePrefix<E,F> -> Computation<Unit,E,R> },
         done,{ X,p,next,rest -> Computation.bind<Unit,E,X,R>(p,rest) },prefix)
 
-public ghost fun <E: Type,F: Type h,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>
-    atIssueReply(prefix: IssuePrefix<E,F>,post: F -> St -> Prop): St -> Prop #transparent =
+public ghost fun atIssueReply<E: Type,F: Type h,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>(
+    prefix: IssuePrefix<E,F>,post: F -> St -> Prop): St -> Prop #transparent =
     IssuePrefix.rec.{h,(h + 1) + 1}(E,F,{ _: IssuePrefix<E,F> -> St -> Prop },post,
         { X,p,next,rest -> { before: St -> (x: X) -> (at: St) -> Returns<Unit,K,spec,E,St,m,X,p,before,x,at> -> rest(x)(at) } },prefix)
 
-public ghost fun <E: Type,F: Type h> singleIssue(first: Computation<Unit,E,F>): IssuePrefix<E,F> #transparent =
+public ghost fun singleIssue<E: Type,F: Type h>(first: Computation<Unit,E,F>): IssuePrefix<E,F> #transparent =
     IssuePrefix.bind.{h}<E,F,F>(first,{ f: F -> IssuePrefix.receive.{h}<E,F>(f) })
 
 public type IssuePrefixObservation(E: Type,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,

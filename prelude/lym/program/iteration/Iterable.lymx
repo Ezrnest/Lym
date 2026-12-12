@@ -13,7 +13,7 @@ public interface FiniteFor<S: Type z, A: Type u, C: Type w, ops: Iterable.{u, w,
         Finite.{u, w}<A, C, iterator, iterator.initial>
 }
 
-public fun <S: Type z, A: Type u, C: Type w> finiteTraversal(source: S,
+public fun finiteTraversal<S: Type z, A: Type u, C: Type w>(source: S,
     context ops: Iterable.{u, w, z}<S, A, C>, context ghost finite: FiniteFor.{u, w, z}<S, A, C, ops>
 ): Traversal.{u, w}<A, C> = {
     val it = ops.iterator(source)
@@ -26,14 +26,14 @@ public interface SpecFor<S: Type z, A: Type u, C: Type w, ops: Iterable.{u, w, z
         StepLaws.{u, v, w}<A, spec(source), C, it, it.initial>
 }
 
-public fun <S: Type z, A: Type u, C: Type w> iteratorWithLaws(source: S,
+public fun iteratorWithLaws<S: Type z, A: Type u, C: Type w>(source: S,
     context ops: Iterable.{u, w, z}<S, A, C>, context facts: SpecFor.{u, v, w, z}<S, A, C, ops>
 ): IteratorWithLaws.{u, v, w}<A, facts.spec(source), C> = {
     val it = ops.iterator(source)
     IteratorWithLaws.{u, v, w}<A, facts.spec(source), C>(it, facts.laws(source, it, eqRefl(it)))
 }
 
-public fun <S: Type z, A: Type u, C: Type w> traversalWithLaws(source: S,
+public fun traversalWithLaws<S: Type z, A: Type u, C: Type w>(source: S,
     context ops: Iterable.{u, w, z}<S, A, C>, context ghost finite: FiniteFor.{u, w, z}<S, A, C, ops>,
     context facts: SpecFor.{u, v, w, z}<S, A, C, ops>
 ): TraversalWithLaws.{u, v, w}<A, facts.spec(source), C> = {

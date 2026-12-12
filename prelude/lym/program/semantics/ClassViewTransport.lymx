@@ -38,7 +38,7 @@ private theorem keepSourceViewDirectory<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>>(k
     }
 }
 
-private ghost fun <S: Type,T: Type h> sourceViewDirectory(op: HeapOp<S,T>,b: Heap.{h}<S>,a: Heap.{h}<S>):
+private ghost fun sourceViewDirectory<S: Type,T: Type h>(op: HeapOp<S,T>,b: Heap.{h}<S>,a: Heap.{h}<S>):
     Prop #transparent = when (op) {
         case HeapOp.view(_,_,ref,_,_) => allocationDescription(a.origins,ref.id) == allocationDescription(b.origins,ref.id)
         case _ => True
@@ -59,7 +59,7 @@ private theorem actualViewDirectory<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h
 }
 
 // Even a failed downcast looked up its source view on this exact allocation.
-public ghost fun <S: Type,To: Type h> retainedClassViewAt(b: Heap.{h}<S>,a: Heap.{h}<S>,src: ObjectDescription.{h,h},
+public ghost fun retainedClassViewAt<S: Type,To: Type h>(b: Heap.{h}<S>,a: Heap.{h}<S>,src: ObjectDescription.{h,h},
     r: Ref<S,ObjectValue<src>>,name: String,target: String,kept: KeepsDescriptions(S,b,a),
     old: ClassViewAt<S,To,b,src,r,name,target>): ClassViewAt<S,To,a,src,r,name,target> #transparent = {
     val step = classViewStep<S,To,b,src,r,name,target>(old)

@@ -12,7 +12,7 @@ public type OperationBound(S: Type) = (T: Type h) -> HeapOp<S,T> -> Prop
 // A worker with no unresolved call can be checked before its catalogue is known.
 // Every possible reply leads to a checked continuation. Issuing the request
 // itself needs permission, including when there is no corresponding heap step.
-public ghost fun <S: Type,E: Type,A: Type h> boundedWorker(bound: OperationBound.{h}<S>,p: Computation<S,E,A>): Prop #transparent =
+public ghost fun boundedWorker<S: Type,E: Type,A: Type h>(bound: OperationBound.{h}<S>,p: Computation<S,E,A>): Prop #transparent =
     Computation.rec.{h,1}(S,E,{ X: Type h,part: Computation<S,E,X> -> Prop },
         { X,x -> True },{ T,X,op,cont,next -> And<bound(T,op),(v: T) -> next(v)> },
         { X,B,f,arg -> False },{ T,X,head,first,cont,next -> And<first,(v: T) -> next(v)> },
@@ -35,14 +35,14 @@ public theorem unrestrictedWorker<S: Type,E: Type,A: Type h>(bound: OperationBou
         { X,head,first,handler,next,ok -> when (ok) { case And(done,tails) => And(first(done),{ e: E -> next(e,tails(e)) }) } },A,p)(known))
 }
 
-private ghost fun <S: Type,E: Type,A: Type h,X: Type h> boundedStack(
+private ghost fun boundedStack<S: Type,E: Type,A: Type h,X: Type h>(
     bound: OperationBound.{h}<S>,stack: Stack<S,E,A,X>): Prop #transparent = when (stack) {
     case Stack.empty => True
     case Stack.bind(T,Y,next,rest) => And<(v: T) -> boundedWorker(bound,next(v)),boundedStack(bound,rest)>
     case Stack.handle(Y,handler,rest) => And<(e: E) -> boundedWorker(bound,handler(e)),boundedStack(bound,rest)>
 }
 
-private ghost fun <S: Type,E: Type,St: Type w,A: Type h> boundedCursor(bound: OperationBound.{h}<S>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
+private ghost fun boundedCursor<S: Type,E: Type,St: Type w,A: Type h>(bound: OperationBound.{h}<S>,c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
     case Cursor.active(X,p,k,s) => And<boundedWorker(bound,p),boundedStack(bound,k)>
     case Cursor.yielded(X,out,k,s) => boundedStack(bound,k)
 }

@@ -5,12 +5,12 @@ import lym.logic.*
 
 universe u, v, w
 
-public fun <A: Type u, E: Type v> Result<A, E>.isOk(): Bool #transparent = when (this) {
+public fun isOk<A: Type u, E: Type v>(this: Result<A, E>): Bool #transparent = when (this) {
     case Result.ok(item) => true
     case Result.err(error) => false
 }
 
-public fun <A: Type u, E: Type v> Result<A, E>.getOrElse(fallback: E -> A): A #transparent = when (this) {
+public fun getOrElse<A: Type u, E: Type v>(this: Result<A, E>, fallback: E -> A): A #transparent = when (this) {
     case Result.ok(item) => item
     case Result.err(error) => fallback(error)
 }
@@ -29,7 +29,7 @@ public theorem resultGetOrElseOk<A: Type u, E: Type v>(value: A, fallback: E -> 
 public theorem resultGetOrElseErr<A: Type u, E: Type v>(error: E, fallback: E -> A):
     Result.getOrElse(Result.err<A, E>(error), fallback) == fallback(error) by proof { @exact(refl) }
 
-public fun <A: Type u, E: Type v, B: Type w> Result<A, E>.map(transform: A -> B): Result<B, E> #transparent = when (this) {
+public fun map<A: Type u, E: Type v, B: Type w>(this: Result<A, E>, transform: A -> B): Result<B, E> #transparent = when (this) {
     case Result.ok(item) => Result.ok<B, E>(transform(item))
     case Result.err(error) => Result.err<B, E>(error)
 }
@@ -40,22 +40,22 @@ private theorem resultCannotBeFalseAndTrue(impossible: false == true): False by 
 
 // The caller supplies a proof about this very outcome. The data branch
 // projects the payload directly and does not run a second computation.
-public fun <A: Type u, E: Type v> resultSuccess(value: Result<A, E>, safe: value.isOk() == true): A #transparent =
+public fun resultSuccess<A: Type u, E: Type v>(value: Result<A, E>, safe: value.isOk() == true): A #transparent =
     when (value) {
         case Result.ok(item) => item
         case Result.err(error) => falseElim<A>(resultCannotBeFalseAndTrue(safe))
     }
 
-public fun <A: Type u, E: Type v> resultOnSuccess(value: Result<A, E>, property: A -> Prop): Prop #transparent =
+public fun resultOnSuccess<A: Type u, E: Type v>(value: Result<A, E>, property: A -> Prop): Prop #transparent =
     when (value) {
         case Result.ok(item) => property(item)
         case Result.err(error) => True
     }
 
-public fun <A: Type u, E: Type v, P: A -> Prop> resultForgetProof(value: Result.{u, v}<Subtype<A, P>, E>): Result<A, E> #transparent =
+public fun resultForgetProof<A: Type u, E: Type v, P: A -> Prop>(value: Result.{u, v}<Subtype<A, P>, E>): Result<A, E> #transparent =
     Result.map(value, Subtype.value<A, P>)
 
-public fun <A: Type u, E: Type v, P: E -> Prop> resultForgetErrorProof(value: Result.{u, v}<A, Subtype<E, P>>): Result<A, E> =
+public fun resultForgetErrorProof<A: Type u, E: Type v, P: E -> Prop>(value: Result.{u, v}<A, Subtype<E, P>>): Result<A, E> =
     when (value) {
         case Result.ok(item) => Result.ok<A, E>(item)
         case Result.err(error) => Result.err<A, E>(Subtype.value(error))

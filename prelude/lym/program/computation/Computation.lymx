@@ -30,7 +30,7 @@ public inductive class HeapOp<S: Type, X: Type h>: Type (h + 1) {
     case create<Env: Type h, X: Type h, B: X -> Type h>(site: Nat, env: Env): HeapOp<S,Fn<S,X,B>>
 }
 
-public fun <S: Type,T: Type h> plainAllocation(value: T): HeapOp.{h}<S,Ref.{0,h}<S,T>> #transparent =
+public fun plainAllocation<S: Type,T: Type h>(value: T): HeapOp.{h}<S,Ref.{0,h}<S,T>> #transparent =
     HeapOp.allocate.{h}<S,T>(AllocationOrigin.plain<T>,value)
 
 // The interpreter chooses a payload bound h when it instantiates a body. The syntax depends on neither heap worlds nor code tables.
@@ -44,7 +44,7 @@ public inductive class Computation<S: Type, E: Type, A: Type h>: Type (h + 1) {
 }
 
 // Select the handle from the actual allocation, then pass that same address to its worker.
-public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h> invokeVirtualSlot(
+public ghost fun invokeVirtualSlot<S: Type,E: Type,A: Type h,B: A -> Type h>(
     receiver: Nat,key: String,arg: A): Computation.{h}<S,E,B(arg)> #transparent = {
     val Packet = Pair.{1,h + 1}<Nat,A>
     val Returns = { request: Packet -> B(request.second) }

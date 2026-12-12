@@ -5,7 +5,7 @@ import lym.program.computation.*
 
 universe h
 
-public fun <S: Type,F: Type,A: Type h> interpretNoThrow(p: Computation<S,Nothing,A>): Computation<S,F,A> #transparent =
+public fun interpretNoThrow<S: Type,F: Type,A: Type h>(p: Computation<S,Nothing,A>): Computation<S,F,A> #transparent =
     Computation.rec.{h,h + 1 + 1}(S,Nothing,
         { X: Type h,part: Computation<S,Nothing,X> -> Computation<S,F,X> },
         { X,v -> Computation.done<S,F,X>(v) },
@@ -16,10 +16,10 @@ public fun <S: Type,F: Type,A: Type h> interpretNoThrow(p: Computation<S,Nothing
         { X,first,prefix,handler,tail -> Computation.handle<S,F,X>(prefix,{ e -> Computation.raise<S,F,X>(e) }) },
         A,p)
 
-public fun <S: Type,F: Type,Env: Type h> interpretNoThrowMember(member: RecursiveMember<S,Nothing,Env>):
+public fun interpretNoThrowMember<S: Type,F: Type,Env: Type h>(member: RecursiveMember<S,Nothing,Env>):
     RecursiveMember<S,F,Env> #transparent = RecursiveMember<S,F,Env>(member.owner,member.A,member.B,
         { env,arg -> interpretNoThrow<S,F,member.B(arg)>(member.worker(env,arg)) })
 
-public fun <S: Type,F: Type,Env: Type h> interpretNoThrowGroup(group: RecursiveGroup<S,Nothing,Env>):
+public fun interpretNoThrowGroup<S: Type,F: Type,Env: Type h>(group: RecursiveGroup<S,Nothing,Env>):
     RecursiveGroup<S,F,Env> #transparent = RecursiveGroup<S,F,Env>(List.map(group.members,
         { member -> interpretNoThrowMember<S,F,Env>(member) }),group.reserve)

@@ -8,7 +8,7 @@ universe h
 
 // Use the published workers for dispatch as well as for relocation. A caller
 // cannot select a second set of bodies after checking the creation site.
-public ghost fun <S: Type,E: Type,K: Type> linkedMachine(image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+public ghost fun linkedMachine<S: Type,E: Type,K: Type>(image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
     allowed: ClosureEntry<K,linkedSpec<S,E,K>(image)> -> LiveState<S,K,linkedSpec<S,E,K>(image)> -> Prop):
     Machine<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>> #transparent =
     liveMachine<S,K,linkedSpec<S,E,K>(image),E>(sites,linkedBodies<S,E,K>(image),allowed)

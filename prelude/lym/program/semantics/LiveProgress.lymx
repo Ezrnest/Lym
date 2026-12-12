@@ -23,7 +23,7 @@ private type NamedProjection(W: Type h,P: Type h,raw: RawProjection<W,P>) =
 
 // An input condition can mention the actual location or projection. It does
 // not predict a reply or resulting state.
-public ghost fun <S: Type,T: Type h> heapInputValid(op: HeapOp<S,T>,b: Heap.{h}<S>): Prop #transparent = when (op) {
+public ghost fun heapInputValid<S: Type,T: Type h>(op: HeapOp<S,T>,b: Heap.{h}<S>): Prop #transparent = when (op) {
     case HeapOp.read(A,r) => validRef(b.world,r)
     case HeapOp.write(A,r,v) => validRef(b.world,r)
     case HeapOp.inspect(W,P,r,path) => And<validRef(b.world,r),NamedProjection<W,P,path>>
@@ -192,16 +192,16 @@ private theorem liveInputFromStep<S: Type,K: Type,spec: K -> CodeSpec.{h},
     }
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,T: Type h>
-    computationInput(sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+public ghost fun computationInput<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,T: Type h>(
+    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
     program: Computation<S,E,T>,state: LiveState<S,K,spec>): Prop #transparent = when (program) {
     case Computation.perform(X,A,op,next) => LiveInput<S,K,spec,sites,allowed,state,X,op>
     case Computation.invoke(A,B,f,arg) => ValidFn<S,K,spec,state.table,A,B,f>
     case _ => True
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h>
-    cursorInput(sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+public ghost fun cursorInput<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h>(
+    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
     cursor: Cursor<S,E,LiveState<S,K,spec>,A>): Prop #transparent = when (cursor) {
     case Cursor.active(T,program,stack,state) => computationInput(sites,allowed,program,state)
     case Cursor.yielded(T,result,stack,state) => True

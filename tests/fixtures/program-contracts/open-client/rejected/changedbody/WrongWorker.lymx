@@ -6,7 +6,7 @@ import openprovider.*
 universe u, r, p
 
 // This implementation has the published native type and performs an extra read.
-private fun <R: Type u -> Type r, A: Type u, T: Type p> twice(env: Capture<R,A>, count: Nat,
+private fun twice<R: Type u -> Type r, A: Type u, T: Type p>(env: Capture<R,A>, count: Nat,
     finish: Sample<A,env.count,count> -> T, read: R(A) -> (A -> T) -> T): T #transparent =
     read(env.cell,{ _: A -> sample<R,A,T>(env,count,finish,read) })
 

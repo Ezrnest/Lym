@@ -73,7 +73,7 @@ private theorem sizeRangeRankDecreases(range: SizeRange, next: Size, current: Si
     @exact(rangeRemainingDecreases(current.toNat, range.end.toNat, upper))
 }
 
-public fun SizeRange.traversal(): TraversalWithLaws<Size, sizeRangeTraversalSpec(this), Size> = {
+public fun traversal(this: SizeRange): TraversalWithLaws<Size, sizeRangeTraversalSpec(this), Size> = {
     val it = sizeRangeIterator(this)
     val laws = lawsForActualSteps<Size, sizeRangeTraversalSpec(this), Size, it, it.initial>(
         sizeRangeModel, eqRefl(it.initial.toNat),

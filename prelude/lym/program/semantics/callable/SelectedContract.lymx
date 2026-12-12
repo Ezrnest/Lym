@@ -10,7 +10,7 @@ import lym.program.semantics.*
 
 universe h,w
 
-public ghost fun <S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h> requestContract(
+public ghost fun requestContract<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
     admit: X -> St -> Prop, access: X -> St -> RequestPolicy.{h,w}<S,St>,
     exit: (x: X) -> St -> Exit<E,B(x)> -> St -> Prop, total: X -> St -> Prop): CallContract<S,E,St,X,B>
     #transparent = CallContract<S,E,St,X,B>(admit,{ x,s,c -> requestPermitted(access(x,s),c) },exit,total)

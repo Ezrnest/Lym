@@ -31,8 +31,8 @@ x == y    : Bool  // 值位置；命题位置为核心等式
 ```lym
 universe u, v
 
-public fun <A: Type u> identity(x: A): A #total = x
-public type Function(A: Sort u, B: Sort v) = A -> B
+public fun identity<A: Type u>(x: A): A #total = x
+public type Function<A: Sort u, B: Sort v> = A -> B
 public theorem identityLaw<A: Type u>(x: A): identity(x) == x by proof {
     @exact(refl)
 }

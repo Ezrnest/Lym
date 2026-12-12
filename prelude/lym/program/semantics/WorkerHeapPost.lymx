@@ -78,7 +78,7 @@ public type AtomicReplyPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,pre: Heap.
     (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (reply: T) -> (after: LiveState<S,K,spec>) ->
     pre(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after> -> post(reply,after.heap)
 
-public ghost fun <S: Type,T: Type h> readOnlyRequest(op: HeapOp<S,T>): Prop #transparent = when (op) {
+public ghost fun readOnlyRequest<S: Type,T: Type h>(op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.read(_,_) => True
     case HeapOp.inspect(_,_,_,_) => True
     case HeapOp.readField(_,_,_) => True
@@ -161,10 +161,10 @@ public theorem performHeapPost<S: Type,E: Type,T: Type h,A: Type h,op: HeapOp<S,
     @exact(tail(reply)(K,spec,sites,bodies,allowed,mid,v,after,atomic(K,spec,sites,bodies,allowed,before,reply,mid,holds,edge),rest))
 }
 
-public ghost fun <S: Type,E: Type,P: Type h> writeFieldAction(receiver: Nat,key: ObjectFieldKey,value: P): Computation.{h}<S,E,Unit> #transparent =
+public ghost fun writeFieldAction<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P): Computation.{h}<S,E,Unit> #transparent =
     Computation.perform.{h}<S,E,Unit,Unit>(HeapOp.writeField.{h}<S,P>(receiver,key,value),{ _: Unit -> Computation.done.{h}<S,E,Unit>(unit) })
 
-public ghost fun <S: Type,P: Type h> nativeFieldFact(receiver: Nat,key: ObjectFieldKey,value: P,b: Heap.{h}<S>): Prop #transparent =
+public ghost fun nativeFieldFact<S: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P,b: Heap.{h}<S>): Prop #transparent =
     And<nativeHeapLayouts(b),nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,value)>
 
 // A nominal write changes the cell at its registered position and leaves the allocation directory intact.
@@ -433,7 +433,7 @@ public theorem startWorkerFrom<S: Type,E: Type,A: Type h>(program: Computation<S
         transport(pre,b,state.heap,eqSym(state.heap,b,same),holds),run))
 }
 
-public ghost fun <S: Type,E: Type,X: Type h,A: Type h> bindWorkerPost(next: X -> Computation<S,E,A>,
+public ghost fun bindWorkerPost<S: Type,E: Type,X: Type h,A: Type h>(next: X -> Computation<S,E,A>,
     post: Exit<E,A> -> Heap.{h}<S> -> Prop): Exit<E,X> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,X,Heap.{h}<S>>({ x,b -> WorkerFromHeap<S,E,A,next(x),b,post> },{ e,b -> post(Exit.failed<E,A>(e),b) })
 
@@ -452,12 +452,12 @@ public theorem workerBindExit<S: Type,E: Type,X: Type h,A: Type h>(first: Comput
     })
 }
 
-public ghost fun <S: Type,E: Type,A: Type h> handleWorkerPost(next: E -> Computation<S,E,A>,
+public ghost fun handleWorkerPost<S: Type,E: Type,A: Type h>(next: E -> Computation<S,E,A>,
     post: Exit<E,A> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,A,Heap.{h}<S>>({ v,b -> post(Exit.ok<E,A>(v),b) },{ e,b -> WorkerFromHeap<S,E,A,next(e),b,post> })
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>
-    handlerCases(m: Machine<S,K,spec,E,St>,p: Computation<S,E,A>,b: St): Exit<E,A> -> St -> Prop #transparent = when (p) {
+private ghost fun handlerCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>(
+    m: Machine<S,K,spec,E,St>,p: Computation<S,E,A>,b: St): Exit<E,A> -> St -> Prop #transparent = when (p) {
     case Computation.handle(T,first,next) => { ex: Exit<E,T>,after: St -> (R: Prop) ->
         ((v: T) -> Returns<S,K,spec,E,St,m,T,first,b,v,after> -> ex == Exit.ok<E,T>(v) -> R) ->
         ((e: E) -> (mid: St) -> Throws<S,K,spec,E,St,m,T,first,b,e,mid> -> Runs<S,K,spec,E,St,m,T,next(e),mid,ex,after> -> R) -> R }

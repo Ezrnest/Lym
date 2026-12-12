@@ -18,11 +18,11 @@ Eq.refl.{u} : (A : Sort u) -> (x : A) -> Eq.{u}(A, x, x)
 ## 转换 API
 
 ```lym
-public fun <A: Sort u> transport(
+public fun transport<A: Sort u>(
     B: A -> Sort v, left: A, right: A, path: left == right, value: B(left)
 ): B(right)
 
-public fun <A: Sort u, B: Sort u> cast(path: A == B, value: A): B
+public fun cast<A: Sort u, B: Sort u>(path: A == B, value: A): B
 ```
 
 `transport` 沿已经证明的索引等式，将依赖值从 `B(left)` 转换到 `B(right)`；`cast` 是索引本身为类型时的特例。两者都消去真实等式证明，遇到自反证明时计算为原值。没有等式证据不能转换，返回类型也不能任意改变。

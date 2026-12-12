@@ -18,7 +18,7 @@ public inductive class PublishedCode<S: Type,E: Type>(owner: String,ordinal: Nat
     worker: (env: shape.Env) -> (arg: shape.sig(env).Arg) -> Computation<S,E,shape.sig(env).Ret(arg)>): Type (h + 1)
 
 // Keep the declaration identity and the dependent capture and data arguments in the linked image.
-public fun <S: Type,E: Type,F: Type> interpretCodeOutcomes(source: PublishedCode.{h}<S,E>,
+public fun interpretCodeOutcomes<S: Type,E: Type,F: Type>(source: PublishedCode.{h}<S,E>,
     invoke: (env: source.shape.Env) -> (X: Type h) -> (B: X -> Type h) ->
         (callee: Fn<S,X,B>) -> (argument: X) -> Computation<S,F,Exit<E,B(argument)>>):
     PublishedCode.{h}<S,F> #transparent =
@@ -27,10 +27,10 @@ public fun <S: Type,E: Type,F: Type> interpretCodeOutcomes(source: PublishedCode
             Signature.{h}(source.shape.sig(env).Arg,{ arg -> Exit<E,source.shape.sig(env).Ret(arg)> }) }),
         { env,arg -> interpretCallOutcomes<S,E,F,source.shape.sig(env).Ret(arg)>(source.worker(env,arg),invoke(env)) })
 
-public ghost fun <S: Type,E: Type,K: Type> linkedSpec(image: K -> PublishedCode.{h}<S,E>,key: K): CodeSpec.{h} #transparent =
+public ghost fun linkedSpec<S: Type,E: Type,K: Type>(image: K -> PublishedCode.{h}<S,E>,key: K): CodeSpec.{h} #transparent =
     image(key).shape
 
-public ghost fun <S: Type,E: Type,K: Type> linkedBodies(image: K -> PublishedCode.{h}<S,E>):
+public ghost fun linkedBodies<S: Type,E: Type,K: Type>(image: K -> PublishedCode.{h}<S,E>):
     Bodies<K,linkedSpec<S,E,K>(image),{ T: Type h -> Computation<S,E,T> }> #transparent =
     { key -> image(key).worker }
 
@@ -42,13 +42,13 @@ public inductive class CodeBinding<S: Type,E: Type,K: Type,image: K -> Published
         CodeBinding<S,E,K,image,sites,image(key),index>
 }
 
-public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    code: PublishedCode.{h}<S,E>> linkedCreation(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env):
+public fun linkedCreation<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>>(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env):
     HeapOp.{h}<S,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>> #transparent =
     HeapOp.create<S,code.shape.Env,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(slot,env)
 
-public fun <S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    code: PublishedCode.{h}<S,E>> createLinkedClosure(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env):
+public fun createLinkedClosure<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
+    code: PublishedCode.{h}<S,E>>(slot: Nat,binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env):
     Computation.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>> #transparent =
     Computation.perform.{h}<S,E,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>>(
         linkedCreation<S,E,K,image,sites,code>(slot,binding,env),

@@ -11,7 +11,7 @@ public inductive class Setoid<A: Sort u>(
 
 public type Quotient(A: Sort u, setoid: Setoid<A>) = Quot<A, Setoid.related(setoid)>
 
-public fun <A: Sort u, B: Sort v, R: A -> A -> Prop, S: B -> B -> Prop> quotMap(
+public fun quotMap<A: Sort u, B: Sort v, R: A -> A -> Prop, S: B -> B -> Prop>(
     f: A -> B,
     respect: (a: A) -> (b: A) -> R(a, b) -> S(f(a), f(b)),
     sound: (a: B) -> (b: B) -> S(a, b) -> quotMk<B, S>(a) == quotMk<B, S>(b),
@@ -37,7 +37,7 @@ private theorem quotLiftSecondRespects<A: Sort u, B: Sort v, C: Sort w,
     ))
 }
 
-public fun <A: Sort u, B: Sort v, C: Sort w, R: A -> A -> Prop, S: B -> B -> Prop> quotLift2(
+public fun quotLift2<A: Sort u, B: Sort v, C: Sort w, R: A -> A -> Prop, S: B -> B -> Prop>(
     f: A -> B -> C,
     left: (a: A) -> (a2: A) -> R(a, a2) -> (b: B) -> f(a, b) == f(a2, b),
     right: (a: A) -> (b: B) -> (b2: B) -> S(b, b2) -> f(a, b) == f(a, b2),

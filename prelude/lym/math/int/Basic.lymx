@@ -31,7 +31,7 @@ public fun intZeroDecision(value: Int): Decidable<value == intZero> = when (valu
 
 public fun natToInt(value: Nat): Int #transparent = Int.NonNeg(value)
 
-public fun Int.toNatOrNone(): Option<Nat> #transparent = when (this) {
+public fun toNatOrNone(this: Int): Option<Nat> #transparent = when (this) {
     case Int.NonNeg(magnitude) => Option.some<Nat>(magnitude)
     case Int.NegSucc(_) => Option.none<Nat>
 }

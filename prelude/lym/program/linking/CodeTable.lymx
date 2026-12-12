@@ -19,16 +19,16 @@ universe h
 public type CodeKey(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
     Subtype<Nat,{ slot: Nat -> listInBounds(table,slot) }>
 
-public ghost fun <S: Type,E: Type> tableEntry(table: List<PublishedCode.{h}<S,E>>,key: CodeKey<S,E,table>):
+public ghost fun tableEntry<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,key: CodeKey<S,E,table>):
     PublishedCode.{h}<S,E> #transparent = listGet(table,key.value,key.property)
 
-private ghost fun <S: Type,E: Type> decidedSite(table: List<PublishedCode.{h}<S,E>>,slot: Nat,
+private ghost fun decidedSite<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat,
     dec: Decidable<listInBounds(table,slot)>): Option<CodeKey<S,E,table>> #transparent = when (dec) {
     case Decidable.isTrue(valid) => Option.some<CodeKey<S,E,table>>(Subtype<Nat,{ n: Nat -> listInBounds(table,n) }>(slot,valid))
     case Decidable.isFalse(invalid) => Option.none<CodeKey<S,E,table>>
 }
 
-public ghost fun <S: Type,E: Type> tableSite(table: List<PublishedCode.{h}<S,E>>,slot: Nat):
+public ghost fun tableSite<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat):
     Option<CodeKey<S,E,table>> #transparent = decidedSite(table,slot,listIndexDecision(table,slot))
 
 private theorem decidedSiteValid<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,slot: Nat,
@@ -78,9 +78,9 @@ public theorem boundTableEntry<S: Type,E: Type>(table: List<PublishedCode.{h}<S,
 public inductive class LinkedComputation<S: Type,E: Type,A: Type h>(
     table: List<PublishedCode.{h}<S,E>>,prepare: Nat -> Computation.{h}<S,E,A>): Type (h + 1)
 
-public fun <S: Type,E: Type,A: Type h> linkEntry(table: List<PublishedCode.{h}<S,E>>,program: Computation.{h}<S,E,A>):
+public fun linkEntry<S: Type,E: Type,A: Type h>(table: List<PublishedCode.{h}<S,E>>,program: Computation.{h}<S,E,A>):
     LinkedComputation<S,E,A> #transparent = LinkedComputation<S,E,A>(table,{ _: Nat -> program })
 
 
-public fun <S: Type,E: Type,A: Type h> prepareEntry(table: List<PublishedCode.{h}<S,E>>,prepare: Nat -> Computation.{h}<S,E,A>):
+public fun prepareEntry<S: Type,E: Type,A: Type h>(table: List<PublishedCode.{h}<S,E>>,prepare: Nat -> Computation.{h}<S,E,A>):
     LinkedComputation<S,E,A> #transparent = LinkedComputation<S,E,A>(table,prepare)

@@ -7,12 +7,12 @@ import lym.logic.*
 universe u
 
 // Both branches return the same Sort; each branch receives its checked condition.
-public fun <A: Sort u> dite(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A): A #transparent = when (decision) {
+public fun dite<A: Sort u>(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A): A #transparent = when (decision) {
     case Decidable.isTrue(proof) => yes(proof)
     case Decidable.isFalse(refutation) => no(refutation)
 }
 
-public fun <A: Sort u> ite(P: Prop, decision: Decidable<P>, yes: A, no: A): A #transparent =
+public fun ite<A: Sort u>(P: Prop, decision: Decidable<P>, yes: A, no: A): A #transparent =
     dite<A>(P, decision, { proof: P -> yes }, { refutation: Not<P> -> no })
 
 public theorem dif_pos<A: Sort u>(P: Prop, decision: Decidable<P>, yes: P -> A, no: Not<P> -> A, proof: P):
@@ -64,7 +64,7 @@ public theorem ite_spec<A: Sort u>(P: Prop, decision: Decidable<P>, yes: A, no: 
 }
 
 // Bool is data. Its recursor can compute a result while passing branch equations.
-public fun <A: Sort u> boolCasesWithEquation(flag: Bool,
+public fun boolCasesWithEquation<A: Sort u>(flag: Bool,
     yes: flag == true -> A, no: flag == false -> A): A #transparent =
     Bool.rec.{u}({ selected: Bool -> flag == selected -> A },
         { equality: flag == true -> yes(equality) },

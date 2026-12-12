@@ -340,9 +340,9 @@ public theorem linkedKnownVirtualSelectionAccessAt<S: Type,E: Type,H: Type h,R: 
     })
 }
 
-public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>,
-    reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop>
-    boundVirtualPacketAccess(receiver: Nat,before: EntryState.{h}<S,E,table>,
+public ghost fun boundVirtualPacketAccess<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>,
+    reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop>(
+    receiver: Nat,before: EntryState.{h}<S,E,table>,
         selected: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,arg: A): Prop #transparent = {
     val Packet = Pair.{1,h + 1}<Nat,A>
     val Returns = { request: Packet -> B(request.second) }

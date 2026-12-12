@@ -4,8 +4,8 @@ import lym.core.*
 
 universe u
 
-public fun <start: List<ObjectDescription.{u, u}>, end: List<ObjectDescription.{u, u}>, number: Nat,
-    view: ObjectDescription.{u, u}> extendObjectFieldLocationThrough(at: ObjectFieldLocation<start, number, view>,
+public fun extendObjectFieldLocationThrough<start: List<ObjectDescription.{u, u}>, end: List<ObjectDescription.{u, u}>, number: Nat,
+    view: ObjectDescription.{u, u}>(at: ObjectFieldLocation<start, number, view>,
     extension: StoreExtension<ObjectDescription.{u, u}, start, end>): ObjectFieldLocation<end, number, view> #transparent = when (extension) {
     case StoreExtension.same(_) => at
     case StoreExtension.add(_, _, earlier, added) => extendObjectFieldLocation(extendObjectFieldLocationThrough(at, earlier), added)

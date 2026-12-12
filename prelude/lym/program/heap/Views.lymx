@@ -10,26 +10,26 @@ public inductive class StoreView<D: Type u, Body: D -> Type v, scope: Nat, entry
     lens: StoreLens<Body(entry), Part>
 ): Type max(v, w)
 
-public fun <D: Type u, Body: D -> Type v, scope: Nat, entry: D> identityStoreView(
+public fun identityStoreView<D: Type u, Body: D -> Type v, scope: Nat, entry: D>(
     reference: StoreReference.{u, v}<D, scope, entry>): StoreView<D, Body, scope, entry, Body(entry)> #transparent =
     StoreView<D, Body, scope, entry, Body(entry)>(reference, storeIdentityLens<Body(entry)>())
 
-public fun <D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w, Slot: Type a> projectStoreView(
+public fun projectStoreView<D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w, Slot: Type a>(
     view: StoreView<D, Body, scope, entry, Part>, lens: StoreLens<Part, Slot>): StoreView<D, Body, scope, entry, Slot> #transparent =
     StoreView<D, Body, scope, entry, Slot>(view.reference, composeStoreLens(view.lens, lens))
 
-public fun <D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w> storeViewNumber(
+public fun storeViewNumber<D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w>(
     view: StoreView<D, Body, scope, entry, Part>): Nat #transparent = allocationNumber(view.reference)
 
 public theorem projectedStoreViewKeepsNumber<D: Type u, Body: D -> Type v, scope: Nat, entry: D, Part: Type w, Slot: Type a>(
     view: StoreView<D, Body, scope, entry, Part>, lens: StoreLens<Part, Slot>):
     storeViewNumber(projectStoreView(view, lens)) == storeViewNumber(view) by proof { @exact(refl) }
 
-public fun <D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w> readStoreView(
+public fun readStoreView<D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w>(
     view: StoreView<D, Body, scope, entry, Part>, at: storeReferenceLocation(world, view.reference), store: Store<D, Body, world>): Part #transparent =
     view.lens.read(storeRead(at, store))
 
-public fun <D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w> writeStoreView(
+public fun writeStoreView<D: Type u, Body: D -> Type v, scope: Nat, world: List<D>, entry: D, Part: Type w>(
     view: StoreView<D, Body, scope, entry, Part>, at: storeReferenceLocation(world, view.reference), store: Store<D, Body, world>, value: Part):
     Store<D, Body, world> #transparent = storeWrite(at, store, view.lens.write(storeRead(at, store), value))
 

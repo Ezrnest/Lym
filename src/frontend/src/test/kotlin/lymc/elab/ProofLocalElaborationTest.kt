@@ -135,7 +135,7 @@ class ProofLocalElaborationTest {
     @Test
     fun namedCallAppliesItsResultAfterTheDeclaredOperandsAndPreconditions() {
         val source = """
-            public fun <T: Type> make(input: Tag): T -> T #requires (premise: Fact) = { value: T -> value }
+            public fun make<T: Type>(input: Tag): T -> T #requires (premise: Fact) = { value: T -> value }
             public fun use(input: Tag): Tag {
                 val result = make(input, echo(input)) using (premise = Fact.holds)
                 return result

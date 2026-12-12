@@ -5,7 +5,7 @@ import lym.core.*
 universe u
 
 // Checked source data and structural recursion; no abstract operation fields.
-public fun <A: Type u> listAppend(left: List<A>, right: List<A>): List<A> #transparent =
+public fun listAppend<A: Type u>(left: List<A>, right: List<A>): List<A> #transparent =
     when (left) {
         case List.nil => right
         case List.cons(head, tail) => List.cons<A>(head, listAppend<A>(tail, right))

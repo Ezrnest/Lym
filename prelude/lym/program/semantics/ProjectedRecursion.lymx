@@ -11,7 +11,7 @@ import lym.logic.Not
 
 universe h
 
-public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> afterProjectedCalls(
+public ghost fun afterProjectedCalls<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey>(
     change: P -> P,n: Nat,at: FieldRecursionContext<P,Q,r,w,k>): FieldRecursionContext<P,Q,r,w,k> #transparent =
     Nat.rec.{(h + 1) + 1}({ _: Nat -> FieldRecursionContext<P,Q,r,w,k> -> FieldRecursionContext<P,Q,r,w,k> },
         { start -> advanceFields<P,Q,r,w,k>(change,start) },
@@ -19,7 +19,7 @@ public ghost fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey
 
 // A sibling's typed position is transported along this equality. Expose the
 // induction so a concrete call count computes the transported position.
-public fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> fieldResultActual(change: P -> P,n: Nat):
+public fun fieldResultActual<P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey>(change: P -> P,n: Nat):
     (at: FieldRecursionContext<P,Q,r,w,k>) -> afterProjectedCalls<P,Q,r,w,k>(change,n,at).writer.actual == at.writer.actual #transparent by proof {
     @induct(n) {
         case Nat.Zero => { @intro(at) @exact(eqRefl(at.writer.actual)) }
@@ -27,7 +27,7 @@ public fun <P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey> fiel
     }
 }
 
-public ghost fun <R: Nat -> Type h,P: Type h,Q: Type h> projectedResult(
+public ghost fun projectedResult<R: Nat -> Type h,P: Type h,Q: Type h>(
     change: P -> P,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),
     saved: Q,n: Nat,old: P): R(n) #transparent =
     Nat.rec.{h + 1}({ k: Nat -> P -> R(k) },empty,{ k,previous,count -> extend(k,saved,previous(change(count))) },n)(old)
@@ -173,7 +173,7 @@ public theorem projectedRecursionReturns<E: Type,K: Type,spec: K -> CodeSpec.{h}
         specializeProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,at.writer.actual>(shape),f,valid,selected,saved,holds,n)(at,eqRefl(at.writer.actual),was))
 }
 
-public ghost fun <P: Type h> changedAfterCalls(change: P -> P,n: Nat,old: P): P #transparent =
+public ghost fun changedAfterCalls<P: Type h>(change: P -> P,n: Nat,old: P): P #transparent =
     Nat.rec.{h + 1}({ _: Nat -> P -> P },change,{ k,previous,count -> previous(change(count)) },n)(old)
 
 public theorem projectedFinalParts<P: Type h,Q: Type h,r: Nat>(

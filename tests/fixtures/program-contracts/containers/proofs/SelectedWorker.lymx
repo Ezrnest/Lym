@@ -14,7 +14,7 @@ public type Plan = VirtualActivationPlan.{0,0,0,0}<Nothing,Nat,Receipt>
 public type Request(plan: Plan) = Pair.{1,1}<plan.Receiver,Nat>
 public type Reply(plan: Plan,input: Request(plan)) = Receipt<input.second>
 
-public ghost fun <K: Type,spec: K -> CodeSpec.{1}> finished(n: Nat,before: LiveState<Unit,K,spec>,
+public ghost fun finished<K: Type,spec: K -> CodeSpec.{1}>(n: Nat,before: LiveState<Unit,K,spec>,
     out: Exit.{1}<Nothing,Receipt<n>>,after: LiveState<Unit,K,spec>): Prop #transparent =
     And<out == Exit.ok.{1}<Nothing,Receipt<n>>(Receipt<n>(n,eqRefl(n))),after == before>
 

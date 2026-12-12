@@ -12,7 +12,7 @@ import lym.program.semantics.callable.relatedResult
 
 universe u,v,w
 
-public fun <A: Type u,E: Type v,O: Type w> handleResult(value: Result<A,E>,normal: A -> O,raised: E -> O): O #transparent =
+public fun handleResult<A: Type u,E: Type v,O: Type w>(value: Result<A,E>,normal: A -> O,raised: E -> O): O #transparent =
     when (value) { case Result.ok(x) => normal(x) case Result.err(e) => raised(e) }
 
 public theorem observeRelated<A: Type u,E: Type v,O: Type w>(
@@ -34,7 +34,7 @@ public theorem observeRelated<A: Type u,E: Type v,O: Type w>(
 
 // The caller observes an ordinary Nat return or which of its two handlers ran.
 // A related exception need not carry the same numeric fresh address on both sides.
-public fun <E: Type u,R: Type v,alternatives: Nat> guardedReply(out: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,
+public fun guardedReply<E: Type u,R: Type v,alternatives: Nat>(out: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,
     interrupted: Nat,failure: Nat): Nat #transparent = handleResult(exceptionCallbackOutcome(out),{ n -> n },
         { error -> handleResult(error,{ _: E -> interrupted },{ _: R -> failure }) })
 

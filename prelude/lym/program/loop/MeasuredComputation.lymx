@@ -50,7 +50,7 @@ import lym.program.semantics.callable.*
 
 universe h,w
 
-private ghost fun <S: Type, E: Type, State: Type h, Result: Type h> resumeMeasured(
+private ghost fun resumeMeasured<S: Type, E: Type, State: Type h, Result: Type h>(
     measure: State -> Nat, current: State,
     advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
     reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
@@ -60,7 +60,7 @@ private ghost fun <S: Type, E: Type, State: Type h, Result: Type h> resumeMeasur
 }
 
 // The bound justifies structural recursion. The step still runs at zero, where a strict decrease is impossible.
-private ghost fun <S: Type, E: Type, State: Type h, Result: Type h> measuredComputationBound(
+private ghost fun measuredComputationBound<S: Type, E: Type, State: Type h, Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     fuel: Nat, current: State, bound: natLe(measure(current), fuel)
@@ -78,7 +78,7 @@ private ghost fun <S: Type, E: Type, State: Type h, Result: Type h> measuredComp
     })
 }
 
-public ghost fun <S: Type, E: Type, State: Type h, Result: Type h> measuredComputation(
+public ghost fun measuredComputation<S: Type, E: Type, State: Type h, Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     initial: State
@@ -166,7 +166,7 @@ public theorem measuredComputationCompletion<S: Type,K: Type,spec: K -> CodeSpec
 }
 
 // Back edges retain the invariant at their actual next packet and machine state.
-public ghost fun <E: Type,St: Type w,State: Type h,Result: Type h> measuredIterationPost(
+public ghost fun measuredIterationPost<E: Type,St: Type w,State: Type h,Result: Type h>(
     measure: State -> Nat,current: State,invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     after: St): Prop #transparent = {

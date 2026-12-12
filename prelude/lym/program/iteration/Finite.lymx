@@ -8,12 +8,12 @@ import lym.math.nat.recursion.natAccessibility
 
 universe u, w
 
-public fun <A: Type u, C: Type w> stepLeadsTo(actual: PullResult<A, C>, destination: C): Prop #transparent = when (actual) {
+public fun stepLeadsTo<A: Type u, C: Type w>(actual: PullResult<A, C>, destination: C): Prop #transparent = when (actual) {
     case PullResult.end => False
     case PullResult.item(_, next) => next == destination
 }
 
-public fun <A: Type u, C: Type w> Next(it: Iterator.{u, w}<A, C>, destination: C, current: C): Prop #transparent =
+public fun Next<A: Type u, C: Type w>(it: Iterator.{u, w}<A, C>, destination: C, current: C): Prop #transparent =
     stepLeadsTo(it.next(current), destination)
 
 public theorem observedIteratorAdvance<A: Type u, C: Type w>(
@@ -31,7 +31,7 @@ public inductive class Finite<A: Type u, C: Type w, it: Iterator.{u, w}<A, C>, s
     ghost access: AccessibilityTree.{w}<C, Next.{u, w}<A, C>(it), start>
 ): Type w
 
-public fun <A: Type u, C: Type w> finiteByRank(ghost it: Iterator.{u, w}<A, C>, ghost start: C, ghost rank: C -> Nat,
+public fun finiteByRank<A: Type u, C: Type w>(ghost it: Iterator.{u, w}<A, C>, ghost start: C, ghost rank: C -> Nat,
     decreases: (next: C) -> (current: C) -> Next.{u, w}<A, C>(it, next, current) -> Lt(rank(next), rank(current))
 ): Finite.{u, w}<A, C, it, start> #transparent #total = Finite.{u, w}<A, C, it, start>(
     accessibilityPullback<C, Nat, Lt, Next.{u, w}<A, C>(it)>(rank, decreases, start, natAccessibility(rank(start))))
@@ -41,7 +41,7 @@ public inductive class Traversal<A: Type u, C: Type w>(
     ghost finite: Finite.{u, w}<A, C, iterator, iterator.initial>
 ): Type max(u, w)
 
-public fun <A: Type u, C: Type w> Traversal.{u, w}<A, C>.traversal(): Traversal.{u, w}<A, C> #transparent = this
+public fun traversal<A: Type u, C: Type w>(this: Traversal.{u, w}<A, C>): Traversal.{u, w}<A, C> #transparent = this
 
-public fun <A: Type u, C: Type w> IteratorAccessibility(it: Iterator.{u, w}<A, C>): Type w #transparent =
+public fun IteratorAccessibility<A: Type u, C: Type w>(it: Iterator.{u, w}<A, C>): Type w #transparent =
     (at: C) -> AccessibilityTree.{w}<C, Next.{u, w}<A, C>(it), at>

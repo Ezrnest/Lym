@@ -30,14 +30,14 @@ public inductive class SupportedNative<F: Type u,law: Nat -> F -> Prop>(
     ghost sound: law(cutoff,action)
 ): Type u
 
-public fun <A: Type u,E: Type v> relatedResult(value: A -> A -> Prop,error: E -> E -> Prop,
+public fun relatedResult<A: Type u,E: Type v>(value: A -> A -> Prop,error: E -> E -> Prop,
     left: Result<A,E>,right: Result<A,E>): Prop #transparent =
     when (left) {
         case Result.ok(x) => when (right) { case Result.ok(y) => value(x,y) case Result.err(_) => False }
         case Result.err(x) => when (right) { case Result.ok(_) => False case Result.err(y) => error(x,y) }
     }
 
-public fun <A: Type u,E: Type v,count: Nat> relatedCallback(value: A -> A -> Prop,error: E -> E -> Prop,
+public fun relatedCallback<A: Type u,E: Type v,count: Nat>(value: A -> A -> Prop,error: E -> E -> Prop,
     left: ExceptionCallbackResult<A,E,count>,right: ExceptionCallbackResult<A,E,count>): Prop #transparent =
     relatedResult(value,error,exceptionCallbackOutcome(left),exceptionCallbackOutcome(right))
 

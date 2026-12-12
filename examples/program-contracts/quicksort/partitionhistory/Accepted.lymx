@@ -18,7 +18,7 @@ import sortbag.outsideExchange
 
 // A missing slot contributes no item. At every physical scan index the finite
 // bounds witness recovers exactly the value of getIndexed on that array.
-private ghost fun <n: Size> slot(xs: Array<Nat,n>,k: Nat): Option<Nat> #transparent =
+private ghost fun slot<n: Size>(xs: Array<Nat,n>,k: Nat): Option<Nat> #transparent =
     dite<Option<Nat>>(Lt<k,n.toNat>,natLeDecision(Succ(k),n.toNat),
         { valid: Lt<k,n.toNat> -> Option.some<Nat>(xs.getIndexed(Index<n>(Size(k),valid))) },
         { _: Not<Lt<k,n.toNat>> -> Option.none<Nat> })
@@ -50,10 +50,10 @@ private ghost fun collect(end: Nat,lo: Nat,read: Nat -> Option<Nat>,keep: Nat ->
     case Succ(k) => offer(natLeBool(lo,k),collect(k,lo,read,keep),read(k),keep)
 }
 
-public ghost fun <n: Size> scanPrefix(xs: Array<Nat,n>,lo: Nat,end: Nat): List<Nat> #transparent =
+public ghost fun scanPrefix<n: Size>(xs: Array<Nat,n>,lo: Nat,end: Nat): List<Nat> #transparent =
     collect(end,lo,{ k: Nat -> slot(xs,k) },{ _: Nat -> true })
 
-public ghost fun <n: Size> scanFilter(xs: Array<Nat,n>,lo: Nat,end: Nat,pivot: Nat): List<Nat> #transparent =
+public ghost fun scanFilter<n: Size>(xs: Array<Nat,n>,lo: Nat,end: Nat,pivot: Nat): List<Nat> #transparent =
     collect(end,lo,{ k: Nat -> slot(xs,k) },{ x: Nat -> natLeBool(x,pivot) })
 
 public type SameTail(n: Size,original: Array<Nat,n>,current: Array<Nat,n>,r: Nat,hi: Nat) =

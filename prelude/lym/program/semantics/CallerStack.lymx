@@ -11,14 +11,14 @@ import lym.program.identity.Fn
 
 universe h,w
 
-public fun <S: Type,E: Type,R: Type h,A: Type h,X: Type h> withCaller(local: Stack<S,E,A,X>,caller: Stack<S,E,R,A>): Stack<S,E,R,X> #transparent =
+public fun withCaller<S: Type,E: Type,R: Type h,A: Type h,X: Type h>(local: Stack<S,E,A,X>,caller: Stack<S,E,R,A>): Stack<S,E,R,X> #transparent =
     when (local) {
         case Stack.empty => caller
         case Stack.bind(T,Y,next,rest) => Stack.bind<S,E,R,T,Y>(next,withCaller(rest,caller))
         case Stack.handle(Y,handler,rest) => Stack.handle<S,E,R,Y>(handler,withCaller(rest,caller))
     }
 
-public fun <S: Type,E: Type,St: Type w,R: Type h,A: Type h> inCaller(c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): Cursor<S,E,St,R> #transparent =
+public fun inCaller<S: Type,E: Type,St: Type w,R: Type h,A: Type h>(c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): Cursor<S,E,St,R> #transparent =
     when (c) {
         case Cursor.active(X,p,k,s) => Cursor.active<S,E,St,R,X>(p,withCaller(k,caller),s)
         case Cursor.yielded(X,outcome,k,s) => Cursor.yielded<S,E,St,R,X>(outcome,withCaller(k,caller),s)

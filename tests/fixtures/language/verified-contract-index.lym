@@ -7,7 +7,7 @@ import lym.core.Nat.Zero
 import lym.core.Nat.Succ
 
 // The caller supplies evidence for the position; the body proves its actual result.
-public fun <A: Type> elementAt(xs: List<A>, index: Nat): A #total
+public fun elementAt<A: Type>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) }
 {

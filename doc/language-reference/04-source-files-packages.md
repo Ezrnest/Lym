@@ -9,7 +9,7 @@ package demo
 
 universe u
 
-fun <A: Type u> keep(value: A): A = value
+fun keep<A: Type u>(value: A): A = value
 ```
 
 `universe` 位于导入之后、其他声明之前；名字只在本文件的层级表达式中可见。导入声明携带自己的层级参数，调用时重新实例化。
@@ -41,6 +41,19 @@ public import lym.math.nat.*
 可按包或声明名导入，也可用 `.*` 通配导入、用 `as` 指定别名或用 `public import` 公开重导出。全限定名不能绕过导入或权限要求。被导入的文件整体接受检查，未被使用的错误证明也会阻止入口运行。
 
 `import readings.Reading.present` 将单个构造器作为 `present` 引入，添加 `as makeReading` 可换用别名。导入 `Reading` 或使用包通配导入时，通过类型限定名 `Reading.present` 构造值。若 `exports` 包公开重导出 `present`，调用方仍须逐项写 `import exports.present` 才能引入该重导出的短名。
+
+### 导入扩展
+
+导入类型会带入它的成员。其他包中定义的扩展需要另行导入。假设 `lib` 为 `Box` 声明了公开扩展函数 `keep` 和扩展属性 `content`，以下各行分别说明一种导入方式。
+
+| 导入 | 可用的名字 |
+| --- | --- |
+| `import lib.keep` | `keep` 的所有公开函数重载，包括不同接收者类型上的扩展 |
+| `import lib.Box.keep` | 接收者为 `Box` 的重载，可写 `box.keep()` 或 `keep(box)` |
+| `import lib.Box.keep as retain` | 用 `box.retain()` 或 `retain(box)` 调用，此项导入只引入别名 |
+| `import lib.Box.content` | 用 `box.content` 读取属性，属性没有普通函数短名 |
+
+包通配导入也会带入该包中可见的扩展。 [扩展函数](05-declarations.md#泛型与接收者) · [扩展属性](05-declarations.md#扩展属性)
 
 ## 4.3 可见性
 

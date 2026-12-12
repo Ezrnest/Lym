@@ -23,7 +23,7 @@ public inductive class StoreReference<D: Type u, scope: Nat, description: D>: Ty
 
 // The nominal address is sealed inside the allocation continuation. The machine
 // supplies the address of the newly stored value in this same computation.
-internal fun <E: Type, D: Type u, Body: D -> Type v, entry: D> allocateNominal(origin: AllocationOrigin<Body(entry)>,contents: Body(entry)):
+internal fun allocateNominal<E: Type, D: Type u, Body: D -> Type v, entry: D>(origin: AllocationOrigin<Body(entry)>,contents: Body(entry)):
     Computation.{v}<Unit,E,StoreReference.{u,v}<D,Nat.Zero,entry>> #transparent =
     Computation.perform.{v}<Unit,E,Ref.{0,v}<Unit,Body(entry)>,StoreReference.{u,v}<D,Nat.Zero,entry>>(
         HeapOp.allocate.{v}<Unit,Body(entry)>(origin,contents),
@@ -34,13 +34,13 @@ public inductive class StoreState<D: Type u, Body: D -> Type v, scope: Nat>(
     world: List<D>, contents: Store<D, Body, world>
 ): Type max(u, v)
 
-public fun <D: Type u, scope: Nat, entry: D> storeIdentity(ref: StoreReference.{u, v}<D, scope, entry>): StoreIdentity<scope> #transparent =
+public fun storeIdentity<D: Type u, scope: Nat, entry: D>(ref: StoreReference.{u, v}<D, scope, entry>): StoreIdentity<scope> #transparent =
     when (ref) { case StoreReference.addressed(identity) => identity }
 
-internal fun <scope: Nat> identityNumber(identity: StoreIdentity<scope>): Nat #transparent =
+internal fun identityNumber<scope: Nat>(identity: StoreIdentity<scope>): Nat #transparent =
     when (identity) { case StoreIdentity.allocated(number) => number }
 
-internal fun <scope: Nat> sameStoreIdentity(left: StoreIdentity<scope>, right: StoreIdentity<scope>): Bool #transparent =
+internal fun sameStoreIdentity<scope: Nat>(left: StoreIdentity<scope>, right: StoreIdentity<scope>): Bool #transparent =
     natEqual(identityNumber(left), identityNumber(right))
 
 internal theorem storeIdentityNumbersDiffer<scope: Nat>(left: StoreIdentity<scope>, right: StoreIdentity<scope>,
@@ -57,7 +57,7 @@ internal theorem reversedStoreIdentityNumbersDiffer<scope: Nat>(left: StoreIdent
 
 // Rebuilding a reference from its identity, as class fields do, preserves the
 // location type by reduction even when the original reference is a parameter.
-internal fun <D: Type u, scope: Nat, entry: D> allocationNumber(ref: StoreReference.{u, v}<D, scope, entry>): Nat #transparent =
+internal fun allocationNumber<D: Type u, scope: Nat, entry: D>(ref: StoreReference.{u, v}<D, scope, entry>): Nat #transparent =
     identityNumber(storeIdentity(ref))
 
 internal theorem storeReferencesWithSameNumber<D: Type u, scope: Nat, entry: D>(
@@ -78,8 +78,8 @@ internal theorem storeReferencesWithSameNumber<D: Type u, scope: Nat, entry: D>(
     }
 }
 
-public fun <D: Type u, scope: Nat, entry: D>
-    storeReferenceLocation(world: List<D>, ref: StoreReference.{u, v}<D, scope, entry>): Type u #transparent =
+public fun storeReferenceLocation<D: Type u, scope: Nat, entry: D>(
+    world: List<D>, ref: StoreReference.{u, v}<D, scope, entry>): Type u #transparent =
     Location<D, world, allocationNumber(ref), entry>
 
 internal inductive class StoreAllocation<D: Type u, Body: D -> Type v, scope: Nat, before: List<D>, entry: D>(
@@ -88,13 +88,13 @@ internal inductive class StoreAllocation<D: Type u, Body: D -> Type v, scope: Na
     location: storeReferenceLocation(List.cons<D>(entry, before), reference)
 ): Type max(u, v)
 
-internal fun <D: Type u, Body: D -> Type v, scope: Nat>
-    allocateStoreEntry(before: List<D>, entry: D, contents: Store<D, Body, before>, value: Body(entry)):
+internal fun allocateStoreEntry<D: Type u, Body: D -> Type v, scope: Nat>(
+    before: List<D>, entry: D, contents: Store<D, Body, before>, value: Body(entry)):
     StoreAllocation<D, Body, scope, before, entry> #transparent = {
     val (at, updated) = storeAllocate(contents, entry, value)
     val ref = StoreReference.addressed.{u, v}<D, scope, entry>(StoreIdentity.allocated<scope>(listSize(before)))
     return StoreAllocation<D, Body, scope, before, entry>(updated, ref, at)
 }
 
-public fun <D: Type u, Body: D -> Type v, scope: Nat> emptyStoreState(): StoreState<D, Body, scope> #transparent =
+public fun emptyStoreState<D: Type u, Body: D -> Type v, scope: Nat>(): StoreState<D, Body, scope> #transparent =
     StoreState<D, Body, scope>(List.nil<D>, Store.empty<D, Body>)

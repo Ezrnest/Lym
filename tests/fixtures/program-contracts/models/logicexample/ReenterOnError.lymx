@@ -13,7 +13,7 @@ import lym.program.computation.HeapOp
 universe h,w
 
 // The throwing branch discards its bind continuation; the handler re-enters the stored callback.
-public fun <S: Type,E: Type,T: Type h,X: Type h,A: Type h> reenterOnError(
+public fun reenterOnError<S: Type,E: Type,T: Type h,X: Type h,A: Type h>(
     op: HeapOp<S,T>,error: E,next: X -> Program<S,E,A>,f: Fn.{0,h,h}<S,E,{ _: E -> A }>): Program<S,E,A> #transparent =
     Program.handle<S,E,A>(Program.bind<S,E,X,A>(Program.perform<S,E,T,X>(op,{ _ -> Program.raise<S,E,X>(error) }),next),
         { caught -> Program.invoke.{h}<S,E,E,{ _: E -> A }>(f,caught) })

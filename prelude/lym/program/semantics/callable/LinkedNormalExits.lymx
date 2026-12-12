@@ -45,11 +45,11 @@ public theorem linkedWorkerCaptureNormal<S: Type,E: Type,A: Type h,table: List<P
 public type LinkedNormalCallPolicy(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
     (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> EntryState.{h}<S,E,table> -> Prop
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> staticLinkedNormalCalls(
+public ghost fun staticLinkedNormalCalls<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     P: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop): LinkedNormalCallPolicy<S,E,table> #transparent =
     { X,B,f,x,_ -> P(X,B,f,x) }
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> stateNormalCalls(
+public ghost fun stateNormalCalls<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     P: LinkedNormalCallPolicy<S,E,table>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X,
     before: EntryState.{h}<S,E,table>): Prop #transparent =
     Or<P(X,B,f,x,before),NormalRunAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
@@ -656,12 +656,12 @@ public theorem linkedCallNormalExact<S: Type,E: Type,table: List<PublishedCode.{
     when (call) { case ExactNormalCall.at(arg) => @exact(law(arg)) }
 }
 
-public ghost fun <S: Type> eitherNormalCalls(
+public ghost fun eitherNormalCalls<S: Type>(
     left: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
     right: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent = Or<left(X,B,f,x),right(X,B,f,x)>
 
-public ghost fun <S: Type> noNormalCalls(X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent = False
+public ghost fun noNormalCalls<S: Type>(X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent = False
 
 public theorem linkedCallNormalEither<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,issued: LinkedRegistry<S,E,table>,
     left: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
@@ -680,7 +680,7 @@ public theorem linkedCallNormalNone<S: Type,E: Type,table: List<PublishedCode.{h
     @intro(X) @intro(B) @intro(f) @intro(x) @intro(impossible) when (impossible) {}
 }
 
-public ghost fun <S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> groupNormalCalls(
+public ghost fun groupNormalCalls<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     first: Nat,admits: MemberAdmissions<S,E,Env,group.members>,
     external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent =
@@ -699,7 +699,7 @@ public type LinkedMemberAdmissions(S: Type,E: Type,table: List<PublishedCode.{h}
     members: List<RecursiveMember.{h}<S,E,Env>>) =
     EntryState.{h}<S,E,table> -> MemberAdmissions<S,E,Env,members>
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>> groupNormalCallsAt(
+public ghost fun groupNormalCallsAt<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     first: Nat,admits: LinkedMemberAdmissions<S,E,table,Env,group.members>,
     external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X,before: EntryState.{h}<S,E,table>): Prop #transparent =
@@ -720,7 +720,7 @@ public type GroupWorkerNormalCase(S: Type,E: Type,A: Type h,table: List<Publishe
     Or<LinkedWorkerNormalExits<S,E,A,table,issued,p>,normalExitConditionWithCalls<S,E,A>(allowed,p)>
 
 // The roster follows the same ordered member list as the registration witness.
-public ghost fun <S: Type,E: Type,Env: Type h> groupNormalRoster(
+public ghost fun groupNormalRoster<S: Type,E: Type,Env: Type h>(
     members: List<RecursiveMember.{h}<S,E,Env>>,capture: Env,
     evidence: (A: Type h) -> Computation<S,E,A> -> Prop): MemberAdmissions<S,E,Env,members> -> Prop #transparent =
     when (members) {
@@ -731,7 +731,7 @@ public ghost fun <S: Type,E: Type,Env: Type h> groupNormalRoster(
                     { i: Nat,at: listInBounds(rest,i),x: listGet(rest,i,at).A -> admits(Nat.Succ(i),at,x) })> }
     }
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h> groupNormalCases(
+public ghost fun groupNormalCases<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h>(
     members: List<RecursiveMember.{h}<S,E,Env>>,capture: Env,issued: LinkedRegistry<S,E,table>,
     allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop): MemberAdmissions<S,E,Env,members> -> Prop #transparent =
     groupNormalRoster<S,E,Env>(members,capture,
@@ -1421,8 +1421,8 @@ public theorem linkedWorkerInvokeBindNormal<S: Type,E: Type,R: Type h,table: Lis
         linkedWorkerInvokeNormal<S,E,table,base,X,B>(f,worker,arg,select,child),tail))
 }
 
-public ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>
-    factorySelectionExit(worker: (x: A) -> Computation<S,E,B(x)>,outcome: Exit.{h}<E,Fn<S,A,B>>,
+public ghost fun factorySelectionExit<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
+    worker: (x: A) -> Computation<S,E,B(x)>,outcome: Exit.{h}<E,Fn<S,A,B>>,
     after: EntryState.{h}<S,E,table>): Prop #transparent = when (outcome) {
     case Exit.ok(f) => SelectedWorkerFrom<S,E,table,A,B,f,worker,after.table>
     case Exit.failed(_) => False
@@ -1750,8 +1750,8 @@ public theorem linkedNativeClosureFactoryBindConditionObservingAt<S: Type,E: Typ
 }
 
 // The evidence for a returned function belongs to its actual handle and the registry reached by the factory.
-public ghost fun <S: Type,E: Type,F: Type,Arg: Type a,Ret: Arg -> Type b,
-    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>> returnedClosureNormal(
+public ghost fun returnedClosureNormal<S: Type,E: Type,F: Type,Arg: Type a,Ret: Arg -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>>(
     outcome: Exit.{max(max(a,b),h)}<E,ClosureHandle.{a,b}<Arg,Ret,F>>,after: EntryState.{max(max(a,b),h)}<S,E,table>): Prop #transparent =
     valueExit.{max(max(a,b),h)}({ f: ClosureHandle.{a,b}<Arg,Ret,F> -> LinkedClosureNormalReceipt.{h,a,b}<S,E,F,Arg,Ret,table,after.table,f> },
         { _: E -> False },outcome)
@@ -1918,14 +1918,14 @@ public theorem linkedWorkerBindFactoryAccess<S: Type,E: Type,R: Type h,table: Li
     })
 }
 
-public ghost fun <S: Type,E: Type,C: Type h,sig: C -> Signature.{h}>
-    boundWorkerCode(owner: String,ordinal: Nat,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>):
+public ghost fun boundWorkerCode<S: Type,E: Type,C: Type h,sig: C -> Signature.{h}>(
+    owner: String,ordinal: Nat,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>):
     PublishedCode.{h}<S,E> #transparent =
     PublishedCode<S,E>(owner,ordinal,CodeSpec.{h}(C,sig),worker)
 
-public ghost fun <S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
-    table: List<PublishedCode.{h}<S,E>>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>
-    boundWorkerFactory(slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),
+public ghost fun boundWorkerFactory<S: Type,E: Type,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
+    table: List<PublishedCode.{h}<S,E>>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
+    slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),
         boundWorkerCode<S,E,C,sig>(owner,ordinal,worker),slot>): BoundFactory<S,E,C,sig,owner,ordinal> #transparent =
     makeBoundFactory<S,E,C,sig,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),
         boundWorkerCode<S,E,C,sig>(owner,ordinal,worker)>(slot,binding,eqRefl(CodeSpec.{h}(C,sig)))

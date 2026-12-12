@@ -7,7 +7,7 @@ import lym.core.Nat.Succ
 
 universe u, v
 
-public fun <P: Nat -> Sort u> natStrongRec(
+public fun natStrongRec<P: Nat -> Sort u>(
     step: (current: Nat) -> ((smaller: Nat) -> natLe(Succ(smaller), current) -> P(smaller)) -> P(current),
     current: Nat): P(current) #transparent =
     wellFoundedRec<Nat, Lt, P>(current, natAccessibility(current), step)

@@ -172,8 +172,8 @@ private theorem restoreCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
     }
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine.{h,w}<S,K,spec,E,St>,
-    A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h> cleanupCompletionPost(
+public ghost fun cleanupCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine.{h,w}<S,K,spec,E,St>,
+    A: Type h,C: Exit.{h}<E,A> -> Type h,R: Type h>(
     cleanup: (pending: Exit.{h}<E,A>) -> Program.{h}<S,E,C(pending)>,
     resume: (pending: Exit.{h}<E,A>) -> C(pending) -> Program.{h}<S,E,R>,
     post: Exit.{h}<E,R> -> St -> Prop,pending: Exit.{h}<E,A>,middle: St): Prop #transparent =
@@ -257,12 +257,12 @@ public theorem continueAfterCleanupExitPost<S: Type,K: Type,spec: K -> CodeSpec.
 }
 
 // For each actual pending exit, start the cleanup from the heap reached by the protected run.
-public ghost fun <S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h> cleanupIndexedWorkerPost(
+public ghost fun cleanupIndexedWorkerPost<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h>(
     cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,
     post: Exit<E,R> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     { pending: Exit<E,A>,b: Heap.{h}<S> -> WorkerFromHeap<S,E,C(pending),cleanup(pending),b,bindWorkerPost(resume(pending),post)> }
 
-public ghost fun <S: Type,E: Type,A: Type h,C: Type h,R: Type h> cleanupWithWorkerPost(
+public ghost fun cleanupWithWorkerPost<S: Type,E: Type,A: Type h,C: Type h,R: Type h>(
     cleanup: Exit<E,A> -> Program<S,E,C>,resume: Exit<E,A> -> C -> Program<S,E,R>,
     post: Exit<E,R> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     cleanupIndexedWorkerPost<S,E,A,{ _: Exit<E,A> -> C },R>(cleanup,resume,post)

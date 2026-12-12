@@ -15,7 +15,7 @@ import lym.program.heap.Store
 public fun cells(count: Nat, spare: Nat, f: Callback): Cells #transparent =
     [Slot.number(count),Slot.number(spare),Slot.function(f)]
 
-private ghost fun <world: List<Type>,T: Type> addTag(tags: Tags<world>, tag: SlotRep<T>):
+private ghost fun addTag<world: List<Type>,T: Type>(tags: Tags<world>, tag: SlotRep<T>):
     Tags<List.cons<Type>(T,world)> #transparent =
     Store.extend<Type,{ A: Type -> SlotRep<A> },world>(T,tags,tag)
 

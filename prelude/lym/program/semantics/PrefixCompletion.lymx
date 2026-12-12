@@ -12,20 +12,20 @@ universe h,w,c
 
 // Read a machine configuration as an ordinary program in its current heap.
 // Plugging a frame adds precisely the source control construct that installed it.
-private fun <S: Type,E: Type,A: Type h,X: Type h> plug(stack: Stack<S,E,A,X>):
+private fun plug<S: Type,E: Type,A: Type h,X: Type h>(stack: Stack<S,E,A,X>):
     Program<S,E,X> -> Program<S,E,A> #transparent = when (stack) {
         case Stack.empty => { p -> p }
         case Stack.bind(T,Y,next,rest) => { p -> plug(rest)(Program.bind<S,E,T,Y>(p,next)) }
         case Stack.handle(Y,handler,rest) => { p -> plug(rest)(Program.handle<S,E,Y>(p,handler)) }
     }
 
-private fun <S: Type,E: Type,X: Type h> terminalProgram(outcome: Exit<E,X>): Program<S,E,X> #transparent =
+private fun terminalProgram<S: Type,E: Type,X: Type h>(outcome: Exit<E,X>): Program<S,E,X> #transparent =
     when (outcome) {
         case Exit.ok(value) => Program.done<S,E,X>(value)
         case Exit.failed(error) => Program.raise<S,E,X>(error)
     }
 
-private fun <S: Type,E: Type,St: Type w,A: Type h> activeProgram(c: Cursor<S,E,St,A>): Program<S,E,A> #transparent =
+private fun activeProgram<S: Type,E: Type,St: Type w,A: Type h>(c: Cursor<S,E,St,A>): Program<S,E,A> #transparent =
     when (c) {
         case Cursor.active(X,p,k,s) => plug(k)(p)
         case Cursor.yielded(X,exit,k,s) => plug(k)(terminalProgram<S,E,X>(exit))
@@ -37,8 +37,8 @@ private type Rewind(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m
 
 // Invert only the two source constructs used as stack frames. Matching the indexed
 // program first keeps its true input type in the motive; no equality of erased layouts is used.
-private fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>
-    controlRewind(m: Machine<S,K,spec,E,St>,p: Program<S,E,T>,middle: St): Exit<E,T> -> St -> Prop #transparent =
+private fun controlRewind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>(
+    m: Machine<S,K,spec,E,St>,p: Program<S,E,T>,middle: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
         case Program.bind(X,Y,first,next) => { exit: Exit<E,Y>, end: St ->
             (replacement: Program<S,E,X>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,X,replacement,initial,first,middle> ->

@@ -97,7 +97,7 @@ public inductive class ClassViewAt<S: Type,To: Type h,b: Heap.{h}<S>,source: Obj
         HeapStep<S,Option<To>,HeapOp.view<S,To>(source,ref,name,target),other,reply,other>
 ): Type (h + 1)
 
-public ghost fun <S: Type,To: Type h> classViewAtFromDescription(heap: Heap.{h}<S>,actual: ObjectDescription.{h,h},
+public ghost fun classViewAtFromDescription<S: Type,To: Type h>(heap: Heap.{h}<S>,actual: ObjectDescription.{h,h},
     source: ObjectDescription.{h,h},r: Ref<S,ObjectValue<source>>,name: String,target: String,reply: Option<To>,
     named: RegisteredDescription<S,heap,r.id,actual>,
     declared: nearestClassView(source) == Option.some<ObjectClassView.{h}>(sourceClassView(source,name)),
@@ -118,18 +118,18 @@ public theorem classViewStep<S: Type,To: Type h,b: Heap.{h}<S>,source: ObjectDes
 }
 
 // A field required only after a successful cast imposes no position on a miss.
-public ghost fun <A: Type v> selectedPosition(required: A -> Type (h + 1),answer: Option<A>): Type (h + 1) #transparent =
+public ghost fun selectedPosition<A: Type v>(required: A -> Type (h + 1),answer: Option<A>): Type (h + 1) #transparent =
     when (answer) { case Option.none => Unit; case Option.some(x) => required(x) }
 
 public inductive class OptionalPosition<A: Type v,required: A -> Type (h + 1),answer: Option<A>>(
     evidence: selectedPosition<A>(required,answer)
 ): Type (h + 1)
 
-public ghost fun <A: Type v,required: A -> Type (h + 1),answer: Option<A>> selectedPositionAt(
+public ghost fun selectedPositionAt<A: Type v,required: A -> Type (h + 1),answer: Option<A>>(
     held: OptionalPosition<A,required,answer>,x: A,chosen: answer == Option.some<A>(x)): required(x) #transparent =
     transport({ candidate: Option<A> -> selectedPosition(required,candidate) },answer,Option.some<A>(x),chosen,held.evidence)
 
-public ghost fun <A: Type v,old: A -> Type (h + 1),fresh: A -> Type (h + 1)> mapSelectedPosition(
+public ghost fun mapSelectedPosition<A: Type v,old: A -> Type (h + 1),fresh: A -> Type (h + 1)>(
     answer: Option<A>,move: (x: A) -> old(x) -> fresh(x)): OptionalPosition<A,old,answer> -> OptionalPosition<A,fresh,answer> #transparent =
     when (answer) {
         case Option.none => { _ -> OptionalPosition<A,fresh,Option.none<A>>(Unit.unit) }

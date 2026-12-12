@@ -10,7 +10,7 @@ import lym.core.Nat.Succ
 
 universe u, v, w
 
-public fun <A: Type u> itemLimitSpec(spec: TraversalSpec.{u, v}<A>, limit: Nat): TraversalSpec.{u, v}<A> =
+public fun itemLimitSpec<A: Type u>(spec: TraversalSpec.{u, v}<A>, limit: Nat): TraversalSpec.{u, v}<A> =
     TraversalSpec(Pair.{1, v + 1}<Nat, spec.state>, Pair(limit, spec.initial),
         { before, item, after -> And<before.first == Succ(after.first), spec.yielded(before.second, item, after.second)> },
         { at -> Or<at.first == Zero, spec.completed(at.second)> })
@@ -19,18 +19,18 @@ private inductive class LimitedCursor<A: Type u, spec: TraversalSpec.{u, v}<A>, 
     remaining: Nat, cursor: it.cursor
 ): Type w
 
-private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> budgetModel(
+private fun budgetModel<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>>(
     current: LimitedCursor<A, spec, it>
 ): Pair.{1, v + 1}<Nat, spec.state> = Pair(current.remaining, it.model(current.cursor))
 
-private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> budgetRank(current: LimitedCursor<A, spec, it>): Nat =
+private fun budgetRank<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>>(current: LimitedCursor<A, spec, it>): Nat =
     current.remaining
 
-private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>> budgetDecreases(
+private fun budgetDecreases<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>>(
     next: LimitedCursor<A, spec, it>, current: LimitedCursor<A, spec, it>
 ): Prop = Lt(next.remaining, current.remaining)
 
-private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat> budgetStep(
+private fun budgetStep<A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat>(
     remaining: Nat, current: it.cursor
 ): SpecifiedPull.{u, v, w}<A, itemLimitSpec<A>(spec, limit), LimitedCursor<A, spec, it>, budgetModel<A, spec, it>,
     budgetDecreases<A, spec, it>, LimitedCursor<A, spec, it>(remaining, current)> = when (remaining) {
@@ -49,7 +49,7 @@ private fun <A: Type u, spec: TraversalSpec.{u, v}<A>, it: SpecifiedIterator.{u,
     }
 }
 
-private fun <A: Type u, spec: TraversalSpec.{u, v}<A>> limitedIterator(it: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat):
+private fun limitedIterator<A: Type u, spec: TraversalSpec.{u, v}<A>>(it: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat):
     SpecifiedIterator.{u, v, w}<A, itemLimitSpec<A>(spec, limit)> =
     SpecifiedIterator.{u, v, w}<A, itemLimitSpec<A>(spec, limit)>(LimitedCursor<A, spec, it>,
         LimitedCursor<A, spec, it>(limit, it.initial), budgetModel<A, spec, it>,
@@ -60,7 +60,7 @@ private fun <A: Type u, spec: TraversalSpec.{u, v}<A>> limitedIterator(it: Speci
             when (current) { case LimitedCursor(remaining, cursor) => budgetStep<A, spec, it, limit>(remaining, cursor) }
         })
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedIterator.{u, v, w}<A, spec>.take(limit: Nat):
+public fun take<A: Type u, spec: TraversalSpec.{u, v}<A>>(this: SpecifiedIterator.{u, v, w}<A, spec>, limit: Nat):
     SpecifiedTraversal.{u, v, w}<A, itemLimitSpec<A>(spec, limit)> = {
     val it = limitedIterator(this, limit)
     SpecifiedTraversal.{u, v, w}<A, itemLimitSpec<A>(spec, limit)>(it,

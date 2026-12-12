@@ -13,7 +13,7 @@ universe h,u
 
 // Observe a constructor through its actual heap operation. Bind and handler frames
 // carry their continuations, so the resulting Node is the value returned by the worker.
-private ghost fun <S: Type,E: Type,A: Type h,R: Type u> inspect(p: Computation<S,E,A>,
+private ghost fun inspect<S: Type,E: Type,A: Type h,R: Type u>(p: Computation<S,E,A>,
     done: A -> R,failed: E -> R,request: (T: Type h) -> HeapOp<S,T> -> (T -> R) -> R,other: R): R #transparent =
     Computation.rec.{h,max(h + 1,u + 1)}(S,E,{ T: Type h,_: Computation<S,E,T> -> (T -> R) -> (E -> R) -> R },
         { T,v -> { normal,bad -> normal(v) } },
@@ -32,23 +32,23 @@ private inductive class Parsed<S: Type,A: Type h>: Type (h + 1) {
     case found(body: AllocationBody<S,A>): Parsed<S,A>
 }
 
-private ghost fun <S: Type,A: Type h> pureResult(r: Parsed<S,A>): Option<A> #transparent = when (r) {
+private ghost fun pureResult<S: Type,A: Type h>(r: Parsed<S,A>): Option<A> #transparent = when (r) {
     case Parsed.pure(v) => Option.some<A>(v)
     case _ => Option.none<A>
 }
 
-private ghost fun <S: Type,A: Type h,T: Type h> allocation(origin: AllocationOrigin<T>):
+private ghost fun allocation<S: Type,A: Type h,T: Type h>(origin: AllocationOrigin<T>):
     T -> (Ref<S,T> -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (origin) {
     case AllocationOrigin.plain(X) => { v,k -> Parsed.absent<S,A> }
     case AllocationOrigin.nominal(d) => { v,k -> Parsed.found<S,A>(AllocationBody<S,A>(d,v,{ r -> pureResult(k(r)) })) }
 }
 
-private ghost fun <S: Type,A: Type h,T: Type h> inspectOp(op: HeapOp<S,T>): (T -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (op) {
+private ghost fun inspectOp<S: Type,A: Type h,T: Type h>(op: HeapOp<S,T>): (T -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (op) {
     case HeapOp.allocate(X,origin,v) => { k -> allocation<S,A,X>(origin)(v,k) }
     case _ => { k -> Parsed.absent<S,A> }
 }
 
-public ghost fun <S: Type,E: Type,A: Type h> nominalConstruction(p: Computation<S,E,A>): Option<AllocationBody<S,A>> #transparent = {
+public ghost fun nominalConstruction<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>): Option<AllocationBody<S,A>> #transparent = {
     val tree = inspect<S,E,A,Parsed<S,A>>(p,{ v -> Parsed.pure<S,A>(v) },{ _ -> Parsed.absent<S,A> },
         { T,op,k -> inspectOp<S,A,T>(op)(k) },Parsed.absent<S,A>)
     when (tree) {
@@ -57,7 +57,7 @@ public ghost fun <S: Type,E: Type,A: Type h> nominalConstruction(p: Computation<
     }
 }
 
-public ghost fun <A: Type u> fromSome(v: Option<A>): hasSelection(v) -> A #transparent = when (v) {
+public ghost fun fromSome<A: Type u>(v: Option<A>): hasSelection(v) -> A #transparent = when (v) {
     case Option.none => { missing: False -> falseElim<A>(missing) }
     case Option.some(found) => { _: True -> found }
 }

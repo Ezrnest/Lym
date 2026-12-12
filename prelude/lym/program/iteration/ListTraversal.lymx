@@ -11,13 +11,13 @@ universe u
 
 private type ListPosition(A: Type u) = Pair.{1, u + 1}<Nat, List<A>>
 
-private fun <A: Type u, B: Type u> listPull(index: Nat, remaining: List<A>, project: Nat -> A -> B):
+private fun listPull<A: Type u, B: Type u>(index: Nat, remaining: List<A>, project: Nat -> A -> B):
     PullResult.{u, u}<B, ListPosition(A)> #transparent = when (remaining) {
     case List.nil => PullResult.end.{u, u}<B, ListPosition(A)>
     case List.cons(head, tail) => PullResult.item.{u, u}<B, ListPosition(A)>(project(index, head), Pair.{1, u + 1}<Nat, List<A>>(Succ(index), tail))
 }
 
-private fun <A: Type u, B: Type u> listPullIterator(xs: List<A>, project: Nat -> A -> B):
+private fun listPullIterator<A: Type u, B: Type u>(xs: List<A>, project: Nat -> A -> B):
     Iterator.{u, u}<B, ListPosition(A)> #transparent =
     Iterator.{u, u}<B, ListPosition(A)>(Pair.{1, u + 1}<Nat, List<A>>(Zero, xs),
         { current: ListPosition(A) -> listPull(current.first, current.second, project) })
@@ -94,7 +94,7 @@ private theorem listReportAtCursor<A: Type u, B: Type u, spec: TraversalSpec.{u,
     }
 }
 
-private fun <A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>> listTraversalBy(
+private fun listTraversalBy<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>>(
     xs: List<A>, project: Nat -> A -> B, model: Nat -> spec.state, initial: model(Zero) == spec.initial,
     yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
         spec.yielded(model(position), project(position, item), model(Succ(position))),
@@ -110,16 +110,16 @@ private fun <A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>> listTraversalB
     TraversalWithLaws.{u, 0, u}<B, spec, ListPosition(A)>(it, laws, finite)
 }
 
-public fun <A: Type u> List<A>.traversal():
+public fun traversal<A: Type u>(this: List<A>):
     TraversalWithLaws.{u, 0, u}<A, listTraversalSpec(this), Pair.{1, u + 1}<Nat, List<A>>> =
     listTraversalBy<A, A, listTraversalSpec(this)>(this, { index, item -> item }, { index -> index }, eqRefl(Zero),
         { index, item, at -> And(eqRefl(Succ(index)), at) }, { index, finished -> finished })
 
-public fun <A: Type u> List<A>.withIndex():
+public fun withIndex<A: Type u>(this: List<A>):
     TraversalWithLaws.{u, 0, u}<Pair.{1, u + 1}<Size, A>, indexedListTraversalSpec(this), Pair.{1, u + 1}<Nat, List<A>>> =
     listTraversalBy<A, Pair.{1, u + 1}<Size, A>, indexedListTraversalSpec(this)>(this,
         { index, item -> Pair.{1, u + 1}<Size, A>(Size(index), item) }, { index -> index }, eqRefl(Zero),
         { index, item, at -> And(eqRefl(index), And(eqRefl(Succ(index)), at)) }, { index, finished -> finished })
 
-public fun String.traversal(): TraversalWithLaws<Char, listTraversalSpec(this.units), Pair<Nat, List<Char>>> =
+public fun traversal(this: String): TraversalWithLaws<Char, listTraversalSpec(this.units), Pair<Nat, List<Char>>> =
     this.units.traversal()

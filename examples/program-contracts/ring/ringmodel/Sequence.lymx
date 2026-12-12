@@ -9,23 +9,23 @@ import lym.logic.Not
 public inductive class Row<K: Type>(id: K, data: Nat)
 public type Links(K: Type) = K -> K -> K -> Nat -> Prop
 
-public ghost fun <K: Type> first(default: K, rows: List<Row<K>>): K #transparent = when (rows) {
+public ghost fun first<K: Type>(default: K, rows: List<Row<K>>): K #transparent = when (rows) {
     case List.nil => default
     case List.cons(h,_) => h.id
 }
-public ghost fun <K: Type> last(default: K, rows: List<Row<K>>): K #transparent = when (rows) {
+public ghost fun last<K: Type>(default: K, rows: List<Row<K>>): K #transparent = when (rows) {
     case List.nil => default
     case List.cons(h,t) => last(h.id,t)
 }
-public ghost fun <K: Type> absent(id: K, rows: List<Row<K>>): Prop #transparent = when (rows) {
+public ghost fun absent<K: Type>(id: K, rows: List<Row<K>>): Prop #transparent = when (rows) {
     case List.nil => True
     case List.cons(h,t) => And<Not<id == h.id>,absent(id,t)>
 }
-public ghost fun <K: Type> distinct(rows: List<Row<K>>): Prop #transparent = when (rows) {
+public ghost fun distinct<K: Type>(rows: List<Row<K>>): Prop #transparent = when (rows) {
     case List.nil => True
     case List.cons(h,t) => And<absent(h.id,t),distinct(t)>
 }
-public ghost fun <K: Type> path(at: Links(K), previous: K, end: K, rows: List<Row<K>>): Prop #transparent = when (rows) {
+public ghost fun path<K: Type>(at: Links(K), previous: K, end: K, rows: List<Row<K>>): Prop #transparent = when (rows) {
     case List.nil => True
     case List.cons(h,t) => And<at(h.id,previous,first(end,t),h.data),path(at,h.id,end,t)>
 }

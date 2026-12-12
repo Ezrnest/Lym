@@ -38,22 +38,22 @@ public inductive class Heap<S: Type>(world: RefWorld.{0,u}<S>,
     origins: AllocationOrigins(world.entries),
     cells: Store<Type u, { T: Type u -> T }, world.entries>): Type (u + 1)
 
-public ghost fun <S: Type, A: Type u> allocateCellWithOrigin(h: Heap.{u}<S>, origin: AllocationOrigin<A>, value: A): Heap.{u}<S> #transparent =
+public ghost fun allocateCellWithOrigin<S: Type, A: Type u>(h: Heap.{u}<S>, origin: AllocationOrigin<A>, value: A): Heap.{u}<S> #transparent =
     Heap.{u}<S>(addedWorld<S,A>(h.world),
         Store.extend<Type u,{ T: Type u -> AllocationOrigin<T> },h.world.entries>(A,h.origins,origin),
         Store.extend<Type u,{ T: Type u -> T },h.world.entries>(A,h.cells,value))
 
-public ghost fun <S: Type, A: Type u> allocateCell(h: Heap.{u}<S>, value: A): Heap.{u}<S> #transparent =
+public ghost fun allocateCell<S: Type, A: Type u>(h: Heap.{u}<S>, value: A): Heap.{u}<S> #transparent =
     allocateCellWithOrigin(h,AllocationOrigin.plain<A>,value)
 
-public ghost fun <S: Type, A: Type u, h: Heap.{u}<S>, r: Ref<S,A>> putCell(at: RefAt<S,A,h.world,r>, value: A):
+public ghost fun putCell<S: Type, A: Type u, h: Heap.{u}<S>, r: Ref<S,A>>(at: RefAt<S,A,h.world,r>, value: A):
     Heap.{u}<S> #transparent = Heap.{u}<S>(h.world, h.origins, writeRef(at,h.cells,value))
 
-public ghost fun <S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>> readPart(
+public ghost fun readPart<S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>>(
     path: Projection<W,P>,at: RefAt<S,W,b.world,r>): P #transparent =
     projectionLens(path).read(readRef(at,b.cells))
 
-public ghost fun <S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>> putPart(
+public ghost fun putPart<S: Type,W: Type u,P: Type u,b: Heap.{u}<S>,r: Ref<S,W>>(
     path: Projection<W,P>,at: RefAt<S,W,b.world,r>,value: P): Heap.{u}<S> #transparent =
     putCell<S,W,b,r>(at,projectionLens(path).write(readRef(at,b.cells),value))
 
@@ -70,16 +70,16 @@ public inductive class NominalFieldAt<S: Type,b: Heap.{u}<S>,receiver: Nat,view:
 public type NominalFieldPresent(S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey) =
     Exists<NominalFieldAt<S,b,receiver,view,key>,{ _: NominalFieldAt<S,b,receiver,view,key> -> True }>
 
-public ghost fun <S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>
-    readNominalField(at: NominalFieldAt<S,b,receiver,view,key>): objectBody(view) #transparent =
+public ghost fun readNominalField<S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,receiver,view,key>): objectBody(view) #transparent =
     registeredObjectFieldLens(at.field).read(readRef(at.position,b.cells).body)
 
-public ghost fun <S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>
-    replaceNominalField(at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)): ObjectValue<at.actual> #transparent =
+public ghost fun replaceNominalField<S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)): ObjectValue<at.actual> #transparent =
     ObjectValue<at.actual>(registeredObjectFieldLens(at.field).write(readRef(at.position,b.cells).body,value))
 
-public ghost fun <S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>
-    putNominalField(at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)): Heap.{u}<S> #transparent =
+public ghost fun putNominalField<S: Type,b: Heap.{u}<S>,receiver: Nat,view: ObjectDescription.{u,u},key: ObjectFieldKey>(
+    at: NominalFieldAt<S,b,receiver,view,key>,value: objectBody(view)): Heap.{u}<S> #transparent =
     putCell<S,ObjectValue<at.actual>,b,Ref<S,ObjectValue<at.actual>>(receiver)>(at.position,replaceNominalField(at,value))
 
 public inductive class VirtualSlotAt<S: Type,Handle: Type u,b: Heap.{u}<S>,receiver: Nat,key: String>(
@@ -146,7 +146,7 @@ public theorem heapRegistryEffect<S: Type,K: Type,spec: K -> CodeSpec.{u},X: Typ
 
 // A reply to a projected request locates the actual receiver in the input world.
 // Without a reply the pending request remains observable.
-public ghost fun <S: Type,T: Type u> requestLocation(op: HeapOp<S,T>,b: Heap.{u}<S>): Prop #transparent = when (op) {
+public ghost fun requestLocation<S: Type,T: Type u>(op: HeapOp<S,T>,b: Heap.{u}<S>): Prop #transparent = when (op) {
     case HeapOp.inspect(W,P,r,path) => validRef(b.world,r)
     case HeapOp.update(W,P,r,path,v) => validRef(b.world,r)
     case HeapOp.readField(P,receiver,key) => NominalFieldPresent(S,b,receiver,nominalFieldView<P>(key),key)
@@ -167,7 +167,7 @@ internal theorem heapRequestLocation<S: Type,T: Type u,op: HeapOp<S,T>,b: Heap.{
     }
 }
 
-public ghost fun <S: Type, K: Type, spec: K -> CodeSpec.{u}, E: Type> heapMachine(
+public ghost fun heapMachine<S: Type, K: Type, spec: K -> CodeSpec.{u}, E: Type>(
     table: Registry<S,K,spec>, code: Bodies<K,spec,{ A: Type u -> Program<S,E,A> }>):
     Machine<S,K,spec,E,Heap.{u}<S>> #transparent = Machine<S,K,spec,E,Heap.{u}<S>>(
         { _ -> table }, code, { X, op, before, reply, after -> HeapStep<S,X,op,before,reply,after> },

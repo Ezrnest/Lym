@@ -22,13 +22,13 @@ public inductive class Cursor<S: Type, E: Type, St: Type w, A: Type h>: Type max
     case yielded<X: Type h>(outcome: Exit<E,X>, stack: Stack<S,E,A,X>, state: St): Cursor<S,E,St,A>
 }
 
-public fun <S: Type, E: Type, St: Type w, A: Type h> start(p: Program<S,E,A>, state: St): Cursor<S,E,St,A> #transparent =
+public fun start<S: Type, E: Type, St: Type w, A: Type h>(p: Program<S,E,A>, state: St): Cursor<S,E,St,A> #transparent =
     Cursor.active<S,E,St,A,A>(p,Stack.empty<S,E,A>,state)
 
-public fun <S: Type, E: Type, St: Type w, A: Type h> finalCursor(outcome: Exit<E,A>, state: St): Cursor<S,E,St,A> #transparent =
+public fun finalCursor<S: Type, E: Type, St: Type w, A: Type h>(outcome: Exit<E,A>, state: St): Cursor<S,E,St,A> #transparent =
     Cursor.yielded<S,E,St,A,A>(outcome,Stack.empty<S,E,A>,state)
 
-public fun <S: Type, E: Type, St: Type w, A: Type h> cursorState(c: Cursor<S,E,St,A>): St #transparent =
+public fun cursorState<S: Type, E: Type, St: Type w, A: Type h>(c: Cursor<S,E,St,A>): St #transparent =
     when (c) {
         case Cursor.active(_, _, _, state) => state
         case Cursor.yielded(_, _, _, state) => state

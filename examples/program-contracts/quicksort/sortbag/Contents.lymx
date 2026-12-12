@@ -79,10 +79,10 @@ private theorem oneChangedWeight(length: Nat): (f: Weights(length)) -> (g: Weigh
     }
 }
 
-private ghost fun <n: Size> indexWeights(f: Index<n> -> Nat): Weights(n.toNat) #transparent =
+private ghost fun indexWeights<n: Size>(f: Index<n> -> Nat): Weights(n.toNat) #transparent =
     { k: Nat -> { valid: Lt<k,n.toNat> -> f(Index<n>(Size(k),valid)) } }
 
-private ghost fun <n: Size> total(f: Index<n> -> Nat): Nat #transparent = sumWeights(n.toNat)(indexWeights<n>(f))
+private ghost fun total<n: Size>(f: Index<n> -> Nat): Nat #transparent = sumWeights(n.toNat)(indexWeights<n>(f))
 
 private theorem atOneIndex<n: Size>(i: Index<n>,f: Index<n> -> Nat,g: Index<n> -> Nat):
     ((k: Index<n>) -> Not<i.value.toNat == k.value.toNat> -> f(k) == g(k)) ->
@@ -106,11 +106,11 @@ private ghost fun hits(wanted: Nat,value: Nat): Nat #transparent = gate(natEqual
 private ghost fun contribution(lo: Nat,hi: Nat,wanted: Nat,k: Nat,value: Nat): Nat #transparent =
     gate(natLeBool(lo,k),gate(natLeBool(Succ(k),hi),hits(wanted,value)))
 
-private ghost fun <n: Size> scores(xs: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat): Index<n> -> Nat #transparent =
+private ghost fun scores<n: Size>(xs: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat): Index<n> -> Nat #transparent =
     { k: Index<n> -> contribution(lo,hi,wanted,k.value.toNat,xs.getIndexed(k)) }
 
 // The number of occurrences of one value in the half-open interval, including repeated values.
-public ghost fun <n: Size> multiplicity(xs: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat): Nat #transparent =
+public ghost fun multiplicity<n: Size>(xs: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat): Nat #transparent =
     total<n>(scores(xs,lo,hi,wanted))
 
 private theorem inside(lo: Nat,hi: Nat,k: Nat,wanted: Nat,v: Nat,low: natLe(lo,k),high: Lt<k,hi>):
@@ -169,7 +169,7 @@ private theorem writeBalance<n: Size>(xs: Array<Nat,n>,i: Index<n>,v: Nat,lo: Na
     })
 }
 
-public ghost fun <n: Size> exchanged(xs: Array<Nat,n>,i: Index<n>,j: Index<n>): Array<Nat,n> #transparent =
+public ghost fun exchanged<n: Size>(xs: Array<Nat,n>,i: Index<n>,j: Index<n>): Array<Nat,n> #transparent =
     xs.updatedIndexed(i,xs.getIndexed(j)).updatedIndexed(j,xs.getIndexed(i))
 
 private theorem firstWriteKeepsRight<n: Size>(xs: Array<Nat,n>,i: Index<n>,j: Index<n>):

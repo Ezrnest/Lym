@@ -66,11 +66,11 @@ public theorem refineRaisedField<E: Type,A: Type h,program: Computation.{h}<Unit
     })
 }
 
-public fun <E: Type,A: Type h,P: Type h> checkedHandlerAction(program: Computation.{h}<Unit,E,A>,
+public fun checkedHandlerAction<E: Type,A: Type h,P: Type h>(program: Computation.{h}<Unit,E,A>,
     ghost receiver: Nat,ghost key: ObjectFieldKey,ghost assertion: E -> P -> Prop,
     ghost checked: WorkerRaisedField<E,A,program,P,receiver,key,assertion>): Computation.{h}<Unit,E,A> #transparent = program
 
-public ghost fun <E: Type,A: Type h,B: Type h,P: Type h> raisedFieldCall(
+public ghost fun raisedFieldCall<E: Type,A: Type h,B: Type h,P: Type h>(
     ghost action: Computation.{h}<Unit,E,A>,receiver: Nat,key: ObjectFieldKey,ghost premise: E -> P -> Prop,
     ghost admissible: WorkerRaisedField<E,A,action,P,receiver,key,premise>,
     run: E -> P -> Computation.{h}<Unit,E,B>,ghost call: (e: E) -> (p: P) -> premise(e,p) -> Computation.{h}<Unit,E,B>,
@@ -105,7 +105,7 @@ public theorem raisedCallSelected<E: Type,A: Type h,B: Type h,P: Type h,action: 
 // At a static call whose premise identifies two pairs of arguments, pass the
 // observed arguments themselves. The two transports check the dependent call
 // at its original arguments; proofs of the same proposition are irrelevant.
-public ghost fun <L: Sort a,R: Sort b,T: Sort c> diagonalCall(x: L,z: R,
+public ghost fun diagonalCall<L: Sort a,R: Sort b,T: Sort c>(x: L,z: R,
     call: (y: L) -> (w: R) -> And<x == y,z == w> -> T): T #transparent = call(x,z,And(eqRefl(x),eqRefl(z)))
 
 public theorem diagonalCallAt<L: Sort a,R: Sort b,T: Sort c>(x: L,z: R,call: (y: L) -> (w: R) -> And<x == y,z == w> -> T,

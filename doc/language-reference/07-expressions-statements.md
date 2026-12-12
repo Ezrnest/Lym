@@ -192,7 +192,7 @@ fun readNested(box: Option<Option<Bool>>): Bool = {
 import dependentgenerator.Vec
 universe u
 
-fun <A: Type u, n: Nat> first(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
+fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
     case Vec.cons(head, tail) => head
 }
 ```
@@ -263,7 +263,11 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 ## 7.6 调用
 
-`f(x, y)` 按源码顺序求值并传递实参。引用实参传递本次实际得到的引用，调用方与被调方可通过它访问同一对象。接收者调用由作用域内的源码函数解析。`x[i]` 调用 `x.get(i)`，`x[i] = value` 调用 `x.set(i, value)`。标准 `List`、`String` 和 `Array` 接受 `Size` 下标。`x.getOrNone(i)` 用 `Option` 表达越界。 [标准索引接口](../stdlib/conditionals-and-indexing.md#标准索引接口)
+`f(x, y)` 按源码顺序求值并传递实参。引用实参传递本次实际得到的引用，调用方与被调方可通过它访问同一对象。
+
+`x.f(y)` 中类方法优先于同名扩展。若选中[扩展函数](05-declarations.md#泛型与接收者)，`x` 传给首个参数 `this`。同一个扩展也能写成 `f(x, y)`，此时从同名的可见函数中选择重载。 [导入扩展](04-source-files-packages.md#导入扩展)
+
+`x[i]` 调用 `x.get(i)`，`x[i] = value` 调用 `x.set(i, value)`。标准 `List`、`String` 和 `Array` 接受 `Size` 下标。`x.getOrNone(i)` 用 `Option` 表达越界。 [标准索引接口](../stdlib/conditionals-and-indexing.md#标准索引接口)
 
 `receiver().method(arg())` 先求接收者，`factory()(arg())` 先求被调函数值。若随后求 `arg()` 时抛错，处理器看到求接收者或函数值时已经写入的堆。若前一步已经抛错，这次执行就直接进入匹配的处理器。两步可有不同的异常类型，公开的 `#nothrow` 约束所有可能逸出函数的路径。
 
@@ -289,7 +293,7 @@ fun example(boxed: Box<4>): Nat #total = index(boxed = boxed)
 fun fromExpected(): Box<4> #total = Box(value = true)
 ```
 
-具名应用在检查后是按原声明参数顺序构造的完整核心应用。参数名依据实际选中的声明解析。回调和接收者派发使用位置实参。
+具名应用在检查后是按原声明参数顺序构造的完整核心应用。参数名依据实际选中的声明解析。扩展函数中，接收者以外的参数可以具名。例如第 5 章的 [`choose`](05-declarations.md#泛型与接收者) 可写成 `flag.choose(yes = 1, no = 2)` 或 `choose(flag, yes = 1, no = 2)`。回调和类方法派发使用位置实参。
 
 调用可根据实参和结果预期类型推断泛型参数。例如下例从接收者推出 `item: Nat`。
 

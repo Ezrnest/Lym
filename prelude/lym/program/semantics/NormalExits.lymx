@@ -14,7 +14,7 @@ universe h,w
 
 // A direct invoke needs a checked call premise. A protected body may call
 // arbitrary code, because its actual error is handled in the reached state.
-public ghost fun <S: Type,E: Type,A: Type h> normalExitConditionWithCalls(
+public ghost fun normalExitConditionWithCalls<S: Type,E: Type,A: Type h>(
     allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
     p: Computation<S,E,A>): Prop #transparent =
     Computation.rec.{h,1}(S,E,{ X: Type h, part: Computation<S,E,X> -> Prop },
@@ -25,33 +25,33 @@ public ghost fun <S: Type,E: Type,A: Type h> normalExitConditionWithCalls(
         { X,error -> False },
         { X,first,prefix,handler,tail -> (e: E) -> tail(e) },A,p)
 
-public ghost fun <S: Type,E: Type,A: Type h> normalExitCondition(p: Computation<S,E,A>): Prop #transparent =
+public ghost fun normalExitCondition<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>): Prop #transparent =
     normalExitConditionWithCalls<S,E,A>({ X,B,f,x -> False },p)
 
-public ghost fun <E: Type,A: Type h> normalExit(outcome: Exit<E,A>): Prop #transparent =
+public ghost fun normalExit<E: Type,A: Type h>(outcome: Exit<E,A>): Prop #transparent =
     valueExit<E,A>({ _: A -> True },{ _: E -> False },outcome)
 
 public type RunPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St) =
     (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,before,outcome,after> -> Prop
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,p: Computation<S,E,A>,before: St> normalRunPost(
+public ghost fun normalRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
+    A: Type h,p: Computation<S,E,A>,before: St>(
     outcome: Exit<E,A>,after: St,run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>): Prop #transparent = normalExit(outcome)
 
 public type RunPostOr(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>,structure: Prop) =
     Or<(outcome: Exit<E,A>) -> (after: St) -> (run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) -> post(outcome,after,run),structure>
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>
-    runConditionPerformPost(op: HeapOp<S,X>,next: X -> Computation<S,E,R>,before: St,
+public ghost fun runConditionPerformPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>(
+    op: HeapOp<S,X>,next: X -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.perform<S,E,X,R>(op,next),before>,
         reply: X,middle: St,step: m.atomic(X,op,before,reply,middle)):
     RunPost<S,K,spec,E,St,m,R,next(reply),middle> #transparent =
     { outcome,after,rest -> post(outcome,after,Runs.perform<S,K,spec,E,St,m,X,R>(op,next,before,reply,middle,outcome,after,step,rest)) }
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>
-    bindRunPost(first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
+private ghost fun bindRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>(
+    first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>,
         tail: (reply: X) -> (middle: St) -> RunPost<S,K,spec,E,St,m,R,next(reply),middle> -> Prop,
         outcome: Exit<E,X>,middle: St):
@@ -65,8 +65,8 @@ private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m:
             post(Exit.failed<E,R>(error),middle,Runs.bindFailed<S,K,spec,E,St,m,X,R>(first,next,before,error,middle,left)) }
     }
 
-private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>
-    handleRunPost(first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
+private ghost fun handleRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
+    first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>,
         tail: (error: E) -> (middle: St) -> RunPost<S,K,spec,E,St,m,R,recover(error),middle> -> Prop,
         outcome: Exit<E,R>,middle: St):
@@ -81,8 +81,8 @@ private ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m:
     }
 
 // The left child proves the condition of exactly the continuation selected by its exit.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>
-    runConditionStructure(allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+public ghost fun runConditionStructure<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
         p: Computation<S,E,R>): (before: St) -> RunPost<S,K,spec,E,St,m,R,p,before> -> Prop #transparent =
     Computation.rec.{h,max(h,w) + 1}(S,E,
         { T: Type h,part: Computation<S,E,T> -> (before: St) -> RunPost<S,K,spec,E,St,m,T,part,before> -> Prop },
@@ -122,15 +122,15 @@ public theorem runConditionDoneBindAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
     @exact(Or.inr(Or.inr(tail)))
 }
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>
-    runConditionBindPost(allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+public ghost fun runConditionBindPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>(
+    allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
         first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>):
     RunPost<S,K,spec,E,St,m,X,first,before> #transparent =
     bindRunPost<S,K,spec,E,St,m,X,R>(first,next,before,post,{ reply -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,next(reply)) })
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>
-    runConditionHandlePost(allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+public ghost fun runConditionHandlePost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
+    allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
         first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>):
     RunPost<S,K,spec,E,St,m,R,first,before> #transparent =
@@ -249,8 +249,8 @@ public type NormalRunOr(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     Or<NormalRunAt<S,K,spec,E,St,m,A,p,before>,structural>
 
 // The proof continuation sees only replies and states reached by checked transitions.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
-    normalExitConditionAt(allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+public ghost fun normalExitConditionAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
         p: Computation<S,E,A>): St -> Prop #transparent =
     Computation.rec.{h,w + 1}(S,E,{ R: Type h,part: Computation<S,E,R> -> St -> Prop },
         { R,value -> { _ -> True } },
@@ -458,7 +458,7 @@ public theorem normalConditionAtFromStatic<S: Type,K: Type,spec: K -> CodeSpec.{
         { T,first,head,handler,tail,before,checked -> Or.inr({ error,middle,_ -> tail(error)(middle,checked(error)) }) },A,p))
 }
 
-private ghost fun <S: Type,St: Type w> ignoreNormalState(
+private ghost fun ignoreNormalState<S: Type,St: Type w>(
     allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X,before: St): Prop #transparent = allowed(X,B,f,x)
 

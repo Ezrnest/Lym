@@ -22,26 +22,26 @@ public inductive class RefAt<S: Type s, A: Type u, world: RefWorld.{s,u}<S>, ref
     location: Location<Type u, world.entries, ref.id, A>
 ): Type (u + 1)
 
-public fun <S: Type s, A: Type u> newestRef(before: RefWorld.{s,u}<S>): Ref<S,A> #transparent =
+public fun newestRef<S: Type s, A: Type u>(before: RefWorld.{s,u}<S>): Ref<S,A> #transparent =
     Ref<S,A>(listSize(before.entries))
 
-public fun <S: Type s, A: Type u> addedWorld(before: RefWorld.{s,u}<S>): RefWorld.{s,u}<S> #transparent =
+public fun addedWorld<S: Type s, A: Type u>(before: RefWorld.{s,u}<S>): RefWorld.{s,u}<S> #transparent =
     RefWorld.{s,u}<S>(List.cons<Type u>(A, before.entries))
 
-public ghost fun <S: Type s, A: Type u> newestPosition(before: RefWorld.{s,u}<S>):
+public ghost fun newestPosition<S: Type s, A: Type u>(before: RefWorld.{s,u}<S>):
     RefAt<S,A,addedWorld<S,A>(before),newestRef<S,A>(before)> #transparent =
     RefAt<S,A,addedWorld<S,A>(before),newestRef<S,A>(before)>(Location.last<Type u, before.entries>(A))
 
-public ghost fun <S: Type s, A: Type u, before: RefWorld.{s,u}<S>, after: RefWorld.{s,u}<S>, ref: Ref<S,A>>
-    weakenPosition(at: RefAt<S,A,before,ref>, growth: StoreExtension<Type u, before.entries, after.entries>):
+public ghost fun weakenPosition<S: Type s, A: Type u, before: RefWorld.{s,u}<S>, after: RefWorld.{s,u}<S>, ref: Ref<S,A>>(
+    at: RefAt<S,A,before,ref>, growth: StoreExtension<Type u, before.entries, after.entries>):
     RefAt<S,A,after,ref> #transparent =
     RefAt<S,A,after,ref>(extendStoreLocation(ref.id, A, at.location, growth))
 
-public ghost fun <S: Type s, A: Type u, world: RefWorld.{s,u}<S>, ref: Ref<S,A>>
-    readRef(at: RefAt<S,A,world,ref>, store: Store<Type u, { T: Type u -> T }, world.entries>): A #transparent =
+public ghost fun readRef<S: Type s, A: Type u, world: RefWorld.{s,u}<S>, ref: Ref<S,A>>(
+    at: RefAt<S,A,world,ref>, store: Store<Type u, { T: Type u -> T }, world.entries>): A #transparent =
     storeRead(at.location, store)
 
-public ghost fun <S: Type s, A: Type u, world: RefWorld.{s,u}<S>, ref: Ref<S,A>> writeRef(
+public ghost fun writeRef<S: Type s, A: Type u, world: RefWorld.{s,u}<S>, ref: Ref<S,A>>(
     at: RefAt<S,A,world,ref>, store: Store<Type u, { T: Type u -> T }, world.entries>, value: A):
     Store<Type u, { T: Type u -> T }, world.entries> #transparent =
     storeWrite(at.location, store, value)
@@ -58,7 +58,7 @@ public inductive class ValueValidity<W: Type w, Growth: W -> W -> Type g, A: Typ
         admissible(before, value) -> admissible(after, value)
 ): Type max(w, max(g, u))
 
-public fun <S: Type s, A: Type u> validRef(world: RefWorld.{s,u}<S>, ref: Ref<S,A>): Prop #transparent =
+public fun validRef<S: Type s, A: Type u>(world: RefWorld.{s,u}<S>, ref: Ref<S,A>): Prop #transparent =
     Exists<RefAt<S,A,world,ref>, { _: RefAt<S,A,world,ref> -> True }>
 
 public theorem extendValidRef<S: Type s, A: Type u>(before: RefWorld.{s,u}<S>, after: RefWorld.{s,u}<S>,
@@ -69,7 +69,7 @@ public theorem extendValidRef<S: Type s, A: Type u>(before: RefWorld.{s,u}<S>, a
         weakenPosition<S,A,before,after,ref>(at, growth), True.intro))
 }
 
-public ghost fun <S: Type s, A: Type u> referenceValidity(): ValueValidity<RefWorld.{s,u}<S>,
+public ghost fun referenceValidity<S: Type s, A: Type u>(): ValueValidity<RefWorld.{s,u}<S>,
     { before: RefWorld.{s,u}<S> -> { after: RefWorld.{s,u}<S> -> StoreExtension<Type u, before.entries, after.entries> } }, Ref<S,A>>
     #transparent =
     ValueValidity<RefWorld.{s,u}<S>,
@@ -77,7 +77,7 @@ public ghost fun <S: Type s, A: Type u> referenceValidity(): ValueValidity<RefWo
         { world, ref -> validRef(world, ref) },
         { before, after, growth, ref, live -> extendValidRef(before, after, growth, ref, live) })
 
-public ghost fun <W: Type w, Growth: W -> W -> Type g, A: Type u, B: Type v> pairValidity(
+public ghost fun pairValidity<W: Type w, Growth: W -> W -> Type g, A: Type u, B: Type v>(
     first: ValueValidity<W,Growth,A>, second: ValueValidity<W,Growth,B>): ValueValidity.{max(u,v),w,g}<W,Growth,Pair<A,B>> #transparent =
     ValueValidity.{max(u,v),w,g}<W,Growth,Pair<A,B>>(
         { world, pair -> And<first.admissible(world, pair.first), second.admissible(world, pair.second)> },
@@ -86,7 +86,7 @@ public ghost fun <W: Type w, Growth: W -> W -> Type g, A: Type u, B: Type v> pai
             second.weaken(before, after, growth, pair.second, live.right)) })
 
 // A client can describe an abstract representation using its own observation function.
-public ghost fun <W: Type w, Growth: W -> W -> Type g, A: Type u, B: Type v> projectedValidity(
+public ghost fun projectedValidity<W: Type w, Growth: W -> W -> Type g, A: Type u, B: Type v>(
     observe: A -> B, model: ValueValidity<W,Growth,B>): ValueValidity<W,Growth,A> #transparent =
     ValueValidity<W,Growth,A>({ world, value -> model.admissible(world, observe(value)) },
         { before, after, growth, value, live -> model.weaken(before, after, growth, observe(value), live) })

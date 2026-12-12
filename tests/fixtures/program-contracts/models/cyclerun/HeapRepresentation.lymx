@@ -40,7 +40,7 @@ public inductive class SlotRep<T: Type>: Type {
     case function: SlotRep<Callback>
 }
 
-public fun <T: Type> encoded(tag: SlotRep<T>): T -> Slot #transparent = when (tag) {
+public fun encoded<T: Type>(tag: SlotRep<T>): T -> Slot #transparent = when (tag) {
     case SlotRep.number => { n -> Slot.number(n) }
     case SlotRep.function => { f -> Slot.function(f) }
 }
@@ -56,13 +56,13 @@ private theorem sameTag<T: Type>(tag: SlotRep<T>): (old: T) -> (value: T) ->
 public type Tags(world: List<Type>) = Store<Type,{ T: Type -> SlotRep<T> },world>
 public type Values(world: List<Type>) = Store<Type,{ T: Type -> T },world>
 
-private ghost fun <F: Type -> Type, old: List<Type>, T: Type>
-    prior(store: Store<Type,F,List.cons<Type>(T,old)>): Store<Type,F,old> #transparent = when (store) {
+private ghost fun prior<F: Type -> Type, old: List<Type>, T: Type>(
+    store: Store<Type,F,List.cons<Type>(T,old)>): Store<Type,F,old> #transparent = when (store) {
         case Store.extend(_,_,prefix,_) => prefix
     }
 
-private ghost fun <F: Type -> Type, old: List<Type>, T: Type>
-    newest(store: Store<Type,F,List.cons<Type>(T,old)>): F(T) #transparent =
+private ghost fun newest<F: Type -> Type, old: List<Type>, T: Type>(
+    store: Store<Type,F,List.cons<Type>(T,old)>): F(T) #transparent =
     storeRead(Location.last<Type,old>(T),store)
 
 private fun snoc(xs: Cells, last: Slot): Cells #transparent = listAppend(xs,[last])

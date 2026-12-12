@@ -43,7 +43,7 @@ class FunctionParameterGroupTest {
             val total = if (extension == "lym") "#total" else ""
             val source = parseLogic(SourceFile("Groups.$extension", """
                 public inductive class Tag: Type { case mark: Tag }
-                public fun <A: Type> pick(a: A)(b: A, c: A)(d: A): A $total { return b }
+                public fun pick<A: Type>(a: A)(b: A, c: A)(d: A): A $total { return b }
                 public fun direct(t: Tag): Tag $total = pick(t)(t, t)(t)
                 public fun staged(t: Tag): Tag $total {
                     val f = pick(t)

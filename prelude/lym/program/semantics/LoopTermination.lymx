@@ -12,7 +12,7 @@ import lym.program.linking.*
 
 universe h,w
 
-public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> measuredIterationPost(
+public ghost fun measuredIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
     measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,current: X,
     result: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent = when (result) {
     case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
@@ -22,7 +22,7 @@ public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> measuredIterationPost(
     }
 }
 
-public ghost fun <E: Type,St: Type w,X: Type h,A: Type h> iterationPreserves(
+public ghost fun iterationPreserves<E: Type,St: Type w,X: Type h,A: Type h>(
     measure: X -> Nat,invariant: X -> St -> Prop,current: X,
     result: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent =
     measuredIterationPost(measure,invariant,{ _,_ -> True },current,result,after)
@@ -112,7 +112,7 @@ public type MeasuredIteration(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
     measure: X -> Nat,invariant: X -> St -> Prop) =
     MeasuredIterationPost(S,K,spec,E,St,m,X,A,step,measure,invariant,{ _: Exit<E,A>, _: St -> True })
 
-public ghost fun <S: Type,E: Type,X: Type h> measuredEntryReady(table: List<PublishedCode.{h}<S,E>>,
+public ghost fun measuredEntryReady<S: Type,E: Type,X: Type h>(table: List<PublishedCode.{h}<S,E>>,
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1)): X -> EntryState<S,E,table> -> Prop #transparent =
     { _,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
         Exists<positions(state.heap),{ _: positions(state.heap) -> True }>> }

@@ -29,10 +29,10 @@ public interface SpecifiedIterable<S: Type z, A: Type u> {
     public fun iterator(source: S): SpecifiedIterator.{u, v, w}<A, spec(source)>
 }
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedAccessibility(it: SpecifiedIterator.{u, v, w}<A, spec>): Type w #transparent =
+public fun SpecifiedAccessibility<A: Type u, spec: TraversalSpec.{u, v}<A>>(it: SpecifiedIterator.{u, v, w}<A, spec>): Type w #transparent =
     (at: it.cursor) -> AccessibilityTree.{w}<it.cursor, it.successor, at>
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> specifiedFiniteByAccess(
+public fun specifiedFiniteByAccess<A: Type u, spec: TraversalSpec.{u, v}<A>>(
     ghost defining: Unit -> SpecifiedIterator.{u, v, w}<A, spec>,
     ghost it: SpecifiedIterator.{u, v, w}<A, spec>, selected: defining(unit) == it,
     ghost access: SpecifiedAccessibility.{u, v, w}<A, spec>(defining(unit))
@@ -42,9 +42,9 @@ public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> specifiedFiniteByAccess(
             { chosen: SpecifiedIterator.{u, v, w}<A, spec> -> SpecifiedAccessibility.{u, v, w}<A, spec>(chosen) }>(
             defining, it, selected, access)(it.initial))
 
-public fun <A: Type u, spec: TraversalSpec.{u, v}<A>> SpecifiedTraversal.{u, v, w}<A, spec>.traversal(): SpecifiedTraversal.{u, v, w}<A, spec> #transparent = this
+public fun traversal<A: Type u, spec: TraversalSpec.{u, v}<A>>(this: SpecifiedTraversal.{u, v, w}<A, spec>): SpecifiedTraversal.{u, v, w}<A, spec> #transparent = this
 
-public fun <S: Type z, A: Type u> specifiedTraversal(source: S,
+public fun specifiedTraversal<S: Type z, A: Type u>(source: S,
     context ops: SpecifiedIterable.{u, v, w, z}<S, A>,
     context ghost finite: (source: S) -> (it: SpecifiedIterator.{u, v, w}<A, ops.spec(source)>) ->
         ops.iterator(source) == it -> SpecifiedFinite.{u, v, w}<A, ops.spec(source), it, it.initial>

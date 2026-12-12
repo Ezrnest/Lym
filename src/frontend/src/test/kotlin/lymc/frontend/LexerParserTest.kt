@@ -97,7 +97,7 @@ class LexerParserTest {
     @Test fun specificationWordsCanBeIdentifiersOutsideSpecifiers() {
         val source = SourceFile("specification-identifiers.lym", """
             universe ensures
-            fun <A: Type ensures> id(requires: A): A #total = requires
+            fun id<A: Type ensures>(requires: A): A #total = requires
             fun call(receiver: Cell, throws: Nat): Nat #nothrow = receiver.ensures(throws)
             fun loop(invariant: Unit): Unit #nothrow { while (false) invariant }
         """.trimIndent())
@@ -639,8 +639,8 @@ class LexerParserTest {
                 case intro : Truth
             }
             fun contradiction(P: Prop, negative: Not(P), positive: P): False = negative(positive)
-            fun <A: Type> dependent(P: A -> Prop, x: A, proof: P(x)): P(x) = proof
-            fun <A: Type> eqParam(left: A, right: A, path: left == right): left == right = path
+            fun dependent<A: Type>(P: A -> Prop, x: A, proof: P(x)): P(x) = proof
+            fun eqParam<A: Type>(left: A, right: A, path: left == right): left == right = path
             """.trimIndent(),
         )
 
@@ -1151,10 +1151,10 @@ class LexerParserTest {
                 right: A
             ) : Type
 
-            fun <A: Type> make(left: A, right: A): PairBox<A> =
+            fun make<A: Type>(left: A, right: A): PairBox<A> =
                 PairBox<A>(left, right)
 
-            fun <A: Type> first(box: PairBox<A>): A =
+            fun first<A: Type>(box: PairBox<A>): A =
                 when (box) {
                     case PairBox(left, right) => left
                 }

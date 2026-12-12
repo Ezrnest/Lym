@@ -16,14 +16,14 @@ public inductive class Fields<F: Type,B: Type,D: Type>(
     next: Nat -> F, prev: Nat -> B, value: Nat -> D,
     forwardBack: Not<forward == backward>, dataForward: Not<payload == forward>, dataBack: Not<payload == backward>)
 
-public ghost fun <P: Type> held(h: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,value: P): Prop #transparent =
+public ghost fun held<P: Type>(h: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,value: P): Prop #transparent =
     nominalFieldHolds(h,id,nominalFieldView<P>(key),key,value)
 
 public inductive class CellAt<F: Type,B: Type,D: Type,f: Fields<F,B,D>,h: Heap.{0}<Unit>,id: Nat,p: Nat,n: Nat,d: Nat>(
     forward: held(h,id,f.forward,f.next(n)),backward: held(h,id,f.backward,f.prev(p)),data: held(h,id,f.payload,f.value(d))
 ): Prop
 
-public ghost fun <F: Type,B: Type,D: Type> cell(f: Fields<F,B,D>,h: Heap.{0}<Unit>,id: Nat,p: Nat,n: Nat,d: Nat): Prop #transparent =
+public ghost fun cell<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,h: Heap.{0}<Unit>,id: Nat,p: Nat,n: Nat,d: Nat): Prop #transparent =
     CellAt<F,B,D,f,h,id,p,n,d>
 
 public theorem freshFor<P: Type>(h: Heap.{0}<Unit>,id: Nat,key: ObjectFieldKey,v: P,known: held(h,id,key,v)):

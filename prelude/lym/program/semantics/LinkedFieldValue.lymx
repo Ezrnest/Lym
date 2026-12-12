@@ -8,7 +8,7 @@ import lym.program.heap.nominalFieldView
 
 universe h
 
-public ghost fun <S: Type,E: Type,P: Type h,R: Type h> writeThenReadField(receiver: Nat,key: ObjectFieldKey,value: P,answer: P -> R):
+public ghost fun writeThenReadField<S: Type,E: Type,P: Type h,R: Type h>(receiver: Nat,key: ObjectFieldKey,value: P,answer: P -> R):
     Computation<S,E,R> #transparent =
     Computation.perform.{h}<S,E,Unit,R>(HeapOp.writeField.{h}<S,P>(receiver,key,value),{ _: Unit ->
         Computation.perform.{h}<S,E,P,R>(HeapOp.readField.{h}<S,P>(receiver,key),{ reply: P -> Computation.done.{h}<S,E,R>(answer(reply)) }) })

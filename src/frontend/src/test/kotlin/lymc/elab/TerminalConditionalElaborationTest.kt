@@ -32,7 +32,7 @@ class TerminalConditionalElaborationTest {
             package lym.core
             universe u
             public inductive class Bool: Type { case true: Bool; case false: Bool }
-            public fun <A: Sort u> choose(flag: Bool, first: A, second: A): A #nothrow {
+            public fun choose<A: Sort u>(flag: Bool, first: A, second: A): A #nothrow {
                 val chosen = if (flag) first else second
                 return when (flag) { case true => { return chosen }; case false => second }
             }
@@ -59,7 +59,7 @@ class TerminalConditionalElaborationTest {
             universe u
             public inductive class Bool: Type { case true: Bool; case false: Bool }
             public inductive class Unit: Type { case unit: Unit }
-            public fun <A: Sort u> choose(flag: Bool, first: A, second: A): A #nothrow {
+            public fun choose<A: Sort u>(flag: Bool, first: A, second: A): A #nothrow {
                 return try { if (flag) { return first } else second } finally {}
             }
         """.trimIndent()))

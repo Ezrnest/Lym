@@ -303,7 +303,7 @@ class HeapReferenceTest {
             private type CleanupReply = Pair<Bool,Nat>
             private type Answer = Pair<Nat,Nat>
 
-            private ghost fun <R: Type> scenario(abort: Bool, cleanupFails: Bool, replace: Bool,
+            private ghost fun scenario<R: Type>(abort: Bool, cleanupFails: Bool, replace: Bool,
                 finish: Computation<Unit,Nat,Nat> -> Computation<Unit,Nat,CleanupReply> -> Computation<Unit,Nat,R>):
                 LinkedComputation<Unit,Nat,R> #transparent = linkEntry([],
                 Computation.perform<Unit,Nat,Ref<Unit,Nat>,R>(plainAllocation<Unit,Nat>(9), { cell: Ref<Unit,Nat> ->
