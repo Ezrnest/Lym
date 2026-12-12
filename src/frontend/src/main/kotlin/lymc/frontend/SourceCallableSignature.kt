@@ -172,6 +172,7 @@ private class SignatureTypes(private val owner: String?, private val references:
             "callable(${type.isPure};${type.requiresTermination};${type.requiresNoThrow};" +
                 "${domains.joinToString(";")};${encode(type.result, local, depth + type.params.size)};${errors.joinToString(";")}$access$publication)"
         }
+        is TypeAst.Operator -> "operator(${type.op};${type.left?.let { encode(it, names, depth) }};${encode(type.right, names, depth)})"
         is TypeAst.Equality -> "eq(${encode(type.left, names, depth)};${encode(type.right, names, depth)})"
         is TypeAst.Lambda -> {
             val local = names.toMutableMap()

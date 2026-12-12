@@ -104,6 +104,7 @@ private fun TypeAst.freeze(): TypeAst = when (this) {
         result = result.freeze(), throwsTypes = throwsTypes.frozen { it.freeze() },
         reads = reads?.freeze(), modifies = modifies?.freeze(),
         ensures = ensures.frozen { it.freeze() }, exceptional = exceptional?.freeze(), noEscape = noEscape.toPersistentList())
+    is TypeAst.Operator -> copy(left = left?.freeze(), right = right.freeze())
     is TypeAst.Equality -> copy(left = left.freeze(), right = right.freeze())
     is TypeAst.Field -> copy(target = target.freeze(), extensionCandidates = extensionCandidates?.toPersistentSet())
     is TypeAst.Lambda -> copy(params = params.frozen { it.freeze() }, body = body.freeze())
@@ -158,6 +159,7 @@ private fun Expr.freeze(): Expr = when (this) {
     is Expr.Call -> freeze()
     is Expr.TypeApply -> copy(callee = callee.freeze(), args = args.frozen { it.freeze() },
         universeArgs = universeArgs?.frozen { it.freeze() })
+    is Expr.TypeOperand -> copy(type = type.freeze())
     is Expr.Sort -> copy(sort = sort.freeze() as TypeAst.Sort)
     is Expr.Field -> copy(target = target.freeze(), visibleGlobals = visibleGlobals?.toPersistentSet(),
         extensionCandidates = extensionCandidates?.toPersistentSet())

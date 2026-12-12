@@ -54,6 +54,7 @@ private fun TypeAst.usesSupport(): Boolean = when (this) {
         params.useSupport() || result.usesSupport()
     is TypeAst.App -> callee.usesSupport() || args.any { it.usesSupport() }
     is TypeAst.Field -> target.usesSupport()
+    is TypeAst.Operator -> left?.usesSupport() == true || right.usesSupport()
     is TypeAst.Equality -> left.usesSupport() || right.usesSupport()
     is TypeAst.Lambda -> params.useSupport() || body.usesSupport()
     is TypeAst.Name, is TypeAst.Sort, is TypeAst.Literal, is TypeAst.Hole, is TypeAst.Error -> false
@@ -89,6 +90,7 @@ private fun Expr.usesSupport(): Boolean = when (this) {
     is Expr.Check -> proposition.usesSupport() || proof?.usesSupport() == true
     is Expr.Block -> statements.any { it.usesSupport() } || result?.usesSupport() == true
     is Expr.WithContext -> entries.any { it.value.usesSupport() } || body.usesSupport()
+    is Expr.TypeOperand -> type.usesSupport()
     is Expr.IntLiteral, is Expr.BoolLiteral, is Expr.UnitLiteral,
     is Expr.Hole, is Expr.Sort, is Expr.Unsupported -> false
 }

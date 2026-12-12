@@ -506,6 +506,8 @@ sealed interface TypeAst {
         val requiresNoThrow get() = noThrow || FunModifier.TOTAL in modifiers
         val isTotal get() = isPure && requiresTermination && requiresNoThrow
     }
+    /** An authored operator. Its operands may themselves contain binders or type applications. */
+    data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Equality(val left: TypeAst, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Lambda(val params: List<Param>, val body: TypeAst, override val span: SourceSpan) : TypeAst
     data class Sort(val name: SortName, override val span: SourceSpan, val level: LevelAst? = null) : TypeAst
@@ -663,6 +665,8 @@ sealed interface Expr {
         val argumentNames: List<String?> = emptyList(),
     ) : Expr
     data class TypeApply(val callee: Expr, val args: List<TypeAst>, override val span: SourceSpan, val universeArgs: List<LevelAst>? = null) : Expr
+    /** A type-syntax operand passed to expression elaboration without changing its binding structure. */
+    data class TypeOperand(val type: TypeAst, override val span: SourceSpan = type.span) : Expr
     data class Sort(val sort: TypeAst.Sort, override val span: SourceSpan = sort.span) : Expr
     data class Field(
         val target: Expr, val name: String, override val span: SourceSpan,
@@ -801,6 +805,7 @@ fun Expr.render(): String = when (this) {
         universeArgs?.let { append(it.joinToString(", ", ".{", "}") { level -> level.render() }) }
         if (universeArgs == null || args.isNotEmpty()) append(args.joinToString(", ", "<", ">") { it.render() })
     }
+    is Expr.TypeOperand -> type.render()
     is Expr.Sort -> sort.render()
     is Expr.Field -> "${target.render()}.$name"
     is Expr.Lambda -> "{ ${params.joinToString(", ") { if (it.type is TypeAst.Hole) it.name else "${it.name}: ${it.type.render()}" }} -> ${body.render()} }"
@@ -865,6 +870,13 @@ fun TypeAst.render(): String = when (this) {
         ensures.forEach { append(" #ensures { ").append(it.expr.render()).append(" }") }
         exceptional?.let { append(" #ensures throws { ").append(it.expr.render()).append(" }") }
     }
+    is TypeAst.Operator -> when (op) {
+        "!", "¬" -> "Not<${right.render()}>"
+        "&&", "∧" -> "And<${left?.render()}, ${right.render()}>"
+        "||", "∨" -> "Or<${left?.render()}, ${right.render()}>"
+        "↔" -> "Iff<${left?.render()}, ${right.render()}>"
+        else -> if (left == null) "$op${right.render()}" else "(${left.render()} $op ${right.render()})"
+    }
     is TypeAst.Equality -> "${left.render()} == ${right.render()}"
     is TypeAst.Lambda -> "{ ${params.joinToString(", ") { "${it.name}: ${it.type.render()}" }} -> ${body.render()} }"
     is TypeAst.Sort -> when (name) {
@@ -907,6 +919,7 @@ fun TypeAst.headName(): String? = when (this) {
     is TypeAst.Field,
     is TypeAst.Pi,
     is TypeAst.Callable,
+    is TypeAst.Operator,
     is TypeAst.Equality,
     is TypeAst.Literal,
     is TypeAst.Hole,

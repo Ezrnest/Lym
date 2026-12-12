@@ -104,6 +104,7 @@ internal fun Expr.visitHeapObservationSyntax(
         is Expr.Index -> { scan(target); scan(index) }
         is Expr.Range -> { scan(start); scan(end) }
         is Expr.Unary -> scan(expr)
+        is Expr.TypeOperand -> type.visitHeapObservationSyntax(shadowed, visit)
         is Expr.Binary -> { scan(left); scan(right) }
         is Expr.Call -> { scan(callee); args.forEach(::scan); using.forEach { scan(it.proof) } }
         is Expr.TypeApply -> { scan(callee); args.forEach(::type) }
@@ -165,6 +166,7 @@ internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (H
         is TypeAst.App -> { scan(callee); args.forEach(::scan) }
         is TypeAst.Field -> scan(target)
         is TypeAst.Pi -> { scan(domain); codomain.visitHeapObservationSyntax(paramName?.let { shadowed + it } ?: shadowed, visit) }
+        is TypeAst.Operator -> { left?.let(::scan); scan(right) }
         is TypeAst.Equality -> { scan(left); scan(right) }
         is TypeAst.Lambda -> body.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
         is TypeAst.Callable -> result.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)

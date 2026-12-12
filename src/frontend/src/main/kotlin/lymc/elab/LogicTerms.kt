@@ -130,8 +130,9 @@ private class FixedWidthLiteralOutOfRange(span: SourceSpan, kind: FixedWidthInte
 
 /** Use the same conditional evaluation order in pure and effectful expressions. */
 internal fun Expr.shortCircuitConditional(): Expr.If? = when (this) {
-    is Expr.Unary if op == "!" -> Expr.If(expr, Expr.BoolLiteral(false, span), Expr.BoolLiteral(true, span), span)
+    is Expr.Unary if op == "!" || op == "¬" -> Expr.If(expr, Expr.BoolLiteral(false, span), Expr.BoolLiteral(true, span), span)
     is Expr.Binary -> when (op) {
+        "!=" -> Expr.If(copy(op = "=="), Expr.BoolLiteral(false, span), Expr.BoolLiteral(true, span), span)
         "&&", "∧" -> Expr.If(left, right, Expr.BoolLiteral(false, span), span)
         "||", "∨" -> Expr.If(left, Expr.BoolLiteral(true, span), right, span)
         else -> null
@@ -1904,6 +1905,17 @@ internal class LogicTerms(
     private fun rawTypeTerm(ast: TypeAst, scope: LogicScope, expected: LymTerm?): LymTerm =
         scope.heapObservation?.resolve(HeapObservationSyntax.TypeArgument(ast), scope, expected) ?: ordinaryTypeTerm(ast, scope, expected)
 
+    // Expose the operator tree to the same expected-type and overload rules as a term.
+    // Keep typed leaves intact: they can contain dependent binders and explicit universe arguments.
+    private fun TypeAst.operatorExpression(): Expr = when (this) {
+        is TypeAst.Operator -> if (left == null) Expr.Unary(op, right.operatorExpression(), span)
+            else Expr.Binary(left.operatorExpression(), op, right.operatorExpression(), span)
+        is TypeAst.Equality -> Expr.Binary(left.operatorExpression(), "==", right.operatorExpression(), span)
+        is TypeAst.Literal -> Expr.IntLiteral(BigInteger(text), span)
+        is TypeAst.Hole -> Expr.Hole(span)
+        else -> Expr.TypeOperand(this)
+    }
+
     private fun ordinaryTypeTerm(ast: TypeAst, scope: LogicScope, expected: LymTerm?): LymTerm = when (ast) {
         is TypeAst.Sort -> {
             val u = ast.level?.let(::levelTerm) ?: level(0)
@@ -1934,12 +1946,13 @@ internal class LogicTerms(
             type
         }
         is TypeAst.Callable -> effectCallableType(ast, scope)
-        is TypeAst.Equality -> if (ast.left is TypeAst.Literal && ast.right !is TypeAst.Literal) {
-            val right = typeTerm(ast.right, scope)
-            equality(typeTerm(ast.left, scope, kernel.infer(scope.context, right)), right, scope)
-        } else {
-            val left = typeTerm(ast.left, scope)
-            equality(left, typeTerm(ast.right, scope, kernel.infer(scope.context, left)), scope)
+        is TypeAst.Equality -> expr(ast.operatorExpression(), scope, expected ?: prop())
+        is TypeAst.Operator -> {
+            val hint = expected ?: when (ast.op) {
+                "!", "¬", "!=", "&&", "∧", "||", "∨", "↔", "<", ">", "≤", "≥", "<=", ">=" -> prop()
+                else -> null
+            }
+            expr(ast.operatorExpression(), scope, hint)
         }
         is TypeAst.Literal -> {
             val value = ast.text.toBigIntegerOrNull() ?: throw LogicDiagnostic(ast.span, "unsupported literal in a type argument")
@@ -3681,7 +3694,9 @@ internal class LogicTerms(
         is Expr.Hole -> throw LogicUnsolved(ast.span, "unresolved term placeholder")
         is Expr.Check -> checkLocalProof(ast, scope, checkGoal(ast, scope))
         is Expr.Sort -> typeTerm(ast.sort, scope)
-        is Expr.Unary -> integerLiteral(ast)?.let { integer(it, ast.span, scope, expected).term }
+        is Expr.TypeOperand -> typeTerm(ast.type, scope, expected)
+        is Expr.Unary -> ast.shortCircuitConditional()?.let { elimination.conditional(it, scope, CorePrelude.boolType()) }
+            ?: integerLiteral(ast)?.let { integer(it, ast.span, scope, expected).term }
             ?: logicalOperator(ast.op, listOf(ast.expr), ast.span, scope, expected)
         is Expr.Binary if ast.op == "->" -> {
             val domain = proposition(ast.left, scope)
