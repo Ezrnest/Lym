@@ -24,11 +24,9 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 通过 `@apply`、`@rewrite`、`@rewriteBack` 或 `@simpOnly` 点名源码函数时，按其 `total` 接口检查。已检查的定理和当前作用域内的证据可按各自的类型使用。 [类型与证明中的调用](08-effects-purity-termination.md#83-错误类型与调用)
 
-`@solve(rule1, rule2)` 优先使用当前上下文中类型匹配的证据，然后按指定顺序尝试可见的已检查定理。它沿用 `@apply` 推断实参，并按目标的头部与形状筛选候选。先尝试原目标，需要时再展开目标头部或局部不匹配的透明子项。前提使用同一组规则递归处理。`@solve()` 只查找当前局部证据。失败会恢复当前目标，报告未得到的前提或搜索界限。成功生成普通证明项，由 kernel 检查。
+`@solve(rule1, rule2)` 优先使用当前上下文中类型匹配的证据，然后按指定顺序尝试可见的已检查定理。它沿用 `@apply` 推断实参，并按目标的头部与形状筛选候选。先尝试原目标，需要时再展开目标头部或局部不匹配的透明子项。前提使用同一组规则递归处理。`@solve()` 只查找当前局部证据。当前不能把 `rulegroup` 名称作为一组定理传给 `@solve`。失败会恢复当前目标，报告未得到的前提或搜索界限。成功生成普通证明项，由 kernel 检查。
 
 `@sequence() { ... }` 依次执行一组动作。`@first() { @try() { ... } @try() { ... } }` 按书写顺序选择第一个使目标取得进展的备选。失败的备选恢复进入时的目标、局部事实和证书，已经消耗的搜索预算继续计入。`@onGoal(2) { ... }` 在当前第二个子目标及其后继目标上运行一组动作。位置从 1 开始，其他子目标保持原有顺序。结束时仍需关闭所有目标。
-
-`@solve(mapRules, extraRule)` 先按可见规则组 `mapRules` 的成员顺序加入规则，再加入 `extraRule`。同一定理通过不同参数或组重复出现时使用首次出现的位置。导入规则组后可在 `@solve` 中使用其成员，定理名仍按各自的导入与可见性规则解析。规则组声明见[顶层声明](13-formal-declarations.md#132-顶层声明总览)。
 
 ## 11.2 等式与计算
 
@@ -116,7 +114,7 @@ theorem finish(flag: Bool, given: flag == true): flag == true by proof {
 
 `ProofPlan.sequence` 依次执行动作。`ProofPlan.first` 按顺序尝试备选，撤销失败备选对证明状态的修改。`ProofPlan.onGoal` 在从 1 起算的指定子目标执行动作。通过同名的 `ProofAction.sequence`、`ProofAction.first` 和 `ProofAction.onGoal`，可在动作列表中嵌入这些组合。执行中的证明块最多嵌套 64 层。
 
-基本动作包括 `refl`、`assumption`、使用显式引用的 `exact` 和 `apply`。`proofRule(theorem)` 生成定理应用，`proofRuleAt(theorem, ref)` 先给定理传入一个调用处的参数。`ProofAction.solve(group)` 接受策略定义处可见的 checked `rulegroup`，按同一 `@solve` 规则搜索。可用普通 `if`、`when`、循环和递归选择规则组、生成动作或组合备选。
+基本动作包括 `refl`、`assumption`、使用显式引用的 `exact` 和 `apply`。`proofRule(theorem)` 生成定理应用，`proofRuleAt(theorem, ref)` 先给定理传入一个调用处的参数。可用普通 `if`、`when`、循环和递归生成动作或组合备选。Prelude 中的 `ProofRuleGroup` 和 `ProofAction.solve` 保留了数据表示，当前没有生成受检规则组并执行该动作的源码路径。
 
 ### 分步计划
 
@@ -156,6 +154,8 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 `ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段在本步可引用时附有本步引用。策略可以据此选择关联的归纳假设。构造器的可见性遵循项视图规则。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
 
 `ProofAction.cases(ref)` 和 `ProofAction.induction(ref)` 用当前作用域中的受检项打开构造器目标。分支按消去器顺序排列，字段、索引细化及随后依赖参数按实际分支上下文实例化。有矛盾证书的不可达分支直接闭合。`induction` 另外使对应的归纳假设可供局部查询及 `assumption` 使用。每个分支关闭后，策略调度器把受检的证明组装到同一个消去器应用中。
+
+这两个生成动作使用单族的普通消去器。需要多个动机的互归纳，或需要容器内部子项假设的嵌套归纳，使用手写 `@induct` 和伴随动机所需的假设标注。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
 
 ### 子计划和多目标组合
 

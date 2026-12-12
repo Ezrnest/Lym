@@ -15,7 +15,7 @@ universe u
 
 ## 13.2 顶层声明总览
 
-支持 type、val、fun、inductive class、interface、object、theorem 和 rulegroup。axiom 需要显式 trusted package。
+支持 `type`、`val`、`fun`、`inductive class`、`interface`、`object` 和 `theorem`。`axiom` 需要显式的 `trusted package`。
 
 顶层 `val` 与局部绑定共用推断和检查规则。省略类型时从值推断；提供类型时该类型参与泛型、构造器和字面量检查。未解决的类型参数或错误内容必须拒绝。
 
@@ -28,15 +28,7 @@ fun main(): Bool = selected
 
 普通顶层声明默认 `internal`，`theorem` 默认 `public`。可见性不改变证明检查或隐藏公理依赖，详细规则见 [名字与模块](04-source-files-packages.md)。
 
-`rulegroup` 按声明顺序保存一组已检查定理，可由其他文件导入、取别名或重新导出。
-
-```lym
-import collections.laws as laws
-
-public rulegroup lookupRules { laws.lookupEmpty, laws.lookupInsertOther }
-```
-
-规则组至少包含一个成员，每个成员使用组所在文件可见的定理名。同一文件的定理须先通过检查，外部定理来自实际检查过的依赖。成员的可见性必须覆盖规则组的可见性。通过不同别名重复列出同一定理会报错。规则组保存成员的声明身份，成员变化时重新检查规则组及其依赖方。
+`rulegroup` 目前只进入语法树。检查器尚未提供可导入的受检规则组。证明可以用 `@solve` 显式列出定理。 [证明语言](11-proof-language.md) · [规则组设计](../roadmap/v0.1.1/proof-automation.md#3-让规则与策略可在库中扩展)
 
 在顶层 total 函数的可见性修饰符之前写 `@tactic`，将返回 `lym.proof.plan.ProofPlan` 的函数登记为可从证明块直接调用的策略，例如 `@closeWith(given)`。 [自定义 tactic](11-proof-language.md#115-自定义-tactic)
 
@@ -82,7 +74,7 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 顶层 `mutual { ... }` 可以共同声明两个或多个带显式 `case` 的归纳族。各族共享统一参数序列和层级实参，可声明各自的索引。构造器字段可以正向引用同组的归纳族，归纳族的头部须独立定型。每个族的生成消去器接收全组的返回族和构造器分支，并对跨族递归字段提供相应的归纳假设。组内族和构造器均公开时，各族的消去器也可由独立客户导入。 [互归纳源码及跨包核验](../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)
 
-独立无索引归纳族可以通过 `Family.nestedRec` 消去形如 `List<Tree<A>>` 的递归字段。当前容器须是一个受检的无索引归纳族，只接受一个统一参数，构造器分别为空和由一个元素加剩余容器组成的非空构造器。容器的身份和构造器次序由内核读取。
+独立无索引归纳族可以通过 `Family.nestedRec` 消去形如 `List<Tree<A>>` 的递归字段。递归出现须保持原族的层级和统一参数。容器本身须是可大消去的独立无索引归纳族，只接受一个统一参数，并且恰有空构造器和由一个元素加剩余容器组成的非空构造器。内核读取实际容器的身份和构造器次序。
 
 对 `Tree<A>` 的调用依次提供树的动机、孩子列表的动机、树构造器分支、空列表分支、非空列表分支和待消去的树。树的节点分支取得整个孩子列表的归纳结果。非空列表分支依次取得当前孩子、该孩子的归纳结果、剩余列表及剩余列表的归纳结果。消去器沿用普通消去器的可见性，用于证明与 ghost 定义。证明块中的 `@induct` 可以从当前目标和带类型的假设生成这份调用。 [列表形嵌套归纳](11-proof-language.md#列表形嵌套归纳)
 

@@ -153,18 +153,15 @@ fun <A: Type u, B: A -> Type v> pack(first: A, second: B(first)): Sigma<A, B> =
 
 ## 15.7 Prop 消去限制
 
-`Prop` 归纳族默认消去到 `Prop`。若整个归纳块的每个族都允许大消去，消去结果可位于一般 Sort。每个 Prop 归纳族按以下条件判断：
+内核在声明处为整个归纳块选定消去权限，普通消去器和嵌套消去器沿用同一权限。只有块内每个族在所有合法层级代入下都允许大消去，动机才可取一般 `Sort`。否则整个块的动机限于 `Prop`。
 
-允许：
+结果层级始终为正的族满足这项要求。对于可能落在 `Prop` 的族，只有下列情形允许大消去。
 
-- 从空的 `Prop` inductive（prelude `False`）通过通用 recursor 消去到任意类型；
-- 结构符合 identity-like 条件的等式族允许大消去，例如用 `eqElim` 做依赖替换；
-- 从 non-mutual singleton `Prop` inductive 通过通用 recursor 消去到任意类型；singleton 判定要求唯一 constructor，且所有非 parameter constructor fields 在 constructor 前缀 context 中本身位于 `Prop`。
+- 空族，例如通过 `False` 的消去器证明或构造任意类型的项。
+- 满足等式族结构条件的族，例如 `Eq` 支持 `eqElim` 所需的依赖替换。
+- 独立的单构造器族，且每当族的结果层级为零时，所有非参数字段在各自构造器前缀上下文中的类型都位于 `Prop`。互归纳块不能使用这一单例条件。
 
-禁止：
-
-- 标准库的 `Exists<A, P>` 只允许消去到 `Prop`，因此不能从中取出任意类型的可执行见证。执行时需要保留的数据可使用 `Sigma` 或 `Subtype`。
-- 互归纳块中的 Prop 族不能仅凭 singleton 条件获得大消去。
+例如，双构造器族的结果若声明为 `Sort u`，则在 `u = 1` 处也不能按构造器分支返回数据。改为 `Sort max(1,u)` 后，结果层级保证为正。标准库的 `Exists<A, P>` 只能消去到 `Prop`，执行时需要见证数据可使用 `Sigma` 或 `Subtype`。 [内核判定与回归](../kernel-rule-spec.md#5-soundness-obligations-tracked-by-tests)
 
 ## 15.8 归纳类型
 

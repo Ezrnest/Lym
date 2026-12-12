@@ -136,7 +136,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 ### 独立发布与无源码导入
 
-`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。证明项、内部 Core 工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，然后直接采信发行方签发的契约和定理。`replay` 处理本次从源码获得的证明，依赖报告把用到的外部定理列为可信的不透明前提。v0.1.0 的外部库没有显式审计入口。
+`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。签发定理的证明项、未选入发布物的内部工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，然后直接采信发行方签发的契约和定理。`replay` 处理本次从源码获得的证明，依赖报告把用到的外部定理列为可信的不透明前提。目前无法仅凭这份接口独立复核发行方的定理。
 
 ```sh
 lymc publish --output Demo.lymlib Same.lymx
@@ -146,7 +146,7 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 上例的 `digest` 是发布命令报告的摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
-收紧内核的符号层级消去规则后，公开接口须由新版工具链重新核验并签发。旧薄接口缺少用于复验发行方定理的证明项，工具链据公开接口版本拒绝这批工件。
+当前工具链要求普通函数使用带规范化参数签名的声明身份，并在所有合法层级代入下核对归纳族的消去权限。两个开发分支先前使用了相同的接口格式号 `0x4C594D2E`，对声明身份及编译期策略实现的约定不同。当前公开接口使用 `0x4C594D30`。旧接口没有足够的材料重建这些保证，导入时会被拒绝。请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
 
 发布模块时，已独立发行的依赖以所导入的包和接口发行物摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。
 

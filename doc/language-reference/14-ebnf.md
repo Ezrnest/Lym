@@ -1,6 +1,6 @@
 # 14. 表层语法骨架
 
-下列 EBNF 描述源码的语法结构。依赖类型、作用域、证明及契约的静态约束由各章规定。重复子句和相互冲突的保证按对应的契约规则检查。 [函数契约](10-contracts.md)
+下列 EBNF 描述源码的语法结构。`RuleGroup` 目前仅可解析，其使用范围见[顶层声明](13-formal-declarations.md#132-顶层声明总览)。依赖类型、作用域、证明及契约的静态约束由各章规定。重复子句和相互冲突的保证按对应的契约规则检查。 [函数契约](10-contracts.md)
 
 ```text
 Program       ::= PackageDecl? ImportDecl* UniverseDecl* Declaration*
