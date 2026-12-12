@@ -26,7 +26,7 @@ private fun environmentOK(key: Key): (env: definition(key).Env) -> State -> Prop
     case Key.factory => { _: FactoryEnv, _: State -> False }
 }
 
-private ghost fun allowed(row: Row, st: State): Prop #transparent = environmentOK(row.code,row.env,st)
+private ghost fun allowed(row: Row, st: State): Prop #transparent = environmentOK(row.code)(row.env)(st)
 public ghost fun machine(): Machine<Unit,Key,definition,Nat,State> #transparent =
     liveMachine<Unit,Key,definition,Nat>(sites,worker,allowed)
 

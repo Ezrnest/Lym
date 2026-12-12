@@ -55,7 +55,7 @@ private fun controlRewind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Ty
 
 private theorem rewindFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     T: Type h,p: Program<S,E,T>,before: St,outcome: Exit<E,T>,after: St>(run: Runs<S,K,spec,E,St,m,T,p,before,outcome,after>):
-    controlRewind(m,p,before)(outcome,after) by proof {
+    controlRewind(m,p,before)(outcome)(after) by proof {
     when (run) {
         case Runs.done(_,_,_) => { @intro(P) @intro(holds) @exact(holds) }
         case Runs.perform(_,_,_,_,_,_,_,_,_,_,_) => @exact(True.intro)

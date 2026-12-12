@@ -372,7 +372,7 @@ private theorem observeNormalRound<S: Type,E: Type,X: Type h,R: Type h,
     when (outcome) {
         case Exit.failed(error) => {
             @intro(after) @intro(run)
-            @exact(each(x,before,held)(Exit.failed.{h}<E,RoundResult(X,R)>(error),after,run))
+            @exact(each(x,before,held)(Exit.failed.{h}<E,RoundResult(X,R)>(error))(after)(run))
         }
         case Exit.ok(reply) => {
             when (reply) {

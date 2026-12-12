@@ -330,6 +330,8 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 函数形参和局部函数值也按类型中的分组调用。例如，给定 `h: A -> B -> C`，可以连续调用 `h(x)(y)`，也可以先写 `val k = h(x)`，再调用 `k(y)`。即使先写 `val g = h`，调用 `g(x, y)` 仍会报错。 [全函数类型](06-types-and-propositions.md#全函数与参数分组) · [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
 
+显式返回函数的声明也保留调用边界。例如，给定 `fun keep(f: Nat -> Nat -> Nat): Nat -> Nat -> Nat #total = f`，应写 `keep(f)(x)(y)`。写成 `keep(f, x)(y)` 会把 `x` 交给 `keep`，写成 `keep(f)(x, y)` 会把两个实参交给返回函数的第一组。两种写法都会报错。若 `keep` 本身声明了前提，调用 `keep(f)` 时就需满足该前提。返回函数的实参不能用于补齐这次调用的前提或推断类型实参。
+
 ### 具名实参与类型推断
 
 类型和命题中也可以继续读取调用结果的字段或调用其方法，例如 `Iff<parse(input).isOk() == true, Valid<input>>`。类型实参和 lambda 参数类型沿用同一调用规则。显式 universe 参数写作 `.{...}`。

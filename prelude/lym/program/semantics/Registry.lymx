@@ -80,7 +80,7 @@ public fun registerFn<S: Type s, K: Type k, spec: K -> CodeSpec.{h}>(
     val id = listSize(reg.entries)
     val bound = lastBound(reg.entries, entry)
     val selected = listGet(rows, id, bound)
-    val path = congrArg({ row: ClosureEntry<K, spec> -> entrySignature(row) }, selected, entry, lastEntry(reg.entries, entry, bound))
+    val path = congrArg({ row: ClosureEntry<K, spec> -> entrySignature(row) }, selected, entry, lastEntry(reg.entries, entry)(bound))
     return ValidFn<S, K, spec, extendRegistry(reg, entry), entrySignature(entry).Arg, entrySignature(entry).Ret, freshFn(reg, entry)>(
         bound, eqTrans(entrySignature(selected), entrySignature(entry), Signature.{h}(entrySignature(entry).Arg, entrySignature(entry).Ret),
             path, signatureEta(entrySignature(entry))))
@@ -93,7 +93,7 @@ public fun weakenFn<S: Type s, K: Type k, spec: K -> CodeSpec.{h}, A: Type h, B:
     val selected = listGet(extendRegistry(reg, entry).entries, f.id, bound)
     val old = listGet(reg.entries, f.id, valid.bounds)
     val path = congrArg({ row: ClosureEntry<K, spec> -> entrySignature(row) }, selected, old,
-        listGetAppendPrefix(reg.entries, [entry])(f.id, valid.bounds, bound))
+        listGetAppendPrefix(reg.entries, [entry])(f.id)(valid.bounds)(bound))
     return ValidFn<S, K, spec, extendRegistry(reg, entry), A, B, f>(bound,
         eqTrans(entrySignature(selected), entrySignature(old), Signature.{h}(A, B), path, valid.signature))
 }
@@ -105,13 +105,13 @@ public fun selectedFresh<S: Type s,K: Type k,spec: K -> CodeSpec.{h}>(reg: Regis
 
 public theorem fnSelectionFresh<S: Type s,K: Type k,spec: K -> CodeSpec.{h}>(reg: Registry<S,K,spec>,row: ClosureEntry<K,spec>):
     selectedFresh(reg,row) == row by proof {
-    @exact(lastEntry(reg.entries,row,registerFn(reg,row).bounds))
+    @exact(lastEntry(reg.entries,row)(registerFn(reg,row).bounds))
 }
 
 public theorem fnSelectionStable<S: Type s, K: Type k, spec: K -> CodeSpec.{h}, reg: Registry<S, K, spec>,
     A: Type h, B: A -> Type h, f: Fn<S, A, B>>(valid: ValidFn<S, K, spec, reg, A, B, f>, entry: ClosureEntry<K, spec>):
     listGet(extendRegistry(reg, entry).entries, f.id, weakenFn(reg, f, valid, entry).bounds) == listGet(reg.entries, f.id, valid.bounds) by proof {
-    @exact(listGetAppendPrefix(reg.entries, [entry])(f.id, valid.bounds, weakenFn(reg, f, valid, entry).bounds))
+    @exact(listGetAppendPrefix(reg.entries, [entry])(f.id)(valid.bounds)(weakenFn(reg, f, valid, entry).bounds))
 }
 
 // Transport the entire dependent argument-to-program family. This handles both the input

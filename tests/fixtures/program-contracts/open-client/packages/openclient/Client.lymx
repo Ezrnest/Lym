@@ -522,7 +522,7 @@ private theorem matchingIssue(initial: Nat): EntryStepCorrespondence.{1,0}<Unit,
 }
 
 private theorem pairedIssueReply(initial: Nat,world: Bool,at: NewIssueCursor):
-    issuePairing(initial)(world,Nat.Zero,oldIssueReply(initial),at) -> at == newIssueReply(initial) by proof {
+    issuePairing(initial)(world)(Nat.Zero)(oldIssueReply(initial))(at) -> at == newIssueReply(initial) by proof {
     when (world) {
         case false => {
             @intro(aligned)

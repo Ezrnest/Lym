@@ -24,7 +24,7 @@ private theorem swapSecond(i: Nat,j: Nat): swapName(i,j,j) == i by proof {
             @have(first,swapName(i,j,j) == j) {
                 @exact(congrArg<Bool,Nat>({ b: Bool -> chooseName(b,j,chooseName(natEqual(j,j),i,j)) },natEqual(j,i),true,hit))
             }
-            @exact(eqTrans(swapName(i,j,j),j,i,first,natEqualSound(j,i,hit)))
+            @exact(eqTrans(swapName(i,j,j),j,i,first,natEqualSound(j)(i)(hit)))
         }
         case Or.inr(miss) => {
             @have(left,swapName(i,j,j) == chooseName(natEqual(j,j),i,j)) {
@@ -46,11 +46,11 @@ private theorem swapOther(i: Nat,j: Nat,x: Nat,first: natEqual(x,i) == false,sec
 private theorem swapTwice(i: Nat,j: Nat,x: Nat): swapName(i,j,swapName(i,j,x)) == x by proof {
     when (boolCases(natEqual(x,i))) {
         case Or.inl(hit) => {
-            @rewrite(natEqualSound(x,i,hit)) @rewrite(swapFirst(i,j)) @exact(swapSecond(i,j))
+            @rewrite(natEqualSound(x)(i)(hit)) @rewrite(swapFirst(i,j)) @exact(swapSecond(i,j))
         }
         case Or.inr(first) => when (boolCases(natEqual(x,j))) {
             case Or.inl(hit) => {
-                @rewrite(natEqualSound(x,j,hit)) @rewrite(swapSecond(i,j)) @exact(swapFirst(i,j))
+                @rewrite(natEqualSound(x)(j)(hit)) @rewrite(swapSecond(i,j)) @exact(swapFirst(i,j))
             }
             case Or.inr(second) => {
                 @have(fixed,swapName(i,j,x) == x) { @exact(swapOther(i,j,x,first,second)) }
@@ -67,7 +67,7 @@ private theorem involutionPreservesTest(f: Nat -> Nat,twice: (x: Nat) -> f(f(x))
         case Or.inl(same) => {
             @destruct(natEqualIff(f(x),f(y)),And(forward,backward))
             @exact(eqTrans(natEqual(f(x),f(y)),true,natEqual(x,y),
-                backward(congrArg(f,x,y,natEqualSound(x,y,same))),eqSym(natEqual(x,y),true,same)))
+                backward(congrArg(f,x,y,natEqualSound(x)(y)(same))),eqSym(natEqual(x,y),true,same)))
         }
         case Or.inr(different) => {
             @destruct(natEqualFalseIff(x,y),And(refute,_))
@@ -103,7 +103,7 @@ public theorem swapFreshFixesPrior(cutoff: Nat,i: Nat,j: Nat,aboveI: natLe(cutof
 // Add a correspondence for another fresh argument without changing earlier pairs.
 private theorem injectiveName(cutoff: Nat,f: NativeRenaming<cutoff>,x: Nat,y: Nat,
     same: f.move(x) == f.move(y)): x == y by proof {
-    @exact(natEqualSound(x,y,eqTrans(natEqual(x,y),natEqual(f.move(x),f.move(y)),true,
+    @exact(natEqualSound(x)(y)(eqTrans(natEqual(x,y),natEqual(f.move(x),f.move(y)),true,
         eqSym(natEqual(f.move(x),f.move(y)),natEqual(x,y),f.equal(x,y)),
         eqTrans(natEqual(f.move(x),f.move(y)),natEqual(f.move(x),f.move(x)),true,
             congrArg(natEqual(f.move(x)),f.move(y),f.move(x),eqSym(f.move(x),f.move(y),same)),natEqualSelf(f.move(x))))))

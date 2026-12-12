@@ -32,6 +32,7 @@ data class LogicNameBinding(
     val parameterGroupSizes: List<Int> = emptyList(),
     val finalRequirementNames: List<String?> = emptyList(),
     val aliasParameterGroups: List<Int> = emptyList(),
+    val resultParameterGroups: List<Int> = emptyList(),
 )
 
 data class LogicSymbol(
@@ -47,6 +48,7 @@ data class LogicSymbol(
     val parameterGroupSizes: List<Int> = emptyList(),
     val finalRequirementNames: List<String?> = emptyList(),
     val aliasParameterGroups: List<Int> = emptyList(),
+    val resultParameterGroups: List<Int> = emptyList(),
 ) {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -92,7 +94,7 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
             parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
-            aliasParameterGroups = symbol.aliasParameterGroups)
+            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups)
         for (spelling in symbol.sourceSpellings) {
             bindings.getOrPut(spelling, ::mutableListOf).add(binding)
             if (packageName != null) {
@@ -169,6 +171,20 @@ fun logicSymbolsByDeclaration(
     }
 }
 
+/** A declaration's final precondition precedes, and never belongs to, an explicit arrow result. */
+private fun FunDecl.resultGroups(scope: CallableSignatureScope, program: Program): List<Int> {
+    if (!isTotal) return emptyList()
+    var result = returnType
+    val shadowed = typeParams.mapTo(mutableSetOf()) { it.name }
+    params.mapTo(shadowed) { it.name }
+    repeat(parameterGroupSizes.drop(1).sum()) {
+        val binder = result as? TypeAst.Pi ?: return emptyList()
+        binder.paramName?.let(shadowed::add)
+        result = binder.codomain
+    }
+    return scope.totalGroups(program, result, shadowed)
+}
+
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
 ): List<LogicSymbol> {
@@ -223,7 +239,9 @@ fun logicSymbols(
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
             parameters, parameterGroupSizes = (decl as? FunDecl)?.parameterGroupSizes.orEmpty(),
             finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty(),
-            aliasParameterGroups = ((decl as? TypeAliasDecl)?.body as? TypeAst.Pi)?.parameterGroupSizes.orEmpty()))
+            aliasParameterGroups = if (decl is TypeAliasDecl) scope.totalGroups(program, decl.body, parameters.orEmpty().toSet())
+                else emptyList(),
+            resultParameterGroups = (decl as? FunDecl)?.resultGroups(scope, program).orEmpty()))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
@@ -254,7 +272,8 @@ fun logicSymbols(
                     implicitParameters = function.typeParams.size,
                     member = ReceiverMember(method.declaration.params.size, ReceiverMemberKind.NOMINAL_METHOD, method.nominalKind()),
                     parameterNames = function.typeParams.map { it.name } + function.params.map { it.name },
-                    parameterGroupSizes = function.parameterGroupSizes, finalRequirementNames = function.finalRequirementNames))
+                    parameterGroupSizes = function.parameterGroupSizes, finalRequirementNames = function.finalRequirementNames,
+                    resultParameterGroups = function.resultGroups(scope, program)))
             }
         }
         if (decl is InductiveClassDecl) {

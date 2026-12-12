@@ -69,7 +69,7 @@ public theorem float64BitsEqualSound(left: Float64Bits, right: Float64Bits):
         case Float64Bits.packed(a, fitsA) => when (right) {
             case Float64Bits.packed(b, fitsB) => {
                 @intro(accepted)
-                @exact(packedBitsEqual(a, b, natEqualSound(a, b, accepted), fitsA, fitsB))
+                @exact(packedBitsEqual(a, b, natEqualSound(a)(b)(accepted), fitsA, fitsB))
             }
         }
     }

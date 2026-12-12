@@ -15,20 +15,26 @@ internal data class ApplicationGroups(
     val sizes: List<Int>,
     val finalRequirements: List<CallRequirement> = emptyList(),
     val implicitCount: Int = 0,
+    val resultSizes: List<Int> = emptyList(),
 ) {
-    fun drop(count: Int): ApplicationGroups? =
-        if (count < sizes.size) copy(sizes = sizes.drop(count), implicitCount = 0) else null
+    fun drop(count: Int): ApplicationGroups? = when {
+        count < sizes.size -> copy(sizes = sizes.drop(count), implicitCount = 0)
+        count < sizes.size + resultSizes.size -> ApplicationGroups(resultSizes.drop(count - sizes.size))
+        else -> null
+    }
 }
 
 internal fun applicationGroups(
     lexicalNames: Map<String, List<List<LogicNameBinding>>>, generics: Map<LName, Int>,
 ): Map<LName, ApplicationGroups> = buildMap {
     for (layers in lexicalNames.values) for (bindings in layers) for (binding in bindings) {
-        if (binding.parameterGroupSizes.isEmpty()) continue
+        if (binding.parameterGroupSizes.isEmpty() && binding.resultParameterGroups.isEmpty()) continue
         val requirements = binding.finalRequirementNames.map { CallRequirement(it, isStatic = true) }
-        val groups = ApplicationGroups(binding.parameterGroupSizes, requirements, generics[binding.name] ?: 0)
+        val implicit = generics[binding.name] ?: 0
+        val sizes = binding.parameterGroupSizes.ifEmpty { listOf(checkNotNull(binding.parameterNames).size - implicit) }
+        val groups = ApplicationGroups(sizes, requirements, implicit, binding.resultParameterGroups)
         put(binding.name, groups)
-        if (requirements.isNotEmpty()) put(purePostconditionName(binding.name), groups)
+        if (requirements.isNotEmpty()) put(purePostconditionName(binding.name), groups.copy(resultSizes = emptyList()))
     }
 }
 

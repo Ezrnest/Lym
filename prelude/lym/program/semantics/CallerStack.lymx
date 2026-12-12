@@ -211,8 +211,8 @@ public theorem useCallContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop>(
     fOk: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,x: X,s: St,pre: requiresEntry(contract,x,s),
     caller: Stack<S,E,R,B(x)>,unique: atomicUnique(m),
-    respect: (c: Cursor<S,E,St,B(x)>) -> permits(contract,x,s,c) -> permit(inCaller(c,caller)),
-    onExit: (ex: Exit<E,B(x)>) -> (end: St) -> ensuresExit(contract,x,s,ex,end) ->
+    respect: (c: Cursor<S,E,St,B(x)>) -> permits(contract,x,s)(c) -> permit(inCaller(c,caller)),
+    onExit: (ex: Exit<E,B(x)>) -> (end: St) -> ensuresExit(contract,x,s)(ex)(end) ->
         CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.yielded<S,E,St,R,B(x)>(ex,caller,end)>):
     CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.active<S,E,St,R,B(x)>(Program.invoke<S,E,X,B>(f,x),caller,s)> by proof {
     @destruct(fOk(x,s,pre),And(valid,behavior)) @destruct(behavior,And(partial,total))

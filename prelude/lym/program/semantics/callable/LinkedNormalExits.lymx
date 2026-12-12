@@ -833,7 +833,7 @@ public theorem linkedWorkerGroupNormal<S: Type,E: Type,R: Type h,table: List<Pub
                     { peer -> orElim(LinkedWorkerNormalExits<S,E,B(x),table,issued,resolved>,structural,goal,
                         classify(X,B,f,x,peer,at,valid,known),
                         { done -> Or.inl(done(at,known)(ex,end,child)) },{ local -> Or.inr(local) }) },
-                    { outside -> Or.inl(foreign(X,B,f,x,outside)(at,known,ex,end,
+                    { outside -> Or.inl(foreign(X,B,f,x,outside)(at,known)(ex,end,
                         Runs.invoke.{h,h + 1}<S,K,spec,E,St,m,X,B>(f,x,at,valid,ex,end,child))) })
             } },run)(growth,checked)
     })
@@ -877,9 +877,9 @@ public theorem linkedWorkerGroupStateNormal<S: Type,E: Type,R: Type h,table: Lis
                 orElim(policy(X,B,f,x,at),reached,goal,admitted,
                     { knownCall -> orElim(GroupCalls<S,E,Env,group,first,admittedAt,X,B,f,x>,external(X,B,f,x),goal,knownCall,
                         { peer -> Or.inr(classify(X,B,f,x,peer,at,valid,known)(at,same,childPost,{ _,_,_,normal -> normal })) },
-                        { outside -> Or.inl(foreign(X,B,f,x,outside)(at,known,ex,end,invoked)) }) },
+                        { outside -> Or.inl(foreign(X,B,f,x,outside)(at,known)(ex,end,invoked)) }) },
                     { law -> Or.inl(law(ex,end,invoked)) })
-            } },run,concatenateGrowth(reachesEntry,growth),post,checked(before,growth,post,{ _,_,_,normal -> normal }))
+            } },run,concatenateGrowth(reachesEntry,growth),post,checked(before,growth)(post,{ _,_,_,normal -> normal }))
     })
 }
 

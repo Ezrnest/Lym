@@ -50,7 +50,7 @@ public operator("==", infix) fun sizeEqual(left: Size, right: Size): Bool
                 case Size(a) => when (right) {
                     case Size(b) => {
                         @intro(same)
-                        @exact(congrArg({ n: Nat -> Size(n) }, a, b, natEqualSound(a, b, same)))
+                        @exact(congrArg({ n: Nat -> Size(n) }, a, b, natEqualSound(a)(b)(same)))
                     }
                 }
             }

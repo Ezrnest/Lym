@@ -57,7 +57,7 @@ public theorem publishedMembers<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type 
     sites: Nat -> Option<K>,batch: ClosureBatch.{h},ready: LiveState<S,K,spec>,
     checked: LinkedBatch<K,spec,sites,batch>,prior: Fn<S,A,B>,valid: ValidFn<S,K,spec,ready.table,A,B,prior>):
     And<ValidFn<S,K,spec,publishedBatch<S,K,spec>(sites,batch,ready,checked).table,A,B,prior>,
-        batchPlaced<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked))(listSize(ready.table.entries),
+        batchPlaced<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked))(listSize(ready.table.entries))(
             publishedBatch<S,K,spec>(sites,batch,ready,checked).table)> by proof {
     @exact({
         val rows = linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked)

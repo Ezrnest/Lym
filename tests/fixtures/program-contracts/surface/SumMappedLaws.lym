@@ -53,7 +53,7 @@ public ghost fun mappedRest(n: Size, xs: Array<Nat,n>, map: Mapper, left: Nat):
     (sum: Nat) -> natLe(left,n.toNat) -> Nat #total #transparent = when (left) {
     case Zero => { sum: Nat -> { valid: natLe(Nat.Zero,n.toNat) -> sum } }
     case Succ(k) => { sum: Nat -> { valid: natLe(Nat.Succ(k),n.toNat) ->
-        mappedRest(n,xs,map,k)(plus(sum,map(xs.getIndexed(Index<n>(Size(k),valid)))),natLeOfSucc(k,n.toNat,valid)) } }
+        mappedRest(n,xs,map,k)(plus(sum,map(xs.getIndexed(Index<n>(Size(k),valid)))))(natLeOfSucc(k,n.toNat,valid)) } }
 }
 
 
@@ -67,8 +67,8 @@ public inductive class ReadsSnapshot<n: Size,xs: Array<Nat,n>,left: Nat,samples:
 
 public theorem agreesWithSnapshot<n: Size,xs: Array<Nat,n>,left: Nat,samples: List<Nat>>(map: Mapper,start: Nat,
     walk: ReadsSnapshot<n,xs,left,samples>): (bound: natLe(left,n.toNat)) ->
-        mappedRest(n,xs,map,left)(historySum(map,start,samples),bound) ==
-            mappedRest(n,xs,map,n.toNat)(start,natLeReflexive(n.toNat)) by proof {
+        mappedRest(n,xs,map,left)(historySum(map,start,samples))(bound) ==
+            mappedRest(n,xs,map,n.toNat)(start)(natLeReflexive(n.toNat)) by proof {
     @induct(walk) {
         case ReadsSnapshot.start => { @intro(bound) @exact(refl) }
         case ReadsSnapshot.read(k,prior,valid,x,same,seen) with ih => {
@@ -82,17 +82,17 @@ public theorem agreesWithSnapshot<n: Size,xs: Array<Nat,n>,left: Nat,samples: Li
 // At zero the indexed history covers the whole immutable input.
 public theorem snapshotTotal<n: Size,xs: Array<Nat,n>,map: Mapper>(
     subtotal: RunningSum<map>, fromInput: ReadsSnapshot<n,xs,Nat.Zero,subtotal.samples>):
-    subtotal.value == plus(subtotal.initial,mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat))) by proof {
+    subtotal.value == plus(subtotal.initial,mappedRest(n,xs,map,n.toNat)(0)(natLeReflexive(n.toNat))) by proof {
     @rewrite(subtotal.agrees)
     @rewrite(sumFromEntry(map,subtotal.initial,subtotal.samples))
     @exact(congrArg({ s: Nat -> plus(subtotal.initial,s) },historySum(map,0,subtotal.samples),
-        mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat)),
+        mappedRest(n,xs,map,n.toNat)(0)(natLeReflexive(n.toNat)),
         agreesWithSnapshot<n,xs,Nat.Zero,subtotal.samples>(map,0,fromInput)(True.intro)))
 }
 
 // Public contracts use the same domain predicates as the final loop iteration.
 public ghost fun ScanTotal(n: Size,xs: Array<Nat,n>,map: Mapper,start: Nat,r: Nat): Prop #total #transparent =
-    r == plus(start,mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat)))
+    r == plus(start,mappedRest(n,xs,map,n.toNat)(0)(natLeReflexive(n.toNat)))
 
 public theorem finishedTotal<n: Size,xs: Array<Nat,n>,map: Mapper,start: Nat,r: Nat>(subtotal: RunningSum<map>,
     history: ReadsSnapshot<n,xs,0,subtotal.samples>, initial: subtotal.initial == start,

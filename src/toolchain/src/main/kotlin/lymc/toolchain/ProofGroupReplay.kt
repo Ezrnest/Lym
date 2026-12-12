@@ -249,6 +249,8 @@ private fun proofGroupReadIdentity(
                 binding.finalRequirementNames.forEach(::optionalText)
                 count(binding.aliasParameterGroups.size)
                 binding.aliasParameterGroups.forEach(::count)
+                count(binding.resultParameterGroups.size)
+                binding.resultParameterGroups.forEach(::count)
             }
         }
         count(signatures.size)

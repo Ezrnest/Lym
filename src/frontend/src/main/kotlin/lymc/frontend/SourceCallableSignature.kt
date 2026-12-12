@@ -11,12 +11,60 @@ import lymc.frontend.ast.*
 class CallableSignatureScope(
     programs: List<Program>,
     private val packageFor: ((Program, ImportDecl) -> String)? = null,
+    private val externalAliasGroups: Map<String, List<Int>> = emptyMap(),
     private val external: (String) -> Map<String, String> = { emptyMap() },
 ) {
     private val packages = programs.groupBy { it.packageName.orEmpty() }
     private val shared = mutableMapOf<String, Set<String>>()
     private val providers = mutableMapOf<String, Map<String, String>>()
     private val files = mutableMapOf<Program, Map<String, String>>()
+    private val aliases = mutableMapOf<String, Pair<Program, TypeAliasDecl>>()
+    private val privateAliases = mutableMapOf<Pair<Program, String>, TypeAliasDecl>()
+
+    init {
+        for (file in programs) for (decl in file.declarations) if (decl is TypeAliasDecl) {
+            if (decl.visibility == Visibility.PRIVATE) privateAliases[file to decl.name] = decl
+            else aliases["${file.packageName.orEmpty()}.${decl.name}"] = file to decl
+        }
+    }
+
+    /** Preserve each written arrow, following only the result of a type in its defining file. */
+    internal fun totalGroups(program: Program, type: TypeAst, shadowed: Set<String>): List<Int> = buildList {
+        var file = program
+        var tail = type
+        val bound = shadowed.toMutableSet()
+        val seen = mutableSetOf<Pair<Program, String>>()
+        while (true) {
+            // The outer Pi already records all contiguous arrows. Inner binders still shadow names.
+            if (tail is TypeAst.Pi) addAll(tail.parameterGroupSizes)
+            while (tail is TypeAst.Pi) {
+                tail.paramName?.let(bound::add)
+                tail = tail.codomain
+            }
+            while (tail is TypeAst.App) tail = tail.callee
+            val name = tail as? TypeAst.Name ?: break
+            if (name.parts.first() in bound) break
+            val spelling = name.parts.joinToString(".")
+            val owner = file.packageName.orEmpty()
+            val local = spelling.removePrefix("$owner.")
+            val privateAlias = privateAliases[file to local]
+            val alias = if (privateAlias != null) privateAlias else {
+                val origin = references(file)[spelling] ?: "$owner.$local"
+                val definition = aliases[origin]
+                if (definition == null) {
+                    externalAliasGroups[origin]?.let(::addAll)
+                    break
+                }
+                file = definition.first
+                definition.second
+            }
+            if (!seen.add(file to alias.name)) break // Cycles are diagnosed during elaboration.
+            bound.clear()
+            alias.typeParams.mapTo(bound) { it.name }
+            alias.params.mapTo(bound) { it.name }
+            tail = alias.body
+        }
+    }
 
     private fun exports(provider: String): Map<String, String> {
         providers[provider]?.let { return it }

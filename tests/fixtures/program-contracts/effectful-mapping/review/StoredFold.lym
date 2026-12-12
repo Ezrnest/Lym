@@ -58,7 +58,7 @@ public fun sumMapped(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapp
                     @exact(eqTrans(listSize(subtotal.samples),subtotal.processed,n.toNat,subtotal.counted,count))
                 }
                 val fromInput = check { ReadsSnapshot<n,input,Nat.Zero,subtotal.samples> } by proof { @assumption() }
-                check { subtotal.value == plus(initialSum,mappedRest(n,input,map,n.toNat)(0,natLeReflexive(n.toNat))) } by proof {
+                check { subtotal.value == plus(initialSum,mappedRest(n,input,map,n.toNat)(0)(natLeReflexive(n.toNat))) } by proof {
                     @rewriteBack(first)
                     @exact(snapshotTotal<n,input,map>(subtotal,fromInput))
                 }

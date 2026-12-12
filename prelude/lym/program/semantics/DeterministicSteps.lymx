@@ -48,8 +48,8 @@ private ghost fun returnedTarget<S: Type,E: Type,St: Type w,A: Type h,X: Type h>
 
 private ghost fun target<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
     before: Cursor<S,E,St,A>,end: Cursor<S,E,St,A>): Prop #transparent = when (before) {
-        case Cursor.active(T,p,k,s) => activeTarget<S,K,spec,E,St,m,A,T>(p)(k,s,end)
-        case Cursor.yielded(T,x,k,s) => returnedTarget<S,E,St,A,T>(k)(x,s,end)
+        case Cursor.active(T,p,k,s) => activeTarget<S,K,spec,E,St,m,A,T>(p)(k)(s)(end)
+        case Cursor.yielded(T,x,k,s) => returnedTarget<S,E,St,A,T>(k)(x)(s)(end)
     }
 
 private theorem sameContinuation<S: Type,E: Type,St: Type w,A: Type h,T: Type h,X: Type h>(next: T -> Program<S,E,X>,

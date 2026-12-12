@@ -54,7 +54,7 @@ private theorem natDivRemSuccDecomposition(dividend: Nat, maximum: Nat):
                     @rewrite(accepted)
                     @exact(divRemCarryDecomposition(previous, Succ(maximum), quotient(previous, maximum),
                         remainder(previous, maximum), ih,
-                        natEqualSound(Succ(remainder(previous, maximum)), Succ(maximum), accepted)))
+                        natEqualSound(Succ(remainder(previous, maximum)))(Succ(maximum))(accepted)))
                 }
                 case Or.inr(rejected) => {
                     @rewrite(rejected)

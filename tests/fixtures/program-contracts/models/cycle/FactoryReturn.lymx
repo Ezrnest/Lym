@@ -22,7 +22,7 @@ private ghost fun captured(recursive: Bool): Capture(recursive) -> FactoryState 
         Exists<LiveGenerator<st.table,st.heap,g>,{ _: LiveGenerator<st.table,st.heap,g> -> True }> }
 }
 private ghost fun allowed(row: ClosureEntry<Bool,definition>,state: FactoryState): Prop #transparent =
-    captured(row.code)(row.env,state)
+    captured(row.code)(row.env)(state)
 public ghost fun factoryMachine(): Machine<Unit,Bool,definition,Nat,FactoryState> #transparent =
     liveMachine<Unit,Bool,definition,Nat>(sites,worker,allowed)
 

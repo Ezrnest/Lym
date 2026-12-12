@@ -70,9 +70,10 @@ import lymc.sir.SirValue
 
 class ModuleReplayCodecTest {
     @Test fun groupedParameterMetadataDistinguishesArityFromGenericBinders() {
-        fun archive(groups: List<Int>): ByteArray {
+        fun archive(groups: List<Int>, result: List<Int>, proofs: List<String?>): ByteArray {
             val symbol = LogicSymbol("keep", LName("api.keep"), Visibility.PUBLIC, implicitParameters = 1,
-                parameterNames = listOf("A", "x"), parameterGroupSizes = groups)
+                parameterNames = listOf("A", "x"), parameterGroupSizes = groups,
+                resultParameterGroups = result, finalRequirementNames = proofs)
             val file = ReplayFileScope("api", listOf(listOf(symbol)), emptySet(), emptySet())
             val pkg = PublishedLogicPackage("api", listOf(file), emptyList())
             val surface = PublishedModuleInterface(emptyList(), emptyList(), emptyMap(), emptyList(), emptyMap())
@@ -81,13 +82,29 @@ class ModuleReplayCodecTest {
             return LogicLibraryCodec.encode(LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())),
                 mapOf("api" to module)))
         }
-        fun read(groups: List<Int>) = DataInputStream(archive(groups).inputStream()).use {
-            LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
-        }
+        fun read(groups: List<Int>, result: List<Int> = emptyList(), proofs: List<String?> = emptyList()) =
+            DataInputStream(archive(groups, result, proofs).inputStream()).use {
+                LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
+            }
         for (groups in listOf(emptyList(), listOf(1, 0), listOf(1, 2), listOf(1, 1, 1))) {
             val symbol = read(groups)
             assertEquals(groups, symbol.parameterGroupSizes)
             assertEquals(listOf("A", "x"), symbol.parameterNames)
+        }
+        for (groups in listOf(emptyList(), listOf(1, 2))) {
+            for (result in listOf(listOf(1, 1), listOf(2))) {
+                val symbol = read(groups, result)
+                assertEquals(groups, symbol.parameterGroupSizes)
+                assertEquals(result, symbol.resultParameterGroups)
+                if (groups.isEmpty()) continue
+                val guarded = read(groups, result, listOf("same"))
+                assertEquals(listOf<String?>("same"), guarded.finalRequirementNames)
+                assertEquals(result, guarded.resultParameterGroups)
+            }
+        }
+        for (invalid in listOf(listOf(0), listOf(1, Int.MAX_VALUE))) {
+            val failure = assertFailsWith<IOException> { read(emptyList(), invalid) }
+            assertContains(failure.message.orEmpty(), "invalid function groups")
         }
         for (groups in listOf(listOf(1), listOf(2, 1), listOf(1, Int.MAX_VALUE))) {
             val failure = assertFailsWith<IOException> { read(groups) }

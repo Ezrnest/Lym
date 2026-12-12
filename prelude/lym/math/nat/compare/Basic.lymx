@@ -47,7 +47,7 @@ public operator("==", infix) fun natEqual(left: Nat, right: Nat): Bool #transpar
         @have(backward, left == right -> compareNatValues(left, right) == true) {
             @intro(same) @rewrite(same) @exact(compareNatValuesSelf(right))
         }
-        @exact(And(compareNatValuesSound(left, right), backward))
+        @exact(And(compareNatValuesSound(left)(right), backward))
     }
 = compareNatValues(left, right)
 
@@ -83,7 +83,7 @@ public theorem natEqualFalseIff(left: Nat, right: Nat): Iff<natEqual(left, right
         @intro(different)
         when (boolCases(natEqual(left, right))) {
             case Or.inl(accepted) => {
-                @have(impossible, False) { @exact(different(natEqualSound(left, right, accepted))) }
+                @have(impossible, False) { @exact(different(natEqualSound(left)(right)(accepted))) }
                 when (impossible) {}
             }
             case Or.inr(rejected) => @exact(rejected)

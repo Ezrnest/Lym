@@ -146,7 +146,7 @@ private type Transfer(t: Image) = (f: Reader, EntryValuePost<Unit,Unit,Nat,callE
 private theorem contradictAtIssue<t: Image,slot: Nat,b: ReaderAt<t,slot>>(transfer: Transfer<t>,f: Reader,issued: St<t>,
     made: Run<t,Reader,issue(t,slot,b,knownSeed()),emptyEntryState.{0}<Unit,Unit>(t),f,issued>,
     heap: issued.heap == emptyEntryState.{0}<Unit,Unit>(t).heap,kept: Kept<t,knownSeed(),f,issued>): False by proof {
-    @exact(transfer(f,emptyHomePost(f))(issued,knownSeed(),issued,readSeed<t,knownSeed(),f,issued>(
+    @exact(transfer(f,emptyHomePost(f))(issued)(knownSeed())(issued)(readSeed<t,knownSeed(),f,issued>(
         kept(issued,RegistryGrowth.same<Unit,Key<t>,tableShape<Unit,Unit>(t)>(issued.table)))))
 }
 

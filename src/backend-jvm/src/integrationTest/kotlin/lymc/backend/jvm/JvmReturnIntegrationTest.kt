@@ -50,7 +50,7 @@ class JvmReturnIntegrationTest {
                 while (natEqual(rounds, 1)) #decreases { rounds } {
                     check { Lt<0, rounds> } by proof {
                         @have(active, natEqual(rounds, 1) == true) { @assumption() }
-                        @have(one, rounds == 1) { @exact(natEqualSound(rounds, 1, active)) }
+                        @have(one, rounds == 1) { @exact(natEqualSound(rounds)(1)(active)) }
                         @rewrite(one)
                         @exact(ltSucc(0))
                     }

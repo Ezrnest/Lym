@@ -53,9 +53,9 @@ public ghost fun runConditionPerformPost<S: Type,K: Type,spec: K -> CodeSpec.{h}
 private ghost fun bindRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>(
     first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>,
-        tail: (reply: X, middle: St, RunPost<S,K,spec,E,St,m,R,next(reply),middle>) -> Prop,
-        outcome: Exit<E,X>,middle: St):
-    Runs<S,K,spec,E,St,m,X,first,before,outcome,middle> -> Prop #transparent = when (outcome) {
+        tail: (reply: X, middle: St, RunPost<S,K,spec,E,St,m,R,next(reply),middle>) -> Prop):
+    RunPost<S,K,spec,E,St,m,X,first,before> #transparent = { outcome,middle ->
+    when (outcome) {
         case Exit.ok(value) => { left -> {
             val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,next(value),middle,out,end> ->
                 post(out,end,Runs.bindOk<S,K,spec,E,St,m,X,R>(first,next,before,value,middle,out,end,left,ran)) }
@@ -64,13 +64,14 @@ private ghost fun bindRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
         case Exit.failed(error) => { left ->
             post(Exit.failed<E,R>(error),middle,Runs.bindFailed<S,K,spec,E,St,m,X,R>(first,next,before,error,middle,left)) }
     }
+}
 
 private ghost fun handleRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
     first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>,
-        tail: (error: E, middle: St, RunPost<S,K,spec,E,St,m,R,recover(error),middle>) -> Prop,
-        outcome: Exit<E,R>,middle: St):
-    Runs<S,K,spec,E,St,m,R,first,before,outcome,middle> -> Prop #transparent = when (outcome) {
+        tail: (error: E, middle: St, RunPost<S,K,spec,E,St,m,R,recover(error),middle>) -> Prop):
+    RunPost<S,K,spec,E,St,m,R,first,before> #transparent = { outcome,middle ->
+    when (outcome) {
         case Exit.ok(value) => { left ->
             post(Exit.ok<E,R>(value),middle,Runs.handleOk<S,K,spec,E,St,m,R>(first,recover,before,value,middle,left)) }
         case Exit.failed(error) => { left -> {
@@ -79,6 +80,7 @@ private ghost fun handleRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
             RunPostOr<S,K,spec,E,St,m,R,recover(error),middle,rest,tail(error,middle,rest)>
         } }
     }
+}
 
 // The left child proves the condition of exactly the continuation selected by its exit.
 public ghost fun runConditionStructure<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
@@ -108,7 +110,7 @@ public ghost fun runConditionStructure<S: Type,K: Type,spec: K -> CodeSpec.{h},E
 public type RunConditionAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,
     before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>) =
-    RunPostOr<S,K,spec,E,St,m,A,p,before,post,runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before,post)>
+    RunPostOr<S,K,spec,E,St,m,A,p,before,post,runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before)(post)>
 
 public theorem runConditionDoneBindAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     R: Type h,T: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,before: St>(
@@ -141,7 +143,7 @@ private theorem applyRunCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
     allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
     run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,post: RunPost<S,K,spec,E,St,m,A,p,before>,
     checked: RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>,
-    local: runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before,post) -> post(outcome,after,run)): post(outcome,after,run) by proof {
+    local: runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before)(post) -> post(outcome,after,run)): post(outcome,after,run) by proof {
     when (checked) {
         case Or.inl(law) => @exact(law(outcome,after,run))
         case Or.inr(structure) => @exact(local(structure))

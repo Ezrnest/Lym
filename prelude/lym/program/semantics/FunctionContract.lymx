@@ -46,9 +46,9 @@ public theorem refineFnContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
     checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,impl>,
     admit: (x: X, s: St, requiresEntry(api,x,s)) -> requiresEntry(impl,x,s),
     effects: (x: X, s: St, requiresEntry(api,x,s)) -> (c: Cursor<S,E,St,B(x)>) ->
-        permits(impl,x,s,c) -> permits(api,x,s,c),
+        permits(impl,x,s)(c) -> permits(api,x,s)(c),
     exits: (x: X, s: St, requiresEntry(api,x,s)) -> (e: Exit<E,B(x)>) -> (t: St) ->
-        ensuresExit(impl,x,s,e,t) -> ensuresExit(api,x,s,e,t),
+        ensuresExit(impl,x,s)(e)(t) -> ensuresExit(api,x,s)(e)(t),
     total: (x: X, s: St, requiresEntry(api,x,s), requiresTermination(api,x,s)) -> requiresTermination(impl,x,s)):
     FnSatisfies<S,K,spec,E,St,m,X,B,f,api> by proof {
     @intro(x) @intro(s) @intro(pre)
@@ -64,7 +64,7 @@ public theorem callPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>>(
     checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,arg: X,entry: St,pre: requiresEntry(contract,arg,entry),
     actual: Completed<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),entry>):
-    ensuresExit(contract,arg,entry,actual.outcome,actual.after) by proof {
+    ensuresExit(contract,arg,entry)(actual.outcome)(actual.after) by proof {
     @destruct(checked(arg,entry,pre),And(valid,behavior))
     @destruct(behavior,And(partial,terminates))
     @exact(observedPost<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),entry,

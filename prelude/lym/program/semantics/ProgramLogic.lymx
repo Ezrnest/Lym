@@ -77,7 +77,7 @@ private ghost fun stackPost<S: Type,E: Type,St: Type w,A: Type h,X: Type h>(
 public ghost fun cursorPost<S: Type,E: Type,St: Type w,A: Type h>(post: Exit<E,A> -> St -> Prop,
     c: Cursor<S,E,St,A>): Prop #transparent = when (c) {
         case Cursor.active(_,_,_,_) => True
-        case Cursor.yielded(X,outcome,k,state) => stackPost<S,E,St,A,X>(post,k)(outcome,state)
+        case Cursor.yielded(X,outcome,k,state) => stackPost<S,E,St,A,X>(post,k)(outcome)(state)
     }
 
 public theorem nonfinalPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,

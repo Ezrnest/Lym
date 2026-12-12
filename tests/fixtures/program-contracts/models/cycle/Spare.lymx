@@ -35,7 +35,7 @@ private inductive class Reachable<root: Nat,spare: Nat,c: C<root>>: Prop {
     case invoke(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
         Reachable<root,b,running<root,k>(invoke(callback(1),k),s,a,b)>
     case count(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
-        Reachable<root,b,running<root,k>(worker(true,generator(),k),s,a,b)>
+        Reachable<root,b,running<root,k>(worker(true)(generator())(k),s,a,b)>
     case update(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):
         Reachable<root,b,running<root,k>(increment(generator(),k,a),s,a,b)>
     case choose(root: Nat,k: Nat,a: Nat,b: Nat,s: K<root,k>,ok: StackForm<root,k,s>):

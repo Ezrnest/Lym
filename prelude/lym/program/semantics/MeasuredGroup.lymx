@@ -123,7 +123,7 @@ public theorem withMeasuredMemberInputs<S: Type,E: Type,table: List<PublishedCod
     each: (reg: LinkedRegistry<S,E,table>, heap: Heap.{h}<S>,
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg>, positions(heap)) ->
         goal(LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap))):
-    (s: EntryState<S,E,table>) -> measuredEntryReady<S,E,X>(table,issued,positions,x,s) -> goal(s) by proof {
+    (s: EntryState<S,E,table>) -> measuredEntryReady<S,E,X>(table,issued,positions)(x)(s) -> goal(s) by proof {
     @intro(s)
     when (s) {
         case LiveState(reg,heap) => {

@@ -65,7 +65,7 @@ public ghost fun installedCaptures<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
     when (rows) {
         case List.nil => { _,_ -> True }
         case List.cons(row,tail) => { first,ready -> And<listAtValue(ready.table.entries,first,row),
-            And<validEnv(row,ready),installedCaptures<S,K,spec>(tail,validEnv)(Nat.Succ(first),ready)>> }
+            And<validEnv(row,ready),installedCaptures<S,K,spec>(tail,validEnv)(Nat.Succ(first))(ready)>> }
     }
 
 public inductive class GroupInterface<S: Type,K: Type,spec: K -> CodeSpec.{h},H: Type h>(
@@ -76,7 +76,7 @@ public type GroupAdmitted(S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: T
     g: GroupRequest<S,K,spec,X,H>,api: GroupInterface<S,K,spec,H>,x: X,b: LiveState<S,K,spec>) =
     And<api.ids(groupReply(g,x,b)) == reservedIds.{h}<ClosureEntry<K,spec>>(g.assemble(x,listSize(b.table.entries)))(listSize(b.table.entries)),
         And<api.validReply(groupReply(g,x,b),groupState(g,x,b)),
-            installedCaptures<S,K,spec>(g.assemble(x,listSize(b.table.entries)),api.validEnv)(listSize(b.table.entries),groupState(g,x,b))>>
+            installedCaptures<S,K,spec>(g.assemble(x,listSize(b.table.entries)),api.validEnv)(listSize(b.table.entries))(groupState(g,x,b))>>
 
 public theorem installOutcome<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h,
     g: GroupRequest<S,K,spec,X,H>,x: X,b: LiveState<S,K,spec>,reply: H,a: LiveState<S,K,spec>>(

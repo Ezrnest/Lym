@@ -37,7 +37,7 @@ private type At(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Ma
 
 private theorem immediateAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
     p: Computation<S,E,A>,s: St,unique: atomicUnique(m)):
-    (ok: A -> Prop) -> (bad: E -> Prop) -> immediate(p)(ok,bad) -> At<S,K,spec,E,St,m,A,p,s,ok,bad> by proof {
+    (ok: A -> Prop) -> (bad: E -> Prop) -> immediate(p)(ok)(bad) -> At<S,K,spec,E,St,m,A,p,s,ok,bad> by proof {
     when (p) {
         case Computation.done(T,v) => {
             @intro(ok) @intro(bad) @intro(holds)
@@ -55,7 +55,7 @@ private theorem immediateAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 
 public theorem immediateContract<E: Type,X: Type h,B: X -> Type h>(worker: (x: X) -> Computation<Unit,E,B(x)>,
     ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop,
-    checked: (x: X) -> immediate.{h}<Unit,E,B(x)>(worker(x))(ok(x),failed(x))): LinkedContract<E,X,B,worker,ok,failed,demand> by proof {
+    checked: (x: X) -> immediate.{h}<Unit,E,B(x)>(worker(x))(ok(x))(failed(x))): LinkedContract<E,X,B,worker,ok,failed,demand> by proof {
     @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(x) @intro(s)
     @exact({
         val spec = linkedSpec<Unit,E,K>(image)

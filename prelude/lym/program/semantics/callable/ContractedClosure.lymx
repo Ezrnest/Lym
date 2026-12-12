@@ -133,7 +133,8 @@ public theorem observeFiniteContract<E: Type,A: Type u,B: A -> Type u,K: Type,im
         val raw = ClosureHandle.{u,u}<A,B,E>
         val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
         val wrap = { g: raw -> ContractedClosure.issued.{u}<A,B,E,P,Q,D>(g) }
-        val property = finiteContractProperty.{h,u}<E,K,image,sites,A,B,P,Q,D>()(allowed)
+        val property = { value: public, end: state ->
+            finiteContractProperty.{h,u}<E,K,image,sites,A,B,P,Q,D>()(allowed,value,end) }
         val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
         observeMappedReturn<Unit,K,spec,E,state,m,raw,public>(first,wrap,before,property,{ g,issued,received -> {
             val ran = transport({ p: Computation.{max(h,u)}<Unit,E,raw> -> Returns<Unit,K,spec,E,state,m,raw,p,before,g,issued> },

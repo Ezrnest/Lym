@@ -466,7 +466,7 @@ private ghost fun handlerCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
 
 private theorem handlerRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,b: St,ex: Exit<E,A>,a: St>(run: Runs<S,K,spec,E,St,m,A,p,b,ex,a>):
-    handlerCases(m,p,b)(ex,a) by proof {
+    handlerCases(m,p,b)(ex)(a) by proof {
     when (run) {
         case Runs.handleOk(T,f,g,b,v,end,ran) => { @intro(R) @intro(ok) @intro(failed) @exact(ok(v,ran,eqRefl(Exit.ok<E,T>(v)))) }
         case Runs.handleFailed(T,f,g,b,e,mid,ex,end,left,right) => {

@@ -27,9 +27,9 @@ public theorem projectPublicCall<S: Type,K: Type,spec: K -> CodeSpec.{max(u,h)},
     observe: St -> View,prefix: Cursor.{max(u,h),w}<S,E,St,B(arg)> -> PrefixView,
     visiblePrefix: (View, PrefixView) -> Prop,relation: View -> Exit.{u}<Nothing,B(arg)> -> View -> Prop,
     checked: FnSatisfies.{max(u,h),w}<S,K,spec,E,St,m,X,B,f,contract>,ready: requiresEntry(contract,arg,before),
-    permitted: (cursor: Cursor.{max(u,h),w}<S,E,St,B(arg)>) -> permits(contract,arg,before,cursor) ->
+    permitted: (cursor: Cursor.{max(u,h),w}<S,E,St,B(arg)>) -> permits(contract,arg,before)(cursor) ->
         visiblePrefix(observe(before),prefix(cursor)),
-    retained: (ex: Exit.{max(u,h)}<E,B(arg)>) -> (after: St) -> ensuresExit(contract,arg,before,ex,after) ->
+    retained: (ex: Exit.{max(u,h)}<E,B(arg)>) -> (after: St) -> ensuresExit(contract,arg,before)(ex)(after) ->
         publicNormalExit.{u,h,w}<E,B(arg),St,View>(observe,relation,before,ex,after)):
     Wlp.{max(u,h),w}<S,K,spec,E,St,m,B(arg),Computation.invoke.{max(u,h)}<S,E,X,B>(f,arg),before,
         { cursor: Cursor.{max(u,h),w}<S,E,St,B(arg)> -> visiblePrefix(observe(before),prefix(cursor)) },

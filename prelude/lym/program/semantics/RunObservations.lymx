@@ -23,7 +23,7 @@ private ghost fun bindCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 
 private theorem bindSubruns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St>(run: Runs<S,K,spec,E,St,m,A,p,s,ex,t>):
-    bindCases(m,p,s)(ex,t) by proof {
+    bindCases(m,p,s)(ex)(t) by proof {
     when (run) {
         case Runs.bindOk(X,T,first,next,at,v,middle,ex,end,left,right) => {
             @intro(R) @intro(normal) @intro(failed) @exact(normal(v,middle,left,right))
@@ -72,7 +72,7 @@ public ghost fun headOutcome<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St:
 
 public theorem observeHead<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,b: St,ex: Exit<E,A>,end: St>(run: Runs<S,K,spec,E,St,m,A,p,b,ex,end>):
-    headOutcome<S,K,spec,E,St,m,A>(p)(b,ex,end) by proof {
+    headOutcome<S,K,spec,E,St,m,A>(p)(b)(ex)(end) by proof {
     when (run) {
         case Runs.done(R,v,s) => { @intro(F) @intro(holds) @exact(holds) }
         case Runs.perform(T,R,op,next,s,reply,middle,outcome,last,step,tail) => @exact(Exists(reply,Exists(middle,And(step,tail))))
@@ -138,7 +138,7 @@ private ghost fun invocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type
 
 private theorem runInvocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St>(run: Runs<S,K,spec,E,St,m,A,p,s,ex,t>):
-    invocationPost(m,p,s)(ex,t) by proof {
+    invocationPost(m,p,s)(ex)(t) by proof {
     when (run) {
         case Runs.invoke(X,B,f,x,before,valid,outcome,after,body) => {
             @intro(post) @intro(worker) @exact(worker(valid)(outcome,after,body))

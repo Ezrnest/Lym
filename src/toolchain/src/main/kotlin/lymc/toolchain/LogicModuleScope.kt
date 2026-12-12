@@ -32,12 +32,13 @@ internal data class Export(
     val parameterGroupSizes: List<Int> = emptyList(),
     val finalRequirementNames: List<String?> = emptyList(),
     val aliasParameterGroups: List<Int> = emptyList(),
+    val resultParameterGroups: List<Int> = emptyList(),
 ) {
     val includeByPrefix: Boolean get() = member == null || member.kind == ReceiverMemberKind.NOMINAL_METHOD
 
     fun binding() = LogicNameBinding(name, member, operatorName = operatorName, parameterNames = parameterNames,
         recordProjectionOf = recordProjectionOf, parameterGroupSizes = parameterGroupSizes, finalRequirementNames = finalRequirementNames,
-        aliasParameterGroups = aliasParameterGroups)
+        aliasParameterGroups = aliasParameterGroups, resultParameterGroups = resultParameterGroups)
 
     fun reexportedAs(spelling: String): Export = copy(
         explicitOnly = member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
@@ -51,7 +52,7 @@ internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, L
         val binding = Export(symbol.name, name, member = symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
             parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
-            aliasParameterGroups = symbol.aliasParameterGroups)
+            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups)
         for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
     }
     return exports
@@ -98,11 +99,18 @@ internal class LogicModuleScope(
 ) {
     val files = packages.values.flatten()
     private val fileImports = files.associateWith { file -> file.imports.map { it to packageFor(file, it) } }
+    val importedPackages: Set<String> = fileImports.values.flatten().mapTo(linkedSetOf()) { it.second } - packages.keys
     val declarationSymbols = run {
         val providers = fileImports.mapValues { (_, imports) -> imports.toMap() }
-        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }) { provider ->
+        val dependencies = importedPackages.associateWith { external(it, null) }
+        val aliasGroups = buildMap {
+            for (exports in dependencies.values) for (bindings in exports.values) for (binding in bindings) {
+                if (binding.aliasParameterGroups.isNotEmpty()) put(binding.name.value, binding.aliasParameterGroups)
+            }
+        }
+        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }, aliasGroups) { provider ->
             buildMap {
-                for ((spelling, candidates) in external(provider, null)) {
+                for ((spelling, candidates) in dependencies.getValue(provider)) {
                     val original = candidates.map { it.name.sourceDeclarationSpelling() }.distinct().singleOrNull() ?: continue
                     put(spelling, original)
                 }
@@ -114,7 +122,6 @@ internal class LogicModuleScope(
         ownExports(name, programs.flatMap { declarationSymbols.getValue(it).flatten() })
     }
     private val namedImportTargets = mutableMapOf<ImportDecl, Set<LName>>()
-    val importedPackages: Set<String> = fileImports.values.flatten().mapTo(linkedSetOf()) { it.second } - packages.keys
 
     val exports: Map<String, Map<String, List<Export>>>
     val imports: Map<Program, Map<String, List<LogicNameBinding>>>

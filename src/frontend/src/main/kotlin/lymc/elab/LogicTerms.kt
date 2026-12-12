@@ -394,10 +394,21 @@ internal class LogicTerms(
         term: LymTerm, scope: LogicScope, at: Int = scope.bindings.size, found: (String, ApplicationGroups, Int) -> Unit,
     ) {
         if (parameterGroups.isEmpty() && scope.groupedParameters.isEmpty()) return
-        fun next(name: String, groups: ApplicationGroups, applied: Int) {
+        fun next(name: String, groups: ApplicationGroups, applied: Int, declaration: LName? = null) {
             var skip = applied
             for ((index, width) in groups.sizes.withIndex()) {
                 if (skip == 0 && width > 0) return found(name, groups, index)
+                skip -= width
+            }
+            if (groups.resultSizes.isEmpty()) return
+            // Explicit arrow results start after the declaration's proof and observation slots.
+            // A flattened dynamic worker exposes its final premises in both views.
+            val callable = declaration?.let(checkedCallable)
+            skip -= callable?.observedFields.orEmpty().size +
+                maxOf(groups.finalRequirements.size, callable?.requirements.orEmpty().size)
+            val returned = ApplicationGroups(groups.resultSizes)
+            for ((index, width) in returned.sizes.withIndex()) {
+                if (skip == 0) return found(name, returned, index)
                 skip -= width
             }
         }
@@ -455,7 +466,7 @@ internal class LogicTerms(
             is LymTerm.Const -> {
                 val groups = parameterGroups[head.name] ?: return
                 applied -= groups.implicitCount
-                return next(head.name.sourceDeclarationSpelling(), groups, applied)
+                return next(head.name.sourceDeclarationSpelling(), groups, applied, head.name)
             }
             else -> return
         }
@@ -1646,7 +1657,7 @@ internal class LogicTerms(
                 ?: throw LogicDiagnostic(where, "'$global' has no checked success postcondition")
             checkNotNull(kernel.environment.lookup(certificate))
         } else source
-        val guarded = global in parameterGroups && callable?.requirements?.any { it.runtime != null } == true
+        val guarded = (parameterGroups[global]?.sizes?.size ?: 0) > 1 && callable?.requirements?.any { it.runtime != null } == true
         if (guarded && valueCall) checkGroup(name, parameterGroups.getValue(global), operands.size, where)
         val signature = callable?.takeIf {
             !guarded && (postcondition || it.requirements.isNotEmpty() || (valueCall && it.contextParameters.isNotEmpty()))
@@ -3500,7 +3511,7 @@ internal class LogicTerms(
         }
         val explicit = applied?.args.orEmpty()
         val guarded = parameterGroups[target]?.takeIf {
-            signature?.phase == CallPhase.PROGRAM && signature.requirements.any { it.runtime != null }
+            it.sizes.size > 1 && signature?.phase == CallPhase.PROGRAM && signature.requirements.any { it.runtime != null }
         }
         if (guarded != null) {
             rejectUsing(using)

@@ -19,7 +19,7 @@ public ghost fun appendedCodeKey<S: Type,E: Type>(table: List<PublishedCode.{h}<
 public theorem appendedTableEntry<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
     old: CodeKey<S,E,table>):
     tableEntry(listAppend(table,added),appendedCodeKey(table,added,old)) == tableEntry(table,old) by proof {
-    @exact(listGetAppendPrefix(table,added)(old.value,old.property,appendedCodeKey(table,added,old).property))
+    @exact(listGetAppendPrefix(table,added)(old.value)(old.property)(appendedCodeKey(table,added,old).property))
 }
 
 public theorem appendedTableBinding<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,

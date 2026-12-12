@@ -131,7 +131,7 @@ private theorem advanceToRest(cell: Cell,origin: World,spare: Nat,registry: Coun
 }
 
 private theorem iterationInHeap(cell: Cell,origin: World,spare: Nat,registry: CountDownRegistry,current: Heap.{0}<Unit>,count: Nat):
-    Invariant(cell,origin,spare)(count,LiveState<Unit,Key,Spec>(registry,current)) ->
+    Invariant(cell,origin,spare)(count)(LiveState<Unit,Key,Spec>(registry,current)) ->
     IterationRun(cell,origin,spare,count,LiveState<Unit,Key,Spec>(registry,current)) by proof {
     when (count) {
         case Nat.Zero => {
@@ -179,7 +179,7 @@ private ghost fun entry(cell: Cell,count: Nat): LinkedComputation<Unit,Nat,Nat> 
 
 private theorem preparedLoopCompletes(cell: Cell,count: Nat,spare: Nat,before: World,present: Matches(cell,before.heap,count,spare)):
     CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,entryProgram(entry(cell,count),before),before,finishedWithField(cell,spare)) by proof {
-    @have(good,Invariant(cell,before,spare)(count,installed(before))) {
+    @have(good,Invariant(cell,before,spare)(count)(installed(before))) {
         @exact(And(RegistryGrowth.same<Unit,Key,Spec>(installed(before).table),present))
     }
     @have(completed,CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,repeat(self(before),cell,count),

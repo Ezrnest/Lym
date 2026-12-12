@@ -44,7 +44,7 @@ private ghost fun allocation<S: Type,A: Type h,T: Type h>(origin: AllocationOrig
 }
 
 private ghost fun inspectOp<S: Type,A: Type h,T: Type h>(op: HeapOp<S,T>): (T -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (op) {
-    case HeapOp.allocate(X,origin,v) => { k -> allocation<S,A,X>(origin)(v,k) }
+    case HeapOp.allocate(X,origin,v) => { k -> allocation<S,A,X>(origin)(v)(k) }
     case _ => { k -> Parsed.absent<S,A> }
 }
 

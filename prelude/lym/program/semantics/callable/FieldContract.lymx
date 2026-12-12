@@ -80,7 +80,8 @@ public theorem observeFieldContract<E: Type,A: Type u,B: A -> Type u,K: Type,ima
         val raw = ClosureHandle.{u,u}<A,B,E>
         val public = FieldContract<A,B,E,R,W,policy,P,Q,D>
         val wrap = { g: raw -> FieldContract.issued<A,B,E,R,W,policy,P,Q,D>(g) }
-        val property = fieldContractProperty.{h,u}<E,A,B,R,W,policy,P,Q,D,K,image,sites>()(allowed)
+        val property = { value: public, end: state ->
+            fieldContractProperty.{h,u}<E,A,B,R,W,policy,P,Q,D,K,image,sites>()(allowed,value,end) }
         val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
         val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
         observeMappedReturn<Unit,K,spec,E,state,m,raw,public>(first,wrap,before,property,{ g,at,got -> {
