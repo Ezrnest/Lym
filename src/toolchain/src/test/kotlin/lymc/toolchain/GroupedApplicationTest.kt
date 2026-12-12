@@ -61,6 +61,32 @@ class GroupedApplicationTest {
         }
     }
 
+    @Test fun ordinaryProgramsRespectTheGroupsOfLocalTotalFunctions() {
+        val source = root.resolve("groups").createDirectories().resolve("Total.lym")
+        fun program(call: String) = """
+            package groups
+            import lym.core.*
+            fun flat(a: Nat, b: Nat, c: Nat): Nat #total = a
+            public fun apply(t: Nat): Nat {
+                val direct: fun(Nat)(Nat, Nat): Nat #total = flat
+                val source = flat
+                val f: fun(Nat)(Nat, Nat): Nat #total = source
+                val g = f(t)
+                val ungrouped = source(t, t, t)
+                return $call
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            source.writeText(program("g(t, t)"))
+            session.check(listOf(source), listOf(root))
+            for (call in listOf("direct(t, t, t)", "f(t, t, t)", "f(t)(t)(t)", "g(t)(t)")) {
+                source.writeText(program(call))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+                assertContains(error.message.orEmpty(), "parameter group")
+            }
+        }
+    }
+
     @Test fun tailArgumentsMustMatchTheReturnedCallable() {
         val source = root.resolve("groups").createDirectories().resolve("Bad.lym")
         source.writeText("""

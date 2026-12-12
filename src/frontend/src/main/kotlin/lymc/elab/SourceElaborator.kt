@@ -827,6 +827,7 @@ internal data class LogicScope(
         val match: Int?,
         val contextDepth: Int? = null,
         val isGhost: Boolean = false,
+        val parameterGroups: List<Int> = emptyList(),
     )
     internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
@@ -921,6 +922,31 @@ internal data class LogicScope(
         copy(aliases = aliases.put(name, ScopedValue(term, bindings.size, bindings.size, match, isGhost = isGhost)),
             heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
 
+    /** An alias may present a grouped type without introducing a new runtime slot. */
+    fun withLocalGroups(name: String, slot: Int, groups: List<Int>): LogicScope {
+        if (groups.isEmpty()) return this
+        val alias = visibleAlias(name)
+        return if (alias == null) copy(groupedParameters = groupedParameters.put(slot, groups))
+        else copy(aliases = aliases.put(name, alias.copy(parameterGroups = groups)))
+    }
+
+    private fun visibleAlias(name: String): ScopedValue? =
+        aliases[name]?.takeIf { lastNamedPosition(name) < it.shadowsBefore }
+
+    fun aliasGroups(name: String): List<Int> = visibleAlias(name)?.parameterGroups.orEmpty()
+
+    fun aliasGroups(expression: Expr): List<Int> {
+        if (aliases.isEmpty()) return emptyList()
+        var head = expression
+        var applications = 0
+        while (head is Expr.Call) {
+            head = head.callee
+            applications++
+        }
+        val groups = aliasGroups((head as? Expr.Name)?.value ?: return emptyList())
+        return if (applications == 0 || groups.isEmpty()) groups else groups.drop(applications)
+    }
+
     fun withHeapValue(name: String, value: LymTerm, types: Map<SirProofHeapInput, LymTerm>): LogicScope =
         copy(aliases = aliases.remove(name), heapValues = heapValues.put(name, ScopedHeapValue(value, types, bindings.size)),
             heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
@@ -940,8 +966,9 @@ internal data class LogicScope(
 
     fun bindProgramLocal(
         name: String, type: LymTerm, initializer: LymTerm, isContext: Boolean = false, isGhost: Boolean = false,
+        parameterGroups: List<Int> = emptyList(),
     ): LogicScope =
-        extend(name, type, isContext, isGhost = isGhost).copy(
+        extend(name, type, isContext, isGhost = isGhost, parameterGroups = parameterGroups).copy(
             programLocals = programLocals.put(bindings.size, ProgramLocalDefinition(type, initializer)),
         )
 
@@ -1143,12 +1170,12 @@ internal data class LogicScope(
         unavailableProofNames[name]?.let {
             throw LogicDiagnostic(it, "captured binding '$name' is unavailable in the selected goal")
         }
-        val pos = lastNamedPosition(name)
-        val alias = aliases[name]?.takeIf { pos < it.shadowsBefore }
+        val alias = visibleAlias(name)
         if (alias != null) {
             if (alias.isGhost && onGhost != null) return onGhost()
             return alias.term.weaken(bindings.size - alias.depth)
         }
+        val pos = lastNamedPosition(name)
         if (pos < 0 || pos in hiddenBindings) return null
         if (isGhostBinding(pos) && onGhost != null) return onGhost()
         return valueAt(pos)
@@ -1158,5 +1185,5 @@ internal data class LogicScope(
         if (name != null && name in unavailableProofNames) unavailableProofNames - name else unavailableProofNames
 
     fun matchedSubject(name: String): Int? =
-        aliases[name]?.takeIf { alias -> lastNamedPosition(name) < alias.shadowsBefore }?.match
+        visibleAlias(name)?.match
 }

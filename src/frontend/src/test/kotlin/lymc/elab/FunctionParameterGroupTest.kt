@@ -88,6 +88,44 @@ class FunctionParameterGroupTest {
         }
     }
 
+    @Test fun localFunctionTypesKeepTheirGroupsAcrossAliasesAndPartialApplications() {
+        for (prefix in listOf("", "ghost ")) {
+            val source = parseLogic(SourceFile("Local.lymx", """
+                public inductive class Tag: Type { case mark: Tag }
+                public fun flat(a: Tag, b: Tag, c: Tag): Tag = a
+                public ${prefix}fun valid(t: Tag): Tag {
+                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val g = f(t)
+                    return g(t, t)
+                }
+                public ${prefix}fun merged(t: Tag): Tag {
+                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    return f(t, t, t)
+                }
+                public ${prefix}fun split(t: Tag): Tag {
+                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val g = f(t)
+                    return g(t)(t)
+                }
+            """.trimIndent()))
+            val elaborator = SourceElaborator(source)
+            val kernel = LymKernel.create()
+            val signatures = mutableMapOf<LName, CallableSignature>()
+            fun elaborate(index: Int) = elaborator.elaborate(source.declarations[index], kernel, signatures::get, { null })
+            kernel.checkInductive(assertIs<DeclarationCandidate.Inductive>(elaborate(0)).inductive)
+            val flat = assertIs<DeclarationCandidate.Program>(elaborate(1))
+            kernel.checkDeclaration(flat.definition)
+            signatures[flat.definition.name] = flat.sir.callSignature
+            val valid = elaborate(2)
+            kernel.checkDeclaration(if (prefix.isEmpty()) assertIs<DeclarationCandidate.Program>(valid).definition
+                else assertIs<DeclarationCandidate.Definition>(valid).declaration)
+            for (index in 3..4) {
+                val failure = assertFailsWith<LogicDiagnostic> { elaborate(index) }
+                assertContains(failure.message.orEmpty(), "parameter group")
+            }
+        }
+    }
+
     @Test fun malformedGroupsDoNotDiscardSpecifications() {
         for ((text, expected) in listOf(
             "fun pick(a: A)(a: A): A = a" to "duplicate parameter",

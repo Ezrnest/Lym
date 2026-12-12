@@ -27,7 +27,7 @@ internal class PureLoopElaboration(
     private val terms: LogicTerms,
     private val generics: Int,
 ) {
-    private class Local(val name: String, val type: LymTerm, val depth: Int) {
+    private class Local(val name: String, val type: LymTerm, val depth: Int, val parameterGroups: List<Int>) {
         fun typeAt(scope: LogicScope): LymTerm = type.weaken(scope.bindings.size - depth)
     }
 
@@ -45,7 +45,7 @@ internal class PureLoopElaboration(
                 if (kernel.isTypeBinding(scope.context, type) || sort(scope, type) == level(0)) {
                     throw LogicDiagnostic(statement.span, "a mutable local needs a data type")
                 }
-                val local = Local(statement.name, type, scope.bindings.size)
+                val local = Local(statement.name, type, scope.bindings.size, statement.type.totalParameterGroups)
                 bind(frame, local, initial)
             }
             is AssignStmt -> {
@@ -72,7 +72,7 @@ internal class PureLoopElaboration(
     private fun bind(frame: BlockFrame<PureValue>, local: Local, value: PureValue) {
         names[local.name] = local
         versions[local] = frame.scope.bindings.size
-        frame.append(local.name, local.typeAt(frame.scope), value)
+        frame.append(local.name, local.typeAt(frame.scope), value, parameterGroups = local.parameterGroups)
     }
 
     private fun whileLoop(frame: BlockFrame<PureValue>, statement: WhileStmt) {

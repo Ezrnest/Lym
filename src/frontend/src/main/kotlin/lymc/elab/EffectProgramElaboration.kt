@@ -4768,8 +4768,15 @@ internal fun elaborateEffectBody(
                         }
                     } else {
                         val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
+                        val declaredGroups = statement.type.totalParameterGroups.ifEmpty { scope.aliasGroups(statement.value) }
                         val actual = localInitializer(statement.value, declared, statement.name)
                         rememberImmutableProjection(statement.name, actual)
+                        // An Evaluate reply can hide the checked head of a partial application.
+                        val slot = actual.operand.index
+                        val groups = declaredGroups.ifEmpty {
+                            actual.definition?.let { terms.remainingGroups(it.initializer, scope, slot) }.orEmpty()
+                        }
+                        scope = scope.withLocalGroups(statement.name, slot, groups)
                     }
                     mutable = mutable.remove(statement.name)
                 }

@@ -158,8 +158,12 @@ private class ProgramOperand(
     fun logicalTerm(domain: LymTerm?): LymTerm = logical?.invoke(domain) ?: build(domain).term
 }
 
+internal val TypeAst?.totalParameterGroups: List<Int>
+    get() = (this as? TypeAst.Pi)?.parameterGroupSizes.orEmpty()
+
 internal data class BlockBinding<T>(
     val name: String?, val type: LymTerm, val initializer: T, val loop: SirLoopLayout? = null,
+    val parameterGroups: List<Int> = emptyList(),
 )
 
 /** A final check yields its evidence unless the surrounding block discards its result. */
@@ -175,8 +179,10 @@ internal class BlockFrame<T>(
 ) {
     val bindings = mutableListOf<BlockBinding<T>>()
 
-    fun append(name: String?, type: LymTerm, initializer: T, loop: SirLoopLayout? = null) {
-        val binding = BlockBinding(name, type, initializer, loop)
+    fun append(
+        name: String?, type: LymTerm, initializer: T, loop: SirLoopLayout? = null, parameterGroups: List<Int> = emptyList(),
+    ) {
+        val binding = BlockBinding(name, type, initializer, loop, parameterGroups)
         bindings.add(binding)
         scope = bind(scope, binding)
     }
@@ -344,26 +350,42 @@ internal class LogicTerms(
         lexicalNames.values.asSequence().flatten().flatten()
             .mapNotNull { binding -> binding.parameterNames?.let { binding.name to it } }.toMap()
     }
-    private fun checkGroup(name: String, groups: List<Int>, supplied: Int, span: SourceSpan, applied: Int? = null) {
-        var skip = applied ?: 0
-        for ((index, width) in groups.withIndex()) {
-            if (applied == null || skip == 0 && width > 0) {
-                if (supplied != width) {
-                    throw LogicDiagnostic(span, "parameter group ${index + 1} of '$name' needs $width arguments, got $supplied")
-                }
-                return
-            }
-            skip -= width
+    private fun checkGroup(name: String, groups: List<Int>, supplied: Int, span: SourceSpan, index: Int = 0) {
+        val width = groups[index]
+        if (supplied != width) {
+            throw LogicDiagnostic(span, "parameter group ${index + 1} of '$name' needs $width arguments, got $supplied")
         }
+    }
+
+    private fun checkReturnedGroup(
+        term: LymTerm, scope: LogicScope, supplied: Int, span: SourceSpan, alias: List<Int> = emptyList(),
+    ) {
+        if (alias.isNotEmpty()) return checkGroup("local function", alias, supplied, span)
+        nextParameterGroup(term, scope) { name, groups, index -> checkGroup(name, groups, supplied, span, index) }
+    }
+
+    fun remainingGroups(term: LymTerm, scope: LogicScope, depth: Int): List<Int> {
+        var remaining = emptyList<Int>()
+        nextParameterGroup(term, scope, depth) { _, groups, index -> remaining = groups.drop(index) }
+        return remaining
     }
 
     // The core represents a group as successive Pi binders. Recover the next source
     // boundary from the checked head, including aliases of a partial application.
-    private fun checkReturnedGroup(term: LymTerm, scope: LogicScope, supplied: Int, span: SourceSpan) {
+    private fun nextParameterGroup(
+        term: LymTerm, scope: LogicScope, at: Int = scope.bindings.size, found: (String, List<Int>, Int) -> Unit,
+    ) {
         if (parameterGroups.isEmpty() && scope.groupedParameters.isEmpty()) return
+        fun next(name: String, groups: List<Int>, applied: Int) {
+            var skip = applied
+            for ((index, width) in groups.withIndex()) {
+                if (skip == 0 && width > 0) return found(name, groups, index)
+                skip -= width
+            }
+        }
         var head = term
         var applied = 0
-        var depth = scope.bindings.size
+        var depth = at
         var localBinders = 0
         while (true) when (head) {
             is LymTerm.App -> {
@@ -384,11 +406,21 @@ internal class LogicTerms(
                 }
                 localBinders += binders
             }
-            is LymTerm.Let -> if (head.body == bound(0)) {
-                head = head.value
-            } else {
-                localBinders++
-                head = head.body
+            is LymTerm.Let -> {
+                // A program local carries the evaluated slot and the checked initializer.
+                // Its declared grouping takes precedence over that initializer's source shape.
+                val variable = head.value as? LymTerm.BVar
+                if (variable != null && variable.index >= localBinders) {
+                    val slot = depth + localBinders - variable.index - 1
+                    val groups = scope.groupedParameters[slot]
+                    if (groups != null && scope.programLocalDefinition(slot)?.use(variable.index) == head) {
+                        return next(scope.bindings[slot].nameHint ?: "_", groups, applied)
+                    }
+                }
+                if (head.body == bound(0)) head = head.value else {
+                    localBinders++
+                    head = head.body
+                }
             }
             is LymTerm.BVar -> {
                 // Only follow earlier scope entries. A let-bound variable belongs to the term itself.
@@ -397,7 +429,7 @@ internal class LogicTerms(
                 if (depth < 0) return
                 localBinders = 0
                 scope.groupedParameters[depth]?.let { groups ->
-                    return checkGroup(scope.bindings[depth].nameHint ?: "_", groups, supplied, span, applied)
+                    return next(scope.bindings[depth].nameHint ?: "_", groups, applied)
                 }
                 head = scope.evaluationObservation(depth)?.initializer
                     ?: scope.programLocalDefinition(depth)?.initializer ?: return
@@ -405,7 +437,7 @@ internal class LogicTerms(
             is LymTerm.Const -> {
                 val groups = parameterGroups[head.name] ?: return
                 applied -= implicitParameters[head.name] ?: 0
-                return checkGroup(head.name.toString(), groups, supplied, span, applied)
+                return next(head.name.toString(), groups, applied)
             }
             else -> return
         }
@@ -616,7 +648,7 @@ internal class LogicTerms(
                 throw LogicDiagnostic(p.span, "context parameter requires an ordinary value type")
             }
             scope = scope.extend(p.name, type, p.isContext, isGhost = p.isGhost,
-                parameterGroups = (p.type as? TypeAst.Pi)?.parameterGroupSizes.orEmpty())
+                parameterGroups = p.type.totalParameterGroups)
         }
         return scope
     }
@@ -1509,7 +1541,7 @@ internal class LogicTerms(
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(where, "local '$first' has no universe parameters")
                 return withinCall {
                     val callable = if (valueCall && operands.isNotEmpty()) logicalCallable(scope, local, where) else local
-                    if (valueCall) checkReturnedGroup(callable, scope, operands.size, where)
+                    if (valueCall) checkReturnedGroup(callable, scope, operands.size, where, scope.aliasGroups(first))
                     applyChecked(kernel, scope.context, callable, generics + operands)
                 }
             }
@@ -2013,7 +2045,7 @@ internal class LogicTerms(
         is TypeAst.Pi -> {
             val domain = typeAnnotation(ast.domain, scope)
             val body = scope.extend(ast.paramName, domain,
-                parameterGroups = (ast.domain as? TypeAst.Pi)?.parameterGroupSizes.orEmpty())
+                parameterGroups = ast.domain.totalParameterGroups)
             val type = LymTerm.Pi(ast.paramName, domain, typeAnnotation(ast.codomain, body))
             if (ast.isGhost && !kernel.isTypeBinding(scope.context, domain) && !isProofType(scope, domain) &&
                 !kernel.isTypeBinding(scope.context, type) && !isProofType(scope, type)) {
@@ -2297,7 +2329,7 @@ internal class LogicTerms(
         if (applied != null) throw LogicDiagnostic(span, "type arguments require a named logical function")
         return withinCall {
             val function = expr(head, scope)
-            checkReturnedGroup(function, scope, args.size, span)
+            checkReturnedGroup(function, scope, args.size, span, scope.aliasGroups(head))
             val term = applyChecked(kernel, scope.context, logicalCallable(scope, function, span), args)
             conditionApplications?.let { applications ->
                 applications[function]?.let { arguments -> applications[term] = arguments + args }
@@ -2639,10 +2671,11 @@ internal class LogicTerms(
         val name = binding.name
         val bound = when {
             binding.initializer.sir is SirValue.Ghost ->
-                local.bindProgramLocal(checkNotNull(name), binding.type, binding.initializer.term, isGhost = true)
+                local.bindProgramLocal(checkNotNull(name), binding.type, binding.initializer.term, isGhost = true,
+                    parameterGroups = binding.parameterGroups)
             name != null && !kernel.isTypeBinding(local.context, binding.type) && !isProofType(local, binding.type) ->
-                local.bindProgramLocal(name, binding.type, binding.initializer.term)
-            else -> local.extend(name, binding.type)
+                local.bindProgramLocal(name, binding.type, binding.initializer.term, parameterGroups = binding.parameterGroups)
+            else -> local.extend(name, binding.type, parameterGroups = binding.parameterGroups)
         }
         binding.initializer.postconditionProof?.let { bound.withFact(it.weaken(1)) } ?: bound
     }
@@ -2764,6 +2797,7 @@ internal class LogicTerms(
                 }
                 else -> throw LogicDiagnostic(statement.span, "statement is outside the immutable block fragment")
             }
+            val groups = (statement as? ValStmt)?.type.totalParameterGroups
             if (value is Expr.Check) {
                 val goal = checkGoal(value, local, annotation)
                 val proof = checkLocalProof(value, local, goal)
@@ -2771,10 +2805,11 @@ internal class LogicTerms(
                 frame.scope = local.extend(name, goal, isGhost = ghost).withFact(bound(0))
             } else if (ghost) {
                 val (term, type) = checkedGhostInitializer(value, local, annotation)
-                frame.append(name, type, ghostValue(term))
+                frame.append(name, type, ghostValue(term), parameterGroups = groups)
             } else {
                 val initializer = elaborate(value, local, annotation ?: localLiteralType(value, local), false)
-                frame.append(name, localInitializerType(termOf(initializer), local, annotation, value.span), initializer)
+                frame.append(name, localInitializerType(termOf(initializer), local, annotation, value.span), initializer,
+                    parameterGroups = groups)
             }
         }
         val tail = body.result ?: (body.statements.lastOrNull() as? ReturnStmt)?.value ?: Expr.UnitLiteral(ast.span)
@@ -2798,6 +2833,9 @@ internal class LogicTerms(
         ).first
 
     private fun bindLogicalBlockLocal(local: LogicScope, binding: BlockBinding<LymTerm>): LogicScope {
+        if (binding.name != null && binding.parameterGroups.isNotEmpty()) {
+            return local.bindProgramLocal(binding.name, binding.type, binding.initializer, parameterGroups = binding.parameterGroups)
+        }
         val extended = local.extend(binding.name, binding.type)
         val name = binding.name ?: return extended
         val use = LymTerm.Let(name, binding.type, binding.initializer, bound(0))
@@ -2935,7 +2973,8 @@ internal class LogicTerms(
         if (evaluation == null) {
             val function = programValue(ast.callee, scope, null, genericCount)
             val callable = programCallable(scope, function, ast.callee.span, genericCount)
-            return applyProgram(callable, ast.args.map { programOperand(it, scope, genericCount) }, scope)
+            return applyProgram(callable, ast.args.map { programOperand(it, scope, genericCount) }, scope,
+                alias = scope.aliasGroups(ast.callee))
         }
         return applyEvaluatedFunction(ast, orderedArgument(evaluation, ast.callee, null), genericCount, evaluation)
     }
@@ -2954,7 +2993,7 @@ internal class LogicTerms(
                 orderedArgument(evaluation, argument, type)
             }
         }
-        return applyProgram(callable, operands, functionScope, evaluation.scope)
+        return applyProgram(callable, operands, functionScope, evaluation.scope, functionScope.aliasGroups(ast.callee))
     }
 
     private fun programCallable(
@@ -2970,9 +3009,10 @@ internal class LogicTerms(
         operands: List<ProgramOperand>,
         scope: LogicScope,
         currentScope: (() -> LogicScope)? = null,
+        alias: List<Int> = emptyList(),
     ): PureValue {
         if (operands.isEmpty()) return function
-        checkReturnedGroup(function.term, scope, operands.size, operands.first().span)
+        checkReturnedGroup(function.term, scope, operands.size, operands.first().span, alias)
         if (function.sir is SirValue.Proof) {
             val arguments = operands.map { LogicArgument(it.span, it::logicalTerm) }
             val term = applyChecked(kernel, scope.context, function.term, arguments)
@@ -3639,7 +3679,7 @@ internal class LogicTerms(
                 pi?.domain ?: throw LogicUnsolved(parameter.span, "unresolved lambda parameter '${parameter.name}'")
             } else typeAnnotation(parameter.type, body)
             body = body.extend(parameter.name, input, isGhost = index == ghostParameter,
-                parameterGroups = (parameter.type as? TypeAst.Pi)?.parameterGroupSizes.orEmpty())
+                parameterGroups = parameter.type.totalParameterGroups)
             target = pi?.codomain
         }
         return body to target
