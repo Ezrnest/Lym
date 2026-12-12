@@ -4,7 +4,6 @@ import java.math.BigInteger
 import java.util.IdentityHashMap
 import lymc.core.*
 import lymc.elab.proof.Equality
-import lymc.elab.proof.LogicalEquivalence
 import lymc.elab.proof.RewriteDirection
 import lymc.elab.proof.RewriteRule
 import lymc.elab.proof.SourceProofPlan
@@ -260,6 +259,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     decisionFamily, decisionFamily.child("rec"), decisionFamily.child("isTrue"), decisionFamily.child("isFalse"),
     pullResultFamily, pullResultFamily.child("rec"), pullResultFamily.child("item"), pullResultFamily.child("end"),
     negationFamily, decisionNegation, boolTrueProof, boolFalseRefutation,
+    boolNot, reflectNegation, decisionOfBool, decidableOfNotNot,
 ) + defaultLogicConnectiveSpellings.map { LName("lym.logic.$it") }
 
 internal class ResolvedProjection(val field: RecordFieldBinding, val levels: List<CoreLevel>, val arguments: List<LymTerm>) {
@@ -905,7 +905,7 @@ internal class LogicTerms(
         return PureValue(SirValue.NominalUpcast(operand, actual, type), view.apply(term))
     }
 
-    private fun defaultDecision(proposition: LymTerm, expected: LymTerm, scope: LogicScope, span: SourceSpan): DefaultDecision {
+    private fun findDefaultDecision(proposition: LymTerm, expected: LymTerm, scope: LogicScope, span: SourceSpan): DefaultDecision? {
         val (predicateHead, arguments) = familyApplication(proposition)
         val matching = predicateHead?.let { predicate ->
             val nominals = buildMap {
@@ -945,8 +945,11 @@ internal class LogicTerms(
             throw LogicDiagnostic(span, "ambiguous default Decidable for proposition condition: $names")
         }
         return matching.singleOrNull()
-            ?: throw LogicDiagnostic(span, "missing executable Decidable for proposition condition")
     }
+
+    private fun defaultDecision(proposition: LymTerm, expected: LymTerm, scope: LogicScope, span: SourceSpan): DefaultDecision =
+        findDefaultDecision(proposition, expected, scope, span)
+            ?: throw LogicDiagnostic(span, "missing executable Decidable for proposition condition")
 
     private data class LiteralField<T>(val value: T, val span: SourceSpan)
 
@@ -2452,9 +2455,10 @@ internal class LogicTerms(
                 programConditional(it, scope, CorePrelude.boolType(), genericCount, tailPosition)
             } ?: integerLiteral(ast)?.let { integer(it, ast.span, scope, expected) }
                 ?: programOperator(ast.op, listOf(ast.expr), ast.span, scope, expected, genericCount, callEvaluation)
-            is Expr.Binary -> ast.shortCircuitConditional()?.let { conditional ->
+            is Expr.Binary -> ast.shortCircuitConditional()?.let conditionalValue@{ conditional ->
                 val bool = CorePrelude.boolType()
                 val subject = programValue(conditional.condition, scope, bool, genericCount)
+                if (ast.op == "!=") subject.negatedComparison(scope, kernel)?.let { return@conditionalValue it }
                 elimination.programConditional(conditional, scope, bool, subject,
                     localOperand = { position -> caseOperand(scope, position, ast.span, genericCount) },
                 ) { branch, caseScope, result -> programValue(branch, caseScope, result, genericCount, tailPosition) }
@@ -2531,13 +2535,18 @@ internal class LogicTerms(
         ast: Expr, scope: LogicScope, genericCount: Int, materializeOrderedOperands: Boolean = true,
     ): ProgramDecision? {
         val proposition = conditionProposition(ast, scope, retainOperands = true) ?: return null
-        return decideProgramCondition(proposition, scope, ast.span, genericCount, materializeOrderedOperands)
+        val selected = decideProgramCondition(proposition, scope, ast.span, genericCount, materializeOrderedOperands)
+        if (selected == null && !(ast is Expr.Binary && ast.op == "!=")) {
+            throw LogicDiagnostic(ast.span, "missing executable Decidable for proposition condition")
+        }
+        // Value equality may have a checked reflection theorem without a default Decidable instance.
+        return selected
     }
 
     private fun decideProgramCondition(
         proposition: PropositionCondition, scope: LogicScope, span: SourceSpan, genericCount: Int,
         materializeOrderedOperands: Boolean,
-    ): ProgramDecision {
+    ): ProgramDecision? {
         val target = decisionType(proposition.term)
         val lexical = lexicalDecision(target, scope, span)
         if (lexical != null) {
@@ -2545,7 +2554,7 @@ internal class LogicTerms(
             return ProgramDecision(scope, value)
         }
         proposition.negatedOperand?.let { operand ->
-            val positive = decideProgramCondition(operand, scope, span, genericCount, materializeOrderedOperands)
+            val positive = decideProgramCondition(operand, scope, span, genericCount, materializeOrderedOperands) ?: return null
             val position = positive.scope.bindings.size
             val depth = position - scope.bindings.size
             val term = operand.term.weaken(depth)
@@ -2559,7 +2568,7 @@ internal class LogicTerms(
             kernel.checkTerm(local.context, subject.term, target.weaken(depth + 1))
             return ProgramDecision(local, subject, positive.initializers + retained)
         }
-        val decision = defaultDecision(proposition.term, target, scope, span)
+        val decision = findDefaultDecision(proposition.term, target, scope, span) ?: return null
         return programDecision(decision, proposition, target, scope, span, genericCount, materializeOrderedOperands)
     }
 
@@ -3883,9 +3892,7 @@ internal class LogicTerms(
         val certificate = head?.let { purePostcondition(it.name) }
             ?: throw LogicDiagnostic(ast.span, "comparison operator '${ast.op}' has no checked reflection certificate")
         val evidence = inputs.fold<LymTerm, LymTerm>(LymTerm.Const(certificate, head.levels), LymTerm::App)
-        var type = kernel.infer(scope.context, evidence)
-        while (type is LymTerm.Let) type = type.body.instantiateArguments(listOf(type.value))
-        return LogicalEquivalence.read(type)?.right
+        return reflectionRelation(kernel.infer(scope.context, evidence))
             ?: throw LogicDiagnostic(ast.span, "invalid comparison reflection certificate")
     }
 

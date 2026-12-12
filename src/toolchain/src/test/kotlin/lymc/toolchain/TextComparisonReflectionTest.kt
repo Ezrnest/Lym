@@ -26,6 +26,12 @@ class TextComparisonReflectionTest {
 
             public fun flags(x: Bool, y: Bool): Bool #total =
                 if (x == y) same(x, y) else apart(x, y)
+            public fun unequal(x: Char, y: Char): Bool #total =
+                if (x != y) apart(x, y) else same(x, y)
+            public fun different(x: String, y: String): Bool #total {
+                val changed = x != y
+                return if (changed) apart(x, y) else same(x, y)
+            }
             public fun codeUnits(x: Char, y: Char): Bool #total =
                 if (x == y) same(x, y) else apart(x, y)
             public fun strings(x: String, y: String): Bool #total {
