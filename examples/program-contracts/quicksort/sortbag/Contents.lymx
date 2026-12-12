@@ -12,7 +12,7 @@ import lym.math.nat.compare.natDecidableEq
 import lym.math.nat.compare.natSuccInjective
 import lym.math.nat.compare.natEqual
 
-private type Weights(length: Nat) = (k: Nat) -> Lt<k,length> -> Nat
+private type Weights(length: Nat) = (k: Nat, Lt<k,length>) -> Nat
 
 private ghost fun tail(length: Nat, f: Weights(Succ(length))): Weights(length) #transparent =
     { k: Nat -> { valid: Lt<k,length> -> f(Succ(k),valid) } }

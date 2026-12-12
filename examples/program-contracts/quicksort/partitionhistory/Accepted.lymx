@@ -57,7 +57,7 @@ public ghost fun scanFilter<n: Size>(xs: Array<Nat,n>,lo: Nat,end: Nat,pivot: Na
     collect(end,lo,{ k: Nat -> slot(xs,k) },{ x: Nat -> natLeBool(x,pivot) })
 
 public type SameTail(n: Size,original: Array<Nat,n>,current: Array<Nat,n>,r: Nat,hi: Nat) =
-    (i: Index<n>) -> natLe(r,i.value.toNat) -> Lt<i.value.toNat,hi> -> current.getIndexed(i) == original.getIndexed(i)
+    (i: Index<n>, natLe(r,i.value.toNat), Lt<i.value.toNat,hi>) -> current.getIndexed(i) == original.getIndexed(i)
 
 public type AcceptedScan(n: Size,original: Array<Nat,n>,current: Array<Nat,n>,lo: Nat,hi: Nat,w: Nat,r: Nat,pivot: Nat,accepted: List<Nat>) =
     And<scanPrefix(current,lo,w) == accepted,And<accepted == scanFilter(original,lo,r,pivot),SameTail(n,original,current,r,hi)>>

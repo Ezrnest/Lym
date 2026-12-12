@@ -56,7 +56,7 @@ public ghost fun pairEntry(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,righ
 private type Growth(t: Image,s: St<t>,later: St<t>) =
     RegistryGrowth<Unit,Key<t>,tableShape<Unit,Unit>(t),s.table,later.table>
 private type Kept(t: Image,seed: Nat,f: Reader,s: St<t>) =
-    (later: St<t>) -> Growth<t,s,later> -> BoundSelection<Unit,Unit,t,readerCode(),seed,f,later>
+    (later: St<t>, Growth<t,s,later>) -> BoundSelection<Unit,Unit,t,readerCode(),seed,f,later>
 public type PairAt(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,before: St<t>,end: St<t>) =
     And<EntryReturned<Unit,Unit,Pair<Nat,Nat>,pairEntry(t,slot,b,left,right),before,Pair<Nat,Nat>(left,right),end>,end.heap == before.heap>
 public type PairReturns(t: Image,slot: Nat,b: ReaderAt<t,slot>,left: Nat,right: Nat,before: St<t>) =
@@ -141,7 +141,7 @@ public theorem emptyHomePost(f: Reader): EntryValuePost<Unit,Unit,Nat,callEntry(
 }
 
 private ghost fun knownSeed(): Nat #transparent = 11
-private type Transfer(t: Image) = (f: Reader) -> EntryValuePost<Unit,Unit,Nat,callEntry(emptyTable(),f),{ _: Nat -> False }> ->
+private type Transfer(t: Image) = (f: Reader, EntryValuePost<Unit,Unit,Nat,callEntry(emptyTable(),f),{ _: Nat -> False }>) ->
     EntryValuePost<Unit,Unit,Nat,callEntry(t,f),{ _: Nat -> False }>
 private theorem contradictAtIssue<t: Image,slot: Nat,b: ReaderAt<t,slot>>(transfer: Transfer<t>,f: Reader,issued: St<t>,
     made: Run<t,Reader,issue(t,slot,b,knownSeed()),emptyEntryState.{0}<Unit,Unit>(t),f,issued>,

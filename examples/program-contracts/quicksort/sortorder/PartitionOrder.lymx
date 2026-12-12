@@ -15,7 +15,7 @@ import sortbag.exchanged
 import sortbag.outsideExchange
 
 public type EverySlot(n: Size,xs: Array<Nat,n>,lo: Nat,hi: Nat,accept: Nat -> Prop) =
-    (i: Index<n>) -> natLe(lo,i.value.toNat) -> natLe(Succ(i.value.toNat),hi) -> accept(xs.getIndexed(i))
+    (i: Index<n>, natLe(lo,i.value.toNat), natLe(Succ(i.value.toNat),hi)) -> accept(xs.getIndexed(i))
 
 public type ScanOrder(n: Size,xs: Array<Nat,n>,lo: Nat,w: Nat,r: Nat,pivot: Nat) =
     And<EverySlot(n,xs,lo,w,{ x: Nat -> natLe(x,pivot) }),
@@ -26,8 +26,8 @@ public type PartitionOrder(n: Size,xs: Array<Nat,n>,lo: Nat,p: Index<n>,hi: Nat,
         And<xs.getIndexed(p) == pivot,EverySlot(n,xs,Succ(p.value.toNat),hi,{ x: Nat -> natLe(Succ(pivot),x) })>>
 
 public type SortedBetween(n: Size,xs: Array<Nat,n>,lo: Nat,hi: Nat) =
-    (i: Index<n>) -> (j: Index<n>) -> natLe(lo,i.value.toNat) -> natLe(i.value.toNat,j.value.toNat) ->
-        natLe(Succ(j.value.toNat),hi) -> natLe(xs.getIndexed(i),xs.getIndexed(j))
+    (i: Index<n>, j: Index<n>, natLe(lo,i.value.toNat), natLe(i.value.toNat,j.value.toNat),
+        natLe(Succ(j.value.toNat),hi)) -> natLe(xs.getIndexed(i),xs.getIndexed(j))
 
 private theorem strictDifferent(a: Nat,b: Nat,less: natLe(Succ(a),b)): Not<a == b> by proof {
     @intro(same) @exact(natLeSuccIrreflexive(a)(transport({ k: Nat -> natLe(Succ(a),k) },b,a,eqSym(a,b,same),less)))
