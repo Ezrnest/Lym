@@ -270,7 +270,7 @@ internal class LinkedCallbackReceiptSignature(val levels: List<CoreLevel>, val i
 internal fun linkedCallbackNormalSignature(
     system: LymTerm, error: LymTerm, table: LymTerm, shape: EffectCallbackType.Shape, universe: CoreLevel,
 ): LinkedCallbackReceiptSignature {
-    if (shape.errorType != EffectCallbackType.publicError || !shape.payloadUniverse.leq(universe)) {
+    if (!shape.hasSupportedBound || !shape.payloadUniverse.leq(universe)) {
         throw CoreKernelException("#nothrow callback payload exceeds the ambient computation's checked universe")
     }
     return LinkedCallbackReceiptSignature(listOf(universe, shape.argumentUniverse, shape.resultUniverse),

@@ -117,18 +117,23 @@ theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
 
 全函数类型每组至少要有一个参数。`() -> B` 和 `fun(): B #total` 当前不受支持。`Unit -> B` 接受一个参数，调用时写 `f(unit)`。具名函数仍可声明为 `fun f(): B #total`，调用时写 `f()`。
 
-### 无异常程序回调
+<a name="无异常程序回调"></a>
 
-程序回调类型可以写 `#nothrow`，保证无异常逸出。仅有这一项保证时，调用仍可能修改状态或不终止。
+### 程序回调类型
+
+`fun(A): B` 描述一次程序调用。正常返回时结果类型为 `B`。省略异常声明时，签名允许 `RuntimeException` 及其子类逸出。写 `#throws E` 可增加业务异常，写 `#nothrow` 则保证无异常逸出。这三种签名都允许修改状态或不终止。
 
 | 写法 | 调用 | 签名给出的保证 |
 | --- | --- | --- |
-| `fun(x: A): B(x) #nothrow` | `f(a)` | 正常返回时结果类型为 `B(a)` |
+| `fun(x: A): B(x)` | `f(a)` | 正常返回时结果类型为 `B(a)`，异常上界为 `RuntimeException` |
+| `fun(A): B #throws E` | `f(a)` | 允许 `RuntimeException`、`E` 及其子类逸出 |
 | `fun(): B #nothrow` | `f()` | 无参回调，保证无异常逸出 |
 | `fun(Unit): B #nothrow` | `f(unit)` | 接受一个 `Unit` 实参，保证无异常逸出 |
-| `fun(A)(B, C): D #nothrow` | `f(a)(b, c)` | 第一次调用返回接受两个实参的函数，第二次调用返回 `D`。两次调用均保证无异常逸出 |
+| `fun(A)(B, C): D #throws E` | `f(a)(b, c)` | 第一次调用无异常地返回回调，第二次调用适用 `#throws E` |
 
-连续的参数组表示[分组应用](05-declarations.md#参数分组)。例如，`fun(A)(B, C): D #nothrow` 的第一次应用返回 `fun(B, C): D #nothrow`。显式写出每层的规格时，用括号划定范围，例如 `fun(A): (fun(B, C): D #nothrow) #nothrow`。见[类型与形参](14-ebnf.md#类型与形参)和[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。
+连续的参数组表示[分组应用](05-declarations.md#参数分组)。前几次调用只创建闭包，最后一次调用才使用声明的异常上界。省略异常声明时也如此。`fun(A)(B, C): D` 展开为 `fun(A): (fun(B, C): D) #nothrow`。若末组声明 `#nothrow`，则每次调用都保证无异常逸出。
+
+**实现范围。** 签名可表示较宽的异常上界，当前检查器仍要求实际绑定的回调具备无异常证明。 [回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界) · [类型与形参](14-ebnf.md#类型与形参)
 
 ## 6.5 精化类型
 

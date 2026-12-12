@@ -99,11 +99,13 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
     #ensures { result == a } by proof { @exact(refl) } = a
 ```
 
-**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。程序函数即使省略 `#nothrow`，返回的回调仍须通过无异常检查。对于三组及以上的程序函数，检查器需要沿实际函数体核验每次返回的闭包。仅持有发布接口或调用方还须证明自身 `#nothrow` 时，目前仅支持一层已返回的回调。
+分组程序函数的异常上界也属于最后一次应用。例如 `fun first(x: Nat)(y: Nat): Nat #throws Missing = x` 中，`first(x)` 无异常地返回一个 `fun(Nat): Nat #throws Missing` 回调。`first(x)(y)` 的第二次调用才受 `#throws Missing` 约束。各组实参求值产生的异常另计。 [程序回调类型](06-types-and-propositions.md#程序回调类型)
+
+**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。分组程序函数即使声明了较宽的异常上界，末组函数体仍须通过无异常检查。对于三组及以上的程序函数，检查器需要沿实际函数体核验每次返回的闭包。仅持有发布接口或调用方还须证明自身 `#nothrow` 时，目前仅支持一层已返回的回调。
 
 带普通 `#requires` 的分组全函数要求各组都使用普通值形参，首组也不能有 `ghost` 或 `context` 形参。调用时暂不支持需要观察入口堆字段的前提。
 
-分组程序函数和分组 `ghost fun` 暂不接受前提和后置条件。分组程序函数还不能声明 `#throws` 或单独声明 `#pure`、`#terminating`。所有分组声明均不接受下降量、读写范围、非逃逸子句或显式无异常证明。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
+分组程序函数和分组 `ghost fun` 暂不接受前提和后置条件。分组程序函数不能单独声明 `#pure` 或 `#terminating`。所有分组声明均不接受下降量、读写范围、非逃逸子句或显式无异常证明。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
 
 ### 重载与函数值
 

@@ -24,6 +24,25 @@ object EffectCallbackType {
     val handle = LName("lym.program.computation.ClosureHandle")
     val packet = LName("lym.core.Sigma")
     internal val publicError = LymTerm.Const(CorePrelude.NOTHING)
+    val runtimeError = LymTerm.Const(LName("lym.core.RuntimeException"))
+
+    /** Keep the admitted roots distinct. Their common nominal ancestor can admit unrelated failures. */
+    fun errorBound(declared: List<LName>): LymTerm = declared.distinct().sorted().fold<LName, LymTerm>(runtimeError) { prior, name ->
+        apply(CorePrelude.RESULT, listOf(level(0), level(0)), listOf(prior, LymTerm.Const(name)))
+    }
+
+    // A public bound alone never establishes a normal exit. The registry must supply a receipt
+    // for the actual binding, even when its checked worker has a stronger guarantee.
+    fun supportsBound(error: LymTerm): Boolean {
+        if (error == publicError) return true
+        var root = error
+        while (root != runtimeError) {
+            val (levels, pair) = root.callbackApplication(CorePrelude.RESULT, 2) ?: return false
+            if (levels != listOf(level(0), level(0)) || (pair[1] as? LymTerm.Const)?.levels?.isEmpty() != true) return false
+            root = pair[0]
+        }
+        return true
+    }
     internal val callClosure = LName("lym.program.computation.callClosureIn")
     private val unit = LymTerm.Const(CorePrelude.UNIT.child("unit"))
 
@@ -135,14 +154,15 @@ object EffectCallbackType {
             return LymTerm.Lam("arguments", layout.type, body)
         }
 
-        fun handleType(accessor: (LName) -> LName): LymTerm =
-            apply(handle, listOf(layout.rank, resultRank), listOf(layout.type, family(accessor), publicError))
+        fun handleType(accessor: (LName) -> LName, errorType: LymTerm = publicError): LymTerm =
+            apply(handle, listOf(layout.rank, resultRank), listOf(layout.type, family(accessor), errorType))
     }
 
     /** Authored shape of an already checked handle type. It expresses no registration or contract proof. */
     class Shape internal constructor(private val layout: Packet, val resultFamily: LymTerm.Lam,
         val resultUniverse: CoreLevel, val errorType: LymTerm,
     ) {
+        val hasSupportedBound: Boolean get() = supportsBound(errorType)
         val argumentType: LymTerm get() = layout.type
         val argumentUniverse: CoreLevel get() = layout.rank
         val payloadUniverse: CoreLevel get() = argumentUniverse.max(resultUniverse)
@@ -180,7 +200,8 @@ object EffectCallbackType {
         fun repackFrom(
             source: Shape, types: CoreTypeQueries, scope: CoreContext, accessor: (LName) -> LName,
         ): LymTerm.Lam? {
-            if (source.parameterTypes.size != parameterTypes.size || !types.isTypeDefEq(scope, source.errorType, errorType)) return null
+            if (source.parameterTypes.size != parameterTypes.size ||
+                source.errorType != publicError && !types.isTypeDefEq(scope, source.errorType, errorType)) return null
             val local = scope.extend("arguments", argumentType)
             val target = weaken(1)
             val actual = source.weaken(1)
@@ -228,9 +249,10 @@ object EffectCallbackType {
         return Shape(layout, result, resultUniverse, error)
     }
 
-    fun nonthrowing(
-        parameters: List<Pair<CoreBinding, CoreLevel>>, result: LymTerm, resultRank: CoreLevel, accessor: (LName) -> LName,
-    ): LymTerm = Signature(parameters, result, resultRank).handleType(accessor)
+    fun callable(
+        parameters: List<Pair<CoreBinding, CoreLevel>>, result: LymTerm, resultRank: CoreLevel,
+        errorType: LymTerm, accessor: (LName) -> LName,
+    ): LymTerm = Signature(parameters, result, resultRank).handleType(accessor, errorType)
 
     private fun LymTerm.callbackApplication(name: LName, arity: Int): Pair<List<CoreLevel>, List<LymTerm>>? {
         val arguments = ArrayDeque<LymTerm>(arity)

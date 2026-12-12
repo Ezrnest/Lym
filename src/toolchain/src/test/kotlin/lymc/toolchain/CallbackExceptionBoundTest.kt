@@ -1,0 +1,115 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import lymc.core.CorePrelude
+import lymc.core.LName
+import lymc.core.LymTerm
+import lymc.elab.LogicDiagnostic
+import lymc.sir.EffectCallbackType
+import org.junit.jupiter.api.io.TempDir
+
+class CallbackExceptionBoundTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun onlyTheLastApplicationCarriesTheBodyBoundAcrossAStoredModule() {
+        val file = root.resolve("api").createDirectories().resolve("Factory.lym")
+        file.writeText("""
+            package api
+            public class Missing(): Exception("missing")
+            public fun plain(x: Nat)(y: Nat): Nat = x
+            public fun safe(x: Nat)(y: Nat): Nat #nothrow = x
+            public fun checked(x: Nat)(y: Nat): Nat #throws Missing = x
+            public fun nested(x: Nat)(y: Nat)(z: Nat): Nat = z
+        """.trimIndent())
+        fun verify(module: CheckedCompilation) {
+            fun shape(name: String) = assertNotNull(EffectCallbackType.shape(
+                assertNotNull(module.effectExecutionEntry("api.$name")).sourceInterface.returnType))
+            val plain = shape("plain")
+            val safe = shape("safe")
+            val checked = shape("checked")
+            assertEquals(LymTerm.Const(LName("lym.core.RuntimeException")), plain.errorType)
+            assertEquals(LymTerm.Const(CorePrelude.NOTHING), safe.errorType)
+            assertNotEquals(plain.errorType, checked.errorType)
+            assertNotEquals(safe.errorType, checked.errorType)
+            val nested = shape("nested")
+            assertEquals(safe.errorType, nested.errorType)
+            assertEquals(plain.errorType, assertNotNull(EffectCallbackType.shape(
+                assertNotNull(nested.independentResult))).errorType)
+        }
+        val snapshot = root.resolve("api.snapshot")
+        val input = CompilationSession().use { session ->
+            verify(session.check(listOf(file), listOf(root)))
+            LogicLibraryInput.localSnapshot(snapshot, session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot))
+        }
+        Files.delete(file)
+        val client = root.resolve("client").createDirectories().resolve("Use.lym")
+        client.writeText("""
+            package client
+            import api.*
+            public fun use(n: Nat): Nat = checked(n)(n)
+        """.trimIndent())
+        CompilationSession(listOf(input)).use { session ->
+            verify(session.checkLibraryFor("api.plain"))
+            assertNotNull(session.check(listOf(client), listOf(root)).effectExecutionEntry("client.use"))
+        }
+    }
+
+    @Test fun aWiderBoundStillNeedsTheReceiptOfTheActualWorker() {
+        val file = root.resolve("callbacks").createDirectories().resolve("Use.lym")
+        file.writeText("""
+            package callbacks
+            public type Action = fun(Nat): Nat
+            public fun identity(x: Nat): Nat #nothrow = x
+            public fun apply(f: Action, x: Nat): Nat #nothrow = f(x)
+            public fun entry(x: Nat): Nat #nothrow {
+                val f: Action = identity
+                return apply(f, x)
+            }
+        """.trimIndent())
+        CompilationSession().use { session ->
+            val compiled = session.check(listOf(file), listOf(root))
+            val entry = compiled.selectExport("callbacks.entry")
+            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+            file.writeText(Files.readString(file).replace("Nat #nothrow = x", "Nat = x"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "checked #nothrow signature")
+        }
+    }
+
+    @Test fun conditionalReceiptDoesNotStrengthenThePublishedFunction() {
+        val file = root.resolve("plain").createDirectories().resolve("Apply.lym")
+        file.writeText("""
+            package plain
+            public fun apply(f: fun(Nat): Nat, n: Nat): Nat = f(n)
+            private fun identity(x: Nat): Nat #nothrow = x
+            public fun entry(x: Nat): Nat = apply(identity, x)
+        """.trimIndent())
+        CompilationSession().use { session ->
+            val compiled = session.check(listOf(file), listOf(root))
+            for (name in listOf("plain.apply", "plain.entry")) {
+                val entry = assertNotNull(compiled.effectExecutionEntry(name))
+                assertEquals(false, entry.sourceInterface.noThrow)
+            }
+            val entry = compiled.selectExport("plain.entry")
+            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+        }
+    }
+
+    @Test fun rejectsNonExceptionRootsInAGroupedSignature() {
+        val file = root.resolve("bad").createDirectories().resolve("Use.lym")
+        file.writeText("package bad\npublic type Action = fun(Nat)(Nat): Nat #throws Bool")
+        CompilationSession().use { session ->
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#throws expects a checked nominal Exception type")
+        }
+    }
+}

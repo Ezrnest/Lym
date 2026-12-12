@@ -666,15 +666,7 @@ internal fun prepareEffectSource(
     inheritedUniverses: List<Int> = emptyList(),
     runtimeFailure: ((Requires, LogicScope) -> RuntimeRequirementFailure)? = null,
 ): PreparedEffectSource {
-    val declaredExceptions = declaration.throwsTypes.orEmpty().map { declared ->
-        val type = terms.typeTerm(declared, parameters)
-        val nominal = kernel.whnf(parameters.context, type) as? LymTerm.Const
-            ?: throw LogicDiagnostic(declared.span, "#throws expects a checked nominal Exception type")
-        if (nominal.levels.isNotEmpty() || exceptionClass(nominal.name) == null) {
-            throw LogicDiagnostic(declared.span, "#throws expects a checked nominal Exception type")
-        }
-        nominal.name
-    }.distinct()
+    val declaredExceptions = terms.declaredExceptions(declaration.throwsTypes.orEmpty(), parameters, exceptionClass)
     val typeParameters = parameters.bindings.take(declaration.typeParams.size)
     val valueParameters = parameters.bindings.drop(typeParameters.size)
     val clauses = declaration.contracts.filterIsInstance<Requires>()
@@ -1366,7 +1358,7 @@ internal fun elaborateEffectBody(
             if (local != null && call.callee is Expr.Name) {
                 scope.boundMethodAt(local)?.let { return listOf(EffectInvocation.Bound(it, SirValue.Local(local), call.args)) }
                 val type = kernel.whnf(scope.context, kernel.infer(scope.context, scope.valueAt(local)))
-                EffectCallbackType.shape(type)?.takeIf { it.errorType == LymTerm.Const(CorePrelude.NOTHING) }?.let { shape ->
+                EffectCallbackType.shape(type)?.takeIf { it.hasSupportedBound }?.let { shape ->
                     return listOf(EffectInvocation.Callback(LName(call.callee.value), SirValue.Local(local), shape,
                         scope.bindings.size, call.args))
                 }
@@ -2411,7 +2403,8 @@ internal fun elaborateEffectBody(
             if (callback != null) {
                 val type = kernel.whnf(scope.context, actual.withoutUnusedLets())
                 val supplied = EffectCallbackType.shape(type) ?: return
-                if (callback.parameterTypes.size != supplied.parameterTypes.size || callback.errorType != supplied.errorType) return
+                if (callback.parameterTypes.size != supplied.parameterTypes.size ||
+                    callback.errorType != LymTerm.Const(CorePrelude.NOTHING) && callback.errorType != supplied.errorType) return
                 // Encoded packet ranks do not constrain the universe of an authored type argument.
                 for ((index, domain) in callback.parameterTypes.withIndex()) {
                     match(domain, supplied.parameterTypes[index], arity, depth = index)
@@ -3068,10 +3061,12 @@ internal fun elaborateEffectBody(
             return bindMethod(target.name, captured, types, handle, creation)
         }
 
-        fun bindResolvedCallback(callback: RegisteredEffectCallback, binding: String?, captures: List<SirValue.Local> = emptyList()): CheckedLocal {
+        fun bindResolvedCallback(
+            callback: RegisteredEffectCallback, binding: String?, errorType: LymTerm, captures: List<SirValue.Local> = emptyList(),
+        ): CheckedLocal {
             val signature = callback.signature
             val localCallback = callback.at(scope)
-            val handle = localCallback.handleType(::accessor)
+            val handle = localCallback.handleType(::accessor, errorType)
             val linked = registeredCall(signature)
             val factory = bodyEmission.callbacks[signature.instance] ?: EncodedCallbackFactory(callback, bodyEmission.slots).also {
                 bodyEmission = bodyEmission.copy(callbacks = bodyEmission.callbacks.put(signature.instance, it), slots = bodyEmission.slots + 1)
@@ -3085,7 +3080,7 @@ internal fun elaborateEffectBody(
             if (captures.isNotEmpty()) includePayload(signature.arguments.argumentSort)
             steps += EffectStep(end, handle, types, emit = {
                 val creation = localCallback.atUniverse(encodingUniverse).bind(
-                    types[0], types[1], bound(outer), bound(outer + 1), ticket, ::accessor, captured)
+                    types[0], types[1], bound(outer), bound(outer + 1), ticket, ::accessor, captured, errorType)
                 EffectStepCore.Action(creation)
             })
             scope = scope.extend(binding, handle)
@@ -3120,7 +3115,9 @@ internal fun elaborateEffectBody(
                 throw LogicDiagnostic(reference.span,
                     "'${signature.name}' needs a checked #nothrow signature with no call preconditions to bind as a callback")
             }
-            return bindResolvedCallback(callback, binding)
+            val view = EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }
+                ?: throw LogicDiagnostic(reference.span, "function reference needs a supported callback signature")
+            return bindResolvedCallback(callback, binding, view.errorType)
         }
 
         fun bindLiteral(expression: Expr.Lambda, expected: LymTerm, binding: String?): CheckedLocal {
@@ -3128,9 +3125,9 @@ internal fun elaborateEffectBody(
                 ?: throw LogicDiagnostic(expression.span, "effect literals in this fragment need a top-level enclosing worker")
             val sourceShape = EffectCallbackType.shape(kernel.whnf(scope.context, expected))
                 ?: throw LogicDiagnostic(expression.span, "effect literal needs a checked dependent callable type")
-            if (sourceShape.errorType != LymTerm.Const(CorePrelude.NOTHING) ||
+            if (!sourceShape.hasSupportedBound ||
                 sourceShape.parameterTypes.size != expression.params.size) {
-                throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of a #nothrow callable")
+                throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of its callback signature")
             }
             val names = linkedSetOf<String>()
             expression.visitHeapObservationSyntax { occurrence, shadowed ->
@@ -3188,7 +3185,7 @@ internal fun elaborateEffectBody(
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                 pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms)
             if (region.inferredError != null) {
-                throw LogicDiagnostic(expression.span, "effect literal needs an abstract nonthrowing worker")
+                throw LogicDiagnostic(expression.span, "effect literal needs a checked nonthrowing worker even under a wider exception bound")
             }
             val definition = region.close(null)
             val candidate = EffectLiteralWorkerCandidate(definition.sir, definition.definition, definition.loopWorkers)
@@ -3202,7 +3199,7 @@ internal fun elaborateEffectBody(
                 literalWorkers = bodyEmission.literalWorkers.addAll(definition.literalWorkers).add(candidate),
                 nextLiteral = bodyEmission.nextLiteral + 1,
             )
-            return checkedView(bindResolvedCallback(callback, binding, captures.map { SirValue.Local(it.second) }),
+            return checkedView(bindResolvedCallback(callback, binding, sourceShape.errorType, captures.map { SirValue.Local(it.second) }),
                 expected.weaken(1), expression.span, binding)
         }
 
@@ -3267,7 +3264,7 @@ internal fun elaborateEffectBody(
                     val function = evaluateOperand(expression.callee, null)
                     val type = kernel.whnf(scope.context, kernel.infer(scope.context, function.term))
                     val shape = EffectCallbackType.shape(type)
-                    if (shape != null && shape.errorType == LymTerm.Const(CorePrelude.NOTHING)) {
+                    if (shape != null && shape.hasSupportedBound) {
                         val callback = EffectInvocation.Callback(EffectCallbackType.handle, function.operand,
                             shape, scope.bindings.size, expression.args)
                         return invoke(expression, listOf(callback), expected?.weaken(scope.bindings.size - entered), binding)

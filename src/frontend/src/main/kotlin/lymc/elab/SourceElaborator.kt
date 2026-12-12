@@ -357,7 +357,8 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups,
-            aliasParameterGroups = aliasParameterGroups, tacticLimits = tacticLimits,
+            aliasParameterGroups = aliasParameterGroups, exceptionClass = exceptionClass,
+            exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -468,7 +469,8 @@ class SourceElaborator(
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups,
-                aliasParameterGroups = aliasParameterGroups, tacticLimits = tacticLimits)
+                aliasParameterGroups = aliasParameterGroups, exceptionClass = exceptionClass,
+                exceptionLineage = exceptionLineage, tacticLimits = tacticLimits)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC

@@ -728,7 +728,7 @@ internal fun checkEffectProgramCorrespondence(
                 reject("callback adapter needs a signature in the worker's static prefix")
             }
             return EffectCallbackType.shape(kernel.whnf(authoredTypeContext, type))
-                ?.takeIf { it.errorType == noError && it.payloadUniverse.leq(workUniverse) }
+                ?.takeIf { it.hasSupportedBound && it.payloadUniverse.leq(workUniverse) }
                 ?: reject("callback adapter needs a checked nonthrowing signature")
         }
         val source = checkedShape(site.sourceType)
@@ -2758,7 +2758,7 @@ internal fun checkEffectProgramCorrespondence(
                     if (end is SirEffectTerminator.Invoke && registered != null && end.target in returnedCallbackDepths &&
                         !capturesFailure && outcomeCarrier == null) {
                         val shape = EffectCallbackType.shape(kernel.whnf(scope, reply))
-                        if (shape?.errorType != noError) reject("returned callback changes its signed #nothrow type")
+                        if (shape?.hasSupportedBound != true) reject("returned callback changes its checked signature")
                         boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, returnedCallbackDepths.getValue(end.target)))
                         openReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, reply))
                     }
@@ -2778,7 +2778,11 @@ internal fun checkEffectProgramCorrespondence(
                     val world = system(scopeSize)
                     val failure = error(scopeSize)
                     val captures = end.captures.map { localOperand(it) ?: reject("callback captures a value outside its scope") }
-                    if (creation != callback.bind(world, failure, code, ready, factory, argumentAccessor, captures)) {
+                    // The factory is checked independently of its public exception bound. Validate the
+                    // complete reply and the binding against the very same bound at this creation site.
+                    val boundType = EffectCallbackType.shape(candidate[2])?.takeIf { it.hasSupportedBound }?.errorType
+                        ?: reject("callback binding needs a supported public exception bound")
+                    if (creation != callback.bind(world, failure, code, ready, factory, argumentAccessor, captures, boundType)) {
                         if (captures.isEmpty()) reject("callback binding changes the registered function or its factory")
                         reject("callback binding changes the registered function, factory or actual captures")
                     }
@@ -2791,8 +2795,8 @@ internal fun checkEffectProgramCorrespondence(
                     if (end.target in admittedCallees) hiddenSlots.add(scopeSize)
                     val adapter = CheckedCallbackAdapter(callback.factoryOperands(world, failure, code, argumentAccessor),
                         callback.worker(world, failure, code, argumentAccessor),
-                        callback.unpackCapture(world, failure, code, capture, argumentAccessor), callback.invocationShape(argumentAccessor))
-                    enterInvocation(candidate, creation, callback.handleType(argumentAccessor), false, emptyList(), null)
+                        callback.unpackCapture(world, failure, code, capture, argumentAccessor), callback.invocationShape(argumentAccessor, boundType))
+                    enterInvocation(candidate, creation, callback.handleType(argumentAccessor, boundType), false, emptyList(), null)
                         .copy(callbackCreation = EffectProofCallbackCreation(end, adapter, factory, capture))
                 }
                 is SirEffectTerminator.AdaptCallback -> {
@@ -2835,7 +2839,7 @@ internal fun checkEffectProgramCorrespondence(
                     val handle = (if (admitted == null) localOperand(end.handle) else lexicalOperand(end.handle))
                         ?: reject("callback invocation needs its actual local handle")
                     val shape = (if (parameter == null) {
-                        EffectCallbackType.shape(kernel.whnf(scope, kernel.infer(scope, handle)))?.takeIf { it.errorType == noError }
+                        EffectCallbackType.shape(kernel.whnf(scope, kernel.infer(scope, handle)))?.takeIf { it.hasSupportedBound }
                     } else {
                         val erased = typeSlots.map { bound(scopeSize - 1 - it) }
                         val preceding = (0 until parameter).map { bound(scopeSize - 1 - coreSlot(firstLexicalValue + it)) }
@@ -2862,8 +2866,8 @@ internal fun checkEffectProgramCorrespondence(
                     // A callable result type alone cannot authorize another invocation.
                     // Consume one factory return from the installed chain at each step.
                     if (origin is CheckedCallbackSource.Returned && origin.depth > 1) {
-                        if (EffectCallbackType.shape(kernel.whnf(scope, reply))?.errorType != noError) {
-                            reject("nested returned callback changes its signed #nothrow type")
+                        if (EffectCallbackType.shape(kernel.whnf(scope, reply))?.hasSupportedBound != true) {
+                            reject("nested returned callback changes its checked signature")
                         }
                         boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, origin.depth - 1))
                         openReplies.getOrPut(end, ::mutableListOf).add(checked.result)

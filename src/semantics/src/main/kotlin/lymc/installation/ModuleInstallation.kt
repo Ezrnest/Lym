@@ -1429,7 +1429,7 @@ class InstallationTransaction internal constructor(
                 }
             }
             if (signature.returnsNormalClosure && (!source.noThrow ||
-                    EffectCallbackType.shape(source.returnType)?.errorType != EffectCallbackType.publicError)) {
+                    EffectCallbackType.shape(source.returnType)?.hasSupportedBound != true)) {
                 throw CoreKernelException("invalid returned callback guarantee in public effect signature '$name'")
             }
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
@@ -3275,6 +3275,9 @@ class InstallationTransaction internal constructor(
             directCalls[instance]?.let { RegisteredEffectCallback.resolve(it, kernel.typeQueries(), callerPrefix, captureArity) }
                 ?: throw CoreKernelException("binding '${instance.target}' needs an installed #nothrow worker with a compatible capture telescope")
         }
+        if (callbackBindings.values.any { it.captureCount == 0 }) {
+            compilerReferences.add(RegisteredEffectCallback.registeredCallbackWorker)
+        }
         val invokesCallback = terminators.any { it is SirEffectTerminator.InvokeCallback }
         val adaptsCallback = terminators.any { it is SirEffectTerminator.AdaptCallback }
         if (callbackBindings.values.any { it.captureCount != 0 }) {
@@ -3587,8 +3590,18 @@ class InstallationTransaction internal constructor(
         if (privateNominalTargets.isNotEmpty() && (!ordinaryNominalProof || !noThrow || privateNominalTargets.any { it in boundTargets })) {
             throw CoreKernelException("program '${sir.name}' needs a #nothrow call with checked nominal arguments")
         }
-        if (!noThrow && body.calls.callbackInvocations.values.any { it.parameter != null }) {
-            throw CoreKernelException("invoking an effect callback parameter needs a checked #nothrow declaration to carry its receipt")
+        val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }
+            .mapValues { (target, _) -> checkedCallees.getValue(target).hasNormalExitProof } +
+            group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
+        // A wider public bound is not a normal-exit proof. For a worker without a failure
+        // carrier, build the conditional law locally and discharge its callback premises at
+        // each call. Keep the authored contract (including its public error bound) unchanged.
+        val needsReceipts = body.calls.callbackInvocations.values.any { it.parameter != null } ||
+            body.calls.directSites.any { it.target in callbackCallees }
+        val localReceiptProof = !noThrow && needsReceipts && group == null && memberOwner == null &&
+            constructorOwner == null && sir.coreErrorType == null && sir.errorType == null
+        if (!noThrow && !localReceiptProof && body.calls.callbackInvocations.values.any { it.parameter != null }) {
+            throw CoreKernelException("invoking an effect callback parameter needs a normal-exit proof to carry its receipt")
         }
         if (!noThrow && body.calls.callbackInvocations.values.any { it.fieldRead != null }) {
             throw CoreKernelException("invoking a callback read from a mutable field needs a checked #nothrow declaration")
@@ -3596,11 +3609,9 @@ class InstallationTransaction internal constructor(
         if (!noThrow && body.calls.directSites.any { checkedCallees[it.target]?.fieldCallbackNormalAdmissions()?.isNotEmpty() == true }) {
             throw CoreKernelException("a call that admits callback fields needs a checked #nothrow declaration to carry their receipts")
         }
-        val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }.mapValues { it.value.noThrow } +
-            group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
         if (callbackCallees.isNotEmpty()) for (call in body.calls.directSites) {
             val signed = callbackCallees[call.target] ?: continue
-            if (!noThrow || !signed || call !is SirEffectTerminator.Invoke) {
+            if ((!noThrow && !localReceiptProof) || !signed || call !is SirEffectTerminator.Invoke) {
                 throw CoreKernelException("call to '${call.target}' needs checked #nothrow argument receipts for the actual callbacks")
             }
         }
@@ -3680,7 +3691,7 @@ class InstallationTransaction internal constructor(
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess)
         }
         // A private straight-line worker may have a checked local normal law under a wider authored upper bound.
-        val localNormal = !exported && terminating && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
+        val localNormal = localReceiptProof || !exported && terminating && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
             when (block.end) {
                 is SirEffectTerminator.Request, is SirEffectTerminator.Evaluate, is SirEffectTerminator.Return,
                 SirEffectTerminator.ReturnUnit -> true

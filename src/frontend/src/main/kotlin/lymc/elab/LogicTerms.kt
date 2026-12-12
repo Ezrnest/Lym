@@ -28,6 +28,7 @@ import lymc.signature.preludeName
 import lymc.signature.proofPlanName
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallbackType
+import lymc.sir.ExceptionAncestry
 import lymc.sir.EffectCore
 import lymc.sir.NominalAllocationOperand
 import lymc.sir.NominalFieldOperand
@@ -250,6 +251,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, CorePrelude.NOTHING,
+    EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
     textFamily, textConstructor, characterFamily, characterConstructor, CorePrelude.INT, nonNegativeInteger, negativeSuccessorInteger,
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.UINT16),
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT32),
@@ -313,6 +315,8 @@ internal class LogicTerms(
     private val parameterGroups: Map<LName, ApplicationGroups>,
     private val aliasParameterGroups: Map<LName, List<Int>>,
     tacticLimits: TacticLimits,
+    private val exceptionClass: (LName) -> ExceptionAncestry? = { null },
+    private val exceptionLineage: (LName) -> List<LName> = { emptyList() },
 ) {
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
     private data class ElaborationUsage(val parameters: Set<Int>, val recursiveCalls: Set<RecursiveUniverses>, val implicitConversions: Int)
@@ -2109,10 +2113,10 @@ internal class LogicTerms(
     }
 
     private fun effectCallableType(ast: TypeAst.Callable, scope: LogicScope): LymTerm {
-        if (!ast.noThrow || ast.throwsTypes.isNotEmpty() || ast.modifiers.isNotEmpty() ||
+        if (ast.modifiers.isNotEmpty() ||
             ast.reads != null || ast.modifies != null || ast.ensures.isNotEmpty() || ast.exceptional != null ||
             ast.noEscape.isNotEmpty() || ast.params.any { it.isGhost || it.isContext }) {
-            throw LogicDiagnostic(ast.span, "this effect callable type needs explicit #nothrow and ordinary data parameters")
+            throw LogicDiagnostic(ast.span, "this effect callable type needs ordinary data parameters and no additional guarantees")
         }
         if (kernel.environment.lookupInductive(closureHandle) == null) {
             throw LogicPendingDeclaration(closureHandle, ast.span)
@@ -2136,10 +2140,26 @@ internal class LogicTerms(
         }
         val resultRank = rank(authored.context, result, ast.result.span)
 
-        return EffectCallbackType.nonthrowing(parameters.zip(ranks), result, resultRank) {
+        val bound = if (ast.noThrow) LymTerm.Const(CorePrelude.NOTHING) else {
+            val errors = declaredExceptions(ast.throwsTypes, authored, exceptionClass).filter {
+                exceptionClass(it) != ExceptionAncestry.RUNTIME_EXCEPTION
+            }
+            EffectCallbackType.errorBound(errors.filter { name -> exceptionLineage(name).drop(1).none { it in errors } })
+        }
+        return EffectCallbackType.callable(parameters.zip(ranks), result, resultRank, bound) {
             effectArgumentAccessor(it, ast.span)
         }
     }
+
+    fun declaredExceptions(
+        errors: List<TypeAst>, parameters: LogicScope, classify: (LName) -> ExceptionAncestry?,
+    ): List<LName> = errors.map { declared ->
+        val nominal = kernel.whnf(parameters.context, typeTerm(declared, parameters)) as? LymTerm.Const
+        if (nominal == null || nominal.levels.isNotEmpty() || classify(nominal.name) == null) {
+            throw LogicDiagnostic(declared.span, "#throws expects a checked nominal Exception type")
+        }
+        nominal.name
+    }.distinct()
 
     fun isEffectCallbackType(type: LymTerm, scope: LogicScope): Boolean =
         head(kernel.whnf(scope.context, type))?.name == closureHandle

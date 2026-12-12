@@ -194,7 +194,7 @@ internal fun checkedCallbackArguments(kernel: LymKernel, arguments: EffectArgume
 }
 
 private fun checkedCallbackParameter(kernel: LymKernel, scope: CoreContext, type: LymTerm): EffectCallbackType.Shape? =
-    EffectCallbackType.shape(kernel.whnf(scope, type))?.takeIf { it.errorType == EffectCallbackType.publicError }
+    EffectCallbackType.shape(kernel.whnf(scope, type))?.takeIf { it.hasSupportedBound }
 
 /** Project only the authored binders, retaining the names from the independently checked worker. */
 private fun authoredEffectType(sir: SirEffectFunction, worker: CheckedEffectBody, arguments: EffectArgumentTelescope): LymTerm {

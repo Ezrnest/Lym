@@ -39,17 +39,21 @@ internal fun FunDecl.withParameterGroups(groups: List<ParameterGroup>, diagnosti
         diagnostics.error("a grouped function cannot yet attach a contract to the final application",
             unsupported?.span ?: span)
     }
-    if (!isTotal && (throwsTypes != null || isPure || requiresTermination)) {
-        diagnostics.error("a grouped program function currently needs a nonthrowing callback without extra effects", span)
+    if (!isTotal && (isPure || requiresTermination)) {
+        diagnostics.error("a grouped program function cannot yet attach purity or termination to the final application", span)
     }
     var result = returnType
     var expression: Expr? = proofBody?.let { Expr.Check(Expr.TypeOperand(returnType), it, it.span) } ?: body
     for (group in groups.asReversed()) {
-        result = group.returning(result, isTotal, diagnostics)
+        // Only the final application executes the body. The earlier ones construct closures.
+        result = if (!isTotal && group === groups.last()) {
+            TypeAst.Callable(emptySet(), group.params, result, throwsTypes.orEmpty(), noThrow,
+                SourceSpan(group.start, result.span.end))
+        } else group.returning(result, isTotal, diagnostics)
         if (expression != null) expression = Expr.Lambda(group.params, expression,
             SourceSpan(group.start, expression.span.end), isParameterGroup = true)
     }
-    return copy(returnType = result, body = expression, proofBody = null, noThrow = noThrow || !isTotal,
+    return copy(returnType = result, body = expression, proofBody = null, noThrow = noThrow || !isTotal, throwsTypes = null,
         parameterGroupSizes = listOf(params.size) + groups.map { it.params.size })
 }
 
@@ -89,9 +93,6 @@ internal fun TypeAst.Callable.withParameterGroups(groups: List<ParameterGroup>, 
     if (plain && isTotal) return totalFunctionType(groups, result, diagnostics)
     checkGroupNames(groups, diagnostics)
     if (groups.size == 1) return this
-    if (plain && modifiers.isEmpty()) {
-        return groups.foldRight(result) { group, tail -> group.returning(tail, false, diagnostics) }
-    }
     // Specifications after the result belong to the innermost application.
     return groups.dropLast(1).foldRight<ParameterGroup, TypeAst>(this) { group, tail ->
         group.returning(tail, false, diagnostics)

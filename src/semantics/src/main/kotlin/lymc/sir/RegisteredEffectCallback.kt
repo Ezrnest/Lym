@@ -46,7 +46,8 @@ class RegisteredEffectCallback private constructor(
     fun atUniverse(universe: CoreLevel): RegisteredEffectCallback =
         if (this.universe == universe) this else RegisteredEffectCallback(signature, captureCount, universe, resultUniverse)
 
-    fun handleType(accessor: (LName) -> LName): LymTerm = authored.handleType(accessor)
+    fun handleType(accessor: (LName) -> LName, errorType: LymTerm = EffectCallbackType.publicError): LymTerm =
+        authored.handleType(accessor, errorType)
 
     fun factoryType(system: LymTerm, error: LymTerm, code: LymTerm, accessor: (LName) -> LName): LymTerm =
         apply(EffectBoundMethod.factory, factoryOperands(system, error, code, accessor))
@@ -72,8 +73,8 @@ class RegisteredEffectCallback private constructor(
         return LymTerm.Lam(captureType(operands, accessor), LymTerm.Lam(packet.type.weaken(1), body))
     }
 
-    internal fun invocationShape(accessor: (LName) -> LName): EffectCallbackType.Shape =
-        EffectCallbackType.Shape(packet, authored.family(accessor), resultUniverse, EffectCallbackType.publicError)
+    internal fun invocationShape(accessor: (LName) -> LName, errorType: LymTerm): EffectCallbackType.Shape =
+        EffectCallbackType.Shape(packet, authored.family(accessor), resultUniverse, errorType)
 
     private fun nameType(operands: List<LymTerm>): LymTerm =
         apply(EffectCore.registeredName, operands.take(4) + operands.last())
@@ -117,16 +118,17 @@ class RegisteredEffectCallback private constructor(
     }
 
     fun bind(system: LymTerm, error: LymTerm, code: LymTerm, ready: LymTerm, factory: LymTerm,
-             accessor: (LName) -> LName, values: List<LymTerm> = emptyList()): LymTerm {
+             accessor: (LName) -> LName, values: List<LymTerm> = emptyList(),
+             errorType: LymTerm = EffectCallbackType.publicError): LymTerm {
         val levels = listOf(universe, packet.rank, resultUniverse)
         val actual = capture(system, error, code, ready, values, accessor)
         if (captureCount == 0) {
             val named = factoryParameters(system, error, code, accessor)
-            return apply(bindRegisteredCallback, named.take(2) + EffectCallbackType.publicError + named.drop(2) +
+            return apply(bindRegisteredCallback, named.take(2) + errorType + named.drop(2) +
                 listOf(owner, ordinal, unpack(accessor), factory, actual), levels)
         }
         val captureType = factoryOperands(system, error, code, accessor)[2]
-        return apply(AdaptedEffectCallback.bindNativeClosureFactory, listOf(system, error, EffectCallbackType.publicError,
+        return apply(AdaptedEffectCallback.bindNativeClosureFactory, listOf(system, error, errorType,
             captureType, packet.type, authored.family(accessor), owner, ordinal, factory, actual), levels)
     }
 

@@ -139,7 +139,9 @@ Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 
 类型中的前缀和中缀运算与值、契约和证明中的运算共用[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)。例如 `!a == b` 始终解析为 `!(a == b)`。分组确定后，再按预期类型和操作数检查运算。
 
-可调用类型的语法包含 `#ensures`，不包括证明块和 `#requires`。当前检查器接受的子集见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。返回带规格的函数时，用括号界定其规格。以 `fun make(): (fun(): Nat #nothrow) #total` 为例，`#nothrow` 属于返回的函数，`#total` 属于 `make`。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
+程序回调类型可省略异常声明，也可写 `#nothrow` 或 `#throws`。连续多组形参共用一个结果类型时，末尾的异常上界只约束最后一组。返回带规格的函数时，用括号界定各层的规格。以 `fun make(): (fun(): Nat #throws Missing) #nothrow` 为例，`#nothrow` 属于 `make`，`#throws Missing` 属于返回的函数。
+
+可调用类型的语法包含 `#ensures`，不包括证明块和 `#requires`。当前检查器接受的子集见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
 
 ## 调用与证据
 

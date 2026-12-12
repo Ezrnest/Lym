@@ -72,7 +72,7 @@ internal fun returnedClosureGoal(
     val body = worker.body
     val creation = worker.directlyReturnedCallback() ?: return null
     val shape = EffectCallbackType.shape(kernel.whnf(body.context, body.resultType))
-        ?.takeIf { it.errorType == EffectCallbackType.publicError } ?: return null
+        ?.takeIf { it.hasSupportedBound } ?: return null
     val target = creation.origin.instance
     val callee = worker.callees[target.target] ?: return null
     if (!callee.hasNormalExitProof || worker.callbackParameters(target.target).isNotEmpty() ||
