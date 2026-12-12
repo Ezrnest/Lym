@@ -24,7 +24,7 @@ public theorem installRowsGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: 
 // X holds the result of the ordered external captures. base is read from the
 // *current* registry once their effects have finished. The native reply is H.
 public inductive class GroupRequest<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h>(
-    assemble: X -> Nat -> List<ClosureEntry<K,spec>>, reply: X -> Nat -> H): Type h
+    assemble: (X, Nat) -> List<ClosureEntry<K,spec>>, reply: (X, Nat) -> H): Type h
 
 public ghost fun groupState<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h>(
     group: GroupRequest<S,K,spec,X,H>,x: X,state: LiveState<S,K,spec>): LiveState<S,K,spec> #transparent =
@@ -60,7 +60,7 @@ public fun reservedIds<T: Type h>(rows: List<T>): Nat -> List<Nat> #transparent 
     }
 
 public ghost fun installedCaptures<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
-    rows: List<ClosureEntry<K,spec>>,validEnv: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop):
+    rows: List<ClosureEntry<K,spec>>,validEnv: (ClosureEntry<K,spec>, LiveState<S,K,spec>) -> Prop):
     Nat -> LiveState<S,K,spec> -> Prop #transparent =
     when (rows) {
         case List.nil => { _,_ -> True }
@@ -69,8 +69,8 @@ public ghost fun installedCaptures<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
     }
 
 public inductive class GroupInterface<S: Type,K: Type,spec: K -> CodeSpec.{h},H: Type h>(
-    ids: H -> List<Nat>,validReply: H -> LiveState<S,K,spec> -> Prop,
-    validEnv: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop): Type (h + 1)
+    ids: H -> List<Nat>,validReply: (H, LiveState<S,K,spec>) -> Prop,
+    validEnv: (ClosureEntry<K,spec>, LiveState<S,K,spec>) -> Prop): Type (h + 1)
 
 public type GroupAdmitted(S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h,H: Type h,
     g: GroupRequest<S,K,spec,X,H>,api: GroupInterface<S,K,spec,H>,x: X,b: LiveState<S,K,spec>) =

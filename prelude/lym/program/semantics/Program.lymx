@@ -22,13 +22,13 @@ import lym.logic.Exists
 universe h, w
 
 public ghost fun exitCondition<E: Type,A: Type h,St: Type w>(
-    normal: A -> St -> Prop,failed: E -> St -> Prop,ex: Exit<E,A>,state: St): Prop #transparent = when (ex) {
+    normal: (A, St) -> Prop,failed: (E, St) -> Prop,ex: Exit<E,A>,state: St): Prop #transparent = when (ex) {
     case Exit.ok(value) => normal(value,state)
     case Exit.failed(error) => failed(error,state)
 }
 
 public theorem mapExitCondition<E: Type,A: Type h,St: Type w>(
-    previous: Exit<E,A> -> St -> Prop,requested: Exit<E,A> -> St -> Prop,
+    previous: (Exit<E,A>, St) -> Prop,requested: (Exit<E,A>, St) -> Prop,
     onNormal: (value: A) -> (at: St) -> previous(Exit.ok<E,A>(value),at) -> requested(Exit.ok<E,A>(value),at),
     onFailed: (error: E) -> (at: St) -> previous(Exit.failed<E,A>(error),at) -> requested(Exit.failed<E,A>(error),at)):
     (outcome: Exit<E,A>) -> (at: St) -> previous(outcome,at) -> requested(outcome,at) by proof {
@@ -74,7 +74,7 @@ public inductive class RegistryEffect<S: Type,K: Type,spec: K -> CodeSpec.{h},si
 public inductive class Machine<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w>(
     registry: St -> Registry<S,K,spec>,
     bodies: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,
-    atomic: (X: Type h) -> HeapOp<S,X> -> St -> X -> St -> Prop,
+    atomic: (X: Type h, HeapOp<S,X>, St, X, St) -> Prop,
     sites: Nat -> Option<K>,
     registryEffect: (X: Type h) -> (op: HeapOp<S,X>) -> (before: St) -> (reply: X) -> (after: St) ->
         atomic(X,op,before,reply,after) -> RegistryEffect<S,K,spec,sites,X,op,registry(before),reply,registry(after)>
@@ -121,7 +121,7 @@ public inductive class Completed<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: T
 ): Type max(h,w)
 
 public type CompletionPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,program: Program<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop) =
+    m: Machine<S,K,spec,E,St>,A: Type h,program: Program<S,E,A>,initial: St,post: (Exit<E,A>, St) -> Prop) =
     Exists<Completed<S,K,spec,E,St,m,A,program,initial>,
         { run: Completed<S,K,spec,E,St,m,A,program,initial> -> post(run.outcome,run.after) }>
 

@@ -104,9 +104,9 @@ private theorem factoryEntryFromReplies<E: Type,A: Type u,B: A -> Type u,Img: Ty
         transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },Signature.{max(h,u)}(A,B),
             code.shape.sig(env),eqSym(code.shape.sig(env),Signature.{max(h,u)}(A,B),same),P)>,
     unique: atomicUnique(m),before: St,
-    nativeEntry: (reply: Fn.{0,max(h,u),max(h,u)}<Unit,A,B>) -> (at: St) -> m.atomic(Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,
+    nativeEntry: (reply: Fn.{0,max(h,u),max(h,u)}<Unit,A,B>, at: St, m.atomic(Fn.{0,max(h,u),max(h,u)}<Unit,A,B>,
         transport({ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<Unit,Fn<Unit,sig.Arg,sig.Ret>> },code.shape.sig(env),Signature.{max(h,u)}(A,B),same,
-            linkedCreation.{max(h,u)}<Unit,E,Img,image,sites,code>(slot,binding,env)),before,reply,at) ->
+            linkedCreation.{max(h,u)}<Unit,E,Img,image,sites,code>(slot,binding,env)),before,reply,at)) ->
         CallbackEntry<E,K,spec,St,m,A,B,{ x: A -> Computation.invoke.{max(h,u)}<Unit,E,A,B>(reply,x) },P,at>):
     FactoryReturnsEntry.{h,u}<E,K,spec,St,m,A,B,P,specifiedFactory.{h,u}<E,A,B,Img,image,sites,code>(slot,binding,env,same,P,law),before> by proof {
     @intro(f) @intro(after) @intro(actual)

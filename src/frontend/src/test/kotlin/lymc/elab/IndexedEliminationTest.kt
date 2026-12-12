@@ -227,7 +227,7 @@ class IndexedEliminationTest {
                 case second: Token<Stage.second>
             }
             public fun choose<B: Stage -> Type>(stage: Stage, subject: Token<stage>, value: B(stage),
-                D: (token: Token<stage>) -> B(stage) -> Type, payload: D(subject, value)): D(subject, value) =
+                D: (token: Token<stage>, B(stage)) -> Type, payload: D(subject, value)): D(subject, value) =
                 when (subject) motive (index, current) { D(current, value) } {
                 case Token.first => payload
                 case Token.second => payload
@@ -362,7 +362,7 @@ class IndexedEliminationTest {
             }
 
             public theorem useAlias(P: Tag -> Prop, F: Packed<P> -> Prop,
-                use: (box: Packed<P>) -> P(Tag.mark) -> F(box)): (box: Packed<P>) -> F(box) by proof {
+                use: (box: Packed<P>, P(Tag.mark)) -> F(box)): (box: Packed<P>) -> F(box) by proof {
                 @intro(whole: Packed(mark(), evidence))
                 @exact(use(whole, evidence))
             }
@@ -451,15 +451,15 @@ class IndexedEliminationTest {
             public inductive class Position<n: Length>: Type {
                 case last<k: Length>: Position<Length.next(k)>
             }
-            public theorem split<n: Length>(goal: (size: Length) -> Chain<size> -> Prop,
-                step: (prior: Length) -> (tail: Chain<prior>) -> goal(Length.next(prior),Chain.link<prior>(tail)),
+            public theorem split<n: Length>(goal: (size: Length, Chain<size>) -> Prop,
+                step: (prior: Length, tail: Chain<prior>) -> goal(Length.next(prior),Chain.link<prior>(tail)),
                 value: Chain<Length.next(n)>): goal(Length.next(n),value) by proof {
                 when (value) {
                     case Chain.link(prior,tail) => @exact(step(prior,tail))
                 }
             }
-            public theorem splitAtPosition<n: Length>(goal: (size: Length) -> Position<size> -> Chain<size> -> Prop,
-                step: (prior: Length) -> (tail: Chain<prior>) -> goal(Length.next(prior),Position.last<prior>,Chain.link<prior>(tail)),
+            public theorem splitAtPosition<n: Length>(goal: (size: Length, Position<size>, Chain<size>) -> Prop,
+                step: (prior: Length, tail: Chain<prior>) -> goal(Length.next(prior),Position.last<prior>,Chain.link<prior>(tail)),
                 value: Chain<Length.next(n)>): goal(Length.next(n),Position.last<n>,value) by proof {
                 when (value) {
                     case Chain.link(prior,tail) => @exact(step(prior,tail))

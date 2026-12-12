@@ -46,14 +46,14 @@ public fun traversal<A: Type u, spec: TraversalSpec.{u, v}<A>>(this: SpecifiedTr
 
 public fun specifiedTraversal<S: Type z, A: Type u>(source: S,
     context ops: SpecifiedIterable.{u, v, w, z}<S, A>,
-    context ghost finite: (source: S) -> (it: SpecifiedIterator.{u, v, w}<A, ops.spec(source)>) ->
-        ops.iterator(source) == it -> SpecifiedFinite.{u, v, w}<A, ops.spec(source), it, it.initial>
+    context ghost finite: (source: S, it: SpecifiedIterator.{u, v, w}<A, ops.spec(source)>,
+        ops.iterator(source) == it) -> SpecifiedFinite.{u, v, w}<A, ops.spec(source), it, it.initial>
 ): SpecifiedTraversal.{u, v, w}<A, ops.spec(source)> = {
     val it = ops.iterator(source)
     SpecifiedTraversal.{u, v, w}<A, ops.spec(source)>(it, finite(source, it, eqRefl(it)))
 }
 
-public inductive class TraversalEnd<A: Type u, spec: TraversalSpec.{u, v}<A>, S: Sort x, invariant: Nat -> spec.state -> S -> Prop>(
+public inductive class TraversalEnd<A: Type u, spec: TraversalSpec.{u, v}<A>, S: Sort x, invariant: (Nat, spec.state) -> S -> Prop>(
     count: Nat,
     position: spec.state,
     result: Subtype<S, invariant(count, position)>,

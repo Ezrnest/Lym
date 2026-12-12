@@ -14,7 +14,7 @@ universe h,u
 // Observe a constructor through its actual heap operation. Bind and handler frames
 // carry their continuations, so the resulting Node is the value returned by the worker.
 private ghost fun inspect<S: Type,E: Type,A: Type h,R: Type u>(p: Computation<S,E,A>,
-    done: A -> R,failed: E -> R,request: (T: Type h) -> HeapOp<S,T> -> (T -> R) -> R,other: R): R #transparent =
+    done: A -> R,failed: E -> R,request: (T: Type h, HeapOp<S,T>, T -> R) -> R,other: R): R #transparent =
     Computation.rec.{h,max(h + 1,u + 1)}(S,E,{ T: Type h,_: Computation<S,E,T> -> (T -> R) -> (E -> R) -> R },
         { T,v -> { normal,bad -> normal(v) } },
         { T,X,op,next,tail -> { normal,bad -> request(T,op,{ reply: T -> tail(reply)(normal,bad) }) } },

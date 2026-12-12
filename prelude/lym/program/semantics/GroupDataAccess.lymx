@@ -22,21 +22,21 @@ public type DataRequestWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
         { _: Exit<E,A>,_: St -> True },p,start>
 
 public type RankedMemberDataWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>,read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
-    write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,i: I,x: g.sig(i).Arg,s: St) =
+    I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>,read: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,
+    write: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,i: I,x: g.sig(i).Arg,s: St) =
     DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),Computation.invoke<S,E,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x),s,read(i,x),write(i,x))
 
 // The induction hypothesis grants only the child's declared footprint, at its own
 // argument and reached state. The body must prove its promise on the actual selected code.
 public theorem wellFoundedGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>>(
-    order: R -> R -> Prop,
-    read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
-    unique: atomicUnique(m),located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+    order: (R, R) -> Prop,
+    read: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,write: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,
+    unique: atomicUnique(m),located: (i: I, x: g.sig(i).Arg, s: St, g.ready(i,x,s)) ->
         ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
-    each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
+    each: (i: I, x: g.sig(i).Arg, s: St, good: g.ready(i,x,s),
         ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> order(g.measure(j,y),g.measure(i,x)) -> g.ready(j,y,t) ->
-            RankedMemberDataWlp(S,K,spec,E,St,m,I,R,g,read,write,j,y,t)) ->
+            RankedMemberDataWlp(S,K,spec,E,St,m,I,R,g,read,write,j,y,t))) ->
         DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),
             resolveBody<S,K,spec,{ A: Type h -> Computation<S,E,A> },g.sig(i).Arg,g.sig(i).Ret>(
                 m.registry(s),g.handle(i),m.bodies,located(i,x,s,good),x),s,read(i,x),write(i,x)),
@@ -57,16 +57,16 @@ public theorem wellFoundedGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E
 }
 
 public type MemberDataWlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>,read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
-    write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,i: I,x: g.sig(i).Arg,s: St) =
+    I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>,read: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,
+    write: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,i: I,x: g.sig(i).Arg,s: St) =
     DataRequestWlp(S,K,spec,E,St,m,g.sig(i).Ret(x),Computation.invoke<S,E,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x),s,read(i,x),write(i,x))
 
 // The induction hypothesis grants only the child's declared footprint, at its own
 // argument and reached state. The body must prove its promise on the actual selected code.
 public theorem measuredGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>>(
-    read: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,write: (i: I) -> g.sig(i).Arg -> PlaceAddress<S> -> Prop,
-    unique: atomicUnique(m),located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+    read: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,write: (i: I, g.sig(i).Arg) -> PlaceAddress<S> -> Prop,
+    unique: atomicUnique(m),located: (i: I, x: g.sig(i).Arg, s: St, g.ready(i,x,s)) ->
         ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
     each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
         ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> Lt<g.measure(j,y),g.measure(i,x)> -> g.ready(j,y,t) ->
@@ -82,9 +82,9 @@ public theorem measuredGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 // Eliminate the real exit and live state together so a caller can resume either
 // continuation with precisely the registry and heap reached by the child.
 public theorem dataResumeCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h,
-    P: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
-    normal: (v: A) -> (r: Registry<S,K,spec>) -> (heap: Heap.{h}<S>) -> P(Exit.ok<E,A>(v),LiveState.intro<S,K,spec>(r,heap)),
-    raised: (e: E) -> (r: Registry<S,K,spec>) -> (heap: Heap.{h}<S>) -> P(Exit.failed<E,A>(e),LiveState.intro<S,K,spec>(r,heap)),
+    P: (Exit<E,A>, LiveState<S,K,spec>) -> Prop>(
+    normal: (v: A, r: Registry<S,K,spec>, heap: Heap.{h}<S>) -> P(Exit.ok<E,A>(v),LiveState.intro<S,K,spec>(r,heap)),
+    raised: (e: E, r: Registry<S,K,spec>, heap: Heap.{h}<S>) -> P(Exit.failed<E,A>(e),LiveState.intro<S,K,spec>(r,heap)),
     ex: Exit<E,A>,after: LiveState<S,K,spec>): P(ex,after) by proof {
     when (after) {
         case LiveState(r,heap) => {
@@ -105,8 +105,8 @@ public theorem useDataCallAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sit
     post: Exit<E,R> -> LiveState<S,K,spec> -> Prop,stack: Stack<S,E,R,A>>(
     verified: DataRequestWlp(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,insideR,insideW),
     read: (a: PlaceAddress<S>) -> insideR(a) -> reads(a),write: (a: PlaceAddress<S>) -> insideW(a) -> writes(a),
-    resume: (ex: Exit<E,A>) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
-        PositionTransport<S,before.heap,after.heap> ->
+    resume: (ex: Exit<E,A>, after: LiveState<S,K,spec>, RegistryGrowth<S,K,spec,before.table,after.table>,
+        PositionTransport<S,before.heap,after.heap>) ->
         CursorWlp<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),R,
             { c: Cursor<S,E,LiveState<S,K,spec>,R> -> requestPermitted({ T: Type h,op: HeapOp<S,T>,_: LiveState<S,K,spec> -> dataAccessAllowed(reads,writes,op) },c) },
             post,Cursor.yielded<S,E,LiveState<S,K,spec>,R,A>(ex,stack,after)>):

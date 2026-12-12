@@ -224,15 +224,15 @@ private theorem nativeReplyCall<S: Type,E: Type,F: Type,A: Type u,B: A -> Type v
 
 public theorem observeClosureFactoryIn<S: Type,E: Type,F: Type,C: Type h,sig: C -> Signature.{h},
     owner: String,ordinal: Nat,R: Prop>(factory: BoundFactory.{h}<S,E,C,sig,owner,ordinal>,capture: C,
-    use: (wrap: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret> -> ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>) ->
+    use: (wrap: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret> -> ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>,
         bindClosureFactoryIn.{h}<S,E,F,C,sig,owner,ordinal>(factory,capture) ==
             Computation.bind.{h}<S,E,Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>,ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>>(
                 bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture),
                 { reply: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret> ->
-                    Computation.done.{h}<S,E,ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>>(wrap(reply)) }) ->
+                    Computation.done.{h}<S,E,ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>>(wrap(reply)) }),
         ((f: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>) -> (x: sig(capture).Arg) ->
             callClosureIn.{h,h,h}<S,E,F,sig(capture).Arg,sig(capture).Ret>(wrap(f),x) ==
-                Computation.invoke.{h}<S,E,sig(capture).Arg,sig(capture).Ret>(f,x)) -> R): R by proof {
+                Computation.invoke.{h}<S,E,sig(capture).Arg,sig(capture).Ret>(f,x))) -> R): R by proof {
     @exact({
         val signature = sig(capture)
         use(closureFromReply.{h,h,h}<S,F,signature.Arg,signature.Ret>,
@@ -245,14 +245,14 @@ public theorem observeClosureFactoryIn<S: Type,E: Type,F: Type,C: Type h,sig: C 
 public theorem observeNativeClosureFactory<S: Type,E: Type,F: Type,C: Type max(max(u,v),h),A: Type u,B: A -> Type v,
     owner: String,ordinal: Nat,R: Prop>(factory: BoundFactory.{max(max(u,v),h)}<S,E,C,
         { _: C -> Signature.{max(max(u,v),h)}(A,B) },owner,ordinal>,capture: C,
-    use: (wrap: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B> -> ClosureHandle.{u,v}<A,B,F>) ->
+    use: (wrap: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B> -> ClosureHandle.{u,v}<A,B,F>,
         bindNativeClosureFactory.{h,u,v}<S,E,F,C,A,B,owner,ordinal>(factory,capture) ==
             Computation.bind.{max(max(u,v),h)}<S,E,Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>,ClosureHandle.{u,v}<A,B,F>>(
                 bindLinkedFactory.{max(max(u,v),h)}<S,E,C,{ _: C -> Signature.{max(max(u,v),h)}(A,B) },owner,ordinal>(factory,capture),
                 { reply: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B> ->
-                    Computation.done.{max(max(u,v),h)}<S,E,ClosureHandle.{u,v}<A,B,F>>(wrap(reply)) }) ->
+                    Computation.done.{max(max(u,v),h)}<S,E,ClosureHandle.{u,v}<A,B,F>>(wrap(reply)) }),
         ((raw: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>) -> (x: A) ->
-            callClosureIn.{h,u,v}<S,E,F,A,B>(wrap(raw),x) == Computation.invoke.{max(max(u,v),h)}<S,E,A,B>(raw,x)) -> R): R by proof {
+            callClosureIn.{h,u,v}<S,E,F,A,B>(wrap(raw),x) == Computation.invoke.{max(max(u,v),h)}<S,E,A,B>(raw,x))) -> R): R by proof {
     @exact(use(closureFromReply.{h,u,v}<S,F,A,B>,
         eqRefl(bindNativeClosureFactory.{h,u,v}<S,E,F,C,A,B,owner,ordinal>(factory,capture)), nativeReplyCall.{h,u,v}<S,E,F,A,B>))
 }
@@ -267,14 +267,14 @@ private theorem afterTransport<I: Sort u,F: I -> Sort v,left: I,right: I,T: Sort
 public theorem observeClosureIssuanceIn<S: Type,E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<S,E>,
     sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<S,E>,R: Prop>(slot: Nat,
     binding: CodeBinding<S,E,K,image,sites,code,slot>,env: code.shape.Env,same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),
-    use: (wrap: Fn.{0,max(h,u),max(h,u)}<S,A,B> -> ClosureHandle.{u,u}<A,B,E>) ->
+    use: (wrap: Fn.{0,max(h,u),max(h,u)}<S,A,B> -> ClosureHandle.{u,u}<A,B,E>,
         receiveClosureIn.{h,u}<S,E,A,B,K,image,sites,code>(slot,binding,env,same) ==
             Computation.perform.{max(h,u)}<S,E,Fn.{0,max(h,u),max(h,u)}<S,A,B>,ClosureHandle.{u,u}<A,B,E>>(
                 transport({ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<S,Fn<S,sig.Arg,sig.Ret>> },
                     code.shape.sig(env),Signature.{max(h,u)}(A,B),same,linkedCreation.{max(h,u)}<S,E,K,image,sites,code>(slot,binding,env)),
-                { reply: Fn.{0,max(h,u),max(h,u)}<S,A,B> -> Computation.done.{max(h,u)}<S,E,ClosureHandle.{u,u}<A,B,E>>(wrap(reply)) }) ->
+                { reply: Fn.{0,max(h,u),max(h,u)}<S,A,B> -> Computation.done.{max(h,u)}<S,E,ClosureHandle.{u,u}<A,B,E>>(wrap(reply)) }),
         ((f: Fn.{0,max(h,u),max(h,u)}<S,A,B>) -> (x: A) -> callClosureIn.{h,u,u}<S,E,E,A,B>(wrap(f),x) ==
-            Computation.invoke.{max(h,u)}<S,E,A,B>(f,x)) -> R): R by proof {
+            Computation.invoke.{max(h,u)}<S,E,A,B>(f,x))) -> R): R by proof {
     @exact(use(closureFromReply.{h,u,u}<S,E,A,B>,
         afterTransport<Signature.{max(h,u)},{ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<S,Fn<S,sig.Arg,sig.Ret>> },
             code.shape.sig(env),Signature.{max(h,u)}(A,B),Computation.{max(h,u)}<S,E,ClosureHandle.{u,u}<A,B,E>>>(same,

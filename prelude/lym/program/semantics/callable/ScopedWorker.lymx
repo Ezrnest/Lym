@@ -7,7 +7,7 @@ import lym.program.semantics.*
 
 universe h,w,u
 
-public type OperationBound(S: Type) = (T: Type h) -> HeapOp<S,T> -> Prop
+public type OperationBound(S: Type) = (T: Type h, HeapOp<S,T>) -> Prop
 
 // A worker with no unresolved call can be checked before its catalogue is known.
 // Every possible reply leads to a checked continuation. Issuing the request
@@ -93,13 +93,13 @@ public theorem workerRequests<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 // A bind keeps its actual continuation, and a handler receives the heap after
 // the protected computation. Neither case needs a bound on the number of steps.
 private type Delivered(S: Type,E: Type,St: Type w,R: Type h,X: Type h,P: Cursor<S,E,St,R> -> Prop,k: Stack<S,E,R,X>,G: Prop) =
-    (out: Exit<E,X>) -> (s: St) -> P(Cursor.yielded<S,E,St,R,X>(out,k,s)) -> G
+    (out: Exit<E,X>, s: St, P(Cursor.yielded<S,E,St,R,X>(out,k,s))) -> G
 
 private type Finishes(S: Type,E: Type,St: Type w,R: Type h,X: Type h,P: Cursor<S,E,St,R> -> Prop,p: Computation<S,E,X>,G: Prop) =
-    (k: Stack<S,E,R,X>) -> (s: St) -> P(Cursor.active<S,E,St,R,X>(p,k,s)) -> Delivered<S,E,St,R,X,P,k,G> -> G
+    (k: Stack<S,E,R,X>, s: St, P(Cursor.active<S,E,St,R,X>(p,k,s)), Delivered<S,E,St,R,X,P,k,G>) -> G
 
 private type Advance(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,P: Cursor<S,E,St,R> -> Prop) =
-    (from: Cursor<S,E,St,R>) -> (to: Cursor<S,E,St,R>) -> Step<S,K,spec,E,St,m,R,from,to> -> P(from) -> P(to)
+    (from: Cursor<S,E,St,R>, to: Cursor<S,E,St,R>, Step<S,K,spec,E,St,m,R,from,to>, P(from)) -> P(to)
 
 private theorem afterStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,
     b: Cursor<S,E,St,R>,a: Cursor<S,E,St,R>>(
@@ -112,7 +112,7 @@ private theorem followBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
     finish: (v: T) -> Finishes<S,E,St,R,X,P,next(v),G>,give: Delivered<S,E,St,R,X,P,k,G>,out: Exit<E,T>,s: St):
     P(Cursor.yielded<S,E,St,R,T>(out,Stack.bind<S,E,R,T,X>(next,k),s)) -> G by proof {
     when (out) {
-        case Exit.ok(v) => { @intro(here) @exact(finish(v,k,s,afterStep(Step.resume<S,K,spec,E,St,m,R,T,X>(v,next,k,s),P,advance,here),give)) }
+        case Exit.ok(v) => { @intro(here) @exact(finish(v)(k,s,afterStep(Step.resume<S,K,spec,E,St,m,R,T,X>(v,next,k,s),P,advance,here),give)) }
         case Exit.failed(e) => { @intro(here) @exact(give(Exit.failed<E,X>(e),s,afterStep(Step.unwind<S,K,spec,E,St,m,R,T,X>(e,next,k,s),P,advance,here))) }
     }
 }
@@ -123,12 +123,12 @@ private theorem followHandler<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
     P(Cursor.yielded<S,E,St,R,X>(out,Stack.handle<S,E,R,X>(handler,k),s)) -> G by proof {
     when (out) {
         case Exit.ok(v) => { @intro(here) @exact(give(Exit.ok<E,X>(v),s,afterStep(Step.pass<S,K,spec,E,St,m,R,X>(v,handler,k,s),P,advance,here))) }
-        case Exit.failed(e) => { @intro(here) @exact(finish(e,k,s,afterStep(Step.catchError<S,K,spec,E,St,m,R,X>(e,handler,k,s),P,advance,here),give)) }
+        case Exit.failed(e) => { @intro(here) @exact(finish(e)(k,s,afterStep(Step.catchError<S,K,spec,E,St,m,R,X>(e,handler,k,s),P,advance,here),give)) }
     }
 }
 
 private theorem finiteWorker<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h>(
-    P: Cursor<S,E,St,R> -> Prop,G: Prop,advance: Advance<S,K,spec,E,St,m,R,P>,ready: (c: Cursor<S,E,St,R>) -> P(c) -> cursorEnabled(m,c),
+    P: Cursor<S,E,St,R> -> Prop,G: Prop,advance: Advance<S,K,spec,E,St,m,R,P>,ready: (c: Cursor<S,E,St,R>, P(c)) -> cursorEnabled(m,c),
     bound: OperationBound.{h}<S>,p: Computation<S,E,A>): boundedWorker(bound,p) -> Finishes<S,E,St,R,A,P,p,G> by proof {
     @exact(Computation.rec.{h,0}(S,E,
         { X: Type h,q: Computation<S,E,X> -> boundedWorker(bound,q) -> Finishes<S,E,St,R,X,P,q,G> },

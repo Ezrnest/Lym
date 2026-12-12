@@ -46,7 +46,7 @@ public theorem readIndependentStoreView<D: Type u, Body: D -> Type v, scope: Nat
     Part: Type w, Written: Type a, Observed: Type b>(
     view: StoreView<D, Body, scope, entry, Part>, writer: StoreLens<Part, Written>, observer: StoreLens<Part, Observed>,
     at: storeReferenceLocation(world, view.reference), store: Store<D, Body, world>, value: Written,
-    independent: (part: Part) -> (written: Written) -> observer.read(writer.write(part, written)) == observer.read(part)):
+    independent: (part: Part, written: Written) -> observer.read(writer.write(part, written)) == observer.read(part)):
     readStoreView(projectStoreView(view, observer), at, writeStoreView(projectStoreView(view, writer), at, store, value))
         == readStoreView(projectStoreView(view, observer), at, store) by proof {
     @have(updated, readStoreView(view, at, writeStoreView(view, at, store, writer.write(readStoreView(view, at, store), value)))

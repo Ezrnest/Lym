@@ -5,5 +5,5 @@ import lym.core.quotMk
 
 universe u
 
-public axiom quotSound<A: Sort u, R: A -> A -> Prop>(a: A, b: A, related: R(a, b)):
+public axiom quotSound<A: Sort u, R: (A, A) -> Prop>(a: A, b: A, related: R(a, b)):
     quotMk<A, R>(a) == quotMk<A, R>(b)

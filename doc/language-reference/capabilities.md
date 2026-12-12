@@ -25,7 +25,7 @@
 | [函数效果](08-effects-purity-termination.md#函数效果速查) | 纯性、终止和无异常分别检查。`#total` 和裸箭头同时要求三项保证。普通程序函数可写 `#nothrow`，显式证明的限制见[无异常保证](08-effects-purity-termination.md#84-无异常保证)。 |
 | [参数分组](05-declarations.md#参数分组) | 普通函数可逐组调用并保存中间函数。后续组使用普通值参数。全函数的后续组须非空。普通分组全函数可在最后一组声明多条[静态前提](10-contracts.md#分组全函数的静态前提)和一条正常后置条件。分组程序函数暂不接受前提，返回的回调须通过无异常检查。 |
 | [递归](08-effects-purity-termination.md#81-结构递归) | 可用结构递归，承诺终止的普通程序可用自然数度量。带度量的[互递归](08-effects-purity-termination.md#互递归)要求组内调用严格下降。自定义关系可用 [`wellFoundedRec`](08-effects-purity-termination.md#良基关系)。 |
-| [全函数类型](06-types-and-propositions.md#全函数与参数分组) | `(A, B) -> C` 与 `fun(A, B): C #total` 都要求一次传齐两个实参。全函数类型每组须非空。仅有单参数箭头时，仍可合并调用。 |
+| [全函数类型](06-types-and-propositions.md#全函数与参数分组) | 每组须非空。`(A, B) -> C` 要求 `f(a, b)`，`A -> B -> C` 要求 `f(a)(b)`。局部别名保留分组。 |
 | [程序回调](08-effects-purity-termination.md#回调签名与异常上界) | 后续参数和结果类型可依赖前序实参。程序回调类型要求显式 `#nothrow` 和普通数据参数，允许空参数组。闭包可以返回、存入字段、复制和调用。 |
 | [调用前提](10-contracts.md#前提何时检查) | 在允许动态判定的 `.lym` 调用中，可执行声明绑定的判定。`#requires static`、`.lymx` 中的调用及逻辑位置都要求静态证据。 |
 | [局部证明](12-flow-proof-primitives.md#121-局部-check) | `check { P }` 可作为证明实参、绑定的初值或块的结果。独立检查留下匿名事实。证据只适用于已证明的值与状态。 |

@@ -36,9 +36,9 @@ private theorem bindSubruns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 }
 
 public theorem bindExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    X: Type h,A: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,s: St,post: Exit<E,A> -> St -> Prop>(
-    normal: (v: X) -> (middle: St) -> Returns<S,K,spec,E,St,m,X,first,s,v,middle> -> ExitPost<S,K,spec,E,St,m,A,next(v),middle,post>,
-    failed: (e: E) -> (t: St) -> Throws<S,K,spec,E,St,m,X,first,s,e,t> -> post(Exit.failed<E,A>(e),t)):
+    X: Type h,A: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,s: St,post: (Exit<E,A>, St) -> Prop>(
+    normal: (v: X, middle: St, Returns<S,K,spec,E,St,m,X,first,s,v,middle>) -> ExitPost<S,K,spec,E,St,m,A,next(v),middle,post>,
+    failed: (e: E, t: St, Throws<S,K,spec,E,St,m,X,first,s,e,t>) -> post(Exit.failed<E,A>(e),t)):
     ExitPost<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),s,post> by proof {
     @intro(ex) @intro(t) @intro(run)
     @exact(bindSubruns(run)(post(ex,t),
@@ -51,7 +51,7 @@ public theorem bindExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 public theorem observeBindFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,A: Type h,first: Computation<S,E,X>,next: X -> Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St,R: Prop>(
     full: Runs<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),s,ex,t>,
-    use: (outcome: Exit<E,X>) -> (after: St) -> Runs<S,K,spec,E,St,m,X,first,s,outcome,after> -> R): R by proof {
+    use: (outcome: Exit<E,X>, after: St, Runs<S,K,spec,E,St,m,X,first,s,outcome,after>) -> R): R by proof {
     @exact(bindSubruns(full)(R,
         { v: X,middle: St,called: Returns<S,K,spec,E,St,m,X,first,s,v,middle>,rest: Runs<S,K,spec,E,St,m,A,next(v),middle,ex,t> ->
             use(Exit.ok<E,X>(v),middle,called) },
@@ -62,11 +62,11 @@ public theorem observeBindFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
 public ghost fun headOutcome<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
     p: Computation<S,E,A>): St -> Exit<E,A> -> St -> Prop #transparent = when (p) {
     case Computation.done(R,v) => { b,ex,end ->
-        (F: Exit<E,R> -> St -> Prop) -> F(Exit.ok<E,R>(v),b) -> F(ex,end) }
+        (F: (Exit<E,R>, St) -> Prop) -> F(Exit.ok<E,R>(v),b) -> F(ex,end) }
     case Computation.perform(T,R,op,next) => { b,ex,end -> Exists<T,{ reply: T -> Exists<St,{ middle: St ->
         And<Machine.atomic<S,K,spec,E,St>(m)(T,op,b,reply,middle),Runs<S,K,spec,E,St,m,R,next(reply),middle,ex,end>> }> }> }
     case Computation.raise(R,e) => { b,ex,end ->
-        (F: Exit<E,R> -> St -> Prop) -> F(Exit.failed<E,R>(e),b) -> F(ex,end) }
+        (F: (Exit<E,R>, St) -> Prop) -> F(Exit.failed<E,R>(e),b) -> F(ex,end) }
     case _ => { _,_,_ -> True }
 }
 
@@ -82,7 +82,7 @@ public theorem observeHead<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
 }
 
 public theorem bindDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    X: Type h,A: Type h,value: X,next: X -> Computation<S,E,A>,before: St,post: Exit<E,A> -> St -> Prop>(
+    X: Type h,A: Type h,value: X,next: X -> Computation<S,E,A>,before: St,post: (Exit<E,A>, St) -> Prop>(
     tail: ExitPost<S,K,spec,E,St,m,A,next(value),before,post>):
     ExitPost<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(Computation.done<S,E,X>(value),next),before,post> by proof {
     @intro(outcome) @intro(after) @intro(run)
@@ -98,7 +98,7 @@ public theorem bindDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
 public theorem observePerformReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,A: Type h,op: HeapOp<S,X>,next: X -> Computation<S,E,A>,s: St,ex: Exit<E,A>,t: St,R: Prop>(
     full: Runs<S,K,spec,E,St,m,A,Computation.perform<S,E,X,A>(op,next),s,ex,t>,
-    use: (v: X) -> (after: St) -> m.atomic(X,op,s,v,after) -> R): R by proof {
+    use: (v: X, after: St, m.atomic(X,op,s,v,after)) -> R): R by proof {
     @destruct(observeHead(full),Exists(reply,at)) @destruct(at,Exists(mid,both)) @destruct(both,And(step,rest))
     @exact(use(reply,mid,step))
 }
@@ -129,7 +129,7 @@ private ghost fun invocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type
     m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
         case Computation.invoke(A,B,f,x) => { ex: Exit<E,B(x)>,t: St ->
-            (post: Exit<E,B(x)> -> St -> Prop) ->
+            (post: (Exit<E,B(x)>, St) -> Prop) ->
             ((valid: ValidFn<S,K,spec,m.registry(s),A,B,f>) ->
                 ExitPost<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
                     m.registry(s),f,m.bodies,valid,x),s,post>) -> post(ex,t) }
@@ -174,8 +174,8 @@ public theorem selectedInvocationRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 }
 
 public theorem normallyObserved<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
-    T: Type h,p: Computation<S,E,T>,before: St,Q: T -> St -> Prop>(
-    observe: (v: T) -> (at: St) -> Returns<S,K,spec,E,St,m,T,p,before,v,at> -> Q(v,at)):
+    T: Type h,p: Computation<S,E,T>,before: St,Q: (T, St) -> Prop>(
+    observe: (v: T, at: St, Returns<S,K,spec,E,St,m,T,p,before,v,at>) -> Q(v,at)):
     ExitPost<S,K,spec,E,St,m,T,p,before,{ ex: Exit<E,T>,after: St -> exitCondition<E,T,St>(Q,{ _: E,s: St -> True },ex,after) }> by proof {
     @intro(ex)
     when (ex) {
@@ -187,8 +187,8 @@ public theorem normallyObserved<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
 // A pure wrapping continuation keeps the precise state and observation of the
 // actual returned value. A failed first computation cannot produce a wrapped reply.
 public theorem observeMappedReturn<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
-    first: Computation<S,E,X>,wrap: X -> A,before: St,Q: A -> St -> Prop,
-    observe: (x: X) -> (s: St) -> Returns<S,K,spec,E,St,m,X,first,before,x,s> -> Q(wrap(x),s),
+    first: Computation<S,E,X>,wrap: X -> A,before: St,Q: (A, St) -> Prop,
+    observe: (x: X, s: St, Returns<S,K,spec,E,St,m,X,first,before,x,s>) -> Q(wrap(x),s),
     a: A,after: St,
     full: Returns<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,{ x: X -> Computation.done<S,E,A>(wrap(x)) }),before,a,after>):
     Q(a,after) by proof {

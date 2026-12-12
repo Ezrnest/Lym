@@ -7,7 +7,7 @@ import lym.math.nat.order.*
 
 universe u
 
-public fun listInsert<A: Type u>(xs: List<A>, value: A, before: A -> A -> Bool): List<A> #total = when (xs) {
+public fun listInsert<A: Type u>(xs: List<A>, value: A, before: (A, A) -> Bool): List<A> #total = when (xs) {
     case List.nil => List.cons<A>(value, xs)
     case List.cons(head, tail) => when (before(value, head)) {
         case true => List.cons<A>(value, xs)
@@ -17,7 +17,7 @@ public fun listInsert<A: Type u>(xs: List<A>, value: A, before: A -> A -> Bool):
 
 // Keep the original nonempty list while using its head for comparison and its
 // tail for recursion. A missing optional list remains missing.
-public fun insertPresent<A: Type u>(box: Option<List<A>>, value: A, before: A -> A -> Bool): Option<List<A>> #total = when (box) {
+public fun insertPresent<A: Type u>(box: Option<List<A>>, value: A, before: (A, A) -> Bool): Option<List<A>> #total = when (box) {
     case Option.some(xs : List.cons(head, tail)) => when (before(value, head)) {
         case true => Option.some<List<A>>(List.cons<A>(value, xs))
         case _ => Option.some<List<A>>(List.cons<A>(head, listInsert(tail, value, before)))
@@ -26,7 +26,7 @@ public fun insertPresent<A: Type u>(box: Option<List<A>>, value: A, before: A ->
     case _ => Option.none<List<A>>
 }
 
-public theorem insertPresentAgreement<A: Type u>(box: Option<List<A>>, value: A, before: A -> A -> Bool):
+public theorem insertPresentAgreement<A: Type u>(box: Option<List<A>>, value: A, before: (A, A) -> Bool):
     insertPresent(box, value, before) == Option.map(box, { xs: List<A> -> listInsert(xs, value, before) }) by proof {
     when (box) {
         case Option.some(xs : List.cons(head, tail)) => {

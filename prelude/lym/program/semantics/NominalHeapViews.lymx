@@ -52,7 +52,7 @@ public theorem nominalAllocationReadyIntro<S: Type>(b: Heap.{h}<S>,number: Nat,d
 
 public theorem withNominalAllocationReady<S: Type>(b: Heap.{h}<S>,number: Nat,d: ObjectDescription.{h,h},tail: Prop,P: Prop,
     ready: NominalAllocationReady<S,b,number,d,tail>,
-    use: NominalAllocationPosition<S,b,number,d> -> RegisteredDescription<S,b,number,d> -> tail -> P): P by proof {
+    use: (NominalAllocationPosition<S,b,number,d>, RegisteredDescription<S,b,number,d>, tail) -> P): P by proof {
     @destruct(ready,Exists(position,And(declared,rest)))
     @exact(use(position,declared,rest))
 }
@@ -61,10 +61,10 @@ public theorem observedAtNominalPosition<S: Type>(b: Heap.{h}<S>,number: Nat,d: 
     actual: NominalAllocationPosition<S,b,number,d>,declared: RegisteredDescription<S,b,number,d>,
     observe: NominalAllocationPosition<S,b,number,d> -> RegisteredDescription<S,b,number,d> -> Prop,
     known: Exists<NominalAllocationPosition<S,b,number,d>,{ pos: NominalAllocationPosition<S,b,number,d> ->
-        Exists<RegisteredDescription<S,b,number,d>,observe(pos)> }>): observe(actual,declared) by proof {
+        Exists<RegisteredDescription<S,b,number,d>,observe(pos)> }>): observe(actual)(declared) by proof {
     @destruct(known,Exists(found,witness))
     @destruct(witness,Exists(published,fact))
-    @exact(transport({ pos: NominalAllocationPosition<S,b,number,d> -> observe(pos,declared) },found,actual,
+    @exact(transport({ pos: NominalAllocationPosition<S,b,number,d> -> observe(pos)(declared) },found,actual,
         positionUnique<S,ObjectValue<d>,b.world,Ref<S,ObjectValue<d>>(number)>(found,actual),fact))
 }
 

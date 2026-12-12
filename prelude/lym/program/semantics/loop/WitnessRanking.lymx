@@ -20,7 +20,7 @@ universe h,w
 // At a backedge only the proof supplies the next rank. Different ranks may be
 // valid for the same actual locals and heap. No rank is an operand of step.
 public ghost fun rankedIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
-    ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,bound: Nat,
+    ready: (Nat, X, St) -> Prop,post: (Exit<E,A>, St) -> Prop,bound: Nat,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent = when (outcome) {
     case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
     case Exit.ok(reply) => when (reply) {
@@ -31,8 +31,8 @@ public ghost fun rankedIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
 
 private theorem resumeRankedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,repeat: X -> Computation.{h}<S,E,A>,
-    ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,n: Nat,reply: LoopStep.{h+1,h+1}<X,A>,after: St>(
-    previous: (k: Nat) -> Lt<k,n> -> (x: X) -> (s: St) -> ready(k,x,s) -> CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post)):
+    ready: (Nat, X, St) -> Prop,post: Exit<E,A> -> St -> Prop,n: Nat,reply: LoopStep.{h+1,h+1}<X,A>,after: St>(
+    previous: (k: Nat, Lt<k,n>, x: X, s: St, ready(k,x,s)) -> CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post)):
     rankedIterationPost(ready,post,n,Exit.ok.{h}<E,LoopStep.{h+1,h+1}<X,A>>(reply),after) ->
     CompletionPost(S,K,spec,E,St,m,A,continueLoopIteration<S,E,X,A>(repeat,reply),after,post) by proof {
     when (reply) {
@@ -47,9 +47,9 @@ private theorem resumeRankedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 public theorem witnessedLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
     step: X -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
-    ready: Nat -> X -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    ready: (Nat, X, St) -> Prop,post: Exit<E,A> -> St -> Prop,
     enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,{ x: X -> { s: St -> Exists<Nat,{ k: Nat -> ready(k,x,s) }> } }>,
-    each: (n: Nat) -> (x: X) -> (s: St) -> ready(n,x,s) ->
+    each: (n: Nat, x: X, s: St, ready(n,x,s)) ->
         CompletionPost(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<X,A>,step(x),s,rankedIterationPost<E,St,X,A>(ready,post,n)),
     initial: X,before: St,admitted: Exists<Nat,{ k: Nat -> ready(k,initial,before) }>):
     CompletionPost(S,K,spec,E,St,m,A,repeat(initial),before,post) by proof {

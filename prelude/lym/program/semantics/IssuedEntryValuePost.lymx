@@ -12,8 +12,8 @@ private ghost fun normalPost<E: Type,R: Type h,St: Type (h + 1)>(P: R -> Prop,ex
 
 // Every prefix step uses the actual intermediate value and state of its bind.
 private theorem issuePrefixValueExits<E: Type,F: Type h,R: Type h,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>(
-    prefix: IssuePrefix<E,F>,next: F -> Computation<Unit,E,R>,P: R -> Prop,observation: F -> St -> Prop,
-    conclude: (f: F) -> (at: St) -> observation(f,at) -> ExitPost<Unit,K,spec,E,St,m,R,next(f),at,normalPost<E,R,St>(P)>):
+    prefix: IssuePrefix<E,F>,next: F -> Computation<Unit,E,R>,P: R -> Prop,observation: (F, St) -> Prop,
+    conclude: (f: F, at: St, observation(f,at)) -> ExitPost<Unit,K,spec,E,St,m,R,next(f),at,normalPost<E,R,St>(P)>):
     (before: St) -> atIssueReply<E,F,K,spec,St,m>(prefix,observation)(before) ->
     ExitPost<Unit,K,spec,E,St,m,R,resumeIssuePrefix(prefix,next),before,normalPost<E,R,St>(P)> by proof {
     @induct(prefix) {

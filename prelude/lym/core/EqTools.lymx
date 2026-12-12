@@ -91,7 +91,7 @@ public theorem dependentCongrArg<A: Sort u>(B: A -> Sort v, f: (at: A) -> B(at),
 }
 
 public theorem transportMap<A: Sort u>(B: A -> Sort v, C: A -> Sort w,
-    f: (at: A) -> B(at) -> C(at), left: A, right: A, path: left == right, value: B(left)):
+    f: (at: A, B(at)) -> C(at), left: A, right: A, path: left == right, value: B(left)):
     f(right, transport(B, left, right, path, value)) == transport(C, left, right, path, f(left, value)) by proof {
     when (path) { case Eq.refl(at) => { @intro(value) @exact(refl) } }
 }

@@ -70,7 +70,7 @@ public theorem everyReplyIsPermitted(reply: Unit,after: Heap.{0}<Unit>,
     @intro(same) @exact(unansweredWriteHasNoReply(reply,after,step))
 }
 
-public theorem forbiddenWriteHasNoStructuralCertificate(post: Exit<Nat,Unit> -> Heap.{0}<Unit> -> Prop):
+public theorem forbiddenWriteHasNoStructuralCertificate(post: (Exit<Nat,Unit>, Heap.{0}<Unit>) -> Prop):
     Not<structuralCondition<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit>(protectsSpare(),writeSpare(),post,emptyHeap())> by proof {
     @intro(condition) @destruct(condition,And(permission,responds))
     @exact(permission(eqRefl(generator().spare.id)))

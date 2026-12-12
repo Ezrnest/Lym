@@ -44,12 +44,12 @@ public theorem refineFnContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
     m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,
     impl: CallContract<S,E,St,X,B>,api: CallContract<S,E,St,X,B>>(
     checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,impl>,
-    admit: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> requiresEntry(impl,x,s),
-    effects: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> (c: Cursor<S,E,St,B(x)>) ->
+    admit: (x: X, s: St, requiresEntry(api,x,s)) -> requiresEntry(impl,x,s),
+    effects: (x: X, s: St, requiresEntry(api,x,s)) -> (c: Cursor<S,E,St,B(x)>) ->
         permits(impl,x,s,c) -> permits(api,x,s,c),
-    exits: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> (e: Exit<E,B(x)>) -> (t: St) ->
+    exits: (x: X, s: St, requiresEntry(api,x,s)) -> (e: Exit<E,B(x)>) -> (t: St) ->
         ensuresExit(impl,x,s,e,t) -> ensuresExit(api,x,s,e,t),
-    total: (x: X) -> (s: St) -> requiresEntry(api,x,s) -> requiresTermination(api,x,s) -> requiresTermination(impl,x,s)):
+    total: (x: X, s: St, requiresEntry(api,x,s), requiresTermination(api,x,s)) -> requiresTermination(impl,x,s)):
     FnSatisfies<S,K,spec,E,St,m,X,B,f,api> by proof {
     @intro(x) @intro(s) @intro(pre)
     @destruct(checked(x,s,admit(x,s,pre)),And(valid,behavior))

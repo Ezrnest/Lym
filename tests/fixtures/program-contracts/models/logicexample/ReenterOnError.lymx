@@ -21,11 +21,11 @@ public fun reenterOnError<S: Type,E: Type,T: Type h,X: Type h,A: Type h>(
 public theorem checkedReentry<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     T: Type h,X: Type h,A: Type h>(op: HeapOp<S,T>,error: E,next: X -> Program<S,E,A>,f: Fn.{0,h,h}<S,E,{ _: E -> A }>,
     before: St,reply: T,after: St,atomic: m.atomic(T,op,before,reply,after),
-    unique: atomicUnique(m),policy: RequestPolicy.{h,w}<S,St>,allowed: policy(T,op,before),post: Exit<E,A> -> St -> Prop,
+    unique: atomicUnique(m),policy: RequestPolicy.{h,w}<S,St>,allowed: policy(T,op,before),post: (Exit<E,A>, St) -> Prop,
     contract: CallContract.{h,w}<S,E,St,E,{ _: E -> A }>,checked: FnSatisfies<S,K,spec,E,St,m,E,{ _: E -> A },f,contract>,
     entry: requiresEntry(contract,error,after),
-    effects: (c: Cursor<S,E,St,A>) -> permits(contract,error,after,c) -> requestPermitted(policy,c),
-    exits: (ex: Exit<E,A>) -> (t: St) -> ensuresExit(contract,error,after,ex,t) -> post(ex,t)):
+    effects: (c: Cursor<S,E,St,A>, permits(contract,error,after,c)) -> requestPermitted(policy,c),
+    exits: (ex: Exit<E,A>, t: St, ensuresExit(contract,error,after,ex,t)) -> post(ex,t)):
     RequestWlp<S,K,spec,E,St,m,A,policy,post,reenterOnError(op,error,next,f),before> by proof {
     @exact({
         val resumes = { t: St -> structuralCondition<S,K,spec,E,St,m,A>(policy,

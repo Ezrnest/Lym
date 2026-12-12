@@ -18,7 +18,7 @@ public fun image(_: Unit): PublishedCode.{0}<Unit,Nothing> #transparent = code()
 public fun sites(_: Nat): Option<Unit> #transparent = Option.some<Unit>(Unit.unit)
 public type State = LiveState<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image)>
 public type Row = ClosureEntry<Unit,linkedSpec<Unit,Nothing,Unit>(image)>
-public ghost fun machine(allow: Row -> State -> Prop): Machine<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State> #transparent =
+public ghost fun machine(allow: (Row, State) -> Prop): Machine<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State> #transparent =
     linkedMachine<Unit,Nothing,Unit>(image,sites,allow)
 
 private theorem workerLaw(seed: Nat): NativeValueLaw<Nothing,code(),seed,wordPromise(seed)> by proof {
@@ -45,10 +45,10 @@ public ghost fun resultPost(seed: Nat,n: Nat,ex: Exit<Nothing,Word<n>>,t: State)
 public ghost fun useReader(seed: Nat,f: WordReader<seed>,n: Nat): Computation<Unit,Nothing,Word<n>> #transparent =
     Computation.bind<Unit,Nothing,Word<n>,Word<n>>(invoked(seed,f,n),{ v: Word<n> -> Computation.done<Unit,Nothing,Word<n>>(v) })
 
-public type ReaderEntry(allow: Row -> State -> Prop,seed: Nat,f: WordReader<seed>,s: State) =
+public type ReaderEntry(allow: (Row, State) -> Prop,seed: Nat,f: WordReader<seed>,s: State) =
     CallbackEntry<Nothing,Unit,linkedSpec<Unit,Nothing,Unit>(image),State,machine(allow),Nat,WordResult,invoked(seed,f),wordPromise(seed),s>
 
-public theorem openReader(allow: Row -> State -> Prop,seed: Nat,f: WordReader<seed>,n: Nat,s: State,
+public theorem openReader(allow: (Row, State) -> Prop,seed: Nat,f: WordReader<seed>,n: Nat,s: State,
     entry: ReaderEntry<allow,seed,f,s>): ExitPost<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State,machine(allow),
         Word<n>,useReader(seed,f,n),s,resultPost(seed,n)> by proof {
     @exact({
@@ -71,7 +71,7 @@ public ghost fun client(left: Nat,right: Nat,n: Nat): Computation<Unit,Nothing,W
     Computation.bind<Unit,Nothing,WordReader<left>,Word<n>>(makeReader(left),{ saved: WordReader<left> ->
         Computation.bind<Unit,Nothing,WordReader<right>,Word<n>>(makeReader(right),{ _: WordReader<right> -> useReader(left,saved,n) }) })
 
-public theorem closedClient(allow: Row -> State -> Prop,left: Nat,right: Nat,n: Nat,start: State):
+public theorem closedClient(allow: (Row, State) -> Prop,left: Nat,right: Nat,n: Nat,start: State):
     ExitPost<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,State,machine(allow),Word<n>,client(left,right,n),start,resultPost(left,n)> by proof {
     @exact({
         val spec = linkedSpec<Unit,Nothing,Unit>(image)

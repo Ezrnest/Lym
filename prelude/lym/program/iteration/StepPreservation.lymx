@@ -11,7 +11,7 @@ internal fun moveTraversalState<P: Type v, S: Sort x, before: P, after: P, invar
 ): Subtype<S, invariant(after)> #transparent = {
     val value = state.value
     Subtype<S, invariant(after)>(value,
-        transport({ at: P -> invariant(at, value) }, before, after, same, state.property))
+        transport({ at: P -> invariant(at)(value) }, before, after, same, state.property))
 }
 
 internal fun foldStep<Next: Sort x, R: Sort y, Out: Sort z>(
@@ -30,7 +30,7 @@ public fun loopStepHolds<S: Sort x, R: Sort y>(
 
 internal theorem foldStepPreserves<S: Sort x, R: Sort y>(
     action: LoopStep<S, R>, next: S -> Prop, finished: R -> Prop, advance: S -> R,
-    resume: (state: S) -> next(state) -> finished(advance(state))
+    resume: (state: S, next(state)) -> finished(advance(state))
 ): loopStepHolds<S, R>(next, finished, action) -> finished(foldStep<S, R, R>(action, advance, { result -> result })) by proof {
     when (action) {
         case LoopStep.next(state) => { @intro(valid) @exact(resume(state, valid)) }

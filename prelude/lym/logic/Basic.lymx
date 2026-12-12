@@ -64,7 +64,7 @@ public theorem existsMap<A: Sort u, B: Sort v>(
     P: A -> Prop,
     Q: B -> Prop,
     f: A -> B,
-    mapProof: (x: A) -> P(x) -> Q(f(x)),
+    mapProof: (x: A, P(x)) -> Q(f(x)),
     witness: Exists<A, P>
 ): Exists<B, Q> by proof {
     @destruct(witness, Exists(value, valueProof))

@@ -13,11 +13,11 @@ public fun natStrongRec<P: Nat -> Sort u>(
     wellFoundedRec<Nat, Lt, P>(current, natAccessibility(current), step)
 
 public theorem natStrongRecRelated<P: Nat -> Sort u, Q: Nat -> Sort v>(
-    related: (n: Nat) -> P(n) -> Q(n) -> Prop,
-    first: (n: Nat) -> ((m: Nat) -> natLe(Succ(m), n) -> P(m)) -> P(n),
-    second: (n: Nat) -> ((m: Nat) -> natLe(Succ(m), n) -> Q(m)) -> Q(n),
-    step: (n: Nat) -> (p: (m: Nat) -> natLe(Succ(m), n) -> P(m)) ->
-        (q: (m: Nat) -> natLe(Succ(m), n) -> Q(m)) ->
+    related: (n: Nat, P(n), Q(n)) -> Prop,
+    first: (n: Nat, ((m: Nat) -> natLe(Succ(m), n) -> P(m))) -> P(n),
+    second: (n: Nat, ((m: Nat) -> natLe(Succ(m), n) -> Q(m))) -> Q(n),
+    step: (n: Nat) -> (p: (m: Nat, natLe(Succ(m), n)) -> P(m)) ->
+        (q: (m: Nat, natLe(Succ(m), n)) -> Q(m)) ->
         ((m: Nat) -> (decreased: natLe(Succ(m), n)) -> related(m, p(m, decreased), q(m, decreased))) ->
         related(n, first(n, p), second(n, q)),
     n: Nat):

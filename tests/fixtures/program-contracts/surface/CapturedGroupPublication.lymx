@@ -37,7 +37,7 @@ public theorem completedCapture<S: Type,E: Type,table: List<PublishedCode.{h}<S,
     captured: Run<S,E,table,X,get,before,Exit.ok<E,X>(x),ready>,
     linked: LinkedBatch<CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),batch(x)>,
     out: Exit<E,A>,after: EntryState<S,E,table>,
-    rest: Run<S,E,table,A,resume(x,listSize(ready.table.entries)),
+    rest: Run<S,E,table,A,resume(x)(listSize(ready.table.entries)),
         publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tableSite<S,E>(table),batch(x),ready,linked),out,after>):
     Run<S,E,table,A,captureThenPublish<S,E,X,A>(get,batch,resume),before,out,after> by proof {
     @exact({

@@ -21,7 +21,7 @@ public theorem exactCompletionRun<S: Type,K: Type,code: K -> CodeSpec.{h},E: Typ
 }
 
 public theorem completionFromRun<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type z,m: Machine<S,K,code,E,St>,T: Type h>(
-    action: Computation<S,E,T>,before: St,out: Exit<E,T>,after: St,post: Exit<E,T> -> St -> Prop,
+    action: Computation<S,E,T>,before: St,out: Exit<E,T>,after: St,post: (Exit<E,T>, St) -> Prop,
     run: Runs<S,K,code,E,St,m,T,action,before,out,after>,holds: post(out,after)):
     CompletionPost(S,K,code,E,St,m,T,action,before,post) by proof {
     @exact(Exists(Completed<S,K,code,E,St,m,T,action,before>(out,after,run),holds))

@@ -38,7 +38,7 @@ public type SelectedWorkerFrom(S: Type,E: Type,table: List<PublishedCode.{h}<S,E
 public theorem selectedWorkerFromBoundHandle<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
     env: code.shape.Env,f: Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
     base: LinkedRegistry<S,E,table>>(
-    keep: (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> ->
+    keep: (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>) ->
         BoundSelection<S,E,table,code,env,f,at>):
     SelectedWorkerFrom<S,E,table,code.shape.sig(env).Arg,code.shape.sig(env).Ret,f,code.worker(env),base> by proof {
     @intro(at) @intro(growth)
@@ -216,7 +216,7 @@ public theorem linkedWorkerTrivialAtExit<S: Type,E: Type,X: Type h,table: List<P
 
 public theorem linkedWorkerConjoinAtExit<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,p: Computation<S,E,X>,pre: Heap.{h}<S> -> Prop,V: Type h,select: V -> Exit<E,X>,
-    left: V -> Heap.{h}<S> -> Prop,right: V -> Heap.{h}<S> -> Prop>(
+    left: (V, Heap.{h}<S>) -> Prop,right: (V, Heap.{h}<S>) -> Prop>(
     first: LinkedWorkerAtExit<S,E,X,table,base,p,pre,V,select,left>,
     second: LinkedWorkerAtExit<S,E,X,table,base,p,pre,V,select,right>):
     LinkedWorkerAtExit<S,E,X,table,base,p,pre,V,select,{ v: V,b: Heap.{h}<S> -> And<left(v,b),right(v,b)> }> by proof {
@@ -232,7 +232,7 @@ public theorem linkedWorkerTrivialReplyPost<S: Type,E: Type,X: Type h,table: Lis
 
 public theorem linkedWorkerConjoinReplyPost<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,p: Computation<S,E,X>,pre: Heap.{h}<S> -> Prop,
-    left: X -> Heap.{h}<S> -> Prop,right: X -> Heap.{h}<S> -> Prop>(
+    left: (X, Heap.{h}<S>) -> Prop,right: (X, Heap.{h}<S>) -> Prop>(
     first: LinkedWorkerReplyPost<S,E,X,table,base,p,pre,left>,
     second: LinkedWorkerReplyPost<S,E,X,table,base,p,pre,right>):
     LinkedWorkerReplyPost<S,E,X,table,base,p,pre,{ v: X,b: Heap.{h}<S> -> And<left(v,b),right(v,b)> }> by proof {
@@ -277,7 +277,7 @@ public theorem linkedWorkerDoneBindAccess<S: Type,E: Type,R: Type h,table: List<
 
 public theorem linkedWorkerObservedDoneBindAccess<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,X: Type>(predicate: X -> Prop,value: X,witness: predicate(value),
-    next: (observed: X) -> predicate(observed) -> Computation<S,E,R>,
+    next: (observed: X, predicate(observed)) -> Computation<S,E,R>,
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,
     tail: LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,next(value,witness),pre>):
     LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,Computation.bind<S,E,Subtype<X,predicate>,R>(
@@ -381,7 +381,7 @@ public theorem linkedVirtualSlotAccessAt<S: Type,E: Type,A: Type h,B: A -> Type 
 public theorem linkedWorkerObservedReadAccess<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
     receiver: Nat,key: ObjectFieldKey,saved: P,next: P -> Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,
-    observed: (b: Heap.{h}<S>) -> pre(b) -> nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,saved),
+    observed: (b: Heap.{h}<S>, pre(b)) -> nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,saved),
     permitted: reads(nominalFieldPlace<S>(receiver,key)),
     tail: LinkedWorkerDataAccessFrom<S,E,A,table,base,reads,writes,next(saved),pre>):
     LinkedWorkerDataAccessFrom<S,E,A,table,base,reads,writes,
@@ -442,7 +442,7 @@ public theorem linkedMeasuredWorkerAccess<S: Type,E: Type,table: List<PublishedC
     callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
     reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,
     selected: SelectedWorkerFrom<S,E,table,A,B,callee,worker,base>,
-    each: (x: A) -> LinkedSmallerWorkerAccess(S,E,table,A,B,callee,base,measure,reads,writes,pre,x) ->
+    each: (x: A, LinkedSmallerWorkerAccess(S,E,table,A,B,callee,base,measure,reads,writes,pre,x)) ->
         LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)>,initial: A):
     LinkedWorkerDataAccessFrom<S,E,B(initial),table,base,reads(initial),writes(initial),worker(initial),pre(initial)> by proof {
     @exact({
@@ -461,7 +461,7 @@ public theorem linkedMeasuredWorkerAccess<S: Type,E: Type,table: List<PublishedC
 private theorem linkedBindReturned<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,X: Type h,
     child: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: EntryState.{h}<S,E,entry.table>,end: EntryState.{h}<S,E,entry.table>,
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,ex: Exit<E,X>>(
-    normal: (v: X) -> EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,child),entryRegistration.{h}<S,E,entry.table>,before,Exit.ok<E,X>(v),end> ->
+    normal: (v: X, EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,child),entryRegistration.{h}<S,E,entry.table>,before,Exit.ok<E,X>(v),end>) ->
         EntryDataBound<S,E,R,entry,reads,writes,start(next(v),end)>):
     EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,child),entryRegistration.{h}<S,E,entry.table>,before,ex,end> ->
     EntryDataBound<S,E,R,entry,reads,writes,Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
@@ -506,9 +506,9 @@ public theorem linkedWorkerBindAccessAt<S: Type,E: Type,R: Type h,table: List<Pu
     next: X -> Computation<S,E,R>,at: EntryState.{h}<S,E,table>,
     first: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),r,w,start(p,at)>,
     readInto: (place: PlaceAddress<S>) -> r(place) -> reads(place),writeInto: (place: PlaceAddress<S>) -> w(place) -> writes(place),
-    tail: (v: X) -> (end: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),at.table,end.table> ->
-        EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,X>(v),end> ->
+    tail: (v: X, end: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),at.table,end.table>,
+        EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,X>(v),end>) ->
         EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(v)),reads,writes,start(next(v),end)>):
     EntryDataBound<S,E,R,linkEntry<S,E,R>(table,Computation.bind<S,E,X,R>(p,next)),reads,writes,
         start(Computation.bind<S,E,X,R>(p,next),at)> by proof {
@@ -554,10 +554,10 @@ public theorem linkedWorkerBindAccessFromReply<S: Type,E: Type,R: Type h,table: 
     r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,next: X -> Computation<S,E,R>>(
     first: LinkedWorkerDataAccessFrom<S,E,X,table,base,r,w,p,childPre>,
-    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),
+    ready: (b: Heap.{h}<S>, pre(b)) -> childPre(b),
     readInto: (place: PlaceAddress<S>) -> r(place) -> reads(place),writeInto: (place: PlaceAddress<S>) -> w(place) -> writes(place),
-    tail: (at: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> pre(at.heap) ->
+    tail: (at: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>, pre(at.heap)) ->
         (v: X) -> (end: EntryState.{h}<S,E,table>) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),at.table,end.table> ->
         EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,X>(v),end> ->
@@ -679,7 +679,7 @@ public theorem linkedWorkerContinueAfterCleanupIndexedAccess<S: Type,E: Type,R: 
     bodyAccess: LinkedWorkerDataAccessFrom<S,E,A,table,base,reads,writes,body,pre>,
     cleanupAccess: (pending: Exit<E,A>) ->
         LinkedWorkerDataAccessFrom<S,E,C(pending),table,base,reads,writes,cleanup(pending),{ _: Heap.{h}<S> -> True }>,
-    resumeAccess: (pending: Exit<E,A>) -> (reply: C(pending)) -> dataAccessCondition(reads,writes,resume(pending,reply))):
+    resumeAccess: (pending: Exit<E,A>, reply: C(pending)) -> dataAccessCondition(reads,writes,resume(pending)(reply))):
     LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,continueAfterCleanupIndexed(body,cleanup,resume),pre> by proof {
     @exact({
         val Saved = Exit<E,A>
@@ -696,13 +696,13 @@ public theorem linkedWorkerContinueAfterCleanupIndexedAccess<S: Type,E: Type,R: 
             capturedAccess,{ _,known -> known },keepRead,keepWrite,{ pending ->
                 linkedWorkerBindAccess<S,E,R,table,base,C(pending),cleanup(pending),reads,writes,reads,writes,noFacts,noFacts,resume(pending)>(
                     cleanupAccess(pending),{ _,known -> known },keepRead,keepWrite,
-                    { reply -> structural(R,resume(pending,reply),resumeAccess(pending,reply)) }) })
+                    { reply -> structural(R,resume(pending)(reply),resumeAccess(pending,reply)) }) })
     })
 }
 
 public theorem linkedWorkerContinueAfterCleanupWithAccess<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,A: Type h,C: Type h>(body: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,
-    resume: Exit<E,A> -> C -> Computation<S,E,R>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    resume: (Exit<E,A>, C) -> Computation<S,E,R>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     pre: Heap.{h}<S> -> Prop,
     bodyAccess: LinkedWorkerDataAccessFrom<S,E,A,table,base,reads,writes,body,pre>,
     cleanupAccess: (pending: Exit<E,A>) ->
@@ -722,8 +722,8 @@ public theorem linkedWorkerInvokeBindAccess<S: Type,E: Type,R: Type h,table: Lis
     childLaw: LinkedWorkerDataAccessFrom<S,E,B(arg),table,base,r,w,worker(arg),childPre>,
     ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),
     readInto: (place: PlaceAddress<S>) -> r(place) -> reads(place),writeInto: (place: PlaceAddress<S>) -> w(place) -> writes(place),
-    returned: (at: EntryState.{h}<S,E,table>) -> pre(at.heap) -> (v: B(arg)) -> (end: EntryState.{h}<S,E,table>) ->
-        EntryRuns<S,E,B(arg),linkEntry<S,E,B(arg)>(table,worker(arg)),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,B(arg)>(v),end> -> post(v)(end.heap),
+    returned: (at: EntryState.{h}<S,E,table>, pre(at.heap), v: B(arg), end: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,B(arg),linkEntry<S,E,B(arg)>(table,worker(arg)),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,B(arg)>(v),end>) -> post(v)(end.heap),
     tail: (v: B(arg)) -> LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,next(v),post(v)>):
     LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,Computation.bind<S,E,B(arg),R>(Computation.invoke<S,E,A,B>(f,arg),next),pre> by proof {
     @exact({

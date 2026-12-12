@@ -39,9 +39,9 @@ public theorem linkedVirtualSlotNormalIntro<S: Type,E: Type,A: Type h,B: A -> Ty
 public theorem withLinkedVirtualSlotNormal<S: Type,E: Type,A: Type h,B: A -> Type h,table: List<PublishedCode.{h}<S,E>>>(
     receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,P: Prop,
     receipt: LinkedVirtualSlotNormalAt<S,E,A,B,table,receiver,key,at>,
-    use: (handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) ->
+    use: (handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
         VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
-            at.heap,receiver,key,handle> -> LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,at,handle> -> P): P by proof {
+            at.heap,receiver,key,handle>, LinkedVirtualHandleNormalAt<S,E,A,B,table,receiver,at,handle>) -> P): P by proof {
     @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,normal))
     @exact(use(handle,declared,normal))
 }

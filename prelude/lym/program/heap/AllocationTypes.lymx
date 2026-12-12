@@ -7,7 +7,7 @@ universe u,v
 
 public inductive class StoreLens<Whole: Type u, Part: Type v>(
     read: Whole -> Part,
-    write: Whole -> Part -> Whole,
+    write: (Whole, Part) -> Whole,
     readWritten: (whole: Whole) -> (part: Part) -> read(write(whole, part)) == part
 ): Type max(u, v)
 

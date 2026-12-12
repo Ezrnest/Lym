@@ -28,10 +28,10 @@ public theorem emptyStackVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 }
 
 private theorem continueBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,
-    policy: RequestPolicy.{h,w}<S,St>,middle: Exit<E,X> -> St -> Prop,post: Exit<E,A> -> St -> Prop>(
+    policy: RequestPolicy.{h,w}<S,St>,middle: (Exit<E,X>, St) -> Prop,post: (Exit<E,A>, St) -> Prop>(
     next: X -> Program<S,E,A>,unique: atomicUnique(m),
-    returns: (x: X) -> (t: St) -> middle(Exit.ok<E,X>(x),t) -> RequestWlp<S,K,spec,E,St,m,A,policy,post,next(x),t>,
-    throws: (e: E) -> (t: St) -> middle(Exit.failed<E,X>(e),t) -> post(Exit.failed<E,A>(e),t),ex: Exit<E,X>,s: St):
+    returns: (x: X, t: St, middle(Exit.ok<E,X>(x),t)) -> RequestWlp<S,K,spec,E,St,m,A,policy,post,next(x),t>,
+    throws: (e: E, t: St, middle(Exit.failed<E,X>(e),t)) -> post(Exit.failed<E,A>(e),t),ex: Exit<E,X>,s: St):
     middle(ex,s) -> CursorWlp<S,K,spec,E,St,m,A,{ c: Cursor<S,E,St,A> -> requestPermitted(policy,c) },post,
         Cursor.yielded<S,E,St,A,X>(ex,Stack.bind<S,E,A,X,A>(next,Stack.empty<S,E,A>),s)> by proof {
     when (ex) {
@@ -60,7 +60,7 @@ private theorem continueBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St:
 }
 
 public theorem bindWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,
-    policy: RequestPolicy.{h,w}<S,St>,middle: Exit<E,X> -> St -> Prop,post: Exit<E,A> -> St -> Prop>(
+    policy: RequestPolicy.{h,w}<S,St>,middle: (Exit<E,X>, St) -> Prop,post: (Exit<E,A>, St) -> Prop>(
     first: Program<S,E,X>,next: X -> Program<S,E,A>,s: St,unique: atomicUnique(m),
     left: RequestWlp<S,K,spec,E,St,m,X,policy,middle,first,s>,
     returns: (x: X) -> (t: St) -> middle(Exit.ok<E,X>(x),t) -> RequestWlp<S,K,spec,E,St,m,A,policy,post,next(x),t>,
@@ -79,10 +79,10 @@ public theorem bindWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type 
 }
 
 private theorem continueHandler<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
-    policy: RequestPolicy.{h,w}<S,St>,middle: Exit<E,A> -> St -> Prop,post: Exit<E,A> -> St -> Prop>(
+    policy: RequestPolicy.{h,w}<S,St>,middle: (Exit<E,A>, St) -> Prop,post: (Exit<E,A>, St) -> Prop>(
     handler: E -> Program<S,E,A>,unique: atomicUnique(m),
-    returns: (v: A) -> (t: St) -> middle(Exit.ok<E,A>(v),t) -> post(Exit.ok<E,A>(v),t),
-    throws: (e: E) -> (t: St) -> middle(Exit.failed<E,A>(e),t) -> RequestWlp<S,K,spec,E,St,m,A,policy,post,handler(e),t>,
+    returns: (v: A, t: St, middle(Exit.ok<E,A>(v),t)) -> post(Exit.ok<E,A>(v),t),
+    throws: (e: E, t: St, middle(Exit.failed<E,A>(e),t)) -> RequestWlp<S,K,spec,E,St,m,A,policy,post,handler(e),t>,
     ex: Exit<E,A>,s: St):
     middle(ex,s) -> CursorWlp<S,K,spec,E,St,m,A,{ c: Cursor<S,E,St,A> -> requestPermitted(policy,c) },post,
         Cursor.yielded<S,E,St,A,A>(ex,Stack.handle<S,E,A,A>(handler,Stack.empty<S,E,A>),s)> by proof {
@@ -107,7 +107,7 @@ private theorem continueHandler<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
 }
 
 public theorem handleWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
-    policy: RequestPolicy.{h,w}<S,St>,middle: Exit<E,A> -> St -> Prop,post: Exit<E,A> -> St -> Prop>(
+    policy: RequestPolicy.{h,w}<S,St>,middle: (Exit<E,A>, St) -> Prop,post: (Exit<E,A>, St) -> Prop>(
     body: Program<S,E,A>,handler: E -> Program<S,E,A>,s: St,unique: atomicUnique(m),
     checked: RequestWlp<S,K,spec,E,St,m,A,policy,middle,body,s>,
     returns: (v: A) -> (t: St) -> middle(Exit.ok<E,A>(v),t) -> post(Exit.ok<E,A>(v),t),
@@ -126,7 +126,7 @@ public theorem handleWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Typ
 }
 
 public theorem doneWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
-    policy: RequestPolicy.{h,w}<S,St>,post: Exit<E,A> -> St -> Prop>(v: A,s: St,unique: atomicUnique(m),holds: post(Exit.ok<E,A>(v),s)):
+    policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,A>, St) -> Prop>(v: A,s: St,unique: atomicUnique(m),holds: post(Exit.ok<E,A>(v),s)):
     RequestWlp<S,K,spec,E,St,m,A,policy,post,Program.done<S,E,A>(v),s> by proof {
     @exact({
         val permits = { c: Cursor<S,E,St,A> -> requestPermitted(policy,c) }
@@ -139,7 +139,7 @@ public theorem doneWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type 
 }
 
 public theorem raiseWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
-    policy: RequestPolicy.{h,w}<S,St>,post: Exit<E,A> -> St -> Prop>(v: E,s: St,unique: atomicUnique(m),holds: post(Exit.failed<E,A>(v),s)):
+    policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,A>, St) -> Prop>(v: E,s: St,unique: atomicUnique(m),holds: post(Exit.failed<E,A>(v),s)):
     RequestWlp<S,K,spec,E,St,m,A,policy,post,Program.raise<S,E,A>(v),s> by proof {
     @exact({
         val permits = { c: Cursor<S,E,St,A> -> requestPermitted(policy,c) }

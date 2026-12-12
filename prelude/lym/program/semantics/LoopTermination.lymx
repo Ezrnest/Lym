@@ -13,7 +13,7 @@ import lym.program.linking.*
 universe h,w
 
 public ghost fun measuredIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
-    measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,current: X,
+    measure: X -> Nat,invariant: (X, St) -> Prop,post: (Exit<E,A>, St) -> Prop,current: X,
     result: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent = when (result) {
     case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
     case Exit.ok(reply) => when (reply) {
@@ -45,10 +45,10 @@ public theorem postCompletionTerminates<S: Type,K: Type,spec: K -> CodeSpec.{h},
 }
 
 private theorem completeIterationReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,measure: X -> Nat,invariant: X -> St -> Prop,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,measure: X -> Nat,invariant: (X, St) -> Prop,
     post: Exit<E,A> -> St -> Prop,current: X,step: Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
     before: St,middle: St,reply: LoopStep.{h + 1,h + 1}<X,A>>(
-    next: (x: X) -> (s: St) -> Lt<measure(x),measure(current)> -> invariant(x,s) ->
+    next: (x: X, s: St, Lt<measure(x),measure(current)>, invariant(x,s)) ->
         CompletionPost(S,K,spec,E,St,m,A,repeat(x),s,post)):
     Returns<S,K,spec,E,St,m,LoopStep.{h + 1,h + 1}<X,A>,step,before,reply,middle> ->
     measuredIterationPost(measure,invariant,post,current,Exit.ok.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>(reply),middle) ->
@@ -79,7 +79,7 @@ private theorem completeIterationReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E
 }
 
 private theorem completeLoopIteration<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,measure: X -> Nat,invariant: X -> St -> Prop,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,measure: X -> Nat,invariant: (X, St) -> Prop,
     post: Exit<E,A> -> St -> Prop,current: X,step: Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
     before: St,middle: St,outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>>(
     next: (x: X) -> (s: St) -> Lt<measure(x),measure(current)> -> invariant(x,s) ->
@@ -103,7 +103,7 @@ private theorem completeLoopIteration<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 
 public type MeasuredIterationPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
-    measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop) =
+    measure: X -> Nat,invariant: (X, St) -> Prop,post: Exit<E,A> -> St -> Prop) =
     (x: X) -> (s: St) -> invariant(x,s) ->
         CompletionPost(S,K,spec,E,St,m,LoopStep.{h + 1,h + 1}<X,A>,step(x),s,measuredIterationPost(measure,invariant,post,x))
 
@@ -122,8 +122,8 @@ public theorem measuredEntryIteration<S: Type,E: Type,table: List<PublishedCode.
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
     step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,measure: X -> Nat,
     post: Exit<E,A> -> EntryState<S,E,table> -> Prop,
-    each: (x: X) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> positions(heap) ->
+    each: (x: X, reg: LinkedRegistry<S,E,table>, heap: Heap.{h}<S>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg>, positions(heap)) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine(table),
             LoopStep.{h + 1,h + 1}<X,A>,step(x),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap),
             measuredIterationPost(measure,measuredEntryReady<S,E,X>(table,issued,positions),post,x))):
@@ -142,7 +142,7 @@ public theorem measuredEntryIteration<S: Type,E: Type,table: List<PublishedCode.
 
 public type LoopEntryRule(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
-    invariant: X -> St -> Prop) =
+    invariant: (X, St) -> Prop) =
     (x: X) -> (s: St) -> invariant(x,s) -> (outcome: Exit<E,A>) -> (after: St) ->
         Runs<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step(x),repeat),s,outcome,after> ->
         Runs<S,K,spec,E,St,m,A,repeat(x),s,outcome,after>
@@ -152,7 +152,7 @@ public type LoopEntryRule(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Ty
 public theorem measuredLoopCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
     step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
-    measure: X -> Nat,invariant: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    measure: X -> Nat,invariant: (X, St) -> Prop,post: Exit<E,A> -> St -> Prop,
     enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,invariant>,
     each: MeasuredIterationPost<S,K,spec,E,St,m,X,A,step,measure,invariant,post>,
     initial: X,before: St,valid: invariant(initial,before)):
@@ -183,7 +183,7 @@ public theorem measuredLoopCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h
 public theorem measuredLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
     step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
-    measure: X -> Nat,invariant: X -> St -> Prop,
+    measure: X -> Nat,invariant: (X, St) -> Prop,
     enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,invariant>,
     each: MeasuredIteration<S,K,spec,E,St,m,X,A,step,measure,invariant>,
     initial: X,before: St,valid: invariant(initial,before)):
@@ -196,8 +196,8 @@ public theorem measuredLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 public theorem measuredRegisteredLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(
     self: Fn<S,X,{ _: X -> A }>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
-    measure: X -> Nat,invariant: X -> St -> Prop,
-    selected: (x: X) -> (s: St) -> invariant(x,s) ->
+    measure: X -> Nat,invariant: (X, St) -> Prop,
+    selected: (x: X, s: St, invariant(x,s)) ->
         Exists<ValidFn<S,K,spec,m.registry(s),X,{ _: X -> A },self>,{ valid: ValidFn<S,K,spec,m.registry(s),X,{ _: X -> A },self> ->
             resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },X,{ _: X -> A }>(m.registry(s),self,m.bodies,valid,x) ==
                 resumeLoopIteration.{h}<S,E,X,A>(step(x),{ state: X -> Computation.invoke<S,E,X,{ _: X -> A }>(self,state) }) }>,

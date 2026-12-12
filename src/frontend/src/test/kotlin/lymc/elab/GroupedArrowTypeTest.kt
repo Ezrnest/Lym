@@ -29,8 +29,8 @@ class GroupedArrowTypeTest {
             "(A, B) -> C -> D" to listOf(2, 1),
             "fun(A)(B): C #total" to listOf(1, 1),
             "(A -> B, F<C, D>) -> E" to listOf(2),
-            "A -> B -> C" to emptyList(),
-            "(x: A) -> (y: B) -> C" to emptyList(),
+            "A -> B -> C" to listOf(1, 1),
+            "(x: A) -> (y: B) -> C" to listOf(1, 1),
         )) {
             val parsed = assertIs<TypeAst.Pi>(type(text))
             assertEquals(expected, parsed.parameterGroupSizes, text)
@@ -64,17 +64,39 @@ class GroupedArrowTypeTest {
                 public inductive class Tag: Type { case mark: Tag }
                 public fun valid(f: $annotation, x: Tag): Tag = f(x, x)
                 public fun invalid(f: $annotation, x: Tag): Tag = f(x)(x)
-                public fun legacy(f: Tag -> Tag -> Tag, x: Tag): Tag = f(x, x)
             """.trimIndent()))
             val kernel = LymKernel.create()
             val elaborator = SourceElaborator(program)
             fun elaborate(index: Int) = elaborator.elaborate(program.declarations[index], kernel, { null }, { null })
             kernel.checkInductive(assertIs<DeclarationCandidate.Inductive>(elaborate(0)).inductive)
-            for (index in listOf(1, 3)) {
-                kernel.checkDeclaration(assertIs<DeclarationCandidate.Program>(elaborate(index)).definition)
-            }
+            kernel.checkDeclaration(assertIs<DeclarationCandidate.Program>(elaborate(1)).definition)
             val error = assertFailsWith<LogicDiagnostic> { elaborate(2) }
             assertContains(error.message.orEmpty(), "needs 2 arguments")
+        }
+    }
+
+    @Test fun consecutiveArrowsRequireSuccessiveCallsIncludingThroughLocalAliases() {
+        for (annotation in listOf("Tag -> Tag -> Tag", "(a: Tag) -> (b: Tag) -> Tag", "fun(Tag)(Tag): Tag #total")) {
+            val program = parseLogic(SourceFile("Curried.lymx", """
+                public inductive class Tag: Type { case mark: Tag }
+                public fun valid(f: $annotation, x: Tag): Tag = f(x)(x)
+                public fun saved(f: $annotation, x: Tag): Tag { val g = f(x); return g(x) }
+                public fun merged(f: $annotation, x: Tag): Tag = f(x, x)
+                public fun alias(f: $annotation, x: Tag): Tag { val g = f; return g(x, x) }
+                public ghost fun proof(f: $annotation, x: Tag): Tag = f(x, x)
+                public type Index(F: Tag -> Tag -> Type, x: Tag) = F(x, x)
+                public type Applied(F: Tag -> Tag -> Type, x: Tag) = F(x)(x)
+            """.trimIndent()))
+            val kernel = LymKernel.create()
+            val elaborator = SourceElaborator(program)
+            fun elaborate(index: Int) = elaborator.elaborate(program.declarations[index], kernel, { null }, { null })
+            kernel.checkInductive(assertIs<DeclarationCandidate.Inductive>(elaborate(0)).inductive)
+            for (index in 1..2) kernel.checkDeclaration(assertIs<DeclarationCandidate.Program>(elaborate(index)).definition)
+            for (index in 3..6) {
+                val error = assertFailsWith<LogicDiagnostic> { elaborate(index) }
+                assertContains(error.message.orEmpty(), "needs 1 arguments")
+            }
+            kernel.checkDeclaration(assertIs<DeclarationCandidate.Definition>(elaborate(7)).declaration)
         }
     }
 

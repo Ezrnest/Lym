@@ -6,7 +6,7 @@ import lym.program.identity.Fn
 
 universe p
 
-public fun sampleWorker<T: Type p>(env: Capture<LowRef,Nat>, n: Nat, finish: Sample<Nat,env.count,n> -> T, read: LowRef<Nat> -> (Nat -> T) -> T): T #transparent =
+public fun sampleWorker<T: Type p>(env: Capture<LowRef,Nat>, n: Nat, finish: Sample<Nat,env.count,n> -> T, read: (LowRef<Nat>, Nat -> T) -> T): T #transparent =
     read(env.cell,{ current: Nat -> finish(Sample<Nat,env.count,n>(env.saved,repeatValue<Nat>(n,current))) })
 
 public fun sampleWorkerSite(): Nat #transparent = 0

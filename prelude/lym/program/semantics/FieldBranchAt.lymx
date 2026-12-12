@@ -27,7 +27,7 @@ public theorem equalFieldBranchAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w
 
 public theorem observeFieldBranchAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
     T: Type h,o: Nat,key: ObjectFieldKey,next: T -> Computation<Unit,E,A>,model: Computation<Unit,E,A>>(
-    position: (at: FieldRecursionContext<P,Q,r,w,k>) -> at.writer.actual == descriptor -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
+    position: (at: FieldRecursionContext<P,Q,r,w,k>, at.writer.actual == descriptor) -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
     rest: (v: T) -> FieldBranchAt<E,A,P,Q,r,w,k,descriptor,next(v),model>):
     FieldBranchAt<E,A,P,Q,r,w,k,descriptor,Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),next),model> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(table) @intro(at) @intro(layout)
@@ -46,7 +46,7 @@ public theorem observeFieldBranchAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat
 
 public theorem matchingFieldReadAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
     T: Type h,o: Nat,key: ObjectFieldKey,actual: T -> Computation<Unit,E,A>,model: T -> Computation<Unit,E,A>>(
-    position: (at: FieldRecursionContext<P,Q,r,w,k>) -> at.writer.actual == descriptor -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
+    position: (at: FieldRecursionContext<P,Q,r,w,k>, at.writer.actual == descriptor) -> NominalFieldAt<Unit,at.heap,o,nominalFieldView<T>(key),key>,
     rest: (v: T) -> FieldBranchAt<E,A,P,Q,r,w,k,descriptor,actual(v),model(v)>):
     FieldBranchAt<E,A,P,Q,r,w,k,descriptor,Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),actual),
         Computation.perform<Unit,E,T,A>(HeapOp.readField<Unit,T>(o,key),model)> by proof {

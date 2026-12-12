@@ -7,7 +7,7 @@ import lym.logic.Not
 // A finite witness lists the actual identity of each cell and its payload.
 // The heap interpretation of Links supplies both links as well as the payload.
 public inductive class Row<K: Type>(id: K, data: Nat)
-public type Links(K: Type) = K -> K -> K -> Nat -> Prop
+public type Links(K: Type) = (K, K, K, Nat) -> Prop
 
 public ghost fun first<K: Type>(default: K, rows: List<Row<K>>): K #transparent = when (rows) {
     case List.nil => default
@@ -37,7 +37,7 @@ public type Ring(K: Type, at: Links(K), x: Row<K>, y: Row<K>, rest: List<Row<K>>
         And<at(x.id,last(y.id,rest),y.id,x.data),And<at(y.id,x.id,first(x.id,rest),y.data),path(at,y.id,x.id,rest)>>>
 
 private theorem keepPath<K: Type>(before: Links(K),after: Links(K),x: K,y: K,
-    frame: (id: K) -> (p: K) -> (n: K) -> (d: Nat) -> Not<x == id> -> Not<y == id> -> before(id,p,n,d) -> after(id,p,n,d),
+    frame: (id: K, p: K, n: K, d: Nat, Not<x == id>, Not<y == id>, before(id,p,n,d)) -> after(id,p,n,d),
     end: K,rest: List<Row<K>>):
     (prev: K) -> absent(x,rest) -> absent(y,rest) -> path(before,prev,end,rest) -> path(after,prev,end,rest) by proof {
     @induct(rest) {
@@ -51,7 +51,7 @@ private theorem keepPath<K: Type>(before: Links(K),after: Links(K),x: K,y: K,
 }
 
 private theorem absentFromPath<K: Type>(at: Links(K),id: K,end: K,rows: List<Row<K>>,
-    away: (i: K) -> (p: K) -> (n: K) -> (d: Nat) -> at(i,p,n,d) -> Not<id == i>):
+    away: (i: K, p: K, n: K, d: Nat, at(i,p,n,d)) -> Not<id == i>):
     (prev: K) -> path(at,prev,end,rows) -> absent(id,rows) by proof {
     @induct(rows) {
         case List.nil => { @intro(p) @intro(ok) @exact(True.intro) }
@@ -64,7 +64,7 @@ private theorem absentFromPath<K: Type>(at: Links(K),id: K,end: K,rows: List<Row
 
 public theorem absentFromRing<K: Type>(at: Links(K),id: K,x: Row<K>,y: Row<K>,rest: List<Row<K>>,
     ring: Ring(K,at,x,y,rest),
-    away: (i: K) -> (p: K) -> (n: K) -> (d: Nat) -> at(i,p,n,d) -> Not<id == i>):
+    away: (i: K, p: K, n: K, d: Nat, at(i,p,n,d)) -> Not<id == i>):
     absent(id,List.cons<Row<K>>(x,List.cons<Row<K>>(y,rest))) by proof {
     @destruct(ring,And(_,links)) @destruct(links,And(xRow,rows)) @destruct(rows,And(yRow,tail))
     @exact(And(away(x.id,last(y.id,rest),y.id,x.data,xRow),
@@ -73,11 +73,11 @@ public theorem absentFromRing<K: Type>(at: Links(K),id: K,x: Row<K>,y: Row<K>,re
 
 public theorem insertAt<K: Type>(before: Links(K), after: Links(K), x: Row<K>, y: Row<K>, rest: List<Row<K>>, z: Row<K>,
     old: Ring(K,before,x,y,rest), fresh: absent(z.id,List.cons<Row<K>>(x,List.cons<Row<K>>(y,rest))),
-    forward: (p: K) -> before(x.id,p,y.id,x.data) -> after(x.id,p,z.id,x.data),
+    forward: (p: K, before(x.id,p,y.id,x.data)) -> after(x.id,p,z.id,x.data),
     inserted: after(z.id,x.id,y.id,z.data),
-    backward: (n: K) -> before(y.id,x.id,n,y.data) -> after(y.id,z.id,n,y.data),
-    frame: (id: K) -> (p: K) -> (n: K) -> (d: Nat) -> Not<x.id == id> -> Not<y.id == id> ->
-        before(id,p,n,d) -> after(id,p,n,d)):
+    backward: (n: K, before(y.id,x.id,n,y.data)) -> after(y.id,z.id,n,y.data),
+    frame: (id: K, p: K, n: K, d: Nat, Not<x.id == id>, Not<y.id == id>,
+        before(id,p,n,d)) -> after(id,p,n,d)):
     Ring(K,after,x,z,List.cons<Row<K>>(y,rest)) by proof {
     @destruct(old,And(ids,links)) @destruct(ids,And(xApart,restIds))
     @destruct(xApart,And(xy,xRest)) @destruct(restIds,And(yRest,distinctRest))

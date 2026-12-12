@@ -898,18 +898,11 @@ fun TypeAst.render(): String = when (this) {
     is TypeAst.Error -> "<error>"
 }
 
-// Single-argument arrows alone carry no grouping constraints, so keep the explicit
-// callable spelling when every group is a singleton.
-private val TypeAst.Pi.needsCallableSpelling: Boolean
-    get() = parameterGroupSizes.isNotEmpty() && parameterGroupSizes.all { it == 1 }
-
 private fun TypeAst.Pi.renderGroupedFunction(): String = buildString {
-    val callable = needsCallableSpelling
-    if (callable) append("fun")
     var tail: TypeAst = this@renderGroupedFunction
     for (width in parameterGroupSizes) {
         val first = tail as TypeAst.Pi
-        val parenthesize = callable || width > 1 || first.paramName != null || first.isGhost
+        val parenthesize = width > 1 || first.paramName != null || first.isGhost
         if (parenthesize) append('(')
         repeat(width) { i ->
             val binder = tail as TypeAst.Pi
@@ -920,17 +913,13 @@ private fun TypeAst.Pi.renderGroupedFunction(): String = buildString {
             tail = binder.codomain
         }
         if (parenthesize) append(')')
-        if (!callable) append(" -> ")
+        append(" -> ")
     }
-    if (callable) append(": ")
-    if (callable && tail.endsWithCallable()) append('(').append(tail.render()).append(')')
-    else append(tail.render())
-    if (callable) append(" #total")
+    append(tail.render())
 }
 
 private tailrec fun TypeAst.endsWithCallable(): Boolean = when (this) {
     is TypeAst.Callable -> true
-    is TypeAst.Pi if needsCallableSpelling -> true
     is TypeAst.Pi -> codomain.endsWithCallable()
     else -> false
 }

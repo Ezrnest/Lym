@@ -14,8 +14,8 @@ universe h
 // use selects this body with this self capture, including after registry growth.
 public inductive class InstalledWorker<S: Type,E: Type,A: Type h,B: A -> Type h,
     table: List<PublishedCode.{h}<S,E>>,self: Fn<S,A,B>,
-    worker: Fn<S,A,B> -> (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
-    valid: (s: EntryState<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,s.table> ->
+    worker: (Fn<S,A,B>, x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
+    valid: (s: EntryState<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,s.table>) ->
         ValidFn<S,CodeKey<S,E,table>,tableShape<S,E>(table),s.table,A,B,self>,
     selected: (x: A) -> (s: EntryState<S,E,table>) ->
         (growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,s.table>) ->
@@ -24,16 +24,16 @@ public inductive class InstalledWorker<S: Type,E: Type,A: Type h,B: A -> Type h,
 
 public ghost fun observedLoopReady<S: Type,E: Type,X: Type h>(table: List<PublishedCode.{h}<S,E>>,
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
-    observe: (x: X) -> (heap: Heap.{h}<S>) -> (held: positions(heap)) -> Prop): X -> EntryState<S,E,table> -> Prop #transparent =
+    observe: (x: X, heap: Heap.{h}<S>) -> (held: positions(heap)) -> Prop): X -> EntryState<S,E,table> -> Prop #transparent =
     { x,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
         Exists<positions(state.heap),observe(x,state.heap)>> }
 
 // A caller can use the typed positions and the field observations at any loop head.
 public theorem observedLoopCases<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
-    observe: (x: X) -> (heap: Heap.{h}<S>) -> positions(heap) -> Prop,claim: X -> EntryState<S,E,table> -> Prop,
-    each: (x: X) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> (held: positions(heap)) -> observe(x,heap,held) ->
+    observe: (x: X, heap: Heap.{h}<S>, positions(heap)) -> Prop,claim: (X, EntryState<S,E,table>) -> Prop,
+    each: (x: X, reg: LinkedRegistry<S,E,table>, heap: Heap.{h}<S>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg>, held: positions(heap), observe(x,heap,held)) ->
         claim(x,LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap))):
     (x: X) -> (state: EntryState<S,E,table>) -> observedLoopReady<S,E,X>(table,issued,positions,observe)(x,state) -> claim(x,state) by proof {
     @intro(x) @intro(state)
@@ -50,11 +50,11 @@ public theorem observedLoopCases<S: Type,E: Type,table: List<PublishedCode.{h}<S
 // The checked iteration receives its typed positions together in the actual heap.
 public theorem observedLoopIteration<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,A: Type h>(
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
-    observe: (x: X) -> (heap: Heap.{h}<S>) -> positions(heap) -> Prop,
+    observe: (x: X, heap: Heap.{h}<S>, positions(heap)) -> Prop,
     step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,measure: X -> Nat,
     post: Exit<E,A> -> EntryState<S,E,table> -> Prop,
-    each: (x: X) -> (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> (held: positions(heap)) -> observe(x,heap,held) ->
+    each: (x: X, reg: LinkedRegistry<S,E,table>, heap: Heap.{h}<S>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg>, held: positions(heap), observe(x,heap,held)) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine(table),
             LoopStep.{h + 1,h + 1}<X,A>,step(x),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap),
             measuredIterationPost(measure,observedLoopReady<S,E,X>(table,issued,positions,observe),post,x))):

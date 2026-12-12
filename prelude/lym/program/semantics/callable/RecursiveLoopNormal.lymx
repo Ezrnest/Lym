@@ -18,11 +18,11 @@ private type LinkedEdge(S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<
     Step.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,from,to>
 
 public ghost fun normalLoopExitPost<E: Type,St: Type w,R: Type h>(
-    accepted: R -> St -> Prop,outcome: Exit.{h}<E,R>,after: St): Prop #transparent =
+    accepted: (R, St) -> Prop,outcome: Exit.{h}<E,R>,after: St): Prop #transparent =
     valueExit.{h}<E,R>({ value: R -> accepted(value,after) },{ _: E -> False },outcome)
 
 private type ObservedRound(S: Type,E: Type,X: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
-    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,ready: X -> EntryState.{h}<S,E,table> -> Prop,
+    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop) =
     (x: X) -> (before: EntryState.{h}<S,E,table>) -> ready(x,before) ->
     ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
@@ -93,7 +93,7 @@ private fun roundStack<S: Type,E: Type,X: Type h,R: Type h>(repeat: X -> Computa
 private inductive class RecursiveNormalPrefix<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,
     step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,
-    ready: X -> EntryState.{h}<S,E,table> -> Prop,accepted: R -> EntryState.{h}<S,E,table> -> Prop,
+    ready: (X, EntryState.{h}<S,E,table>) -> Prop,accepted: (R, EntryState.{h}<S,E,table>) -> Prop,
     at: LinkedCursor(S,E,R,table)>: Prop {
     case before(from: LinkedCursor(S,E,R,table),to: LinkedCursor(S,E,R,table),edge: LinkedEdge(S,E,R,table,from,to),
         tail: RecursiveNormalPrefix<S,E,X,R,table,step,again,ready,accepted,to>):
@@ -109,10 +109,10 @@ private inductive class RecursiveNormalPrefix<S: Type,E: Type,X: Type h,R: Type 
 
 private theorem beginRecursiveRound<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
-    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: X -> EntryState.{h}<S,E,table> -> Prop,
+    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop>(
     call: X -> Computation.{h}<S,E,R>,enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
-    growth: (x: X) -> (at: EntryState.{h}<S,E,table>) -> ready(x,at) ->
+    growth: (x: X, at: EntryState.{h}<S,E,table>, ready(x,at)) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
     input: X,initial: EntryState<S,E,table>,held: ready(input,initial)):
     RecursiveNormalPrefix<S,E,X,R,table,step,again,ready,accepted,
@@ -140,10 +140,10 @@ private theorem beginRecursiveRound<S: Type,E: Type,X: Type h,R: Type h,
 
 private theorem finishRecursiveRound<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
-    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: X -> EntryState.{h}<S,E,table> -> Prop,
+    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop>(
     call: X -> Computation.{h}<S,E,R>,enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
-    stable: (x: X) -> (y: X) -> again(x,y) == call(y),
+    stable: (x: X, y: X) -> again(x)(y) == call(y),
     growth: (x: X) -> (at: EntryState.{h}<S,E,table>) -> ready(x,at) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
     input: X,after: EntryState<S,E,table>,reply: RoundResult(X,R),
@@ -200,10 +200,10 @@ private theorem finishRecursiveRound<S: Type,E: Type,X: Type h,R: Type h,
 
 private theorem advanceOpenRound<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
-    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: X -> EntryState.{h}<S,E,table> -> Prop,
+    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop>(
     call: X -> Computation.{h}<S,E,R>,enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
-    stable: (x: X) -> (y: X) -> again(x,y) == call(y),
+    stable: (x: X) -> (y: X) -> again(x)(y) == call(y),
     growth: (x: X) -> (at: EntryState.{h}<S,E,table>) -> ready(x,at) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
     each: ObservedRound<S,E,X,R,table,step,ready,accepted>,
@@ -252,10 +252,10 @@ private theorem advanceOpenRound<S: Type,E: Type,X: Type h,R: Type h,
 
 private theorem preserveRecursiveNormalPrefix<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
-    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: X -> EntryState.{h}<S,E,table> -> Prop,
+    step: X -> Computation.{h}<S,E,RoundResult(X,R)>,again: X -> X -> Computation.{h}<S,E,R>,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop>(
     call: X -> Computation.{h}<S,E,R>,enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
-    stable: (x: X) -> (y: X) -> again(x,y) == call(y),
+    stable: (x: X) -> (y: X) -> again(x)(y) == call(y),
     growth: (x: X) -> (at: EntryState.{h}<S,E,table>) -> ready(x,at) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
     each: ObservedRound<S,E,X,R,table,step,ready,accepted>,
@@ -328,10 +328,10 @@ private theorem recursivePrefixPost<S: Type,E: Type,X: Type h,R: Type h,
 public theorem linkedWorkerLoopNormalObservingAt<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     call: X -> Computation.{h}<S,E,R>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,R>>,
-    again: X -> X -> Computation.{h}<S,E,R>,
+    again: (X, X) -> Computation.{h}<S,E,R>,
     enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
     stable: (x: X) -> (y: X) -> again(x,y) == call(y),
-    ready: X -> EntryState.{h}<S,E,table> -> Prop,
+    ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     growth: (x: X) -> (at: EntryState.{h}<S,E,table>) -> ready(x,at) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop,
@@ -389,11 +389,11 @@ private theorem observeNormalRound<S: Type,E: Type,X: Type h,R: Type h,
 public theorem linkedWorkerLoopNormalFromEntryWith<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     call: X -> Computation.{h}<S,E,R>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,R>>,
-    again: X -> X -> Computation.{h}<S,E,R>,
+    again: (X, X) -> Computation.{h}<S,E,R>,
     enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
     stable: (x: X) -> (y: X) -> again(x,y) == call(y),
     ready: EntryState.{h}<S,E,table> -> Prop,
-    growth: (at: EntryState.{h}<S,E,table>) -> ready(at) ->
+    growth: (at: EntryState.{h}<S,E,table>, ready(at)) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
     each: (x: X) -> (before: EntryState.{h}<S,E,table>) -> ready(before) ->
         NormalRunAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
@@ -416,7 +416,7 @@ public theorem linkedWorkerLoopNormalFromEntryWith<S: Type,E: Type,X: Type h,R: 
 public theorem linkedWorkerLoopNormalFromEntry<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     call: X -> Computation.{h}<S,E,R>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,R>>,
-    again: X -> X -> Computation.{h}<S,E,R>,
+    again: (X, X) -> Computation.{h}<S,E,R>,
     enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
     stable: (x: X) -> (y: X) -> again(x,y) == call(y),
     each: (x: X) -> LinkedWorkerNormalExits<S,E,LoopStep.{h + 1,h + 1}<X,R>,table,base,step(x)>,initial: X):

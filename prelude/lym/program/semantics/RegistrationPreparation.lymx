@@ -21,7 +21,7 @@ public ghost fun afterRegistration<S: Type,K: Type,spec: K -> CodeSpec.{h}>(
 // Each constructor records one observable registration request, its actual
 // reply and successor state. A whole batch consumes one machine step.
 public inductive class RegistrationPreparation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
-    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h,
+    sites: Nat -> Option<K>,allowed: (ClosureEntry<K,spec>, LiveState.{h}<S,K,spec>) -> Prop,A: Type h,
     prepare: Computation.{h}<S,E,A>,before: LiveState.{h}<S,K,spec>,steps: Nat,
     body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>>: Prop {
     case complete(body: Computation.{h}<S,E,A>,state: LiveState.{h}<S,K,spec>):
@@ -59,7 +59,7 @@ public theorem certifyRegistrationPreparation<S: Type,E: Type,A: Type h,entry: L
 
 internal theorem actualRegistrationStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
     sites: Nat -> Option<K>,code: Bodies<K,spec,{ T: Type h -> Computation.{h}<S,E,T> }>,
-    allowed: ClosureEntry<K,spec> -> LiveState.{h}<S,K,spec> -> Prop,A: Type h>(
+    allowed: (ClosureEntry<K,spec>, LiveState.{h}<S,K,spec>) -> Prop,A: Type h>(
     key: K,site: Nat,env: spec(key).Env,state: LiveState.{h}<S,K,spec>,
     resolved: sites(site) == Option.some<K>(key),permitted: allowed(ClosureEntry<K,spec>(key,env),state),
     next: Fn.{0,h,h}<S,spec(key).sig(env).Arg,spec(key).sig(env).Ret> -> Computation.{h}<S,E,A>):

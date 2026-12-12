@@ -154,7 +154,7 @@ public theorem reversedFreshApart(x: Nat,y: Nat,apart: natEqual(x,y) == false): 
 }
 
 public theorem freshObservationFromRenamings<O: Type v>(observe: Nat -> O,cutoff: Nat,
-    stable: (change: NativeRenaming<cutoff>) -> (i: Nat) -> natLe(cutoff,i) ->
+    stable: (change: NativeRenaming<cutoff>, i: Nat, natLe(cutoff,i)) ->
         observe(i) == observe(change.move(i))):
     FreshObservation<O,observe,cutoff> by proof {
     @intro(i) @intro(j) @intro(aboveI) @intro(aboveJ)

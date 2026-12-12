@@ -7,7 +7,7 @@ import lym.logic.bool.boolAndTrueIff
 
 universe u
 
-public fun listEqualBy<A: Type u>(left: List<A>, right: List<A>, equal: A -> A -> Bool): Bool #transparent = when (left) {
+public fun listEqualBy<A: Type u>(left: List<A>, right: List<A>, equal: (A, A) -> Bool): Bool #transparent = when (left) {
     case List.nil => when (right) {
         case List.nil => true
         case List.cons(head, tail) => false
@@ -18,7 +18,7 @@ public fun listEqualBy<A: Type u>(left: List<A>, right: List<A>, equal: A -> A -
     }
 }
 
-public theorem listEqualBySelf<A: Type u>(value: List<A>, equal: A -> A -> Bool, reflexive: (x: A) -> equal(x, x) == true):
+public theorem listEqualBySelf<A: Type u>(value: List<A>, equal: (A, A) -> Bool, reflexive: (x: A) -> equal(x, x) == true):
     listEqualBy(value, value, equal) == true by proof {
     @induct(value) {
         case List.nil => @exact(refl)
@@ -26,8 +26,8 @@ public theorem listEqualBySelf<A: Type u>(value: List<A>, equal: A -> A -> Bool,
     }
 }
 
-public theorem listEqualBySound<A: Type u>(left: List<A>, equal: A -> A -> Bool,
-    sound: (a: A) -> (b: A) -> equal(a, b) == true -> a == b):
+public theorem listEqualBySound<A: Type u>(left: List<A>, equal: (A, A) -> Bool,
+    sound: (a: A, b: A, equal(a, b) == true) -> a == b):
     (right: List<A>) -> listEqualBy(left, right, equal) == true -> left == right by proof {
     @induct(left) {
         case List.nil => {

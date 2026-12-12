@@ -123,7 +123,7 @@ public theorem linkedWorkerContinueAfterCleanupIndexedRequests<S: Type,E: Type,R
     resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
     bodyLaw: LinkedWorkerRequests<S,E,A,table,base,allowed,body>,
     cleanupLaw: (pending: Exit<E,A>) -> LinkedWorkerRequests<S,E,C(pending),table,base,allowed,cleanup(pending)>,
-    resumeCondition: (pending: Exit<E,A>) -> (reply: C(pending)) -> requestCondition(allowed,resume(pending,reply))):
+    resumeCondition: (pending: Exit<E,A>, reply: C(pending)) -> requestCondition(allowed,resume(pending)(reply))):
     LinkedWorkerRequests<S,E,R,table,base,allowed,continueAfterCleanupIndexed(body,cleanup,resume)> by proof {
     @exact({
         val Saved = Exit<E,A>
@@ -138,13 +138,13 @@ public theorem linkedWorkerContinueAfterCleanupIndexedRequests<S: Type,E: Type,R
         val next = { pending: Saved -> Computation.bind<S,E,C(pending),R>(cleanup(pending),resume(pending)) }
         linkedWorkerBindRequests<S,E,R,table,base,Saved>(captured,next,allowed,capturedLaw,{ pending ->
             linkedWorkerBindRequests<S,E,R,table,base,C(pending)>(cleanup(pending),resume(pending),allowed,cleanupLaw(pending),{ reply ->
-                linkedWorkerExistingRequests<S,E,R,table,base>(allowed,resume(pending,reply),resumeCondition(pending,reply)) }) })
+                linkedWorkerExistingRequests<S,E,R,table,base>(allowed,resume(pending)(reply),resumeCondition(pending,reply)) }) })
     })
 }
 
 public theorem linkedWorkerContinueAfterCleanupWithRequests<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,A: Type h,C: Type h>(body: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,
-    resume: Exit<E,A> -> C -> Computation<S,E,R>,allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    resume: (Exit<E,A>, C) -> Computation<S,E,R>,allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
     bodyLaw: LinkedWorkerRequests<S,E,A,table,base,allowed,body>,
     cleanupLaw: (pending: Exit<E,A>) -> LinkedWorkerRequests<S,E,C,table,base,allowed,cleanup(pending)>,
     resumeCondition: (pending: Exit<E,A>) -> (reply: C) -> requestCondition(allowed,resume(pending,reply))):

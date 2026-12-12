@@ -52,7 +52,7 @@ universe h,w
 
 private ghost fun resumeMeasured<S: Type, E: Type, State: Type h, Result: Type h>(
     measure: State -> Nat, current: State,
-    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
+    advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,
     reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
 ): Computation.{h}<S,E,Result> #transparent = when (reply) {
     case LoopStep.next(next) => advance(next.value, next.property)
@@ -86,11 +86,11 @@ public ghost fun measuredComputation<S: Type, E: Type, State: Type h, Result: Ty
     measuredComputationBound<S,E,State,Result>(measure, step, measure(initial), initial, natLeReflexive(measure(initial)))
 
 private theorem resumeMeasuredPreserves<S: Type, E: Type, State: Type h, Result: Type h>(
-    law: (T: Type h) -> Computation.{h}<S,E,T> -> Prop,
+    law: (T: Type h, Computation.{h}<S,E,T>) -> Prop,
     doneHolds: (value: Result) -> law(Result,Computation.done.{h}<S,E,Result>(value)),
     measure: State -> Nat, current: State,
-    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
-    advanceHolds: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> law(Result,advance(next,smaller)),
+    advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,
+    advanceHolds: (next: State, smaller: Lt<measure(next),measure(current)>) -> law(Result,advance(next,smaller)),
     reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>
 ): law(Result,resumeMeasured<S,E,State,Result>(measure,current,advance,reply)) by proof {
     when (reply) {
@@ -100,10 +100,10 @@ private theorem resumeMeasuredPreserves<S: Type, E: Type, State: Type h, Result:
 }
 
 private theorem measuredBoundPreserves<S: Type, E: Type, State: Type h, Result: Type h>(
-    law: (T: Type h) -> Computation.{h}<S,E,T> -> Prop,
+    law: (T: Type h, Computation.{h}<S,E,T>) -> Prop,
     doneHolds: (value: Result) -> law(Result,Computation.done.{h}<S,E,Result>(value)),
-    bindHolds: (T: Type h) -> (first: Computation.{h}<S,E,T>) -> (next: T -> Computation.{h}<S,E,Result>) ->
-        law(T,first) -> ((reply: T) -> law(Result,next(reply))) -> law(Result,Computation.bind.{h}<S,E,T,Result>(first,next)),
+    bindHolds: (T: Type h, first: Computation.{h}<S,E,T>, next: T -> Computation.{h}<S,E,Result>,
+        law(T,first), ((reply: T) -> law(Result,next(reply)))) -> law(Result,Computation.bind.{h}<S,E,T,Result>(first,next)),
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     stepHolds: (current: State) ->
@@ -167,7 +167,7 @@ public theorem measuredComputationCompletion<S: Type,K: Type,spec: K -> CodeSpec
 
 // Back edges retain the invariant at their actual next packet and machine state.
 public ghost fun measuredIterationPost<E: Type,St: Type w,State: Type h,Result: Type h>(
-    measure: State -> Nat,current: State,invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    measure: State -> Nat,current: State,invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     after: St): Prop #transparent = {
     val Next = Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>
@@ -175,12 +175,12 @@ public ghost fun measuredIterationPost<E: Type,St: Type w,State: Type h,Result: 
 }
 
 private theorem resumeMeasuredWithInvariant<S: Type,E: Type,St: Type w,State: Type h,Result: Type h>(
-    measure: State -> Nat,current: State,invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
-    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,
+    measure: State -> Nat,current: State,invariant: (State, St) -> Prop,post: (Exit.{h}<E,Result>, St) -> Prop,
+    advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,
     reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
-    after: St,law: Computation.{h}<S,E,Result> -> St -> Prop,
-    returned: (value: Result) -> post(Exit.ok.{h}<E,Result>(value),after) -> law(Computation.done.{h}<S,E,Result>(value),after),
-    later: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> invariant(next,after) ->
+    after: St,law: (Computation.{h}<S,E,Result>, St) -> Prop,
+    returned: (value: Result, post(Exit.ok.{h}<E,Result>(value),after)) -> law(Computation.done.{h}<S,E,Result>(value),after),
+    later: (next: State, smaller: Lt<measure(next),measure(current)>, invariant(next,after)) ->
         law(advance(next,smaller),after)):
     measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post,
         Exit.ok.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>(reply),after) ->
@@ -201,11 +201,11 @@ private theorem completeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,current: State,
     first: Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
-    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,before: St,
+    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,before: St,
     completed: CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
         first,before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
-    later: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) ->
+    later: (next: State, smaller: Lt<measure(next),measure(current)>, after: St, invariant(next,after)) ->
         CompletionPost.{h,w}(S,K,spec,E,St,m,Result,advance(next,smaller),after,post)):
     CompletionPost.{h,w}(S,K,spec,E,St,m,Result,
         Computation.bind.{h}(first,{ reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),before,post) by proof {
@@ -226,10 +226,10 @@ private theorem completeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h
 private theorem measuredComputationInvariantInduction<S: Type,E: Type,St: Type w,State: Type h,Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: State -> St -> Prop,law: Computation.{h}<S,E,Result> -> St -> Prop,
-    round: (current: State) -> (advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>) ->
-        (at: St) -> invariant(current,at) ->
-        ((next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) -> law(advance(next,smaller),after)) ->
+    invariant: (State, St) -> Prop,law: (Computation.{h}<S,E,Result>, St) -> Prop,
+    round: (current: State, advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,
+        at: St, invariant(current,at),
+        ((next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) -> law(advance(next,smaller),after))) ->
         law(Computation.bind.{h}(step(current),{ reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result> ->
             resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),at),
     initial: State,before: St,admitted: invariant(initial,before)):
@@ -268,8 +268,8 @@ public theorem measuredComputationWithInvariant<S: Type,K: Type,spec: K -> CodeS
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
-    each: (current: State) -> (before: St) -> invariant(current,before) ->
+    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    each: (current: State, before: St, invariant(current,before)) ->
         CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             step(current),before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
     initial: State,before: St,admitted: invariant(initial,before)):
@@ -284,11 +284,11 @@ private theorem observeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h}
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,current: State,
     first: Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
-    advance: (next: State) -> Lt<measure(next),measure(current)> -> Computation.{h}<S,E,Result>,before: St,
+    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,before: St,
     observed: ExitPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
         first,before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
-    later: (next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) ->
+    later: (next: State, smaller: Lt<measure(next),measure(current)>, after: St, invariant(next,after)) ->
         ExitPost.{h,w}(S,K,spec,E,St,m,Result,advance(next,smaller),after,post)):
     ExitPost.{h,w}(S,K,spec,E,St,m,Result,
         Computation.bind.{h}(first,{ reply -> resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),before,post) by proof {
@@ -308,8 +308,8 @@ public theorem measuredComputationWithInvariantExitPost<S: Type,K: Type,spec: K 
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: State -> St -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
-    each: (current: State) -> (before: St) -> invariant(current,before) ->
+    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    each: (current: State, before: St, invariant(current,before)) ->
         ExitPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             step(current),before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
     initial: State,before: St,admitted: invariant(initial,before)):
@@ -358,9 +358,9 @@ public theorem measuredComputationLinkedConditionWithInvariantAt<S: Type,E: Type
     table: List<PublishedCode.{h}<S,E>>,P: LinkedNormalCallPolicy.{h}<S,E,table>>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    ready: State -> EntryState.{h}<S,E,table> -> Prop,
+    ready: (State, EntryState.{h}<S,E,table>) -> Prop,
     observed: Exit.{h}<E,Result> -> EntryState.{h}<S,E,table> -> Prop,
-    each: (current: State) -> (before: EntryState.{h}<S,E,table>) -> ready(current,before) ->
+    each: (current: State, before: EntryState.{h}<S,E,table>, ready(current,before)) ->
         LinkedWorkerConditionAtObserving.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             table,P,step(current),measuredIterationPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,State,Result>(measure,current,ready,observed),before>,
     initial: State,before: EntryState.{h}<S,E,table>,held: ready(initial,before)):
@@ -391,13 +391,13 @@ public theorem measuredComputationLinkedConditionAt<S: Type,E: Type,State: Type 
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     ready: EntryState.{h}<S,E,table> -> Prop,
-    each: (current: State) -> (before: EntryState.{h}<S,E,table>) -> ready(before) ->
+    each: (current: State, before: EntryState.{h}<S,E,table>, ready(before)) ->
         LinkedWorkerConditionAtWith.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             table,P,step(current),
             { out: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>> -> normalExit.{h}(out) },before>,
-    retained: (T: Type h) -> (first: Computation.{h}<S,E,T>) ->
-        (before: EntryState.{h}<S,E,table>) -> ready(before) -> (value: T) -> (after: EntryState.{h}<S,E,table>) ->
-        EntryRuns.{h}<S,E,T,linkEntry.{h}<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok.{h}<E,T>(value),after> -> ready(after),
+    retained: (T: Type h, first: Computation.{h}<S,E,T>,
+        before: EntryState.{h}<S,E,table>, ready(before), value: T, after: EntryState.{h}<S,E,table>,
+        EntryRuns.{h}<S,E,T,linkEntry.{h}<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok.{h}<E,T>(value),after>) -> ready(after),
     initial: State,before: EntryState.{h}<S,E,table>,held: ready(before)):
     LinkedWorkerConditionAtWith.{h}<S,E,Result,table,P,measuredComputation.{h}<S,E,State,Result>(measure,step,initial),
         { out: Exit.{h}<E,Result> -> normalExit.{h}(out) },before> by proof {
@@ -494,8 +494,8 @@ public theorem measuredComputationLinkedAccessFramed<S: Type, E: Type, State: Ty
     safeStep: (current: State) ->
         LinkedWorkerDataAccessFrom<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             table,base,reads,writes,step(current),pre>,
-    returned: (T: Type h) -> (p: Computation<S,E,T>) ->
-        LinkedWorkerDataAccessFrom<S,E,T,table,base,reads,writes,p,pre> ->
+    returned: (T: Type h, p: Computation<S,E,T>,
+        LinkedWorkerDataAccessFrom<S,E,T,table,base,reads,writes,p,pre>) ->
         LinkedWorkerReplyPost<S,E,T,table,base,p,pre,{ _: T,b: Heap.{h}<S> -> pre(b) }>,
     initial: State
 ): LinkedWorkerDataAccessFrom<S,E,Result,table,base,reads,writes,

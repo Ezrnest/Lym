@@ -12,7 +12,7 @@ import lym.program.semantics.*
 universe h,w
 
 public ghost fun accessibleIterationPostWithInvariant<E: Type,St: Type w,X: Type h,R: Type h>(
-    ready: X -> St -> Prop,relation: X -> X -> Prop,current: X,post: Exit.{h}<E,R> -> St -> Prop,
+    ready: (X, St) -> Prop,relation: (X, X) -> Prop,current: X,post: Exit.{h}<E,R> -> St -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: St): Prop #transparent =
     loopIterationPost.{h,w}<E,St,X,R>({ next: X,at: St -> And<relation(next,current),ready(next,at)> },post,outcome,after)
 
@@ -34,10 +34,10 @@ private type LoopCompletionAt(S: Type,E: Type,R: Type h,table: List<PublishedCod
         R,program,before,post)
 
 private theorem resumeAccessibleRound<S: Type,E: Type,X: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
-    ready: X -> EntryState.{h}<S,E,table> -> Prop,relation: X -> X -> Prop,current: X,
+    ready: (X, EntryState.{h}<S,E,table>) -> Prop,relation: (X, X) -> Prop,current: X,
     post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,repeat: X -> Computation.{h}<S,E,R>,
     reply: LoopStep.{h + 1,h + 1}<X,R>,after: EntryState.{h}<S,E,table>>(
-    advance: (state: X) -> relation(state,current) -> (at: EntryState.{h}<S,E,table>) -> ready(state,at) ->
+    advance: (state: X, relation(state,current), at: EntryState.{h}<S,E,table>, ready(state,at)) ->
         LoopCompletionAt.{h}<S,E,R,table,post,repeat(state),at>):
     accessibleIterationPostWithInvariant.{h,h + 1}<E,EntryState.{h}<S,E,table>,X,R>(
         ready,relation,current,post,Exit.ok.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>(reply),after) ->
@@ -77,12 +77,12 @@ private theorem prependRoundCompletion<S: Type,E: Type,R: Type h,table: List<Pub
 public theorem linkedWorkerLoopCompletionWithInvariantFromEntry<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     call: X -> Computation.{h}<S,E,R>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,R>>,
-    again: X -> X -> Computation.{h}<S,E,R>,stable: (x: X) -> (y: X) -> again(x,y) == call(y),
+    again: X -> X -> Computation.{h}<S,E,R>,stable: (x: X, y: X) -> again(x)(y) == call(y),
     enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
-    relation: X -> X -> Prop,ready: X -> EntryState.{h}<S,E,table> -> Prop,
-    growth: (x: X) -> (at: EntryState.{h}<S,E,table>) -> ready(x,at) -> LinkedCompletionGrowth<S,E,table,base,at>,
+    relation: X -> X -> Prop,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
+    growth: (x: X, at: EntryState.{h}<S,E,table>, ready(x,at)) -> LinkedCompletionGrowth<S,E,table,base,at>,
     post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,
-    each: (x: X) -> (before: EntryState.{h}<S,E,table>) -> ready(x,before) ->
+    each: (x: X, before: EntryState.{h}<S,E,table>, ready(x,before)) ->
         CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
             LoopStep.{h + 1,h + 1}<X,R>,step(x),before,
             { outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: EntryState.{h}<S,E,table> ->
@@ -121,10 +121,10 @@ public theorem linkedWorkerLoopCompletionWithInvariantFromEntry<S: Type,E: Type,
 public theorem linkedWorkerLoopCompletionFromEntryWith<S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     call: X -> Computation.{h}<S,E,R>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,R>>,
-    again: X -> X -> Computation.{h}<S,E,R>,stable: (x: X) -> (y: X) -> again(x,y) == call(y),
+    again: (X, X) -> Computation.{h}<S,E,R>,stable: (x: X) -> (y: X) -> again(x,y) == call(y),
     enter: LinkedLoopRoundEntry(S,E,X,R,table,base,call,step,again),
     relation: X -> X -> Prop,ready: EntryState.{h}<S,E,table> -> Prop,
-    growth: (at: EntryState.{h}<S,E,table>) -> ready(at) -> LinkedCompletionGrowth<S,E,table,base,at>,
+    growth: (at: EntryState.{h}<S,E,table>, ready(at)) -> LinkedCompletionGrowth<S,E,table,base,at>,
     each: (x: X) -> (before: EntryState.{h}<S,E,table>) -> ready(before) ->
         CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
             LoopStep.{h + 1,h + 1}<X,R>,step(x),before,

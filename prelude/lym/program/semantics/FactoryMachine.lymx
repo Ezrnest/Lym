@@ -37,7 +37,7 @@ public ghost fun publishedBatch<S: Type,K: Type,spec: K -> CodeSpec.{h}>(sites: 
     LiveState<S,K,spec>(registerBatch<S,K,spec>(sites,group,before.table,checked),before.heap)
 
 public type BatchAdmission(S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
-    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,group: ClosureBatch.{h},before: LiveState<S,K,spec>,
+    allowed: (ClosureEntry<K,spec>, LiveState<S,K,spec>) -> Prop,group: ClosureBatch.{h},before: LiveState<S,K,spec>,
     checked: LinkedBatch<K,spec,sites,group>) =
     batchAllows<K,spec>({ row: ClosureEntry<K,spec> -> allowed(row,publishedBatch<S,K,spec>(sites,group,before,checked)) },
         linkedBatchEntries<S,K,spec>(sites,group,before.table,checked))
@@ -45,7 +45,7 @@ public type BatchAdmission(S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat ->
 // A declaration supplies its capture invariant. The operation fixes the environment
 // type and the native result family of the code found at the linked site.
 public inductive class LiveStep<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
-    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    allowed: (ClosureEntry<K,spec>, LiveState<S,K,spec>) -> Prop,
     X: Type h,op: HeapOp<S,X>,before: LiveState<S,K,spec>,reply: X,after: LiveState<S,K,spec>>: Prop {
     case heap<X: Type h>(op: HeapOp<S,X>,table: Registry<S,K,spec>,before: Heap.{h}<S>,reply: X,after: Heap.{h}<S>,
         stepped: HeapStep<S,X,op,before,reply,after>):

@@ -41,7 +41,7 @@ public ghost fun heapInputValid<S: Type,T: Type h>(op: HeapOp<S,T>,b: Heap.{h}<S
 }
 
 public inductive class LiveInput<S: Type,K: Type,spec: K -> CodeSpec.{h},
-    sites: Nat -> Option<K>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    sites: Nat -> Option<K>,allowed: (ClosureEntry<K,spec>, LiveState<S,K,spec>) -> Prop,
     b: LiveState<S,K,spec>,T: Type h,op: HeapOp<S,T>>: Prop {
     case heap<T: Type h>(op: HeapOp<S,T>,checked: heapInputValid(op,b.heap)): LiveInput<S,K,spec,sites,allowed,b,T,op>
     case installation(group: ClosureBatch.{h},linked: LinkedBatch<K,spec,sites,group>,

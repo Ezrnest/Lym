@@ -96,13 +96,13 @@ public theorem resumeCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 public theorem interpretCallOutcomesRuns<S: Type,E: Type,F: Type,St: Type w,
     K: Type,spec: K -> CodeSpec.{h},m: Machine<S,K,spec,E,St>,
     L: Type,shape: L -> CodeSpec.{h},target: Machine<S,L,shape,F,St>,
-    invoke: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> Program<S,F,Exit<E,B(x)>>,
+    invoke: (X: Type h, B: X -> Type h, f: Fn<S,X,B>, x: X) -> Program<S,F,Exit<E,B(x)>>,
     A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
-    atomic: (X: Type h) -> (op: HeapOp<S,X>) -> (b: St) -> (reply: X) -> (a: St) ->
-        m.atomic(X,op,b,reply,a) -> target.atomic(X,op,b,reply,a),
-    actualCall: (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) ->
-        (b: St) -> (ex: Exit<E,B(x)>) -> (a: St) ->
-        Runs<S,K,spec,E,St,m,B(x),Program.invoke<S,E,X,B>(f,x),b,ex,a> ->
+    atomic: (X: Type h, op: HeapOp<S,X>, b: St, reply: X, a: St,
+        m.atomic(X,op,b,reply,a)) -> target.atomic(X,op,b,reply,a),
+    actualCall: (X: Type h, B: X -> Type h, f: Fn<S,X,B>, x: X,
+        b: St, ex: Exit<E,B(x)>, a: St,
+        Runs<S,K,spec,E,St,m,B(x),Program.invoke<S,E,X,B>(f,x),b,ex,a>) ->
         Runs<S,L,shape,F,St,target,Exit<E,B(x)>,invoke(X,B,f,x),b,Exit.ok<F,Exit<E,B(x)>>(ex),a>,
     run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>):
     Runs<S,L,shape,F,St,target,Exit<E,A>,interpretCallOutcomes<S,E,F,A>(p,invoke),
@@ -208,11 +208,11 @@ public theorem continueAfterCleanupIndexedCompletion<S: Type,K: Type,spec: K -> 
 public theorem continueAfterCleanupIndexedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,C: Exit<E,A> -> Type h,R: Type h,call: Program<S,E,A>,
     cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
-    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,before: St,post: Exit<E,R> -> St -> Prop>(
-    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,before: St,post: (Exit<E,R>, St) -> Prop>(
+    returned: (pending: Exit<E,A>, middle: St, Runs<S,K,spec,E,St,m,A,call,before,pending,middle>) ->
         (value: C(pending)) -> (cleaned: St) -> Returns<S,K,spec,E,St,m,C(pending),cleanup(pending),middle,value,cleaned> ->
-        ExitPost<S,K,spec,E,St,m,R,resume(pending,value),cleaned,post>,
-    raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
+        ExitPost<S,K,spec,E,St,m,R,resume(pending)(value),cleaned,post>,
+    raised: (pending: Exit<E,A>, middle: St, Runs<S,K,spec,E,St,m,A,call,before,pending,middle>) ->
         (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C(pending),cleanup(pending),middle,e,after> -> post(Exit.failed<E,R>(e),after)):
     ExitPost<S,K,spec,E,St,m,R,continueAfterCleanupIndexed(call,cleanup,resume),before,post> by proof {
     @exact({
@@ -230,7 +230,7 @@ public theorem continueAfterCleanupIndexedExitPost<S: Type,K: Type,spec: K -> Co
 
 public theorem continueAfterCleanupWithExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,C: Type h,R: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,
-    resume: Exit<E,A> -> C -> Program<S,E,R>,before: St,post: Exit<E,R> -> St -> Prop>(
+    resume: (Exit<E,A>, C) -> Program<S,E,R>,before: St,post: (Exit<E,R>, St) -> Prop>(
     returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
         (value: C) -> (cleaned: St) -> Returns<S,K,spec,E,St,m,C,cleanup(pending),middle,value,cleaned> ->
         ExitPost<S,K,spec,E,St,m,R,resume(pending,value),cleaned,post>,
@@ -243,7 +243,7 @@ public theorem continueAfterCleanupWithExitPost<S: Type,K: Type,spec: K -> CodeS
 
 public theorem continueAfterCleanupExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,C: Type h,R: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,
-    resume: Exit<E,A> -> C -> Program<S,E,R>,before: St,post: Exit<E,R> -> St -> Prop>(
+    resume: (Exit<E,A>, C) -> Program<S,E,R>,before: St,post: (Exit<E,R>, St) -> Prop>(
     returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
         (value: C) -> (cleaned: St) -> Returns<S,K,spec,E,St,m,C,cleanup,middle,value,cleaned> ->
         ExitPost<S,K,spec,E,St,m,R,resume(pending,value),cleaned,post>,
@@ -269,7 +269,7 @@ public ghost fun cleanupWithWorkerPost<S: Type,E: Type,A: Type h,C: Type h,R: Ty
 
 public theorem workerContinueAfterCleanupIndexedExit<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h>(
     first: Program<S,E,A>,cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,
-    pre: Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,post: (Exit<E,R>, Heap.{h}<S>) -> Prop,
     law: WorkerExitLaw<S,E,A,first,pre,cleanupIndexedWorkerPost<S,E,A,C,R>(cleanup,resume,post)>):
     WorkerExitLaw<S,E,R,continueAfterCleanupIndexed(first,cleanup,resume),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(outcome) @intro(after)
@@ -298,7 +298,7 @@ public theorem workerContinueAfterCleanupWithExit<S: Type,E: Type,A: Type h,C: T
 }
 
 private theorem restoreCallExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,pending: Exit<E,A>,at: St,post: Exit<E,A> -> St -> Prop>(saved: post(pending,at)):
+    A: Type h,pending: Exit<E,A>,at: St,post: (Exit<E,A>, St) -> Prop>(saved: post(pending,at)):
     ExitPost<S,K,spec,E,St,m,A,restoreCallValue<S,E,A>(pending),at,post> by proof {
     when (pending) {
         case Exit.ok(value) => { @intro(saved) @intro(outcome) @intro(after) @intro(run) @exact(observeHead(run)(post,saved)) }
@@ -307,9 +307,9 @@ private theorem restoreCallExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 }
 
 public theorem withCleanupWithExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,before: St,post: Exit<E,A> -> St -> Prop>(
-    returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
-        (value: C) -> (after: St) -> Returns<S,K,spec,E,St,m,C,cleanup(pending),middle,value,after> -> post(pending,after),
+    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,before: St,post: (Exit<E,A>, St) -> Prop>(
+    returned: (pending: Exit<E,A>, middle: St, Runs<S,K,spec,E,St,m,A,call,before,pending,middle>,
+        value: C, after: St, Returns<S,K,spec,E,St,m,C,cleanup(pending),middle,value,after>) -> post(pending,after),
     raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
         (e: E) -> (after: St) -> Throws<S,K,spec,E,St,m,C,cleanup(pending),middle,e,after> -> post(Exit.failed<E,A>(e),after)):
     ExitPost<S,K,spec,E,St,m,A,continueAfterCleanupWith(call,cleanup,
@@ -323,7 +323,7 @@ public theorem withCleanupWithExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E
 }
 
 public theorem withCleanupExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,before: St,post: Exit<E,A> -> St -> Prop>(
+    A: Type h,C: Type h,call: Program<S,E,A>,cleanup: Program<S,E,C>,before: St,post: (Exit<E,A>, St) -> Prop>(
     returned: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
         (value: C) -> (after: St) -> Returns<S,K,spec,E,St,m,C,cleanup,middle,value,after> -> post(pending,after),
     raised: (pending: Exit<E,A>) -> (middle: St) -> Runs<S,K,spec,E,St,m,A,call,before,pending,middle> ->
@@ -350,12 +350,12 @@ public theorem normalSavedCase<E: Type,A: Type h,pending: Exit<E,A>,goal: Exit<E
 public theorem continueAfterCleanupIndexedNormalPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,C: Exit<E,A> -> Type h,R: Type h,call: Program<S,E,A>,
     cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
-    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,before: St>(
+    resume: (pending: Exit<E,A>, C(pending)) -> Program<S,E,R>,before: St>(
     first: ExitPost<S,K,spec,E,St,m,A,call,before,{ out: Exit<E,A>,_: St -> normalExit(out) }>,
-    second: (saved: A) -> (middle: St) -> Returns<S,K,spec,E,St,m,A,call,before,saved,middle> ->
+    second: (saved: A, middle: St, Returns<S,K,spec,E,St,m,A,call,before,saved,middle>) ->
         ExitPost<S,K,spec,E,St,m,C(Exit.ok<E,A>(saved)),cleanup(Exit.ok<E,A>(saved)),middle,
             { out: Exit<E,C(Exit.ok<E,A>(saved))>,_: St -> normalExit(out) }>,
-    rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
+    rest: (saved: A, cleaned: C(Exit.ok<E,A>(saved))) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
     ExitPost<S,K,spec,E,St,m,R,continueAfterCleanupIndexed(call,cleanup,resume),before,{ out: Exit<E,R>,_: St -> normalExit(out) }> by proof {
     @exact({
         val post = { ex: Exit<E,R>,_: St -> normalExit(ex) }
@@ -377,7 +377,7 @@ public theorem continueAfterCleanupIndexedNormalPost<S: Type,K: Type,spec: K -> 
 
 public theorem continueAfterCleanupWithNormalPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,C: Type h,R: Type h,call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,
-    resume: Exit<E,A> -> C -> Program<S,E,R>,before: St>(
+    resume: (Exit<E,A>, C) -> Program<S,E,R>,before: St>(
     first: ExitPost<S,K,spec,E,St,m,A,call,before,{ out: Exit<E,A>,_: St -> normalExit(out) }>,
     second: (saved: A) -> (middle: St) -> Returns<S,K,spec,E,St,m,A,call,before,saved,middle> ->
         ExitPost<S,K,spec,E,St,m,C,cleanup(Exit.ok<E,A>(saved)),middle,{ out: Exit<E,C>,_: St -> normalExit(out) }>,
@@ -389,7 +389,7 @@ public theorem continueAfterCleanupWithNormalPost<S: Type,K: Type,spec: K -> Cod
 
 public theorem workerContinueAfterCleanupIndexedNormal<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h>(
     call: Program<S,E,A>,cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
-    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>,
+    resume: (pending: Exit<E,A>, C(pending)) -> Program<S,E,R>,
     first: WorkerNormalExits<S,E,A,call>,
     second: (saved: A) -> WorkerNormalExits<S,E,C(Exit.ok<E,A>(saved)),cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
@@ -408,7 +408,7 @@ public theorem workerContinueAfterCleanupIndexedNormal<S: Type,E: Type,A: Type h
 }
 
 public theorem workerContinueAfterCleanupWithNormal<S: Type,E: Type,A: Type h,C: Type h,R: Type h>(
-    call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,resume: Exit<E,A> -> C -> Program<S,E,R>,
+    call: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,resume: (Exit<E,A>, C) -> Program<S,E,R>,
     first: WorkerNormalExits<S,E,A,call>,second: (saved: A) -> WorkerNormalExits<S,E,C,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
     WorkerNormalExits<S,E,R,continueAfterCleanupWith(call,cleanup,resume)> by proof {

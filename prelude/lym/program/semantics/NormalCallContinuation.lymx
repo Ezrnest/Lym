@@ -7,9 +7,9 @@ universe h,w
 
 public theorem normalCallContinuation<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
     X: Type h,A: Type h,call: Computation<Unit,E,X>,P: X -> Prop,Q: X -> Prop,next: X -> Computation<Unit,E,A>,
-    s: St,post: Exit<E,A> -> St -> Prop>(
+    s: St,post: (Exit<E,A>, St) -> Prop>(
     unique: atomicUnique(m),entry: SelectedNormalEntry<E,K,spec,St,m,X,call,s,P>,checked: NormalReturnCheck<E,X,call,P,Q>,
-    normal: (v: X) -> (middle: St) -> Returns<Unit,K,spec,E,St,m,X,call,s,v,middle> -> Q(v) ->
+    normal: (v: X, middle: St, Returns<Unit,K,spec,E,St,m,X,call,s,v,middle>, Q(v)) ->
         ExitPost<Unit,K,spec,E,St,m,A,next(v),middle,post>,
     failed: (e: E) -> (t: St) -> Throws<Unit,K,spec,E,St,m,X,call,s,e,t> -> post(Exit.failed<E,A>(e),t)):
     ExitPost<Unit,K,spec,E,St,m,A,Computation.bind<Unit,E,X,A>(call,next),s,post> by proof {

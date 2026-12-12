@@ -24,7 +24,7 @@ public fun access(x: Nat): At<x> #total = when (x) {
     })
 }
 
-private fun count(x: Nat, call: (y: Nat) -> Previous<y, x> -> Nat): Nat #total = when (x) {
+private fun count(x: Nat, call: (y: Nat, Previous<y, x>) -> Nat): Nat #total = when (x) {
     case Zero => 40
     case Succ(previous) => Succ(call(previous, eqRefl(Succ(previous))))
 }

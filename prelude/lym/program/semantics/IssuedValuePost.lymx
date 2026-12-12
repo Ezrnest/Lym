@@ -42,7 +42,7 @@ public theorem issuedValuePost<E: Type,K: Type,image: K -> PublishedCode.{h}<Uni
     called: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
         linkedMachine(image,sites,allowed),image(key).shape.sig(env).Ret(x),
         Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(
-            freshFn(before,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),x),s,v,t>): P(x,v) by proof {
+            freshFn(before,ClosureEntry<K,linkedSpec<Unit,E,K>(image)>(key,env)),x),s,v,t>): P(x)(v) by proof {
     @exact({
         val spec = linkedSpec<Unit,E,K>(image)
         val call = Computation.invoke<Unit,E,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(

@@ -11,7 +11,7 @@ universe h
 public theorem projectedResultEquations<R: Nat -> Type h,P: Type h,Q: Type h>(
     change: P -> P,empty: P -> R(Nat.Zero),extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),
     expected: (n: Nat) -> R(n),base: (old: P) -> empty(old) == expected(Nat.Zero),
-    step: (k: Nat) -> (q: Q) -> extend(k,q,expected(k)) == expected(Nat.Succ(k)),saved: Q,n: Nat):
+    step: (k: Nat, q: Q) -> extend(k)(q)(expected(k)) == expected(Nat.Succ(k)),saved: Q,n: Nat):
     (old: P) -> projectedResult<R,P,Q>(change,empty,extend,saved,n,old) == expected(n) by proof {
     @induct(n) {
         case Nat.Zero => @exact(base)
@@ -19,7 +19,7 @@ public theorem projectedResultEquations<R: Nat -> Type h,P: Type h,Q: Type h>(
             @intro(old)
             @exact({
                 val small = projectedResult<R,P,Q>(change,empty,extend,saved,k,change(old))
-                val next = extend(k,saved)
+                val next = extend(k)(saved)
                 eqTrans(next(small),next(expected(k)),expected(Nat.Succ(k)),
                     congrArg(next,small,expected(k),ih(change(old))),step(k,saved))
             })

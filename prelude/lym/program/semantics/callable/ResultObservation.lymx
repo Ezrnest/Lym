@@ -60,7 +60,7 @@ public theorem observeSpecified<E: Type,K: Type,image: K -> PublishedCode.{max(h
 public ghost fun observesPrefixAt<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>(
     prefix: IssuePrefix<E,F>,property: ReplyProperty<E,K,image,F>,
         allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>): Prop #transparent =
-    (post: F -> CallbackLiveState<E,K,image> -> Prop) ->
+    (post: (F, CallbackLiveState<E,K,image>) -> Prop) ->
     ((f: F) -> (at: CallbackLiveState<E,K,image>) -> property(allowed,f,at) ->
         RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),before.table,at.table> -> post(f,at)) ->
     atIssueReply<E,F,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(prefix,post)(before)
@@ -76,8 +76,8 @@ public theorem prefixValue<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>
 public theorem prefixBind<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h,X: Type h>(
     first: Computation<Unit,E,X>,next: X -> IssuePrefix<E,F>,property: ReplyProperty<E,K,image,F>,
     allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,
-    nextAt: (x: X) -> (at: CallbackLiveState<E,K,image>) ->
-        Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),X,first,before,x,at> ->
+    nextAt: (x: X, at: CallbackLiveState<E,K,image>,
+        Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),X,first,before,x,at>) ->
         observesPrefixAt<E,K,image,sites,F>(next(x),property,allowed,at)):
     observesPrefixAt<E,K,image,sites,F>(IssuePrefix.bind<E,F,X>(first,next),property,allowed,before) by proof {
     @intro(post) @intro(use) @intro(x) @intro(at) @intro(run)
@@ -96,7 +96,7 @@ public theorem prefixObserved<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit
     first: Computation<Unit,E,X>,property: ReplyProperty<E,K,image,X>,law: observesResult<E,K,image,sites,X>(first,property),
     next: X -> IssuePrefix<E,F>,output: ReplyProperty<E,K,image,F>,
     allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,
-    tail: (x: X) -> (at: CallbackLiveState<E,K,image>) -> property(allowed,x,at) -> observesPrefixAt<E,K,image,sites,F>(next(x),output,allowed,at)):
+    tail: (x: X, at: CallbackLiveState<E,K,image>, property(allowed,x,at)) -> observesPrefixAt<E,K,image,sites,F>(next(x),output,allowed,at)):
     observesPrefixAt<E,K,image,sites,F>(IssuePrefix.bind<E,F,X>(first,next),output,allowed,before) by proof {
     @exact(prefixBind<E,K,image,sites,F,X>(first,next,output,allowed,before,{ x,at,run -> tail(x,at,law(allowed,before,x,at,run)) }))
 }
@@ -106,7 +106,7 @@ public theorem prefixCalled<E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}
     next: B(x) -> IssuePrefix<E,F>,output: ReplyProperty<E,K,image,F>,
     allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,
     known: callableProperty.{h,u}<E,K,image,sites,A,B>(property)(allowed,f,before),
-    tail: (v: B(x)) -> (at: CallbackLiveState<E,K,image>) -> property(x)(allowed,v,at) -> observesPrefixAt<E,K,image,sites,F>(next(v),output,allowed,at)):
+    tail: (v: B(x), at: CallbackLiveState<E,K,image>, property(x)(allowed,v,at)) -> observesPrefixAt<E,K,image,sites,F>(next(v),output,allowed,at)):
     observesPrefixAt<E,K,image,sites,F>(IssuePrefix.bind<E,F,B(x)>(closureCall.{h,u,u}<E,A,B>(f,x),next),output,allowed,before) by proof {
     @exact(prefixBind<E,K,image,sites,F,B(x)>(closureCall.{h,u,u}<E,A,B>(f,x),next,output,allowed,before,
         { reply,after,called -> tail(reply,after,known(before,RegistryGrowth.same<Unit,K,linkedSpec<Unit,E,K>(image)>(before.table),x,reply,after,called)) }))

@@ -11,13 +11,13 @@ import lym.program.places.*
 universe h
 
 public ghost fun readBeforeFieldUpdate<E: Type,A: Type h,P: Type h,Q: Type h>(r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
-    change: P -> P,tail: Q -> P -> Unit -> Computation<Unit,E,A>): Computation<Unit,E,A> #transparent =
+    change: P -> P,tail: (Q, P) -> Unit -> Computation<Unit,E,A>): Computation<Unit,E,A> #transparent =
     Computation.perform.{h}<Unit,E,Q,A>(HeapOp.readField.{h}<Unit,Q>(r,reader),{ seen: Q ->
         Computation.perform.{h}<Unit,E,P,A>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->
             Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(old)),tail(seen,old)) }) })
 
 public ghost fun readAfterFieldUpdate<E: Type,A: Type h,P: Type h,Q: Type h>(r: Nat,writer: ObjectFieldKey,reader: ObjectFieldKey,
-    change: P -> P,tail: Q -> P -> Unit -> Computation<Unit,E,A>): Computation<Unit,E,A> #transparent =
+    change: P -> P,tail: (Q, P, Unit) -> Computation<Unit,E,A>): Computation<Unit,E,A> #transparent =
     Computation.perform.{h}<Unit,E,P,A>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->
         Computation.perform.{h}<Unit,E,Unit,A>(HeapOp.writeField.{h}<Unit,P>(r,writer,change(old)),{ u: Unit ->
             Computation.perform.{h}<Unit,E,Q,A>(HeapOp.readField.{h}<Unit,Q>(r,reader),{ seen: Q -> tail(seen,old,u) }) }) })
@@ -49,13 +49,13 @@ public theorem independentFieldReadAt<E: Type,A: Type h,P: Type h,Q: Type h,r: N
         val retained = modifiedParts<P,Q,r,w,k>(at,change,apart).right
         val found = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Q>(read,table,after.heap,saved,after.heap,
             nominalFieldReadStep<Unit,Q,after.heap,r,k>(after.reader,saved,retained))
-        val program = tail(saved,old,Unit.unit)
-        val finish = { p: P,u: Unit -> Computation.perform.{h}<Unit,E,Q,A>(read,{ q: Q -> tail(q,p,u) }) }
-        val later = replayKnownModelObservation<Unit,K,spec,E,St,m,Q,A,read,{ q: Q -> tail(q,old,Unit.unit) },program,mid,saved>(
+        val program = tail(saved)(old)(Unit.unit)
+        val finish = { p: P,u: Unit -> Computation.perform.{h}<Unit,E,Q,A>(read,{ q: Q -> tail(q)(p)(u) }) }
+        val later = replayKnownModelObservation<Unit,K,spec,E,St,m,Q,A,read,{ q: Q -> tail(q)(old)(Unit.unit) },program,mid,saved>(
             unique,found,sameProgramReplay<Unit,K,spec,E,St,m,A,program,program,mid>(eqRefl(program)))
-        val left = { q: Q,p: P -> Computation.perform.{h}<Unit,E,Unit,A>(set(p),tail(q,p)) }
+        val left = { q: Q,p: P -> Computation.perform.{h}<Unit,E,Unit,A>(set(p),tail(q)(p)) }
         val right = { p: P -> Computation.perform.{h}<Unit,E,Unit,A>(set(p),finish(p)) }
-        val bothWrites = replayUnderRequest.{h,h + 1}<Unit,K,spec,E,St,m,Unit,A,set(old),tail(saved,old),finish(old),s,Unit.unit,mid>(unique,updated,later)
+        val bothWrites = replayUnderRequest.{h,h + 1}<Unit,K,spec,E,St,m,Unit,A,set(old),tail(saved)(old),finish(old),s,Unit.unit,mid>(unique,updated,later)
         val bothReads = replayUnderRequest.{h,h + 1}<Unit,K,spec,E,St,m,P,A,get,left(saved),right,s,old,s>(unique,current,bothWrites)
         val earlier = { q: Q -> Computation.perform.{h}<Unit,E,P,A>(get,left(q)) }
         val middle = readAfterFieldUpdate<E,A,P,Q>(r,w,k,change,tail)

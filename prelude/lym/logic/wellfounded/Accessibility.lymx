@@ -2,32 +2,32 @@ package lym.logic.wellfounded
 
 universe u, v, w
 
-public fun accessibilityBelow<A: Type u, r: (y: A) -> (x: A) -> Prop, x: A>(
+public fun accessibilityBelow<A: Type u, r: (y: A, x: A) -> Prop, x: A>(
     tree: AccessibilityTree<A, r, x>, smaller: A, decrease: r(smaller, x)
 ): AccessibilityTree<A, r, smaller> = when (tree) {
     case AccessibilityTree.step(at, below) => below(smaller, decrease)
 }
 
-public fun wellFoundedRec<A: Type u, r: (y: A) -> (x: A) -> Prop, B: A -> Sort v>(
+public fun wellFoundedRec<A: Type u, r: (y: A, x: A) -> Prop, B: A -> Sort v>(
     x: A,
     ghost tree: AccessibilityTree<A, r, x>,
-    step: (at: A) -> (call: (y: A) -> (edge: r(y, at)) -> B(y)) -> B(at)
+    step: (at: A, call: (y: A) -> (edge: r(y, at)) -> B(y)) -> B(at)
 ): B(x) #transparent = AccessibilityTree.rec.{u, v}(A, r,
     { at: A, access: AccessibilityTree<A, r, at> -> B(at) },
     { at, below, call -> step(at, call) },
     x, tree)
 
-public theorem wellFoundedRecStep<A: Type u, r: (y: A) -> (x: A) -> Prop, B: A -> Sort v, x: A>(
-    below: (y: A) -> (edge: r(y, x)) -> AccessibilityTree<A, r, y>,
-    step: (at: A) -> (call: (y: A) -> (edge: r(y, at)) -> B(y)) -> B(at)
+public theorem wellFoundedRecStep<A: Type u, r: (y: A, x: A) -> Prop, B: A -> Sort v, x: A>(
+    below: (y: A, edge: r(y, x)) -> AccessibilityTree<A, r, y>,
+    step: (at: A, call: (y: A) -> (edge: r(y, at)) -> B(y)) -> B(at)
 ): wellFoundedRec<A, r, B>(x, AccessibilityTree.step<A, r, x>(below), step) ==
     step(x, { y, edge -> wellFoundedRec<A, r, B>(y, below(y, edge), step) }) by proof { @exact(refl) }
 
-public theorem wellFoundedRecPreserves<A: Type u, r: A -> A -> Prop, B: A -> Sort v, x: A>(
-    tree: AccessibilityTree<A, r, x>, holds: (at: A) -> B(at) -> Prop,
-    step: (at: A) -> ((y: A) -> r(y, at) -> B(y)) -> B(at),
-    preserves: (at: A) -> (call: (y: A) -> r(y, at) -> B(y)) ->
-        ((y: A) -> (edge: r(y, at)) -> holds(y, call(y, edge))) -> holds(at, step(at, call))
+public theorem wellFoundedRecPreserves<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    tree: AccessibilityTree<A, r, x>, holds: (at: A, B(at)) -> Prop,
+    step: (at: A, ((y: A) -> r(y, at) -> B(y))) -> B(at),
+    preserves: (at: A, call: (y: A, r(y, at)) -> B(y),
+        ((y: A) -> (edge: r(y, at)) -> holds(y, call(y, edge)))) -> holds(at, step(at, call))
 ): holds(x, wellFoundedRec<A, r, B>(x, tree, step)) by proof {
     @induct(tree) {
         case AccessibilityTree.step(at, below) with ih =>
@@ -35,13 +35,13 @@ public theorem wellFoundedRecPreserves<A: Type u, r: A -> A -> Prop, B: A -> Sor
     }
 }
 
-public theorem wellFoundedRecRelated<A: Type u, r: (y: A) -> (x: A) -> Prop, P: A -> Sort v, Q: A -> Sort w, x: A>(
+public theorem wellFoundedRecRelated<A: Type u, r: (y: A, x: A) -> Prop, P: A -> Sort v, Q: A -> Sort w, x: A>(
     tree: AccessibilityTree<A, r, x>,
-    related: (at: A) -> P(at) -> Q(at) -> Prop,
-    first: (at: A) -> ((y: A) -> r(y, at) -> P(y)) -> P(at),
-    second: (at: A) -> ((y: A) -> r(y, at) -> Q(y)) -> Q(at),
-    step: (at: A) -> (p: (y: A) -> r(y, at) -> P(y)) -> (q: (y: A) -> r(y, at) -> Q(y)) ->
-        ((y: A) -> (edge: r(y, at)) -> related(y, p(y, edge), q(y, edge))) ->
+    related: (at: A, P(at), Q(at)) -> Prop,
+    first: (at: A, ((y: A) -> r(y, at) -> P(y))) -> P(at),
+    second: (at: A, ((y: A) -> r(y, at) -> Q(y))) -> Q(at),
+    step: (at: A, p: (y: A, r(y, at)) -> P(y), q: (y: A, r(y, at)) -> Q(y),
+        ((y: A) -> (edge: r(y, at)) -> related(y, p(y, edge), q(y, edge)))) ->
         related(at, first(at, p), second(at, q))):
     related(x, wellFoundedRec<A, r, P>(x, tree, first), wellFoundedRec<A, r, Q>(x, tree, second)) by proof {
     @induct(tree) {

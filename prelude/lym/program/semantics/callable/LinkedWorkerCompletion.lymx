@@ -62,12 +62,12 @@ public theorem linkedFactoryBindCompletionAt<S: Type,E: Type,R: Type h,table: Li
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
     completes: LinkedWorkerCompletes.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,table,base,
         bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)>,
-    post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    post: (Exit.{h}<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,grew: LinkedCompletionGrowth<S,E,table,base,before>,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
             R,next(f),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),post)):
     CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,
@@ -193,8 +193,8 @@ public theorem linkedKnownVirtualInvokeCompletion<S: Type,E: Type,A: Type h,B: A
 
 public type LinkedSmallerWorkerCompletion(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
     callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
-    ready: A -> EntryState<S,E,table> -> Type w,
-    post: (x: A) -> (before: EntryState<S,E,table>) -> ready(x,before) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
+    ready: (A, EntryState<S,E,table>) -> Type w,
+    post: (x: A, before: EntryState<S,E,table>, ready(x,before)) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
     parent: A) =
     (y: A) -> (at: EntryState<S,E,table>) -> Lt<measure(y),measure(parent)> -> LinkedCompletionGrowth<S,E,table,base,at> ->
         (prepared: ready(y,at)) ->
@@ -204,11 +204,11 @@ public type LinkedSmallerWorkerCompletion(S: Type,E: Type,table: List<PublishedC
 // Select the worker in the reached registry and index its contract by the evidence for its own entry heap.
 public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
     callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
-    measure: A -> Nat,ready: A -> EntryState<S,E,table> -> Type w,
-    post: (x: A) -> (before: EntryState<S,E,table>) -> ready(x,before) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
+    measure: A -> Nat,ready: (A, EntryState<S,E,table>) -> Type w,
+    post: (x: A, before: EntryState<S,E,table>, ready(x,before)) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
     selected: SelectedWorkerFrom<S,E,table,A,B,callee,worker,base>,
-    each: (x: A) -> (before: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
-        (prepared: ready(x,before)) -> LinkedSmallerWorkerCompletion(S,E,table,A,B,callee,base,measure,ready,post,x) ->
+    each: (x: A, before: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>,
+        prepared: ready(x,before), LinkedSmallerWorkerCompletion(S,E,table,A,B,callee,base,measure,ready,post,x)) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
             B(x),worker(x),before,post(x,before,prepared)),
     initial: A,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,prepared: ready(initial,before)):
@@ -236,7 +236,7 @@ public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<Publis
     })
 }
 
-public ghost fun normalCompletionPost<E: Type,A: Type h,State: Type w>(post: A -> State -> Prop):
+public ghost fun normalCompletionPost<E: Type,A: Type h,State: Type w>(post: (A, State) -> Prop):
     Exit.{h}<E,A> -> State -> Prop #transparent = { outcome,after -> when (outcome) {
         case Exit.ok(value) => post(value,after)
         case Exit.failed(_) => True
@@ -244,7 +244,7 @@ public ghost fun normalCompletionPost<E: Type,A: Type h,State: Type w>(post: A -
 
 public theorem linkedCompletedNormalValuePost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>,P: A -> Prop>(
-    completed: (before: EntryState.{h}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+    completed: (before: EntryState.{h}<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
             A,program,before,normalCompletionPost.{h,h + 1}<E,A,EntryState.{h}<S,E,table>>(
                 { value: A,_: EntryState.{h}<S,E,table> -> P(value) }))):
@@ -267,7 +267,7 @@ public theorem linkedCompletedNormalValuePost<S: Type,E: Type,A: Type h,table: L
 
 public theorem mapNormalCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h>(program: Computation<S,E,A>,before: St,
-    previous: A -> St -> Prop,requested: A -> St -> Prop,
+    previous: (A, St) -> Prop,requested: (A, St) -> Prop,
     known: CompletionPost(S,K,spec,E,St,m,A,program,before,normalCompletionPost.{h,w}<E,A,St>(previous)),
     convert: (value: A) -> (after: St) -> previous(value,after) -> requested(value,after)):
     CompletionPost(S,K,spec,E,St,m,A,program,before,normalCompletionPost.{h,w}<E,A,St>(requested)) by proof {
@@ -280,10 +280,10 @@ public theorem mapNormalCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E
 }
 
 private theorem completionPostAtExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
-    base: LinkedRegistry<S,E,table>,post: Exit<E,A> -> EntryState<S,E,table> -> Prop>(outcome: Exit<E,A>,after: EntryState<S,E,table>,
+    base: LinkedRegistry<S,E,table>,post: (Exit<E,A>, EntryState<S,E,table>) -> Prop>(outcome: Exit<E,A>,after: EntryState<S,E,table>,
     grew: LinkedCompletionGrowth<S,E,table,base,after>,
-    normal: (value: A) -> (state: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,state> -> post(Exit.ok<E,A>(value),state),
-    failed: (error: E) -> (state: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,state> -> post(Exit.failed<E,A>(error),state)):
+    normal: (value: A, state: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,state>) -> post(Exit.ok<E,A>(value),state),
+    failed: (error: E, state: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,state>) -> post(Exit.failed<E,A>(error),state)):
     post(outcome,after) by proof {
     when (outcome) {
         case Exit.ok(value) => @exact(normal(value,after,grew))
@@ -295,7 +295,7 @@ private theorem completionPostAtExit<S: Type,E: Type,A: Type h,table: List<Publi
 public theorem linkedCompletionPost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
     completion: HasCompletion(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before),
-    post: Exit<E,A> -> EntryState<S,E,table> -> Prop,
+    post: (Exit<E,A>, EntryState<S,E,table>) -> Prop,
     normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> -> post(Exit.ok<E,A>(value),after),
     failed: (error: E) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> -> post(Exit.failed<E,A>(error),after)):
     CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before,post) by proof {
@@ -323,8 +323,8 @@ private ghost fun captureCompletedCall<S: Type,E: Type,A: Type h,table: List<Pub
 public theorem linkedCaptureCompletionPost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
     completion: HasCompletion(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before),
-    post: Exit<E,Exit<E,A>> -> EntryState<S,E,table> -> Prop,
-    resume: (outcome: Exit<E,A>) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
+    post: (Exit<E,Exit<E,A>>, EntryState<S,E,table>) -> Prop,
+    resume: (outcome: Exit<E,A>, after: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,after>) ->
         post(Exit.ok<E,Exit<E,A>>(outcome),after)):
     CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
         Exit<E,A>,captureCall(program),before,post) by proof {
@@ -337,14 +337,14 @@ public theorem linkedCaptureCompletionPost<S: Type,E: Type,A: Type h,table: List
 public theorem linkedAllocatedCompletionPost<S: Type,E: Type,A: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
-    known: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    known: (Exit.{h}<E,A>, EntryState<S,E,table>) -> Prop,
     completion: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
         entryMachine<S,E>(table),A,program,before,known),
-    post: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
-    normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
-        AllocationTransport(S,before.heap,after.heap) -> known(Exit.ok.{h}<E,A>(value),after) -> post(Exit.ok.{h}<E,A>(value),after),
-    failed: (error: E) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
-        AllocationTransport(S,before.heap,after.heap) -> known(Exit.failed.{h}<E,A>(error),after) -> post(Exit.failed.{h}<E,A>(error),after)):
+    post: (Exit.{h}<E,A>, EntryState<S,E,table>) -> Prop,
+    normal: (value: A, after: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,after>,
+        AllocationTransport(S,before.heap,after.heap), known(Exit.ok.{h}<E,A>(value),after)) -> post(Exit.ok.{h}<E,A>(value),after),
+    failed: (error: E, after: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,after>,
+        AllocationTransport(S,before.heap,after.heap), known(Exit.failed.{h}<E,A>(error),after)) -> post(Exit.failed.{h}<E,A>(error),after)):
     CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
         A,program,before,post) by proof {
     @exact({
@@ -366,10 +366,10 @@ public theorem linkedAllocatedCompletionPost<S: Type,E: Type,A: Type h,
 public theorem linkedAllocatedCaptureCompletionPost<S: Type,E: Type,A: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
-    known: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    known: (Exit.{h}<E,A>, EntryState<S,E,table>) -> Prop,
     completion: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
         entryMachine<S,E>(table),A,program,before,known),
-    post: Exit.{h}<E,Exit.{h}<E,A>> -> EntryState<S,E,table> -> Prop,
+    post: (Exit.{h}<E,Exit.{h}<E,A>>, EntryState<S,E,table>) -> Prop,
     normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
         AllocationTransport(S,before.heap,after.heap) ->
         known(Exit.ok.{h}<E,A>(value),after) -> post(Exit.ok.{h}<E,Exit.{h}<E,A>>(Exit.ok.{h}<E,A>(value)),after),

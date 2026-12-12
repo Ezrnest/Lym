@@ -14,11 +14,11 @@ public ghost fun writeThenReadField<S: Type,E: Type,P: Type h,R: Type h>(receive
         Computation.perform.{h}<S,E,P,R>(HeapOp.readField.{h}<S,P>(receiver,key),{ reply: P -> Computation.done.{h}<S,E,R>(answer(reply)) }) })
 
 public theorem linkedFieldValueLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
-    P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop>(
+    P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop>(
     Field: code.shape.sig(env).Arg -> Type h,receiver: code.shape.sig(env).Arg -> Nat,key: code.shape.sig(env).Arg -> ObjectFieldKey,
     value: (x: code.shape.sig(env).Arg) -> Field(x),answer: (x: code.shape.sig(env).Arg) -> Field(x) -> code.shape.sig(env).Ret(x),
     matches: (x: code.shape.sig(env).Arg) -> code.worker(env,x) == writeThenReadField.{h}<Unit,E,Field(x),code.shape.sig(env).Ret(x)>(receiver(x),key(x),value(x),answer(x)),
-    holds: (x: code.shape.sig(env).Arg) -> P(x,answer(x,value(x)))): LinkedValueLaw<E,code,env,P> by proof {
+    holds: (x: code.shape.sig(env).Arg) -> P(x,answer(x)(value(x)))): LinkedValueLaw<E,code,env,P> by proof {
     @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(x) @intro(state)
     @destruct(state,LiveState(table,b))
     @intro(unique) @rewrite(matches(x)) @intro(ex) @intro(end) @intro(run)
@@ -33,7 +33,7 @@ public theorem linkedFieldValueLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: 
             val k = key(x)
             val write = HeapOp.writeField.{h}<Unit,Field(x)>(r,k,value(x))
             val read = HeapOp.readField.{h}<Unit,Field(x)>(r,k)
-            val rest = { _: Unit -> Computation.perform.{h}<Unit,E,Field(x),R>(read,{ reply: Field(x) -> Computation.done.{h}<Unit,E,R>(answer(x,reply)) }) }
+            val rest = { _: Unit -> Computation.perform.{h}<Unit,E,Field(x),R>(read,{ reply: Field(x) -> Computation.done.{h}<Unit,E,R>(answer(x)(reply)) }) }
             observePerformReply.{h,h + 1}<Unit,K,spec,E,St,m,Unit,R,write,rest,before,ex,end,NominalFieldPresent(Unit,b,r,nominalFieldView<Field(x)>(k),k)>(
                 run,{ reply,middle,step -> liveRequestLocation<Unit,K,spec,sites,allowed,Unit,write,before,reply,middle>(step) })
         })
@@ -49,18 +49,18 @@ public theorem linkedFieldValueLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: 
         val k = key(x)
         val v = value(x)
         val program = writeThenReadField.{h}<Unit,E,Field(x),R>(r,k,v,answer(x))
-        val out = Exit.ok.{h}<E,R>(answer(x,v))
+        val out = Exit.ok.{h}<E,R>(answer(x)(v))
         val post = { outcome: Exit<E,R>,t: St -> exitCondition<E,R,St>({ a: R,st: St -> P(x,a) },{ _: E, _: St -> True },outcome,t) }
         val write = HeapOp.writeField.{h}<Unit,Field(x)>(r,k,v)
         val read = HeapOp.readField.{h}<Unit,Field(x)>(r,k)
-        val done = { y: Field(x) -> Computation.done.{h}<Unit,E,R>(answer(x,y)) }
+        val done = { y: Field(x) -> Computation.done.{h}<Unit,E,R>(answer(x)(y)) }
         val rest = { _: Unit -> Computation.perform.{h}<Unit,E,Field(x),R>(read,done) }
         val updated = putNominalField(pos,v)
         val finished = LiveState<Unit,K,spec>(table,updated)
         val changed = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Unit>(write,table,b,Unit.unit,updated,HeapStep.writeField.{h}<Unit,Field(x)>(b,r,k,pos,v))
         val seen = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,Field(x)>(read,table,updated,v,updated,
             nominalFieldReadStep<Unit,Field(x),updated,r,k>(nominalFieldAfterWrite(pos,v,pos),v,readWrittenNominalField(pos,v)))
-        val result = Runs.done.{h,h + 1}<Unit,K,spec,E,St,m,R>(answer(x,v),finished)
+        val result = Runs.done.{h,h + 1}<Unit,K,spec,E,St,m,R>(answer(x)(v),finished)
         val got = Runs.perform.{h,h + 1}<Unit,K,spec,E,St,m,Field(x),R>(read,done,finished,v,finished,out,finished,seen,result)
         val executed = Runs.perform.{h,h + 1}<Unit,K,spec,E,St,m,Unit,R>(write,rest,before,Unit.unit,finished,out,finished,changed,got)
         val observation = Completed<Unit,K,spec,E,St,m,R,program,before>(out,finished,executed)

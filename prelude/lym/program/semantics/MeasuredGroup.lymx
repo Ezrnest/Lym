@@ -70,12 +70,12 @@ public type RankedMemberCompletion(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 
 public theorem wellFoundedGroupCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,I: Type u,R: Type v,g: RankedGroup.{h,w,u,v}<S,E,St,I,R>>(
-    order: R -> R -> Prop,
-    located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+    order: (R, R) -> Prop,
+    located: (i: I, x: g.sig(i).Arg, s: St, g.ready(i,x,s)) ->
         ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
-    each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
+    each: (i: I, x: g.sig(i).Arg, s: St, good: g.ready(i,x,s),
         ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> order(g.measure(j,y),g.measure(i,x)) -> g.ready(j,y,t) ->
-            RankedMemberCompletion(S,K,spec,E,St,m,I,R,g,j,y,t)) ->
+            RankedMemberCompletion(S,K,spec,E,St,m,I,R,g,j,y,t))) ->
         CompletionPost(S,K,spec,E,St,m,g.sig(i).Ret(x),
             resolveBody<S,K,spec,{ A: Type h -> Computation<S,E,A> },g.sig(i).Arg,g.sig(i).Ret>(
                 m.registry(s),g.handle(i),m.bodies,located(i,x,s,good),x),s,g.post(i,x,s)),
@@ -101,7 +101,7 @@ public type MemberCompletion(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St:
 
 public theorem measuredGroupCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,I: Type u,g: MeasuredGroup.{h,w,u}<S,E,St,I>>(
-    located: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> g.ready(i,x,s) ->
+    located: (i: I, x: g.sig(i).Arg, s: St, g.ready(i,x,s)) ->
         ValidFn<S,K,spec,m.registry(s),g.sig(i).Arg,g.sig(i).Ret,g.handle(i)>,
     each: (i: I) -> (x: g.sig(i).Arg) -> (s: St) -> (good: g.ready(i,x,s)) ->
         ((j: I) -> (y: g.sig(j).Arg) -> (t: St) -> Lt<g.measure(j,y),g.measure(i,x)> -> g.ready(j,y,t) ->
@@ -120,8 +120,8 @@ public theorem measuredGroupCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E
 public theorem withMeasuredMemberInputs<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),x: X,
     goal: EntryState<S,E,table> -> Prop,
-    each: (reg: LinkedRegistry<S,E,table>) -> (heap: Heap.{h}<S>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg> -> positions(heap) ->
+    each: (reg: LinkedRegistry<S,E,table>, heap: Heap.{h}<S>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,reg>, positions(heap)) ->
         goal(LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(reg,heap))):
     (s: EntryState<S,E,table>) -> measuredEntryReady<S,E,X>(table,issued,positions,x,s) -> goal(s) by proof {
     @intro(s)

@@ -167,7 +167,7 @@ class JvmReturnIntegrationTest {
                 val deferred = proceed(at)
                 return when (at) {
                     case Nat.Zero => 3
-                    case Nat.Succ(prior) => Nat.Succ(proceed(prior, natLeReflexive(Nat.Succ(prior))))
+                    case Nat.Succ(prior) => Nat.Succ(proceed(prior)(natLeReflexive(Nat.Succ(prior))))
                 }
             }
             public fun entry(at: Nat): Nat = natStrongRec<Answer>(step, at)

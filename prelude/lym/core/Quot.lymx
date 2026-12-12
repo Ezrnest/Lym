@@ -3,21 +3,21 @@ package lym.core
 universe u, v
 
 @primitive("quotient")
-public type Quot(A: Sort u, R: A -> A -> Prop): Sort u
+public type Quot(A: Sort u, R: (A, A) -> Prop): Sort u
 
-public fun quotMk<A: Sort u, R: A -> A -> Prop>(value: A): Quot<A, R> #transparent =
+public fun quotMk<A: Sort u, R: (A, A) -> Prop>(value: A): Quot<A, R> #transparent =
     Quot.mk.{u}(A, R, value)
 
-public fun quotLift<A: Sort u, R: A -> A -> Prop, B: Sort v>(
+public fun quotLift<A: Sort u, R: (A, A) -> Prop, B: Sort v>(
     f: A -> B,
-    respect: (a: A) -> (b: A) -> R(a, b) -> f(a) == f(b),
+    respect: (a: A, b: A, R(a, b)) -> f(a) == f(b),
     q: Quot<A, R>
 ): B #transparent = Quot.lift.{u, v}(A, R, B, f,
     { (a: A, b: A, related: R(a, b), P: B -> Prop, proof: P(f(a))) ->
         subst(P, f(a), f(b), respect(a, b, related), proof)
     }, q)
 
-public fun quotInd<A: Sort u, R: A -> A -> Prop>(
+public fun quotInd<A: Sort u, R: (A, A) -> Prop>(
     P: Quot<A, R> -> Prop,
     onRepresentative: (a: A) -> P(quotMk<A, R>(a)),
     q: Quot<A, R>

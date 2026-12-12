@@ -15,7 +15,7 @@ public ghost fun valueExit<E: Type,A: Type h>(ok: A -> Prop,failed: E -> Prop,ou
     }
 
 public ghost fun loopIterationPost<E: Type,St: Type w,X: Type h,R: Type h>(
-    next: X -> St -> Prop,post: Exit.{h}<E,R> -> St -> Prop,
+    next: (X, St) -> Prop,post: (Exit.{h}<E,R>, St) -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,R>>,after: St): Prop #transparent =
     valueExit<E,LoopStep.{h + 1,h + 1}<X,R>>({ reply: LoopStep.{h + 1,h + 1}<X,R> -> when (reply) {
         case LoopStep.next(value) => next(value,after)

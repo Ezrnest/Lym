@@ -16,7 +16,7 @@ public type EntryWlpAt(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,
 // Enabled requests are needed even if no execution ever returns. Access and
 // exit clauses refer to the same entry, heap, machine and reached cursor.
 public theorem enabledEntryWlp<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
-    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: (Exit<E,A>, EntryState<S,E,entry.table>) -> Prop>(
     inputs: EntryEnabledPrefixes<S,E,A,entry,before>,allowed: EntryEvery<S,E,A,entry,permit,entryCursor(entry,before)>,
     exits: (ex: Exit<E,A>) -> (after: EntryState<S,E,entry.table>) ->
         EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after> -> post(ex,after)):

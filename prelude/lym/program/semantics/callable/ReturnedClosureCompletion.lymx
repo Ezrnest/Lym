@@ -34,7 +34,7 @@ public theorem linkedNativeFactoryCompletesReturningClosure<S: Type,E: Type,F: T
     selection: LinkedFactorySelections.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal,table,factory,worker>,
     capture: C,completes: LinkedWorkerCompletes.{max(max(a,b),h)}<S,E,Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,table,base,
         bindLinkedFactory.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>(factory,capture)>,
-    checked: (at: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at> -> P(worker(capture),at)):
+    checked: (at: LinkedRegistry<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at>) -> P(worker(capture),at)):
     LinkedWorkerCompletesReturningClosure.{h,a,b}<S,E,F,A,B,table,P,base,
         Computation.bind.{max(max(a,b),h)}(bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture),
             { f: ClosureHandle.{a,b}<A,B,F> -> Computation.done.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>(f) })> by proof {

@@ -27,7 +27,7 @@ public theorem linkedWorkerExistingExit<S: Type,E: Type,A: Type h,table: List<Pu
 
 public theorem linkedWorkerCaptureExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,
-    post: Exit<E,A> -> Heap.{h}<S> -> Prop,failed: E -> Heap.{h}<S> -> Prop>(
+    post: Exit<E,A> -> Heap.{h}<S> -> Prop,failed: (E, Heap.{h}<S>) -> Prop>(
     law: LinkedWorkerExitLaw<S,E,A,table,base,program,pre,post>):
     LinkedWorkerExitLaw<S,E,Exit<E,A>,table,base,captureCall(program),pre,
         exitCondition<E,Exit<E,A>,Heap.{h}<S>>(post,failed)> by proof {
@@ -59,11 +59,11 @@ public theorem linkedWorkerExitAfterGrowth<S: Type,E: Type,A: Type h,table: List
 }
 
 public theorem linkedWorkerAdaptExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
-    p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
-    requested: Exit<E,A> -> Heap.{h}<S> -> Prop>(
+    p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,post: (Exit<E,A>, Heap.{h}<S>) -> Prop,
+    requested: (Exit<E,A>, Heap.{h}<S>) -> Prop>(
     law: LinkedWorkerExitLaw<S,E,A,table,base,p,childPre,post>,
-    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),
-    after: (outcome: Exit<E,A>) -> (b: Heap.{h}<S>) -> post(outcome,b) -> requested(outcome,b)):
+    ready: (b: Heap.{h}<S>, pre(b)) -> childPre(b),
+    after: (outcome: Exit<E,A>, b: Heap.{h}<S>, post(outcome,b)) -> requested(outcome,b)):
     LinkedWorkerExitLaw<S,E,A,table,base,p,pre,requested> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(outcome) @intro(end) @intro(run)
     @exact(after(outcome,end.heap,law(at,grew,ready(at.heap,prior),outcome,end,run)))
@@ -72,11 +72,11 @@ public theorem linkedWorkerAdaptExit<S: Type,E: Type,A: Type h,table: List<Publi
 // Both laws consume the same completed invocation. Normality rules out its exceptional arm.
 public theorem linkedWorkerAdaptNormalExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,
-    p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
-    requested: Exit<E,A> -> Heap.{h}<S> -> Prop>(
+    p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,post: (Exit<E,A>, Heap.{h}<S>) -> Prop,
+    requested: (Exit<E,A>, Heap.{h}<S>) -> Prop>(
     law: LinkedWorkerExitLaw<S,E,A,table,base,p,childPre,post>,normal: LinkedWorkerNormalExits<S,E,A,table,base,p>,
-    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),
-    after: (v: A) -> (b: Heap.{h}<S>) -> post(Exit.ok<E,A>(v),b) -> requested(Exit.ok<E,A>(v),b)):
+    ready: (b: Heap.{h}<S>, pre(b)) -> childPre(b),
+    after: (v: A, b: Heap.{h}<S>, post(Exit.ok<E,A>(v),b)) -> requested(Exit.ok<E,A>(v),b)):
     LinkedWorkerExitLaw<S,E,A,table,base,p,pre,requested> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(outcome)
     when (outcome) {
@@ -104,13 +104,13 @@ public theorem startLinkedWorkerFrom<S: Type,E: Type,A: Type h,table: List<Publi
 }
 
 public ghost fun bindLinkedWorkerPost<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
-    next: X -> Computation<S,E,A>,post: Exit<E,A> -> Heap.{h}<S> -> Prop):
+    next: X -> Computation<S,E,A>,post: (Exit<E,A>, Heap.{h}<S>) -> Prop):
     Exit<E,X> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,X,Heap.{h}<S>>({ x,b -> LinkedWorkerFromHeap<S,E,A,table,base,next(x),b,post> },
         { e,b -> post(Exit.failed<E,A>(e),b) })
 
 public theorem linkedWorkerBindExit<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
-    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    first: Computation<S,E,X>,next: X -> Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,post: (Exit<E,A>, Heap.{h}<S>) -> Prop,
     law: LinkedWorkerExitLaw<S,E,X,table,base,first,pre,bindLinkedWorkerPost<S,E,X,A,table,base>(next,post)>):
     LinkedWorkerExitLaw<S,E,A,table,base,Computation.bind<S,E,X,A>(first,next),pre,post> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(outcome) @intro(end) @intro(run)
@@ -142,7 +142,7 @@ public ghost fun cleanupWithLinkedWorkerPost<S: Type,E: Type,A: Type h,C: Type h
 public theorem linkedWorkerContinueAfterCleanupIndexedExit<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     first: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
-    pre: Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,post: (Exit<E,R>, Heap.{h}<S>) -> Prop,
     law: LinkedWorkerExitLaw<S,E,A,table,base,first,pre,cleanupIndexedLinkedWorkerPost<S,E,A,C,R,table,base>(cleanup,resume,post)>):
     LinkedWorkerExitLaw<S,E,R,table,base,continueAfterCleanupIndexed(first,cleanup,resume),pre,post> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(outcome) @intro(end) @intro(run)
@@ -176,13 +176,13 @@ public theorem linkedWorkerContinueAfterCleanupWithExit<S: Type,E: Type,A: Type 
 }
 
 public ghost fun handleLinkedWorkerPost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
-    recover: E -> Computation<S,E,A>,post: Exit<E,A> -> Heap.{h}<S> -> Prop):
+    recover: E -> Computation<S,E,A>,post: (Exit<E,A>, Heap.{h}<S>) -> Prop):
     Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,A,Heap.{h}<S>>({ v,b -> post(Exit.ok<E,A>(v),b) },
         { e,b -> LinkedWorkerFromHeap<S,E,A,table,base,recover(e),b,post> })
 
 public theorem linkedWorkerHandleExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
-    first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,
+    first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,pre: Heap.{h}<S> -> Prop,post: (Exit<E,A>, Heap.{h}<S>) -> Prop,
     law: LinkedWorkerExitLaw<S,E,A,table,base,first,pre,handleLinkedWorkerPost<S,E,A,table,base>(recover,post)>):
     LinkedWorkerExitLaw<S,E,A,table,base,Computation.handle<S,E,A>(first,recover),pre,post> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(outcome) @intro(end) @intro(run)
@@ -255,7 +255,7 @@ public theorem linkedWorkerInvokeExitPostFrom<S: Type,E: Type,table: List<Publis
     base: LinkedRegistry<S,E,table>,X: Type h,B: X -> Type h>(
     f: Fn<S,X,B>,worker: (x: X) -> Computation<S,E,B(x)>,arg: X,
     select: SelectedWorkerFrom<S,E,table,X,B,f,worker,base>,post: Exit<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
-    checked: (before: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    checked: (before: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>) ->
         ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),B(arg),worker(arg),before,post),
     before: EntryState.{h}<S,E,table>,growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>):
     ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),B(arg),
@@ -267,16 +267,16 @@ public theorem linkedWorkerInvokeExitPostFrom<S: Type,E: Type,table: List<Publis
 public theorem linkedAllocatedCompletionPostWithGrowth<S: Type,E: Type,A: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
-    known: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    known: (Exit.{h}<E,A>, EntryState<S,E,table>) -> Prop,
     completion: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
         entryMachine<S,E>(table),A,program,before,known),
-    post: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
-    normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
-        LinkedCompletionGrowth<S,E,table,before.table,after> -> AllocationTransport(S,before.heap,after.heap) ->
-        known(Exit.ok<E,A>(value),after) -> post(Exit.ok<E,A>(value),after),
-    failed: (error: E) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
-        LinkedCompletionGrowth<S,E,table,before.table,after> -> AllocationTransport(S,before.heap,after.heap) ->
-        known(Exit.failed<E,A>(error),after) -> post(Exit.failed<E,A>(error),after)):
+    post: (Exit.{h}<E,A>, EntryState<S,E,table>) -> Prop,
+    normal: (value: A, after: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,after>,
+        LinkedCompletionGrowth<S,E,table,before.table,after>, AllocationTransport(S,before.heap,after.heap),
+        known(Exit.ok<E,A>(value),after)) -> post(Exit.ok<E,A>(value),after),
+    failed: (error: E, after: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,after>,
+        LinkedCompletionGrowth<S,E,table,before.table,after>, AllocationTransport(S,before.heap,after.heap),
+        known(Exit.failed<E,A>(error),after)) -> post(Exit.failed<E,A>(error),after)):
     CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
         entryMachine<S,E>(table),A,program,before,post) by proof {
     @exact({
@@ -298,10 +298,10 @@ public theorem linkedAllocatedCompletionPostWithGrowth<S: Type,E: Type,A: Type h
 public theorem linkedAllocatedCaptureCompletionPostWithGrowth<S: Type,E: Type,A: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation.{h}<S,E,A>,before: EntryState<S,E,table>,entry: LinkedCompletionGrowth<S,E,table,base,before>,
-    known: Exit.{h}<E,A> -> EntryState<S,E,table> -> Prop,
+    known: (Exit.{h}<E,A>, EntryState<S,E,table>) -> Prop,
     completion: CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,
         entryMachine<S,E>(table),A,program,before,known),
-    post: Exit.{h}<E,Exit.{h}<E,A>> -> EntryState<S,E,table> -> Prop,
+    post: (Exit.{h}<E,Exit.{h}<E,A>>, EntryState<S,E,table>) -> Prop,
     normal: (value: A) -> (after: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,after> ->
         LinkedCompletionGrowth<S,E,table,before.table,after> -> AllocationTransport(S,before.heap,after.heap) ->
         known(Exit.ok.{h}<E,A>(value),after) -> post(Exit.ok.{h}<E,Exit.{h}<E,A>>(Exit.ok.{h}<E,A>(value)),after),
@@ -331,16 +331,16 @@ public theorem linkedAllocatedExitPost<S: Type,E: Type,A: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation<S,E,A>,before: EntryState.{h}<S,E,table>,
     entry: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    known: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,
+    known: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,
     checked: ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
         entryMachine<S,E>(table),A,program,before,known),
-    post: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,
-    normal: (value: A) -> (after: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table> ->
-        AllocationTransport(S,before.heap,after.heap) -> known(Exit.ok<E,A>(value),after) -> post(Exit.ok<E,A>(value),after),
-    failed: (error: E) -> (after: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table> ->
-        AllocationTransport(S,before.heap,after.heap) -> known(Exit.failed<E,A>(error),after) -> post(Exit.failed<E,A>(error),after)):
+    post: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,
+    normal: (value: A, after: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table>,
+        AllocationTransport(S,before.heap,after.heap), known(Exit.ok<E,A>(value),after)) -> post(Exit.ok<E,A>(value),after),
+    failed: (error: E, after: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table>,
+        AllocationTransport(S,before.heap,after.heap), known(Exit.failed<E,A>(error),after)) -> post(Exit.failed<E,A>(error),after)):
     ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
         entryMachine<S,E>(table),A,program,before,post) by proof {
     @intro(outcome) @intro(after) @intro(run)
@@ -362,10 +362,10 @@ public theorem linkedAllocatedCaptureExitPost<S: Type,E: Type,A: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
     program: Computation<S,E,A>,before: EntryState.{h}<S,E,table>,
     entry: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    known: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,
+    known: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,
     checked: ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
         entryMachine<S,E>(table),A,program,before,known),
-    post: Exit<E,Exit<E,A>> -> EntryState.{h}<S,E,table> -> Prop,
+    post: (Exit<E,Exit<E,A>>, EntryState.{h}<S,E,table>) -> Prop,
     normal: (value: A) -> (after: EntryState.{h}<S,E,table>) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table> -> AllocationTransport(S,before.heap,after.heap) ->
         known(Exit.ok<E,A>(value),after) -> post(Exit.ok<E,Exit<E,A>>(Exit.ok<E,A>(value)),after),
@@ -395,12 +395,12 @@ public theorem linkedFactoryBindExitPost<S: Type,E: Type,R: Type h,table: List<P
     factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
-    post: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    post: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>) ->
         ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
             R,next(f),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),post)):
     ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,

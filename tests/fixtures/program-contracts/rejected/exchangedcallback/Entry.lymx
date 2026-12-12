@@ -7,7 +7,7 @@ import returnclient.*
 
 // These executions call the same factory with the same capture and public guarantee.
 // Only the instance returned by the second execution may use its entry evidence.
-private theorem exchange(allowed: Row -> State -> Prop,seed: Nat,s: State,middle: State,end: State,
+private theorem exchange(allowed: (Row, State) -> Prop,seed: Nat,s: State,middle: State,end: State,
     first: WordReader<seed>,second: WordReader<seed>,issued: Returns<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,
         State,machine(allowed),WordReader<seed>,makeReader(seed),s,first,middle>,
     reissued: Returns<Unit,Unit,linkedSpec<Unit,Nothing,Unit>(image),Nothing,

@@ -22,15 +22,15 @@ public inductive class Sample<A: Type u, savedCount: Nat, requested: Nat>(saved:
 // Both operations belong to this declaration. Its read receives the original public
 // handle, and its continuation receives the native value observed by the interpreter.
 public fun sample<R: Type u -> Type r, A: Type u, T: Type p>(env: Capture<R,A>, count: Nat,
-    finish: Sample<A,env.count,count> -> T, read: R(A) -> (A -> T) -> T): T #transparent =
+    finish: Sample<A,env.count,count> -> T, read: (R(A), A -> T) -> T): T #transparent =
     read(env.cell,{ current: A -> finish(Sample<A,env.count,count>(env.saved,repeatValue<A>(count,current))) })
 
 // Instantiate Good with the caller's Runs at its own heap. The read law is required
 // for the actual captured address and observed value; this theorem supplies neither.
 public theorem observedSample<R: Type u -> Type r, A: Type u, T: Type p>(env: Capture<R,A>, count: Nat,
-    finish: Sample<A,env.count,count> -> T, read: R(A) -> (A -> T) -> T,
+    finish: Sample<A,env.count,count> -> T, read: (R(A), A -> T) -> T,
     current: A, Good: T -> Prop,
-    atRead: (next: A -> T) -> Good(next(current)) -> Good(read(env.cell,next)),
+    atRead: (next: A -> T, Good(next(current))) -> Good(read(env.cell,next)),
     atReturn: Good(finish(Sample<A,env.count,count>(env.saved,repeatValue<A>(count,current))))):
     Good(sample<R,A,T>(env,count,finish,read)) by proof {
     @exact(atRead({ x: A -> finish(Sample<A,env.count,count>(env.saved,repeatValue<A>(count,x))) },atReturn))

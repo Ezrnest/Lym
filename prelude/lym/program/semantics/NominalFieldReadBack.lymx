@@ -149,7 +149,7 @@ public theorem readNominalFieldInEqualHeap<S: Type,P: Type h,before: Heap.{h}<S>
 // The request itself still requires permission, before a reply is available.
 public theorem observedReadDataAccess<S: Type,E: Type,A: Type h,P: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
     receiver: Nat,key: ObjectFieldKey,saved: P,next: P -> Program<S,E,A>,pre: Heap.{h}<S> -> Prop,
-    observed: (b: Heap.{h}<S>) -> pre(b) -> nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,saved),
+    observed: (b: Heap.{h}<S>, pre(b)) -> nominalFieldHolds(b,receiver,nominalFieldView<P>(key),key,saved),
     permitted: reads(nominalFieldPlace<S>(receiver,key)),
     tail: WorkerDataAccessFrom<S,E,A,reads,writes,next(saved),pre>):
     WorkerDataAccessFrom<S,E,A,reads,writes,Program.perform<S,E,P,A>(HeapOp.readField<S,P>(receiver,key),next),pre> by proof {

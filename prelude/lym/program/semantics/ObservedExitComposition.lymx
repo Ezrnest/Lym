@@ -13,14 +13,14 @@ public theorem unconstrainedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 }
 
 public theorem returnedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(value: A,state: St,holds: post(Exit.ok<E,A>(value),state)):
+    m: Machine<S,K,spec,E,St>,A: Type h,post: (Exit<E,A>, St) -> Prop>(value: A,state: St,holds: post(Exit.ok<E,A>(value),state)):
     ExitPost<S,K,spec,E,St,m,A,Computation.done<S,E,A>(value),state,post> by proof {
     @intro(outcome) @intro(after) @intro(run)
     @exact(observeHead(run)(post,holds))
 }
 
 public theorem raisedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(error: E,state: St,holds: post(Exit.failed<E,A>(error),state)):
+    m: Machine<S,K,spec,E,St>,A: Type h,post: (Exit<E,A>, St) -> Prop>(error: E,state: St,holds: post(Exit.failed<E,A>(error),state)):
     ExitPost<S,K,spec,E,St,m,A,Computation.raise<S,E,A>(error),state,post> by proof {
     @intro(outcome) @intro(after) @intro(run)
     @exact(observeHead(run)(post,holds))
@@ -28,7 +28,7 @@ public theorem raisedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 
 public ghost fun bindObservedExitCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(next: X -> Computation<S,E,A>,
-    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
+    post: (Exit<E,A>, St) -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => ExitPost(S,K,spec,E,St,m,A,next(value),state,post)
     case Exit.failed(error) => post(Exit.failed<E,A>(error),state)
 }
@@ -52,7 +52,7 @@ public theorem bindKnownDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 
 public theorem bindObservedDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type,A: Type h,post: Exit<E,A> -> St -> Prop>(
-    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X) -> predicate(observed) -> Computation<S,E,A>,before: St,
+    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X, predicate(observed)) -> Computation<S,E,A>,before: St,
     tail: ExitPost(S,K,spec,E,St,m,A,next(value,witness),before,post)):
     ExitPost(S,K,spec,E,St,m,A,Computation.bind<S,E,Subtype<X,predicate>,A>(
         Computation.done<S,E,Subtype<X,predicate>>(Subtype<X,predicate>(value,witness)),
@@ -63,7 +63,7 @@ public theorem bindObservedDoneExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},
 
 public ghost fun handleObservedExitCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h>(handler: E -> Computation<S,E,A>,
-    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
+    post: (Exit<E,A>, St) -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => post(Exit.ok<E,A>(value),state)
     case Exit.failed(error) => ExitPost(S,K,spec,E,St,m,A,handler(error),state,post)
 }

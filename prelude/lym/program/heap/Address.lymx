@@ -28,7 +28,7 @@ private fun extendLocated<D: Type u, previous: List<D>, number: Nat>(entry: D, f
 // Select the maker at the actual length by induction on the list and number.
 // The last case needs no transport: both indices reduce to Zero at the same time.
 private fun matchLength<D: Type u>(world: List<D>, number: Nat,
-    Target: (items: List<D>) -> Nat -> Type v,
+    Target: (items: List<D>, Nat) -> Type v,
     make: (items: List<D>) -> Target(items, listSize(items))): Option<Target(world, number)> #transparent = when (world) {
     case List.nil => when (number) {
         case Zero => Option.some<Target(List.nil<D>, Zero)>(make(List.nil<D>))
@@ -43,7 +43,7 @@ private fun matchLength<D: Type u>(world: List<D>, number: Nat,
 }
 
 private theorem matchLengthSelf<D: Type u>(world: List<D>):
-    (Target: (items: List<D>) -> Nat -> Type v) ->
+    (Target: (items: List<D>, Nat) -> Type v) ->
     (make: (items: List<D>) -> Target(items, listSize(items))) ->
     matchLength<D>(world, listSize(world), Target, make) == Option.some<Target(world, listSize(world))>(make(world))
 by proof {

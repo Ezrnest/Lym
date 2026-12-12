@@ -55,7 +55,7 @@ public theorem declaredSlotWlp<E: Type,A: Type h,worker: Computation<Unit,E,A>,p
     allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
     table: Registry<Unit,K,linkedSpec<Unit,E,K>(image)>,b: Heap.{h}<Unit>,pos: RefAt<Unit,p.Whole,b.world,p.receiver>,
     reads: PlaceAddress<Unit> -> Prop,writes: PlaceAddress<Unit> -> Prop,canRead: reads(read),canWrite: writes(write),
-    post: Exit<E,A> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    post: (Exit<E,A>, LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> Prop,
     finished: post(Exit.ok<E,A>(value),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>(table,putPart<Unit,p.Whole,A,b,p.receiver>(indexedPart(p,p.index),pos,value)))):
     RequestWlp<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
         A,{ T: Type h,op: HeapOp<Unit,T>,at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> dataAccessAllowed(reads,writes,op) },

@@ -17,10 +17,10 @@ public type IssuedReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Ty
 
 public theorem issuedRequestContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
     call: (x: X) -> Computation<S,E,B(x)>,worker: (x: X) -> Computation<S,E,B(x)>,issued: St,
-    admit: X -> St -> Prop,access: X -> St -> RequestPolicy.{h,h + 1}<S,St>,exit: (x: X) -> St -> Exit<E,B(x)> -> St -> Prop,total: X -> St -> Prop,
-    grows: (x: X) -> (s: St) -> admit(x,s) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>,
+    admit: (X, St) -> Prop,access: (X, St) -> RequestPolicy.{h,h + 1}<S,St>,exit: (x: X, St) -> Exit<E,B(x)> -> St -> Prop,total: (X, St) -> Prop,
+    grows: (x: X, s: St, admit(x,s)) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>,
     unique: atomicUnique(m),selection: IssuedSourceSelection<S,K,spec,E,St,m,X,B,call,worker,issued>,
-    law: (x: X) -> (s: St) -> admit(x,s) ->
+    law: (x: X, s: St, admit(x,s)) ->
         And<RequestWlp<S,K,spec,E,St,m,B(x),access(x,s),exit(x,s),worker(x),s>,total(x,s) -> HasCompletion(S,K,spec,E,St,m,B(x),worker(x),s)>):
     IssuedReceipt<S,K,spec,E,St,m,X,B,call,requestContract<S,E,St,X,B>(admit,access,exit,total)> by proof {
     @destruct(selection,Exists(raw,established))

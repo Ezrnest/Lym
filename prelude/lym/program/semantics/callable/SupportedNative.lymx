@@ -24,13 +24,13 @@ public inductive class NativeRenaming<cutoff: Nat>(
 
 // The compiler constructs law from the checked input and outcome types. The
 // runtime field is the original callable. Both evidence fields erase.
-public inductive class SupportedNative<F: Type u,law: Nat -> F -> Prop>(
+public inductive class SupportedNative<F: Type u,law: (Nat, F) -> Prop>(
     action: F,
     ghost cutoff: Nat,
     ghost sound: law(cutoff,action)
 ): Type u
 
-public fun relatedResult<A: Type u,E: Type v>(value: A -> A -> Prop,error: E -> E -> Prop,
+public fun relatedResult<A: Type u,E: Type v>(value: (A, A) -> Prop,error: (E, E) -> Prop,
     left: Result<A,E>,right: Result<A,E>): Prop #transparent =
     when (left) {
         case Result.ok(x) => when (right) { case Result.ok(y) => value(x,y) case Result.err(_) => False }
@@ -92,4 +92,4 @@ public theorem extendedCutoffFits(prior: Nat,id: Nat,size: Nat,havePrior: natLe(
 
 // A separately linked owner can publish this claim about its exact native action
 // while keeping both the private outcome and its computation opaque.
-public type HasNativeSupport(F: Type u,law: Nat -> F -> Prop,cutoff: Nat,action: F) = law(cutoff,action)
+public type HasNativeSupport(F: Type u,law: (Nat, F) -> Prop,cutoff: Nat,action: F) = law(cutoff,action)

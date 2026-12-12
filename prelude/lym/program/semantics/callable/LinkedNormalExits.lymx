@@ -46,7 +46,7 @@ public type LinkedNormalCallPolicy(S: Type,E: Type,table: List<PublishedCode.{h}
     (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> EntryState.{h}<S,E,table> -> Prop
 
 public ghost fun staticLinkedNormalCalls<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
-    P: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop): LinkedNormalCallPolicy<S,E,table> #transparent =
+    P: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop): LinkedNormalCallPolicy<S,E,table> #transparent =
     { X,B,f,x,_ -> P(X,B,f,x) }
 
 public ghost fun stateNormalCalls<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
@@ -61,7 +61,7 @@ private type LinkedRunPost(S: Type,E: Type,A: Type h,table: List<PublishedCode.{
 
 public type LinkedWorkerConditionAtObserving(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     P: LinkedNormalCallPolicy<S,E,table>,p: Computation<S,E,A>,
-    observed: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,before: EntryState.{h}<S,E,table>) =
+    observed: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,before: EntryState.{h}<S,E,table>) =
     (post: RunPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,p,before>) ->
     ((outcome: Exit<E,A>) -> (after: EntryState.{h}<S,E,table>) ->
         (run: EntryRuns<S,E,A,linkEntry<S,E,A>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,after>) ->
@@ -157,8 +157,8 @@ public theorem liftLinkedWorkerNormalCondition<S: Type,E: Type,R: Type h,table: 
 
 public theorem linkedAssumeNormalCall<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     P: LinkedNormalCallPolicy<S,E,table>,X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X>(
-    permitted: (before: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    permitted: (before: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>) ->
         P(X,B,f,x,before)): LinkedWorkerNormalCondition<S,E,B(x),table,base,P,Computation.invoke<S,E,X,B>(f,x)> by proof {
     @intro(before) @intro(grew) @intro(post) @intro(resume)
     @exact(Or.inr(And(Or.inl(permitted(before,grew)),resume)))
@@ -177,7 +177,7 @@ public theorem linkedInvokeNormalAt<S: Type,E: Type,table: List<PublishedCode.{h
 public theorem linkedConditionWeakenObservation<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>>(
     p: Computation<S,E,R>,from: Exit<E,R> -> Prop,to: Exit<E,R> -> Prop,
-    first: LinkedWorkerConditionWith<S,E,R,table,base,P,p,from>,convert: (outcome: Exit<E,R>) -> from(outcome) -> to(outcome)):
+    first: LinkedWorkerConditionWith<S,E,R,table,base,P,p,from>,convert: (outcome: Exit<E,R>, from(outcome)) -> to(outcome)):
     LinkedWorkerConditionWith<S,E,R,table,base,P,p,to> by proof {
     @intro(before) @intro(grew) @intro(post) @intro(resume)
     @exact(first(before,grew,post,{ outcome,after,run,known -> resume(outcome,after,run,convert(outcome,known)) }))
@@ -223,7 +223,7 @@ public theorem linkedConditionEveryExitWith<S: Type,E: Type,R: Type h,table: Lis
 
 public theorem linkedConditionDoneObservingAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     P: LinkedNormalCallPolicy<S,E,table>>(
-    value: R,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    value: R,observed: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,fact: observed(Exit.ok<E,R>(value),before)):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,Computation.done<S,E,R>(value),observed,before> by proof {
     @intro(post) @intro(resume)
@@ -233,7 +233,7 @@ public theorem linkedConditionDoneObservingAt<S: Type,E: Type,R: Type h,table: L
 
 public theorem linkedConditionRaiseObservingAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     P: LinkedNormalCallPolicy<S,E,table>>(
-    error: E,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    error: E,observed: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,fact: observed(Exit.failed<E,R>(error),before)):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,Computation.raise<S,E,R>(error),observed,before> by proof {
     @intro(post) @intro(resume)
@@ -263,9 +263,9 @@ public theorem linkedConditionPerformObservingAt<S: Type,E: Type,R: Type h,table
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,T: Type h>(
     op: HeapOp<S,T>,next: T -> Computation<S,E,R>,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (reply: T) -> (middle: EntryState.{h}<S,E,table>) ->
-        EntryAtomicStep.{h}<S,E,T,table,op,before,reply,middle> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table> ->
+    tail: (reply: T, middle: EntryState.{h}<S,E,table>,
+        EntryAtomicStep.{h}<S,E,T,table,op,before,reply,middle>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table>) ->
         LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(reply),observed,middle>):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,Computation.perform<S,E,T,R>(op,next),observed,before> by proof {
     @intro(post) @intro(resume)
@@ -465,15 +465,15 @@ public theorem linkedKnownVirtualInvocationConditionAt<S: Type,E: Type,A: Type h
 public theorem linkedConditionBindObservingAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,T: Type h>(
     first: Computation<S,E,T>,next: T -> Computation<S,E,R>,
-    acceptReply: T -> EntryState.{h}<S,E,table> -> Prop,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    acceptReply: (T, EntryState.{h}<S,E,table>) -> Prop,observed: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
     head: LinkedWorkerConditionAtObserving.{h}<S,E,T,table,P,first,
         { out: Exit<E,T>,at: EntryState.{h}<S,E,table> ->
             valueExit({ reply: T -> acceptReply(reply,at) },{ e: E -> observed(Exit.failed<E,R>(e),at) },out) },before>,
-    tail: (reply: T) -> (middle: EntryState.{h}<S,E,table>) ->
-        EntryRuns<S,E,T,linkEntry<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok<E,T>(reply),middle> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table> ->
-        acceptReply(reply,middle) -> LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(reply),observed,middle>):
+    tail: (reply: T, middle: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,T,linkEntry<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok<E,T>(reply),middle>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table>,
+        acceptReply(reply,middle)) -> LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(reply),observed,middle>):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,Computation.bind<S,E,T,R>(first,next),observed,before> by proof {
     @intro(post) @intro(resume)
     @exact({
@@ -497,8 +497,8 @@ public theorem linkedConditionBindObservingAt<S: Type,E: Type,R: Type h,table: L
 
 public theorem linkedConditionObserveNormalRepliesAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     P: LinkedNormalCallPolicy<S,E,table>>(
-    p: Computation<S,E,R>,accepted: R -> EntryState.{h}<S,E,table> -> Prop,
-    failed: E -> EntryState.{h}<S,E,table> -> Prop,before: EntryState.{h}<S,E,table>,
+    p: Computation<S,E,R>,accepted: (R, EntryState.{h}<S,E,table>) -> Prop,
+    failed: (E, EntryState.{h}<S,E,table>) -> Prop,before: EntryState.{h}<S,E,table>,
     normal: LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,p,{ out: Exit<E,R>,at: EntryState.{h}<S,E,table> ->
         valueExit({ reply: R -> accepted(reply,at) },{ _: E -> False },out) },before>):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,p,{ out: Exit<E,R>,at: EntryState.{h}<S,E,table> ->
@@ -515,9 +515,9 @@ public theorem linkedConditionBindAt<S: Type,E: Type,R: Type h,table: List<Publi
     first: Computation<S,E,T>,next: T -> Computation<S,E,R>,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
     head: LinkedWorkerConditionAtWith<S,E,T,table,P,first,{ ex: Exit<E,T> -> normalExit(ex) },before>,
-    tail: (reply: T) -> (middle: EntryState.{h}<S,E,table>) ->
-        EntryRuns<S,E,T,linkEntry<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok<E,T>(reply),middle> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table> ->
+    tail: (reply: T, middle: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,T,linkEntry<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok<E,T>(reply),middle>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table>) ->
         LinkedWorkerConditionAtWith<S,E,R,table,P,next(reply),{ ex: Exit<E,R> -> normalExit(ex) },middle>):
     LinkedWorkerConditionAtWith<S,E,R,table,P,Computation.bind<S,E,T,R>(first,next),
         { ex: Exit<E,R> -> normalExit(ex) },before> by proof {
@@ -570,7 +570,7 @@ public theorem linkedConditionBindWith<S: Type,E: Type,R: Type h,table: List<Pub
     first: Computation<S,E,T>,next: T -> Computation<S,E,R>,acceptReply: T -> Prop,observed: Exit<E,R> -> Prop,
     head: LinkedWorkerConditionWith<S,E,T,table,base,P,first,
         { out: Exit<E,T> -> valueExit(acceptReply,{ e: E -> observed(Exit.failed<E,R>(e)) },out) }>,
-    tail: (reply: T) -> acceptReply(reply) -> LinkedWorkerConditionWith<S,E,R,table,base,P,next(reply),observed>):
+    tail: (reply: T, acceptReply(reply)) -> LinkedWorkerConditionWith<S,E,R,table,base,P,next(reply),observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,Computation.bind<S,E,T,R>(first,next),observed> by proof {
     @intro(before) @intro(grew)
     @exact(linkedConditionBindObservingAt.{h}<S,E,R,table,base,P,T>(first,next,
@@ -639,7 +639,7 @@ public theorem linkedWorkerExistingNormal<S: Type,E: Type,A: Type h,table: List<
 }
 
 public type LinkedCallNormality(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,issued: LinkedRegistry<S,E,table>,
-    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop) =
+    allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop) =
     (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) -> (x: X) -> allowed(X,B,f,x) ->
         LinkedWorkerNormalExits<S,E,B(x),table,issued,Computation.invoke<S,E,X,B>(f,x)>
 
@@ -657,8 +657,8 @@ public theorem linkedCallNormalExact<S: Type,E: Type,table: List<PublishedCode.{
 }
 
 public ghost fun eitherNormalCalls<S: Type>(
-    left: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
-    right: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    left: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,
+    right: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent = Or<left(X,B,f,x),right(X,B,f,x)>
 
 public ghost fun noNormalCalls<S: Type>(X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent = False
@@ -682,7 +682,7 @@ public theorem linkedCallNormalNone<S: Type,E: Type,table: List<PublishedCode.{h
 
 public ghost fun groupNormalCalls<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     first: Nat,admits: MemberAdmissions<S,E,Env,group.members>,
-    external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent =
     Or<GroupCalls<S,E,Env,group,first,admits,X,B,f,x>,external(X,B,f,x)>
 
@@ -722,7 +722,7 @@ public type GroupWorkerNormalCase(S: Type,E: Type,A: Type h,table: List<Publishe
 // The roster follows the same ordered member list as the registration witness.
 public ghost fun groupNormalRoster<S: Type,E: Type,Env: Type h>(
     members: List<RecursiveMember.{h}<S,E,Env>>,capture: Env,
-    evidence: (A: Type h) -> Computation<S,E,A> -> Prop): MemberAdmissions<S,E,Env,members> -> Prop #transparent =
+    evidence: (A: Type h, Computation<S,E,A>) -> Prop): MemberAdmissions<S,E,Env,members> -> Prop #transparent =
     when (members) {
         case List.nil => { _ -> True }
         case List.cons(member,rest) => { admits ->
@@ -745,7 +745,7 @@ public type GroupStateNormalCases(S: Type,E: Type,table: List<PublishedCode.{h}<
         { A: Type h,p: Computation<S,E,A> -> LinkedWorkerNormalCondition<S,E,A,table,before.table,allowed,p> })(admits(before))
 
 private theorem groupNormalRosterAt<S: Type,E: Type,Env: Type h>(
-    members: List<RecursiveMember.{h}<S,E,Env>>,capture: Env,evidence: (A: Type h) -> Computation<S,E,A> -> Prop):
+    members: List<RecursiveMember.{h}<S,E,Env>>,capture: Env,evidence: (A: Type h, Computation<S,E,A>) -> Prop):
     (admits: MemberAdmissions<S,E,Env,members>) -> groupNormalRoster<S,E,Env>(members,capture,evidence)(admits) ->
     (index: Nat) -> (at: listInBounds(members,index)) -> (x: listGet(members,index,at).A) -> admits(index,at,x) ->
     evidence(listGet(members,index,at).B(x),listGet(members,index,at).worker(capture,x)) by proof {
@@ -765,7 +765,7 @@ private theorem groupNormalRosterAt<S: Type,E: Type,Env: Type h>(
 
 private theorem selectedGroupCallLaw<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
     group: RecursiveGroup.{h}<S,E,Env>,first: Nat,registered: RegisteredGroup.{h}<S,E,Env,group>,issued: LinkedRegistry<S,E,table>,
-    admits: MemberAdmissions<S,E,Env,group.members>,evidence: (A: Type h) -> Computation<S,E,A> -> Prop>(
+    admits: MemberAdmissions<S,E,Env,group.members>,evidence: (A: Type h, Computation<S,E,A>) -> Prop>(
     starts: registeredGroupStart<S,E,Env,group>(registered) == first,
     selected: GroupMemberSelections<S,E,table,Env,group,registered,group.reserve(first),issued>,
     each: groupNormalRoster<S,E,Env>(group.members,group.reserve(first),evidence)(admits)):
@@ -803,7 +803,7 @@ private theorem selectedGroupCallLaw<S: Type,E: Type,table: List<PublishedCode.{
 public theorem linkedWorkerGroupNormal<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
     group: RecursiveGroup.{h}<S,E,Env>,first: Nat,registered: RegisteredGroup.{h}<S,E,Env,group>,issued: LinkedRegistry<S,E,table>,
     admits: MemberAdmissions<S,E,Env,group.members>,
-    external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,p: Computation<S,E,R>>(
+    external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,p: Computation<S,E,R>>(
     starts: registeredGroupStart<S,E,Env,group>(registered) == first,
     selected: GroupMemberSelections<S,E,table,Env,group,registered,group.reserve(first),issued>,
     each: groupNormalCases<S,E,table,Env>(group.members,group.reserve(first),issued,groupNormalCalls<S,E,Env,group>(first,admits,external))(admits),
@@ -842,7 +842,7 @@ public theorem linkedWorkerGroupNormal<S: Type,E: Type,R: Type h,table: List<Pub
 public theorem linkedWorkerGroupStateNormal<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
     group: RecursiveGroup.{h}<S,E,Env>,first: Nat,registered: RegisteredGroup.{h}<S,E,Env,group>,issued: LinkedRegistry<S,E,table>,
     admits: LinkedMemberAdmissions<S,E,table,Env,group.members>,
-    external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,p: Computation<S,E,R>>(
+    external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,p: Computation<S,E,R>>(
     starts: registeredGroupStart<S,E,Env,group>(registered) == first,
     selected: GroupMemberSelections<S,E,table,Env,group,registered,group.reserve(first),issued>,
     each: GroupStateNormalCases<S,E,table,Env,group.members,group.reserve(first),issued,
@@ -884,7 +884,7 @@ public theorem linkedWorkerGroupStateNormal<S: Type,E: Type,R: Type h,table: Lis
 }
 
 public theorem linkedWorkerExitFromConditionAt<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>>(
-    p: Computation<S,E,A>,observed: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,before: EntryState.{h}<S,E,table>,
+    p: Computation<S,E,A>,observed: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,before: EntryState.{h}<S,E,table>,
     checked: LinkedWorkerConditionAtObserving.{h}<S,E,A,table,staticLinkedNormalCalls<S,E,table>(noNormalCalls<S>),p,observed,before>):
     ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,p,before,observed> by proof {
     @intro(outcome) @intro(after) @intro(run)
@@ -1015,13 +1015,13 @@ public theorem linkedWorkerHandleNormal<S: Type,E: Type,A: Type h,table: List<Pu
 public theorem linkedConditionBindCaptureObservingAt<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,R: Type h>(
     call: Computation<S,E,A>,next: Exit<E,A> -> Computation<S,E,R>,
-    rawObserved: Exit<E,A> -> EntryState.{h}<S,E,table> -> Prop,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    rawObserved: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
     first: LinkedWorkerConditionAtObserving.{h}<S,E,A,table,P,call,rawObserved,before>,
-    tail: (pending: Exit<E,A>) -> (middle: EntryState.{h}<S,E,table>) ->
-        EntryRuns<S,E,A,linkEntry<S,E,A>(table,call),entryRegistration.{h}<S,E,table>,before,pending,middle> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table> ->
-        rawObserved(pending,middle) -> LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(pending),observed,middle>):
+    tail: (pending: Exit<E,A>, middle: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,A,linkEntry<S,E,A>(table,call),entryRegistration.{h}<S,E,table>,before,pending,middle>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,middle.table>,
+        rawObserved(pending,middle)) -> LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(pending),observed,middle>):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,
         Computation.bind<S,E,Exit<E,A>,R>(captureCall<S,E,A>(call),next),observed,before> by proof {
     @intro(post) @intro(resume)
@@ -1059,7 +1059,7 @@ public theorem linkedConditionBindCaptureWith<S: Type,E: Type,A: Type h,table: L
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,R: Type h>(
     call: Computation<S,E,A>,next: Exit<E,A> -> Computation<S,E,R>,rawObserved: Exit<E,A> -> Prop,observed: Exit<E,R> -> Prop,
     first: LinkedWorkerConditionWith<S,E,A,table,base,P,call,rawObserved>,
-    tail: (pending: Exit<E,A>) -> rawObserved(pending) -> LinkedWorkerConditionWith<S,E,R,table,base,P,next(pending),observed>):
+    tail: (pending: Exit<E,A>, rawObserved(pending)) -> LinkedWorkerConditionWith<S,E,R,table,base,P,next(pending),observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,
         Computation.bind<S,E,Exit<E,A>,R>(captureCall<S,E,A>(call),next),observed> by proof {
     @intro(before) @intro(grew)
@@ -1074,10 +1074,10 @@ public theorem linkedConditionContinueAfterCleanupIndexed<S: Type,E: Type,A: Typ
     call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
     rawObserved: Exit<E,A> -> Prop,acceptCleaned: (pending: Exit<E,A>) -> C(pending) -> Prop,observed: Exit<E,R> -> Prop,
     first: LinkedWorkerConditionWith<S,E,A,table,base,P,call,rawObserved>,
-    second: (pending: Exit<E,A>) -> rawObserved(pending) -> LinkedWorkerConditionWith<S,E,C(pending),table,base,P,cleanup(pending),
+    second: (pending: Exit<E,A>, rawObserved(pending)) -> LinkedWorkerConditionWith<S,E,C(pending),table,base,P,cleanup(pending),
         { out: Exit<E,C(pending)> -> valueExit(acceptCleaned(pending),{ e: E -> observed(Exit.failed<E,R>(e)) },out) }>,
-    rest: (pending: Exit<E,A>) -> rawObserved(pending) -> (cleaned: C(pending)) -> acceptCleaned(pending)(cleaned) ->
-        LinkedWorkerConditionWith<S,E,R,table,base,P,resume(pending,cleaned),observed>):
+    rest: (pending: Exit<E,A>, rawObserved(pending)) -> (cleaned: C(pending)) -> acceptCleaned(pending)(cleaned) ->
+        LinkedWorkerConditionWith<S,E,R,table,base,P,resume(pending)(cleaned),observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,continueAfterCleanupIndexed(call,cleanup,resume),observed> by proof {
     @exact({
         val next = { pending: Exit<E,A> -> Computation.bind<S,E,C(pending),R>(cleanup(pending),resume(pending)) }
@@ -1089,7 +1089,7 @@ public theorem linkedConditionContinueAfterCleanupIndexed<S: Type,E: Type,A: Typ
 
 public theorem linkedConditionContinueAfterCleanupWith<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: Exit<E,A> -> C -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: (Exit<E,A>, C) -> Computation<S,E,R>,
     rawObserved: Exit<E,A> -> Prop,acceptCleaned: Exit<E,A> -> C -> Prop,observed: Exit<E,R> -> Prop,
     first: LinkedWorkerConditionWith<S,E,A,table,base,P,call,rawObserved>,
     second: (pending: Exit<E,A>) -> rawObserved(pending) -> LinkedWorkerConditionWith<S,E,C,table,base,P,cleanup(pending),
@@ -1103,9 +1103,9 @@ public theorem linkedConditionContinueAfterCleanupWith<S: Type,E: Type,A: Type h
 
 public theorem linkedConditionContinueAfterCleanupIndexedNormal<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Exit<E,A> -> Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>, C(pending)) -> Computation<S,E,R>,
     second: (pending: Exit<E,A>) -> LinkedWorkerNormalCondition<S,E,C(pending),table,base,P,cleanup(pending)>,
-    rest: (pending: Exit<E,A>) -> (cleaned: C(pending)) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(pending,cleaned)>):
+    rest: (pending: Exit<E,A>, cleaned: C(pending)) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(pending,cleaned)>):
     LinkedWorkerNormalCondition<S,E,R,table,base,P,continueAfterCleanupIndexed(call,cleanup,resume)> by proof {
     @exact(linkedConditionContinueAfterCleanupIndexed<S,E,A,table,base,P,C,R>(call,cleanup,resume,
         { _: Exit<E,A> -> True },{ pending: Exit<E,A>,_: C(pending) -> True },{ ex: Exit<E,R> -> normalExit(ex) },
@@ -1115,7 +1115,7 @@ public theorem linkedConditionContinueAfterCleanupIndexedNormal<S: Type,E: Type,
 
 public theorem linkedConditionContinueAfterCleanupWithNormal<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: Exit<E,A> -> C -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: (Exit<E,A>, C) -> Computation<S,E,R>,
     second: (pending: Exit<E,A>) -> LinkedWorkerNormalCondition<S,E,C,table,base,P,cleanup(pending)>,
     rest: (pending: Exit<E,A>) -> (cleaned: C) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(pending,cleaned)>):
     LinkedWorkerNormalCondition<S,E,R,table,base,P,continueAfterCleanupWith(call,cleanup,resume)> by proof {
@@ -1125,7 +1125,7 @@ public theorem linkedConditionContinueAfterCleanupWithNormal<S: Type,E: Type,A: 
 
 public theorem linkedConditionContinueAfterConditionalCleanupIndexed<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Exit<E,A> -> Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>, C(pending)) -> Computation<S,E,R>,
     first: LinkedWorkerNormalCondition<S,E,A,table,base,P,call>,
     second: (saved: A) -> LinkedWorkerNormalCondition<S,E,C(Exit.ok<E,A>(saved)),table,base,P,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(Exit.ok<E,A>(saved),cleaned)>):
@@ -1141,7 +1141,7 @@ public theorem linkedConditionContinueAfterConditionalCleanupIndexed<S: Type,E: 
 
 public theorem linkedConditionContinueAfterConditionalCleanupWith<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: Exit<E,A> -> C -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: (Exit<E,A>, C) -> Computation<S,E,R>,
     first: LinkedWorkerNormalCondition<S,E,A,table,base,P,call>,
     second: (saved: A) -> LinkedWorkerNormalCondition<S,E,C,table,base,P,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(Exit.ok<E,A>(saved),cleaned)>):
@@ -1152,7 +1152,7 @@ public theorem linkedConditionContinueAfterConditionalCleanupWith<S: Type,E: Typ
 
 public theorem linkedConditionContinueAfterNormalCleanupIndexed<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Exit<E,A> -> Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,resume: (pending: Exit<E,A>, C(pending)) -> Computation<S,E,R>,
     first: LinkedWorkerNormalExits<S,E,A,table,base,call>,
     second: (saved: A) -> LinkedWorkerNormalCondition<S,E,C(Exit.ok<E,A>(saved)),table,base,P,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(Exit.ok<E,A>(saved),cleaned)>):
@@ -1163,7 +1163,7 @@ public theorem linkedConditionContinueAfterNormalCleanupIndexed<S: Type,E: Type,
 
 public theorem linkedConditionContinueAfterNormalCleanupWith<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>,C: Type h,R: Type h>(
-    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: Exit<E,A> -> C -> Computation<S,E,R>,
+    call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,resume: (Exit<E,A>, C) -> Computation<S,E,R>,
     first: LinkedWorkerNormalExits<S,E,A,table,base,call>,
     second: (saved: A) -> LinkedWorkerNormalCondition<S,E,C,table,base,P,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C) -> LinkedWorkerNormalCondition<S,E,R,table,base,P,resume(Exit.ok<E,A>(saved),cleaned)>):
@@ -1174,7 +1174,7 @@ public theorem linkedConditionContinueAfterNormalCleanupWith<S: Type,E: Type,A: 
 
 public theorem linkedWorkerContinueAfterCleanupIndexedNormal<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,C: Exit<E,A> -> Type h,R: Type h>(call: Computation<S,E,A>,cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,
-    resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,
+    resume: (pending: Exit<E,A>, C(pending)) -> Computation<S,E,R>,
     first: LinkedWorkerNormalExits<S,E,A,table,base,call>,
     second: (saved: A) -> LinkedWorkerNormalExits<S,E,C(Exit.ok<E,A>(saved)),table,base,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C(Exit.ok<E,A>(saved))) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
@@ -1195,7 +1195,7 @@ public theorem linkedWorkerContinueAfterCleanupIndexedNormal<S: Type,E: Type,A: 
 
 public theorem linkedWorkerContinueAfterCleanupWithNormal<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,C: Type h,R: Type h>(call: Computation<S,E,A>,cleanup: Exit<E,A> -> Computation<S,E,C>,
-    resume: Exit<E,A> -> C -> Computation<S,E,R>,
+    resume: (Exit<E,A>, C) -> Computation<S,E,R>,
     first: LinkedWorkerNormalExits<S,E,A,table,base,call>,
     second: (saved: A) -> LinkedWorkerNormalExits<S,E,C,table,base,cleanup(Exit.ok<E,A>(saved))>,
     rest: (saved: A) -> (cleaned: C) -> normalExitCondition(resume(Exit.ok<E,A>(saved),cleaned))):
@@ -1235,8 +1235,8 @@ public theorem linkedWorkerGroupStateMemberInvokeNormal<S: Type,E: Type,table: L
     foreign: LinkedCallNormality<S,E,table,issued,external>,index: Nat,at: listInBounds(group.members,index),
     arg: listGet(group.members,index,at).A,entry: LinkedRegistry<S,E,table>,
     reachesEntry: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,entry>,
-    allowed: (before: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),entry,before.table> -> admits(before)(index,at,arg)):
+    allowed: (before: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),entry,before.table>) -> admits(before)(index,at,arg)):
     LinkedWorkerNormalExits<S,E,listGet(group.members,index,at).B(arg),table,entry,
         invokeMember<S,E,Env,group,listGet(group.members,index,at)>(registeredGroupMember<S,E,Env,group>(registered,index,at),arg)> by proof {
     @exact({
@@ -1288,9 +1288,9 @@ public theorem withLinkedCallbackFieldNormal<S: Type,E: Type,F: Type,A: Type a,B
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,receiver: Nat,key: ObjectFieldKey,
     before: EntryState.{max(max(a,b),h)}<S,E,table>,actual: ObjectDescription.{max(max(a,b),h),max(max(a,b),h)}>(
     outcome: Prop,receipt: LinkedCallbackFieldNormalAt.{h,a,b}<S,E,F,A,B,table,receiver,key,before,actual>,
-    next: (f: ClosureHandle<A,B,F>) ->
-        nominalFieldHolds(before.heap,receiver,nominalFieldView.{max(max(a,b),h)}<ClosureHandle<A,B,F>>(key),key,f) ->
-        LinkedClosureNormalReceipt.{h,a,b}<S,E,F,A,B,table,before.table,f> -> outcome): outcome by proof {
+    next: (f: ClosureHandle<A,B,F>,
+        nominalFieldHolds(before.heap,receiver,nominalFieldView.{max(max(a,b),h)}<ClosureHandle<A,B,F>>(key),key,f),
+        LinkedClosureNormalReceipt.{h,a,b}<S,E,F,A,B,table,before.table,f>) -> outcome): outcome by proof {
     @destruct(receipt.right,Exists(f,proof))
     @exact(next(f,proof.left,proof.right))
 }
@@ -1445,10 +1445,10 @@ public theorem linkedWorkerBindFactoryExit<S: Type,E: Type,R: Type h,table: List
     factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
-    pre: Heap.{h}<S> -> Prop,post: Exit<E,R> -> Heap.{h}<S> -> Prop,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
+    pre: Heap.{h}<S> -> Prop,post: (Exit<E,R>, Heap.{h}<S>) -> Prop,
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>) ->
         LinkedWorkerExitLaw<S,E,R,table,issued,next(f),pre,post>):
     LinkedWorkerExitLaw<S,E,R,table,base,
         Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(
@@ -1479,9 +1479,9 @@ public theorem linkedWorkerBindFactoryNormal<S: Type,E: Type,R: Type h,table: Li
     factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>) ->
         LinkedWorkerNormalExits<S,E,R,table,issued,next(f)>):
     LinkedWorkerNormalExits<S,E,R,table,base,
         Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(
@@ -1499,12 +1499,12 @@ public theorem linkedFactoryBindConditionObservingAt<S: Type,E: Type,R: Type h,t
     worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
-    observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    observed: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>) ->
         LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(f),observed,LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap)>):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,
         Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(
@@ -1548,9 +1548,9 @@ public theorem linkedFactoryBindConditionAt<S: Type,E: Type,R: Type h,table: Lis
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
     observed: Exit<E,R> -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>) ->
         LinkedWorkerConditionAtWith<S,E,R,table,P,next(f),observed,LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap)>):
     LinkedWorkerConditionAtWith<S,E,R,table,P,
         Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(
@@ -1567,9 +1567,9 @@ public theorem linkedFactoryBindConditionWith<S: Type,E: Type,R: Type h,table: L
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
     observed: Exit<E,R> -> Prop,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>) ->
         LinkedWorkerConditionWith<S,E,R,table,issued,P,next(f),observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,
         Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(
@@ -1588,14 +1588,14 @@ private theorem linkedDecodedFactoryBindConditionObservingAt<S: Type,E: Type,R: 
     worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     wrap: Fn<S,sig(capture).Arg,sig(capture).Ret> -> View,
-    sameCall: View -> Fn<S,sig(capture).Arg,sig(capture).Ret> -> Prop,
+    sameCall: (View, Fn<S,sig(capture).Arg,sig(capture).Ret>) -> Prop,
     invokes: (raw: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> sameCall(wrap(raw),raw),
-    next: View -> Computation<S,E,R>,observed: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,
+    next: View -> Computation<S,E,R>,observed: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (wrapped: View) -> (raw: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,raw,worker(capture),issued> -> sameCall(wrapped,raw) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    tail: (wrapped: View, raw: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,raw,worker(capture),issued>, sameCall(wrapped,raw),
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>) ->
         LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,next(wrapped),observed,
             LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap)>):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,
@@ -1651,12 +1651,12 @@ public theorem linkedClosureFactoryBindConditionAt<S: Type,E: Type,F: Type,R: Ty
     next: ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F> -> Computation<S,E,R>,
     observed: Exit<E,R> -> Prop,
     before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (wrapped: ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>) ->
-        (raw: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,raw,worker(capture),issued> ->
+    tail: (wrapped: ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>,
+        raw: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,raw,worker(capture),issued>,
         ((x: sig(capture).Arg) -> callClosureIn.{h,h,h}<S,E,F,sig(capture).Arg,sig(capture).Ret>(wrapped,x) ==
-            Computation.invoke.{h}<S,E,sig(capture).Arg,sig(capture).Ret>(raw,x)) ->
+            Computation.invoke.{h}<S,E,sig(capture).Arg,sig(capture).Ret>(raw,x))) ->
         LinkedWorkerConditionAtWith<S,E,R,table,P,next(wrapped),observed,
             LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap)>):
     LinkedWorkerConditionAtWith<S,E,R,table,P,
@@ -1691,12 +1691,12 @@ public theorem linkedClosureFactoryBindConditionWith<S: Type,E: Type,F: Type,R: 
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F> -> Computation<S,E,R>,
     observed: Exit<E,R> -> Prop,
-    tail: (wrapped: ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>) ->
-        (raw: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,raw,worker(capture),issued> ->
+    tail: (wrapped: ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>,
+        raw: Fn.{0,h,h}<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,raw,worker(capture),issued>,
         ((x: sig(capture).Arg) -> callClosureIn.{h,h,h}<S,E,F,sig(capture).Arg,sig(capture).Ret>(wrapped,x) ==
-            Computation.invoke.{h}<S,E,sig(capture).Arg,sig(capture).Ret>(raw,x)) ->
+            Computation.invoke.{h}<S,E,sig(capture).Arg,sig(capture).Ret>(raw,x))) ->
         LinkedWorkerConditionWith<S,E,R,table,issued,P,next(wrapped),observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,
         Computation.bind.{h}<S,E,ClosureHandle.{h,h}<sig(capture).Arg,sig(capture).Ret,F>,R>(
@@ -1811,10 +1811,10 @@ public theorem linkedNativeClosureFactoryBindConditionAt<S: Type,E: Type,F: Type
     law: LinkedFactorySelections.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(Arg,Ret) },owner,ordinal,table,factory,worker>,
     capture: C,next: ClosureHandle.{a,b}<Arg,Ret,F> -> Computation.{max(max(a,b),h)}<S,E,R>,observed: Exit.{max(max(a,b),h)}<E,R> -> Prop,
     before: EntryState.{max(max(a,b),h)}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
-    tail: (wrapped: ClosureHandle.{a,b}<Arg,Ret,F>) ->(raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,Arg,Ret>) ->
-        (issued: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,Arg,Ret,raw,worker(capture),issued> ->
-        ((x: Arg) -> callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x)) ->
+    tail: (wrapped: ClosureHandle.{a,b}<Arg,Ret,F>, raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,Arg,Ret>,
+        issued: LinkedRegistry<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,Arg,Ret,raw,worker(capture),issued>,
+        ((x: Arg) -> callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x))) ->
         LinkedWorkerConditionAtWith<S,E,R,table,P,next(wrapped),observed,
             LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap)>):
     LinkedWorkerConditionAtWith<S,E,R,table,P,
@@ -1832,10 +1832,10 @@ public theorem linkedNativeClosureFactoryBindConditionWith<S: Type,E: Type,F: Ty
     worker: C ->(x: Arg) -> Computation.{max(max(a,b),h)}<S,E,Ret(x)>>(
     law: LinkedFactorySelections.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(Arg,Ret) },owner,ordinal,table,factory,worker>,
     capture: C,next: ClosureHandle.{a,b}<Arg,Ret,F> -> Computation.{max(max(a,b),h)}<S,E,R>,observed: Exit.{max(max(a,b),h)}<E,R> -> Prop,
-    tail: (wrapped: ClosureHandle.{a,b}<Arg,Ret,F>) ->(raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,Arg,Ret>) ->
-        (issued: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,Arg,Ret,raw,worker(capture),issued> ->
-        ((x: Arg) -> callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x)) ->
+    tail: (wrapped: ClosureHandle.{a,b}<Arg,Ret,F>, raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,Arg,Ret>,
+        issued: LinkedRegistry<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,Arg,Ret,raw,worker(capture),issued>,
+        ((x: Arg) -> callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x))) ->
         LinkedWorkerConditionWith<S,E,R,table,issued,P,next(wrapped),observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,
         Computation.bind.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<Arg,Ret,F>,R>(
@@ -1894,9 +1894,9 @@ public theorem linkedWorkerBindFactoryAccess<S: Type,E: Type,R: Type h,table: Li
     law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C,
     next: Fn<S,sig(capture).Arg,sig(capture).Ret> -> Computation<S,E,R>,
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,
-    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued> ->
+    tail: (f: Fn<S,sig(capture).Arg,sig(capture).Ret>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,sig(capture).Arg,sig(capture).Ret,f,worker(capture),issued>) ->
         LinkedWorkerDataAccessFrom<S,E,R,table,issued,reads,writes,next(f),pre>):
     LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,
         Computation.bind.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,R>(

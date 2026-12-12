@@ -20,7 +20,7 @@ public type PrefixSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type 
         And<Progress<S,K,spec,E,St,m,A,at>,permit(at)>
 
 public type ExitPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,post: Exit<E,A> -> St -> Prop) =
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,post: (Exit<E,A>, St) -> Prop) =
     (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,initial,outcome,after> -> post(outcome,after)
 
 public type Wlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
@@ -35,11 +35,11 @@ public type Wp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
 
 public theorem refineWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
-    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,
-    allowed: Cursor<S,E,St,A> -> Prop,promised: Exit<E,A> -> St -> Prop>(
+    permit: Cursor<S,E,St,A> -> Prop,post: (Exit<E,A>, St) -> Prop,
+    allowed: Cursor<S,E,St,A> -> Prop,promised: (Exit<E,A>, St) -> Prop>(
     checked: Wlp<S,K,spec,E,St,m,A,p,initial,permit,post>,
-    widen: (c: Cursor<S,E,St,A>) -> permit(c) -> allowed(c),
-    weaken: (e: Exit<E,A>) -> (s: St) -> post(e,s) -> promised(e,s)):
+    widen: (c: Cursor<S,E,St,A>, permit(c)) -> allowed(c),
+    weaken: (e: Exit<E,A>, s: St, post(e,s)) -> promised(e,s)):
     Wlp<S,K,spec,E,St,m,A,p,initial,allowed,promised> by proof {
     @destruct(checked,And(safe,exits))
     @have(safeWide,PrefixSafe<S,K,spec,E,St,m,A,start(p,initial),allowed>) { @intro(c) @intro(path) @destruct(safe(c,path),And(progress,permitted))
@@ -59,7 +59,7 @@ public theorem completedWp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
 
 public theorem observedPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
-    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    permit: Cursor<S,E,St,A> -> Prop,post: (Exit<E,A>, St) -> Prop>(
     checked: Wlp<S,K,spec,E,St,m,A,p,initial,permit,post>,result: Completed<S,K,spec,E,St,m,A,p,initial>):
     post(result.outcome,result.after) by proof {
     @destruct(checked,And(safe,exits))
@@ -164,7 +164,7 @@ public theorem beforeRequestReplies<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
     A: Type h,P: Cursor<S,E,St,A> -> Prop,T: Type h,X: Type h>(
     op: HeapOp<S,T>,next: T -> Program<S,E,X>,stack: Stack<S,E,A,X>,state: St,unique: atomicUnique(m),
     now: P(Cursor.active<S,E,St,A,X>(Program.perform<S,E,T,X>(op,next),stack,state)),
-    later: (reply: T) -> (after: St) -> m.atomic(T,op,state,reply,after) ->
+    later: (reply: T, after: St, m.atomic(T,op,state,reply,after)) ->
         AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(next(reply),stack,after),P>):
     AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(Program.perform<S,E,T,X>(op,next),stack,state),P> by proof {
     @exact({
@@ -209,7 +209,7 @@ private theorem followRun<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Ty
 
 public theorem completedPrefixFacts<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,outcome: Exit<E,A>,after: St,
-    post: Exit<E,A> -> St -> Prop>(
+    post: (Exit<E,A>, St) -> Prop>(
     unique: atomicUnique(m),run: Runs<S,K,spec,E,St,m,A,p,initial,outcome,after>,holds: post(outcome,after)):
     AtEveryPrefix<S,K,spec,E,St,m,A,start(p,initial),{ c: Cursor<S,E,St,A> ->
         And<Progress<S,K,spec,E,St,m,A,c>,cursorPost(post,c)> }> by proof {
@@ -238,9 +238,9 @@ private theorem exitPostFromPrefixes<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 // every permitted execution. Permission still needs a proof for every prefix.
 public theorem witnessedWp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
-    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    permit: Cursor<S,E,St,A> -> Prop,post: (Exit<E,A>, St) -> Prop>(
     unique: atomicUnique(m),result: Completed<S,K,spec,E,St,m,A,p,initial>,holds: post(result.outcome,result.after),
-    allowed: (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,start(p,initial),at> -> permit(at)):
+    allowed: (at: Cursor<S,E,St,A>, Reaches<S,K,spec,E,St,m,A,start(p,initial),at>) -> permit(at)):
     Wp<S,K,spec,E,St,m,A,p,initial,permit,post> by proof {
     @exact({
         val facts = completedPrefixFacts<S,K,spec,E,St,m,A,p,initial,result.outcome,result.after,post>(unique,result.evidence,holds)
@@ -264,7 +264,7 @@ public theorem completedExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type
 public theorem preservesInvariant<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,before: Cursor<S,E,St,A>,n: Nat,after: Cursor<S,E,St,A>>(
     inv: Cursor<S,E,St,A> -> Prop,
-    maintain: (b: Cursor<S,E,St,A>) -> (a: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,b,a> -> inv(b) -> inv(a),
+    maintain: (b: Cursor<S,E,St,A>, a: Cursor<S,E,St,A>, Step<S,K,spec,E,St,m,A,b,a>, inv(b)) -> inv(a),
     path: Prefix<S,K,spec,E,St,m,A,before,n,after>): inv(before) -> inv(after) by proof {
     @induct(path) {
         case Prefix.empty(c) => { @intro(now) @exact(now) }
@@ -277,11 +277,11 @@ public theorem preservesInvariant<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 // termination premise is needed.
 public theorem invariantWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,
-    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop>(
+    permit: Cursor<S,E,St,A> -> Prop,post: (Exit<E,A>, St) -> Prop>(
     inv: Cursor<S,E,St,A> -> Prop,enter: inv(start(p,initial)),
     maintain: (b: Cursor<S,E,St,A>) -> (a: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,b,a> -> inv(b) -> inv(a),
-    ready: (c: Cursor<S,E,St,A>) -> inv(c) -> And<Progress<S,K,spec,E,St,m,A,c>,permit(c)>,
-    finish: (e: Exit<E,A>) -> (s: St) -> inv(finalCursor<S,E,St,A>(e,s)) -> post(e,s)):
+    ready: (c: Cursor<S,E,St,A>, inv(c)) -> And<Progress<S,K,spec,E,St,m,A,c>,permit(c)>,
+    finish: (e: Exit<E,A>, s: St, inv(finalCursor<S,E,St,A>(e,s))) -> post(e,s)):
     Wlp<S,K,spec,E,St,m,A,p,initial,permit,post> by proof {
     @have(safe,PrefixSafe<S,K,spec,E,St,m,A,start(p,initial),permit>) {
         @intro(at) @intro(reached) @destruct(reached,Exists(n,path))

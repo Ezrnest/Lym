@@ -25,7 +25,7 @@ public fun captureCall<S: Type,E: Type,X: Type h>(first: Computation.{h}<S,E,X>)
 // Reify source exits while interpreting effects in another carrier. The caller supplies the
 // interpretation of actual registered invocations; heap operations keep their original operands.
 public fun interpretCallOutcomes<S: Type,E: Type,F: Type,A: Type h>(source: Computation<S,E,A>,
-    invoke: (X: Type h) -> (B: X -> Type h) -> (callee: Fn<S,X,B>) -> (argument: X) -> Computation<S,F,Exit<E,B(argument)>>):
+    invoke: (X: Type h, B: X -> Type h, callee: Fn<S,X,B>, argument: X) -> Computation<S,F,Exit<E,B(argument)>>):
     Computation<S,F,Exit<E,A>> #transparent =
     Computation.rec.{h,(h + 1) + 1}(S,E,
         { X: Type h,_: Computation<S,E,X> -> Computation<S,F,Exit<E,X>> },

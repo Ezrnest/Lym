@@ -109,7 +109,7 @@ public type OpenCallEntry(E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> 
 
 public theorem openCallExits<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,
     rest: CallbackInputs.{h}<E>,R: Type h,body: OpenCheckedCall<E,A,B,P,action,rest,R>,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
-    s: St,post: Exit<E,R> -> St -> Prop>(entry: OpenCallEntry<E,A,B,P,action,rest,R,body,K,spec,St,m,s>,unique: atomicUnique(m),
+    s: St,post: (Exit<E,R>, St) -> Prop>(entry: OpenCallEntry<E,A,B,P,action,rest,R,body,K,spec,St,m,s>,unique: atomicUnique(m),
     normal: (v: B(body.x)) -> (at: St) -> Returns<Unit,K,spec,E,St,m,B(body.x),action(body.x),s,v,at> ->
         body.assertion(v) -> ExitPost<Unit,K,spec,E,St,m,R,body.next(v),at,post>,
     failed: (e: E) -> (at: St) -> Throws<Unit,K,spec,E,St,m,B(body.x),action(body.x),s,e,at> -> post(Exit.failed<E,R>(e),at)):

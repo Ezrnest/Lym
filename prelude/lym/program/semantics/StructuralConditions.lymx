@@ -12,7 +12,7 @@ import lym.program.identity.Fn
 universe h,w
 
 private type RequestCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    T: Type h,op: HeapOp<S,T>,s: St,policy: RequestPolicy.{h,w}<S,St>,tail: T -> St -> Prop) =
+    T: Type h,op: HeapOp<S,T>,s: St,policy: RequestPolicy.{h,w}<S,St>,tail: (T, St) -> Prop) =
     And<policy(T,op,s),Exists<T,{ reply: T -> Exists<St,{ after: St ->
         And<Machine.atomic<S,K,spec,E,St>(m)(T,op,s,reply,after),tail(reply,after)> }> }>>
 
@@ -55,7 +55,7 @@ private theorem requestConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 
 public theorem callContractCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,B: X -> Type h>(f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>,checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,
-    arg: X,at: St,entry: requiresEntry(contract,arg,at),policy: RequestPolicy.{h,w}<S,St>,post: Exit<E,B(arg)> -> St -> Prop,
+    arg: X,at: St,entry: requiresEntry(contract,arg,at),policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,B(arg)>, St) -> Prop,
     effects: (c: Cursor<S,E,St,B(arg)>) -> permits(contract,arg,at,c) -> requestPermitted(policy,c),
     exits: (ex: Exit<E,B(arg)>) -> (t: St) -> ensuresExit(contract,arg,at,ex,t) -> post(ex,t)):
     structuralCondition<S,K,spec,E,St,m,B(arg)>(policy,Program.invoke<S,E,X,B>(f,arg),post,at) by proof {

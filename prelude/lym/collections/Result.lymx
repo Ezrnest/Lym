@@ -86,7 +86,7 @@ public theorem resultSuccessProperty<A: Type u, E: Type v>(value: Result<A, E>, 
 }
 
 public theorem resultOnSuccessImplies<A: Type u, E: Type v>(value: Result<A, E>, before: A -> Prop,
-    after: A -> Prop, implication: (item: A) -> before(item) -> after(item)):
+    after: A -> Prop, implication: (item: A, before(item)) -> after(item)):
     resultOnSuccess(value, before) -> resultOnSuccess(value, after) by proof {
     when (value) {
         case Result.ok(item) => { @intro(evidence) @exact(implication(item, evidence)) }

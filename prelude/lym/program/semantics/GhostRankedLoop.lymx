@@ -12,12 +12,12 @@ import lym.program.semantics.loop.witnessedLoopCompletion
 
 universe h,w
 
-public type RankAt(X: Type h,relation: Nat -> X -> Prop,x: X) = Exists<Nat,{ k: Nat -> relation(k,x) }>
-public type RankAdvance(X: Type h,relation: Nat -> X -> Prop,x: X,y: X) =
+public type RankAt(X: Type h,relation: (Nat, X) -> Prop,x: X) = Exists<Nat,{ k: Nat -> relation(k,x) }>
+public type RankAdvance(X: Type h,relation: (Nat, X) -> Prop,x: X,y: X) =
     (n: Nat) -> relation(n,x) -> Exists<Nat,{ k: Nat -> And<Lt<k,n>,relation(k,y)> }>
 
 public ghost fun ghostRankIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
-    relation: Nat -> X -> Prop,ready: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,x: X,
+    relation: Nat -> X -> Prop,ready: (X, St) -> Prop,post: (Exit<E,A>, St) -> Prop,x: X,
     outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<X,A>>,after: St): Prop #transparent = when (outcome) {
     case Exit.failed(error) => post(Exit.failed<E,A>(error),after)
     case Exit.ok(reply) => when (reply) {
@@ -26,7 +26,7 @@ public ghost fun ghostRankIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
     }
 }
 
-private theorem useRank<E: Type,St: Type w,X: Type h,A: Type h>(relation: Nat -> X -> Prop,ready: X -> St -> Prop,
+private theorem useRank<E: Type,St: Type w,X: Type h,A: Type h>(relation: (Nat, X) -> Prop,ready: (X, St) -> Prop,
     post: Exit<E,A> -> St -> Prop,x: X,n: Nat,source: relation(n,x),
     outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<X,A>>,after: St):
     ghostRankIterationPost(relation,ready,post,x,outcome,after) ->
@@ -47,9 +47,9 @@ private theorem useRank<E: Type,St: Type w,X: Type h,A: Type h>(relation: Nat ->
 
 public theorem ghostRankedLoopCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(step: X -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<X,A>>,
-    repeat: X -> Computation.{h}<S,E,A>,relation: Nat -> X -> Prop,ready: X -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    repeat: X -> Computation.{h}<S,E,A>,relation: (Nat, X) -> Prop,ready: (X, St) -> Prop,post: Exit<E,A> -> St -> Prop,
     enter: LoopEntryRule<S,K,spec,E,St,m,X,A,step,repeat,ready>,
-    each: (x: X) -> (s: St) -> ready(x,s) -> CompletionPost(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<X,A>,step(x),s,
+    each: (x: X, s: St, ready(x,s)) -> CompletionPost(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<X,A>,step(x),s,
         ghostRankIterationPost<E,St,X,A>(relation,ready,post,x)),
     initial: X,before: St,live: ready(initial,before),first: RankAt(X,relation,initial)):
     CompletionPost(S,K,spec,E,St,m,A,repeat(initial),before,post) by proof {

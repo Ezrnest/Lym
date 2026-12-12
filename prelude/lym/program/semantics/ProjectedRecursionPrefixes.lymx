@@ -43,7 +43,7 @@ private theorem modifyingInvokePrefixes<E: Type,K: Type,spec: K -> CodeSpec.{h},
     table: Registry<Unit,K,spec>,r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,
     at: FieldRecursionContext<P,Q,r,writer,reader>,saved: Q,wasSaved: readNominalField(at.reader) == saved,
     apart: Not<reader == writer>,callee: Q -> Fn<Unit,A,B>,arg: Q -> A,
-    finish: (q: Q) -> B(arg(q)) -> R,value: B(arg(saved)),end: LiveState<Unit,K,spec>,H: LiveState<Unit,K,spec> -> Prop,
+    finish: (q: Q, B(arg(q))) -> R,value: B(arg(saved)),end: LiveState<Unit,K,spec>,H: LiveState<Unit,K,spec> -> Prop,
     initial: H(LiveState<Unit,K,spec>(table,at.heap)),changed: H(LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap)),final: H(end),
     invoked: ExitPrefixFrame<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),B(arg(saved)),
         Computation.invoke.{h}<Unit,E,A,B>(callee(saved),arg(saved)),LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap),Exit.ok.{h}<E,B(arg(saved))>(value),end,H>):
@@ -92,7 +92,7 @@ public theorem projectedRecursionPrefixFrameAt<E: Type,K: Type,spec: K -> CodeSp
     extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k)),actual: ObjectDescription.{h,h}>(
     shape: ProjectedRecursionAt<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend,actual>,f: Fn.{0,h,h}<Unit,Nat,R>,
     valid: ValidFn<Unit,K,spec,table,Nat,R,f>,selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),
-    saved: Q,holds: (k: Nat) -> handles(k,saved) == f,view: ObjectDescription.{h,h},spareKey: ObjectFieldKey,
+    saved: Q,holds: (k: Nat) -> handles(k)(saved) == f,view: ObjectDescription.{h,h},spareKey: ObjectFieldKey,
     spare: RegisteredObjectField<actual,view>,named: objectFieldKey(view) == Option.some<ObjectFieldKey>(spareKey),
     original: objectBody(view),different: Not<spareKey == writer>,n: Nat):
     (at: FieldRecursionContext<P,Q,r,writer,reader>) -> at.writer.actual == actual -> readNominalField(at.reader) == saved ->
@@ -136,13 +136,13 @@ public theorem projectedRecursionPrefixFrameAt<E: Type,K: Type,spec: K -> CodeSp
                 val smaller = transport.{h + 1,0}<R(k)>({ value: R(k) -> ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,f,k,P,Q,r,writer,reader,next,value,finish,H> },
                     resultAt(readNominalField(next.writer)),out,congrArg.{h + 1,h + 1}<P,R(k)>(resultAt,readNominalField(next.writer),change(old),moved.left),child.left)
                 val recurse = transport.{1,0}<Fn.{0,h,h}<Unit,Nat,R>>({ cb: Fn.{0,h,h}<Unit,Nat,R> -> ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,cb,k,P,Q,r,writer,reader,next,out,finish,H> },
-                    f,handles(k,saved),eqSym.{1}<Fn.{0,h,h}<Unit,Nat,R>>(handles(k,saved),f,holds(k)),smaller)
+                    f,handles(k)(saved),eqSym.{1}<Fn.{0,h,h}<Unit,Nat,R>>(handles(k)(saved),f,holds(k)),smaller)
                 val end = LiveState<Unit,K,spec>(table,finish.heap)
                 val pred = { _: Q -> k }
                 val run = modifyingInvokePrefixes<E,K,spec,sites,bodies,allowed,P,Q,Nat,R,R(Nat.Succ(k))>(
                     table,r,writer,change,reader,at,saved,was,shape.right.right,handles(k),pred,extend(k),out,end,H,kept,afterUpdate,child.right,recurse)
-                val same = shape.right.left(k)(K,spec,sites,bodies,allowed,table,at,sameActual)(Exit.ok.{h}<E,R(Nat.Succ(k))>(extend(k,saved,out)),end)
-                And(selectedPrefixFrame<E,K,spec,sites,bodies,allowed,table,R,f,Nat.Succ(k),P,Q,r,writer,reader>(valid,worker(Nat.Succ(k)),selected(Nat.Succ(k)),at,extend(k,saved,out),finish,H,kept,same.right(H,kept,run)),child.right)
+                val same = shape.right.left(k)(K,spec,sites,bodies,allowed,table,at,sameActual)(Exit.ok.{h}<E,R(Nat.Succ(k))>(extend(k)(saved)(out)),end)
+                And(selectedPrefixFrame<E,K,spec,sites,bodies,allowed,table,R,f,Nat.Succ(k),P,Q,r,writer,reader>(valid,worker(Nat.Succ(k)),selected(Nat.Succ(k)),at,extend(k)(saved)(out),finish,H,kept,same.right(H,kept,run)),child.right)
             })
         }
     }
@@ -151,7 +151,7 @@ public theorem projectedRecursionPrefixFrameAt<E: Type,K: Type,spec: K -> CodeSp
 public theorem projectedRecursionPrefixFrame<E: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
     bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,
     table: Registry<Unit,K,spec>,R: Nat -> Type h,worker: (n: Nat) -> Computation<Unit,E,R(n)>,P: Type h,Q: Type h,r: Nat,
-    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,handles: Nat -> Q -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),
+    writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,handles: (Nat, Q) -> Fn.{0,h,h}<Unit,Nat,R>,empty: P -> R(Nat.Zero),
     extend: (k: Nat) -> Q -> R(k) -> R(Nat.Succ(k))>(
     shape: ProjectedRecursion<E,R,worker,P,Q,r,writer,change,reader,handles,empty,extend>,f: Fn.{0,h,h}<Unit,Nat,R>,
     valid: ValidFn<Unit,K,spec,table,Nat,R,f>,selected: (n: Nat) -> resolveBody(table,f,bodies,valid,n) == worker(n),

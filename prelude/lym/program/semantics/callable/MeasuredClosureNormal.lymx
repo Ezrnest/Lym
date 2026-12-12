@@ -64,14 +64,14 @@ public type LinkedClosureNormalAt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type
 
 public type LinkedSmallerClosureNormal(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,wrapped: ClosureHandle.{a,b}<A,B,F>,
-    measure: A -> Nat,ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,parent: A) =
+    measure: A -> Nat,ready: (ClosureHandle.{a,b}<A,B,F>, EntryState.{max(max(a,b),h)}<S,E,table>) -> Prop,parent: A) =
     (y: A) -> (at: EntryState.{max(max(a,b),h)}<S,E,table>) -> Lt<measure(y),measure(parent)> ->
     RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> ready(wrapped,at) ->
         LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,y,at>
 
 public type LinkedMeasuredClosureBodyNormal(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,measure: A -> Nat,
-    ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    ready: (ClosureHandle.{a,b}<A,B,F>, EntryState.{max(max(a,b),h)}<S,E,table>) -> Prop,
     worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>,base: LinkedRegistry<S,E,table>) =
     (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
     RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> -> ready(wrapped,before) ->
@@ -84,7 +84,7 @@ private theorem measuredSelectedNormalAt<S: Type,E: Type,F: Type,A: Type a,B: A 
     wrapped: ClosureHandle.{a,b}<A,B,F>,raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
     calls: (x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
     selected: SelectedWorkerFrom<S,E,table,A,B,raw,worker,base>,
-    measure: A -> Nat,ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    measure: A -> Nat,ready: (ClosureHandle.{a,b}<A,B,F>, EntryState.{max(max(a,b),h)}<S,E,table>) -> Prop,
     each: LinkedMeasuredClosureBodyNormal.{h,a,b}<S,E,F,A,B,table,measure,ready,worker,base>,
     initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
     growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,admitted: ready(wrapped,before)):
@@ -110,7 +110,7 @@ private theorem measuredSelectedNormalAt<S: Type,E: Type,F: Type,A: Type a,B: A 
 
 public theorem linkedMeasuredClosureNormalAt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
-    ready: ClosureHandle.{a,b}<A,B,F> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop>(
+    ready: (ClosureHandle.{a,b}<A,B,F>, EntryState.{max(max(a,b),h)}<S,E,table>) -> Prop>(
     wrapped: ClosureHandle.{a,b}<A,B,F>,initial: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,
     growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,admitted: ready(wrapped,before),
     receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,

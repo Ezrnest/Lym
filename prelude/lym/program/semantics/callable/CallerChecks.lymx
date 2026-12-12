@@ -24,7 +24,7 @@ public theorem checkContractUse<E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(
     x: A,call: Computation.{max(h,u)}<Unit,E,B(x)>,T: Type (max(h,u)),tag: T -> Exit.{max(h,u)}<E,B(x)>,claim: T -> Prop,
     published: ContractFactory.{h,u}<E,A,B,P,Q,D,K,image,sites,factory>,
     same: call == closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x),
-    derive: (v: T) -> valueExit.{max(h,u)}<E,B(x)>(P(x),Q(x),tag(v)) -> claim(v)):
+    derive: (v: T, valueExit.{max(h,u)}<E,B(x)>(P(x),Q(x),tag(v))) -> claim(v)):
     UseEvidence.{h,u}<E,A,B,P,Q,D,K,image,sites,factory,f,x,call,T,tag,claim> by proof {
     @intro(allowed) @intro(before) @intro(issued) @intro(made) @intro(at) @intro(grow) @intro(payload) @intro(after) @intro(ran)
     @exact({

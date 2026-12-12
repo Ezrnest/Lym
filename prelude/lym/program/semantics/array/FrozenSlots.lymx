@@ -12,16 +12,16 @@ import lym.program.computation.PlaceAddress
 universe u
 
 // A mutable receiver selection grants an address only through a field position in the entry heap.
-public ghost fun includeSelectedGrant<S: Type,W: Sort u>(at: W -> PlaceAddress<S> -> Prop,
+public ghost fun includeSelectedGrant<S: Type,W: Sort u>(at: (W, PlaceAddress<S>) -> Prop,
     rest: PlaceAddress<S> -> Prop,requested: PlaceAddress<S>): Prop #transparent =
     Or<Exists<W,{ w: W -> at(w,requested) }>,rest(requested)>
 
-public theorem selectedGrantHere<S: Type,W: Sort u>(at: W -> PlaceAddress<S> -> Prop,rest: PlaceAddress<S> -> Prop,
+public theorem selectedGrantHere<S: Type,W: Sort u>(at: (W, PlaceAddress<S>) -> Prop,rest: PlaceAddress<S> -> Prop,
     requested: PlaceAddress<S>,w: W,held: at(w,requested)): includeSelectedGrant(at,rest,requested) by proof {
     @exact(Or.inl<Exists<W,{ v: W -> at(v,requested) }>,rest(requested)>(Exists<W,{ v: W -> at(v,requested) }>(w,held)))
 }
 
-public theorem selectedGrantThere<S: Type,W: Sort u>(at: W -> PlaceAddress<S> -> Prop,rest: PlaceAddress<S> -> Prop,
+public theorem selectedGrantThere<S: Type,W: Sort u>(at: (W, PlaceAddress<S>) -> Prop,rest: PlaceAddress<S> -> Prop,
     requested: PlaceAddress<S>,held: rest(requested)): includeSelectedGrant(at,rest,requested) by proof {
     @exact(Or.inr<Exists<W,{ v: W -> at(v,requested) }>,rest(requested)>(held))
 }
@@ -47,8 +47,8 @@ public theorem frozenSlotsThere<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat
 }
 
 public theorem extendFrozenSlots<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Nat,rest: PlaceAddress<S> -> Prop,
-    target: PlaceAddress<S> -> Prop,part: (i: Nat) -> natLe(lo,i) -> natLe(Nat.Succ(i),hi) -> target(PlaceAddress.slot<S>(parent,i)),
-    later: (address: PlaceAddress<S>) -> rest(address) -> target(address)):
+    target: PlaceAddress<S> -> Prop,part: (i: Nat, natLe(lo,i), natLe(Nat.Succ(i),hi)) -> target(PlaceAddress.slot<S>(parent,i)),
+    later: (address: PlaceAddress<S>, rest(address)) -> target(address)):
     (address: PlaceAddress<S>) -> includeFrozenSlots(parent,lo,hi,rest,address) -> target(address) by proof {
     @intro(address) @intro(within)
     when (within) {

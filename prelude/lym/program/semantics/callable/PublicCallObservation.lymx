@@ -13,7 +13,7 @@ universe u,h,w
 // The low observation has the exact normal reply. The actual run still has
 // its own state and error carrier, which are absent from the public relation.
 public ghost fun publicNormalExit<E: Type,A: Type u,St: Type w,View: Type u>(
-    observe: St -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,
+    observe: St -> View,relation: (View, Exit.{u}<Nothing,A>, View) -> Prop,
     before: St,outcome: Exit.{max(u,h)}<E,A>,after: St): Prop #transparent =
     exitCondition.{max(u,h),w}<E,A,St>(
         { value,at -> relation(observe(before),Exit.ok.{u}<Nothing,A>(value),observe(at)) },
@@ -25,7 +25,7 @@ public theorem projectPublicCall<S: Type,K: Type,spec: K -> CodeSpec.{max(u,h)},
     m: Machine<S,K,spec,E,St>,X: Type max(u,h),B: X -> Type u,f: Fn.{0,max(u,h),max(u,h)}<S,X,B>,
     contract: CallContract.{max(u,h),w}<S,E,St,X,B>,arg: X,before: St,View: Type u,PrefixView: Type u>(
     observe: St -> View,prefix: Cursor.{max(u,h),w}<S,E,St,B(arg)> -> PrefixView,
-    visiblePrefix: View -> PrefixView -> Prop,relation: View -> Exit.{u}<Nothing,B(arg)> -> View -> Prop,
+    visiblePrefix: (View, PrefixView) -> Prop,relation: View -> Exit.{u}<Nothing,B(arg)> -> View -> Prop,
     checked: FnSatisfies.{max(u,h),w}<S,K,spec,E,St,m,X,B,f,contract>,ready: requiresEntry(contract,arg,before),
     permitted: (cursor: Cursor.{max(u,h),w}<S,E,St,B(arg)>) -> permits(contract,arg,before,cursor) ->
         visiblePrefix(observe(before),prefix(cursor)),
@@ -43,12 +43,12 @@ public theorem projectPublicCall<S: Type,K: Type,spec: K -> CodeSpec.{max(u,h)},
 // reached registry. Observing the heap does not expose the registry itself.
 public theorem linkedWorkerPublicExitPost<S: Type,E: Type,A: Type u,table: List<PublishedCode.{max(u,h)}<S,E>>,
     base: LinkedRegistry.{max(u,h)}<S,E,table>,p: Computation.{max(u,h)}<S,E,A>,View: Type u>(
-    observe: Heap.{max(u,h)}<S> -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,
+    observe: Heap.{max(u,h)}<S> -> View,relation: (View, Exit.{u}<Nothing,A>, View) -> Prop,
     normal: LinkedWorkerNormalExits.{max(u,h)}<S,E,A,table,base,p>,
-    observed: (before: EntryState.{max(u,h)}<S,E,table>) ->
-        RegistryGrowth.{max(u,h)}<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
-        (value: A) -> (after: EntryState.{max(u,h)}<S,E,table>) ->
-        WorkerRun.{max(u,h)}<S,E,A,table,p,before,Exit.ok.{max(u,h)}<E,A>(value),after> ->
+    observed: (before: EntryState.{max(u,h)}<S,E,table>,
+        RegistryGrowth.{max(u,h)}<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
+        value: A, after: EntryState.{max(u,h)}<S,E,table>,
+        WorkerRun.{max(u,h)}<S,E,A,table,p,before,Exit.ok.{max(u,h)}<E,A>(value),after>) ->
         relation(observe(before.heap),Exit.ok.{u}<Nothing,A>(value),observe(after.heap))):
     (before: EntryState.{max(u,h)}<S,E,table>) ->
     RegistryGrowth.{max(u,h)}<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
@@ -106,9 +106,9 @@ public theorem unrestrictedLinkedWorkerPublicExitPost<S: Type,E: Type,A: Type u,
 public theorem bindPublicCallExitPost<S: Type,K: Type,spec: K -> CodeSpec.{max(u,h)},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type u,R: Type max(u,h),View: Type u,
     call: Computation.{max(u,h)}<S,E,A>,next: A -> Computation.{max(u,h)}<S,E,R>,before: St>(
-    observe: St -> View,relation: View -> Exit.{u}<Nothing,A> -> View -> Prop,post: Exit.{max(u,h)}<E,R> -> St -> Prop,
+    observe: St -> View,relation: (View, Exit.{u}<Nothing,A>, View) -> Prop,post: (Exit.{max(u,h)}<E,R>, St) -> Prop,
     observed: ExitPost.{max(u,h),w}<S,K,spec,E,St,m,A,call,before,publicNormalExit.{u,h,w}<E,A,St,View>(observe,relation,before)>,
-    resume: (reply: A) -> (middle: St) -> relation(observe(before),Exit.ok.{u}<Nothing,A>(reply),observe(middle)) ->
+    resume: (reply: A, middle: St, relation(observe(before),Exit.ok.{u}<Nothing,A>(reply),observe(middle))) ->
         ExitPost.{max(u,h),w}<S,K,spec,E,St,m,R,next(reply),middle,post>):
     ExitPost.{max(u,h),w}<S,K,spec,E,St,m,R,Computation.bind.{max(u,h)}<S,E,A,R>(call,next),before,post> by proof {
     @exact(bindExitPost.{max(u,h),w}<S,K,spec,E,St,m,A,R,call,next,before,post>(

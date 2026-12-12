@@ -21,7 +21,7 @@ public ghost fun readerCode(): PublishedCode.{0}<Unit,Unit> #transparent =
 // A client chooses its own machine, policy and postcondition for this published row.
 public theorem readerWorkerAt<K: Type,spec: K -> CodeSpec.{0},St: Type w,m: Machine<Unit,K,spec,Unit,St>>(
     seed: Nat,at: St,unique: atomicUnique(m),policy: RequestPolicy.{0,w}<Unit,St>,
-    post: Exit<Unit,Nat> -> St -> Prop,returned: post(Exit.ok<Unit,Nat>(seed),at)):
+    post: (Exit<Unit,Nat>, St) -> Prop,returned: post(Exit.ok<Unit,Nat>(seed),at)):
     RequestWlp<Unit,K,spec,Unit,St,m,Nat,policy,post,readerCode().worker(seed,Unit.unit),at> by proof {
     @exact(checkedStructuralWorker.{0,w}<Unit,Unit>(readerCode())(K,spec,St,m,seed,Unit.unit,policy,post,at,unique,returned))
 }

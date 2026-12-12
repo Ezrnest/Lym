@@ -146,8 +146,8 @@ public theorem groupPrefixCompletion(t: GroupSite.{h},entry: SiteState(t),outcom
 private theorem liftSegment<t: GroupSite.{h},Y: Type h,b: Cursor<t.S,t.E,SiteState(t),Y>,n: Nat,a: Cursor<t.S,t.E,SiteState(t),Y>>(
     path: Prefix<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,Y,b,n,a>,
     lift: Cursor<t.S,t.E,SiteState(t),Y> -> GroupCursor<t>,
-    liftEdge: (l: Cursor<t.S,t.E,SiteState(t),Y>) -> (r: Cursor<t.S,t.E,SiteState(t),Y>) ->
-        Step<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,Y,l,r> -> GroupEdge<t,GroupEvent.ordinary,lift(l),lift(r)>):
+    liftEdge: (l: Cursor<t.S,t.E,SiteState(t),Y>, r: Cursor<t.S,t.E,SiteState(t),Y>,
+        Step<t.S,t.K,t.shape,t.E,SiteState(t),t.machine,Y,l,r>) -> GroupEdge<t,GroupEvent.ordinary,lift(l),lift(r)>):
     (end: GroupCursor<t>) -> GroupPrefix<t,lift(a),end> -> GroupPrefix<t,lift(b),end> by proof {
     @induct(path) {
         case Prefix.empty(c) => { @intro(end) @intro(rest) @exact(rest) }

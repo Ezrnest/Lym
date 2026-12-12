@@ -54,7 +54,7 @@ public theorem nativeResultEntryPost<S: Type,E: Type,A: Type h,entry: LinkedComp
 }
 
 public theorem weakenEntryValuePost<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,P: A -> Prop,Q: A -> Prop>(
-    call: EntryValuePost<S,E,A,entry,P>,consequence: (x: A) -> P(x) -> Q(x)): EntryValuePost<S,E,A,entry,Q> by proof {
+    call: EntryValuePost<S,E,A,entry,P>,consequence: (x: A, P(x)) -> Q(x)): EntryValuePost<S,E,A,entry,Q> by proof {
     @intro(before) @intro(x) @intro(after) @intro(returned)
     @exact(consequence(x,call(before,x,after,returned)))
 }
@@ -75,7 +75,7 @@ public type BoundReturnCheck(S: Type,E: Type,X: Type h,A: Type h,table: List<Pub
 
 public theorem checkedBoundReturn<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     first: Computation<S,E,X>,next: X -> Computation<S,E,A>,P: X -> Prop,Q: X -> Prop>(
-    call: EntryValuePost<S,E,X,linkEntry<S,E,X>(table,first),P>,checked: (x: X) -> P(x) -> Q(x)):
+    call: EntryValuePost<S,E,X,linkEntry<S,E,X>(table,first),P>,checked: (x: X, P(x)) -> Q(x)):
     BoundReturnCheck<S,E,X,A,table,Computation.bind<S,E,X,A>(first,next),first,next,Q> by proof {
     @exact(And(eqRefl(Computation.bind<S,E,X,A>(first,next)),
         { before,x,after,returned -> checked(x,call(before,x,after,returned)) }))
@@ -86,7 +86,7 @@ public theorem checkedBoundReturn<S: Type,E: Type,X: Type h,A: Type h,table: Lis
 public theorem bindEntryValuePost<S: Type,E: Type,X: Type h,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     first: Computation<S,E,X>,next: X -> Computation<S,E,A>,P: X -> Prop,Q: A -> Prop>(
     call: EntryValuePost<S,E,X,linkEntry<S,E,X>(table,first),P>,
-    tail: (x: X) -> P(x) -> NormalValueCondition<S,E,A,next(x),Q>):
+    tail: (x: X, P(x)) -> NormalValueCondition<S,E,A,next(x),Q>):
     EntryValuePost<S,E,A,linkEntry<S,E,A>(table,Computation.bind<S,E,X,A>(first,next)),Q> by proof {
     @intro(before) @intro(result) @intro(after) @intro(actual)
     @exact({

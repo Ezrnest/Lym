@@ -40,7 +40,7 @@ public theorem observedStepSatisfies<A: Type u, spec: TraversalSpec.{u, v}<A>, C
 
 public fun lawsForActualSteps<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C>(
     model: C -> spec.state, initial: model(start) == spec.initial,
-    checked: (current: C) -> Reach.{u, w}<A, C, it, start, current> ->
+    checked: (current: C, Reach.{u, w}<A, C, it, start, current>) ->
         stepSatisfies<A, spec, C>(model, current, it.next(current))
 ): StepLaws.{u, v, w}<A, spec, C, it, start> = {
     val change = { current: C, reached: Reach.{u, w}<A, C, it, start, current>,

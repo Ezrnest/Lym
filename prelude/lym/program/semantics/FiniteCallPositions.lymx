@@ -38,7 +38,7 @@ public type AllocationTransport(S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>) =
     Exists<PositionTransport<S,b,a>,{ _: PositionTransport<S,b,a> -> KeepsDescriptions(S,b,a) }>
 
 public theorem useAllocationTransport<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>,P: Prop>(
-    transport: AllocationTransport(S,b,a),use: PositionTransport<S,b,a> -> KeepsDescriptions(S,b,a) -> P): P by proof {
+    transport: AllocationTransport(S,b,a),use: (PositionTransport<S,b,a>, KeepsDescriptions(S,b,a)) -> P): P by proof {
     @destruct(transport,Exists(positions,directory))
     @exact(use(positions,directory))
 }
@@ -130,11 +130,11 @@ public theorem executionPositions<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 // The exit and all evidence delivered to the continuation come from one completed run.
 public theorem useAllocatedCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
     bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
-    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
-    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: (Exit<E,A>, LiveState<S,K,spec>) -> Prop,
+    post: (Exit<E,A>, LiveState<S,K,spec>) -> Prop>(
     completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
-    resume: (outcome: Exit<E,A>) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
-        AllocationTransport(S,before.heap,after.heap) -> known(outcome,after) -> post(outcome,after)):
+    resume: (outcome: Exit<E,A>, after: LiveState<S,K,spec>, RegistryGrowth<S,K,spec,before.table,after.table>,
+        AllocationTransport(S,before.heap,after.heap), known(outcome,after)) -> post(outcome,after)):
     CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
     @destruct(completed,Exists(observed,holds))
     @exact(Exists(observed,resume(observed.outcome,observed.after,runRegistryGrowth(observed.evidence),
@@ -143,13 +143,13 @@ public theorem useAllocatedCallExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 
 public theorem useAllocatedCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
     bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
-    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
-    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: (Exit<E,A>, LiveState<S,K,spec>) -> Prop,
+    post: (Exit<E,A>, LiveState<S,K,spec>) -> Prop>(
     completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
-    normal: (x: A) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
-        PositionTransport<S,before.heap,after.heap> -> KeepsDescriptions(S,before.heap,after.heap) -> known(Exit.ok<E,A>(x),after) -> post(Exit.ok<E,A>(x),after),
-    raised: (e: E) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
-        PositionTransport<S,before.heap,after.heap> -> KeepsDescriptions(S,before.heap,after.heap) -> known(Exit.failed<E,A>(e),after) -> post(Exit.failed<E,A>(e),after)):
+    normal: (x: A, after: LiveState<S,K,spec>, RegistryGrowth<S,K,spec,before.table,after.table>,
+        PositionTransport<S,before.heap,after.heap>, KeepsDescriptions(S,before.heap,after.heap), known(Exit.ok<E,A>(x),after)) -> post(Exit.ok<E,A>(x),after),
+    raised: (e: E, after: LiveState<S,K,spec>, RegistryGrowth<S,K,spec,before.table,after.table>,
+        PositionTransport<S,before.heap,after.heap>, KeepsDescriptions(S,before.heap,after.heap), known(Exit.failed<E,A>(e),after)) -> post(Exit.failed<E,A>(e),after)):
     CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
     @exact(useAllocatedCallExit<S,K,spec,E,sites,bodies,allowed,A,p,before,known,post>(completed,
         { outcome,after,growth,transport -> when (outcome) {
@@ -162,13 +162,13 @@ public theorem useAllocatedCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h
 
 public theorem useRegisteredCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
     bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
-    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
-    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: (Exit<E,A>, LiveState<S,K,spec>) -> Prop,
+    post: (Exit<E,A>, LiveState<S,K,spec>) -> Prop>(
     completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
-    normal: (x: A) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
-        PositionTransport<S,before.heap,after.heap> -> known(Exit.ok<E,A>(x),after) -> post(Exit.ok<E,A>(x),after),
-    raised: (e: E) -> (after: LiveState<S,K,spec>) -> RegistryGrowth<S,K,spec,before.table,after.table> ->
-        PositionTransport<S,before.heap,after.heap> -> known(Exit.failed<E,A>(e),after) -> post(Exit.failed<E,A>(e),after)):
+    normal: (x: A, after: LiveState<S,K,spec>, RegistryGrowth<S,K,spec,before.table,after.table>,
+        PositionTransport<S,before.heap,after.heap>, known(Exit.ok<E,A>(x),after)) -> post(Exit.ok<E,A>(x),after),
+    raised: (e: E, after: LiveState<S,K,spec>, RegistryGrowth<S,K,spec,before.table,after.table>,
+        PositionTransport<S,before.heap,after.heap>, known(Exit.failed<E,A>(e),after)) -> post(Exit.failed<E,A>(e),after)):
     CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
     @exact(useAllocatedCallCompletion<S,K,spec,E,sites,bodies,allowed,A,p,before,known,post>(completed,
         { x,after,growth,positions,_,fact -> normal(x,after,growth,positions,fact) },
@@ -179,10 +179,10 @@ public theorem useRegisteredCallCompletion<S: Type,K: Type,spec: K -> CodeSpec.{
 public theorem useFiniteCall<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
     bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
     A: Type h,p: Computation<S,E,A>,before: LiveState<S,K,spec>,known: Exit<E,A> -> LiveState<S,K,spec> -> Prop,
-    post: Exit<E,A> -> LiveState<S,K,spec> -> Prop>(
+    post: (Exit<E,A>, LiveState<S,K,spec>) -> Prop>(
     completed: CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,known),
-    normal: (x: A) -> (after: LiveState<S,K,spec>) -> PositionTransport<S,before.heap,after.heap> -> post(Exit.ok<E,A>(x),after),
-    raised: (e: E) -> (after: LiveState<S,K,spec>) -> PositionTransport<S,before.heap,after.heap> -> post(Exit.failed<E,A>(e),after)):
+    normal: (x: A, after: LiveState<S,K,spec>, PositionTransport<S,before.heap,after.heap>) -> post(Exit.ok<E,A>(x),after),
+    raised: (e: E, after: LiveState<S,K,spec>, PositionTransport<S,before.heap,after.heap>) -> post(Exit.failed<E,A>(e),after)):
     CompletionPost(S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,before,post) by proof {
     @exact(useRegisteredCallCompletion(sites = sites,bodies = bodies,allowed = allowed,known = known,post = post,
         completed = completed,normal = { x,after,_,kept,_ -> normal(x,after,kept) },

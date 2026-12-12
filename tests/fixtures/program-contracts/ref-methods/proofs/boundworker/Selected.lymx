@@ -33,7 +33,7 @@ public theorem adapterCompletion<K: Type,spec: K -> CodeSpec.{0},E: Type,St: Typ
     selectedInner: IssuedSourceSelection<Unit,K,spec,E,St,m,Input,Reply,inner,body,first>,
     selectedOuter: IssuedSourceSelection<Unit,K,spec,E,St,m,Nat,BoundReply,outer,{ n: Nat -> inner(Pair.{1,1}<Nat,Nat>(receiver,n)) },second>,
     registered: RegistryGrowth<Unit,K,spec,m.registry(first),m.registry(second)>,
-    grew: RegistryGrowth<Unit,K,spec,m.registry(second),m.registry(at)>,n: Nat,post: Exit<E,Nat> -> St -> Prop,
+    grew: RegistryGrowth<Unit,K,spec,m.registry(second),m.registry(at)>,n: Nat,post: (Exit<E,Nat>, St) -> Prop,
     actual: AtEveryPrefix<Unit,K,spec,E,St,m,Nat,start(body(Pair.{1,1}<Nat,Nat>(receiver,n)),at),{ c: Cursor<Unit,E,St,Nat> -> cursorEnabled(m,c) }> ->
         CompletionPost(Unit,K,spec,E,St,m,Nat,body(Pair.{1,1}<Nat,Nat>(receiver,n)),at,post),
     ready: AtEveryPrefix<Unit,K,spec,E,St,m,Nat,start(outer(n),at),{ c: Cursor<Unit,E,St,Nat> -> cursorEnabled(m,c) }>):

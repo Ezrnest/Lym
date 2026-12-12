@@ -73,7 +73,7 @@ internal ghost fun snapshotIndexedComputation<E: Type,Element: Type h,length: Si
 // A high-universe directory can produce a native option at the receiver's own result universe.
 internal ghost fun narrowNativeObject<E: Type,Metadata: Type max(h,v),Target: Type v,source: ObjectDescription.{max(h,v),max(h,v)}>(
     ref: StoreReference.{max(h,v) + 1,max(h,v)}<ObjectDescription.{max(h,v),max(h,v)},Nat.Zero,source>,sourceName: String,targetName: String,
-    make: StoreIdentity<Nat.Zero> -> Metadata -> Target): Computation.{max(h,v)}<Unit,E,Option.{v}<Target>> #transparent =
+    make: (StoreIdentity<Nat.Zero>, Metadata) -> Target): Computation.{max(h,v)}<Unit,E,Option.{v}<Target>> #transparent =
     Computation.perform.{max(h,v)}<Unit,E,Option.{max(h,v)}<Metadata>,Option.{v}<Target>>(
         HeapOp.view.{max(h,v)}<Unit,Metadata>(source,computationReceiver(ref),sourceName,targetName),
         { reply -> Computation.done.{max(h,v)}<Unit,E,Option.{v}<Target>>(when (reply) {
@@ -84,7 +84,7 @@ internal ghost fun narrowNativeObject<E: Type,Metadata: Type max(h,v),Target: Ty
 // A successful class test combines the original receiver identity with the registered metadata.
 internal ghost fun narrowComputationObject<E: Type,Metadata: Type h,Target: Type h,source: ObjectDescription.{h,h}>(
     ref: StoreReference.{h + 1,h}<ObjectDescription.{h,h},Nat.Zero,source>,sourceName: String,targetName: String,
-    make: StoreIdentity<Nat.Zero> -> Metadata -> Target): Computation.{h}<Unit,E,Option<Target>> #transparent =
+    make: (StoreIdentity<Nat.Zero>, Metadata) -> Target): Computation.{h}<Unit,E,Option<Target>> #transparent =
     Computation.perform.{h}<Unit,E,Option<Metadata>,Option<Target>>(
         HeapOp.view.{h}<Unit,Metadata>(source,computationReceiver(ref),sourceName,targetName),
         { reply -> Computation.done.{h}<Unit,E,Option<Target>>(when (reply) {

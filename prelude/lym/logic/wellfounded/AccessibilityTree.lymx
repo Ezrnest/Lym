@@ -6,15 +6,15 @@ import lym.core.transport
 
 universe u, v, w
 
-public inductive class AccessibilityTree<A: Type u, r: (y: A) -> (x: A) -> Prop, x: A>: Type u {
+public inductive class AccessibilityTree<A: Type u, r: (y: A, x: A) -> Prop, x: A>: Type u {
     case step<x: A>(
         below: (y: A) -> (edge: r(y, x)) -> AccessibilityTree<A, r, y>
     ): AccessibilityTree<A, r, x>
 }
 
-public fun accessibilityPullback<A: Type u, B: Type v, relation: B -> B -> Prop, mapped: A -> A -> Prop>(
+public fun accessibilityPullback<A: Type u, B: Type v, relation: (B, B) -> Prop, mapped: (A, A) -> Prop>(
     measure: A -> B,
-    preserves: (next: A) -> (current: A) -> mapped(next, current) -> relation(measure(next), measure(current)),
+    preserves: (next: A, current: A, mapped(next, current)) -> relation(measure(next), measure(current)),
     current: A,
     access: AccessibilityTree<B, relation, measure(current)>
 ): AccessibilityTree<A, mapped, current> #transparent =
@@ -29,17 +29,17 @@ public fun accessibilityPullback<A: Type u, B: Type v, relation: B -> B -> Prop,
 
 // Each edge stays in the initial fiber while the projected value decreases there.
 public fun accessibilityPullbackAlongFiber<A: Type u,F: Type v,C: Type w>(
-    fiber: A -> F,project: A -> C,rel: F -> C -> C -> Prop,mapped: A -> A -> Prop,
-    stays: (y: A) -> (x: A) -> mapped(y,x) -> fiber(y) == fiber(x),
-    decreases: (y: A) -> (x: A) -> mapped(y,x) -> rel(fiber(x),project(y),project(x)),
+    fiber: A -> F,project: A -> C,rel: F -> C -> C -> Prop,mapped: (A, A) -> Prop,
+    stays: (y: A, x: A, mapped(y,x)) -> fiber(y) == fiber(x),
+    decreases: (y: A, x: A, mapped(y,x)) -> rel(fiber(x))(project(y))(project(x)),
     initial: A,access: AccessibilityTree<C,rel(fiber(initial)),project(initial)>
 ): AccessibilityTree<A,mapped,initial> #transparent =
     AccessibilityTree.rec.{w,u + 1}(C,rel(fiber(initial)),
         { rank: C,_: AccessibilityTree<C,rel(fiber(initial)),rank> ->
             (at: A) -> fiber(at) == fiber(initial) -> project(at) == rank -> AccessibilityTree<A,mapped,at> },
         { rank,below,advance -> { at,sameFiber,sameRank -> AccessibilityTree.step<A,mapped,at>({ next,edge ->
-            val decreasing = transport({ destination: C -> rel(fiber(initial),project(next),destination) },
-                project(at),rank,sameRank,transport({ point: F -> rel(point,project(next),project(at)) },
+            val decreasing = transport({ destination: C -> rel(fiber(initial))(project(next))(destination) },
+                project(at),rank,sameRank,transport({ point: F -> rel(point)(project(next))(project(at)) },
                     fiber(at),fiber(initial),sameFiber,decreases(next,at,edge)))
             advance(project(next),decreasing)(next,
                 eqTrans(fiber(next),fiber(at),fiber(initial),stays(next,at,edge),sameFiber),eqRefl(project(next)))

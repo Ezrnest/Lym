@@ -130,7 +130,7 @@ public ghost fun selectedPositionAt<A: Type v,required: A -> Type (h + 1),answer
     transport({ candidate: Option<A> -> selectedPosition(required,candidate) },answer,Option.some<A>(x),chosen,held.evidence)
 
 public ghost fun mapSelectedPosition<A: Type v,old: A -> Type (h + 1),fresh: A -> Type (h + 1)>(
-    answer: Option<A>,move: (x: A) -> old(x) -> fresh(x)): OptionalPosition<A,old,answer> -> OptionalPosition<A,fresh,answer> #transparent =
+    answer: Option<A>,move: (x: A, old(x)) -> fresh(x)): OptionalPosition<A,old,answer> -> OptionalPosition<A,fresh,answer> #transparent =
     when (answer) {
         case Option.none => { _ -> OptionalPosition<A,fresh,Option.none<A>>(Unit.unit) }
         case Option.some(x) => { have -> OptionalPosition<A,fresh,Option.some<A>(x)>(move(x,have.evidence)) }

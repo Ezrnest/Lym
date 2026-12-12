@@ -22,7 +22,7 @@ public ghost fun finished<K: Type,spec: K -> CodeSpec.{1}>(n: Nat,before: LiveSt
 // The actual allocation chooses the row; its receiver survives the virtual call.
 public theorem selectedReceipt<K: Type,spec: K -> CodeSpec.{1},sites: Nat -> Option<K>,
     code: Bodies<K,spec,{ T: Type 1 -> Computation<Unit,Nothing,T> }>,
-    allow: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop>(
+    allow: (ClosureEntry<K,spec>, LiveState<Unit,K,spec>) -> Prop>(
     table: Registry<Unit,K,spec>,heap: Heap.{1}<Unit>,id: StoreIdentity<Nat.Zero>,
     key: String,n: Nat,selected: VirtualSlotAt.{1}<Unit,Plan,heap,virtualReceiverAddress(id),key>,
     fn: Fn.{0,1,1}<Unit,Request(selected.reply),Reply(selected.reply)>,
@@ -58,7 +58,7 @@ public theorem selectedReceipt<K: Type,spec: K -> CodeSpec.{1},sites: Nat -> Opt
 // already allocated receiver. Its mutable fields may have changed.
 public theorem bindingSurvivesCall<K: Type,spec: K -> CodeSpec.{1},sites: Nat -> Option<K>,
     code: Bodies<K,spec,{ T: Type 1 -> Computation<Unit,Nothing,T> }>,
-    allow: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop,A: Type 1,p: Computation<Unit,Nothing,A>>(
+    allow: (ClosureEntry<K,spec>, LiveState<Unit,K,spec>) -> Prop,A: Type 1,p: Computation<Unit,Nothing,A>>(
     before: LiveState<Unit,K,spec>,out: Exit<Nothing,A>,after: LiveState<Unit,K,spec>,
     ran: Runs<Unit,K,spec,Nothing,LiveState<Unit,K,spec>,liveMachine<Unit,K,spec,Nothing>(sites,code,allow),A,p,before,out,after>,
     T: Type 1,r: Ref<Unit,T>,at: RefAt<Unit,T,before.heap.world,r>,key: String,

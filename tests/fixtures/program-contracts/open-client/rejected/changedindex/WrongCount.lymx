@@ -8,5 +8,5 @@ universe u, r, p
 // The consumer tries to send an arbitrary capture to a continuation whose saved
 // series length was chosen elsewhere, even though the runtime object shape agrees.
 private fun wrongCount<R: Type u -> Type r, A: Type u, T: Type p>(env: Capture<R,A>, requested: Nat, otherCount: Nat,
-    finish: Sample<A,otherCount,requested> -> T, read: R(A) -> (A -> T) -> T): T =
+    finish: Sample<A,otherCount,requested> -> T, read: (R(A), A -> T) -> T): T =
     sample<R,A,T>(env,requested,finish,read)

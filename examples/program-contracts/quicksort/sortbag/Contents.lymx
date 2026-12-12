@@ -121,7 +121,7 @@ private theorem inside(lo: Nat,hi: Nat,k: Nat,wanted: Nat,v: Nat,low: natLe(lo,k
 }
 
 private theorem sameContribution<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat,
-    k: Index<n>,agree: natLe(lo,k.value.toNat) -> Lt<k.value.toNat,hi> -> after.getIndexed(k) == before.getIndexed(k)):
+    k: Index<n>,agree: (natLe(lo,k.value.toNat), Lt<k.value.toNat,hi>) -> after.getIndexed(k) == before.getIndexed(k)):
     contribution(lo,hi,wanted,k.value.toNat,after.getIndexed(k)) ==
     contribution(lo,hi,wanted,k.value.toNat,before.getIndexed(k)) by proof {
     when (boolCases(natLeBool(lo,k.value.toNat))) {
@@ -139,7 +139,7 @@ private theorem sameContribution<n: Size>(before: Array<Nat,n>,after: Array<Nat,
 }
 
 public theorem equalWindowMultiplicity<n: Size>(before: Array<Nat,n>,after: Array<Nat,n>,lo: Nat,hi: Nat,wanted: Nat,
-    agree: (k: Index<n>) -> natLe(lo,k.value.toNat) -> Lt<k.value.toNat,hi> -> after.getIndexed(k) == before.getIndexed(k)):
+    agree: (k: Index<n>) -> (natLe(lo,k.value.toNat), Lt<k.value.toNat,hi>) -> after.getIndexed(k) == before.getIndexed(k)):
     multiplicity(after,lo,hi,wanted) == multiplicity(before,lo,hi,wanted) by proof {
     @exact(sumAgree(n.toNat)(indexWeights<n>(scores(after,lo,hi,wanted)),indexWeights<n>(scores(before,lo,hi,wanted)),
         { k,valid -> sameContribution(before,after,lo,hi,wanted,Index<n>(Size(k),valid),agree(Index<n>(Size(k),valid))) }))

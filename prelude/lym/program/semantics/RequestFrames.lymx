@@ -49,7 +49,7 @@ public type RequestSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,first: Cursor<S,E,St,A>) =
     (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,at> -> requestPermitted(policy,at)
 
-public ghost fun requestPolicyFor<S: Type,St: Type w>(allowed: (T: Type h) -> HeapOp<S,T> -> Prop):
+public ghost fun requestPolicyFor<S: Type,St: Type w>(allowed: (T: Type h, HeapOp<S,T>) -> Prop):
     RequestPolicy.{h,w}<S,St> #transparent = { T: Type h,op: HeapOp<S,T>,_: St -> allowed(T,op) }
 
 public ghost fun nameInstallationPolicy<S: Type,St: Type w>(): RequestPolicy.{h,w}<S,St> #transparent =
@@ -60,7 +60,7 @@ public ghost fun nameInstallationPolicy<S: Type,St: Type w>(): RequestPolicy.{h,
 
 private theorem widenProgramRequestPolicy<S: Type,E: Type,St: Type w,A: Type h,p: Program<S,E,A>,state: St,
     allowed: RequestPolicy.{h,w}<S,St>,wider: RequestPolicy.{h,w}<S,St>>(
-    inclusion: (T: Type h) -> (op: HeapOp<S,T>) -> (state: St) -> allowed(T,op,state) -> wider(T,op,state)):
+    inclusion: (T: Type h, op: HeapOp<S,T>, state: St, allowed(T,op,state)) -> wider(T,op,state)):
     permitsProgram(allowed,p,state) -> permitsProgram(wider,p,state) by proof {
     when (p) {
         case Program.perform(T,Y,op,next) => { @intro(permitted) @exact(inclusion(T,op,state,permitted)) }
@@ -107,7 +107,7 @@ public theorem requestSafeDoneBind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 
 // Every operation must be permitted before its reply. Entering an unknown callee
 // needs separate evidence connecting the authorized body to the current registry.
-public ghost fun requestCondition<S: Type,E: Type,A: Type h>(allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+public ghost fun requestCondition<S: Type,E: Type,A: Type h>(allowed: (T: Type h, HeapOp<S,T>) -> Prop,
     p: Program<S,E,A>): Prop #transparent =
     Program.rec.{h,1}(S,E,{ X: Type h,part: Program<S,E,X> -> Prop },
         { X,x -> True },
@@ -119,7 +119,7 @@ public ghost fun requestCondition<S: Type,E: Type,A: Type h>(allowed: (T: Type h
 
 public theorem continueAfterCleanupIndexedRequestCondition<S: Type,E: Type,A: Type h,C: Exit<E,A> -> Type h,R: Type h,
     allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: (pending: Exit<E,A>) -> Program<S,E,C(pending)>,
-    resume: (pending: Exit<E,A>) -> C(pending) -> Program<S,E,R>>(
+    resume: (pending: Exit<E,A>, C(pending)) -> Program<S,E,R>>(
     bodyRequests: requestCondition(allowed,body),
     cleanupRequests: (outcome: Exit<E,A>) -> requestCondition(allowed,cleanup(outcome)),
     resumeRequests: (outcome: Exit<E,A>) -> (reply: C(outcome)) -> requestCondition(allowed,resume(outcome,reply))):
@@ -132,7 +132,7 @@ public theorem continueAfterCleanupIndexedRequestCondition<S: Type,E: Type,A: Ty
 
 public theorem continueAfterCleanupWithRequestCondition<S: Type,E: Type,A: Type h,C: Type h,R: Type h,
     allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: Exit<E,A> -> Program<S,E,C>,
-    resume: Exit<E,A> -> C -> Program<S,E,R>>(
+    resume: (Exit<E,A>, C) -> Program<S,E,R>>(
     bodyRequests: requestCondition(allowed,body),
     cleanupRequests: (outcome: Exit<E,A>) -> requestCondition(allowed,cleanup(outcome)),
     resumeRequests: (outcome: Exit<E,A>) -> (reply: C) -> requestCondition(allowed,resume(outcome,reply))):
@@ -142,7 +142,7 @@ public theorem continueAfterCleanupWithRequestCondition<S: Type,E: Type,A: Type 
 
 public theorem continueAfterCleanupRequestCondition<S: Type,E: Type,A: Type h,C: Type h,R: Type h,
     allowed: (T: Type h) -> HeapOp<S,T> -> Prop,body: Program<S,E,A>,cleanup: Program<S,E,C>,
-    resume: Exit<E,A> -> C -> Program<S,E,R>>(
+    resume: (Exit<E,A>, C) -> Program<S,E,R>>(
     bodyRequests: requestCondition(allowed,body),cleanupRequests: requestCondition(allowed,cleanup),
     resumeRequests: (outcome: Exit<E,A>) -> (reply: C) -> requestCondition(allowed,resume(outcome,reply))):
     requestCondition(allowed,continueAfterCleanup(body,cleanup,resume)) by proof {
@@ -366,7 +366,7 @@ public theorem workerDoneBindAccess<S: Type,E: Type,R: Type h,X: Type h>(value: 
 }
 
 public theorem workerObservedDoneBindAccess<S: Type,E: Type,R: Type h,X: Type>(
-    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X) -> predicate(observed) -> Program<S,E,R>,
+    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X, predicate(observed)) -> Program<S,E,R>,
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,
     tail: WorkerDataAccessFrom<S,E,R,reads,writes,next(value,witness),pre>):
     WorkerDataAccessFrom<S,E,R,reads,writes,Program.bind<S,E,Subtype<X,predicate>,R>(

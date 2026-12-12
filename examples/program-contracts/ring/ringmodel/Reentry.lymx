@@ -27,8 +27,8 @@ public inductive class OpenRing<F: Type,B: Type,D: Type,f: Fields<F,B,D>,h: Heap
 // heap after the first write. A callback requiring either cannot re-enter here.
 public theorem ringOpenBetweenWrites<F: Type,B: Type,D: Type>(f: Fields<F,B,D>,b: Heap.{0}<Unit>,a: Heap.{0}<Unit>,u: Heap.{0}<Unit>,
     x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,z: Row<Nat>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,
-    nextId: (i: Nat) -> (j: Nat) -> f.next(i) == f.next(j) -> i == j,
-    prevId: (i: Nat) -> (j: Nat) -> f.prev(i) == f.prev(j) -> i == j,
+    nextId: (i: Nat, j: Nat, f.next(i) == f.next(j)) -> i == j,
+    prevId: (i: Nat, j: Nat, f.prev(i) == f.prev(j)) -> i == j,
     old: Ring(Nat,cell(f,b),x,y,rest),alloc: AllocationEffect<b,a,z.id,desc,obj>,
     fw: FieldWrite<F,a,u,x.id,f.forward,f.next(z.id)>):
     OpenRing<F,B,D,f,u,x,z,y,rest> by proof {

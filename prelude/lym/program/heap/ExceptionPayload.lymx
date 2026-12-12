@@ -15,7 +15,7 @@ public inductive class CheckedException<D: Type u, scope: Nat, Kind: Type w, kin
 
 public fun widenCheckedException<D: Type u, scope: Nat, Kind: Type w, kindOf: D -> Kind, Before: Kind -> Prop, After: Kind -> Prop>(
     raised: CheckedException.{u, v, w}<D, scope, Kind, kindOf, Before>,
-        includes: (kind: Kind) -> Before(kind) -> After(kind)): CheckedException.{u, v, w}<D, scope, Kind, kindOf, After> #transparent =
+        includes: (kind: Kind, Before(kind)) -> After(kind)): CheckedException.{u, v, w}<D, scope, Kind, kindOf, After> #transparent =
     CheckedException.{u, v, w}<D, scope, Kind, kindOf, After>(raised.descriptor, raised.reference,
         includes(kindOf(raised.descriptor), raised.allowedKind))
 

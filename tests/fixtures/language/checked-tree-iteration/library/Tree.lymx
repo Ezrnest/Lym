@@ -33,7 +33,7 @@ public fun containsDecision(tree: Tree): (item: Nat) -> Decidable<contains(tree)
 }
 
 private inductive class Work<root: Tree>: Type {
-    case visit(branch: Tree, lift: (key: Nat) -> contains(branch)(key) -> contains(root)(key)): Work<root>
+    case visit(branch: Tree, lift: (key: Nat, contains(branch)(key)) -> contains(root)(key)): Work<root>
     case emit(key: Nat, member: contains(root)(key)): Work<root>
 }
 
@@ -43,7 +43,7 @@ private fun seed(root: Tree): Tasks(root) #transparent =
     List.cons<Work<root>>(Work.visit<root>(root, { key, proof -> proof }), List.nil<Work<root>>)
 
 private fun expand<root: Tree>(preorder: Bool, left: Tree, key: Nat, right: Tree,
-    lift: (item: Nat) -> contains(Tree.node(left, key, right))(item) -> contains(root)(item), tail: Tasks(root)
+    lift: (item: Nat, contains(Tree.node(left, key, right))(item)) -> contains(root)(item), tail: Tasks(root)
 ): Tasks(root) = {
     val first = Work.visit<root>(left, { item: Nat, proof ->
         lift(item, Or.inr<item == key, Or<contains(left)(item), contains(right)(item)>>(

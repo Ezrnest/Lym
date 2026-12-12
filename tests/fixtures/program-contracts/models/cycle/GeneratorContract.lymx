@@ -39,7 +39,7 @@ public theorem generatorWp(n: Nat,count: Nat,spare: Nat):
 // The same public signature can dispatch to a nondecreasing worker. Its actual
 // steps refute every total contract, even one with a trivial postcondition.
 public theorem repeatedWpImpossible(n: Nat,count: Nat,spare: Nat,permit: Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> -> Prop,
-    post: Exit<Nat,Word<n>> -> Heap.{0}<Unit> -> Prop,
+    post: (Exit<Nat,Word<n>>, Heap.{0}<Unit>) -> Prop,
     claimed: Wp<Unit,Bool,definition,Nat,Heap.{0}<Unit>,repeatMachine(),Word<n>,generate(n),heap(count,spare,callback(1)),permit,post>):
     False by proof {
     @destruct(claimed,And(partial,terminates))

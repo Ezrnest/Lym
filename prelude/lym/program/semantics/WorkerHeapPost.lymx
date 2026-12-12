@@ -32,7 +32,7 @@ universe h,w
 
 // Keep the initial heap, selected exit and final heap indexed by a single execution.
 public type WorkerAtExit(S: Type,E: Type,A: Type h,program: Computation.{h}<S,E,A>,X: Type h,select: X -> Exit<E,A>,
-    pre: Heap.{h}<S> -> Prop,post: X -> Heap.{h}<S> -> Prop) =
+    pre: Heap.{h}<S> -> Prop,post: (X, Heap.{h}<S>) -> Prop) =
     (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
     (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (x: X) -> (after: LiveState<S,K,spec>) ->
     pre(before.heap) -> Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,program,before,select(x),after> ->
@@ -73,7 +73,7 @@ public type AtomicHeapPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,P: Heap.{h}
     (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (v: T) -> (after: LiveState<S,K,spec>) ->
     P(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,v,after> -> M(after.heap)
 
-public type AtomicReplyPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,post: T -> Heap.{h}<S> -> Prop) =
+public type AtomicReplyPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,post: (T, Heap.{h}<S>) -> Prop) =
     (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
     (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (reply: T) -> (after: LiveState<S,K,spec>) ->
     pre(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after> -> post(reply,after.heap)
@@ -146,7 +146,7 @@ public theorem workerRequestReplyAccess<S: Type,E: Type,A: Type h,T: Type h>(op:
 }
 
 public theorem atomicReplyWeakenPre<S: Type,E: Type,T: Type h>(op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,
-    middle: T -> Heap.{h}<S> -> Prop,required: Heap.{h}<S> -> Prop,entails: (b: Heap.{h}<S>) -> pre(b) -> required(b),
+    middle: T -> Heap.{h}<S> -> Prop,required: Heap.{h}<S> -> Prop,entails: (b: Heap.{h}<S>, pre(b)) -> required(b),
     atomic: AtomicReplyPost.{h}<S,E,T,op,required,middle>): AtomicReplyPost.{h}<S,E,T,op,pre,middle> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(reply) @intro(after) @intro(prior) @intro(step)
     @exact(atomic(K,spec,sites,bodies,allowed,before,reply,after,entails(before.heap,prior),step))
@@ -170,7 +170,7 @@ public ghost fun nativeFieldFact<S: Type,P: Type h>(receiver: Nat,key: ObjectFie
 // A nominal write changes the cell at its registered position and leaves the allocation directory intact.
 private theorem writeStepPost<S: Type,E: Type,P: Type h>(receiver: Nat,key: ObjectFieldKey,value: P,
     pre: Heap.{h}<S> -> Prop,post: Heap.{h}<S> -> Prop,
-    update: (b: Heap.{h}<S>) -> (at: NominalFieldAt<S,b,receiver,nominalFieldView<P>(key),key>) -> pre(b) -> post(putNominalField(at,value))):
+    update: (b: Heap.{h}<S>, at: NominalFieldAt<S,b,receiver,nominalFieldView<P>(key),key>, pre(b)) -> post(putNominalField(at,value))):
     AtomicHeapPost.{h}<S,E,Unit,HeapOp.writeField.{h}<S,P>(receiver,key,value),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
     @destruct(before,LiveState(reg,b))
@@ -231,7 +231,7 @@ public theorem writeKeepsSeparateReceiverAt<S: Type,E: Type,P: Type h,Q: Type h>
 
 public theorem allocationStepPost<S: Type,E: Type,T: Type h>(origin: AllocationOrigin<T>,value: T,
     pre: Heap.{h}<S> -> Prop,post: Heap.{h}<S> -> Prop,
-    extend: (b: Heap.{h}<S>) -> pre(b) -> post(allocateCellWithOrigin(b,origin,value))):
+    extend: (b: Heap.{h}<S>, pre(b)) -> post(allocateCellWithOrigin(b,origin,value))):
     AtomicHeapPost.{h}<S,E,Ref<S,T>,HeapOp.allocate.{h}<S,T>(origin,value),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
     @destruct(before,LiveState(reg,b))
@@ -303,7 +303,7 @@ public theorem writeKeepsSibling<S: Type,E: Type,P: Type h,Q: Type h>(receiver: 
 }
 
 public theorem workerRaiseExit<S: Type,E: Type,A: Type h>(error: E,pre: Heap.{h}<S> -> Prop,
-    post: Exit<E,A> -> Heap.{h}<S> -> Prop,holds: (b: Heap.{h}<S>) -> pre(b) -> post(Exit.failed<E,A>(error),b)):
+    post: (Exit<E,A>, Heap.{h}<S>) -> Prop,holds: (b: Heap.{h}<S>, pre(b)) -> post(Exit.failed<E,A>(error),b)):
     WorkerExitLaw<S,E,A,Computation.raise.{h}<S,E,A>(error),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
     @exact(observeHead(run)({ out: Exit<E,A>,at: LiveState<S,K,spec> -> post(out,at.heap) },holds(b.heap,known)))
@@ -327,7 +327,7 @@ public theorem workerRequestExit<S: Type,E: Type,A: Type h,T: Type h>(op: HeapOp
 }
 
 public theorem workerDoneExit<S: Type,E: Type,A: Type h>(value: A,pre: Heap.{h}<S> -> Prop,
-    post: Exit<E,A> -> Heap.{h}<S> -> Prop,holds: (b: Heap.{h}<S>) -> pre(b) -> post(Exit.ok<E,A>(value),b)):
+    post: (Exit<E,A>, Heap.{h}<S>) -> Prop,holds: (b: Heap.{h}<S>, pre(b)) -> post(Exit.ok<E,A>(value),b)):
     WorkerExitLaw<S,E,A,Computation.done.{h}<S,E,A>(value),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
     @exact(observeHead(run)({ out: Exit<E,A>,at: LiveState<S,K,spec> -> post(out,at.heap) },holds(b.heap,known)))
@@ -353,11 +353,11 @@ public theorem doneReplyPost<S: Type,E: Type,A: Type h>(v: A,post: A -> Heap.{h}
     WorkerReplyPost.{h}<S,E,A,Computation.done.{h}<S,E,A>(v),post(v),post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(reply) @intro(after) @intro(holds) @intro(run)
     @exact(observeHead(run)({ ex: Exit<E,A>,s: LiveState<S,K,spec> -> exitCondition<E,A,LiveState<S,K,spec>>(
-        { x,t -> post(x,t.heap) },{ _,_ -> True },ex,s) },holds))
+        { x,t -> post(x)(t.heap) },{ _,_ -> True },ex,s) },holds))
 }
 
 public theorem bindReplyPost<S: Type,E: Type,X: Type h,A: Type h>(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
-    pre: Heap.{h}<S> -> Prop,middle: Heap.{h}<S> -> Prop,post: A -> Heap.{h}<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,middle: Heap.{h}<S> -> Prop,post: (A, Heap.{h}<S>) -> Prop,
     left: WorkerHeapPost.{h}<S,E,X,first,pre,middle>,right: (x: X) -> WorkerReplyPost.{h}<S,E,A,next(x),middle,post>):
     WorkerReplyPost.{h}<S,E,A,Computation.bind.{h}<S,E,X,A>(first,next),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before) @intro(v) @intro(after) @intro(holds) @intro(actual)
@@ -434,11 +434,11 @@ public theorem startWorkerFrom<S: Type,E: Type,A: Type h>(program: Computation<S
 }
 
 public ghost fun bindWorkerPost<S: Type,E: Type,X: Type h,A: Type h>(next: X -> Computation<S,E,A>,
-    post: Exit<E,A> -> Heap.{h}<S> -> Prop): Exit<E,X> -> Heap.{h}<S> -> Prop #transparent =
+    post: (Exit<E,A>, Heap.{h}<S>) -> Prop): Exit<E,X> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,X,Heap.{h}<S>>({ x,b -> WorkerFromHeap<S,E,A,next(x),b,post> },{ e,b -> post(Exit.failed<E,A>(e),b) })
 
 public theorem workerBindExit<S: Type,E: Type,X: Type h,A: Type h>(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
-    pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,law: WorkerExitLaw<S,E,X,first,pre,bindWorkerPost(next,post)>):
+    pre: Heap.{h}<S> -> Prop,post: (Exit<E,A>, Heap.{h}<S>) -> Prop,law: WorkerExitLaw<S,E,X,first,pre,bindWorkerPost(next,post)>):
     WorkerExitLaw<S,E,A,Computation.bind<S,E,X,A>(first,next),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
     @exact({
@@ -453,7 +453,7 @@ public theorem workerBindExit<S: Type,E: Type,X: Type h,A: Type h>(first: Comput
 }
 
 public ghost fun handleWorkerPost<S: Type,E: Type,A: Type h>(next: E -> Computation<S,E,A>,
-    post: Exit<E,A> -> Heap.{h}<S> -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
+    post: (Exit<E,A>, Heap.{h}<S>) -> Prop): Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
     exitCondition<E,A,Heap.{h}<S>>({ v,b -> post(Exit.ok<E,A>(v),b) },{ e,b -> WorkerFromHeap<S,E,A,next(e),b,post> })
 
 private ghost fun handlerCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>(
@@ -478,9 +478,9 @@ private theorem handlerRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 
 // Recovery receives the original raised value and the state reached by the protected run.
 public theorem handleExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,first: Computation<S,E,A>,next: E -> Computation<S,E,A>,b: St,post: Exit<E,A> -> St -> Prop>(
-    normal: (value: A) -> (after: St) -> Returns<S,K,spec,E,St,m,A,first,b,value,after> -> post(Exit.ok<E,A>(value),after),
-    failed: (error: E) -> (middle: St) -> Throws<S,K,spec,E,St,m,A,first,b,error,middle> ->
+    A: Type h,first: Computation<S,E,A>,next: E -> Computation<S,E,A>,b: St,post: (Exit<E,A>, St) -> Prop>(
+    normal: (value: A, after: St, Returns<S,K,spec,E,St,m,A,first,b,value,after>) -> post(Exit.ok<E,A>(value),after),
+    failed: (error: E, middle: St, Throws<S,K,spec,E,St,m,A,first,b,error,middle>) ->
         ExitPost<S,K,spec,E,St,m,A,next(error),middle,post>):
     ExitPost<S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,next),b,post> by proof {
     @intro(ex) @intro(after) @intro(run)
@@ -491,7 +491,7 @@ public theorem handleExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 }
 
 public theorem workerHandleExit<S: Type,E: Type,A: Type h>(first: Computation<S,E,A>,next: E -> Computation<S,E,A>,
-    pre: Heap.{h}<S> -> Prop,post: Exit<E,A> -> Heap.{h}<S> -> Prop,law: WorkerExitLaw<S,E,A,first,pre,handleWorkerPost(next,post)>):
+    pre: Heap.{h}<S> -> Prop,post: (Exit<E,A>, Heap.{h}<S>) -> Prop,law: WorkerExitLaw<S,E,A,first,pre,handleWorkerPost(next,post)>):
     WorkerExitLaw<S,E,A,Computation.handle<S,E,A>(first,next),pre,post> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(b) @intro(ex) @intro(a) @intro(known) @intro(run)
     @exact({

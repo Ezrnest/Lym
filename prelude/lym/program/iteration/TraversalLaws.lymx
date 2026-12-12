@@ -42,8 +42,8 @@ private fun matchStepWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type 
     reached: Reach.{u, w}<A, C, it, start, current>,
     actual: PullResult.{u, w}<A, C>, same: it.next(current) == actual,
     done: spec.completed(laws.model(current)) -> R,
-    emit: (item: A) -> (next: C) -> Next.{u, w}<A, C>(it, next, current) ->
-        spec.yielded(laws.model(current), item, laws.model(next)) -> R
+    emit: (item: A, next: C, Next.{u, w}<A, C>(it, next, current),
+        spec.yielded(laws.model(current), item, laws.model(next))) -> R
 ): R = when (actual) {
     case PullResult.end => done(laws.completed(current, reached, same))
     case PullResult.item(item, next) => emit(item, next, observedIteratorAdvance(it, current, item, next, same),
@@ -64,11 +64,11 @@ public fun stepWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, R: 
 
 public fun runTraversalWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, S: Sort x, R: Sort y>(
     traversal: TraversalWithLaws.{u, v, w}<A, spec, C>,
-    invariant: Nat -> spec.state -> S -> Prop,
-    yielded: (count: Nat) -> (position: spec.state) -> (item: A) -> (next: spec.state) ->
-        spec.yielded(position, item, next) -> Subtype<S, invariant(count, position)> ->
+    invariant: (Nat, spec.state) -> S -> Prop,
+    yielded: (count: Nat, position: spec.state, item: A, next: spec.state,
+        spec.yielded(position, item, next), Subtype<S, invariant(count, position)>) ->
         LoopStep<Subtype<S, invariant(Succ(count), next)>, R>,
-    completed: (count: Nat) -> (position: spec.state) -> spec.completed(position) -> Subtype<S, invariant(count, position)> -> R,
+    completed: (count: Nat, position: spec.state, spec.completed(position), Subtype<S, invariant(count, position)>) -> R,
     initial: Subtype<S, invariant(Zero, spec.initial)>
 ): R = {
     val TraversalWithLaws(it, laws, finite) = traversal

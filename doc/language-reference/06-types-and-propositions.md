@@ -92,12 +92,12 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 | --- | --- | --- |
 | `A -> B` | `fun(A): B #total` | `f(a)` |
 | `(A, B) -> C` | `fun(A, B): C #total` | `f(a, b)` |
+| `A -> B -> C` | `fun(A)(B): C #total` | `f(a)(b)` |
 | `A -> (B, C) -> D` | `fun(A)(B, C): D #total` | `f(a)(b, c)` |
 | `(x: A, y: B(x)) -> C(x, y)` | `fun(x: A, y: B(x)): C(x, y) #total` | `f(a, b)`，其中 `b: B(a)` |
+| `(x: A) -> (y: B(x)) -> C(x, y)` | `fun(x: A)(y: B(x)): C(x, y) #total` | `f(a)(b)`，其中 `b: B(a)` |
 
-例如，`(A, B) -> C` 的两个实参属于同一组，拆成 `f(a)(b)` 会在第一次调用时缺少实参。若要强制分两次调用，写 `fun(A)(B): C #total`。显式 `#total` 或多参数箭头组会固定整条箭头链的分组，例如 `(A, B) -> C -> D` 要写成 `f(a, b)(c)`。
-
-**单参数箭头的兼容规则。** `A -> B -> C` 右结合为 `A -> (B -> C)`。仅由单参数箭头构成的类型保留原有调用方式，`f(a)(b)` 和 `f(a, b)` 都可用。`(x: A) -> (y: B(x)) -> C(x, y)` 也遵循此规则。直接调用具名函数时仍须遵守[声明的参数组](05-declarations.md#参数分组)。
+`A -> B -> C` 右结合为 `A -> (B -> C)`。第一次调用 `f(a)` 返回 `B -> C`，第二次调用才传入 `b`。合写成 `f(a, b)` 会多传一个实参。`(A, B) -> C` 则要求一次传入两个实参，调用 `f(a)` 会缺少一个实参。 [分组调用](07-expressions-statements.md#分组调用)
 
 依赖函数的前一个形参在后续形参类型和结果类型中可见，同一签名中的具名形参不能重名。类型标注和类型别名允许成组绑定。定理目标和证明动作中的命题逐层引入参数。两种形式均对应嵌套的核心 `Pi`。
 
@@ -105,6 +105,7 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 type KeepFlag = (flag: Bool, evidence: flag == flag) -> Bool
 
 fun applyBoth<A>(f: (A, A) -> A, x: A): A #total = f(x, x)
+fun applyInOrder<A>(f: A -> A -> A, x: A): A #total = f(x)(x)
 
 theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
     @intro(flag)
@@ -279,6 +280,6 @@ lift(f, h, mk(a)) ≡ f(a)
 
 例如库可以把多重集 `Multiset<A>` 定义为列表按排列关系取商。长度在排列下保持，因而 `card(mk(xs)) ≡ length(xs)`。交换两个不同元素所得的商值由 `sound` 证明相等。取第一个元素的 `head?` 在两个排列上会给出不同结果，不能提升为多重集运算。运行时可保存代表元，但布尔比较、哈希和序列化等可观察结果都须与代表元的选择无关。商本身不提供可判定相等；用经典选择取得代表元只适用于非计算上下文。
 
-Prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: A -> A -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
+Prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: (A, A) -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
 
 使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)

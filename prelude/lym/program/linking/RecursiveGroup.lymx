@@ -204,10 +204,10 @@ public theorem entryEveryInstallGroupMembers<S: Type,E: Type,R: Type h,entry: Li
     here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
         installGroupMembers<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),Env,X>(
             group,slots,bindings,next),stack,before)),
-    later: (registered: RegisteredGroup.{h}<S,E,Env,group>) -> (issued: LinkedRegistry<S,E,entry.table>) ->
-        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,issued> ->
-        GroupMemberSelections<S,E,entry.table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued> ->
-        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,entry.table>(before) ->
+    later: (registered: RegisteredGroup.{h}<S,E,Env,group>, issued: LinkedRegistry<S,E,entry.table>,
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,issued>,
+        GroupMemberSelections<S,E,entry.table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued>,
+        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,entry.table>(before)) ->
         EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(next(registered),stack,
             LiveState(issued,before.heap))>):
     EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(

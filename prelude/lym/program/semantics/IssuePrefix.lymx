@@ -28,7 +28,7 @@ public ghost fun singleIssue<E: Type,F: Type h>(first: Computation<Unit,E,F>): I
 public type IssuePrefixObservation(E: Type,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,
     action: F -> (x: A) -> Computation<Unit,E,B(x)>,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,prefix: IssuePrefix<E,F>) =
     (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
-    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> (post: F -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> (post: (F, LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> Prop) ->
     ((f: F) -> (at: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
         CallbackEntry<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),A,B,action(f),P,at> ->
         RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),before.table,at.table> -> post(f,at)) ->

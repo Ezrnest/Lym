@@ -109,7 +109,7 @@ public theorem liveProjectedReadBack<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 public theorem liveProjectedContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,W: Type h,P: Type h>(
     sites: Nat -> Option<K>,code: Bodies<K,spec,{ A: Type h -> Computation<S,E,A> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
     table: Registry<S,K,spec>,b: Heap.{h}<S>,r: Ref<S,W>,path: Projection<W,P>,pos: RefAt<S,W,b.world,r>,value: P,
-    policy: RequestPolicy.{h,h + 1}<S,LiveState<S,K,spec>>,post: Exit<E,P> -> LiveState<S,K,spec> -> Prop,
+    policy: RequestPolicy.{h,h + 1}<S,LiveState<S,K,spec>>,post: (Exit<E,P>, LiveState<S,K,spec>) -> Prop,
     canWrite: policy(Unit,HeapOp.update.{h}<S,W,P>(r,rawProjection(path),value),LiveState<S,K,spec>(table,b)),
     canRead: policy(P,HeapOp.inspect.{h}<S,W,P>(r,rawProjection(path)),LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(path,pos,value))),
     holds: post(Exit.ok<E,P>(value),LiveState<S,K,spec>(table,putPart.{h}<S,W,P,b,r>(path,pos,value)))):

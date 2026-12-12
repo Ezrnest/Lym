@@ -34,7 +34,7 @@ universe h,u,v
 public inductive class Projection<Whole: Type h,Part: Type h>: Type (h + 1) {
     case whole<T: Type h>: Projection<T,T>
     private case member<W: Type h,P: Type h>(owner: String,field: String,
-        read: W -> P,write: W -> P -> W,ghost law: (obj: W) -> (v: P) -> read(write(obj,v)) == v): Projection<W,P>
+        read: W -> P,write: (W, P) -> W,ghost law: (obj: W) -> (v: P) -> read(write(obj,v)) == v): Projection<W,P>
     case indexed<Root: Type h,Backing: Type h,Element: Type h,length: Size>(
         parent: Projection<Root,Backing>,ghost operations: ObjectArrayBody<Backing,Element,length>,index: Index<length>): Projection<Root,Element>
     case arrayRoot<Backing: Type h,Element: Type h,length: Size>(ghost access: ObjectArrayBody<Backing,Element,length>):

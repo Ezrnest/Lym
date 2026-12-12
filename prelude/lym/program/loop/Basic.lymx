@@ -14,15 +14,15 @@ import lym.core.Nat.Succ
 universe u, v
 
 public fun applyLoopStep<S: Sort u, R: Sort v, ready: S -> Prop>(
-    action: LoopStep<Subtype<S, ready>, R>, advance: (next: S) -> ready(next) -> R
+    action: LoopStep<Subtype<S, ready>, R>, advance: (next: S, ready(next)) -> R
 ): R #transparent = when (action) {
     case LoopStep.next(continuation) => advance(Subtype.value(continuation), Subtype.property(continuation))
     case LoopStep.exit(value) => value
 }
 
 private theorem applyLoopStepCongruent<S: Sort u, R: Sort v, ready: S -> Prop>(
-    action: LoopStep<Subtype<S, ready>, R>, first: (next: S) -> ready(next) -> R,
-    second: (next: S) -> ready(next) -> R, agrees: (next: S) -> (evidence: ready(next)) ->
+    action: LoopStep<Subtype<S, ready>, R>, first: (next: S, ready(next)) -> R,
+    second: (next: S, ready(next)) -> R, agrees: (next: S, evidence: ready(next)) ->
         first(next, evidence) == second(next, evidence)
 ): applyLoopStep(action, first) == applyLoopStep(action, second) by proof {
     when (action) {
@@ -77,8 +77,8 @@ public fun runCheckedWhileStep<S: Sort u, R: Sort v>(measure: S -> Nat,
     checkedLoopBound<S, R>(measure, step, measure(initial), initial, natLeReflexive(measure(initial)))
 
 public fun runCheckedWhileControl<S: Sort u, R: Sort v>(guard: S -> Bool, measure: S -> Nat,
-    step: (state: S) -> guard(state) == true -> LoopStep<Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>, R>,
-    finish: (state: S) -> guard(state) == false -> R,
+    step: (state: S, guard(state) == true) -> LoopStep<Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>, R>,
+    finish: (state: S, guard(state) == false) -> R,
     initial: S): R =
     runCheckedWhileStep<S, R>(measure, { state: S ->
         boolCasesWithEquation<LoopStep<Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>, R>>(guard(state),
@@ -87,7 +87,7 @@ public fun runCheckedWhileControl<S: Sort u, R: Sort v>(guard: S -> Bool, measur
                 LoopStep.exit<Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>, R>(finish(state, stopped)) })
     }, initial)
 
-public fun runAccessibleStep<S: Type u, R: Sort v, relation: S -> S -> Prop>(
+public fun runAccessibleStep<S: Type u, R: Sort v, relation: (S, S) -> Prop>(
     initial: S,
     ghost tree: AccessibilityTree<S, relation, initial>,
     step: (state: S) -> LoopStep<Subtype<S, { next: S -> relation(next, state) }>, R>
@@ -226,7 +226,7 @@ internal theorem runCheckedWhileProofStateUnfold<S: Prop, R: Sort v>(measure: S 
 
 // Invariants are carried by S itself, for example S = Subtype<A, I>.
 public fun runCheckedWhile<S: Sort u>(guard: S -> Bool, measure: S -> Nat,
-    step: (state: S) -> guard(state) == true -> Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>,
+    step: (state: S, guard(state) == true) -> Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>,
     initial: S): Subtype<S, { finalState: S -> guard(finalState) == false }> =
     runCheckedWhileControl<S, Subtype<S, { finalState: S -> guard(finalState) == false }>>(guard, measure,
         { state: S -> { active: guard(state) == true ->

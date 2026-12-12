@@ -113,7 +113,7 @@ private theorem advanceCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 
 private theorem factInCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
     first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop,c: Cursor<S,E,St,R>>(
-    local: (t: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,t> -> P(inCaller(t,caller)),
+    local: (t: Cursor<S,E,St,A>, Reaches<S,K,spec,E,St,m,A,first,t>) -> P(inCaller(t,caller)),
     at: InCaller<S,K,spec,E,St,m,R,A,first,caller,P,c>): P(c) by proof {
     when (at) {
         case InCaller.local(t,seen) => @exact(local(t,seen))
@@ -187,10 +187,10 @@ private theorem callerWlpFacts<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
 }
 
 public theorem reuseWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
-    localPermit: Cursor<S,E,St,A> -> Prop,localPost: Exit<E,A> -> St -> Prop,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop,
+    localPermit: Cursor<S,E,St,A> -> Prop,localPost: (Exit<E,A>, St) -> Prop,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop,
     p: Program<S,E,A>,s: St>(caller: Stack<S,E,R,A>,unique: atomicUnique(m),verified: Wlp<S,K,spec,E,St,m,A,p,s,localPermit,localPost>,
-    respect: (c: Cursor<S,E,St,A>) -> localPermit(c) -> permit(inCaller(c,caller)),
-    onExit: (ex: Exit<E,A>) -> (end: St) -> localPost(ex,end) ->
+    respect: (c: Cursor<S,E,St,A>, localPermit(c)) -> permit(inCaller(c,caller)),
+    onExit: (ex: Exit<E,A>, end: St, localPost(ex,end)) ->
         CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.yielded<S,E,St,R,A>(ex,caller,end)>):
     CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.active<S,E,St,R,A>(p,caller,s)> by proof {
     @destruct(verified,And(safe,exits))

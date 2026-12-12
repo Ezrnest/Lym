@@ -16,9 +16,9 @@ public fun handleResult<A: Type u,E: Type v,O: Type w>(value: Result<A,E>,normal
     when (value) { case Result.ok(x) => normal(x) case Result.err(e) => raised(e) }
 
 public theorem observeRelated<A: Type u,E: Type v,O: Type w>(
-    values: A -> A -> Prop,errors: E -> E -> Prop,normal: A -> O,raised: E -> O,
-    normalAgrees: (x: A) -> (y: A) -> values(x,y) -> normal(x) == normal(y),
-    raisedAgrees: (x: E) -> (y: E) -> errors(x,y) -> raised(x) == raised(y),left: Result<A,E>,right: Result<A,E>):
+    values: (A, A) -> Prop,errors: (E, E) -> Prop,normal: A -> O,raised: E -> O,
+    normalAgrees: (x: A, y: A, values(x,y)) -> normal(x) == normal(y),
+    raisedAgrees: (x: E, y: E, errors(x,y)) -> raised(x) == raised(y),left: Result<A,E>,right: Result<A,E>):
     relatedResult(values,errors,left,right) -> handleResult(left,normal,raised) == handleResult(right,normal,raised) by proof {
     when (left) {
         case Result.ok(x) => when (right) {
@@ -39,7 +39,7 @@ public fun guardedReply<E: Type u,R: Type v,alternatives: Nat>(out: ExceptionCal
         { error -> handleResult(error,{ _: E -> interrupted },{ _: R -> failure }) })
 
 public theorem guardedRepliesAgree<E: Type u,R: Type v,alternatives: Nat>(
-    raised: E -> E -> Prop,failed: R -> R -> Prop,interrupted: Nat,failure: Nat,
+    raised: (E, E) -> Prop,failed: (R, R) -> Prop,interrupted: Nat,failure: Nat,
     left: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,right: ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,
     equivariant: relatedCallback({ x: Nat,y: Nat -> x == y },{ x: Result<E,R>,y: Result<E,R> -> relatedResult(raised,failed,x,y) },left,right)):
     guardedReply(left,interrupted,failure) == guardedReply(right,interrupted,failure) by proof {
@@ -51,8 +51,8 @@ public theorem guardedRepliesAgree<E: Type u,R: Type v,alternatives: Nat>(
 
 public theorem guardedAtFreshNames<E: Type u,R: Type v,alternatives: Nat>(
     issue: Nat -> ExceptionCallbackResult<Nat,Result<E,R>,alternatives>,cutoff: Nat,
-    interrupted: Nat,failure: Nat,raised: NativeRenaming<cutoff> -> E -> E -> Prop,failed: NativeRenaming<cutoff> -> R -> R -> Prop,
-    stable: (change: NativeRenaming<cutoff>) -> (i: Nat) -> natLe(cutoff,i) ->
+    interrupted: Nat,failure: Nat,raised: NativeRenaming<cutoff> -> (E, E) -> Prop,failed: NativeRenaming<cutoff> -> (R, R) -> Prop,
+    stable: (change: NativeRenaming<cutoff>, i: Nat, natLe(cutoff,i)) ->
         relatedCallback({ x: Nat,y: Nat -> x == y },{ x: Result<E,R>,y: Result<E,R> -> relatedResult(raised(change),failed(change),x,y) },
             issue(i),issue(change.move(i)))):
     FreshObservation<Nat,{ i: Nat -> guardedReply(issue(i),interrupted,failure) },cutoff> by proof {

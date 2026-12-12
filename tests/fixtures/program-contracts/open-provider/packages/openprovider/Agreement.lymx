@@ -7,20 +7,20 @@ universe p
 // The lifted body performs the same single read and native dependent construction
 // as the published generic specification, for every interpreter and continuation.
 public theorem factoryWorkerAgreement<T: Type p>(env: SampleEnv, n: Nat, finish: Sample<Nat,env.count,n> -> T,
-    read: LowRef<Nat> -> (Nat -> T) -> T):
+    read: (LowRef<Nat>, Nat -> T) -> T):
     sampleWorker<T>(env,n,finish,read) == sample<LowRef,Nat,T>(env,n,finish,read) by proof { @exact(refl) }
 
 // Observe the capture chosen by the source independently of the layout of site IDs.
 public theorem factoryCaptureAgreement<T: Type p>(cell: LowRef<Nat>, savedValue: Nat,
-    register: (env: SampleEnv) -> (CapturedFn(env) -> T) -> T, finish: Callback -> T):
+    register: (env: SampleEnv, CapturedFn(env) -> T) -> T, finish: Callback -> T):
     makeCallback<T>(cell,savedValue,{ _: Nat,env: SampleEnv,next: (CapturedFn(env) -> T) -> register(env,next) },finish)
         == register(captureSample(cell,savedValue),finish) by proof { @exact(refl) }
 
 // The published contract ties the published worker to the specification at the
 // caller's actual address, its observed value, and the supplied continuation.
 public theorem observedFactoryWorker<T: Type p>(env: SampleEnv,n: Nat,finish: Sample<Nat,env.count,n> -> T,
-    read: LowRef<Nat> -> (Nat -> T) -> T,current: Nat,Good: T -> Prop,
-    atRead: (next: Nat -> T) -> Good(next(current)) -> Good(read(env.cell,next)),
+    read: (LowRef<Nat>, Nat -> T) -> T,current: Nat,Good: T -> Prop,
+    atRead: (next: Nat -> T, Good(next(current))) -> Good(read(env.cell,next)),
     atReturn: Good(finish(Sample<Nat,env.count,n>(env.saved,repeatValue<Nat>(n,current))))):
     Good(sampleWorker<T>(env,n,finish,read)) by proof {
     @exact(transport(Good,sample<LowRef,Nat,T>(env,n,finish,read),sampleWorker<T>(env,n,finish,read),

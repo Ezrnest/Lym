@@ -22,19 +22,19 @@ public type EntryPath(S: Type,E: Type,codes: List<PublishedCode.{h}<S,E>>,A: Typ
 // The caller chooses the correspondence on typed programs, waiting continuations,
 // and their live states. A matched step may extend the pairing of issued identities.
 public type EntryStepCorrespondence(S: Type,E: Type,source: List<PublishedCode.{h}<S,E>>,
-    target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: W -> W -> Prop,
-    related: W -> Nat -> EntryPosition<S,E,source,A> -> EntryPosition<S,E,target,A> -> Prop) =
+    target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: (W, W) -> Prop,
+    related: (W, Nat, EntryPosition<S,E,source,A>, EntryPosition<S,E,target,A>) -> Prop) =
     (world: W) -> (rest: Nat) -> (before: EntryPosition<S,E,source,A>) -> (mapped: EntryPosition<S,E,target,A>) ->
     related(world,Nat.Succ(rest),before,mapped) -> (after: EntryPosition<S,E,source,A>) -> EntryTransition<S,E,source,A,before,after> ->
     Exists<W,{ next: W -> Exists<EntryPosition<S,E,target,A>,{ dest: EntryPosition<S,E,target,A> ->
         And<grows(world,next),And<EntryTransition<S,E,target,A,mapped,dest>,related(next,rest,after,dest)>> }> }>
 
 public theorem replayCorrespondingPrefix<S: Type,E: Type,source: List<PublishedCode.{h}<S,E>>,
-    target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: W -> W -> Prop,
-    related: W -> Nat -> EntryPosition<S,E,source,A> -> EntryPosition<S,E,target,A> -> Prop,
+    target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: (W, W) -> Prop,
+    related: (W, Nat, EntryPosition<S,E,source,A>, EntryPosition<S,E,target,A>) -> Prop,
     before: EntryPosition<S,E,source,A>,n: Nat,after: EntryPosition<S,E,source,A>>(
     unchanged: (world: W) -> grows(world,world),
-    together: (start: W) -> (middle: W) -> (end: W) -> grows(start,middle) -> grows(middle,end) -> grows(start,end),
+    together: (start: W, middle: W, end: W, grows(start,middle), grows(middle,end)) -> grows(start,end),
     matches: EntryStepCorrespondence<S,E,source,target,A,W,grows,related>,path: EntryPath<S,E,source,A,before,n,after>):
     (world: W) -> (mapped: EntryPosition<S,E,target,A>) -> related(world,n,before,mapped) ->
     Exists<W,{ next: W -> Exists<EntryPosition<S,E,target,A>,{ dest: EntryPosition<S,E,target,A> ->

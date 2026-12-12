@@ -14,8 +14,8 @@ universe u, v
 // Keep the actual backing Type when a request is raised into a larger heap
 // universe. Only the checked Array operation and its widening construct a view.
 public inductive class ObjectArrayBody<Backing: Type u, Element: Type u, length: Size>: Type u {
-    private case indexed(read: Backing -> Index<length> -> Element,
-        write: Backing -> Index<length> -> Element -> Backing,
+    private case indexed(read: (Backing, Index<length>) -> Element,
+        write: (Backing, Index<length>, Element) -> Backing,
         ghost readsWritten: (body: Backing) -> (index: Index<length>) -> (value: Element) ->
             read(write(body, index, value), index) == value,
         ghost retainsOther: (body: Backing) -> (index: Index<length>) -> (other: Index<length>) -> (value: Element) ->

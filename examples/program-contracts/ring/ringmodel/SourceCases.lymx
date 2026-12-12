@@ -51,8 +51,8 @@ private theorem sameUnit(v: Unit): v == unit by proof {
 public theorem spliceCases<E: Type,A: Type,F: Type,B: Type,D: Type>(f: Fields<F,B,D>,x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,
     value: Nat,b: Heap.{0}<Unit>,desc: ObjectDescription.{0,0},obj: ObjectValue<desc>,wrap: Ref<Unit,ObjectValue<desc>> -> A,
     old: Ring(Nat,cell(f,b),x,y,rest),layouts: nativeHeapLayouts(b),native: SeparatedObjectFieldLayout<desc>,
-    nextId: (i: Nat) -> (j: Nat) -> f.next(i) == f.next(j) -> i == j,
-    prevId: (i: Nat) -> (j: Nat) -> f.prev(i) == f.prev(j) -> i == j,
+    nextId: (i: Nat, j: Nat, f.next(i) == f.next(j)) -> i == j,
+    prevId: (i: Nat, j: Nat, f.prev(i) == f.prev(j)) -> i == j,
     init: InitialLinks<F,B,D,f,desc,obj,x.id,y.id,value>):
     finiteHeapCases(spliceProgram<E,A,F,B,D>(f,x.id,y.id,desc,obj,wrap),
         { reply: A,end: Heap.{0}<Unit> -> Inserted(A,F,B,D,f,x,y,rest,value,b,desc,obj,wrap,reply,end) },{ _: E,end: Heap.{0}<Unit> -> False },b) by proof {

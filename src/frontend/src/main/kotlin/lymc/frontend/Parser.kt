@@ -2790,7 +2790,7 @@ private class TypeParser(
             val span = SourceSpan(left.span.start, right.span.end)
             left = when (operator.token) {
                 "->" -> TypeAst.Pi(null, left, right, span,
-                    parameterGroupSizes = totalParameterWidths(listOf(1), right, explicit = false))
+                    parameterGroupSizes = totalParameterWidths(listOf(1), right))
                 "==" -> TypeAst.Equality(left, right, span)
                 else -> TypeAst.Operator(left, operator.token, right, span)
             }
@@ -2876,7 +2876,7 @@ private class TypeParser(
                     return TypeAst.Error(token.span)
                 }
                 val result = parseType(operatorSyntax.arrow.rightMinimum, closeAngle)
-                totalFunctionType(listOf(group), result, diagnostics, explicit = group.params.size > 1)
+                totalFunctionType(listOf(group), result, diagnostics)
             }
             token.kind == TokenKind.IDENT || token.kind == TokenKind.KEYWORD -> parseName(token)
             else -> {

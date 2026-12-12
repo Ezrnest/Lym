@@ -471,7 +471,7 @@ class LogicCheckTest {
         val client = source("app/Client.lymx", """
             package app
             import relay.choose
-            public fun applyChoice(f: Nat -> Nat -> Nat): Nat #transparent = f(3, 7)
+            public fun applyChoice(f: (Nat, Nat) -> Nat): Nat #transparent = f(3, 7)
             public fun inferred(): Nat #ensures { result == 7 } = applyChoice(choose)
             public fun explicit(): Nat #ensures { result == 7 } = applyChoice(choose.{0}<Nat>)
         """)

@@ -650,7 +650,7 @@ internal class LogicTerms(
         var scope = start
         for (p in typeParams) {
             if (p.isOutput) throw LogicDiagnostic(p.span, "output parameters require instance elaboration")
-            scope = scope.extend(p.name, typeAnnotation(p.bound, scope))
+            scope = scope.extend(p.name, typeAnnotation(p.bound, scope), parameterGroups = p.bound.totalParameterGroups)
         }
         for (p in params) {
             if (!recordFields && p.coercionRoles.isNotEmpty()) throw LogicDiagnostic(p.span, "parameter requires instance elaboration")

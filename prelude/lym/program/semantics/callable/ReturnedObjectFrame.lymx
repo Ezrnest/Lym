@@ -153,7 +153,7 @@ public theorem returnedField<S: Type,E: Type,X: Type h,table: List<PublishedCode
 }
 
 public ghost fun addNominalExitFrame<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,P: Type h>(
-    post: Exit<E,X> -> EntryState<S,E,table> -> Prop,id: Nat,key: ObjectFieldKey,saved: P,
+    post: (Exit<E,X>, EntryState<S,E,table>) -> Prop,id: Nat,key: ObjectFieldKey,saved: P,
     outcome: Exit<E,X>,after: EntryState<S,E,table>): Prop #transparent =
     And<post(outcome,after),nominalFieldHolds(after.heap,id,nominalFieldView<P>(key),key,saved)>
 
@@ -193,8 +193,8 @@ public theorem linkedWorkerObservedFieldAtExit<S: Type,E: Type,X: Type h,table: 
     base: LinkedRegistry<S,E,table>,p: Computation<S,E,X>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,V: Type h,select: V -> Exit<E,X>,P: Type h,id: Nat,key: ObjectFieldKey,saved: P>(
     first: LinkedWorkerDataAccessFrom<S,E,X,table,base,reads,writes,p,childPre>,
-    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),away: WritesOutsideObject<S,id,writes>,
-    observed: (b: Heap.{h}<S>) -> pre(b) -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved)):
+    ready: (b: Heap.{h}<S>, pre(b)) -> childPre(b),away: WritesOutsideObject<S,id,writes>,
+    observed: (b: Heap.{h}<S>, pre(b)) -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved)):
     LinkedWorkerAtExit<S,E,X,table,base,p,pre,V,select,
         { _: V,b: Heap.{h}<S> -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved) }> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(v) @intro(end) @intro(actual)

@@ -50,14 +50,14 @@ public fun checkedBind<S: Type,E: Type,A: Type h,Z: Type h>(
 public theorem boundedCheckedBind<S: Type,E: Type,A: Type h,Z: Type h>(bound: OperationBound.{h}<S>,
     p: Computation<S,E,A>,allowed: boundedWorker(bound,p)):
     (P: A -> Prop) -> (Q: E -> Prop) -> (known: valueCondition(p,P,Q)) ->
-    (yes: (v: A) -> P(v) -> Computation<S,E,Z>) -> (no: (e: E) -> Q(e) -> Computation<S,E,Z>) ->
+    (yes: (v: A, P(v)) -> Computation<S,E,Z>) -> (no: (e: E, Q(e)) -> Computation<S,E,Z>) ->
     ((v: A) -> (ok: P(v)) -> boundedWorker(bound,yes(v,ok))) ->
     ((e: E) -> (bad: Q(e)) -> boundedWorker(bound,no(e,bad))) ->
     boundedWorker(bound,checkedBind(p,P,Q,known,yes,no)) by proof {
     @exact(Computation.rec.{h,0}(S,E,
         { X: Type h,part: Computation<S,E,X> -> boundedWorker(bound,part) ->
             (P: X -> Prop) -> (Q: E -> Prop) -> (known: valueCondition(part,P,Q)) ->
-            (yes: (v: X) -> P(v) -> Computation<S,E,Z>) -> (no: (e: E) -> Q(e) -> Computation<S,E,Z>) ->
+            (yes: (v: X, P(v)) -> Computation<S,E,Z>) -> (no: (e: E, Q(e)) -> Computation<S,E,Z>) ->
             ((v: X) -> (ok: P(v)) -> boundedWorker(bound,yes(v,ok))) ->
             ((e: E) -> (bad: Q(e)) -> boundedWorker(bound,no(e,bad))) ->
             boundedWorker(bound,checkedBind(part,P,Q,known,yes,no)) },
@@ -126,7 +126,7 @@ public theorem forgotNormalValue<S: Type,E: Type,A: Type b,P: A -> Prop,
 }
 
 public ghost fun checkedNormalPost<E: Type,A: Type b,P: A -> Prop,St: Type w>(
-    post: Exit.{max(h,b)}<E,A> -> St -> Prop,outcome: Exit.{max(h,b)}<E,Subtype.{b + 1}<A,P>>,state: St): Prop #transparent =
+    post: (Exit.{max(h,b)}<E,A>, St) -> Prop,outcome: Exit.{max(h,b)}<E,Subtype.{b + 1}<A,P>>,state: St): Prop #transparent =
     when (outcome) {
         case Exit.ok(value) => post(Exit.ok.{max(h,b)}<E,A>(value.value),state)
         case Exit.failed(error) => post(Exit.failed.{max(h,b)}<E,A>(error),state)

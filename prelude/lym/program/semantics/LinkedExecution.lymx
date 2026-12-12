@@ -14,7 +14,7 @@ public ghost fun linkedMachine<S: Type,E: Type,K: Type>(image: K -> PublishedCod
     liveMachine<S,K,linkedSpec<S,E,K>(image),E>(sites,linkedBodies<S,E,K>(image),allowed)
 
 public theorem issueInLinkedMachine<S: Type,E: Type,K: Type,image: K -> PublishedCode.{h}<S,E>,sites: Nat -> Option<K>,
-    allowed: ClosureEntry<K,linkedSpec<S,E,K>(image)> -> LiveState<S,K,linkedSpec<S,E,K>(image)> -> Prop>(
+    allowed: (ClosureEntry<K,linkedSpec<S,E,K>(image)>, LiveState<S,K,linkedSpec<S,E,K>(image)>) -> Prop>(
     key: K,slot: Nat,selected: sites(slot) == Option.some<K>(key),env: image(key).shape.Env,
     before: LiveState<S,K,linkedSpec<S,E,K>(image)>,
     valid: allowed(ClosureEntry<K,linkedSpec<S,E,K>(image)>(key,env),before)):

@@ -106,8 +106,8 @@ public theorem mapRun<S: Type,K: Type,spec: K -> CodeSpec.{h},J: Type,target: J 
     St: Type w,Dest: Type v,source: Machine<S,K,spec,E,St>,dest: Machine<S,J,target,E,Dest>,stateAt: St -> Dest,
     A: Type h,p: Program<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
     old: Runs<S,K,spec,E,St,source,A,p,before,outcome,after>,
-    atomic: (X: Type h) -> (op: HeapOp<S,X>) -> (start: St) -> (reply: X) -> (finish: St) ->
-        source.atomic(X,op,start,reply,finish) -> dest.atomic(X,op,stateAt(start),reply,stateAt(finish)),
+    atomic: (X: Type h, op: HeapOp<S,X>, start: St, reply: X, finish: St,
+        source.atomic(X,op,start,reply,finish)) -> dest.atomic(X,op,stateAt(start),reply,stateAt(finish)),
     calls: (state: St) -> SelectedCalls<S,K,spec,J,target,E,source.registry(state),source.bodies,dest.registry(stateAt(state)),dest.bodies>):
     Runs<S,J,target,E,Dest,dest,A,p,stateAt(before),outcome,stateAt(after)> by proof {
     @induct(old) {

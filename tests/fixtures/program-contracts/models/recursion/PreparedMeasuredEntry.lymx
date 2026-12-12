@@ -201,7 +201,7 @@ private ghost fun startFromHeap(cell: Cell,fresh: Nat): Action<Nat> #transparent
 private ghost fun observedEntry(cell: Cell): LinkedComputation<Unit,Nat,Nat> #transparent =
     prepareEntry(countDownTable(),startFromHeap(cell))
 
-private theorem completionWp(program: Action<Nat>,state: World,post: Exit<Nat,Nat> -> World -> Prop,
+private theorem completionWp(program: Action<Nat>,state: World,post: (Exit<Nat,Nat>, World) -> Prop,
     completed: CompletionPost(Unit,Key,Spec,Nat,World,machine(),Nat,program,state,post)):
     Wp(Unit,Key,Spec,Nat,World,machine(),Nat,program,state,{ _: Cursor<Unit,Nat,World,Nat> -> True },post) by proof {
     @exact({

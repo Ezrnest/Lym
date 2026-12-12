@@ -93,12 +93,12 @@ public theorem entryEveryInstallLinkedNameWithGrowth<S: Type,E: Type,R: Type h,e
     here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
         installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
         stack,before)),
-    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
-        (issued: LinkedRegistry<S,E,entry.table>) ->
-        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,issued> ->
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>,
+        issued: LinkedRegistry<S,E,entry.table>,
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,issued>,
         ((at: EntryState.{h}<S,E,entry.table>) ->
             RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),issued,at.table> ->
-            BoundSelection<S,E,entry.table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+            BoundSelection<S,E,entry.table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>)) ->
         EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(next(name),stack,LiveState(issued,before.heap))>):
     EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
         installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
@@ -138,11 +138,11 @@ public theorem entryEveryInstallLinkedName<S: Type,E: Type,R: Type h,entry: Link
     here: P(Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
         installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
         stack,before)),
-    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
-        (issued: LinkedRegistry<S,E,entry.table>) ->
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>,
+        issued: LinkedRegistry<S,E,entry.table>,
         ((at: EntryState.{h}<S,E,entry.table>) ->
             RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),issued,at.table> ->
-            BoundSelection<S,E,entry.table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+            BoundSelection<S,E,entry.table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>)) ->
         EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(next(name),stack,LiveState(issued,before.heap))>):
     EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(
         installLinkedName<S,E,CodeKey<S,E,entry.table>,tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),code,X>(slot,binding,env,next),
@@ -220,10 +220,10 @@ public theorem entryRequestsInstallLinkedName<S: Type,E: Type,R: Type h,table: L
 
 // An exit promise constrains a reached cursor only when its stack has finished.
 private theorem entryExitPostAtYielded<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,R>,
-    before: EntryState.{h}<S,E,table>,post: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop,X: Type h,
+    before: EntryState.{h}<S,E,table>,post: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,X: Type h,
     stack: Stack<S,E,R,X>,after: EntryState.{h}<S,E,table>>(
-    exits: (outcome: Exit<E,R>) -> (end: EntryState.{h}<S,E,table>) ->
-        EntryRuns<S,E,R,linkEntry<S,E,R>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,end> -> post(outcome,end)):
+    exits: (outcome: Exit<E,R>, end: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,R,linkEntry<S,E,R>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,end>) -> post(outcome,end)):
     (outcome: Exit<E,X>) ->
     Reaches<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,start(p,before),
         Cursor.yielded<S,E,EntryState.{h}<S,E,table>,R,X>(outcome,stack,after)> ->
@@ -240,7 +240,7 @@ private theorem entryExitPostAtYielded<S: Type,E: Type,R: Type h,table: List<Pub
 }
 
 private theorem entryExitPostAtEvery<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,R>,
-    before: EntryState.{h}<S,E,table>,post: Exit<E,R> -> EntryState.{h}<S,E,table> -> Prop>(
+    before: EntryState.{h}<S,E,table>,post: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop>(
     exits: (outcome: Exit<E,R>) -> (after: EntryState.{h}<S,E,table>) ->
         EntryRuns<S,E,R,linkEntry<S,E,R>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,after> -> post(outcome,after)):
     EntryEvery<S,E,R,linkEntry<S,E,R>(table,p),cursorPost<S,E,EntryState.{h}<S,E,table>,R>(post),start(p,before)> by proof {
@@ -256,16 +256,16 @@ private theorem entryExitPostAtEvery<S: Type,E: Type,R: Type h,table: List<Publi
 
 // Discharge the continuation law at the heap and name issued by this registration step.
 public theorem entryExitInstallLinkedName<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
-    post: Exit<E,R> -> Heap.{h}<S> -> Prop>(
+    post: (Exit<E,R>, Heap.{h}<S>) -> Prop>(
     slot: Nat,binding: CodeBinding<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,slot>,
     env: code.shape.Env,next: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code> -> Computation<S,E,R>,
     before: EntryState.{h}<S,E,table>,
-    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>) ->
-        (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    later: (name: RegisteredName<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>,
+        issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>,
         ((at: EntryState.{h}<S,E,table>) ->
             RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at.table> ->
-            BoundSelection<S,E,table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>) ->
+            BoundSelection<S,E,table,code,env,namedHandle<S,E,code.shape.sig(env).Arg,code.shape.sig(env).Ret,code>(name),at>)) ->
         EntryExitLawAt<S,E,R,linkEntry<S,E,R>(table,next(name)),Exit<E,R>,{ ex: Exit<E,R> -> ex },post,LiveState(issued,before.heap)>):
     EntryExitLawAt<S,E,R,linkEntry<S,E,R>(table,
         installLinkedName<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),code,R>(slot,binding,env,next)),
@@ -310,10 +310,10 @@ public theorem entryNormalInstallGroupMembers<S: Type,E: Type,T: Type h,table: L
     Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     slots: List<Nat>,bindings: GroupBindings<S,E,CodeKey<S,E,table>,tableEntry<S,E>(table),tableSite<S,E>(table),Env,group.members,slots>,
     next: RegisteredGroup.{h}<S,E,Env,group> -> Computation<S,E,T>,before: EntryState.{h}<S,E,table>,
-    later: (registered: RegisteredGroup.{h}<S,E,Env,group>) -> (issued: LinkedRegistry<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
-        GroupMemberSelections<S,E,table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued> ->
-        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,table>(before) ->
+    later: (registered: RegisteredGroup.{h}<S,E,Env,group>, issued: LinkedRegistry<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>,
+        GroupMemberSelections<S,E,table,Env,group,registered,registeredGroupCapture<S,E,Env,group>(registered),issued>,
+        registeredGroupStart<S,E,Env,group>(registered) == recursiveGroupFirstAt<S,E,table>(before)) ->
         (outcome: Exit<E,T>) -> (after: EntryState.{h}<S,E,table>) ->
         EntryRuns<S,E,T,linkEntry<S,E,T>(table,next(registered)),entryRegistration.{h}<S,E,table>,LiveState(issued,before.heap),
             outcome,after> -> normalExit(outcome)):

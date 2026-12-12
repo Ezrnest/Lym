@@ -14,9 +14,9 @@ import lym.logic.Exists
 universe h, w, u, v
 
 public theorem mapCompletionPost<S: Type,K: Type,code: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,code,E,St>,T: Type h>(
-    action: Program<S,E,T>,before: St,previous: Exit<E,T> -> St -> Prop,requested: Exit<E,T> -> St -> Prop,
+    action: Program<S,E,T>,before: St,previous: (Exit<E,T>, St) -> Prop,requested: (Exit<E,T>, St) -> Prop,
     known: CompletionPost(S,K,code,E,St,m,T,action,before,previous),
-    convert: (outcome: Exit<E,T>) -> (after: St) -> previous(outcome,after) -> requested(outcome,after)):
+    convert: (outcome: Exit<E,T>, after: St, previous(outcome,after)) -> requested(outcome,after)):
     CompletionPost(S,K,code,E,St,m,T,action,before,requested) by proof {
     @destruct(known,Exists(completed,holds))
     @exact(Exists(completed,convert(completed.outcome,completed.after,holds)))
@@ -32,14 +32,14 @@ public theorem observeCompletedExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 }
 
 public theorem doneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(value: A,state: St,holds: post(Exit.ok<E,A>(value),state)):
+    m: Machine<S,K,spec,E,St>,A: Type h,post: (Exit<E,A>, St) -> Prop>(value: A,state: St,holds: post(Exit.ok<E,A>(value),state)):
     CompletionPost(S,K,spec,E,St,m,A,Program.done<S,E,A>(value),state,post) by proof {
     @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.done<S,E,A>(value),state>(
         Exit.ok<E,A>(value),state,Runs.done<S,K,spec,E,St,m,A>(value,state)),holds))
 }
 
 public theorem raisedCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,post: Exit<E,A> -> St -> Prop>(error: E,state: St,holds: post(Exit.failed<E,A>(error),state)):
+    m: Machine<S,K,spec,E,St>,A: Type h,post: (Exit<E,A>, St) -> Prop>(error: E,state: St,holds: post(Exit.failed<E,A>(error),state)):
     CompletionPost(S,K,spec,E,St,m,A,Program.raise<S,E,A>(error),state,post) by proof {
     @exact(Exists(Completed<S,K,spec,E,St,m,A,Program.raise<S,E,A>(error),state>(
         Exit.failed<E,A>(error),state,Runs.raise<S,K,spec,E,St,m,A>(error,state)),holds))
@@ -72,8 +72,8 @@ public theorem invocationCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 public theorem closureCallCompletion<E: Type,K: Type,spec: K -> CodeSpec.{max(max(u,v),h)},St: Type w,
     m: Machine<Unit,K,spec,E,St>,X: Type u,B: X -> Type v>(
     handle: ClosureHandle.{u,v}<X,B,E>,arg: X,before: St,post: Exit.{max(max(u,v),h)}<E,B(arg)> -> St -> Prop,
-    worker: (fn: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<Unit,X,B>) ->
-        closureCall.{h,u,v}<E,X,B>(handle,arg) == Program.invoke.{max(max(u,v),h)}<Unit,E,X,B>(fn,arg) ->
+    worker: (fn: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<Unit,X,B>,
+        closureCall.{h,u,v}<E,X,B>(handle,arg) == Program.invoke.{max(max(u,v),h)}<Unit,E,X,B>(fn,arg)) ->
         Exists<ValidFn.{max(max(u,v),h),0,0}<Unit,K,spec,m.registry(before),X,B,fn>,
             { valid: ValidFn.{max(max(u,v),h),0,0}<Unit,K,spec,m.registry(before),X,B,fn> ->
             CompletionPost(Unit,K,spec,E,St,m,B(arg),
@@ -96,7 +96,7 @@ public theorem closureCallCompletion<E: Type,K: Type,spec: K -> CodeSpec.{max(ma
 
 public ghost fun bindCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h>(next: X -> Program<S,E,A>,
-    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
+    post: (Exit<E,A>, St) -> Prop,outcome: Exit<E,X>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => CompletionPost(S,K,spec,E,St,m,A,next(value),state,post)
     case Exit.failed(error) => post(Exit.failed<E,A>(error),state)
 }
@@ -142,7 +142,7 @@ public theorem bindDoneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 
 public theorem bindObservedDoneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type,A: Type h,post: Exit<E,A> -> St -> Prop>(
-    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X) -> predicate(observed) -> Program<S,E,A>,before: St,
+    predicate: X -> Prop,value: X,witness: predicate(value),next: (observed: X, predicate(observed)) -> Program<S,E,A>,before: St,
     tail: CompletionPost(S,K,spec,E,St,m,A,next(value,witness),before,post)):
     CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,Subtype<X,predicate>,A>(
         Program.done<S,E,Subtype<X,predicate>>(Subtype<X,predicate>(value,witness)),
@@ -153,9 +153,9 @@ public theorem bindObservedDoneCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h
 
 private theorem bindBranches<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,next: X -> Program<S,E,A>,
-    known: Exit<E,X> -> St -> Prop,post: Exit<E,A> -> St -> Prop,outcome: Exit<E,X>,state: St>(
-    continues: (value: X) -> (after: St) -> known(Exit.ok<E,X>(value),after) -> CompletionPost(S,K,spec,E,St,m,A,next(value),after,post),
-    fails: (error: E) -> (after: St) -> known(Exit.failed<E,X>(error),after) -> post(Exit.failed<E,A>(error),after)):
+    known: (Exit<E,X>, St) -> Prop,post: (Exit<E,A>, St) -> Prop,outcome: Exit<E,X>,state: St>(
+    continues: (value: X, after: St, known(Exit.ok<E,X>(value),after)) -> CompletionPost(S,K,spec,E,St,m,A,next(value),after,post),
+    fails: (error: E, after: St, known(Exit.failed<E,X>(error),after)) -> post(Exit.failed<E,A>(error),after)):
     known(outcome,state) -> bindCompletionPost<S,K,spec,E,St,m,X,A>(next,post,outcome,state) by proof {
     when (outcome) {
         case Exit.ok(value) => { @intro(holds) @exact(continues(value,state,holds)) }
@@ -164,7 +164,7 @@ private theorem bindBranches<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St:
 }
 
 public theorem bindCompletionWithPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,known: Exit<E,X> -> St -> Prop,post: Exit<E,A> -> St -> Prop,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,known: (Exit<E,X>, St) -> Prop,post: (Exit<E,A>, St) -> Prop,
     first: Program<S,E,X>,next: X -> Program<S,E,A>,before: St>(
     completed: CompletionPost(S,K,spec,E,St,m,X,first,before,known),
     continues: (reply: X) -> (after: St) -> known(Exit.ok<E,X>(reply),after) -> CompletionPost(S,K,spec,E,St,m,A,next(reply),after,post),
@@ -177,11 +177,11 @@ public theorem bindCompletionWithPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 }
 
 public theorem bindCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: Exit<E,A> -> St -> Prop,
+    m: Machine<S,K,spec,E,St>,X: Type h,A: Type h,post: (Exit<E,A>, St) -> Prop,
     first: Program<S,E,X>,next: X -> Program<S,E,A>,before: St>(
     completed: CompletionPost(S,K,spec,E,St,m,X,first,before,{ _: Exit<E,X>, _: St -> True }),
-    continues: (reply: X) -> (state: St) -> CompletionPost(S,K,spec,E,St,m,A,next(reply),state,post),
-    fails: (error: E) -> (after: St) -> post(Exit.failed<E,A>(error),after)):
+    continues: (reply: X, state: St) -> CompletionPost(S,K,spec,E,St,m,A,next(reply),state,post),
+    fails: (error: E, after: St) -> post(Exit.failed<E,A>(error),after)):
     CompletionPost(S,K,spec,E,St,m,A,Program.bind<S,E,X,A>(first,next),before,post) by proof {
     @exact(bindCompletionWithPost(m = m,known = { _,_ -> True },post = post,first = first,next = next,before = before,
         completed = completed,continues = { reply,state,_ -> continues(reply,state) },fails = { error,after,_ -> fails(error,after) }))
@@ -189,7 +189,7 @@ public theorem bindCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 
 public ghost fun handlerCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h>(handler: E -> Program<S,E,A>,
-    post: Exit<E,A> -> St -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
+    post: (Exit<E,A>, St) -> Prop,outcome: Exit<E,A>,state: St): Prop #transparent = when (outcome) {
     case Exit.ok(value) => post(Exit.ok<E,A>(value),state)
     case Exit.failed(error) => CompletionPost(S,K,spec,E,St,m,A,handler(error),state,post)
 }

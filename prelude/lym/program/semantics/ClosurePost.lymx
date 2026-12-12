@@ -18,7 +18,7 @@ public fun forgetClosure<A: Type h,B: A -> Type h,E: Type,P: (x: A) -> B(x) -> P
 }
 
 public type NativeValueLaw(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
-    P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop) =
+    P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop) =
     (x: code.shape.sig(env).Arg) -> (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) ->
         (m: Machine<Unit,K,spec,E,St>) -> (s: St) -> atomicUnique(m) ->
         ExitPost<Unit,K,spec,E,St,m,code.shape.sig(env).Ret(x),code.worker(env,x),s,
@@ -42,7 +42,7 @@ public theorem workerValueLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.
 
 // The selected row is checked on the same machine that executes its code.
 public type MachineValueLaw(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
-    P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop,K: Type,spec: K -> CodeSpec.{h},
+    P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop,K: Type,spec: K -> CodeSpec.{h},
     St: Type (h + 1),m: Machine<Unit,K,spec,E,St>) =
     (x: code.shape.sig(env).Arg) -> (s: St) -> atomicUnique(m) ->
         ExitPost<Unit,K,spec,E,St,m,code.shape.sig(env).Ret(x),code.worker(env,x),s,
@@ -65,7 +65,7 @@ public theorem nativeAtLinks<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.s
 // The same numeric handle may occur in distinct machines. The selected worker
 // and its actual capture connect the public promise to the current invocation.
 public theorem selectedMachineValuePost<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
-    P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop,K: Type,spec: K -> CodeSpec.{h},
+    P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop,K: Type,spec: K -> CodeSpec.{h},
     St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>(
     law: MachineValueLaw<E,code,env,P,K,spec,St,m>,f: Fn<Unit,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
     x: code.shape.sig(env).Arg,s: St,valid: ValidFn<Unit,K,spec,m.registry(s),code.shape.sig(env).Arg,code.shape.sig(env).Ret,f>,
@@ -80,7 +80,7 @@ public theorem selectedMachineValuePost<E: Type,code: PublishedCode.{h}<Unit,E>,
 }
 
 public theorem selectedValuePost<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
-    P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop,K: Type,spec: K -> CodeSpec.{h},
+    P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop,K: Type,spec: K -> CodeSpec.{h},
     St: Type (h + 1),m: Machine<Unit,K,spec,E,St>>(
     law: NativeValueLaw<E,code,env,P>,f: Fn<Unit,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,
     x: code.shape.sig(env).Arg,s: St,valid: ValidFn<Unit,K,spec,m.registry(s),code.shape.sig(env).Arg,code.shape.sig(env).Ret,f>,
@@ -140,7 +140,7 @@ private theorem selectedNormalReturn<E: Type,K: Type,spec: K -> CodeSpec.{h},St:
 }
 
 public theorem normalReturnCheck<E: Type,T: Type h,call: Computation<Unit,E,T>,P: T -> Prop,Q: T -> Prop>(
-    consequence: (v: T) -> P(v) -> Q(v)): NormalReturnCheck<E,T,call,P,Q> by proof {
+    consequence: (v: T, P(v)) -> Q(v)): NormalReturnCheck<E,T,call,P,Q> by proof {
     @intro(K) @intro(spec) @intro(St) @intro(m) @intro(s) @intro(unique) @intro(entry)
     @intro(v) @intro(t) @intro(called)
     @exact(consequence(v,selectedNormalReturn<E,K,spec,St,m,T,call,s,P>(entry)(unique,v,t,called)))
@@ -164,12 +164,12 @@ public theorem observeSpecifiedFactory<E: Type,A: Type u,B: A -> Type u,K: Type,
     same: code.shape.sig(env) == Signature.{max(h,u)}(A,B),law: LinkedValueLaw<E,code,env,
         transport({ sig: Signature.{max(h,u)} -> (x: sig.Arg) -> sig.Ret(x) -> Prop },Signature.{max(h,u)}(A,B),
             code.shape.sig(env),eqSym(code.shape.sig(env),Signature.{max(h,u)}(A,B),same),P)>,
-    use: (mark: ClosureHandle.{u,u}<A,B,E> -> SpecifiedClosure.{u}<A,B,E,P>) ->
+    use: (mark: ClosureHandle.{u,u}<A,B,E> -> SpecifiedClosure.{u}<A,B,E,P>,
         specifiedFactory.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,P,law) ==
             Computation.bind.{max(h,u)}<Unit,E,ClosureHandle.{u,u}<A,B,E>,SpecifiedClosure.{u}<A,B,E,P>>(
                 receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same),
-                { raw: ClosureHandle.{u,u}<A,B,E> -> Computation.done.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>(mark(raw)) }) ->
-        ((f: ClosureHandle.{u,u}<A,B,E>) -> forgetClosure.{u}<A,B,E,P>(mark(f)) == f) -> R): R by proof {
+                { raw: ClosureHandle.{u,u}<A,B,E> -> Computation.done.{max(h,u)}<Unit,E,SpecifiedClosure.{u}<A,B,E,P>>(mark(raw)) }),
+        ((f: ClosureHandle.{u,u}<A,B,E>) -> forgetClosure.{u}<A,B,E,P>(mark(f)) == f)) -> R): R by proof {
     @exact(use({ raw: ClosureHandle.{u,u}<A,B,E> -> SpecifiedClosure.checked.{u}<A,B,E,P>(raw) },
         eqRefl(specifiedFactory.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,P,law)),
         { f: ClosureHandle.{u,u}<A,B,E> -> eqRefl(f) }))

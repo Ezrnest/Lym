@@ -47,9 +47,9 @@ private fun controlRewind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Ty
             (replacement: Program<S,E,Y>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,Y,replacement,initial,first,middle> ->
                 Runs<S,K,spec,E,St,m,Y,Program.handle<S,E,Y>(replacement,handler),initial,exit,end> }
         case Program.done(Y,value) => { exit: Exit<E,Y>, end: St ->
-            (P: Exit<E,Y> -> St -> Prop) -> P(Exit.ok<E,Y>(value),middle) -> P(exit,end) }
+            (P: (Exit<E,Y>, St) -> Prop) -> P(Exit.ok<E,Y>(value),middle) -> P(exit,end) }
         case Program.raise(Y,error) => { exit: Exit<E,Y>, end: St ->
-            (P: Exit<E,Y> -> St -> Prop) -> P(Exit.failed<E,Y>(error),middle) -> P(exit,end) }
+            (P: (Exit<E,Y>, St) -> Prop) -> P(Exit.failed<E,Y>(error),middle) -> P(exit,end) }
         case _ => { exit, end -> True }
     }
 
@@ -220,23 +220,23 @@ public theorem returnAfterDescent<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 // depends on the argument. Each smaller context is justified by a machine prefix.
 public theorem descendingReturns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     R: Nat -> Type h,C: Nat -> Type c>(
-    program: (n: Nat) -> C(n) -> Program<S,E,R(n)>,
-    entry: (n: Nat) -> C(n) -> St, value: (n: Nat) -> C(n) -> R(n), after: (n: Nat) -> C(n) -> St,
-    smaller: (k: Nat) -> C(Nat.Succ(k)) -> C(k),
+    program: (n: Nat, C(n)) -> Program<S,E,R(n)>,
+    entry: (n: Nat, C(n)) -> St, value: (n: Nat, C(n)) -> R(n), after: (n: Nat, C(n)) -> St,
+    smaller: (k: Nat, C(Nat.Succ(k))) -> C(k),
     resume: (k: Nat) -> C(Nat.Succ(k)) -> R(k) -> Program<S,E,R(Nat.Succ(k))>,
     base: (ctx: C(Nat.Zero)) -> Returns<S,K,spec,E,St,m,R(Nat.Zero),program(Nat.Zero,ctx),entry(Nat.Zero,ctx),value(Nat.Zero,ctx),after(Nat.Zero,ctx)>,
-    descend: (k: Nat) -> (ctx: C(Nat.Succ(k))) -> Reaches<S,K,spec,E,St,m,R(Nat.Succ(k)),
+    descend: (k: Nat, ctx: C(Nat.Succ(k))) -> Reaches<S,K,spec,E,St,m,R(Nat.Succ(k)),
         start(program(Nat.Succ(k),ctx),entry(Nat.Succ(k),ctx)),Cursor.active<S,E,St,R(Nat.Succ(k)),R(k)>(program(k,smaller(k,ctx)),
-        Stack.bind<S,E,R(Nat.Succ(k)),R(k),R(Nat.Succ(k))>(resume(k,ctx),Stack.empty<S,E,R(Nat.Succ(k))>),entry(k,smaller(k,ctx)))>,
-    continued: (k: Nat) -> (ctx: C(Nat.Succ(k))) -> Returns<S,K,spec,E,St,m,R(Nat.Succ(k)),
-        resume(k,ctx,value(k,smaller(k,ctx))),after(k,smaller(k,ctx)),value(Nat.Succ(k),ctx),after(Nat.Succ(k),ctx)>,
+        Stack.bind<S,E,R(Nat.Succ(k)),R(k),R(Nat.Succ(k))>(resume(k)(ctx),Stack.empty<S,E,R(Nat.Succ(k))>),entry(k,smaller(k,ctx)))>,
+    continued: (k: Nat, ctx: C(Nat.Succ(k))) -> Returns<S,K,spec,E,St,m,R(Nat.Succ(k)),
+        resume(k)(ctx)(value(k,smaller(k,ctx))),after(k,smaller(k,ctx)),value(Nat.Succ(k),ctx),after(Nat.Succ(k),ctx)>,
     n: Nat): (ctx: C(n)) -> Returns<S,K,spec,E,St,m,R(n),program(n,ctx),entry(n,ctx),value(n,ctx),after(n,ctx)> by proof {
     @induct(n) {
         case Nat.Zero => @exact(base)
         case Nat.Succ(k) with ih => {
             @intro(ctx)
             @exact(returnAfterDescent<S,K,spec,E,St,m,R(Nat.Succ(k)),R(k),
-                program(Nat.Succ(k),ctx),entry(Nat.Succ(k),ctx),program(k,smaller(k,ctx)),entry(k,smaller(k,ctx)),resume(k,ctx),
+                program(Nat.Succ(k),ctx),entry(Nat.Succ(k),ctx),program(k,smaller(k,ctx)),entry(k,smaller(k,ctx)),resume(k)(ctx),
                 value(k,smaller(k,ctx)),after(k,smaller(k,ctx)),Exit.ok<E,R(Nat.Succ(k))>(value(Nat.Succ(k),ctx)),after(Nat.Succ(k),ctx)>(
                     descend(k,ctx),ih(smaller(k,ctx)),continued(k,ctx)))
         }

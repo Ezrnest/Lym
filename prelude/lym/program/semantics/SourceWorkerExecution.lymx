@@ -100,8 +100,8 @@ private theorem alignSelectedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 }
 
 private theorem mappedReply<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,
-    X: Type h,F: Type h,op: HeapOp<S,X>,wrap: X -> F,before: St,Q: F -> St -> Prop>(
-    unique: atomicUnique(m),observe: (x: X) -> (s: St) -> m.atomic(X,op,before,x,s) -> Q(wrap(x),s),
+    X: Type h,F: Type h,op: HeapOp<S,X>,wrap: X -> F,before: St,Q: (F, St) -> Prop>(
+    unique: atomicUnique(m),observe: (x: X, s: St, m.atomic(X,op,before,x,s)) -> Q(wrap(x),s),
     f: F,after: St,returned: Returns<S,K,spec,E,St,m,F,Computation.perform<S,E,X,F>(op,{ x: X -> Computation.done<S,E,F>(wrap(x)) }),before,f,after>):
     Q(f,after) by proof {
     @exact({

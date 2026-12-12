@@ -5,12 +5,12 @@ import lym.program.semantics.*
 
 universe h
 
-public inductive class HeapQuestion<S: Type>(Reply: Type h,op: HeapOp<S,Reply>,resume: Reply -> Heap.{h}<S> -> Prop): Type (h + 1)
+public inductive class HeapQuestion<S: Type>(Reply: Type h,op: HeapOp<S,Reply>,resume: (Reply, Heap.{h}<S>) -> Prop): Type (h + 1)
 
 // Expose the next request while retaining the actual normal and exceptional exits.
 // Its reply continuation is the finite heap predicate of the remaining worker.
 public ghost fun firstHeapQuestion<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,
-    ok: A -> Heap.{h}<S> -> Prop,bad: E -> Heap.{h}<S> -> Prop): Option<HeapQuestion.{h}<S>> #transparent = {
+    ok: (A, Heap.{h}<S>) -> Prop,bad: (E, Heap.{h}<S>) -> Prop): Option<HeapQuestion.{h}<S>> #transparent = {
     val Result = Option<HeapQuestion.{h}<S>>
     Computation.rec.{h,h + 1 + 1}(S,E,{ T: Type h,_: Computation<S,E,T> -> (T -> Heap.{h}<S> -> Prop) ->
         (E -> Heap.{h}<S> -> Prop) -> (T -> Result) -> (E -> Result) -> Result },

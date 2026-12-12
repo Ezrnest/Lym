@@ -11,7 +11,7 @@ universe u
 
 private type ListPosition(A: Type u) = Pair.{1, u + 1}<Nat, List<A>>
 
-private fun listPull<A: Type u, B: Type u>(index: Nat, remaining: List<A>, project: Nat -> A -> B):
+private fun listPull<A: Type u, B: Type u>(index: Nat, remaining: List<A>, project: (Nat, A) -> B):
     PullResult.{u, u}<B, ListPosition(A)> #transparent = when (remaining) {
     case List.nil => PullResult.end.{u, u}<B, ListPosition(A)>
     case List.cons(head, tail) => PullResult.item.{u, u}<B, ListPosition(A)>(project(index, head), Pair.{1, u + 1}<Nat, List<A>>(Succ(index), tail))
@@ -57,10 +57,10 @@ private theorem listPositionReached<A: Type u, B: Type u>(xs: List<A>, project: 
 }
 
 private theorem listPullReports<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>>(
-    xs: List<A>, index: Nat, remaining: List<A>, project: Nat -> A -> B, model: Nat -> spec.state,
-    yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
+    xs: List<A>, index: Nat, remaining: List<A>, project: (Nat, A) -> B, model: Nat -> spec.state,
+    yielded: (position: Nat, item: A, listAtValue(xs, position, item)) ->
         spec.yielded(model(position), project(position, item), model(Succ(position))),
-    completed: (position: Nat) -> position == listSize(xs) -> spec.completed(model(position))
+    completed: (position: Nat, position == listSize(xs)) -> spec.completed(model(position))
 ): MatchesListPosition(A, xs, Pair.{1, u + 1}<Nat, List<A>>(index, remaining)) ->
     stepSatisfies<B, spec, ListPosition(A)>({ at: ListPosition(A) -> model(at.first) },
         Pair.{1, u + 1}<Nat, List<A>>(index, remaining), listPull(index, remaining, project)) by proof {
@@ -77,7 +77,7 @@ private theorem listPullReports<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}
 }
 
 private theorem listReportAtCursor<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>>(
-    xs: List<A>, project: Nat -> A -> B, model: Nat -> spec.state,
+    xs: List<A>, project: (Nat, A) -> B, model: Nat -> spec.state,
     yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
         spec.yielded(model(position), project(position, item), model(Succ(position))),
     completed: (position: Nat) -> position == listSize(xs) -> spec.completed(model(position)),
@@ -95,7 +95,7 @@ private theorem listReportAtCursor<A: Type u, B: Type u, spec: TraversalSpec.{u,
 }
 
 private fun listTraversalBy<A: Type u, B: Type u, spec: TraversalSpec.{u, 0}<B>>(
-    xs: List<A>, project: Nat -> A -> B, model: Nat -> spec.state, initial: model(Zero) == spec.initial,
+    xs: List<A>, project: (Nat, A) -> B, model: Nat -> spec.state, initial: model(Zero) == spec.initial,
     yielded: (position: Nat) -> (item: A) -> listAtValue(xs, position, item) ->
         spec.yielded(model(position), project(position, item), model(Succ(position))),
     completed: (position: Nat) -> position == listSize(xs) -> spec.completed(model(position))

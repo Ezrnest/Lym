@@ -131,7 +131,7 @@ public theorem advancingEntryDoesNotTerminate<S: Type,E: Type,A: Type h,
 // A genuine successor at every reachable cursor excludes a completed execution.
 // Permissions are still checked on every finite prefix of this infinite run.
 public theorem advancingEntryWlp<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
-    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop>(
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: (Exit<E,A>, EntryState<S,E,entry.table>) -> Prop>(
     advances: EntryAdvancingPrefixes<S,E,A,entry,before>,allowed: EntryEvery<S,E,A,entry,permit,entryCursor(entry,before)>):
     EntryWlpAt(S,E,A,entry,before,permit,post) by proof {
     @exact(enabledEntryWlp<S,E,A,entry,before,permit,post>(advancingEntryEnabled<S,E,A,entry,before>(advances),allowed,
@@ -139,10 +139,10 @@ public theorem advancingEntryWlp<S: Type,E: Type,A: Type h,entry: LinkedComputat
 }
 
 public theorem framedEntryCheckpoints<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState.{h}<S,E,entry.table>,P: Type h,X: Type h>(
-    point: P -> Stack<S,E,A,X> -> Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,change: P -> Stack<S,E,A,X> -> P,
-    stackAfter: P -> Stack<S,E,A,X> -> Stack<S,E,A,X>,value: P,stack: Stack<S,E,A,X>,length: Nat,
+    point: (P, Stack<S,E,A,X>) -> Cursor<S,E,EntryState.{h}<S,E,entry.table>,A>,change: (P, Stack<S,E,A,X>) -> P,
+    stackAfter: (P, Stack<S,E,A,X>) -> Stack<S,E,A,X>,value: P,stack: Stack<S,E,A,X>,length: Nat,
     init: EntryPrefix<S,E,A,entry,before,length,point(value,stack)>,
-    advances: (v: P) -> (k: Stack<S,E,A,X>) -> PositivePath<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
+    advances: (v: P, k: Stack<S,E,A,X>) -> PositivePath<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState.{h}<S,E,entry.table>,
         linkedMachine<S,E,CodeKey<S,E,entry.table>>(tableEntry<S,E>(entry.table),tableSite<S,E>(entry.table),entryRegistration.{h}<S,E,entry.table>),
         A,point(v,k),point(change(v,k),stackAfter(v,k))>): EntryAdvancingPrefixes<S,E,A,entry,before> by proof {
     @exact({

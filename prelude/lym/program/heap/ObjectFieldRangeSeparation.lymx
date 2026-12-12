@@ -29,7 +29,7 @@ public theorem registeredFieldWriteIndependentAtAllocation<world: List<ObjectDes
     reader: RegisteredObjectField<readActual, readView>,
     writeAt: Location<ObjectDescription.{u, u}, world, number, writeActual>,
     writer: RegisteredObjectField<writeActual, writeView>,
-    stable: (candidate: RegisteredObjectField<readActual, writeView>) -> candidate.index == writer.index ->
+    stable: (candidate: RegisteredObjectField<readActual, writeView>, candidate.index == writer.index) ->
         storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(candidate))):
     IndependentObjectFieldWrite<world, number, readView, number, writeView,
         registeredObjectFieldAt(readAt, reader), registeredObjectFieldAt(writeAt, writer)>

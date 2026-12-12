@@ -27,8 +27,8 @@ public theorem frozenReceiverThere<S: Type>(id: Nat,rest: PlaceAddress<S> -> Pro
 }
 
 public theorem extendFrozenReceiver<S: Type>(id: Nat,rest: PlaceAddress<S> -> Prop,target: PlaceAddress<S> -> Prop,
-    here: (address: PlaceAddress<S>) -> InsideFrozenReceiver<S,id,address> -> target(address),
-    later: (address: PlaceAddress<S>) -> rest(address) -> target(address)):
+    here: (address: PlaceAddress<S>, InsideFrozenReceiver<S,id,address>) -> target(address),
+    later: (address: PlaceAddress<S>, rest(address)) -> target(address)):
     (address: PlaceAddress<S>) -> includeFrozenReceiver(id,rest,address) -> target(address) by proof {
     @intro(address) @intro(within)
     when (within) {

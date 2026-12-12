@@ -13,8 +13,8 @@ universe h
 // The selected activation is stable under registry growth. Readiness is evidence
 // for the actual argument and entry state of each invocation.
 public type LinkedVirtualHandleCompletionAt(S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
-    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
+    Post: (arg: A, before: EntryState.{h}<S,E,table>, Ready(arg,before)) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>,receiver: Nat,
     handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) =
     (arg: A) -> (before: EntryState.{h}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
@@ -24,7 +24,7 @@ public type LinkedVirtualHandleCompletionAt(S: Type,E: Type,A: Type h,B: A -> Ty
             handle,Pair.{1,h + 1}<Nat,A>(receiver,arg)),before,Post(arg,before,prepared))
 
 public type LinkedVirtualSlotCompletionAt(S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
     Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>,receiver: Nat,key: String,at: EntryState.{h}<S,E,table>) =
     Exists<Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
@@ -33,7 +33,7 @@ public type LinkedVirtualSlotCompletionAt(S: Type,E: Type,A: Type h,B: A -> Type
                 at.heap,receiver,key,handle>, LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,handle>> }>
 
 public theorem linkedVirtualSlotCompletionIntro<S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
     Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>>(
     receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,
@@ -45,21 +45,21 @@ public theorem linkedVirtualSlotCompletionIntro<S: Type,E: Type,A: Type h,B: A -
 }
 
 public theorem withLinkedVirtualSlotCompletion<S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
     Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>>(
     receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,P: Prop,
     receipt: LinkedVirtualSlotCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,key,at>,
-    use: (handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) ->
+    use: (handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
         VirtualSlotReply.{h}<S,Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>,
-            at.heap,receiver,key,handle> -> LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,handle> -> P): P by proof {
+            at.heap,receiver,key,handle>, LinkedVirtualHandleCompletionAt<S,E,A,B,table,Ready,Post,base,receiver,handle>) -> P): P by proof {
     @destruct(receipt,Exists(handle,facts)) @destruct(facts,And(declared,completion))
     @exact(use(handle,declared,completion))
 }
 
 public theorem linkedVirtualSlotInvocationCompletionAt<S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
-    Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
+    Post: (arg: A, before: EntryState.{h}<S,E,table>, Ready(arg,before)) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>>(
     receiver: Nat,key: String,arg: A,before: EntryState.{h}<S,E,table>,
     grew: LinkedCompletionGrowth<S,E,table,base,before>,
@@ -72,7 +72,7 @@ public theorem linkedVirtualSlotInvocationCompletionAt<S: Type,E: Type,A: Type h
 }
 
 public theorem linkedVirtualSlotCompletionAfter<S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
     Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>>(
     receiver: Nat,key: String,before: EntryState.{h}<S,E,table>,after: EntryState.{h}<S,E,table>,
@@ -90,7 +90,7 @@ public theorem linkedVirtualSlotCompletionAfter<S: Type,E: Type,A: Type h,B: A -
 }
 
 public theorem linkedVirtualHandleCompletionAfterGrowth<S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
     Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     oldBase: LinkedRegistry<S,E,table>>(
     newBase: LinkedRegistry<S,E,table>,receiver: Nat,
@@ -103,7 +103,7 @@ public theorem linkedVirtualHandleCompletionAfterGrowth<S: Type,E: Type,A: Type 
 }
 
 public theorem linkedVirtualSlotCompletionAfterGrowth<S: Type,E: Type,A: Type h,B: A -> Type h,
-    table: List<PublishedCode.{h}<S,E>>,Ready: A -> EntryState.{h}<S,E,table> -> Type (h + 1),
+    table: List<PublishedCode.{h}<S,E>>,Ready: (A, EntryState.{h}<S,E,table>) -> Type (h + 1),
     Post: (arg: A) -> (before: EntryState.{h}<S,E,table>) -> Ready(arg,before) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     oldBase: LinkedRegistry<S,E,table>>(
     newBase: LinkedRegistry<S,E,table>,receiver: Nat,key: String,at: EntryState.{h}<S,E,table>,

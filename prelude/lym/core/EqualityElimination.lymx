@@ -5,7 +5,7 @@ universe u, v
 // Fix one endpoint by eliminating into the family of dependent substitutions.
 internal fun eqElim<A: Sort u>(
     left: A,
-    motive: (right: A) -> (path: Eq<A, left, right>) -> Sort v,
+    motive: (right: A, path: Eq<A, left, right>) -> Sort v,
     atRefl: motive(left, Eq.refl<A>(left)),
     right: A,
     path: Eq<A, left, right>
@@ -13,9 +13,9 @@ internal fun eqElim<A: Sort u>(
     Eq.rec.{u, imax(imax(u, v + 1), v)}(
         A,
         { x: A, y: A, p: Eq<A, x, y> ->
-            (m: (b: A) -> (q: Eq<A, x, b>) -> Sort v) ->
+            (m: (b: A, q: Eq<A, x, b>) -> Sort v) ->
                 m(x, Eq.refl<A>(x)) -> m(y, p)
         },
-        { (x: A, m: (b: A) -> (q: Eq<A, x, b>) -> Sort v, h: m(x, Eq.refl<A>(x))) -> h },
+        { (x: A, m: (b: A, q: Eq<A, x, b>) -> Sort v, h: m(x, Eq.refl<A>(x))) -> h },
         left, right, path, motive, atRefl
     )
