@@ -37,6 +37,21 @@ class CoreRecursor internal constructor(
     val targetArgumentOffset: Int
         get() = indexArgumentOffset + indexCount
 
+    /** Extra motive domains for nested fields, using the levels of this recursor instance. */
+    fun inductionContainers(levels: List<CoreLevel>): List<LymTerm.Const> =
+        nestedSpines.map { it.instantiateLevels(universeParameters, levels).head }
+
+    /** Cases in proof elimination order, including the empty and nonempty container cases. */
+    fun inductionCases(): List<CoreRecursorCase> = constructorCases + nestedSpines.flatMapIndexed { index, spine ->
+        listOf(
+            CoreRecursorCase(spine.head.name, spine.empty, 0, emptyList()),
+            CoreRecursorCase(spine.head.name, spine.cons, 2, listOf(
+                CoreRecursiveField(0, 1, inductiveName, emptyList()),
+                CoreRecursiveField(1, 2, spine.head.name, emptyList(), nestedSpineIndex = index),
+            )),
+        )
+    }
+
     private val constructorCaseIndexByName: Map<LName, Int> =
         LinkedHashMap<LName, Int>(this.constructorCases.size).also { indices ->
             for (index in this.constructorCases.indices) {

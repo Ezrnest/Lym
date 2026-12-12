@@ -99,9 +99,10 @@ class MutualInductiveTest {
         }
 
         client.writeText(proofs.replace("with ih: edgeLaw(tail) => @exact(startSkip", "with ih: tail == tail => @exact(startSkip"))
-        assertFailsWith<LogicDiagnostic> {
+        val conflict = assertFailsWith<LogicDiagnostic> {
             CompilationSession(inputs).use { it.check(listOf(client), listOf(clientRoot)) }
         }
+        assertContains(conflict.message.orEmpty(), "conflicting induction motive for 'paths.Edge'")
     }
 
     @Test fun mutualFamiliesWithDifferentIndicesEliminateThroughBothPublishedForms() {
