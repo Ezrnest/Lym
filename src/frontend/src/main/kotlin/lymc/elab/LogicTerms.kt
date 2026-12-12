@@ -2772,6 +2772,7 @@ internal class LogicTerms(
         val body = ast.checkAsStatementIf {
             finish != null || expected != null && kernel.whnf(frame.scope.context, expected) == CorePrelude.unitType()
         }
+        var tail = body.result ?: (body.statements.lastOrNull() as? ReturnStmt)?.value ?: Expr.UnitLiteral(ast.span)
         for ((index, statement) in body.statements.withIndex()) {
             if (statementExtension?.invoke(statement) == true) continue
             val local = frame.scope
@@ -2804,6 +2805,19 @@ internal class LogicTerms(
                     continue
                 }
                 is ExprStmt -> {
+                    // In a tail block, only the false branch of a returning guard reaches
+                    // the suffix. Keep it in that branch so it sees the negative evidence.
+                    val guard = statement.expr as? Expr.If
+                    val accepted = guard?.thenBranch as? Expr.Block
+                    if (tailPosition && finish == null && statementExtension == null &&
+                        guard?.elseBranch is Expr.UnitLiteral && accepted != null &&
+                        accepted.result == null && accepted.statements.lastOrNull() is ReturnStmt) {
+                        val remaining = body.statements.subList(index + 1, body.statements.size)
+                        val start = remaining.firstOrNull()?.span?.start ?: body.result?.span?.start ?: guard.span.end
+                        val suffix = Expr.Block(remaining, body.result, SourceSpan(start, body.span.end))
+                        tail = guard.copy(elseBranch = suffix, span = SourceSpan(guard.span.start, body.span.end))
+                        break
+                    }
                     name = null
                     annotation = null
                     value = statement.expr
@@ -2832,7 +2846,6 @@ internal class LogicTerms(
                     parameterGroups = groups)
             }
         }
-        val tail = body.result ?: (body.statements.lastOrNull() as? ReturnStmt)?.value ?: Expr.UnitLiteral(ast.span)
         val local = frame.scope
         val result = elaborate(tail, local, expected?.weaken(frame.bindings.size), tailPosition)
         val proof = provePostcondition?.invoke(local, result)?.let { frame.closeTerm(it, termOf) }

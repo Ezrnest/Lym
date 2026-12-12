@@ -71,4 +71,40 @@ class GroupedApplicationJvmTest {
         generateJvmFixture(checked).compile().writeJar(jar)
         withJvmFixture(jar) { assertEquals("(17, 42)", it.display(42, 17)) }
     }
+
+    @Test fun savedDecisionGuardsTheActualReadAtTheArrayBoundary() {
+        val source = root.resolve("groups").createDirectories().resolve("Read.lym")
+        source.writeText("""
+            package groups
+            import lym.core.*
+            import lym.collections.array.*
+
+            fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
+                #requires static (valid: arrayInBounds(xs, i))
+            = xs[i]
+
+            fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {
+                val read = at(xs)
+                val valid = i < xs.size
+                if (valid) { return read(i) }
+                return fallback
+            }
+
+            public fun entry(i: Nat): Nat #total {
+                val xs = fill<Nat>(Size(2), 42)
+                return getOr(xs, Size(i), 17)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = compilation.program("groups.entry").prepare()
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = root.resolve("read.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("42", runtime.display(0))
+            assertEquals("42", runtime.display(1))
+            assertEquals("17", runtime.display(2))
+            assertEquals("17", runtime.display(20))
+        }
+    }
 }

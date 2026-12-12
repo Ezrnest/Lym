@@ -39,7 +39,8 @@ class BooleanReflectionTest {
             public fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {
                 val read = at(xs)
                 val valid = i < xs.size
-                return if (valid) read(i) else outside(xs, i, fallback)
+                if (valid) { return read(i) }
+                return outside(xs, i, fallback)
             }
 
             public fun direct<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total =

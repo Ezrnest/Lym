@@ -169,9 +169,12 @@ fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
 public fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {
     val read = at(xs)
     val valid = i < xs.size
-    return if (valid) read(i) else fallback
+    if (valid) { return read(i) }
+    return fallback
 }
 ```
+
+在全函数的不可变块里，`if (valid) { return read(i) }` 之后只有条件为假的路径继续执行。这里也可写成 `return if (valid) read(i) else fallback`。
 
 把条件改为 `j < xs.size`，在没有 `i == j` 等额外依据时就无法推出 `i` 在范围内。一个独立的布尔参数同样不能证明数组下标有效。
 
