@@ -137,8 +137,8 @@ class LogicProofScriptsTest {
     fun aGhostCallChecksDependentPremisesInOrder() {
         val source = """
             public ghost fun guarded(P: Prop, valid: (h: P) -> Prop): P
-                #requires (premise) { P }
-                #requires (next) { valid(premise) }
+                #requires (premise: P)
+                #requires (next: valid(premise))
             by proof { @exact(premise) }
 
             public theorem applyGuarded(P: Prop, valid: (h: P) -> Prop, passed: P, ok: valid(passed)): P by proof {

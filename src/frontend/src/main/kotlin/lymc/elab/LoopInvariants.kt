@@ -6,7 +6,7 @@ import lymc.core.LymTerm
 import lymc.core.level
 import lymc.core.weaken
 import lymc.frontend.SourceSpan
-import lymc.frontend.ast.CheckStmt
+import lymc.frontend.ast.Expr
 import lymc.frontend.ast.Exits
 import lymc.signature.preludeName
 import lymc.sir.EffectValueRefinement
@@ -113,7 +113,7 @@ internal class CheckedLoopExits(
             val source = part.first
             val script = source.proof
             if (natural && script != null) {
-                terms.checkLocalProof(CheckStmt(source.expr, script, source.span), scope, goal)
+                terms.checkLocalProof(Expr.Check(source.expr, script, source.span), scope, goal)
             } else terms.assumption(scope, goal) ?: return null
         }
         return LoopConjunction(goals).introduce(proofs)

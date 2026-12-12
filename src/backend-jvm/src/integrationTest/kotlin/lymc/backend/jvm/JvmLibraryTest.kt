@@ -900,11 +900,11 @@ class JvmLibraryTest {
                 private fun pack(n: Nat): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}> #total =
                     Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>(Nat.Succ(n), eqRefl(Nat.Succ(n)))
                 public fun <A: Type> read(cell: Cell, n: Nat, witness: A): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>
-                    #nothrow #requires static (valid) { witness == witness } #reads {} #modifies {cell.marker} {
+                    #nothrow #requires static (valid: witness == witness) #reads {} #modifies {cell.marker} {
                     cell.marker = worker$generation(n)
                     return pack(n)
                 }
-                public fun verifiedRead(n: Nat): Nat #total #requires static (valid) { n == n } = worker$generation(n)
+                public fun verifiedRead(n: Nat): Nat #total #requires static (valid: n == n) = worker$generation(n)
                 public theorem known(n: Nat): n == n by proof { @exact(refl) }
             """.trimIndent())
             val surface = root.resolve("$generation.lymlib")
@@ -1460,7 +1460,7 @@ class JvmLibraryTest {
 
             public fun sample(value: Nat): Pair<Nat,Nat> #nothrow {
                 val cell = Cell(0)
-                check(witness) { value == value } by proof { @exact(eqRefl(value)) }
+                val witness = check { value == value } by proof { @exact(eqRefl(value)) }
                 val returned = write(cell,value,witness,Nat.Succ(value))
                 return (cell.value,returned)
             }
@@ -2784,7 +2784,7 @@ class JvmLibraryTest {
 
             public class Cell(var value: Nat)
             public fun <A: Sort u> writeAndReturn(cell: Cell, value: A, next: Nat): A
-                #nothrow #requires static (valid) { next == next } #reads {} #modifies {cell.value} {
+                #nothrow #requires static (valid: next == next) #reads {} #modifies {cell.value} {
                 cell.value = next
                 return value
             }

@@ -53,6 +53,9 @@ class SharedParentProjectionTest {
             public fun <A: Type u> asAddGroup(r: RingData<A>): AddGroupView<A> #transparent =
                 AddGroupView.mk<A>(r.addition, r.neg, r.inverse)
 
+            public fun <A: Type u> combine(m: Monoid<A>)(left: A, right: A): A #transparent =
+                m.op(left, right)
+
             public fun <A: Type u> withUnit(context m: Monoid<A>, x: A): A #transparent =
                 m.op(x, m.identity)
 
@@ -83,6 +86,15 @@ class SharedParentProjectionTest {
                 @exact(unitLaw(asAddGroup(r).parent, x))
             }
 
+            public fun <A: Type u> addZero(r: RingData<A>, x: A): A #transparent {
+                val add = combine(asSemiring(r).parent)
+                return add(x, r.addition.identity)
+            }
+
+            public theorem addZeroLaw<A: Type u>(r: RingData<A>, x: A): addZero(r, x) == x by proof {
+                @exact(asAddGroup(r).parent.rightUnit(x))
+            }
+
             public fun <A: Type u> explicitChoice(r: RingData<A>, x: A): A =
                 withContext(addition = r.addition, multiplication = r.multiplication) {
                     withUnit(addition, withUnit(multiplication, x))
@@ -95,14 +107,21 @@ class SharedParentProjectionTest {
             }
 
             val checked = check(client)
-            val shared = checked.selectExport("customer.shared")
-            val conversion = shared.owner.replayDependencies(shared.name)
-            assertEquals(emptySet(), conversion.opaqueTheorems)
-            assertEquals(emptySet(), conversion.axioms)
+            for (name in listOf("customer.shared", "customer.addZeroLaw")) {
+                val theorem = checked.selectExport(name)
+                val conversion = theorem.owner.replayDependencies(theorem.name)
+                assertEquals(emptySet(), conversion.opaqueTheorems)
+                assertEquals(emptySet(), conversion.axioms)
+            }
             val reuse = checked.selectExport("customer.reuse")
             val application = reuse.owner.replayDependencies(reuse.name)
             assertEquals(setOf(LName("algebra.unitLaw")), application.opaqueTheorems)
             assertEquals(emptySet(), application.axioms)
+
+            val split = client.replace("add(x, r.addition.identity)", "add(x)(r.addition.identity)")
+            val regrouped = assertFailsWith<LogicDiagnostic> { check(split) }
+            assertContains(regrouped.message.orEmpty(), "parameter group")
+            assertEquals(split.lines().indexOfFirst { "add(x)(" in it } + 1, regrouped.span.start.line)
 
             val wrongParent = client + "\n" + """
                 public fun <A: Type u> wrong(r: RingData<A>): AddGroupView<A> =

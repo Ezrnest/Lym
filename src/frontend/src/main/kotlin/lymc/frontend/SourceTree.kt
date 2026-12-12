@@ -49,6 +49,7 @@ private fun Decl.freeze(): Decl = when (this) {
 
 private fun FunDecl.freeze(): FunDecl = copy(
     modifiers = modifiers.toPersistentSet(),
+    parameterGroupSizes = parameterGroupSizes.toPersistentList(),
     typeParams = typeParams.frozen { it.freeze() },
     params = params.frozen { it.freeze() },
     returnType = returnType.freeze(),
@@ -102,11 +103,13 @@ private fun TypeAst.freeze(): TypeAst = when (this) {
         projectionCandidates = projectionCandidates?.frozen { it.toPersistentSet() })
     is TypeAst.App -> copy(callee = callee.freeze(), args = args.frozen { it.freeze() },
         universeArgs = universeArgs?.frozen { it.freeze() }, argumentNames = argumentNames.toPersistentList())
-    is TypeAst.Pi -> copy(domain = domain.freeze(), codomain = codomain.freeze())
+    is TypeAst.Pi -> copy(domain = domain.freeze(), codomain = codomain.freeze(),
+        parameterGroupSizes = parameterGroupSizes.toPersistentList())
     is TypeAst.Callable -> copy(modifiers = modifiers.toPersistentSet(), params = params.frozen { it.freeze() },
         result = result.freeze(), throwsTypes = throwsTypes.frozen { it.freeze() },
         reads = reads?.freeze(), modifies = modifies?.freeze(),
         ensures = ensures.frozen { it.freeze() }, exceptional = exceptional?.freeze(), noEscape = noEscape.toPersistentList())
+    is TypeAst.Operator -> copy(left = left?.freeze(), right = right.freeze())
     is TypeAst.Equality -> copy(left = left.freeze(), right = right.freeze())
     is TypeAst.Field -> copy(target = target.freeze(), extensionCandidates = extensionCandidates?.toPersistentSet())
     is TypeAst.Lambda -> copy(params = params.frozen { it.freeze() }, body = body.freeze())
@@ -139,7 +142,6 @@ private fun Stmt.freeze(): Stmt = when (this) {
         decreases = decreases?.let { it.copy(expr = it.expr.freeze()) })
     is ForStmt -> copy(pattern = pattern.freeze(), traversal = traversal.freeze(),
         contracts = contracts.frozen { it.freeze() }, body = body.freeze())
-    is CheckStmt -> copy(proposition = proposition.freeze(), proof = proof?.freeze())
     is GhostStmt -> copy(statement = statement.freeze())
     is ExprStmt -> copy(expr = expr.freeze())
 }
@@ -162,6 +164,7 @@ private fun Expr.freeze(): Expr = when (this) {
     is Expr.Call -> freeze()
     is Expr.TypeApply -> copy(callee = callee.freeze(), args = args.frozen { it.freeze() },
         universeArgs = universeArgs?.frozen { it.freeze() })
+    is Expr.TypeOperand -> copy(type = type.freeze())
     is Expr.Sort -> copy(sort = sort.freeze() as TypeAst.Sort)
     is Expr.Field -> copy(target = target.freeze(), visibleGlobals = visibleGlobals?.toPersistentSet(),
         extensionCandidates = extensionCandidates?.toPersistentSet())
@@ -174,6 +177,7 @@ private fun Expr.freeze(): Expr = when (this) {
         motive = motive?.let { it.copy(binders = it.binders.toPersistentList(), result = it.result.freeze()) })
     is Expr.Throw -> copy(value = value.freeze())
     is Expr.Try -> copy(body = body.freeze(), handlers = handlers.frozen { it.freeze() }, finalizer = finalizer?.freeze())
+    is Expr.Check -> copy(proposition = proposition.freeze(), proof = proof?.freeze())
     is Expr.Block -> freeze()
     is Expr.WithContext -> copy(entries = entries.frozen { it.copy(value = it.value.freeze()) }, body = body.freeze())
     is Expr.Name -> if (resolution?.shortPatternCandidates == null && resolution?.callableOverloads == null) this else

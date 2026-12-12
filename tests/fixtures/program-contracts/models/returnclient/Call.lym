@@ -17,7 +17,7 @@ public ghost fun <K: Type,spec: K -> CodeSpec.{0},St: Type 1,m: Machine<Unit,K,s
     checkedReply(f: Id,n: Nat,s: St,r: Nat,t: St,unique: atomicUnique(m),
         selected: SelectedNormalEntry<Nothing,K,spec,St,m,Nat,call(f,n),s,kept(n)>,
         actual: Returns<Unit,K,spec,Nothing,St,m,Nat,call(f,n),s,r,t>): Subtype<Nat,kept(n)> #total {
-    check(matches) { r == n } by proof {
+    val matches = check { r == n } by proof {
         @exact(normalReturnCheck<Nothing,Nat,call(f,n),kept(n),kept(n)>({ value,holds -> holds })(
             K,spec,St,m,s,unique,selected,r,t,actual))
     }

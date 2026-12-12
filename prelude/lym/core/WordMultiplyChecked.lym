@@ -9,7 +9,7 @@ import lym.math.nat.compare.natEqual
 
 private fun int64ProductFits(left: Int64, right: Int64, product: Int64): Bool #total =
     if (int64Equal(right, 0)) true else {
-        check (nonzero) { Not<int64ToInt(right) == intZero> } by proof {
+        val nonzero = check { Not<int64ToInt(right) == intZero> } by proof {
             @intro(equal)
             @have(isZero, int64Equal(right, 0) == true) {
                 @exact(congrArg<Int, Bool>({ n: Int -> if (boolNot(intLess(n, intZero))) boolNot(intLess(intZero, n)) else false },
@@ -38,7 +38,7 @@ public fun int64MultiplyChecked(left: Int64, right: Int64): Int64 #throws Arithm
 
 private fun uint16ProductFits(left: UInt16, right: UInt16, product: UInt16): Bool #total =
     if (uint16Equal(right, 0)) true else {
-        check (nonzero) { Not<uint16ToNat(right) == Zero> } by proof {
+        val nonzero = check { Not<uint16ToNat(right) == Zero> } by proof {
             @intro(equal)
             @have(isZero, uint16Equal(right, 0) == true) {
                 @exact(congrArg<Nat, Bool>({ n: Nat -> natEqual(n, Zero) }, uint16ToNat(right), Zero, equal))

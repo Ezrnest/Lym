@@ -137,7 +137,7 @@ class IndexedEffectProgramTest {
             }
 
             public fun forward(box: Box, lower: Nat, first: Index<2>, value: Nat): Unit
-                #requires static (inside) { natLe(lower,first.value.toNat) }
+                #requires static (inside: natLe(lower,first.value.toNat))
                 #reads { box.contents[0..<2] } #modifies { box.contents[lower..<2] } {
                 replaceThenRestore(box, first, value)
             }
@@ -217,7 +217,7 @@ class IndexedEffectProgramTest {
                 set(holder.current, first, second, value)
 
             public fun <A: Type u, n: Size> get(box: Box<A,n>, index: Size): A
-                #nothrow #requires static (valid) { Lt<index.toNat, n.toNat> }
+                #nothrow #requires static (valid: Lt<index.toNat, n.toNat>)
                 #reads { box.contents[index] } #modifies {} =
                 box.contents.getIndexed(Index<n>(index, valid))
 

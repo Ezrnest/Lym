@@ -11,7 +11,7 @@ mutual {
             ghost val before = a.snapshot()
             val found = readAfter(pred,n,a,i)
             ghost val after = a.snapshot()
-            check(preserved) { after == before }
+            val preserved = check { after == before }
             found
         }
     }

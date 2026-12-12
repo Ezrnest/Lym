@@ -8,7 +8,7 @@ import lym.core.Nat.Succ
 
 // The caller supplies evidence for the position; the body proves its actual result.
 public fun <A: Type> elementAt(xs: List<A>, index: Nat): A #total
-    #requires (valid) { listInBounds(xs, index) }
+    #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) }
 {
     val selected: A = listGet(xs, index, valid)

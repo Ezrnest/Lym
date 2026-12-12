@@ -70,7 +70,7 @@ public theorem int64MultiplyExact(left: Int64, right: Int64,
 }
 
 internal fun int64DivRemNonzero(dividend: Int64, divisor: Int64): Pair<Int64, Int64> #transparent #total
-    #requires static (nonzero) { Not<int64ToInt(divisor) == intZero> }
+    #requires static (nonzero: Not<int64ToInt(divisor) == intZero>)
 = {
     val parts = intTruncatingDivRem(int64ToInt(dividend), int64ToInt(divisor), nonzero)
     Pair<Int64, Int64>(int64FromIntWrapping(Pair.first(parts)), int64FromIntWrapping(Pair.second(parts)))

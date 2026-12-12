@@ -11,10 +11,8 @@ import lymc.core.outerBinders
 import lymc.core.prop
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
-import lymc.frontend.ast.CheckStmt
 import lymc.frontend.ast.Expr
-import lymc.frontend.ast.ProofBlock
-import lymc.frontend.ast.ProofStmt
+import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.ValStmt
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
@@ -362,11 +360,11 @@ internal class EffectHeapProofElaborator(
         return PlannedHeapProof(source.bindings.size, boundScope.copy(heapObservation = observations), types)
     }
 
-    fun planAssertion(statement: CheckStmt, source: LogicScope): Pair<PlannedHeapProof, Map<String, LogicScope.ScopedHeapFact>> {
+    fun planAssertion(statement: Expr.Check, annotation: TypeAst?, source: LogicScope): Pair<PlannedHeapProof, Map<String, LogicScope.ScopedHeapFact>> {
         val premises = LinkedHashMap<String, LogicScope.ScopedHeapFact>()
         val planned = plan(source, premises) { visit ->
-            statement.proposition.visitHeapObservationSyntax(visit = visit)
-            statement.proof?.visitHeapObservationSyntax(emptySet(), visit)
+            annotation?.visitHeapObservationSyntax(emptySet(), visit)
+            statement.visitHeapObservationSyntax(visit = visit)
         }
         return planned to premises
     }
@@ -416,26 +414,6 @@ private fun <T> compactHeapObservations(sourceDepth: Int, inputs: List<T>, terms
     val authored = (sourceDepth - 1 downTo 0).map { bound(it + indices.size) }
     val actual = authored + inputs.indices.map { bound(positions[it] ?: 0) }
     return indices.map(inputs::get) to actual
-}
-
-private fun ProofBlock.visitHeapObservationSyntax(shadowed: Set<String>, visit: (HeapObservationSyntax, Set<String>) -> Unit) {
-    for (statement in statements) {
-        val branches = when (statement) {
-            is ProofStmt.Action -> {
-                statement.call.visitHeapObservationSyntax(shadowed, visit)
-                statement.caseBlock.orEmpty()
-            }
-            is ProofStmt.When -> {
-                statement.subject.visitHeapObservationSyntax(shadowed, visit)
-                statement.branches
-            }
-            is ProofStmt.Unsupported -> emptyList()
-        }
-        for (branch in branches) {
-            val locals = shadowed + branch.pattern.heapBindingNames() + branch.inductionHypotheses
-            branch.proof.visitHeapObservationSyntax(locals, visit)
-        }
-    }
 }
 
 private data class IndexedHeapRead(val member: HeapObservationSyntax.Member, val index: HeapObservationSyntax?) {

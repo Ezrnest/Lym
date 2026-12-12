@@ -45,12 +45,12 @@ private fun <A: Type u, n: Size> checkedIndex(xs: MutableArray<A, n>, i: Size): 
     }
 
 public fun <A: Type u, n: Size> MutableArray<A, n>.get(i: Size): A #terminating #nothrow
-    #requires (valid) { mutableArrayInBounds(this, i) }
+    #requires (valid: mutableArrayInBounds(this, i))
     #reads { this[i] } #modifies {}
 = this.getIndexed(Index<n>(i, valid))
 
 public fun <A: Type u, n: Size> MutableArray<A, n>.set(i: Size, value: A): Unit #terminating #nothrow
-    #requires (valid) { mutableArrayInBounds(this, i) }
+    #requires (valid: mutableArrayInBounds(this, i))
     #reads {} #modifies { this[i] }
 = this.setIndexed(Index<n>(i, valid), value)
 

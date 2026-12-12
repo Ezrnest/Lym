@@ -621,7 +621,7 @@ class LogicCheckTest {
                 check { predicate(flag) == true } by proof { @assumption() }
                 when (flag) {
                     case true => {
-                        check(yes) { predicate(flag) == true } by proof { @assumption() }
+                        val yes = check { predicate(flag) == true } by proof { @assumption() }
                         accepted(flag, yes)
                     }
                     case false => {
@@ -641,8 +641,8 @@ class LogicCheckTest {
         assertContains(maintain(0, "replay", "keepsTrue", input), "axioms=[]")
         assertContains(maintain(0, "replay", "keepsFalse", input), "axioms=[]")
 
-        source("Condition.lymx", text.replace("check(yes) { predicate(flag) == true }",
-            "check(yes) { predicate(flag) == false }"))
+        source("Condition.lymx", text.replace("val yes = check { predicate(flag) == true }",
+            "val yes = check { predicate(flag) == false }"))
         assertContains(run(1, "check", input), "no local evidence proves the goal")
 
         source("Condition.lymx", """
@@ -657,9 +657,9 @@ class LogicCheckTest {
     @Test fun staticPreconditionsBindActualOperandsAndEarlierEvidence() {
         val text = """
             public fun needs(left: Bool, right: Bool): Bool #transparent
-                #requires static (leftOK) { left == true }
+                #requires static (leftOK: left == true)
                 #requires static { leftOK == leftOK }
-                #requires static (rightOK) { right == false }
+                #requires static (rightOK: right == false)
             = left
 
             public fun guarded(flag: Bool): Bool #transparent = if (flag) needs(flag, false) else false
@@ -667,7 +667,7 @@ class LogicCheckTest {
             public theorem exactCall(flag: Bool, p: flag == true): (needs(flag, false) using (leftOK = p)) == flag
                 by proof { @exact(refl) }
 
-            public fun countdown(n: Nat, flag: Bool): Bool #transparent #requires (ok) { flag == true } = when (n) {
+            public fun countdown(n: Nat, flag: Bool): Bool #transparent #requires (ok: flag == true) = when (n) {
                 case Nat.Zero => flag
                 case Nat.Succ(previous) => countdown(previous, flag)
             }
@@ -705,7 +705,7 @@ class LogicCheckTest {
     @Test fun aReexportedGhostFunctionRetainsItsStaticPreconditionsAndPhase() {
         source("ghosts/Guard.lym", """
             package ghosts
-            public ghost fun keep(n: Nat, flag: Bool): Bool #transparent #requires (valid) { flag } = when (n) {
+            public ghost fun keep(n: Nat, flag: Bool): Bool #transparent #requires (valid: flag) = when (n) {
                 case Nat.Zero => flag
                 case Nat.Succ(previous) => keep(previous, flag)
             }
@@ -715,7 +715,7 @@ class LogicCheckTest {
             package app
             import facade.inspect
             public fun checkFlag(flag: Bool): Bool
-                #requires static (valid) { flag }
+                #requires static (valid: flag)
                 #ensures { result == (inspect(2, flag) using (valid = valid)) }
             = flag
         """)
@@ -724,7 +724,7 @@ class LogicCheckTest {
         source("app/Client.lymx", """
             package app
             import facade.inspect
-            public fun checkFlag(flag: Bool): Bool #requires static (valid) { flag } = inspect(2, flag)
+            public fun checkFlag(flag: Bool): Bool #requires static (valid: flag) = inspect(2, flag)
         """)
         assertContains(run(1, "check", "--source-root", root.toString(), app),
             "compile-time function 'inspect' cannot be used as a runtime value")

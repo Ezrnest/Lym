@@ -29,11 +29,11 @@ public fun walk(n: Size, xs: MutableArray<Nat,n>): Nat #terminating #nothrow {
         when (remaining) {
             case Zero => { break }
             case Succ(k) => {
-                check(valid) { Lt<k,n.toNat> } by proof { @assumption() }
+                val valid = check { Lt<k,n.toNat> } by proof { @assumption() }
                 val i: Index<n> = Index<n>(Size(k),valid)
                 val x = xs.getIndexed(i)
-                check(observed) { x == before.getIndexed(i) } by proof { @assumption() }
-                check(seen) { ReadsSnapshot<n,before,Nat.Succ(k),visited.samples> } by proof { @assumption() }
+                val observed = check { x == before.getIndexed(i) } by proof { @assumption() }
+                val seen = check { ReadsSnapshot<n,before,Nat.Succ(k),visited.samples> } by proof { @assumption() }
                 ghost val oldItems = visited.samples
                 visited = Visited(Nat.Succ(visited.count),List.cons<Nat>(x,oldItems))
                 check { ReadsSnapshot<n,before,k,visited.samples> } by proof {

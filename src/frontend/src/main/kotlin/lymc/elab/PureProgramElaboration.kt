@@ -88,17 +88,36 @@ internal fun elaboratePureProgram(
     val proofBody = declaration.proofBody
     val bodySpan = body?.span ?: proofBody?.span ?: throw LogicDiagnostic(declaration.span, "program definition requires a body")
     val postScope = scope.extend("result", result)
+    // The exported postcondition quantifies over the remaining groups. Its result
+    // binder names the closure, while source "result" denotes its final application.
+    val remaining = declaration.parameterGroupSizes.drop(1).sum()
+    fun atFinalApplication(start: LogicScope, function: LymTerm): LogicScope {
+        var local = start
+        var applied = function
+        var type = result.weaken(start.bindings.size - scope.bindings.size)
+        repeat(remaining) {
+            val binder = type as? LymTerm.Pi
+                ?: throw LogicDiagnostic(declaration.span, "grouped result needs a dependent function type")
+            local = local.extend(binder.nameHint, binder.domain)
+            applied = LymTerm.App(applied.weaken(1), bound(0))
+            type = binder.codomain
+        }
+        return local.withAlias("result", applied)
+    }
     val postcondition by lazy {
         ensures?.let { clause ->
             try {
-                terms.proposition(clause.expr, postScope).also { kernel.checkTerm(postScope.context, it, prop()) }
+                val local = if (remaining == 0) postScope else atFinalApplication(postScope, bound(0))
+                val goal = terms.proposition(clause.expr, local)
+                kernel.checkTerm(local.context, goal, prop())
+                local.pi(goal, postScope.bindings.size)
             } catch (e: CoreKernelException) {
                 throw LogicDiagnostic(clause.span, e.message ?: "kernel rejected the postcondition")
             }
         }
     }
     val checkedReturn: ((LogicScope, PureValue) -> LymTerm)? =
-        ensures?.takeIf { it.proof == null }?.let { clause ->
+        ensures?.takeIf { it.proof == null && remaining == 0 }?.let { clause ->
             { local, returned ->
                 val goal = checkNotNull(postcondition)
                     .weaken(local.bindings.size - scope.bindings.size, under = 1)
@@ -144,6 +163,14 @@ internal fun elaboratePureProgram(
             val post = checkNotNull(postcondition)
             checkedBody.postconditionProof?.let { return@success post to it }
             val goal = post.instantiateArguments(listOf(value.term))
+            if (remaining > 0) {
+                val local = atFinalApplication(scope, value.term)
+                var claim = goal
+                repeat(remaining) { claim = (claim as LymTerm.Pi).codomain }
+                val check = Expr.Check(clause.expr, clause.proof, clause.span)
+                val evidence = terms.checkLocalProof(check, local, claim)
+                return@success post to local.lambda(evidence, scope.bindings.size)
+            }
             if (clause.proof == null) terms.observeGoal(clause.span, scope, goal)
             val returnedFact = value.postconditionProof
             val evidence = clause.proof?.let { script ->

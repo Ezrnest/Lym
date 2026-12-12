@@ -12,24 +12,25 @@ universe u
 fun <A: Type u> keep(value: A): A = value
 ```
 
-`universe` 位于 imports 后、声明前；名字只在本文件的层级表达式中可见。导入声明携带自己的层级参数，调用时重新实例化。
+`universe` 位于导入之后、其他声明之前；名字只在本文件的层级表达式中可见。导入声明携带自己的层级参数，调用时重新实例化。
 
 ### 源码后缀
 
-项目可以全用 `.lym`。数学定义、规格、证明与一般程序共用源码检查和核心语义。两种后缀按下表检查函数。
+项目可以全用 `.lym`，也可以混用两种后缀。两者都能写数学定义、程序、规格和证明，共用词法与核心语义。**调用点所在的文件**决定是否允许在运行时检查普通前提。
 
-| 后缀 | 检查规则 |
-| --- | --- |
-| `.lym` | 调用契约可声明 `#pure`、`#terminating` 和 `#nothrow`。`#total` 同时提出三项检查义务。 |
-| `.lymx` | 每个函数按 `total` 检查，可以直接写 `fun`。每个调用点须在编译时取得每条 `#requires` 的证据。可预期的失败用 `Result` 等普通值表示。 [前提检查](10-contracts.md#101-requires) |
+| 检查项 | `.lym` | `.lymx` |
+| --- | --- | --- |
+| 普通 `fun` | 按声明分别检查纯性、终止性和异常保证 | 每个函数都按 `#total` 检查 |
+| 普通 `#requires` | 在程序位置优先使用静态证据，满足条件时可执行已绑定的判定 | 每个调用点必须有静态证据 |
+| `#requires static`、类型或证明中的调用 | 必须有静态证据 | 必须有静态证据 |
+| 异常 | 可用 `throw`、`#throws`、`try/catch`。普通函数默认允许 `RuntimeException` 逸出 | 这些异常语法会报错。可用 `Result` 表示预期的失败 |
+| 跨文件展开函数体 | 显式声明 `#transparent` | 同样需要 `#transparent` |
 
-`#pure`、`#terminating` 和 `#total` 写在签名之后。`pure`、`terminating` 和 `total` 可作普通标识符。`.lym` 中只写 `#pure` 仍允许异常逸出。显式 `#total` 或 `#nothrow` 可以通过检查函数内部的恢复路径来排除异常逸出。`.lymx` 中使用 `throw`、`#throws` 或 `try/catch` 会受到语法诊断；需要异常处理的包装可写在 `.lym` 中。
-
-普通 `.lym` 入口可以执行直接自递归及对这类函数的直接调用。显式承诺 `#terminating` 或 `#total` 的定义须通过终止检查。普通函数默认允许 `RuntimeException` 逸出，签名可用 `#throws` 扩展错误上界，或用 `#nothrow` 声明无异常保证。 [执行范围](08-effects-purity-termination.md#85-普通计算与局部函数) · [错误上界](08-effects-purity-termination.md#83-错误类型与调用)
+例如，在 `.lym` 中给函数加上 `#total`，函数仍可在内部捕获并处理异常。`.lymx` 调用该函数时，检查器使用它的公开保证，并要求调用方在编译时建立所有前提。 [函数效果](08-effects-purity-termination.md#函数效果速查) · [前提检查](10-contracts.md#前提何时检查) · [无异常保证](08-effects-purity-termination.md#84-无异常保证)
 
 ## 4.2 包与导入
 
-单文件入口可以省略 `package`。使用 `--source-root` 时，每个源码文件必须声明 package，且包路径须与相对于所在源码根的目录一致。`lym.*` 保留给标准库。
+单文件入口可以省略 `package`。使用 `--source-root` 时，每个源码文件必须声明包名，且包路径须与相对于所在源码根的目录一致。`lym.*` 保留给标准库。
 
 ```lym
 import lym.collections.*
@@ -37,7 +38,7 @@ import lym.logic.Exists as HasWitness
 public import lym.math.nat.*
 ```
 
-支持精确包、wildcard、选择声明、别名和公开重导出。全限定名不能绕过导入或权限要求。被导入的文件整体接受检查，未被使用的错误证明也会阻止入口运行。
+可按包或声明名导入，也可用 `.*` 通配导入、用 `as` 指定别名或用 `public import` 公开重导出。全限定名不能绕过导入或权限要求。被导入的文件整体接受检查，未被使用的错误证明也会阻止入口运行。
 
 `import readings.Reading.present` 将单个构造器作为 `present` 引入，添加 `as makeReading` 可换用别名。导入 `Reading` 或使用包通配导入时，通过类型限定名 `Reading.present` 构造值。若 `exports` 包公开重导出 `present`，调用方仍须逐项写 `import exports.present` 才能引入该重导出的短名。
 
@@ -47,11 +48,13 @@ public import lym.math.nat.*
 | --- | --- |
 | `private` | 声明所在的源文件 |
 | `internal` | 声明所属的包 |
-| `public` | 可显式导入，也可由 public import 重导出 |
+| `public` | 可显式导入，也可由 `public import` 重导出 |
 
-proof block、函数局部和模式分支中的名字具有词法作用域，不使用额外 local 修饰符。普通顶层声明默认 `internal`，`theorem` 默认 `public`。文件内的辅助定理可以写 `private theorem`。
+证明块、函数体和模式分支中的局部名字具有词法作用域。普通顶层声明默认 `internal`，`theorem` 默认 `public`。文件内的辅助定理可以写 `private theorem`。
 
-模块公开接口以受检源码签名和公开契约为准。公开签名、类型别名、契约和定理命题不得暴露较低可见性的名字。编译生成的工作体和登记参数随实现核验。函数实现和证明体可以使用文件内的私有定义。private axiom 的使用仍进入整体 trust summary。
+模块公开接口以受检源码签名和公开契约为准。公开签名、类型别名、契约和定理命题不得暴露较低可见性的名字。编译生成的工作体和登记参数随实现核验。函数实现和证明体可以使用文件内的私有定义。私有公理的使用仍计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)。
+
+### 跨文件展开
 
 在定义所在的文件内可以展开函数体。另一个文件中的调用者可以使用函数类型、契约和公开定理，包括同包调用者。仅在签名写明 `#transparent` 时，调用者才能在证明或依赖类型转换中展开函数体。可展开函数须为纯、终止且不抛出异常的函数。`.lymx` 默认提供这三项保证，公开其定义体仍需显式写出 `#transparent`。
 

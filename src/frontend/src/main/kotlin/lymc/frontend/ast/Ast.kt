@@ -114,6 +114,8 @@ data class FunDecl(
     /** An exported computational equation may be used in conversion by another source module. */
     val transparent: Boolean = false,
     val coercionRoles: Set<CoercionRole> = emptySet(),
+    /** Authored value arities, including the first group. Empty for single-list declarations. */
+    val parameterGroupSizes: List<Int> = emptyList(),
 ) : Decl {
     val isGhost: Boolean get() = FunModifier.GHOST in modifiers
     val isPure: Boolean get() = isGhost || FunModifier.PURE in modifiers || FunModifier.TOTAL in modifiers
@@ -490,6 +492,8 @@ sealed interface TypeAst {
         val codomain: TypeAst,
         override val span: SourceSpan,
         val isGhost: Boolean = false,
+        /** Nonempty only on the outer binder of a grouped callable annotation. */
+        val parameterGroupSizes: List<Int> = emptyList(),
     ) : TypeAst
     data class Callable(
         val modifiers: Set<FunModifier>,
@@ -509,6 +513,8 @@ sealed interface TypeAst {
         val requiresNoThrow get() = noThrow || FunModifier.TOTAL in modifiers
         val isTotal get() = isPure && requiresTermination && requiresNoThrow
     }
+    /** An authored operator. Its operands may themselves contain binders or type applications. */
+    data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Equality(val left: TypeAst, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Lambda(val params: List<Param>, val body: TypeAst, override val span: SourceSpan) : TypeAst
     data class Sort(val name: SortName, override val span: SourceSpan, val level: LevelAst? = null) : TypeAst
@@ -625,13 +631,6 @@ data class ForTransition(val next: String?, val evidence: String?) {
     val names: List<String> get() = listOfNotNull(next, evidence)
 }
 
-data class CheckStmt(
-    val proposition: Expr,
-    val proof: ProofBlock?,
-    override val span: SourceSpan,
-    val proofName: String? = null,
-) : Stmt
-
 data class RequireArgument(val name: String?, val proof: Expr)
 data class EnsuresBinding(val name: String, val proposition: Expr?, val span: SourceSpan)
 
@@ -662,6 +661,7 @@ sealed interface Expr {
     data class BoolLiteral(val value: Boolean, override val span: SourceSpan) : Expr
     data class UnitLiteral(override val span: SourceSpan) : Expr
     data class Name(val value: String, override val span: SourceSpan, val resolution: SourceNameResolution? = null) : Expr
+    data class Check(val proposition: Expr, val proof: ProofBlock?, override val span: SourceSpan) : Expr
     data class Hole(override val span: SourceSpan) : Expr
     data class Unary(val op: String, val expr: Expr, override val span: SourceSpan) : Expr
     data class Binary(val left: Expr, val op: String, val right: Expr, override val span: SourceSpan) : Expr
@@ -672,6 +672,8 @@ sealed interface Expr {
         val argumentNames: List<String?> = emptyList(),
     ) : Expr
     data class TypeApply(val callee: Expr, val args: List<TypeAst>, override val span: SourceSpan, val universeArgs: List<LevelAst>? = null) : Expr
+    /** A type-syntax operand passed to expression elaboration without changing its binding structure. */
+    data class TypeOperand(val type: TypeAst, override val span: SourceSpan = type.span) : Expr
     data class Sort(val sort: TypeAst.Sort, override val span: SourceSpan = sort.span) : Expr
     data class Field(
         val target: Expr, val name: String, override val span: SourceSpan,
@@ -680,7 +682,10 @@ sealed interface Expr {
         /** Exact visible receiver overloads; null leaves standalone discovery unrestricted. */
         val extensionCandidates: Set<String>? = null,
     ) : Expr
-    data class Lambda(val params: List<Param>, val body: Expr, override val span: SourceSpan) : Expr
+    data class Lambda(
+        val params: List<Param>, val body: Expr, override val span: SourceSpan,
+        val isParameterGroup: Boolean = false,
+    ) : Expr
     data class Pi(val param: Param, val body: Expr, override val span: SourceSpan) : Expr
     data class If(val condition: Expr, val thenBranch: Expr, val elseBranch: Expr, override val span: SourceSpan) : Expr
     data class When(
@@ -801,6 +806,7 @@ fun Expr.render(): String = when (this) {
     is Expr.BoolLiteral -> value.toString()
     is Expr.UnitLiteral -> "unit"
     is Expr.Name -> value
+    is Expr.Check -> "check { ${proposition.render()} }" + if (proof == null) "" else " by proof { ... }"
     is Expr.Hole -> "_"
     is Expr.Unary -> "$op${expr.render()}"
     is Expr.Binary -> "${left.render()} $op ${right.render()}"
@@ -810,6 +816,7 @@ fun Expr.render(): String = when (this) {
         universeArgs?.let { append(it.joinToString(", ", ".{", "}") { level -> level.render() }) }
         if (universeArgs == null || args.isNotEmpty()) append(args.joinToString(", ", "<", ">") { it.render() })
     }
+    is Expr.TypeOperand -> type.render()
     is Expr.Sort -> sort.render()
     is Expr.Field -> "${target.render()}.$name"
     is Expr.Lambda -> "{ ${params.joinToString(", ") { if (it.type is TypeAst.Hole) it.name else "${it.name}: ${it.type.render()}" }} -> ${body.render()} }"
@@ -874,6 +881,13 @@ fun TypeAst.render(): String = when (this) {
         ensures.forEach { append(" #ensures { ").append(it.expr.render()).append(" }") }
         exceptional?.let { append(" #ensures throws { ").append(it.expr.render()).append(" }") }
     }
+    is TypeAst.Operator -> when (op) {
+        "!", "¬" -> "Not<${right.render()}>"
+        "&&", "∧" -> "And<${left?.render()}, ${right.render()}>"
+        "||", "∨" -> "Or<${left?.render()}, ${right.render()}>"
+        "↔" -> "Iff<${left?.render()}, ${right.render()}>"
+        else -> if (left == null) "$op${right.render()}" else "(${left.render()} $op ${right.render()})"
+    }
     is TypeAst.Equality -> "${left.render()} == ${right.render()}"
     is TypeAst.Lambda -> "{ ${params.joinToString(", ") { "${it.name}: ${it.type.render()}" }} -> ${body.render()} }"
     is TypeAst.Sort -> when (name) {
@@ -916,6 +930,7 @@ fun TypeAst.headName(): String? = when (this) {
     is TypeAst.Field,
     is TypeAst.Pi,
     is TypeAst.Callable,
+    is TypeAst.Operator,
     is TypeAst.Equality,
     is TypeAst.Literal,
     is TypeAst.Hole,

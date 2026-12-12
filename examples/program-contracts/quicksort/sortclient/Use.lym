@@ -18,7 +18,7 @@ public theorem returnedBounds<n: Size,lo: Nat,hi: Nat>(p: Pivot<n,lo,hi>):
 public fun select(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
     nonempty: natLe(Nat.Succ(lo),hi),bounded: natLe(hi,n.toNat)): Pivot<n,lo,hi> #nothrow {
     val split = partition(n,a,lo,hi,nonempty,bounded)
-    check(within) { And<natLe(lo,split.index.value.toNat),natLe(Nat.Succ(split.index.value.toNat),hi)> }
+    val within = check { And<natLe(lo,split.index.value.toNat),natLe(Nat.Succ(split.index.value.toNat),hi)> }
         by proof { @exact(returnedBounds<n,lo,hi>(split)) }
     return split
 }

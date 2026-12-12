@@ -12,5 +12,5 @@ public fun <A: Type u> listSizeIndexDecision(xs: List<A>, index: Size): Decidabl
     listIndexDecision(xs, index.toNat)
 
 public fun <A: Type u> List<A>.get(index: Size): A #transparent #total
-    #requires (valid) { listInSizeBounds(this, index) } =
+    #requires (valid: listInSizeBounds(this, index)) =
     listGet(this, index.toNat, valid)

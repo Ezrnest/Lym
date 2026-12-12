@@ -22,6 +22,8 @@ import lymc.core.bound
 import lymc.core.level
 import lymc.core.universeParam
 import lymc.elab.DeclarationCandidate
+import lymc.elab.LogicSymbol
+import lymc.frontend.ast.Visibility
 import lymc.frontend.spanOf
 import lymc.installation.EffectNormalProof
 import lymc.installation.EffectProofs
@@ -67,6 +69,32 @@ import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
 
 class ModuleReplayCodecTest {
+    @Test fun groupedParameterMetadataDistinguishesArityFromGenericBinders() {
+        fun archive(groups: List<Int>): ByteArray {
+            val symbol = LogicSymbol("keep", LName("api.keep"), Visibility.PUBLIC, implicitParameters = 1,
+                parameterNames = listOf("A", "x"), parameterGroupSizes = groups)
+            val file = ReplayFileScope("api", listOf(listOf(symbol)), emptySet(), emptySet())
+            val pkg = PublishedLogicPackage("api", listOf(file), emptyList())
+            val surface = PublishedModuleInterface(emptyList(), emptyList(), emptyMap(), emptyList(), emptyMap())
+            val module = PublishedLogicModule("api", listOf("lym.core"), mapOf("api" to pkg), emptyList(), surface,
+                interfaceImports = setOf("lym.core"))
+            return LogicLibraryCodec.encode(LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())),
+                mapOf("api" to module)))
+        }
+        fun read(groups: List<Int>) = DataInputStream(archive(groups).inputStream()).use {
+            LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
+        }
+        for (groups in listOf(emptyList(), listOf(1, 0), listOf(1, 2), listOf(1, 1, 1))) {
+            val symbol = read(groups)
+            assertEquals(groups, symbol.parameterGroupSizes)
+            assertEquals(listOf("A", "x"), symbol.parameterNames)
+        }
+        for (groups in listOf(listOf(1), listOf(2, 1), listOf(1, Int.MAX_VALUE))) {
+            val failure = assertFailsWith<IOException> { read(groups) }
+            assertContains(failure.message.orEmpty(), "invalid parameter groups")
+        }
+    }
+
     @Test fun bundledReplaySharesIdenticalTermsWhilePreservingBinderNamesAndDeclarationSlots() {
         val steps = listOf("x", "x", "y").mapIndexed { index, binder ->
             val nat = LymTerm.Const(CorePrelude.NAT)

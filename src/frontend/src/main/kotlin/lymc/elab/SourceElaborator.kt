@@ -220,6 +220,8 @@ class SourceElaborator(
         }
     }
     private val names = lexicalNames.mapValues { it.value.first() }
+    private val parameterGroups = lexicalNames.values.asSequence().flatten().flatten()
+        .filter { it.parameterGroupSizes.isNotEmpty() }.associate { it.name to it.parameterGroupSizes }
     private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
         candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
     }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
@@ -356,7 +358,7 @@ class SourceElaborator(
             knowsNominalClass = knowsNominalClass, effectNominalMember = effectNominalMember,
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
-            nominalLayoutEvidence = nominalLayoutEvidence, tacticLimits = tacticLimits,
+            nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, tacticLimits = tacticLimits,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -468,8 +470,8 @@ class SourceElaborator(
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
-                nominalLayoutEvidence = nominalLayoutEvidence, tacticLimits = tacticLimits, tacticImplementation = tacticImplementation,
-                canUseEliminator = canUseEliminator)
+                nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, tacticLimits = tacticLimits,
+                tacticImplementation = tacticImplementation, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC
@@ -839,6 +841,7 @@ internal data class LogicScope(
     private val proofInductionOrigins: PersistentMap<Int, ProofInductionOrigin> = persistentHashMapOf(),
     private val aliases: PersistentMap<String, ScopedValue> = persistentMapOf(),
     private val programLocals: PersistentMap<Int, ProgramLocalDefinition> = persistentHashMapOf(),
+    val groupedParameters: PersistentMap<Int, List<Int>> = persistentHashMapOf(),
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
@@ -866,6 +869,7 @@ internal data class LogicScope(
         val match: Int?,
         val contextDepth: Int? = null,
         val isGhost: Boolean = false,
+        val parameterGroups: List<Int> = emptyList(),
     )
     internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
@@ -901,10 +905,12 @@ internal data class LogicScope(
 
     fun extend(
         name: String?, type: LymTerm, isContext: Boolean = false, contextBinderDepth: Int = contextDepth, isGhost: Boolean = false,
+        parameterGroups: List<Int> = emptyList(),
     ): LogicScope {
         val extended = context.extend(name, type)
         return copy(
             lexical = lexical.append(checkNotNull(extended.lookup(0))), context = extended,
+            groupedParameters = if (parameterGroups.isEmpty()) groupedParameters else groupedParameters.put(bindings.size, parameterGroups),
             contextBindings = if (isContext) contextBindings.put(bindings.size, contextBinderDepth) else contextBindings,
             ghostBindings = if (isGhost) ghostBindings.add(bindings.size) else ghostBindings,
             unavailableProofNames = namesAfterBinding(name),
@@ -960,6 +966,31 @@ internal data class LogicScope(
         copy(aliases = aliases.put(name, ScopedValue(term, bindings.size, bindings.size, match, isGhost = isGhost)),
             heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
 
+    /** An alias may present a grouped type without introducing a new runtime slot. */
+    fun withLocalGroups(name: String, slot: Int, groups: List<Int>): LogicScope {
+        if (groups.isEmpty()) return this
+        val alias = visibleAlias(name)
+        return if (alias == null) copy(groupedParameters = groupedParameters.put(slot, groups))
+        else copy(aliases = aliases.put(name, alias.copy(parameterGroups = groups)))
+    }
+
+    private fun visibleAlias(name: String): ScopedValue? =
+        aliases[name]?.takeIf { lastNamedPosition(name) < it.shadowsBefore }
+
+    fun aliasGroups(name: String): List<Int> = visibleAlias(name)?.parameterGroups.orEmpty()
+
+    fun aliasGroups(expression: Expr): List<Int> {
+        if (aliases.isEmpty()) return emptyList()
+        var head = expression
+        var applications = 0
+        while (head is Expr.Call) {
+            head = head.callee
+            applications++
+        }
+        val groups = aliasGroups((head as? Expr.Name)?.value ?: return emptyList())
+        return if (applications == 0 || groups.isEmpty()) groups else groups.drop(applications)
+    }
+
     fun withHeapValue(name: String, value: LymTerm, types: Map<SirProofHeapInput, LymTerm>): LogicScope =
         copy(aliases = aliases.remove(name), heapValues = heapValues.put(name, ScopedHeapValue(value, types, bindings.size)),
             heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
@@ -979,8 +1010,9 @@ internal data class LogicScope(
 
     fun bindProgramLocal(
         name: String, type: LymTerm, initializer: LymTerm, isContext: Boolean = false, isGhost: Boolean = false,
+        parameterGroups: List<Int> = emptyList(),
     ): LogicScope =
-        extend(name, type, isContext, isGhost = isGhost).copy(
+        extend(name, type, isContext, isGhost = isGhost, parameterGroups = parameterGroups).copy(
             programLocals = programLocals.put(bindings.size, ProgramLocalDefinition(type, initializer)),
         )
 
@@ -1182,12 +1214,12 @@ internal data class LogicScope(
         unavailableProofNames[name]?.let {
             throw LogicDiagnostic(it, "captured binding '$name' is unavailable in the selected goal")
         }
-        val pos = lastNamedPosition(name)
-        val alias = aliases[name]?.takeIf { pos < it.shadowsBefore }
+        val alias = visibleAlias(name)
         if (alias != null) {
             if (alias.isGhost && onGhost != null) return onGhost()
             return alias.term.weaken(bindings.size - alias.depth)
         }
+        val pos = lastNamedPosition(name)
         if (pos < 0 || pos in hiddenBindings) return null
         if (isGhostBinding(pos) && onGhost != null) return onGhost()
         return valueAt(pos)
@@ -1197,5 +1229,5 @@ internal data class LogicScope(
         if (name != null && name in unavailableProofNames) unavailableProofNames - name else unavailableProofNames
 
     fun matchedSubject(name: String): Int? =
-        aliases[name]?.takeIf { alias -> lastNamedPosition(name) < alias.shadowsBefore }?.match
+        visibleAlias(name)?.match
 }

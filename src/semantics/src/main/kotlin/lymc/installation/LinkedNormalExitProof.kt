@@ -416,7 +416,11 @@ internal fun normalExitRequirements(
                 is SirEffectTerminator.AdaptCallback -> source = body.callbackAdapterOrigins[binding.ordinal]
             }
         }
-        if (source is CheckedCallbackSource.Returned) returnedCalls += source.site.instance
+        if (source is CheckedCallbackSource.Returned) {
+            val direct = source.site as? SirEffectTerminator.Invoke
+                ?: throw CoreKernelException("a #nothrow proof needs a linked receipt for a callback returned by another callback")
+            returnedCalls += direct.instance
+        }
     }
     val factoryNormals = mutableSetOf<LName>()
     val virtualSlots = mutableSetOf<LName>()

@@ -18,7 +18,7 @@ Lym lets you state that guarantee about the actual routine and publish it alongs
 
 ```lym source=examples/safe-indexing/verified/access/Index.lym
 public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
-    #requires (valid) { listInBounds(xs, index) }
+    #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))
     }

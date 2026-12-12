@@ -25,12 +25,12 @@ public fun gcd(a: Nat, b: Nat): Nat #pure #terminating #nothrow
     while (right != 0)
         #invariant { SameCommonDivisors<a, b, left, right> }
         #decreases { right } {
-        check(nonzero) { natDivisorNonzero(right) } by proof { @assumption() }
+        val nonzero = check { natDivisorNonzero(right) } by proof { @assumption() }
         val remainder = left % right
         // The quotient is used in the proof of invariant preservation.
         ghost val division = divRem(left, right)
 
-        check(sameRemainder) { remainder == division.remainder } by proof {
+        val sameRemainder = check { remainder == division.remainder } by proof {
             @exact(refl)
         }
         check { Lt<remainder, right> } by proof {
@@ -51,7 +51,7 @@ public fun gcd(a: Nat, b: Nat): Nat #pure #terminating #nothrow
         right = remainder
     }
 
-    check(zero) { right == 0 } by proof {
+    val zero = check { right == 0 } by proof {
         @have(stopped, Not<Not<right == 0>>) { @assumption() }
         @exact(decidableOfNotNot(right == 0, natDecidableEq(right, 0), stopped))
     }

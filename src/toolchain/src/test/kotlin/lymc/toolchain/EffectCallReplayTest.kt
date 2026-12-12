@@ -481,7 +481,7 @@ class EffectCallReplayTest {
         val provider = source("producer/peers/Peers.lym", """
             trusted package peers
             private axiom witnessed(value: Nat): value == value
-            private fun certified(value: Nat): Nat #requires static (valid) { value == value } = value
+            private fun certified(value: Nat): Nat #requires static (valid: value == value) = value
             mutual {
                 public fun run(value: Nat): Nat = value
                 private fun other(value: Nat): Nat = certified(value) using (valid = witnessed(value))
@@ -652,8 +652,8 @@ class EffectCallReplayTest {
             package protectedcell
             public class Cell(var value: Nat)
             public fun store(cell: Cell, value: Nat): Nat #nothrow
-                #requires static (allowed) { value == 37 }
-                #requires static (confirmed) { value == value }
+                #requires static (allowed: value == 37)
+                #requires static (confirmed: value == value)
                 #reads { cell.value } #modifies { cell.value } {
                 cell.value = value
                 return cell.value
@@ -668,7 +668,7 @@ class EffectCallReplayTest {
         val clientSource = """
             package use
             import protectedcell.*
-            public fun run(value: Nat): Nat #nothrow #requires static (selected) { value == 37 } {
+            public fun run(value: Nat): Nat #nothrow #requires static (selected: value == 37) {
                 val cell = Cell(9)
                 return store(value = value, cell = cell) using (allowed = selected)
             }

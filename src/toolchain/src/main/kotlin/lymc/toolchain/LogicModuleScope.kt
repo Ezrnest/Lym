@@ -4,7 +4,6 @@ import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.elab.LogicNameBinding
 import lymc.elab.LogicSymbol
-import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
 import lymc.elab.bindLogicNames
 import lymc.elab.implicitCoreReferences
@@ -22,30 +21,21 @@ import lymc.frontend.defaultCoreSpellings
 import lymc.frontend.defaultLogicConnectiveSpellings
 
 internal data class Export(
-    val name: LName,
+    val binding: LogicNameBinding,
     val declaringPackage: String,
     val explicitOnly: Boolean = false,
-    val member: ReceiverMember? = null,
-    val operatorName: String? = null,
-    val parameterNames: List<String>? = null,
-    val checkedFamilyMemberOf: LName? = null,
 ) {
-    val includeByPrefix: Boolean get() = member == null || member.kind == ReceiverMemberKind.NOMINAL_METHOD
-
-    fun binding() = LogicNameBinding(name, member, operatorName = operatorName, parameterNames = parameterNames,
-        checkedFamilyMemberOf = checkedFamilyMemberOf)
+    val name: LName get() = binding.name
+    val includeByPrefix: Boolean get() = binding.member == null || binding.member?.kind == ReceiverMemberKind.NOMINAL_METHOD
 
     fun reexportedAs(spelling: String): Export = copy(
-        explicitOnly = member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
+        explicitOnly = binding.member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
     )
 }
 
 internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> =
     symbols.filter { it.visibility == Visibility.PUBLIC }
-        .groupBy(LogicSymbol::sourceSpelling) {
-            Export(it.name, name, member = it.member, operatorName = it.operatorName, parameterNames = it.parameterNames,
-                checkedFamilyMemberOf = it.checkedFamilyMemberOf)
-        }
+        .groupBy(LogicSymbol::sourceSpelling) { Export(it.toNameBinding(), name) }
 
 internal fun Map<String, List<Export>>.withoutUnavailable(names: Set<LName>): Map<String, List<Export>> =
     if (names.isEmpty()) this else buildMap {
@@ -155,7 +145,7 @@ internal class LogicModuleScope(
                 for ((spelling, symbols) in index(provider, null)) {
                     if (spelling !in spellings) continue
                     val bindings = symbols.filter { it.declaringPackage == provider }
-                        .map { it.binding().copy(receiverLookup = false) }
+                        .map { it.binding.copy(receiverLookup = false) }
                     if (bindings.isEmpty()) continue
                     put(spelling, bindings)
                     put("$provider.$spelling", bindings)
@@ -167,22 +157,22 @@ internal class LogicModuleScope(
             for ((spec, provider) in fileImports.getValue(file)) {
                 val candidates = index(provider, spec.span)
                 val direct = candidates[spec.name.removePrefix("$provider.")]
-                if (spec.name != provider && direct?.any { it.checkedFamilyMemberOf != null } == true) {
+                if (spec.name != provider && direct?.any { it.binding.checkedFamilyMemberOf != null } == true) {
                     namedImportTargets[spec] = direct.mapTo(mutableSetOf(), Export::name)
                 }
                 val resolved = resolveImport(spec, provider, candidates, Export::explicitOnly, Export::includeByPrefix)
-                for ((spelling, qualified, binding) in resolved) {
-                    val origin = binding.declaringPackage
+                for ((spelling, qualified, export) in resolved) {
+                    val origin = export.declaringPackage
                     if (origin != provider && origin !in packages) {
                         val declarations = external(origin, spec.span)
-                        check(declarations.values.any { choices -> choices.any { it.name == binding.name && it.declaringPackage == origin } }) {
-                            "unavailable original declaration '${binding.name}' for re-export by '$provider'"
+                        check(declarations.values.any { choices -> choices.any { it.name == export.name && it.declaringPackage == origin } }) {
+                            "unavailable original declaration '${export.name}' for re-export by '$provider'"
                         }
                     }
-                    val lexical = binding.binding()
+                    val lexical = export.binding
                     names.getOrPut(spelling, ::mutableListOf).add(lexical)
                     if (qualified != spelling) names.getOrPut(qualified, ::mutableListOf).add(lexical.copy(receiverLookup = false))
-                    if (!binding.includeByPrefix && spec.alias == null && qualified == spec.name) {
+                    if (!export.includeByPrefix && spec.alias == null && qualified == spec.name) {
                         val memberName = qualified.removePrefix("$provider.")
                         if (memberName != spelling) {
                             names.getOrPut(memberName, ::mutableListOf).add(lexical.copy(receiverLookup = false))

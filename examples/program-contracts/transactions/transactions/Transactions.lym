@@ -91,10 +91,10 @@ public fun admit(book: Book, src: Account, dst: Account, amount: Nat, denied: Ru
 {
     book.attempts = Nat.Succ(book.attempts)
     if (sameAccount(src,dst)) { throw denied } else {
-        check(apart) { sameAccount(src,dst) == false } by proof { @assumption() }
+        val apart = check { sameAccount(src,dst) == false } by proof { @assumption() }
         val balance = src.balance
         if (natLeBool(amount,balance)) {
-            check(funded) { natLeBool(amount,balance) == true } by proof { @assumption() }
+            val funded = check { natLeBool(amount,balance) == true } by proof { @assumption() }
             return reserve(src,dst,amount,balance,apart,funded)
         }
         throw denied

@@ -46,8 +46,8 @@ public fun sumMapped(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapp
         ghost val before = remaining
         when (remaining) {
             case Zero => {
-                check(count) { subtotal.processed == n.toNat } by proof { @assumption() }
-                check(first) { subtotal.initial == initialSum } by proof { @assumption() }
+                val count = check { subtotal.processed == n.toNat } by proof { @assumption() }
+                val first = check { subtotal.initial == initialSum } by proof { @assumption() }
                 check { subtotal.value == plus(initialSum,historySum(map,0,subtotal.samples)) } by proof {
                     @rewriteBack(first)
                     @exact(eqTrans(subtotal.value,historySum(map,subtotal.initial,subtotal.samples),
@@ -57,7 +57,7 @@ public fun sumMapped(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapp
                 check { listSize(subtotal.samples) == n.toNat } by proof {
                     @exact(eqTrans(listSize(subtotal.samples),subtotal.processed,n.toNat,subtotal.counted,count))
                 }
-                check(fromInput) { ReadsSnapshot<n,input,Nat.Zero,subtotal.samples> } by proof { @assumption() }
+                val fromInput = check { ReadsSnapshot<n,input,Nat.Zero,subtotal.samples> } by proof { @assumption() }
                 check { subtotal.value == plus(initialSum,mappedRest(n,input,map,n.toNat)(0,natLeReflexive(n.toNat))) } by proof {
                     @rewriteBack(first)
                     @exact(snapshotTotal<n,input,map>(subtotal,fromInput))
@@ -65,17 +65,17 @@ public fun sumMapped(n: Size, acc: Tally, values: MutableArray<Nat,n>, map: Mapp
                 break
             }
             case Succ(previous) => {
-                check(valid) { Lt<previous,n.toNat> } by proof { @assumption() }
+                val valid = check { Lt<previous,n.toNat> } by proof { @assumption() }
                 val i: Index<n> = Index<n>(Size(previous),valid)
                 val x = values.getIndexed(i)
-                check(observed) { x == input.getIndexed(i) } by proof { @assumption() }
+                val observed = check { x == input.getIndexed(i) } by proof { @assumption() }
                 ghost val oldSamples = subtotal.samples
-                check(seen) { ReadsSnapshot<n,input,Nat.Succ(previous),oldSamples> } by proof { @assumption() }
+                val seen = check { ReadsSnapshot<n,input,Nat.Succ(previous),oldSamples> } by proof { @assumption() }
                 val callback = box.action
                 val y = callback(log,x)
-                check(mapped) { y == map(x) } by proof { @assumption() }
+                val mapped = check { y == map(x) } by proof { @assumption() }
                 ghost val priorProcessed = subtotal.processed
-                check(prior) { plus(Nat.Succ(previous),priorProcessed) == n.toNat } by proof { @assumption() }
+                val prior = check { plus(Nat.Succ(previous),priorProcessed) == n.toNat } by proof { @assumption() }
                 subtotal = addSample<map>(subtotal,x,y,mapped)
                 check { ReadsSnapshot<n,input,previous,subtotal.samples> } by proof {
                     @exact(ReadsSnapshot.read<n,input,previous,oldSamples>(valid,x,observed,seen))

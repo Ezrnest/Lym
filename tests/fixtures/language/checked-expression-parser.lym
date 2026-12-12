@@ -93,7 +93,7 @@ private fun advance(total: Nat, remaining: List<Token>): Nat #total = minus(tota
 
 mutual {
     public fun expr(tokens: List<Token>, total: Nat): Answer<Tier.expr, tokens> #total
-        #requires(within) { natLe(listSize(tokens), total) }
+        #requires (within: natLe(listSize(tokens), total))
         #decreases { listSize(tokens) }
     = when (term(tokens, total)) {
         case Answer.rejected(error) => Answer.rejected<Tier.expr, tokens>(error)
@@ -121,7 +121,7 @@ mutual {
     }
 
     private fun term(tokens: List<Token>, total: Nat): Answer<Tier.term, tokens> #total
-        #requires(within) { natLe(listSize(tokens), total) }
+        #requires (within: natLe(listSize(tokens), total))
         #decreases { listSize(tokens) }
     = when (atom(tokens, total)) {
         case Answer.rejected(error) => Answer.rejected<Tier.term, tokens>(error)
@@ -149,7 +149,7 @@ mutual {
     }
 
     private fun atom(tokens: List<Token>, total: Nat): Answer<Tier.atom, tokens> #total
-        #requires(within) { natLe(listSize(tokens), total) }
+        #requires (within: natLe(listSize(tokens), total))
         #decreases { listSize(tokens) }
     = when (tokens) {
         case List.nil => Answer.rejected<Tier.atom, tokens>(ParseFailure.expectedAtom(total))

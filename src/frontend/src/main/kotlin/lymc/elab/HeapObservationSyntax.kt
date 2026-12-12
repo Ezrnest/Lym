@@ -3,7 +3,6 @@ package lymc.elab
 import lymc.core.LymTerm
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AssignStmt
-import lymc.frontend.ast.CheckStmt
 import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ExprStmt
@@ -11,6 +10,8 @@ import lymc.frontend.ast.FieldAssignStmt
 import lymc.frontend.ast.GhostStmt
 import lymc.frontend.ast.Param
 import lymc.frontend.ast.Pattern
+import lymc.frontend.ast.ProofBlock
+import lymc.frontend.ast.ProofStmt
 import lymc.frontend.ast.ReturnStmt
 import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.TypeAst
@@ -89,7 +90,6 @@ internal fun Expr.visitHeapObservationSyntax(
             is DestructureValStmt -> { value(item.value); locals + item.bindings }
             is AssignStmt -> { value(item.value); locals }
             is FieldAssignStmt -> { value(item.target); value(item.value); locals }
-            is CheckStmt -> { value(item.proposition); item.proofName?.let { locals + it } ?: locals }
             is ExprStmt -> { value(item.expr); locals }
             is ReturnStmt -> { item.value?.let(::value); locals }
             is GhostStmt -> statement(item.statement, locals)
@@ -98,11 +98,13 @@ internal fun Expr.visitHeapObservationSyntax(
     }
     visit(HeapObservationSyntax.Expression(this), shadowed)
     when (this) {
+        is Expr.Check -> { scan(proposition); proof?.visitHeapObservationSyntax(shadowed, visit) }
         is Expr.ListLiteral -> elements.forEach(::scan)
         is Expr.PairLiteral -> { scan(first); scan(second) }
         is Expr.Index -> { scan(target); scan(index) }
         is Expr.Range -> { scan(start); scan(end) }
         is Expr.Unary -> scan(expr)
+        is Expr.TypeOperand -> type.visitHeapObservationSyntax(shadowed, visit)
         is Expr.Binary -> { scan(left); scan(right) }
         is Expr.Call -> { scan(callee); args.forEach(::scan); using.forEach { scan(it.proof) } }
         is Expr.TypeApply -> { scan(callee); args.forEach(::type) }
@@ -137,6 +139,26 @@ internal fun Expr.visitHeapObservationSyntax(
     }
 }
 
+private fun ProofBlock.visitHeapObservationSyntax(shadowed: Set<String>, visit: (HeapObservationSyntax, Set<String>) -> Unit) {
+    for (statement in statements) {
+        val branches = when (statement) {
+            is ProofStmt.Action -> {
+                statement.call.visitHeapObservationSyntax(shadowed, visit)
+                statement.caseBlock.orEmpty()
+            }
+            is ProofStmt.When -> {
+                statement.subject.visitHeapObservationSyntax(shadowed, visit)
+                statement.branches
+            }
+            is ProofStmt.Unsupported -> emptyList()
+        }
+        for (branch in branches) {
+            val locals = shadowed + branch.pattern.heapBindingNames() + branch.inductionHypotheses
+            branch.proof.visitHeapObservationSyntax(locals, visit)
+        }
+    }
+}
+
 internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (HeapObservationSyntax, Set<String>) -> Unit) {
     fun scan(annotation: TypeAst) = annotation.visitHeapObservationSyntax(shadowed, visit)
     visit(HeapObservationSyntax.TypeArgument(this), shadowed)
@@ -144,6 +166,7 @@ internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (H
         is TypeAst.App -> { scan(callee); args.forEach(::scan) }
         is TypeAst.Field -> scan(target)
         is TypeAst.Pi -> { scan(domain); codomain.visitHeapObservationSyntax(paramName?.let { shadowed + it } ?: shadowed, visit) }
+        is TypeAst.Operator -> { left?.let(::scan); scan(right) }
         is TypeAst.Equality -> { scan(left); scan(right) }
         is TypeAst.Lambda -> body.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
         is TypeAst.Callable -> result.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)

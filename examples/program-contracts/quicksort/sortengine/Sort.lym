@@ -19,7 +19,7 @@ mutual {
         ghost val initial = a.snapshot()
         when (hi) {
             case Zero => {
-                check(end) { hi == Nat.Zero } by proof { @assumption() }
+                val end = check { hi == Nat.Zero } by proof { @assumption() }
                 check { Rearranged(n,initial,initial,lo,hi) } by proof {
                     @rewrite(end)
                     @exact(originalOrder(initial,lo,Nat.Zero))
@@ -31,13 +31,13 @@ mutual {
                 unit
             }
             case Succ(last) => {
-                check(end) { hi == Nat.Succ(last) } by proof { @assumption() }
-                check(windowBound) { natLe(Nat.Succ(last),n.toNat) } by proof {
+                val end = check { hi == Nat.Succ(last) } by proof { @assumption() }
+                val windowBound = check { natLe(Nat.Succ(last),n.toNat) } by proof {
                     @exact(transport({ h: Nat -> natLe(h,n.toNat) },hi,Nat.Succ(last),end,bounded))
                 }
                 if (natLeBool(Nat.Succ(lo),last)) {
-                    check(selected) { natLeBool(Nat.Succ(lo),last) == true } by proof { @assumption() }
-                    check(nontrivial) { natLe(Nat.Succ(lo),last) } by proof {
+                    val selected = check { natLeBool(Nat.Succ(lo),last) == true } by proof { @assumption() }
+                    val nontrivial = check { natLe(Nat.Succ(lo),last) } by proof {
                         @exact(natLeBoolTrue(Nat.Succ(lo),last,selected))
                     }
                     ghost val nonempty = natLeOfSucc(lo)(last,nontrivial)
@@ -46,15 +46,15 @@ mutual {
                     ghost val divided = a.snapshot()
                     ghost val endpoint = lastOfInterval(n,lo,Nat.Succ(last),nonempty,windowBound)
                     ghost val partitionPivot = initial.getIndexed(Index<n>(Size(endpoint.offset),endpoint.bound))
-                    check(partitionRun) { Rearranged(n,initial,divided,lo,Nat.Succ(last)) } by proof { @assumption() }
-                    check(partitionOrder) { PartitionOrder(n,divided,lo,split.index,Nat.Succ(last),partitionPivot) } by proof { @assumption() }
+                    val partitionRun = check { Rearranged(n,initial,divided,lo,Nat.Succ(last)) } by proof { @assumption() }
+                    val partitionOrder = check { PartitionOrder(n,divided,lo,split.index,Nat.Succ(last),partitionPivot) } by proof { @assumption() }
                     ghost val pivotBefore = divided.getIndexed(split.index)
                     ghost val leftBefore = { wanted: Nat -> multiplicity(divided,lo,p,wanted) }
                     ghost val rightBefore = { wanted: Nat -> multiplicity(divided,Nat.Succ(p),Nat.Succ(last),wanted) }
-                    check(leftDecrease) { natLe(Nat.Succ(minus(p,lo)),minus(Nat.Succ(last),lo)) } by proof {
+                    val leftDecrease = check { natLe(Nat.Succ(minus(p,lo)),minus(Nat.Succ(last),lo)) } by proof {
                         @exact(leftShorter(lo,p,last,split.lower,split.upper))
                     }
-                    check(rightDecrease) { natLe(Nat.Succ(minus(Nat.Succ(last),Nat.Succ(p))),minus(Nat.Succ(last),lo)) } by proof {
+                    val rightDecrease = check { natLe(Nat.Succ(minus(Nat.Succ(last),Nat.Succ(p))),minus(Nat.Succ(last),lo)) } by proof {
                         @exact(rightShorter(lo,p,last,split.lower,split.upper))
                     }
                     check { natLe(p,hi) } by proof {
@@ -63,17 +63,17 @@ mutual {
                     }
                     quicksort(n,a,lo,p,split.lower,natLeOfSucc(p)(n.toNat,split.index.valid))
                     ghost val middle = a.snapshot()
-                    check(leftRun) { Rearranged(n,divided,middle,lo,p) } by proof { @assumption() }
-                    check(leftSorted) { SortedBetween(n,middle,lo,p) } by proof { @assumption() }
+                    val leftRun = check { Rearranged(n,divided,middle,lo,p) } by proof { @assumption() }
+                    val leftSorted = check { SortedBetween(n,middle,lo,p) } by proof { @assumption() }
                     check { natLe(lo,Nat.Succ(p)) } by proof { @exact(natLeStep(lo)(p,split.lower)) }
                     check { natLe(Nat.Succ(last),hi) } by proof {
                         @rewrite(end) @exact(natLeReflexive(Nat.Succ(last)))
                     }
                     quicksort(n,a,Nat.Succ(p),Nat.Succ(last),split.upper,windowBound)
                     ghost val after = a.snapshot()
-                    check(rightRun) { Rearranged(n,middle,after,Nat.Succ(p),Nat.Succ(last)) } by proof { @assumption() }
-                    check(rightSorted) { SortedBetween(n,after,Nat.Succ(p),Nat.Succ(last)) } by proof { @assumption() }
-                    check(preserved) { SplitPreserved(n,after,lo,split.index,Nat.Succ(last),pivotBefore,leftBefore,rightBefore) } by proof {
+                    val rightRun = check { Rearranged(n,middle,after,Nat.Succ(p),Nat.Succ(last)) } by proof { @assumption() }
+                    val rightSorted = check { SortedBetween(n,after,Nat.Succ(p),Nat.Succ(last)) } by proof { @assumption() }
+                    val preserved = check { SplitPreserved(n,after,lo,split.index,Nat.Succ(last),pivotBefore,leftBefore,rightBefore) } by proof {
                         @exact(splitPreservedAfterCalls(divided,middle,after,lo,split.index,Nat.Succ(last),partitionPivot,
                             partitionOrder,leftRun,rightRun))
                     }
@@ -87,7 +87,7 @@ mutual {
                             leftRun,leftSorted,rightRun,rightSorted))
                     }
                 } else {
-                    check(stopped) { natLeBool(Nat.Succ(lo),last) == false } by proof { @assumption() }
+                    val stopped = check { natLeBool(Nat.Succ(lo),last) == false } by proof { @assumption() }
                     check { Rearranged(n,initial,initial,lo,hi) } by proof {
                         @rewrite(end) @exact(originalOrder(initial,lo,Nat.Succ(last)))
                     }

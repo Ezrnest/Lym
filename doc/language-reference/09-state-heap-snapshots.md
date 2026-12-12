@@ -1,8 +1,14 @@
 # 9. 局部状态与快照
 
-源码变量语法处理函数局部绑定。普通对象的可观察状态由其字段和引用决定。逻辑堆用于规格和证明检查。
+局部变量保存值，普通对象的字段保存在堆中。局部绑定取得当时的值，后置条件可用 `old` 指定在函数入口观察的内容。
 
-后置条件在实际退出堆上解释，对 `old` 内表达式的观察使用调用入口堆。读写契约约束带类型的堆位置。 [后置条件](10-contracts.md#102-ensures) · [对象字段的读写范围](08-effects-purity-termination.md#87-对象字段的读写范围)
+| 写法 | 观察到的值 |
+| --- | --- |
+| `val n = c.value` | 声明处读到的值。以后给 `c.value` 赋值不会重新绑定 `n`。 |
+| `val alias = c` | 当时的引用。以后读取 `alias.value` 会看到对同一对象的更新。 |
+| `old(a.snapshot())` | 入口时的数组内容。若元素是引用，快照保存这些引用。 |
+
+若要比较调用前后的字段值，应把字段访问写在 `old` 内。字段在 `old` 内外的区别见[入口与退出时的状态](10-contracts.md#入口与退出时的状态)。抛出异常不会撤销已经发生的写入。 [异常出口](10-contracts.md#106-异常路径)
 
 ## 局部绑定与显式堆
 
@@ -33,7 +39,7 @@ public class Vault(private var value: Nat) {
 
 字段用其声明类与名称确定。私有构造字段仅供声明类的成员访问。稳定字段可出现在类型及命题中。可变字段的读取依赖当前堆，普通代码可用 `val observed = receiver.field` 保存本次读取的值，再在类型或证明中引用 `observed`。后续写入不改变命题中保存的观察值。
 
-别名、实参、数组元素和闭包捕获可引用同一对象。写入只更新实际接收者的目标字段，其他别名随即观察到更新。绑定方法保存本次求值得到的接收者，之后的调用在该对象上执行。`#reads`、`#modifies` 和 `#noescape` 分别约束读取、写入和对象发布。 [对象字段的读写范围](08-effects-purity-termination.md#87-对象字段的读写范围)
+别名、实参、数组元素和闭包捕获可引用同一对象。写入只更新实际接收者的目标字段，其他别名随即观察到更新。绑定方法保存本次求值得到的接收者，之后的调用在该对象上执行。`#reads` 和 `#modifies` 分别约束读取和写入。对象发布由独立的非逃逸契约约束。 [对象字段的读写范围](08-effects-purity-termination.md#87-对象字段的读写范围) · [非逃逸契约的限制](08-effects-purity-termination.md#89-非逃逸契约)
 
 只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/rings/Nodes.lym)
 
@@ -47,7 +53,20 @@ public class Vault(private var value: Nat) {
 
 虚槽须有具体工作体，并声明 `#nothrow`。虚槽采用普通位置形参，可声明 `#terminating`、受检前提和访问范围。覆写须保持受检形参与返回类型，并满足继承的终止保证及适用于公开槽的契约检查。抽象类及抽象槽、显式 `#receiverUniverse`、虚槽的 `#decreases` 和 `ghost` / `context` 形参不属于受检类的声明形式。
 
-调用先按静态接收者类型选择公开槽，再按实际对象选择工作体。基类方法中的虚调用同样使用实际对象的工作体。绑定方法保存接收者和该槽的调用要求。调用时按规则求值实参、建立实际入口的前提，并在同一个堆上执行。`super` 直调和名义对象的 `as?` 动态下转不受支持。 [泛型虚槽、覆写与绑定调用](../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)
+虚调用先按接收者的静态类型选择公开方法及其契约，再按实际对象选择执行的实现。在基类方法中写 `this.method(...)` 仍遵循这条规则。绑定方法保存当时的接收者，调用时才求值实参、建立本次调用的前提，并在同一个堆上执行。
+
+下面是[泛型容器示例](../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)中 `run` 的片段。`Marked` 继承 `Slot<Nat>` 并覆写了 `store`。
+
+```lym source=../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym
+    val active: Slot<Nat> = first
+    val alias: Slot<Nat> = first
+    val saved: fun(n: Nat): Stored<Nat,n> #nothrow = active.store
+    val observed = saved(next)
+```
+
+`active` 和 `alias` 都指向 `first`。`saved(next)` 执行 `Marked.store`，递增 `first.uses` 并写入 `first.current`。通过 `alias.current` 读到的也是 `next`。
+
+**当前限制。** `super.method(...)` 表示在同一接收者上直接选择词法父类的实现和契约。当前工具链能解析这种写法，尚不支持这种直接调用。名义对象的 `as?` 动态下转也不在支持范围内。 [虚方法的递归限制](08-effects-purity-termination.md#虚方法的递归限制)
 
 ### 引用协议与身份
 

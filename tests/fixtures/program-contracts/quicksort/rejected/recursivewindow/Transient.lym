@@ -16,7 +16,7 @@ mutual {
             alias.setIndexed(endpoint,saved)
         }
         case Succ(k) => {
-            check(current) { remaining == Nat.Succ(k) } by proof { @assumption() }
+            val current = check { remaining == Nat.Succ(k) } by proof { @assumption() }
             check { natLe(Nat.Succ(k),remaining) } by proof {
                 @rewrite(current) @exact(natLeReflexive(Nat.Succ(k)))
             }

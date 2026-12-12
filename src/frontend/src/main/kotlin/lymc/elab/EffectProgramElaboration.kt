@@ -40,7 +40,6 @@ import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AssignStmt
 import lymc.frontend.ast.BreakStmt
-import lymc.frontend.ast.CheckStmt
 import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.ContinueStmt
 import lymc.frontend.ast.DecreaseClause
@@ -266,6 +265,7 @@ private fun Expr.isEmptyStatement(): Boolean =
     this is Expr.UnitLiteral || this is Expr.Block && statements.isEmpty() && result == null
 
 private fun Expr.hasBranchCheck(): Boolean = when (this) {
+    is Expr.Check -> true
     is Expr.Block -> statements.any { it.hasBranchCheck() } || result?.hasBranchCheck() == true
     is Expr.If -> thenBranch.hasBranchCheck() || elseBranch.hasBranchCheck()
     is Expr.When -> cases.any { it.body.hasBranchCheck() }
@@ -275,7 +275,7 @@ private fun Expr.hasBranchCheck(): Boolean = when (this) {
 }
 
 private fun Stmt.hasBranchCheck(): Boolean = when (this) {
-    is CheckStmt -> true
+    is ValStmt -> value.hasBranchCheck()
     is ExprStmt -> expr.hasBranchCheck()
     is GhostStmt -> statement.hasBranchCheck()
     is ForStmt -> body.hasBranchCheck()
@@ -540,6 +540,7 @@ private data class EffectBodyEmission(
     val callbacks: PersistentMap<EffectCallInstance, EncodedCallbackFactory> = persistentHashMapOf(),
     val callbackAdaptations: PersistentList<EncodedCallbackAdaptation> = persistentListOf(),
     val literalWorkers: PersistentList<EffectLiteralWorkerCandidate> = persistentListOf(),
+    val nextLiteral: Int = 0,
     val peers: PersistentMap<LName, EncodedPeerCall> = persistentHashMapOf(),
     val loops: PersistentList<EncodedPartialLoop> = persistentListOf(),
     val escapes: PersistentMap<SirEffectTerminator.Invocation, InvocationEscape> = persistentHashMapOf(),
@@ -3172,7 +3173,7 @@ internal fun elaborateEffectBody(
             }
             val result = kernel.normalizeType(parameters.context,
                 shape.weaken(expression.params.size).resultFor(expression.params.indices.reversed().map(::bound)))
-            val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.literalWorkers.size)
+            val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.nextLiteral)
             val captureParameters = captures.map { (spelling, _) -> Param(spelling, TypeAst.Hole(expression.span), false, expression.span) }
             val function = FunDecl(worker.value, emptySet(), declaration.typeParams, captureParameters + expression.params,
                 TypeAst.Hole(expression.span), emptyList(), expression.body, expression.span, Visibility.PRIVATE, noThrow = true)
@@ -3181,7 +3182,7 @@ internal fun elaborateEffectBody(
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
-                pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject)
+                pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms)
             if (region.inferredError != null) {
                 throw LogicDiagnostic(expression.span, "effect literal needs an abstract nonthrowing worker")
             }
@@ -3191,7 +3192,12 @@ internal fun elaborateEffectBody(
                 .instantiate(callerTypesAt(typePrefix), candidate.sir.universeParameters.map(::universeParam))
             val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context, captures.size)
                 ?: throw LogicDiagnostic(expression.span, "effect literal's argument and reply types must be independent of its captured values")
-            bodyEmission = bodyEmission.copy(literalWorkers = bodyEmission.literalWorkers.add(candidate))
+            // Install dependencies before the worker that binds them. Its ordinal belongs to
+            // this lexical scope only, so inner literals cannot renumber their parent's siblings.
+            bodyEmission = bodyEmission.copy(
+                literalWorkers = bodyEmission.literalWorkers.addAll(definition.literalWorkers).add(candidate),
+                nextLiteral = bodyEmission.nextLiteral + 1,
+            )
             return checkedView(bindResolvedCallback(callback, binding, captures.map { SirValue.Local(it.second) }),
                 expected.weaken(1), expression.span, binding)
         }
@@ -3251,6 +3257,22 @@ internal fun elaborateEffectBody(
             if (expression is Expr.Call) {
                 arraySlotRequest(expression, binding = binding)?.let { return it }
                 val entered = scope.bindings.size
+                if (expression.callee is Expr.Call) {
+                    // Finish each application before evaluating the next group's arguments.
+                    // The computed value, rather than the original declaration, determines the next call.
+                    val function = evaluateOperand(expression.callee, null)
+                    val type = kernel.whnf(scope.context, kernel.infer(scope.context, function.term))
+                    val shape = EffectCallbackType.shape(type)
+                    if (shape != null && shape.errorType == LymTerm.Const(CorePrelude.NOTHING)) {
+                        val callback = EffectInvocation.Callback(EffectCallbackType.handle, function.operand,
+                            shape, scope.bindings.size, expression.args)
+                        return invoke(expression, listOf(callback), expected?.weaken(scope.bindings.size - entered), binding)
+                    }
+                    val value = terms.withinCall {
+                        terms.applyEvaluatedFunction(expression, function.pureArgument(), EffectCore.ambientBinders, callEvaluation)
+                    }
+                    return recordComputed(value, expected, entered, expression.span, binding)
+                }
                 checkEvaluatedReceiver(expression)?.let { (call, invocation) ->
                     return invoke(call, listOf(invocation), expected?.weaken(scope.bindings.size - entered), binding)
                 }
@@ -4653,6 +4675,51 @@ internal fun elaborateEffectBody(
             }
         }
 
+        fun establishCheck(statement: Expr.Check, name: String? = null, annotation: TypeAst? = null) {
+            val (planned, dependencies) = heapProof.planAssertion(statement, annotation, scope)
+            val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.typeAnnotation(it, planned.scope) })
+            if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
+                val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
+                val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.caseBlock == null
+                val byReflexivity = script?.name == "exact" && script.body == null && script.caseBlock == null &&
+                    (script.args.singleOrNull() as? Expr.Name)?.value == "refl"
+                val premises = ArrayList<LymTerm>()
+                val proof = if (statement.proof == null || byAssumption || byReflexivity) null else {
+                    var proofScope = planned.scope
+                    for ((name, dependency) in dependencies) {
+                        val domain = planned.domain(dependency)
+                        proofScope = proofScope.extend(name, domain.weaken(premises.size), isGhost = true).withFact(bound(0))
+                        premises.add(domain)
+                    }
+                    val evidence = terms.checkLocalProof(statement, proofScope, proposition.weaken(premises.size))
+                    proofScope.lambda(evidence, planned.scope.bindings.size)
+                }
+                val closed = planned.close(proposition, proof, premises)
+                val claim = if (name == null) closed.predicate else {
+                    val frozen = freezeAtPoint(planned.captureTypes(closed.predicate))
+                    val preserved = closed.predicate.copy(inputs = frozen.keys.toList())
+                    mutable = mutable.remove(name)
+                    scope = scope.withHeapFact(name, preserved, frozen)
+                    preserved
+                }
+                val evidence = when {
+                    closed.proof != null -> SirHeapAssertionProof.Explicit(closed.proof, closed.premises)
+                    byReflexivity -> SirHeapAssertionProof.Reflexivity
+                    else -> SirHeapAssertionProof.Search
+                }
+                noteProofDirective(SirEffectProofDirective.Assert(claim, evidence))
+                return
+            }
+            val localProposition = planned.close(proposition).predicate.proposition
+            val proof = terms.checkLocalProof(statement, scope, localProposition)
+            noteProofDirective(SirEffectProofDirective.StaticFact(localProposition, proof))
+            scope = scope.withFact(proof)
+            name?.let {
+                mutable = mutable.remove(it)
+                scope = scope.withAlias(it, proof)
+            }
+        }
+
         fun elaborateStatement(statement: Stmt, inFunctionFlow: Boolean) {
             when (statement) {
                 is VarStmt -> {
@@ -4681,57 +4748,14 @@ internal fun elaborateEffectBody(
                     val observation = if (carried) observeEvaluation(assigned) else null
                     update(variable, observation?.local(scope) ?: assigned)
                 }
-                is CheckStmt -> {
-                    val (planned, dependencies) = heapProof.planAssertion(statement, scope)
-                    val proposition = terms.proposition(statement.proposition, planned.scope)
-                    if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
-                        val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
-                        val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.caseBlock == null
-                        val byReflexivity = script?.name == "exact" && script.body == null && script.caseBlock == null &&
-                            (script.args.singleOrNull() as? Expr.Name)?.value == "refl"
-                        val premises = ArrayList<LymTerm>()
-                        val proof = if (statement.proof == null || byAssumption || byReflexivity) null else {
-                            var proofScope = planned.scope
-                            for ((name, dependency) in dependencies) {
-                                val domain = planned.domain(dependency)
-                                proofScope = proofScope.extend(name, domain.weaken(premises.size), isGhost = true).withFact(bound(0))
-                                premises.add(domain)
-                            }
-                            val evidence = terms.checkLocalProof(statement, proofScope, proposition.weaken(premises.size))
-                            proofScope.lambda(evidence, planned.scope.bindings.size)
-                        }
-                        val closed = planned.close(proposition, proof, premises)
-                        val name = statement.proofName
-                        val claim = if (name == null) closed.predicate else {
-                            val frozen = freezeAtPoint(planned.captureTypes(closed.predicate))
-                            val preserved = closed.predicate.copy(inputs = frozen.keys.toList())
-                            mutable = mutable.remove(name)
-                            scope = scope.withHeapFact(name, preserved, frozen)
-                            preserved
-                        }
-                        val evidence = when {
-                            closed.proof != null -> SirHeapAssertionProof.Explicit(closed.proof, closed.premises)
-                            byReflexivity -> SirHeapAssertionProof.Reflexivity
-                            else -> SirHeapAssertionProof.Search
-                        }
-                        noteProofDirective(SirEffectProofDirective.Assert(claim, evidence))
-                        return
-                    }
-                    val localProposition = planned.close(proposition).predicate.proposition
-                    val proof = terms.checkLocalProof(statement, scope, localProposition)
-                    noteProofDirective(SirEffectProofDirective.StaticFact(localProposition, proof))
-                    scope = scope.withFact(proof)
-                    statement.proofName?.let {
-                        mutable = mutable.remove(it)
-                        scope = scope.withAlias(it, proof)
-                    }
-                }
                 is WhileStmt -> whileLoop(statement, inFunctionFlow)
                 is ForStmt -> forLoop(statement, inFunctionFlow)
                 is BreakStmt, is ContinueStmt -> throw LogicDiagnostic(statement.span, "loop transfer cannot leave a value block")
                 is ValStmt -> {
                     checkShadow(statement.name, statement.span)
-                    if (statement.isGhost) {
+                    if (statement.value is Expr.Check) {
+                        establishCheck(statement.value, statement.name, statement.type)
+                    } else if (statement.isGhost) {
                         val planned = heapProof.planBinding(statement, scope)
                         val annotation = statement.type?.let { terms.typeAnnotation(it, planned.scope) }
                         val (value, type) = terms.checkedGhostInitializer(statement.value, planned.scope, annotation)
@@ -4745,8 +4769,15 @@ internal fun elaborateEffectBody(
                         }
                     } else {
                         val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
+                        val declaredGroups = statement.type.totalParameterGroups.ifEmpty { scope.aliasGroups(statement.value) }
                         val actual = localInitializer(statement.value, declared, statement.name)
                         rememberImmutableProjection(statement.name, actual)
+                        // An Evaluate reply can hide the checked head of a partial application.
+                        val slot = actual.operand.index
+                        val groups = declaredGroups.ifEmpty {
+                            actual.definition?.let { terms.remainingGroups(it.initializer, scope, slot) }.orEmpty()
+                        }
+                        scope = scope.withLocalGroups(statement.name, slot, groups)
                     }
                     mutable = mutable.remove(statement.name)
                 }
@@ -4769,6 +4800,7 @@ internal fun elaborateEffectBody(
                     val conditional = value.effectConditional()
                     when {
                         value is Expr.UnitLiteral -> Unit
+                        value is Expr.Check -> establishCheck(value)
                         conditional != null -> evaluated(value, if (value is Expr.If) unit else CorePrelude.boolType(),
                             inFunctionFlow = inFunctionFlow)
                         value is Expr.When -> evaluated(value, unit, inFunctionFlow = inFunctionFlow)
@@ -4817,7 +4849,10 @@ internal fun elaborateEffectBody(
             }
         }
 
-        evaluateBlock = { value, resultType, binding, inFunctionFlow ->
+        evaluateBlock = { expressionBlock, resultType, binding, inFunctionFlow ->
+            val value = expressionBlock.checkAsStatementIf {
+                resultType != null && kernel.whnf(scope.context, resultType) == unit
+            }
             val depth = scope.bindings.size
             val before = checkedExits
             val result = inValueScope {
@@ -4948,7 +4983,9 @@ internal fun elaborateEffectBody(
                 }
             }
         }
-        val block = expression as? Expr.Block ?: Expr.Block(emptyList(), expression, expression.span)
+        val block = (expression as? Expr.Block ?: Expr.Block(emptyList(), expression, expression.span)).checkAsStatementIf {
+            loop != null || expected != null && kernel.whnf(scope.context, expected) == unit
+        }
         val last = block.statements.lastOrNull()
         val tailReturn = (last as? ReturnStmt)?.takeIf { functionBody && block.result == null }
         val statements = if (tailReturn != null) block.statements.dropLast(1) else block.statements

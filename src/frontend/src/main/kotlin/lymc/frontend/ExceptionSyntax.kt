@@ -55,6 +55,7 @@ private fun TypeAst.usesSupport(): Boolean = when (this) {
         params.useSupport() || result.usesSupport()
     is TypeAst.App -> callee.usesSupport() || args.any { it.usesSupport() }
     is TypeAst.Field -> target.usesSupport()
+    is TypeAst.Operator -> left?.usesSupport() == true || right.usesSupport()
     is TypeAst.Equality -> left.usesSupport() || right.usesSupport()
     is TypeAst.Lambda -> params.useSupport() || body.usesSupport()
     is TypeAst.Name, is TypeAst.Sort, is TypeAst.Literal, is TypeAst.Hole, is TypeAst.Error -> false
@@ -87,8 +88,10 @@ private fun Expr.usesSupport(): Boolean = when (this) {
     is Expr.Pi -> param.type.usesSupport() || body.usesSupport()
     is Expr.If -> condition.usesSupport() || thenBranch.usesSupport() || elseBranch.usesSupport()
     is Expr.When -> subject.usesSupport() || motive?.result?.usesSupport() == true || cases.any { it.usesSupport() }
+    is Expr.Check -> proposition.usesSupport() || proof?.usesSupport() == true
     is Expr.Block -> statements.any { it.usesSupport() } || result?.usesSupport() == true
     is Expr.WithContext -> entries.any { it.value.usesSupport() } || body.usesSupport()
+    is Expr.TypeOperand -> type.usesSupport()
     is Expr.IntLiteral, is Expr.BoolLiteral, is Expr.UnitLiteral,
     is Expr.Hole, is Expr.Sort, is Expr.Unsupported -> false
 }
@@ -106,7 +109,6 @@ private fun Stmt.usesSupport(): Boolean = when (this) {
     is WhileStmt -> condition.usesSupport() || contracts.any { it.usesSupport() } ||
         decreases?.expr?.usesSupport() == true || body.usesSupport()
     is ForStmt -> traversal.usesSupport() || contracts.any { it.usesSupport() } || body.usesSupport()
-    is CheckStmt -> proposition.usesSupport() || proof?.usesSupport() == true
     is GhostStmt -> statement.usesSupport()
     is ExprStmt -> expr.usesSupport()
     is BreakStmt, is ContinueStmt -> false

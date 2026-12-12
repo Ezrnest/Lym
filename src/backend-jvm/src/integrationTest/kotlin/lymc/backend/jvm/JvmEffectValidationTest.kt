@@ -450,7 +450,7 @@ class JvmEffectValidationTest {
                 Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>(Nat.Succ(n), eqRefl(Nat.Succ(n)))
 
             private fun step(n: Nat): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>
-                #nothrow #requires static (same) { n == n } = pack(n)
+                #nothrow #requires static (same: n == n) = pack(n)
 
             private fun observe(n: Nat): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}> #nothrow =
                 step(n) using (same = eqRefl(n))
@@ -1096,14 +1096,14 @@ class JvmEffectValidationTest {
             import lym.math.nat.plus
 
             private fun fromList(xs: List<Nat>, i: Size): Nat #transparent #total
-                #requires static (valid) { listInBounds(xs, i.toNat) } =
+                #requires static (valid: listInBounds(xs, i.toNat)) =
                 xs[i] using (valid = valid)
 
             private theorem sameRead(xs: List<Nat>, i: Size, valid: listInBounds(xs, i.toNat)):
                 xs[i] == (fromList(xs, i) using (valid = valid)) by proof { @exact(refl) }
 
             private class Probe(var order: Nat) {
-                public fun get(i: Size): Nat #nothrow #requires static (valid) { True } = i.toNat
+                public fun get(i: Size): Nat #nothrow #requires static (valid: True) = i.toNat
             }
             private fun receiver(probe: Probe): Probe #nothrow {
                 probe.order = Nat.Succ(probe.order)

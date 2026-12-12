@@ -18,18 +18,18 @@ public fun natDivisorNonzeroDecision(divisor: Nat): Decidable<natDivisorNonzero(
     decidableNot(divisor == 0, natDecidableEq(divisor, 0))
 
 public fun divRem(dividend: Nat, divisor: Nat): DivRem<Nat> #total #transparent
-    #requires (nonzero) { natDivisorNonzero(divisor) }
+    #requires (nonzero: natDivisorNonzero(divisor))
         else throw ArithmeticException("division by zero") {
     val parts = natDivRemValues(dividend, divisor) using (nonzero)
     return DivRem(parts.first, parts.second)
 }
 
 public operator("/", infixl) fun natDivide(dividend: Nat, divisor: Nat): Nat #total #transparent
-    #requires (nonzero) { natDivisorNonzero(divisor) }
+    #requires (nonzero: natDivisorNonzero(divisor))
         else throw ArithmeticException("division by zero")
 = divRem(dividend, divisor).quotient
 
 public operator("%", infixl) fun natRemainder(dividend: Nat, divisor: Nat): Nat #total #transparent
-    #requires (nonzero) { natDivisorNonzero(divisor) }
+    #requires (nonzero: natDivisorNonzero(divisor))
         else throw ArithmeticException("division by zero")
 = divRem(dividend, divisor).remainder
