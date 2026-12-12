@@ -129,4 +129,45 @@ class BooleanReflectionTest {
             }
         }
     }
+
+    @Test fun directAndSavedNegationUseTheDecisionForTheOriginalProposition() {
+        val source = root.resolve("comparison").createDirectories().resolve("Negation.lym")
+        val definitions = """
+            package comparison
+            import lym.core.*
+            import lym.logic.*
+            import lym.math.nat.compare.*
+
+            fun same<A>(x: A, y: A): Bool #total #requires static (equal: x == y) = true
+            fun apart<A>(x: A, y: A): Bool #total #requires static (unequal: Not<x == y>) = false
+            fun notApart<A>(x: A, y: A): Bool #total #requires static (nn: Not<Not<x == y>>) = true
+            public fun direct(x: Nat, y: Nat): Bool #total =
+                if (x != y) apart(x, y) else {
+                    val recovered = same(x, y)
+                    return notApart(x, y)
+                }
+            public fun saved(x: Nat, y: Nat): Bool #total {
+                val different = x != y
+                return if (different) apart(x, y) else same(x, y)
+            }
+            public fun inverted(x: Nat, y: Nat): Bool #total =
+                if (!(x == y)) apart(x, y) else same(x, y)
+            public fun savedInverse(x: Nat, y: Nat): Bool #total {
+                val equal = x == y
+                val different = !equal
+                return if (different) apart(x, y) else same(x, y)
+            }
+            public fun lexical<A>(x: A, y: A, context choice: Decidable<x == y>): Bool #total =
+                if (x != y) apart(x, y) else same(x, y)
+            public fun negativeOnly<A>(x: A, y: A, context choice: Decidable<Not<x == y>>): Bool #total =
+                if (x != y) apart(x, y) else notApart(x, y)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            source.writeText(definitions)
+            session.check(listOf(source), listOf(root))
+            source.writeText(definitions.replace("else notApart(x, y)", "else same(x, y)"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "missing static evidence for precondition 'equal'")
+        }
+    }
 }

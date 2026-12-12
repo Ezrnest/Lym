@@ -165,6 +165,8 @@ if (cond) {
 
 `if` 和 `while` 的 `a != b` 条件表示 `Not<a == b>`。可用否定命题自身的词法判定，也可由条件所在作用域可见的等式判定和实际操作数构造。条件成立时取得不等证据，条件不成立时取得该命题的否定。
 
+在全函数里，若 `a != b` 由 `a == b` 的判定取反得到，假分支还可以复用原判定，从 `Not<Not<a == b>>` 得到 `a == b`。因此在自然数上直接判断 `if (a != b)`、写成 `if (!(a == b))` 或先保存布尔比较再分支，都能在假分支使用相等证据。若只有 `Decidable<Not<P>>`，则不能据此从双重否定恢复 `P`。 [判定与取反测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/BooleanReflectionTest.kt)
+
 在可执行程序中，若没有可用的命题判定，还可以用带反射证明的值相等运算符计算不等。保存 `val different = a != b` 后，`if (different)` 的真分支取得 `Not<a == b>`，假分支可由同一份相等判定恢复 `a == b`。 [字符与字符串分支测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/TextComparisonReflectionTest.kt)
 
 ### 保存判定结果

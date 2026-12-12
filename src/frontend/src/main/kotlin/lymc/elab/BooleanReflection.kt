@@ -21,17 +21,30 @@ internal val reflectNegation = preludeName("lym.logic.bool.reflectNegation")
 internal val decisionOfBool = preludeName("lym.logic.decidable.decisionOfBool")
 internal val decidableOfNotNot = preludeName("lym.logic.decidable.decidableOfNotNot")
 
-internal fun reflectionRelation(type: LymTerm): LymTerm? {
+private fun reflection(type: LymTerm): LogicalEquivalence? {
+    // Certificates bind the result by let. Expose that binding without unfolding the relation.
     var exposed = type
     while (exposed is LymTerm.Let) exposed = exposed.body.instantiateArguments(listOf(exposed.value))
-    return LogicalEquivalence.read(exposed)?.right
+    return LogicalEquivalence.read(exposed)
+}
+
+internal fun reflectionRelation(type: LymTerm): LymTerm? = reflection(type)?.right
+
+private fun LogicScope.reflectedProposition(kernel: CoreTypeQueries, flag: LymTerm, proof: LymTerm): LymTerm? {
+    val same = reflection(kernel.infer(context, proof)) ?: return null
+    val accepted = Equality.read(same.left) ?: return null
+    if (accepted.carrier != CorePrelude.boolType() || accepted.right != LymTerm.Const(trueConstructor)) return null
+    if (!kernel.isDefEq(context, accepted.carrier, flag, accepted.left)) return null
+    return same.right
 }
 
 /** Preserve the certificate when storing the result of a negated comparison. */
 internal fun PureValue.negatedComparison(scope: LogicScope, kernel: CoreTypeQueries): PureValue? {
-    val proof = postconditionProof ?: return null
     if (kernel.environment.lookup(reflectNegation) == null || kernel.environment.lookup(boolNot) == null) return null
-    val proposition = reflectionRelation(kernel.infer(scope.context, proof)) ?: return null
+    val candidates = if (postconditionProof != null) sequenceOf(postconditionProof) else scope.localFacts()
+    val (proof, proposition) = candidates.firstNotNullOfOrNull { candidate ->
+        scope.reflectedProposition(kernel, term, candidate)?.let { candidate to it }
+    } ?: return null
     val reflected = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(reflectNegation), term), proposition), proof)
     kernel.infer(scope.context, reflected)
     return PureValue(SirValue.Call(boolNot, emptyList(), emptyList(), listOf(sir)),
@@ -53,20 +66,14 @@ internal fun LogicScope.withBooleanConsequences(kernel: CoreTypeQueries, equatio
     if (declaration.kind != LDeclarationKind.CHECKED_DEFINITION && declaration.kind != LDeclarationKind.CHECKED_THEOREM) return this
     var scope = this
     for (proof in localFacts()) {
-        var type = kernel.infer(context, proof)
-        // Certificates bind the result by let. Expose that binding without unfolding the relation.
-        while (type is LymTerm.Let) type = type.body.instantiateArguments(listOf(type.value))
-        val same = LogicalEquivalence.read(type) ?: continue
-        val accepted = Equality.read(same.left) ?: continue
-        if (accepted.carrier != CorePrelude.boolType() || accepted.right != LymTerm.Const(trueConstructor)) continue
-        if (!kernel.isDefEq(context, accepted.carrier, path.left, accepted.left)) continue
-
-        val test = CorePrelude.eqType(accepted.carrier, bound(0), accepted.right)
-        val iff = LymTerm.App(LymTerm.App(LymTerm.Const(LName("lym.logic.Iff")), test), same.right.weaken(1))
-        val transport = path.transport(equation, LymTerm.Lam(null, accepted.carrier, iff))
-        val evidence = LymTerm.App(LymTerm.App(LymTerm.Const(helper), same.right), LymTerm.App(transport, proof))
-        val conclusion = if (helper == boolTrueProof) same.right
-            else LymTerm.Pi(same.right, CorePrelude.falseType())
+        val proposition = reflectedProposition(kernel, path.left, proof) ?: continue
+        val bool = CorePrelude.boolType()
+        val test = CorePrelude.eqType(bool, bound(0), LymTerm.Const(trueConstructor))
+        val iff = LymTerm.App(LymTerm.App(LymTerm.Const(LName("lym.logic.Iff")), test), proposition.weaken(1))
+        val transport = path.transport(equation, LymTerm.Lam(null, bool, iff))
+        val evidence = LymTerm.App(LymTerm.App(LymTerm.Const(helper), proposition), LymTerm.App(transport, proof))
+        val conclusion = if (helper == boolTrueProof) proposition
+            else LymTerm.Pi(proposition, CorePrelude.falseType())
         kernel.checkTerm(context, evidence, conclusion)
         scope = scope.withFact(evidence)
         // The false branch of != proves double negation. Eliminate it only with
@@ -74,13 +81,27 @@ internal fun LogicScope.withBooleanConsequences(kernel: CoreTypeQueries, equatio
         if (helper == boolFalseRefutation) {
             val (head, inputs) = familyApplication(proof)
             if (head?.name == reflectNegation && inputs.size == 3) {
-                val (flag, proposition, certificate) = inputs
-                val decision = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(decisionOfBool), proposition), flag), certificate)
-                val positive = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(decidableOfNotNot), proposition), decision), evidence)
-                kernel.checkTerm(context, positive, proposition)
-                scope = scope.withFact(positive)
+                val (flag, original, certificate) = inputs
+                val decision = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(decisionOfBool), original), flag), certificate)
+                scope = scope.withDoubleNegationEliminated(kernel, original, decision, evidence)
             }
         }
     }
     return scope
+}
+
+/** A separately supplied Decidable<Not<P>> need not carry a decision for P. */
+internal fun LogicScope.withRefutedDecision(kernel: CoreTypeQueries, subject: LymTerm, evidence: LymTerm): LogicScope {
+    val (head, arguments) = familyApplication(subject)
+    if (head?.name != decisionNegation || arguments.size != 2) return this
+    return withDoubleNegationEliminated(kernel, arguments[0], arguments[1], evidence)
+}
+
+private fun LogicScope.withDoubleNegationEliminated(
+    kernel: CoreTypeQueries, proposition: LymTerm, decision: LymTerm, evidence: LymTerm,
+): LogicScope {
+    if (kernel.environment.lookup(decidableOfNotNot) == null) return this
+    val positive = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(decidableOfNotNot), proposition), decision), evidence)
+    kernel.checkTerm(context, positive, proposition)
+    return withFact(positive)
 }

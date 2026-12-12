@@ -241,7 +241,7 @@ private val fixedWidthWrappingFunctions =
     FixedWidthInteger.entries.associateWith { preludeName("lym.core.${it.sourceName.lowercase()}FromIntWrapping") }
 internal val decisionFamily = LName("lym.logic.Decidable")
 private val negationFamily = LName("lym.logic.Not")
-private val decisionNegation = preludeName("lym.logic.decidable.decidableNot")
+internal val decisionNegation = preludeName("lym.logic.decidable.decidableNot")
 internal val iteratorFamily = LName("lym.program.iteration.Iterator")
 internal val pullResultFamily = LName("lym.program.iteration.PullResult")
 
@@ -2452,7 +2452,7 @@ internal class LogicTerms(
             }
             is Expr.IntLiteral -> integer(ast.value, ast.span, scope, expected)
             is Expr.Unary -> ast.shortCircuitConditional()?.let {
-                programConditional(it, scope, CorePrelude.boolType(), genericCount, tailPosition)
+                programConditional(it, scope, CorePrelude.boolType(), genericCount, tailPosition, negation = true)
             } ?: integerLiteral(ast)?.let { integer(it, ast.span, scope, expected) }
                 ?: programOperator(ast.op, listOf(ast.expr), ast.span, scope, expected, genericCount, callEvaluation)
             is Expr.Binary -> ast.shortCircuitConditional()?.let conditionalValue@{ conditional ->
@@ -2508,8 +2508,10 @@ internal class LogicTerms(
 
     private fun programConditional(
         ast: Expr.If, scope: LogicScope, expected: LymTerm?, genericCount: Int, tailPosition: Boolean,
+        negation: Boolean = false,
     ): PureValue {
         val guard = pureCondition(ast.condition, scope, genericCount)
+        if (negation && !guard.isDecision) guard.subject.negatedComparison(scope, kernel)?.let { return it }
         return selectPureCondition(guard, ast.condition.span, ast.span, expected, genericCount) { positive, local, result ->
             programValue(if (positive) ast.thenBranch else ast.elseBranch, local, result, genericCount, tailPosition)
         }
