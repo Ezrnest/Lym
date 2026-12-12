@@ -85,7 +85,14 @@ fun scores(): Pair<Nat, Nat> #total {
 
 前组形参在后组的形参类型、结果类型和函数体中可见。各组形参名须互异。声明末尾的结果类型和契约属于最后一次应用，`result` 指该次应用的结果。 [分组调用](07-expressions-statements.md#分组调用) · [函数类型](06-types-and-propositions.md#64-函数类型)
 
-普通分组全函数可声明多条 [`#requires static`](10-contracts.md#分组全函数的静态前提) 和一条正常后置条件。调用到最后一组时，才需要建立前提。例如，下列 `keep` 没有前提，保证对后两项实参的每种取值都成立。证明中可以直接使用这三项实参。
+普通分组全函数可声明多条前提和一条正常后置条件。前提在最后一组调用处检查，可引用各组的形参。
+
+| 声明位置 | 支持的前提 |
+| --- | --- |
+| `.lymx` 中的分组全函数 | [`#requires static`](10-contracts.md#分组全函数的静态前提) |
+| `.lym` 中的分组 `#total` 函数 | 可混用 `#requires static` 和[允许运行判定的 `#requires`](10-contracts.md#分组全函数的运行判定) |
+
+下列 `keep` 没有前提，保证对后两项实参的每种取值都成立。证明中可以直接使用这三项实参。
 
 ```lym
 fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
@@ -94,7 +101,9 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
 
 **当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。程序函数即使省略 `#nothrow`，返回的回调仍须通过无异常检查。对于三组及以上的程序函数，检查器需要沿实际函数体核验每次返回的闭包。仅持有发布接口或调用方还须证明自身 `#nothrow` 时，目前仅支持一层已返回的回调。
 
-分组声明目前不接受省略 `static` 的 `#requires`、下降量、读写范围、非逃逸子句或显式无异常证明。分组程序函数和分组 `ghost fun` 暂不接受前提和后置条件。分组程序函数还不能声明 `#throws` 或单独声明 `#pure`、`#terminating`。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
+带普通 `#requires` 的分组全函数要求各组都使用普通值形参，首组也不能有 `ghost` 或 `context` 形参。调用时暂不支持需要观察入口堆字段的前提。
+
+分组程序函数和分组 `ghost fun` 暂不接受前提和后置条件。分组程序函数还不能声明 `#throws` 或单独声明 `#pure`、`#terminating`。所有分组声明均不接受下降量、读写范围、非逃逸子句或显式无异常证明。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
 
 ### 重载与函数值
 

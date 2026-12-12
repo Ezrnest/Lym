@@ -799,6 +799,7 @@ internal data class LogicScope(
     private val aliases: PersistentMap<String, ScopedValue> = persistentMapOf(),
     private val programLocals: PersistentMap<Int, ProgramLocalDefinition> = persistentHashMapOf(),
     val groupedParameters: PersistentMap<Int, ApplicationGroups> = persistentHashMapOf(),
+    val dynamicGroupCalls: PersistentMap<Int, DynamicGroupCall> = persistentHashMapOf(),
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),

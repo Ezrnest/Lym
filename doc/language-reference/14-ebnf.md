@@ -106,7 +106,7 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 
 泛型参数写在函数名之后。扩展函数的接收者 `this: T` 只能位于第一组值参数的首位，不能带 `ghost` 或 `context`。类方法的接收者由类提供。 [泛型与接收者](05-declarations.md#泛型与接收者)
 
-每组值参数对应一次应用。返回类型和尾部契约写在最后一组之后。适用范围见[参数分组](05-declarations.md#参数分组)和[工具链限制](capabilities.md#函数状态与契约)。
+每组值参数对应一次应用。返回类型和尾部契约写在最后一组之后。普通分组全函数在 `.lym` 中可同时声明 `#requires` 和 `#requires static`，在 `.lymx` 中只接受 `#requires static`。 [参数分组](05-declarations.md#参数分组) · [工具链限制](capabilities.md#函数状态与契约)
 
 每个函数至多一条 `#decreases`。带关系的形式用于普通无抛出顶层函数的直接自调用。`mutual` 组内的函数须采用同一阶段并显式声明结果类型。承诺终止的组要求各成员都声明自然数度量。 [递归与终止](08-effects-purity-termination.md#81-结构递归) · [函数契约](10-contracts.md)
 

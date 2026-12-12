@@ -32,7 +32,7 @@ internal fun FunDecl.withParameterGroups(groups: List<ParameterGroup>, diagnosti
         diagnostics.error("parameter groups require an ordinary function declaration", span)
     }
     val unsupported = contracts.firstOrNull { clause ->
-        !isTotal || isGhost || clause !is Ensures && !(clause is Requires && clause.isStatic)
+        !isTotal || isGhost || clause !is Ensures && !(clause is Requires && (clause.isStatic || clause.span.permitsLanguageExceptions))
     }
     if (unsupported != null || hasDecreaseClause || reads != null || modifies != null ||
         noEscape.isNotEmpty() || noThrowProof != null) {

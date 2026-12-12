@@ -67,6 +67,44 @@ fun checked(x: Nat, y: Nat): Nat #total
 
 `using` 只能跟在最后一组之后。若缺少证据，直接调用和通过局部 `val` 调用都会报错。将 `select(x)` 标成无前提的 `Nat -> Nat` 也会被拒绝。通过已发布接口导入函数或用 `as` 改名时，最后一组仍需满足同一前提。
 
+### 分组全函数的运行判定
+
+在 `.lym` 中，分组 `#total` 函数可以混用普通 `#requires` 和 `#requires static`。两种前提都在最后一组调用处按全部实参检查。是否可以执行判定，取决于调用所在的位置。
+
+| 调用位置 | 最后一组需要的证据 |
+| --- | --- |
+| 纯计算、类型、证明或 `.lymx` 文件 | 编译期建立全部前提 |
+| `.lym` 中允许处理或传播异常的程序调用 | 静态前提仍须在编译期建立。普通前提先复用已有证据，缺少证据时按声明顺序运行判定 |
+
+```lym
+import lym.logic.bool.boolDecidableEq
+
+public fun pick(a: Bool)(b: Bool)(c: Bool, d: Bool): Bool #total
+    #requires static { b == b }
+    #requires (same: a == c)
+    #requires (other: b == d)
+    #ensures { result == c } by proof { @exact(same) }
+= a
+
+fun staged(x: Bool, y: Bool): Bool {
+    val partial = pick(x)
+    val select = partial(y)
+    return select(y, x)
+}
+
+fun proved(x: Bool, y: Bool): Bool #nothrow
+    #requires static (p: x == y)
+= pick(x)(x)(y, y) using (same = p, other = p)
+
+fun pure(x: Bool): Bool #total = pick(x)(x)(x, x)
+```
+
+`staged` 的前两次应用分别保存 `x` 和 `y`。`select(y, x)` 先用自反性解决静态前提，再依次判定 `x == y` 和 `y == x`。第一项判定失败就抛出 `RuntimeException`，不会进入 `pick` 的函数体。再次调用 `select` 时，前两组实参不会重新求值，末组前提按本次实参重新检查。
+
+`proved` 在最后一组用 `using` 提供两条前提的证据。`pure` 中的三条前提都由自反性建立。两处调用均无需运行判定。
+
+直接写 `pick(x)(y)(y, x)`、通过局部 `val` 逐组调用，或从已发布接口导入 `pick` 并改名，都保留相同的分组与检查顺序。带动态前提的分组声明要求各组使用普通值参数，调用时暂不支持观察入口堆字段。其他限制见[参数分组](05-declarations.md#参数分组)。
+
 ### 传入和取得证据
 
 ```lym

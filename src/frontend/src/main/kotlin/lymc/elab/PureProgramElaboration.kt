@@ -59,6 +59,12 @@ internal fun elaboratePureProgram(
     ) {
         throw LogicDiagnostic(declaration.span, "this program fragment requires a total function without additional annotations")
     }
+    declaration.dynamicGroupWorker()?.let { worker ->
+        val all = terms.bind(parameters, emptyList(), worker.params.drop(declaration.params.size))
+        val returned = terms.typeTerm(worker.returnType, all)
+        return elaboratePureProgram(worker, name, terms, all, returned, kernel, decision, nominalAllocation,
+            exceptionClass, nominalField)
+    }
     val postconditions = declaration.contracts.filterIsInstance<Ensures>()
     if (postconditions.size > 1 || declaration.contracts.any { it !is Requires && it !is Ensures }) {
         throw LogicDiagnostic(declaration.span, "this program fragment supports preconditions and one success postcondition")

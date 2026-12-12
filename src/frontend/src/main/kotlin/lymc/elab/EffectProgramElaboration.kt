@@ -1537,7 +1537,11 @@ internal fun elaborateEffectBody(
             steps += EffectStep(end, result, types, emit = {
                 EffectStepCore.Action(coreCall(EffectCore.done, types + result + value.term))
             })
+            val prefix = value.dynamicGroup ?: (value.sir as? SirValue.Local)?.let { scope.dynamicGroupCalls[it.index] }
             scope = scope.extend(binding, result)
+            if (prefix != null) {
+                scope = scope.copy(dynamicGroupCalls = scope.dynamicGroupCalls.put(scope.bindings.lastIndex, prefix))
+            }
             return reply().copy(definition = ProgramLocalDefinition(result, value.term))
         }
 

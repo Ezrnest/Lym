@@ -49,7 +49,10 @@ import lymc.sir.erasedIndexRecursion
 import lymc.sir.nominalTypeHead
 import lymc.sir.runtimeRequirementLiteral
 
-internal data class PureValue(val sir: SirValue, val term: LymTerm, val postconditionProof: LymTerm? = null) {
+internal data class PureValue(
+    val sir: SirValue, val term: LymTerm, val postconditionProof: LymTerm? = null,
+    val dynamicGroup: DynamicGroupCall? = null,
+) {
     fun weakenCore(added: Int): PureValue =
         if (added == 0) this else copy(term = term.weaken(added), postconditionProof = postconditionProof?.weaken(added))
 
@@ -57,7 +60,7 @@ internal data class PureValue(val sir: SirValue, val term: LymTerm, val postcond
         if (added == 0) this else weakenCore(added).copy(sir = weakenStaticOperand(sir, added))
 }
 
-private fun weakenStaticOperand(input: SirValue, added: Int): SirValue {
+internal fun weakenStaticOperand(input: SirValue, added: Int): SirValue {
     if (added == 0) return input
     return when (input) {
         is SirValue.TypeValue -> input.copy(term = input.term.weaken(added))
@@ -1624,8 +1627,10 @@ internal class LogicTerms(
                 ?: throw LogicDiagnostic(where, "'$global' has no checked success postcondition")
             checkNotNull(kernel.environment.lookup(certificate))
         } else source
+        val guarded = global in parameterGroups && callable?.requirements?.any { it.runtime != null } == true
+        if (guarded && valueCall) checkGroup(name, parameterGroups.getValue(global), operands.size, where)
         val signature = callable?.takeIf {
-            postcondition || it.requirements.isNotEmpty() || (valueCall && it.contextParameters.isNotEmpty())
+            !guarded && (postcondition || it.requirements.isNotEmpty() || (valueCall && it.contextParameters.isNotEmpty()))
         }
         val count = signature?.genericParameterCount ?: implicitParameters[global] ?: implicitParameters[resolved] ?: 0
         fun solve(prefix: List<LogicArgument>, remaining: List<LogicArgument> = emptyList()): LymTerm {
@@ -3025,6 +3030,21 @@ internal class LogicTerms(
                 orderedArgument(evaluation, argument, type)
             }
         }
+        val prefix = (callable.sir as? SirValue.Local)?.let { functionScope.dynamicGroupCalls[it.index] }
+        if (prefix != null) {
+            val name = prefix.declaration.name.sourceDeclarationSpelling()
+            checkGroup(name, prefix.groups, operands.size, ast.span, prefix.next)
+            val final = prefix.next == prefix.groups.sizes.lastIndex
+            if (!final) rejectUsing(ast.using)
+            val stage = applyProgram(callable.term, operands, functionScope, evaluation.scope) { arguments ->
+                SirValue.Apply(callable.sir, arguments)
+            }
+            val advanced = prefix.advance(stage, evaluation.scope())
+            if (!final) return stage.copy(dynamicGroup = advanced)
+            val proofs = requirementProofPositions(prefix.signature.requirements, ast.using)
+            return programCallWithGuards(prefix.declaration, advanced.checked, prefix.signature, advanced.inputs,
+                proofs, evaluation.scope, evaluation, ast.span)
+        }
         return applyProgram(callable, operands, functionScope, evaluation.scope, functionScope.aliasGroups(ast.callee), ast.using)
     }
 
@@ -3355,7 +3375,18 @@ internal class LogicTerms(
             }
         }
         val explicit = applied?.args.orEmpty()
-        val directCount = arity - staticCount
+        val guarded = parameterGroups[target]?.takeIf {
+            signature?.phase == CallPhase.PROGRAM && signature.requirements.any { it.runtime != null }
+        }
+        if (guarded != null) {
+            rejectUsing(using)
+            val worker = checkNotNull(signature)
+            if (guarded.sizes.sum() != worker.authoredParameterCount - staticCount ||
+                worker.observedFields.isNotEmpty() || worker.contextParameters.isNotEmpty() || worker.ghostParameters.isNotEmpty()) {
+                throw LogicDiagnostic(span, "a grouped runtime precondition requires ordinary arguments without heap observations")
+            }
+        }
+        val directCount = guarded?.sizes?.first() ?: (arity - staticCount)
         val partial = allowPartial && labels.isEmpty() && signature?.phase == CallPhase.PROGRAM &&
             signature.requirements.isEmpty() && signature.contextParameters.isEmpty() && signature.ghostParameters.isEmpty() &&
             arguments.size in 1 until directCount
@@ -3395,7 +3426,7 @@ internal class LogicTerms(
             else LogicArgument(type.span) { expectedType -> typeTerm(type, currentScope(), expectedType) }
         }
         val generics = writtenGenerics + List(staticCount - writtenGenerics.size) { LogicArgument(span, null) }
-        val declaredRequirements = signature?.requirements.orEmpty()
+        val declaredRequirements = if (guarded == null) signature?.requirements.orEmpty() else emptyList()
         val observedFields = signature?.observedFields.orEmpty()
         val deferContracts = trial != null && (declaredRequirements.isNotEmpty() || using.isNotEmpty())
         val runtimeProofs = if (!deferContracts && orderedCall?.evaluation?.guard != null && span.permitsLanguageExceptions &&
@@ -3502,6 +3533,20 @@ internal class LogicTerms(
         val inputs = values.take(directCount).mapIndexed { i, operand ->
             val added = valueDepths?.let { finalScope.bindings.size - it[i] } ?: 0
             weakenStaticOperand(checkNotNull(operand), added)
+        }
+        if (guarded != null) {
+            val worker = checkNotNull(signature)
+            val count = worker.explicitParameterCount + worker.requirements.size
+            if (orderedCall != null) {
+                val prefix = DynamicGroupCall(declaration, worker, guarded, 1, checked, inputs, finalScope.bindings.size)
+                return programFunctionValue(declaration, checked, count - checked.arguments.size, finalScope, span,
+                    captured = inputs).copy(dynamicGroup = prefix)
+            }
+            val reference = programFunctionValue(declaration, checked.copy(arguments = checked.arguments.take(staticCount)),
+                count - staticCount, finalScope, span)
+            if (inputs.isEmpty()) return reference
+            return PureValue(SirValue.Apply(reference.sir, inputs),
+                checked.arguments.drop(staticCount).fold(reference.term, LymTerm::App))
         }
         if (partial) {
             if (expected != null && !kernel.isTypeDefEq(scope.context, checked.resultType(declaration), expected)) {
@@ -3663,7 +3708,7 @@ internal class LogicTerms(
 
     private fun programFunctionValue(
         declaration: LDeclaration, resolved: ResolvedApplication, valueCount: Int, scope: LogicScope, span: SourceSpan,
-        field: RecordFieldBinding? = null,
+        field: RecordFieldBinding? = null, captured: List<SirValue> = emptyList(),
     ): PureValue {
         val head = resolved.term()
         var local = scope
@@ -3675,8 +3720,9 @@ internal class LogicTerms(
             type = binder.codomain
         }
         val positions = scope.bindings.size until local.bindings.size
-        val arguments = resolved.arguments.map { it.weaken(valueCount) }
-        val operands = positions.map { caseOperand(local, it, span, scope.bindings.size) }
+        val arguments = resolved.arguments.dropLast(captured.size).map { it.weaken(valueCount) }
+        val operands = captured.map { weakenStaticOperand(it, valueCount) } +
+            positions.map { caseOperand(local, it, span, scope.bindings.size) }
         val body = if (field == null) SirValue.Call(resolved.callee.name, resolved.callee.levels, arguments, operands)
         else SirValue.Projection(field, resolved.callee.levels, arguments, operands.single())
         val application = positions.fold(head.weaken(valueCount)) { term, position ->
