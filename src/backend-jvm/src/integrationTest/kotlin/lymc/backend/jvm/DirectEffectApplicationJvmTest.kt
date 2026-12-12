@@ -37,6 +37,7 @@ class DirectEffectApplicationJvmTest {
                 val last = tick(c)
                 return [b, a, d, last]
             }
+            private fun select<A>(a: A)(b: A, d: A)(e: A): A #total = d
             private fun collect(a: Nat)(b: Nat, d: Nat)(e: Nat): List<Nat> #total = [e, d, b, a]
             public fun entry(): List<List<Nat>> {
                 val c = Counter(0)
@@ -84,6 +85,40 @@ class DirectEffectApplicationJvmTest {
         application.compile().writeJar(jar)
         assertNoReachableClosures(jar)
         withJvmFixture(jar) { assertEquals("[[4, 3, 2, 1]]", it.display()) }
+    }
+
+    @Test fun genericCallsRetainTheOrderOfEffectfulArguments() {
+        val application = compile("""
+            val x = select<Nat>(tick(c))(tick(c), tick(c))(tick(c))
+            return [[x, c.n]]
+        """)
+        val jar = root.resolve("generic.jar")
+        application.compile().writeJar(jar)
+        assertNoReachableClosures(jar)
+        withJvmFixture(jar) { assertEquals("[[3, 4]]", it.display()) }
+    }
+
+    @Test fun importedGroupsAreDirectWhenTheImplementationIsLinked() {
+        val library = root.resolve("library").createDirectories().resolve("Operations.lym")
+        library.writeText("""
+            package library
+            public fun left(a: Nat)(b: Nat): Nat = a
+            public fun right<A>(a: A)(b: A): A #total = b
+        """.trimIndent())
+        val client = root.resolve("client").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package client
+            import library.left as first
+            import library.right as last
+            public fun entry(a: Nat, b: Nat): List<Nat> = [first(a)(b), last<Nat>(a)(b)]
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(client, library), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("client.entry"))
+        val application = generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry)))
+        val jar = root.resolve("imported.jar")
+        application.compile().writeJar(jar)
+        assertNoReachableClosures(jar)
+        withJvmFixture(jar) { assertEquals("[5, 7]", it.display(5, 7)) }
     }
 
     @Test fun aReusedPartialApplicationStillRetainsItsOriginalCapture() {

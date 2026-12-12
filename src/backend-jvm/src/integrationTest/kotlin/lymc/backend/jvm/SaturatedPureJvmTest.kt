@@ -87,6 +87,15 @@ class SaturatedPureJvmTest {
         return jar
     }
 
+    @Test fun aGenericCallAdaptsValuesWithoutWrappingTheFunction() {
+        val jar = compile("""
+            private fun select<A>(a: A)(b: A, c: A)(d: A): A #total = c
+            public fun entry(a: Nat, b: Nat): Nat #total = select<Nat>(a)(a, b)(a)
+        """)
+        assertNoReachableClosures(jar)
+        withJvmFixture(jar) { assertEquals("42", it.display(2, 42)) }
+    }
+
     @Test fun erasedPreconditionsAreNotRuntimeArguments() {
         val jar = compile("""
             private fun choose(a: Nat)(b: Nat)(c: Nat): Nat #total

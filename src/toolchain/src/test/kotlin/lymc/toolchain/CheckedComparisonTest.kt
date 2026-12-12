@@ -21,6 +21,16 @@ class CheckedComparisonTest {
                 val error = assertFailsWith<LogicDiagnostic>(token) { compiler.check(listOf(file), listOf(root)) }
                 assertContains(error.message.orEmpty(), "requires a checked #ensures")
             }
+            for (claim in listOf("result == true, left == left", "result == true, right == right",
+                "result == true, result == true", "true == true, left == right")) {
+                file.writeText("""
+                    package bad
+                    public operator("<", infix) $signature
+                        #ensures { Iff<$claim> } = true
+                """.trimIndent())
+                val error = assertFailsWith<LogicDiagnostic>(claim) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(error.message.orEmpty(), "requires a checked #ensures")
+            }
             for (claim in listOf("true == true, left == right", "result == true, left == left",
                 "result == true, result == true", "result == true, right == left")) {
                 file.writeText("""
