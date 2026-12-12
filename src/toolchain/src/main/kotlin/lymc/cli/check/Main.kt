@@ -68,6 +68,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
     var readObservations: LogicObservations? = null
     var reportDependencies = false
     var output: Path? = null
+    var expectedPublication: String? = null
     var module: String? = null
     var project: Path? = null
     var json = false
@@ -95,6 +96,8 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                     libraries.add(LogicLibraryInput(location, tail.next()))
                 }
                 arg == "--output" && (action == "publish" || exportProof) && output == null && tail.hasNext() -> output = Path.of(tail.next())
+                arg == "--publication" && exportProof && expectedPublication == null && tail.hasNext() ->
+                    expectedPublication = tail.next()
                 arg == "--project" && !replay && !exportProof &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
@@ -144,11 +147,12 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
         if (exportProof) {
             val destination = output ?: run { err.println(usage); return 2 }
             if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
-            val digest = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
-                session.exportProof(checkNotNull(symbol), files, roots, destination, module)
+            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
+                session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
             }
-            out.println("exported proof $symbol")
-            out.println("sha256=$digest")
+            out.println("exported proof ${receipt.target}")
+            out.println("publication=${receipt.publication}")
+            out.println("sha256=${receipt.sha256}")
             return 0
         }
         if (action == "publish") {

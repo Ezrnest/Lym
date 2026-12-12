@@ -17,7 +17,16 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 ### 从现有记录到独立复核
 
-在候选工具链上重新签发两个项目，分别保存 `publishedFoldProof` 和 `nestedTree` 的实际报告。现有重放仍使用客户源码和完整库。下一轮移走源码、缓存和策略实现，先复核客户证书，再补入提供方证明，按[最小复核流程](proof-audit.md#最小复核流程)核对两次信任清单。两组用例作为早期回归保留，下面三组数学项目和独立求解器仍须分别验收。
+在候选工具链上重新签发两个项目，分别保存 `publishedFoldProof` 和 `nestedTree` 的实际报告。现有重放仍使用客户源码和完整库。[独立复核脚本](../../../tools/check_proof_audit.py)另行签发并导出附件，移走源码、缓存和策略实现后，先复核客户证书，再补入提供方证明，按[最小复核流程](proof-audit.md#最小复核流程)核对两次信任清单。执行命令见[安装版证明附件验收](../../../tools/README.md#单独验收安装版证明附件)。两组用例作为早期回归保留，下面三组数学项目和独立求解器仍须分别验收。
+
+引入 `--publication` 的安装版验收中，首次发布和缓存恢复后导出的提供方证明使用相同的发布摘要。Tree 用错误摘要再次导出时失败，已有附件的 SHA-256 保持不变。移走生成目录后，每次复核都使用新进程。下表只记录本轮选定的公开定理。
+
+| 客户目标 | 只给客户附件时尚待复核 | 加入提供方附件后通过核验的定理 |
+| --- | --- | --- |
+| `customer.explicitUniverse` | `algebra.monoidFoldAppend` | `customer.explicitUniverse`、`algebra.monoidFoldAppend` |
+| `customer.preservedSize` | `trees.mapSize` | `customer.preservedSize`、`trees.mapSize` |
+
+两组补证后均通过 `--complete`。`customer.selectedFoldResults` 单独通过 `--complete`。五次复核的不透明定义、包公理、实际公理和签发方申报的公理清单均为空。
 
 ## 三组数学项目
 

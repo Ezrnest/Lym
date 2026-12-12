@@ -17,6 +17,8 @@ import lymc.installation.TheoremEvidence
 
 internal data class ProofInput(val file: Path, val sha256: String)
 
+internal data class ProofExportReceipt(val target: LName, val publication: String, val sha256: String)
+
 /**
  * The receiver pins the entire record, including the original publication identities and
  * the corresponding logic-only archives. A hash of an unabridged archive alone cannot

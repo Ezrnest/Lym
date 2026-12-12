@@ -8,10 +8,10 @@ v0.1.1 的目标是让第三方库用 Lym 定义数学结构、证明定理、�
 
 | 方向 | 已有证据 | 尚缺的关键证据 |
 | --- | --- | --- |
-| [依赖类型与内核](dependent-types.md) | 已有符号层级比较、全实例消去权限和传递严格正性检查。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)覆盖可取零的族。[互归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)和[列表形嵌套归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt)已有源码入口 | 多个独立层级的约束求解、复合索引和更一般的递归方程。明确哪些嵌套形状可提供内部假设 |
-| [数学结构与实例](math-library.md) | 单个父记录、`context val` 和显式字典已有实现。安装版记录覆盖[幺半群折叠与同载体双实例](acceptance.md#首个跨包用例) | 抽象环上的共享投影、带前提的实例合成、依赖于实际子群的实例，以及泛型半环的完整规律 |
+| [依赖类型与内核](dependent-types.md) | 已有符号层级比较、全实例消去权限和传递严格正性检查。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)覆盖可取零的族。[互归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)和[列表形嵌套归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt)已有源码入口。[四层级函子回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt)覆盖同族固定最大值的传播 | 符号上界和条件约束、复合索引和更一般的递归方程。明确哪些嵌套形状可提供内部假设 |
+| [数学结构与实例](math-library.md) | 单个父记录、`context val` 和显式字典已有实现。[最小菱形回归](math-library.md#共享父接口)核对两条加法父路径。安装版记录覆盖[幺半群折叠与同载体双实例](acceptance.md#首个跨包用例) | 完整环结构的共享投影和冲突诊断、带前提的实例合成、依赖于实际子群的实例，以及泛型半环的完整规律 |
 | [证明语言与策略](proof-automation.md) | [跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)覆盖私有策略实现和生成动作。安装版已记录显式泛型调用 | 在开放上下文中用真实类型和字典构造项，生成多动机消去，发布并查询规则组，在预算内恢复分支 |
-| [独立证明复核](proof-audit.md) | [独立复核回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)在移走源码和库后核验 Fold、Tree，补入提供方证明 | 补齐私有计算定义和工作体的证明材料、逐项依赖路径及商类型公理对照 |
+| [独立证明复核](proof-audit.md) | [独立复核回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)和[安装版记录](acceptance.md#从现有记录到独立复核)覆盖移走源码和库后的 Fold、Tree 核验及提供方补证 | 补齐私有计算定义和工作体的证明材料、逐项依赖路径及商类型公理对照 |
 
 ## 实施顺序
 

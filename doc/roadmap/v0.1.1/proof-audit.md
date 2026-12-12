@@ -6,7 +6,7 @@
 
 [普通发布](../../implementation/logical-bootstrap.md#独立发布与无源码导入)仍把策略实现计入整个发布物的摘要，签发定理只公开命题。维护入口 `replay` 使用客户源码和完整库。[安装版对照](../../../tools/check_installed_toolchain.py)分别记录提供方和客户的结果。
 
-`export-proof` 针对普通定理导出[证明附件](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAttachment.kt)，携带选定的核心证书、本模块所需的辅助定理、规则清单、原发布身份及去掉策略执行段的逻辑接口。逻辑接口以整个归档为单位保留，尚未缩减为逐声明的最小集合。接收方须预先选定根附件摘要。这份摘要绑定原发布身份和裁剪结果，不能由原库摘要单独推导出这种对应关系。
+`export-proof` 针对普通定理导出[证明附件](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAttachment.kt)，携带选定的核心证书、本模块所需的辅助定理、规则清单、原发布身份及去掉策略执行段的逻辑接口。逻辑接口以整个归档为单位保留，尚未缩减为逐声明的最小集合。提供方可在导出时通过 `--publication` 核对原发布摘要。接收方须预先选定根附件摘要。这份摘要绑定原发布身份和裁剪结果，不能由原库摘要单独推导出这种对应关系。
 
 `verify-proof` 在[新会话](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAudit.kt)中安装根附件指定的逻辑接口。补充附件只能核验已有依赖，不能替换根附件列出的逻辑内容。[独立检查](../../../src/semantics/src/main/kotlin/lymc/installation/TheoremEvidence.kt)从实际命题和证明中取得引用，按公开权限重建所需定义、归纳块和方程。逐项核对公开命题及层级，排除本地定理占位后按依赖顺序检查证明。私有引理只存在于该次检查中。未公开计算定义、工作体或布局等额外证据的交付仍待扩展。
 

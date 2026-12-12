@@ -361,13 +361,18 @@ class CompilationSession internal constructor(
 
     @Synchronized internal fun exportProof(
         target: String, files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
-    ): String = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
+        expectedPublication: String? = null,
+    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
         val selected = checked.selectExport(target)
-        val dependencies = libraries.values.distinct().filter { library ->
-            checked.trustedInterfacePublications().any { it.sha256 == library.identity.hex }
-        }
+        val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
+        val dependencies = libraries.values.distinct().filter { it.identity.hex in used }
         val attachment = ProofAttachment.create(selected, capture.contents(), dependencies)
-        capture.writeBytes(destination, attachment.encode()) {}.first
+        val publication = attachment.publication.hex
+        if (expectedPublication != null && expectedPublication != publication) {
+            throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
+        }
+        val digest = capture.writeBytes(destination, attachment.encode()) {}.first
+        ProofExportReceipt(attachment.target, publication, digest)
     }
 
     @Synchronized fun publishProjectInterface(
