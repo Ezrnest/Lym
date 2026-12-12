@@ -51,12 +51,57 @@ internal fun FunDecl.withParameterGroups(groups: List<ParameterGroup>, diagnosti
         parameterGroupSizes = listOf(params.size) + groups.map { it.params.size })
 }
 
+// A plain A -> B -> C retains the original flexible Pi application convention.
+// An explicit group anywhere in the chain fixes the widths of its surrounding arrows.
+internal fun totalParameterWidths(widths: List<Int>, result: TypeAst, explicit: Boolean): List<Int> {
+    if (!explicit && (result as? TypeAst.Pi)?.parameterGroupSizes.isNullOrEmpty()) return emptyList()
+    return buildList {
+        addAll(widths)
+        var tail = result
+        while (tail is TypeAst.Pi) {
+            if (tail.parameterGroupSizes.isNotEmpty()) {
+                addAll(tail.parameterGroupSizes)
+                break
+            }
+            add(1)
+            tail = tail.codomain
+        }
+    }
+}
+
+private fun checkGroupNames(groups: List<ParameterGroup>, diagnostics: DiagnosticBag, result: TypeAst? = null) {
+    val names = mutableSetOf<String>()
+    for (group in groups) for (parameter in group.params) {
+        if (parameter.name != "_" && !names.add(parameter.name)) {
+            diagnostics.error("duplicate parameter '${parameter.name}' in function type", parameter.span)
+        }
+    }
+    var tail = result
+    while (tail is TypeAst.Pi && names.isNotEmpty()) {
+        val name = tail.paramName
+        if (name != null && name in names) diagnostics.error("duplicate parameter '$name' in function type", tail.span)
+        tail = tail.codomain
+    }
+}
+
+internal fun totalFunctionType(
+    groups: List<ParameterGroup>, result: TypeAst, diagnostics: DiagnosticBag, explicit: Boolean,
+): TypeAst {
+    checkGroupNames(groups, diagnostics, result)
+    val type = groups.foldRight(result) { group, tail -> group.returning(tail, true, diagnostics) }
+    if (type !is TypeAst.Pi) return type
+    val widths = totalParameterWidths(groups.map { it.params.size }, result, explicit)
+    return type.copy(parameterGroupSizes = widths)
+}
+
 internal fun TypeAst.Callable.withParameterGroups(groups: List<ParameterGroup>, diagnostics: DiagnosticBag): TypeAst {
     val plain = throwsTypes.isEmpty() && reads == null && modifies == null && noEscape.isEmpty() &&
         ensures.isEmpty() && exceptional == null
-    if (plain && (isTotal || modifiers.isEmpty())) {
-        val type = groups.foldRight(result) { group, tail -> group.returning(tail, isTotal, diagnostics) }
-        return if (type is TypeAst.Pi) type.copy(parameterGroupSizes = groups.map { it.params.size }) else type
+    if (plain && isTotal) return totalFunctionType(groups, result, diagnostics, explicit = true)
+    checkGroupNames(groups, diagnostics)
+    if (groups.size == 1) return this
+    if (plain && modifiers.isEmpty()) {
+        return groups.foldRight(result) { group, tail -> group.returning(tail, false, diagnostics) }
     }
     // Specifications after the result belong to the innermost application.
     return groups.dropLast(1).foldRight<ParameterGroup, TypeAst>(this) { group, tail ->

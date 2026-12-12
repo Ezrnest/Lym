@@ -113,16 +113,15 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 ## 类型与形参
 
 ```text
-Type          ::= QualifiedName | Sort | Application | DependentPi | FunctionType
+Type          ::= QualifiedName | Sort | Application | FunctionType
                 | CallableType | Equality | TypeLambda | "(" Type ")"
 Application   ::= QualifiedName UniverseArgs? (TypeArgs | TypeArgs? "(" CallArguments? ")")
 Sort          ::= "Prop" | "Type" Level? | "Sort" Level
 Level         ::= LevelAtom ("+" "1")*
 LevelAtom     ::= Number | Ident | "(" Level ")"
                 | "max" "(" Level "," Level ")" | "imax" "(" Level "," Level ")"
-DependentPi   ::= "(" Binder ("," Binder)* ")" "->" Type
-Binder        ::= "ghost"? Ident ":" Type
-FunctionType  ::= Type "->" Type
+FunctionType  ::= Type "->" Type | ArrowGroup "->" Type
+ArrowGroup    ::= "(" CallableParam ("," CallableParam)* ")"
 CallableType  ::= "fun" CallableGroup+ ":" Type CallableSpec*
 CallableGroup ::= "(" (CallableParam ("," CallableParam)*)? ")"
 CallableParam ::= "ghost"? (Ident ":")? Type
@@ -134,7 +133,9 @@ Params        ::= "(" (Param ("," Param)*)? ")"
 Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 ```
 
-泛型参数省略标注时默认为 `Type`，例如 `<A>` 等同于 `<A: Type>`。类型位置可以成组引入具名参数，命题表达式逐层引入单个参数。层级在文件开头声明。未解的类型或层级参数必须在提交声明前解决。
+泛型参数省略标注时默认为 `Type`，例如 `<A>` 等同于 `<A: Type>`。层级在文件开头声明。未解的类型或层级参数必须在提交声明前解决。
+
+类型位置可以成组引入具名或匿名参数，命题表达式逐层引入单个参数。`(A, B) -> C` 与 `fun(A, B): C #total` 都表示一次接受两个实参的全函数。全函数类型的每组形参须非空。连续单参数箭头的兼容规则见[全函数与参数分组](06-types-and-propositions.md#全函数与参数分组)。
 
 类型中的前缀和中缀运算与值、契约和证明中的运算共用[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)。例如 `!a == b` 始终解析为 `!(a == b)`。分组确定后，再按预期类型和操作数检查运算。
 

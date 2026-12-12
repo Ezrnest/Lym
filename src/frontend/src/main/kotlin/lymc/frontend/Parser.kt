@@ -2782,80 +2782,20 @@ private class TypeParser(
             val start = advance().span.start
             val argument = parseType(prefix.precedence, closeAngle)
             TypeAst.Operator(null, prefix.token, argument, SourceSpan(start, argument.span.end))
-        } else parseBinderPi(closeAngle) ?: parsePostfixType(closeAngle)
+        } else parsePostfixType(closeAngle)
         while (!closeAngle || !peekIsSymbol(">")) {
             val operator = operatorSyntax.infix(peek(), minPrecedence) ?: break
             advance()
             val right = parseType(operator.rightMinimum, closeAngle)
             val span = SourceSpan(left.span.start, right.span.end)
             left = when (operator.token) {
-                "->" -> TypeAst.Pi(null, left, right, span)
+                "->" -> TypeAst.Pi(null, left, right, span,
+                    parameterGroupSizes = totalParameterWidths(listOf(1), right, explicit = false))
                 "==" -> TypeAst.Equality(left, right, span)
                 else -> TypeAst.Operator(left, operator.token, right, span)
             }
         }
         return left
-    }
-
-    private fun parseBinderPi(closeAngle: Boolean): TypeAst? {
-        if (peek()?.isSymbol("(") != true) return null
-        val saved = index
-        advance()
-        val params = mutableListOf<ParsedTypeBinder>()
-        if (peek()?.isSymbol(")") == true) {
-            index = saved
-            return null
-        }
-        while (!isAtEnd()) {
-            val isGhost = peek()?.isKeyword("ghost") == true && tokens.getOrNull(index + 2)?.isSymbol(":") == true
-            if (isGhost) advance()
-            val name = peek()
-            if (name == null || (name.kind != TokenKind.IDENT && name.kind != TokenKind.KEYWORD)) {
-                index = saved
-                return null
-            }
-            advance()
-            if (!matchSymbol(":")) {
-                index = saved
-                return null
-            }
-            val typeTokens = collectTypeTokensUntil(stopSymbols = setOf(",", ")"))
-            if (typeTokens.isEmpty()) {
-                index = saved
-                return null
-            }
-            val span = SourceSpan(name.span.start, typeTokens.last().span.end)
-            params += ParsedTypeBinder(
-                name = name.text,
-                type = TypeParser(typeTokens, diagnostics, span, operatorSyntax, parseCallablePredicate).parse(),
-                span = span,
-                isGhost = isGhost,
-            )
-            if (matchSymbol(",")) {
-                continue
-            }
-            if (matchSymbol(")")) {
-                break
-            }
-            index = saved
-            return null
-        }
-        if (!matchSymbol("->")) {
-            index = saved
-            return null
-        }
-        val codomain = parseType(operatorSyntax.arrow.rightMinimum, closeAngle)
-        var result = codomain
-        for (binder in params.asReversed()) {
-            result = TypeAst.Pi(
-                paramName = binder.name,
-                domain = binder.type,
-                codomain = result,
-                span = SourceSpan(binder.span.start, codomain.span.end),
-                isGhost = binder.isGhost,
-            )
-        }
-        return result
     }
 
     private fun parsePostfixType(closeAngle: Boolean): TypeAst {
@@ -2906,7 +2846,10 @@ private class TypeParser(
     }
 
     private fun parsePrimaryType(closeAngle: Boolean): TypeAst {
-        val token = advanceOrNull() ?: return TypeAst.Error(fallbackSpan)
+        val token = advanceOrNull() ?: run {
+            diagnostics.error("expected a type", fallbackSpan)
+            return TypeAst.Error(fallbackSpan)
+        }
         return when {
             startsCallableType(tokens, index - 1) -> parseCallable(token, closeAngle)
             token.kind == TokenKind.IDENT && token.text == "_" -> TypeAst.Hole(token.span)
@@ -2923,9 +2866,17 @@ private class TypeParser(
             }
             token.isSymbol("{") -> parseTypeLambda(token.span.start)
             token.isSymbol("(") -> {
-                val grouped = parseType()
-                expectSymbol(")")
-                grouped
+                val binder = tokens.getOrNull(index + 1)?.isSymbol(":") == true || peek()?.isKeyword("ghost") == true
+                val group = parseCallableGroup(token)
+                // A single unlabelled type in parentheses is just grouping. Its arrow,
+                // if any, must still participate in the ordinary precedence rules.
+                if (!binder && group.params.size == 1) return group.params.single().type
+                if (!matchSymbol("->")) {
+                    diagnostics.error("expected '->' after function parameter group", peek()?.span ?: token.span)
+                    return TypeAst.Error(token.span)
+                }
+                val result = parseType(operatorSyntax.arrow.rightMinimum, closeAngle)
+                totalFunctionType(listOf(group), result, diagnostics, explicit = group.params.size > 1)
             }
             token.kind == TokenKind.IDENT || token.kind == TokenKind.KEYWORD -> parseName(token)
             else -> {
@@ -2935,16 +2886,14 @@ private class TypeParser(
         }
     }
 
-    private fun parseCallableGroup(): ParameterGroup {
-        val open = peek()?.span?.start ?: fallbackSpan.start
-        expectSymbol("(")
+    private fun parseCallableGroup(open: Token): ParameterGroup {
         val parameters = mutableListOf<Param>()
         if (!peekIsSymbol(")")) do {
             val start = peek()?.span?.start ?: fallbackSpan.end
             val isGhost = peek()?.isKeyword("ghost") == true
             if (isGhost) advance()
             val binder = peek()?.takeIf { candidate ->
-                (candidate.kind == TokenKind.IDENT || candidate.isKeyword("result")) &&
+                (candidate.kind == TokenKind.IDENT || candidate.kind == TokenKind.KEYWORD) &&
                     tokens.getOrNull(index + 1)?.isSymbol(":") == true
             }
             if (binder != null) {
@@ -2955,13 +2904,13 @@ private class TypeParser(
             parameters += Param(binder?.text ?: "_", type, isGhost, SourceSpan(start, type.span.end))
         } while (matchSymbol(","))
         expectSymbol(")")
-        return ParameterGroup(open, parameters)
+        return ParameterGroup(open.span.start, parameters)
     }
 
     private fun parseCallable(first: Token, closeAngle: Boolean): TypeAst {
         val modifiers = linkedSetOf<FunModifier>()
         val groups = buildList {
-            do add(parseCallableGroup()) while (peekIsSymbol("("))
+            do add(parseCallableGroup(expectSymbol("("))) while (peekIsSymbol("("))
         }
         val parameters = groups.last().params
         expectSymbol(":")
@@ -3049,7 +2998,7 @@ private class TypeParser(
         val callable = TypeAst.Callable(modifiers, parameters, result, errors, nothrow, SourceSpan(first.span.start, end),
             reads = footprints["reads"], modifies = footprints["modifies"], ensures = ensures, exceptional = exceptional,
             noEscape = noEscape)
-        return if (groups.size == 1) callable else callable.withParameterGroups(groups, diagnostics)
+        return callable.withParameterGroups(groups, diagnostics)
     }
 
     private fun callablePredicate(): Expr {
@@ -3179,13 +3128,6 @@ private class TypeParser(
     private fun peek(): Token? = tokens.getOrNull(index)
 
     private fun isAtEnd(): Boolean = index >= tokens.size
-
-    private data class ParsedTypeBinder(
-        val name: String,
-        val type: TypeAst,
-        val span: SourceSpan,
-        val isGhost: Boolean,
-    )
 }
 
 fun parseTypeAstText(text: String, span: SourceSpan): TypeAst = Parser.standaloneType(text, span)
