@@ -2468,7 +2468,8 @@ internal fun elaborateEffectBody(
             target: EffectCallSignature, written: List<TypeAst>, levels: List<CoreLevel>? = null, span: SourceSpan,
         ): EffectArgumentInference {
             val typeCount = target.arguments.typeParameters.size
-            val solver = TelescopeInference(target.arguments.callSignature.explicitParameterCount, target.universeParameters) { it < typeCount }
+            val solver = TelescopeInference(target.arguments.callSignature.explicitParameterCount, target.universeParameters,
+                environment = kernel.environment) { it < typeCount }
             if (levels != null) {
                 if (levels.size != target.universeParameters.size) {
                     throw LogicDiagnostic(span, "wrong number of universe arguments for '${target.name}'")
@@ -2488,13 +2489,13 @@ internal fun elaborateEffectBody(
                     "unresolved erased argument ${index + 1} of '${target.name}'")
                 if (!inference.checkedWritten.getOrElse(index) { false }) {
                     val domain = effectDomain(target, solver, parameter.type, index)
-                        ?: throw LogicUnsolved(span, "unresolved universe for '${target.name}'")
+                        ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
                     kernel.checkTerm(scope.context, actual, domain)
                 }
                 actual
             }
             val universes = target.universeParameters.map {
-                solver.levels[it] ?: throw LogicUnsolved(span, "unresolved universe for '${target.name}'")
+                solver.levels[it] ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
             }
             return arguments to universes
         }

@@ -103,7 +103,9 @@ internal class LogicApplication(
     private val where: SourceSpan,
 ) {
     private var context = context
-    private val inference = TelescopeInference(arguments.size, declaration.universeParameters) { arguments[it].build == null }
+    private val inference = TelescopeInference(arguments.size, declaration.universeParameters, environment = kernel.environment) {
+        arguments[it].build == null
+    }
     private val levels = inference.levels
     private val terms = inference.arguments
     private val checked = BooleanArray(arguments.size)
@@ -196,7 +198,7 @@ internal class LogicApplication(
             }
         }
         val universes = declaration.universeParameters.map {
-            levels[it] ?: throw LogicUnsolved(where, "unresolved universe for '${declaration.name.sourceDeclarationSpelling()}'")
+            levels[it] ?: throw LogicUnsolved(where, inference.unresolvedUniverse(declaration.name.sourceDeclarationSpelling()))
         }
         val supplied = domains.indices.map { i ->
             val value = checkNotNull(terms[i])

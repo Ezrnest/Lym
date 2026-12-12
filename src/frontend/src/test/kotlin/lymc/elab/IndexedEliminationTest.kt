@@ -5,6 +5,7 @@ import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
+import lymc.core.level
 import lymc.core.universeParam
 import lymc.frontend.SourceFile
 import lymc.frontend.ast.Expr
@@ -132,6 +133,48 @@ class IndexedEliminationTest {
         assertEquals(listOf(1), environment.lookup(LName("Pick"))?.universeParameters)
         assertEquals(listOf(1), environment.lookup(LName("Explicit"))?.universeParameters)
         assertFailsWith<LogicDiagnostic> { check(source.replace("picked.{v}", "picked.{u}")) }
+    }
+
+    @Test
+    fun familyMaximumUsesTheOtherArgumentRegardlessOfOrder() {
+        val declarations = """
+            universe u, v
+            public inductive class Tag: Type { case mark: Tag }
+            public inductive class Box(value: Type u): Type (u + 1)
+            public ghost fun take(wide: Box.{max(u,v)}, left: Box.{u}): Tag = Tag.mark
+            public ghost fun other(left: Box.{u}, wide: Box.{max(v,u)}): Tag = Tag.mark
+            public ghost fun single(wide: Box.{max(u,v)}): Tag = Tag.mark
+        """
+        val environment = check(declarations + """
+            public ghost fun explicit(wide: Box.{2}, left: Box.{1}): Tag = take.{1,2}(wide, left)
+            public ghost fun inferred(wide: Box.{2}, left: Box.{1}): Tag = take(wide, left)
+            public ghost fun swapped(wide: Box.{2}, left: Box.{1}): Tag = other(left, wide)
+            public ghost fun zero(wide: Box.{0}): Tag = single(wide)
+        """).environment
+        fun body(name: String) = checkNotNull(environment.lookup(LName(name))?.value)
+        fun callee(name: String): LymTerm.Const {
+            var term = body(name)
+            while (term is LymTerm.Lam) term = term.body
+            while (term is LymTerm.App) term = term.function
+            return assertIs<LymTerm.Const>(term)
+        }
+        assertEquals(body("explicit"), body("inferred"))
+        assertEquals(listOf(level(1), level(2)), callee("swapped").levels)
+        assertEquals(listOf(level(0), level(0)), callee("zero").levels)
+
+        fun reject(call: String, reason: String) {
+            val failure = assertFailsWith<LogicDiagnostic> {
+                check(declarations + """
+                    public ghost fun bad(wide: Box.{2}, larger: Box.{3}): Tag = $call
+                """)
+            }
+            assertContains(failure.message.orEmpty(), reason)
+        }
+        reject("single(wide)", "missing positions 1, 2")
+        reject("take(wide, wide)", "missing positions 2")
+        reject("take(wide, larger)", "incompatible universe arguments")
+        reject("other(larger, wide)", "incompatible universe arguments")
+        reject("take.{1,1}(wide, wide)", "type mismatch")
     }
 
     @Test

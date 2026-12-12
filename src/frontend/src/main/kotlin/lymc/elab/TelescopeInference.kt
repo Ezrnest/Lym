@@ -1,12 +1,18 @@
 package lymc.elab
 
 import lymc.core.CoreLevel
+import lymc.core.LName
+import lymc.core.LymEnvironment
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
+import lymc.core.leq
 import lymc.core.level
 import lymc.core.normalize
+import lymc.core.parameterIds
+import lymc.core.render
+import lymc.core.substituteParams
 import lymc.core.usesOuterBinder
 import lymc.core.withoutInnerBinders
 
@@ -15,10 +21,14 @@ internal class TelescopeInference(
     argumentCount: Int,
     private val universeParameters: List<Int>,
     private val charge: (() -> Unit)? = null,
+    private val environment: LymEnvironment? = null,
     private val inferable: (Int) -> Boolean = { true },
 ) {
     val arguments = arrayOfNulls<LymTerm>(argumentCount)
     val levels = mutableMapOf<Int, CoreLevel>()
+
+    private data class FamilyMaximum(val family: LName, val pattern: CoreLevel.Max, val actual: CoreLevel.Fixed)
+    private var maxima = emptyList<FamilyMaximum>()
 
     /** Specialize a domain when every argument it reads is known. */
     fun specialize(pattern: LymTerm, arity: Int): LymTerm? = pattern.specializeTelescope(arity, arguments::get)
@@ -49,7 +59,7 @@ internal class TelescopeInference(
                     return false
                 }
                 var compatible = true
-                for (i in pattern.levels.indices) compatible = matchLevel(pattern.levels[i], actual.levels[i]) && compatible
+                for (i in pattern.levels.indices) compatible = matchLevel(pattern.levels[i], actual.levels[i], pattern.name) && compatible
                 return compatible
             }
             is LymTerm.Literal -> return pattern == actual
@@ -66,6 +76,7 @@ internal class TelescopeInference(
                 if (!match(formalHead, actualHead, arity, depth)) return false
                 val previousArguments = tentativeHead?.let { slot -> arguments.copyOf().also { it[slot] = null } }
                 val previousLevels = tentativeHead?.let { levels.keys.toSet() }
+                val previousMaxima = maxima
                 var compatible = true
                 for (i in formalArguments.indices) {
                     compatible = match(formalArguments[i], actualArguments[i], arity, depth) && compatible
@@ -73,6 +84,7 @@ internal class TelescopeInference(
                 if (!compatible && previousArguments != null) {
                     previousArguments.copyInto(arguments)
                     levels.keys.retainAll(checkNotNull(previousLevels))
+                    maxima = previousMaxima
                 }
                 return compatible
             }
@@ -100,25 +112,90 @@ internal class TelescopeInference(
         return head to operands.asReversed()
     }
 
-    fun matchLevel(pattern: CoreLevel, actual: CoreLevel): Boolean = when (pattern) {
+    fun matchLevel(pattern: CoreLevel, actual: CoreLevel, head: LName? = null): Boolean = when (pattern) {
         is CoreLevel.Param -> {
-            val chosen = if (pattern.id in universeParameters) levels.putIfAbsent(pattern.id, actual) ?: actual else pattern
-            chosen.equivalentTo(actual)
+            if (pattern.id !in universeParameters) pattern.equivalentTo(actual)
+            else levels.putIfAbsent(pattern.id, actual)?.equivalentTo(actual) ?: propagateMaxima()
         }
         is CoreLevel.Succ -> when (val rhs = actual.normalize()) {
-            is CoreLevel.Fixed -> rhs.value > 0 && matchLevel(pattern.level, level(rhs.value - 1))
-            is CoreLevel.Succ -> matchLevel(pattern.level, rhs.level)
+            is CoreLevel.Fixed -> rhs.value > 0 && matchLevel(pattern.level, level(rhs.value - 1), head)
+            is CoreLevel.Succ -> matchLevel(pattern.level, rhs.level, head)
             else -> pattern.equivalentTo(actual)
         }
-        is CoreLevel.Max -> if (actual is CoreLevel.Max) {
-            val left = matchLevel(pattern.left, actual.left)
-            matchLevel(pattern.right, actual.right) && left
-        } else pattern.equivalentTo(actual)
+        is CoreLevel.Max -> when {
+            actual is CoreLevel.Max -> {
+                val left = matchLevel(pattern.left, actual.left)
+                matchLevel(pattern.right, actual.right) && left
+            }
+            // Only a rigid family instance requires equality. Sort checking allows cumulativity,
+            // and unfolding a transparent alias may discard its level arguments entirely.
+            actual is CoreLevel.Fixed && head != null && environment?.lookupInductive(head) != null -> {
+                val equation = FamilyMaximum(head, pattern, actual)
+                if (equation !in maxima) maxima += equation
+                propagateMaxima()
+            }
+            else -> pattern.equivalentTo(actual)
+        }
         is CoreLevel.IMax -> if (actual is CoreLevel.IMax) {
             val left = matchLevel(pattern.left, actual.left)
             matchLevel(pattern.right, actual.right) && left
         } else pattern.equivalentTo(actual)
         is CoreLevel.Fixed -> pattern.equivalentTo(actual)
+    }
+
+    /** Revisit delayed equalities only as new parameters become known. Assignments are monotone. */
+    private fun propagateMaxima(): Boolean {
+        do {
+            val before = levels.size
+            for (equation in maxima) {
+                if (!constrainFixed(equation.pattern, equation.actual)) return false
+            }
+        } while (levels.size > before)
+        return true
+    }
+
+    // Substitutions live in the caller's scope. Even if their parameter ids coincide with ours,
+    // a substituted level must never be treated as another inference variable.
+    private fun known(pattern: CoreLevel): CoreLevel? =
+        if (pattern.parameterIds().any { it in universeParameters && it !in levels }) null
+        else pattern.substituteParams(levels)
+
+    private fun constrainFixed(pattern: CoreLevel, actual: CoreLevel.Fixed): Boolean {
+        known(pattern)?.let { return it.equivalentTo(actual) }
+        return when (pattern) {
+            is CoreLevel.Param -> {
+                levels[pattern.id] = actual
+                true
+            }
+            is CoreLevel.Succ -> actual.value > 0 && constrainFixed(pattern.level, CoreLevel.Fixed(actual.value - 1))
+            is CoreLevel.Max -> {
+                val left = known(pattern.left)
+                val right = known(pattern.right)
+                when {
+                    actual.value == 0 -> constrainFixed(pattern.left, actual) && constrainFixed(pattern.right, actual)
+                    left != null && left.leq(level(actual.value - 1)) -> constrainFixed(pattern.right, actual)
+                    right != null && right.leq(level(actual.value - 1)) -> constrainFixed(pattern.left, actual)
+                    // An operand already attaining the maximum leaves the other one underdetermined.
+                    else -> (left == null || left.leq(actual)) && (right == null || right.leq(actual))
+                }
+            }
+            is CoreLevel.IMax -> actual.value != 0 || constrainFixed(pattern.right, actual)
+            is CoreLevel.Fixed -> error("a fixed level is always known")
+        }
+    }
+
+    fun unresolvedUniverse(callee: String): String {
+        if (maxima.isNotEmpty()) {
+            val lower = universeParameters.associateWith { levels[it] ?: level(0) }
+            for ((family, pattern, actual) in maxima) {
+                val minimum = pattern.substituteParams(lower)
+                if (!minimum.leq(actual)) {
+                    return "incompatible universe arguments for '$callee': '$family' requires at least ${minimum.render()}, got ${actual.value}"
+                }
+            }
+        }
+        val slots = universeParameters.indices.filter { universeParameters[it] !in levels }.map { it + 1 }
+        return "unresolved universe for '$callee': specify explicit universe arguments (missing positions ${slots.joinToString()})"
     }
 }
 
