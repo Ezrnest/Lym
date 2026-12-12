@@ -1,6 +1,7 @@
 package lymc.backend.jvm
 
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
 import kotlin.test.Test
@@ -8,6 +9,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import lymc.artifact.ArtifactIdentity
 import lymc.backend.jvm.application.CheckedJvmLinkPlan
@@ -42,6 +44,7 @@ class JvmLinkInputTest {
         val digest = original.write(prepared)
         assertEquals(linkedDigest, ArtifactIdentity.file(linked).hex)
         assertEquals(ArtifactIdentity.file(prepared).hex, digest)
+        JvmLinkInput.read(prepared, digest)
         JarFile(prepared.toFile()).use { archive ->
             fun contents(path: String) = archive.getInputStream(archive.getJarEntry(path)).use { it.readBytes() }
             assertContentEquals(clientClass, contents(name))
@@ -53,6 +56,34 @@ class JvmLinkInputTest {
         assertContains(assertFailsWith<IllegalArgumentException> {
             JvmLinkInput.read(prepared, origin)
         }.message.orEmpty(), "SHA-256 does not match")
+    }
+
+    @Test fun refusesToPublishAClientOneByteOverTheExpandedLimit() {
+        val chunk = ByteArray(1024 * 1024)
+        val files = buildMap {
+            put("lym/generated/LymEntry.class", byteArrayOf(1))
+            repeat(64) { put("resource-$it", chunk) }
+        }
+        val client = JvmLinkInput(files, CheckedJvmLinkPlan(emptyMap(), emptyMap()))
+        val output = root.resolve("oversized.jar")
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            client.write(output)
+        }.message.orEmpty(), "expanded JVM client exceeds the byte limit")
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun countsTheManifestAndPlanAgainstTheArchiveEntryLimit() {
+        val empty = byteArrayOf()
+        val files = buildMap {
+            put("lym/generated/LymEntry.class", byteArrayOf(1))
+            repeat(65_534) { put("resource-$it", empty) }
+        }
+        val client = JvmLinkInput(files, CheckedJvmLinkPlan(emptyMap(), emptyMap()))
+        val output = root.resolve("too-many.jar")
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            client.write(output)
+        }.message.orEmpty(), "too many archive entries")
+        assertFalse(Files.exists(output))
     }
 
     @Test fun rejectsPinnedClientsWithRetiredByteAndScalarEntryPlans() {

@@ -22,6 +22,7 @@ dependencies {
     implementation(project(":runtime-jvm"))
     implementation(kotlin("compiler-embeddable", kotlin.coreLibrariesVersion))
     add(integrationTest.implementationConfigurationName, project(":toolchain"))
+    add(integrationTest.implementationConfigurationName, project(":frontend"))
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -31,6 +32,9 @@ tasks.register<Test>(integrationTest.name) {
     group = "verification"
     testClassesDirs = integrationTest.output.classesDirs
     classpath = integrationTest.runtimeClasspath
+    inputs.files(rootProject.fileTree("tests/fixtures/program-contracts") {
+        include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
     shouldRunAfter(tasks.test)
 }
 

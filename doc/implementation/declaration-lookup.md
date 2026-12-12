@@ -10,6 +10,8 @@ lymc lookup api.keep --library api.lymlib "$logicSha"
 
 查询指定源码文件时使用该文件的实际作用域，包括导入别名和本文件的私有声明。项目查询读取其受检公开接口。只有工件时，可通过形式为 `--library FILE SHA256` 的参数选择接口并按完整名称查询。查询公开定理时可以读取它的类型和信任摘要。 [公开接口签发](logical-bootstrap.md#独立发布与无源码导入)
 
+普通顶层函数的显示名称使用源码拼写，单独一行 `identity=` 给出完整的声明身份。若查询匹配多个重载，诊断会列出候选身份。可将其中一个完整身份用单引号括起后交给 `lymc lookup`，避免 shell 展开其中的 `$`。精确查询仍限于当前可见的声明。导入别名与重导出保留原声明身份。进程内调用方可以用 `CheckedCompilation.declarationName("api.keep")` 取得唯一导出的 `LName`。[查询实现](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) · [工件迁移](module-artifacts.md#普通函数身份迁移)
+
 ## 查询证明目标
 
 ~~~sh

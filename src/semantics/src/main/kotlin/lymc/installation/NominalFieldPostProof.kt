@@ -11,6 +11,7 @@ import lymc.core.bound
 import lymc.core.level
 import lymc.core.succ
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCleanupOperands
 import lymc.sir.EffectCore
 import lymc.sir.SirFieldPost
@@ -116,7 +117,7 @@ internal val linkedFieldPostReferences = linkedFactoryReferences + linkedCallRef
 )
 
 private fun rule(workUniverse: CoreLevel, member: String, vararg arguments: LymTerm): LymTerm =
-    applyConstant(LName("lym.program.semantics.$member"), listOf(workUniverse), arguments.asList())
+    applyConstant(preludeName("lym.program.semantics.$member"), listOf(workUniverse), arguments.asList())
 
 private fun fieldHolds(universe: CoreLevel, system: LymTerm, field: NominalPostField, value: LymTerm, heap: LymTerm): LymTerm {
     val view = applyConstant(nativeFieldViewName, listOf(universe), listOf(field.type, field.key))
@@ -189,7 +190,7 @@ private data class FieldPath(
         listOf(system, error) + types + checkNotNull(registry).let { listOf(it.tableAt(scope), it.baseAt(scope)) }
 
     fun apply(scope: CoreContext, types: List<LymTerm>, portable: String, linked: LName, arguments: List<LymTerm>): LymTerm =
-        if (registry == null) applyConstant(LName("lym.program.semantics.$portable"), rank, listOf(system, error) + types + arguments)
+        if (registry == null) applyConstant(preludeName("lym.program.semantics.$portable"), rank, listOf(system, error) + types + arguments)
         else applyConstant(linked, rank, linkedParameters(scope, types) + arguments)
 
     fun projectFact(member: String, heap: LymTerm, proof: LymTerm): LymTerm = applyConstant(

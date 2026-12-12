@@ -44,16 +44,8 @@ class CheckedProject internal constructor(
     }
 
     private fun bindTarget(target: ProjectTarget): CheckedExecutable {
-        val path = target.entry.path.toRealPath().toString()
-        val owner = compilation.packages.singleOrNull { path in it.symbolsByFile }
-        val executable = owner?.let { pkg ->
-            val symbol = pkg.symbolsByFile.getValue(path).singleOrNull {
-                it.spelling == target.entry.name && it.member?.property != true
-            }
-            symbol?.let { pkg.module.localExecutableOf(it.name) }
-        }
-            ?: projectError("project.target-entry",
-                "target '${target.name}' has no checked source function '${target.entry.name}' in '${target.entry.path}'", target.span)
+        val selected = target.checkedEntry(compilation.packages.asSequence())
+        val executable = selected.owner.localExecutableOf(selected.name) ?: target.missingEntry()
         try {
             when (executable) {
                 is CheckedExecutable.Pure -> {
@@ -69,6 +61,20 @@ class CheckedProject internal constructor(
         return executable
     }
 }
+
+/** Project entries name a declaration in one specific source file, including private entries. */
+internal fun ProjectTarget.checkedEntry(packages: Sequence<LogicPackage>): CheckedDeclaration {
+    val path = entry.path.toRealPath().toString()
+    val pkg = packages.singleOrNull { path in it.symbolsByFile } ?: missingEntry()
+    val candidates = pkg.symbolsByFile.getValue(path).filter { it.sourceSpelling == entry.name && it.member == null }
+    if (candidates.isEmpty()) missingEntry()
+    val selected = candidates.singleOrNull() ?: projectError("project.target-entry",
+        "target '$name' has ambiguous source function '${entry.name}' in '${entry.path}'", span)
+    return CheckedDeclaration(selected.name, pkg.module)
+}
+
+private fun ProjectTarget.missingEntry(): Nothing = projectError("project.target-entry",
+    "target '$name' has no checked source function '${entry.name}' in '${entry.path}'", span)
 
 internal fun projectError(code: String, message: String, span: SourceSpan?): Nothing =
     throw ProjectConfigurationException(code, message, span)

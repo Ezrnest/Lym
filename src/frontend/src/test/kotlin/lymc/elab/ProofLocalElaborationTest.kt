@@ -24,7 +24,8 @@ class ProofLocalElaborationTest {
             private fun keep(value: Tag, context ghost evidence: Tagged<Tag.mark>): Tag = value
             public fun forward(value: Tag, context ghost evidence: Tagged<Tag.mark>): Tag = keep(value)
         """
-        val call = assertIs<SirValue.Call>(elaborate(source).getValue(LName("forward")).returned)
+        val programs = elaborate(source)
+        val call = assertIs<SirValue.Call>(programs.getValue(programs.keys.callableName("forward")).returned)
         assertEquals(listOf(SirValue.Local(0), SirValue.Ghost(bound(0))), call.arguments)
 
         val failure = assertFailsWith<LogicDiagnostic> {
@@ -47,7 +48,8 @@ class ProofLocalElaborationTest {
                 return consumeAt(input, evidence)
             }
         """
-        val local = assertIs<SirValue.Let>(elaborate(source).getValue(LName("use")).returned)
+        val programs = elaborate(source)
+        val local = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         val proof = assertIs<SirValue.Proof>(local.initializer)
         val second = assertIs<LymTerm.App>(proof.term)
         val first = assertIs<LymTerm.App>(second.function)
@@ -101,15 +103,16 @@ class ProofLocalElaborationTest {
                 return result
             }
         """
-        val local = assertIs<SirValue.Let>(elaborate(source).getValue(LName("use")).returned)
+        val programs = elaborate(source)
+        val local = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         val application = assertIs<SirValue.Apply>(local.initializer)
         val factory = assertIs<SirValue.Call>(application.function)
-        assertEquals(LName("make"), factory.name)
+        assertEquals(programs.keys.callableName("make"), factory.name)
         assertEquals(listOf(LymTerm.Const(LName("Tag"))), factory.genericArguments)
         assertEquals(SirValue.Local(0), factory.arguments.first())
         assertEquals(2, factory.arguments.size)
         assertIs<SirValue.Proof>(factory.arguments.last())
-        assertEquals(LName("echo"), assertIs<SirValue.Call>(application.arguments.single()).name)
+        assertEquals(programs.keys.callableName("echo"), assertIs<SirValue.Call>(application.arguments.single()).name)
 
         val missing = assertFailsWith<LogicDiagnostic> {
             elaborate(source.replace(" using (premise = Fact.holds)", ""))
@@ -124,7 +127,7 @@ class ProofLocalElaborationTest {
             public fun make(input: Tag): Endomorphism<Tag> = { value: Tag -> value }
             public fun use(input: Tag): Tag = make(input, input)
         """)
-        val application = assertIs<SirValue.Apply>(programs.getValue(LName("use")).returned)
+        val application = assertIs<SirValue.Apply>(programs.getValue(programs.keys.callableName("use")).returned)
         assertEquals(listOf(SirValue.Local(0)), assertIs<SirValue.Call>(application.function).arguments)
         assertEquals(listOf(SirValue.Local(0)), application.arguments)
 
@@ -140,7 +143,7 @@ class ProofLocalElaborationTest {
             public fun make(input: Tag): Tag -> Fact #requires (premise) { Fact } = { value: Tag -> premise }
             public fun use(input: Tag): Fact = make(input, input) using (premise = Fact.holds)
         """)
-        val proof = assertIs<SirValue.Proof>(programs.getValue(LName("use")).returned)
+        val proof = assertIs<SirValue.Proof>(programs.getValue(programs.keys.callableName("use")).returned)
         val application = assertIs<LymTerm.App>(proof.term)
         val requirement = assertIs<LymTerm.App>(application.function)
         assertEquals(LymTerm.Const(LName("Fact.holds")), requirement.argument)
@@ -160,7 +163,8 @@ class ProofLocalElaborationTest {
                 return consume(input, evidence)
             }
         """
-        val prefix = assertIs<SirValue.Let>(elaborate(source).getValue(LName("use")).returned)
+        val programs = elaborate(source)
+        val prefix = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         val proof = assertIs<SirValue.Proof>(prefix.initializer)
         val specialization = assertIs<LymTerm.App>(assertIs<LymTerm.App>(proof.term).function)
         assertEquals(LymTerm.Const(LName("staged")), specialization.function)
@@ -186,9 +190,9 @@ class ProofLocalElaborationTest {
                 return consume(input, evidence)
             }
         """)
-        val local = assertIs<SirValue.Let>(programs.getValue(LName("use")).returned)
+        val local = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         val application = assertIs<SirValue.Apply>(local.initializer)
-        assertEquals(LName("make"), assertIs<SirValue.Call>(application.function).name)
+        assertEquals(programs.keys.callableName("make"), assertIs<SirValue.Call>(application.function).name)
         assertEquals(listOf(SirValue.Local(0)), application.arguments)
     }
 
@@ -201,8 +205,9 @@ class ProofLocalElaborationTest {
                 return consumeAt(data, evidence)
             }
         """
-        val data = assertIs<SirValue.Let>(elaborate(source).getValue(LName("use")).returned)
-        assertEquals(LName("echo"), assertIs<SirValue.Call>(data.initializer).name)
+        val programs = elaborate(source)
+        val data = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
+        assertEquals(programs.keys.callableName("echo"), assertIs<SirValue.Call>(data.initializer).name)
         val evidence = assertIs<SirValue.Let>(data.body)
         val call = assertIs<SirValue.Call>(evidence.body)
         assertEquals(SirValue.Local(1), call.arguments.first())
@@ -219,7 +224,7 @@ class ProofLocalElaborationTest {
                 return data
             }
         """)
-        val data = assertIs<SirValue.Let>(programs.getValue(LName("use")).returned)
+        val data = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         val checked = assertIs<SirValue.Let>(data.body)
         val match = assertIs<SirValue.Match>(checked.initializer)
         assertEquals(SirValue.Local(1), match.subject)
@@ -238,7 +243,7 @@ class ProofLocalElaborationTest {
             }
         """)
 
-        val evidence = assertIs<SirValue.Let>(programs.getValue(LName("use")).returned)
+        val evidence = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         val proof = assertIs<SirValue.Proof>(evidence.initializer)
         val application = assertIs<LymTerm.App>(proof.term)
         val genericApplication = assertIs<LymTerm.App>(application.function)
@@ -248,11 +253,11 @@ class ProofLocalElaborationTest {
         val checked = assertIs<SirValue.Let>(evidence.body)
         assertIs<SirValue.Proof>(checked.initializer)
         val data = assertIs<SirValue.Let>(checked.body)
-        assertEquals(LName("echo"), assertIs<SirValue.Call>(data.initializer).name)
+        assertEquals(programs.keys.callableName("echo"), assertIs<SirValue.Call>(data.initializer).name)
         val evaluated = assertIs<SirValue.Let>(data.body)
-        assertEquals(LName("ordinaryProof"), assertIs<SirValue.Call>(evaluated.initializer).name)
+        assertEquals(programs.keys.callableName("ordinaryProof"), assertIs<SirValue.Call>(evaluated.initializer).name)
         val use = assertIs<SirValue.Call>(evaluated.body)
-        assertEquals(LName("consume"), use.name)
+        assertEquals(programs.keys.callableName("consume"), use.name)
         assertIs<SirValue.Proof>(use.arguments.last())
     }
 
@@ -267,7 +272,8 @@ class ProofLocalElaborationTest {
                 return retained
             }
         """
-        val saved = assertIs<SirValue.Let>(elaborate(source).getValue(LName("use")).returned)
+        val programs = elaborate(source)
+        val saved = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
         assertEquals(LymTerm.Const(LName("ghostData")), assertIs<LymTerm.App>(assertIs<SirValue.Ghost>(saved.initializer).term).function)
         val evidence = assertIs<SirValue.Let>(saved.body)
         assertIs<SirValue.Ghost>(evidence.initializer)

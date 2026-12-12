@@ -6,6 +6,7 @@ import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.level
+import lymc.signature.preludeName
 
 /** Use the checked String representation for compiler-generated declaration or field names. */
 internal fun preludeText(text: String): LymTerm {
@@ -19,7 +20,7 @@ internal fun preludeText(text: String): LymTerm {
     val units = text.foldRight(empty) { character, tail ->
         val natural = CorePrelude.natLiteral(BigInteger.valueOf(character.code.toLong()))
         val integer = constructor(CorePrelude.INT.child("NonNeg"), emptyList(), natural)
-        val unit = constructor(LName("lym.core.uint16FromIntWrapping"), emptyList(), integer)
+        val unit = constructor(preludeName("lym.core.uint16FromIntWrapping"), emptyList(), integer)
         val head = constructor(LName("lym.core.Char.intro"), emptyList(), unit)
         constructor(LName("lym.core.List.cons"), rank, char, head, tail)
     }

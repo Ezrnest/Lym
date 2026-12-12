@@ -4,6 +4,7 @@ import lymc.core.CoreContext
 import lymc.core.CoreTypeQueries
 import lymc.core.LDeclarationKind
 import lymc.core.LName
+import lymc.signature.preludeMember
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.prop
@@ -107,7 +108,7 @@ private fun mapFunctions(form: LymTerm.Pi, domain: LogicalMap?, body: LogicalMap
 }
 
 internal fun checkedLogicalHelper(queries: CoreTypeQueries, visibleNames: Set<LName>, spelling: String): LymTerm.Const {
-    val name = logic.child(spelling)
+    val name = logic.preludeMember(spelling)
     val declaration = queries.environment.lookup(name)
     if (name !in visibleNames || declaration?.kind !in setOf(LDeclarationKind.CHECKED_DEFINITION, LDeclarationKind.CHECKED_THEOREM)) {
         throw RewriteRuleFailure("requires checked logical support '$name'; import lym.logic.*")

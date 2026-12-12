@@ -26,6 +26,7 @@ import lymc.core.prop
 import lymc.core.termDependencies
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
+import lymc.elab.sourceDeclarationSpelling
 import lymc.installation.CheckedExecutable
 import lymc.installation.CheckedExternalEffectTarget
 import lymc.installation.ImportedPureRuntimeFunction
@@ -39,6 +40,7 @@ import lymc.installation.RuntimeTypeParameter
 import lymc.signature.NominalFieldName
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
+import lymc.signature.preludeName
 import lymc.sir.CallableContract
 import lymc.sir.EffectEntryPath
 import lymc.sir.NominalStorage
@@ -67,7 +69,7 @@ class ThinLibraryInterfaceTest {
             val checked = session.check(listOf(source), listOf(root)).selectExport("api.id")
             val output = root.resolve("inc.lymi")
             val (digest, after) = session.publishExecutables(listOf(source), listOf(root), output, entries = listOf("api.id")) { targets ->
-                assertIs<CheckedExecutable.Pure>(targets.programs.getValue("api.id")).program
+                assertIs<CheckedExecutable.Pure>(targets.programs.getValue(checked.name.value)).program
             }
             val before = assertIs<CheckedExecutable.Pure>(checked.executable()).program
             assertSame(before.sir, after.sir)
@@ -290,7 +292,7 @@ class ThinLibraryInterfaceTest {
             client.writeText(source.replace("return n\n}", "return captured(n, n)\n}"))
             val withoutSlotAccess = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
             val message = withoutSlotAccess.message.orEmpty()
-            assertContains(message, "program 'use.onlyBind' could not establish #reads/#modifies")
+            assertContains(message, "program '${client.functionName("use.onlyBind")}' could not establish #reads/#modifies")
             assertContains(message, "virtual slot 'api.Counter.keep' needs signed direct #reads and #modifies ranges")
         }
     }
@@ -411,7 +413,7 @@ class ThinLibraryInterfaceTest {
             }
         """.trimIndent()
         val archive = root.resolve("local.lymlib")
-        val name = LName("api.make")
+        val name = source.functionName("api.make", program)
         val input = CompilationSession().use { publisher ->
             source.writeText(program.replace("ghost val saved = cell.payload\n    cell.payload = 0", "cell.payload = 0\n    ghost val saved = cell.payload"))
             val wrong = assertFailsWith<LogicDiagnostic> { publisher.check(listOf(source), listOf(root)) }
@@ -450,7 +452,7 @@ class ThinLibraryInterfaceTest {
                 return captured()
             }
         """.trimIndent()
-        val forward = LName("api.forward")
+        val forward = provider.functionName("api.forward", authored)
         val archives = listOf(root.resolve("original.lymi"), root.resolve("replacement.lymi"))
         val digests = CompilationSession().use { session ->
             val publications = archives.zip(listOf(authored, authored.replace("alias.left", "alias.right"))).map { (archive, program) ->
@@ -867,7 +869,7 @@ class ThinLibraryInterfaceTest {
                 val (ordinaryGuard, heapGuard) = guards
 
                 val stage = sites.filterIsInstance<SirEffectTerminator.Invoke>().single()
-                assertEquals("stage", stage.target.value.substringAfterLast('.'))
+                assertEquals(client.functionName("use.stage"), stage.target)
                 assertTrue(sites.indexOf(stage) < sites.indexOf(ordinaryGuard))
                 val decision = assertIs<SirValue.Call>(ordinaryGuard.decision)
                 assertEquals(LName("api.decideAllowed"), decision.name)
@@ -888,7 +890,7 @@ class ThinLibraryInterfaceTest {
                 val staged = assertIs<SirValue.Local>(decision.arguments.first())
                 assertTrue(staged.index >= sir.firstValueSlot + sir.parameterTypes.size)
                 val heapDecision = assertIs<SirValue.Call>(heapGuard.decision)
-                assertEquals(LName("lym.logic.bool.boolDecidableEq"), heapDecision.name)
+                assertEquals(preludeName("lym.logic.bool.boolDecidableEq"), heapDecision.name)
                 assertEquals(call.arguments.last(), heapDecision.arguments.last())
                 assertTrue(assertIs<SirValue.Local>(heapDecision.arguments.first()).index > staged.index)
                 for (guard in guards) {
@@ -906,7 +908,7 @@ class ThinLibraryInterfaceTest {
             val localDigest = compiler.writeLocalBuildSnapshot(listOf(client), listOf(root), snapshot)
             Files.delete(client)
             rejectsChangedEntryRead(compiler, input, LogicLibraryInput.localSnapshot(snapshot, localDigest), "use",
-                LName("use.bound"), "changes the checked receiver") { original ->
+                checked.declarationName("use.bound"), "changes the checked receiver") { original ->
                 val other = SirValue.Local(original.firstValueSlot + 2)
                 original.blocks.map { block ->
                     val guard = block.end as? SirEffectTerminator.Decide
@@ -932,14 +934,15 @@ class ThinLibraryInterfaceTest {
                 return actual
             }
         """.trimIndent())
+        val declared = provider.functionNames()
         val archive = root.resolve("keep.lymlib")
         val digest = CompilationSession().use { it.publishInterface(listOf(provider), listOf(root), archive).sha256 }
         Files.delete(provider)
 
         val input = LogicLibraryInput(archive, digest)
-        val keep = LName("api.keep")
+        val keep = declared("api.keep")
         val guardFailure = LName("api.GuardFailure")
-        val equality = LName("lym.math.nat.compare.natDecidableEq")
+        val equality = preludeName("lym.math.nat.compare.natDecidableEq")
         val four = 4.toBigInteger()
         val payload = 17.toBigInteger()
         val trueConstructor = CorePrelude.BOOL.child("true")
@@ -1006,7 +1009,7 @@ class ThinLibraryInterfaceTest {
 
             val combined = checked.selectExport("use.combined")
             val combinedProgram = assertNotNull(combined.owner.effectProgramOf(combined.name))
-            val carrier = LName("lym.core.RuntimeException")
+            val carrier = preludeName("lym.core.RuntimeException")
             assertEquals(LymTerm.Const(carrier), combinedProgram.coreErrorType)
             assertEquals(carrier, assertNotNull(combined.owner.effectInterfaceOf(combined.name)).errorBound)
             val combinedGuard = effectTerminators(combinedProgram.blocks).filterIsInstance<SirEffectTerminator.Decide>()
@@ -1075,7 +1078,7 @@ class ThinLibraryInterfaceTest {
                 return inspect(cell, expected)
             }
         """.trimIndent())
-        val forward = LName("consumer.forward")
+        val forward = caller.functionName("consumer.forward")
         val recorded = root.resolve("forward.snapshot")
         CompilationSession(listOf(input)).use { session ->
             val entry = session.checkLibraryFor("api.inspect").selectExport("api.inspect")
@@ -1091,7 +1094,7 @@ class ThinLibraryInterfaceTest {
             assertEquals(2, signature.arguments.parameterTypes.size)
             assertEquals(listOf("matches", "bounded"), signature.callSignature.requirements.map { it.name })
             val requirements = signature.callSignature.requirements.map { assertNotNull(it.runtime) }
-            val equality = LName("lym.math.nat.compare.natDecidableEq")
+            val equality = preludeName("lym.math.nat.compare.natDecidableEq")
             assertEquals(listOf(equality, equality), requirements.map { it.decisionHead.name })
             assertEquals(listOf(
                 listOf(RuntimeDecisionArgument.Observation(0), RuntimeDecisionArgument.Parameter(1)),
@@ -1163,7 +1166,8 @@ class ThinLibraryInterfaceTest {
             }
         """.trimIndent())
         val input = LogicLibraryInput(archive, digest)
-        val name = LName("consumer.run")
+        val declared = client.functionNames()
+        val name = declared("consumer.run")
         val recorded = root.resolve("bound.snapshot")
         CompilationSession(listOf(input)).use { session ->
             val checked = session.check(listOf(client), listOf(clientRoot))
@@ -1172,7 +1176,7 @@ class ThinLibraryInterfaceTest {
             val prefix = sir.blocks.map { it.end }
             val binding = prefix.filterIsInstance<SirEffectTerminator.BindMethod>().single()
             val stage = prefix.filterIsInstance<SirEffectTerminator.Invoke>().single()
-            assertEquals("stage", stage.target.value.substringAfterLast('.'))
+            assertEquals(declared("consumer.stage"), stage.target)
             assertTrue(stage.arguments[1] != binding.receiver)
             val observed = prefix.filterIsInstance<SirEffectTerminator.ReadField>().single()
             val guard = prefix.filterIsInstance<SirEffectTerminator.Decide>().single()
@@ -1242,12 +1246,13 @@ class ThinLibraryInterfaceTest {
                 return value
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val archive = root.resolve("api.lymlib")
         CompilationSession().use { session ->
             val publication = session.publishInterface(listOf(source), listOf(root), archive)
             Files.delete(source)
             session.replaceLibraries(listOf(LogicLibraryInput(archive, publication.sha256)))
-            val name = LName("api.keep")
+            val name = declared("api.keep")
             val installed = session.checkLibraryFor(name.value).modules.single { name in it.exports }
             val signature = installed.publicationInterface().effects.single()
             val convention = signature.contract.signature
@@ -1282,7 +1287,7 @@ class ThinLibraryInterfaceTest {
             val rejected = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
             assertContains(rejected.message.orEmpty(), "missing static evidence for precondition 'same'")
             client.writeText(clientSource)
-            val forward = LName("use.forward")
+            val forward = client.functionName("use.forward")
             val publicationInput = LogicLibraryInput(archive, publication.sha256)
             val snapshotPath = root.resolve("client.lymlib")
             val snapshot = LogicLibraryInput.localSnapshot(snapshotPath,
@@ -1329,6 +1334,7 @@ class ThinLibraryInterfaceTest {
             public fun entry(value: Nat, ready: Bool, issue: RuntimeException): Nat #nothrow =
                 try { advance(value, true, true) } catch { case _ => throw issue }
         """.trimIndent()
+        val declared = provider.functionNames()
         val archive = root.resolve("api.lymlib")
         val library = CompilationSession().use { session ->
             val publication = session.publishInterface(listOf(provider), listOf(root), archive)
@@ -1354,7 +1360,7 @@ class ThinLibraryInterfaceTest {
             val body = assertNotNull(checked.effectExecutionEntry(entry.name.value))
             val call = effectTerminators(body.sir.blocks).filterIsInstance<SirEffectTerminator.Invoke>().single()
             val imported = assertIs<CheckedExternalEffectTarget>(body.invocationOf(call)?.target)
-            assertEquals(LName("api.advance"), imported.name)
+            assertEquals(declared("api.advance"), imported.name)
             assertTrue(imported.sourceInterface.noThrow)
             val post = assertIs<SirValuePost>(imported.sourceInterface.postconditions.single())
             assertContains(termDependencies(post.proposition, null), LName("api.approved"))
@@ -1382,7 +1388,7 @@ class ThinLibraryInterfaceTest {
                 it.checkLibraryFor("api.advance")
             }
         }
-        assertContains(rejected.message.orEmpty(), "public contract 'api.advance' exposes private declaration '$hidden'")
+        assertContains(rejected.message.orEmpty(), "public contract '${declared("api.advance")}' exposes private declaration '$hidden'")
     }
 
     @Test fun genericCallsUseTheThinLibrarySignatureForBothClientTypes() {
@@ -1406,7 +1412,7 @@ class ThinLibraryInterfaceTest {
         """.trimIndent())
 
         val archive = root.resolve("identity.lymlib")
-        val identity = LName("api.identity")
+        val identity = provider.functionName("api.identity")
         CompilationSession().use { session ->
             val (digest, expectedTarget) = session.publishExecutables(listOf(provider), listOf(providerRoot), archive) { targets ->
                 val exported = assertIs<CheckedExecutable.Pure>(targets.programs.getValue(identity.value)).libraryFunction
@@ -1461,6 +1467,7 @@ class ThinLibraryInterfaceTest {
             public class Box<A: Type u, selected: A>(val first: A, val second: A)
             public fun number(): Box.{0}<Nat, 7> #nothrow = Box.{0}<Nat, 7>(17, 23)
         """.trimIndent())
+        val declared = provider.functionNames()
         val archive = root.resolve("box.lymlib")
         val publication = CompilationSession().use { session ->
             session.publishInterface(listOf(provider), listOf(providerRoot), archive)
@@ -1491,7 +1498,7 @@ class ThinLibraryInterfaceTest {
         """.trimIndent())
         val checked = CompilationSession(listOf(input)).use { it.check(listOf(client), listOf(clientRoot)) }
         val entry = assertNotNull(checked.effectExecutionEntry("use.read"))
-        assertIs<CheckedExternalEffectTarget>(entry.targetOf(LName("api.number")))
+        assertIs<CheckedExternalEffectTarget>(entry.targetOf(declared("api.number")))
         val reads = effectTerminators(entry.sir.blocks).filterIsInstance<SirEffectTerminator.Evaluate>()
             .filter { it.value is SirValue.StableField }.map { assertNotNull(entry.stableFieldOf(it)) }.toList()
         assertEquals(listOf(0, 1), reads.map { it.storageSlot })
@@ -1689,17 +1696,20 @@ class ThinLibraryInterfaceTest {
             assertSame(beforePrelude.modules.single(), publisher.checkPrelude().modules.single())
             first to second
         }
+        val apiName = provider.functionNames()
         Files.delete(provider)
         Files.delete(sibling)
         val (originalDigest, originalTargets) = before
         val (replacementDigest, replacementTargets) = after
         assertEquals(originalDigest, replacementDigest)
         assertContentEquals(Files.readAllBytes(original), Files.readAllBytes(replacement))
-        val read = LName("api.read")
-        for ((targets, worker) in listOf(originalTargets to "workerBefore", replacementTargets to "workerAfter")) {
+        val read = apiName("api.read")
+        val workers = listOf(originalTargets to "workerBefore", replacementTargets to "workerAfter").map { (targets, worker) ->
             val executable = assertIs<CheckedExecutable.Effect>(targets.programs.getValue(read.value))
             assertEquals(read, executable.name)
-            assertEquals(worker, executable.entry.executionTargets.single().value.substringAfterLast('.'))
+            val target = executable.entry.executionTargets.single()
+            assertEquals(worker, target.sourceDeclarationSpelling().substringAfterLast('.'))
+            target
         }
 
         val clientRoot = root.resolve("consumer")
@@ -1745,13 +1755,13 @@ class ThinLibraryInterfaceTest {
             assertTrue(base.constructor.open)
             val baseMarker = assertNotNull(base.stable).fields.single()
             assertEquals("marker", baseMarker.spelling)
-            assertEquals(LymTerm.Const(LName("lym.core.Nat")), baseMarker.type)
+            assertEquals(LymTerm.Const(preludeName("lym.core.Nat")), baseMarker.type)
             val member = first.selectExport("client.ordinary")
             val call = assertIs<SirValue.Call>(assertNotNull(member.owner.programOf(member.name)).sir.returned)
             assertEquals(LName("api.Counter.echo"), call.name)
             assertNull(imported.programOf(call.name))
             val inspect = assertNotNull(first.effectExecutionEntry("client.inspect"))
-            val currentName = LName("api.current")
+            val currentName = apiName("api.current")
             val current = assertIs<CheckedExternalEffectTarget>(inspect.targetOf(currentName))
             assertNull(inspect.calleeOf(currentName))
             assertNotNull(current.publicationIdentity)
@@ -1774,6 +1784,12 @@ class ThinLibraryInterfaceTest {
             val replay = local.owner.replayDependencies(local.name)
             assertEquals(setOf(local.name), replay.certificates.keys)
             assertContains(replay.opaqueTheorems, known)
+            for (name in workers) {
+                assertNull(imported.typeOf(name))
+                assertNull(imported.effectInterfaceOf(name))
+                assertNull(first.origin(name))
+                assertFailsWith<LogicInputError> { first.declarationName(name.value) }
+            }
             for (spelling in listOf("StorageBefore", "StorageAfter", "workerBefore", "workerAfter", "proofBefore", "proofAfter")) {
                 val name = LName("api.$spelling")
                 assertNull(imported.typeOf(name))
@@ -1796,20 +1812,22 @@ class ThinLibraryInterfaceTest {
             assertTrue(assertNotNull(second.origin(read)).startsWith("${replacement.toRealPath()}!"))
             assertEquals(replacementTargets.logicSha256, second.libraryOrigins.getValue(read.value))
 
+            val clientName = client.functionNames()
             val forwardingArchive = root.resolve("forwarding.lymlib")
             val (forwardingDigest, targets) = session.publishExecutables(listOf(client), listOf(clientRoot), forwardingArchive) { it }
             val programs = targets.programs
-            assertEquals(setOf("client.entry", "client.inspect", "client.inspectAgain", "client.ordinary"), programs.keys)
-            assertIs<CheckedExecutable.Pure>(programs.getValue("client.ordinary"))
-            val exportedInspect = assertIs<CheckedExecutable.Effect>(programs.getValue("client.inspect")).entry
-            val exportedAgain = assertIs<CheckedExecutable.Effect>(programs.getValue("client.inspectAgain")).entry
+            assertEquals(listOf("entry", "inspect", "inspectAgain", "ordinary").map { clientName("client.$it").value }.toSet(),
+                programs.keys)
+            assertIs<CheckedExecutable.Pure>(programs.getValue(clientName("client.ordinary").value))
+            val exportedInspect = assertIs<CheckedExecutable.Effect>(programs.getValue(clientName("client.inspect").value)).entry
+            val exportedAgain = assertIs<CheckedExecutable.Effect>(programs.getValue(clientName("client.inspectAgain").value)).entry
             assertSame(assertIs<CheckedExternalEffectTarget>(exportedInspect.targetOf(currentName)),
                 exportedAgain.targetOf(currentName))
             val allocation = effectTerminators(exportedInspect.sir.blocks).filterIsInstance<SirEffectTerminator.AllocateObject>().single()
             assertSame(assertNotNull(exportedInspect.allocationOf(allocation)), exportedAgain.nominalParameterOf(0))
             assertFailsWith<IllegalStateException> {
                 session.publishExecutables(listOf(client), listOf(clientRoot), forwardingArchive, entries = listOf("client.inspect", "client.entry")) {
-                    assertEquals(setOf("client.entry", "client.inspect"), it.programs.keys)
+                    assertEquals(setOf(clientName("client.entry").value, clientName("client.inspect").value), it.programs.keys)
                     error("backend stopped")
                 }
             }
@@ -1839,7 +1857,7 @@ class ThinLibraryInterfaceTest {
             val installed = session.checkLibraryFor("client.entry")
             assertEquals("api", installed.selectExport("client.read").owner.name)
             assertEquals("client", installed.selectExport("client.entry").owner.name)
-            assertEquals(setOf(assurance), installed.selectExport("client.entry").owner.axiomsOf(LName("client.entry")))
+            assertEquals(setOf(assurance), installed.selectExport("client.entry").owner.axiomsOf(clientName("client.entry")))
             session.replaceLibraries(listOf(forwardingInput, LogicLibraryInput(original, originalDigest)))
             val reused = session.checkLibraryFor("client.entry")
             assertSame(installed.selectExport("client.entry").owner, reused.selectExport("client.entry").owner)
@@ -1867,7 +1885,7 @@ class ThinLibraryInterfaceTest {
                 public fun entry(n: Nat): Nat #nothrow = read(n)
             """.trimIndent())
             assertContains(assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }.message.orEmpty(),
-                "missing static evidence for precondition 'valid' of 'api.read'")
+                "missing static evidence for precondition 'valid' of '${read}'")
 
             val derivedRoot = root.resolve("derived")
             val childSource = derivedRoot.resolve("derived/Child.lym")

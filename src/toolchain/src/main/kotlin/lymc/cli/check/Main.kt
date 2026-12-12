@@ -7,6 +7,7 @@ import java.nio.file.Path
 import kotlin.system.exitProcess
 import lymc.cli.readTacticBudget
 import lymc.elab.LogicDiagnostic
+import lymc.elab.sourceDeclarationSpelling
 import lymc.core.CoreKernelException
 import lymc.core.CoreResourceException
 import lymc.core.render
@@ -200,11 +201,12 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
             reads?.forEach(out::println)
         } else {
             val target = if (sourceLookup) checkNotNull(result.sourceLookup) else result.selectExport(symbol)
+            val spelling = target.name.sourceDeclarationSpelling()
             val local = if (target.name in target.owner.exports) null else target.owner.localDeclarationEvidence(target.name)
             val audit = if (reportDependencies) target.owner.replayDependencies(target.name) else null
             if (replay) {
                 if (audit == null) target.owner.replay(target.name)
-                out.println("replayed ${target.name}")
+                out.println("replayed $spelling")
                 if (audit != null) {
                     out.println("certificates=${audit.certificates.size}")
                     for ((theorem, owner) in audit.certificates) {
@@ -225,9 +227,10 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                     if (effect?.pure == true) append(" #pure")
                     if (effect?.noThrow == true) append(" #nothrow")
                 }
-                out.println("${target.name} : ${type.render()}$guarantees")
+                out.println("$spelling : ${type.render()}$guarantees")
                 result.origin(target.name)?.let { out.println("source=$it") }
             }
+            if (target.name.value != spelling) out.println("identity=${target.name}")
             val axioms = audit?.axioms ?: local?.trustedAxioms ?: checkNotNull(target.owner.axiomsOf(target.name))
             out.println("axioms=${axioms.sorted()}")
         }

@@ -23,6 +23,7 @@ import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.CheckedExternalEffectTarget
 import lymc.installation.EffectProofs
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.SirEffectProofDirective
 import lymc.sir.SirEffectTerminator
@@ -80,7 +81,7 @@ class EffectTerminationTest {
                 return (seed,(cell.count,cell.spare))
             }
         """.trimIndent()
-        val name = LName("valueposts.advance")
+        val name = source.functionName("valueposts.advance", authored)
         val snapshot = root.resolve("values.snapshot")
         source.writeText(authored)
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
@@ -216,12 +217,13 @@ class EffectTerminationTest {
                 #ensures { left.value == old(left.value) } { right.value = n }
         """.trimIndent()
         source.writeText(authored)
+        val declared = source.functionNames()
         val snapshot = root.resolve("frames.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         Files.delete(source)
         CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
             for (entry in listOf("frames.keep", "frames.other")) {
-                val name = LName(entry)
+                val name = declared(entry)
                 val replay = session.checkLibraryFor(entry).selectExport(entry).owner.replayDependencies(name)
                 if (entry == "frames.keep") assertContains(replay.certificates.keys, name.child("\$heapPost\$1"))
                 assertTrue(replay.axioms.isEmpty())
@@ -277,13 +279,13 @@ class EffectTerminationTest {
         val digest = CompilationSession().use { session ->
             session.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot)
         }
-        val entry = LName("measured.count")
         val library = LogicLibraryInput.localSnapshot(snapshot, digest)
         CompilationSession(listOf(library)).use { session ->
-            val owner = session.checkLibraryFor(entry.value).selectExport(entry.value).owner
+            val checked = session.checkLibraryFor("measured.count")
+            val (entry, owner) = checked.selectExport("measured.count")
             owner.replay(entry)
             assertNotNull(owner.localDeclarationEvidence(entry.child("\$termination")))
-            val fill = LName("measured.fill")
+            val fill = checked.declarationName("measured.fill")
             owner.replay(fill)
             assertNotNull(owner.localDeclarationEvidence(fill.child("\$heapPost\$0")))
         }
@@ -319,7 +321,8 @@ class EffectTerminationTest {
         val snapshot = root.resolve("points.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val module = PublishedLogicLibrary.read(LogicLibraryInput.localSnapshot(snapshot, digest)).contents.modules.getValue("points")
-        val worker = module.steps.single { it.candidate.replayName == LName("points.keep") }
+        val keep = module.functionName("points.keep")
+        val worker = module.steps.single { it.candidate.replayName == keep }
         val sir = assertIs<DeclarationCandidate.EffectProgram>(worker.candidate).sir
         val choice = effectTerminators(sir.blocks).filterIsInstance<SirEffectTerminator.Selection>().single()
         val ids = listOf(choice.whenTrue, choice.whenFalse).map { arm ->
@@ -368,20 +371,21 @@ class EffectTerminationTest {
         val snapshot = root.resolve("points.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         Files.delete(source)
-        val name = LName("points.keep")
-        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
+        val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
+        val image = PublishedLogicLibrary.read(saved).contents
+        val module = image.modules.getValue("points")
+        val name = module.functionName("points.keep")
+        CompilationSession(listOf(saved)).use { session ->
             val restored = session.checkLibraryFor(name.value).selectExport(name.value)
             val replay = restored.owner.replayDependencies(name)
-            assertTrue(replay.certificates.keys.any { it.value.startsWith("points.keep.\$termination.\$completionPoint\$") })
+            assertTrue(replay.certificates.keys.any { it.value.startsWith("$name.\$termination.\$completionPoint\$") })
             assertContains(replay.certificates.keys, name.child("\$heapPost\$0"))
             assertContains(replay.certificates.keys, name.child("\$heapPost\$1"))
-            assertTrue(replay.certificates.keys.none { it.value.startsWith("points.keep.\$heapPost") &&
+            assertTrue(replay.certificates.keys.none { it.value.startsWith("$name.\$heapPost") &&
                 ".\$completionPoint\$" in it.value })
             assertTrue(replay.axioms.isEmpty())
         }
 
-        val image = PublishedLogicLibrary.read(LogicLibraryInput.localSnapshot(snapshot, digest)).contents
-        val module = image.modules.getValue("points")
         val worker = module.steps.single { it.candidate.replayName == name }
         val proofs = assertNotNull(worker.effectProofs)
         assertTrue(proofs.completionPoints.isNotEmpty())
@@ -400,7 +404,7 @@ class EffectTerminationTest {
             assertContains(failure.message.orEmpty(), "could not establish #terminating")
         }
         reject(proofs.completionPoints.dropLast(1))
-        reject(listOf(LymTerm.Const(LName("lym.core.Nat"))) + proofs.completionPoints.drop(1))
+        reject(listOf(LymTerm.Const(preludeName("lym.core.Nat"))) + proofs.completionPoints.drop(1))
     }
 
     @Test fun sharesHeapContinuationsAndChecksUnusedBranchAssertionsOnReplay() {
@@ -434,9 +438,10 @@ class EffectTerminationTest {
         val saved = LogicLibraryInput.localSnapshot(archive, digest)
         val image = PublishedLogicLibrary.read(saved).contents
         val module = image.modules.getValue("joins")
-        fun workerStep(name: String) = module.steps.single { it.candidate.replayName == LName("joins.$name") }
-        val one = assertNotNull(workerStep("one").effectProofs)
-        val four = assertNotNull(workerStep("four").effectProofs)
+        fun workerStep(name: LName) = module.steps.single { it.candidate.replayName == name }
+        val one = assertNotNull(workerStep(module.functionName("joins.one")).effectProofs)
+        val fourStep = workerStep(module.functionName("joins.four"))
+        val four = assertNotNull(fourStep.effectProofs)
         fun bytes(proofs: EffectProofs): Int = CoreTermCodec().encode(proofs.completionPoints + assertNotNull(proofs.termination)).size
         assertTrue(four.completionPoints.size <= 4 * one.completionPoints.size)
         assertTrue(bytes(four) <= 4 * bytes(one))
@@ -446,7 +451,7 @@ class EffectTerminationTest {
 
         val reduced = EffectProofs(four.normalExits, four.dataAccess, four.postconditions, four.purity,
             four.publicObservation, four.termination, four.completionPoints.dropLast(1))
-        val steps = module.steps.map { if (it.candidate.replayName == LName("joins.four")) it.copy(effectProofs = reduced) else it }
+        val steps = module.steps.map { if (it === fourStep) it.copy(effectProofs = reduced) else it }
         val damaged = LogicLibraryCodec.encode(image.copy(modules = image.modules + ("joins" to module.copy(steps = steps))))
         val corrupt = root.resolve("missing-assertion.lymlib")
         Files.write(corrupt, damaged)
@@ -504,10 +509,8 @@ class EffectTerminationTest {
         val dependency = LogicLibraryInput(library, published.sha256)
         CompilationSession(listOf(dependency)).use { session ->
             val checked = session.check(listOf(consumer), listOf(consumerRoot))
-            val update = LName("usecounts.update")
-            val fresh = LName("usecounts.fresh")
-            for (name in listOf(update, fresh)) {
-                val owner = checked.selectExport(name.value).owner
+            for (spelling in listOf("usecounts.update", "usecounts.fresh")) {
+                val (name, owner) = checked.selectExport(spelling)
                 assertTrue(owner.effectInterfaceOf(name)?.terminating == true)
                 assertNotNull(owner.localDeclarationEvidence(name.child("\$termination")))
             }
@@ -539,6 +542,7 @@ class EffectTerminationTest {
             }
         """.trimIndent()
         source.writeText(program)
+        val apiName = source.functionNames()
         val snapshot = root.resolve("local.lymlib")
         val surface = root.resolve("surface.lymlib")
         val withdrawnSurface = root.resolve("withdrawn.lymlib")
@@ -561,9 +565,9 @@ class EffectTerminationTest {
         assertContains(divergent.message.orEmpty(), "could not establish #terminating")
         Files.delete(source)
 
-        val choose = LName("api.choose")
-        val chooseOrRaise = LName("api.chooseOrRaise")
-        val entry = LName("use.entry")
+        val choose = apiName("api.choose")
+        val chooseOrRaise = apiName("api.chooseOrRaise")
+
         val clientRoot = root.resolve("consumer")
         val client = clientRoot.resolve("use/Main.lym")
         client.parent.createDirectories()
@@ -578,16 +582,18 @@ class EffectTerminationTest {
             public fun entry(value: RuntimeException, error: RuntimeException, abort: Bool): RuntimeException #terminating #nothrow =
                 try { chooseOrRaise(value, error, abort) } catch { case caught: RuntimeException => caught }
         """.trimIndent())
+        val declared = client.functionNames()
+        val entry = declared("use.entry")
         val thin = LogicLibraryInput(surface, publicDigest)
         val clientSnapshot = root.resolve("client.lymlib")
         val clientDigest = CompilationSession(listOf(thin)).use { session ->
             val module = session.checkLibraryFor(choose.value).modules.single { choose in it.exports }
             val guarantees = module.publicationInterface().effects.associate { it.name to it.contract.guarantees }
             assertTrue(guarantees.getValue(choose).terminating)
-            val failed = guarantees.getValue(LName("api.fail"))
+            val failed = guarantees.getValue(apiName("api.fail"))
             assertTrue(failed.terminating)
             assertFalse(failed.noThrow)
-            val handled = guarantees.getValue(LName("api.recover"))
+            val handled = guarantees.getValue(apiName("api.recover"))
             assertTrue(handled.terminating && handled.noThrow)
             assertTrue(guarantees.getValue(LName("api.Ticket.value")).terminating)
             assertNull(module.localDeclarationEvidence(choose.child("\$termination")))
@@ -599,11 +605,11 @@ class EffectTerminationTest {
             val term = assertNotNull(owner.localDeclarationEvidence(entry.child("\$termination")))
             assertTrue(term.localProofAvailable)
             assertTrue(owner.effectInterfaceOf(entry)?.terminating == true)
-            assertTrue(owner.effectInterfaceOf(LName("use.overrideExit"))?.terminating == true)
+            assertTrue(owner.effectInterfaceOf(declared("use.overrideExit"))?.terminating == true)
             val body = assertNotNull(checked.effectExecutionEntry(entry.value))
             val handler = assertIs<SirEffectTerminator.Handling>(body.sir.blocks.first().end)
             val invoke = assertIs<SirEffectTerminator.Invoke>(handler.protected.blocks.first().end)
-            assertEquals(listOf(LymTerm.Const(LName("lym.core.RuntimeException"))), invoke.typeArguments)
+            assertEquals(listOf(LymTerm.Const(preludeName("lym.core.RuntimeException"))), invoke.typeArguments)
             val imported = assertIs<CheckedExternalEffectTarget>(body.invocationOf(invoke)?.target)
             assertEquals(chooseOrRaise, imported.name)
             assertTrue(imported.sourceInterface.terminating && !imported.sourceInterface.noThrow)
@@ -636,7 +642,7 @@ class EffectTerminationTest {
 
         val image = PublishedLogicLibrary.read(local).contents
         val provider = image.modules.getValue("api")
-        val other = provider.steps.single { it.candidate.replayName == LName("api.alternative") }
+        val other = provider.steps.single { it.candidate.replayName == apiName("api.alternative") }
         val wrongProof = assertNotNull(other.effectProofs?.termination)
         val changedSteps = provider.steps.map { step ->
             if (step.candidate.replayName != choose) step else {
@@ -707,14 +713,15 @@ class EffectTerminationTest {
             }
         """.trimIndent()
         source.writeText(program)
+        val declared = source.functionNames()
         val snapshot = root.resolve("measured.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
         val steps = PublishedLogicLibrary.read(saved).contents
             .modules.getValue("measured").steps.associateBy { it.candidate.replayName }
-        val observe = LName("measured.observe")
+        val observe = declared("measured.observe")
         assertNotNull(steps.getValue(observe).effectProofs?.termination)
-        val name = LName("measured.entry")
+        val name = declared("measured.entry")
         val entry = steps.getValue(name)
         val worker = assertIs<DeclarationCandidate.EffectProgram>(entry.candidate)
         val loop = effectTerminators(worker.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
@@ -727,8 +734,8 @@ class EffectTerminationTest {
         assertNotNull(cleanup.transfers.loopBack)
         assertNotNull(assertIs<SirEffectTerminator.Return>(cleanup.cleanup.blocks.last().end).cleanupProof)
         val dependencies = termDependencies(assertNotNull(entry.effectProofs?.termination), null)
-        assertContains(dependencies, LName("lym.program.loop.measuredComputationCompletion"))
-        assertContains(dependencies, LName("lym.program.semantics.callable.linkedCompletionPost"))
+        assertContains(dependencies, preludeName("lym.program.loop.measuredComputationCompletion"))
+        assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedCompletionPost"))
         Files.delete(source)
         CompilationSession(listOf(saved)).use { session ->
             session.checkLibraryFor(name.value).selectExport(name.value).owner.replay(name)
@@ -783,11 +790,11 @@ class EffectTerminationTest {
         val snapshot = root.resolve("lexicalexit.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
-        val name = LName("lexicalexit.entry")
+        val name = source.functionName("lexicalexit.entry")
         val entry = PublishedLogicLibrary.read(saved).contents.modules.getValue("lexicalexit").steps
             .single { it.candidate.replayName == name }
         val proof = assertNotNull(entry.effectProofs?.termination)
-        assertContains(termDependencies(proof, null), LName("lym.program.loop.measuredComputationCompletion"))
+        assertContains(termDependencies(proof, null), preludeName("lym.program.loop.measuredComputationCompletion"))
 
         Files.delete(source)
         CompilationSession(listOf(saved)).use { session ->
@@ -870,12 +877,13 @@ class EffectTerminationTest {
             }
         """.trimIndent()
         source.writeText(program)
+        val declared = source.functionNames()
         val snapshot = root.resolve("finite.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
-        val name = LName("finite.entry")
-        val walk = LName("finite.walk")
-        val choose = LName("finite.choose")
+        val name = declared("finite.entry")
+        val walk = declared("finite.walk")
+        val choose = declared("finite.choose")
         val steps = PublishedLogicLibrary.read(saved).contents.modules.getValue("finite").steps.associateBy { it.candidate.replayName }
         val entry = steps.getValue(name)
         assertNotNull(steps.getValue(walk).effectProofs?.normalExits)
@@ -889,7 +897,7 @@ class EffectTerminationTest {
         val cleanup = effectTerminators(loop.iteration.blocks).filterIsInstance<SirEffectTerminator.Cleanup>().single()
         assertNotNull(cleanup.transfers.loopBackProgress)
         val proof = assertNotNull(entry.effectProofs?.termination)
-        assertContains(termDependencies(proof, null), LName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"))
+        assertContains(termDependencies(proof, null), preludeName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"))
         val open = steps.getValue(choose)
         val openWorker = assertIs<DeclarationCandidate.EffectProgram>(open.candidate)
         val outlined = effectTerminators(openWorker.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
@@ -900,7 +908,7 @@ class EffectTerminationTest {
         val openProofs = assertNotNull(open.effectProofs)
         assertNotNull(openProofs.normalExits)
         val openProof = assertNotNull(openProofs.termination)
-        assertContains(termDependencies(openProof, null), LName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"))
+        assertContains(termDependencies(openProof, null), preludeName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"))
 
         Files.delete(source)
         CompilationSession(listOf(saved)).use { session ->
@@ -960,7 +968,7 @@ class EffectTerminationTest {
         val snapshot = root.resolve("effectfulfinite.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
-        val name = LName("effectfulfinite.entry")
+        val name = source.functionName("effectfulfinite.entry")
         val steps = PublishedLogicLibrary.read(saved).contents.modules.getValue("effectfulfinite").steps.associateBy { it.candidate.replayName }
         val entry = steps.getValue(name)
         val worker = assertIs<DeclarationCandidate.EffectProgram>(entry.candidate)
@@ -968,9 +976,9 @@ class EffectTerminationTest {
         assertNotNull(assertIs<SirLoopControl.Partial>(loop.control).accessibility)
         val next = effectTerminators(loop.iteration.blocks).filterIsInstance<SirEffectTerminator.Invoke>().single().target
         val nextProof = assertNotNull(steps.getValue(next).effectProofs?.termination)
-        assertContains(termDependencies(nextProof, null), LName("lym.program.semantics.entryHeapRequestCompletion"))
+        assertContains(termDependencies(nextProof, null), preludeName("lym.program.semantics.entryHeapRequestCompletion"))
         val entryProof = assertNotNull(entry.effectProofs?.termination)
-        assertContains(termDependencies(entryProof, null), LName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"))
+        assertContains(termDependencies(entryProof, null), preludeName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"))
 
         Files.delete(source)
         CompilationSession(listOf(saved)).use { session ->
@@ -1138,14 +1146,14 @@ class EffectTerminationTest {
             it.writeLocalBuildSnapshot(listOf(source), listOf(clientRoot), snapshot)
         }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
-        val name = LName("localheap.entry")
+        val name = source.functionName("localheap.entry")
         val entry = PublishedLogicLibrary.read(saved).contents.modules.getValue("localheap").steps
             .single { it.candidate.replayName == name }
         val proof = assertNotNull(entry.effectProofs?.termination)
         val dependencies = termDependencies(proof, null)
-        assertContains(dependencies, LName("lym.program.semantics.entryHeapRequestCompletion"))
-        assertContains(dependencies, LName("lym.program.semantics.callable.linkedAllocatedCompletionPost"))
-        assertContains(dependencies, LName("lym.program.semantics.callable.linkedAllocatedCaptureCompletionPost"))
+        assertContains(dependencies, preludeName("lym.program.semantics.entryHeapRequestCompletion"))
+        assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedAllocatedCompletionPost"))
+        assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedAllocatedCaptureCompletionPost"))
 
         Files.delete(source)
         CompilationSession(listOf(dependency, saved)).use { session ->
@@ -1174,7 +1182,8 @@ class EffectTerminationTest {
         }
         assertContains(
             wrongReceiver.message.orEmpty(),
-            ".borrowed' could not establish #ensures: no established nominal field observation",
+            "program '${source.functionName("localheap.borrowed")}' could not establish #ensures: " +
+                "no established nominal field observation matches this normal exit",
         )
     }
 
@@ -1199,9 +1208,9 @@ class EffectTerminationTest {
         val snapshot = root.resolve("indexedheap.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
-        val name = LName("indexedheap.replaceAndRead")
         val image = PublishedLogicLibrary.read(saved).contents
         val module = image.modules.getValue("indexedheap")
+        val name = module.functionName("indexedheap.replaceAndRead")
         val step = module.steps.single { it.candidate.replayName == name }
         val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val requests = effectTerminators(candidate.sir.blocks)
@@ -1209,9 +1218,9 @@ class EffectTerminationTest {
         assertEquals(1, requests.filterIsInstance<SirEffectTerminator.WriteArraySlot>().count())
         val proof = assertNotNull(step.effectProofs?.termination)
         val dependencies = termDependencies(proof, null)
-        assertContains(dependencies, LName("lym.program.semantics.entryHeapRequestCompletion"))
-        assertContains(dependencies, LName("lym.program.semantics.HeapStep.inspect"))
-        assertContains(dependencies, LName("lym.program.semantics.HeapStep.update"))
+        assertContains(dependencies, preludeName("lym.program.semantics.entryHeapRequestCompletion"))
+        assertContains(dependencies, preludeName("lym.program.semantics.HeapStep.inspect"))
+        assertContains(dependencies, preludeName("lym.program.semantics.HeapStep.update"))
 
         // Preserve the parameter types, request sequence and final heap, but exchange the
         // reply from before the write with the reply from after it in the returned pair.
@@ -1313,31 +1322,32 @@ class EffectTerminationTest {
                 return cell.visits
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val snapshot = root.resolve("loopheap.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
         val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
         val rules = mapOf(
-            LName("loopheap.measured") to LName("lym.program.loop.measuredComputationCompletion"),
-            LName("loopheap.finite") to LName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"),
-            LName("loopheap.single") to LName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"),
+            declared("loopheap.measured") to preludeName("lym.program.loop.measuredComputationCompletion"),
+            declared("loopheap.finite") to preludeName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"),
+            declared("loopheap.single") to preludeName("lym.program.semantics.callable.linkedWorkerLoopCompletionFromEntryWith"),
         )
         val steps = PublishedLogicLibrary.read(saved).contents.modules.getValue("loopheap").steps.associateBy { it.candidate.replayName }
         for ((name, rule) in rules) {
             val proof = assertNotNull(steps.getValue(name).effectProofs?.termination)
             val dependencies = termDependencies(proof, null)
             assertContains(dependencies, rule)
-            assertContains(dependencies, LName("lym.program.semantics.entryHeapRequestCompletion"))
-            assertContains(dependencies, LName("lym.program.semantics.nominalAllocationReadyIntro"))
-            if (name.value == "loopheap.single") {
-                assertContains(dependencies, LName("lym.logic.wellfounded.AccessibilityTree.step"))
+            assertContains(dependencies, preludeName("lym.program.semantics.entryHeapRequestCompletion"))
+            assertContains(dependencies, preludeName("lym.program.semantics.nominalAllocationReadyIntro"))
+            if (name == declared("loopheap.single")) {
+                assertContains(dependencies, preludeName("lym.logic.wellfounded.AccessibilityTree.step"))
             }
         }
-        val bound = LName("loopheap.bound")
+        val bound = declared("loopheap.bound")
         val boundProof = assertNotNull(steps.getValue(bound).effectProofs?.termination)
         val boundReferences = termDependencies(boundProof, null)
-        assertContains(boundReferences, LName("lym.program.loop.measuredComputationCompletion"))
-        assertContains(boundReferences, LName("lym.program.semantics.callable.linkedFactoryBindCompletionAt"))
-        assertContains(boundReferences, LName("lym.program.semantics.callable.linkedWorkerInvokeCompletion"))
+        assertContains(boundReferences, preludeName("lym.program.loop.measuredComputationCompletion"))
+        assertContains(boundReferences, preludeName("lym.program.semantics.callable.linkedFactoryBindCompletionAt"))
+        assertContains(boundReferences, preludeName("lym.program.semantics.callable.linkedWorkerInvokeCompletion"))
 
         source.writeText(Files.readString(source).replace("cell.visits = 7", "if (again) { continue }; cell.visits = 7"))
         val missing = assertFailsWith<IllegalArgumentException> {

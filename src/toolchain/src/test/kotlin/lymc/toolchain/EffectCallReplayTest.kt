@@ -24,6 +24,7 @@ import lymc.core.instantiateArguments
 import lymc.core.level
 import lymc.elab.DeclarationCandidate
 import lymc.signature.CallPhase
+import lymc.signature.preludeName
 import lymc.sir.RuntimeGuardCallee
 import lymc.sir.SirEffectBlock
 import lymc.sir.SirEffectCase
@@ -92,7 +93,7 @@ class EffectCallReplayTest {
                 }
             }
         """)
-        val name = LName("observed.count")
+        val name = provider.functionName("observed.count")
         val archive = root.resolve("observed.snapshot")
         CompilationSession().use { session ->
             val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
@@ -128,7 +129,7 @@ class EffectCallReplayTest {
             assertEquals(read.receiver, recursive.arguments[1])
             assertNotNull(recursive.decrease)
             val failure = effectTerminators(guard.whenFalse.blocks).toList()
-            assertEquals(LName("lym.core.RuntimeException"), failure.filterIsInstance<SirEffectTerminator.AllocateObject>().single().owner)
+            assertEquals(preludeName("lym.core.RuntimeException"), failure.filterIsInstance<SirEffectTerminator.AllocateObject>().single().owner)
             assertEquals(1, failure.count { it is SirEffectTerminator.Raise })
 
             val changedRegion = SirEffectRegion(successor.region.blocks.map {
@@ -165,13 +166,14 @@ class EffectCallReplayTest {
                 #requires { Lt(middle.toNat, upper.toNat) } = middle
             public fun ordered(start: Size, middle: Size, upper: Size): Size = keepOrdered(start, middle, upper)
         """)
+        val declared = provider.functionNames()
         val archive = root.resolve("guards.lymlib")
         CompilationSession().use { session ->
             val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
             val original = LogicLibraryInput.localSnapshot(archive, digest)
             Files.delete(provider)
-            val name = LName("guards.selected")
-            val ordered = LName("guards.ordered")
+            val name = declared("guards.selected")
+            val ordered = declared("guards.ordered")
             session.replaceLibraries(listOf(original))
             val installed = session.checkLibraryFor(name.value).modules.single { name in it.exports }
             assertNotNull(installed.effectProgramOf(name))
@@ -278,23 +280,25 @@ class EffectCallReplayTest {
             val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
             val original = LogicLibraryInput.localSnapshot(archive, digest)
             Files.delete(provider)
-            val name = LName("callbacks.selected")
-            val observed = LName("callbacks.observed")
+            val contents = PublishedLogicLibrary.read(original).contents
+            val module = contents.modules.getValue("callbacks")
+            val name = module.functionName("callbacks.selected")
+            val observed = module.functionName("callbacks.observed")
             session.replaceLibraries(listOf(original))
             val installed = session.checkLibraryFor(name.value).modules.single { name in it.exports }
             assertNotNull(installed.effectProgramOf(name))
             val replayed = assertNotNull(installed.effectProgramOf(observed))
             assertEquals(listOf(SirValue.Local(replayed.firstValueSlot)),
                 replayed.blocks.mapNotNull { it.end as? SirEffectTerminator.InvokeCallback }.single().arguments)
-            val contents = PublishedLogicLibrary.read(original).contents
-            val module = contents.modules.getValue("callbacks")
             assertNotNull(module.steps.single { it.candidate.replayName == observed }.effectProofs?.normalExits)
-            val wide = LName("callbacks.widened")
+            val wide = module.functionName("callbacks.widened")
             assertEquals(1, assertNotNull(installed.effectProgramOf(wide)).universeParameters.size)
             assertNotNull(module.steps.single { it.candidate.replayName == wide }.effectProofs?.normalExits)
-            assertNotNull(module.steps.single { it.candidate.replayName == LName("callbacks.runWidened") }.effectProofs?.normalExits)
-            assertNotNull(module.steps.single { it.candidate.replayName == LName("callbacks.applyOpen") }.effectProofs?.normalExits)
-            val openName = LName("callbacks.runOpen")
+            for (spelling in listOf("callbacks.runWidened", "callbacks.applyOpen")) {
+                val target = module.functionName(spelling)
+                assertNotNull(module.steps.single { it.candidate.replayName == target }.effectProofs?.normalExits)
+            }
+            val openName = module.functionName("callbacks.runOpen")
             val openStep = module.steps.single { it.candidate.replayName == openName }
             val openProofs = assertNotNull(openStep.effectProofs)
             assertNotNull(openProofs.normalExits)
@@ -307,7 +311,7 @@ class EffectCallReplayTest {
             assertEquals(SirValue.Local(open.firstValueSlot), adaptation.source)
             assertEquals(listOf(CorePrelude.boolType()), invocation.instance.typeArguments)
             assertEquals(listOf(level(1)), invocation.instance.universeArguments)
-            val registered = LName("callbacks.registerPrivately")
+            val registered = module.functionName("callbacks.registerPrivately")
             val publicObservation = assertNotNull(installed.localDeclarationEvidence(registered.child("\$publicObservation")))
             assertEquals(emptySet(), publicObservation.trustedAxioms)
             assertNotNull(module.steps.single { it.candidate.replayName == registered }.effectProofs?.publicObservation)
@@ -550,7 +554,7 @@ class EffectCallReplayTest {
         val failure = assertFailsWith<LogicInputError> {
             check(consumer, LogicLibraryInput.localSnapshot(invalid, ArtifactIdentity.content(bytes).hex))
         }
-        assertContains(failure.message.orEmpty(), "program correspondence for 'api.walk'")
+        assertContains(failure.message.orEmpty(), "program correspondence for '${selected.name}'")
     }
 
     @Test fun replayChecksAnOrdinaryValueAtItsAuthoredInitializer() {
@@ -610,7 +614,7 @@ class EffectCallReplayTest {
         val imported = check(consumer, LogicLibraryInput.localSnapshot(archive, digest)).selectExport("use.decision")
         val blocks = assertNotNull(imported.owner.effectProgramOf(imported.name)).blocks
         val initializer = assertIs<SirEffectTerminator.Evaluate>(blocks.first().end)
-        assertEquals(LName("lym.logic.bool.boolDecidableEq"), assertIs<SirValue.Call>(initializer.value).name)
+        assertEquals(preludeName("lym.logic.bool.boolDecidableEq"), assertIs<SirValue.Call>(initializer.value).name)
         assertEquals(initializer.result, blocks[initializer.next.target].replyType)
     }
 
@@ -624,10 +628,11 @@ class EffectCallReplayTest {
             }
             public fun total(flag: Bool): Bool #total = if (flag) false else true
         """)
+        val declared = provider.functionNames()
         val module = CompilationSession().use { it.check(listOf(provider), listOf(root.resolve("producer"))).modules.single() }
-        val tailName = LName("conditions.tail")
+        val tailName = declared("conditions.tail")
         val tail = assertNotNull(module.effectProgramOf(tailName))
-        val initializer = assertNotNull(module.effectProgramOf(LName("conditions.initializer")))
+        val initializer = assertNotNull(module.effectProgramOf(declared("conditions.initializer")))
         assertEquals(CallPhase.EFFECTFUL, assertNotNull(module.effectInterfaceOf(tailName)).callSignature.phase)
         val tailBranch = assertIs<SirEffectTerminator.Branch>(tail.blocks.first().end)
         val initializerBranch = assertIs<SirEffectTerminator.Branch>(initializer.blocks.first().end)
@@ -639,7 +644,7 @@ class EffectCallReplayTest {
             assertEquals(CorePrelude.BOOL.child("true"), returnedTag(branch.whenFalse))
         }
         assertEquals(tail.blocks.last(), initializer.blocks.last())
-        assertNotNull(module.programOf(LName("conditions.total")))
+        assertNotNull(module.programOf(declared("conditions.total")))
     }
 
     @Test fun staticEvidenceFollowsActualArgumentsThroughSourceFreeEffectCalls() {
@@ -697,6 +702,8 @@ class EffectCallReplayTest {
                 return first(observed, c, initial)
             }
         """)
+        val leftName = left.functionNames()
+        val rightName = right.functionNames()
         val archive = root.resolve("direct.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(caller), listOf(root.resolve("producer")), archive) }
         val published = LogicLibraryInput.localSnapshot(archive, digest)
@@ -706,7 +713,7 @@ class EffectCallReplayTest {
         val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val sir = candidate.sir
         val calls = sir.blocks.mapNotNull { it.end as? SirEffectTerminator.Invoke }
-        assertEquals(listOf(LName("left.zero"), LName("left.measure"), LName("right.measure")), effectTargets(sir.blocks))
+        assertEquals(listOf(leftName("left.zero"), leftName("left.measure"), rightName("right.measure")), effectTargets(sir.blocks))
         assertEquals(emptyList(), calls[0].arguments)
         assertEquals(listOf(2, 3, 4).map { SirValue.Local(it) }, calls[1].arguments)
         assertEquals(listOf(4, 3, 2).map { SirValue.Local(it) }, calls[2].arguments)
@@ -721,7 +728,7 @@ class EffectCallReplayTest {
                 lastCall.typeArguments, lastCall.instance.universeArguments, lastCall.valueIndices,
                 lastCall.instance.packsValueIndices, lastCall.decrease)
         val changes = listOf(
-            variant(LName("right.measure"), lastCall.arguments) to "changes the canonical target",
+            variant(rightName("right.measure"), lastCall.arguments) to "changes the canonical target",
             variant(lastCall.target, lastCall.arguments.reversed()) to "changes authored argument 1",
         )
         for ((changedCall, message) in changes) {
@@ -742,10 +749,10 @@ class EffectCallReplayTest {
         val reopened = restored.selectExport("use.run")
         assertEquals(effectTargets(sir.blocks), effectTargets(assertNotNull(reopened.owner.effectProgramOf(reopened.name)).blocks))
         val entry = assertNotNull(restored.effectExecutionEntry("use.run"))
-        val zero = assertNotNull(entry.calleeOf(LName("left.zero")))
-        val measure = LName("left.measure")
+        val zero = assertNotNull(entry.calleeOf(leftName("left.zero")))
+        val measure = leftName("left.measure")
         assertSame(assertNotNull(entry.calleeOf(measure)), zero.calleeOf(measure))
-        assertNull(zero.calleeOf(LName("right.measure")))
+        assertNull(zero.calleeOf(rightName("right.measure")))
         assertNull(entry.calleeOf(entry.sir.name))
     }
 
@@ -763,15 +770,16 @@ class EffectCallReplayTest {
                 return (observed,(cell.value,cell.spare))
             }
         """)
+        val declared = producer.functionNames()
         val archive = root.resolve("assembled.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(producer), listOf(root.resolve("producer")), archive) }
         val published = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(published).contents
         val publication = contents.modules.getValue("assembled")
-        val step = publication.steps.single { it.candidate.replayName == LName("assembled.assemble") }
+        val step = publication.steps.single { it.candidate.replayName == declared("assembled.assemble") }
         val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val sir = candidate.sir
-        val pair = LName("lym.core.Pair")
+        val pair = preludeName("lym.core.Pair")
         fun product(value: SirValue): SirValue.Constructor = assertIs<SirValue.Constructor>(value).also {
             assertEquals(pair, it.family)
             assertEquals(pair.child("intro"), it.name)
@@ -796,7 +804,7 @@ class EffectCallReplayTest {
         val reopened = checked.selectExport("use.assemble")
         verifyReadsAndReturn(assertNotNull(reopened.owner.effectProgramOf(reopened.name)))
         val entry = assertNotNull(checked.effectExecutionEntry("use.assemble"))
-        val target = LName("assembled.update")
+        val target = declared("assembled.update")
         val callee = assertNotNull(entry.calleeOf(target))
         assertEquals(target, callee.sir.name)
         val allocation = entry.sir.blocks.mapNotNull { it.end as? SirEffectTerminator.AllocateObject }.single()
@@ -917,7 +925,7 @@ class EffectCallReplayTest {
         val failure = assertFailsWith<IllegalArgumentException> {
             CompilationSession().use { it.check(listOf(source(path, uncaught)), listOf(root.resolve("producer"))) }
         }
-        assertContains(failure.message.orEmpty(), "program 'boundexit.entry' could not establish #nothrow")
+        assertContains(failure.message.orEmpty(), "program '${root.resolve(path).functionName("boundexit.entry")}' could not establish #nothrow")
     }
 
     private fun check(client: Path, input: LogicLibraryInput): CheckedCompilation =

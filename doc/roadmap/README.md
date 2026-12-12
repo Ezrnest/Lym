@@ -9,7 +9,7 @@
 | [统一计算与组合式验证](unified-computation-design.md) | 开放高阶调用的前缀安全、非尾递归与两种退出的组合，以及跨堆和跨层级的公开观察。 |
 | [局部 Ghost 状态](ghost-state.md) | 证明阶段的迭代、跨调用模型和源级擦除定理。 |
 | [模块接口](module-interfaces.md) | 独立审计材料、声明级依赖失效和具有明确依据的重新链接。 |
-| [编译器结构与性能](compiler-refactoring.md) | 按需引导、受检产物复用、JVM 布局特化和独立转换证据。 |
+| [编译器结构与性能](compiler-refactoring.md) | 按需引导、受检产物复用、JVM 布局特化和MIR 转换的人工审查。 |
 | [长期方向](long-term.md) | 结构化并发、数学库、证明自动化、宿主互操作和组件自举。 |
 
 现行源码语义见[语言参考](../language-reference/README.md)。工程验证规则见[验证与完成标准](../../AGENTS.md#验证与完成标准)。

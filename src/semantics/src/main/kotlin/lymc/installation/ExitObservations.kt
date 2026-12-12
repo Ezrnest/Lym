@@ -16,6 +16,7 @@ import lymc.core.level
 import lymc.core.normalize
 import lymc.core.prop
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectRegionOutput
@@ -27,9 +28,9 @@ private val and = LName("lym.logic.And")
 private val andIntro = and.child("intro")
 private val andLeft = and.child("left")
 private val andRight = and.child("right")
-private val eqSym = LName("lym.core.eqSym")
-private val eqTrans = LName("lym.core.eqTrans")
-private val transport = LName("lym.core.transport")
+private val eqSym = preludeName("lym.core.eqSym")
+private val eqTrans = preludeName("lym.core.eqTrans")
+private val transport = preludeName("lym.core.transport")
 private val natEqualFalseIff = LName("lym.math.nat.compare.natEqualFalseIff")
 
 internal val addressSeparationReferences = setOf(ReferenceIdentity.comparison, natEqualFalseIff, andLeft, eqSym)

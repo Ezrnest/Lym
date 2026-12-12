@@ -1,65 +1,206 @@
 package lymc.frontend
 
+import java.security.MessageDigest
+import java.util.HexFormat
 import lymc.frontend.ast.*
 
-internal fun sourceCallableSignature(typeParams: List<TypeParam>, params: List<Param>, property: Boolean = false): String {
+/** A mutual block is checked together, but each family introduces its own name and visibility. */
+private inline fun Program.forEachSignatureName(visit: (String, Visibility) -> Unit) {
+    for (decl in declarations) {
+        if (decl is MutualInductiveDecl) {
+            for (family in decl.families) visit(family.name, family.visibility)
+        } else {
+            val name = decl.sourceDeclarationName() ?: continue
+            visit(name, requireNotNull(decl.sourceVisibility()))
+        }
+    }
+}
+
+/**
+ * Resolve source names before assigning declaration identities. The parser-only Prelude index uses
+ * the same tables as package checking. Full import diagnostics remain with the module resolver.
+ */
+class CallableSignatureScope(
+    programs: List<Program>,
+    private val packageFor: ((Program, ImportDecl) -> String)? = null,
+    private val external: (String) -> Map<String, String> = { emptyMap() },
+) {
+    private val packages = programs.groupBy { it.packageName.orEmpty() }
+    private val shared = mutableMapOf<String, Set<String>>()
+    private val providers = mutableMapOf<String, Map<String, String>>()
+    private val files = mutableMapOf<Program, Map<String, String>>()
+
+    private fun exports(provider: String): Map<String, String> {
+        providers[provider]?.let { return it }
+        val sources = packages[provider] ?: return external(provider).also { providers[provider] = it }
+        val names = mutableMapOf<String, String>()
+        // Publish the package's own names before traversing its public imports, including cycles.
+        providers[provider] = names
+        for (file in sources) file.forEachSignatureName { name, visibility ->
+            if (visibility == Visibility.PUBLIC) names[name] = "$provider.$name"
+        }
+        for (file in sources) for (spec in file.imports) {
+            if (spec.isPublic) collect(file, spec, names, qualified = false)
+        }
+        return names
+    }
+
+    private fun collect(file: Program, spec: ImportDecl, into: MutableMap<String, String>, qualified: Boolean) {
+        val path = spec.name.removeSuffix(".*")
+        val provider = packageFor?.invoke(file, spec) ?: when {
+            path != spec.name || path in packages -> path
+            else -> path.substringBeforeLast('.', "")
+        }
+        val names = exports(provider)
+        if (path == provider) {
+            for ((key, origin) in names) {
+                into[spec.alias?.let { "$it.$key" } ?: key] = origin
+                if (qualified) into["$provider.$key"] = origin
+            }
+        } else {
+            val member = path.removePrefix("$provider.")
+            val origin = names[member] ?: path
+            into[spec.alias ?: member.substringAfterLast('.')] = origin
+            if (qualified) into[path] = origin
+        }
+    }
+
+    internal fun references(program: Program): Map<String, String> = files.getOrPut(program) {
+        buildMap {
+            for (spec in program.imports) collect(program, spec, this, qualified = true)
+            if (isEmpty()) return@buildMap
+            val owner = program.packageName.orEmpty()
+            val localNames = shared.getOrPut(owner) {
+                buildSet {
+                    for (file in packages[owner].orEmpty()) file.forEachSignatureName { name, visibility ->
+                        if (visibility != Visibility.PRIVATE) add(name)
+                    }
+                }
+            }
+            keys.removeAll(localNames)
+            program.forEachSignatureName { name, visibility ->
+                if (visibility == Visibility.PRIVATE) remove(name)
+            }
+        }
+    }
+}
+
+/** A top-level function owns the same identity whether declared alone or in an overload family. */
+fun ordinaryCallableSpelling(
+    program: Program, function: FunDecl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
+): String? {
+    if (function.isGhost || function.extensionMemberName != null || function.intrinsic != null ||
+        FunModifier.OPERATOR in function.modifiers || function.tacticAnnotation != null || function.decisionFor != null
+    ) return null
+    val signature = sourceCallableSignature(function.typeParams, function.params,
+        owner = program.packageName, references = scope.references(program))
+    return "${function.name}\$overload$signature"
+}
+
+internal fun sourceCallableSignature(
+    typeParams: List<TypeParam>, params: List<Param>, property: Boolean = false,
+    owner: String? = null, references: Map<String, String> = emptyMap(),
+): String {
+    val signatureTypes = SignatureTypes(owner, references)
     val names = linkedMapOf<String, String>()
     val bounds = typeParams.mapIndexed { index, parameter ->
-        val bound = signatureType(parameter.bound, names)
+        val bound = signatureTypes.encode(parameter.bound, names, index)
         names[parameter.name] = "T$index"
         bound
     }
     val arguments = params.mapIndexed { index, parameter ->
-        val type = signatureType(parameter.type, names)
+        val type = signatureTypes.encode(parameter.type, names, typeParams.size + index)
         names[parameter.name] = "p$index"
         "${parameter.isGhost}:${parameter.isContext}:$type"
     }
     val signature = (if (property) "val" else "") + bounds.joinToString(";", "<", ">") + arguments.joinToString(";", "(", ")")
-    return java.security.MessageDigest.getInstance("SHA-256").digest(signature.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 255) }
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(signature.toByteArray(Charsets.UTF_8)))
 }
 
-private fun signatureType(type: TypeAst, names: Map<String, String>): String = when (type) {
-    is TypeAst.Name -> if (type.parts.size == 1) names[type.parts.single()] ?: "name:${type.parts.single()}" else "name:${type.parts.joinToString(".")}"
-    is TypeAst.App -> "app:${type.isValueApplication}(${signatureType(type.callee, names)};${type.universeArgs?.joinToString { it.render() }};${type.args.joinToString(";") { signatureType(it, names) }})"
-    is TypeAst.Field -> "field(${signatureType(type.target, names)};${type.name})"
-    is TypeAst.Pi -> {
-        val local = type.paramName?.let { names + (it to "b${names.size}") } ?: names
-        "pi(${if (type.isGhost) "ghost;" else ""}${signatureType(type.domain, names)};${signatureType(type.codomain, local)})"
+/** Binder depths include shadowed and anonymous parameters. Universe IDs follow their first use. */
+private class SignatureTypes(private val owner: String?, private val references: Map<String, String>) {
+    private val levels = mutableMapOf<String, Int>()
+
+    private fun level(ast: LevelAst): String = when (ast) {
+        is LevelAst.Fixed -> ast.value.toString()
+        is LevelAst.Name -> "u${levels.getOrPut(ast.name) { levels.size }}"
+        is LevelAst.Succ -> "succ(${level(ast.level)})"
+        is LevelAst.Max -> "max(${level(ast.left)},${level(ast.right)})"
+        is LevelAst.IMax -> "imax(${level(ast.left)},${level(ast.right)})"
     }
-    is TypeAst.Callable -> {
-        val local = names.toMutableMap()
-        val domains = type.params.mapIndexed { index, parameter ->
-            val domain = signatureType(parameter.type, local)
-            if (parameter.name != "_") local[parameter.name] = "b${names.size + index}"
-            if (parameter.isGhost) "ghost:$domain" else domain
+
+    private fun reference(parts: List<String>, names: Map<String, String>): String {
+        val head = parts.first()
+        val local = names[head]
+        if (local != null) return parts.drop(1).fold(local) { target, field -> "field($target;$field)" }
+        val raw = parts.joinToString(".")
+        val spelling = references[raw] ?: references[head]?.let { it + raw.removePrefix(head) } ?: raw
+        val canonical = defaultScopeSpellings[spelling] ?: when {
+            owner == null || !spelling.startsWith("$owner.") -> spelling
+            else -> spelling.removePrefix("$owner.")
         }
-        val errors = type.throwsTypes.map { signatureType(it, local) }.sorted().distinct()
-        fun placeKey(place: Expr): String = when (place) {
-            is Expr.Name -> local[place.value] ?: place.value
-            is Expr.Field -> "${placeKey(place.target)}.${place.name}"
-            is Expr.Index -> "${placeKey(place.target)}[${placeKey(place.index)}]"
-            is Expr.Range -> "${placeKey(place.start)}..<${placeKey(place.end)}"
-            else -> place.render()
-        }
-        fun range(clause: FootprintClause?) = clause?.places?.map(::placeKey)
-            ?.distinct()?.sorted()?.joinToString(",", "{", "}") ?: "*"
-        val access = if (type.reads?.places == null && type.modifies?.places == null) ""
-            else ";reads=${range(type.reads)};modifies=${range(type.modifies)}"
-        val publication = if (type.noEscape.isEmpty()) "" else
-            type.noEscape.map { local[it.parameter] ?: it.parameter }.sorted().joinToString(",", ";noescape={", "}")
-        "callable(${type.isPure};${type.requiresTermination};${type.requiresNoThrow};" +
-            "${domains.joinToString(";")};${signatureType(type.result, local)};${errors.joinToString(";")}$access$publication)"
+        return "name:$canonical"
     }
-    is TypeAst.Equality -> "eq(${signatureType(type.left, names)};${signatureType(type.right, names)})"
-    is TypeAst.Lambda -> {
-        val local = names.toMutableMap()
-        val parameters = type.params.mapIndexed { index, parameter ->
-            val domain = signatureType(parameter.type, local)
-            local[parameter.name] = "l${names.size + index}"
-            "${parameter.isGhost}:${parameter.isContext}:$domain"
+
+    fun encode(type: TypeAst, names: Map<String, String>, depth: Int): String = when (type) {
+        is TypeAst.Name -> reference(type.parts, names)
+        is TypeAst.App -> {
+            val callee = encode(type.callee, names, depth)
+            val levels = type.universeArgs?.joinToString(transform = ::level)
+            val arguments = type.args.mapIndexed { index, argument ->
+                val label = type.argumentNames.getOrNull(index)?.let { "$it=" }.orEmpty()
+                label + encode(argument, names, depth)
+            }
+            "app:${type.isValueApplication}($callee;$levels;${arguments.joinToString(";")})"
         }
-        "lambda(${parameters.joinToString(";")};${signatureType(type.body, local)})"
+        is TypeAst.Field -> "field(${encode(type.target, names, depth)};${type.name})"
+        is TypeAst.Pi -> {
+            val local = type.paramName?.let { names + (it to "b$depth") } ?: names
+            "pi(${if (type.isGhost) "ghost;" else ""}${encode(type.domain, names, depth)};${encode(type.codomain, local, depth + 1)})"
+        }
+        is TypeAst.Callable -> {
+            val local = names.toMutableMap()
+            val domains = type.params.mapIndexed { index, parameter ->
+                val domain = encode(parameter.type, local, depth + index)
+                if (parameter.name != "_") local[parameter.name] = "b${depth + index}"
+                if (parameter.isGhost) "ghost:$domain" else domain
+            }
+            val errors = type.throwsTypes.map { encode(it, local, depth + type.params.size) }.sorted().distinct()
+            fun placeKey(place: Expr): String = when (place) {
+                is Expr.Name -> local[place.value] ?: place.value
+                is Expr.Field -> "${placeKey(place.target)}.${place.name}"
+                is Expr.Index -> "${placeKey(place.target)}[${placeKey(place.index)}]"
+                is Expr.Range -> "${placeKey(place.start)}..<${placeKey(place.end)}"
+                else -> place.render()
+            }
+            fun range(clause: FootprintClause?) = clause?.places?.map(::placeKey)
+                ?.distinct()?.sorted()?.joinToString(",", "{", "}") ?: "*"
+            val access = if (type.reads?.places == null && type.modifies?.places == null) ""
+                else ";reads=${range(type.reads)};modifies=${range(type.modifies)}"
+            val publication = if (type.noEscape.isEmpty()) "" else
+                type.noEscape.map { local[it.parameter] ?: it.parameter }.sorted().joinToString(",", ";noescape={", "}")
+            "callable(${type.isPure};${type.requiresTermination};${type.requiresNoThrow};" +
+                "${domains.joinToString(";")};${encode(type.result, local, depth + type.params.size)};${errors.joinToString(";")}$access$publication)"
+        }
+        is TypeAst.Equality -> "eq(${encode(type.left, names, depth)};${encode(type.right, names, depth)})"
+        is TypeAst.Lambda -> {
+            val local = names.toMutableMap()
+            val parameters = type.params.mapIndexed { index, parameter ->
+                val domain = encode(parameter.type, local, depth + index)
+                local[parameter.name] = "l${depth + index}"
+                "${parameter.isGhost}:${parameter.isContext}:$domain"
+            }
+            "lambda(${parameters.joinToString(";")};${encode(type.body, local, depth + type.params.size)})"
+        }
+        is TypeAst.Sort -> when (type.name) {
+            SortName.PROP -> "Prop"
+            SortName.TYPE -> type.level?.let(::level)?.takeUnless { it == "0" }?.let { "Type $it" } ?: "Type"
+            SortName.SORT -> when (val sort = type.level?.let(::level)) {
+                "0" -> "Prop"
+                "1" -> "Type"
+                else -> "Sort $sort"
+            }
+        }
+        is TypeAst.Literal, is TypeAst.Hole, is TypeAst.Error -> type.render()
     }
-    is TypeAst.Sort, is TypeAst.Literal, is TypeAst.Hole, is TypeAst.Error -> type.render()
 }

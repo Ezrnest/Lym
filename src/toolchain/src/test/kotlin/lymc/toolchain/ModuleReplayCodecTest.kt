@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreBinding
@@ -66,6 +67,22 @@ import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
 
 class ModuleReplayCodecTest {
+    @Test fun bundledReplaySharesIdenticalTermsWhilePreservingBinderNamesAndDeclarationSlots() {
+        val steps = listOf("x", "x", "y").mapIndexed { index, binder ->
+            val nat = LymTerm.Const(CorePrelude.NAT)
+            val declaration = UncheckedDeclaration(LName("fixture.id$index"), LymTerm.Pi(binder, nat, nat),
+                LymTerm.Lam(binder, nat, LymTerm.BVar(0, binder)))
+            ModuleReplayStep(0, index, DeclarationCandidate.Definition(declaration, exported = true))
+        }
+        val payload = ModuleReplayCodec.encodeBundled(steps)
+        val restored = DataInputStream(payload.inputStream()).use(ModuleReplayCodec::decode)
+        assertEquals(steps, restored)
+        val values = restored.map { assertIs<LymTerm.Lam>(assertIs<DeclarationCandidate.Definition>(it.candidate).declaration.value) }
+        assertSame(values.first(), values[1])
+        assertEquals(listOf("x", "x", "y"), values.map { it.nameHint })
+        assertEquals(listOf("x", "x", "y"), values.map { assertIs<LymTerm.BVar>(it.body).nameHint })
+    }
+
     @Test fun ordinaryInterfacesKeepTheirIdentityInAnArchiveWithVirtualAccess() {
         val need = PublishedVirtualAccessAdmission(0, LName("caller.Gate.submit"))
         fun module(name: String, admissions: List<PublishedVirtualAccessAdmission>): PublishedLogicModule {
@@ -81,9 +98,9 @@ class ModuleReplayCodecTest {
         val contents = LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), mapOf(plain.name to plain))
         fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.decode(it) }
         val individual = LogicLibraryCodec.encode(contents)
-        assertEquals(0x4C594D2D, ByteBuffer.wrap(individual).int)
+        assertEquals(0x4C594D30, ByteBuffer.wrap(individual).int)
         val combined = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + (caller.name to caller)))
-        assertEquals(0x4C594D2D, ByteBuffer.wrap(combined).int)
+        assertEquals(0x4C594D30, ByteBuffer.wrap(combined).int)
         val restored = read(combined).modules
         assertEquals(listOf(need), restored.getValue(caller.name).surface!!.effects.single().virtualAccessAdmissions)
         assertEquals(LogicLibraryCodec.interfaceIdentity(read(individual).modules.getValue(plain.name)),

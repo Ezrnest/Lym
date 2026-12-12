@@ -26,6 +26,7 @@ import lymc.elab.LogicDiagnostic
 import lymc.installation.CheckedExecutable
 import lymc.installation.RuntimeDataType
 import lymc.installation.RuntimeNominalType
+import lymc.signature.preludeName
 import lymc.sir.SirFunction
 import lymc.sir.SirValue
 import org.junit.jupiter.api.io.TempDir
@@ -48,6 +49,7 @@ class LogicLibraryTest {
             }
             public theorem law(value: Nat): value == value by proof { @exact(refl) }
         """)
+        val declared = provider.functionNames()
         val published = publish(provider)
         Files.delete(provider)
         val consumer = source("consumer/client/Api.lymx", """
@@ -61,8 +63,8 @@ class LogicLibraryTest {
             val checked = session.check(listOf(consumer), listOf(root.resolve("consumer")))
             val pure = assertIs<CheckedExecutable.Pure>(checked.executable("client.same"))
             val effect = assertIs<CheckedExecutable.Effect>(checked.executable("client.write"))
-            assertEquals(LName("lib.keep"), pure.name)
-            assertEquals(LName("lib.store"), effect.entry.sir.name)
+            assertEquals(declared("lib.keep"), pure.name)
+            assertEquals(declared("lib.store"), effect.entry.sir.name)
             val libraryPure = session.libraryExecutable("lib.keep")
             val libraryEffect = session.libraryExecutable("lib.store")
             assertEquals(pure.name, assertIs<CheckedExecutable.Pure>(libraryPure.executable).name)
@@ -156,8 +158,8 @@ class LogicLibraryTest {
         assertEquals(listOf(0, 1), parameters.map { it.sourceIndex })
         val receiverLayout = assertIs<RuntimeNominalType>(parameters[0].type)
         assertEquals(LName("lib.Box"), receiverLayout.name)
-        assertEquals(listOf(LymTerm.Const(LName("lym.core.Bool"))), receiverLayout.fieldTypes)
-        assertEquals(RuntimeDataType(LName("lym.core.Nat")), parameters[1].type)
+        assertEquals(listOf(LymTerm.Const(preludeName("lym.core.Bool"))), receiverLayout.fieldTypes)
+        assertEquals(RuntimeDataType(preludeName("lym.core.Nat")), parameters[1].type)
     }
 
     @Test fun independentlyInstallsPrivateEvidenceAndReexportsWithTheProviderSourcesGone() {
@@ -187,15 +189,16 @@ class LogicLibraryTest {
             public fun entry(): Nat #ensures { result == 7 } = Box<Nat>(7).get()
             public fun flag(): Bool #ensures { result == false } = Box<Nat>(7).get(false)
         """)
+        val declared = client.functionNames()
         CompilationSession(listOf(published)).use { session ->
             val checked = session.check(listOf(client), listOf(root.resolve("consumer")))
             assertEquals(listOf("leaf", "api"), checked.importedPackages)
             assertEquals(listOf("client"), checked.rebuiltModules.filterNot { it == "<prelude>" })
             assertTrue(assertNotNull(checked.origin(LName("leaf.reflexive"))).startsWith("${published.file.toRealPath()}!"))
-            assertEquals(LName("client.entry"), checked.program("entry").sir.name)
+            assertEquals(declared("client.entry"), checked.program("entry").sir.name)
             checked.modules.single().replay(LName("client.agrees"))
-            checked.modules.single().replay(LName("client.entry"))
-            checked.modules.single().replay(LName("client.flag"))
+            checked.modules.single().replay(declared("client.entry"))
+            checked.modules.single().replay(declared("client.flag"))
             val warm = session.check(listOf(client), listOf(root.resolve("consumer")))
             assertEquals(listOf("<prelude>", "leaf", "api", "client"), warm.reusedModules)
             assertTrue(warm.importedPackages.isEmpty())
@@ -251,6 +254,7 @@ class LogicLibraryTest {
             package lib
             public fun entry(): Nat #ensures { result == 7 } = 7
         """)
+        val declared = provider.functionNames()
         val client = source("consumer/client/Main.lymx", """
             package client
             public import lib.entry
@@ -273,10 +277,10 @@ class LogicLibraryTest {
         assertContains(assertFailsWith<LogicInputError> { inspect(client, missingProof) }.message.orEmpty(), "missing certificate")
         assertContains(assertFailsWith<LogicInputError> { inspect(client, wrongBody.copy(sha256 = good.sha256)) }
             .message.orEmpty(), "SHA-256 does not match")
-        assertEquals(LName("lib.entry"), inspect(client, good).program("entry").sir.name)
+        assertEquals(declared("lib.entry"), inspect(client, good).program("entry").sir.name)
         val exported = CompilationSession(listOf(good)).use { it.libraryExecutable("lib.entry") }
         assertEquals(good.sha256, exported.logicSha256)
-        assertEquals(LName("lib.entry"), assertIs<CheckedExecutable.Pure>(exported.executable).program.sir.name)
+        assertEquals(declared("lib.entry"), assertIs<CheckedExecutable.Pure>(exported.executable).program.sir.name)
     }
 
     @Test fun aValidReplacementBodyAndProofCannotOverrideTheOriginalSource() {
@@ -287,6 +291,7 @@ class LogicLibraryTest {
             public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
         """.trimIndent()
         val provider = source("producer/lib/Wrappers.lym", providerText)
+        val declared = provider.functionNames()
         val client = source("consumer/client/Main.lym", "package client\npublic import lib.seven")
         val original = publish(provider)
         provider.writeText(providerText.replace("result == 7", "result == 8").replace("identity(7)", "identity(8)"))
@@ -303,7 +308,7 @@ class LogicLibraryTest {
             assertEquals(emptySet(), export.owner.axiomsOf(export.name))
         }
 
-        val name = LName("lib.seven")
+        val name = declared("lib.seven")
         val contents = PublishedLogicLibrary.read(original).contents
         val claim = contents.modules.getValue("lib")
         val step = claim.steps.single { it.candidate.replayName == name }
@@ -331,7 +336,7 @@ class LogicLibraryTest {
         val claim = contents.modules.getValue("lib")
         val pkg = claim.packages.getValue("lib")
         val file = pkg.files.single()
-        val hiddenByPackage = LName("lym.math.nat.order.natLeBool")
+        val hiddenByPackage = preludeName("lym.math.nat.order.natLeBool")
         val outOfScope = writeVariant(contents, claim.copy(packages = mapOf("lib" to
             pkg.copy(files = listOf(file.copy(importedNames = file.importedNames + hiddenByPackage))))))
         val otherCore = writeVariant(contents.copy(bootstrap = contents.bootstrap + ("lym.core" to ArtifactIdentity.content(byteArrayOf(0)))), claim)
@@ -379,6 +384,7 @@ class LogicLibraryTest {
             internal fun identity(n: Nat): Nat #transparent = n
             public fun unpack(box: Box): Nat #transparent = identity(box.item)
         """)
+        val declared = impl.functionNames()
         val group = SourceModule("boxlib", listOf("lib.api", "lib.impl"))
         val published = publish(api, listOf(group))
         val contents = PublishedLogicLibrary.read(published).contents
@@ -390,7 +396,7 @@ class LogicLibraryTest {
 
         val apiScope = claim.packages.getValue("lib.api")
         val file = apiScope.files.single()
-        val illegal = file.copy(importedNames = file.importedNames + LName("lib.impl.identity"))
+        val illegal = file.copy(importedNames = file.importedNames + declared("lib.impl.identity"))
         val wrongScope = writeVariant(contents, claim.copy(packages = claim.packages +
             (apiScope.name to apiScope.copy(files = listOf(illegal)))))
         Files.delete(api)
@@ -410,7 +416,7 @@ class LogicLibraryTest {
             assertEquals(listOf("client"), checked.rebuiltModules.filterNot { it == "<prelude>" })
             assertTrue(checked.moduleWork.getValue("client").elaborationAttempts > 0)
             assertEquals(ModuleCheckWork(0, 0, 0), checked.moduleWork.getValue(group.name))
-            checked.modules.single().replay(LName("client.entry"))
+            checked.modules.single().replay(client.functionName("client.entry"))
             val replacement = Files.copy(published.file, root.resolve("boxlib-copy.lymlib"))
             session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(replacement, published.sha256)))
             assertFailsWith<LogicInputError> {
@@ -421,7 +427,7 @@ class LogicLibraryTest {
             assertEquals(ModuleCheckWork(0, 0, 0), warm.moduleWork.getValue("client"))
             assertSame(checked.modules.single(), warm.modules.single())
             assertSame(checked.selectExport("client.unpack").owner, warm.selectExport("client.unpack").owner)
-            assertTrue(assertNotNull(warm.origin(LName("lib.impl.unpack"))).startsWith("${replacement.toRealPath()}!"))
+            assertTrue(assertNotNull(warm.origin(declared("lib.impl.unpack"))).startsWith("${replacement.toRealPath()}!"))
             val selected = session.libraryExecutable("lib.impl.unpack")
             assertIs<CheckedExecutable.Pure>(selected.executable)
             assertEquals(published.sha256, selected.logicSha256)
@@ -446,8 +452,9 @@ class LogicLibraryTest {
             public fun pick(): Nat = 7
         """)
         val group = SourceModule("nested", listOf("demo", "demo.Lane"))
+        val nestedPick = nested.functionName("demo.Lane.pick")
         fun assertQualifiedExports(select: (String) -> CheckedDeclaration) {
-            assertEquals(LName("demo.Lane.pick"), select("demo.Lane.pick").name)
+            assertEquals(nestedPick, select("demo.Lane.pick").name)
             assertEquals(LName("base.Lane.pick"), select("demo.Alternate.pick").name)
             val missing = assertFailsWith<LogicInputError> { select("demo.Lane.absent") }
             assertContains(missing.message.orEmpty(), "unknown exported declaration 'demo.Lane.absent'")
@@ -457,7 +464,7 @@ class LogicLibraryTest {
             val checked = session.check(listOf(facade, nested), listOf(root.resolve("producer")))
             assertQualifiedExports(checked::selectExport)
             assertEquals(LName("base.Lane.pick"), checked.selectExport("Lane.pick").name)
-            assertEquals(LName("demo.Lane.pick"), checked.selectExport("pick").name)
+            assertEquals(nestedPick, checked.selectExport("pick").name)
         }
 
         val archive = publish(facade, listOf(group))
@@ -494,11 +501,11 @@ class LogicLibraryTest {
         val group = SourceModule("rules", listOf("app", "policy"))
         CompilationSession(emptyList(), listOf(group)).use { session ->
             val checked = session.check(listOf(app), listOf(sourceRoot))
-            assertEquals(LName("app.entry"), checked.program("entry").sir.name)
+            assertEquals(app.functionName("app.entry"), checked.program("entry").sir.name)
             val warm = session.check(listOf(app), listOf(sourceRoot))
             assertEquals(listOf("<prelude>", group.name), warm.reusedModules)
             val separate = session.check(listOf(client), listOf(sourceRoot, clientRoot))
-            assertEquals(LName("client.entry"), separate.program("entry").sir.name)
+            assertEquals(client.functionName("client.entry"), separate.program("entry").sir.name)
 
             val originalPolicy = Files.readString(policy)
             policy.writeText(originalPolicy + "\n@decisionFor(Ready)\npublic fun another(): Decidable<Ready> = witness()\n")
@@ -511,7 +518,7 @@ class LogicLibraryTest {
         val contents = PublishedLogicLibrary.read(published).contents
         val claim = contents.modules.getValue(group.name)
         val name = LName("policy.decideReady")
-        val appStep = claim.steps.single { it.candidate.replayName == LName("app.entry") }
+        val appStep = claim.steps.single { it.candidate.replayName == app.functionName("app.entry") }
         val call = assertIs<DeclarationCandidate.Program>(appStep.candidate).definition
         assertTrue(name in termDependencies(call.type, call.value))
         val registration = claim.steps.single { it.candidate.replayName == name }
@@ -524,7 +531,7 @@ class LogicLibraryTest {
         Files.delete(policy)
         val restored = inspect(client, published)
         assertEquals(group.packages, restored.importedPackages)
-        assertEquals(LName("client.entry"), restored.program("entry").sir.name)
+        assertEquals(client.functionName("client.entry"), restored.program("entry").sir.name)
         assertContains(assertFailsWith<LogicInputError> { inspect(client, missing) }.message.orEmpty(), "policy.decideReady")
 
         client.writeText("""

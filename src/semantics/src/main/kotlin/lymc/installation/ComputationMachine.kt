@@ -10,6 +10,7 @@ import lymc.core.equivalentTo
 import lymc.core.lccTerm
 import lymc.core.level
 import lymc.core.succ
+import lymc.signature.preludeName
 
 /** The actual machine state and its checked heap projection. */
 sealed class CheckedMachineState {
@@ -60,7 +61,7 @@ private val handle = LName("lym.program.identity.Fn")
 private val registry = LName("lym.program.semantics.Registry")
 private val closure = LName("lym.program.semantics.ClosureEntry")
 private val validFn = LName("lym.program.semantics.ValidFn")
-private val resolveBody = LName("lym.program.semantics.resolveBody")
+private val resolveBody = preludeName("lym.program.semantics.resolveBody")
 private val listIndexDecision = LName("lym.collections.listIndexDecision")
 private val inBounds = LName("lym.logic.Decidable.isTrue")
 private val optionSome = LName("lym.core.Option.some")

@@ -65,7 +65,7 @@ class NamedCallElaborationTest {
             public fun pureShadow(pick: Tag -> Tag, value: Tag): Tag #total = pick(value)
             public fun effectShadow(run: Tag, value: Tag): Tag #nothrow = run(value)
         """.trimIndent()))
-        val identity = LName("identity")
+        val identity = logicSymbols(source, source.declarations[1]).single().name
         val worker = LName("workers.echo")
         val other = LName("workers.other")
         val imports = mapOf(
@@ -239,6 +239,8 @@ class NamedCallElaborationTest {
                 val saved = keep(fetchLeft(first), fetchOther(second))
                 return saved
             }
+            public fun named(first: Tag, second: Tag): Tag #nothrow =
+                keep(right = fetchRight(second), left = fetchLeft(first))
         """.trimIndent()))
         val (tagDeclaration, otherDeclaration, keepDeclaration, entryDeclaration, invalidDeclaration) = source.declarations
         val tag = LymTerm.Const(LName("Tag"))
@@ -282,6 +284,13 @@ class NamedCallElaborationTest {
         assertEquals(listOf(tag), call.genericArguments)
         assertEquals(listOf(SirValue.Local(4), SirValue.Local(5)), call.arguments)
         assertEquals(SirValue.Local(6), assertIs<SirEffectTerminator.Return>(blocks[3].end).value)
+
+        val named = assertIs<DeclarationCandidate.EffectProgram>(elaborator.elaborate(source.declarations.last(), kernel,
+            checkedCallable, { null }, effectCall = workers::get))
+        val operations = named.sir.blocks.map { it.end }
+        assertEquals(listOf(right, left), operations.filterIsInstance<SirEffectTerminator.Invoke>().map { it.target })
+        val selected = assertIs<SirValue.Call>(assertIs<SirEffectTerminator.Evaluate>(operations[2]).value)
+        assertEquals(listOf(SirValue.Local(5), SirValue.Local(4)), selected.arguments)
 
         val failure = assertFailsWith<LogicDiagnostic> {
             elaborator.elaborate(invalidDeclaration, kernel, checkedCallable, { null }, effectCall = workers::get)

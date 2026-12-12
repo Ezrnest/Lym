@@ -22,6 +22,7 @@ import lymc.core.termDependencies
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
+import lymc.signature.preludeName
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectRegion
 import lymc.sir.SirEffectTerminator
@@ -36,6 +37,7 @@ class EffectNoThrowTest {
     @Test fun publishesAndReplaysTheNormalExitProofForTheActualWorker() {
         val providerRoot = root.resolve("provider")
         val source = file("provider/api/Recover.lym", worker)
+        val declared = source.functionNames()
         val archive = root.resolve("recovery.lymlib")
         val digest = CompilationSession().use { session ->
             val published = session.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive)
@@ -45,7 +47,7 @@ class EffectNoThrowTest {
         }
         val original = LogicLibraryInput.localSnapshot(archive, digest)
         val provider = PublishedLogicLibrary.read(original).contents.modules.getValue("api")
-        val step = provider.steps.single { it.candidate.replayName == LName("api.recover") }
+        val step = provider.steps.single { it.candidate.replayName == declared("api.recover") }
         assertNotNull(assertNotNull(step.effectProofs).normalExits)
         Files.delete(source)
 
@@ -56,7 +58,7 @@ class EffectNoThrowTest {
         restored.owner.replay(restored.name)
         assertEquals(emptySet(), restored.owner.axiomsOf(restored.name))
         val resolved = restored.owner.linkedEffectNormalExitsOf(restored.name)
-        assertContains(termDependencies(resolved.proposition, null), LName("lym.program.semantics.EntryNormalExits"))
+        assertContains(termDependencies(resolved.proposition, null), preludeName("lym.program.semantics.EntryNormalExits"))
         assertEquals(emptySet(), resolved.axioms)
     }
 
@@ -75,8 +77,8 @@ class EffectNoThrowTest {
         val checked = CompilationSession().use { it.check(listOf(source), listOf(providerRoot)) }
         val normal = checked.linkedNormalExits("api.recover")
         val dependencies = termDependencies(normal.proof, null)
-        assertContains(dependencies, LName("lym.program.linking.entryNormalInstallLinkedName"))
-        assertContains(dependencies, LName("lym.program.semantics.callable.linkedWorkerExistingNormal"))
+        assertContains(dependencies, preludeName("lym.program.linking.entryNormalInstallLinkedName"))
+        assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedWorkerExistingNormal"))
         assertEquals(emptySet(), normal.axioms)
     }
 
@@ -303,9 +305,10 @@ class EffectNoThrowTest {
             assertTrue(effectTerminators(sir.blocks).any { it is SirEffectTerminator.InvokeCallback })
             val replay = checked.linkedNormalExits("api.entry")
             val used = termDependencies(replay.proof, null)
-            assertTrue(used.any { it.value.endsWith(".direct.\$normalExits") })
-            assertTrue(used.any { it.value.endsWith(".bound.\$normalExits") })
-            assertTrue(used.any { it.value.endsWith(".forward.\$normalExits") })
+            val declared = source.functionNames()
+            assertContains(used, declared("api.direct").child("\$normalExits"))
+            assertContains(used, declared("api.bound").child("\$normalExits"))
+            assertContains(used, declared("api.forward").child("\$normalExits"))
             assertTrue(replay.axioms.isEmpty())
             entry.owner.replay(entry.name)
 
@@ -364,6 +367,7 @@ class EffectNoThrowTest {
         """.trimIndent()
         val providerRoot = root.resolve("provider")
         val source = file("provider/api/Recover.lym", sourceText)
+        val declared = source.functionNames()
         val archive = root.resolve("recursive-recovery.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         Files.delete(source)
@@ -374,11 +378,11 @@ class EffectNoThrowTest {
             it.check(listOf(receiver), listOf(root.resolve("consumer"))).selectExport("use.entry")
         }
         selected.owner.replay(selected.name)
-        val recover = LName("api.recover")
+        val recover = declared("api.recover")
         val normal = selected.owner.linkedEffectNormalExitsOf(recover)
         val dependencies = termDependencies(normal.proof, null)
         for (rule in listOf("entryNormalInstallLinkedName", "entryNormalInstallGroupMembers")) {
-            assertContains(dependencies, LName("lym.program.linking.$rule"))
+            assertContains(dependencies, preludeName("lym.program.linking.$rule"))
         }
         assertContains(dependencies, recover.child("\$normalExits"))
         assertEquals(emptySet(), normal.axioms)
@@ -398,7 +402,7 @@ class EffectNoThrowTest {
                 it.check(listOf(receiver), listOf(root.resolve("consumer")))
             }
         }
-        assertContains(rejected.message.orEmpty(), "program correspondence for 'api.entry': checked parameter changes the SIR type")
+        assertContains(rejected.message.orEmpty(), "program correspondence for '${selected.name}': checked parameter changes the SIR type")
     }
 
     @Test fun replaysTheNormalExitProofOfTheSecondRecursiveMember() {
@@ -433,6 +437,7 @@ class EffectNoThrowTest {
         """.trimIndent()
         val providerRoot = root.resolve("provider")
         val source = file("provider/api/Keep.lym", sourceText)
+        val stamp = source.functionName("api.stamp")
         val archive = root.resolve("group.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         Files.delete(source)
@@ -442,18 +447,18 @@ class EffectNoThrowTest {
             val checked = session.check(listOf(client), listOf(root.resolve("consumer")))
             val member = checked.selectExport("use.keep")
             val memberProof = member.owner.linkedEffectNormalExitsOf(member.name)
-            assertContains(termDependencies(memberProof.proof, null), LName("lym.program.linking.entryNormalInstallGroupMembers"))
+            assertContains(termDependencies(memberProof.proof, null), preludeName("lym.program.linking.entryNormalInstallGroupMembers"))
             assertEquals(emptySet(), memberProof.axioms)
             val entry = checked.selectExport("use.entry")
             assertTrue(assertNotNull(entry.owner.effectInterfaceOf(entry.name)).noThrow)
             val execution = assertNotNull(checked.effectExecutionEntry("use.entry"))
-            val stamp = execution.sir.staticCalls.single { it.value.endsWith(".stamp") }
+            assertContains(execution.sir.staticCalls, stamp)
             val stampCall = effectTerminators(execution.sir.blocks).filterIsInstance<SirEffectTerminator.Invoke>()
                 .single { it.target == stamp }
             assertNull(assertNotNull(execution.invocationOf(stampCall)).exception)
             val replay = entry.owner.replayDependencies(entry.name)
             assertContains(replay.certificates.keys, entry.name.child("\$normalExits"))
-            assertContains(replay.certificates.keys, LName("api.keep.\$normalExits"))
+            assertContains(replay.certificates.keys, member.name.child("\$normalExits"))
             assertEquals(emptySet(), replay.axioms)
         }
 
@@ -489,6 +494,8 @@ class EffectNoThrowTest {
                 private fun settle(value: Nat): Nat #nothrow = Nat.Succ(value)
             }
         """.trimIndent())
+        val declared = source.functionNames()
+        val foreign = outside.functionNames()
         val archive = root.resolve("recursive-normal.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source, outside), listOf(providerRoot), archive) }
         Files.delete(source)
@@ -497,13 +504,13 @@ class EffectNoThrowTest {
         val input = LogicLibraryInput.localSnapshot(archive, identity)
         val contents = PublishedLogicLibrary.read(input).contents
         val provider = contents.modules.getValue("api")
-        val start = LName("api.start")
+        val start = declared("api.start")
         val startStep = provider.steps.single { it.candidate.replayName == start }
         val startCandidate = assertIs<DeclarationCandidate.EffectProgram>(startStep.candidate)
         val (finish, settle) = effectTargets(startCandidate.sir.blocks)
         val finishStep = provider.steps.single { it.candidate.replayName == finish }
         val finishCandidate = assertIs<DeclarationCandidate.EffectProgram>(finishStep.candidate)
-        val tick = LName("foreign.tick")
+        val tick = foreign("foreign.tick")
         assertEquals(listOf(tick, start), effectTargets(finishCandidate.sir.blocks))
         val startProof = assertNotNull(assertNotNull(startStep.effectProofs).normalExits)
         assertNotNull(assertNotNull(finishStep.effectProofs).normalExits)
@@ -515,8 +522,8 @@ class EffectNoThrowTest {
             val checked = restored.linkedNormalExits("use.start")
             assertEquals(emptySet(), checked.axioms)
             val dependencies = termDependencies(checked.proposition, checked.proof)
-            assertContains(dependencies, LName("lym.program.semantics.EntryNormalExits"))
-            assertContains(dependencies, LName("lym.program.linking.entryNormalInstallGroupMembers"))
+            assertContains(dependencies, preludeName("lym.program.semantics.EntryNormalExits"))
+            assertContains(dependencies, preludeName("lym.program.linking.entryNormalInstallGroupMembers"))
             val selected = restored.selectExport("use.start")
             val replay = selected.owner.replayDependencies(selected.name)
             assertEquals(emptySet(), replay.axioms)
@@ -542,6 +549,7 @@ class EffectNoThrowTest {
     @Test fun replaysNormalExitsForAnUnmeasuredLoopInsideAMutualGroup() {
         val providerRoot = root.resolve("provider")
         val source = file("provider/api/LoopPeers.lym", normalLoopGroupSource)
+        val declared = source.functionNames()
         val archive = root.resolve("recursive-loop-normal.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         Files.delete(source)
@@ -549,7 +557,7 @@ class EffectNoThrowTest {
         val input = LogicLibraryInput.localSnapshot(archive, identity)
         val contents = PublishedLogicLibrary.read(input).contents
         val provider = contents.modules.getValue("api")
-        val walk = LName("api.walk")
+        val walk = declared("api.walk")
         val walkStep = provider.steps.single { it.candidate.replayName == walk }
         val walkCandidate = assertIs<DeclarationCandidate.EffectProgram>(walkStep.candidate)
         val (loop, control) = effectPartialLoops(walkCandidate.sir.blocks).single()
@@ -569,7 +577,7 @@ class EffectNoThrowTest {
             val normal = restored.linkedNormalExits("use.walk")
             assertEquals(emptySet(), normal.axioms)
             val uses = termDependencies(normal.proof, null)
-            assertContains(uses, LName("lym.program.linking.entryNormalInstallGroupMembers"))
+            assertContains(uses, preludeName("lym.program.linking.entryNormalInstallGroupMembers"))
             assertContains(uses, walk.child("\$normalExits"))
             assertContains(uses, peer.child("\$normalExits"))
             val iteration = walk.child("\$loop${control.ordinal}")
@@ -639,7 +647,7 @@ class EffectNoThrowTest {
         val rejected = assertFailsWith<LogicDiagnostic> {
             CompilationSession().use { it.check(listOf(source), listOf(providerRoot)) }
         }
-        assertContains(rejected.message.orEmpty(), "program 'api.recover' could not establish #nothrow")
+        assertContains(rejected.message.orEmpty(), "program '${exported.name}' could not establish #nothrow")
         assertContains(rejected.message.orEmpty(), "call to recursive member '${call.target}' needs a checked #nothrow proof")
     }
 
@@ -728,6 +736,7 @@ class EffectNoThrowTest {
                 }
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val archive = root.resolve("bound-recursion-normal.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         Files.delete(source)
@@ -740,7 +749,7 @@ class EffectNoThrowTest {
         val member = owner.members.single()
         val method = assertIs<DeclarationCandidate.EffectProgram>(member.program)
         assertNotNull(cell.memberProofs.single().normalExits)
-        val start = provider.steps.single { it.candidate.replayName == LName("api.start") }
+        val start = provider.steps.single { it.candidate.replayName == declared("api.start") }
         val localProof = assertNotNull(assertNotNull(start.effectProofs).normalExits).term
 
         val consumerRoot = root.resolve("consumer")
@@ -780,14 +789,14 @@ class EffectNoThrowTest {
             assertEquals(emptySet(), normal.axioms)
             val dependencies = termDependencies(localProof, normal.proof)
             for (rule in listOf("linkedWorkerGroupStateMemberInvokeNormal", "linkedFactoryBindNormalCondition", "linkedWorkerInvokeNormal")) {
-                assertContains(dependencies, LName("lym.program.semantics.callable.$rule"))
+                assertContains(dependencies, preludeName("lym.program.semantics.callable.$rule"))
             }
-            assertContains(dependencies, LName("lym.program.semantics.callable.linkedConditionContinueAfterConditionalCleanupIndexed"))
+            assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedConditionContinueAfterConditionalCleanupIndexed"))
             val methodProof = method.definition.name.child("\$normalExits")
             assertContains(dependencies, methodProof)
             assertContains(dependencies, protectedCall.target.child("\$normalExits"))
             assertContains(dependencies, callee.sir.name.child("\$loop${loop.ordinal}").child("\$normalExits"))
-            assertContains(termDependencies(localProof, null), LName("lym.program.semantics.callable.selectedWorkerAfterGrowth"))
+            assertContains(termDependencies(localProof, null), preludeName("lym.program.semantics.callable.selectedWorkerAfterGrowth"))
             val selected = restored.selectExport("use.start")
             assertContains(selected.owner.replayDependencies(selected.name).certificates.keys, methodProof)
         }
@@ -858,7 +867,7 @@ class EffectNoThrowTest {
         val selected = checked.selectExport("use.recover")
         val proof = selected.owner.linkedEffectNormalExitsOf(selected.name)
         val replay = selected.owner.replayDependencies(selected.name)
-        assertContains(termDependencies(proof.proof, null), LName("lym.program.semantics.callable.linkedWorkerGroupStateMemberInvokeNormal"))
+        assertContains(termDependencies(proof.proof, null), preludeName("lym.program.semantics.callable.linkedWorkerGroupStateMemberInvokeNormal"))
         assertContains(replay.certificates.keys, LName("api.Cell.increment.\$normalExits"))
         assertContains(replay.certificates.keys, selected.name.child("\$normalExits"))
         assertTrue(call.target.child("\$normalExits") !in replay.certificates)
@@ -868,7 +877,7 @@ class EffectNoThrowTest {
         val rejected = assertFailsWith<LogicDiagnostic> {
             CompilationSession().use { it.check(listOf(source), listOf(provider)) }
         }
-        assertContains(rejected.message.orEmpty(), "program 'api.recover' could not establish #nothrow")
+        assertContains(rejected.message.orEmpty(), "program '${selected.name}' could not establish #nothrow")
         assertContains(rejected.message.orEmpty(), "call to recursive member '${call.target}' needs a checked #nothrow proof")
     }
 
@@ -914,12 +923,12 @@ class EffectNoThrowTest {
         val normal = checked.linkedNormalExits("use.start")
         assertEquals(emptySet(), normal.axioms)
         val inEntry = termDependencies(normal.proposition, normal.proof)
-        assertContains(inEntry, LName("lym.program.semantics.EntryNormalExits"))
-        assertContains(inEntry, LName("lym.program.semantics.callable.linkedWorkerGroupStateMemberInvokeNormal"))
+        assertContains(inEntry, preludeName("lym.program.semantics.EntryNormalExits"))
+        assertContains(inEntry, preludeName("lym.program.semantics.callable.linkedWorkerGroupStateMemberInvokeNormal"))
         val selected = checked.selectExport("use.start")
         val replay = selected.owner.replayDependencies(selected.name)
         assertContains(replay.certificates.keys,
-            LName("lym.program.semantics.callable.linkedConditionContinueAfterConditionalCleanupIndexed"))
+            preludeName("lym.program.semantics.callable.linkedConditionContinueAfterConditionalCleanupIndexed"))
         assertContains(replay.certificates.keys, call.target.child("\$normalExits"))
         assertEquals(emptySet(), replay.axioms)
     }
@@ -1041,7 +1050,7 @@ class EffectNoThrowTest {
         assertEquals(emptySet(), normal.axioms)
         val iterationProof = entry.sir.name.child("\$loop${control.ordinal}").child("\$normalExits")
         val uses = termDependencies(normal.proof, null)
-        assertContains(uses, LName("lym.program.semantics.callable.linkedWorkerGroupStateMemberInvokeNormal"))
+        assertContains(uses, preludeName("lym.program.semantics.callable.linkedWorkerGroupStateMemberInvokeNormal"))
         assertContains(uses, iterationProof)
         val selected = checked.selectExport("api.walk")
         val replay = selected.owner.replayDependencies(selected.name)
@@ -1079,8 +1088,8 @@ class EffectNoThrowTest {
         val entry = compilation.selectExport("api.entry")
         entry.owner.replay(entry.name)
         val normal = compilation.linkedNormalExits("api.entry")
-        assertContains(termDependencies(normal.proposition, null), LName("lym.core.Subtype"))
-        assertContains(termDependencies(normal.proof, null), LName("store.put.\$normalExits"))
+        assertContains(termDependencies(normal.proposition, null), preludeName("lym.core.Subtype"))
+        assertContains(termDependencies(normal.proof, null), provider.functionName("store.put").child("\$normalExits"))
         assertEquals(emptySet(), normal.axioms)
     }
 
@@ -1099,8 +1108,8 @@ class EffectNoThrowTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
         val linked = compilation.linkedNormalExits("api.entry")
         val used = termDependencies(linked.proof, null)
-        assertContains(used, LName("api.apply.\$normalExits"))
-        assertContains(used, LName("lym.program.semantics.callable.selectedWorkerAfterGrowth"))
+        assertContains(used, source.functionName("api.apply").child("\$normalExits"))
+        assertContains(used, preludeName("lym.program.semantics.callable.selectedWorkerAfterGrowth"))
         assertEquals(emptySet(), linked.axioms)
     }
 
@@ -1126,12 +1135,13 @@ class EffectNoThrowTest {
                 return (saved,right)
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val archive = root.resolve("join.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val contents = PublishedLogicLibrary.read(input).contents
         val provider = contents.modules.getValue("api")
-        val step = provider.steps.single { it.candidate.replayName == LName("api.entry") }
+        val step = provider.steps.single { it.candidate.replayName == declared("api.entry") }
         val program = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val branch = effectTerminators(program.sir.blocks).filterIsInstance<SirEffectTerminator.Decide>().single()
         assertEquals(List(2) { LymTerm.Const(CorePrelude.NAT) }, assertNotNull(branch.state).types)
@@ -1149,7 +1159,7 @@ class EffectNoThrowTest {
             restored.owner.replay(restored.name)
             val deployed = restored.owner.linkedEffectNormalExitsOf(restored.name)
             val execution = assertNotNull(compilation.effectExecutionEntry("use.entry"))
-            val put = LName("api.put")
+            val put = declared("api.put")
             assertContains(execution.sir.staticCalls, put)
             val call = execution.sir.blocks.mapNotNull { it.end as? SirEffectTerminator.Invoke }.single { it.target == put }
             assertNull(assertNotNull(execution.invocationOf(call)).exception)
@@ -1199,26 +1209,27 @@ class EffectNoThrowTest {
                 } finally { finish(cell) }
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val providerRoot = root.resolve("provider")
         val archive = root.resolve("cleanup.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val step = PublishedLogicLibrary.read(input).contents.modules.getValue("api").steps
-            .single { it.candidate.replayName == LName("api.entry") }
+            .single { it.candidate.replayName == declared("api.entry") }
         val proof = assertNotNull(assertNotNull(step.effectProofs).normalExits)
         val dependencies = termDependencies(proof.term, null)
         val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val cleanup = effectTerminators(candidate.sir.blocks).filterIsInstance<SirEffectTerminator.Cleanup>().single()
         assertNotNull(cleanup.next)
-        assertEquals(listOf(LName("api.finish")), effectTargets(cleanup.cleanup.blocks))
-        assertContains(dependencies, LName("lym.program.semantics.callable.linkedWorkerBindFactoryNormal"))
+        assertEquals(listOf(declared("api.finish")), effectTargets(cleanup.cleanup.blocks))
+        assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedWorkerBindFactoryNormal"))
         assertContains(dependencies, LName("api.Cell.replace.\$normalExits"))
 
         source.writeText(Files.readString(source).replace("fun finish(cell: Cell): Nat #nothrow", "fun finish(cell: Cell): Nat"))
         val rejected = assertFailsWith<LogicDiagnostic> {
             CompilationSession().use { it.check(listOf(source), listOf(providerRoot)) }
         }
-        assertContains(rejected.message.orEmpty(), "call to 'api.finish' needs a checked #nothrow proof")
+        assertContains(rejected.message.orEmpty(), "call to '${declared("api.finish")}' needs a checked #nothrow proof")
         Files.delete(source)
 
         val client = file("consumer/use/Entry.lymx", "package use\npublic import api.entry")
@@ -1226,7 +1237,7 @@ class EffectNoThrowTest {
             val restored = session.check(listOf(client), listOf(root.resolve("consumer"))).selectExport("use.entry")
             restored.owner.replay(restored.name)
             val normal = restored.owner.linkedEffectNormalExitsOf(restored.name)
-            assertContains(termDependencies(normal.proof, null), LName("api.finish.\$normalExits"))
+            assertContains(termDependencies(normal.proof, null), declared("api.finish").child("\$normalExits"))
             assertEquals(emptySet(), normal.axioms)
         }
     }
@@ -1265,17 +1276,18 @@ class EffectNoThrowTest {
                 return (remaining,cell.value)
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val providerRoot = root.resolve("provider")
         val archive = root.resolve("loop.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
-        val entry = LName("api.entry")
+        val entry = declared("api.entry")
         val step = PublishedLogicLibrary.read(input).contents.modules.getValue("api").steps
             .single { it.candidate.replayName == entry }
         val normal = assertNotNull(assertNotNull(step.effectProofs).normalExits)
         val dependencies = termDependencies(normal.term, null)
-        assertContains(dependencies, LName("lym.program.loop.measuredComputationLinkedNormal"))
-        assertContains(dependencies, LName("lym.program.semantics.callable.linkedWorkerHandleNormal"))
+        assertContains(dependencies, preludeName("lym.program.loop.measuredComputationLinkedNormal"))
+        assertContains(dependencies, preludeName("lym.program.semantics.callable.linkedWorkerHandleNormal"))
 
         source.writeText(Files.readString(source).replace("putAndRecover(cell,caught.marker)", "putAndThrow(cell,caught.marker)"))
         val rejected = assertFailsWith<LogicDiagnostic> {
@@ -1290,7 +1302,7 @@ class EffectNoThrowTest {
             restored.owner.replay(restored.name)
             val linked = restored.owner.linkedEffectNormalExitsOf(restored.name)
             assertEquals(emptySet(), linked.axioms)
-            assertContains(termDependencies(linked.proof, null), LName("api.putAndRecover.\$normalExits"))
+            assertContains(termDependencies(linked.proof, null), declared("api.putAndRecover").child("\$normalExits"))
         }
     }
 
@@ -1300,6 +1312,7 @@ class EffectNoThrowTest {
             package api
             public fun echo(value: Nat): Nat #nothrow = value
         """.trimIndent())
+        val providerName = provider.functionNames()
         val providerArchive = root.resolve("api.lymlib")
         val providerIdentity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), providerArchive) }
         Files.delete(provider)
@@ -1330,6 +1343,7 @@ class EffectNoThrowTest {
 
             public fun relay(limit: Nat, floor: Nat): Pair<Nat, Nat> #nothrow = walk(limit, floor)
         """.trimIndent())
+        val declared = source.functionNames()
         val archive = root.resolve("walker.lymlib")
         val providerInput = LogicLibraryInput.localSnapshot(providerArchive, providerIdentity)
         val identity = CompilationSession(listOf(providerInput)).use { it.writeLocalBuildSnapshot(listOf(source), listOf(loopRoot), archive) }
@@ -1344,13 +1358,13 @@ class EffectNoThrowTest {
         assertEquals(emptySet(), replay.axioms)
         val normal = restored.owner.linkedEffectNormalExitsOf(restored.name)
         assertEquals(emptySet(), normal.axioms)
-        assertContains(termDependencies(normal.proposition, null), LName("lym.program.semantics.EntryNormalExits"))
+        assertContains(termDependencies(normal.proposition, null), preludeName("lym.program.semantics.EntryNormalExits"))
         val linkedDependencies = termDependencies(normal.proof, null)
-        assertContains(linkedDependencies, LName("api.echo.\$normalExits"))
-        assertContains(linkedDependencies, LName("walker.walk.\$normalExits"))
-        val walk = assertNotNull(restored.owner.effectProgramOf(LName("walker.walk")))
+        assertContains(linkedDependencies, providerName("api.echo").child("\$normalExits"))
+        assertContains(linkedDependencies, declared("walker.walk").child("\$normalExits"))
+        val walk = assertNotNull(restored.owner.effectProgramOf(declared("walker.walk")))
         assertEquals(listOf(0, 1), effectPartialLoops(walk.blocks).map { it.second.ordinal })
-        val groupRule = LName("lym.program.linking.entryNormalInstallGroupMembers")
+        val groupRule = preludeName("lym.program.linking.entryNormalInstallGroupMembers")
         assertEquals(1, normal.proof.fold(0) { count, term ->
             if ((term as? LymTerm.Const)?.name == groupRule) count + 1 else count
         })
@@ -1413,25 +1427,26 @@ class EffectNoThrowTest {
                 return read(cell)
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val providerRoot = root.resolve("provider")
         val archive = root.resolve("loop-return.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val step = PublishedLogicLibrary.read(input).contents.modules.getValue("api").steps
-            .single { it.candidate.replayName == LName("api.entry") }
+            .single { it.candidate.replayName == declared("api.entry") }
         val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
         val loop = effectTerminators(candidate.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
         assertNotNull(loop.conclusion)
         val exit = effectTerminators(loop.iteration.blocks).filterIsInstance<SirEffectTerminator.LoopExit>().single()
         assertNotNull(exit.proof)
         val proof = assertNotNull(assertNotNull(step.effectProofs).normalExits)
-        assertContains(termDependencies(proof.term, null), LName("lym.program.loop.measuredComputationNormal"))
+        assertContains(termDependencies(proof.term, null), preludeName("lym.program.loop.measuredComputationNormal"))
 
         source.writeText(Files.readString(source).replace("fun read(cell: Cell): Nat #nothrow", "fun read(cell: Cell): Nat"))
         val rejected = assertFailsWith<LogicDiagnostic> {
             CompilationSession().use { it.check(listOf(source), listOf(providerRoot)) }
         }
-        assertContains(rejected.message.orEmpty(), "call to 'api.read' needs a checked #nothrow proof")
+        assertContains(rejected.message.orEmpty(), "call to '${declared("api.read")}' needs a checked #nothrow proof")
         Files.delete(source)
 
         val client = file("consumer/use/Entry.lymx", "package use\npublic import api.entry")
@@ -1441,8 +1456,8 @@ class EffectNoThrowTest {
             val deployed = restored.owner.linkedEffectNormalExitsOf(restored.name)
             val sir = assertNotNull(restored.owner.effectProgramOf(restored.name))
             val restoredLoop = effectTerminators(sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
-            val put = LName("api.put")
-            val read = LName("api.read")
+            val put = declared("api.put")
+            val read = declared("api.read")
             assertEquals(setOf(put, read), sir.staticCalls)
             assertEquals(listOf(put), effectTargets(restoredLoop.iteration.blocks))
             val afterLoop = sir.blocks.drop(restoredLoop.normal.target)
@@ -1450,7 +1465,7 @@ class EffectNoThrowTest {
             assertContains(termDependencies(deployed.proof, null), restored.name.child("\$normalExits"))
             assertEquals(emptySet(), deployed.axioms)
             val access = restored.owner.linkedEffectAccessOf(restored.name)
-            assertContains(termDependencies(access.proposition, null), LName("lym.program.semantics.EntryDataBound"))
+            assertContains(termDependencies(access.proposition, null), preludeName("lym.program.semantics.EntryDataBound"))
             assertContains(termDependencies(access.proof, null), restored.name.child("\$dataAccess"))
             assertEquals(emptySet(), access.axioms)
         }
@@ -1479,17 +1494,18 @@ class EffectNoThrowTest {
                 return (remaining,cell.value)
             }
         """.trimIndent())
+        val declared = source.functionNames()
         val providerRoot = root.resolve("provider")
         val archive = root.resolve("loop.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val input = LogicLibraryInput.localSnapshot(archive, digest)
-        val entry = LName("api.entry")
+        val entry = declared("api.entry")
         val step = PublishedLogicLibrary.read(input).contents.modules.getValue("api").steps
             .single { it.candidate.replayName == entry }
         val normal = assertNotNull(assertNotNull(step.effectProofs).normalExits)
         val dependencies = termDependencies(normal.term, null)
-        assertContains(dependencies, LName("lym.program.loop.measuredComputationNormal"))
-        assertContains(dependencies, LName("lym.program.semantics.workerPerformNormal"))
+        assertContains(dependencies, preludeName("lym.program.loop.measuredComputationNormal"))
+        assertContains(dependencies, preludeName("lym.program.semantics.workerPerformNormal"))
 
         source.writeText(Files.readString(source).replace("cell.value = remaining",
             "cell.value = remaining\n        if (fail) { throw issue }"))
@@ -1505,7 +1521,7 @@ class EffectNoThrowTest {
             val restored = session.check(listOf(client), listOf(root.resolve("consumer"))).selectExport("use.entry")
             restored.owner.replay(restored.name)
             val linked = restored.owner.linkedEffectNormalExitsOf(restored.name)
-            assertContains(termDependencies(linked.proof, null), LName("lym.program.semantics.callable.linkedWorkerExistingNormal"))
+            assertContains(termDependencies(linked.proof, null), preludeName("lym.program.semantics.callable.linkedWorkerExistingNormal"))
             assertEquals(emptySet(), linked.axioms)
         }
     }
@@ -1548,6 +1564,7 @@ class EffectNoThrowTest {
             public fun entry(cell: Cell, issue: Signal, fail: Bool): Nat #nothrow =
                 try { advance(cell) } catch { case _ => raiseAgain(issue) }
         """.trimIndent())
+        val declared = source.functionNames()
         val providerRoot = root.resolve("provider")
         val archive = root.resolve("client.lymlib")
         val input = CompilationSession().use { session ->
@@ -1555,14 +1572,14 @@ class EffectNoThrowTest {
             source.writeText(Files.readString(source).replace("try { advance(cell) }",
                 "try { if (fail) { throw issue }; advance(cell) }"))
             val rejected = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(providerRoot)) }
-            assertContains(rejected.message.orEmpty(), "call to 'api.raiseAgain' needs a checked #nothrow proof")
+            assertContains(rejected.message.orEmpty(), "call to '${declared("api.raiseAgain")}' needs a checked #nothrow proof")
             LogicLibraryInput.localSnapshot(archive, digest)
         }
         Files.delete(source)
 
         CompilationSession(listOf(input)).use { session ->
             val restored = session.checkLibraryFor("api.entry").selectExport("api.entry")
-            val callers = listOf(LName("api.advance"), LName("api.raiseAgain"))
+            val callers = listOf(declared("api.advance"), declared("api.raiseAgain"))
             val worker = assertNotNull(restored.owner.effectProgramOf(restored.name))
             assertEquals(callers, effectTargets(worker.blocks))
             val replay = restored.owner.replayDependencies(restored.name)
@@ -1583,12 +1600,13 @@ class EffectNoThrowTest {
         assertContains(diagnostic.message.orEmpty(), "could not establish #nothrow")
 
         source.writeText(rethrow.replace(" #nothrow", ""))
+        val declared = source.functionNames()
         val archive = root.resolve("throwing.lymlib")
         val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         val original = PublishedLogicLibrary.read(LogicLibraryInput.localSnapshot(archive, digest)).contents
         val provider = original.modules.getValue("api")
         val steps = provider.steps.map { step ->
-            if (step.candidate.replayName != LName("api.recover")) step else {
+            if (step.candidate.replayName != declared("api.recover")) step else {
                 val work = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
                 val proofs = assertNotNull(step.effectProofs)
                 assertNull(proofs.normalExits)

@@ -39,8 +39,9 @@ internal object BundledPreludeReplay {
                     if (!input.readNBytes(expected.size).contentEquals(expected)) {
                         throw LogicInputError("installed Prelude replay does not match the installed sources")
                     }
-                    val payload = input.readNBytes(ModuleReplayCodec.maxBytes + 1)
-                    if (payload.size.toLong() != entry.size - expected.size) throw IOException("invalid payload length")
+                    val payload = ByteArray(entry.size.toInt() - expected.size)
+                    input.readFully(payload)
+                    if (input.read() != -1) throw IOException("invalid payload length")
                     ModuleReplayCodec.decode(DataInputStream(payload.inputStream()))
                 }
             }
@@ -53,7 +54,7 @@ internal object BundledPreludeReplay {
         val destination = Path.of(args.single())
         val sources = ModuleSources(emptyList(), emptyList())
         val checker = ModuleChecker(sources, capturePrelude = { revisions, steps ->
-            val payload = ModuleReplayCodec.encodeLocal(steps)
+            val payload = ModuleReplayCodec.encodeBundled(steps)
             Files.createDirectories(destination.parent)
             DataOutputStream(Files.newOutputStream(destination).buffered()).use { output ->
                 output.write(identity(revisions).bytes())

@@ -37,7 +37,7 @@ class OperatorElaborationTest {
                 else -> error("unexpected declaration in operator test")
             }
         }
-        val call = assertIs<SirValue.Call>(programs.getValue(LName("choose")).returned)
+        val call = assertIs<SirValue.Call>(programs.getValue(programs.keys.callableName("choose")).returned)
         assertEquals(LName("select"), call.name)
         assertEquals(listOf(SirValue.Local(0), SirValue.Local(1)), call.arguments)
     }

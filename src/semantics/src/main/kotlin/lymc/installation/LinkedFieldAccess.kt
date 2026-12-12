@@ -186,7 +186,7 @@ internal class LinkedFieldAccess private constructor(
             requiresWorkerSelection: Boolean = false,
         ): LinkedFieldAccess {
             val body = linkedWorkers.body
-            val factoryAccess = body.invocations.keys.filterIsInstance<SirEffectTerminator.InvokeBound>().mapTo(linkedSetOf()) { it.target }
+            val factoryAccess = body.calls.directSites.filterIsInstance<SirEffectTerminator.InvokeBound>().mapTo(linkedSetOf()) { it.target }
             val requirements = LinkedWorkerRequirements(body.registeredCalls.keys.toList(), body.factorySlots.keys.toList(),
                 factoryAccess = factoryAccess, requiresWorkerSelection = requiresWorkerSelection)
             val calls = LinkedWorkerCalls.prepare(initial, linkedWorkers, requirements, accessor) { _, reference, callee ->

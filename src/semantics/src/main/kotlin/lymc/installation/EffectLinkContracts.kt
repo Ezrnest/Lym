@@ -13,6 +13,7 @@ import lymc.core.level
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
 import lymc.core.weaken
+import lymc.signature.preludeMember
 import lymc.sir.SirFieldPostKind
 
 private val semantics = LName("lym.program.semantics")
@@ -207,8 +208,8 @@ private class EffectEntryProof(
                     val registered = reference(scope, actual.ready)
                     val parameters = image.ambient + listOf(stage.environment, group, registered)
                     put(index, LinkedGroupDeployment(stage.members, stage.environment, group,
-                        apply(linking.child("registeredGroupStart"), parameters),
-                        apply(linking.child("registeredGroupCapture"), parameters),
+                        apply(linking.preludeMember("registeredGroupStart"), parameters),
+                        apply(linking.preludeMember("registeredGroupCapture"), parameters),
                         registered, reference(scope, actual.registry), reference(scope, actual.evidence), growth[index]))
                 }
             }

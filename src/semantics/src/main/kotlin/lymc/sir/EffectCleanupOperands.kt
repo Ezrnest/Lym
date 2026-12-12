@@ -8,10 +8,11 @@ import lymc.core.bound
 import lymc.core.level
 import lymc.core.succ
 import lymc.core.weaken
+import lymc.signature.preludeName
 
 /** Core encodings for the two exits and for the local state supplied to a cleanup. */
 object EffectCleanupOperands {
-    val captureCall = LName("lym.program.computation.captureCall")
+    val captureCall = preludeName("lym.program.computation.captureCall")
 
     fun exitType(error: LymTerm, data: LymTerm, universe: CoreLevel): LymTerm =
         apply(LymTerm.Const(EffectCore.exit, listOf(universe)), error, data)

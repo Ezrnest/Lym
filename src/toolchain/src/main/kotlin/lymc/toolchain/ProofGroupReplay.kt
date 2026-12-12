@@ -251,7 +251,7 @@ private fun proofGroupReadIdentity(
 }
 
 internal object ProofGroupReplayCodec {
-    private const val formatVersion = 5
+    private const val formatVersion = 6
 
     fun encode(groups: List<ProofGroupReplay>): ByteArray {
         val steps = ModuleReplayCodec.encodeLocal(groups.map { it.step })

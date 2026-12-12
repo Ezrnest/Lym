@@ -20,6 +20,7 @@ import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.CheckedExecutable
 import lymc.installation.EffectProofs
+import lymc.signature.preludeName
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirLoopControl
 import lymc.sir.effectTerminators
@@ -43,6 +44,7 @@ class EffectPurityTest {
             }
             public fun stable(value: Nat): Nat #pure #nothrow = value
         """.trimIndent())
+        val declared = source.functionNames()
         val archive = root.resolve("pure-workers.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(providerRoot), archive) }
         Files.delete(source)
@@ -67,7 +69,7 @@ class EffectPurityTest {
 
         val contents = PublishedLogicLibrary.read(original).contents
         val provider = contents.modules.getValue("api")
-        val step = provider.steps.single { it.candidate.replayName == LName("api.relay") }
+        val step = provider.steps.single { it.candidate.replayName == declared("api.relay") }
         val proofs = assertNotNull(step.effectProofs)
         assertTrue(assertIs<DeclarationCandidate.EffectProgram>(step.candidate).sir.pure)
         assertNotNull(proofs.purity)
@@ -86,7 +88,7 @@ class EffectPurityTest {
             }.message.orEmpty()
         }
         assertContains(rejected(EffectProofs(null, proofs.dataAccess, proofs.postconditions)), "mismatched #pure evidence")
-        val other = provider.steps.single { it.candidate.replayName == LName("api.stable") }
+        val other = provider.steps.single { it.candidate.replayName == declared("api.stable") }
         val substituted = assertNotNull(assertNotNull(other.effectProofs).purity)
         assertContains(rejected(EffectProofs(null, proofs.dataAccess, proofs.postconditions, substituted)),
             "could not establish #pure")
@@ -128,6 +130,7 @@ class EffectPurityTest {
             }
         """.trimIndent()
         provider.writeText(providerSource)
+        val providerName = provider.functionNames()
         val providerArchive = root.resolve("api.lymlib")
         val providerIdentity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), providerArchive) }
         val providerInput = LogicLibraryInput.localSnapshot(providerArchive, providerIdentity)
@@ -145,6 +148,7 @@ class EffectPurityTest {
             }
         """.trimIndent()
         bridge.writeText(bridgeSource)
+        val bridgeName = bridge.functionNames()
         val bridgeArchive = root.resolve("bridge.lymlib")
         val bridgeIdentity = CompilationSession(listOf(providerInput)).use {
             it.writeLocalBuildSnapshot(listOf(bridge), listOf(bridgeRoot), bridgeArchive)
@@ -183,8 +187,8 @@ class EffectPurityTest {
         val compilation = check(bridgeInput)
         val selected = compilation.selectExport("client.forward")
         val forward = assertIs<CheckedExecutable.Effect>(selected.executable()).entry
-        val relay = assertNotNull(forward.calleeOf(LName("bridge.relay")))
-        val leaf = assertNotNull(relay.calleeOf(LName("api.maybe")))
+        val relay = assertNotNull(forward.calleeOf(bridgeName("bridge.relay")))
+        val leaf = assertNotNull(relay.calleeOf(providerName("api.maybe")))
         assertTrue(listOf(forward, relay, leaf).all { it.sir.pure && it.mayEscape })
         val replay = selected.owner.replayDependencies(selected.name)
         assertContains(replay.certificates.keys, selected.name.child("\$purity"))
@@ -192,8 +196,8 @@ class EffectPurityTest {
         val linked = selected.owner.linkedEffectPurityOf(selected.name)
         assertEquals(emptySet(), linked.axioms)
         val linkedDependencies = termDependencies(linked.proof, linked.proposition)
-        assertContains(linkedDependencies, LName("bridge.relay.\$purity"))
-        assertContains(linkedDependencies, LName("api.maybe.\$purity"))
+        assertContains(linkedDependencies, bridgeName("bridge.relay").child("\$purity"))
+        assertContains(linkedDependencies, providerName("api.maybe").child("\$purity"))
 
         val recover = compilation.selectExport("client.recover")
         assertFalse(assertIs<CheckedExecutable.Effect>(recover.executable()).entry.mayEscape)
@@ -202,7 +206,7 @@ class EffectPurityTest {
         // The published pure relay still admits the whole RuntimeException subtree.
         consumer.writeText(consumerSource.replace("caught: RuntimeException", "caught: Signal"))
         val narrowHandler = assertFailsWith<LogicDiagnostic> { check(bridgeInput) }
-        assertContains(narrowHandler.message.orEmpty(), "program 'client.recover' could not establish #nothrow")
+        assertContains(narrowHandler.message.orEmpty(), "program '${recover.name}' could not establish #nothrow")
         consumer.writeText(consumerSource)
 
         // Keep the published relay unchanged while replacing the provider with a separately checked revision.
@@ -229,6 +233,7 @@ class EffectPurityTest {
             package api
             public fun echo(value: Nat): Nat #pure = value
         """.trimIndent())
+        val echo = provider.functionName("api.echo")
         val providerArchive = root.resolve("api.lymlib")
         val providerIdentity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), providerArchive) }
         Files.delete(provider)
@@ -281,22 +286,22 @@ class EffectPurityTest {
         val edges = effectTerminators(loop.iteration.blocks).toList()
         assertEquals(listOf(3, 3), edges.filterIsInstance<SirEffectTerminator.LoopExit>().map { it.values.size })
         assertEquals(3, edges.filterIsInstance<SirEffectTerminator.LoopBack>().single().values.size)
-        assertEquals(LName("api.echo"), edges.filterIsInstance<SirEffectTerminator.Invoke>().single().target)
+        assertEquals(echo, edges.filterIsInstance<SirEffectTerminator.Invoke>().single().target)
 
         val replay = selected.owner.replayDependencies(selected.name)
         assertContains(replay.certificates.keys, selected.name.child("\$purity"))
         assertEquals(emptySet(), replay.axioms)
         val linked = selected.owner.linkedEffectPurityOf(selected.name)
         assertEquals(emptySet(), linked.axioms)
-        assertContains(termDependencies(linked.proof, linked.proposition), LName("api.echo.\$purity"))
+        assertContains(termDependencies(linked.proof, linked.proposition), echo.child("\$purity"))
 
         val portable = compilation.selectExport("verify.localCount")
         assertEquals(emptySet(), portable.owner.linkedEffectPurityOf(portable.name).axioms)
         val declared = PublishedLogicLibrary.read(archiveInput).contents.modules.getValue("loops").steps
             .associateBy { it.candidate.replayName }
         fun proofReferences(name: LName) = termDependencies(assertNotNull(declared.getValue(name).effectProofs?.purity), null)
-        assertContains(proofReferences(selected.name), LName("lym.program.loop.measuredComputationLinkedRequests"))
-        assertContains(proofReferences(portable.name), LName("lym.program.loop.measuredComputationRequestCondition"))
+        assertContains(proofReferences(selected.name), preludeName("lym.program.loop.measuredComputationLinkedRequests"))
+        assertContains(proofReferences(portable.name), preludeName("lym.program.loop.measuredComputationRequestCondition"))
 
         val writesOnBackEdge = worker("writesOnBackEdge", "echo(remaining)")
             .replace("stop: Bool)", "stop: Bool, cell: Counter)")

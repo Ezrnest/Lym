@@ -657,7 +657,7 @@ class LymKernel private constructor(
     }
 
     /** Bind the fixed-width constructor after the authorized Prelude producer installs its checked range. */
-    fun bindPreludeFixedWidthLiterals(kind: FixedWidthInteger) {
+    fun bindPreludeFixedWidthLiterals(kind: FixedWidthInteger, signedRange: LName) {
         val scalar = CoreScalarType.forFixedWidth(kind)
         if (scalar in environment.scalars.byType) return
         val layout = if (kind == FixedWidthInteger.UINT16) {
@@ -665,7 +665,7 @@ class LymKernel private constructor(
                 ?: throw CoreKernelException("Prelude UInt16 literals require the registered natural ordering")
             CoreScalarPrimitives.bindPrelude(environment, scalar, naturalOrder = order.declaration.name)
         } else {
-            CoreScalarPrimitives.bindPrelude(environment, scalar, signedRange = CorePrelude.name("wordSignedFits"))
+            CoreScalarPrimitives.bindPrelude(environment, scalar, signedRange = signedRange)
         } ?: throw CoreKernelException("invalid checked Prelude ${scalar.nameInCore} literal layout")
         environment = environment.installScalarPrimitives(listOf(layout))
             ?: throw CoreKernelException("conflicting checked Prelude ${scalar.nameInCore} literal layout")
@@ -872,7 +872,7 @@ class LymKernel private constructor(
     }
 
     private fun checkStrictPositivity(block: UncheckedInductiveBlock) {
-        LymPositivityChecker(environment.allInductives()).check(block)
+        LymPositivityChecker(environment.inductivesByName).check(block)
     }
 
     private fun validateInductiveBlockTypes(block: UncheckedInductiveBlock) {
@@ -989,6 +989,7 @@ class LymKernel private constructor(
     private fun allowsLargeElimination(block: UncheckedInductiveBlock, inductive: UncheckedInductive): Boolean {
         val familySort = inductive.familyTelescope.result as? LymTerm.Sort
             ?: throw CoreKernelException("inductive '${inductive.name}' family type must end in a sort")
+        // The same recursor must be safe at every instantiation, including Sort 0.
         val propParameters = familySort.level.parametersRequiredForZero() ?: return true
         return inductive.constructors.isEmpty() ||
             isIdentityLikeFamily(inductive) ||
@@ -1010,6 +1011,7 @@ class LymKernel private constructor(
         for ((index, binder) in telescope.parameters.withIndex()) {
             if (index >= inductive.parameterCount) {
                 val fieldSort = whnfCore(inferCore(context, binder.type)) as? LymTerm.Sort ?: return false
+                // Whenever the family is Prop, its non-parameter fields must also be proofs.
                 val fieldParameters = fieldSort.level.parametersRequiredForZero() ?: return false
                 if (!propParameters.containsAll(fieldParameters)) return false
             }

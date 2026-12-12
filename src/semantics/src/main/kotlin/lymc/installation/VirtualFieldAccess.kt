@@ -11,6 +11,7 @@ import lymc.core.bound
 import lymc.core.level
 import lymc.core.succ
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCore
 import lymc.sir.SirEffectTerminator
@@ -22,7 +23,7 @@ private val virtualSlotAccess = callable.child("LinkedVirtualSlotAccessAt")
 private val useVirtualSlotAccess = callable.child("linkedVirtualSlotAccessAt")
 private val doneBindAt = callable.child("linkedWorkerDoneBindAccessAt")
 private val bindAccessAt = callable.child("linkedWorkerBindAccessAtPortableTail")
-private val linkEntry = LName("lym.program.linking.linkEntry")
+private val linkEntry = preludeName("lym.program.linking.linkEntry")
 private val entryCursor = semantics.child("entryCursor")
 private val entryDataBound = semantics.child("EntryDataBound")
 
@@ -138,11 +139,12 @@ internal fun virtualFieldAccessGoal(
     var context = linked.extend("before", beforeType)
     val start = initial.size - body.arguments.workerDomains.size
     fun parameters(scope: CoreContext) = listOf(workers.systemAt(scope), workers.errorAt(scope))
-    val localAdmissions = body.virtualInvocations.values.map { invocation ->
+    val localAdmissions = body.calls.virtualCalls.map { invocation ->
         if (invocation.binding != null) reject("needs direct selection at the reached receiver")
         invocation.nominalAdmission ?: reject("needs a checked receiver from this entry")
-    }
-    val forwardedAdmissions = body.invocations.entries.flatMap { (site, invocation) ->
+    }.toList()
+    val forwardedAdmissions = body.calls.invocations.entries.flatMap { (site, invocation) ->
+        if (invocation !is CheckedEffectInvocationSite) return@flatMap emptyList()
         val named = site as? SirEffectTerminator.Invoke ?: return@flatMap emptyList()
         val callee = forwarded[named.instance] ?: return@flatMap emptyList()
         callee.admissions.map { expected ->

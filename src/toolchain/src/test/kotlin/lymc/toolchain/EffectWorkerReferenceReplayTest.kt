@@ -35,13 +35,14 @@ class EffectWorkerReferenceReplayTest {
 
             public theorem witness(n: Nat): n == n by proof { @exact(refl) }
         """.trimIndent())
+        val store = provider.functionName("api.store")
         val archive = root.resolve("api.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive) }
         val valid = LogicLibraryInput.localSnapshot(archive, identity)
         val contents = PublishedLogicLibrary.read(valid).contents
         val api = contents.modules.getValue("api")
         val worker = assertIs<DeclarationCandidate.EffectProgram>(
-            api.steps.single { it.candidate.replayName == LName("api.store") }.candidate)
+            api.steps.single { it.candidate.replayName == store }.candidate)
         val witnessStep = api.steps.single { it.candidate.replayName == LName("api.witness") }
         val witness = assertIs<DeclarationCandidate.Theorem>(witnessStep.candidate)
         val proof = assertNotNull(witness.declaration.value)
@@ -74,10 +75,10 @@ class EffectWorkerReferenceReplayTest {
         val failure = assertFailsWith<LogicInputError> {
             CompilationSession(listOf(invalid)).use { it.check(listOf(consumer), listOf(consumerRoot)) }
         }
-        assertContains(failure.message.orEmpty(), "effectful declaration 'api.store' needs a checked computation call")
+        assertContains(failure.message.orEmpty(), "effectful declaration '${store}' needs a checked computation call")
         val wrongNames = assertFailsWith<LogicInputError> {
             CompilationSession(listOf(reordered)).use { it.check(listOf(consumer), listOf(consumerRoot)) }
         }
-        assertContains(wrongNames.message.orEmpty(), "parameter names of 'api.store' differ from its checked effect signature")
+        assertContains(wrongNames.message.orEmpty(), "parameter names of '${store}' differ from its checked effect signature")
     }
 }

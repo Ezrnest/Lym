@@ -2,10 +2,11 @@ package lymc.elab
 
 import java.util.HexFormat
 import lymc.core.LName
+import lymc.frontend.CallableSignatureScope
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
-import lymc.frontend.sourceCallableSignature
+import lymc.frontend.ordinaryCallableSpelling
 import lymc.sir.NominalMemberKind
 
 /** A lexically resolved name whose declaration has not yet been checked in this package transaction. */
@@ -49,11 +50,14 @@ data class LogicSymbol(
 
 private val ordinaryOverloadSuffix = Regex("\\\$overload[0-9a-f]{64}$")
 
+/** Display the qualified source spelling without confusing it with the installed identity. */
+fun LName.sourceDeclarationSpelling(): String =
+    if ('$' in value) value.replace(ordinaryOverloadSuffix, "") else value
+
 internal fun List<LogicNameBinding>.isOrdinaryOverloadFamily(): Boolean {
-    if (size < 2 || any { it.member != null }) return false
-    val identities = map { it.name.value }
-    return identities.any(ordinaryOverloadSuffix::containsMatchIn) &&
-        identities.map { it.replace(ordinaryOverloadSuffix, "") }.distinct().size == 1
+    if (size < 2) return false
+    val owner = first().name.sourceDeclarationSpelling()
+    return all { it.member == null && it.name.value != owner && it.name.sourceDeclarationSpelling() == owner }
 }
 
 /** Qualifying a lexical binding never creates a second receiver spelling. */
@@ -101,57 +105,58 @@ fun ClassMethod.nominalKind(): NominalMemberKind = when {
     else -> NominalMemberKind.FINAL
 }
 
-private data class SourceDeclarationSlot(val program: Program, val index: Int, val declaration: Decl, val symbol: LogicSymbol)
-
-private fun Decl.ordinaryOverloadFunction(): FunDecl? = (this as? FunDecl)?.takeIf {
-    !it.isGhost && it.extensionMemberName == null && it.intrinsic == null && FunModifier.OPERATOR !in it.modifiers &&
-        it.tacticAnnotation == null && it.decisionFor == null
-}
-
-/** Index every file slot once, preserving the existing owner and source spelling of each declaration. */
-fun logicSymbolsByDeclaration(programs: List<Program>): Map<Program, List<List<LogicSymbol>>> {
-    val slots = programs.associateWith { program -> program.declarations.map { logicSymbols(program, it) }.toMutableList() }
-    val families = slots.flatMap { (program, declarations) ->
-        declarations.mapIndexedNotNull { index, symbols ->
-            symbols.firstOrNull()?.let { SourceDeclarationSlot(program, index, program.declarations[index], it) }
-        }
-    }.groupBy { it.symbol.name }
-    for (family in families.values) {
-        if (family.size < 2) continue
-        val functions = family.mapNotNull { it.declaration.ordinaryOverloadFunction() }
-        if (functions.size != family.size || functions.none { function -> function.params.any { it.isContext } }) continue
-        val default = functions.indices.filter { index -> functions[index].params.none { it.isContext } }.singleOrNull()
-        val assigned = mutableSetOf<LName>()
-        for ((index, slot) in family.withIndex()) {
-            val function = functions[index]
-            val old = slot.symbol
-            val symbol = if (index == default) old else {
-                val spelling = "${old.spelling}\$overload${sourceCallableSignature(function.typeParams, function.params)}"
-                old.copy(spelling = spelling,
-                    name = logicDeclarationName(slot.program.packageName, slot.program.sourcePath, spelling, old.visibility))
+/** Private declarations are grouped by their file owner, shared declarations by package. */
+fun logicSymbolsByDeclaration(
+    programs: List<Program>, scope: CallableSignatureScope = CallableSignatureScope(programs),
+): Map<Program, List<List<LogicSymbol>>> {
+    val first = mutableMapOf<LName, LogicSymbol>()
+    val assigned = mutableSetOf<LName>()
+    return programs.associateWith { program ->
+        program.declarations.map { declaration ->
+            declarationSymbols(program, declaration, scope) { root, symbol ->
+                val ordinary = root is FunDecl && root.name != symbol.spelling
+                val key = if (ordinary) LName(symbol.name.sourceDeclarationSpelling()) else symbol.name
+                val prior = first.putIfAbsent(key, symbol)
+                if (prior != null && ordinary != (prior.name != key)) {
+                    throw LogicDiagnostic(root.span, "ordinary function '$key' conflicts with another declaration")
+                }
+                if (ordinary && !assigned.add(symbol.name)) {
+                    throw LogicDiagnostic(root.span, "duplicate callable signature for '${symbol.sourceSpelling}'")
+                }
             }
-            if (!assigned.add(symbol.name)) throw LogicDiagnostic(function.span, "duplicate callable signature for '${function.name}'")
-            slots.getValue(slot.program)[slot.index] = listOf(symbol)
         }
     }
-    return slots
 }
 
-fun logicSymbols(program: Program, decl: Decl): List<LogicSymbol> {
+fun logicSymbols(
+    program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
+): List<LogicSymbol> = declarationSymbols(program, decl, scope) { _, _ -> }
+
+private inline fun declarationSymbols(
+    program: Program, decl: Decl, scope: CallableSignatureScope, register: (Decl, LogicSymbol) -> Unit,
+): List<LogicSymbol> {
     if (decl is MutualInductiveDecl) {
         val recursorVisibility = decl.families.minOf { family ->
             family.constructors.minOfOrNull { it.visibilityIn(family) } ?: family.visibility
         }
-        return decl.families.flatMap { logicSymbols(program, it, recursorVisibility) }
+        return decl.families.flatMap { family ->
+            val symbols = logicSymbols(program, family, scope, recursorVisibility)
+            register(family, symbols.first())
+            symbols
+        }
     }
-    return logicSymbols(program, decl, null)
+    val symbols = logicSymbols(program, decl, scope, null)
+    symbols.firstOrNull()?.let { register(decl, it) }
+    return symbols
 }
 
-private fun logicSymbols(program: Program, decl: Decl, groupVisibility: Visibility?): List<LogicSymbol> {
+private fun logicSymbols(
+    program: Program, decl: Decl, scope: CallableSignatureScope, groupVisibility: Visibility?,
+): List<LogicSymbol> {
     val spelling = when (decl) {
         is ProofDecl -> decl.name
         is AxiomDecl -> decl.name
-        is FunDecl -> decl.name
+        is FunDecl -> ordinaryCallableSpelling(program, decl, scope) ?: decl.name
         is TopValDecl -> decl.name
         is TypeAliasDecl -> decl.name
         is QuotientDecl -> decl.name

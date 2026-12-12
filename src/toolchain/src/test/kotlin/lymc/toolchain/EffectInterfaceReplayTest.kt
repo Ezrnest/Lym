@@ -23,8 +23,10 @@ import lymc.core.LymTerm
 import lymc.core.termDependencies
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
+import lymc.elab.sourceDeclarationSpelling
 import lymc.installation.CheckedExternalEffectTarget
 import lymc.installation.EffectProofs
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
@@ -51,6 +53,7 @@ class EffectInterfaceReplayTest {
             public fun <A: Type u> capture(seed: A): (fun(n: Nat): A #nothrow) #nothrow = { n: Nat -> seed }
             public fun <A: Type u> keep(value: A): A #nothrow = value
         """.trimIndent())
+        val declared = source.functionNames()
         val library = root.resolve("factory.lymi")
         val local = root.resolve("factory.snapshot")
         val inputs = CompilationSession().use { session ->
@@ -61,7 +64,7 @@ class EffectInterfaceReplayTest {
                 LogicLibraryInput.localSnapshot(local, session.writeLocalBuildSnapshot(paths, roots, local))
         }
         Files.delete(source)
-        val producer = LName("factories.capture")
+        val producer = declared("factories.capture")
         CompilationSession(listOf(inputs.second)).use { restored ->
             val proof = restored.checkLibraryFor(producer.value).selectExport(producer.value).owner.replayDependencies(producer)
             assertContains(proof.certificates.keys, producer.child("\$returnedClosure"))
@@ -100,6 +103,7 @@ class EffectInterfaceReplayTest {
                 if (fail) { throw issue }
             }
         """.trimIndent())
+        val declared = provider.functionNames()
         val api = root.resolve("attempts.lymi")
         val archive = root.resolve("attempts.snapshot")
         val (published, local) = CompilationSession().use { session ->
@@ -122,7 +126,7 @@ class EffectInterfaceReplayTest {
                 } }
             }
         """.trimIndent())
-        val target = LName("attempts.stamp")
+        val target = declared("attempts.stamp")
         val clientRoot = listOf(root.resolve("consumer"))
         for (providerInput in listOf(published, local)) CompilationSession(listOf(providerInput)).use { session ->
             val checked = session.check(listOf(consumer), clientRoot)
@@ -168,7 +172,8 @@ class EffectInterfaceReplayTest {
             public ghost fun entry(left: Cell, right: Cell): LinkedComputation<Unit,Nothing,(fun(n: Nat): Nat #nothrow)>
                 #transparent = make(left,right)
         """.trimIndent())
-        val name = LName("closures.make")
+        val declared = provider.functionNames()
+        val name = declared("closures.make")
         val archive = root.resolve("literals.snapshot")
         val input = CompilationSession().use { session ->
             val checked = session.check(listOf(provider), listOf(providerRoot))
@@ -186,7 +191,7 @@ class EffectInterfaceReplayTest {
             it.checkLibraryFor(name.value).selectExport(name.value)
         }
         val selected = read(input)
-        val literalProof = LName("closures.make.\$literal\$0.\$normalExits")
+        val literalProof = name.child("\$literal\$0").child("\$normalExits")
         val evidence = assertNotNull(selected.owner.localDeclarationEvidence(literalProof))
         assertTrue(evidence.localProofAvailable)
         assertEquals(emptySet(), evidence.trustedAxioms)
@@ -195,8 +200,8 @@ class EffectInterfaceReplayTest {
         assertContains(returned.certificates.keys, literalProof)
         assertEquals(emptySet(), returned.axioms)
         assertContains(returned.certificates.keys, name.child("\$termination"))
-        val issued = selected.owner.replayDependencies(LName("closures.issue"))
-        assertContains(issued.certificates.keys, LName("closures.issue.\$termination"))
+        val issued = selected.owner.replayDependencies(declared("closures.issue"))
+        assertContains(issued.certificates.keys, declared("closures.issue").child("\$termination"))
         assertEquals(emptySet(), issued.axioms)
 
         val contents = PublishedLogicLibrary.read(input).contents
@@ -248,7 +253,8 @@ class EffectInterfaceReplayTest {
                 return (first,right(0))
             }
         """.trimIndent())
-        val name = LName("replies.entry")
+        val declared = source.functionNames()
+        val name = declared("replies.entry")
         val archive = root.resolve("replies.snapshot")
         val input = CompilationSession().use { session ->
             LogicLibraryInput.localSnapshot(archive, session.writeLocalBuildSnapshot(listOf(source), listOf(sourceRoot), archive))
@@ -262,7 +268,7 @@ class EffectInterfaceReplayTest {
         assertContains(evidence.certificates.keys, name.child("\$normalExits"))
         assertEquals(emptySet(), evidence.axioms)
         val linked = restored.linkedEffectNormalExitsOf(name)
-        assertContains(termDependencies(linked.proof, null), LName("replies.make.\$returnedClosure"))
+        assertContains(termDependencies(linked.proof, null), declared("replies.make").child("\$returnedClosure"))
         assertEquals(emptySet(), linked.axioms)
 
         val contents = PublishedLogicLibrary.read(input).contents
@@ -310,7 +316,7 @@ class EffectInterfaceReplayTest {
                 }
             }
         """.trimIndent())
-        val name = LName("indices.read")
+        val name = provider.functionName("indices.read")
         val archive = root.resolve("dependent.snapshot")
         val input = CompilationSession().use { session ->
             val checked = session.check(listOf(provider), listOf(providerRoot))
@@ -395,13 +401,13 @@ class EffectInterfaceReplayTest {
         """.trimIndent()
         val client = file("client/customer/Entry.lym", authored)
         val dependency = LogicLibraryInput(interfaceFile, published.sha256)
-        val name = LName("customer.forward")
         val roots = listOf(clientRoot)
         val snapshot = root.resolve("customer.snapshot")
         val local = CompilationSession(listOf(dependency)).use { session ->
             val checked = session.check(listOf(client), roots)
-            val entry = assertNotNull(checked.effectExecutionEntry(name.value))
-            val target = assertIs<CheckedExternalEffectTarget>(entry.targetOf(LName("views.observe")))
+            val entry = assertNotNull(checked.effectExecutionEntry("customer.forward"))
+            val observe = entry.executionTargets.single { it.sourceDeclarationSpelling() == "views.observe" }
+            val target = assertIs<CheckedExternalEffectTarget>(entry.targetOf(observe))
             assertFalse(target.sourceInterface.terminating)
             assertFalse(entry.sourceInterface.terminating)
             val post = assertIs<SirHeapPost>(target.sourceInterface.postconditions.single())
@@ -418,7 +424,9 @@ class EffectInterfaceReplayTest {
         }
         Files.delete(client)
         CompilationSession(listOf(dependency, local)).use { session ->
-            val entry = session.checkLibraryFor(name.value).selectExport(name.value)
+            val checked = session.checkLibraryFor("customer.forward")
+            val entry = checked.selectExport("customer.forward")
+            val name = entry.name
             val certificate = name.child("\$heapPost\$0")
             val replay = entry.owner.replayDependencies(name)
             assertContains(replay.certificates.keys, certificate)
@@ -426,12 +434,12 @@ class EffectInterfaceReplayTest {
             assertTrue(replay.axioms.isEmpty())
             val type = assertNotNull(entry.owner.localDeclarationEvidence(certificate)).type
             val references = termDependencies(type, null)
-            assertContains(references, LName("lym.program.semantics.ExitPost"))
-            assertFalse(LName("lym.program.semantics.HasCompletion") in references)
-            assertFalse(LName("lym.program.semantics.CompletionPost") in references)
-            val afterLoop = LName("customer.writeAfterLoop.\$heapPost\$0")
+            assertContains(references, preludeName("lym.program.semantics.ExitPost"))
+            assertFalse(preludeName("lym.program.semantics.HasCompletion") in references)
+            assertFalse(preludeName("lym.program.semantics.CompletionPost") in references)
+            val afterLoop = checked.declarationName("customer.writeAfterLoop").child("\$heapPost\$0")
             val loopType = assertNotNull(entry.owner.localDeclarationEvidence(afterLoop)).type
-            assertContains(termDependencies(loopType, null), LName("lym.program.semantics.ExitPost"))
+            assertContains(termDependencies(loopType, null), preludeName("lym.program.semantics.ExitPost"))
         }
     }
 
@@ -470,16 +478,18 @@ class EffectInterfaceReplayTest {
         val client = file("client/use/Overwrite.lym", authored)
         val roots = listOf(root.resolve("client"))
         CompilationSession(listOf(LogicLibraryInput(archive, published.sha256))).use { session ->
-            val name = LName("use.overwrite")
-            val checked = session.check(listOf(client), roots).selectExport(name.value)
-            assertContains(checked.owner.replayDependencies(name).certificates.keys, name.child("\$heapPost\$0"))
+            val checked = session.check(listOf(client), roots)
+            val (name, owner) = checked.selectExport("use.overwrite")
+            val entry = assertNotNull(checked.effectExecutionEntry(name.value))
+            val write = entry.executionTargets.single { it.sourceDeclarationSpelling() == "updates.write" }
+            assertContains(owner.replayDependencies(name).certificates.keys, name.child("\$heapPost\$0"))
 
             client.writeText(authored.replaceAfterLast("put(a,i)", "\n}\n"))
             assertContains(assertFailsWith<LogicDiagnostic> { session.check(listOf(client), roots) }.message.orEmpty(),
                 "could not establish #ensures")
             client.writeText(authored.replace("): Unit #nothrow", "): Unit #nothrow #terminating"))
             assertContains(assertFailsWith<LogicDiagnostic> { session.check(listOf(client), roots) }.message.orEmpty(),
-                "selected call to 'updates.write' needs a signed #terminating guarantee")
+                "selected call to '${write}' needs a signed #terminating guarantee")
         }
     }
 
@@ -498,7 +508,7 @@ class EffectInterfaceReplayTest {
             }
         """.trimIndent()
         val provider = file("provider/guardcontract/Entry.lym", code)
-        val name = LName("guardcontract.checkFlag")
+        val name = provider.functionName("guardcontract.checkFlag")
         val surface = root.resolve("guard.lymlib")
         val published = session.publishInterface(listOf(provider), listOf(providerRoot), surface)
         val snapshot = root.resolve("guard-local.lymlib")
@@ -557,7 +567,7 @@ class EffectInterfaceReplayTest {
         client.writeText(clientSource.replace("checkFlag(ok)", "checkFlag(other)"))
         assertContains(assertFailsWith<LogicDiagnostic> {
             session.check(listOf(client), listOf(clientRoot))
-        }.message.orEmpty(), "program 'use.forward' could not establish #ensures")
+        }.message.orEmpty(), "program '${forward.name}' could not establish #ensures")
         for (replacement in listOf(
             clientSource.replace("val confirm = gate.confirm", "val confirm = otherGate.confirm"),
             clientSource.replace("return confirm(ok)", "return confirm(other)"),
@@ -566,7 +576,7 @@ class EffectInterfaceReplayTest {
             client.writeText(replacement)
             assertContains(assertFailsWith<LogicDiagnostic> {
                 session.check(listOf(client), listOf(clientRoot))
-            }.message.orEmpty(), "program 'use.throughBound' could not establish #ensures")
+            }.message.orEmpty(), "program '${bound.name}' could not establish #ensures")
         }
         client.writeText(clientSource)
 
@@ -589,13 +599,14 @@ class EffectInterfaceReplayTest {
 
         val providerRoot = root.resolve("provider")
         val provider = file("provider/caughtboundary/CaughtField.lym", "package caughtboundary\n$caughtField")
+        val setCaught = provider.functionName("caughtboundary.setCaught")
         val archive = root.resolve("caught.lymlib")
         val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
         Files.delete(provider)
 
         val input = LogicLibraryInput.localSnapshot(archive, digest)
         val module = PublishedLogicLibrary.read(input).contents.modules.getValue("caughtboundary")
-        val worker = module.steps.single { it.candidate.replayName.value.endsWith(".setCaught") }
+        val worker = module.steps.single { it.candidate.replayName == setCaught }
         val workerDefinition = assertIs<DeclarationCandidate.EffectProgram>(worker.candidate)
         assertEquals(listOf(SirFieldPostKind.RESULT, SirFieldPostKind.OLD),
             workerDefinition.postconditions.map { assertIs<SirFieldPost>(it).kind })
@@ -649,7 +660,7 @@ class EffectInterfaceReplayTest {
         assertEquals(LymTerm.Pi("value", nat, nat), authored.type)
         assertEquals(authored.type, imported.owner.typeOf(imported.name))
         assertEquals(listOf("value"), authored.parameterNames)
-        assertEquals(LName("lym.core.RuntimeException"), authored.errorBound)
+        assertEquals(preludeName("lym.core.RuntimeException"), authored.errorBound)
         assertEquals(setOf(imported.name), imported.owner.exports)
 
         val entry = assertNotNull(checked.effectExecutionEntry("use.client"))
@@ -664,7 +675,7 @@ class EffectInterfaceReplayTest {
         val rejected = assertFailsWith<CoreKernelException> {
             session.check(listOf(provider), listOf(providerRoot))
         }
-        assertContains(rejected.message.orEmpty(), "public signature 'boundary.leaking' exposes private declaration")
+        assertContains(rejected.message.orEmpty(), "public signature '${provider.functionName("boundary.leaking")}' exposes private declaration")
         assertContains(rejected.message.orEmpty(), "Cell")
     }
 
@@ -710,10 +721,11 @@ class EffectInterfaceReplayTest {
         assertContains(escaped.message.orEmpty(), "public observation depends on a private allocation reply")
 
         provider.writeText(source)
-        val score = LName("measure.score")
+        val declared = provider.functionNames()
+        val score = declared("measure.score")
         val checked = session.check(listOf(provider), listOf(providerRoot)).selectExport(score.value)
         assertTrue(assertNotNull(checked.owner.localDeclarationEvidence(score.child("\$publicObservation"))).localProofAvailable)
-        assertTrue(assertNotNull(checked.owner.localDeclarationEvidence(LName("measure.relayWork").child("\$purity"))).localProofAvailable)
+        assertTrue(assertNotNull(checked.owner.localDeclarationEvidence(declared("measure.relayWork").child("\$purity"))).localProofAvailable)
         val archive = root.resolve("measure.lymlib")
         val published = session.publishInterface(listOf(provider), listOf(providerRoot), archive)
         val snapshot = root.resolve("measure-snapshot.lymlib")
@@ -792,17 +804,18 @@ class EffectInterfaceReplayTest {
         session.replaceLibraries(listOf(first, second))
         val checked = session.check(listOf(client), listOf(root.resolve("consumer")))
 
-        val publicError = LName("lym.core.RuntimeException")
+        val publicError = preludeName("lym.core.RuntimeException")
         val combined = assertNotNull(checked.effectExecutionEntry("use.combined"))
-        val calls = listOf(LName("first.write"), LName("second.bump"))
+        val calls = listOf(checked.declarationName("use.write"), checked.declarationName("use.bump"))
+        assertEquals(listOf("first.write", "second.bump"), calls.map { it.sourceDeclarationSpelling() })
         assertEquals(calls, effectTargets(combined.sir.blocks))
         assertEquals(LymTerm.Const(publicError), combined.sir.coreErrorType)
         assertTrue(combined.mayEscape)
-        for (name in calls) {
+        for ((name, spelling) in calls.zip(listOf("use.write", "use.bump"))) {
             val worker = assertNotNull(combined.calleeOf(name))
             assertTrue(worker.mayEscape)
             assertTrue(effectTerminators(worker.sir.blocks).any { it is SirEffectTerminator.Raise })
-            val exported = checked.selectExport("use.${name.value.substringAfterLast('.')}")
+            val exported = checked.selectExport(spelling)
             assertEquals(setOf(name), exported.owner.exports)
             assertEquals(publicError, assertNotNull(exported.owner.effectInterfaceOf(name)).errorBound)
         }
@@ -936,7 +949,7 @@ class EffectInterfaceReplayTest {
         """.trimIndent()
         val client = file("consumer/use/Entry.lym", authored)
         val roots = listOf(root.resolve("consumer"))
-        val name = LName("use.observe")
+        val name = client.functionName("use.observe")
         val snapshot = root.resolve("use.snapshot")
         val local = CompilationSession(listOf(dependency)).use { session ->
             val checked = session.check(listOf(client), roots)
@@ -1006,7 +1019,7 @@ class EffectInterfaceReplayTest {
         val source = file("consumer/use/Entry.lym", authored)
         val roots = listOf(root.resolve("consumer"))
         val slot = LName("api.Base.write")
-        val name = LName("use.observe")
+        val name = source.functionName("use.observe")
         val snapshot = root.resolve("use.snapshot")
         val saved = CompilationSession(listOf(dependency)).use { session ->
             val base = session.checkLibraryFor("api.Base").selectExport("api.Base")
@@ -1067,7 +1080,7 @@ class EffectInterfaceReplayTest {
         val provider = file("provider/api/Base.lym", authored)
         val archive = root.resolve("api.lymlib")
         val slot = LName("api.Base.write")
-        val forward = LName("api.forward")
+        val forward = provider.functionName("api.forward")
         val publication = CompilationSession().use { session ->
             val checked = session.check(listOf(provider), listOf(providerRoot))
             assertTrue(assertNotNull(checked.selectExport(forward.value).owner.effectInterfaceOf(slot)).terminating)
@@ -1116,7 +1129,8 @@ class EffectInterfaceReplayTest {
             }
         """.trimIndent())
         val roots = listOf(root.resolve("consumer"))
-        val name = LName("use.entry")
+        val declared = client.functionNames()
+        val name = declared("use.entry")
         val snapshot = root.resolve("use.snapshot")
         val saved = CompilationSession(listOf(dependency)).use { session ->
             val checked = assertNotNull(session.check(listOf(client), roots).effectExecutionEntry(name.value))
@@ -1127,7 +1141,7 @@ class EffectInterfaceReplayTest {
         }
         Files.delete(client)
         CompilationSession(listOf(dependency, saved)).use { session ->
-            for (symbol in listOf(name, LName("use.allocate"))) {
+            for (symbol in listOf(name, declared("use.allocate"))) {
                 val entry = session.checkLibraryFor(symbol.value).selectExport(symbol.value)
                 val replay = entry.owner.replayDependencies(symbol)
                 assertContains(replay.certificates.keys, symbol.child("\$termination"))
@@ -1243,7 +1257,8 @@ class EffectInterfaceReplayTest {
             }
         """.trimIndent())
         val roots = listOf(root.resolve("consumer"))
-        val names = listOf(LName("use.measured"), LName("use.finite"), LName("use.rotating"), LName("use.rotatingFinite"))
+        val declared = source.functionNames()
+        val names = listOf(declared("use.measured"), declared("use.finite"), declared("use.rotating"), declared("use.rotatingFinite"))
         val slot = LName("api.Base.write")
         val snapshot = root.resolve("loops.snapshot")
         val saved = CompilationSession(listOf(dependency)).use { session ->
@@ -1253,8 +1268,8 @@ class EffectInterfaceReplayTest {
                 val terms = effectTerminators(entry.sir.blocks).toList()
                 val bindings = terms.filterIsInstance<SirEffectTerminator.BindMethod>()
                 val captured = bindings.first()
-                val bindsAfterTheJoin = name == LName("use.rotatingFinite")
-                if (name == LName("use.rotating")) {
+                val bindsAfterTheJoin = name == declared("use.rotatingFinite")
+                if (name == declared("use.rotating")) {
                     val receiverJoin = terms.filterIsInstance<SirEffectTerminator.Branch>().single { branch ->
                         nominalTypeHead(branch.joinedType)?.name == LName("api.Base") &&
                             effectTerminators(branch.whenTrue.blocks).any { it is SirEffectTerminator.LoopExit }
@@ -1295,11 +1310,11 @@ class EffectInterfaceReplayTest {
             "use.finite" to "linkedWorkerLoopNormalFromEntryWith",
             "use.rotatingFinite" to "linkedWorkerLoopNormalObservingAt",
         )) {
-            val finite = steps.single { it.candidate.replayName == LName(entry) }
+            val finite = steps.single { it.candidate.replayName == declared(entry) }
             val normal = assertNotNull(finite.effectProofs?.normalExits)
             val normalDependencies = termDependencies(normal.term, null)
-            assertContains(normalDependencies, LName("lym.program.semantics.callable.$rule"))
-            assertFalse(LName("$entry.\$termination") in normalDependencies)
+            assertContains(normalDependencies, preludeName("lym.program.semantics.callable.$rule"))
+            assertFalse(declared(entry).child("\$termination") in normalDependencies)
         }
         Files.delete(source)
         CompilationSession(listOf(dependency, saved)).use { session ->
@@ -1445,12 +1460,11 @@ class EffectInterfaceReplayTest {
         """.trimIndent()
         val client = file("consumer/use/Entry.lym", authored)
         val roots = listOf(root.resolve("consumer"))
-        val name = LName("use.observe")
         val snapshot = root.resolve("use.snapshot")
         val local = CompilationSession(listOf(dependency)).use { session ->
             val checked = session.check(listOf(client), roots)
-            val entry = assertNotNull(checked.effectExecutionEntry(name.value))
-            assertEquals(LymTerm.Const(LName("lym.core.Exception")), entry.sir.coreErrorType)
+            val entry = assertNotNull(checked.effectExecutionEntry("use.observe"))
+            assertEquals(LymTerm.Const(preludeName("lym.core.Exception")), entry.sir.coreErrorType)
             assertIs<SirHeapPost>(entry.sourceInterface.postconditions.single())
             val terms = effectTerminators(entry.sir.blocks).toList()
             val binding = terms.filterIsInstance<SirEffectTerminator.BindMethod>().single()
@@ -1459,13 +1473,13 @@ class EffectInterfaceReplayTest {
             assertEquals(EffectCore.ambientBinders, binding.receiver.index)
             assertTrue(selected.binding === binding)
             val target = assertIs<CheckedExternalEffectTarget>(selected.target)
-            assertEquals(LName("lym.core.RuntimeException"), target.publicExceptionBound)
+            assertEquals(preludeName("lym.core.RuntimeException"), target.publicExceptionBound)
             assertEquals(LName("api.Receipt"), nominalTypeHead(target.sourceInterface.returnType)?.name)
             assertIs<SirHeapPost>(target.sourceInterface.postconditions.single())
             assertTrue(terms.filterIsInstance<SirEffectTerminator.ReadField>().any { it.field.owner == LName("api.Receipt") })
             val saved = LogicLibraryInput.localSnapshot(snapshot, session.writeLocalBuildSnapshot(listOf(client), roots, snapshot))
             client.writeText(authored.replace("val receipt = put(xs, i, issue, fail)", "val receipt = writer.put(xs, i, issue, fail)"))
-            val named = assertNotNull(session.check(listOf(client), roots).effectExecutionEntry(name.value))
+            val named = assertNotNull(session.check(listOf(client), roots).effectExecutionEntry(entry.name.value))
             assertTrue(effectTerminators(named.sir.blocks).any { it is SirEffectTerminator.Invoke && it.target == LName("api.Writer.put") })
             client.writeText(authored.replace("xs.setIndexed(i, plus(entryValue,writer.marker)); ", ""))
             val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), roots) }
@@ -1478,12 +1492,14 @@ class EffectInterfaceReplayTest {
         }
         Files.delete(client)
         CompilationSession(listOf(dependency, local)).use { session ->
-            val entry = session.checkLibraryFor(name.value).selectExport(name.value)
+            val checked = session.checkLibraryFor("use.observe")
+            val entry = checked.selectExport("use.observe")
+            val name = entry.name
             val replay = entry.owner.replayDependencies(name)
             assertContains(replay.certificates.keys, name.child("\$heapPost\$0"))
             assertTrue(replay.axioms.isEmpty())
-            val afterWrite = LName("use.observeAfterWrite")
-            val actualEntry = session.checkLibraryFor(afterWrite.value).selectExport(afterWrite.value)
+            val actualEntry = checked.selectExport("use.observeAfterWrite")
+            val afterWrite = actualEntry.name
             val entryReplay = actualEntry.owner.replayDependencies(afterWrite)
             assertContains(entryReplay.certificates.keys, afterWrite.child("\$termination"))
             assertTrue(entryReplay.axioms.isEmpty())
@@ -1536,11 +1552,11 @@ class EffectInterfaceReplayTest {
                 val provider = checked.selectExport("use.choose")
                 val signed = assertNotNull(provider.owner.effectInterfaceOf(provider.name))
                 assertEquals(listOf("api.Broken", "api.Missing", "lym.core.RuntimeException").map(::LName), signed.contract.exceptions)
-                assertEquals(LName("lym.core.Exception"), signed.errorBound)
+                assertEquals(preludeName("lym.core.Exception"), signed.errorBound)
                 val caller = checked.selectExport("use.forward")
                 assertEquals(signed.contract.exceptions, assertNotNull(caller.owner.effectInterfaceOf(caller.name)).contract.exceptions)
                 val recovered = checked.selectExport("use.recoverMissing")
-                assertEquals(listOf(LName("api.Broken"), LName("lym.core.RuntimeException")),
+                assertEquals(listOf(LName("api.Broken"), preludeName("lym.core.RuntimeException")),
                     assertNotNull(recovered.owner.effectInterfaceOf(recovered.name)).contract.exceptions)
             }
         }

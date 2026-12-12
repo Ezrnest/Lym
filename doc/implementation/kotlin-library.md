@@ -18,11 +18,15 @@ lymc link-jvm Client.link "$clientSha" --jvm-library api.jar "$jvmSha" --jar Cli
 lym Client.jar
 ~~~
 
-`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](architecture.md#数据与运行布局) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L626)
+`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](architecture.md#数据与运行布局) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L890)
+
+库方法绑定到公开接口身份和完整的声明身份。两个参数类型分别为 `Nat` 与 `Int` 的同名函数可以具有相同的 JVM 描述符。它们的规范化签名不同，导出方法名和链接要求也各自独立。客户即使用别名导入，也按实际选中的声明链接。 [重载跨库执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmOverloadIntegrationTest.kt)
 
 JVM 库的签发记录以公开接口身份和各导出的 ABI 为准。客户端由受检导入生成物理调用签名，链接器将它绑定到所选的实现。旧版按闭合工作体的降低摘要发布的 JVM 库需要按当前公开接口重新签发。
 
-独立客户端可凭薄接口构造公开异常并处理已签发的异常类型。处理器看到提供方抛出的同一对象及抛出前的写入。 [跨库异常复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1896)
+JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总量包括清单、签发记录、许可证和类文件。发布时先核对展开总量，再检查临时归档的实际大小，任一超限都不会替换目标。读取时对实际输入重新执行这两项检查。 [库发布和读取](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/GeneratedJvmLibrary.kt) · [限额测试](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmLibraryArchiveTest.kt)
+
+独立客户端可凭薄接口构造公开异常并处理已签发的异常类型。处理器看到提供方抛出的同一对象及抛出前的写入。 [跨库异常复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L2219)
 
 ## 运行布局与跨库调用
 

@@ -11,6 +11,8 @@ import lymc.elab.implicitCoreReferences
 import lymc.elab.logicSymbolsByDeclaration
 import lymc.elab.reexportRequiresExplicitImport
 import lymc.elab.resolveImport
+import lymc.elab.sourceDeclarationSpelling
+import lymc.frontend.CallableSignatureScope
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AxiomDecl
 import lymc.frontend.ast.ImportDecl
@@ -69,8 +71,11 @@ internal class PackageScopes(name: String, val files: List<ReplayFileScope>) {
     val declaredNames = symbols.mapTo(mutableSetOf()) { it.name }
     val shared = bindLogicNames(name.ifEmpty { null }, symbols.filter { it.visibility != Visibility.PRIVATE })
     val publicNames = symbols.filter { it.visibility == Visibility.PUBLIC }.mapTo(mutableSetOf()) { it.name }
-    val permissions = files.map { file ->
-        file.importedNames + implicitCoreReferences + shared.values.asSequence().flatten().map { it.name }
+    // Spelling aliases and qualified bindings can refer to the same declaration. Resolve those
+    // identities once per package, retaining import order before the common scope in each file.
+    val permissions = run {
+        val common = shared.values.asSequence().flatten().mapTo(implicitCoreReferences.toMutableSet()) { it.name }
+        files.map { file -> if (file.importedNames.isEmpty()) common else file.importedNames + common }
     }
     val explicitAxioms = files.flatMapTo(mutableSetOf()) { it.explicitAxioms }
 }
@@ -82,11 +87,22 @@ internal class LogicModuleScope(
     external: (String, SourceSpan?) -> Map<String, List<Export>>,
 ) {
     val files = packages.values.flatten()
-    val declarationSymbols = logicSymbolsByDeclaration(files)
+    private val fileImports = files.associateWith { file -> file.imports.map { it to packageFor(file, it) } }
+    val declarationSymbols = run {
+        val providers = fileImports.mapValues { (_, imports) -> imports.toMap() }
+        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }) { provider ->
+            buildMap {
+                for ((spelling, candidates) in external(provider, null)) {
+                    val original = candidates.map { it.name.sourceDeclarationSpelling() }.distinct().singleOrNull() ?: continue
+                    put(spelling, original)
+                }
+            }
+        }
+        logicSymbolsByDeclaration(files, scope)
+    }
     private val own = packages.mapValues { (name, programs) ->
         ownExports(name, programs.flatMap { declarationSymbols.getValue(it).flatten() })
     }
-    private val fileImports = files.associateWith { file -> file.imports.map { it to packageFor(file, it) } }
     private val namedImportTargets = mutableMapOf<ImportDecl, Set<LName>>()
     val importedPackages: Set<String> = fileImports.values.flatten().mapTo(linkedSetOf()) { it.second } - packages.keys
 

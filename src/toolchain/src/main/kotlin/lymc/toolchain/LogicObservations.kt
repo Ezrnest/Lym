@@ -20,6 +20,8 @@ internal class LogicObservations(
     private val matchingGoals = linkedSetOf<Goal>()
     private var goalSpanLength = Int.MAX_VALUE
     val observesGoals: Boolean get() = source != null
+    // Workspace goals have absolute origins. Bundled Prelude sources use manifest-relative paths.
+    val workspaceGoalOnly: Boolean = !recordReads && source != null && java.nio.file.Path.of(source).isAbsolute
 
     fun describeGoals(): String? = matchingGoals.takeIf { it.isNotEmpty() }?.joinToString("\n\n") { goal ->
         buildString {

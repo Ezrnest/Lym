@@ -10,6 +10,7 @@ import lymc.core.LymTerm
 import lymc.core.equivalentTo
 import lymc.core.level
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.IndexedObjectOperand
 import lymc.sir.IndexedBackingProjection
@@ -19,8 +20,8 @@ import lymc.sir.NominalFieldOperand
 
 private val array = LName("lym.collections.array.Array")
 private val index = LName("lym.collections.array.Index")
-private val arrayBody = LName("lym.program.heap.objectArrayBody")
-private val widenArrayBody = LName("lym.program.heap.widenArrayBody")
+private val arrayBody = preludeName("lym.program.heap.objectArrayBody")
+private val widenArrayBody = preludeName("lym.program.heap.widenArrayBody")
 private val checkedArrayOperations = LName("lym.program.heap.ObjectArrayBody.indexed")
 private val fieldView = LName("lym.program.heap.nominalFieldView")
 private val selectedField = LName("lym.program.heap.registry.selectedObjectField")
@@ -41,7 +42,7 @@ internal val nominalArraySlotReferences = setOf(EffectCore.inspect, EffectCore.u
     LName("lym.program.heap.ObjectFieldKey"))
 
 internal val nominalArraySlotAddressReferences = setOf(indexValue, sizeToNat,
-    LName("lym.program.computation.resolvePlace"), LName("lym.program.computation.RawProjection.path.\$accessor"),
+    preludeName("lym.program.computation.resolvePlace"), LName("lym.program.computation.RawProjection.path.\$accessor"),
     EffectCore.reference.child("id").child("\$accessor"))
 
 internal fun nominalArraySlotOffset(indexType: LymTerm, offset: LymTerm): LymTerm {

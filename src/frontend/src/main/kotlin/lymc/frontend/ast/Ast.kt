@@ -18,7 +18,11 @@ data class Program(
     val nativeBindings: List<NativeBindingDecl> = emptyList(),
     /** Annotated decisions exported by this source package, including public re-exports. */
     val decisionExports: Set<String> = emptySet(),
-)
+) {
+    // Module scope maps index one parsed file per origin. Keep structural equality for revisions of
+    // the same file, without recursively hashing every proof and function body on each lookup.
+    override fun hashCode(): Int = sourcePath?.hashCode() ?: (31 * packageName.hashCode() + span.hashCode())
+}
 
 data class NativeBindingDecl(
     val name: String,

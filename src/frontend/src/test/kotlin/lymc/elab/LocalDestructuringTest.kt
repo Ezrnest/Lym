@@ -28,9 +28,9 @@ class LocalDestructuringTest {
                 return second
             }
         """)
-        val select = assertNotNull(module.programOf(LName("lym.core.select")))
+        val select = assertNotNull(module.programOf(module.exports.callableName("lym.core.select")))
         val pair = assertIs<SirValue.Let>(select.sir.returned)
-        assertEquals(LName("lym.core.produce"), assertIs<SirValue.Call>(pair.initializer).name)
+        assertEquals(module.exports.callableName("lym.core.produce"), assertIs<SirValue.Call>(pair.initializer).name)
         val first = assertIs<SirValue.Let>(pair.body)
         val second = assertIs<SirValue.Let>(first.body)
         val fields = listOf(first, second).map { assertIs<SirValue.Projection>(it.initializer) }
@@ -38,9 +38,9 @@ class LocalDestructuringTest {
         assertEquals(listOf(SirValue.Local(2), SirValue.Local(2)), fields.map { it.receiver })
         assertEquals(SirValue.Local(4), second.body)
         assertNotNull(module.typeOf(LName("lym.core.firstOf")))
-        val secondOf = assertNotNull(module.programOf(LName("lym.core.secondOf")))
+        val secondOf = assertNotNull(module.programOf(module.exports.callableName("lym.core.secondOf")))
         val retained = assertIs<SirValue.Let>(secondOf.sir.returned)
-        assertEquals(LName("lym.core.produce"), assertIs<SirValue.Call>(retained.initializer).name)
+        assertEquals(module.exports.callableName("lym.core.produce"), assertIs<SirValue.Call>(retained.initializer).name)
         val extracted = assertIs<SirValue.Let>(retained.body)
         val projection = assertIs<SirValue.Projection>(extracted.initializer)
         assertEquals("lym.core.Pair.second", projection.field.projection.value)
@@ -70,7 +70,8 @@ class LocalDestructuringTest {
                 return keep(value, selected, witness)
             }
         """
-        val program = assertNotNull(install(source).programOf(LName("lym.core.select")))
+        val module = install(source)
+        val program = assertNotNull(module.programOf(module.exports.callableName("lym.core.select")))
         assertIs<SirValue.Match>(program.sir.returned)
         val failure = assertFailsWith<LogicDiagnostic> {
             install(source.replace("keep(value, selected, witness)", "selected"))

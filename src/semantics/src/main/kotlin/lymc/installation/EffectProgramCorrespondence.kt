@@ -33,6 +33,7 @@ import lymc.signature.NominalFieldName
 import lymc.signature.RuntimeRequirement
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
+import lymc.signature.preludeMember
 import lymc.sir.AdaptedEffectCallback
 import lymc.sir.CallableContract
 import lymc.sir.EffectCallOperands
@@ -94,17 +95,6 @@ import lymc.sir.lexicalState
 import lymc.sir.matchesLiteral
 import lymc.sir.nominalTypeHead
 
-internal data class CheckedEffectInvocationSite(
-    val binding: SirEffectTerminator.BindMethod?,
-    val escapingType: LymTerm.Const?,
-    val typeArguments: Map<Int, LymTerm> = emptyMap(),
-    val nominalArguments: Map<Int, CheckedEffectValueType> = emptyMap(),
-    val nominalResult: CheckedEffectValueType? = null,
-    val callbackArguments: Map<Int, CheckedCallbackSource> = emptyMap(),
-    val nominalParameterOrigins: Map<Int, Int> = emptyMap(),
-    val fieldCallbacks: Set<CheckedCallbackSource> = emptySet(),
-)
-
 internal class CheckedRegisteredEffectCall(
     private val signature: EffectCallSignature, val codeSlot: Int, private val typeScope: Int,
     private val resultFamily: LymTerm.Lam,
@@ -119,12 +109,6 @@ internal data class CheckedNominalAdmission(val parameter: Int, val call: Virtua
     fun address(receiver: LymTerm): LymTerm = LymTerm.App(call.receiverAddress, receiver)
 }
 
-internal data class CheckedVirtualInvocationSite(
-    val call: VirtualEffectCall,
-    val binding: SirEffectTerminator.BindMethod?,
-    val nominalAdmission: CheckedNominalAdmission?,
-)
-
 internal class CheckedEffectBody(
     val context: CoreContext,
     val computation: LymTerm,
@@ -136,39 +120,18 @@ internal class CheckedEffectBody(
     val registeredCalls: Map<EffectCallInstance, CheckedRegisteredEffectCall>,
     val recursiveSlots: Map<LName, Int>,
     val factorySlots: Map<LName, Int>,
-    val boundSignatures: Map<LName, EffectBoundMethod>,
-    val methodBindings: Set<SirEffectTerminator.BindMethod>,
-    val invocations: Map<SirEffectTerminator.Invocation, CheckedEffectInvocationSite>,
-    val pureCalls: Map<SirEffectTerminator, CheckedCallSite>,
-    val applications: Map<SirEffectTerminator.Evaluate, List<CheckedEffectApplication>>,
-    val decisions: Map<SirEffectTerminator.Selection, CheckedEffectDecision>,
-    val openReplies: Map<SirEffectTerminator, List<CheckedEffectValueType>>,
-    val matches: Map<SirEffectTerminator.Match, List<CheckedEffectValueType>>,
-    val constructions: Map<EffectConstructionSite, List<CheckedEffectValueType>>,
-    val projections: Map<SirEffectTerminator.Evaluate, List<CheckedEffectValueType>>,
-    val fieldRequests: Map<SirEffectTerminator.FieldRequest, CheckedFieldRequest>,
-    val indexedRequestTypes: Map<SirEffectTerminator.IndexedRequest, CheckedEffectValueType>,
-    val indexedIndexTypes: Map<SirEffectTerminator.IndexedSlotRequest, CheckedEffectValueType>,
-    val indexedContentsTypes: Map<SirEffectTerminator.Request, CheckedEffectValueType>,
-    val allocationTypes: Map<SirEffectTerminator.AllocateObject, CheckedEffectValueType>,
-    val stableFields: Map<SirEffectTerminator.Evaluate, CheckedEffectStableFieldRead>,
-    val nominalUpcasts: Map<SirEffectTerminator.Evaluate, CheckedNominalUpcast>,
+    val calls: CheckedEffectCalls,
+    val values: CheckedEffectValues,
+    val requests: Map<SirEffectTerminator.Request, CheckedHeapRequest>,
     val proofPoints: CheckedEffectPoints,
     val partialLoops: List<Pair<CheckedPartialLoopWorker, UncheckedDeclaration>>,
     val runtimeGuardEliminations: Map<LymTerm, CheckedRuntimeGuardReferences>,
     val staticCallApplications: Map<LymTerm, List<LymTerm>>,
     val failureViewReferences: Set<LName>,
-    val virtualInvocations: Map<SirEffectTerminator.Invocation, CheckedVirtualInvocationSite>,
-    val virtualBindings: Map<SirEffectTerminator.BindMethod, VirtualEffectCall>,
     val callbackSlots: Map<EffectCallInstance, Int>,
-    val callbackBindings: Map<EffectCallInstance, RegisteredEffectCallback>,
     val callbackAdapters: Map<Int, AdaptedEffectCallback>,
     val callbackAdapterSlots: Map<Int, Int>,
     val callbackAdapterOrigins: Map<Int, CheckedCallbackSource>,
-    val callbackSites: Set<SirEffectTerminator.BindFunction>,
-    val callbackInvocations: Map<SirEffectTerminator.InvokeCallback, CheckedCallbackInvocation>,
-    val lambdas: Map<SirEffectTerminator.Evaluate, List<CheckedPureExpression>>,
-    val erasedObservations: Set<SirEffectTerminator.Evaluate>,
     val exceptionSites: CheckedExceptionSites,
 ) {
     fun resultAt(scope: CoreContext): LymTerm = resultType.weaken(scope.size - context.size)
@@ -371,9 +334,6 @@ internal class CheckedCallbackInvocation(
     val fieldSource: CheckedCallbackSource?, val fieldAdmission: CheckedFieldCallbackAdmission?,
 )
 
-/** The receiver and any index of one independently checked field request share a scope. */
-internal class CheckedFieldRequest(val receiver: CheckedEffectValueType, val indexType: LymTerm?)
-
 private data class LoopIteration(
     val scopeDepth: Int, val carried: List<LymTerm>, val back: EffectLoopBack,
     val backProgress: LoopBackProgress? = null,
@@ -392,7 +352,7 @@ private data class RestoredLoopProgress(val loop: LoopIteration, val cursor: Lym
 
 private val wellFounded = LName("lym.logic.wellfounded")
 private val accessibilityTree = wellFounded.child("AccessibilityTree")
-private val accessibilityPullback = wellFounded.child("accessibilityPullback")
+private val accessibilityPullback = wellFounded.preludeMember("accessibilityPullback")
 
 private data class RegionBindings(
     val context: CoreContext,
@@ -993,19 +953,15 @@ internal fun checkEffectProgramCorrespondence(
     val constructions = mutableMapOf<EffectConstructionSite, MutableList<CheckedEffectValueType>>()
     val lambdas = IdentityHashMap<SirEffectTerminator.Evaluate, MutableList<CheckedPureExpression>>()
     val projections = IdentityHashMap<SirEffectTerminator.Evaluate, MutableList<CheckedEffectValueType>>()
-    val fieldRequests = IdentityHashMap<SirEffectTerminator.FieldRequest, CheckedFieldRequest>()
-    val indexedRequestTypes = IdentityHashMap<SirEffectTerminator.IndexedRequest, CheckedEffectValueType>()
-    val indexedIndexTypes = IdentityHashMap<SirEffectTerminator.IndexedSlotRequest, CheckedEffectValueType>()
-    val indexedContentsTypes = IdentityHashMap<SirEffectTerminator.Request, CheckedEffectValueType>()
-    fun <T : SirEffectTerminator.Request> recordIndexedType(
-        types: MutableMap<T, CheckedEffectValueType>, site: T, scope: CoreContext, type: LymTerm,
-    ) {
-        val previous = types.putIfAbsent(site, CheckedEffectValueType(scope, type))
-        if (previous != null && (previous.type != type || type.maxLooseBVarIndex >= 0 && previous.context != scope)) {
-            reject("reused indexed site has a different checked type or scope")
-        }
+    val requests = IdentityHashMap<SirEffectTerminator.Request, CheckedHeapRequest>()
+    fun recordRequest(site: SirEffectTerminator.Request, checked: CheckedHeapRequest) {
+        val previous = requests.putIfAbsent(site, checked) ?: return
+        if (!previous.sameLayout(checked)) reject(when (site) {
+            is SirEffectTerminator.AllocateObject -> "reused allocation changes its checked nominal instance"
+            is SirEffectTerminator.FieldRequest -> "reused field site has different receiver or index types"
+            is SirEffectTerminator.IndexedRequest -> "reused indexed site has a different checked type or scope"
+        })
     }
-    val allocationTypes = IdentityHashMap<SirEffectTerminator.AllocateObject, CheckedEffectValueType>()
     val stableFields = IdentityHashMap<SirEffectTerminator.Evaluate, CheckedEffectStableFieldRead>()
     val nominalUpcasts = IdentityHashMap<SirEffectTerminator.Evaluate, CheckedNominalUpcast>()
     val proofPoints = java.util.IdentityHashMap<LymTerm, EffectProofStep>()
@@ -1013,14 +969,9 @@ internal fun checkEffectProgramCorrespondence(
     val staticFacts = IdentityHashMap<LymTerm, List<CheckedEffectStaticFact>>()
     val freezeIds = mutableSetOf<Int>()
     val recursiveIterations = mutableMapOf<Int, EffectProofLoop.Recursive>()
-    val methodBindings = Collections.newSetFromMap(IdentityHashMap<SirEffectTerminator.BindMethod, Boolean>())
-    val callbackSites = Collections.newSetFromMap(IdentityHashMap<SirEffectTerminator.BindFunction, Boolean>())
-    val callbackInvocations = IdentityHashMap<SirEffectTerminator.InvokeCallback, CheckedCallbackInvocation>()
+    val calls = CheckedEffectCalls.Builder(::reject)
     val observationUses = ObservationUses()
     val callbackParameters = checkedArguments.callbackParameters
-    val invocations = linkedMapOf<SirEffectTerminator.Invocation, CheckedEffectInvocationSite>()
-    val checkedVirtualInvocations = IdentityHashMap<SirEffectTerminator.Invocation, CheckedVirtualInvocationSite>()
-    val checkedVirtualBindings = IdentityHashMap<SirEffectTerminator.BindMethod, VirtualEffectCall>()
     val raisedTypes = IdentityHashMap<SirEffectTerminator.Raise, MutableSet<LName>>()
     val exceptionBinders = IdentityHashMap<SirEffectTerminator, MutableSet<CheckedExceptionBinder>>()
     val exceptionAliases = IdentityHashMap<SirEffectTerminator.Evaluate, MutableSet<Int>>()
@@ -2759,41 +2710,12 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         val invocation = CheckedEffectInvocationSite(boundCapture?.origin, escapingType, typeArguments,
                             nominalArguments, nominalResult, callbackArguments, nominalParameterOrigins, fieldCallbacks)
-                        val previous = invocations.putIfAbsent(end, invocation)
-                        if (previous != null && previous.nominalParameterOrigins != nominalParameterOrigins) {
-                            invocations[end] = previous.copy(nominalParameterOrigins = previous.nominalParameterOrigins.filter { (position, origin) ->
-                                nominalParameterOrigins[position] == origin
-                            })
-                        }
-                        if (previous != null && (previous.binding !== invocation.binding || previous.escapingType != escapingType ||
-                                previous.callbackArguments != callbackArguments || previous.fieldCallbacks != fieldCallbacks)) {
-                            reject("reused call changes its installed binding or exception edge")
-                        }
-                        if (previous != null && (previous.nominalArguments.keys != nominalArguments.keys ||
-                                nominalArguments.any { (slot, actual) ->
-                                    val known = previous.nominalArguments.getValue(slot)
-                                    known.type != actual.type || actual.type.maxLooseBVarIndex >= 0 && known.context != actual.context
-                                })) {
-                            reject("reused call changes its checked nominal argument types")
-                        }
-                        if (previous != null && (previous.nominalResult?.type != nominalResult?.type ||
-                                nominalResult != null && nominalResult.type.maxLooseBVarIndex >= 0 &&
-                                previous.nominalResult?.context != nominalResult.context)) {
-                            reject("reused call changes its checked nominal result type")
-                        }
+                        calls.record(end, invocation)
                     } else {
                         val admission = if (boundCapture == null) nominalAdmission(virtual, checkNotNull(receiver))
                             else boundCapture.nominalAdmission
                         val invocation = CheckedVirtualInvocationSite(virtual, boundCapture?.origin, admission)
-                        val previous = checkedVirtualInvocations.putIfAbsent(end, invocation)
-                        if (previous != null) {
-                            if (previous.binding !== invocation.binding || previous.call !== virtual) {
-                                reject("reused virtual call changes its installed slot or binding")
-                            }
-                            if (previous.nominalAdmission != admission) {
-                                checkedVirtualInvocations[end] = previous.copy(nominalAdmission = null)
-                            }
-                        }
+                        calls.record(end, invocation)
                     }
                     val invocation = when (site) {
                         is EffectProofInvocation.Named -> {
@@ -2864,7 +2786,7 @@ internal fun checkEffectProgramCorrespondence(
                         reject("captured callback needs a worker without conditional nominal admission")
                     }
                     val capture = callback.capture(world, failure, code, ready, captures, argumentAccessor)
-                    if (!callbackSites.add(end)) reject("reused callback binding site")
+                    calls.bind(end)
                     boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Binding(end))
                     if (end.target in admittedCallees) hiddenSlots.add(scopeSize)
                     val adapter = CheckedCallbackAdapter(callback.factoryOperands(world, failure, code, argumentAccessor),
@@ -2936,7 +2858,7 @@ internal fun checkEffectProgramCorrespondence(
                     val nominalOrigins = admitted?.let { nominalParameterOrigins(it.target, arguments) }.orEmpty()
                     val checked = CheckedCallbackInvocation(origin, parameter, domains,
                         CheckedEffectValueType(scope, reply), nominalOrigins, field?.field, field?.source, field?.admission)
-                    if (callbackInvocations.putIfAbsent(end, checked) != null) reject("reused callback invocation site")
+                    calls.record(end, checked)
                     enterInvocation(candidate, call, reply, false, emptyList(),
                         EffectProofInvocation.Callback(handle, packet, parameter, admitted, arguments))
                 }
@@ -2948,7 +2870,6 @@ internal fun checkEffectProgramCorrespondence(
                     }
                     val (step, next) = if (virtual == null) {
                         val method = boundSignatures.getValue(end.target)
-                        if (!methodBindings.add(end)) reject("reused method binding site")
                         checkFactoryBind(body, method, receiver, result, scope, origin = end)
                     } else {
                         if (!kernel.isTypeDefEq(scope, kernel.infer(scope, receiver), virtual.receiverType)) {
@@ -2964,11 +2885,11 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         val next = candidate[5] as? LymTerm.Lam ?: reject("virtual binding needs a selected handle continuation")
                         if (next.domain != handle) reject("virtual binding changes its selected handle type")
-                        if (checkedVirtualBindings.putIfAbsent(end, virtual) != null) reject("reused virtual binding site")
                         val address = operands(request, coreHead(VirtualEffectCall.selection), 4)[2]
                         EffectProofStep.Request(handle, request, next, field = null,
                             virtualBinding = EffectProofVirtualBinding(virtual, address), destination = CheckedRequestDestination(next.body)) to next
                     }
+                    calls.bind(end, virtual)
                     val admission = virtual?.let { nominalAdmission(it, receiver) }
                     boundCallableSlots[scopeSize] = CapturedBoundMethod(end, coreSlot(end.receiver.index), virtual, admission)
                     hiddenSlots.add(scopeSize)
@@ -3810,16 +3731,13 @@ internal fun checkEffectProgramCorrespondence(
                 }
                 is SirEffectTerminator.Request -> {
                     if (end.next.target != index + 1 || index == blocks.lastIndex) reject("invalid normal edge in block $index")
+                    val requestScope = scope
                     val allocated = (end as? SirEffectTerminator.AllocateObject)?.let {
                         val type = specializeReply(it.nominalType, scopeSize)
                         val allocation = allocations[it] ?: allocationAt(scope, type)
                             ?: reject("no checked layout for '${it.owner}'")
                         if (allocation.nominalType != type || it.virtualFactories != allocation.virtualSlots.map { slot -> slot.factory.signature.name }) {
                             reject("allocation changes the checked instance or virtual slots of '${it.owner}'")
-                        }
-                        val previous = allocationTypes.putIfAbsent(it, CheckedEffectValueType(scope, allocation.nominalType))
-                        if (previous != null && (previous.type != type || type.maxLooseBVarIndex >= 0 && previous.context != scope)) {
-                            reject("reused allocation changes its checked nominal instance")
                         }
                         allocation
                     }
@@ -3872,6 +3790,7 @@ internal fun checkEffectProgramCorrespondence(
                     var requestedField: EffectProofField? = null
                     var requestedProjection: EffectProofProjection? = null
                     var allocatedContents: Pair<LymTerm, LymTerm>? = null
+                    val checkedRequest: CheckedHeapRequest
                     val nextReply = when (end) {
                         is SirEffectTerminator.IndexedRequest -> {
                             val receiver = localOperand(end.receiver) ?: reject("invalid indexed receiver")
@@ -3881,14 +3800,14 @@ internal fun checkEffectProgramCorrespondence(
                             val write = end as? SirEffectTerminator.WriteIndexedSlot
                             val args = operands(request, coreHead(if (write == null) EffectCore.inspect else EffectCore.update),
                                 if (write == null) 5 else 6)
-                            recordIndexedType(indexedRequestTypes, end, scope, receiverType)
+                            val checkedReceiver = CheckedEffectValueType(scope, receiverType)
                             val projected = if (end is SirEffectTerminator.IndexedSlotRequest) {
                                 val index = localOperand(end.index) ?: reject("invalid indexed slot operand")
                                 val slot = indexedSlotAt(scope, receiverType) ?: reject("receiver needs a checked indexed slot")
-                                recordIndexedType(indexedIndexTypes, end, scope, slot.indexType)
+                                checkedRequest = CheckedHeapRequest.IndexedSlot(checkedReceiver, CheckedEffectValueType(scope, slot.indexType))
                                 slot.project(scope, workUniverse, system(scopeSize), receiver, index)
                             } else {
-                                recordIndexedType(indexedContentsTypes, end, scope, indexed.arrayType)
+                                checkedRequest = CheckedHeapRequest.IndexedStorage(checkedReceiver, CheckedEffectValueType(scope, indexed.arrayType))
                                 indexed.project(scope, workUniverse, system(scopeSize), receiver)
                             }
                             if (args.take(5) != projected.operands) reject("request changes the checked indexed receiver or slot")
@@ -3900,8 +3819,8 @@ internal fun checkEffectProgramCorrespondence(
                         is SirEffectTerminator.FieldRequest -> {
                             val receiver = localOperand(end.receiver) ?: reject("invalid receiver for '${end.field.spelling}'")
                             val receiverType = kernel.whnf(scope, kernel.infer(scope, receiver))
-                            val indexType: LymTerm?
-                            val result = if (end is SirEffectTerminator.ArraySlotRequest) {
+                            val checkedReceiver = CheckedEffectValueType(scope, receiverType)
+                            if (end is SirEffectTerminator.ArraySlotRequest) {
                                 val slot = slotAt(scope, end.field, receiverType)
                                     ?: reject("array slot needs a checked array field")
                                 if (!slot.storageUniverse.leq(workUniverse)) {
@@ -3918,10 +3837,10 @@ internal fun checkEffectProgramCorrespondence(
                                 if (writing != null) checkValue(writing.value, arguments[5], "slot write changes its SIR operand")
                                 requestedProjection = EffectProofProjection(arguments[1], arguments[2], expected.receiverAddress,
                                     arguments[3], expected.path, arguments.getOrNull(5), expected.backing)
-                                indexType = slot.indexType
+                                checkedRequest = CheckedHeapRequest.ArraySlot(checkedReceiver, CheckedEffectValueType(scope, slot.indexType))
                                 if (writing == null) slot.elementType else unit
                             } else {
-                                indexType = null
+                                checkedRequest = CheckedHeapRequest.Field(checkedReceiver)
                                 val field = fieldAt(scope, end.field, receiverType)
                                     ?: reject("field '${end.field.spelling}' has no checked owner for this receiver type")
                                 if (!field.storageUniverse.leq(workUniverse)) {
@@ -3982,14 +3901,6 @@ internal fun checkEffectProgramCorrespondence(
                                 }
                                 if (write != null) unit else field.type
                             }
-                            val checked = CheckedFieldRequest(CheckedEffectValueType(scope, receiverType), indexType)
-                            val previous = fieldRequests.putIfAbsent(end, checked)
-                            val scoped = receiverType.maxLooseBVarIndex >= 0 || (indexType?.maxLooseBVarIndex ?: -1) >= 0
-                            if (previous != null && (previous.receiver.type != receiverType || previous.indexType != indexType ||
-                                    scoped && previous.receiver.context != scope)) {
-                                reject("reused field site has different receiver or index types")
-                            }
-                            result
                         }
                         is SirEffectTerminator.AllocateObject -> {
                             val allocation = checkNotNull(allocated)
@@ -4003,9 +3914,11 @@ internal fun checkEffectProgramCorrespondence(
                             }
                             val contents = operands(args[3], coreHead(EffectCore.objectValue.child("intro")), 2)
                             allocatedContents = args[2] to args[3]
-                            indexedAt(scope, allocation.nominalType)?.let { layout ->
-                                recordIndexedType(indexedContentsTypes, end, scope, layout.arrayType)
-                            }
+                            // The source instance precedes any hidden factory handles inserted for the allocation.
+                            val instanceType = CheckedEffectValueType(requestScope, allocation.nominalType)
+                            val indexed = indexedAt(scope, allocation.nominalType)
+                            checkedRequest = if (indexed == null) CheckedHeapRequest.Allocation(instanceType)
+                                else CheckedHeapRequest.IndexedStorage(instanceType, CheckedEffectValueType(scope, indexed.arrayType))
                             if (contents[0] != actualDescriptor) reject("allocation changes the descriptor of its object body")
                             if (allocation.stableInitializer == null && virtualSlots.isEmpty()) {
                                 val values = operands(contents[1], allocation.bodyConstructor, end.arguments.size)
@@ -4064,6 +3977,7 @@ internal fun checkEffectProgramCorrespondence(
                         body = binding.body
                         scope = scope.extend(binding.nameHint, binding.type)
                     }
+                    recordRequest(end, checkedRequest)
                     val step = EffectProofStep.Request(nextReply, request, next, requestedField, allocation,
                         projection = requestedProjection, destination = CheckedRequestDestination(body, sourceReference))
                     if (firstCreation != null) proofPoints[requestPoint] = step
@@ -4078,41 +3992,28 @@ internal fun checkEffectProgramCorrespondence(
     }
     checkRegion(sir.blocks, body, RegionBindings(context, erasedEntrySlots),
         RegionCompletion.Ordinary(EffectRegionResult(workerResult, workUniverse = workUniverse)))
+    val checkedValues = CheckedEffectValues(java.util.Map.copyOf(checkedPureCalls), applications.mapValues { java.util.List.copyOf(it.value) },
+        java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), matches.freezeOccurrences(),
+        constructions.mapValues { java.util.List.copyOf(it.value) }, projections.freezeOccurrences(),
+        Collections.unmodifiableMap(stableFields), Collections.unmodifiableMap(nominalUpcasts),
+        lambdas.freezeOccurrences(), observationUses.erased())
     return CheckedEffectBody(context, body, checkedArguments, workerResult, workUniverse, java.util.List.copyOf(typeSlots),
-        java.util.Collections.unmodifiableMap(registeredCalls),
-        java.util.Collections.unmodifiableMap(recursiveSlots),
-        java.util.Collections.unmodifiableMap(factorySlots),
-        java.util.Collections.unmodifiableMap(boundSignatures),
-        Collections.unmodifiableSet(methodBindings),
-        Collections.unmodifiableMap(invocations),
-        java.util.Map.copyOf(checkedPureCalls), applications.mapValues { java.util.List.copyOf(it.value) }, java.util.Map.copyOf(decisions),
-        Collections.unmodifiableMap(IdentityHashMap<SirEffectTerminator, List<CheckedEffectValueType>>().also { checked ->
-            openReplies.forEach { (site, occurrences) -> checked[site] = java.util.List.copyOf(occurrences) }
-        }),
-        Collections.unmodifiableMap(IdentityHashMap<SirEffectTerminator.Match, List<CheckedEffectValueType>>().also { checked ->
-            matches.forEach { (site, occurrences) -> checked[site] = java.util.List.copyOf(occurrences) }
-        }),
-        constructions.mapValues { java.util.List.copyOf(it.value) },
-        Collections.unmodifiableMap(IdentityHashMap<SirEffectTerminator.Evaluate, List<CheckedEffectValueType>>().also { checked ->
-            projections.forEach { (site, occurrences) -> checked[site] = java.util.List.copyOf(occurrences) }
-        }),
-        Collections.unmodifiableMap(fieldRequests), Collections.unmodifiableMap(indexedRequestTypes),
-        Collections.unmodifiableMap(indexedIndexTypes), Collections.unmodifiableMap(indexedContentsTypes),
-        Collections.unmodifiableMap(allocationTypes), Collections.unmodifiableMap(stableFields),
-        Collections.unmodifiableMap(nominalUpcasts),
+        Collections.unmodifiableMap(registeredCalls), Collections.unmodifiableMap(recursiveSlots),
+        Collections.unmodifiableMap(factorySlots), calls.finish(boundSignatures, checkedCallbacks), checkedValues,
+        Collections.unmodifiableMap(requests),
         CheckedEffectPoints(proofPoints, body, context.size, recursiveIterations, proofDirectives,
             staticFacts.apply { values.removeIf { it.isEmpty() } }),
         partialLoops.map { it.worker to it.definition }, Collections.unmodifiableMap(runtimeGuardEliminations),
         Collections.unmodifiableMap(staticCallApplications), Collections.unmodifiableSet(failureViewReferences),
-        Collections.unmodifiableMap(checkedVirtualInvocations), Collections.unmodifiableMap(checkedVirtualBindings),
-        Collections.unmodifiableMap(callbackSlots), Collections.unmodifiableMap(checkedCallbacks),
-        Collections.unmodifiableMap(callbackAdapters), Collections.unmodifiableMap(callbackAdapterSlots),
-        Collections.unmodifiableMap(callbackAdapterOrigins),
-        Collections.unmodifiableSet(callbackSites), Collections.unmodifiableMap(callbackInvocations),
-        Collections.unmodifiableMap(IdentityHashMap<SirEffectTerminator.Evaluate, List<CheckedPureExpression>>().also { checked ->
-            lambdas.forEach { (site, occurrences) -> checked[site] = java.util.List.copyOf(occurrences) }
-        }), observationUses.erased(), CheckedExceptionSites(raisedTypes, exceptionBinders, exceptionAliases))
+        Collections.unmodifiableMap(callbackSlots), Collections.unmodifiableMap(callbackAdapters),
+        Collections.unmodifiableMap(callbackAdapterSlots), Collections.unmodifiableMap(callbackAdapterOrigins),
+        CheckedExceptionSites(raisedTypes, exceptionBinders, exceptionAliases))
 }
+
+private fun <K : Any, V : Any> IdentityHashMap<K, MutableList<V>>.freezeOccurrences(): Map<K, List<V>> =
+    Collections.unmodifiableMap(IdentityHashMap<K, List<V>>(size).also { checked ->
+        forEach { (site, occurrences) -> checked[site] = java.util.List.copyOf(occurrences) }
+    })
 
 /** Use only after the region checker has matched all of these exits to Core. */
 private fun checkedRegionCanReturn(blocks: List<SirEffectBlock>): Boolean = when (val end = blocks.last().end) {

@@ -8,6 +8,7 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.level
 import lymc.core.weaken
+import lymc.signature.preludeName
 
 internal val includeFrozenSlots = LName("lym.program.semantics.array.includeFrozenSlots")
 internal val extendFrozenSlots = LName("lym.program.semantics.array.extendFrozenSlots")
@@ -16,7 +17,7 @@ private val placeAddress = LName("lym.program.computation.PlaceAddress")
 private val index = LName("lym.collections.array.Index")
 private val indexValid = index.child("valid").child("\$accessor")
 private val sizeToNat = CorePrelude.SIZE.child("toNat").child("\$accessor")
-private val natLe = LName("lym.math.nat.order.natLe")
+private val natLe = preludeName("lym.math.nat.order.natLe")
 private val natLt = LName("lym.math.nat.order.Lt")
 private val reflexive = LName("lym.math.nat.order.natLeReflexive")
 private val ofSucc = LName("lym.math.nat.order.natLeOfSucc")
@@ -28,8 +29,8 @@ private val truth = LName("lym.core.True")
 private val and = LName("lym.logic.And")
 private val subtype = LName("lym.core.Subtype")
 private val subtypeProof = subtype.child("property").child("\$accessor")
-private val transport = LName("lym.core.transport")
-private val equalitySymmetry = LName("lym.core.eqSym")
+private val transport = preludeName("lym.core.transport")
+private val equalitySymmetry = preludeName("lym.core.eqSym")
 
 internal val frozenSlotAccessReferences = setOf(
     includeFrozenSlots, extendFrozenSlots, insideFrozenSlots, insideFrozenSlots.child("at"),

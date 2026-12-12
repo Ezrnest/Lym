@@ -50,7 +50,7 @@ class IndexedEliminationTest {
                     }
                 }
             }
-            return checkNotNull(module.programOf(LName("example.copy"))).sir.universeParameters
+            return checkNotNull(module.programOf(module.exports.callableName("example.copy"))).sir.universeParameters
         }
 
         assertEquals(listOf(1, 2), install("copy.{u,v}<T>(rest)"))
@@ -89,7 +89,7 @@ class IndexedEliminationTest {
                 }
             }
         }
-        val function = checkNotNull(module.programOf(LName("example.secondOr")))
+        val function = checkNotNull(module.programOf(module.exports.callableName("example.secondOr")))
         val outer = assertIs<SirValue.Match>(function.sir.returned)
         val node = LName("example.Chain.link")
         val inner = assertIs<SirValue.Match>(outer.cases.single { it.constructor == node }.body)
@@ -143,9 +143,10 @@ class IndexedEliminationTest {
             public fun specialization(): Type 0 #total #transparent = first.{0, 1}<Type 0, Flag>(Flag, Flag.on)
         """
         val kernel = check(source)
-        assertEquals(listOf(1, 2), kernel.environment.lookup(LName("first"))?.universeParameters)
-        assertEquals(emptyList(), kernel.environment.lookup(LName("specialization"))?.universeParameters)
-        assertEquals(LymTerm.Const(LName("Flag")), kernel.whnf(CoreContext.empty, LymTerm.Const(LName("specialization"))))
+        val names = kernel.environment.allDeclarations().map { it.name }
+        assertEquals(listOf(1, 2), kernel.environment.lookup(names.callableName("first"))?.universeParameters)
+        assertEquals(emptyList(), kernel.environment.lookup(names.callableName("specialization"))?.universeParameters)
+        assertEquals(LymTerm.Const(LName("Flag")), kernel.whnf(CoreContext.empty, LymTerm.Const(names.callableName("specialization"))))
         for (replacement in listOf("first.{1, 0}", "first.{0, 1, 0}", "first.{missing, 1}")) {
             assertFailsWith<LogicDiagnostic> { check(source.replace("first.{0, 1}", replacement)) }
         }

@@ -37,7 +37,7 @@ class ProjectEntryTest {
         val (interfaceDigest, jvmDigest) = authority.publish(interfaceFile, executable) {
             CompilationSession().use { session ->
                 session.publishExecutables(listOf(provider), emptyList(), interfaceFile, standardLibrarySources = authority) { targets ->
-                    assertEquals(setOf("lym.acceptance.selected"), targets.programs.keys)
+                    assertEquals(setOf(provider.functionName("lym.acceptance.selected").value), targets.programs.keys)
                     // Executable bytecode and target linking are verified in the installed-toolchain check.
                     JarOutputStream(Files.newOutputStream(executable)).use { }
                     ArtifactIdentity.file(executable).hex
@@ -103,7 +103,7 @@ class ProjectEntryTest {
             val target = checked.compilation.nativeTargets.getValue("fast")
             val binding = target.bindings.single()
             assertEquals(LName("adapter.equivalent"), binding.assumption)
-            assertEquals(LName("app.keep"), binding.reference.name)
+            assertEquals(checked.compilation.declarationName("app.keep"), binding.reference.name)
             assertEquals(listOf("(Ljava/math/BigInteger;)Ljava/math/BigInteger;"), binding.descriptors)
             assertEquals(digest, ArtifactIdentity.content(binding.archiveBytes()).hex)
             assertIs<CheckedExecutable.Pure>(checked.executable("reference"))

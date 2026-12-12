@@ -30,7 +30,7 @@ lym app.jar
 
 - `source` 列出项目内互不重叠的源码根。默认检查各根下全部源码。`check "src/app"` 可指定初始检查目录。编译器按完整包检查所选源码，并沿导入查找依赖。包名与相对源码根的目录匹配。
 - `dependency NAME project DIR` 声明一个源码项目依赖。`dependency stdlib LymStdlib "VERSION"` 选择已发布的 LymStdlib 版本。依赖图中显式选择的版本须一致。 [扩展库安装](../stdlib/README.md#扩展库)
-- `run` 声明目标名、入口文件和启动函数。入口文件属于项目检查范围。`use-native TARGET BINDING` 为目标选择公开宿主绑定。 [原生绑定](native-execution.md)
+- `run` 声明目标名、入口文件和启动函数。入口文件属于项目检查范围。启动函数按该文件中的源码名称选择，可以是私有函数。若文件中有多个同名重载，可另写一个唯一命名的启动函数，在函数体中调用目标重载。`use-native TARGET BINDING` 为目标选择公开宿主绑定。 [原生绑定](native-execution.md)
 
 ## 导出 Kotlin 和 JVM 产物
 
@@ -43,6 +43,8 @@ lymc app --project . --jar app.jar
 ~~~
 
 单文件编译默认选择 `main`，输出与源码同名的 JAR。项目编译默认输出 `<目标>.jar`。编译多个文件时须指定输出。单文件可以用 `--source-root DIR` 补充源包根目录。Kotlin 源码、类目录和 JAR 均来自独立核验的降低结果。
+
+`--main` 可使用唯一公开名称，也可传入[声明查询](declaration-lookup.md)给出的完整身份。精确选择仍检查可见性和入口签名。用 `publish-jvm` 发布整库时，同名的公开函数各有独立的链接符号。
 
 单文件编译可成对使用 `--convert-to` 和 `--conversion-proof`。编译器在原入口的参数上下文中核验等式，然后生成所选实现。产物沿用原入口的参数布局和返回约定。 [执行转换](../language-reference/18-erasure-semantics.md#183-等式证明支持的执行转换)
 

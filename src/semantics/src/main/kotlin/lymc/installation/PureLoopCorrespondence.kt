@@ -2,13 +2,14 @@ package lymc.installation
 
 import lymc.core.CorePrelude
 import lymc.core.LName
+import lymc.signature.preludeName
 import lymc.sir.EffectValuePacket
 import lymc.sir.EffectValueRefinement
 import lymc.sir.SirCase
 import lymc.sir.SirValue
 import lymc.sir.isUnitConstructor
 
-internal val pureLoopRunner = LName("lym.program.loop.runCheckedWhileStep")
+internal val pureLoopRunner = preludeName("lym.program.loop.runCheckedWhileStep")
 
 /** Source operands and control edges extracted from the corresponding Core encoding. */
 internal data class CheckedPureLoop(

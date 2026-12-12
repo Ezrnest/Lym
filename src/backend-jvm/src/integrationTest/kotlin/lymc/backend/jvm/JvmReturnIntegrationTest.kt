@@ -270,8 +270,8 @@ class JvmReturnIntegrationTest {
         }.message.orEmpty(), "must take no arguments or a single List<String>")
 
         val jar = output.resolve("library.jar")
-        val (_, library) = publishJvmFixtureLibrary(source, output, jar, listOf("nativecall.select"))
-        val export = LibrarySnapshot.read(library).exports.getValue("nativecall.select")
+        val (_, library, functions) = publishJvmFixtureLibrary(source, output, jar, listOf("nativecall.select"))
+        val export = LibrarySnapshot.read(library).exports.getValue(functions["nativecall.select"])
         URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
             val owner = loader.loadClass(export.getValue("owner"))
             val method = owner.getMethod(export.getValue("method"), BigInteger::class.java, BigInteger::class.java)

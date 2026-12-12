@@ -45,13 +45,58 @@ import lymc.installation.CheckedExecutable
 import lymc.installation.ModuleInstallation
 import lymc.installation.RuntimeNominalType
 import lymc.installation.RuntimeTypeParameter
+import lymc.signature.preludeMember
+import lymc.signature.preludeName
 import lymc.sir.SirFunction
 import lymc.sir.SirValue
 import org.junit.jupiter.api.io.TempDir
 
-class ModuleReplayCacheTest {
+// Client-only scenarios share the checked resource provider, never the client's session,
+// cache key or files. Tests of bootstrap publication and recovery use an unseeded session.
+private val checkedPrelude by lazy {
+    val sources = ModuleSources(emptyList(), emptyList())
+    val checker = ModuleChecker(sources)
+    checker.checkRequested(sources.preludeModule.packages)
+    AtomicReference(checker.snapshot().getValue(sources.preludeModule.name))
+}
+
+internal abstract class ReplayCacheFixture {
     @TempDir lateinit var root: Path
 
+    protected fun compileClient(vararg files: Path): CheckedCompilation =
+        clientSession().use { session ->
+            session.check(files.toList(), listOf(root.resolve("sources"))).also {
+                assertEquals(listOf("<prelude>"), it.reusedModules)
+            }
+        }
+
+    protected fun clientSession() = CompilationSession(replayCache(), sharedSourcePrelude = checkedPrelude)
+
+    protected fun compile(vararg files: Path, tacticLimits: TacticLimits = TacticLimits()): CheckedCompilation =
+        cachedSession(tacticLimits).use {
+            it.check(files.toList(), listOf(root.resolve("sources")))
+        }
+
+    protected fun cachedSession(tacticLimits: TacticLimits = TacticLimits()) =
+        CompilationSession(replayCache(), tacticLimits = tacticLimits)
+
+    private fun replayCache() = ModuleReplayCache(cache(), ArtifactIdentity.content(byteArrayOf(1)))
+
+    protected fun stagingCount(): Long = Files.list(cache().modules).use { paths ->
+        paths.filter { it.fileName.toString().endsWith(".tmp") }.count()
+    }
+
+    protected fun cache() = assertNotNull(LocalArtifactCache.open(root.resolve("local").createDirectories()))
+
+    protected fun cachedPaths(): Set<Path> = Files.list(cache().modules).use { it.toList().toSet() }
+
+    protected fun source(path: String, text: String): Path = root.resolve("sources").resolve(path).also {
+        it.parent.createDirectories()
+        it.writeText(text.trimIndent())
+    }
+}
+
+internal class ModuleReplayCacheTest : ReplayCacheFixture() {
     @Test fun waitsOnlyForTheMissingForwardDeclaration() {
         val depth = 20
         val chain = buildString {
@@ -60,12 +105,12 @@ class ModuleReplayCacheTest {
             appendLine("public fun f$depth(): Nat #total = 17")
         }
         val input = source("chain/Functions.lymx", chain)
-        val checked = compile(input)
+        val checked = compileClient(input)
         val work = checked.moduleWork.getValue("chain")
         assertTrue(work.elaborationAttempts in depth + 1..2 * depth + 1, "attempts: ${work.elaborationAttempts}")
         checked.selectExport("chain.f0")
         input.writeText(chain.replace("= 17", "= f0()"))
-        assertContains(assertFailsWith<LogicDiagnostic> { compile(input) }.message.orEmpty(), "is not installed yet")
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(input) }.message.orEmpty(), "is not installed yet")
     }
 
     @Test fun installsACommonPrerequisiteBeforeRetryingItsConsumers() {
@@ -75,7 +120,7 @@ class ModuleReplayCacheTest {
             repeat(consumers) { appendLine("public fun f$it(): Nat #total = common()") }
             appendLine("private fun common(): Nat #total = 17")
         })
-        val work = compile(input).moduleWork.getValue("chain")
+        val work = compileClient(input).moduleWork.getValue("chain")
         assertTrue(work.elaborationAttempts in consumers + 1..consumers + 2, "attempts: ${work.elaborationAttempts}")
     }
 
@@ -105,7 +150,7 @@ class ModuleReplayCacheTest {
             input.writeText(editedSource.replace("value(): Nat #total = 5", "value(): Bool #total = true"))
             assertFailsWith<LogicDiagnostic> { check() }
         }
-        exercise { compile(input) }
+        exercise { compileClient(input) }
         CompilationSession().use { session ->
             exercise { session.check(listOf(input), listOf(root.resolve("sources"))) }
         }
@@ -128,7 +173,7 @@ class ModuleReplayCacheTest {
             public theorem keepsRight(): right() == 37 by proof { @exact(refl) }
             public fun read(): Nat #total = right()
         """)
-        val cold = compile(consumer, provider)
+        val cold = compileClient(consumer, provider)
         assertEquals(3, cold.moduleWork.getValue("client").elaborationAttempts)
         assertEquals(0, cold.moduleWork.getValue("client").replayedProofGroups)
         val group = cachedPaths().single { it.fileName.toString().endsWith(".proof-groups") }
@@ -136,7 +181,7 @@ class ModuleReplayCacheTest {
         val originalModifiedTime = Files.getLastModifiedTime(group)
 
         provider.writeText(original.replace("= 0", "= 1"))
-        val unrelated = compile(consumer, provider)
+        val unrelated = compileClient(consumer, provider)
         assertTrue("api" in unrelated.rebuiltModules)
         assertEquals(1, unrelated.moduleWork.getValue("client").elaborationAttempts)
         assertEquals(2, unrelated.moduleWork.getValue("client").replayedProofGroups)
@@ -144,13 +189,13 @@ class ModuleReplayCacheTest {
         unrelated.selectExport("client.keepsLeft").owner.replay(LName("client.keepsLeft"))
 
         provider.writeText(original.replace("left(): Nat #total #transparent = 21", "left(): Nat #total #transparent = unchanged(21)"))
-        val used = compile(consumer, provider)
+        val used = compileClient(consumer, provider)
         assertEquals(2, used.moduleWork.getValue("client").elaborationAttempts)
         assertEquals(1, used.moduleWork.getValue("client").replayedProofGroups)
         assertNotEquals(originalModifiedTime, Files.getLastModifiedTime(group))
 
         provider.writeText(original.replace("= 21", "= 22"))
-        val rejected = assertFailsWith<LogicDiagnostic> { compile(consumer, provider) }
+        val rejected = assertFailsWith<LogicDiagnostic> { compileClient(consumer, provider) }
         assertContains(rejected.message.orEmpty(), "type mismatch")
     }
 
@@ -170,8 +215,8 @@ class ModuleReplayCacheTest {
             public theorem usesStable(P: Prop): P == P by proof { @exact(stable(P)) }
             public theorem independent(P: Prop): P == P by proof { @exact(refl) }
         """)
-        val originalCheck = compile(consumer, provider)
-        val axiom = LName("lym.logic.extensionality.propExt")
+        val originalCheck = compileClient(consumer, provider)
+        val axiom = preludeName("lym.logic.extensionality.propExt")
         assertEquals(listOf(axiom.value), originalCheck.trustedAxioms())
         val affected = listOf("api.stable", "client.usesStable")
         val types = affected.associateWith { name ->
@@ -182,9 +227,9 @@ class ModuleReplayCacheTest {
         }
 
         provider.writeText(original.replace("@exact(refl)", "@exact(propExt(P, P, iffRefl(P)))"))
-        val changed = compile(consumer, provider)
+        val changed = compileClient(consumer, provider)
         val cold = CompilationSession().use { it.check(listOf(consumer, provider), listOf(root.resolve("sources"))) }
-        val restored = compile(consumer, provider)
+        val restored = compileClient(consumer, provider)
         assertEquals(ModuleCheckWork(1, 0, 1, replayedProofGroups = 1), changed.moduleWork.getValue("client"))
         assertEquals(ModuleCheckWork(2, 0, 0), cold.moduleWork.getValue("client"))
         assertEquals(ModuleCheckWork(0, 0, 0), restored.moduleWork.getValue("client"))
@@ -213,26 +258,26 @@ class ModuleReplayCacheTest {
             public theorem keepsRight(): right() == 37 by proof { @exact(refl) }
         """.trimIndent()
         val consumer = source("client/Main.lymx", original)
-        assertEquals(0, compile(consumer).moduleWork.getValue("client").replayedProofGroups)
+        assertEquals(0, compileClient(consumer).moduleWork.getValue("client").replayedProofGroups)
 
         val moved = original.replace("package client\n", "package client\npublic fun unrelated(): Nat #total = 55\n")
         consumer.writeText(moved)
-        val rebuilt = compile(consumer).moduleWork.getValue("client")
+        val rebuilt = compileClient(consumer).moduleWork.getValue("client")
         assertEquals(4, rebuilt.elaborationAttempts)
         assertEquals(2, rebuilt.replayedProofGroups)
-        val restored = compile(consumer)
+        val restored = compileClient(consumer)
         assertContains(restored.restoredModules, "client")
         restored.selectExport("client.keepsRight").owner.replay(LName("client.keepsRight"))
 
         consumer.writeText(moved.replace("#total = 21", "#total = same(21)"))
-        val changedEquation = compile(consumer).moduleWork.getValue("client")
+        val changedEquation = compileClient(consumer).moduleWork.getValue("client")
         assertEquals(5, changedEquation.elaborationAttempts)
         assertEquals(1, changedEquation.replayedProofGroups)
 
         consumer.writeText(moved.replace("right() == 37", "right() == 38"))
-        assertContains(assertFailsWith<LogicDiagnostic> { compile(consumer) }.message.orEmpty(), "type mismatch")
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(consumer) }.message.orEmpty(), "type mismatch")
         consumer.writeText(moved.replace("#total = 21", "#total = 22"))
-        assertContains(assertFailsWith<LogicDiagnostic> { compile(consumer) }.message.orEmpty(), "type mismatch")
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(consumer) }.message.orEmpty(), "type mismatch")
     }
 
     @Test fun tacticLimitsApplyAfterModuleAndProofGroupArtifactsExist() {
@@ -283,13 +328,13 @@ class ModuleReplayCacheTest {
             import second.*
             public theorem chosen(): selected() == 7 by proof { @exact(refl) }
         """)
-        val initial = compile(consumer, first, second)
+        val initial = compileClient(consumer, first, second)
         assertEquals(ModuleCheckWork(1, 0, 1), initial.moduleWork.getValue("client"))
-        assertEquals(ModuleCheckWork(0, 0, 0), compile(consumer, first, second).moduleWork.getValue("client"))
+        assertEquals(ModuleCheckWork(0, 0, 0), compileClient(consumer, first, second).moduleWork.getValue("client"))
         val paths = cachedPaths()
         // `second.*` originally contributed no candidate for `selected`.
         second.writeText(Files.readString(second) + "\npublic fun selected(): Nat #total #transparent = 7")
-        val ambiguous = assertFailsWith<LogicDiagnostic> { compile(consumer, first, second) }
+        val ambiguous = assertFailsWith<LogicDiagnostic> { compileClient(consumer, first, second) }
         assertContains(ambiguous.message.orEmpty(), "ambiguous logical name 'selected'")
         assertEquals(paths, cachedPaths())
     }
@@ -307,16 +352,16 @@ class ModuleReplayCacheTest {
             import api.*
             public theorem chosen(): selected() == 7 by proof { @exact(refl) }
         """)
-        compile(consumer, provider)
+        compileClient(consumer, provider)
         val before = cachedPaths()
 
         provider.writeText(withoutSelection)
-        val missing = assertFailsWith<LogicDiagnostic> { compile(consumer, provider) }
+        val missing = assertFailsWith<LogicDiagnostic> { compileClient(consumer, provider) }
         assertContains(missing.message.orEmpty(), "unknown logical name 'selected'")
         assertEquals(before, cachedPaths())
 
         provider.writeText("$withoutSelection\n$selection\npublic fun spare(): Nat #total = 0")
-        val recovered = compile(consumer, provider)
+        val recovered = compileClient(consumer, provider)
         assertEquals(0, recovered.moduleWork.getValue("client").elaborationAttempts)
         assertEquals(1, recovered.moduleWork.getValue("client").replayedProofGroups)
         recovered.selectExport("client.chosen").owner.replay(LName("client.chosen"))
@@ -330,9 +375,9 @@ class ModuleReplayCacheTest {
             import api.*
             public fun same(cell: Cell): Bool #total = sameRef(cell, cell)
         """)
-        val cold = compile(client)
+        val cold = compileClient(client)
         assertEquals(ModuleCheckWork(1, 0, 1), cold.moduleWork.getValue("client"))
-        val warm = compile(client)
+        val warm = compileClient(client)
         assertEquals(ModuleCheckWork(0, 0, 0), warm.moduleWork.getValue("client"))
         val reads = LogicObservations(recordReads = true)
         CompilationSession().use { it.inspect(listOf(client), listOf(root.resolve("sources")), reads) }
@@ -340,7 +385,7 @@ class ModuleReplayCacheTest {
         val paths = cachedPaths()
 
         provider.writeText("$original\npublic fun sameRef(left: Nat, right: Nat): Bool #total = false")
-        val rejected = assertFailsWith<LogicDiagnostic> { compile(client) }
+        val rejected = assertFailsWith<LogicDiagnostic> { compileClient(client) }
         assertContains(rejected.message.orEmpty(), "type mismatch")
         assertEquals(paths, cachedPaths())
     }
@@ -361,7 +406,7 @@ class ModuleReplayCacheTest {
             public fun decideReady(): Decidable<Ready> = Decidable.isTrue<Ready>(Ready.ok)
         """.trimIndent()
         val decision = source("policy/Decision.lymx", original)
-        fun check() = cachedSession().use { it.checkProject(discoverProject(root)).compilation }
+        fun check() = clientSession().use { it.checkProject(discoverProject(root)).compilation }
         assertContains(check().publishedModules, "policy")
         assertContains(check().restoredModules, "policy")
         val paths = cachedPaths()
@@ -397,7 +442,7 @@ class ModuleReplayCacheTest {
             }
         val module = listOf("<prelude>")
         val nat = workspace.resolve("lym/core/Nat.lymx")
-        val natName = LName("lym.core.Nat")
+        val natName = preludeName("lym.core.Nat")
         val workspaceOrigin = nat.toRealPath().toString()
         checkPrelude { assertEquals(module, it.publishedModules) }
         checkPrelude(workspace) {
@@ -410,7 +455,7 @@ class ModuleReplayCacheTest {
             assertEquals(workspaceOrigin, it.origin(natName))
         }
 
-        val marker = LName("lym.core.workspacePreludeMarker")
+        val marker = preludeName("lym.core.workspacePreludeMarker")
         nat.writeText(Files.readString(nat) + "\npublic theorem workspacePreludeMarker(n: Nat): n == n by proof { @exact(refl) }\n")
         checkPrelude(workspace) {
             assertEquals(module, it.rebuiltModules)
@@ -461,7 +506,7 @@ class ModuleReplayCacheTest {
         assertTrue("<prelude>" in restored.restoredModules)
         val prelude = restored.selectExport("client.quotLift").owner
         assertContains(prelude.kernelRules, "quotient.lift-mk.v1")
-        assertTrue(listOf("mk", "lift", "ind").none { LName("lym.core.Quot.$it") in prelude.exports })
+        assertTrue(listOf("mk", "lift", "ind").none { preludeName("lym.core.Quot.$it") in prelude.exports })
         val proof = restored.selectExport("client.liftRepresentative")
         assertTrue(proof.owner.replayDependencies(proof.name).axioms.isEmpty())
         val pack = assertIs<CheckedExecutable.Pure>(restored.executable("client.packValue")).libraryFunction
@@ -500,7 +545,7 @@ class ModuleReplayCacheTest {
         val bufferName = LName("api.Buffer")
         val cold = compile(client, provider).modules.single { it.name == "api" }
         val layout = assertNotNull(cold.nominalClassOf(name))
-        assertEquals(setOf(name, bufferName, LName("api.keep")), cold.exports)
+        assertEquals(setOf(name, bufferName, provider.functionName("api.keep")), cold.exports)
         assertEquals(listOf("value", "spare"), layout.fields.map { it.spelling })
         assertEquals(List(2) { LymTerm.Const(CorePrelude.NAT) }, layout.fields.map { it.type })
         assertNotEquals(layout.fields[0].key, layout.fields[1].key)
@@ -514,7 +559,7 @@ class ModuleReplayCacheTest {
         assertEquals(listOf("A", "n"), template.typeParameters.map { it.nameHint })
         assertEquals(type(universe), family.domain)
         assertEquals(universe, template.storageUniverse)
-        val array = LymTerm.Const(LName("lym.collections.array.Array"), listOf(universe))
+        val array = LymTerm.Const(preludeName("lym.collections.array.Array"), listOf(universe))
         val slots = template.fields.first()
         assertEquals("slots", slots.spelling)
         assertEquals(LymTerm.App(LymTerm.App(array, bound(1)), bound(0)), slots.type)
@@ -557,11 +602,11 @@ class ModuleReplayCacheTest {
     }
 
     @Test fun nominalFieldSeparationChecksSingletonAndNestedProductLayouts() {
-        val prelude = CompilationSession().use { it.checkPrelude().modules.single() }
+        val prelude = checkedPrelude.get().module
         val installation = ModuleInstallation().apply { reuse(prelude) }
         val natural = LymTerm.Const(CorePrelude.NAT)
         val boolean = LymTerm.Const(CorePrelude.BOOL)
-        val pair = LymTerm.Const(LName("lym.core.Pair"), listOf(level(1), level(1)))
+        val pair = LymTerm.Const(preludeName("lym.core.Pair"), listOf(level(1), level(1)))
         val payload = LymTerm.App(LymTerm.App(pair, natural), boolean)
         val singleName = LName("api.Single")
         val manyName = LName("api.Many")
@@ -571,7 +616,7 @@ class ModuleReplayCacheTest {
             val single = assertNotNull(queryNominalClass(singleName))
             val many = assertNotNull(queryNominalClass(manyName))
             val kernel = queryKernel()
-            val family = LymTerm.Const(LName("lym.program.heap.SeparatedObjectFieldLayout"), listOf(level(0)))
+            val family = LymTerm.Const(preludeName("lym.program.heap.SeparatedObjectFieldLayout"), listOf(level(0)))
             val singleType = LymTerm.App(family, single.descriptor)
             val manyType = LymTerm.App(family, many.descriptor)
             kernel.checkTerm(CoreContext.empty, single.separatedFieldLayout, singleType)
@@ -585,10 +630,10 @@ class ModuleReplayCacheTest {
     }
 
     @Test fun kernelResolvesTheGeneratedDescriptorByActualOwnerAndField() {
-        val prelude = CompilationSession().use { it.checkPrelude().modules.single() }
+        val prelude = checkedPrelude.get().module
         val installation = ModuleInstallation().apply { reuse(prelude) }
         val rank = level(0)
-        val heap = LName("lym.program.heap")
+        val heap = preludeName("lym.program.heap")
         val first = LName("api.Cell")
         val second = LName("api.Other")
         val natural = LymTerm.Const(CorePrelude.NAT)
@@ -601,11 +646,11 @@ class ModuleReplayCacheTest {
             val kernel = queryKernel()
             val context = CoreContext.empty
             fun apply(function: LymTerm, vararg arguments: LymTerm) = arguments.fold(function, LymTerm::App)
-            val resultType = LymTerm.Const(heap.child("ObjectFieldResolution"))
-            val found = heap.child("ObjectFieldResolution.found")
-            val missing = LymTerm.Const(heap.child("ObjectFieldResolution.missing"))
-            val view = LymTerm.Const(heap.child("nominalFieldView"), listOf(rank))
-            val resolve = LymTerm.Const(heap.child("resolveObjectFieldIndex"), listOf(rank, rank))
+            val resultType = LymTerm.Const(heap.preludeMember("ObjectFieldResolution"))
+            val found = heap.preludeMember("ObjectFieldResolution.found")
+            val missing = LymTerm.Const(heap.preludeMember("ObjectFieldResolution.missing"))
+            val view = LymTerm.Const(heap.preludeMember("nominalFieldView"), listOf(rank))
+            val resolve = LymTerm.Const(heap.preludeMember("resolveObjectFieldIndex"), listOf(rank, rank))
             fun resolveField(key: LymTerm) = apply(resolve, cell.descriptor, apply(view, natural, key))
             val address = CorePrelude.natLiteral(BigInteger.valueOf(9))
             assertTrue(kernel.isDefEq(context, natural, address,
@@ -627,7 +672,7 @@ class ModuleReplayCacheTest {
             private type Hidden = Nat
             public class Cell(var value: Hidden)
         """)
-        val error = assertFailsWith<LogicDiagnostic> { compile(provider) }
+        val error = assertFailsWith<LogicDiagnostic> { compileClient(provider) }
         assertTrue(error.message.orEmpty().contains("public signature 'api.Cell' exposes private declaration"))
 
         provider.writeText("""
@@ -636,7 +681,7 @@ class ModuleReplayCacheTest {
             private type HiddenParent = Base
             public class Cell(marker: Nat): HiddenParent(marker)
         """.trimIndent())
-        val parent = assertFailsWith<LogicDiagnostic> { compile(provider) }
+        val parent = assertFailsWith<LogicDiagnostic> { compileClient(provider) }
         assertContains(parent.message.orEmpty(), "public signature 'api.Cell' exposes private declaration")
         assertContains(parent.message.orEmpty(), "HiddenParent")
     }
@@ -650,13 +695,15 @@ class ModuleReplayCacheTest {
         )
         for (program in programs) {
             val client = source("client/Main.lymx", "package client\nimport api.Cell\n$program")
-            val diagnostic = assertFailsWith<LogicDiagnostic>(program) { compile(client, provider) }
+            val diagnostic = assertFailsWith<LogicDiagnostic>(program) { compileClient(client, provider) }
             if (program.startsWith("public fun unpack")) {
                 assertTrue(diagnostic.message.orEmpty().contains("requires checked object lowering"))
             }
         }
     }
+}
 
+internal class ModuleReplayCacheTransactionTest : ReplayCacheFixture() {
     @Test fun freshSessionRestoresTheProviderAndItsFileScopedProofs() {
         source("api/Family.lymx", """
             package api
@@ -689,7 +736,7 @@ class ModuleReplayCacheTest {
         assertEquals(ModuleCheckWork(0, 0, 0), changed.moduleWork.getValue("api"))
         assertEquals(ModuleCheckWork(1, 1, 1), changed.moduleWork.getValue("client"))
         changed.modules.first { it.name == "api" }.replay(LName("api.reflexive"))
-        changed.modules.first { it.name == "client" }.replay(LName("client.entry"))
+        changed.modules.first { it.name == "client" }.replay(client.functionName("client.entry"))
         assertEquals(cold.modules.first { it.name == "api" }.exports, changed.modules.first { it.name == "api" }.exports)
 
         val replayed = compile(client, api)
@@ -697,7 +744,7 @@ class ModuleReplayCacheTest {
         assertTrue(replayed.rebuiltModules.isEmpty())
         assertTrue(replayed.publishedModules.isEmpty())
         assertTrue(replayed.moduleWork.values.all { it == ModuleCheckWork(0, 0, 0) })
-        replayed.modules.first { it.name == "client" }.replay(LName("client.entry"))
+        replayed.modules.first { it.name == "client" }.replay(client.functionName("client.entry"))
     }
 
     @Test fun authenticatedRecordsStillRequireProgramCorrespondence() {
@@ -708,7 +755,7 @@ class ModuleReplayCacheTest {
         val state = cache()
         val envelope = LocalArtifactEnvelope(state.key, ModuleReplayCodec.maxBytes)
         compile(source)
-        val (path, steps) = clientArtifact(state, envelope)
+        val (path, steps) = clientArtifact(state, envelope, source.functionName("client.entry"))
         val entry = steps.single().candidate as DeclarationCandidate.Program
         val sir = entry.sir
         val replacement = SirFunction(
@@ -763,7 +810,7 @@ class ModuleReplayCacheTest {
         client.writeText(Files.readString(client).replace('8', '7'))
         val checked = compile(client)
         assertEquals(listOf("<prelude>", "api", "client"), checked.publishedModules)
-        checked.modules.single().replay(LName("client.entry"))
+        checked.modules.single().replay(client.functionName("client.entry"))
     }
 
     @Test fun aFailedTargetBindingPublishesNothing() {
@@ -779,7 +826,7 @@ class ModuleReplayCacheTest {
             plan.writeText(invalid.replace("missing", "entry"))
             val retried = session.checkProject(discoverProject(root))
             assertEquals(listOf("<prelude>", "client"), retried.compilation.publishedModules)
-            assertEquals(client.toRealPath().toString(), retried.compilation.origin(LName("client.entry")))
+            assertEquals(client.toRealPath().toString(), retried.compilation.origin(client.functionName("client.entry")))
         }
     }
 
@@ -853,7 +900,7 @@ class ModuleReplayCacheTest {
         val previousJar = root.resolve("previous.jar")
         val newJar = root.resolve("new.jar")
         val roots = listOf(root.resolve("sources"))
-        fun publish(jar: Path, receipt: String) = cachedSession().use { session ->
+        fun publish(jar: Path, receipt: String) = clientSession().use { session ->
             var created = false
             try {
                 session.publishExecutables(listOf(source), roots, surface) { targets ->
@@ -891,7 +938,7 @@ class ModuleReplayCacheTest {
         val cancelled = AtomicBoolean()
         val unchanged = Files.readAllBytes(source)
         val cancellation = rejectWhileAwaitingPublication(whileBlocked = { cancelled.set(true) }) {
-            cachedSession().use { session ->
+            clientSession().use { session ->
                 session.publishInterface(listOf(source), roots, surface, checkpoint = {
                     if (cancelled.get()) throw CancellationException("cancelled while awaiting the cache publication lock")
                 })
@@ -955,35 +1002,14 @@ class ModuleReplayCacheTest {
         }
     }
 
-    private fun compile(vararg files: Path, tacticLimits: TacticLimits = TacticLimits()): CheckedCompilation =
-        cachedSession(tacticLimits).use {
-            it.check(files.toList(), listOf(root.resolve("sources")))
-        }
-
-    private fun cachedSession(tacticLimits: TacticLimits = TacticLimits()) =
-        CompilationSession(ModuleReplayCache(cache(), ArtifactIdentity.content(byteArrayOf(1))), tacticLimits = tacticLimits)
-
-    private fun stagingCount(): Long = Files.list(cache().modules).use { paths ->
-        paths.filter { it.fileName.toString().endsWith(".tmp") }.count()
-    }
-
-    private fun cache() = assertNotNull(LocalArtifactCache.open(root.resolve("local").createDirectories()))
-
-    private fun cachedPaths(): Set<Path> = Files.list(cache().modules).use { it.toList().toSet() }
-
-    private fun source(path: String, text: String): Path = root.resolve("sources").resolve(path).also {
-        it.parent.createDirectories()
-        it.writeText(text.trimIndent())
-    }
-
-    private fun clientArtifact(state: LocalArtifactCache, envelope: LocalArtifactEnvelope): Pair<Path, List<ModuleReplayStep>> =
+    private fun clientArtifact(state: LocalArtifactCache, envelope: LocalArtifactEnvelope, entry: LName): Pair<Path, List<ModuleReplayStep>> =
         Files.list(state.modules).use { files ->
             files.filter { it.fileName.toString().endsWith(".replay") }.map { path ->
                 val key = ArtifactIdentity.parse(path.fileName.toString().removeSuffix(".replay")).bytes()
                 val payload = assertNotNull(envelope.verify(key, Files.readAllBytes(path)))
                 path to payload.input().use { ModuleReplayCodec.decode(it) }
             }.filter { (_, steps) ->
-                steps.any { (it.candidate as? DeclarationCandidate.Program)?.definition?.name == LName("client.entry") }
+                steps.any { (it.candidate as? DeclarationCandidate.Program)?.definition?.name == entry }
             }.findFirst().orElseThrow()
         }
 }

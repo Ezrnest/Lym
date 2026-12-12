@@ -8,6 +8,8 @@
 
 根工程的 `:check` 运行依赖边界测试与七个子项目的测试。用 `./gradlew :模块:test --tests <类或方法>` 定向复验；JVM 跨模块源码回归属于 `:backend-jvm:integrationTest`。运行器独立核对链接索引和归档内容，跨库用例分别发布提供方与调用方。 共享源码夹具和独立验收脚本见[测试目录](../tests/README.md)。
 
+模块恢复和发布事务分成两个测试类，可用 `./gradlew :toolchain:test --tests '*ModuleReplayCache*'` 一起选择。只检查客户模块的用例可以共享已核验的构造性 Prelude。工作区引导、缓存首次发布、恢复和损坏检查使用各自独立的输入。两组都在单个用例内独立创建缓存目录和认证密钥。[缓存回归](../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
+
 `:assemble` 在 `src/toolchain/build/distributions` 下生成检查器和 JVM 编译器的发行包，在 `src/runtime-jvm/build/distributions` 下生成独立运行器。三份发行物使用同一个版本清单。`:build` 同时执行装配和检查。`./gradlew buildPrelude` 通过已安装的逻辑检查器验证发行清单中的源码。[工具链版本](../lym-toolchain.properties) · [项目命令](../doc/implementation/project-cli.md)
 
 v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue`，整轮墙钟上限为 15 分钟。安装版检查将检查器和 JVM 编译器随附的 Prelude 清单及源码与发行输入核对，再由内部维护入口关闭工件复用，重新检查实际随附的源码并核对 Core 证据与信任摘要。完整 Prelude 与单独发行的 LymStdlib 按发行方案验收。 [性能与资源验收](../doc/implementation/performance-validation.md)

@@ -19,7 +19,7 @@ class ValueBlockElaborationTest {
 
     @Test
     fun nestedValueBlocksKeepCallOrderAndRestoreOuterBindings() {
-        val entry = elaborate("""
+        val input = source("""
             val saved = outer
             val result = {
                 val saved = keep(alternate)
@@ -33,6 +33,7 @@ class ValueBlockElaborationTest {
                 after
             })
         """)
+        val (symbols, entry) = elaborate(input)
         val blocks = entry.sir.blocks
         assertEquals(listOf(null, tag, tag, tag, tag, tag), blocks.map { it.replyType })
         val prepare = assertIs<SirEffectTerminator.Evaluate>(blocks[0].end)
@@ -44,7 +45,7 @@ class ValueBlockElaborationTest {
             listOf(prepare.next, discarded.next, assigned.next, later.next, combine.next).map { it.target })
 
         val prepareCall = assertIs<SirValue.Call>(prepare.value)
-        assertEquals(LName("keep"), prepareCall.name)
+        assertEquals(symbols.callableName("keep"), prepareCall.name)
         assertEquals(listOf(SirValue.Local(3)), prepareCall.arguments)
         assertEquals(listOf(discard, fetch, fetch), listOf(discarded.target, assigned.target, later.target))
         assertEquals(listOf(SirValue.Local(4)), discarded.arguments)
@@ -52,7 +53,7 @@ class ValueBlockElaborationTest {
         assertEquals(listOf(SirValue.Local(2)), later.arguments)
 
         val combineCall = assertIs<SirValue.Call>(combine.value)
-        assertEquals(LName("choose"), combineCall.name)
+        assertEquals(symbols.callableName("choose"), combineCall.name)
         assertEquals(listOf(SirValue.Local(6), SirValue.Local(7)), combineCall.arguments)
         assertEquals(SirValue.Local(8), assertIs<SirEffectTerminator.Return>(blocks[5].end).value)
     }
@@ -108,9 +109,7 @@ class ValueBlockElaborationTest {
         public fun entry(outer: Tag, alternate: Tag): Tag #nothrow {
     """.trimIndent() + "\n" + body.trimIndent().prependIndent("    ") + "\n}")
 
-    private fun elaborate(body: String) = elaborate(source(body))
-
-    private fun elaborate(input: SourceFile): DeclarationCandidate.EffectProgram {
+    private fun elaborate(input: SourceFile): Pair<Set<LName>, DeclarationCandidate.EffectProgram> {
         val source = parseLogic(input)
         val owner = LymTerm.Const(LName("lym.program.computation.PublishedCode.owner"))
         val workers = listOf(discard, fetch).associateWith { name ->
@@ -128,7 +127,7 @@ class ValueBlockElaborationTest {
             program.sir
         }
         val signatures = functions.associate { it.name to it.callSignature }
-        return assertIs<DeclarationCandidate.EffectProgram>(elaborator.elaborate(entry, kernel,
+        return signatures.keys to assertIs<DeclarationCandidate.EffectProgram>(elaborator.elaborate(entry, kernel,
             checkedCallable = signatures::get, checkedAccessor = { null }, effectCall = workers::get,
         ))
     }

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -51,6 +52,12 @@ def verify(compiler, runtime, work, case, provider_files, client_files, entries,
         inputs = [project / "src" / path for path in files]
         result = run(label, [maintenance, "replay", root, "--dependencies", "--source-root",
                              project / "src", *library, *inputs], directory / (label + "-home"))
+        # Effect certificates are children of the exact replayed function. Named theorems keep their names.
+        if any(name.startswith(root + ".$") for name in certificates):
+            identities = [line.removeprefix("identity=") for line in result.splitlines() if line.startswith("identity=")]
+            if len(identities) != 1 or not re.fullmatch(re.escape(root) + r"\$overload[0-9a-f]{64}", identities[0]):
+                raise SystemExit(f"{root} proof replay has inconsistent declaration identities: {identities}")
+            certificates = [identities[0] + name.removeprefix(root) for name in certificates]
         expected = {"replayed " + root, "axioms=[]"} | {"certificate " + name for name in certificates}
         missing = expected.difference(result.splitlines())
         if missing:

@@ -413,9 +413,10 @@ class JvmEffectValidationTest {
         val entry = assertNotNull(compilation.effectExecutionEntry("prunedfor.main"))
         val raw = lowerEffectToMir(entry)
         val checked = CheckedEffectMir.verifyErasure(entry, raw)
-        val original = raw.functions.single { it.name == "prunedfor.proofOnly" }
+        val names = FixtureFunctions(source)
+        val original = raw.functions.single { it.name == names["prunedfor.proofOnly"] }
         val proofOnly = checked.program.functions.single { it.name == original.name }
-        val observed = checked.program.functions.single { it.name == "prunedfor.observed" }
+        val observed = checked.program.functions.single { it.name == names["prunedfor.observed"] }
         fun loop(function: MirFunction) = function.blocks.map { it.terminator }.filterIsInstance<MirEffectTerminator.Loop>().single()
         fun successors(function: MirFunction) = function.blocks.flatMap { it.instructions }
             .filterIsInstance<MirEffectInstruction.Bind>().count {
@@ -854,7 +855,8 @@ class JvmEffectValidationTest {
         val entry = assertNotNull(compilation.effectExecutionEntry("nominalreturns.entry"))
         val mir = lowerEffectToMir(entry)
         val checked = CheckedEffectMir.verifyErasure(entry, mir)
-        val worker = mir.functions.single { it.name.substringAfterLast('.') == "keep" }
+        val keep = FixtureFunctions(source)["nominalreturns.keep"]
+        val worker = mir.functions.single { it.name == keep }
         val block = worker.blocks.single()
         val allocation = block.instructions.filterIsInstance<MirEffectInstruction.Allocate>().single()
         assertEquals(allocation.nominal, worker.returnType)
@@ -1214,6 +1216,7 @@ class JvmEffectValidationTest {
                 return result
             }
         """.trimIndent())
+        val write = LName(FixtureFunctions(first)["first.write"])
         val firstArchive = root.resolve("first.lymlib")
         val firstDigest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(first), listOf(providerRoot), firstArchive) }
         Files.delete(first)
@@ -1232,6 +1235,7 @@ class JvmEffectValidationTest {
                 return result
             }
         """.trimIndent())
+        val bump = LName(FixtureFunctions(second)["second.bump"])
         val secondArchive = root.resolve("second.lymlib")
         val secondDigest = CompilationSession(listOf(LogicLibraryInput.localSnapshot(firstArchive, firstDigest))).use {
             it.writeLocalBuildSnapshot(listOf(second), listOf(providerRoot), secondArchive)
@@ -1254,8 +1258,6 @@ class JvmEffectValidationTest {
             it.check(listOf(client), listOf(root.resolve("consumer")))
         }
         val entry = assertNotNull(checked.effectExecutionEntry("use.combined"))
-        val write = LName("first.write")
-        val bump = LName("second.bump")
         val calls = effectTerminators(entry.sir.blocks).filterIsInstance<SirEffectTerminator.Invoke>().toList()
         assertEquals(listOf(write, bump), calls.map { it.target })
         assertEquals(calls[0].arguments.single(), calls[1].arguments.single())
@@ -1444,7 +1446,8 @@ class JvmEffectValidationTest {
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
         val target = lowerJvmEffect(checked, config)
-        val worker = target.functions.single { it.sourceName == "returncleanup.run" }
+        val runName = compilation.declarationName("returncleanup.run").value
+        val worker = target.functions.single { it.sourceName == runName }
         val inner = worker.blocks.single { block ->
             val cleanup = block.terminator as? JvmEffectTerminator.Cleanup
             cleanup?.captures?.any { (it.resume as? JvmCleanupResume.Return)?.target != null } == true
@@ -1565,7 +1568,8 @@ class JvmEffectValidationTest {
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
         val target = lowerJvmEffect(checked, config)
-        val worker = target.functions.single { it.sourceName == "statecleanup.run" }
+        val runName = compilation.declarationName("statecleanup.run").value
+        val worker = target.functions.single { it.sourceName == runName }
         val inner = worker.blocks.single { block ->
             val cleanup = block.terminator as? JvmEffectTerminator.Cleanup
             cleanup?.captures?.any { (it.resume as? JvmCleanupResume.Return)?.target != null } == true
@@ -2234,7 +2238,7 @@ class JvmEffectValidationTest {
         val mirInstructions = worker.blocks.single().instructions
         val application = mirInstructions.filterIsInstance<MirEffectInstruction.Evaluate>().single()
         val put = assertIs<MirEffectInstruction.Call>(mirInstructions[mirInstructions.indexOf(application) - 1])
-        assertEquals("put", mir.functions[put.function].name.substringAfterLast('.'))
+        assertEquals(FixtureFunctions(source)["unitclosures.put"], mir.functions[put.function].name)
         assertEquals(listOf(MirValue.BlockLocal(assertNotNull(put.target).slot)), assertIs<MirValue.Invoke>(application.value).arguments)
 
         val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
@@ -2494,9 +2498,9 @@ class JvmEffectValidationTest {
                 return result
             }
         """.trimIndent())
-        val symbol = "steps.walk"
+        val symbol = FixtureFunctions(provider)["steps.walk"]
         val providerJar = root.resolve("steps.jar")
-        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf(symbol)) { selected ->
+        val (input, published) = publishJvmFixtureLibrary(provider, providerRoot, providerJar, listOf("steps.walk")) { selected ->
             val installed = assertIs<CheckedExecutable.Effect>(selected.programs.getValue(symbol)).entry
             assertSame(installed, installed.calleeOf(installed.sir.name))
             val mir = lowerEffectLibraryToMir(installed)
@@ -2538,7 +2542,7 @@ class JvmEffectValidationTest {
         val applicationMir = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val application = generateJvmFixture(applicationMir, listOf(published), compilation.libraryOrigins)
         assertEquals(setOf(symbol), application.checked.target.effectExternals.keys)
-        assertEquals(listOf("client.entry"), application.checked.target.functions.map { it.sourceName })
+        assertEquals(listOf(compilation.declarationName("client.entry").value), application.checked.target.functions.map { it.sourceName })
         val executable = root.resolve("client.jar")
         application.compile().writeJar(executable)
         withJvmFixture(executable) {
@@ -2566,14 +2570,15 @@ class JvmEffectValidationTest {
         val standalone = root.resolve("prior-application.jar")
         val standaloneApplication = generateJvmFixture(pureMir)
         val standalonePrior = standaloneApplication.checked.target.entry
-        assertEquals("model.prior", standalonePrior.sourceName)
+        val priorName = compilation.declarationName("model.prior").value
+        assertEquals(priorName, standalonePrior.sourceName)
         assertIs<JvmEffectTerminator.Return>(standalonePrior.blocks.single().terminator)
         assertNotNull(standalonePrior.returnExpression)
         standaloneApplication.compile().writeJar(standalone)
         withJvmFixture(standalone) { executable -> assertEquals("3", executable.display(4)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("client.main"))
         val mir = lowerEffectToMir(entry)
-        val mixedMir = mir.functions.filter { it.name == "model.prior" }
+        val mixedMir = mir.functions.filter { it.name == priorName }
         assertEquals(2, mixedMir.size)
         for (body in mixedMir) {
             assertEquals(MirCallConvention.ORDINARY, body.convention)
@@ -2643,14 +2648,14 @@ class JvmEffectValidationTest {
             origins: Map<String, String> = client.libraryOrigins,
             libraries: List<JvmLibraryInput> = listOf(published),
         ) = generateJvmFixture(linkedMir, libraries, origins)
-        assertContains(assertFailsWith<KotlinBackendException> { linked(client.libraryOrigins - "model.prior") }
-            .message.orEmpty(), "no installed logic library provides 'model.prior'")
-        assertContains(assertFailsWith<KotlinBackendException> { linked(client.libraryOrigins + ("model.prior" to "0".repeat(64))) }
-            .message.orEmpty(), "public interface or ABI differs for 'model.prior'")
+        assertContains(assertFailsWith<KotlinBackendException> { linked(client.libraryOrigins - priorName) }
+            .message.orEmpty(), "no installed logic library provides '$priorName'")
+        assertContains(assertFailsWith<KotlinBackendException> { linked(client.libraryOrigins + (priorName to "0".repeat(64))) }
+            .message.orEmpty(), "public interface or ABI differs for '$priorName'")
         assertContains(assertFailsWith<KotlinBackendException> { linked(libraries = listOf(published, published)) }
             .message.orEmpty(), "multiple JVM libraries provide")
 
-        val prior = LibrarySnapshot.read(published).exports.getValue("model.prior")
+        val prior = LibrarySnapshot.read(published).exports.getValue(priorName)
         val pureOwner = prior.getValue("owner").split('.').joinToString(".") { "`$it`" }
         val application = linked()
         val generated = root.resolve("loop-sources")
@@ -2766,8 +2771,9 @@ class JvmEffectValidationTest {
         val entry = assertNotNull(compilation.effectExecutionEntry("jointloop.entry"))
         val mir = lowerEffectToMir(entry)
         val checked = CheckedEffectMir.verifyErasure(entry, mir)
-        val walk = mir.functions.single { it.name == "jointloop.walk" }
-        val hop = mir.functions.single { it.name == "jointloop.hop" }
+        val names = FixtureFunctions(source)
+        val walk = mir.functions.single { it.name == names["jointloop.walk"] }
+        val hop = mir.functions.single { it.name == names["jointloop.hop"] }
         fun call(worker: MirFunction) = worker.blocks.flatMap { it.instructions }
             .filterIsInstance<MirEffectInstruction.Call>().single()
         assertSame(hop, mir.functions[call(walk).function])
@@ -2941,7 +2947,8 @@ class JvmEffectValidationTest {
         val entry = assertNotNull(compilation.effectExecutionEntry("indexedslots.entry"))
         val points = effectTerminators(entry.sir.blocks).toList()
         val invokes = points.filterIsInstance<SirEffectTerminator.Invoke>()
-        assertEquals(1, invokes.count { it.target.value.substringAfterLast('.') == "snapshot" })
+        val snapshot = FixtureFunctions(source)["indexedslots.snapshot"]
+        assertEquals(1, invokes.count { it.target.value == snapshot })
         val ranges = points.filterIsInstance<SirEffectTerminator.Evaluate>().mapNotNull { it.value as? SirValue.Call }
             .filter { it.name.value.startsWith("lym.collections.array.Array.indices\$overload") }
         assertEquals(2, ranges.size)
@@ -3032,9 +3039,10 @@ class JvmEffectValidationTest {
         val mir = lowerEffectToMir(entry)
         val checked = CheckedEffectMir.verifyErasure(entry, mir)
         val roots = assertNotNull(checked.pureBodies).roots
-        assertEquals(setOf("keep", "replace", "checkedSize"),
-            roots.mapTo(mutableSetOf()) { mir.functions[it].name.substringAfterLast('.') })
-        fun indexOf(name: String): Int = mir.functions.indexOfFirst { it.name.substringAfterLast('.') == name }
+        val names = FixtureFunctions(source)
+        assertEquals(setOf(names["mixed.keep"], names["mixed.replace"], names["mixed.checkedSize"]),
+            roots.mapTo(mutableSetOf()) { mir.functions[it].name })
+        fun indexOf(name: String): Int = mir.functions.indexOfFirst { it.name == names["mixed.$name"] }
         val keep = indexOf("keep")
         val store = indexOf("store")
         val replace = indexOf("replace")
@@ -3074,15 +3082,15 @@ class JvmEffectValidationTest {
         val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
         val target = lowerJvmEffect(checked, config)
         val functions = target.functions
-        val replacement = functions.single { it.sourceName.substringAfterLast('.') == "replace" }.method
-        val original = functions.single { it.sourceName.substringAfterLast('.') == "keep" }.method
+        val replacement = functions.single { it.sourceName == names["mixed.replace"] }.method
+        val original = functions.single { it.sourceName == names["mixed.keep"] }.method
         val worker = target.entry
         val strict = worker.blocks.single().instructions.filterIsInstance<JvmEffectInstruction.Evaluate>().single()
-        val strictMethod = functions.single { it.sourceName.substringAfterLast('.') == "checkedSize" }
+        val strictMethod = functions.single { it.sourceName == names["mixed.checkedSize"] }
         assertEquals(JvmValueType.Unit, strictMethod.result)
         assertIs<JvmValue.Let>(strictMethod.returnExpression)
         assertEquals(strictMethod.method, assertIs<JvmValue.Call>(strict.value).method)
-        val storeMethod = functions.single { it.sourceName.substringAfterLast('.') == "store" }
+        val storeMethod = functions.single { it.sourceName == names["mixed.store"] }
         assertNull(storeMethod.result)
         assertEquals(JvmEffectTerminator.ReturnUnit, storeMethod.blocks.single().terminator)
         val blocks = worker.blocks.map { block ->
@@ -3433,7 +3441,7 @@ class JvmEffectValidationTest {
         val library = CheckedEffectMir.verifyLibraryErasure(read, lowerEffectLibraryToMir(read))
         val libraryTarget = lowerJvmEffect(library, config)
         val shared = CheckedJvmEffect.verifyLibrary(library, libraryTarget, config)
-        assertEquals("aggregates.read", shared.entry.sourceName)
+        assertEquals(compilation.declarationName("aggregates.read").value, shared.entry.sourceName)
 
         source.writeText(program.replace("val (before, tag) = snapshot(seed)", "val (before, tag) = seed.value"))
         val nonPair = assertFailsWith<IllegalArgumentException> {
@@ -3735,7 +3743,7 @@ class JvmEffectValidationTest {
             }
         """.trimIndent())
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
-        val workerName = "caught.recover"
+        val workerName = compilation.declarationName("caught.recover").value
         val entry = assertNotNull(compilation.effectExecutionEntry("caught.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))

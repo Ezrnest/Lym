@@ -1,6 +1,5 @@
 package lymc.toolchain
 
-import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.lang.classfile.ClassFile
 import java.lang.reflect.AccessFlag
@@ -25,7 +24,8 @@ class CheckedNativeTarget internal constructor(
 /** A checked reference and the candidate descriptors in its exact host archive. JVM linking selects the matching ABI. */
 class CheckedNativeBinding internal constructor(
     val name: String, val assumption: LName, val reference: PureRuntimeFunction,
-    val owner: String, val method: String, descriptors: List<String>, val span: SourceSpan, private val archive: PinnedNativeArchive,
+    val owner: String, val method: String, descriptors: List<String>, val span: SourceSpan,
+    private val archive: PinnedNativeArchive.Image,
 ) {
     val descriptors: List<String> = java.util.List.copyOf(descriptors)
     val artifact: Path get() = archive.path
@@ -38,61 +38,76 @@ private const val nativeArchiveLimit = 32 * 1024 * 1024
 private val jvmEntry = Regex("[A-Za-z_\\$][A-Za-z0-9_\\$]*(?:\\.[A-Za-z_\\$][A-Za-z0-9_\\$]*)*#[A-Za-z_\\$][A-Za-z0-9_\\$]*")
 private val digest = Regex("[0-9a-f]{64}")
 
+/** Shared only while selecting targets. Checked bindings retain the authenticated image, not its expanded classes. */
 internal class PinnedNativeArchive private constructor(
-    val path: Path, val identity: ArtifactIdentity, private val bytes: ByteArray,
+    val image: Image, private val classes: Map<String, ByteArray>,
 ) {
-    fun copyBytes(): ByteArray = bytes.copyOf()
+    class Image(val path: Path, expected: String, reject: (String) -> Nothing) {
+        private val bytes: ByteArray
+        val identity: ArtifactIdentity
 
-    fun descriptorsOf(owner: String, name: String, reject: (String) -> Nothing): List<String> {
-        val expected = "${owner.replace('.', '/')}.class"
-        var ownerClass: ByteArray? = null
-        try {
-            var remaining = nativeArchiveLimit
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val contents = zip.readNBytes(remaining + 1)
-                    if (contents.size > remaining) reject("native JAR expands beyond $nativeArchiveLimit bytes")
-                    remaining -= contents.size
-                    if (entry.name != expected) continue
-                    if (ownerClass != null) reject("native JAR has duplicate entry '$expected'")
-                    ownerClass = contents
-                }
-            }
-        } catch (failure: IOException) {
-            reject("cannot read native JAR '$path': ${failure.message}")
-        }
-        val contents = ownerClass ?: reject("native JAR '$path' has no class '$owner'")
-        val (publicOwner, descriptors) = try {
-            val declaration = ClassFile.of().parse(contents)
-            val publicOwner = declaration.thisClass().asInternalName() == owner.replace('.', '/') &&
-                declaration.flags().has(AccessFlag.PUBLIC)
-            val descriptors = declaration.methods().filter { method ->
-                method.methodName().equalsString(name) &&
-                    method.flags().has(AccessFlag.PUBLIC) && method.flags().has(AccessFlag.STATIC)
-            }.map { it.methodType().stringValue() }.sorted()
-            publicOwner to descriptors
-        } catch (failure: IllegalArgumentException) {
-            reject("invalid native class '$owner': ${failure.message}")
-        }
-        if (!publicOwner) reject("native entry class must be public and defined by the pinned JAR")
-        if (descriptors.isEmpty()) reject("native entry '$owner#$name' has no public static method")
-        if (descriptors.distinct().size != descriptors.size) reject("native entry '$owner#$name' has duplicate JVM descriptors")
-        return descriptors
-    }
-
-    companion object {
-        fun read(path: Path, expected: String, reject: (String) -> Nothing): PinnedNativeArchive {
+        init {
             if (!Files.isRegularFile(path)) reject("expected a regular native JAR at '$path'")
-            val bytes = try {
+            bytes = try {
                 Files.newInputStream(path).use { it.readNBytes(nativeArchiveLimit + 1) }
             } catch (failure: IOException) {
                 reject("cannot read native JAR '$path': ${failure.message}")
             }
             if (bytes.size > nativeArchiveLimit) reject("native JAR exceeds $nativeArchiveLimit bytes")
-            val identity = ArtifactIdentity.content(bytes)
+            identity = ArtifactIdentity.content(bytes)
             if (identity.hex != expected) reject("native JAR SHA-256 mismatch for '$path': expected $expected, got ${identity.hex}")
-            return PinnedNativeArchive(path, identity, bytes)
+        }
+
+        fun copyBytes(): ByteArray = bytes.copyOf()
+        fun open(): ZipInputStream = ZipInputStream(bytes.inputStream())
+    }
+
+    private val methods = mutableMapOf<String, Map<String, List<String>>>()
+
+    fun descriptorsOf(owner: String, name: String, reject: (String) -> Nothing): List<String> {
+        val members = methods.getOrPut(owner) { publicMethods(owner, reject) }
+        val descriptors = members[name]?.sorted() ?: reject("native entry '$owner#$name' has no public static method")
+        if (descriptors.distinct().size != descriptors.size) reject("native entry '$owner#$name' has duplicate JVM descriptors")
+        return descriptors
+    }
+
+    private fun publicMethods(owner: String, reject: (String) -> Nothing): Map<String, List<String>> {
+        val internalName = owner.replace('.', '/')
+        val contents = classes["$internalName.class"] ?: reject("native JAR '${image.path}' has no class '$owner'")
+        return try {
+            val declaration = ClassFile.of().parse(contents)
+            if (declaration.thisClass().asInternalName() != internalName || !declaration.flags().has(AccessFlag.PUBLIC)) null
+            else declaration.methods().filter { method ->
+                method.flags().has(AccessFlag.PUBLIC) && method.flags().has(AccessFlag.STATIC)
+            }.groupBy({ it.methodName().stringValue() }, { it.methodType().stringValue() })
+        } catch (failure: IllegalArgumentException) {
+            reject("invalid native class '$owner': ${failure.message}")
+        } ?: reject("native entry class must be public and defined by the pinned JAR")
+    }
+
+    companion object {
+        fun read(path: Path, expected: String, reject: (String) -> Nothing): PinnedNativeArchive {
+            val image = Image(path, expected, reject)
+            val classes = mutableMapOf<String, ByteArray>()
+            try {
+                var remaining = nativeArchiveLimit
+                image.open().use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        val contents = zip.readNBytes(remaining + 1)
+                        if (contents.size > remaining) reject("native JAR expands beyond $nativeArchiveLimit bytes")
+                        remaining -= contents.size
+                        val name = entry.name
+                        // The isolated launcher loads only base classes, including non-entry dependencies.
+                        if (!entry.isDirectory && name.endsWith(".class") && !name.startsWith("META-INF/") && name != "module-info.class") {
+                            if (classes.putIfAbsent(name, contents) != null) reject("duplicate native class '$name'")
+                        }
+                    }
+                }
+            } catch (failure: IOException) {
+                reject("cannot read native JAR '$path': ${failure.message}")
+            }
+            return PinnedNativeArchive(image, classes)
         }
     }
 }
@@ -115,5 +130,5 @@ internal fun checkNativeBinding(
     val archive = archives.getOrPut(path to source.sha256) { PinnedNativeArchive.read(path, source.sha256, reject) }
     val descriptors = archive.descriptorsOf(owner, method, reject)
     return CheckedNativeBinding("$packageName.${source.name}", LName("$packageName.${source.axiom}"), reference, owner, method,
-        descriptors, source.span, archive)
+        descriptors, source.span, archive.image)
 }

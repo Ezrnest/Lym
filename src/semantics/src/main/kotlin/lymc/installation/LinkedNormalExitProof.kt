@@ -13,6 +13,7 @@ import lymc.core.succ
 import lymc.core.instantiateArguments
 import lymc.core.leq
 import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallPacketArguments
@@ -192,7 +193,7 @@ internal val virtualNormalExitReferences = linkedConditionReferences + declaredV
     option, option.child("some"), CorePrelude.EQ.child("refl"),
     EffectCore.exit, codeKey, semantics.child("tableShape"), normalExit, semantics.child("EntryState"),
     semantics.child("EntryAtomicStep"), semantics.child("EntryRuns"), semantics.child("entryRegistration"),
-    EffectCore.exit.child("ok"), LName("lym.program.linking.linkEntry"),
+    EffectCore.exit.child("ok"), preludeName("lym.program.linking.linkEntry"),
 )
 
 private val entryAtomicNominalFieldWritten = semantics.child("entryAtomicNominalFieldWritten")
@@ -448,7 +449,7 @@ internal fun normalExitRequirements(
         is SirEffectTerminator.Invoke -> if ((end.instance in body.registeredCalls || end.target in body.recursiveSlots) &&
             route.raw && (route.packed || !end.capturesFailure || body.registeredCalls[end.instance]?.outcomeCarrier != null)) {
             calls += end.instance
-            val actual = body.invocations.getValue(end)
+            val actual = checkNotNull(body.calls.direct(end))
             requireNominalCall(end.instance, actual.nominalParameterOrigins)
             fieldCallbacks = fieldCallbacks || namedFieldAdmissions(end.target).isNotEmpty()
             actual.fieldCallbacks.forEach(::requireOriginalCallback)
@@ -457,11 +458,11 @@ internal fun normalExitRequirements(
             }
         }
         is SirEffectTerminator.InvokeBound -> if (route.raw && (route.packed || !end.capturesFailure ||
-                body.boundSignatures[end.target]?.outcomeCarrier != null)) {
-            val virtual = body.virtualInvocations[end]
+                body.calls.boundSignatures[end.target]?.outcomeCarrier != null)) {
+            val virtual = body.calls.virtual(end)
             if (virtual == null) factoryNormals += end.target else requireVirtual(virtual)
         }
-        is SirEffectTerminator.InvokeVirtual -> if (route.raw) requireVirtual(body.virtualInvocations.getValue(end))
+        is SirEffectTerminator.InvokeVirtual -> if (route.raw) requireVirtual(checkNotNull(body.calls.virtual(end)))
         is SirEffectTerminator.BindMethod -> if (end.virtual == null) factories += end.target
         is SirEffectTerminator.BindFunction -> callbacks += end.instance
         is SirEffectTerminator.AdaptCallback -> {
@@ -469,7 +470,7 @@ internal fun normalExitRequirements(
             requireOriginalCallback(body.callbackAdapterOrigins[end.ordinal])
         }
         is SirEffectTerminator.InvokeCallback -> if (route.raw) {
-            val actual = body.callbackInvocations.getValue(end)
+            val actual = body.calls.callbackInvocations.getValue(end)
             fieldCallbacks = fieldCallbacks || actual.fieldRead != null
             if (!groupWorker && callbackParameters.isEmpty()) actual.fieldAdmission?.let {
                 fieldAdmissions.putIfAbsent(it.parameter to it.field, it)
@@ -488,7 +489,7 @@ internal fun normalExitRequirements(
         else -> Unit
     }
     factories.filterTo(factoryNormals) { target ->
-        val factory = body.boundSignatures.getValue(target)
+        val factory = body.calls.boundSignatures.getValue(target)
         factory.signature.noThrow && factory.allocationSlot in virtualSlots
     }
     if (calls.isEmpty() && factories.isEmpty() && callbacks.isEmpty() && callbackAdapters.isEmpty() &&
@@ -563,7 +564,7 @@ internal fun linkedNormalExitGoal(
             NormalExitProof(kernel, conditional = closedCallPolicy(context, error, registry), accessor = accessor,
                 prunedHandlers = prunedHandlers, universe = registry.universe, fieldCallbacks = requirements.fieldCallbacks)
                 .proveVirtual(context, system, error, result, code, registry, admitted = nominalEntry)
-        } else if (body.virtualInvocations.isNotEmpty() || requirements.nominalCalls.isNotEmpty() || requirements.fieldCallbacks ||
+        } else if (body.calls.hasVirtualCalls || requirements.nominalCalls.isNotEmpty() || requirements.fieldCallbacks ||
             requirements.returnedCalls.isNotEmpty()) {
             proveWithoutOpenCalls(kernel, context, system, error, result, code, registry, accessor,
                 prunedHandlers = prunedHandlers, virtual = true, fieldCallbacks = requirements.fieldCallbacks)

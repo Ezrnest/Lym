@@ -437,13 +437,19 @@ fun MirFunction.nominalLocalTypes(): Map<Int, MirNominalType> = buildMap {
         block.parameters.forEach(::retain)
         for (instruction in block.instructions) retain(when (instruction) {
             is MirEffectInstruction.Bind -> instruction.target
+            is MirEffectInstruction.BindCallable -> instruction.target
+            is MirEffectInstruction.BindMethod -> instruction.target
             is MirEffectInstruction.Allocate -> instruction.target
+            is MirEffectInstruction.AllocateIndexed -> instruction.target
+            is MirEffectInstruction.SnapshotIndexed -> instruction.target
             is MirEffectInstruction.Read -> instruction.target
+            is MirEffectInstruction.ReadArrayField -> instruction.target
             is MirEffectInstruction.ReadIndexed -> instruction.target
             is MirEffectInstruction.Call -> instruction.target
             is MirEffectInstruction.InvokeBound -> instruction.target
             is MirEffectInstruction.InvokeVirtual -> instruction.target
-            else -> null
+            is MirEffectInstruction.Evaluate, is MirEffectInstruction.Write,
+            is MirEffectInstruction.WriteIndexed, is MirEffectInstruction.UpdateArrayField -> null
         })
     }
 }

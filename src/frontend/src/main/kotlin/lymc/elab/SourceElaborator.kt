@@ -1,7 +1,14 @@
 package lymc.elab
 
+import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.PersistentSet
 import kotlinx.collections.immutable.persistentHashMapOf
+import kotlinx.collections.immutable.persistentHashSetOf
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentList
+import kotlinx.collections.immutable.toPersistentMap
 import lymc.core.*
 import lymc.frontend.*
 import lymc.frontend.ast.*
@@ -226,9 +233,19 @@ class SourceElaborator(
         LexicalBindingRead(it, generics[it.name] ?: 0, it.name in primary)
     }
 
-    /** Candidates for a spelling in this source file after its declarations have been installed. */
-    fun checkedLexicalNames(spelling: String, hasFamilyMember: (LName, LName) -> Boolean): List<LName> =
-        checkedLexicalCandidates(lexicalNames[spelling].orEmpty(), hasFamilyMember).map(LogicNameBinding::name)
+    /** Resolve source spellings and exact tool queries against the same installed lexical view. */
+    fun checkedLexicalNames(spelling: String, hasFamilyMember: (LName, LName) -> Boolean): List<LName> {
+        if ('$' !in spelling) {
+            return checkedLexicalCandidates(lexicalNames[spelling].orEmpty(), hasFamilyMember).map(LogicNameBinding::name)
+        }
+        // An imported alias or a file-private declaration may have no lexical key matching its identity.
+        for (layers in lexicalNames.values) {
+            if (layers.none { layer -> layer.any { it.name.value == spelling } }) continue
+            val visible = checkedLexicalCandidates(layers, hasFamilyMember).firstOrNull { it.name.value == spelling }
+            if (visible != null) return listOf(visible.name)
+        }
+        return emptyList()
+    }
 
     private fun qualified(spelling: String): LName = declarations.getValue(spelling)
 
@@ -783,31 +800,63 @@ internal sealed interface LocalBoundEffectMethod {
         PureValue(receiver, bound(scope.bindings.lastIndex - receiver.index))
 }
 
+/** Source names can expire independently of their Core slots, for example on leaving a value block. */
+@ConsistentCopyVisibility
+internal data class LexicalBindings private constructor(
+    val entries: PersistentList<CoreBinding>,
+    val latest: PersistentMap<String, Int>,
+) {
+    fun append(binding: CoreBinding) = LexicalBindings(entries.add(binding),
+        binding.nameHint?.let { latest.put(it, entries.size) } ?: latest)
+
+    /** Restore the visible prefix and keep the actual types of the anonymous tail. */
+    fun namesFrom(outer: LexicalBindings, shared: Int = outer.entries.size, suppressed: Set<String> = emptySet()): LexicalBindings {
+        val prefix = if (shared == outer.entries.size && suppressed.isEmpty()) outer else {
+            var visible = empty
+            for (position in 0 until shared) {
+                val entry = outer.entries[position]
+                visible = visible.append(if (entry.nameHint in suppressed) CoreBinding(entry.type) else entry)
+            }
+            visible
+        }
+        if (shared == entries.size) return prefix
+        val result = prefix.entries.builder()
+        for (position in shared until entries.size) result.add(CoreBinding(entries[position].type))
+        return LexicalBindings(result.build(), prefix.latest)
+    }
+
+    companion object {
+        val empty = LexicalBindings(persistentListOf(), persistentHashMapOf())
+    }
+}
+
 internal data class LogicScope(
-    val bindings: List<CoreBinding> = emptyList(),
+    private val lexical: LexicalBindings = LexicalBindings.empty,
     val context: CoreContext = CoreContext.empty,
     val recursion: StructuralCall? = null,
     val matchDepth: Int = 0,
     val proofBranch: LName? = null,
     private val proofInductionOrigins: PersistentMap<Int, ProofInductionOrigin> = persistentHashMapOf(),
-    private val aliases: Map<String, ScopedValue> = emptyMap(),
-    private val programLocals: Map<Int, ProgramLocalDefinition> = emptyMap(),
+    private val aliases: PersistentMap<String, ScopedValue> = persistentMapOf(),
+    private val programLocals: PersistentMap<Int, ProgramLocalDefinition> = persistentHashMapOf(),
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
-    private val facts: List<LocalFact> = emptyList(),
-    private val contextBindings: Map<Int, Int> = emptyMap(),
+    private val facts: PersistentList<LocalFact> = persistentListOf(),
+    private val contextBindings: PersistentMap<Int, Int> = persistentMapOf(),
     private val contextDepth: Int = 0,
     private val scopedCoercions: Map<CoercionRole, List<LName>> = emptyMap(),
-    private val boundMethods: Map<Int, LocalBoundEffectMethod> = emptyMap(),
-    private val ghostBindings: Set<Int> = emptySet(),
+    private val boundMethods: PersistentMap<Int, LocalBoundEffectMethod> = persistentHashMapOf(),
+    private val ghostBindings: PersistentSet<Int> = persistentHashSetOf(),
     val heapObservation: LogicalHeapObservationScope? = null,
     val entryFieldSlots: Map<Pair<Int, NominalFieldName>, Int> = emptyMap(),
-    private val heapValues: Map<String, ScopedHeapValue> = emptyMap(),
-    private val heapFacts: Map<String, ScopedHeapFact> = emptyMap(),
+    private val heapValues: PersistentMap<String, ScopedHeapValue> = persistentHashMapOf(),
+    private val heapFacts: PersistentMap<String, ScopedHeapFact> = persistentHashMapOf(),
     // Keep an expired capture's spelling reserved until a new local shadows it.
     private val unavailableProofNames: Map<String, SourceSpan> = emptyMap(),
 ) {
+    val bindings: List<CoreBinding> get() = lexical.entries
+
     internal data class ScopedHeapValue(val value: LymTerm, val types: Map<SirProofHeapInput, LymTerm>, val depth: Int)
     internal data class ScopedHeapFact(val predicate: SirHeapPredicate, val types: Map<SirProofHeapInput, LymTerm>, val depth: Int)
     internal data class ScopedValue(
@@ -834,13 +883,10 @@ internal data class LogicScope(
     fun withAnonymousProofBinding(position: Int) = copy(anonymousProofBindings = anonymousProofBindings + position)
 
     fun proofBindingPositions(): List<Int> {
-        val lastNames = buildMap {
-            for ((position, binding) in bindings.withIndex()) binding.nameHint?.let { put(it, position) }
-        }
         return bindings.indices.filter { position ->
             position !in hiddenBindings && bindings[position].nameHint?.let { name ->
                 name !in unavailableProofNames &&
-                    lastNames[name] == position && aliases[name]?.let { position < it.shadowsBefore } != true
+                    lexical.latest[name] == position && aliases[name]?.let { position < it.shadowsBefore } != true
             } != false
         }
     }
@@ -853,12 +899,17 @@ internal data class LogicScope(
         }
     }
 
-    fun extend(name: String?, type: LymTerm, isContext: Boolean = false, contextBinderDepth: Int = contextDepth, isGhost: Boolean = false) = copy(
-        bindings = bindings + CoreBinding(name, type), context = context.extend(name, type),
-        contextBindings = if (isContext) contextBindings + (bindings.size to contextBinderDepth) else contextBindings,
-        ghostBindings = if (isGhost) ghostBindings + bindings.size else ghostBindings,
-        unavailableProofNames = namesAfterBinding(name),
-    )
+    fun extend(
+        name: String?, type: LymTerm, isContext: Boolean = false, contextBinderDepth: Int = contextDepth, isGhost: Boolean = false,
+    ): LogicScope {
+        val extended = context.extend(name, type)
+        return copy(
+            lexical = lexical.append(checkNotNull(extended.lookup(0))), context = extended,
+            contextBindings = if (isContext) contextBindings.put(bindings.size, contextBinderDepth) else contextBindings,
+            ghostBindings = if (isGhost) ghostBindings.add(bindings.size) else ghostBindings,
+            unavailableProofNames = namesAfterBinding(name),
+        )
+    }
 
     fun isGhostBinding(position: Int): Boolean = position in ghostBindings
 
@@ -877,7 +928,7 @@ internal data class LogicScope(
     }
 
     fun bindMethod(name: String?, type: LymTerm, captured: LocalBoundEffectMethod): LogicScope =
-        extend(name, type).copy(boundMethods = boundMethods + (bindings.size to captured))
+        extend(name, type).copy(boundMethods = boundMethods.put(bindings.size, captured))
 
     fun boundMethodAt(position: Int): LocalBoundEffectMethod? = boundMethods[position]
 
@@ -891,7 +942,7 @@ internal data class LogicScope(
         for ((name, alias) in aliases) {
             if (name in unavailableProofNames) continue
             val depth = alias.contextDepth ?: continue
-            if (bindings.indexOfLast { it.nameHint == name } >= alias.shadowsBefore) continue
+            if (lastNamedPosition(name) >= alias.shadowsBefore) continue
             val position = local(name)?.let(::localPosition) ?: continue
             yield(LexicalContextBinding(name, position, depth))
         }
@@ -902,39 +953,39 @@ internal data class LogicScope(
     fun withContextAlias(name: String, position: Int): LogicScope {
         val size = bindings.size
         val alias = ScopedValue(valueAt(position), size, size, match = null, contextDepth = contextDepth)
-        return copy(aliases = aliases + (name to alias), unavailableProofNames = namesAfterBinding(name))
+        return copy(aliases = aliases.put(name, alias), unavailableProofNames = namesAfterBinding(name))
     }
 
     fun withAlias(name: String, term: LymTerm, match: Int? = null, isGhost: Boolean = false) =
-        copy(aliases = aliases + (name to ScopedValue(term, bindings.size, bindings.size, match, isGhost = isGhost)),
-            heapValues = heapValues - name, heapFacts = heapFacts - name, unavailableProofNames = namesAfterBinding(name))
+        copy(aliases = aliases.put(name, ScopedValue(term, bindings.size, bindings.size, match, isGhost = isGhost)),
+            heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
 
     fun withHeapValue(name: String, value: LymTerm, types: Map<SirProofHeapInput, LymTerm>): LogicScope =
-        copy(aliases = aliases - name, heapValues = heapValues + (name to ScopedHeapValue(value, types, bindings.size)),
-            heapFacts = heapFacts - name, unavailableProofNames = namesAfterBinding(name))
+        copy(aliases = aliases.remove(name), heapValues = heapValues.put(name, ScopedHeapValue(value, types, bindings.size)),
+            heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
 
     fun heapValue(name: String): ScopedHeapValue? = heapValues[name]?.takeIf { value ->
-        bindings.indexOfLast { it.nameHint == name } < value.depth
+        lastNamedPosition(name) < value.depth
     }
 
     fun withHeapFact(name: String, predicate: SirHeapPredicate, types: Map<SirProofHeapInput, LymTerm>): LogicScope =
-        copy(aliases = aliases - name, heapValues = heapValues - name,
-            heapFacts = heapFacts + (name to ScopedHeapFact(predicate, types, bindings.size)),
+        copy(aliases = aliases.remove(name), heapValues = heapValues.remove(name),
+            heapFacts = heapFacts.put(name, ScopedHeapFact(predicate, types, bindings.size)),
             unavailableProofNames = namesAfterBinding(name))
 
     fun heapFact(name: String): ScopedHeapFact? = heapFacts[name]?.takeIf { fact ->
-        bindings.indexOfLast { it.nameHint == name } < fact.depth
+        lastNamedPosition(name) < fact.depth
     }
 
     fun bindProgramLocal(
         name: String, type: LymTerm, initializer: LymTerm, isContext: Boolean = false, isGhost: Boolean = false,
     ): LogicScope =
         extend(name, type, isContext, isGhost = isGhost).copy(
-            programLocals = programLocals + (bindings.size to ProgramLocalDefinition(type, initializer)),
+            programLocals = programLocals.put(bindings.size, ProgramLocalDefinition(type, initializer)),
         )
 
     fun withProgramLocalAlias(name: String, position: Int, definition: ProgramLocalDefinition): LogicScope {
-        val defined = copy(programLocals = programLocals + (position to definition))
+        val defined = copy(programLocals = programLocals.put(position, definition))
         return defined.withAlias(name, defined.valueAt(position))
     }
 
@@ -970,7 +1021,7 @@ internal data class LogicScope(
     }
 
     fun withFact(proof: LymTerm, constructorEquation: Boolean = false) =
-        copy(facts = facts + LocalFact(proof, bindings.size, constructorEquation))
+        copy(facts = facts.add(LocalFact(proof, bindings.size, constructorEquation)))
 
     fun constructorEquations(): Sequence<LymTerm> = facts.asReversed().asSequence().filter { it.constructorEquation }
         .map { it.proof.weaken(bindings.size - it.depth) }
@@ -982,7 +1033,7 @@ internal data class LogicScope(
 
     /** Keep the appended Core reply slots, while ending the lifetime of their source names and facts. */
     fun leaveValueBlock(outer: LogicScope): LogicScope = copy(
-        bindings = outer.bindings + bindings.drop(outer.bindings.size).map { CoreBinding(it.type) },
+        lexical = lexical.namesFrom(outer.lexical),
         proofBranch = outer.proofBranch,
         proofInductionOrigins = outer.proofInductionOrigins,
         aliases = outer.aliases,
@@ -1007,7 +1058,7 @@ internal data class LogicScope(
         val shared = context.sharedPrefixSize(captured.context)
         val retainsCapture = shared == captured.bindings.size
         if (retainsCapture && hiddenBindings.containsAll(captured.hiddenBindings)) {
-            return proofNamesFrom(captured).copy(facts = (facts + captured.facts).distinct(), hiddenBindings = hiddenBindings)
+            return proofNamesFrom(captured).copy(facts = (facts + captured.facts).distinct().toPersistentList(), hiddenBindings = hiddenBindings)
         }
 
         fun LymTerm.inSharedScope(depth: Int): LymTerm? = withoutInnerBinders(maxOf(0, depth - shared))
@@ -1020,9 +1071,7 @@ internal data class LogicScope(
         }
         val capturedHeapValues = captured.heapValues.filterValues { it.depth <= shared }
         val capturedHeapFacts = captured.heapFacts.filterValues { it.depth <= shared }
-        val lastNamedBinding = buildMap {
-            for ((position, binding) in captured.bindings.withIndex()) binding.nameHint?.let { put(it, position) }
-        }
+        val lastNamedBinding = captured.lexical.latest
         val unavailable = captured.unavailableProofNames.toMutableMap()
         val hiddenNames = mutableSetOf<String>()
         val capturedNames = lastNamedBinding.keys + captured.aliases.keys + captured.heapValues.keys + captured.heapFacts.keys
@@ -1048,14 +1097,13 @@ internal data class LogicScope(
             it < shared && bindings[it].nameHint != null && captured.bindings[it].nameHint in suppressedNames
         }
         return copy(
-            bindings = captured.bindings.take(shared).map { if (it.nameHint in suppressedNames) CoreBinding(it.type) else it } +
-                bindings.drop(shared).map { CoreBinding(it.type) },
-            aliases = capturedAliases - hiddenNames,
+            lexical = lexical.namesFrom(captured.lexical, shared, suppressedNames),
+            aliases = (capturedAliases - hiddenNames).toPersistentMap(),
             anonymousProofBindings = anonymousProofBindings + (shared until bindings.size) + suppressedBindings,
-            facts = (facts + capturedFacts).distinct(),
-            heapValues = capturedHeapValues - suppressedNames,
-            heapFacts = capturedHeapFacts - suppressedNames,
-            contextBindings = captured.contextBindings.filterKeys { it < shared },
+            facts = (facts + capturedFacts).distinct().toPersistentList(),
+            heapValues = (capturedHeapValues - suppressedNames).toPersistentMap(),
+            heapFacts = (capturedHeapFacts - suppressedNames).toPersistentMap(),
+            contextBindings = captured.contextBindings.filterKeys { it < shared }.toPersistentMap(),
             contextDepth = captured.contextDepth,
             scopedCoercions = captured.scopedCoercions,
             unavailableProofNames = unavailable,
@@ -1083,7 +1131,7 @@ internal data class LogicScope(
         return copy(aliases = aliases.mapValues { (_, alias) ->
             val term = alias.term.weaken(outerDepth - alias.depth).instantiateArguments(arguments)
             alias.copy(term = term, depth = bindings.size)
-        })
+        }.toPersistentMap())
     }
 
     fun refineFacts(outerDepth: Int, replacements: Map<Int, LymTerm>): LogicScope {
@@ -1091,7 +1139,7 @@ internal data class LogicScope(
         val arguments = refinementArguments(outerDepth, replacements)
         return copy(facts = facts.map { fact ->
             fact.copy(proof = fact.proof.weaken(outerDepth - fact.depth).instantiateArguments(arguments), depth = bindings.size)
-        })
+        }.toPersistentList())
     }
 
     private fun refinementArguments(outerDepth: Int, replacements: Map<Int, LymTerm>): List<LymTerm> =
@@ -1109,6 +1157,7 @@ internal data class LogicScope(
         bindings.subList(from, bindings.size).foldRight(result) { b, body -> LymTerm.Pi(b.nameHint, b.type, body) }
     fun lambda(result: LymTerm, from: Int = 0): LymTerm =
         bindings.subList(from, bindings.size).foldRight(result) { b, body -> LymTerm.Lam(b.nameHint, b.type, body) }
+    fun lastNamedPosition(name: String): Int = lexical.latest[name] ?: -1
     fun local(name: String): LymTerm? = lookupLocal(name, null)
 
     fun runtimeLocal(name: String, span: SourceSpan): LymTerm? {
@@ -1133,7 +1182,7 @@ internal data class LogicScope(
         unavailableProofNames[name]?.let {
             throw LogicDiagnostic(it, "captured binding '$name' is unavailable in the selected goal")
         }
-        val pos = bindings.indexOfLast { it.nameHint == name }
+        val pos = lastNamedPosition(name)
         val alias = aliases[name]?.takeIf { pos < it.shadowsBefore }
         if (alias != null) {
             if (alias.isGhost && onGhost != null) return onGhost()
@@ -1148,5 +1197,5 @@ internal data class LogicScope(
         if (name != null && name in unavailableProofNames) unavailableProofNames - name else unavailableProofNames
 
     fun matchedSubject(name: String): Int? =
-        aliases[name]?.takeIf { alias -> bindings.indexOfLast { it.nameHint == name } < alias.shadowsBefore }?.match
+        aliases[name]?.takeIf { alias -> lastNamedPosition(name) < alias.shadowsBefore }?.match
 }

@@ -116,7 +116,7 @@ internal class LogicApplication(
     init {
         if (explicitLevels != null) {
             if (explicitLevels.size != declaration.universeParameters.size) {
-                throw LogicDiagnostic(where, "wrong number of universe arguments for '${declaration.name}'")
+                throw LogicDiagnostic(where, "wrong number of universe arguments for '${declaration.name.sourceDeclarationSpelling()}'")
             }
             levels.putAll(declaration.universeParameters.zip(explicitLevels))
         }
@@ -140,6 +140,7 @@ internal class LogicApplication(
         expected: LymTerm?, replyContext: (() -> CoreContext)? = null,
         ordered: Map<Int, (LymTerm?) -> LymTerm?> = emptyMap(),
         deferredProofs: Int = 0,
+        evaluationOrder: List<Int>? = null,
     ): ResolvedApplication {
         if (expected != null && domains.size == arguments.size) {
             var returned = result
@@ -148,7 +149,8 @@ internal class LogicApplication(
             if (independent != null) constrainType(independent, expected, domains.size)
             else inference.match(returned, expected.weaken(deferredProofs), domains.size, depth = deferredProofs)
         }
-        val pending = domains.indices.toMutableSet()
+        // Named operands execute in source order while their terms retain declaration positions.
+        val pending = evaluationOrder?.toMutableSet()?.apply { addAll(domains.indices) } ?: domains.indices.toMutableSet()
         var delayed: LogicUnsolved? = null
         while (pending.isNotEmpty()) {
             val before = pending.size
@@ -190,11 +192,11 @@ internal class LogicApplication(
             if (pending.size == before) {
                 if (waitingForOperand && terms.count { it != null } + levels.size > known) continue
                 val missing = pending.first()
-                throw delayed ?: LogicUnsolved(arguments[missing].span, "unresolved argument ${missing + 1} of '${declaration.name}'")
+                throw delayed ?: LogicUnsolved(arguments[missing].span, "unresolved argument ${missing + 1} of '${declaration.name.sourceDeclarationSpelling()}'")
             }
         }
         val universes = declaration.universeParameters.map {
-            levels[it] ?: throw LogicUnsolved(where, "unresolved universe for '${declaration.name}'")
+            levels[it] ?: throw LogicUnsolved(where, "unresolved universe for '${declaration.name.sourceDeclarationSpelling()}'")
         }
         val supplied = domains.indices.map { i ->
             val value = checkNotNull(terms[i])

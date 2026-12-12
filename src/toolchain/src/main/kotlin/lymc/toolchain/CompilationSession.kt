@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.elab.sourceDeclarationSpelling
 import lymc.frontend.TacticLimits
 import lymc.installation.CheckedEffectExecutionEntry
 import lymc.installation.CheckedExecutable
@@ -18,7 +19,7 @@ import lymc.frontend.project.ProjectPlan
 internal data class CheckedDeclaration(val name: LName, val owner: CheckedModule) {
     fun executable(): CheckedExecutable = owner.executableOf(name) ?: throw nonExecutable()
 
-    fun nonExecutable() = LogicInputError("'$name' is not an executable program declaration")
+    fun nonExecutable() = LogicInputError("'${name.sourceDeclarationSpelling()}' is not an executable program declaration")
 }
 
 /** Count source work and successful cache publications for a module in one check request. */
@@ -83,6 +84,9 @@ class CheckedCompilation internal constructor(
     internal fun projectSourceDependencies(publication: ProjectPublication): Map<String, CheckedModule> =
         packageOwners.filterKeys(publication::usesSourcePackage)
 
+    /** The installed identity of a unique public spelling, including aliases and re-exports. */
+    fun declarationName(spelling: String): LName = selectExport(spelling).name
+
     /** Resolve an exported spelling to its original installed executable. */
     fun executable(entry: String): CheckedExecutable = selectExport(entry).executable()
 
@@ -102,16 +106,19 @@ class CheckedCompilation internal constructor(
     }
 
     internal fun selectExport(symbol: String): CheckedDeclaration {
-        val qualifier = qualifyingPackage(symbol, packages.map(LogicPackage::name))
-        val matches = if (qualifier == null) {
-            packages.flatMap { it.names[symbol].orEmpty() }
+        val matches = if ('$' in symbol) {
+            // An exact identity can disambiguate overloads, but never expands the public view.
+            packages.asSequence().flatMap { it.names.values.asSequence().flatten() }
+                .filter { it.name.value == symbol }.toList()
         } else {
-            val pkg = packages.single { it.name == qualifier }
-            pkg.names[symbol.removePrefix("$qualifier.")].orEmpty()
+            val qualifier = qualifyingPackage(symbol, packages.map(LogicPackage::name))
+            if (qualifier == null) packages.flatMap { it.names[symbol].orEmpty() }
+            else packages.single { it.name == qualifier }.names[symbol.removePrefix("$qualifier.")].orEmpty()
         }
         val found = matches.distinctBy { it.name }
         val binding = found.singleOrNull() ?: throw LogicInputError(
-            if (found.isEmpty()) "unknown exported declaration '$symbol'" else "ambiguous declaration '$symbol'"
+            if (found.isEmpty()) "unknown exported declaration '$symbol'"
+            else "ambiguous declaration '$symbol': ${found.joinToString { it.name.value }}"
         )
         return CheckedDeclaration(binding.name, packageOwners.getValue(binding.declaringPackage))
     }
@@ -471,15 +478,22 @@ class CompilationSession internal constructor(
         val privateArchive = publication?.publicOnly == false
         val reuse = observations == null && !privateArchive
         val artifacts = if (reuse) replayCache?.Request() else null
-        val sharedPrelude = sharedSourcePrelude?.takeIf { replayCache == null && observations == null &&
-            files.isNotEmpty() && !prelude && preludeRoot == null && sourceLookup == null
+        // A goal in a workspace file cannot observe the bundled Prelude. A read trace can.
+        // Observations never publish a snapshot, even after successfully checking the goal.
+        val sharedPrelude = when {
+            prelude || preludeRoot != null -> null
+            observations == null -> sharedSourcePrelude
+            observations.workspaceGoalOnly -> checkedSourcePrelude
+            else -> null
         }
         try {
             val (result, next, sources) = timings.measurePhase("source-check") {
                 checkpoint()
-                val sources = ModuleSources(files, roots, snapshot.sources, checkpoint, libraries.keys, modules, requestedModule,
-                    preludeRoot = preludeRoot, project = project, nativeProject = project?.nativeSelections?.isNotEmpty() == true,
-                    cacheProofGroups = reuse, standardLibrary = standardLibrarySources)
+                val sources = timings.measurePhase("source-inputs") {
+                    ModuleSources(files, roots, snapshot.sources, checkpoint, libraries.keys, modules, requestedModule,
+                        preludeRoot = preludeRoot, project = project, nativeProject = project?.nativeSelections?.isNotEmpty() == true,
+                        cacheProofGroups = reuse, standardLibrary = standardLibrarySources)
+                }
                 val local = when {
                     reuse -> snapshot.modules
                     privateArchive -> snapshot.modules.archiveDependencies()
@@ -487,8 +501,15 @@ class CompilationSession internal constructor(
                 }
                 val bootstrap = sources.preludeModule.name
                 val shared = sharedPrelude?.get()
-                val previous = if (shared == null || bootstrap in local) local else local + (bootstrap to shared)
-                val publishPrelude: ((CheckedModuleSnapshot) -> Unit)? = sharedPrelude?.takeIf { shared == null }?.let { slot ->
+                val previous = if (shared == null || bootstrap in local) local else {
+                    // Share only the independent checked source module. A persistent client must
+                    // derive its provider key under its own toolchain, never inherit another cache's key.
+                    val provider = if (artifacts == null) shared else shared.copy(
+                        artifactIdentity = artifacts.identity(bootstrap, true, shared.sources, emptyList(), TacticLimits()))
+                    local + (bootstrap to provider)
+                }
+                val writable = sharedPrelude?.takeIf { shared == null && observations == null && replayCache == null }
+                val publishPrelude: ((CheckedModuleSnapshot) -> Unit)? = writable?.let { slot ->
                     { installed ->
                         if (installed.bundledPrelude && installed.importProviders.isEmpty() && installed.module.trustedAxioms.isEmpty() &&
                             installed.artifactIdentity == null) {
@@ -501,7 +522,7 @@ class CompilationSession internal constructor(
                 }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
                     useBundledPrelude = (reuse || privateArchive) && useBundledPrelude, tacticLimits = tacticLimits,
-                    onPreludeInstalled = publishPrelude)
+                    onPreludeInstalled = publishPrelude, timings = timings)
                 val requested = driver.checkRequested(if (prelude) sources.preludeModule.packages else packages)
                 val nativeTargets = project?.let(driver::checkNativeTargets).orEmpty()
                 checkpoint()

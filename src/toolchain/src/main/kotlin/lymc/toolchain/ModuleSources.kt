@@ -218,24 +218,26 @@ internal class ModuleSources(
     private fun preludeSource(path: String, name: String): ParsedLogicSource {
         val listed = workspacePrelude?.resolve(path)
         val origin = listed?.toString() ?: path
-        return files.getOrPut(origin) {
-            checkpoint()
-            val text = if (listed == null) resource(path) else {
-                try {
-                    val source = listed.toRealPath()
-                    if (!source.startsWith(checkNotNull(workspacePrelude))) {
-                        throw LogicInputError("listed Prelude source '$listed' escapes Prelude source root '$workspacePrelude'")
-                    }
-                    if (!Files.isRegularFile(source)) throw LogicInputError("listed Prelude source '$listed' is not a regular file")
-                    Files.readString(source)
-                } catch (failure: IOException) {
-                    throw LogicInputError("cannot read listed Prelude source '$listed': ${failure.message}")
+        checkpoint()
+        val text = if (listed == null) resource(path) else {
+            try {
+                val source = listed.toRealPath()
+                if (!source.startsWith(checkNotNull(workspacePrelude))) {
+                    throw LogicInputError("listed Prelude source '$listed' escapes Prelude source root '$workspacePrelude'")
                 }
+                if (!Files.isRegularFile(source)) throw LogicInputError("listed Prelude source '$listed' is not a regular file")
+                Files.readString(source)
+            } catch (failure: IOException) {
+                throw LogicInputError("cannot read listed Prelude source '$listed': ${failure.message}")
             }
-            val file = parse(origin, text)
-            if (file.program.packageName != name) throw LogicInputError("Prelude source '$origin' must declare package '$name'")
-            file
         }
+        val file = parse(origin, text)
+        if (file.program.packageName != name) throw LogicInputError("Prelude source '$origin' must declare package '$name'")
+        // The manifest lists each bundled file once. An installed module retains its revisions
+        // and symbols, so there is no consumer for a second, session-long copy of its syntax.
+        // Workspace files still need commit-time revalidation and per-file edit reuse.
+        if (listed != null) files[origin] = file
+        return file
     }
 
     private fun optInSource(path: String, name: String): ParsedLogicSource = files.getOrPut(path) {

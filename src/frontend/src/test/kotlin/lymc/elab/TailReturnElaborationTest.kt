@@ -27,10 +27,10 @@ class TailReturnElaborationTest {
                 case Tag.second => { return Tag.first }
             }
         """)
-        val function = assertNotNull(module.programOf(LName("lym.core.choose")))
+        val function = assertNotNull(module.programOf(module.exports.callableName("lym.core.choose")))
         val outer = assertIs<SirValue.Match>(function.sir.returned)
         val saved = assertIs<SirValue.Let>(outer.cases.first().body)
-        assertEquals(LName("lym.core.keep"), assertIs<SirValue.Call>(saved.initializer).name)
+        assertEquals(module.exports.callableName("lym.core.keep"), assertIs<SirValue.Call>(saved.initializer).name)
         assertEquals(SirValue.Local(1), assertIs<SirValue.Match>(saved.body).subject)
     }
 
@@ -44,7 +44,7 @@ class TailReturnElaborationTest {
             public ghost fun logical(flag: Bool, input: Tag): Tag =
                 if (flag) { return input } else { return Tag.first }
         """)
-        assertNotNull(module.programOf(LName("lym.core.program")))
+        assertNotNull(module.programOf(module.exports.callableName("lym.core.program")))
         assertNotNull(module.typeOf(LName("lym.core.logical")))
     }
 

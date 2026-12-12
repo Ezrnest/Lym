@@ -33,7 +33,13 @@ class Lexer(private val source: SourceFile) {
             when {
                 c.isWhitespace() -> advance()
                 c == '/' && peekNext() == '/' -> skipLineComment()
-                c == '/' && peekNext() == '*' -> skipBlockComment()
+                c == '/' && peekNext() == '*' -> {
+                    val start = mark()
+                    if (!skipBlockComment()) {
+                        tokens += Token(TokenKind.EOF, "<eof>", span(start), "unterminated block comment")
+                        return tokens
+                    }
+                }
                 isIdentifierStart(c) -> lexIdentifier()
                 c.isDigit() -> lexInt()
                 c == '"' -> lexString()
@@ -136,17 +142,18 @@ class Lexer(private val source: SourceFile) {
         }
     }
 
-    private fun skipBlockComment() {
+    private fun skipBlockComment(): Boolean {
         advance()
         advance()
         while (!isAtEnd()) {
             if (peek() == '*' && peekNext() == '/') {
                 advance()
                 advance()
-                return
+                return true
             }
             advance()
         }
+        return false
     }
 
     private fun mark(): SourceLocation = SourceLocation(index, line, column, source.path)

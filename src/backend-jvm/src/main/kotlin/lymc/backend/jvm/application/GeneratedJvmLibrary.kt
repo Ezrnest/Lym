@@ -155,18 +155,23 @@ internal fun publishJvmArchive(
     } + canonicalClasses.mapKeys { (owner, _) -> "$canonicalPrefix$owner" } +
         if (listedCarriers.isEmpty()) emptyMap() else mapOf("carriers" to listedCarriers.sorted().joinToString(","))
     return observer.during(JvmBuildPhase.OUTPUT) {
-        stageOutput(output) { temporary, destination ->
-            writeJvmArchive(temporary, mapOf(
-                KOTLIN_EXECUTABLE_MANIFEST to jvmManifest(commandLine = false),
-                JVM_TARGET_LIBRARY to receipt.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }.toByteArray(),
-                LYM_LICENSE_PATH to lymLicense.toByteArray(),
-            ) + classes)
-            val digest = ArtifactIdentity.file(temporary).hex
-            Files.move(temporary, destination)
-            digest
-        }
+        writeJvmLibraryArchive(output, mapOf(
+            KOTLIN_EXECUTABLE_MANIFEST to jvmManifest(commandLine = false),
+            JVM_TARGET_LIBRARY to receipt.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }.toByteArray(),
+            LYM_LICENSE_PATH to lymLicense.toByteArray(),
+        ) + classes)
     }
 }
+
+internal fun writeJvmLibraryArchive(output: Path, entries: Map<String, ByteArray>): String =
+    stageOutput(output) { temporary, destination ->
+        require(entries.values.sumOf { it.size.toLong() } <= maxLibraryBytes) { "expanded JVM library exceeds the byte limit" }
+        writeJvmArchive(temporary, entries)
+        require(Files.size(temporary) <= maxLibraryBytes) { "JVM library '$output' exceeds the byte limit" }
+        val digest = ArtifactIdentity.file(temporary).hex
+        Files.move(temporary, destination)
+        digest
+    }
 
 internal class BoundJvmLibraries(
     val pureMethods: Map<Int, JvmPhysicalMethodSignature> = emptyMap(),
