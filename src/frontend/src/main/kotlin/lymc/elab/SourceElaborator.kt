@@ -672,6 +672,12 @@ class SourceElaborator(
                     }
                     val parameters = terms.bind(root, declaration.typeParams, declaration.params)
                     val returnType = terms.typeTerm(declaration.returnType, parameters)
+                    declaration.comparisonToken?.let { token ->
+                        if (!declaration.isTotal || declaration.isGhost ||
+                            !kernel.isTypeDefEq(parameters.context, returnType, CorePrelude.boolType())) {
+                            throw LogicDiagnostic(declaration.span, "comparison operator '$token' requires a total function returning Bool")
+                        }
+                    }
                     val tacticReferences = declaration.tacticAnnotation?.let { span ->
                         if (!declaration.isTotal || declaration.extensionMemberName != null ||
                             nominalWorker != null || declaration.mutualGroup != null) {
@@ -1126,8 +1132,9 @@ internal data class LogicScope(
         if (aliases.isEmpty() || replacements.isEmpty()) return this
         val arguments = refinementArguments(outerDepth, replacements)
         return copy(aliases = aliases.mapValues { (_, alias) ->
-            val term = alias.term.weaken(outerDepth - alias.depth).instantiateArguments(arguments)
-            alias.copy(term = term, depth = bindings.size)
+            val term = alias.term.weaken(outerDepth - alias.depth)
+            val abstracted = abstractProgramLocals(term, outerDepth, replacements.keys)
+            alias.copy(term = abstracted.instantiateArguments(arguments), depth = bindings.size)
         }.toPersistentMap())
     }
 
@@ -1135,7 +1142,11 @@ internal data class LogicScope(
         if (facts.isEmpty() || replacements.isEmpty()) return this
         val arguments = refinementArguments(outerDepth, replacements)
         return copy(facts = facts.map { fact ->
-            fact.copy(proof = fact.proof.weaken(outerDepth - fact.depth).instantiateArguments(arguments), depth = bindings.size)
+            // The motive generalizes a whole evaluated local, including its initializer.
+            // Replacing only the slot in its let would leave the old value in the proof.
+            val proof = fact.proof.weaken(outerDepth - fact.depth)
+            val abstracted = abstractProgramLocals(proof, outerDepth, replacements.keys)
+            fact.copy(proof = abstracted.instantiateArguments(arguments), depth = bindings.size)
         }.toPersistentList())
     }
 

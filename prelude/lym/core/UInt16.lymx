@@ -47,39 +47,58 @@ public operator("*", infixl) fun uint16Multiply(left: UInt16, right: UInt16): UI
 public operator("-", prefix) fun uint16Negate(value: UInt16): UInt16 =
     uint16FromIntWrapping(intFromDifference(0, uint16ToNat(value)))
 
-public operator("<", infix) fun uint16Less(left: UInt16, right: UInt16): Bool #transparent =
-    natLeBool(Succ(uint16ToNat(left)), uint16ToNat(right))
+public operator("<", infix) fun uint16Less(left: UInt16, right: UInt16): Bool #transparent
+    #ensures { Iff<result == true, Lt<uint16ToNat(left), uint16ToNat(right)>> } by proof {
+        @exact(natLeBoolIff(Succ(uint16ToNat(left)), uint16ToNat(right)))
+    }
+= natLeBool(Succ(uint16ToNat(left)), uint16ToNat(right))
 
-public operator("<=", infix) fun uint16LessEqual(left: UInt16, right: UInt16): Bool =
-    natLeBool(uint16ToNat(left), uint16ToNat(right))
+public operator("<=", infix) fun uint16LessEqual(left: UInt16, right: UInt16): Bool
+    #ensures { Iff<result == true, natLe(uint16ToNat(left), uint16ToNat(right))> } by proof {
+        @exact(natLeBoolIff(uint16ToNat(left), uint16ToNat(right)))
+    }
+= natLeBool(uint16ToNat(left), uint16ToNat(right))
 
-public operator(">", infix) fun uint16Greater(left: UInt16, right: UInt16): Bool = uint16Less(right, left)
-public operator(">=", infix) fun uint16GreaterEqual(left: UInt16, right: UInt16): Bool = uint16LessEqual(right, left)
+public operator(">", infix) fun uint16Greater(left: UInt16, right: UInt16): Bool
+    #ensures { Iff<result == true, Lt<uint16ToNat(right), uint16ToNat(left)>> } by proof {
+        @exact(natLeBoolIff(Succ(uint16ToNat(right)), uint16ToNat(left)))
+    }
+= uint16Less(right, left)
 
-public operator("==", infix) fun uint16Equal(left: UInt16, right: UInt16): Bool #transparent =
-    natEqual(uint16ToNat(left), uint16ToNat(right))
+public operator(">=", infix) fun uint16GreaterEqual(left: UInt16, right: UInt16): Bool
+    #ensures { Iff<result == true, natLe(uint16ToNat(right), uint16ToNat(left))> } by proof {
+        @exact(natLeBoolIff(uint16ToNat(right), uint16ToNat(left)))
+    }
+= uint16LessEqual(right, left)
 
 private theorem uint16PackedEqual(a: Nat, b: Nat, same: a == b):
     (aFits: natLeBool(a, 65535) == true) -> (bFits: natLeBool(b, 65535) == true) ->
         UInt16.packed(a, aFits) == UInt16.packed(b, bFits) by proof {
     when (same) {
-        case Eq.refl(value) => {
-            @intro(aFits) @intro(bFits)
-            @exact(congrArg({ fits: natLeBool(value, 65535) == true -> UInt16.packed(value, fits) },
-                aFits, bFits, proofIrrelevance(aFits, bFits)))
-        }
+        case Eq.refl(_) => { @intro(aFits) @intro(bFits) @exact(refl) }
     }
 }
 
-public theorem uint16EqualSound(left: UInt16, right: UInt16): uint16Equal(left, right) == true -> left == right by proof {
-    when (left) {
-        case UInt16.packed(a, aFits) => when (right) {
-            case UInt16.packed(b, bFits) => {
-                @intro(same)
-                @exact(uint16PackedEqual(a, b, natEqualSound(a, b, same), aFits, bFits))
+public operator("==", infix) fun uint16Equal(left: UInt16, right: UInt16): Bool #transparent
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(injective, uint16ToNat(left) == uint16ToNat(right) -> left == right) {
+            when (left) {
+                case UInt16.packed(a, aFits) => when (right) {
+                    case UInt16.packed(b, bFits) => {
+                        @intro(same)
+                        @exact(uint16PackedEqual(a, b, same)(aFits)(bFits))
+                    }
+                }
             }
         }
+        @exact(wordEqualityIff(uint16ToNat, left, right, result,
+            natEqualIff(uint16ToNat(left), uint16ToNat(right)), injective))
     }
+= natEqual(uint16ToNat(left), uint16ToNat(right))
+
+public theorem uint16EqualSound(left: UInt16, right: UInt16): uint16Equal(left, right) == true -> left == right by proof {
+    @destruct(uint16Equal.ensures(left, right), And(sound, complete))
+    @exact(sound)
 }
 
 public fun uint16DivRem(dividend: UInt16, divisor: UInt16): Pair<UInt16, UInt16> #transparent

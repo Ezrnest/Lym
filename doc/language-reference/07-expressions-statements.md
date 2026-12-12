@@ -40,13 +40,26 @@
 
 ## 日常比较与布尔值
 
-普通值表达式中的 `==` 返回 `Bool`。编译器先查找类型匹配的词法 `context` 比较函数 `A -> A -> Bool`，再查找可见的 `operator("==", infix)`。匹配多个词法比较函数时报告歧义。自然数、整数、文本和布尔值比较分别从 `lym.math.nat.compare`、`lym.math.int`、`lym.text` 和 `lym.logic.bool` 导入。`Char` 比较也从 `lym.text` 导入，`UInt16` 比较从 `lym.core` 导入。 [数系](../stdlib/numbers.md)
+值位置的比较计算 `Bool`。在契约、`check`、不变式、定理等期望 `Prop` 的位置，`==` 直接表示核心等式，无需导入布尔比较函数。顺序比较需要可见的运算符。若其[反射证明](13-formal-declarations.md#比较运算符的反射证明)给出 `Iff<result == true, P>`，则该比较在命题位置表示代入实际操作数后的 `P`。
+
+例如，令 `i`、`n` 为 `Nat`，导入 `lym.math.nat.compare.natEqual` 和 `lym.math.nat.order.*`。
+
+| 写法 | 值位置的计算 | 命题位置的含义 |
+| --- | --- | --- |
+| `i == n` | `natEqual(i, n)` | `i` 与 `n` 的核心等式 |
+| `i != n` | `!natEqual(i, n)` | `Not<i == n>` |
+| `i < n` | `natLess(i, n)` | `Lt<i, n>` |
+| `i <= n` | `natLeBool(i, n)` | `natLe(i, n)` |
+| `i > n` | `natGreater(i, n)` | `Lt<n, i>` |
+| `i >= n` | `natGreaterEqual(i, n)` | `natLe(n, i)` |
+
+`Int` 的比较从 `lym.math.int` 导入。`String` 和 `Char` 的相等判定从 `lym.text` 导入，`Bool` 的从 `lym.logic.bool` 导入。`Size`、`UInt16`、`Int32`、`Int64` 和 `Float64` 的比较由 `lym.core` 提供。 [数系](../stdlib/numbers.md)
 
 `lym.core` 为 `Float64` 提供的 `==` 判定核心等式。NaN 与自身相等，正零与负零不相等。需要 IEEE 754 数值比较时，用 `float64NumericEqual(a, b)`，它对任何包含 NaN 的输入都返回 `false`，对正负零返回 `true`。 [浮点比较与等式证据](../stdlib/numbers.md#binary64-值与比较)
 
-`!=` 对值相等结果取布尔否定。布尔 `&&`、`||` 按短路分支检查，右侧可使用左侧分支提供的等式证据；`!` 计算布尔否定。例如 `0 < xs.size && xs[0] == xs[0]` 的右侧索引须由实际左侧条件取得边界证明。
+布尔 `&&`、`||` 按短路分支检查，右侧可使用左侧分支提供的证据。`!` 计算布尔否定。例如 `0 < xs.size && xs[0] == xs[0]` 的右侧索引须由实际左侧条件取得边界证明。
 
-在 `#requires`、`#ensures`、`check`、不变式、定理命题及期望 `Prop` 的位置，`==` 表示核心命题等式。逻辑连接词可以组合命题，布尔条件按 `condition == true` 解释。在要求可执行的前提和对应局部证据中，纯布尔操作数可直接用 `&&`、`||` 和 `!` 组成一个布尔条件。函数类型和依赖 `Pi` 的定义域、值域也属于类型或命题位置。Lambda 先按调用者提供的函数类型检查，再从已完成的核心项推断结果。
+逻辑连接词可以组合命题，布尔条件按 `condition == true` 解释。在要求可执行的前提和对应局部证据中，纯布尔操作数可直接用 `&&`、`||` 和 `!` 组成一个布尔条件。函数类型和依赖 `Pi` 的定义域、值域也属于类型或命题位置。Lambda 先按调用者提供的函数类型检查，再从已完成的核心项推断结果。
 
 显式预期类型先决定表达式模式：`Prop` 请求命题，其余预期类型请求值；不会为选择模式而试探逻辑操作数。没有预期类型时，逻辑操作数中已知的命题类型可确定命题组合，否则使用布尔运算。布尔数据不是命题证明；`fun proposition(): Prop = false` 定义了一个命题，并不能证明它。
 
@@ -154,7 +167,9 @@ if (cond) {
 
 ### 保存判定结果
 
-在全函数里，返回 `Bool` 的调用若有受检后件 `Iff<result == true, P>`，则成功分支可使用 `P`，失败分支可使用 `Not<P>`。把结果存入局部 `val` 后再分支也保留这份证据。例如 `decide(d)` 把 `d: Decidable<P>` 的结果保存为布尔值，分支无需再次执行判定。
+在全函数里，返回 `Bool` 的调用若有受检后件 `Iff<result == true, P>`，则成功分支可使用 `P`，失败分支可使用 `Not<P>`。把结果存入局部 `val` 后再分支也保留这份证据，分支无需再次执行判定。
+
+例如，对上表中的自然数写 `val valid = i < n`，则 `if (valid)` 的两个分支分别得到 `Lt<i, n>` 和 `Not<Lt<i, n>>`。对一般的 `<`，失败分支只能据此否定该关系，不能直接推出 `>=`。同样可以保存 `a == b`、`a != b` 或 `decide(d)` 的结果，其中 `d: Decidable<P>`。
 
 下例中 `Size` 的 `<` 带有这样的后件。数组长度由类型中的 `n` 决定，因此 `valid` 成立时可以给 `read(i)` 补上最后一组需要的[静态前提](10-contracts.md#分组全函数的静态前提)。
 

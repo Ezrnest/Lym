@@ -1,6 +1,8 @@
 package lymc.elab
 
 import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import lymc.core.LName
@@ -70,8 +72,8 @@ class OperatorBindingTest {
         """)
     }
 
-    @Test fun theExpectedIndexTypeDeterminesWhetherEqualityComputesOrStatesAProposition() {
-        checkAliases("""
+    @Test fun anArbitraryBooleanFunctionCannotClaimTheEqualityOperator() {
+        val failure = assertFailsWith<LogicDiagnostic> { checkAliases("""
             package lym.core
             universe u
             public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
@@ -79,9 +81,8 @@ class OperatorBindingTest {
             }
             public inductive class Bool: Type { case true: Bool case false: Bool }
             public operator("==", infix) fun compare(x: Bool, y: Bool): Bool = x
-            public type Computed(F: Bool -> Type, x: Bool, y: Bool) = F(x == y)
-            public type Stated(F: Prop -> Type, x: Bool, y: Bool) = F(x == y)
-        """)
+        """) }
+        assertContains(failure.message.orEmpty(), "requires a checked #ensures")
     }
 
     private fun checkAliases(text: String) {

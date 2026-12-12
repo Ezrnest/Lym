@@ -129,6 +129,7 @@ internal fun elaboratePureProgram(
             }
         }
     }
+    if (declaration.comparisonToken != null) checkComparisonContract(declaration, postScope, postcondition, kernel.typeQueries())
     val checkedReturn: ((LogicScope, PureValue) -> LymTerm)? =
         ensures?.takeIf { it.proof == null && remaining == 0 }?.let { clause ->
             { local, returned ->

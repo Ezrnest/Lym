@@ -7,31 +7,22 @@ import lym.logic.*
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
 
-public operator("==", infix) fun natEqual(left: Nat, right: Nat): Bool #transparent = when (left) {
+private fun compareNatValues(left: Nat, right: Nat): Bool #transparent = when (left) {
     case Zero => when (right) { case Zero => true case Succ(_) => false }
     case Succ(previousLeft) => when (right) {
         case Zero => false
-        case Succ(previousRight) => natEqual(previousLeft, previousRight)
+        case Succ(previousRight) => compareNatValues(previousLeft, previousRight)
     }
 }
 
-public fun natPredecessor(value: Nat): Nat #transparent = when (value) {
-    case Zero => Zero
-    case Succ(previous) => previous
-}
-
-public fun natSuccInjective(left: Nat, right: Nat, same: Succ(left) == Succ(right)): left == right #transparent by proof {
-    @exact(congrArg(natPredecessor, Succ(left), Succ(right), same))
-}
-
-public theorem natEqualSelf(value: Nat): natEqual(value, value) == true by proof {
+private theorem compareNatValuesSelf(value: Nat): compareNatValues(value, value) == true by proof {
     @induct(value) {
         case Zero => @exact(refl)
         case Succ(previous) with ih => @exact(ih)
     }
 }
 
-public fun natEqualSound(left: Nat): (right: Nat) -> natEqual(left, right) == true -> left == right #transparent by proof {
+private fun compareNatValuesSound(left: Nat): (right: Nat) -> compareNatValues(left, right) == true -> left == right #transparent by proof {
     @induct(left) {
         case Zero => {
             @intro(right) when (right) {
@@ -51,11 +42,34 @@ public fun natEqualSound(left: Nat): (right: Nat) -> natEqual(left, right) == tr
     }
 }
 
-public fun natEqualIff(left: Nat, right: Nat): Iff<natEqual(left, right) == true, left == right> #transparent by proof {
-    @have(backward, left == right -> natEqual(left, right) == true) {
-        @intro(same) @rewrite(same) @exact(natEqualSelf(right))
+public operator("==", infix) fun natEqual(left: Nat, right: Nat): Bool #transparent
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(backward, left == right -> compareNatValues(left, right) == true) {
+            @intro(same) @rewrite(same) @exact(compareNatValuesSelf(right))
+        }
+        @exact(And(compareNatValuesSound(left, right), backward))
     }
-    @exact(And({ accepted: natEqual(left, right) == true -> natEqualSound(left, right, accepted) }, backward))
+= compareNatValues(left, right)
+
+public fun natPredecessor(value: Nat): Nat #transparent = when (value) {
+    case Zero => Zero
+    case Succ(previous) => previous
+}
+
+public fun natSuccInjective(left: Nat, right: Nat, same: Succ(left) == Succ(right)): left == right #transparent by proof {
+    @exact(congrArg(natPredecessor, Succ(left), Succ(right), same))
+}
+
+public theorem natEqualSelf(value: Nat): natEqual(value, value) == true by proof {
+    @exact(compareNatValuesSelf(value))
+}
+
+public fun natEqualSound(left: Nat): (right: Nat) -> natEqual(left, right) == true -> left == right #transparent by proof {
+    @exact(compareNatValuesSound(left))
+}
+
+public fun natEqualIff(left: Nat, right: Nat): Iff<natEqual(left, right) == true, left == right> #transparent by proof {
+    @exact(natEqual.ensures(left, right))
 }
 
 public theorem natEqualFalseIff(left: Nat, right: Nat): Iff<natEqual(left, right) == false, Not<left == right>> by proof {

@@ -202,3 +202,20 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 ## 13.9 Operator
 
 [`operator` 声明](05-declarations.md#运算符声明)将符号关联到可调用的定义。解析时先依照[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)确定操作数的分组。定型时再根据参数类型、词法上下文和可见性选择定义。仅靠返回类型不能区分重载。没有适用候选或存在歧义时，调用被拒绝。
+
+### 比较运算符的反射证明
+
+`==`、`<`、`<=`、`≤`、`>`、`>=` 和 `≥` 必须声明为返回 `Bool` 的可执行全函数，并证明后件 `#ensures { Iff<result == true, P> }`。左侧必须是实际返回值与 `true` 的等式，右侧的命题 `P` 不能引用 `result`。
+
+- 对 `==`，`P` 须按形参顺序表示核心等式 `left == right`。写成 `left == left` 或 `right == left` 都会被拒绝。
+- 对顺序比较，`P` 须引用两个操作数。例如自然数的 `<` 对应 `Lt<left, right>`，`>` 对应 `Lt<right, left>`。传递性等规律需要另外证明。
+
+以下定义把 `natLess` 的布尔结果与自然数上的小于关系联系起来。调用方可在[命题位置](07-expressions-statements.md#日常比较与布尔值)直接写 `i < n`，也可先[保存判定结果](07-expressions-statements.md#保存判定结果)再分支。
+
+```lym source=../../prelude/lym/math/nat/order/Basic.lymx
+public operator("<", infix) fun natLess(left: Nat, right: Nat): Bool #transparent
+    #ensures { Iff<result == true, Lt<left, right>> } by proof {
+        @exact(natLeBoolIff(Succ(left), right))
+    }
+= natLeBool(Succ(left), right)
+```

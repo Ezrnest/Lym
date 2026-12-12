@@ -521,8 +521,12 @@ class LogicCheckTest {
     @Test fun importedOperatorsFollowBindingsAndKeepValueAndPropositionEqualitySeparate() {
         source("lib/Operators.lymx", """
             package lib
+            import lym.math.nat.compare.natEqual
+            import lym.math.nat.compare.natEqualIff
             public operator("+", infixl) fun right(left: Nat, right: Nat): Nat #transparent = right
-            public operator("==", infix) fun comparison(left: Nat, right: Nat): Bool #transparent = false
+            public operator("==", infix) fun comparison(left: Nat, right: Nat): Bool #transparent
+                #ensures { Iff<result == true, left == right> } by proof { @exact(natEqualIff(left, right)) }
+            = natEqual(left, right)
             private operator("*", infixl) fun hidden(left: Nat, right: Nat): Nat #transparent = left
         """)
         source("relay/Exports.lymx", """
@@ -533,9 +537,12 @@ class LogicCheckTest {
         val client = source("app/Client.lymx", """
             package app
             import relay.*
+            import lym.core.Nat
             public fun sum(n: Nat): Nat #ensures { result == 2 } = n + 2
-            public fun compare(n: Nat): Bool #ensures { result == false } = n == n
-            public theorem value(n: Nat): (n == n) == false by proof { @exact(refl) }
+            public type Computed(F: Bool -> Type, x: Nat, y: Nat) = F(x == y)
+            public type Stated(F: Prop -> Type, x: Nat, y: Nat) = F(x == y)
+            public fun compare(): Bool #ensures { result == true } = Nat.Zero == Nat.Zero
+            public theorem value(): (Nat.Zero == Nat.Zero) == true by proof { @exact(refl) }
             public theorem identity(n: Nat): n == n by proof { @exact(refl) }
         """)
         val rootOption = arrayOf("--source-root", root.toString(), client)

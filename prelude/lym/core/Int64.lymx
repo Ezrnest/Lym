@@ -1,7 +1,6 @@
 package lym.core
 
 import lym.logic.*
-import lym.logic.bool.boolNot
 import lym.math.int.*
 
 public inductive class Int64: Type {
@@ -87,9 +86,51 @@ public theorem int64NegateExact(value: Int64, fits: wordSignedFits(intNeg(int64T
     @exact(int64PreservesValue(intNeg(int64ToInt(value)), fits))
 }
 
-public operator("<", infix) fun int64Less(left: Int64, right: Int64): Bool #transparent = intLess(int64ToInt(left), int64ToInt(right))
-public operator("<=", infix) fun int64LessEqual(left: Int64, right: Int64): Bool #transparent = intLessEqual(int64ToInt(left), int64ToInt(right))
-public operator(">", infix) fun int64Greater(left: Int64, right: Int64): Bool = int64Less(right, left)
-public operator(">=", infix) fun int64GreaterEqual(left: Int64, right: Int64): Bool = int64LessEqual(right, left)
-public operator("==", infix) fun int64Equal(left: Int64, right: Int64): Bool #transparent =
-    if (boolNot(intLess(int64ToInt(left), int64ToInt(right)))) boolNot(intLess(int64ToInt(right), int64ToInt(left))) else false
+public operator("<", infix) fun int64Less(left: Int64, right: Int64): Bool #transparent
+    #ensures { Iff<result == true, intLt(int64ToInt(left), int64ToInt(right))> } by proof {
+        @exact(iffRefl(intLt(int64ToInt(left), int64ToInt(right))))
+    }
+= intLess(int64ToInt(left), int64ToInt(right))
+
+public operator("<=", infix) fun int64LessEqual(left: Int64, right: Int64): Bool #transparent
+    #ensures { Iff<result == true, intLe(int64ToInt(left), int64ToInt(right))> } by proof {
+        @exact(iffRefl(intLe(int64ToInt(left), int64ToInt(right))))
+    }
+= intLessEqual(int64ToInt(left), int64ToInt(right))
+
+public operator(">", infix) fun int64Greater(left: Int64, right: Int64): Bool
+    #ensures { Iff<result == true, intLt(int64ToInt(right), int64ToInt(left))> } by proof {
+        @exact(iffRefl(intLt(int64ToInt(right), int64ToInt(left))))
+    }
+= int64Less(right, left)
+
+public operator(">=", infix) fun int64GreaterEqual(left: Int64, right: Int64): Bool
+    #ensures { Iff<result == true, intLe(int64ToInt(right), int64ToInt(left))> } by proof {
+        @exact(iffRefl(intLe(int64ToInt(right), int64ToInt(left))))
+    }
+= int64LessEqual(right, left)
+
+private theorem int64PackedEqual(a: Int, b: Int, same: a == b):
+    (aFits: wordSignedFits(a, 9223372036854775807) == true) -> (bFits: wordSignedFits(b, 9223372036854775807) == true) ->
+        Int64.packed(a, aFits) == Int64.packed(b, bFits) by proof {
+    when (same) {
+        case Eq.refl(_) => { @intro(aFits) @intro(bFits) @exact(refl) }
+    }
+}
+
+public operator("==", infix) fun int64Equal(left: Int64, right: Int64): Bool #transparent
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(injective, int64ToInt(left) == int64ToInt(right) -> left == right) {
+            when (left) {
+                case Int64.packed(a, aFits) => when (right) {
+                    case Int64.packed(b, bFits) => {
+                        @intro(same)
+                        @exact(int64PackedEqual(a, b, same)(aFits)(bFits))
+                    }
+                }
+            }
+        }
+        @exact(wordEqualityIff(int64ToInt, left, right, result,
+            intEqual.ensures(int64ToInt(left), int64ToInt(right)), injective))
+    }
+= intEqual(int64ToInt(left), int64ToInt(right))

@@ -12,13 +12,43 @@ import lym.math.nat.times
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
 
-public operator("<=", infix) fun natLeBool(left: Nat, right: Nat): Bool #transparent = when (left) {
+private fun compareNatOrder(left: Nat, right: Nat): Bool #transparent = when (left) {
     case Zero => true
     case Succ(previousLeft) => when (right) {
         case Zero => false
-        case Succ(previousRight) => natLeBool(previousLeft, previousRight)
+        case Succ(previousRight) => compareNatOrder(previousLeft, previousRight)
     }
 }
+
+private theorem compareNatOrderSound(left: Nat): (right: Nat) -> compareNatOrder(left, right) == true -> natLe(left, right) by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @intro(accepted) @exact(True.intro) }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => { @intro(accepted) @exact(ih(previousRight, accepted)) }
+            }
+        }
+    }
+}
+
+private theorem compareNatOrderComplete(left: Nat): (right: Nat) -> natLe(left, right) -> compareNatOrder(left, right) == true by proof {
+    @induct(left) {
+        case Zero => { @intro(right) @intro(ordered) @exact(refl) }
+        case Succ(previousLeft) with ih => {
+            @intro(right) when (right) {
+                case Zero => { @intro(impossible) when (impossible) {} }
+                case Succ(previousRight) => { @intro(ordered) @exact(ih(previousRight, ordered)) }
+            }
+        }
+    }
+}
+
+public operator("<=", infix) fun natLeBool(left: Nat, right: Nat): Bool #transparent
+    #ensures { Iff<result == true, natLe(left, right)> } by proof {
+        @exact(And(compareNatOrderSound(left, right), compareNatOrderComplete(left, right)))
+    }
+= compareNatOrder(left, right)
 
 public operator("<", infix) fun natLess(left: Nat, right: Nat): Bool #transparent
     #ensures { Iff<result == true, Lt<left, right>> } by proof {
@@ -64,15 +94,7 @@ public theorem natLeTransitive(left: Nat):
 }
 
 public theorem natLeBoolTrue(left: Nat): (right: Nat) -> natLeBool(left, right) == true -> natLe(left, right) by proof {
-    @induct(left) {
-        case Zero => { @intro(right) @intro(accepted) @exact(True.intro) }
-        case Succ(previousLeft) with ih => {
-            @intro(right) when (right) {
-                case Zero => { @intro(impossible) when (impossible) {} }
-                case Succ(previousRight) => { @intro(accepted) @exact(ih(previousRight, accepted)) }
-            }
-        }
-    }
+    @exact(compareNatOrderSound(left))
 }
 
 public theorem natLeBoolFalseLt(left: Nat):
@@ -105,15 +127,7 @@ public theorem natLeBoolFalse(left: Nat, right: Nat, rejected: natLeBool(left, r
 }
 
 public theorem natLeBoolComplete(left: Nat): (right: Nat) -> natLe(left, right) -> natLeBool(left, right) == true by proof {
-    @induct(left) {
-        case Zero => { @intro(right) @intro(ordered) @exact(refl) }
-        case Succ(previousLeft) with ih => {
-            @intro(right) when (right) {
-                case Zero => { @intro(impossible) when (impossible) {} }
-                case Succ(previousRight) => { @intro(ordered) @exact(ih(previousRight, ordered)) }
-            }
-        }
-    }
+    @exact(compareNatOrderComplete(left))
 }
 
 public theorem natLeBoolReflexive(value: Nat): natLeBool(value, value) == true by proof {
@@ -127,8 +141,7 @@ public theorem natLeBoolTransitive(left: Nat, middle: Nat, right: Nat,
 }
 
 public theorem natLeBoolIff(left: Nat, right: Nat): Iff<natLeBool(left, right) == true, natLe(left, right)> by proof {
-    @exact(And({ accepted: natLeBool(left, right) == true -> natLeBoolTrue(left, right, accepted) },
-        { ordered: natLe(left, right) -> natLeBoolComplete(left, right, ordered) }))
+    @exact(natLeBool.ensures(left, right))
 }
 
 @decisionFor(natLe)

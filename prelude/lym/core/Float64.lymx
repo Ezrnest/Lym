@@ -3,6 +3,7 @@ package lym.core
 import lym.core.Option
 import lym.logic.And
 import lym.logic.Iff
+import lym.logic.iffRefl
 import lym.logic.Decidable
 import lym.logic.bool.*
 import lym.logic.decidable.decisionOfBool
@@ -284,7 +285,7 @@ public fun float64Compare(left: Float64, right: Float64): Float64Ordering #trans
 }
 
 // Float64 has a single NaN constructor. All other encodings retain their bits, including the sign of zero.
-public operator("==", infix) fun float64Equal(left: Float64, right: Float64): Bool #transparent = when (left) {
+private fun compareFloat64Values(left: Float64, right: Float64): Bool #transparent = when (left) {
     case Float64.nan => when (right) {
         case Float64.nan => true
         case Float64.number(_, _) => false
@@ -303,8 +304,8 @@ private theorem orderedNumbersEqual(a: Float64Bits, b: Float64Bits, same: a == b
     }
 }
 
-public theorem float64EqualSound(left: Float64, right: Float64):
-    float64Equal(left, right) == true -> left == right by proof {
+private theorem compareFloat64ValuesSound(left: Float64, right: Float64):
+    compareFloat64Values(left, right) == true -> left == right by proof {
     when (left) {
         case Float64.nan => when (right) {
             case Float64.nan => { @intro(accepted) @exact(refl) }
@@ -320,19 +321,34 @@ public theorem float64EqualSound(left: Float64, right: Float64):
     }
 }
 
-public theorem float64EqualSelf(value: Float64): float64Equal(value, value) == true by proof {
+private theorem compareFloat64ValuesSelf(value: Float64): compareFloat64Values(value, value) == true by proof {
     when (value) {
         case Float64.nan => @exact(refl)
         case Float64.number(bits, _) => @exact(float64BitsEqualSelf(bits))
     }
 }
 
+public operator("==", infix) fun float64Equal(left: Float64, right: Float64): Bool #transparent
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(complete, left == right -> compareFloat64Values(left, right) == true) {
+            @intro(same) @rewrite(same) @exact(compareFloat64ValuesSelf(right))
+        }
+        @exact(And(compareFloat64ValuesSound(left, right), complete))
+    }
+= compareFloat64Values(left, right)
+
+public theorem float64EqualSound(left: Float64, right: Float64):
+    float64Equal(left, right) == true -> left == right by proof {
+    @exact(compareFloat64ValuesSound(left, right))
+}
+
+public theorem float64EqualSelf(value: Float64): float64Equal(value, value) == true by proof {
+    @exact(compareFloat64ValuesSelf(value))
+}
+
 public theorem float64EqualIff(left: Float64, right: Float64):
     Iff<float64Equal(left, right) == true, left == right> by proof {
-    @have(complete, left == right -> float64Equal(left, right) == true) {
-        @intro(same) @rewrite(same) @exact(float64EqualSelf(right))
-    }
-    @exact(And(float64EqualSound(left, right), complete))
+    @exact(float64Equal.ensures(left, right))
 }
 
 @decisionFor(Eq)
@@ -345,16 +361,32 @@ public fun float64NumericEqual(left: Float64, right: Float64): Bool #transparent
     case _ => false
 }
 
-public operator("<", infix) fun float64Less(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
+private fun compareFloat64Less(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
     case Float64Ordering.less => true
     case _ => false
 }
 
-public operator("<=", infix) fun float64LessEqual(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
+public fun float64Lt(left: Float64, right: Float64): Prop #transparent = compareFloat64Less(left, right) == true
+
+public operator("<", infix) fun float64Less(left: Float64, right: Float64): Bool #transparent
+    #ensures { Iff<result == true, float64Lt(left, right)> } by proof {
+        @exact(iffRefl(float64Lt(left, right)))
+    }
+= compareFloat64Less(left, right)
+
+private fun compareFloat64LessEqual(left: Float64, right: Float64): Bool #transparent = when (float64Compare(left, right)) {
     case Float64Ordering.less => true
     case Float64Ordering.equal => true
     case _ => false
 }
+
+public fun float64Le(left: Float64, right: Float64): Prop #transparent = compareFloat64LessEqual(left, right) == true
+
+public operator("<=", infix) fun float64LessEqual(left: Float64, right: Float64): Bool #transparent
+    #ensures { Iff<result == true, float64Le(left, right)> } by proof {
+        @exact(iffRefl(float64Le(left, right)))
+    }
+= compareFloat64LessEqual(left, right)
 
 public theorem float64NaNUnordered(right: Float64): float64Compare(float64NaN, right) == Float64Ordering.unordered by proof {
     @exact(refl)
@@ -382,5 +414,14 @@ public operator("-", prefix) fun float64Negate(value: Float64): Float64 #transpa
     }
 }
 
-public operator(">", infix) fun float64Greater(left: Float64, right: Float64): Bool = float64Less(right, left)
-public operator(">=", infix) fun float64GreaterEqual(left: Float64, right: Float64): Bool = float64LessEqual(right, left)
+public operator(">", infix) fun float64Greater(left: Float64, right: Float64): Bool
+    #ensures { Iff<result == true, float64Lt(right, left)> } by proof {
+        @exact(iffRefl(float64Lt(right, left)))
+    }
+= float64Less(right, left)
+
+public operator(">=", infix) fun float64GreaterEqual(left: Float64, right: Float64): Bool
+    #ensures { Iff<result == true, float64Le(right, left)> } by proof {
+        @exact(iffRefl(float64Le(right, left)))
+    }
+= float64LessEqual(right, left)

@@ -18,7 +18,25 @@ public fun charToText(value: Char): String #transparent = String(List.cons<Char>
 
 public fun textConcat(left: String, right: String): String #transparent = String(listAppend(left.units, right.units))
 
-public operator("==", infix) fun textEqual(left: String, right: String): Bool #transparent = listEqualBy(left.units, right.units, charEqual)
+public operator("==", infix) fun textEqual(left: String, right: String): Bool #transparent
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(forward, listEqualBy(left.units, right.units, charEqual) == true -> left == right) {
+            when (left) {
+                case String(xs) => when (right) {
+                    case String(ys) => {
+                        @intro(accepted)
+                        @rewrite(listEqualBySound(xs, charEqual, charEqualSound, ys, accepted))
+                        @exact(refl)
+                    }
+                }
+            }
+        }
+        @have(backward, left == right -> listEqualBy(left.units, right.units, charEqual) == true) {
+            @intro(same) @rewrite(same) @exact(listEqualBySelf(right.units, charEqual, charEqualSelf))
+        }
+        @exact(And(forward, backward))
+    }
+= listEqualBy(left.units, right.units, charEqual)
 
 public fun textInBounds(value: String, index: Nat): Prop #transparent = listInBounds(value.units, index)
 
@@ -75,29 +93,14 @@ public theorem textUnitsReconstruct(value: String): String(value.units) == value
 public theorem charToTextLength(value: Char): textLength(charToText(value)) == Succ(Zero) by proof { @exact(refl) }
 
 public theorem textEqualSound(left: String, right: String, accepted: textEqual(left, right) == true): left == right by proof {
-    when (left) {
-        case String(leftUnits) => {
-            when (right) {
-                case String(rightUnits) => {
-                    @intro(accepted)
-                    @rewrite(listEqualBySound(leftUnits, charEqual, charEqualSound, rightUnits, accepted))
-                    @exact(refl)
-                }
-            }
-        }
-    }
+    @destruct(textEqual.ensures(left, right), And(forward, backward))
+    @exact(forward(accepted))
 }
 
 public theorem charEqualIff(left: Char, right: Char): Iff<charEqual(left, right) == true, left == right> by proof {
-    @have(backward, left == right -> charEqual(left, right) == true) {
-        @intro(same) @rewrite(same) @exact(charEqualSelf(right))
-    }
-    @exact(And({ accepted: charEqual(left, right) == true -> charEqualSound(left, right, accepted) }, backward))
+    @exact(charEqual.ensures(left, right))
 }
 
 public theorem textEqualIff(left: String, right: String): Iff<textEqual(left, right) == true, left == right> by proof {
-    @have(backward, left == right -> textEqual(left, right) == true) {
-        @intro(same) @rewrite(same) @exact(textEqualSelf(right))
-    }
-    @exact(And({ accepted: textEqual(left, right) == true -> textEqualSound(left, right, accepted) }, backward))
+    @exact(textEqual.ensures(left, right))
 }

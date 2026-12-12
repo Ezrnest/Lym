@@ -4,6 +4,7 @@ import java.math.BigInteger
 import java.util.IdentityHashMap
 import lymc.core.*
 import lymc.elab.proof.Equality
+import lymc.elab.proof.LogicalEquivalence
 import lymc.elab.proof.RewriteDirection
 import lymc.elab.proof.RewriteRule
 import lymc.elab.proof.SourceProofPlan
@@ -3875,7 +3876,21 @@ internal class LogicTerms(
         return applyLogicalCoercion(scope, convert, value, ast.span)
     }
 
+    /** Use the public certificate, never the implementation of an imported comparison. */
+    private fun orderProposition(ast: Expr.Binary, scope: LogicScope): LymTerm {
+        val value = logicalOperator(ast.op, listOf(ast.left, ast.right), ast.span, scope, CorePrelude.boolType())
+        val (head, inputs) = familyApplication(value)
+        val certificate = head?.let { purePostcondition(it.name) }
+            ?: throw LogicDiagnostic(ast.span, "comparison operator '${ast.op}' has no checked reflection certificate")
+        val evidence = inputs.fold<LymTerm, LymTerm>(LymTerm.Const(certificate, head.levels), LymTerm::App)
+        var type = kernel.infer(scope.context, evidence)
+        while (type is LymTerm.Let) type = type.body.instantiateArguments(listOf(type.value))
+        return LogicalEquivalence.read(type)?.right
+            ?: throw LogicDiagnostic(ast.span, "invalid comparison reflection certificate")
+    }
+
     fun proposition(ast: Expr, scope: LogicScope): LymTerm = when {
+        ast is Expr.Binary && ast.op in orderOperators -> orderProposition(ast, scope)
         ast is Expr.Binary && ast.op == "==" -> propositionEquality(ast, scope)
         ast is Expr.Binary && ast.op == "!=" -> logicalConnective("Not", listOf(ast.copy(op = "==")), ast.span, scope)
         ast is Expr.Binary && ast.op in setOf("&&", "∧", "||", "∨", "↔") -> {

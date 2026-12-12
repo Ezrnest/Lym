@@ -99,3 +99,12 @@ public theorem wordSignedWrapPreserves(value: Int, maximum: Nat, fits: wordSigne
     wordSignedWrap(value, maximum) == value by proof {
     @exact(wordSignedChoosePreserves(value, maximum, { _: Unit -> wordSignedDecode(wordSignedResidue(value, maximum), maximum) }, fits))
 }
+
+// Each packed word is determined by its exact value. Its range proof carries no data.
+internal theorem wordEqualityIff<A, B>(project: A -> B, left: A, right: A, flag: Bool,
+    reflected: Iff<flag == true, project(left) == project(right)>,
+    injective: project(left) == project(right) -> left == right): Iff<flag == true, left == right> by proof {
+    @destruct(reflected, And(sound, complete))
+    @exact(And({ accepted: flag == true -> injective(sound(accepted)) },
+        { same: left == right -> complete(congrArg(project, left, right, same)) }))
+}

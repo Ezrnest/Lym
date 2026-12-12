@@ -1,10 +1,13 @@
 package lym.math.int
 
 import lym.core.Option
+import lym.core.congrArg
 import lym.core.eqRefl
 import lym.logic.*
 import lym.math.nat.order.natLeBool
 import lym.math.nat.compare.natEqual
+import lym.math.nat.compare.natEqualSelf
+import lym.math.nat.compare.natEqualSound
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
 
@@ -41,7 +44,7 @@ public fun intIsNegative(value: Int): Bool #transparent = when (value) {
     case Int.NegSucc(_) => true
 }
 
-public operator("<", infix) fun intLess(left: Int, right: Int): Bool #transparent = when (left) {
+private fun compareIntLess(left: Int, right: Int): Bool #transparent = when (left) {
     case Int.NonNeg(a) => when (right) {
         case Int.NonNeg(b) => natLeBool(Succ(a), b)
         case Int.NegSucc(_) => false
@@ -52,7 +55,15 @@ public operator("<", infix) fun intLess(left: Int, right: Int): Bool #transparen
     }
 }
 
-public operator("<=", infix) fun intLessEqual(left: Int, right: Int): Bool #transparent = when (left) {
+public fun intLt(left: Int, right: Int): Prop #transparent = compareIntLess(left, right) == true
+
+public operator("<", infix) fun intLess(left: Int, right: Int): Bool #transparent
+    #ensures { Iff<result == true, intLt(left, right)> } by proof {
+        @exact(iffRefl(intLt(left, right)))
+    }
+= compareIntLess(left, right)
+
+private fun compareIntLessEqual(left: Int, right: Int): Bool #transparent = when (left) {
     case Int.NonNeg(a) => when (right) {
         case Int.NonNeg(b) => natLeBool(a, b)
         case Int.NegSucc(_) => false
@@ -63,10 +74,27 @@ public operator("<=", infix) fun intLessEqual(left: Int, right: Int): Bool #tran
     }
 }
 
-public operator(">", infix) fun intGreater(left: Int, right: Int): Bool #transparent = intLess(right, left)
-public operator(">=", infix) fun intGreaterEqual(left: Int, right: Int): Bool #transparent = intLessEqual(right, left)
+public fun intLe(left: Int, right: Int): Prop #transparent = compareIntLessEqual(left, right) == true
 
-public operator("==", infix) fun intEqual(left: Int, right: Int): Bool #transparent = when (left) {
+public operator("<=", infix) fun intLessEqual(left: Int, right: Int): Bool #transparent
+    #ensures { Iff<result == true, intLe(left, right)> } by proof {
+        @exact(iffRefl(intLe(left, right)))
+    }
+= compareIntLessEqual(left, right)
+
+public operator(">", infix) fun intGreater(left: Int, right: Int): Bool #transparent
+    #ensures { Iff<result == true, intLt(right, left)> } by proof {
+        @exact(iffRefl(intLt(right, left)))
+    }
+= intLess(right, left)
+
+public operator(">=", infix) fun intGreaterEqual(left: Int, right: Int): Bool #transparent
+    #ensures { Iff<result == true, intLe(right, left)> } by proof {
+        @exact(iffRefl(intLe(right, left)))
+    }
+= intLessEqual(right, left)
+
+private fun sameInteger(left: Int, right: Int): Bool #transparent = when (left) {
     case Int.NonNeg(a) => when (right) {
         case Int.NonNeg(b) => natEqual(a, b)
         case Int.NegSucc(_) => false
@@ -76,3 +104,37 @@ public operator("==", infix) fun intEqual(left: Int, right: Int): Bool #transpar
         case Int.NegSucc(b) => natEqual(a, b)
     }
 }
+
+private theorem sameIntegerSelf(value: Int): sameInteger(value, value) == true by proof {
+    when (value) {
+        case Int.NonNeg(a) => @exact(natEqualSelf(a))
+        case Int.NegSucc(a) => @exact(natEqualSelf(a))
+    }
+}
+
+public operator("==", infix) fun intEqual(left: Int, right: Int): Bool #transparent
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(forward, sameInteger(left, right) == true -> left == right) {
+            when (left) {
+                case Int.NonNeg(a) => when (right) {
+                    case Int.NonNeg(b) => {
+                        @intro(accepted)
+                        @exact(congrArg({ n: Nat -> Int.NonNeg(n) }, a, b, natEqualSound(a)(b)(accepted)))
+                    }
+                    case Int.NegSucc(_) => { @intro(impossible) when (impossible) {} }
+                }
+                case Int.NegSucc(a) => when (right) {
+                    case Int.NonNeg(_) => { @intro(impossible) when (impossible) {} }
+                    case Int.NegSucc(b) => {
+                        @intro(accepted)
+                        @exact(congrArg({ n: Nat -> Int.NegSucc(n) }, a, b, natEqualSound(a)(b)(accepted)))
+                    }
+                }
+            }
+        }
+        @have(backward, left == right -> sameInteger(left, right) == true) {
+            @intro(same) @rewrite(same) @exact(sameIntegerSelf(right))
+        }
+        @exact(And(forward, backward))
+    }
+= sameInteger(left, right)

@@ -3,6 +3,9 @@ package lym.core
 import lym.math.nat.minus
 import lym.math.nat.plus
 import lym.math.nat.compare.natEqual
+import lym.math.nat.compare.natEqualSelf
+import lym.math.nat.compare.natEqualSound
+import lym.logic.And
 import lym.logic.Iff
 import lym.math.nat.order.Lt
 import lym.math.nat.order.natLe
@@ -40,8 +43,24 @@ public operator(">=", infix) fun sizeGreaterEqual(left: Size, right: Size): Bool
     }
 = sizeLessEqual(right, left)
 
-public operator("==", infix) fun sizeEqual(left: Size, right: Size): Bool =
-    natEqual(left.toNat, right.toNat)
+public operator("==", infix) fun sizeEqual(left: Size, right: Size): Bool
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(forward, natEqual(left.toNat, right.toNat) == true -> left == right) {
+            when (left) {
+                case Size(a) => when (right) {
+                    case Size(b) => {
+                        @intro(same)
+                        @exact(congrArg({ n: Nat -> Size(n) }, a, b, natEqualSound(a, b, same)))
+                    }
+                }
+            }
+        }
+        @have(backward, left == right -> natEqual(left.toNat, right.toNat) == true) {
+            @intro(same) @rewrite(same) @exact(natEqualSelf(right.toNat))
+        }
+        @exact(And(forward, backward))
+    }
+= natEqual(left.toNat, right.toNat)
 
 public theorem sizeFromNatProjection(value: Size): Size(value.toNat) == value by proof {
     when (value) { case Size(n) => @exact(refl) }

@@ -161,6 +161,15 @@ public theorem boolNotTrueIff(a: Bool): Iff<boolNot(a) == true, a == false> by p
     }
 }
 
+public theorem reflectNegation(b: Bool, P: Prop, same: Iff<b == true, P>): Iff<boolNot(b) == true, Not<P>> by proof {
+    @destruct(same, And(sound, complete))
+    @destruct(boolNotTrueIff(b), And(toFalse, fromFalse))
+    @destruct(Bool.bool_iff_false(b), And(reject, refute))
+    @exact(And(
+        { accepted: boolNot(b) == true -> { property: P -> refute(toFalse(accepted))(complete(property)) } },
+        { negative: Not<P> -> fromFalse(reject({ positive: b == true -> negative(sound(positive)) })) }))
+}
+
 public theorem boolNotFalseIff(a: Bool): Iff<boolNot(a) == false, a == true> by proof {
     when (a) {
         case true => @exact(And({ same: false == false -> eqRefl(true) }, { same: true == true -> eqRefl(false) }))
@@ -226,25 +235,31 @@ public theorem Bool.coe_xor_iff(a: Bool, b: Bool): Iff<BoolProp<boolXor(a, b)>, 
     }
 }
 
-public operator("==", infix) fun boolEqual(left: Bool, right: Bool): Bool = when (left) {
+public operator("==", infix) fun boolEqual(left: Bool, right: Bool): Bool
+    #ensures { Iff<result == true, left == right> } by proof {
+        when (left) {
+            case true => @exact(And({ accepted: right == true -> eqSym(right, true, accepted) },
+                { same: true == right -> eqSym(true, right, same) }))
+            case false => {
+                @destruct(boolNotTrueIff(right), And(forward, backward))
+                @exact(And({ accepted: boolNot(right) == true -> eqSym(right, false, forward(accepted)) },
+                    { same: false == right -> backward(eqSym(false, right, same)) }))
+            }
+        }
+    }
+= when (left) {
     case true => right
     case false => boolNot(right)
 }
 
 public theorem boolEqualSelf(value: Bool): boolEqual(value, value) == true by proof {
-    when (value) { case true => @exact(refl); case false => @exact(refl) }
+    @destruct(boolEqual.ensures(value, value), And(forward, backward))
+    @exact(backward(eqRefl(value)))
 }
 
 public theorem boolEqualSound(left: Bool, right: Bool, accepted: boolEqual(left, right) == true): left == right by proof {
-    when (left) {
-        case true => { @intro(result) @exact(eqSym(right, true, result)) }
-        case false => {
-            when (right) {
-                case true => { @intro(impossible) when (impossible) {} }
-                case false => { @intro(accepted) @exact(refl) }
-            }
-        }
-    }
+    @destruct(boolEqual.ensures(left, right), And(forward, backward))
+    @exact(forward(accepted))
 }
 
 public theorem boolOrBranchEquation(left: Bool, right: Bool):

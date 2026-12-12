@@ -151,6 +151,8 @@ fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 | 内置符号 | 结合方式须与内置定义匹配，不能指定优先级 | `operator("+", infixl)` |
 | 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)` |
 
+声明 `==` 或顺序比较运算符时，还须[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
+
 例如，Prelude 为自然数加法提供了下列定义。表达式的分组由[运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)决定，选用的函数由[参数类型和可见候选](13-formal-declarations.md#139-operator)决定。
 
 ```lym source=../../prelude/lym/math/nat/Arithmetic.lymx
