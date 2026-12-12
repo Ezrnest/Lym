@@ -31,7 +31,9 @@ internal fun FunDecl.withParameterGroups(groups: List<ParameterGroup>, diagnosti
     if (proofBody != null && !isTotal || operatorSpec != null || intrinsic != null || decisionFor != null || tacticAnnotation != null) {
         diagnostics.error("parameter groups require an ordinary function declaration", span)
     }
-    val unsupported = contracts.firstOrNull { !isTotal || isGhost || it !is Ensures }
+    val unsupported = contracts.firstOrNull { clause ->
+        !isTotal || isGhost || clause !is Ensures && !(clause is Requires && clause.isStatic)
+    }
     if (unsupported != null || hasDecreaseClause || reads != null || modifies != null ||
         noEscape.isNotEmpty() || noThrowProof != null) {
         diagnostics.error("a grouped function cannot yet attach a contract to the final application",

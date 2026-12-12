@@ -64,11 +64,14 @@ internal fun elaboratePureProgram(
         throw LogicDiagnostic(declaration.span, "this program fragment supports preconditions and one success postcondition")
     }
     val ensures = postconditions.singleOrNull()
-    val clauses = declaration.contracts.filterIsInstance<Requires>()
+    val finalRequirements = declaration.finalRequirementNames
+    val entryDeclaration = if (finalRequirements.isEmpty()) declaration
+        else declaration.copy(contracts = postconditions)
+    val clauses = entryDeclaration.contracts.filterIsInstance<Requires>()
     val plan = planDeclarationHeapObservations(clauses.filter { it.isStatic }.map { it.expr }, parameters,
         declaration.typeParams.size until parameters.bindings.size, terms, kernel,
         { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
-    val entry = plan.closeEntryRequirements(terms.bindRequirements(declaration, plan.scope, runtimeFailure = { clause, prefix ->
+    val entry = plan.closeEntryRequirements(terms.bindRequirements(entryDeclaration, plan.scope, runtimeFailure = { clause, prefix ->
         runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)
     }, entryObservationCount = plan.observations.size), kernel)
     val bound = entry.requirements
@@ -80,7 +83,8 @@ internal fun elaboratePureProgram(
             (declaration.typeParams.size + observed.parameter to observed.field) to parameters.bindings.size + index
         }.toMap())
     val requirements = bound.signatures
-    val result = returnType.weaken(scope.bindings.size - parameters.bindings.size)
+    val result = if (finalRequirements.isEmpty()) returnType.weaken(scope.bindings.size - parameters.bindings.size)
+        else terms.bindFinalRequirements(declaration, scope, returnType)
     if (decision != null && declaration.extensionMemberName != null) {
         throw LogicDiagnostic(decision.span, "@decisionFor requires a top-level total fun")
     }
@@ -90,19 +94,22 @@ internal fun elaboratePureProgram(
     val postScope = scope.extend("result", result)
     // The exported postcondition quantifies over the remaining groups. Its result
     // binder names the closure, while source "result" denotes its final application.
-    val remaining = declaration.parameterGroupSizes.drop(1).sum()
+    val remainingValues = declaration.parameterGroupSizes.drop(1).sum()
+    val remaining = remainingValues + finalRequirements.size
     fun atFinalApplication(start: LogicScope, function: LymTerm): LogicScope {
         var local = start
         var applied = function
         var type = result.weaken(start.bindings.size - scope.bindings.size)
-        repeat(remaining) {
+        repeat(remainingValues) {
             val binder = type as? LymTerm.Pi
                 ?: throw LogicDiagnostic(declaration.span, "grouped result needs a dependent function type")
             local = local.extend(binder.nameHint, binder.domain)
             applied = LymTerm.App(applied.weaken(1), bound(0))
             type = binder.codomain
         }
-        return local.withAlias("result", applied)
+        val (complete, _) = local.openFinalRequirements(type, finalRequirements, declaration.span)
+        repeat(finalRequirements.size) { applied = LymTerm.App(applied.weaken(1), bound(0)) }
+        return complete.withAlias("result", applied)
     }
     val postcondition by lazy {
         ensures?.let { clause ->
@@ -134,7 +141,7 @@ internal fun elaboratePureProgram(
         terms.programDefinition(expression, scope, result, declaration.typeParams.size, name, checkedReturn)
 
     val checkedBody = try {
-        terms.totalDefinition = TotalDefinition(name, requirements)
+        terms.totalDefinition = TotalDefinition(name, requirements, finalRequirements)
         if (body != null) programValue(body) else {
             val script = checkNotNull(proofBody)
             val elimination = script.statements.singleOrNull() as? ProofStmt.When

@@ -46,6 +46,27 @@ fun keep(flag: Bool): Bool
 
 证据可以来自调用者自己的前提、条件分支、遍历或显式传入的证明。例如 `if (flag) keep(flag) else false` 中，真分支已经提供了 `flag == true`，调用无需再次判定。
 
+### 分组全函数的静态前提
+
+普通[分组全函数](05-declarations.md#参数分组)的 `#requires static` 可以引用各组的形参。检查器在最后一组调用处按全部实参建立证据。前几组返回的函数保留这项要求。
+
+```lym
+fun select<A>(a: A)(b: A): A #total
+    #requires static (same: a == b)
+    #ensures { result == b } by proof { @exact(same) }
+= a
+
+fun checked(x: Nat, y: Nat): Nat #total
+    #requires static (given: x == y) {
+    val partial = select(x)
+    return partial(y) using (same = given)
+}
+```
+
+`select(x)` 只保存 `x`。`partial(y)` 需要 `x == y`，这里由 `given` 提供。若写 `select(x)(x)`，检查器可用自反性补齐证据。函数体和后置条件的证明均可使用 `same`。前提证据在执行时擦除，不占用值实参的位置。
+
+`using` 只能跟在最后一组之后。若缺少证据，直接调用和通过局部 `val` 调用都会报错。将 `select(x)` 标成无前提的 `Nat -> Nat` 也会被拒绝。通过已发布接口导入函数或用 `as` 改名时，最后一组仍需满足同一前提。
+
 ### 传入和取得证据
 
 ```lym

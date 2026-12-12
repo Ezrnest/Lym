@@ -7,8 +7,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import lymc.erasure.lowerEffectToMir
+import lymc.erasure.lowerToMir
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
+import lymc.translation.validation.CheckedMir
 import org.junit.jupiter.api.io.TempDir
 
 class GroupedApplicationJvmTest {
@@ -47,5 +49,26 @@ class GroupedApplicationJvmTest {
         withJvmFixture(jar) { runtime ->
             assertEquals("[[1, 2, 3, 4], [1, 2, 5, 6], [7, 8, 9, 10]]", runtime.display())
         }
+    }
+
+    @Test fun staticEvidenceIsErasedWhenCallingAPartialApplicationTwice() {
+        val source = root.resolve("groups").createDirectories().resolve("Select.lym")
+        source.writeText("""
+            package groups
+            public fun select<A>(a: A)(b: A, c: A): A #total
+                #requires static (same: a == b)
+                #ensures { result == c } by proof { @exact(refl) } = c
+
+            public fun entry(x: Nat, y: Nat): Pair<Nat, Nat> #total {
+                val partial = select(x)
+                return (partial(x, y), partial(x, x))
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = compilation.program("groups.entry").prepare()
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = root.resolve("select.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("(17, 42)", it.display(42, 17)) }
     }
 }

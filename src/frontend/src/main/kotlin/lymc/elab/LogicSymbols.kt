@@ -30,6 +30,7 @@ data class LogicNameBinding(
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
     val parameterGroupSizes: List<Int> = emptyList(),
+    val finalRequirementNames: List<String?> = emptyList(),
 )
 
 data class LogicSymbol(
@@ -43,6 +44,7 @@ data class LogicSymbol(
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
     val parameterGroupSizes: List<Int> = emptyList(),
+    val finalRequirementNames: List<String?> = emptyList(),
 ) {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -87,7 +89,7 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     for (symbol in symbols) {
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
-            parameterGroupSizes = symbol.parameterGroupSizes)
+            parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames)
         for (spelling in symbol.sourceSpellings) {
             bindings.getOrPut(spelling, ::mutableListOf).add(binding)
             if (packageName != null) {
@@ -216,7 +218,8 @@ fun logicSymbols(
         }
         add(LogicSymbol(spelling, name, visibility, implicits,
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
-            parameters, parameterGroupSizes = (decl as? FunDecl)?.parameterGroupSizes.orEmpty()))
+            parameters, parameterGroupSizes = (decl as? FunDecl)?.parameterGroupSizes.orEmpty(),
+            finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty()))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
@@ -247,7 +250,7 @@ fun logicSymbols(
                     implicitParameters = function.typeParams.size,
                     member = ReceiverMember(method.declaration.params.size, ReceiverMemberKind.NOMINAL_METHOD, method.nominalKind()),
                     parameterNames = function.typeParams.map { it.name } + function.params.map { it.name },
-                    parameterGroupSizes = function.parameterGroupSizes))
+                    parameterGroupSizes = function.parameterGroupSizes, finalRequirementNames = function.finalRequirementNames))
             }
         }
         if (decl is InductiveClassDecl) {

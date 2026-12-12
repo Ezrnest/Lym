@@ -27,7 +27,7 @@ internal class PureLoopElaboration(
     private val terms: LogicTerms,
     private val generics: Int,
 ) {
-    private class Local(val name: String, val type: LymTerm, val depth: Int, val parameterGroups: List<Int>) {
+    private class Local(val name: String, val type: LymTerm, val depth: Int, val parameterGroups: ApplicationGroups?) {
         fun typeAt(scope: LogicScope): LymTerm = type.weaken(scope.bindings.size - depth)
     }
 

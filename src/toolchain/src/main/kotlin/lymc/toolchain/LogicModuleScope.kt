@@ -30,11 +30,12 @@ internal data class Export(
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
     val parameterGroupSizes: List<Int> = emptyList(),
+    val finalRequirementNames: List<String?> = emptyList(),
 ) {
     val includeByPrefix: Boolean get() = member == null || member.kind == ReceiverMemberKind.NOMINAL_METHOD
 
     fun binding() = LogicNameBinding(name, member, operatorName = operatorName, parameterNames = parameterNames,
-        recordProjectionOf = recordProjectionOf, parameterGroupSizes = parameterGroupSizes)
+        recordProjectionOf = recordProjectionOf, parameterGroupSizes = parameterGroupSizes, finalRequirementNames = finalRequirementNames)
 
     fun reexportedAs(spelling: String): Export = copy(
         explicitOnly = member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
@@ -47,7 +48,7 @@ internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, L
         if (symbol.visibility != Visibility.PUBLIC) continue
         val binding = Export(symbol.name, name, member = symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
-            parameterGroupSizes = symbol.parameterGroupSizes)
+            parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames)
         for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
     }
     return exports

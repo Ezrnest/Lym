@@ -217,8 +217,7 @@ class SourceElaborator(
         }
     }
     private val names = lexicalNames.mapValues { it.value.first() }
-    private val parameterGroups = lexicalNames.values.asSequence().flatten().flatten()
-        .filter { it.parameterGroupSizes.isNotEmpty() }.associate { it.name to it.parameterGroupSizes }
+    private val parameterGroups = applicationGroups(lexicalNames, generics)
     private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
         candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
     }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
@@ -799,7 +798,7 @@ internal data class LogicScope(
     private val proofInductionOrigins: PersistentMap<Int, ProofInductionOrigin> = persistentHashMapOf(),
     private val aliases: PersistentMap<String, ScopedValue> = persistentMapOf(),
     private val programLocals: PersistentMap<Int, ProgramLocalDefinition> = persistentHashMapOf(),
-    val groupedParameters: PersistentMap<Int, List<Int>> = persistentHashMapOf(),
+    val groupedParameters: PersistentMap<Int, ApplicationGroups> = persistentHashMapOf(),
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
@@ -827,7 +826,7 @@ internal data class LogicScope(
         val match: Int?,
         val contextDepth: Int? = null,
         val isGhost: Boolean = false,
-        val parameterGroups: List<Int> = emptyList(),
+        val parameterGroups: ApplicationGroups? = null,
     )
     internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
@@ -861,12 +860,12 @@ internal data class LogicScope(
 
     fun extend(
         name: String?, type: LymTerm, isContext: Boolean = false, contextBinderDepth: Int = contextDepth, isGhost: Boolean = false,
-        parameterGroups: List<Int> = emptyList(),
+        parameterGroups: ApplicationGroups? = null,
     ): LogicScope {
         val extended = context.extend(name, type)
         return copy(
             lexical = lexical.append(checkNotNull(extended.lookup(0))), context = extended,
-            groupedParameters = if (parameterGroups.isEmpty()) groupedParameters else groupedParameters.put(bindings.size, parameterGroups),
+            groupedParameters = if (parameterGroups == null) groupedParameters else groupedParameters.put(bindings.size, parameterGroups),
             contextBindings = if (isContext) contextBindings.put(bindings.size, contextBinderDepth) else contextBindings,
             ghostBindings = if (isGhost) ghostBindings.add(bindings.size) else ghostBindings,
             unavailableProofNames = namesAfterBinding(name),
@@ -923,8 +922,8 @@ internal data class LogicScope(
             heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
 
     /** An alias may present a grouped type without introducing a new runtime slot. */
-    fun withLocalGroups(name: String, slot: Int, groups: List<Int>): LogicScope {
-        if (groups.isEmpty()) return this
+    fun withLocalGroups(name: String, slot: Int, groups: ApplicationGroups?): LogicScope {
+        if (groups == null) return this
         val alias = visibleAlias(name)
         return if (alias == null) copy(groupedParameters = groupedParameters.put(slot, groups))
         else copy(aliases = aliases.put(name, alias.copy(parameterGroups = groups)))
@@ -933,18 +932,18 @@ internal data class LogicScope(
     private fun visibleAlias(name: String): ScopedValue? =
         aliases[name]?.takeIf { lastNamedPosition(name) < it.shadowsBefore }
 
-    fun aliasGroups(name: String): List<Int> = visibleAlias(name)?.parameterGroups.orEmpty()
+    fun aliasGroups(name: String): ApplicationGroups? = visibleAlias(name)?.parameterGroups
 
-    fun aliasGroups(expression: Expr): List<Int> {
-        if (aliases.isEmpty()) return emptyList()
+    fun aliasGroups(expression: Expr): ApplicationGroups? {
+        if (aliases.isEmpty()) return null
         var head = expression
         var applications = 0
         while (head is Expr.Call) {
             head = head.callee
             applications++
         }
-        val groups = aliasGroups((head as? Expr.Name)?.value ?: return emptyList())
-        return if (applications == 0 || groups.isEmpty()) groups else groups.drop(applications)
+        val groups = aliasGroups((head as? Expr.Name)?.value ?: return null)
+        return if (applications == 0) groups else groups?.drop(applications)
     }
 
     fun withHeapValue(name: String, value: LymTerm, types: Map<SirProofHeapInput, LymTerm>): LogicScope =
@@ -966,7 +965,7 @@ internal data class LogicScope(
 
     fun bindProgramLocal(
         name: String, type: LymTerm, initializer: LymTerm, isContext: Boolean = false, isGhost: Boolean = false,
-        parameterGroups: List<Int> = emptyList(),
+        parameterGroups: ApplicationGroups? = null,
     ): LogicScope =
         extend(name, type, isContext, isGhost = isGhost, parameterGroups = parameterGroups).copy(
             programLocals = programLocals.put(bindings.size, ProgramLocalDefinition(type, initializer)),

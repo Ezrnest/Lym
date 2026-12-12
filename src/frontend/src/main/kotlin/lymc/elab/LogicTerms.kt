@@ -67,7 +67,9 @@ private fun weakenStaticOperand(input: SirValue, added: Int): SirValue {
     }
 }
 internal data class PureProgramBody(val value: PureValue, val postconditionProof: LymTerm? = null)
-internal data class TotalDefinition(val name: LName, val requirements: List<CallRequirement>)
+internal data class TotalDefinition(
+    val name: LName, val requirements: List<CallRequirement>, val finalRequirementNames: List<String?> = emptyList(),
+)
 internal class BoundCallRequirements(val scope: LogicScope, val clauses: List<ScopedCallRequirement>) {
     val signatures: List<CallRequirement> get() = clauses.map { it.declaration }
 }
@@ -158,12 +160,12 @@ private class ProgramOperand(
     fun logicalTerm(domain: LymTerm?): LymTerm = logical?.invoke(domain) ?: build(domain).term
 }
 
-internal val TypeAst?.totalParameterGroups: List<Int>
-    get() = (this as? TypeAst.Pi)?.parameterGroupSizes.orEmpty()
+internal val TypeAst?.totalParameterGroups: ApplicationGroups?
+    get() = (this as? TypeAst.Pi)?.parameterGroupSizes?.takeIf { it.isNotEmpty() }?.let { ApplicationGroups(it) }
 
 internal data class BlockBinding<T>(
     val name: String?, val type: LymTerm, val initializer: T, val loop: SirLoopLayout? = null,
-    val parameterGroups: List<Int> = emptyList(),
+    val parameterGroups: ApplicationGroups? = null,
 )
 
 /** A final check yields its evidence unless the surrounding block discards its result. */
@@ -180,7 +182,7 @@ internal class BlockFrame<T>(
     val bindings = mutableListOf<BlockBinding<T>>()
 
     fun append(
-        name: String?, type: LymTerm, initializer: T, loop: SirLoopLayout? = null, parameterGroups: List<Int> = emptyList(),
+        name: String?, type: LymTerm, initializer: T, loop: SirLoopLayout? = null, parameterGroups: ApplicationGroups? = null,
     ) {
         val binding = BlockBinding(name, type, initializer, loop, parameterGroups)
         bindings.add(binding)
@@ -308,7 +310,7 @@ internal class LogicTerms(
     private val nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
     private val linkedEntry: (LName) -> LName? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
-    private val parameterGroups: Map<LName, List<Int>>,
+    private val parameterGroups: Map<LName, ApplicationGroups>,
     tacticLimits: TacticLimits,
 ) {
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
@@ -350,22 +352,32 @@ internal class LogicTerms(
         lexicalNames.values.asSequence().flatten().flatten()
             .mapNotNull { binding -> binding.parameterNames?.let { binding.name to it } }.toMap()
     }
-    private fun checkGroup(name: String, groups: List<Int>, supplied: Int, span: SourceSpan, index: Int = 0) {
-        val width = groups[index]
+    private fun checkGroup(name: String, groups: ApplicationGroups, supplied: Int, span: SourceSpan, index: Int = 0) {
+        val width = groups.sizes[index]
         if (supplied != width) {
             throw LogicDiagnostic(span, "parameter group ${index + 1} of '$name' needs $width arguments, got $supplied")
         }
     }
 
-    private fun checkReturnedGroup(
-        term: LymTerm, scope: LogicScope, supplied: Int, span: SourceSpan, alias: List<Int> = emptyList(),
-    ) {
-        if (alias.isNotEmpty()) return checkGroup("local function", alias, supplied, span)
-        nextParameterGroup(term, scope) { name, groups, index -> checkGroup(name, groups, supplied, span, index) }
+    private fun returnedRequirements(
+        term: LymTerm, scope: LogicScope, supplied: Int, span: SourceSpan, alias: ApplicationGroups? = null,
+        using: List<RequireArgument> = emptyList(), currentScope: (() -> LogicScope)? = null,
+    ): List<LogicArgument> {
+        var proofs = emptyList<LogicArgument>()
+        fun check(name: String, groups: ApplicationGroups, index: Int) {
+            checkGroup(name, groups, supplied, span, index)
+            if (index == groups.sizes.lastIndex && groups.finalRequirements.isNotEmpty()) {
+                proofs = requirementArguments(name, groups.finalRequirements, using, scope, span,
+                    scopeOf = currentScope ?: { scope })
+            }
+        }
+        if (alias != null) check("local function", alias, 0) else nextParameterGroup(term, scope, found = ::check)
+        if (proofs.isEmpty()) rejectUsing(using)
+        return proofs
     }
 
-    fun remainingGroups(term: LymTerm, scope: LogicScope, depth: Int): List<Int> {
-        var remaining = emptyList<Int>()
+    fun remainingGroups(term: LymTerm, scope: LogicScope, depth: Int): ApplicationGroups? {
+        var remaining: ApplicationGroups? = null
         nextParameterGroup(term, scope, depth) { _, groups, index -> remaining = groups.drop(index) }
         return remaining
     }
@@ -373,12 +385,12 @@ internal class LogicTerms(
     // The core represents a group as successive Pi binders. Recover the next source
     // boundary from the checked head, including aliases of a partial application.
     private fun nextParameterGroup(
-        term: LymTerm, scope: LogicScope, at: Int = scope.bindings.size, found: (String, List<Int>, Int) -> Unit,
+        term: LymTerm, scope: LogicScope, at: Int = scope.bindings.size, found: (String, ApplicationGroups, Int) -> Unit,
     ) {
         if (parameterGroups.isEmpty() && scope.groupedParameters.isEmpty()) return
-        fun next(name: String, groups: List<Int>, applied: Int) {
+        fun next(name: String, groups: ApplicationGroups, applied: Int) {
             var skip = applied
-            for ((index, width) in groups.withIndex()) {
+            for ((index, width) in groups.sizes.withIndex()) {
                 if (skip == 0 && width > 0) return found(name, groups, index)
                 skip -= width
             }
@@ -436,8 +448,8 @@ internal class LogicTerms(
             }
             is LymTerm.Const -> {
                 val groups = parameterGroups[head.name] ?: return
-                applied -= implicitParameters[head.name] ?: 0
-                return next(head.name.toString(), groups, applied)
+                applied -= groups.implicitCount
+                return next(head.name.sourceDeclarationSpelling(), groups, applied)
             }
             else -> return
         }
@@ -1541,12 +1553,13 @@ internal class LogicTerms(
             val fields = name.split('.').drop(1)
             if (fields.isEmpty() || !valueCall) rejectNamedArguments(labels, where)
             if (fields.isEmpty()) {
-                rejectUsing(using)
+                if (!valueCall) rejectUsing(using)
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(where, "local '$first' has no universe parameters")
                 return withinCall {
                     val callable = if (valueCall && operands.isNotEmpty()) logicalCallable(scope, local, where) else local
-                    if (valueCall) checkReturnedGroup(callable, scope, operands.size, where, scope.aliasGroups(first))
-                    applyChecked(kernel, scope.context, callable, generics + operands)
+                    val proofs = if (valueCall) returnedRequirements(callable, scope, operands.size, where,
+                        scope.aliasGroups(first), using) else emptyList()
+                    applyChecked(kernel, scope.context, callable, generics + operands + proofs)
                 }
             }
             val target = fields.dropLast(1).fold(local) { term, field ->
@@ -1995,8 +2008,9 @@ internal class LogicTerms(
                 if (ast.universeArgs != null) throw LogicDiagnostic(ast.span, "universe arguments require a named declaration")
                 withinCall {
                     val function = typeTerm(ast.callee, scope)
-                    if (ast.isValueApplication) checkReturnedGroup(function, scope, args.size, ast.span)
-                    applyChecked(kernel, scope.context, function, args)
+                    val proofs = if (ast.isValueApplication) returnedRequirements(function, scope, args.size, ast.span)
+                        else emptyList()
+                    applyChecked(kernel, scope.context, function, args + proofs)
                 }
             }
         }
@@ -2333,14 +2347,13 @@ internal class LogicTerms(
         if (target != null) return application(target, applied?.universeArgs, generics, args, scope, span, expected,
             valueCall, using, labels)
         rejectNamedArguments(labels, span)
-        rejectUsing(using)
         if (applied != null) throw LogicDiagnostic(span, "type arguments require a named logical function")
         return withinCall {
             val function = expr(head, scope)
-            checkReturnedGroup(function, scope, args.size, span, scope.aliasGroups(head))
-            val term = applyChecked(kernel, scope.context, logicalCallable(scope, function, span), args)
+            val proofs = returnedRequirements(function, scope, args.size, span, scope.aliasGroups(head), using)
+            val term = applyChecked(kernel, scope.context, logicalCallable(scope, function, span), args + proofs)
             conditionApplications?.let { applications ->
-                applications[function]?.let { arguments -> applications[term] = arguments + args }
+                applications[function]?.let { arguments -> applications[term] = arguments + args + proofs }
             }
             term
         }
@@ -2423,7 +2436,6 @@ internal class LogicTerms(
                             explicitCall = true, using = ast.using, labels = ast.argumentNames, callEvaluation = callEvaluation)
                     } else {
                         rejectNamedArguments(ast.argumentNames, ast.span)
-                        rejectUsing(ast.using)
                         withinCall { programApply(ast, scope, genericCount, callEvaluation) }
                     }
                 }
@@ -2841,7 +2853,7 @@ internal class LogicTerms(
         ).first
 
     private fun bindLogicalBlockLocal(local: LogicScope, binding: BlockBinding<LymTerm>): LogicScope {
-        if (binding.name != null && binding.parameterGroups.isNotEmpty()) {
+        if (binding.name != null && binding.parameterGroups != null) {
             return local.bindProgramLocal(binding.name, binding.type, binding.initializer, parameterGroups = binding.parameterGroups)
         }
         val extended = local.extend(binding.name, binding.type)
@@ -2982,7 +2994,7 @@ internal class LogicTerms(
             val function = programValue(ast.callee, scope, null, genericCount)
             val callable = programCallable(scope, function, ast.callee.span, genericCount)
             return applyProgram(callable, ast.args.map { programOperand(it, scope, genericCount) }, scope,
-                alias = scope.aliasGroups(ast.callee))
+                alias = scope.aliasGroups(ast.callee), using = ast.using)
         }
         return applyEvaluatedFunction(ast, orderedArgument(evaluation, ast.callee, null), genericCount, evaluation)
     }
@@ -2991,7 +3003,6 @@ internal class LogicTerms(
         ast: Expr.Call, function: PureValue, genericCount: Int, evaluation: ProgramCallEvaluation,
     ): PureValue {
         rejectNamedArguments(ast.argumentNames, ast.span)
-        rejectUsing(ast.using)
         if (ast.gives != null) throw LogicDiagnostic(ast.span, "this call does not support a gives assertion")
         if (ast.args.isEmpty()) throw LogicDiagnostic(ast.span, "application of a function value needs an argument")
         val callable = programCallable(evaluation.scope(), function, ast.callee.span, genericCount, evaluation)
@@ -3001,7 +3012,7 @@ internal class LogicTerms(
                 orderedArgument(evaluation, argument, type)
             }
         }
-        return applyProgram(callable, operands, functionScope, evaluation.scope, functionScope.aliasGroups(ast.callee))
+        return applyProgram(callable, operands, functionScope, evaluation.scope, functionScope.aliasGroups(ast.callee), ast.using)
     }
 
     private fun programCallable(
@@ -3017,19 +3028,26 @@ internal class LogicTerms(
         operands: List<ProgramOperand>,
         scope: LogicScope,
         currentScope: (() -> LogicScope)? = null,
-        alias: List<Int> = emptyList(),
+        alias: ApplicationGroups? = null,
+        using: List<RequireArgument> = emptyList(),
     ): PureValue {
         if (operands.isEmpty()) return function
-        checkReturnedGroup(function.term, scope, operands.size, operands.first().span, alias)
+        val proofs = returnedRequirements(function.term, scope, operands.size, operands.first().span, alias, using, currentScope)
         if (function.sir is SirValue.Proof) {
-            val arguments = operands.map { LogicArgument(it.span, it::logicalTerm) }
+            val arguments = operands.map { LogicArgument(it.span, it::logicalTerm) } + proofs
             val term = applyChecked(kernel, scope.context, function.term, arguments)
             if (!isProofType(scope, kernel.infer(scope.context, term))) {
                 throw LogicDiagnostic(operands.last().span, "a proof application must produce evidence")
             }
             return PureValue(SirValue.Proof(term), term)
         }
-        return applyProgram(function.term, operands, scope, currentScope) { arguments -> SirValue.Apply(function.sir, arguments) }
+        val inputs = if (proofs.isEmpty()) operands else operands + proofs.map { proof ->
+            ProgramOperand(proof.span) { goal ->
+                val term = checkNotNull(proof.build)(goal)
+                PureValue(SirValue.Proof(term), term)
+            }
+        }
+        return applyProgram(function.term, inputs, scope, currentScope) { arguments -> SirValue.Apply(function.sir, arguments) }
     }
 
     private fun applyProgram(
@@ -3690,6 +3708,10 @@ internal class LogicTerms(
             body = body.extend(parameter.name, input, isGhost = index == ghostParameter,
                 parameterGroups = parameter.type.totalParameterGroups)
             target = pi?.codomain
+        }
+        if (ast.isParameterGroup && (ast.body as? Expr.Lambda)?.isParameterGroup != true) {
+            val names = totalDefinition?.finalRequirementNames.orEmpty()
+            if (names.isNotEmpty()) return body.openFinalRequirements(target, names, ast.span)
         }
         return body to target
     }
