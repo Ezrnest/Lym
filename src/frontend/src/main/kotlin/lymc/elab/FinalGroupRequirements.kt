@@ -16,6 +16,7 @@ internal data class ApplicationGroups(
     val finalRequirements: List<CallRequirement> = emptyList(),
     val implicitCount: Int = 0,
     val resultSizes: List<Int> = emptyList(),
+    val effectWorker: Boolean = false,
 ) {
     fun drop(count: Int): ApplicationGroups? = when {
         count < sizes.size -> copy(sizes = sizes.drop(count), implicitCount = 0)
@@ -32,14 +33,14 @@ internal fun applicationGroups(
         val requirements = binding.finalRequirementNames.map { CallRequirement(it, isStatic = true) }
         val implicit = generics[binding.name] ?: 0
         val sizes = binding.parameterGroupSizes.ifEmpty { listOf(checkNotNull(binding.parameterNames).size - implicit) }
-        val groups = ApplicationGroups(sizes, requirements, implicit, binding.resultParameterGroups)
+        val groups = ApplicationGroups(sizes, requirements, implicit, binding.resultParameterGroups, binding.effectGroupWorker)
         put(binding.name, groups)
         if (requirements.isNotEmpty()) put(purePostconditionName(binding.name), groups.copy(resultSizes = emptyList()))
     }
 }
 
 internal val FunDecl.finalRequirementNames: List<String?>
-    get() = if (parameterGroupSizes.isEmpty()) emptyList()
+    get() = if (!isTotal || parameterGroupSizes.isEmpty()) emptyList()
         else contracts.filterIsInstance<Requires>().map { it.proofName }
 
 /** Insert the ordinary proof telescope after the last group, inside the returned function type. */

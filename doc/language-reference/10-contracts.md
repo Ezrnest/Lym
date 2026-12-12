@@ -103,7 +103,39 @@ fun pure(x: Bool): Bool #total = pick(x)(x)(x, x)
 
 `proved` 在最后一组用 `using` 提供两条前提的证据。`pure` 中的三条前提都由自反性建立。两处调用均无需运行判定。
 
-直接写 `pick(x)(y)(y, x)`、通过局部 `val` 逐组调用，或从已发布接口导入 `pick` 并改名，都保留相同的分组与检查顺序。带动态前提的分组声明要求各组使用普通值参数，调用时暂不支持观察入口堆字段。其他限制见[参数分组](05-declarations.md#参数分组)。
+直接写 `pick(x)(y)(y, x)`、通过局部 `val` 逐组调用，或从已发布接口导入 `pick` 并改名，都保留相同的分组与检查顺序。带动态前提的分组全函数要求各组使用普通值参数，调用时暂不支持观察入口堆字段。其他限制见[参数分组](05-declarations.md#参数分组)。
+
+### 分组程序函数的契约
+
+`.lym` 中的普通顶层程序函数可在最后一组之后写 `#requires static`、`#requires` 和正常返回的 `#ensures`。前几组只求值并保存已经传入的实参。每次传齐最后一组时，才按全部实参检查前提、执行函数体。正常返回时，调用方可以使用本次的后置条件。
+
+```lym
+fun choose(a: Nat)(b: Nat)(c: Nat, d: Nat): Nat
+    #requires static (same: b == d)
+    #requires (agree: a == c)
+= b
+
+fun saved(x: Nat, y: Nat): Nat {
+    val partial = choose(x)
+    val alias = partial
+    val select = alias(y)
+    return select(y, y)
+}
+
+fun approved(x: Nat, y: Nat): Nat
+    #requires static (p: x == y)
+= choose(x)(y)(y, y) using (agree = p)
+```
+
+`saved` 中，`select(y, y)` 用自反性证明 `b == d`，再判定 `x == y`。判定失败时抛出 `RuntimeException`。改成 `select(y, x)` 会缺少 `b == d` 的静态证据，编译时就会报错。`approved` 在最后一组后用 `using` 传证，无需运行判定。
+
+即使只写正常后置条件，检查的也是末组的函数体。例如 `fun first(a: Nat)(b: Nat): Nat #ensures { result == a } = a` 允许调用者由 `first(7)(2)` 得到结果为 `7` 的保证。把函数体改为 `= b` 就无法证明该保证。函数体可抛出的异常由[末组的异常上界](08-effects-purity-termination.md#83-错误类型与调用)决定。
+
+**当前检查器的限制。**
+
+- 函数名须能唯一解析。各组都使用普通值形参，暂不支持接收者、方法或互递归组。跨库导入和导入改名保留分组及契约。
+- 每组传齐位置实参。只有最后一组可附 `using`，暂不支持 `gives` 和 `#ensures throws`。
+- 未传齐所有组时，可以连续调用，也可用不写类型标注的局部 `val` 保存、复制和重复调用。不能把这类函数或未完成的调用作为回调传递、返回或存入字段。
 
 ### 传入和取得证据
 
@@ -293,7 +325,7 @@ fun certified(failure: Failure): Bool #nothrow by proof { @exact(refl) }
 
 ### 异常后置条件
 
-普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。
+单组普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。
 
 异常上界须覆盖所有公开异常。省略 `#throws` 时使用默认的 `RuntimeException`。命题中的 `error` 具有该上界类型。每个异常出口都须证明该命题。`#nothrow` 不能与 `#ensures throws` 并用。当前检查器要求自动建立异常后置条件，不接受条款后的显式 [`by proof`](#102-ensures)。处理器在接收本次调用的异常时可以使用证据，所捕获的仍是原异常对象。
 

@@ -85,12 +85,13 @@ fun scores(): Pair<Nat, Nat> #total {
 
 前组形参在后组的形参类型、结果类型和函数体中可见。各组形参名须互异。声明末尾的结果类型和契约属于最后一次应用，`result` 指该次应用的结果。 [分组调用](07-expressions-statements.md#分组调用) · [函数类型](06-types-and-propositions.md#64-函数类型)
 
-普通分组全函数可声明多条前提和一条正常后置条件。前提在最后一组调用处检查，可引用各组的形参。
+前提可以引用各组的形参。普通分组全函数可声明多条前提和一条正常后置条件。普通程序函数也可把前提和正常后置条件写在末组之后。
 
 | 声明位置 | 支持的前提 |
 | --- | --- |
 | `.lymx` 中的分组全函数 | [`#requires static`](10-contracts.md#分组全函数的静态前提) |
 | `.lym` 中的分组 `#total` 函数 | 可混用 `#requires static` 和[允许运行判定的 `#requires`](10-contracts.md#分组全函数的运行判定) |
+| `.lym` 中的普通顶层程序函数 | 可混用 `#requires static` 和 `#requires`。支持[连续调用或用局部 `val` 保存前几组](10-contracts.md#分组程序函数的契约) |
 
 下列 `keep` 没有前提，保证对后两项实参的每种取值都成立。证明中可以直接使用这三项实参。
 
@@ -99,13 +100,16 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
     #ensures { result == a } by proof { @exact(refl) } = a
 ```
 
-分组程序函数的异常上界也属于最后一次应用。例如 `fun first(x: Nat)(y: Nat): Nat #throws Missing = x` 中，`first(x)` 无异常地返回一个 `fun(Nat): Nat #throws Missing` 回调。`first(x)(y)` 的第二次调用才受 `#throws Missing` 约束。各组实参求值产生的异常另计。 [程序回调类型](06-types-and-propositions.md#程序回调类型)
+分组程序函数的异常上界也属于最后一次应用。各组实参求值产生的异常另计。能否把前几组的结果作为回调使用，取决于声明中是否有前提或后置条件。
 
-**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。分组程序函数即使声明了较宽的异常上界，末组函数体仍须通过无异常检查。对于三组及以上的程序函数，检查器需要沿实际函数体核验每次返回的闭包。仅持有发布接口或调用方还须证明自身 `#nothrow` 时，目前仅支持一层已返回的回调。
+- 有 `#requires`、`#requires static` 或 `#ensures` 时，前几组的结果仅供继续调用或保存在推断类型的局部 `val` 中。末组按普通程序调用检查前提、函数体的异常上界和正常返回保证。
+- 没有这些子句时，前几组可返回[程序回调](06-types-and-propositions.md#程序回调类型)。例如 `fun first(x: Nat)(y: Nat): Nat #throws Missing = x` 的 `first(x)` 返回 `fun(Nat): Nat #throws Missing`，仍须通过[回调的无异常检查](08-effects-purity-termination.md#回调签名与异常上界)。
+
+**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。
 
 带普通 `#requires` 的分组全函数要求各组都使用普通值形参，首组也不能有 `ghost` 或 `context` 形参。调用时暂不支持需要观察入口堆字段的前提。
 
-分组程序函数和分组 `ghost fun` 暂不接受前提和后置条件。分组程序函数不能单独声明 `#pure` 或 `#terminating`。所有分组声明均不接受下降量、读写范围、非逃逸子句或显式无异常证明。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
+分组 `ghost fun` 不接受前提和后置条件。分组程序函数不能单独声明 `#pure` 或 `#terminating`。所有分组声明均不接受异常后置条件、下降量、读写范围、非逃逸子句或显式无异常证明。 [支持范围](capabilities.md#函数状态与契约)
 
 ### 重载与函数值
 

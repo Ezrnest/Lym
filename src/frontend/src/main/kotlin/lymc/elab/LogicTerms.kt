@@ -358,11 +358,29 @@ internal class LogicTerms(
         lexicalNames.values.asSequence().flatten().flatten()
             .mapNotNull { binding -> binding.parameterNames?.let { binding.name to it } }.toMap()
     }
-    private fun checkGroup(name: String, groups: ApplicationGroups, supplied: Int, span: SourceSpan, index: Int = 0) {
+    fun checkGroup(name: String, groups: ApplicationGroups, supplied: Int, span: SourceSpan, index: Int = 0) {
         val width = groups.sizes[index]
         if (supplied != width) {
             throw LogicDiagnostic(span, "parameter group ${index + 1} of '$name' needs $width arguments, got $supplied")
         }
+    }
+
+    fun effectWorkerGroups(target: EffectCallSignature): ApplicationGroups? =
+        parameterGroups[target.name]?.takeIf { it.effectWorker }
+
+    fun hasParameterGroups(target: LName): Boolean = (parameterGroups[target]?.sizes?.size ?: 0) > 1
+
+    fun groupedEffectTarget(
+        reference: Expr, scope: LogicScope, peers: Set<LName>, lookup: (LName) -> EffectCallSignature?,
+    ): EffectCallSignature? {
+        if (parameterGroups.isEmpty()) return null
+        val source = (reference as? Expr.TypeApply)?.callee ?: reference
+        val (spelling, target) = directCallee(source, scope) ?: return null
+        if (!hasParameterGroups(target) || target in peers || target in virtualMembers) return null
+        val signature = lookup(target) ?: return null
+        if (effectWorkerGroups(signature) == null) return null
+        onLookup(spelling, reference.span, listOf(target))
+        return signature
     }
 
     private fun returnedRequirements(
@@ -1657,7 +1675,7 @@ internal class LogicTerms(
                 ?: throw LogicDiagnostic(where, "'$global' has no checked success postcondition")
             checkNotNull(kernel.environment.lookup(certificate))
         } else source
-        val guarded = (parameterGroups[global]?.sizes?.size ?: 0) > 1 && callable?.requirements?.any { it.runtime != null } == true
+        val guarded = hasParameterGroups(global) && callable?.requirements?.any { it.runtime != null } == true
         if (guarded && valueCall) checkGroup(name, parameterGroups.getValue(global), operands.size, where)
         val signature = callable?.takeIf {
             !guarded && (postcondition || it.requirements.isNotEmpty() || (valueCall && it.contextParameters.isNotEmpty()))

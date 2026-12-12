@@ -33,6 +33,7 @@ data class LogicNameBinding(
     val finalRequirementNames: List<String?> = emptyList(),
     val aliasParameterGroups: List<Int> = emptyList(),
     val resultParameterGroups: List<Int> = emptyList(),
+    val effectGroupWorker: Boolean = false,
 )
 
 data class LogicSymbol(
@@ -49,6 +50,7 @@ data class LogicSymbol(
     val finalRequirementNames: List<String?> = emptyList(),
     val aliasParameterGroups: List<Int> = emptyList(),
     val resultParameterGroups: List<Int> = emptyList(),
+    val effectGroupWorker: Boolean = false,
 ) {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -94,7 +96,8 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
             parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
-            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups)
+            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups,
+            effectGroupWorker = symbol.effectGroupWorker)
         for (spelling in symbol.sourceSpellings) {
             bindings.getOrPut(spelling, ::mutableListOf).add(binding)
             if (packageName != null) {
@@ -227,7 +230,10 @@ fun logicSymbols(
         val parameters = when (decl) {
             is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
             is AxiomDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
-            is FunDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
+            is FunDecl -> {
+                val worker = if (decl.usesEffectGroupWorker) decl.effectGroupWorker() else decl
+                worker.typeParams.map { it.name } + worker.params.map { it.name }
+            }
             is TypeAliasDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
             is QuotientDecl -> decl.params.map { it.name }
             is FormalInterfaceDecl -> decl.typeParams.map { it.name }
@@ -241,7 +247,8 @@ fun logicSymbols(
             finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty(),
             aliasParameterGroups = if (decl is TypeAliasDecl) scope.totalGroups(program, decl.body, parameters.orEmpty().toSet())
                 else emptyList(),
-            resultParameterGroups = (decl as? FunDecl)?.resultGroups(scope, program).orEmpty()))
+            resultParameterGroups = (decl as? FunDecl)?.resultGroups(scope, program).orEmpty(),
+            effectGroupWorker = decl is FunDecl && decl.usesEffectGroupWorker))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))

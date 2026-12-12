@@ -1354,6 +1354,7 @@ internal fun elaborateEffectBody(
         fun callCandidates(expression: Expr): List<CallCandidate> {
             val call = expression as? Expr.Call ?: return emptyList()
             val callee = (call.callee as? Expr.TypeApply)?.callee ?: call.callee
+            if (callee is Expr.Name && scope.effectGroup(callee.value) != null) return emptyList()
             val local = (callee as? Expr.Name)?.let { scope.runtimeLocal(it.value, it.span)?.let(scope::localPosition) }
             if (local != null && call.callee is Expr.Name) {
                 scope.boundMethodAt(local)?.let { return listOf(EffectInvocation.Bound(it, SirValue.Local(local), call.args)) }
@@ -1820,9 +1821,11 @@ internal fun elaborateEffectBody(
 
         fun writtenArgumentOperands(
             expressions: List<Expr>, parameterCount: Int, authoredSlots: List<Int>?,
+            prefix: List<PureValue> = emptyList(),
             evaluate: (Expr, Int, (Int) -> PureValue?) -> PureValue,
         ): List<PureValue?> {
             val evaluated = arrayOfNulls<Pair<PureValue, Int>>(parameterCount)
+            for ((slot, value) in prefix.withIndex()) evaluated[slot] = value to scope.bindings.size
             fun valueAt(slot: Int): PureValue? = evaluated[slot]?.let { (value, binders) ->
                 value.weakenOperand(scope.bindings.size - binders)
             }
@@ -2645,13 +2648,21 @@ internal fun elaborateEffectBody(
             return reply().value()
         }
 
-        fun writtenCall(call: Expr.Call, invocation: EffectInvocation, expected: LymTerm?): WrittenEffectCall {
+        fun writtenCall(
+            call: Expr.Call, invocation: EffectInvocation, expected: LymTerm?, prefix: List<PureValue>? = null,
+        ): WrittenEffectCall {
             val depth = scope.bindings.size
             val telescope = invocation.telescope
             val typeCount = telescope.typeParameters.size
             val applied = call.callee as? Expr.TypeApply
             val explicitTypes = applied?.args.orEmpty()
             val named = invocation as? EffectInvocation.Named
+            if (prefix == null && named != null && terms.effectWorkerGroups(named.target) != null) {
+                throw LogicDiagnostic(call.span, "a contracted function requires separate parameter groups")
+            }
+            if (invocation is EffectInvocation.Peer && declaration.contracts.isNotEmpty() && terms.hasParameterGroups(invocation.name)) {
+                throw LogicDiagnostic(call.span, "a recursive call cannot bypass a contracted parameter group")
+            }
             val explicitTypeCount = if (named?.target?.nominalOwner != null && invocation.arguments.size > call.args.size) 0 else typeCount
             val universeParameters = named?.target?.universeParameters.orEmpty()
             val explicitLevels = applied?.universeArgs?.map(terms::levelTerm)
@@ -2697,7 +2708,9 @@ internal fun elaborateEffectBody(
                 }
             }
             val signature = telescope.callSignature
-            val slots = if (hasLabels) {
+            val slots = if (prefix != null) {
+                invocation.arguments.indices.map { prefix.size + it }
+            } else if (hasLabels) {
                 val contexts = signature.contextParameters.mapTo(mutableSetOf()) { it - typeCount }
                 val labeled = named?.writtenSlots ?: terms.namedCallSlots(invocation.name, call, invocation.arguments,
                     parameterTypes.size, contexts, typeCount)
@@ -2741,7 +2754,8 @@ internal fun elaborateEffectBody(
             }
             data class InferredOperand(val slot: Int, val type: LymTerm, val depth: Int, val span: SourceSpan)
             val delayedChecks = mutableListOf<InferredOperand>()
-            val operands = writtenArgumentOperands(invocation.arguments, parameterTypes.size, slots) { expression, slot, prior ->
+            val count = if (prefix == null) parameterTypes.size else prefix.size + invocation.arguments.size
+            val operands = writtenArgumentOperands(invocation.arguments, count, slots, prefix.orEmpty()) { expression, slot, prior ->
                 val usedInSignature = invocation.usesLogicalArgument(slot)
                 val retained = if (usedInSignature) CheckedLocal::pureArgument else CheckedLocal::value
                 fun evaluate(domain: LymTerm?) = terms.programArgument(expression, scope, domain) {
@@ -2788,7 +2802,7 @@ internal fun elaborateEffectBody(
                 instantiateNamedCall(checkNotNull(named), inference, call.span)
             }
             val specialized = (selected as? EffectInvocation.Named)?.takeIf { selected !== invocation }?.signatureAt(scope)
-            var selectedParameters = parameterTypes.indices.map { slot ->
+            var selectedParameters = operands.indices.map { slot ->
                 val type = if (specialized == null) ordinaryDomain(slot, operands::get)
                     else specialized.parameterTypes[slot].specializeTelescope(slot, { operands[it]?.term })
                 type ?: throw LogicUnsolved(call.span, "parameter ${slot + 1} of '${invocation.name}' needs its preceding value arguments")
@@ -3092,6 +3106,9 @@ internal fun elaborateEffectBody(
                 if (target in peers) throw LogicDiagnostic(reference.span, "a recursive group member must be called directly within its group")
                 lookupCall(target)
             } ?: return null
+            if (terms.effectWorkerGroups(target) != null) {
+                throw LogicDiagnostic(reference.span, "a contracted parameter group cannot be bound as a callback")
+            }
             val applied = reference as? Expr.TypeApply
             val explicit = applied?.args.orEmpty()
             val explicitLevels = applied?.universeArgs?.map(terms::levelTerm)
@@ -3245,6 +3262,51 @@ internal fun elaborateEffectBody(
             return selected
         }
 
+        // A group fixes its own type arguments before any later group is considered.
+        // Only finishInvocation may check the preconditions and enter the worker.
+        fun writtenGroups(plan: EffectGroupPlan, expected: LymTerm?): WrittenEffectCall {
+            val depth = scope.bindings.size
+            val prefix = plan.prefix
+            val added = if (prefix == null) 0 else depth - prefix.depth
+            var operands = prefix?.arguments.orEmpty().map { it.weakenOperand(added) }
+            var named = if (prefix == null) EffectInvocation.Named(plan.target, emptyList()) else
+                EffectInvocation.Named(prefix.signature.weakenAmbient(added), emptyList(), registration = prefix.registration,
+                    checkedAt = depth, valueIndices = prefix.valueIndices.map { it.weaken(added) })
+            for ((index, call) in plan.calls.withIndex()) {
+                val final = plan.start + index == plan.groups.sizes.lastIndex
+                val hint = if (final) expected?.weaken(scope.bindings.size - depth) else null
+                val written = writtenCall(call, named.copy(arguments = call.args), hint, operands)
+                if (index == plan.calls.lastIndex) return written
+                operands = written.operands.map(::checkNotNull)
+                val selected = written.invocation as EffectInvocation.Named
+                val extra = scope.bindings.size - (selected.checkedAt ?: typePrefixDepth)
+                named = selected.copy(target = selected.signatureAt(scope), checkedAt = scope.bindings.size,
+                    valueIndices = selected.valueIndices.map { it.weaken(extra) })
+            }
+            error("a grouped application requires a call")
+        }
+
+        fun bindEffectGroup(statement: ValStmt): Boolean {
+            val source = statement.value
+            val copy = (source as? Expr.Name)?.let { scope.effectGroup(it.value) }
+            val plan = (source as? Expr.Call)?.let { terms.effectGroupPlan(it, scope, peers.keys, lookupCall) }
+            if (copy == null && (plan == null || plan.complete)) return false
+            if (statement.type != null) {
+                throw LogicDiagnostic(statement.span, "a contracted parameter group needs an inferred local val")
+            }
+            val prefix = copy ?: run {
+                val partial = checkNotNull(plan)
+                val written = terms.withinCall { writtenGroups(partial, null) }
+                val named = written.invocation as EffectInvocation.Named
+                val depth = scope.bindings.size
+                val added = depth - (named.checkedAt ?: typePrefixDepth)
+                EffectGroupPrefix(named.signatureAt(scope), named.registration, named.valueIndices.map { it.weaken(added) },
+                    written.operands.map(::checkNotNull), partial.groups, partial.start + partial.calls.size, depth, source.span)
+            }
+            scope = scope.withEffectGroup(statement.name, prefix)
+            return true
+        }
+
         fun atom(expression: Expr, expected: LymTerm? = null, binding: String? = null): CheckedLocal {
             if (expression is Expr.Index) return atom(expression.getCall(), expected, binding)
             if (expression is Expr.Lambda && expected != null && terms.isEffectCallbackType(expected, scope)) {
@@ -3258,6 +3320,14 @@ internal fun elaborateEffectBody(
             if (expression is Expr.Call) {
                 arraySlotRequest(expression, binding = binding)?.let { return it }
                 val entered = scope.bindings.size
+                terms.effectGroupPlan(expression, scope, peers.keys, lookupCall)?.let { plan ->
+                    if (!plan.complete) {
+                        throw LogicDiagnostic(expression.span, "complete the remaining parameter groups or save the prefix in a local val")
+                    }
+                    val written = terms.withinCall { writtenGroups(plan, expected) }
+                    val contexts = invocationContexts(written, expression.span)
+                    return finishInvocation(expression, written, contexts, binding)
+                }
                 if (expression.callee is Expr.Call) {
                     terms.directDynamicCall(expression, EffectCore.ambientBinders, scope, callEvaluation)?.let { value ->
                         return recordComputed(value, expected, entered, expression.span, binding)
@@ -4771,7 +4841,7 @@ internal fun elaborateEffectBody(
                             if (actual == null) scope.withHeapValue(statement.name, closed.term, freezeAtPoint(closed.observations))
                             else terms.bindGhostAlias(scope, statement.name, actual.first, actual.second)
                         }
-                    } else {
+                    } else if (!bindEffectGroup(statement)) {
                         val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
                         val declaredGroups = terms.totalParameterGroups(statement.type, declared)
                             ?: scope.aliasGroups(statement.value)

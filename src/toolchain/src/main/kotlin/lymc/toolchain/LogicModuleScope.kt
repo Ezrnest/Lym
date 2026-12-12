@@ -33,12 +33,14 @@ internal data class Export(
     val finalRequirementNames: List<String?> = emptyList(),
     val aliasParameterGroups: List<Int> = emptyList(),
     val resultParameterGroups: List<Int> = emptyList(),
+    val effectGroupWorker: Boolean = false,
 ) {
     val includeByPrefix: Boolean get() = member == null || member.kind == ReceiverMemberKind.NOMINAL_METHOD
 
     fun binding() = LogicNameBinding(name, member, operatorName = operatorName, parameterNames = parameterNames,
         recordProjectionOf = recordProjectionOf, parameterGroupSizes = parameterGroupSizes, finalRequirementNames = finalRequirementNames,
-        aliasParameterGroups = aliasParameterGroups, resultParameterGroups = resultParameterGroups)
+        aliasParameterGroups = aliasParameterGroups, resultParameterGroups = resultParameterGroups,
+        effectGroupWorker = effectGroupWorker)
 
     fun reexportedAs(spelling: String): Export = copy(
         explicitOnly = member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
@@ -52,7 +54,8 @@ internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, L
         val binding = Export(symbol.name, name, member = symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
             parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
-            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups)
+            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups,
+            effectGroupWorker = symbol.effectGroupWorker)
         for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
     }
     return exports

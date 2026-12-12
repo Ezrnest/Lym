@@ -147,6 +147,7 @@ private enum class ParameterTag(
 ) {
     ABSENT, SINGLE, GROUPED(true), GROUPED_REQUIRES(true, true), FUNCTION_ALIAS,
     RETURNED(returnsFunction = true), GROUPED_RETURNED(true, returnsFunction = true), GROUPED_REQUIRES_RETURNED(true, true, true),
+    GROUPED_WORKER(grouped = true),
 }
 
 private fun ReplayWriter.symbol(symbol: LogicSymbol) {
@@ -162,6 +163,7 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     }
     writeString(symbol.operatorName)
     val tag = when {
+        symbol.effectGroupWorker -> ParameterTag.GROUPED_WORKER
         symbol.resultParameterGroups.isNotEmpty() -> when {
             symbol.finalRequirementNames.isNotEmpty() -> ParameterTag.GROUPED_REQUIRES_RETURNED
             symbol.parameterGroupSizes.isNotEmpty() -> ParameterTag.GROUPED_RETURNED
@@ -193,8 +195,10 @@ private fun ReplayReader.symbol(): LogicSymbol {
     val parameters = if (tag == ParameterTag.ABSENT) null else values(::readRequiredString)
     val groups = if (tag.grouped) {
         values(::index).also { sizes ->
-            format(sizes.size >= 2 && sizes.first() == parameters.orEmpty().size - implicit &&
-                sizes.sumOf { it.toLong() } <= Int.MAX_VALUE, "invalid parameter groups for '$name'")
+            val total = sizes.sumOf { it.toLong() }
+            val named = if (tag == ParameterTag.GROUPED_WORKER) total else sizes.firstOrNull()?.toLong()
+            format(sizes.size >= 2 && named == parameters.orEmpty().size.toLong() - implicit &&
+                total <= Int.MAX_VALUE, "invalid parameter groups for '$name'")
         }
     } else emptyList()
     val requirements = if (tag.requires) {
@@ -212,7 +216,7 @@ private fun ReplayReader.symbol(): LogicSymbol {
     val resultGroups = if (tag.returnsFunction) arrows() else emptyList()
     return LogicSymbol(spelling, name, visibility, implicit, primary, member, operator, parameters,
         parameterGroupSizes = groups, finalRequirementNames = requirements, aliasParameterGroups = aliasGroups,
-        resultParameterGroups = resultGroups)
+        resultParameterGroups = resultGroups, effectGroupWorker = tag == ParameterTag.GROUPED_WORKER)
 }
 
 private fun ReplayReader.names() = values(::name).let { names ->

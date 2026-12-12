@@ -130,11 +130,14 @@ class FunctionParameterGroupTest {
         for ((text, expected) in listOf(
             "fun pick(a: A)(a: A): A = a" to "duplicate parameter",
             "fun pick(a: A)(): A #total = a" to "at least one parameter",
-            "fun pick(a: A)(b: A): A #ensures { result == a } = a" to "contract",
         )) {
             val error = assertFailsWith<LogicDiagnostic> { parseLogic(SourceFile("Groups.lym", text)) }
             assertContains(error.message.orEmpty(), expected)
         }
+        val source = parseLogic(SourceFile("Groups.lym", "fun pick(a: A)(b: A): A #ensures { result == a } = a"))
+        val worker = assertIs<FunDecl>(source.declarations.single()).effectGroupWorker()
+        assertEquals(listOf("a", "b"), worker.params.map { it.name })
+        assertIs<lymc.frontend.ast.Ensures>(worker.contracts.single())
     }
 
     @Test fun logicalApplicationsRetainDependentBindersAndGroupWidths() {

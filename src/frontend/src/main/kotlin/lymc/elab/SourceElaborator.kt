@@ -333,6 +333,9 @@ class SourceElaborator(
         }
         val measured = declarations.any { it.requiresTermination || it.hasDecreaseClause }
         for (declaration in declarations) {
+            if (declaration.parameterGroupSizes.isNotEmpty() && declaration.contracts.isNotEmpty()) {
+                throw LogicDiagnostic(declaration.span, "a contracted parameter group requires a non-mutual function")
+            }
             if (!declaration.usesEffectWorker || declaration.extensionMemberName != null) {
                 throw LogicDiagnostic(declaration.span, "this mutual group needs ordinary effect function members")
             }
@@ -670,8 +673,14 @@ class SourceElaborator(
                         throw LogicDiagnostic(declaration.span,
                             "${indexedOperation.intrinsic} requires a body-less #terminating #nothrow indexed method with its checked operands")
                     }
-                    val parameters = terms.bind(root, declaration.typeParams, declaration.params)
-                    val returnType = terms.typeTerm(declaration.returnType, parameters)
+                    val worker = if (declaration.usesEffectGroupWorker) {
+                        if (nominalWorker != null) {
+                            throw LogicDiagnostic(declaration.span, "a contracted parameter group needs a top-level function")
+                        }
+                        declaration.effectGroupWorker()
+                    } else declaration
+                    val parameters = terms.bind(root, worker.typeParams, worker.params)
+                    val returnType = terms.typeTerm(worker.returnType, parameters)
                     declaration.comparisonToken?.let { token ->
                         if (!declaration.isTotal || declaration.isGhost ||
                             !kernel.isTypeDefEq(parameters.context, returnType, CorePrelude.boolType())) {
@@ -702,7 +711,7 @@ class SourceElaborator(
                         if (declaration.mutualGroup != null) {
                             throw LogicDiagnostic(declaration.span, "a mutual group must be checked together")
                         }
-                        val prepared = prepareEffectSource(declaration, workerName, terms, parameters, returnType, kernel,
+                        val prepared = prepareEffectSource(worker, workerName, terms, parameters, returnType, kernel,
                             exceptionClass, nominalField, inheritedVirtualArguments, virtual = workerName != qualified(declaration),
                             checksInheritedVirtualEntry = checksInheritedVirtualEntry) { clause, prefix ->
                             runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)
@@ -833,13 +842,14 @@ internal data class LogicScope(
     internal data class ScopedHeapValue(val value: LymTerm, val types: Map<SirProofHeapInput, LymTerm>, val depth: Int)
     internal data class ScopedHeapFact(val predicate: SirHeapPredicate, val types: Map<SirProofHeapInput, LymTerm>, val depth: Int)
     internal data class ScopedValue(
-        val term: LymTerm,
+        val term: LymTerm?,
         val depth: Int,
         val shadowsBefore: Int,
         val match: Int?,
         val contextDepth: Int? = null,
         val isGhost: Boolean = false,
         val parameterGroups: ApplicationGroups? = null,
+        val effectGroup: EffectGroupPrefix? = null,
     )
     internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
@@ -865,7 +875,7 @@ internal data class LogicScope(
 
     fun proofBindingAliases(): Map<Int, String> = buildMap {
         for (name in aliases.keys) {
-            if (name in unavailableProofNames) continue
+            if (name in unavailableProofNames || effectGroup(name) != null) continue
             val position = local(name)?.let(::localPosition) ?: continue
             put(position, name)
         }
@@ -946,6 +956,12 @@ internal data class LogicScope(
         aliases[name]?.takeIf { lastNamedPosition(name) < it.shadowsBefore }
 
     fun aliasGroups(name: String): ApplicationGroups? = visibleAlias(name)?.parameterGroups
+
+    fun withEffectGroup(name: String, prefix: EffectGroupPrefix): LogicScope =
+        copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null, effectGroup = prefix)),
+            heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
+
+    fun effectGroup(name: String): EffectGroupPrefix? = visibleAlias(name)?.effectGroup
 
     fun aliasGroups(expression: Expr): ApplicationGroups? {
         if (aliases.isEmpty()) return null
@@ -1064,7 +1080,7 @@ internal data class LogicScope(
         fun LymTerm.inSharedScope(depth: Int): LymTerm? = withoutInnerBinders(maxOf(0, depth - shared))
         val capturedAliases = buildMap {
             for ((name, alias) in captured.aliases) {
-                val retained = alias.term.inSharedScope(alias.depth) ?: continue
+                val retained = alias.term?.inSharedScope(alias.depth) ?: continue
                 put(name, alias.copy(term = retained, depth = minOf(alias.depth, shared),
                     shadowsBefore = minOf(alias.shadowsBefore, shared), match = alias.match.takeIf { retainsCapture }))
             }
@@ -1118,7 +1134,9 @@ internal data class LogicScope(
         val names = mutableSetOf<String>()
         for (position in bindings.indices.reversed()) {
             val name = bindings[position].nameHint
-            if (name != null && name !in unavailableProofNames && names.add(name)) local(name)?.let { yield(it) }
+            if (name != null && name !in unavailableProofNames && names.add(name) && effectGroup(name) == null) {
+                local(name)?.let { yield(it) }
+            }
             if (name == null && position in anonymousProofBindings && position !in hiddenBindings) yield(valueAt(position))
         }
         if (includeGhostValues()) {
@@ -1132,7 +1150,7 @@ internal data class LogicScope(
         if (aliases.isEmpty() || replacements.isEmpty()) return this
         val arguments = refinementArguments(outerDepth, replacements)
         return copy(aliases = aliases.mapValues { (_, alias) ->
-            val term = alias.term.weaken(outerDepth - alias.depth)
+            val term = alias.term?.weaken(outerDepth - alias.depth) ?: return@mapValues alias
             val abstracted = abstractProgramLocals(term, outerDepth, replacements.keys)
             alias.copy(term = abstracted.instantiateArguments(arguments), depth = bindings.size)
         }.toPersistentMap())
@@ -1156,7 +1174,7 @@ internal data class LogicScope(
 
     fun usesBinding(position: Int, target: LymTerm?): Boolean {
         if (recursion != null || target?.usesOuterBinder(bindings.lastIndex - position) == true) return true
-        if (aliases.values.any { it.depth > position && it.term.usesOuterBinder(it.depth - 1 - position) }) return true
+        if (aliases.values.any { it.depth > position && it.term?.usesOuterBinder(it.depth - 1 - position) != false }) return true
         if (facts.any { it.depth > position && it.proof.usesOuterBinder(it.depth - 1 - position) }) return true
         return (position + 1 until bindings.size).any { bindings[it].type.usesOuterBinder(it - 1 - position) }
     }
@@ -1193,7 +1211,8 @@ internal data class LogicScope(
         val alias = visibleAlias(name)
         if (alias != null) {
             if (alias.isGhost && onGhost != null) return onGhost()
-            return alias.term.weaken(bindings.size - alias.depth)
+            return alias.term?.weaken(bindings.size - alias.depth)
+                ?: throw LogicDiagnostic(checkNotNull(alias.effectGroup).span, "a contracted parameter group can only be applied or copied locally")
         }
         val pos = lastNamedPosition(name)
         if (pos < 0 || pos in hiddenBindings) return null
