@@ -20,6 +20,8 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。
 
+其中 `publishedFoldProof` 和 `nestedTree` 分别从独立的客户源码目录检查 Fold 和 Tree，避免同包文件引入另一个项目的依赖。两项均记录提供方源码证明重放、移走提供方源码后的客户重放、客户的 `trustSummary`、选中的发布物与模块接口摘要，以及可用的内核规则。客户重放仍使用客户源码和完整库。对照 [v0.1.1 安装版验收](../doc/roadmap/v0.1.1/acceptance.md#首个跨包用例) 查看各目标预期的外部定理。
+
 ## 文档和示例
 
 在仓库内运行 `python tools/check_docs.py`，可检查 Markdown 中的本地链接、标题锚点和源码行号。逐字引用的 Lym 示例可在代码块的 `lym` 后标注 `source=相对路径`，命令会比对完整源文件中的对应行。 [快速上手](../doc/getting-started.md)

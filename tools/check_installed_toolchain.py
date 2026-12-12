@@ -436,35 +436,51 @@ def check_prelude_arithmetic(compiler, launcher, directory, environment):
     return {"result": expected, "compile": compile_time, "launch": launch_time}
 
 
+def check_formalization_client(checker, inputs, project, environment, module, digest):
+    lines, elapsed = run(checker, ["check", "--json", *inputs], project, environment)
+    report = json.loads("\n".join(lines))
+    publications = report["trustedInterfacePublications"]
+    if (report["trustSummary"] != {"entries": [], "executionTargets": []} or len(publications) != 1
+            or publications[0]["module"] != module or publications[0]["sha256"] != digest):
+        raise RuntimeError(f"unexpected trust report for {module}: {report}")
+    return {key: report[key] for key in ("trustSummary", "trustedInterfacePublications", "kernelRules")}, elapsed
+
+
+def replay_formalization_proof(maintenance, target, inputs, project, environment, opaque=""):
+    lines, elapsed = run(maintenance, ["replay", target, "--dependencies", *inputs], project, environment)
+    for expected in (f"replayed {target}", f"certificate {target}", f"opaque=[{opaque}]", "axioms=[]"):
+        if expected not in lines:
+            raise RuntimeError(f"expected {expected!r} in replay output\n" + "\n".join(lines))
+    return lines, elapsed
+
+
 def check_published_fold_proof(checker, maintenance, directory, environment):
     fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
     project = directory / "formalization"
     provider = project / "provider"
     consumer = project / "client"
-    shutil.copytree(fixture / "provider", provider)
-    shutil.copytree(fixture / "client", consumer)
+    for package in ("algebra", "strategies"):
+        shutil.copytree(fixture / "provider" / package, provider / package)
+    client = consumer / "customer/Fold.lymx"
+    client.parent.mkdir(parents=True)
+    shutil.copy2(fixture / "client/customer/Fold.lymx", client)
     library = project / "Formalization.lymlib"
+    provider_inputs = ["--module", "formalization", "--source-root", str(provider),
+                       str(provider / "algebra/Monoid.lymx"), str(provider / "strategies/Apply.lymx")]
+    proof, proof_time = replay_formalization_proof(
+        maintenance, "algebra.monoidFoldAppend", provider_inputs, project, environment)
     published, publish_time = run(checker, [
-        "publish", "--module", "formalization", "--source-root", str(provider), "--output", str(library),
-        str(provider / "algebra/Monoid.lymx"), str(provider / "strategies/Apply.lymx"),
+        "publish", "--output", str(library), *provider_inputs,
     ], project, environment)
     digest = receipt(published, "sha256")
     shutil.rmtree(provider)
 
-    client = consumer / "customer/Fold.lymx"
     inputs = ["--source-root", str(consumer), "--library", str(library), digest, str(client)]
-    _, check_time = run(checker, ["check", *inputs], project, environment)
-    replay, replay_time = run(maintenance, [
-        "replay", "customer.explicitUniverse", "--dependencies", *inputs,
-    ], project, environment)
-    if "replayed customer.explicitUniverse" not in replay or "opaque=[algebra.monoidFoldAppend]" not in replay:
-        raise RuntimeError("unexpected published fold replay output\n" + "\n".join(replay))
-
-    choices, choices_time = run(maintenance, [
-        "replay", "customer.selectedFoldResults", "--dependencies", *inputs,
-    ], project, environment)
-    if "replayed customer.selectedFoldResults" not in choices or "opaque=[]" not in choices or "axioms=[]" not in choices:
-        raise RuntimeError("unexpected monoid selection replay output\n" + "\n".join(choices))
+    trust, check_time = check_formalization_client(checker, inputs, project, environment, "formalization", digest)
+    replay, replay_time = replay_formalization_proof(
+        maintenance, "customer.explicitUniverse", inputs, project, environment, "algebra.monoidFoldAppend")
+    choices, choices_time = replay_formalization_proof(
+        maintenance, "customer.selectedFoldResults", inputs, project, environment)
 
     original = client.read_text(encoding="utf-8")
     explicit_tactic = "@applyTo.{0}<List<Nat>>(given, suffix)"
@@ -483,8 +499,8 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     print(f"Installed checker verified published fold and generic tactics in "
           f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
     return {
-        "interfaceSha256": digest, "replay": replay, "selectedFoldResults": choices,
-        "seconds": {"publish": publish_time, "check": check_time, "replay": replay_time,
+        "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices, **trust,
+        "seconds": {"providerReplay": proof_time, "publish": publish_time, "check": check_time, "replay": replay_time,
                     "selectedFoldResults": choices_time, **rejection_times},
     }
 
@@ -500,11 +516,7 @@ def check_nested_tree(checker, maintenance, directory, environment):
     shutil.copy2(fixture / "client/customer/TreeProofs.lymx", consumer)
     source = provider / "trees/Tree.lymx"
     provider_inputs = ["--source-root", str(provider), str(source)]
-    proof, proof_time = run(maintenance, [
-        "replay", "trees.mapSize", "--dependencies", *provider_inputs,
-    ], project, environment)
-    if "replayed trees.mapSize" not in proof or "opaque=[]" not in proof or "axioms=[]" not in proof:
-        raise RuntimeError("unexpected nested induction replay output\n" + "\n".join(proof))
+    proof, proof_time = replay_formalization_proof(maintenance, "trees.mapSize", provider_inputs, project, environment)
 
     library = project / "Trees.lymlib"
     published, publish_time = run(checker, [
@@ -522,17 +534,13 @@ private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<
     shutil.rmtree(provider)
 
     client_inputs = ["--source-root", str(client), "--library", str(library), digest, str(consumer)]
-    _, check_time = run(checker, ["check", *client_inputs], project, environment)
-    replay, replay_time = run(maintenance, [
-        "replay", "customer.preservedSize", "--dependencies", *client_inputs,
-    ], project, environment)
-    if ("replayed customer.preservedSize" not in replay or "opaque=[trees.mapSize]" not in replay
-            or "axioms=[]" not in replay):
-        raise RuntimeError("unexpected published nested tree replay output\n" + "\n".join(replay))
+    trust, check_time = check_formalization_client(checker, client_inputs, project, environment, "trees", digest)
+    replay, replay_time = replay_formalization_proof(
+        maintenance, "customer.preservedSize", client_inputs, project, environment, "trees.mapSize")
     print(f"Installed checker verified nested tree induction, map and size in "
           f"{proof_time:.2f}s proof replay, {check_time:.2f}s client check, {replay_time:.2f}s client replay")
     return {
-        "interfaceSha256": digest, "providerReplay": proof, "clientReplay": replay,
+        "interfaceSha256": digest, "providerReplay": proof, "clientReplay": replay, **trust,
         "seconds": {"providerReplay": proof_time, "publish": publish_time, "wrongChild": rejection_time,
                     "check": check_time, "clientReplay": replay_time},
     }
