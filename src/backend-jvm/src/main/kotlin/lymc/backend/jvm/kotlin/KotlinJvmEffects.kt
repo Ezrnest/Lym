@@ -11,6 +11,7 @@ import lymc.backend.jvm.ir.JvmCleanupSuccessLayout
 import lymc.backend.jvm.ir.JvmCleanupTag
 import lymc.backend.jvm.ir.JvmDataLayout
 import lymc.backend.jvm.ir.JvmEffectBinding
+import lymc.backend.jvm.ir.JvmEffectBlock
 import lymc.backend.jvm.ir.JvmEffectCase
 import lymc.backend.jvm.ir.JvmEffectEdge
 import lymc.backend.jvm.ir.JvmEffectInstruction
@@ -329,26 +330,44 @@ private fun JvmEffectInstruction.application(): JvmValue.Invoke? = when (this) {
     else -> null
 }
 
-/** Elide only a uniquely consumed local handle in the same straight-line block. Each argument
- * is evaluated at its original instruction, including arguments the next closure does not use. */
+/** The next block emitted in this lexical scope. Arms, handlers and loop bodies each
+ * start a separate scope. A jump (including a loop back edge) always ends the current one. */
+private fun JvmEffectTerminator.continuation(): Int? = when (this) {
+    is JvmEffectTerminator.Branch -> join
+    is JvmEffectTerminator.Match -> join
+    is JvmEffectTerminator.Handle -> join
+    is JvmEffectTerminator.Cleanup -> successfulCaptures.firstNotNullOfOrNull { (it.resume as? JvmCleanupResume.Next)?.join }
+    is JvmEffectTerminator.UpcastException -> body
+    is JvmEffectTerminator.Loop -> exit
+    is JvmEffectTerminator.Jump, is JvmEffectTerminator.MatchException, is JvmEffectTerminator.Raise,
+    is JvmEffectTerminator.Return, JvmEffectTerminator.ReturnUnit, is JvmEffectTerminator.CleanupExit -> null
+}
+
+private class PendingApplication(
+    val method: JvmStaticMethod, val captured: List<String>, val remaining: Int,
+    val arguments: List<Int?>? = null,
+)
+
+/** Only replace handles consumed exactly once, in the same scope as their definition.
+ * Saved arguments stay in scope across joins and are never evaluated on a different path. */
+private class RegionApplications(blocks: Sequence<JvmEffectBlock>, uses: Map<Int, Int>) {
+    val pending = mutableMapOf<Int, PendingApplication>()
+    val consumers = buildMap {
+        for (block in blocks) for (instruction in block.instructions) {
+            val invocation = instruction.application() ?: continue
+            val slot = (invocation.function as? JvmValue.Local)?.slot ?: continue
+            if (uses[slot] == 1) put(slot, instruction)
+        }
+    }
+}
+
 private fun StringBuilder.writeApplications(
     instructions: List<JvmEffectInstruction>, workers: Map<JvmStaticMethod, JvmFunction>,
-    uses: Map<Int, Int>, values: KotlinValues, indent: String, ordinary: (JvmEffectInstruction) -> Unit,
+    applications: RegionApplications?, values: KotlinValues, indent: String, ordinary: (JvmEffectInstruction) -> Unit,
 ) {
-    if (workers.isEmpty()) return instructions.forEach(ordinary)
-    val consumers = mutableMapOf<Int, JvmEffectInstruction>()
-    for (instruction in instructions) {
-        val invocation = instruction.application() ?: continue
-        val slot = (invocation.function as? JvmValue.Local)?.slot ?: continue
-        if (uses[slot] == 1) consumers[slot] = instruction
-    }
-    if (consumers.isEmpty()) return instructions.forEach(ordinary)
-
-    class Pending(
-        val method: JvmStaticMethod, val captured: List<String>, val remaining: Int,
-        val arguments: List<Int?>? = null,
-    )
-    val pending = mutableMapOf<Int, Pending>()
+    if (applications == null || applications.consumers.isEmpty()) return instructions.forEach(ordinary)
+    val consumers = applications.consumers
+    val pending = applications.pending
     fun retain(target: Int, arguments: List<String>): List<String> = arguments.mapIndexed { index, argument ->
         val local = "group${target}_$index"
         appendLine("${indent}val $local = $argument")
@@ -363,14 +382,14 @@ private fun StringBuilder.writeApplications(
         if (factory != null) {
             if (factory.worker !in workers) return false
             val saved = retain(target, arguments())
-            pending[target] = Pending(factory.worker, factory.captures.map(saved::get), 1, factory.arguments)
+            pending[target] = PendingApplication(factory.worker, factory.captures.map(saved::get), 1, factory.arguments)
         } else {
             // A total function called from a program has a separate instruction per application.
             val chain = generateSequence(consumer) { use ->
                 (use as? JvmEffectInstruction.Bind)?.target?.let(consumers::get)
             }.map { checkNotNull(it.application()) }.toList()
             val direct = values.directApplications.resolve(method, chain) ?: return false
-            pending[target] = Pending(direct, retain(target, arguments()), chain.size)
+            pending[target] = PendingApplication(direct, retain(target, arguments()), chain.size)
         }
         return true
     }
@@ -394,7 +413,7 @@ private fun StringBuilder.writeApplications(
         val target = (instruction as? JvmEffectInstruction.Bind)?.target
         if (prior.remaining > 1) {
             checkNotNull(target)
-            pending[target] = Pending(prior.method, prior.captured + retain(target, arguments), prior.remaining - 1)
+            pending[target] = PendingApplication(prior.method, prior.captured + retain(target, arguments), prior.remaining - 1)
             continue
         }
         val slots = prior.captured + arguments
@@ -608,10 +627,11 @@ internal fun StringBuilder.writeRegionBody(
         first: Int, join: Int?, handler: ExceptionRegion?, indent: String, loop: LoopRegion? = null, capture: CaptureRegion? = null,
         assignedJoin: Int? = null,
     ) {
-        var current = first
-        while (true) {
-            val block = blocks.getValue(current)
-            writeApplications(block.instructions, workers, localUses, values, indent) { instruction ->
+        val scope = generateSequence(blocks.getValue(first)) { it.terminator.continuation()?.let(blocks::getValue) }
+        val applications = if (workers.isEmpty()) null else RegionApplications(scope, localUses)
+        for (block in scope) {
+            val next = block.terminator.continuation()
+            writeApplications(block.instructions, workers, applications, values, indent) { instruction ->
                 writeInstruction(instruction, indent) { writeExceptionEdge(it, handler, indent) }
             }
             when (val end = block.terminator) {
@@ -641,7 +661,6 @@ internal fun StringBuilder.writeRegionBody(
                     return
                 }
                 is JvmEffectTerminator.Branch -> {
-                    val next = end.join
                     if (next != null && blocks.getValue(next).parameters.size > 1) declareParameters(next, indent)
                     val binding = next?.let(::joinBinding).orEmpty()
                     appendLine("$indent${binding}if (${values.render(end.guard)}) {")
@@ -649,10 +668,8 @@ internal fun StringBuilder.writeRegionBody(
                     appendLine("$indent} else {")
                     writeRegion(end.whenFalse, next ?: join, handler, "$indent    ", loop, capture, assignedJoin)
                     appendLine("$indent}")
-                    current = next ?: return
                 }
                 is JvmEffectTerminator.Match -> {
-                    val next = end.join
                     if (next != null && blocks.getValue(next).parameters.size > 1) declareParameters(next, indent)
                     val binding = next?.let(::joinBinding).orEmpty()
                     val subject = "matchSubject${block.id}"
@@ -704,12 +721,10 @@ internal fun StringBuilder.writeRegionBody(
                             appendLine("$indent}")
                         }
                     }
-                    current = next ?: return
                 }
                 is JvmEffectTerminator.Handle -> {
                     val caught = blocks.getValue(end.handler).parameters.first()
                     val recovery = ExceptionRegion(end.handler, blocks.getValue(end.handler).parameters.drop(1))
-                    val next = end.join
                     if (next != null && blocks.getValue(next).parameters.size > 1) declareParameters(next, indent)
                     // Native catch cannot read locals scoped to a throwing instruction.
                     for (parameter in recovery.state) declareStagedLocal(parameter, indent)
@@ -719,7 +734,6 @@ internal fun StringBuilder.writeRegionBody(
                     appendLine("$indent} catch (v${caught.slot}: ${typeName(JvmEffectType.Nominal(end.exceptionLayout))}) {")
                     writeRegion(end.handler, next ?: join, handler, "$indent    ", loop, capture, assignedJoin)
                     appendLine("$indent}")
-                    current = next ?: return
                 }
                 is JvmEffectTerminator.MatchException -> {
                     val narrowed = blocks.getValue(end.matched).parameters.single()
@@ -740,11 +754,9 @@ internal fun StringBuilder.writeRegionBody(
                     val binder = blocks.getValue(end.body).parameters.single()
                     val ancestor = typeName(JvmEffectType.Nominal(end.targetLayout))
                     appendLine("${indent}val v${binder.slot}: $ancestor = ${values.render(end.subject)}")
-                    current = end.body
                 }
                 is JvmEffectTerminator.Cleanup -> {
                     val successful = end.successfulCaptures
-                    val next = successful.firstNotNullOfOrNull { (it.resume as? JvmCleanupResume.Next)?.join }
                     val failure = end.failureCapture
                     val raiseResume = failure?.resume as? JvmCleanupResume.Raise
                     check(raiseResume == null || raiseResume.target == handler?.target) { "checked cleanup resumes at another handler" }
@@ -880,7 +892,6 @@ internal fun StringBuilder.writeRegionBody(
                         }
                         appendLine("$indent}")
                     } else resumeSuccess(successful.single().resume, result, indent)
-                    current = next ?: return
                 }
                 is JvmEffectTerminator.CleanupExit -> error("cleanup exit must belong to its checked region")
                 is JvmEffectTerminator.Loop -> {
@@ -894,7 +905,6 @@ internal fun StringBuilder.writeRegionBody(
                     writeRegion(header, null, handler, "$indent    ", region, capture)
                     appendLine("$indent}")
                     if (!region.reachesExit) return
-                    current = end.exit
                 }
             }
         }

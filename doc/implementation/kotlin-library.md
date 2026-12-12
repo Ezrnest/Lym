@@ -36,7 +36,7 @@ JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总�
 
 ### 连续应用的直接调用
 
-源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。程序函数在同一基本块内只转发一次的中间值可以省去，实参仍在原指令处求值。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
+源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。程序函数在同一词法作用域中只转发一次的中间值可以省去。即使后续实参包含条件分支，生成器也可以在分支汇合后直接调用。各实参仍在原指令处求值，抛出异常时会跳过后续实参和函数体。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
 可复用的部分应用保留捕获值。已发布的函数签名不变，只有外部签名而看不到实现时仍通过原入口调用。测试沿生成字节码中从程序入口可达的调用检查闭包分配和调用，同时执行成功、失败与复用路径。 [全函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SaturatedPureJvmTest.kt) · [程序函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/DirectEffectApplicationJvmTest.kt) · [运行前提](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/DynamicGroupJvmTest.kt)
 

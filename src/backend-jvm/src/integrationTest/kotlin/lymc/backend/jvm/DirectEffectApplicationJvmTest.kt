@@ -19,12 +19,13 @@ import org.junit.jupiter.api.io.TempDir
 class DirectEffectApplicationJvmTest {
     @TempDir lateinit var root: Path
 
-    private fun compile(body: String): JvmFixture {
+    private fun compile(body: String, parameters: String = ""): JvmFixture {
         val file = root.resolve("groups").createDirectories().resolve("Calls.lym")
         file.writeText("""
             package groups
             import lym.core.*
             private class Counter(var n: Nat)
+            private class Stop(): RuntimeException("stop")
             private fun tick(c: Counter): Nat #nothrow {
                 c.n = Nat.Succ(c.n)
                 return c.n
@@ -39,7 +40,7 @@ class DirectEffectApplicationJvmTest {
             }
             private fun select<A>(a: A)(b: A, d: A)(e: A): A #total = d
             private fun collect(a: Nat)(b: Nat, d: Nat)(e: Nat): List<Nat> #total = [e, d, b, a]
-            public fun entry(): List<List<Nat>> {
+            public fun entry($parameters): List<List<Nat>> {
                 val c = Counter(0)
                 $body
             }
@@ -85,6 +86,39 @@ class DirectEffectApplicationJvmTest {
         application.compile().writeJar(jar)
         assertNoReachableClosures(jar)
         withJvmFixture(jar) { assertEquals("[[4, 3, 2, 1]]", it.display()) }
+    }
+
+    @Test fun consecutiveApplicationsSurviveBranchJoinsInLaterGroups() {
+        val application = compile("""
+            val x = two(c, tick(c))(if (flag) tick(c) else 42, tick(c))
+            val y = three(c, tick(c))(if (flag) tick(c) else 43)(if (flag) 44 else tick(c))
+            val z = collect(tick(c))(if (flag) tick(c) else 45, tick(c))(if (flag) 46 else tick(c))
+            return [x, y, z]
+        """, "flag: Bool")
+        val jar = root.resolve("branches.jar")
+        application.compile().writeJar(jar)
+        assertNoReachableClosures(jar)
+        withJvmFixture(jar) {
+            assertEquals("[[3, 1, 2, 4], [6, 5, 44, 7], [46, 10, 9, 8]]", it.display(true))
+            assertEquals("[[2, 1, 42, 3], [43, 4, 5, 6], [9, 8, 45, 7]]", it.display(false))
+        }
+    }
+
+    @Test fun throwingArgumentSkipsRemainingArgumentsAndBody() {
+        val application = compile("""
+            val stop = Stop()
+            val x = try {
+                two(c, tick(c))(if (abort) { throw stop } else { tick(c) }, tick(c))
+            } catch { case caught: Stop => [c.n] }
+            return [x, [c.n]]
+        """, "abort: Bool")
+        val jar = root.resolve("abort.jar")
+        application.compile().writeJar(jar)
+        assertNoReachableClosures(jar)
+        withJvmFixture(jar) {
+            assertEquals("[[1], [1]]", it.display(true))
+            assertEquals("[[3, 1, 2, 4], [4]]", it.display(false))
+        }
     }
 
     @Test fun genericCallsRetainTheOrderOfEffectfulArguments() {
