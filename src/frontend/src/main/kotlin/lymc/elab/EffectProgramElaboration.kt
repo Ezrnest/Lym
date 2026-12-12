@@ -540,6 +540,7 @@ private data class EffectBodyEmission(
     val callbacks: PersistentMap<EffectCallInstance, EncodedCallbackFactory> = persistentHashMapOf(),
     val callbackAdaptations: PersistentList<EncodedCallbackAdaptation> = persistentListOf(),
     val literalWorkers: PersistentList<EffectLiteralWorkerCandidate> = persistentListOf(),
+    val nextLiteral: Int = 0,
     val peers: PersistentMap<LName, EncodedPeerCall> = persistentHashMapOf(),
     val loops: PersistentList<EncodedPartialLoop> = persistentListOf(),
     val escapes: PersistentMap<SirEffectTerminator.Invocation, InvocationEscape> = persistentHashMapOf(),
@@ -3171,7 +3172,7 @@ internal fun elaborateEffectBody(
             }
             val result = kernel.normalizeType(parameters.context,
                 shape.weaken(expression.params.size).resultFor(expression.params.indices.reversed().map(::bound)))
-            val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.literalWorkers.size)
+            val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.nextLiteral)
             val captureParameters = captures.map { (spelling, _) -> Param(spelling, TypeAst.Hole(expression.span), false, expression.span) }
             val function = FunDecl(worker.value, emptySet(), declaration.typeParams, captureParameters + expression.params,
                 TypeAst.Hole(expression.span), emptyList(), expression.body, expression.span, Visibility.PRIVATE, noThrow = true)
@@ -3180,7 +3181,7 @@ internal fun elaborateEffectBody(
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
-                pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject)
+                pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms)
             if (region.inferredError != null) {
                 throw LogicDiagnostic(expression.span, "effect literal needs an abstract nonthrowing worker")
             }
@@ -3190,7 +3191,12 @@ internal fun elaborateEffectBody(
                 .instantiate(callerTypesAt(typePrefix), candidate.sir.universeParameters.map(::universeParam))
             val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context, captures.size)
                 ?: throw LogicDiagnostic(expression.span, "effect literal's argument and reply types must be independent of its captured values")
-            bodyEmission = bodyEmission.copy(literalWorkers = bodyEmission.literalWorkers.add(candidate))
+            // Install dependencies before the worker that binds them. Its ordinal belongs to
+            // this lexical scope only, so inner literals cannot renumber their parent's siblings.
+            bodyEmission = bodyEmission.copy(
+                literalWorkers = bodyEmission.literalWorkers.addAll(definition.literalWorkers).add(candidate),
+                nextLiteral = bodyEmission.nextLiteral + 1,
+            )
             return checkedView(bindResolvedCallback(callback, binding, captures.map { SirValue.Local(it.second) }),
                 expected.weaken(1), expression.span, binding)
         }
@@ -3250,6 +3256,22 @@ internal fun elaborateEffectBody(
             if (expression is Expr.Call) {
                 arraySlotRequest(expression, binding = binding)?.let { return it }
                 val entered = scope.bindings.size
+                if (expression.callee is Expr.Call) {
+                    // Finish each application before evaluating the next group's arguments.
+                    // The computed value, rather than the original declaration, determines the next call.
+                    val function = evaluateOperand(expression.callee, null)
+                    val type = kernel.whnf(scope.context, kernel.infer(scope.context, function.term))
+                    val shape = EffectCallbackType.shape(type)
+                    if (shape != null && shape.errorType == LymTerm.Const(CorePrelude.NOTHING)) {
+                        val callback = EffectInvocation.Callback(EffectCallbackType.handle, function.operand,
+                            shape, scope.bindings.size, expression.args)
+                        return invoke(expression, listOf(callback), expected?.weaken(scope.bindings.size - entered), binding)
+                    }
+                    val value = terms.withinCall {
+                        terms.applyEvaluatedFunction(expression, function.pureArgument(), EffectCore.ambientBinders, callEvaluation)
+                    }
+                    return recordComputed(value, expected, entered, expression.span, binding)
+                }
                 checkEvaluatedReceiver(expression)?.let { (call, invocation) ->
                     return invoke(call, listOf(invocation), expected?.weaken(scope.bindings.size - entered), binding)
                 }

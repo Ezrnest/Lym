@@ -54,7 +54,7 @@ internal fun linkedInvocationReturnedClosureType(
 
 internal class ReturnedClosureGoal(
     val context: CoreContext, val proposition: LymTerm, val requirements: LinkedWorkerRequirements,
-    val measuredField: CheckedFieldCallbackAdmission? = null, val prove: () -> LymTerm,
+    val depth: Int, val measuredField: CheckedFieldCallbackAdmission? = null, val prove: () -> LymTerm,
 )
 
 internal fun CheckedLinkedWorkers.directlyReturnedCallback(): EffectProofCallbackCreation? {
@@ -108,7 +108,9 @@ internal fun returnedClosureGoal(
     val parameters = signature.indices + listOfNotNull(field?.property()) + calls.baseAt(context)
     val program = applyConstant(worker.sir.name, worker.sir.workerUniverses, (context.size - 1 downTo added).map(::bound))
     val result = if (field == null) returnedClosureType else linkedWorkerReturnsSelectedClosure
-    return ReturnedClosureGoal(context, applyConstant(result, signature.levels, parameters + program), requirements, captured) {
+    val nested = (callee as? CheckedEffectProgram)?.returnedClosure
+    val depth = if (captured == null && nested != null && nested.measuredField == null) 1 + nested.depth else 1
+    return ReturnedClosureGoal(context, applyConstant(result, signature.levels, parameters + program), requirements, depth, captured) {
         val site = checkNotNull((worker.entry(added).checkedStep() as EffectProofStep.Bind).callbackCreation)
         val operands = site.adapter.factoryOperands
         val checked = if (field == null) registry.callbackWorkerNormal(context, site) else {

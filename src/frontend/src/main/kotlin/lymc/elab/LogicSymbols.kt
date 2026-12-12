@@ -28,6 +28,7 @@ data class LogicNameBinding(
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
+    val parameterGroupSizes: List<Int> = emptyList(),
 )
 
 data class LogicSymbol(
@@ -40,6 +41,7 @@ data class LogicSymbol(
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
+    val parameterGroupSizes: List<Int> = emptyList(),
 ) {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -66,7 +68,8 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     for (symbol in symbols) {
         val spelling = symbol.sourceSpelling
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
-            parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf)
+            parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
+            parameterGroupSizes = symbol.parameterGroupSizes)
         bindings.getOrPut(spelling, ::mutableListOf).add(binding)
         if (packageName != null) {
             bindings.getOrPut("$packageName.$spelling", ::mutableListOf).add(binding.copy(receiverLookup = false))
@@ -95,6 +98,7 @@ internal fun nominalMethodDeclaration(owner: ClassDecl, method: ClassMethod, uni
     val receiver = Param("this", receiverType, false, method.span)
     return function.copy(name = "${owner.name}.${method.name}", typeParams = owner.typeParams + function.typeParams,
         params = listOf(receiver) + function.params,
+        parameterGroupSizes = function.parameterGroupSizes.mapIndexed { i, size -> if (i == 0) size + 1 else size },
         visibility = minOf(owner.visibility, function.visibility))
 }
 
@@ -180,7 +184,7 @@ fun logicSymbols(
         }
         add(LogicSymbol(spelling, name, visibility, implicits,
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
-            parameters))
+            parameters, parameterGroupSizes = (decl as? FunDecl)?.parameterGroupSizes.orEmpty()))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
@@ -210,7 +214,8 @@ fun logicSymbols(
                 add(LogicSymbol(function.name, name.child(method.name), function.visibility,
                     implicitParameters = function.typeParams.size,
                     member = ReceiverMember(method.declaration.params.size, ReceiverMemberKind.NOMINAL_METHOD, method.nominalKind()),
-                    parameterNames = function.typeParams.map { it.name } + function.params.map { it.name }))
+                    parameterNames = function.typeParams.map { it.name } + function.params.map { it.name },
+                    parameterGroupSizes = function.parameterGroupSizes))
             }
         }
         if (decl is InductiveClassDecl) {

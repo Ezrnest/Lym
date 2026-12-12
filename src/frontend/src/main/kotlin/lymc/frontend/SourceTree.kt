@@ -49,6 +49,7 @@ private fun Decl.freeze(): Decl = when (this) {
 
 private fun FunDecl.freeze(): FunDecl = copy(
     modifiers = modifiers.toPersistentSet(),
+    parameterGroupSizes = parameterGroupSizes.toPersistentList(),
     typeParams = typeParams.frozen { it.freeze() },
     params = params.frozen { it.freeze() },
     returnType = returnType.freeze(),
@@ -99,7 +100,8 @@ private fun TypeAst.freeze(): TypeAst = when (this) {
         projectionCandidates = projectionCandidates?.frozen { it.toPersistentSet() })
     is TypeAst.App -> copy(callee = callee.freeze(), args = args.frozen { it.freeze() },
         universeArgs = universeArgs?.frozen { it.freeze() }, argumentNames = argumentNames.toPersistentList())
-    is TypeAst.Pi -> copy(domain = domain.freeze(), codomain = codomain.freeze())
+    is TypeAst.Pi -> copy(domain = domain.freeze(), codomain = codomain.freeze(),
+        parameterGroupSizes = parameterGroupSizes.toPersistentList())
     is TypeAst.Callable -> copy(modifiers = modifiers.toPersistentSet(), params = params.frozen { it.freeze() },
         result = result.freeze(), throwsTypes = throwsTypes.frozen { it.freeze() },
         reads = reads?.freeze(), modifies = modifies?.freeze(),

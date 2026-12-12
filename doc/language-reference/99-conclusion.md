@@ -25,6 +25,7 @@
 | `package`、`import`、`as`、`public import` | [导入与重导出](04-source-files-packages.md#42-包与导入) · [可见性](04-source-files-packages.md#43-可见性) |
 | `val`、`var`、`type` | [顶层定义和扩展属性](05-declarations.md#51-类型与值) · [局部绑定](09-state-heap-snapshots.md#局部绑定与显式堆) · [解构](07-expressions-statements.md#局部解构) · [赋值](07-expressions-statements.md#77-赋值) |
 | `fun`、`operator`、`mutual` | [函数声明](05-declarations.md#52-函数与契约) · [运算符声明](05-declarations.md#运算符声明) · [互递归](08-effects-purity-termination.md#互递归) |
+| `f(a)(b, c)` | [参数分组](05-declarations.md#参数分组) · [分组求值](07-expressions-statements.md#分组调用) · [回调类型](06-types-and-propositions.md#64-函数类型) |
 | `class`、`inductive class`、`open`、`override` | [归纳数据](05-declarations.md#53-归纳数据) · [对象身份与字段](09-state-heap-snapshots.md#对象字段与引用) · [继承与方法选择](09-state-heap-snapshots.md#普通类的父视图) |
 | `interface`、`object`、`ref interface` | [接口与实例](05-declarations.md#55-接口对象与-context) · [引用协议](09-state-heap-snapshots.md#引用协议与身份) |
 | `context`、`withContext`、`@coercion` | [词法查找](13-formal-declarations.md#1381-context-参数) · [受控转换](16-elaboration.md#1621-隐式参数与受控转换) |

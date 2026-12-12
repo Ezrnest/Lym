@@ -1,0 +1,76 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
+import lymc.elab.LogicDiagnostic
+import lymc.sir.SirEffectTerminator
+import lymc.sir.effectTerminators
+import org.junit.jupiter.api.io.TempDir
+
+class GroupedApplicationTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun eachApplicationProducesTheActualHandleForTheNextGroup() {
+        val source = root.resolve("groups").createDirectories().resolve("Calls.lym")
+        source.writeText("""
+            package groups
+            import lym.core.*
+            public fun choose(first: Nat)(flag: Bool, alternate: Nat)(last: Bool): Nat =
+                if (flag) first else if (last) alternate else Nat.Zero
+
+            public fun direct(n: Nat): Nat = choose(n)(false, 7)(true)
+            public fun saved(n: Nat): Nat {
+                val select = choose(n)
+                val finalStep = select(true, 7)
+                return finalStep(false)
+            }
+            private fun delayed(n: Nat)(): Nat #nothrow = n
+            public fun invokeEmpty(n: Nat): Nat #nothrow = delayed(n)()
+        """.trimIndent())
+        val snapshot = root.resolve("groups.snapshot")
+        val input = CompilationSession().use { session ->
+            val checked = session.check(listOf(source), listOf(root))
+            for (name in listOf("direct", "saved")) {
+                val entry = assertNotNull(checked.effectExecutionEntry("groups.$name"))
+                val calls = effectTerminators(entry.sir.blocks).filterIsInstance<SirEffectTerminator.InvokeCallback>().toList()
+                assertEquals(listOf(2, 1), calls.map { it.arguments.size })
+                assertNotEquals(calls.first().handle, calls.last().handle)
+            }
+            val empty = assertNotNull(checked.effectExecutionEntry("groups.invokeEmpty"))
+            val invocation = effectTerminators(empty.sir.blocks).filterIsInstance<SirEffectTerminator.InvokeCallback>().single()
+            assertEquals(0, invocation.arguments.size)
+            LogicLibraryInput.localSnapshot(snapshot, session.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot))
+        }
+        Files.delete(source)
+        CompilationSession(listOf(input)).use { session ->
+            val restored = session.checkLibraryFor("groups.choose")
+            var entry = assertNotNull(restored.effectExecutionEntry("groups.choose"))
+            for (arity in listOf(1, 3)) {
+                val binding = effectTerminators(entry.sir.blocks).filterIsInstance<SirEffectTerminator.BindFunction>().single()
+                assertEquals(arity, binding.captures.size)
+                entry = assertNotNull(entry.calleeOf(binding.target))
+            }
+        }
+    }
+
+    @Test fun tailArgumentsMustMatchTheReturnedCallable() {
+        val source = root.resolve("groups").createDirectories().resolve("Bad.lym")
+        source.writeText("""
+            package groups
+            fun choose(first: Nat)(flag: Bool, alternate: Nat): Nat = if (flag) first else alternate
+            public fun wrong(n: Nat): Nat = choose(n)(true)
+        """.trimIndent())
+        val failure = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        }
+        assertContains(failure.message.orEmpty(), "effect callback needs its authored positional arguments")
+    }
+}

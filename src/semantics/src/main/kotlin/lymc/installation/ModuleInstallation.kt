@@ -214,6 +214,8 @@ internal sealed interface CheckedEffectNormal {
 internal data class CheckedEffectPurity(val theorem: LName, val linked: LinkedWorkerRequirements?)
 internal data class CheckedReturnedClosure(
     val theorem: LName, val requirements: LinkedWorkerRequirements, val measuredField: CheckedFieldCallbackAdmission? = null,
+    /** Number of consecutive, separately certified direct factory returns in this installation. */
+    val depth: Int = 1,
 )
 
 private data class CertifiedLinkedAccess(
@@ -2703,12 +2705,26 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("program '${owner.name}' has mismatched literal worker receipts")
         }
         if (workers.isEmpty()) return emptyList()
-        val bindings = effectTerminators(owner.blocks).filterIsInstance<SirEffectTerminator.BindFunction>().groupBy { it.target }
-        return workers.mapIndexed { ordinal, worker ->
-            val name = EffectLiteralWorkerCandidate.name(owner.name, ordinal)
+        // A literal may itself create closures. The flat replay list is in dependency
+        // order. Each private worker must have exactly one binding in a later parent,
+        // so every chain ends at the enclosing source declaration.
+        val parents = workers.map { it.sir } + owner
+        val sites = mutableMapOf<LName, MutableList<Int>>()
+        for ((index, parent) in parents.withIndex()) {
+            for (bind in effectTerminators(parent.blocks).filterIsInstance<SirEffectTerminator.BindFunction>()) {
+                sites.getOrPut(bind.target) { mutableListOf() }.add(index)
+            }
+        }
+        val nextOrdinal = IntArray(parents.size)
+        return workers.mapIndexed { index, worker ->
             val signature = worker.sir
-            val proof = supplied?.get(ordinal)
-            if (signature.name != name || worker.definition.name != name || bindings[name].orEmpty().size != 1 ||
+            val parent = sites[signature.name]?.singleOrNull()
+            if (parent == null || parent <= index) {
+                throw CoreKernelException("program '${owner.name}' changes the binding of private literal worker '${signature.name}'")
+            }
+            val name = EffectLiteralWorkerCandidate.name(parents[parent].name, nextOrdinal[parent]++)
+            val proof = supplied?.get(index)
+            if (signature.name != name || worker.definition.name != name ||
                 signature.pure || signature.coreErrorType != null || signature.arguments.entryObservations.isNotEmpty() ||
                 signature.arguments.requirements.isNotEmpty() || proof?.literalWorkers.orEmpty().isNotEmpty()) {
                 throw CoreKernelException("program '${owner.name}' changes its checked private literal worker '$name'")
@@ -3512,7 +3528,8 @@ class InstallationTransaction internal constructor(
             }, callbackFieldOwnerAt = { owner ->
                 if (virtualMember == null && constructorOwner == null) findNominalClass(owner) else null
             }, calledFieldAdmissions = { target -> checkedCallees[target]?.fieldCallbackNormalAdmissions().orEmpty() },
-            returnedCallbackTargets = checkedCallees.filterValues { it.returnsNormalClosure || it.returnedMeasuredField != null }.keys)
+            returnedCallbackDepths = checkedCallees.filterValues { it.returnsNormalClosure || it.returnedMeasuredField != null }
+                .mapValues { (_, callee) -> (callee as? CheckedEffectProgram)?.returnedClosure?.depth ?: 1 })
         val checksFailureViews = lexicalCarriers.isNotEmpty() ||
             coreException != null && terminators.any { it is SirEffectTerminator.Raise }
         val body = if (runtimeGuardTargets.isEmpty() && !checksFailureViews && inheritedDomains.isEmpty() && staticWorkers.isEmpty()) {
@@ -3691,7 +3708,7 @@ class InstallationTransaction internal constructor(
                 }
                 val certificate = installEffectCertificate(sir.name.child("\$returnedClosure"), goal.context, goal.proposition,
                     references, supplied?.normalExits?.returnedClosure, sir.universeParameters, goal.prove)
-                CheckedReturnedClosure(certificate.name, goal.requirements, goal.measuredField) to certificate.proof
+                CheckedReturnedClosure(certificate.name, goal.requirements, goal.measuredField, goal.depth) to certificate.proof
             }
         } else null
         if (returned == null && supplied?.normalExits?.returnedClosure != null) {

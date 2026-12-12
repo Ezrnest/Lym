@@ -190,7 +190,7 @@ private class CapturedBoundMethod(
 /** Provenance identifies the checked source site that supplied the actual callback handle. */
 internal sealed interface CheckedCallbackSource {
     data class Binding(val site: SirEffectTerminator.CallbackBinding) : CheckedCallbackSource
-    data class Returned(val site: SirEffectTerminator.Invoke) : CheckedCallbackSource
+    data class Returned(val site: SirEffectTerminator, val depth: Int) : CheckedCallbackSource
 }
 
 private class CapturedCallback(val source: CheckedCallbackSource) : CapturedEffectCallable
@@ -559,7 +559,7 @@ internal fun checkEffectProgramCorrespondence(
     checkStaticFactReferences: ((LymTerm, LymTerm) -> Unit)? = null,
     callbackFieldOwnerAt: (LName) -> CheckedNominalClass? = { null },
     calledFieldAdmissions: (LName) -> List<CheckedFieldCallbackAdmission> = { emptyList() },
-    returnedCallbackTargets: Set<LName> = emptySet(),
+    returnedCallbackDepths: Map<LName, Int> = emptyMap(),
 ): CheckedEffectBody {
     fun reject(reason: String): Nothing =
         throw CoreKernelException("program correspondence for '${sir.name}': $reason")
@@ -2755,11 +2755,11 @@ internal fun checkEffectProgramCorrespondence(
                         } else null
                         else -> site
                     }
-                    if (end is SirEffectTerminator.Invoke && registered != null && end.target in returnedCallbackTargets &&
+                    if (end is SirEffectTerminator.Invoke && registered != null && end.target in returnedCallbackDepths &&
                         !capturesFailure && outcomeCarrier == null) {
                         val shape = EffectCallbackType.shape(kernel.whnf(scope, reply))
                         if (shape?.errorType != noError) reject("returned callback changes its signed #nothrow type")
-                        boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end))
+                        boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, returnedCallbackDepths.getValue(end.target)))
                         openReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, reply))
                     }
                     enterInvocation(candidate, actual, reply, capturesFailure, end.failureState, invocation, virtualSite,
@@ -2859,6 +2859,15 @@ internal fun checkEffectProgramCorrespondence(
                     val checked = CheckedCallbackInvocation(origin, parameter, domains,
                         CheckedEffectValueType(scope, reply), nominalOrigins, field?.field, field?.source, field?.admission)
                     calls.record(end, checked)
+                    // A callable result type alone cannot authorize another invocation.
+                    // Consume one factory return from the installed chain at each step.
+                    if (origin is CheckedCallbackSource.Returned && origin.depth > 1) {
+                        if (EffectCallbackType.shape(kernel.whnf(scope, reply))?.errorType != noError) {
+                            reject("nested returned callback changes its signed #nothrow type")
+                        }
+                        boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, origin.depth - 1))
+                        openReplies.getOrPut(end, ::mutableListOf).add(checked.result)
+                    }
                     enterInvocation(candidate, call, reply, false, emptyList(),
                         EffectProofInvocation.Callback(handle, packet, parameter, admitted, arguments))
                 }

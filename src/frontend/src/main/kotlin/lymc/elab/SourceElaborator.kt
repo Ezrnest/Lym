@@ -217,6 +217,8 @@ class SourceElaborator(
         }
     }
     private val names = lexicalNames.mapValues { it.value.first() }
+    private val parameterGroups = lexicalNames.values.asSequence().flatten().flatten()
+        .filter { it.parameterGroupSizes.isNotEmpty() }.associate { it.name to it.parameterGroupSizes }
     private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
         candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
     }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
@@ -353,7 +355,7 @@ class SourceElaborator(
             knowsNominalClass = knowsNominalClass, effectNominalMember = effectNominalMember,
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
-            nominalLayoutEvidence = nominalLayoutEvidence, tacticLimits = tacticLimits,
+            nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, tacticLimits = tacticLimits,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -463,7 +465,7 @@ class SourceElaborator(
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
-                nominalLayoutEvidence = nominalLayoutEvidence, tacticLimits = tacticLimits)
+                nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, tacticLimits = tacticLimits)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC
@@ -797,6 +799,7 @@ internal data class LogicScope(
     private val proofInductionOrigins: PersistentMap<Int, ProofInductionOrigin> = persistentHashMapOf(),
     private val aliases: PersistentMap<String, ScopedValue> = persistentMapOf(),
     private val programLocals: PersistentMap<Int, ProgramLocalDefinition> = persistentHashMapOf(),
+    val groupedParameters: PersistentMap<Int, List<Int>> = persistentHashMapOf(),
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
@@ -857,10 +860,12 @@ internal data class LogicScope(
 
     fun extend(
         name: String?, type: LymTerm, isContext: Boolean = false, contextBinderDepth: Int = contextDepth, isGhost: Boolean = false,
+        parameterGroups: List<Int> = emptyList(),
     ): LogicScope {
         val extended = context.extend(name, type)
         return copy(
             lexical = lexical.append(checkNotNull(extended.lookup(0))), context = extended,
+            groupedParameters = if (parameterGroups.isEmpty()) groupedParameters else groupedParameters.put(bindings.size, parameterGroups),
             contextBindings = if (isContext) contextBindings.put(bindings.size, contextBinderDepth) else contextBindings,
             ghostBindings = if (isGhost) ghostBindings.add(bindings.size) else ghostBindings,
             unavailableProofNames = namesAfterBinding(name),

@@ -458,6 +458,12 @@ class Parser private constructor(
         val receiver = parseReceiver("(")
         val methodName = expectIdentifier("function name")
         val params = listOfNotNull(receiver) + parseParamList()
+        val groups = buildList {
+            while (checkSymbol("(")) {
+                val open = current().span.start
+                add(ParameterGroup(open, parseParamList()))
+            }
+        }
         val name = if (receiver == null) methodName else extensionName(methodName, typeParams, params)
         var returnType: TypeAst = TypeAst.Name(listOf("Unit"), previousOrCurrent().span)
         if (matchSymbol(":")) {
@@ -591,7 +597,7 @@ class Parser private constructor(
             checkSymbol("{") -> parseBlock()
             else -> null
         }
-        return FunDecl(
+        val declaration = FunDecl(
             name = name,
             transparent = transparent != null,
             modifiers = if (receiver == null) functionModifiers else functionModifiers + FunModifier.EXTENSION,
@@ -617,6 +623,7 @@ class Parser private constructor(
             modifies = modifies,
             noEscape = noEscape,
         )
+        return if (groups.isEmpty()) declaration else declaration.withParameterGroups(groups, diagnostics)
     }
 
     private fun parseFootprintClause(keyword: Token): FootprintClause {
@@ -2921,8 +2928,8 @@ private class TypeParser(
         }
     }
 
-    private fun parseCallable(first: Token, closeAngle: Boolean): TypeAst {
-        val modifiers = linkedSetOf<FunModifier>()
+    private fun parseCallableGroup(): ParameterGroup {
+        val open = peek()?.span?.start ?: fallbackSpan.start
         expectSymbol("(")
         val parameters = mutableListOf<Param>()
         if (!peekIsSymbol(")")) do {
@@ -2941,6 +2948,15 @@ private class TypeParser(
             parameters += Param(binder?.text ?: "_", type, isGhost, SourceSpan(start, type.span.end))
         } while (matchSymbol(","))
         expectSymbol(")")
+        return ParameterGroup(open, parameters)
+    }
+
+    private fun parseCallable(first: Token, closeAngle: Boolean): TypeAst {
+        val modifiers = linkedSetOf<FunModifier>()
+        val groups = buildList {
+            do add(parseCallableGroup()) while (peekIsSymbol("("))
+        }
+        val parameters = groups.last().params
         expectSymbol(":")
         val result = parseType(closeAngle = closeAngle)
         var nothrow = false
@@ -3023,9 +3039,10 @@ private class TypeParser(
             diagnostics.error("callable ensures throws reserves 'error' for the escaping exception", it.span)
         }
         val end = tokens.getOrNull(index - 1)?.span?.end ?: result.span.end
-        return TypeAst.Callable(modifiers, parameters, result, errors, nothrow, SourceSpan(first.span.start, end),
+        val callable = TypeAst.Callable(modifiers, parameters, result, errors, nothrow, SourceSpan(first.span.start, end),
             reads = footprints["reads"], modifies = footprints["modifies"], ensures = ensures, exceptional = exceptional,
             noEscape = noEscape)
+        return if (groups.size == 1) callable else callable.withParameterGroups(groups, diagnostics)
     }
 
     private fun callablePredicate(): Expr {

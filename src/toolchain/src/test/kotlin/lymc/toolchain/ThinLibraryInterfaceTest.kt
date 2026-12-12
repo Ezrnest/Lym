@@ -61,6 +61,45 @@ import org.junit.jupiter.api.io.TempDir
 class ThinLibraryInterfaceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun publishedCurriedFunctionsKeepDistinctParameterGroupsAcrossAnAlias() {
+        val provider = root.resolve("api/Choose.lymx")
+        provider.parent.createDirectories()
+        provider.writeText("""
+            package api
+            public fun together(x: Nat)(y: Nat, z: Nat): Nat = z
+            public fun separately(x: Nat)(y: Nat)(z: Nat): Nat = z
+        """.trimIndent())
+        val archive = root.resolve("choose.lymlib")
+        val input = CompilationSession().use { publisher ->
+            LogicLibraryInput(archive, publisher.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+
+        val client = root.resolve("use/Main.lymx")
+        client.parent.createDirectories()
+        val source = """
+            package use
+            import api.together as choose
+            import api.separately
+            public fun first(): Nat = choose(0)(1, 2)
+            public fun second(): Nat = separately(0)(1)(2)
+        """.trimIndent()
+        CompilationSession(listOf(input)).use { compiler ->
+            client.writeText(source)
+            compiler.check(listOf(client), listOf(root))
+            // Both types have the same nested Pi structure. Only the source interface distinguishes these calls.
+            val regrouped = listOf(
+                "choose(0)(1, 2)" to "choose(0)(1)(2)",
+                "separately(0)(1)(2)" to "separately(0)(1, 2)",
+            )
+            for ((before, after) in regrouped) {
+                client.writeText(source.replace(before, after))
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "parameter group")
+            }
+        }
+    }
+
     @Test fun publishingUsesThePreviouslyCheckedImplementation() {
         val source = root.resolve("api/Inc.lym")
         Files.createDirectories(source.parent)

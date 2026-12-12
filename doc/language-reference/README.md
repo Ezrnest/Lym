@@ -11,8 +11,10 @@
 | 换成 `.lymx` 会多检查什么？ | [源码后缀](04-source-files-packages.md#源码后缀) · [函数效果](08-effects-purity-termination.md#函数效果速查) |
 | 另一个文件能调用函数，为什么证明里不能展开它？ | [可见性与透明性](04-source-files-packages.md#43-可见性) · [定义相等](15-lcc-core-calculus.md#159-definitional-equality) |
 | 表达式如何分组？`==` 何时表示命题？ | [运算符优先级](07-expressions-statements.md#运算符优先级与结合性) · [比较与布尔值](07-expressions-statements.md#日常比较与布尔值) · [等式类型](06-types-and-propositions.md#66-等式类型) |
+| `f(a)(b, c)` 何时执行函数体？ | [参数分组](05-declarations.md#参数分组) · [分组调用](07-expressions-statements.md#分组调用) · [函数类型](06-types-and-propositions.md#64-函数类型) |
 | 调用选中了哪个重载？省略的参数从哪里来？ | [调用](07-expressions-statements.md#76-调用) · [上下文参数](13-formal-declarations.md#1381-context-参数) · [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换) |
 | 何时必须证明前提？失败时哪些保证还成立？ | [前提检查](10-contracts.md#前提何时检查) · [异常出口](10-contracts.md#106-异常路径) · [无异常保证](08-effects-purity-termination.md#84-无异常保证) |
+| 如何给证明命名并传给下一次调用？ | [`check` 表达式](12-flow-proof-primitives.md#121-局部-check) · [`using` 与 `gives`](10-contracts.md#传入和取得证据) |
 | 循环必须写哪些规格？提前退出时要证明什么？ | [循环语法](14-ebnf.md#语句与循环) · [循环义务](10-contracts.md#105-循环) · [跳转](07-expressions-statements.md#710-循环局部跳转) |
 | 证明卡在哪一步？当前有哪些可用的事实？ | [查询证明目标](19-diagnostics-trust-build.md#查询声明与证明目标) · [证明动作](11-proof-language.md) · [证明义务](17-proof-obligations.md) |
 | 为什么检查通过的定义无法导出到 JVM？ | [擦除与运行值来源](18-erasure-semantics.md#181-ghost-边界) · [执行与库](capabilities.md#执行与库) |

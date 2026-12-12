@@ -84,7 +84,7 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 
 ## 6.4 函数类型
 
-非依赖函数类型用 `A -> B`，多参数函数用右结合的 `A -> B -> C`。依赖函数用 `(x: A) -> B(x)`。嵌套形式 `(x: A) -> (y: B(x)) -> C(x, y)` 可用于类型、定理目标和证明动作的参数。前一个绑定在后续参数类型及最终结果类型中可见。
+非依赖函数类型用 `A -> B`。`A -> B -> C` 按右结合解析为 `A -> (B -> C)`。依赖函数用 `(x: A) -> B(x)`。嵌套形式 `(x: A) -> (y: B(x)) -> C(x, y)` 可用于类型、定理目标和证明动作的参数。前一个绑定在后续参数类型及最终结果类型中可见。
 
 类型标注和类型别名允许把具名参数合写成 `(x: A, y: B(x)) -> C(x, y)`。定理目标和证明动作中的命题使用逐层绑定。两种形式均对应嵌套的核心 `Pi`。
 
@@ -97,7 +97,7 @@ theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
 }
 ```
 
-下列类型的调用方式和保证不同。表中的 `A`、`B` 表示类型，`B(x)` 表示依赖 `x` 的类型。
+下列类型的调用方式和保证不同。表中的 `A`、`B`、`C`、`D` 表示类型，`B(x)` 表示依赖 `x` 的类型。
 
 | 写法 | 调用 | 签名给出的保证 |
 | --- | --- | --- |
@@ -106,8 +106,9 @@ theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
 | `fun(x: A): B(x) #nothrow` | `f(a)` | 正常返回时结果类型为 `B(a)`。无异常保证本身不要求终止或纯性 |
 | `fun(): B #nothrow` | `f()` | 无参回调，保证无异常逸出 |
 | `fun(Unit): B #nothrow` | `f(unit)` | 接受一个 `Unit` 实参，保证无异常逸出 |
+| `fun(A)(B, C): D #nothrow` | `f(a)(b, c)` | 第一次调用返回接受两个实参的函数，第二次调用返回 `D`。两次调用均保证无异常逸出 |
 
-返回的函数本身带规格时，用括号划定范围，见[类型与形参](14-ebnf.md#类型与形参)和[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。
+连续的参数组表示[分组应用](05-declarations.md#参数分组)。例如，`fun(A)(B, C): D #nothrow` 的第一次应用返回 `fun(B, C): D #nothrow`。显式写出每层的规格时，用括号划定范围，例如 `fun(A): (fun(B, C): D #nothrow) #nothrow`。见[类型与形参](14-ebnf.md#类型与形参)和[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。
 
 ## 6.5 精化类型
 

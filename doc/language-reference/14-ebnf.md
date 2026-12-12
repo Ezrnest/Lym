@@ -63,7 +63,7 @@ ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," Cla
                   (":" Type ("(" Arguments? ")")?)? ("{" ClassMethod* "}")?
 ClassParameter ::= (Visibility? ("ghost"? "val" | "var"))? Ident ":" Type
 ClassMethod   ::= ("public" | "internal")? ("open" "override"? | "override")?
-                  "fun" TypeParams? Ident Params (":" Type)? FunctionSpec* FunctionBody
+                  "fun" TypeParams? Ident Params+ (":" Type)? FunctionSpec* FunctionBody
 InterfaceDecl ::= "interface" Ident TypeParams? "{" InterfaceMember+ "}"
                 | "ref" "interface" Ident "{" InterfaceMember+ "}"
 InterfaceMember ::= Visibility? ("fun" TypeParams? Ident Params ":" Type
@@ -76,7 +76,7 @@ ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ProofDecl)
 ## 函数与规格
 
 ```text
-FunDecl       ::= ("ghost" | OperatorSpec)* "fun" TypeParams? Receiver? Ident Params (":" Type)?
+FunDecl       ::= ("ghost" | OperatorSpec)* "fun" TypeParams? Receiver? Ident Params+ (":" Type)?
                   FunctionSpec* FunctionBody
 Receiver      ::= Type "."
 FunctionBody  ::= "=" Expression | Block | ProofBody
@@ -101,6 +101,8 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 
 顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。`ghost` 函数修饰符用于顶层声明。`#transparent` 控制定义能否跨文件展开。 [编译期函数](18-erasure-semantics.md#ghost-fun) · [可见性与展开](04-source-files-packages.md#43-可见性) · [运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)
 
+普通函数的 `Params+` 表示一组或多组值参数。每组括号对应一次应用。返回类型和尾部契约写在最后一组之后。适用范围见[参数分组](05-declarations.md#参数分组)和[工具链限制](capabilities.md#函数状态与契约)。
+
 每个函数至多一条 `#decreases`。带关系的形式用于普通无抛出顶层函数的直接自调用。`mutual` 组内的函数须采用同一阶段并显式声明结果类型。承诺终止的组要求各成员都声明自然数度量。 [递归与终止](08-effects-purity-termination.md#81-结构递归) · [函数契约](10-contracts.md)
 
 ## 类型与形参
@@ -115,7 +117,8 @@ LevelAtom     ::= Number | Ident | "(" Level ")"
 DependentPi   ::= "(" Binder ("," Binder)* ")" "->" Type
 Binder        ::= "ghost"? Ident ":" Type
 FunctionType  ::= Type "->" Type
-CallableType  ::= "fun" "(" (CallableParam ("," CallableParam)*)? ")" ":" Type CallableSpec*
+CallableType  ::= "fun" CallableGroup+ ":" Type CallableSpec*
+CallableGroup ::= "(" (CallableParam ("," CallableParam)*)? ")"
 CallableParam ::= "ghost"? (Ident ":")? Type
 CallableSpec  ::= "#" ("pure" | "terminating" | "total" | "nothrow") | ThrowsClause | Footprint | NoEscape
                 | "#" "ensures" "throws"? "{" Expression "}"
@@ -136,8 +139,9 @@ Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 表达式包括名字、字面量、列表、二元组、字段、下标、半开范围、运算、调用、lambda、块、条件、匹配、异常、`check` 和 `withContext` 等形式。运算分组见[表达式与语句](07-expressions-statements.md)。
 
 ```text
-Call          ::= Callee "(" CallArguments? ")" Using? Gives?
-                | Callee ("(" Arguments? ")")? Lambda Using? Gives?
+Call          ::= Callee CallSuffix+
+CallSuffix    ::= "(" CallArguments? ")" Using? Gives?
+                | ("(" Arguments? ")")? Lambda Using? Gives?
 Callee        ::= Expression UniverseArgs? TypeArgs?
 UniverseArgs  ::= "." "{" Level ("," Level)* "}"
 TypeArgs      ::= "<" Type ("," Type)* ">"
@@ -155,7 +159,7 @@ ContextEntry  ::= (Ident "=")? Expression
                 | ("coercion" | "typeCoercion" | "functionCoercion") QualifiedName
 ```
 
-显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [调用](07-expressions-statements.md#76-调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
+显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
 
 `using` 提供前提证据，`gives` 命名正常返回后取得的证据。各子句至多出现一次，关键字须与前一部分的结束记号同一行。两者同时出现时，顺序为 `f(x) using (valid = h) gives (ok)`。无名写法 `using (h)` 要求恰有一条前提。 [前提](10-contracts.md#101-requires) · [后置条件](10-contracts.md#102-ensures)
 
@@ -167,7 +171,7 @@ BlockContents ::= (Statement ";"?)* Expression?
 Statement     ::= Val | Var | Assignment | Return | "break" | "continue"
                 | LocalFun | "mutual" "{" (LocalFun ";"?)+ "}"
                 | While | For | "ghost" Block | Expression
-LocalFun      ::= "fun" TypeParams? Ident Params (":" Type)? FunctionSpec* ("=" Expression | Block)
+LocalFun      ::= "fun" TypeParams? Ident Params+ (":" Type)? FunctionSpec* ("=" Expression | Block)
 Val           ::= "ghost"? "val" Ident (":" Type)? "=" Expression
                 | "ghost"? "val" "(" Ident "," Ident ")" "=" Expression
                 | "val" QualifiedName "(" (FieldPattern ("," FieldPattern)*)? ")" "=" Expression

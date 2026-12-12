@@ -140,6 +140,10 @@ internal object LogicLibraryCodec {
     }
 }
 
+// The first two tags retain the original optional-name encoding. A curried Core type
+// alone cannot distinguish (x)(y, z) from (x)(y)(z).
+private enum class ParameterTag { ABSENT, SINGLE, GROUPED }
+
 private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     writeString(symbol.spelling)
     name(symbol.name)
@@ -152,14 +156,35 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
         writeByte(member.nominalKind.ordinal)
     }
     writeString(symbol.operatorName)
-    optional(symbol.parameterNames) { values(it, ::writeString) }
+    val tag = when {
+        symbol.parameterGroupSizes.isNotEmpty() -> ParameterTag.GROUPED
+        symbol.parameterNames != null -> ParameterTag.SINGLE
+        else -> ParameterTag.ABSENT
+    }
+    writeByte(tag.ordinal)
+    if (tag != ParameterTag.ABSENT) values(requireNotNull(symbol.parameterNames), ::writeString)
+    if (tag == ParameterTag.GROUPED) values(symbol.parameterGroupSizes, ::writeInt)
 }
 
-private fun ReplayReader.symbol() = LogicSymbol(
-    readRequiredString(), name(), readTag(Visibility.entries), index(), flag(),
-    optional { ReceiverMember(index(), readTag(ReceiverMemberKind.entries), readTag(NominalMemberKind.entries)) },
-    readString(), optional { values(::readRequiredString) },
-)
+private fun ReplayReader.symbol(): LogicSymbol {
+    val spelling = readRequiredString()
+    val name = name()
+    val visibility = readTag(Visibility.entries)
+    val implicit = index()
+    val primary = flag()
+    val member = optional { ReceiverMember(index(), readTag(ReceiverMemberKind.entries), readTag(NominalMemberKind.entries)) }
+    val operator = readString()
+    val tag = readTag(ParameterTag.entries)
+    val parameters = if (tag == ParameterTag.ABSENT) null else values(::readRequiredString)
+    val groups = if (tag == ParameterTag.GROUPED) {
+        values(::index).also { sizes ->
+            format(sizes.size >= 2 && sizes.first() == parameters.orEmpty().size - implicit &&
+                sizes.sumOf { it.toLong() } <= Int.MAX_VALUE, "invalid parameter groups for '$name'")
+        }
+    } else emptyList()
+    return LogicSymbol(spelling, name, visibility, implicit, primary, member, operator, parameters,
+        parameterGroupSizes = groups)
+}
 
 private fun ReplayReader.names() = values(::name).let { names ->
     names.toSet().also { format(it.size == names.size, "duplicate name in a library file scope") }

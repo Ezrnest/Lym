@@ -114,6 +114,8 @@ data class FunDecl(
     /** An exported computational equation may be used in conversion by another source module. */
     val transparent: Boolean = false,
     val coercionRoles: Set<CoercionRole> = emptySet(),
+    /** Authored value arities, including the first group. Empty for single-list declarations. */
+    val parameterGroupSizes: List<Int> = emptyList(),
 ) : Decl {
     val isGhost: Boolean get() = FunModifier.GHOST in modifiers
     val isPure: Boolean get() = isGhost || FunModifier.PURE in modifiers || FunModifier.TOTAL in modifiers
@@ -487,6 +489,8 @@ sealed interface TypeAst {
         val codomain: TypeAst,
         override val span: SourceSpan,
         val isGhost: Boolean = false,
+        /** Nonempty only on the outer binder of a grouped callable annotation. */
+        val parameterGroupSizes: List<Int> = emptyList(),
     ) : TypeAst
     data class Callable(
         val modifiers: Set<FunModifier>,
@@ -675,7 +679,10 @@ sealed interface Expr {
         /** Exact visible receiver overloads; null leaves standalone discovery unrestricted. */
         val extensionCandidates: Set<String>? = null,
     ) : Expr
-    data class Lambda(val params: List<Param>, val body: Expr, override val span: SourceSpan) : Expr
+    data class Lambda(
+        val params: List<Param>, val body: Expr, override val span: SourceSpan,
+        val isParameterGroup: Boolean = false,
+    ) : Expr
     data class Pi(val param: Param, val body: Expr, override val span: SourceSpan) : Expr
     data class If(val condition: Expr, val thenBranch: Expr, val elseBranch: Expr, override val span: SourceSpan) : Expr
     data class When(

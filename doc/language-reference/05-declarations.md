@@ -45,6 +45,44 @@ fun keep(flag: Bool): Bool
 
 签名后的 `#requires` 约束本次调用，`#ensures` 约束正常出口。`result` 指实际返回值。上例的函数体直接返回 `flag`，故可用自反性证明返回保证。写法和适用位置见[函数规格](14-ebnf.md#函数与规格)与[契约](10-contracts.md)。
 
+### 参数分组
+
+函数可以连续声明多组值参数。每对括号对应一次应用。应用前一组得到接受下一组参数的函数，应用最后一组才执行函数体。
+
+```lym
+import lym.math.nat.plus
+
+fun score(bonus: Nat)(win: Nat, loss: Nat)(won: Bool): Nat #total =
+    bonus + (if (won) win else loss)
+
+fun scores(): Pair<Nat, Nat> #total {
+    val play = score(3)(10, 0)
+    return (play(true), play(false))
+}
+```
+
+`score(3)` 返回接受 `win` 和 `loss` 的函数。`score(3)(10, 0)` 返回 `Bool -> Nat`，保留已经给出的三个值。`scores()` 两次调用同一函数，得到 `(13, 3)`。
+
+[依赖向量生成器](../../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym)把分组函数存入对象字段。调用 `following<A>(g)` 时只捕获 `g`，调用 `g.action(n)` 时才更新 `g.calls`。结果类型 `Vec<A, n>` 使用第二组的实参 `n`。
+
+```lym source=../../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
+    g.action = following<A>(g)
+    val result = g.action(n)
+```
+
+前组形参在后组的形参类型、结果类型和函数体中可见。各组形参名须互异。声明末尾的结果类型和契约属于最后一次应用，`result` 指该次应用的结果。 [分组调用](07-expressions-statements.md#分组调用) · [函数类型](06-types-and-propositions.md#64-函数类型)
+
+分组全函数可以声明一条正常后置条件。例如，`keep` 的保证对后两项实参的每种取值都成立。证明中可以直接使用这三项实参。
+
+```lym
+fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
+    #ensures { result == a } by proof { @exact(refl) } = a
+```
+
+**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。程序函数即使省略 `#nothrow`，返回的回调仍须通过无异常检查。对于三组及以上的程序函数，检查器需要沿实际函数体核验每次返回的闭包。仅持有发布接口或调用方还须证明自身 `#nothrow` 时，目前仅支持一层已返回的回调。
+
+分组声明目前不接受 `#requires`、下降量、读写范围、非逃逸子句或显式无异常证明。分组程序函数不接受 `#ensures`、`#throws`，也不能单独声明 `#pure` 或 `#terminating`。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
+
 ### 重载与函数值
 
 同一包内的普通顶层函数可以同名，参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [调用选择](07-expressions-statements.md#76-调用) · [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)

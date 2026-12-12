@@ -14,23 +14,22 @@
 
 Lym 提供日常开发常用的语言机制。函数可以接收或返回函数。类把状态和行为组织在一起，支持单继承和方法覆写。数组与循环可直接处理成组数据，递归可以沿数据结构展开，`try`、`catch` 和 `finally` 可处理异常。两个引用即使具有不同的类视图，只要指向同一可变对象，就能观察到同一份更新。 [绑定方法与别名](../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)
 
-下面的生成器把普通对象和依赖函数类型用在一起。`action` 字段可以重新赋值，但无论存入哪个函数，只要它在实参为 `n` 时正常返回，向量长度就必须为 `n`。`following` 创建的闭包捕获这个对象，调用时递增计数器，并重新读取当前的 `action` 来生成向量的尾部。
+下面的生成器把普通对象和依赖函数类型用在一起。`action` 字段可以重新赋值，但无论存入哪个函数，只要它在实参为 `n` 时正常返回，向量长度就必须为 `n`。`following` 的两组形参对应两次调用。第一次调用 `following<A>(g)` 返回捕获 `g` 的闭包。再传入 `n` 时，闭包递增计数器，并在需要生成向量尾部时读取当前的 `action`。
 
 ```lym source=../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
 class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow)
 
-fun <A: Type> following(g: Generator<A>): (fun(n: Nat): Vec<A, n> #nothrow) #nothrow =
-    { n: Nat -> {
-        g.calls = Succ(g.calls)
-        when (n) {
-            case Zero => Vec.nil<A>
-            case Succ(k) => {
-                val selected = g.action
-                val tail = selected(k)
-                Vec.cons<A, k>(g.seed, tail)
-            }
+fun <A: Type> following(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
+    g.calls = Succ(g.calls)
+    when (n) {
+        case Zero => Vec.nil<A>
+        case Succ(k) => {
+            val selected = g.action
+            val tail = selected(k)
+            Vec.cons<A, k>(g.seed, tail)
         }
-    } }
+    }
+}
 ```
 
 公开函数 `generate` 把这个闭包存入字段，再从字段取出并调用。它的签名给出长度为 `n` 的向量、一个自然数计数值和 `#nothrow` 保证。若调用者需要确立计数器的具体数值或向量元素满足的性质，则需要相应的证据。另一个包中的调用者可以转发调用，并在自己的返回类型里保留长度信息。库也可以发布受检接口供独立调用者使用，在链接执行时提供配套的 JVM 实现。 [完整生成器](../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym) · [调用方](../examples/program-contracts/dependent-generator/generatorclient/DependentGeneratorClient.lym) · [库发布](implementation/kotlin-library.md)

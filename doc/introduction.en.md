@@ -14,23 +14,22 @@ You can start with ordinary code. When a return value, a state change, or an exc
 
 Lym has familiar building blocks for everyday software. Functions can accept and return other functions. Classes group state with behavior, and single inheritance supports method overrides. Arrays and loops give direct ways to work with a sequence of values. Recursion follows the structure of data, and `try`, `catch`, and `finally` handle exceptions. Two references to the same mutable object observe the same updates, even when they have different class views. [Bound methods and aliases](../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)
 
-The generator below combines ordinary objects with a dependent function type. Its `action` field can be reassigned, and its type requires any replacement to return a length-`n` vector on normal return from a call with `n`. The closure created by `following` captures the object, increments its counter, and reads the current action again to generate the tail of the vector.
+The generator below combines ordinary objects with a dependent function type. Its `action` field can be reassigned, and its type requires any replacement to return a length-`n` vector on normal return from a call with `n`. Each parameter group of `following` corresponds to one call. The first call, `following<A>(g)`, returns a closure that captures `g`. Passing `n` to that closure increments the counter and, for a nonempty vector, reads the current action to generate the tail.
 
 ```lym source=../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
 class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow)
 
-fun <A: Type> following(g: Generator<A>): (fun(n: Nat): Vec<A, n> #nothrow) #nothrow =
-    { n: Nat -> {
-        g.calls = Succ(g.calls)
-        when (n) {
-            case Zero => Vec.nil<A>
-            case Succ(k) => {
-                val selected = g.action
-                val tail = selected(k)
-                Vec.cons<A, k>(g.seed, tail)
-            }
+fun <A: Type> following(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
+    g.calls = Succ(g.calls)
+    when (n) {
+        case Zero => Vec.nil<A>
+        case Succ(k) => {
+            val selected = g.action
+            val tail = selected(k)
+            Vec.cons<A, k>(g.seed, tail)
         }
-    } }
+    }
+}
 ```
 
 The public function `generate` installs that closure and calls it. Its signature gives callers a vector of length `n`, a natural-number counter, and a `#nothrow` guarantee. A caller that needs a specific counter value or a guarantee about the vector's elements would need additional evidence. The client in another package can keep the length in its own signature when forwarding the call. A library can also publish a checked interface for independent clients and supply a JVM implementation when it is time to link and run. [Full generator](../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym) · [Client](../examples/program-contracts/dependent-generator/generatorclient/DependentGeneratorClient.lym) · [Library publication (Chinese)](implementation/kotlin-library.md)
