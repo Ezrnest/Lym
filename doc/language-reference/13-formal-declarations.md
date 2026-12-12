@@ -1,6 +1,8 @@
 # 13. 形式化声明与证明
 
-`.lym` 与可选的 `.lymx` 共用数学定义、规格和证明的声明语法。成功项必须没有未解 wildcard，并由 kernel 复核；源码语法和自动化没有额外逻辑权威。
+`.lym` 与可选的 `.lymx` 共用数学定义、规格和证明的声明语法。定型后不能留下未解占位符。内核核验最终的声明和证明项。
+
+[规则组](#规则组) · [归纳定义](#135-归纳定义) · [嵌套模式](#1361-嵌套构造子模式) · [覆盖检查](#1362-覆盖与分支次序) · [证明块](#137-proof-block) · [上下文参数](#1381-context-参数) · [接口与实例](#1382-formal-interface-与-formal-object)
 
 ## 13.1 文件骨架
 
@@ -15,7 +17,7 @@ universe u
 
 ## 13.2 顶层声明总览
 
-支持 type、val、fun、inductive class、interface、object、theorem 和 rulegroup。axiom 需要显式 trusted package。
+各类顶层声明的用途见[第 5 章](05-declarations.md)。下文说明声明在类型检查和证明中的用法。
 
 顶层 `val` 与局部绑定共用推断和检查规则。省略类型时从值推断；提供类型时该类型参与泛型、构造器和字面量检查。未解决的类型参数或错误内容必须拒绝。
 
@@ -28,7 +30,11 @@ fun main(): Bool = selected
 
 普通顶层声明默认 `internal`，`theorem` 默认 `public`。可见性不改变证明检查或隐藏公理依赖，详细规则见 [名字与模块](04-source-files-packages.md)。
 
-`rulegroup` 按声明顺序保存一组已检查定理，可由其他文件导入、取别名或重新导出。
+### 规则组
+
+`rulegroup` 的语法把一组定理按声明顺序命名，供证明搜索引用。**当前工具链只解析这一声明，尚不能在 `@solve` 中展开规则组。** 可用的写法是直接列出定理名，如 `@solve(laws.lookupEmpty, laws.lookupInsertOther)`。 [应用规则与搜索](11-proof-language.md#应用规则与搜索)
+
+以下语法片段假定 `collections.laws` 导出两个定理。
 
 ```lym
 import collections.laws as laws
@@ -36,9 +42,11 @@ import collections.laws as laws
 public rulegroup lookupRules { laws.lookupEmpty, laws.lookupInsertOther }
 ```
 
-规则组至少包含一个成员，每个成员使用组所在文件可见的定理名。同一文件的定理须先通过检查，外部定理来自实际检查过的依赖。成员的可见性必须覆盖规则组的可见性。通过不同别名重复列出同一定理会报错。规则组保存成员的声明身份，成员变化时重新检查规则组及其依赖方。
+规则组的可见性规则允许导入、取别名或重新导出。规则组至少包含一个成员，每个成员使用组所在文件可见的定理名。同一文件的定理须先通过检查，外部定理来自实际检查过的依赖。成员的可见性必须覆盖规则组的可见性。通过不同别名重复列出同一定理会报错。规则组保存成员的声明身份，成员变化时重新检查规则组及其依赖方。
 
-在顶层 total 函数的可见性修饰符之前写 `@tactic`，将返回 `lym.proof.plan.ProofPlan` 的函数登记为可从证明块直接调用的策略，例如 `@closeWith(given)`。 [自定义 tactic](11-proof-language.md#115-自定义-tactic)
+### 策略声明
+
+在顶层全函数的可见性修饰符之前写 `@tactic`，将返回 `lym.proof.plan.ProofPlan` 的函数登记为可从证明块直接调用的策略，例如 `@closeWith(given)`。 [自定义 tactic](11-proof-language.md#115-自定义-tactic)
 
 ## 13.3 类型与命题
 
@@ -51,7 +59,7 @@ Type u
 Sort u
 ```
 
-函数类型、依赖 Pi、匿名类型 lambda、归纳应用和等式都是普通核心项。Prop 位置的等式是 identity equality；值位置的等式由 checked 比较器返回 Bool。逻辑组合使用 And、Or、Not 和 Iff，不自动获得经典原则。
+函数类型、依赖函数、匿名类型函数、归纳类型的应用和等式都由核心项表示。在命题位置，`==` 表示核心等式 `Eq`。在值位置，可执行的比较函数返回 `Bool`。逻辑组合使用 `And`、`Or`、`Not` 和 `Iff`，不自动引入经典逻辑公理。 [等式与逻辑](06-types-and-propositions.md#66-等式类型)
 
 类型族参数也可内联为匿名谓词。例如：
 
@@ -65,7 +73,7 @@ type HasReflexiveWitness(A: Type) = Exists<A, { x: A -> x == x }>
 
 ## 13.4 函数与契约
 
-普通函数与 `total` 函数共用 checked 路径。`#requires` 变成证明参数，`#ensures` 约束实际成功结果，`check` 形成局部证书。局部赋值和受检查循环也使用该路径，见 [契约](10-contracts.md)。
+函数体可以使用已建立的 `#requires` 前提。`#ensures` 约束正常出口，`#ensures throws` 约束异常出口。程序中的 `check` 在当前程序点建立局部事实。各项证据都须对应实际的值和状态。 [函数契约](10-contracts.md) · [程序中的证明](12-flow-proof-primitives.md)
 
 ## 13.5 归纳定义
 
@@ -76,26 +84,25 @@ inductive class Vec<A: Type, n: Nat>: Type {
 }
 ```
 
-参数、索引和字段依赖由通用归纳检查处理。构造器、recursor 和返回族的层级不能凭名称特例放行。
+参数、索引和字段依赖由通用归纳检查处理。构造器、消去器和返回族的层级均按[归纳类型规则](15-lcc-core-calculus.md#158-归纳类型)检查。
 
 `case` 声明写短名，类型确定规范名 `Vec.nil` 和 `Vec.cons`。构造表达式使用类型限定名，也可用逐项显式导入取得短名。这条规则适用于同文件、有预期类型及只有一个显式 `case` 的情形。主构造器声明 `inductive class Point(x: Nat, y: Nat)` 提供 `Point(...)`。
 
 ## 13.6 匹配与结构递归
 
-值与证明的 when/cases/induct 使用同一消去和转换证书。固定、复合或依赖索引需要实际等式，必要时通过 `eqElim` 生成依赖转换。无法解出约束不构成删除分支的理由。
+值和证明中的 `when` 以及归纳证明中的 `@induct` 共用消去和转换规则。固定、复合或依赖索引需要实际等式，必要时通过 `eqElim` 生成依赖转换。无法解出约束不构成删除分支的理由。
 
 ### 13.6.1 嵌套构造子模式
 
-匹配针对单个 subject。普通无守卫匹配的顶层使用构造子模式、构造子别名或唯一末尾 `_`；字段中可以继续使用构造子模式、普通变量、`_` 或整体别名。同一外层构造子的不同内层分支可以分别书写：
+一次匹配只检查一个被匹配的值。普通无守卫匹配的顶层使用构造子模式、构造子别名或唯一末尾 `_`；字段中可以继续使用构造子模式、普通变量、`_` 或整体别名。同一外层构造子的不同内层分支可以分别书写：
 
 ```lym
-import lym.collections.*
-import lym.text.*
+import lym.core.*
 
-fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Result<Nat, ParseFailure> = when (value) {
-    case Result.ok(Option.some(number)) => Result.ok<Nat, ParseFailure>(number)
-    case Result.ok(Option.none()) => Result.ok<Nat, ParseFailure>(fallback)
-    case Result.err(error) => Result.err<Nat, ParseFailure>(error)
+fun resolveConfig(value: Result<Option<Nat>, Bool>, fallback: Nat): Result<Nat, Bool> = when (value) {
+    case Result.ok(Option.some(number)) => Result.ok<Nat, Bool>(number)
+    case Result.ok(Option.none()) => Result.ok<Nat, Bool>(fallback)
+    case Result.err(error) => Result.err<Nat, Bool>(error)
 }
 ```
 
@@ -113,7 +120,7 @@ fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Resu
 
 显式字段绑定只在该分支内可见，可以遮蔽外层同名变量；同一条模式中重复绑定同一个名字会报错。后序字段的类型使用前序字段的实际值，内层匹配后的局部事实与目标沿用精化上下文。普通共同结果类型在各模式分支的实际作用域中综合，不依赖首分支位置。数字、列表和二元组沿用字面量组约束；不兼容结果类型拒绝。分支局部类型身份不能逃逸；需要依赖返回族或不足以综合的 lambda 时仍须提供预期类型，见 [when 表达式](07-expressions-statements.md#74-when-表达式)。
 
-显式构造器可写 `private case`、`internal case` 或 `public case`。成员的有效可见性同时受所属归纳类型约束。公开类型可保留私有构造器，由同一源码文件中的 checked 函数建立和拆解该值。 [作用域缓冲区](../stdlib/scoped-buffers.md)
+显式构造器可写 `private case`、`internal case` 或 `public case`。成员的有效可见性同时受所属归纳类型约束。公开类型可保留私有构造器，由同一源码文件中的受检函数建立和拆解该值。 [作用域缓冲区](../stdlib/scoped-buffers.md)
 
 ### 13.6.2 覆盖与分支次序
 
@@ -121,9 +128,9 @@ fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Resu
 
 重复分支与重叠分支均拒绝，不按源码顺序选择优先项。例如 `Result.ok(_)` 与 `Result.ok(Option.some(number))` 重叠，不能同时出现。互斥分支换序不改变结果或证明目标的归属。
 
-唯一末尾 `case _ => body` 处理显式模式未覆盖的剩余输入；它不绑定字段，也不能通过 `with` 命名归纳假设。非末尾、重复或不存在剩余可达输入的兜底拒绝。显式分支的重叠仍拒绝，不能把它们与末尾兜底一起解释成任意有序匹配。只有兜底的匹配仍检查归纳 subject，并保留其严格执行。
+唯一末尾 `case _ => body` 处理显式模式未覆盖的剩余输入；它不绑定字段，也不能通过 `with` 命名归纳假设。非末尾、重复或不存在剩余可达输入的兜底拒绝。显式分支的重叠仍拒绝，不能把它们与末尾兜底一起解释成任意有序匹配。只有兜底的匹配仍检查被匹配值的归纳类型，并对该值求值。
 
-依赖索引中的分支省略必须有 kernel 可检查的不可达证据。构造子或索引表达式看起来不同、规划器无法解出约束，都不能成为删除分支的理由；命题索引也不能绕过这条规则。
+依赖索引中的分支省略必须有内核可检查的不可达证据。构造子或索引表达式看起来不同、规划器无法解出约束，都不能成为删除分支的理由；命题索引也不能绕过这条规则。
 
 对于兜底或未限制字段的模式生成的路径，索引消去可用已经证明的矛盾关闭不可达构造子。显式点名不可达构造子仍报错。若剩余路径都由反证关闭，则末尾兜底是冗余分支。
 
@@ -133,9 +140,9 @@ fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Resu
 
 同一分支可用 `case A(x) | B(x) if predicate(x) => body` 列出若干顶层构造器模式。各备选须绑定相同的名字，其依赖类型须可转换。两个模式同时匹配时使用第一个成功的绑定来检查守卫，同一源码分支的守卫只试一次。完全被更早模式遮蔽的备选项会报错。只有值 `when` 允许模式守卫和备选模式。
 
-结构下降只认可真实构造器递归字段及其不可变别名。嵌套模式保留已有递归资格，但任意内层绑定不会自动取得下降资格。变化参数、索引和每次调用前提重新检查；`@induct` 的归纳假设仍对应实际 recursor 的递归字段。
+结构下降只认可真实构造器递归字段及其不可变别名。嵌套模式保留已有递归资格，但任意内层绑定不会自动取得下降资格。变化参数、索引和每次调用前提重新检查；`@induct` 的归纳假设仍对应消去器的递归字段。
 
-`@induct` 分支的 `with` 名字按实际 recursor 的递归字段顺序绑定归纳假设，字段模式写 `_` 也可以显式命名对应假设。`_` 自身不引入源码变量或归纳假设名字；少写的 `with` 名字不能按可见数据字段重新排序。例如两个递归字段中第一个写 `_` 时，`with leftIH, rightIH` 的第二个名字仍对应第二个递归字段，不能用第一个名字代替它。
+`@induct` 分支的 `with` 名字按消去器的递归字段顺序绑定归纳假设，字段模式写 `_` 也可以显式命名对应假设。`_` 自身不引入源码变量或归纳假设名字；少写的 `with` 名字不能按可见数据字段重新排序。例如两个递归字段中第一个写 `_` 时，`with leftIH, rightIH` 的第二个名字仍对应第二个递归字段，不能用第一个名字代替它。
 
 函数可用显式 `Nat` 度量证明非结构调用的下降。互递归、高阶字段递归和一般良基递归按各自的终止性规则检查。匹配对象每次激活求值一次，只有选中的分支体执行。 [终止性](08-effects-purity-termination.md)
 
@@ -145,18 +152,19 @@ fun resolveConfig(value: Result<Option<Nat>, ParseFailure>, fallback: Nat): Resu
 theorem same<A: Type>(x: A): x == x by proof { @exact(refl) }
 ```
 
-proof block 用 `when` 分情况，使用 `@exact`、`@assumption`、`@apply`、`@intro`、`@have`、`@show`、`@destruct`、`@induct`、`@rewrite`、`@subst`、`@simp` 和 `@calc` 等动作。动作维护子目标和证书骨架，最终仍是普通核心证明。详细规则见 [证明语言](11-proof-language.md)。
+证明块用 `when` 分情况，用 `@` 开头的动作变换目标、引入局部事实或提交证明项。每个分支都要完成相应的子目标。动作及其适用条件见[证明语言](11-proof-language.md)，各类目标的来源见[证明义务](17-proof-obligations.md)。
 
 ## 13.8 Context 参数与 Lexical Context
 
-context 使结构和规律的传递保持显式且可检查，不采用全局实例搜索。
+`context` 允许调用者省略可由词法作用域唯一确定的参数。搜索不会遍历全局实例。
 
 ### 13.8.1 Context 参数
 
-```lym
-import lym.math.algebra.Add
+以下片段取自[树遍历示例](../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx)。`selectedOrder` 接受一个遍历接口实例并直接返回它。
 
-fun <A: Type> combine(x: A, context operation: Add<A, A, A>): A = x + x
+```lym source=../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx
+private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>):
+    SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat> = ops
 ```
 
 `context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。参数所需的类型先根据接收者、已写实参和适用的结果约束求解。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
@@ -167,20 +175,21 @@ fun <A: Type> combine(x: A, context operation: Add<A, A, A>): A = x + x
 
 `interface` 声明方法和规律。规律用 `theorem` 给出命题，可以依赖已声明的方法。`object` 为同一个接口实例提供各方法的实现及相应的规律证明。
 
-接口可用显式声明的符号层级，例如 `universe u` 与 `interface KeyOrder<K: Type u>`。对象指定诸如 `KeyOrder.{0}<Nat>` 的实际接口类型。编译器按实例化后的字段与 law 检查对象及成员。
+接口可用显式声明的符号层级，例如 `universe u` 与 `interface KeyOrder<K: Type u>`。对象指定诸如 `KeyOrder.{0}<Nat>` 的实际接口类型。编译器按实例化后的字段与规律检查对象及成员。
 
-接口的非证明成员须为无默认体的纯全方法签名。law 声明命题，具体 `object` 提供证明。对象指定一个具体接口实例，不带自身的类型形参。已检查的接口也可用 `.mk` 按声明顺序构造字典。接口继承和 `context val` 接口成员不受支持。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+接口的非证明成员须为无默认体的纯全方法签名。定理字段声明命题，具体 `object` 提供证明。对象指定一个具体接口实例，不带自身的类型形参。已检查的接口也可用 `.mk` 按声明顺序构造字典。接口继承和 `context val` 接口成员不受支持。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
 
 ### 13.8.3 withContext scope
 
-```lym
-import lym.math.algebra.Add
+同一个示例在局部作用域内提供了遍历接口实例。
 
-fun <A: Type> doubleWith(operation: Add<A, A, A>, value: A): A =
-    withContext(operation) { value + value }
+```lym source=../../tests/fixtures/language/checked-tree-iteration/app/Main.lymx
+    val ops = withContext(treeOps(false)) { selectedOrder() }
 ```
 
-普通值条目从左到右各求值一次。所得绑定在后续条目和块体中参与词法查找。同一个 `withContext` 的各条目在块体中属于同一词法层，书写顺序只影响求值及后续条目可见的绑定。嵌套的 `withContext` 为内层。计算得到的接口值在块内共享，其运算和 law 来自同一记录。已有的 context 参数也可以再次引入。选择遵守类型、依赖索引、可见性和导入约束。离开块后恢复外层可见候选。
+`treeOps(false)` 的结果是该层唯一匹配的候选。调用 `selectedOrder()` 时，检查器将这个值补作 `ops` 实参。显式调用可写成 `selectedOrder(treeOps(false))`。
+
+普通值条目从左到右各求值一次。所得绑定在后续条目和块体中参与词法查找。同一个 `withContext` 的各条目在块体中属于同一词法层，书写顺序只影响求值及后续条目可见的绑定。嵌套的 `withContext` 为内层。计算得到的接口值在块内共享，其运算和规律 来自同一记录。已有的 `context` 参数也可以再次引入。选择遵守类型、依赖索引、可见性和导入约束。离开块后恢复外层可见候选。
 
 ### 13.8.4 上下文值的执行阶段
 
@@ -192,4 +201,4 @@ fun <A: Type> doubleWith(operation: Add<A, A, A>, value: A): A =
 
 ## 13.9 Operator
 
-operator 元数据将 token 与普通 checked 函数或结构成员连接。候选根据参数类型、词法上下文和可见性选择，不能单靠返回类型区分重载。未知或歧义候选都应报错。
+[`operator` 声明](05-declarations.md#运算符声明)将符号关联到可调用的定义。解析时先依照[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)确定操作数的分组。定型时再根据参数类型、词法上下文和可见性选择定义。仅靠返回类型不能区分重载。没有适用候选或存在歧义时，调用被拒绝。

@@ -2,6 +2,8 @@
 
 ## 19.1 命令
 
+下面列出常用形式。`lymc` 的轻量版可检查源码、查询声明和证明目标。生成 JVM 产物需要 JVM 版编译器，执行已链接的 JAR 使用 `lym`。[安装与命令路径](../getting-started.md#从源码安装)
+
 ```text
 lymc check [SOURCE | --project DIR] [--json] [--work] [--reads] [--cold]
 lymc Main.lym
@@ -22,7 +24,29 @@ lym APP.jar [-- ARGUMENT...]
 
 `check --json` 的 `kernelRules` 列出生效的 kernel 原语规则。导入的公理由 `trustSummary` 记录。
 
-包含未解类型或层级约束、歧义候选、失败前提或错误证明的源码会收到可定位的诊断。程序编译要求源码检查通过。
+### 查询声明与证明目标
+
+以下命令使用[快速上手](../getting-started.md#从源码安装)设置的 `$checker`，从仓库根目录查询[安全下标项目](../../examples/safe-indexing/lym.project)。
+
+```sh
+"$checker" check --project examples/safe-indexing
+"$checker" lookup verified.access.elementAt --project examples/safe-indexing
+"$checker" goal 11 9 verified/access/Index.lym --project examples/safe-indexing
+```
+
+- `check` 检查整个项目。项目通过检查后，`lookup` 可按公开名称查询声明的类型、来源与公理依赖。若同名函数有多个重载，可用诊断列出的完整声明身份再次查询。用单引号包住含 `$` 的身份，以免 shell 展开它。
+- `goal` 的行、列从 1 开始。使用 `--project` 时，源码路径相对于项目目录。这里指向 [`elementAt` 的 `@exact`](../../examples/safe-indexing/verified/access/Index.lym#L11)。局部的 `valid` 证明下标合法，当前目标还要求证明返回值来自该位置。
+- 同一位置有多个分支时，查询逐个显示已形成的目标与局部绑定。后续动作失败时，仍可查询检查器已经到达的位置。若没有目标，先核对位置是否在证明动作内，再处理阻止检查器到达该处的前序错误。[查询范围](../implementation/declaration-lookup.md)
+
+### 根据诊断定位规则
+
+| 诊断涉及 | 优先核对 |
+| --- | --- |
+| 名字不可见或重载歧义 | [包与导入](04-source-files-packages.md#42-包与导入)、[实参类型与上下文候选](07-expressions-statements.md#76-调用)。带前提的候选仍按普通重载规则选择。 |
+| 无法推断类型或层级 | [类型实参和层级](06-types-and-propositions.md#61-sort)。核对实际参数与预期结果能否唯一确定省略项。 |
+| 调用前提未满足 | [前提检查](10-contracts.md#101-requires)。先确定是否需要静态证据，再核对证据所指的实参和状态。 |
+| 证明目标未关闭 | [证明动作](11-proof-language.md#111-目标与局部事实)与[局部事实](12-flow-proof-primitives.md)。核对引理的结论、重写方向和剩余前提。 |
+| 检查通过但导出失败 | [运行时依赖](18-erasure-semantics.md#181-ghost-边界)与[入口类型](capabilities.md#执行与库)。核对入口可达的计算是否都有运行表示。 |
 
 ## 19.2 Trust summary
 

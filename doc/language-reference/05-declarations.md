@@ -1,6 +1,15 @@
 # 5. 声明
 
-顶层声明受所在包、源文件作用域与可见性规则约束。函数和数学定义均须通过类型检查及各自的声明规则。
+顶层声明受所在包、源文件作用域与[可见性](04-source-files-packages.md#43-可见性)约束。声明的词序见[语法骨架](14-ebnf.md#文件与顶层声明)。
+
+| 声明 | 定义的内容 |
+| --- | --- |
+| [`type`、`val`](#51-类型与值) | 类型或命题的别名、具名值、只读扩展属性 |
+| [`fun`](#52-函数与契约)、[`operator`](#运算符声明) | 可调用的定义及其契约、运算符语法 |
+| [`inductive class`](#53-归纳数据) | 按构造子区分的值，可带递归字段或类型索引 |
+| [`class`](09-state-heap-snapshots.md#对象字段与引用) | 具有独立身份的对象及其字段和方法 |
+| [`theorem`、`axiom`](#54-定理与公理) | 有证明的命题、显式引入的公理 |
+| [`interface`、`object`](#55-接口对象与-context) | 方法和规律的要求，以及给出实现和证明的具名实例 |
 
 ## 5.1 类型与值
 
@@ -9,7 +18,7 @@ type Predicate(A: Type) = A -> Prop
 val origin: Nat = Nat.Zero
 ```
 
-`type` 是透明的类型/命题别名。顶层 `val` 是具名透明定义，必须有定义体。顶层和局部 `val` 都可以省略能够推断的类型标注。
+`type` 是透明的类型或命题别名。顶层 `val` 必须有定义体。要让其他文件在证明中展开取值，须声明 [`#transparent`](04-source-files-packages.md#跨文件展开)。顶层和局部 `val` 都可以省略能够推断的类型标注。
 
 带接收者的顶层 `val` 声明扩展属性。它需要显式结果类型，结果类型和定义体均可引用 `this`。
 
@@ -32,27 +41,49 @@ fun keep(flag: Bool): Bool
 = flag
 ```
 
-源码函数须提供可检查实现。`.lym` 中的规格子句声明函数保证，`.lymx` 函数按 `total` 检查。泛型参数、依赖参数和 `context` 参数可用于签名。`#requires` 和 `#ensures` 分别产生调用前提及返回保证的证明义务。
+函数签名可包含泛型参数、依赖参数和 `context` 参数。返回类型缺省为 `Unit`。函数体可写为 `= 表达式`、语句块或 `by proof { … }`，都须通过检查。接收者函数以 `this` 为隐含的首个值参数。
 
-同一包内的普通顶层函数可以同名，参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
+签名后的 `#requires` 约束本次调用，`#ensures` 约束正常出口。`result` 指实际返回值。上例的函数体直接返回 `flag`，故可用自反性证明返回保证。写法和适用位置见[函数规格](14-ebnf.md#函数与规格)与[契约](10-contracts.md)。
 
-顶层 `ghost fun` 隐含 `total`，将函数的使用限定在编译期。它可以返回 `Nat`、`Bool` 等数据，也可以声明成扩展函数。普通运行代码引用这类函数时，检查器报告诊断。 [编译期函数](18-erasure-semantics.md#ghost-fun)
+### 重载与函数值
 
-返回类型描述成功值。普通 `.lym` 函数默认允许 `RuntimeException` 逸出，`#throws E` 或 `#throws { E, F }` 额外公开业务错误。在返回类型之后可写 `#nothrow` 或 `#nothrow by proof { ... }`，保证满足前提的调用没有语言级异常逸出。调用方按已检查的公开接口处理错误。一个声明只能写 `#throws` 或 `#nothrow` 中的一种。 [异常与终止性](08-effects-purity-termination.md)
+同一包内的普通顶层函数可以同名，参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [调用选择](07-expressions-statements.md#76-调用) · [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
+
+### 阶段与异常
+
+顶层 `ghost fun` 隐含 `#total`，将函数的使用限定在编译期。它可以返回 `Nat`、`Bool` 等数据，也可以声明成扩展函数。普通运行代码引用这类函数时，检查器报告诊断。 [编译期函数](18-erasure-semantics.md#ghost-fun)
+
+返回类型描述成功值。普通 `.lym` 函数默认允许 `RuntimeException` 逸出，`#throws E` 或 `#throws { E, F }` 额外公开业务错误。在返回类型之后写 `#nothrow`，保证满足前提后没有语言级异常逸出。显式证明的适用范围见[无异常保证](08-effects-purity-termination.md#84-无异常保证)。调用方按已检查的公开接口处理错误。一个声明只能写 `#throws` 或 `#nothrow` 中的一种。 [异常与终止性](08-effects-purity-termination.md)
+
+### 泛型与接收者
 
 ```lym
-import lym.collections.*
+import lym.core.*
 universe u
 
 fun <A: Type u> chooseLeft(left: A, right: A): A = left
 fun <A: Type> List<A>.keep(): List<A> = this
 ```
 
-返回类型缺省为 `Unit`。后置条件使用 `result` 引用实际返回值。接收者是带 `this` 首参的普通函数。运算符声明为普通函数附加解析和解析后选择所需的元数据，运算的含义由关联函数的受检定义给出。
+`chooseLeft` 的类型参数可在不同宇宙层级实例化。`keep` 的接收者类型为 `List<A>`，在作用域中可用 `xs.keep()` 调用。
 
-运算符声明需写明符号和结合方式。内置符号使用语言固定的优先级，例如 `operator("+", infixl) fun combine(left: A, right: A): A`。自定义符号需提供优先级，例如 `operator("⋆", infixl, 70)`。调用函数时仍用声明中的普通函数名 `combine`。
+### 运算符声明
 
-函数和方法的内置契约位于签名之后。各子句的适用位置受声明形式约束。 [语法](14-ebnf.md) · [契约](10-contracts.md)
+`operator` 为函数指定符号和结合方式。声明后仍可按普通函数名调用。前缀运算符 `prefix` 取一个操作数，中缀运算符 `infix`、`infixl`、`infixr` 取两个。
+
+| 符号 | 声明要求 | 示例前缀 |
+| --- | --- | --- |
+| 内置符号 | 结合方式须与内置定义匹配，不能指定优先级 | `operator("+", infixl)` |
+| 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)` |
+
+例如，Prelude 为自然数加法提供了下列定义。表达式的分组由[运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)决定，选用的函数由[参数类型和可见候选](13-formal-declarations.md#139-operator)决定。
+
+```lym source=../../prelude/lym/math/nat/Arithmetic.lymx
+public operator("+", infixl) fun plus(left: Nat, right: Nat): Nat #transparent = when (left) {
+    case Zero => right
+    case Succ(previous) => Succ(plus(previous, right))
+}
+```
 
 ## 5.3 归纳数据
 
@@ -79,7 +110,7 @@ inductive class Tree<A: Type>: Type {
 theorem identity<A: Type>(x: A): x == x by proof { @exact(refl) }
 ```
 
-`theorem` 需要最终核心证书。公理只能在显式 trusted package 中声明，并进入 trust summary；它不提供计算实现。
+`theorem` 的结论须为命题，证明须通过内核核验。`axiom` 只能在显式的 `trusted package` 中声明，跨模块使用须显式导入。公理会计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)，不提供计算实现。
 
 ## 5.5 接口、对象与 context
 
@@ -87,4 +118,4 @@ theorem identity<A: Type>(x: A): x == x by proof { @exact(refl) }
 
 命名 `object` 须指定一个具体的接口类型，并为每个成员提供相应的实现或受检证明。记录层级由实际字段的 `Sort` 决定，下限为 `Type`。派生规律可写成以该接口值为参数的普通定理。 [接口与定理字段](13-formal-declarations.md)
 
-`context` 参数和词法上下文提供编译期的局部实例选择。`withContext` 与局部 `context val` 仅在各自作用域内提供候选。成员选择和运算符解析须确定唯一候选。 [上下文参数](13-formal-declarations.md#138-context-参数与-lexical-context)
+`context` 参数和词法上下文提供编译期的局部实例选择。`withContext` 可在块内增加候选。成员选择和运算符解析须确定唯一候选。 [上下文参数](13-formal-declarations.md#138-context-参数与-lexical-context)

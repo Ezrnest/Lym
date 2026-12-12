@@ -1,46 +1,90 @@
 # 14. 表层语法骨架
 
-下列 EBNF 描述源码的语法结构。依赖类型、作用域、证明及契约的静态约束由各章规定。重复子句和相互冲突的保证按对应的契约规则检查。 [函数契约](10-contracts.md)
+下列 EBNF 描述常用源码形式及子句顺序。双引号内是源码拼写，`|` 表示选择，`?`、`*`、`+` 分别表示可选、零次或多次、一次或多次。`Ident`、`Number`、`StringLiteral` 分别表示标识符、十进制整数记号和字符串字面量，见[词法约定](03-lexical-conventions.md)。
+
+[文件与顶层声明](#文件与顶层声明) · [数据、类与接口](#数据类与接口) · [函数与规格](#函数与规格) · [类型与形参](#类型与形参) · [调用与证据](#调用与证据) · [语句与循环](#语句与循环) · [模式与分支](#模式与分支) · [证明块](#证明块)
+
+`Type`、`Expression` 等只展开与当前规则相关的形式。各章规定类型、作用域、证明义务和允许的组合。能按语法解析的结构还须满足[当前工具链的检查限制](capabilities.md)。例如，规格列表可含多个子句，仍须排除重复声明与冲突的保证。
+
+## 文件与顶层声明
 
 ```text
 Program       ::= PackageDecl? ImportDecl* UniverseDecl* Declaration*
+QualifiedName ::= Ident ("." Ident)*
 PackageDecl   ::= "trusted"? "package" QualifiedName
-ImportDecl    ::= "public"? "import" QualifiedName (".*")? ("as" Ident)?
-UniverseDecl  ::= "universe" Ident ("," Ident)*
-Declaration   ::= MutualGroup | NativeBinding | "@" "tactic" Visibility? FunDecl
-                | "@" "intrinsic" "(" StringLiteral ")" Visibility? FunDecl
-                | QuotientPrimitive
+ImportDecl    ::= "public"? "import" QualifiedName ("." "*")? ("as" Ident)?
+UniverseDecl  ::= "universe" Ident ("," Ident)* ";"?
+Declaration   ::= MutualGroup | NativeBinding | QuotientPrimitive
                 | CoercionAnnotation "public" ExtensionVal
-                | Visibility? (TypeAlias | TopVal | FunDecl | ClassDecl | InductiveDecl
+                | FunAnnotation* Visibility? FunDecl
+                | Visibility? (TypeAlias | TopVal | ClassDecl | InductiveDecl
                             | InterfaceDecl | ObjectDecl | ProofDecl | RuleGroup | AxiomDecl)
-MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
 Visibility    ::= "public" | "internal" | "private"
-TypeAlias     ::= "type" Ident Params? "=" Type
+TypeAlias     ::= "type" Ident Params? "=" Type ";"?
+TopVal        ::= "val" Ident (":" Type)? Transparent? "=" Expression | ExtensionVal
+ExtensionVal  ::= "val" TypeParams? Receiver Ident ":" Type Transparent? "=" Expression
+ProofDecl     ::= "theorem" QualifiedName TypeParams? Params ":" Expression ProofBody
+RuleGroup     ::= "rulegroup" Ident "{" QualifiedName ("," QualifiedName)* ","? "}"
+AxiomDecl     ::= "axiom" QualifiedName TypeParams? Params ":" Expression
+NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
+                  StringLiteral StringLiteral StringLiteral "assumes" Ident ";"?
+```
+
+公理和原生绑定要求显式 `trusted package`。原生绑定的三个字符串依次指定 JAR 相对路径、小写 SHA-256 和 `Class#method` 入口。普通源码及证明引用参考函数。 [包与导入](04-source-files-packages.md#42-包与导入) · [原生绑定与目标公理集](../implementation/native-execution.md)
+
+### 声明注解
+
+```text
+FunAnnotation ::= "@" "tactic" | "@" "decisionFor" "(" QualifiedName ")"
+                | "@" "intrinsic" "(" StringLiteral ")"
 QuotientPrimitive ::= "@" "primitive" "(" "\"quotient\"" ")"
                       Visibility? "type" Ident Params ":" Type
-TopVal        ::= "val" Ident (":" Type)? "=" Expression | ExtensionVal
-ExtensionVal  ::= "val" TypeParams? Receiver Ident ":" Type "=" Expression
 CoercionAnnotation ::= "@" "coercion" "(" CoercionRole ("," CoercionRole)* ")"
 CoercionRole  ::= "type" | "call" | "value"
+```
+
+| 注解 | 适用位置与约束 |
+| --- | --- |
+| [`@tactic`](11-proof-language.md#115-自定义-tactic) | 无接收者、显式声明结果类型的顶层全函数。 |
+| [`@decisionFor(P)`](10-contracts.md#命题判定) | 为命题 `P` 提供默认判定的顶层全函数。括号中写命题的声明名。 |
+| [`@coercion`](16-elaboration.md#1621-隐式参数与受控转换) | 源类型定义模块的公开归纳记录字段或只读扩展属性。可列出多个角色。 |
+| [`@intrinsic`](../implementation/native-execution.md#内置数组表示) | 工具链随附的 Prelude 中与受检参考定义对应的内置操作。 |
+| [`@primitive("quotient")`](06-types-and-propositions.md#610-通用商类型) | 仅限 Prelude 的普通包。内核核验商类型族的签名，生成引入和消去规则。 |
+
+## 数据、类与接口
+
+```text
 InductiveDecl ::= "inductive" "class" Ident TypeParams?
                   (InductiveFields (":" Type)? | (":" Type)? "{" InductiveCase* "}")
 InductiveCase ::= Visibility? "case" Ident TypeParams? InductiveFields? ":" Type (";" | ",")?
 InductiveFields ::= "(" InductiveField ("," InductiveField)* ","? ")"
 InductiveField ::= CoercionAnnotation? Visibility? "ghost"? Ident ":" Type
-FunDecl       ::= ("ghost" | OperatorSpec)* "fun" TypeParams? Receiver? Ident Params (":" Type)?
-                  (Guarantee | Contract | Decreases | WellFoundedDecreases)*
-                  ("=" Expression | Block | ProofBody)
 ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," ClassParameter)* ","?)? ")"
-                  (":" Type ("(" CallArguments? ")")?)? ("{" ClassMethod* "}")?
-ClassParameter ::= (Visibility? ("val" | "var"))? Ident ":" Type
-ClassMethod   ::= Visibility? ("open" "override"? | "override")? FunDecl
-InterfaceDecl ::= "ref"? "interface" Ident TypeParams? "{" InterfaceMember+ "}"
-InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
+                  (":" Type ("(" Arguments? ")")?)? ("{" ClassMethod* "}")?
+ClassParameter ::= (Visibility? ("ghost"? "val" | "var"))? Ident ":" Type
+ClassMethod   ::= ("public" | "internal")? ("open" "override"? | "override")?
+                  "fun" TypeParams? Ident Params (":" Type)? FunctionSpec* FunctionBody
+InterfaceDecl ::= "interface" Ident TypeParams? "{" InterfaceMember+ "}"
+                | "ref" "interface" Ident "{" InterfaceMember+ "}"
+InterfaceMember ::= Visibility? ("fun" TypeParams? Ident Params ":" Type
                     | "theorem" Ident TypeParams? Params ":" Expression)
 ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ProofDecl))* "}"
-WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
+```
+
+类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。引用协议不带构造实参，也不接受泛型方法和定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
+
+## 函数与规格
+
+```text
+FunDecl       ::= ("ghost" | OperatorSpec)* "fun" TypeParams? Receiver? Ident Params (":" Type)?
+                  FunctionSpec* FunctionBody
+Receiver      ::= Type "."
+FunctionBody  ::= "=" Expression | Block | ProofBody
+MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
 OperatorSpec  ::= "operator" "(" StringLiteral "," Fixity ("," Number)? ")"
 Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"
+FunctionSpec  ::= Guarantee | Contract | Decreases | WellFoundedDecreases | Transparent
+Transparent   ::= "#" "transparent"
 Guarantee     ::= "#" ("pure" | "terminating" | "total" | "nothrow" ProofBody?)
                 | ThrowsClause | Footprint | NoEscape
 NoEscape      ::= "#" "noescape" "(" Ident ")"
@@ -48,36 +92,22 @@ ThrowsClause  ::= "#" "throws" (Type | "{" Type ("," Type)* ","? "}")
 Footprint     ::= "#" ("reads" | "modifies") ("*" | "{" (FootprintPlace ("," FootprintPlace)*)? "}")
 FootprintPlace ::= QualifiedName ("[" IndexBound ("..<" IndexBound)? "]")?
 IndexBound    ::= Number | QualifiedName
-Receiver      ::= Type "."
-Contract      ::= "#" "requires" "static"? ("(" Ident ":" Expression ")"
-                    | ("(" Ident ")")? "{" Expression "}") ("else" "throw" Expression)?
+Contract      ::= "#" "requires" ("static" Precondition | Precondition ("else" "throw" Expression)?)
                 | "#" "ensures" "throws"? "{" Expression "}" ProofBody?
-ProofDecl     ::= "theorem" QualifiedName TypeParams? Params
-                  ":" Expression ProofBody
-ProofBody     ::= "by" ProofBlock
-RuleGroup     ::= "rulegroup" Ident "{" QualifiedName ("," QualifiedName)* ","? "}"
-AxiomDecl     ::= "axiom" QualifiedName TypeParams? Params ":" Expression
-NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
-                  String String String "assumes" Ident ";"?
+Precondition  ::= "(" Ident ":" Expression ")" | ("(" Ident ")")? "{" Expression "}"
+Decreases     ::= "#" "decreases" "{" Expression "}"
+WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
 ```
 
-公理要求显式 `trusted package`。顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。每个函数至多一条 `#decreases`。带度量的互递归组要求各成员都声明自然数度量。带关系的形式用于普通无抛出顶层函数的直接自调用。类、接口及对象的声明限制见相应章节。 [终止性](08-effects-purity-termination.md#81-结构递归) · [类与父视图](09-state-heap-snapshots.md) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
+顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。`ghost` 函数修饰符用于顶层声明。`#transparent` 控制定义能否跨文件展开。 [编译期函数](18-erasure-semantics.md#ghost-fun) · [可见性与展开](04-source-files-packages.md#43-可见性) · [运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)
 
-`ghost` 函数修饰符用于顶层声明。一个 `mutual` 组内的函数须采用同一阶段。 [编译期函数](18-erasure-semantics.md#ghost-fun)
+每个函数至多一条 `#decreases`。带关系的形式用于普通无抛出顶层函数的直接自调用。`mutual` 组内的函数须采用同一阶段并显式声明结果类型。承诺终止的组要求各成员都声明自然数度量。 [递归与终止](08-effects-purity-termination.md#81-结构递归) · [函数契约](10-contracts.md)
 
-`@tactic` 注解只用于顶层、无接收者的 `total` 函数，并要求显式结果类型。 [策略入口签名](11-proof-language.md#115-自定义-tactic)
-
-`@intrinsic` 用于随工具链构建的 prelude，标明可执行同一 checked 参考定义的内置操作。 [内置数组表示](../implementation/native-execution.md#内置数组表示)
-
-`@primitive("quotient")` 只用于工具链 prelude 的普通包。内核核验商类型族的签名并生成引入和消去规则。 [通用商类型](06-types-and-propositions.md#610-通用商类型)
-
-`@coercion` 可标注源类型定义模块的公开归纳记录字段或只读扩展属性。作为顶层声明使用时，`val` 须带接收者。角色名只用于该注解，可以在一个注解中列出多个角色。 [受控转换](16-elaboration.md#1621-隐式参数与受控转换)
-
-原生绑定在 `trusted package` 中声明。三个字符串依次指定 JAR 相对路径、小写 SHA-256 和 `Class#method` 入口。普通源码及证明引用参考函数。 [原生绑定与目标公理集](../implementation/native-execution.md)
+## 类型与形参
 
 ```text
-Type          ::= Name | Sort | Application | DependentPi | FunctionType
-                | CallableType | Equality | TypeLambda
+Type          ::= QualifiedName | Sort | Application | DependentPi | FunctionType
+                | CallableType | Equality | TypeLambda | "(" Type ")"
 Sort          ::= "Prop" | "Type" Level? | "Sort" Level
 Level         ::= LevelAtom ("+" "1")*
 LevelAtom     ::= Number | Ident | "(" Level ")"
@@ -95,44 +125,105 @@ Params        ::= "(" (Param ("," Param)*)? ")"
 Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 ```
 
-分组的具名 binder 用于类型位置，命题表达式使用单 binder 逐层书写。返回带规格的函数时，用括号界定它自己的规格，例如 `fun make(): (fun(): Nat #nothrow) #total`。层级在文件 prolog 中声明。显式实例化使用 `f.{u}<A>(x)`。未解的类型或层级参数必须在提交声明前解决。
+类型位置可以成组引入具名参数，命题表达式逐层引入单个参数。层级在文件开头声明。未解的类型或层级参数必须在提交声明前解决。
+
+可调用类型的语法包含 `#ensures`，不包括证明块和 `#requires`。当前检查器接受的子集见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。返回带规格的函数时，用括号界定其规格。以 `fun make(): (fun(): Nat #nothrow) #total` 为例，`#nothrow` 属于返回的函数，`#total` 属于 `make`。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
+
+## 调用与证据
+
+表达式包括名字、字面量、列表、二元组、字段、下标、半开范围、运算、调用、lambda、块、条件、匹配、异常和 `withContext` 等形式。运算分组见[表达式与语句](07-expressions-statements.md)。
 
 ```text
-Statement     ::= Val | Var | Assignment | Check | Return | "break" | "continue"
-                | While | For | "ghost" Block | Expression
-Val           ::= "ghost"? "val" Ident (":" Type)? "=" Expression
-                | "ghost"? "val" "(" Ident "," Ident ")" "=" Expression
-Var           ::= "ghost"? "var" Ident (":" Type)? "=" Expression
-Assignment    ::= (Ident | Field | Index) "=" Expression
-Check         ::= "check" "{" Expression "}" ProofBody?
-Return        ::= "return" Expression?
-While         ::= "while" "(" Expression ")" (LoopClause | Decreases)* LoopBody
-For           ::= "for" "(" Pattern "in" Expression ")" LoopClause* LoopBody
-LoopClause    ::= Invariant | Exits
-LoopBody      ::= Block | Statement
-Invariant     ::= "#" "invariant" "{" Expression "}"
-Decreases     ::= "#" "decreases" "{" Expression "}"
-Exits         ::= "#" "exits" "{" Expression "}" ProofBody?
-Block         ::= "{" Statement* Expression? "}"
-CallArguments ::= Expression ("," Expression)* ("," NamedArguments)? | NamedArguments
+Call          ::= Callee "(" CallArguments? ")" Using? Gives?
+                | Callee ("(" Arguments? ")")? Lambda Using? Gives?
+Callee        ::= Expression UniverseArgs? TypeArgs?
+UniverseArgs  ::= "." "{" Level ("," Level)* "}"
+TypeArgs      ::= "<" Type ("," Type)* ">"
+Arguments     ::= Expression ("," Expression)*
+CallArguments ::= Arguments ("," NamedArguments)? | NamedArguments
 NamedArguments ::= Ident "=" Expression ("," Ident "=" Expression)*
-Throw         ::= "throw" Expression
-Try           ::= "try" Block (Catch ["finally" Block] | "finally" Block)
-Catch         ::= "catch" "{" CaseSeparator* Handler (CaseSeparator* Handler)* CaseSeparator* "}"
+Lambda        ::= "{" (LambdaParams? | "(" LambdaParams? ")") "->" BlockContents "}"
+LambdaParams  ::= LambdaParam ("," LambdaParam)*
+LambdaParam   ::= "ghost"? Ident (":" Type)?
+Using         ::= "using" "(" (Expression | NamedArguments) ")"
+Gives         ::= "gives" "(" Ident (":" Expression)? ")"
 WithContext   ::= "withContext" "(" ContextEntry ("," ContextEntry)* ")" Block
 ContextEntry  ::= (Ident "=")? Expression
                 | ("coercion" | "typeCoercion" | "functionCoercion") QualifiedName
-Handler       ::= "case" Pattern "=>" Expression
-CaseSeparator ::= "," | ";"
+```
+
+显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [调用](07-expressions-statements.md#76-调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
+
+`using` 提供前提证据，`gives` 命名正常返回后取得的证据。各子句至多出现一次，关键字须与前一部分的结束记号同一行。两者同时出现时，顺序为 `f(x) using (valid = h) gives (ok)`。无名写法 `using (h)` 要求恰有一条前提。 [前提](10-contracts.md#101-requires) · [后置条件](10-contracts.md#102-ensures)
+
+## 语句与循环
+
+```text
+Block         ::= "{" BlockContents "}"
+BlockContents ::= (Statement ";"?)* Expression?
+Statement     ::= Val | Var | Assignment | Check | Return | "break" | "continue"
+                | LocalFun | "mutual" "{" (LocalFun ";"?)+ "}"
+                | While | For | "ghost" Block | Expression
+LocalFun      ::= "fun" TypeParams? Ident Params (":" Type)? FunctionSpec* ("=" Expression | Block)
+Val           ::= "ghost"? "val" Ident (":" Type)? "=" Expression
+                | "ghost"? "val" "(" Ident "," Ident ")" "=" Expression
+                | "val" QualifiedName "(" (FieldPattern ("," FieldPattern)*)? ")" "=" Expression
+Var           ::= "ghost"? "var" Ident (":" Type)? "=" Expression
+Assignment    ::= (Ident | Field | Index) "=" Expression
+Check         ::= "check" ("(" Ident ")")? "{" Expression "}" ProofBody?
+Return        ::= "return" Expression?
+While         ::= "while" "(" Expression ")" (LoopClause | Decreases)* LoopBody
+For           ::= "for" "(" FieldPattern "in" Expression ")" Progress? Yield? Done? LoopClause* LoopBody
+Progress      ::= "progress" "(" Binding "," Binding ")"
+Yield         ::= "yield" "(" Binding "," Binding ")"
+Done          ::= "done" "(" Binding ")"
+Binding       ::= Ident | "_"
+LoopClause    ::= Invariant | Exits
+LoopBody      ::= Block | Statement
+Invariant     ::= "#" "invariant" "{" Expression "}"
+Exits         ::= "#" "exits" "{" Expression "}" ProofBody?
+```
+
+块末尾未加分号的表达式给出块的值。局部函数不写可见性修饰符。`check(h) { P }` 中的 `h` 命名已建立的局部证据。 [块表达式](07-expressions-statements.md#72-块表达式) · [局部函数](08-effects-purity-termination.md#85-普通计算与局部函数) · [局部证明](12-flow-proof-primitives.md#121-局部-check)
+
+`for` 的三个可选子句按 `progress`、`yield`、`done` 的顺序写在循环规格之前。它们分别绑定交付数与当前位置、下一位置与本次交付的证据、自然耗尽的证据。`_` 省略对应绑定。`done` 的证据不能用于 `break` 出口。 [有限遍历](07-expressions-statements.md#79-有限-for-与解构)
+
+两种循环都可声明多条 `#invariant` 和 `#exits`。只有 `while` 可声明一条自然数度量形式的 `#decreases`。`break` 和 `continue` 须位于循环内。 [循环义务](10-contracts.md#105-循环)
+
+## 模式与分支
+
+```text
+If            ::= "if" "(" Expression ")" Expression ("else" Expression)?
 ValueWhen     ::= "when" "(" Expression ")" WhenMotive? "{" (ValueBranch | CaseSeparator)* "}"
-WhenMotive   ::= "motive" "(" Ident ("," Ident)* ")" "{" Type "}"
+WhenMotive    ::= "motive" "(" Ident ("," Ident)* ")" "{" Type "}"
 ValueBranch   ::= "case" Pattern ("|" Pattern)* ("if" Expression)? "=>" Expression
+Pattern       ::= "_" | Constructor | Ident ":" ("_" | Constructor)
+Constructor   ::= QualifiedName | ConstructorPattern
+ConstructorPattern ::= QualifiedName "(" (FieldPattern ("," FieldPattern)*)? ")"
+                     | "(" FieldPattern "," FieldPattern ")"
+FieldPattern  ::= Binding | ConstructorPattern | Ident ":" ("_" | Constructor)
+                | "true" | "false" | "unit"
+CaseSeparator ::= "," | ";"
+Throw         ::= "throw" Expression
+Try           ::= "try" Block (Catch ("finally" Block)? | "finally" Block)
+Catch         ::= "catch" "{" CaseSeparator* Handler (CaseSeparator* Handler)* CaseSeparator* "}"
+Handler       ::= "case" (Pattern | Ident ":" NominalType) "=>" Expression
+```
+
+在 `case` 的最外层，裸名表示构造子。在构造子字段或 `for` 的元素模式中，普通裸名引入绑定，零参数构造子需要括号，例如 `List.nil()`。`true`、`false` 和 `unit` 仍表示相应构造子。 [嵌套模式](13-formal-declarations.md#1361-嵌套构造子模式)
+
+值匹配的分支可列出备选模式并附加守卫。`catch` 和证明分支不接受这两种写法。异常处理器可用 `case e: E => ...` 绑定指定类型的异常。 [模式与覆盖](13-formal-declarations.md#1362-覆盖与分支次序) · [异常处理](07-expressions-statements.md#712-throw-与-trycatch)
+
+## 证明块
+
+```text
+ProofBody     ::= "by" ProofBlock
 ProofBlock    ::= "proof" ProofSteps
 ProofSteps    ::= "{" (ProofStep | CaseSeparator)* "}"
 ProofStep     ::= "@" ProofActionName "(" Arguments? ")" ProofSteps?
                 | "@" "induct" "(" Expression ")" InductionCases
                 | "when" "(" Expression ")" ProofCases
-ProofActionName ::= QualifiedName (".{" Level ("," Level)* "}")? ("<" Type ("," Type)* ">")?
+ProofActionName ::= QualifiedName UniverseArgs? TypeArgs?
 ProofCases    ::= "{" (ProofCase | CaseSeparator)* "}"
 InductionCases ::= "{" (InductionCase | CaseSeparator)* "}"
 ProofCase     ::= "case" Pattern "=>" ProofBranchBody
@@ -140,4 +231,4 @@ InductionCase ::= "case" Pattern ("with" Ident ("," Ident)*)? "=>" ProofBranchBo
 ProofBranchBody ::= ProofStep | ProofSteps | ProofBlock
 ```
 
-表达式包括调用、接收者、字面量、列表、Pair、索引、半开范围、lambda、`if` / `when`、异常表达式、`withContext` 和块。普通调用的括号内可用 `label = expression` 传入具名实参，每个标签至多出现一次。位置实参位于具名实参之前。全用位置实参的调用可以把最后一个回调实参写在括号外。类型索引和命题中的值调用沿用这套实参语法。循环可声明多条 `#exits`，跳转须位于循环内。证明分支的 `with` 用于 `@induct` 的归纳假设，值分支的备选模式和守卫见[匹配规则](13-formal-declarations.md#1363-结构递归与边界)。回调类型可用 `fun(A): B #throws E` 声明业务错误。 [异常规则](08-effects-purity-termination.md) · [形式化声明](13-formal-declarations.md)
+语法上只有自定义策略名可带显式层级和类型实参。当前直接调用的限制见[自定义策略](11-proof-language.md#115-自定义-tactic)。内置动作的参数按动作解释，例如 `@intro` 可接收模式。`with` 在 `@induct` 的分支中引入归纳假设。 [证明动作](11-proof-language.md) · [归纳与分情况](11-proof-language.md#113-归纳与分情况)

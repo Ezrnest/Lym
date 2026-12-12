@@ -1,5 +1,7 @@
 # 6. 类型与命题
 
+[宇宙层级](#61-sort) · [基本类型](#62-基本类型) · [可选值](#63-可选值) · [函数类型](#64-函数类型) · [精化类型](#65-精化类型) · [等式](#66-等式类型) · [逻辑连接词](#67-逻辑连接词) · [构造与析构](#68-按预期类型构造与析构) · [归纳类型](#69-归纳类型) · [商类型](#610-通用商类型)
+
 ## 6.1 Sort
 
 ```text
@@ -9,7 +11,7 @@ Type u     // Sort (u + 1)
 Sort u     // 可包含命题层级的 sort
 ```
 
-示例：
+下列例子给出常用类型和表达式所在的层级。
 
 ```text
 Int       : Type 0
@@ -29,22 +31,26 @@ x == y    : Bool  // 值位置；命题位置为核心等式
 ```lym
 universe u, v
 
-public fun <A: Type u> identity(x: A): A = x
+public fun <A: Type u> identity(x: A): A #total = x
 public type Function(A: Sort u, B: Sort v) = A -> B
 public theorem identityLaw<A: Type u>(x: A): identity(x) == x by proof {
     @exact(refl)
 }
 
-public fun typeIdentity(): Type 0 = identity.{1}<Type 0>(Bool)
+public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 ```
 
-层级表达式包括非负整数、已声明名字、`u + 1`、`max(u, v)`、`imax(u, v)` 与括号。依赖函数的类型层级使用 `imax`。右侧为 `0` 时结果为 `0`，否则取两侧最大值。`Sort` 必须有层级参数；无参数 `Type` 保持 `Type 0`，不会自动产生新 universe。
+### 层级的计算与实例化
 
-声明只量化其类型和定义/证明实际使用的层级，按文件 `universe` 声明顺序排列。调用可用 `name.{u, v}` 显式指定层级，层级实参位于 `<A, B>` 之前。省略时从实参和已知结果类型求解。例如 `identity<Bool>(true)` 使用层级 `0`，`identity<Type 0>(Bool)` 使用层级 `1`。无法求解时必须显式指定，不能把未解参数默认设为 `0`。不同文件的同名 universe 不是同一个绑定。
+层级表达式包括非负整数、已声明名字、`u + 1`、`max(u, v)`、`imax(u, v)` 与括号。依赖函数的类型层级使用 `imax`。右侧为 `0` 时结果为 `0`，否则取两侧最大值。`Sort` 必须有层级参数；无参数 `Type` 保持 `Type 0`，不会自动产生新的层级参数。
 
-显式 universe 也能用于函数返回类型，例如 `Box.{u, v}<A>`；其中的花括号属于层级实参，后续函数体仍使用 `= expression` 或独立的 `{ ... }`。
+声明只量化其类型和定义/证明实际使用的层级，按文件 `universe` 声明顺序排列。调用可用 `name.{u, v}` 显式指定层级，层级实参位于 `<A, B>` 之前。省略时从实参和已知结果类型求解。例如 `identity<Bool>(true)` 使用层级 `0`，`identity<Type 0>(Bool)` 使用层级 `1`。无法求解时必须显式指定，不能把未解参数默认设为 `0`。不同文件的同名层级参数相互独立。
+
+显式层级实参也能用于函数返回类型，例如 `Box.{u, v}<A>`；其中的花括号属于层级实参，后续函数体仍使用 `= expression` 或独立的 `{ ... }`。
 
 记录投影采用接收者已有的归纳族实例。例如，`A : Type u` 也能作为 `Type max(u,v)` 的类型实参。当接收者已在较高层级构造时，读取其字段会保留该层级。要把一个已经构造的 `List.{u}<A>` 转为 `List.{max(u,v)}<A>`，仍须在目标层级提供值。[归纳族与转换](15-lcc-core-calculus.md)
+
+### 实参占位与索引
 
 类型应用的实参位置可以用 `_` 补全。例如，已知 `m: Matrix<Bool, n, k>` 时，`val copy: Matrix<_, _, k> = m` 从初始化值补出 `Bool` 和 `n`。普通调用的显式实参也可写占位，例如 `member<Bool, _, k>(m)`。检查器使用实参和已知类型中的约束，成功时核心项保留完整实参。在形参类型这类缺少补全依据的位置，须显式给出实参。
 
@@ -54,7 +60,7 @@ public fun typeIdentity(): Type 0 = identity.{1}<Type 0>(Bool)
 
 对于 `A: Sort u`，`A` 上的等式使用 `Eq.{u}`。`Bool` 上的等式使用 `Eq.{1}`，命题证明之间的等式使用 `Eq.{0}`。相同源码定理可实例化到证明、普通数据和类型对象。`core/EqTools.lymx` 提供 Sort 多态的对称、传递、相容性与 `transport`，`core/EqualityInterfaces.lymx` 提供 `cast` 并公开默认判定。显式 core 调用的层级规则及 API 见 [等式与依赖值转换](../stdlib/equality-and-transport.md)。
 
-使用符号层级时需显式声明 `universe u`，并写出所用的 `Type u` 或 `Sort u`。`Type*` 和 `Sort*` 不是层级绑定形式。一般 `max` 或 `imax` 方程可能需要调用处显式给出层级。接口、方法和 law 可复用所声明的层级。 [符号层级接口](../implementation/checked-interface-laws.md#符号层级)
+使用符号层级时需显式声明 `universe u`，并写出所用的 `Type u` 或 `Sort u`。`Type*` 和 `Sort*` 不是层级绑定形式。一般 `max` 或 `imax` 方程可能需要调用处显式给出层级。接口、方法和定理字段 可复用所声明的层级。 [符号层级接口](../implementation/checked-interface-laws.md#符号层级)
 
 示例可参见[宇宙多态列表](../../prelude/lym/core/List.lymx)与[跨层级列表程序](../../tests/fixtures/language/packages/examples/prototype/universeList/universe-list.lym)。
 
@@ -78,7 +84,7 @@ public fun typeIdentity(): Type 0 = identity.{1}<Type 0>(Bool)
 
 ## 6.4 函数类型
 
-非依赖函数类型用 `A -> B`，多参数函数用右结合的 `A -> B -> C`。依赖函数用 `(x: A) -> B(x)`。嵌套形式 `(x: A) -> (y: B(x)) -> C(x, y)` 可用于类型、定理目标和 proof action 参数。前一个绑定在后续参数类型及最终结果类型中可见。
+非依赖函数类型用 `A -> B`，多参数函数用右结合的 `A -> B -> C`。依赖函数用 `(x: A) -> B(x)`。嵌套形式 `(x: A) -> (y: B(x)) -> C(x, y)` 可用于类型、定理目标和证明动作的参数。前一个绑定在后续参数类型及最终结果类型中可见。
 
 类型标注和类型别名允许把具名参数合写成 `(x: A, y: B(x)) -> C(x, y)`。定理目标和证明动作中的命题使用逐层绑定。两种形式均对应嵌套的核心 `Pi`。
 
@@ -91,7 +97,17 @@ theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
 }
 ```
 
-程序回调可用 `fun(...)` 类型声明依赖签名和效果保证。裸箭头表示全函数。 [函数效果](08-effects-purity-termination.md#83-错误类型与调用)
+下列类型的调用方式和保证不同。表中的 `A`、`B` 表示类型，`B(x)` 表示依赖 `x` 的类型。
+
+| 写法 | 调用 | 签名给出的保证 |
+| --- | --- | --- |
+| `A -> B` | `f(a)` | 全函数，结果类型为 `B` |
+| `(x: A) -> B(x)` | `f(a)` | 全函数，结果类型为 `B(a)` |
+| `fun(x: A): B(x) #nothrow` | `f(a)` | 正常返回时结果类型为 `B(a)`。无异常保证本身不要求终止或纯性 |
+| `fun(): B #nothrow` | `f()` | 无参回调，保证无异常逸出 |
+| `fun(Unit): B #nothrow` | `f(unit)` | 接受一个 `Unit` 实参，保证无异常逸出 |
+
+返回的函数本身带规格时，用括号划定范围，见[类型与形参](14-ebnf.md#类型与形参)和[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。
 
 ## 6.5 精化类型
 
@@ -112,17 +128,17 @@ type PositiveNat = Subtype<Nat, { value: Nat -> Lt<Nat.Zero, value> }>
 a == b : Prop
 ```
 
-推断等式操作数的类型时，会逐参数展开透明函数类型别名。例如 `f: Arrow<A, B>` 与 `g: Arrow<A, B>` 中 `Arrow(A, B) = A -> B`，`f(x) == g(x)` 的等式载体可推断为 `B`；嵌套别名和依赖返回族沿用同一规则，保留一般 Sort 与独立 universe。展开只帮助类型推断，实参、返回类型及最终证明仍由 kernel 检查；不同函数本身相等仍需要相应证据。
+推断等式操作数的类型时，会逐参数展开透明函数类型别名。例如 `f: Arrow<A, B>` 与 `g: Arrow<A, B>` 中 `Arrow(A, B) = A -> B`，`f(x) == g(x)` 的等式载体可推断为 `B`；嵌套别名和依赖返回族沿用同一规则，保留各自的 `Sort` 与宇宙层级。展开只帮助类型推断，实参、返回类型及最终证明仍由内核检查。要证明两个函数本身相等，仍须提供相应证据。
 
-基础构造：
+等式的自反证明具有下列类型。
 
 ```text
 refl : x == x
 ```
 
-在 proof block 内可用 `@rewrite(h)` 沿等式重写，用 `@subst(h)` 作依赖替换，或用 `@have` 证明中间步骤。 [等式与计算](11-proof-language.md#112-等式与计算)
+给定 `h: x == y`，证明块中的 `@rewrite(h)` 可沿等式改写目标。若 `P: A -> Prop` 且 `hx: P(x)`，可用 Prelude 的 [`subst(P, x, y, h, hx)`](../../prelude/lym/core/EqTools.lymx) 得到 `P(y)` 的证明。需要沿等式转换依赖数据时用 `transport`。 [等式与计算](11-proof-language.md#112-等式与计算)
 
-`import lym.core.*` 还提供普通源码归纳定义 `HEq<A, left, B, right>`，表示可能属于不同类型的两个值相等；`A`、`B` 同属一个 `Sort u`。它只有自反构造器，不是新增公理。同类型时 `heqOfEq` / `eqOfHEq` 与普通等式互相转换，`castHEq` / `transportHEq` 说明有证明的转换保持异类型等式；相应操作和规律见 [等式与依赖值转换](../stdlib/equality-and-transport.md)。
+扩展库通过普通归纳定义提供 `HEq<A, left, B, right>`，表示可能属于不同类型的两个值相等；`A`、`B` 同属一个 `Sort u`。它只有自反构造器，不引入公理。两端同类型时，`heqOfEq` / `eqOfHEq` 与普通等式互相转换，`castHEq` / `transportHEq` 说明有证明的转换保持异类型等式；相应操作和规律见 [等式与依赖值转换](../stdlib/equality-and-transport.md)。
 
 ## 6.7 逻辑连接词
 
@@ -134,9 +150,9 @@ refl : x == x
 
 `Nonempty<A: Sort u>` 只记录类型有值，量词库提供最多三层显式依赖参数的蕴含映射定理。`Exists` 和 `Nonempty` 中的见证受命题消去规则限制。可执行的可选数据使用 `Option<A: Type u>`。相关定理与查找程序见 [量词与存在见证](../stdlib/quantifiers-and-search.md)。
 
-`ExistsUnique<A, P>` 是 `Exists<A, { x: A -> And<P(x), ((y: A) -> P(y) -> y == x)> }>` 的透明别名，属于 `Prop`。唯一性本身不提供可执行的选择函数。`Subsingleton<A>` 是显式的任意两值相等证据，允许空类型，不隐含 Nonempty。相关基础、依赖量词交换与按键查询见 [唯一存在性](../stdlib/unique-existence.md)。
+扩展库的 `ExistsUnique<A, P>` 是 `Exists<A, { x: A -> And<P(x), ((y: A) -> P(y) -> y == x)> }>` 的透明别名，属于 `Prop`。唯一性本身不提供可执行的选择函数。`Subsingleton<A>` 是显式的任意两值相等证据，允许空类型，不隐含 Nonempty。相关基础、依赖量词交换与按键查询见 [唯一存在性](../stdlib/unique-existence.md)。
 
-`Decidable<P>` 在 Type 中包含 `P` 或 `Not<P>` 证据；`DecidablePred` 表示显式的谓词判定函数。`DecidableEq` 由 LymStdlib 的 `lym.logic.decidable.beq` 提供，表示带证明的相等判定函数。两种别名接受一般 Sort。`decide` 读取结果为 Bool，`decisionOfBool` 则必须提供 `Iff<flag == true, P>` 证据。`BEq` 与 `LawfulBEq` 分别表示布尔比较及其正确性，有限列表量词与执行边界见 [判定与有限量词](../stdlib/decidable-programs.md)。排中律的 Prop 证明不自动成为可执行判定。`ite` / `dite` 可在一般 Sort 中选择返回值，后者给分支提供条件的证明或反证；详见 [条件与索引](../stdlib/conditionals-and-indexing.md)。
+`Decidable<P>` 在 Type 中包含 `P` 或 `Not<P>` 证据；`DecidablePred` 表示显式的谓词判定函数。`DecidableEq` 由 LymStdlib 的 `lym.logic.decidable.beq` 提供，表示带证明的相等判定函数。两种别名接受一般 `Sort`。`decide` 读取结果为 `Bool`，`decisionOfBool` 则必须提供 `Iff<flag == true, P>` 证据。同一扩展包的 [`BEq` 与 `LawfulBEq`](../stdlib/beq-laws.md) 分别表示布尔比较及其正确性，有限列表量词与执行边界见 [判定与有限量词](../stdlib/decidable-programs.md)。排中律的 Prop 证明不自动成为可执行判定。`ite` / `dite` 可在一般 Sort 中选择返回值，后者给分支提供条件的证明或反证；详见 [条件与索引](../stdlib/conditionals-and-indexing.md)。
 
 ### 6.7.1 匿名类型层谓词
 
@@ -148,60 +164,51 @@ refl : x == x
 
 这种表达式在类型或命题位置中构造一个可传给类型族的依赖函数。参数的作用域仅覆盖箭头右侧，右侧按预期值域检查。例如 `Exists<A, P>` 的第二个参数具有类型 `A -> Prop`，因此函数体须为命题。
 
-类型别名中的匿名谓词可引用别名的参数。下例使用 `lower` 约束存在性见证。 [完整示例](../../tests/fixtures/language/anon-predicate-expected-type.lym)
+匿名谓词可以引用类型别名的参数。下例的 `lower` 来自外层，`value` 由匿名谓词绑定。下列三个片段取自[同一个源文件](../../tests/fixtures/language/anon-predicate-expected-type.lym)，共用其中的导入和声明。
 
-```lym
-import lym.core.*
-import lym.logic.*
-import lym.math.nat.*
-import lym.math.nat.order.Lt
+```lym source=../../tests/fixtures/language/anon-predicate-expected-type.lym
+public type Witness(value: Nat) = value == value
 
-public type PrimeAboveAlias(lower: Nat) =
-    Exists<Nat, { prime: Nat -> And<Prime<prime>, Lt<lower, prime>> }>
+public inductive class WitnessAbove<lower: Nat>(value: Nat, found: Witness<value>, bound: Lt<lower, value>): Prop
+
+public type WitnessAboveAlias(lower: Nat) =
+    Exists<Nat, { value: Nat -> And<Witness<value>, Lt<lower, value>> }>
 ```
 
-展开该别名得到 `Exists` 应用于类型 `Nat` 和相应的匿名谓词。
-
-前端根据预期类型确定构造器的谓词参数。预期类型不足以确定参数时，须提供显式类型实参或局部类型标注。
+`WitnessAbove` 是归纳定义。`WitnessAboveAlias` 展开为存在命题，其中的见证须同时满足 `Witness<value>` 和 `Lt<lower, value>`。
 
 ## 6.8 按预期类型构造与析构
 
 调用主构造器时，若预期类型确定了归纳族的类型、索引或谓词参数，源码可以省略这些参数，只提供可见字段。
 
-```lym
-public theorem packPrimeAboveAlias(
+```lym source=../../tests/fixtures/language/anon-predicate-expected-type.lym
+public theorem packWitnessAboveAlias(
     lower: Nat,
-    prime: Nat,
-    primeProof: Prime<prime>,
-    ltProof: Lt<lower, prime>
-): PrimeAboveAlias(lower) by proof {
-    @exact(Exists(prime, And(primeProof, ltProof)))
+    value: Nat,
+    evidence: Witness<value>,
+    ltProof: Lt<lower, value>
+): WitnessAboveAlias(lower) by proof {
+    @exact(Exists(value, And(evidence, ltProof)))
 }
 ```
 
-目标类型 `PrimeAboveAlias(lower)` 展开为以下形式。
+目标 `WitnessAboveAlias(lower)` 展开后确定了 `Exists` 的载体与谓词。填入见证 `value` 后，第二个字段的预期类型是 `And<Witness<value>, Lt<lower, value>>`。内层构造器据此得到两个命题参数。
 
-```text
-Exists<Nat, { prime: Nat -> And<Prime<prime>, Lt<lower, prime>> }>
-```
+析构时从已知类型获得相同的信息。下面的模式先取出见证，再拆开合取证明。最后用这三个字段构造 `WitnessAbove<lower>` 的证明。
 
-因此 `Exists(prime, ...)` 被解释为该 `Exists` 实例的主构造器。第二个字段的预期类型随见证实例化为 `And<Prime<prime>, Lt<lower, prime>>`；内层 `And(primeProof, ltProof)` 也由这个期望类型补齐 `And` 的两个命题参数。
-
-析构根据被析构对象的已知类型确定归纳族参数。对于同一别名，模式可以只写可见字段。
-
-```lym
-public theorem aliasPrimeAboveToPrimary(
+```lym source=../../tests/fixtures/language/anon-predicate-expected-type.lym
+public theorem aliasWitnessAboveToPrimary(
     lower: Nat,
-    proof: PrimeAboveAlias(lower)
-): PrimeAbove<lower> by proof {
-    @destruct(proof, Exists(prime, And(primeProof, ltProof)))
-    @exact(PrimeAbove(prime, primeProof, ltProof))
+    proof: WitnessAboveAlias(lower)
+): WitnessAbove<lower> by proof {
+    @destruct(proof, Exists(value, And(evidence, ltProof)))
+    @exact(WitnessAbove(value, evidence, ltProof))
 }
 ```
 
 构造器根据局部预期类型、透明别名及归纳族的声明确定。若预期类型缺失、所属归纳族不符或构造器解释不唯一，须提供显式类型实参或类型标注。
 
-主构造器与普通声明调用使用同一 universe 实例化机制。显式 `<A, P>`、依赖字段类型和期望结果共同约束层级；即使已写 `<...>`，期望结果仍能决定只出现在返回类型中的层级。字段按顺序检查，后一个字段可以依赖前面的值；未解层级和不符合字段类型的实参都会拒绝。
+主构造器与普通声明调用使用相同的宇宙层级实例化规则。显式 `<A, P>`、依赖字段类型和期望结果共同约束层级；即使已写 `<...>`，期望结果仍能决定只出现在返回类型中的层级。字段按顺序检查，后一个字段可以依赖前面的值；未解层级和不符合字段类型的实参都会拒绝。
 
 局部函数和证明函数也会把已知参数类型传给实参，例如 `accept: Exists<A,P> -> Q` 可调用 `accept(Exists(value, property))`；嵌套构造器逐层获得期望类型。
 
@@ -231,20 +238,7 @@ inductive class Vec<T: Type, len: Nat> {
 }
 ```
 
-只有一个有字段的构造子时，也可把字段直接写在声明头。以下声明使用库中的素数与小于关系。
-
-```lym
-import lym.math.nat.*
-import lym.math.nat.order.Lt
-
-inductive class PrimeAboveWitness<lower: Nat>(
-    prime: Nat,
-    primeProof: Prime<prime>,
-    ltProof: Lt<lower, prime>
-) : Prop
-```
-
-主构造器简写中的括号列出一个或多个字段，上例的构造子名是 `PrimeAboveWitness.intro`。多构造子、空构造子和带索引的结果使用显式 `case`，空构造子的声明省略括号。
+只有一个带字段的构造子时，可把字段写在声明头。上节的 [`WitnessAbove`](#671-匿名类型层谓词) 使用这种简写，构造子名为 `WitnessAbove.intro`。多构造子、空构造子和显式指定索引结果的构造子使用 `case`，空构造子的声明省略括号。
 
 编译器为归纳类型生成受检的构造子与消去器，匹配、结构递归及归纳证明使用这些定义。固定索引匹配可以构造用于排除冲突构造子的局部证书。构造子单射和互斥规律如需作为独立定理调用，可在库中逐条证明。
 
@@ -252,7 +246,7 @@ inductive class PrimeAboveWitness<lower: Nat>(
 
 给定 `A : Sort u` 和任意关系 `R : A → A → Prop`，`Quot<A, R> : Sort u` 表示按 `R` 的自反、对称、传递闭包形成的商。关系是商类型的参数。例如自然数对 2 取模和对 3 取模形成两个不同的商。调用 `quotMk` 时可由预期商类型确定 `R`，仅知道代表元类型 `Nat` 不足以选择关系。
 
-以下用数学记号列出规则。固定 `Q = Quot(A, R)`，取独立层级上的 `B : Sort v`。其中 `=` 是需要证明的命题等式，`≡` 表示 kernel 的定义相等。
+以下用数学记号列出规则。固定 `Q = Quot(A, R)`，取独立层级上的 `B : Sort v`。其中 `=` 是需要证明的命题等式，`≡` 表示内核的定义相等。
 
 ```text
 mk    : A → Q
@@ -267,6 +261,6 @@ lift(f, h, mk(a)) ≡ f(a)
 
 例如库可以把多重集 `Multiset<A>` 定义为列表按排列关系取商。长度在排列下保持，因而 `card(mk(xs)) ≡ length(xs)`。交换两个不同元素所得的商值由 `sound` 证明相等。取第一个元素的 `head?` 在两个排列上会给出不同结果，不能提升为多重集运算。运行时可保存代表元，但布尔比较、哈希和序列化等可观察结果都须与代表元的选择无关。商本身不提供可判定相等；用经典选择取得代表元只适用于非计算上下文。
 
-prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: A -> A -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
+Prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: A -> A -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
 
 使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)

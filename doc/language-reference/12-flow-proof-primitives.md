@@ -1,6 +1,10 @@
 # 12. 程序中的证明
 
+程序中的证明可以使用当前路径已经建立的事实。事实对应特定程序点的值和状态。变量被重新赋值、对象经别名写入或控制流汇合后，要核对这些事实是否仍适用。
+
 ## 12.1 局部 check
+
+`check { P }` 要求在当前程序点证明 `P`。省略证明块时，检查器尝试从已有事实、值绑定和定义相等关系推导证据。写出 `by proof { … }` 时，证明块的目标就是 `P`。两种写法都需要内核可核验的证据，都不会插入运行时断言。 [自动推导](10-contracts.md#103-局部证明与控制流) · [证明动作](11-proof-language.md#111-目标与局部事实)
 
 以下片段写在已绑定 `value` 的函数体内。
 
@@ -8,24 +12,44 @@
 check { value == value } by proof { @exact(refl) }
 ```
 
-check 必须形成核心证书，通过后才成为当前路径的局部事实。它不执行运行时断言，也不能用外部真值直接替代证明。
+| 写法 | 证据的使用范围 |
+| --- | --- |
+| `check (h) { P }` | 在程序中为已证事实命名，后续可在当前路径和作用域中引用 `h`。 |
+| `@have(h, P) { … }` | 在证明块中引入中间结论，`h` 只供该证明块后续步骤使用。 |
+| `#ensures { P }` | 要求函数的每个正常出口满足 `P`，调用方可在成功返回后使用这项保证。 |
+
+例如，[欧几里得算法](../../examples/math/loop-gcd/euclidtarget/Euclid.lym)在循环中计算 `remainder = left % right`，另用 `ghost val division = divRem(left, right)` 保存证明所需的商和余数。以下片段复用了两种写法得到同一余数的证据。
+
+```lym source=../../examples/math/loop-gcd/euclidtarget/Euclid.lym
+        check(sameRemainder) { remainder == division.remainder } by proof {
+            @exact(refl)
+        }
+        check { Lt<remainder, right> } by proof {
+            @rewrite(sameRemainder)
+            @exact(divRemRemainderBound(left, right, nonzero))
+        }
+```
+
+第一个 `check` 给等式证据命名。第二个 `check` 用它把目标改写为 `Lt<division.remainder, right>`，再把本轮除数非零的证据 `nonzero` 传给[余数上界定理](../../examples/math/loop-gcd/division/DivRemLaws.lymx)。随后执行 `right = remainder` 时，已证的不等式正好说明 `#decreases { right }` 所要求的严格下降。
 
 ## 12.2 条件路径
 
-Bool 条件的两个分支分别获得条件等于 true / false 的证据。提前返回后，只在实际可到达的剩余路径使用相应事实；分支局部名字不会泄漏到其他路径。
+`if (b)` 以 `Bool` 为条件时，两个分支分别得到 `b == true` 和 `b == false`。若条件是可判定命题 `P`，两个分支分别得到 `P` 的证据和对 `P` 的反证。把布尔比较的结果转成数学关系需要相应的反射定理。 [条件与判定](07-expressions-statements.md#73-if-表达式)
 
-Bool 证据和数学命题之间的连接来自 checked 反射定理。通过条件推导安全索引前提时，证据必须对应本次访问的列表和索引。
+一个分支提前返回时，只有另一个分支的路径到达后续语句。多条路径汇合时，后续使用的事实须在每条到达路径上成立。分支内部引入的名字只在各自作用域内可见。
+
+证据还须对应本次使用的值。例如，`listInBounds(xs, i)` 可以用于读取 `xs` 的第 `i` 项。改变 `i` 后，再次读取需要针对新下标建立前提。 [调用前提](10-contracts.md#101-requires) · [安全下标](../../examples/safe-indexing/verified/access/Index.lym)
 
 ## 12.3 循环与不可变快照
 
-局部 `val` 可保留更新前的值。循环中声明的 `#invariant` 须在初始化和回边保持。带 `#decreases` 的 `while` 在每条回边检查下降。有限 `for` 自然耗尽时可使用完整遍历证据。 [循环契约](10-contracts.md#105-循环)
+`val before = cell.value` 保存本次读取的值。`val saved = cell` 保存对象引用，后续的 `saved.value` 仍会读到对同一对象的更新。只供证明使用的快照可用 `ghost val` 保存。 [对象字段与引用](09-state-heap-snapshots.md#对象字段与引用)
 
-只用于证明的值可用 `ghost val` 保存为快照。例如，`sumMapped` 保存本轮开始时的剩余项数及累加前的已处理项数，用于证明下降与计数保持。快照在运行时擦除。 [数组循环示例](../../tests/fixtures/program-contracts/surface/SumMapped.lym)
+`ghost val` 的类型标注与初值使用绑定处的同一份堆观察。即使只有标注引用了堆，后续证明也使用标注当时观察到的值。内核核验标注，编译时擦除这些观察和证明。 [快照与重放复验](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
 
-函数体内 `ghost val` 的类型标注与初值使用绑定所在程序点的同一份堆观察。即使只有类型标注引用了堆，也会冻结它实际使用的观察。后续证明沿用这份冻结证据，类型标注由 Kernel 核验，堆观察随证明擦除。 [快照与重放复验](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
+循环的 `#invariant` 要在初始化和每条回边上成立。带 `#decreases` 的 `while` 还须在每条回边证明下降。例如，`sumMapped` 用快照保存本轮开始时的剩余项数和累加前已处理的项数，分别证明剩余项数下降和总项数不变。有限 `for` 的完整遍历证据只在自然耗尽时可用。 [循环契约](10-contracts.md#105-循环) · [数组循环示例](../../tests/fixtures/program-contracts/surface/SumMapped.lym)
 
 ## 12.4 证明与不可达路径
 
-局部 `ghost val` 可以绑定数学对象、类型或证明。它们可以出现在静态命题和证据中，实际返回、控制流和堆操作需要普通数据来源。在证明块中，空分支的 `when`、`@contradiction`、`@exfalso` 和 `@unreachable` 使用归纳消去或等式证书关闭不可能的目标。[阶段与擦除](18-erasure-semantics.md#181-ghost-边界)
+局部 `ghost val` 还可以绑定数学对象、类型或证明。这些值可用于静态命题和证据。实际返回值、控制流和堆操作所需的数据须有运行时来源。 [阶段与擦除](18-erasure-semantics.md#181-ghost-边界)
 
-证明动作见 [证明语言](11-proof-language.md)。
+若一条路径的条件互相矛盾，可以在证明块中用空的 `when`、`@contradiction()`、`@exfalso(evidence)` 或 `@unreachable() { … }` 排除该路径。例如，[倒计数循环](../../tests/fixtures/language/verified-loop-countdown.lym)在循环条件为真的路径上匹配到 `Zero` 时，由分支事实得到 `false == true`，再用空的 `when` 消去这个不可能的等式。 [分支与不可达性](11-proof-language.md#分支与不可达性)

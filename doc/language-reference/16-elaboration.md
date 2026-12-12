@@ -8,15 +8,22 @@
 
 ## 16.2 类型与调用
 
-elaboration 结合综合类型和预期类型，解出普通参数、层级、lambda 参数、字面量元素类型与 lexical context。每个实参按本次实际参数实例化后检查，结果约束随剩余 telescope 更新。
+定型时，检查器结合表达式本身能推断出的类型和使用位置要求的类型。对于依赖调用，确定一个实参后，用该值替换后续形参类型和结果类型中的相应参数。
 
-值和命题使用明确上下文：值相等返回 Bool，命题相等是核心 Eq；Bool 在命题位置提升为与 true 的等式。类型位置和依赖函数的 codomain 保留命题上下文，不能由无关试探翻译改变解释。
+| 需要确定的内容 | 依据 | 信息不足时 |
+| --- | --- | --- |
+| [类型与宇宙层级](06-types-and-propositions.md#61-sort) | 实参和预期结果类型 | 写出 `f.{u}<A>(x)` 中的层级或类型实参 |
+| [字面量和匿名函数](07-expressions-statements.md#lambda-的类型推断) | 同组元素、调用签名和预期类型 | 标注绑定或参数的类型 |
+| [`context` 参数](13-formal-declarations.md#1381-context-参数) | 已确定的参数类型和调用点可见的词法候选 | 显式给出所需实例 |
+| [调用前提](10-contracts.md#前提何时检查) | 选定声明后，按实际参数和入口状态取得证据 | 用 `using` 传证，或在允许的位置执行前提判定 |
+
+在值位置，`==` 计算出 `Bool`。在命题位置，`==` 表示核心等式 `Eq`，布尔条件 `b` 解释为 `b == true`。类型位置和依赖函数的结果类型保留相应的命题上下文。尝试不同调用候选不会改变这些规则。 [布尔值与命题](07-expressions-statements.md#日常比较与布尔值)
 
 先比较候选的普通适用性，再按词法 `context` 为同等候选排序。唯一候选进入实际调用，随后插入前提证据并检查完整的核心应用。 [调用和上下文重载](07-expressions-statements.md#76-调用) · [日常表达式](../implementation/daily-elaboration.md)
 
 ### 16.2.1 隐式参数与受控转换
 
-当 `b : Box<4>` 时，`index(boxed = b)` 由普通类型统一解出省略的 `n = 4`。普通隐式参数由已给实参和预期类型求解，无法确定时须显式给出。需要数学结构的参数按词法规则合成字典，`requires` 等证明义务按实际参数取得证据。三者最终都产生显式受检的核心项。 [具名调用](07-expressions-statements.md#76-调用) · [字典的选择顺序](13-formal-declarations.md#1385-字典实参的解析)
+当 `b : Box<4>` 时，`index(boxed = b)` 由普通类型统一解出省略的 `n = 4`。补出的参数、由词法查找选出的实例和前提证据最终都成为显式的核心项。 [具名调用](07-expressions-statements.md#76-调用) · [字典的选择顺序](13-formal-declarations.md#1385-字典实参的解析)
 
 词法上下文查找所需的接口类型须由普通类型约束确定。`out` 输出形参和显式启用的实例构造规则不参与源码定型。
 
@@ -28,10 +35,14 @@ elaboration 结合综合类型和预期类型，解出普通参数、层级、la
 | `call` | `φ(x)` 的调用头 `φ` 还没有函数类型 | 可按普通规则调用的函数，例如 `φ.toFun` |
 | `value` | 实参和形参的类型皆已确定，直接检查不相容 | 符合形参类型的值，例如子群元素 `x` 的 `x.value` |
 
-假设 `Subgroup<G>` 保存成员谓词 `contains: G -> Prop`，群同态保存底层函数。下面仅列出与转换有关的字段和属性。
+以下两个片段共用同一作用域。为展示三种投影，`Subgroup` 只保留成员谓词，`GroupHom` 只保留函数。
 
 ```lym
+import lym.core.Subtype
+
 universe u, v
+
+public inductive class Subgroup<G: Type u>(contains: G -> Prop): Type u
 
 @coercion(type)
 public val <G: Type u> Subgroup<G>.carrier: Type u =
@@ -42,20 +53,19 @@ public inductive class GroupHom<G: Type u, K: Type v>(
 ): Type max(u, v)
 ```
 
-基础库 `Subtype` 的 `value: A` 字段标有 `@coercion(value)`。给定 `H: Subgroup<G>` 和 `φ: GroupHom<G, K>`，可以直接写下列调用。
+Prelude 的 [`Subtype`](../../prelude/lym/core/Subtype.lymx) 的 `value: A` 字段标有 `@coercion(value)`。给定 `H: Subgroup<G>` 和 `φ: GroupHom<G, K>`，可以直接写下列调用。
 
 ```lym
 fun <G: Type u, K: Type v> applyToMember(
     H: Subgroup<G>, φ: GroupHom<G, K>, x: H
-): K = φ(x)
+): K #total = φ(x)
 ```
 
 编译器把 `x: H` 检查为 `x: H.carrier`，把函数体检查为 `φ.toFun(x.value)`。若预期另一个子群的元素，构造值仍须给出符合该子群的成员条件的证明。
 
 `type` 和 `call` 各允许同一源类型登记一个默认投影。编译器从本次实际源类型的接口直接读取对应角色。值转换按实际源类型和已知预期类型所属的类型族查找。若投影的目标取决于源类型参数，例如 `Subtype<A, P>` 投影到 `A`，则在该源类型的登记中代入实际类型参数，再核对完整的目标类型。若预期类型尚待确定，由普通类型约束先确定它。增加无关导入或其他类型上的转换声明，转换查找的候选集合保持相同。
 
-调用者需要选用额外映射时，可把它包装成 `Coercion<S, T>`。其 `convert` 字段是从 `S` 到 `T` 的纯全函数。例如 `natEmbedding: Coercion<Nat, Int>`，则
-`withContext(natEmbedding) { takeInt(n) }` 可以在该块内把 `n: Nat` 传给接受 `Int` 的函数。查找只读取当前词法作用域中与源类型、目标类型相符的规则。
+调用者需要选用额外映射时，可把它包装成 [`Coercion<S, T>`](../../prelude/lym/core/Coercion.lymx)。其 `convert` 字段是从 `S` 到 `T` 的纯全函数。若 `natEmbedding: Coercion<Nat, Int>`，则 `withContext(natEmbedding) { takeInt(n) }` 可以在该块内把 `n: Nat` 传给接受 `Int` 的函数。查找只读取当前词法作用域中与源类型、目标类型相符的规则。
 
 `withContext(coercion f)`、`withContext(typeCoercion f)` 和 `withContext(functionCoercion f)` 在块内分别启用值转换、类型转换和调用头转换。`f` 须为纯全的一元函数。
 
@@ -65,9 +75,9 @@ fun <G: Type u, K: Type v> applyToMember(
 
 构造器参数根据预期归纳族与字段类型推断。值匹配和证明匹配共用归纳元数据及索引等式，依赖转换通过 `eqElim` 生成可检查的证书。
 
-局部赋值使用不可变核心状态，分支保存词法 continuation。循环通过源码 runner、初始化/保持/下降/退出证明表达。结构递归使用归纳假设，带 `Nat` 度量的自递归使用源码强递归函数与每次自调用的下降证据。源码数据调用保留独立激活。 [终止性](08-effects-purity-termination.md) · [共享](../implementation/checked-source-sharing.md)
+局部赋值用新的不可变状态表示。每个分支保留退出后要继续执行的计算。循环的执行定义与初始化、不变式保持、下降及退出证据共同描述各条路径。结构递归使用归纳假设，带 `Nat` 度量的自递归须为每次自调用提供下降证据。两次独立的源码调用仍各自求值。 [终止性](08-effects-purity-termination.md) · [共享](../implementation/checked-source-sharing.md)
 
-异常降低沿正常与失败路径传递实际值和局部状态。直接可能失败的调用使用 `Result`，回调在核心函数的返回处保留独立的异常类型表示。错误载荷遵循已检查的接口上界，与构造子分支和控制流进入同一 checked 核心定义。 [异常实现](../implementation/checked-exceptions.md)
+转换异常控制流时，正常和异常路径分别传递实际值和局部状态。可能失败的直接调用在内部使用 `Result`，回调在核心函数的返回处保留独立的异常类型表示。错误载荷遵循已检查的接口上界，与构造子分支和控制流进入同一个受检核心定义。 [异常实现](../implementation/checked-exceptions.md)
 
 ## 16.4 证明装配
 

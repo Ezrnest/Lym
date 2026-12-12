@@ -1,8 +1,8 @@
 # 11. 证明语言
 
-proof block 构造普通核心证书。搜索或自动化不能直接把目标标为 proved，也不能临时加入受信 theorem 或 arithmetic postulate。
+`by proof { … }` 为给定目标构造一个具有该类型的项。目标可以来自定理的结论、函数的结果类型、[契约](10-contracts.md)或[程序中的 `check`](12-flow-proof-primitives.md#121-局部-check)。每个目标带有自己的局部变量和已知事实。证明块结束时须完成全部子目标，由内核核验原目标的完整证明。
 
-函数契约用 `#` 子句声明。证明块中的 `@` 动作构造证据，由 kernel 核验生成的核心项。 [函数契约](10-contracts.md)
+[应用规则与搜索](#应用规则与搜索) · [等式与计算](#112-等式与计算) · [归纳与分情况](#113-归纳与分情况) · [自定义策略](#115-自定义-tactic) · [查询证明目标](19-diagnostics-trust-build.md#查询声明与证明目标)
 
 ## 11.1 目标与局部事实
 
@@ -12,43 +12,78 @@ theorem keep<A: Type>(x: A): x == x by proof {
 }
 ```
 
-`theorem` 的最终结论必须在 `Prop` 中。kernel 检查证明后登记不透明定理，供后续证明引用。归约到构造器所需的见证可以用普通透明定义，例如 `fun <A: Sort u> reflValue(x: A): x == x by proof { @exact(refl) }`。函数体中的证明块按声明的结果类型构造并检查函数值。
+`theorem` 的最终结论必须属于 `Prop`。上例的目标是 `x == x`，两端定义相等，`@exact(refl)` 直接完成证明。内核核验后将定理登记为不透明声明。若后续计算需要把见证归约到构造器，可用透明函数定义见证，例如 [Prelude 的 `eqRefl`](../../prelude/lym/core/EqTools.lymx)。
 
-`@exact(term)` 检查项是否具有当前目标类型；`@assumption()` 查找匹配的局部证据，`@assumption(name)` 选定一个局部证据。未解 wildcard 和不匹配类型不能进入最终证书。
+| 动作 | 适用条件与目标变化 |
+| --- | --- |
+| `@exact(term)` | 提交类型与目标匹配的项，关闭当前目标。等式两端定义相等时可用 `@exact(refl)`。 |
+| `@assumption()`、`@assumption(h)` | 查找类型匹配的局部证据，或直接选用局部的 `h`，关闭当前目标。 |
+| `@intro(x)` | 若目标是 `(x: A) -> B(x)`，引入 `x: A`，新目标为 `B(x)`。对 `P -> Q`，引入的是 `P` 的证据。 |
+| `@have(h, P) { … }` | 在内层证明块中证明 `P`，再带着 `h: P` 继续证明原目标。内层的其他名字只在块内有效。 |
+| `@apply(rule)` | 用规则的结论匹配目标。尚待提供的实参和前提成为子目标。 |
+| `@solve(rule1, rule2)` | 在局部证据和所列规则中递归搜索，成功时关闭当前目标。 |
 
-内置证明动作使用未限定的名字，实参可以引用限定名，例如 `@apply(lib.rule)`。自定义策略的名字按普通导入和可见性规则解析。
+内置动作使用未限定的名字，实参可以引用限定名，例如 `@apply(lib.rule)`。自定义策略按普通导入和可见性规则解析。
 
-`@intro(name)` 引入函数/量词前提；`@apply(rule)` 按实际 rule 类型产生子目标；`@have(name, proposition) { ... }` 和 `@show(proposition) { ... }` 建立局部证明或切换到定义相等的目标。
+### 应用规则与搜索
 
-`@apply` 先用规则的结论与当前目标匹配并推断实参。需要时，在预算内展开规则类型和目标中的透明定义，也可展开规则类型里隐藏的函数参数。剩余的实参和前提按声明顺序成为子目标。解决一个子目标后，依赖它的目标会在下一条动作、组合块或分步决策读取时使用已填入的项。
+若已有 `r: P -> Q -> R`，目标为 `R`，则 `@apply(r)` 依次留下 `P` 和 `Q`。若还持有 `hp: P` 和 `hq: Q`，可用 `@exact(r(hp, hq))` 一次完成证明。
 
-通过 `@apply`、`@rewrite`、`@rewriteBack` 或 `@simpOnly` 点名源码函数时，按其 `total` 接口检查。已检查的定理和当前作用域内的证据可按各自的类型使用。 [类型与证明中的调用](08-effects-purity-termination.md#83-错误类型与调用)
+`@apply` 从规则结论和目标推断实参。必要时在预算内展开透明定义，包括规则类型中隐藏的函数参数。其余实参和前提按声明顺序排列。前一个实参通过检查后，依赖它的目标使用填入的实际值。动作、组合块及分步计划看到的都是更新后的目标。
 
-`@solve(rule1, rule2)` 优先使用当前上下文中类型匹配的证据，然后按指定顺序尝试可见的已检查定理。它沿用 `@apply` 推断实参，并按目标的头部与形状筛选候选。先尝试原目标，需要时再展开目标头部或局部不匹配的透明子项。前提使用同一组规则递归处理。`@solve()` 只查找当前局部证据。失败会恢复当前目标，报告未得到的前提或搜索界限。成功生成普通证明项，由 kernel 检查。
+`@solve()` 只查找当前局部证据。列出规则时，搜索仍优先匹配局部证据，再按给定顺序尝试规则，重复规则只取首次出现的位置。搜索按目标的头部和形状筛选候选，先尝试原目标，必要时展开目标头部或不匹配的透明子项。每次匹配都按 `@apply` 的规则推断实参，再用同一组规则递归处理前提。失败时恢复目标和候选实参，报告未解决的前提或搜索界限。
 
-`@sequence() { ... }` 依次执行一组动作。`@first() { @try() { ... } @try() { ... } }` 按书写顺序选择第一个使目标取得进展的备选。失败的备选恢复进入时的目标、局部事实和证书，已经消耗的搜索预算继续计入。`@onGoal(2) { ... }` 在当前第二个子目标及其后继目标上运行一组动作。位置从 1 开始，其他子目标保持原有顺序。结束时仍需关闭所有目标。
+### 组合动作与选择目标
 
-`@solve(mapRules, extraRule)` 先按可见规则组 `mapRules` 的成员顺序加入规则，再加入 `extraRule`。同一定理通过不同参数或组重复出现时使用首次出现的位置。导入规则组后可在 `@solve` 中使用其成员，定理名仍按各自的导入与可见性规则解析。规则组声明见[顶层声明](13-formal-declarations.md#132-顶层声明总览)。
+- `@sequence() { … }` 依次执行块内动作。
+- `@first() { @try() { … } @try() { … } }` 按顺序选择第一个取得进展的备选。失败的尝试恢复原目标、局部事实和证书，已消耗的预算仍计入本次证明。
+- `@onGoal(2) { … }` 单独处理当前第二个目标和由它产生的子目标。位置从 1 开始，其他目标保持原顺序。尚缺所依赖实参的目标保留编号，但须等实参确定后才能选中。独立目标可提前处理。
 
 ## 11.2 等式与计算
 
-等式的 `@rewrite`、`@rewriteBack`、`@subst` 和 `@calc` 使用等式消去和转换构造证书。`@rewrite` 和 `@rewriteBack` 也接受 Iff，在逻辑位置组合双向蕴含。重写方向、载体层级和依赖上下文均要匹配。
+| 动作 | 对目标的作用 |
+| --- | --- |
+| `@rewrite(h)` | 若 `h: x == y`，将目标中匹配的 `x` 改写为 `y`。 |
+| `@rewriteBack(h)` | 沿同一证据反向改写，将 `y` 换为 `x`。 |
+| `@calc(A, x, y, z)` | 将 `x == z` 拆成 `x == y` 和 `y == z`，两项都完成后组合证书。 |
+| `@simpOnly(r1, r2)` | 只按所列的具名定理或局部证据化简，保留化简后的目标。没有匹配时保留原目标。 |
+| `@simp()`、`@simpOnly()` | 当 `Eq` 或 `Iff` 的两端定义相等时关闭目标。`Iff` 还需要可见的 [`lym.logic.iffRefl`](../../prelude/lym/logic/Basic.lymx) 定理。 |
 
-`@calc(A, x, y, z)` 将各端点按 `A` 定型，并核对当前目标与 `Eq<A,x,z>` 定义相等。它按书写次序生成 `x == y` 和 `y == z` 两个子目标，全部完成后组合证书。最短的链需要两个端点。
+`@calc` 至少需要两个端点。所有端点按载体类型 `A` 定型，首尾构成的等式必须与当前目标定义相等。
 
-`@simp()` 尝试用定义相等关闭 Eq 或 Iff 目标。`@simpOnly(rule, ...)` 按显式指定的 checked 等式或 Iff 规则化简目标，规则可以来自导入定理和当前局部证据。Iff 重写与等式重写的证书不同，见 [rewrite/simp](../implementation/checked-rewrite-simp.md)。
+重写须满足方向、载体层级和依赖类型的约束。若有 `e: x == y`、`hx: P(x)`，要证明 `P(y)`，可用 `@rewriteBack(e)` 将目标改为 `P(x)`，再用 `@exact(hx)`。也可直接写 `@exact(subst(P, x, y, e, hx))`。[`subst` 的定义](../../prelude/lym/core/EqTools.lymx) · [等式类型](06-types-and-propositions.md#66-等式类型)
+
+`@rewrite`、`@rewriteBack` 和 `@simpOnly` 也接受逻辑等价 `Iff<P, Q>`。在支持的逻辑位置，重写通过两个方向的蕴含构造证据。仅有逻辑等价无法推出命题等式 `P == Q`。 [重写与化简规则](../implementation/checked-rewrite-simp.md)
 
 ## 11.3 归纳与分情况
 
-证明 `when`、`@induct` 和 `@destruct` 使用归纳消去器。构造器字段保留原依赖类型；分支证据、索引等式、transport 与 IH 都需要形成合法核心项。
+证明中的 `when` 对每个构造器分别证明细化后的目标。`@destruct(h, Pattern)` 用单个模式拆开 `h`，后续动作直接使用拆出的字段。`@induct(x)` 还可在递归分支中用 `with` 命名归纳假设。
 
-这些入口与 `@intro(Pattern)` 共用嵌套构造子和整体别名 `name : Pattern`。证明分支使用互斥模式；模式守卫和 `|` 备选属于值 `when`。分支块允许唯一末尾 `_` 处理剩余输入；兜底不能绑定字段或 `with` 假设。连续 `@destruct` 会恢复同一模式作用域已拥有、被依赖消去暂时泛化的后续局部证据；内部嵌套拆分使用同一规则。显式证明 `when` 中被泛化的用户参数由 `@intro` 恢复。
+[Prelude 的自然数加法定理 `plusZeroRight`](../../prelude/lym/math/nat/Arithmetic.lymx)片段展示了归纳假设如何改变目标。
 
-无法到达的分支通过矛盾证书排除，不允许仅因匹配器没有解出约束就删除。`@exfalso(evidence)` 使用显式的 `False` 证据。`@contradiction()` 查找局部 `False` 证据，或将匹配的局部前提传给可得 `False` 的反证。`@unreachable() { ... }` 在当前作用域打开一个 `False` 目标。三者都用普通的 `False` 消去完成当前目标。
+```lym source=../../prelude/lym/math/nat/Arithmetic.lymx
+public theorem plusZeroRight(value: Nat): plus(value, Zero) == value by proof {
+    @induct(value) {
+        case Zero => @exact(refl)
+        case Succ(pred) with ih => {
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+```
 
-归纳目标应显式量化需要变化的参数。固定索引或计算证明项可能要求显式等式参数、投影和上下文转换，不自动获得一般定理搜索。
+`plus` 对第一个参数递归。`Zero` 分支的等式直接归约为 `Zero == Zero`。`Succ(pred)` 分支展开后要证明 `Succ(plus(pred, Zero)) == Succ(pred)`。归纳假设 `ih` 的类型是 `plus(pred, Zero) == pred`，所以重写后两端都是 `Succ(pred)`。
 
-证明 `when` 的每个分支都必须完成细化后的目标。当所有分支都可证明不可达时，可写空分支块。
+归纳中需要随递归调用变化的参数应在目标中显式量化。固定索引或依赖计算的证明项可能需要显式等式、投影和上下文转换。分支字段保留原依赖类型，索引等式、沿等式的转换和归纳假设都须形成合法核心项。
+
+### 分支与不可达性
+
+证明分支的模式须互斥。最后可用一个 `_` 覆盖剩余输入，该分支不能绑定字段或 `with` 假设。模式守卫和 `|` 备选只用于值 `when`。证明模式和 `@intro(Pattern)` 都支持嵌套构造器和整体别名 `name : Pattern`。
+
+依赖消去有时会把后续局部证据暂时泛化为新目标的参数。连续或嵌套的 `@destruct` 会恢复同一模式作用域中已有的这些证据。显式证明 `when` 中被泛化的用户参数由 `@intro` 重新引入。
+
+每个可达分支都要完成细化后的目标。排除分支需要矛盾证据，仅凭匹配器未能解出约束不能判定分支不可达。若能排除全部分支，可写空的 `when`。
 
 ```lym
 theorem viaWhen(flag: Bool): flag == flag by proof {
@@ -63,23 +98,31 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 }
 ```
 
+以下动作都通过消去 `False` 完成当前目标。
+
+- `@exfalso(evidence)` 直接使用给出的 `False` 证据。
+- `@contradiction()` 查找局部的 `False`，或把局部证据传给可由它推出 `False` 的反证。
+- `@unreachable() { … }` 在当前作用域打开一个 `False` 目标，由块内动作证明。
+
 ## 11.4 实现边界
 
-`@apply` 与显式规则搜索 `@solve` 按相同的匹配规则实例化参数。规则前提在所依赖的实参通过检查后，以这些实际值实例化。回溯恢复候选实参，已消耗的额度仍计入本次证明。
+通过 `@apply`、`@rewrite`、`@rewriteBack` 或 `@simpOnly` 点名源码函数时，按其 `total` 接口检查。已检查的定理和当前作用域内的证据按各自的类型使用。 [类型与证明中的调用](08-effects-purity-termination.md#83-错误类型与调用)
 
-用作 `@tactic` 的函数须为非泛型的全函数，`context` 形参依普通调用规则解析。生成器在可见计算规则和调用预算内求值。生成的动作与手写动作使用相同的规则匹配和证据检查。无改写的非空 `simpOnly` 保持原目标。
+有些写法可以解析，但当前检查器还不能用它们构造证明。
 
-分步计划支持 `perform`、`focus`、`runPlan`、`matchLocals`、`preview`、`finish` 和 `fail`。固定、分步和尾块计划可由 `sequencePlans`、`firstPlan`、`onGoalPlan`、`allGoals`、`complete` 和 `repeat` 组合，也可作为 `runPlan` 的参数。子计划成功时，父计划读取实际后继目标。子计划普通失败时，父计划从原目标继续。父计划、子计划和块内的嵌套策略共用本次调用的生成、输出和执行额度。
+| 尚未支持的写法 | 当前可用的写法 |
+| --- | --- |
+| `@show(P) { … }` | 若 `P` 与目标定义相等，用 `@have(h, P) { … }` 后接 `@exact(h)`。 |
+| `@subst(e)` | 用 [`subst` 定理或沿等式重写](#112-等式与计算)完成依赖替换。 |
+| `@solve(group)` 中展开 [`rulegroup`](13-formal-declarations.md#规则组) | 在 `@solve` 中按顺序逐个列出可见的定理名。 |
 
-`ProofGoal` 视图和查询返回的 `ProofRef` 在本步续体及本步调度的子计划中有效，下一步须重新读取，即使目标和绑定相同。调用时显式传入的引用可在保留其上下文的后继目标中使用。尚未取得所需实参的依赖前提保留其编号，取得实际证据后才可选中。独立前提可提前求解。
-
-每个目标有自己的作用域。引入、改写及规则应用完成的证据须能还原至原目标的作用域，并具有原命题的类型。显式使用的公理计入信任摘要。 [形式化声明](13-formal-declarations.md) · [信任摘要](19-diagnostics-trust-build.md#192-trust-summary)
+无论手写动作还是策略生成的动作，完成的证据都须在原目标的作用域中具有所要求的类型。搜索不能临时引入受信定理或算术公理，最终证书中也不能留下未解占位。显式使用的公理计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)。
 
 ## 11.5 自定义 tactic
 
-计划接口支持固定的动作序列和按证明状态决策的分步计划。动作包括 `intro`、`refl`、`assumption`、`exact`、`exactWith`、`apply`、`applyWith`、`proofRule` 系列、`rewrite`、`rewriteBack` 和 `simpOnly`。动作可以嵌套在 `ProofAction.sequence` 或 `ProofAction.first` 中。
+策略是返回 [`ProofPlan`](../../prelude/lym/proof/plan/Basic.lymx) 的函数。计划可以是固定的动作序列，也可以根据当前目标[分步决策](#分步计划)。生成器在可见计算规则和调用预算内求值，生成的动作与手写动作使用相同的匹配和证据检查规则。
 
-无参数的 `@tactic` 声明注解将顶层、无接收者的 total 函数登记为可导入的证明入口。`.lym` 用 `#total` 声明这些保证，`.lymx` 的 `fun` 已要求相同保证。函数显式声明 `ProofPlan` 或与之定义相等的返回类型，并检查纯性、终止性和无语言级异常逸出。
+无参数的 `@tactic` 注解把顶层、无接收者的全函数登记为策略入口。函数须显式声明 `ProofPlan` 或与之定义相等的返回类型。`.lym` 中用 `#total` 承诺纯性、终止和无语言级异常逸出，`.lymx` 的 `fun` 已要求这些保证。当前工具链在证明块中直接调用策略时要求非泛型签名，不接受显式类型实参。
 
 其他源文件通过普通导入调用标有 `#transparent` 的策略。公开策略的透明方程须使用公开声明，求值需要的辅助方程也须在调用处可见。同文件策略可以组合本文件的私有辅助函数。发布策略沿用公开接口的等式规则，静态证明仍在发布时省去。
 
@@ -102,17 +145,17 @@ theorem finish(flag: Bool, given: flag == true): flag == true by proof {
 }
 ```
 
-证明块以 `@closeWith(given)` 直接执行策略。调用也可以传普通配置，例如 `@close(true, given)`。调用支持导入别名、公共重导出以及 `@strategies.close(true, given)` 这样的限定名。`@exact` 等内置短名用于内置动作，同名策略可通过限定名或别名调用。泛型策略可以使用普通类型和层级实参，例如 `@make<Nat>(1)` 和 `@make.{0}<Nat>(1)`。普通代码调用带注解的函数时得到 `ProofPlan` 值，可用于组合其他计划。
+证明块以 `@closeWith(given)` 直接执行策略。调用也可以传普通配置，例如 `@close(true, given)`。调用支持导入别名、公共重导出以及 `@strategies.close(true, given)` 这样的限定名。`@exact` 等内置短名用于内置动作，同名策略可通过限定名或别名调用。普通代码调用带注解的函数时得到 `ProofPlan` 值，可用于组合其他计划。
 
-实参按声明顺序传入。类型与 `ProofRef` 定义相等的显式值形参可以出现在任意位置，证明器将对应的局部证据或符号项转换为受调用和作用域约束的引用。普通配置须闭合，`context` 形参沿用词法推断和显式传递规则。使用一个引用时，证明器核对所选目标中的绑定身份和类型。策略函数可以保存和传递这些引用。
+实参按声明顺序传入。类型与 `ProofRef` 定义相等的显式值形参可以出现在任意位置，证明器将对应的局部证据或符号项转换为受调用和作用域约束的引用。普通配置须闭合，`context` 形参沿用词法推断和显式传递规则。使用一个引用时，证明器核对所选目标中的绑定身份和类型。调用时显式传入的引用可在保留其上下文的后继目标中使用。
 
 `ProofPlan.sequence` 依次执行动作。`ProofPlan.first` 按顺序尝试备选，撤销失败备选对证明状态的修改。`ProofPlan.onGoal` 在从 1 起算的指定子目标执行动作。通过同名的 `ProofAction.sequence`、`ProofAction.first` 和 `ProofAction.onGoal`，可在动作列表中嵌入这些组合。执行中的证明块最多嵌套 64 层。
 
-基本动作包括 `refl`、`assumption`、使用显式引用的 `exact` 和 `apply`。`proofRule(theorem)` 生成定理应用，`proofRuleAt(theorem, ref)` 先给定理传入一个调用处的参数。`ProofAction.solve(group)` 接受策略定义处可见的 checked `rulegroup`，按同一 `@solve` 规则搜索。可用普通 `if`、`when`、循环和递归选择规则组、生成动作或组合备选。
+基本动作包括 `refl`、`assumption`，以及使用显式引用的 `exact` 和 `apply`。`proofRule(theorem)` 生成定理应用，`proofRuleAt(theorem, ref)` 先给定理传入一个调用处的参数。可用普通 `if`、`when`、循环和递归选择规则、生成动作或组合备选。
 
 ### 分步计划
 
-`proofStepping(initial, next)` 构造分步 `ProofPlan`。状态类型为 `Type` 中的普通数据类型，`next` 是从状态和 `ProofGoal` 到 `ProofStep<State, ProofPlan>` 的 total 函数。`ProofStep` 的第二个类型参数指定子计划类型，`proofStepping` 使用 `ProofPlan`。
+`proofStepping(initial, next)` 构造分步 `ProofPlan`。状态类型为 `Type` 中的普通数据类型，`next` 是从状态和 `ProofGoal` 到 `ProofStep<State, ProofPlan>` 的全函数。`ProofStep` 的第二个类型参数指定子计划类型，`proofStepping` 使用 `ProofPlan`。
 
 ```lym
 import lym.core.*
@@ -133,13 +176,21 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 
 `goal.target()` 返回目标结构，`goal.locals()` 按依赖顺序返回局部绑定。`ProofLocal` 提供 `name()`、`bindingType()` 和 `reference()`。`ProofTerm` 表示等式、绑定器的定义域、应用、可见声明、局部引用、自然数和文本字面量等结构。视图按实际已检查的项提供结构，无法提供的子项以 `ProofTerm.opaque` 表示。展开绑定器后可在下一步读取新引入的局部事实。重写、规则应用和证明闭合由证明器按当前目标检查转换。
 
-`ProofStep.perform(action, nextState)` 执行动作并按实际后继目标再次调用 `next`。`ProofStep.focus(position, nextState)` 按当前目标列表的 1 起算位置切换焦点，`goal.position()` 和 `goal.goalCount()` 报告该列表的位置和长度。`ProofStep.finish<State, ProofPlan>` 将剩余目标交还外层证明，`ProofStep.fail<State, ProofPlan>(message)` 使当前尝试失败。目标全部关闭时分步计划结束。由视图取得的引用只在当前步有效，后续步骤从新视图取得引用。
+| `ProofStep` 的决定 | 后续行为 |
+| --- | --- |
+| `perform(action, nextState)` | 执行动作。若仍有目标，用新状态和实际后继目标再次调用 `next`。 |
+| `focus(position, nextState)` | 选中指定位置的目标。位置从 1 开始，`goal.position()` 和 `goal.goalCount()` 给出当前位置和总数。 |
+| `finish`、`fail(message)` | 前者把剩余目标交还外层证明，后者使当前尝试失败。 |
+| [`matchLocals`、`preview`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，把结果交给 `resume`。 |
+| [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 
-分步计划可使用 `intro`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查。`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。`ProofPlan.sequencePlans` 和 `ProofPlan.firstPlan` 可组合固定和分步计划。`ProofPlan.onGoalPlan` 在指定目标及其后继上运行，`ProofPlan.complete` 要求关闭所选目标，`ProofPlan.repeat` 在指定次数内重复，遇到普通失败或无进展时交还此前成功更新的状态。用证明块中的 `when` 和 `@induct` 展开构造器分支，并可在分支中调用策略。 [分步策略示例](../../examples/proof-tactics/lym.project)
+从视图或查询取得的引用在本步续体和本步调度的子计划中有效。下一步须从新视图重新取得引用，即使目标和绑定未变。
+
+分步计划可使用 `intro`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查。`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。构造器分支可在证明块中用 `when` 和 `@induct` 展开，再在分支中调用策略。 [分步策略示例](../../examples/proof-tactics/lym.project)
 
 ### 查找证据与预览规则
 
-`ProofStep.matchLocals(pattern, resume)` 按当前目标的局部上下文查找类型匹配的绑定，并把结果按 telescope 顺序交给 `resume`。`ProofTypePattern.goal` 使用当前要求的类型，`sameType(ref)` 使用已检查引用的类型，`closed<T>` 使用闭合类型 `T`。这三种查询使用定义相等。
+`ProofStep.matchLocals(pattern, resume)` 按当前目标的局部上下文查找类型匹配的绑定，并把结果按局部绑定的依赖顺序交给 `resume`。`ProofTypePattern.goal` 使用当前要求的类型，`sameType(ref)` 使用已检查引用的类型，`closed<T>` 使用闭合类型 `T`。这三种查询使用定义相等。
 
 `ProofTypePattern.family(template, arguments)` 先用显式引用应用已检查的类型函数，再按局部类型的结构匹配余下形参。每条 `ProofLocalMatch.matched` 含绑定的引用和按形参顺序推断出的引用。证明器检查实际实参的依赖类型及实例化后的定义相等。推断不完整的候选会被略过。前缀访问示例用 `prefixBound(xs, limit)` 查找列表长度的上界证据，同时取得该证据中的 `limit`。 [前缀策略](../../examples/proof-tactics/prefix/Main.lym)
 
@@ -149,9 +200,13 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 
 ### 子计划和多目标组合
 
-`ProofStep.runPlan(plan, onSuccess, onFailure)` 在焦点及其后继上运行一个 `ProofPlan`。成功时，下一步接收 `onSuccess` 和实际后继目标。普通失败恢复入口状态，下一步接收 `onFailure` 和恢复后的目标。子计划可以由策略在本步计算，也可以是调用方传入的尾块。执行使用当前活动预算，子预算耗尽由其所有者处理，外层额度耗尽继续传播到相应边界。
+- `ProofPlan.sequencePlans` 和 `ProofPlan.firstPlan` 分别按顺序或备选方式组合固定计划和分步计划。
+- `ProofPlan.onGoalPlan` 在指定目标及其后继上运行，`ProofPlan.complete` 要求关闭所选目标。
+- `ProofPlan.repeat` 在指定次数内重复，遇到普通失败或无进展时交还此前成功更新的状态。
 
-`ProofPlan.allGoals(body)` 按进入时的顺序逐个处理入口目标。每次运行隔离该目标及其后继，所以位置变化会保留原来的遍历对象。成功可交还新产生的子目标，普通失败恢复整个组合的入口状态。要逐个闭合，可用 `ProofPlan.allGoals(ProofPlan.complete(body))`。下面的组合可由任意用户模块定义。
+`ProofStep.runPlan(plan, onSuccess, onFailure)` 在焦点及其后继上运行一个 `ProofPlan`。成功时，下一步接收 `onSuccess` 和实际后继目标。普通失败恢复入口状态，下一步接收 `onFailure` 和恢复后的目标。子计划可以是固定计划、分步计划或调用方传入的尾随证明块，也可以由这些计划组合而成。执行使用当前活动预算，子预算耗尽由其所有者处理，外层额度耗尽继续传播到相应边界。
+
+`ProofPlan.allGoals(body)` 按进入时的顺序逐个处理入口目标。每次运行隔离该目标及其后继，所以位置变化会保留原来的遍历对象。成功时可交还新产生的子目标，普通失败时恢复整个组合的入口状态。要逐个闭合，可用 `ProofPlan.allGoals(ProofPlan.complete(body))`。下面的片段假定已导入 `lym.proof.plan.*`。
 
 ```lym
 @tactic
@@ -164,7 +219,7 @@ public fun allGoals(body: ProofPlan): ProofPlan #total = ProofPlan.allGoals(body
 
 `@name(args) { ... }` 把证明块传给策略签名中最后一个非 `context` 的值形参。该形参的已检查类型须与 `ProofPlan` 定义相等，允许使用类型别名。括号中按声明顺序提供其余实参，`context` 实参可全部显式给出，或全部由词法上下文补入。也可以在括号中将普通 `ProofPlan` 值直接传给该形参。
 
-调用 `mustClose(plan)` 构造一个计划值，`@mustClose() { ... }` 则把尾随证明块交给策略并在当前证明中执行返回的计划。
+调用 `mustClose(plan)` 构造一个计划值，`@mustClose() { ... }` 则把尾随证明块交给策略并在当前证明中执行返回的计划。以下片段同样使用 `lym.proof.plan.*`。
 
 ```lym
 @tactic
@@ -178,11 +233,19 @@ theorem closeIntroduced(flag: Bool): (given: flag == true) -> flag == true by pr
 }
 ```
 
-策略可以选择、转交或重复执行尾块。每次调度从实际选中的目标重新检查块，因此 `@intro(given)` 引入的前提可供同一块后续步骤使用。块按调用处的词法环境解析名字。尾块可在兄弟目标上运行，共有绑定依据实际上下文身份保留。使用已失效的捕获名时报告错误，即使存在同名的局部绑定或全局声明。`@assumption()` 仍可从选中目标的实际证据中查找。块内引入的源码名字只在块内绑定，实际后继携带的前提可在块外由 `@assumption()` 使用。成功时把实际后继目标交还外层组合。证书与持久工件只保存可独立检查的已检查项。 [组合策略示例项目](../../examples/proof-tactics/strategies/Combinators.lymx)
+策略可以选择、转交或重复执行尾随证明块。每次执行都在选中的目标上重新检查该块，成功后将后继目标交还外层组合。证书与持久工件只保存可独立核验的项。
+
+块中的名字按调用处的词法环境解析。在兄弟目标上执行时，捕获的名字须仍指向原绑定。即使有同名的局部绑定或全局声明，引用已失效的绑定也会报错。块内 `@intro(given)` 引入的名字只在块内可见。若后继目标仍携带这项前提，块外可用 `@assumption()` 查找它。 [组合策略示例项目](../../examples/proof-tactics/strategies/Combinators.lymx)
 
 ### 预算和诊断
 
-每次外层源码策略调用的默认上限为生成 `65536`、输出 `4096` 和执行 `16384`。源码检查请求可配置这三个额度。生成计入实参和尾块的展开、求值、分步视图的构造与查询及处理字面量的工作。输出计入展开后的计划与决定的节点和载荷，整数按位宽、文本按 UTF-16 码元计。执行计入调度、动作、匹配、搜索和试验证书等工作。最终由 kernel 检查原目标的完整证书。 [检查请求选项](../implementation/project-cli.md#策略检查预算)
+每次外层源码策略调用使用三项额度，嵌套调用、子计划和尾随证明块共享这些额度。可用 [`--tactic-budget`](../implementation/project-cli.md#策略检查预算) 调整。
+
+| 阶段 | 默认上限 | 计量内容 |
+| --- | ---: | --- |
+| 生成 | 65536 | 实参和尾随证明块的展开与求值、分步视图的构造与查询、字面量处理 |
+| 输出 | 4096 | 展开后计划和决定的节点与载荷。整数按位宽、文本按 UTF-16 码元计量。 |
+| 执行 | 16384 | 调度、动作、匹配、搜索和证书试验 |
 
 `ProofPlan.withBudget(generation, output, execution, body)` 在开始运行 `body` 时设置子额度，三个 `Nat` 实参均须在 `1..2147483647`。包装节点的生成由外层计量。子计划执行中的嵌套调用、重复和备选累计使用已生效的各层额度，回滚时保留已发生的开销。把 `withBudget` 放在 `repeat` 内会在每次重复时建立新子额度，放在 `repeat` 外则所有重复共享同一子额度。
 

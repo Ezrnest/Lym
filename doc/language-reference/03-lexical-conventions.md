@@ -2,31 +2,21 @@
 
 ## 3.1 源文件
 
-`.lym` 源码可包含普通程序、规格、数学定义和证明，可选的 `.lymx` 使用相同的词法。语言名称写作 Lym，package 路径与代码块标记使用小写 `lym`。
+`.lym` 源码可包含普通程序、规格、数学定义和证明。可选的 `.lymx` 使用相同的词法，两者的检查要求见[源码后缀](04-source-files-packages.md#源码后缀)。语言名称写作 Lym，包路径与代码块标记使用小写 `lym`。
+
+源码区间包含起点、不含终点。偏移和列按 UTF-16 码元计数，行列从 1 开始。换行符 LF 开始新行。空白和注释不产生记号，但部分语法要求两个记号位于同一行，例如[调用后的证据子句](14-ebnf.md#调用与证据)。
 
 ## 3.2 标识符
 
-普通标识符以 `_` 或基本多文种平面（BMP）的字母开头。后续可包含同类字符、BMP 十进制数字、撇号及 lexer 识别的上下标数字，例如 `step'`、`forall₂_comm`。关键字保留给对应语法。
+普通标识符以 `_` 或基本多文种平面（BMP）的字母开头。后续还可使用 BMP 十进制数字、撇号 `'`、下标 `₀` 至 `₉`、上标 `¹²³` 和 U+2070 至 U+2079 范围内的字符。例如，`step'`、`forall₂_comm` 各是一个标识符。按完整拼写区分[关键字](#34-结构关键字)，因此 `forall₂_comm` 不会拆出关键字 `forall`。
 
 标准库的类型名用 `UpperCamelCase`，如 `Nat`、`List`、`MutableArray`。普通函数、方法和字段用 `lowerCamelCase`，如 `getOrNone`、`startsWith`、`binaryExponent`。源码库常把构造子限定在类型名下，如 `Option.some` 和 `Option.none`。泛型参数常用 `T`、`A`、`Elem` 等名称。
 
 库中定理可用 `lowerCamelCase`，例如 `listGetOrNoneSomeIff`。定理也可采用含下划线的名称，并放在限定路径下，例如 `Nat.add_comm`。命名约定不改变标识符或限定名的词法。
 
-宇宙层级与值级整数共享数字记号，并按各自的语法上下文解释。
-
-### 十进制整数 token
-
-词法分析器遇到 BMP 十进制数字时，读取最长的连续十进制数字序列，保留原始字符和半开源码区间。这里的起止偏移按 UTF-16 码元计数，行列从 1 开始。例如 `-００١٢3x9` 依次产生 `-`、`００١٢3` 与 `x9` 三个 token。值级整数接受前导零和混合 BMP 十进制数字，按各位十进制值解释为任意精度数。负号单独交给一元运算解析；`12x` 会切成数字和标识符，后续是否接受取决于语法位置。
-
-补充平面的数字（例如 `𝟟`）按 UTF-16 代理码元处理，不构成十进制整数记号。固定 universe 层级可使用任意 BMP 十进制数字，取值上限是 2147483646；后继 `+ 1` 的 `1` 必须使用该字面拼写。标准库的独立 ASCII 数字前缀函数有更窄的输入范围。 [ASCII 十进制前缀](../stdlib/checked-decimal-text.md#ascii-十进制前缀)
-
-### Binary64 常量
-
-十进制浮点常量使用受检构造函数，参数为符号、十进制整数系数和带符号指数。例如 `float64FromDecimal(false, 125, -2)` 表达 1.25，`float64FromDecimal(true, 0, 0)` 表达负零。源码没有小数点或科学计数法形式的浮点字面量。`Float64` 的舍入和范围错误由构造入口检查。 [数值转换](../stdlib/numbers.md#数值转换)
-
 ## 3.3 注释
 
-块注释在遇到第一个 `*/` 时结束，不支持嵌套。
+行注释从 `//` 延伸至换行符 LF 或文件末尾。块注释从 `/*` 开始，遇到第一个 `*/` 时结束，不支持嵌套。未闭合的块注释会报错。引号内的注释标记按文本处理。
 
 ```lym
 // 行注释
@@ -38,18 +28,59 @@
 
 ## 3.4 结构关键字
 
-常用语法包含：
+以下是词法分析器按大小写识别的全部关键字。具体语法仍受各章规则约束，例如受检类[不支持抽象方法](09-state-heap-snapshots.md#虚方法和绑定)。
 
 ```text
-package import as public private internal trusted
-fun operator val var ghost type inductive class case interface object
-theorem axiom proof by
+package import as public private protected internal trusted
+fun mutual operator context withContext val var ghost type
+class open abstract override inductive case object interface this super
+theorem axiom law proof by with where forall exists result check
 if else when in return while for break continue
-throw try catch finally check
-context withContext
+is throw try catch finally
 Prop Type Sort universe
+Unit Nothing False Bool Int Nat unit true false
 ```
 
-内置规格名在 `#` 后按所在位置识别。`#pure` 可用于函数与可调用类型，`#decreases` 用于函数签名与 `while`，`#exits` 用于 `while` 和 `for`。这些规格名在普通名字位置可作标识符。`#ensures throws` 中的 `throws` 标记异常出口。`rulegroup` 按上下文识别。 [循环与跳转](07-expressions-statements.md)
+### 上下文中的标识符
 
-`#` 是内置规格前缀，也是保留符号。源码可在规格位置写 `#requires`、`#nothrow` 或 `#invariant`。字符串中的 `#` 保持为文本。 [语法](14-ebnf.md)
+下列词按普通标识符分词，在特定位置才有语法作用。例如，参数可以命名为 `decreases`，而 `#decreases { decreases }` 的第一个 `decreases` 引入下降量，第二个引用该参数。
+
+| 位置 | 常用拼写 |
+| --- | --- |
+| [顶层声明](14-ebnf.md#文件与顶层声明) | `rulegroup`、`ref`、`native` |
+| [函数规格](14-ebnf.md#函数与规格) | `#pure`、`#transparent`、`#requires static`、`#ensures throws` |
+| [调用之后](14-ebnf.md#调用与证据) | `using`、`gives` |
+| [循环头](14-ebnf.md#语句与循环) | `progress`、`yield`、`done`、`#invariant`、`#decreases`、`#exits` |
+| [值匹配的返回族](07-expressions-statements.md#显式返回族) | `motive` |
+
+`#` 是保留的规格前缀，不能声明为运算符。字符串中的 `#` 保持为文本。
+
+### 复合符号
+
+词法分析器先识别 `..<`，再识别 `==`、`!=`、`<=`、`>=`、`&&`、`||`、`->`、`=>` 和 `<-`。这些符号内部不能插入空白或注释。符号在表达式中的用法见[运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)。
+
+## 3.5 字面量
+
+宇宙层级与值级整数共享数字记号。值表达式中整数的类型由上下文和默认规则确定，见[字面量的类型](07-expressions-statements.md#71-字面量)。
+
+### 十进制整数 token
+
+从 BMP 十进制数字开始，词法分析器读取最长的连续十进制数字序列，保留原始字符和源码区间。例如 `-００١٢3x9` 依次产生 `-`、`００١٢3` 与 `x9` 三个记号。负号单独交给一元运算解析。值级整数接受前导零和混合 BMP 十进制数字，按各位十进制值解释为任意精度数。
+
+补充平面的数字（例如 `𝟟`）按 UTF-16 代理码元处理，不构成十进制整数记号。固定宇宙层级可使用任意 BMP 十进制数字，取值上限是 2147483646。后继 `+ 1` 的 `1` 必须使用该字面拼写。标准库的独立 ASCII 数字前缀函数有更窄的输入范围。 [ASCII 十进制前缀](../stdlib/checked-decimal-text.md#ascii-十进制前缀)
+
+### Binary64 常量
+
+十进制浮点常量使用受检构造函数，参数为符号、十进制整数系数和带符号指数。例如 `float64FromDecimal(false, 125, -2)` 表达 1.25，`float64FromDecimal(true, 0, 0)` 表达负零。源码没有小数点或科学计数法形式的浮点字面量。`Float64` 的舍入和范围错误由构造入口检查。 [数值转换](../stdlib/numbers.md#数值转换)
+
+### 字符和字符串
+
+单引号包围字符，双引号包围字符串。两者都支持以下转义。
+
+| 写法 | 值 |
+| --- | --- |
+| `\n`、`\r`、`\t`、`\b`、`\f` | 换行、回车、制表、退格、换页 |
+| `\'`、`\"`、`\\` | 单引号、双引号、反斜杠 |
+| `\u` 后接四位十六进制数字 | 一个 UTF-16 码元，如 `\u6797` 表示 `林` |
+
+转义后，字符字面量必须恰好含一个 UTF-16 码元。例如 `'林'` 与 `'\u6797'` 等价。补充平面的字符占两个码元，可写成字符串 `"𝟟"`，写成字符 `'𝟟'` 会报错。未知转义和缺少结束引号也会报错。
