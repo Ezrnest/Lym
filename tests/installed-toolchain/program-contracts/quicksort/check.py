@@ -149,9 +149,9 @@ def reject_stale_right_entry(compiler, root, libraries):
     source = (root / "src" / SORT).resolve()
     original = source.read_text()
     rows = original.splitlines(keepends=True)
-    index, = (i for i, row in enumerate(rows) if "check(rightRun) { Rearranged(n,middle,after," in row)
+    index, = (i for i, row in enumerate(rows) if "val rightRun = check { Rearranged(n,middle,after," in row)
     # Keep the valid rightRun for later lemmas so the new assertion reaches heap-proof checking.
-    stale = rows[index].replace("check(rightRun) { Rearranged(n,middle,after,", "check { Rearranged(n,divided,after,")
+    stale = rows[index].replace("val rightRun = check { Rearranged(n,middle,after,", "check { Rearranged(n,divided,after,")
     rows.insert(index + 1, stale)
     try:
         source.write_text("".join(rows))
@@ -384,7 +384,7 @@ def check_partition_loop(compiler, scratch, runtime):
 def check_partition_back_edge(compiler, project, libraries=()):
     source = (project / "src" / PARTITION).resolve()
     original = source.read_text()
-    skip = original.find("check(skip)")
+    skip = original.find("val skip = check")
     edges = [match for match in re.finditer(r"(?m)^([ \t]*)r = Nat\.Succ\(r\)(?=\n\1continue[ \t]*$)", original)
              if match.start() > skip >= 0]
     if len(edges) != 1:

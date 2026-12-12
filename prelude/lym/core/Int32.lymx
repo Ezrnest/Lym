@@ -70,7 +70,7 @@ public theorem int32MultiplyExact(left: Int32, right: Int32,
 }
 
 internal fun int32DivRemNonzero(dividend: Int32, divisor: Int32): Pair<Int32, Int32> #transparent #total
-    #requires static (nonzero) { Not<int32ToInt(divisor) == intZero> }
+    #requires static (nonzero: Not<int32ToInt(divisor) == intZero>)
 = {
     val parts = intTruncatingDivRem(int32ToInt(dividend), int32ToInt(divisor), nonzero)
     Pair<Int32, Int32>(int32FromIntWrapping(Pair.first(parts)), int32FromIntWrapping(Pair.second(parts)))

@@ -19,7 +19,7 @@ public fun run(size: Nat, stop: Bool): Nat #nothrow {
             case Nat.Succ(tail) => {
                 ghost val oldHistory = history
                 ghost val oldCount = count
-                check(previous) { oldHistory == recorded(oldCount) } by proof { @assumption() }
+                val previous = check { oldHistory == recorded(oldCount) } by proof { @assumption() }
                 rest = tail
                 count = Nat.Succ(count)
                 ghost val extended = List.cons<Nat>(oldCount, oldHistory)

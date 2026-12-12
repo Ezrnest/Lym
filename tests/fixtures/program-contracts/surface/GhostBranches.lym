@@ -6,7 +6,7 @@ public ghost fun historyPush(h: List<Nat>, x: Nat): List<Nat> #transparent = Lis
 
 public fun evolve(flag: Bool, seed: Nat): Nat #total {
     ghost var history: List<Nat> = []
-    check(wasEmpty) { history == List.nil<Nat> } by proof { @exact(refl) }
+    val wasEmpty = check { history == List.nil<Nat> } by proof { @exact(refl) }
     if (flag) {
         ghost {
             var next: Nat = seed

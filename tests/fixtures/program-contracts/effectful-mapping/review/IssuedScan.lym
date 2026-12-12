@@ -18,12 +18,12 @@ public fun visit(n: Size, xs: MutableArray<Nat,n>, acc: Tally, log: Log, model: 
         when (rest) {
             case Zero => {break}
             case Succ(k) => {
-                check(valid) {Lt<k,n.toNat>} by proof { @assumption() }
+                val valid = check {Lt<k,n.toNat>} by proof { @assumption() }
                 val i: Index<n> = Index<n>(Size(k),valid)
                 val x = xs.getIndexed(i)
                 val callback = box.action
                 val y = callback(log,x)
-                check(mapped) { y == model(x) } by proof { @assumption() }
+                val mapped = check { y == model(x) } by proof { @assumption() }
                 val total = acc.sum
                 acc.sum = plus(total,y)
                 acc.count = Nat.Succ(acc.count)

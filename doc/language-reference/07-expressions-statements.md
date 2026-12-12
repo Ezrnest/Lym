@@ -39,7 +39,7 @@
 
 命题中若等式一侧已确定为 `Bool` 等值类型，另一侧也按该值类型检查。例如在 `result == (n == 0)` 中，若 `result` 的类型是 `Bool`，则内层等式是可计算的比较。两侧都是无其他类型约束的嵌套等式时，它们作为 `Prop` 对象比较。要比较两个布尔判定结果，可以先分别绑定为 `Bool` 局部值。
 
-下例中的 `first == second` 计算一个布尔值，`check` 中的 `same == same` 提出需要证明的命题。
+下例中的 `first == second` 计算一个布尔值。`check { same == same }` 产生等式的证明，作为独立语句使用时将该命题留作匿名事实。 [`check` 表达式](12-flow-proof-primitives.md#121-局部-check)
 
 ```lym
 import lym.math.nat.compare.natEqual
@@ -92,7 +92,7 @@ fun sum(): Nat = {
 }
 ```
 
-块的最后一个表达式可以作为块值。
+块的最后一个表达式可以作为块值。块尾的 [`check { P }`](12-flow-proof-primitives.md#121-局部-check) 在需要证明时给出 `P` 的证据。若块预期返回 `Unit`，或循环体丢弃块的结果，则按独立的局部检查处理。
 
 函数控制流中的嵌套块和 `if`、`when` 分支可以用 `return` 提前返回。未返回的分支继续执行后续语句。每个返回路径都须满足函数返回类型。局部初始化器、调用实参和 lambda 中不得以非局部 `return` 退出外层函数。
 

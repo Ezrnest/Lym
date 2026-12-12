@@ -1271,14 +1271,21 @@ class Parser private constructor(
             "requires" -> {
                 val isStatic = current().text == "static" && check(TokenKind.IDENT)
                 if (isStatic) advance()
-                var proofName: String? = null
-                var condition: Expr? = null
-                if (matchSymbol("(")) {
-                    proofName = expectIdentifier("precondition proof name")
-                    if (matchSymbol(":")) condition = parseExpression()
-                    expectSymbol(")")
+                val proofName = if (matchSymbol("(")) expectIdentifier("precondition proof name") else null
+                val expr = when {
+                    proofName == null -> parseBracedExpr()
+                    matchSymbol(")") -> {
+                        val close = previousOrCurrent().span
+                        val message = "expected ':' after precondition name '$proofName', use '($proofName: condition)'"
+                        diagnostics.error(message, close)
+                        skipBalanced("{", "}")
+                        Expr.Unsupported(message, close)
+                    }
+                    else -> {
+                        expectSymbol(":")
+                        parseExpression().also { expectSymbol(")") }
+                    }
                 }
-                val expr = condition ?: parseBracedExpr()
                 val error = if (matchKeyword("else")) {
                     expectKeyword("throw")
                     parseExpression()
@@ -1399,13 +1406,6 @@ class Parser private constructor(
             checkKeyword("for") -> parseForStmt()
             checkKeyword("break") -> BreakStmt(advance().span)
             checkKeyword("continue") -> ContinueStmt(advance().span)
-            checkKeyword("check") -> {
-                advance()
-                val name = if (matchSymbol("(")) expectIdentifier("local proof name").also { expectSymbol(")") } else null
-                val proposition = parseBracedExpr()
-                val proof = if (matchKeyword("by")) parseProofBlock() else null
-                CheckStmt(proposition, proof, SourceSpan(start, previousOrCurrent().span.end), name)
-            }
             check(TokenKind.IDENT) && peek(1).isSymbol("=") -> {
                 val name = advance().text
                 expectSymbol("=")
@@ -1741,6 +1741,15 @@ class Parser private constructor(
                 } else null
                 if (name == SortName.SORT && level == null) diagnostics.error("Sort requires a universe level", token.span)
                 Expr.Sort(TypeAst.Sort(name, SourceSpan(token.span.start, previousOrCurrent().span.end), level))
+            }
+            matchKeyword("check") -> {
+                if (checkSymbol("(")) {
+                    diagnostics.error("bind check evidence with 'val name = check { ... }'", current().span)
+                    skipBalanced("(", ")")
+                }
+                val proposition = parseBracedExpr()
+                val proof = if (matchKeyword("by")) parseProofBlock() else null
+                Expr.Check(proposition, proof, SourceSpan(token.span.start, previousOrCurrent().span.end))
             }
             matchKeyword("if") -> parseIf(token.span.start)
             matchKeyword("when") -> parseWhen(token.span.start)
@@ -2413,7 +2422,7 @@ class Parser private constructor(
     private fun isStatementStart(): Boolean =
         checkKeyword("ghost") || checkKeyword("val") || checkKeyword("var") || checkKeyword("fun") ||
             checkKeyword("mutual") || checkKeyword("return") ||
-            checkKeyword("while") || checkKeyword("check") ||
+            checkKeyword("while") ||
             checkKeyword("for") || checkKeyword("break") || checkKeyword("continue") ||
             (check(TokenKind.IDENT) && peek(1).isSymbol("="))
 

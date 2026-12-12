@@ -76,7 +76,7 @@ private fun <A: Type u, n: Size> readAt(xs: Array<A, n>, i: Nat): Lt<i, n.toNat>
 }
 
 public fun <A: Type u, n: Size> Array<A, n>.get(i: Size): A #transparent
-    #requires (valid) { arrayInBounds(this, i) }
+    #requires (valid: arrayInBounds(this, i))
 = readAt(this, i.toNat)(valid)
 
 public fun <A: Type u, n: Size> Array<A, n>.getOrNone(i: Size): Option<A> #transparent =
@@ -97,7 +97,7 @@ private fun <A: Type u, n: Size> replaceAt(xs: Array<A, n>, i: Nat, value: A): L
 }
 
 public fun <A: Type u, n: Size> Array<A, n>.updated(i: Size, value: A): Array<A, n> #transparent
-    #requires (valid) { arrayInBounds(this, i) }
+    #requires (valid: arrayInBounds(this, i))
 = replaceAt(this, i.toNat, value)(valid)
 
 public fun <A: Type u> fill(size: Size, value: A): Array<A, size> #transparent =

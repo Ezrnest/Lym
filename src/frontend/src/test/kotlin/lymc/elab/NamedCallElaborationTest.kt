@@ -302,7 +302,7 @@ class NamedCallElaborationTest {
         val source = parseLogic(SourceFile("IndexedArguments.lym", """
             public inductive class Tag: Type { case mark: Tag }
             public inductive class FactAt<value: Tag>: Prop { case holds(value: Tag): FactAt<value> }
-            public fun keep(first: Tag, second: Tag): Tag #total #requires static (valid) { FactAt<first> } = second
+            public fun keep(first: Tag, second: Tag): Tag #total #requires static (valid: FactAt<first>) = second
             public fun entry(input: Tag): Tag #nothrow =
                 keep(Tag.mark, fetch(input)) using (valid = FactAt.holds(Tag.mark))
         """.trimIndent()))

@@ -27,7 +27,7 @@ public fun intEuclideanResidue(value: Int, predecessor: Nat): Nat #transparent =
 
 // Euclidean division keeps the remainder nonnegative for either sign of divisor.
 public fun intDivRem(dividend: Int, divisor: Int): Pair<Int, Nat> #transparent
-    #requires (nonzero) { Not<divisor == intZero> }
+    #requires (nonzero: Not<divisor == intZero>)
 = when (divisor) {
     case Int.NonNeg(value) => when (value) {
         case Zero => falseElim<Pair<Int, Nat>>(nonzero(eqRefl(intZero)))

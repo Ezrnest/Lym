@@ -37,7 +37,7 @@ public inductive class RunningSum<map: Mapper>(
 public fun <map: Mapper> addSample(prior: RunningSum<map>,ghost x: Nat,y: Nat,
     mapped: y == map(x)): RunningSum<map> #total #transparent {
     val value = plus(prior.value,y)
-    check(next) { value == historySum(map,prior.initial,List.cons<Nat>(x,prior.samples)) } by proof {
+    val next = check { value == historySum(map,prior.initial,List.cons<Nat>(x,prior.samples)) } by proof {
         @rewrite(mapped)
         @rewrite(prior.agrees)
         @exact(refl)

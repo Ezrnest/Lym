@@ -16,11 +16,20 @@
 
 ```lym
 fun keep(flag: Bool): Bool
-    #requires (accepted) { flag == true }
+    #requires (accepted: flag == true)
 = flag
 ```
 
-`keep` 的函数体可用名为 `accepted` 的证据证明 `flag == true`。布尔前提也可写成 `#requires (accepted : flag)`。省略证据名时写作 `#requires { flag }`。
+`keep` 的函数体可以用 `accepted` 证明 `flag == true`。若直接写布尔条件 `#requires (accepted: flag)`，得到的证据类型同样是 `flag == true`。
+
+前提有两个独立的选择。用 `(h: P)` 给证据命名，用 `{ P }` 只声明条件。加上 `static` 就要求调用方在编译期建立证据。
+
+| 检查方式 | 匿名证据 | 具名证据 |
+| --- | --- | --- |
+| 允许在适用的调用点运行判定 | `#requires { P }` | `#requires (h: P)` |
+| 只允许编译期证据 | `#requires static { P }` | `#requires static (h: P)` |
+
+具名证据可在后续前提和函数体中引用。调用者可按声明中的名字传证，例如 `keep(flag) using (accepted = h)`。 [调用证据](#传入和取得证据)
 
 ### 前提何时检查
 
@@ -28,7 +37,7 @@ fun keep(flag: Bool): Bool
 
 | 声明或调用位置 | 证据要求 |
 | --- | --- |
-| `#requires static (valid) { P }` | 所有调用点都须提供编译期证据，无需为 `P` 声明判定。 |
+| `#requires static` | 所有调用点都须提供编译期证据，无需为前提声明判定。 |
 | [`ghost fun`](18-erasure-semantics.md#ghost-fun) 的前提 | 声明处只检查命题，每次调用都须静态建立前提。 |
 | `.lymx` 文件、类型或证明中的调用 | 每条前提都须在编译时满足，即使被调用的全函数定义在 `.lym` 文件中。 |
 | `.lym` 程序中的普通 `#requires` | 优先使用已有证据。缺少证据时，若调用方可以传播、处理或证明排除失败，则可执行声明绑定的判定。 |
@@ -40,11 +49,11 @@ fun keep(flag: Bool): Bool
 ### 传入和取得证据
 
 ```lym
-fun verify(flag: Bool): Unit #total #requires (accepted : flag) #ensures { flag == true } = unit
-fun keep(flag: Bool): Bool #total #requires (accepted : flag) = flag
+fun verify(flag: Bool): Unit #total #requires (accepted: flag) #ensures { flag == true } = unit
+fun keep(flag: Bool): Bool #total #requires (accepted: flag) = flag
 
 fun example(flag: Bool): Bool {
-    verify(flag) gives (checked : flag)
+    verify(flag) gives (checked: flag)
     return keep(flag) using (accepted = checked)
 }
 ```
@@ -56,9 +65,9 @@ fun example(flag: Bool): Bool {
 | `using (h)` | 为唯一的前提提供证据。 |
 | `using (accepted = h)` | 按前提名传证，可用逗号分隔多个映射。未指定的前提仍按普通规则检查。 |
 | `gives (h)` | 命名唯一一条已核验的值后置条件。 |
-| `gives (h : C)` | 按本次实参和结果实例化后的类型唯一选中一条值后置条件。 |
+| `gives (h: C)` | 按本次实参和结果实例化后的类型唯一选中一条值后置条件。 |
 
-两者合用时，顺序是 `f(a) using (p) gives (h)`。`val x = f(a) gives (h : Q(x))` 可用 `x` 或 `result` 引用本次返回值。证据名在调用成功后进入所在块的作用域，函数照常返回自己的值。
+两者合用时，顺序是 `f(a) using (p) gives (h)`。`val x = f(a) gives (h: Q(x))` 可用 `x` 或 `result` 引用本次返回值。调用成功后，`x` 绑定返回值，`h` 绑定后置条件的证据。若需在当前程序点直接证明一个命题，可以写 [`val h = check { P }`](12-flow-proof-primitives.md#121-局部-check)。
 
 ### 运行判定与失败
 
@@ -76,7 +85,7 @@ fun example(flag: Bool): Bool {
 - **虚方法。** 有状态的具体虚方法可声明运行前提。直接调用和绑定方法调用都在实参求值后按公开槽的前提取得证据，再执行实际接收者的实现。
 - **直接自递归。** 每次递归重新检查堆前提。例如入口要求 `cell.count == 4` 时，外层先写入 3 再递归，内层判定失败，处理器仍观察到 3。承诺终止的递归还须证明下降。只承诺访问范围的递归可持续运行，所有可达前缀都须遵守范围。独立编译的调用方使用提供方签发的入口和权限证据。
 
-`#requires static (matches : cell.value == expected)` 可为普通直接调用声明堆前提。证据对应实际接收者、实参和函数体入口堆，函数体可以使用 `matches`。共享堆和封闭私有堆均可根据实际读写建立字段事实。
+`#requires static (matches: cell.value == expected)` 可为普通直接调用声明堆前提。证据对应实际接收者、实参和函数体入口堆，函数体可以使用 `matches`。共享堆和封闭私有堆均可根据实际读写建立字段事实。
 
 使用读取结果时，检查器把该值与本次读取的位置及堆版本绑定。经过读取、不同位置的写入或其他调用时，检查器用实际位置和已核验的写范围证明该事实仍成立。库端放宽范围后，调用方重新核验依赖这项保证的前提。
 
@@ -139,7 +148,9 @@ fun keep(flag: Bool): Bool
 
 ## 10.3 局部证明与控制流
 
-`check (h) { C }` 为局部证明命名，可接 `by proof { … }`。自动推导使用定义相等、值绑定和逻辑结构。比如合取为真时可以取出两项，分别证得两项也可以建立合取。`Bool` 条件与模式守卫提供实际分支的等式，命题条件提供肯定或否定证据。分支合流后的事实须在每条可达路径上成立。数学关系的推导使用对应的 已核验定理。
+[`check { P }`](12-flow-proof-primitives.md#121-局部-check) 返回 `P` 的证明。`val h = check { P }` 用 `h` 绑定它，单独写 `check { P }` 则留下匿名事实。两种写法都可以附加 `by proof { … }`。省略证明块时，自动推导使用定义相等、值绑定和逻辑结构。比如已知合取时可以取出两项，分别证得两项也可以建立合取。
+
+`Bool` 条件与模式守卫提供实际分支的等式，命题条件提供肯定或否定证据。分支汇合后的事实须在每条可达路径上成立。数学关系的推导使用对应的已核验定理。
 
 局部状态更新后，调用前提以新的实际值建立。可变字段作为实参时，证据针对该次读取的值。即使通过别名修改字段，下一次调用也要针对新读取值取得证据。保存在 `val` 中的旧快照仍可使用它自己的证据。安全索引前提须同时对应本次调用的列表和索引。
 

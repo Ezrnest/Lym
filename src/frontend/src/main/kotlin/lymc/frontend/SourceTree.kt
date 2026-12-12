@@ -136,7 +136,6 @@ private fun Stmt.freeze(): Stmt = when (this) {
         decreases = decreases?.let { it.copy(expr = it.expr.freeze()) })
     is ForStmt -> copy(pattern = pattern.freeze(), traversal = traversal.freeze(),
         contracts = contracts.frozen { it.freeze() }, body = body.freeze())
-    is CheckStmt -> copy(proposition = proposition.freeze(), proof = proof?.freeze())
     is GhostStmt -> copy(statement = statement.freeze())
     is ExprStmt -> copy(expr = expr.freeze())
 }
@@ -171,6 +170,7 @@ private fun Expr.freeze(): Expr = when (this) {
         motive = motive?.let { it.copy(binders = it.binders.toPersistentList(), result = it.result.freeze()) })
     is Expr.Throw -> copy(value = value.freeze())
     is Expr.Try -> copy(body = body.freeze(), handlers = handlers.frozen { it.freeze() }, finalizer = finalizer?.freeze())
+    is Expr.Check -> copy(proposition = proposition.freeze(), proof = proof?.freeze())
     is Expr.Block -> freeze()
     is Expr.WithContext -> copy(entries = entries.frozen { it.copy(value = it.value.freeze()) }, body = body.freeze())
     is Expr.Name -> if (resolution?.shortPatternCandidates == null && resolution?.callableOverloads == null) this else

@@ -226,7 +226,7 @@ class ThinLibraryInterfaceTest {
             public ghost fun agrees(left: Nat, right: Nat): Prop #transparent = left == right
             public open class Counter(val marker: Nat) {
                 public open fun keep(first: Nat, second: Nat): Nat #nothrow
-                    #requires static (equal) { agrees(first, second) } = first
+                    #requires static (equal: agrees(first, second)) = first
             }
         """.trimIndent())
         val archive = root.resolve("counter.lymlib")
@@ -245,9 +245,9 @@ class ThinLibraryInterfaceTest {
                 }
             }
             public fun direct(counter: Child, x: Nat, y: Nat): Nat
-                #requires static (directEvidence) { x == y } = counter.keep(x, y)
+                #requires static (directEvidence: x == y) = counter.keep(x, y)
             public fun bound(counter: Counter, x: Nat, y: Nat): Nat
-                #requires static (boundEvidence) { x == y } {
+                #requires static (boundEvidence: x == y) {
                 val captured = counter.keep
                 return captured(x, y)
             }
@@ -281,7 +281,7 @@ class ThinLibraryInterfaceTest {
             }
 
             for (evidence in listOf("directEvidence", "boundEvidence")) {
-                client.writeText(source.replace("#requires static ($evidence) { x == y } ", ""))
+                client.writeText(source.replace("#requires static ($evidence: x == y) ", ""))
                 val rejected = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
                 assertContains(rejected.message.orEmpty(), "missing static evidence for precondition 'equal' of 'api.Counter.keep'")
             }
@@ -806,8 +806,8 @@ class ThinLibraryInterfaceTest {
             public open class Counter(val marker: Nat) {
                 public open fun keep(cell: Cell, ready: Bool, expected: Bool): Bool #nothrow
                     #requires static { ready == ready }
-                    #requires (approved) { allowed(ready, expected) }
-                    #requires (current) { cell.flag == expected } = ready
+                    #requires (approved: allowed(ready, expected))
+                    #requires (current: cell.flag == expected) = ready
             }
         """.trimIndent())
         val archive = root.resolve("counter.lymlib")
@@ -839,7 +839,7 @@ class ThinLibraryInterfaceTest {
                 return captured(cell, stage(cell, other, supplied), expected)
             }
             public fun proved(counter: Child, cell: Cell, ready: Bool, expected: Bool): Bool
-                #requires static (same) { ready == expected } = counter.keep(cell, ready, expected) using (approved = same)
+                #requires static (same: ready == expected) = counter.keep(cell, ready, expected) using (approved = same)
         """.trimIndent())
         val input = LogicLibraryInput(archive, digest)
         CompilationSession(listOf(input)).use { compiler ->
@@ -930,7 +930,7 @@ class ThinLibraryInterfaceTest {
             package api
             public class GuardFailure(var marker: Nat, var retryable: Bool): RuntimeException("guard failed")
             public fun keep(actual: Nat): Nat #nothrow
-                #requires (approved) { actual == 4 } else throw GuardFailure(17, true) {
+                #requires (approved: actual == 4) else throw GuardFailure(17, true) {
                 return actual
             }
         """.trimIndent())
@@ -960,7 +960,7 @@ class ThinLibraryInterfaceTest {
             package use
             import api.keep
             public fun guarded(other: Nat, actual: Nat): Nat = keep(actual)
-            public fun proved(actual: Nat): Nat #nothrow #requires static (same) { actual == 4 } =
+            public fun proved(actual: Nat): Nat #nothrow #requires static (same: actual == 4) =
                 keep(actual) using (approved = same)
             public fun combined(actual: Nat, otherFailure: Bool): Nat #throws RuntimeException {
                 if (otherFailure) { throw RuntimeException("another failure") }
@@ -1051,8 +1051,8 @@ class ThinLibraryInterfaceTest {
             public class GuardFailure(val marker: Nat): RuntimeException("guard failed")
             public fun inspect(cell: Cell, expected: Nat): Nat #nothrow
                 #reads {cell.value, cell.limit} #modifies {}
-                #requires (matches) { cell.value == expected } else throw GuardFailure(17)
-                #requires (bounded) { cell.value == cell.limit } else throw GuardFailure(23) {
+                #requires (matches: cell.value == expected) else throw GuardFailure(17)
+                #requires (bounded: cell.value == cell.limit) else throw GuardFailure(23) {
                 return expected
             }
         """.trimIndent()
@@ -1240,7 +1240,7 @@ class ThinLibraryInterfaceTest {
             package api
             public class Cell(var value: Nat)
             public fun <A: Type> keep(cell: Cell, value: A, mirror: A): A #nothrow
-                #requires static (same) { value == mirror }
+                #requires static (same: value == mirror)
                 #reads {cell.value} #modifies {} #ensures {cell.value == old(cell.value)} {
                 val before = cell.value
                 return value
@@ -1277,7 +1277,7 @@ class ThinLibraryInterfaceTest {
                 import api.keep as sharedKeep
                 public class Token(val payload: Nat)
                 public fun forward(cell: Cell, token: Token, backup: Token): Token #nothrow
-                    #requires static (selected) { token == backup }
+                    #requires static (selected: token == backup)
                     #reads {cell.value} #modifies {} #ensures {cell.value == old(cell.value)} {
                     val flag = sharedKeep<Bool>(cell, true, true)
                     return sharedKeep(cell, token, backup) using (same = selected)
@@ -1656,12 +1656,12 @@ class ThinLibraryInterfaceTest {
                 public import sibling.SelectedNat
                 private axiom assurance(n: Nat): n == n
                 private class Storage$suffix(var value: Nat)
-                private fun worker$suffix(initial: Nat): Nat #nothrow #requires static (valid) { initial == initial } {
+                private fun worker$suffix(initial: Nat): Nat #nothrow #requires static (valid: initial == initial) {
                     val storage = Storage$suffix(initial)
                     storage.value = $stored
                     return storage.value
                 }
-                public fun read(initial: Nat): Nat #nothrow #requires static (valid) { initial == 37 } =
+                public fun read(initial: Nat): Nat #nothrow #requires static (valid: initial == 37) =
                     worker$suffix(initial) using (valid = assurance(initial))
                 public class Counter(var count: Nat, var armed: Bool) {
                     public fun echo(value: Nat): Nat #total = value

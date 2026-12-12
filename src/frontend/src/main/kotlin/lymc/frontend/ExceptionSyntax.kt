@@ -86,6 +86,7 @@ private fun Expr.usesSupport(): Boolean = when (this) {
     is Expr.Pi -> param.type.usesSupport() || body.usesSupport()
     is Expr.If -> condition.usesSupport() || thenBranch.usesSupport() || elseBranch.usesSupport()
     is Expr.When -> subject.usesSupport() || motive?.result?.usesSupport() == true || cases.any { it.usesSupport() }
+    is Expr.Check -> proposition.usesSupport() || proof?.usesSupport() == true
     is Expr.Block -> statements.any { it.usesSupport() } || result?.usesSupport() == true
     is Expr.WithContext -> entries.any { it.value.usesSupport() } || body.usesSupport()
     is Expr.IntLiteral, is Expr.BoolLiteral, is Expr.UnitLiteral,
@@ -105,7 +106,6 @@ private fun Stmt.usesSupport(): Boolean = when (this) {
     is WhileStmt -> condition.usesSupport() || contracts.any { it.usesSupport() } ||
         decreases?.expr?.usesSupport() == true || body.usesSupport()
     is ForStmt -> traversal.usesSupport() || contracts.any { it.usesSupport() } || body.usesSupport()
-    is CheckStmt -> proposition.usesSupport() || proof?.usesSupport() == true
     is GhostStmt -> statement.usesSupport()
     is ExprStmt -> expr.usesSupport()
     is BreakStmt, is ContinueStmt -> false

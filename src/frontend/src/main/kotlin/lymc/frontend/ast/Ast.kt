@@ -622,13 +622,6 @@ data class ForTransition(val next: String?, val evidence: String?) {
     val names: List<String> get() = listOfNotNull(next, evidence)
 }
 
-data class CheckStmt(
-    val proposition: Expr,
-    val proof: ProofBlock?,
-    override val span: SourceSpan,
-    val proofName: String? = null,
-) : Stmt
-
 data class RequireArgument(val name: String?, val proof: Expr)
 data class EnsuresBinding(val name: String, val proposition: Expr?, val span: SourceSpan)
 
@@ -659,6 +652,7 @@ sealed interface Expr {
     data class BoolLiteral(val value: Boolean, override val span: SourceSpan) : Expr
     data class UnitLiteral(override val span: SourceSpan) : Expr
     data class Name(val value: String, override val span: SourceSpan, val resolution: SourceNameResolution? = null) : Expr
+    data class Check(val proposition: Expr, val proof: ProofBlock?, override val span: SourceSpan) : Expr
     data class Hole(override val span: SourceSpan) : Expr
     data class Unary(val op: String, val expr: Expr, override val span: SourceSpan) : Expr
     data class Binary(val left: Expr, val op: String, val right: Expr, override val span: SourceSpan) : Expr
@@ -797,6 +791,7 @@ fun Expr.render(): String = when (this) {
     is Expr.BoolLiteral -> value.toString()
     is Expr.UnitLiteral -> "unit"
     is Expr.Name -> value
+    is Expr.Check -> "check { ${proposition.render()} }" + if (proof == null) "" else " by proof { ... }"
     is Expr.Hole -> "_"
     is Expr.Unary -> "$op${expr.render()}"
     is Expr.Binary -> "${left.render()} $op ${right.render()}"

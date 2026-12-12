@@ -19,6 +19,44 @@ import kotlin.test.assertIs
 
 class ProofLocalElaborationTest {
     @Test
+    fun checkProducesEvidenceInBindingsArgumentsAndResults() {
+        val programs = elaborate("""
+            public theorem checked(value: Tag): FactAt<value> by proof {
+                @exact(check { FactAt<value> } by proof { @exact(witnessAt(value)) })
+            }
+            public fun evidence(input: Tag): FactAt<input> = {
+                check { FactAt<input> } by proof { @exact(witnessAt(input)) }
+            }
+            public fun use(input: Tag): Tag {
+                val h = check { FactAt<input> } by proof { @exact(witnessAt(input)) }
+                val typed: FactAt<input> = check { FactAt<input> } by proof { @exact(h) }
+                check { FactAt<input> } by proof { @exact(typed) }
+                return consumeAt(input, check { FactAt<input> })
+            }
+        """)
+        val local = assertIs<SirValue.Let>(programs.getValue(programs.keys.callableName("use")).returned)
+        assertIs<SirValue.Proof>(local.initializer)
+        val typed = assertIs<SirValue.Let>(local.body)
+        assertIs<SirValue.Proof>(typed.initializer)
+        val discarded = assertIs<SirValue.Let>(typed.body)
+        assertIs<SirValue.Proof>(assertIs<SirValue.Call>(discarded.body).arguments.last())
+    }
+
+    @Test
+    fun checkRequiresEvidenceForTheWrittenGoalAtItsOwnProgramPoint() {
+        for (binding in listOf(
+            "val h = check { Fact }",
+            "val h = check { Fact } by proof { @exact(h) }",
+            "val h: FactAt<input> = check { Fact } by proof { @exact(Fact.holds) }",
+            "val h = consumeAt(input, check { Fact } by proof { @exact(Fact.holds) })",
+        )) {
+            assertFailsWith<LogicDiagnostic>(binding) {
+                elaborate("public fun invalid(input: Tag): Tag { $binding return input }")
+            }
+        }
+    }
+
+    @Test
     fun anInferredGhostContextUsesAnErasedOperand() {
         val source = """
             private fun keep(value: Tag, context ghost evidence: Tagged<Tag.mark>): Tag = value
@@ -97,7 +135,7 @@ class ProofLocalElaborationTest {
     @Test
     fun namedCallAppliesItsResultAfterTheDeclaredOperandsAndPreconditions() {
         val source = """
-            public fun <T: Type> make(input: Tag): T -> T #requires (premise) { Fact } = { value: T -> value }
+            public fun <T: Type> make(input: Tag): T -> T #requires (premise: Fact) = { value: T -> value }
             public fun use(input: Tag): Tag {
                 val result = make(input, echo(input)) using (premise = Fact.holds)
                 return result
@@ -140,7 +178,7 @@ class ProofLocalElaborationTest {
     @Test
     fun proofExpressionsApplyRemainingOperandsAfterCheckedRequirements() {
         val programs = elaborate("""
-            public fun make(input: Tag): Tag -> Fact #requires (premise) { Fact } = { value: Tag -> premise }
+            public fun make(input: Tag): Tag -> Fact #requires (premise: Fact) = { value: Tag -> premise }
             public fun use(input: Tag): Fact = make(input, input) using (premise = Fact.holds)
         """)
         val proof = assertIs<SirValue.Proof>(programs.getValue(programs.keys.callableName("use")).returned)
@@ -363,7 +401,7 @@ class ProofLocalElaborationTest {
             public inductive class Tagged<tag: Tag>: Type { case item: Tagged<Tag.mark> }
             public theorem witness<T: Type>(input: T): Fact by proof { @exact(Fact.holds) }
             public theorem witnessAt(value: Tag): FactAt<value> by proof { @exact(FactAt.holds(value)) }
-            public ghost fun guarded(P: Prop): P #requires (premise) { P } by proof { @exact(premise) }
+            public ghost fun guarded(P: Prop): P #requires (premise: P) by proof { @exact(premise) }
             public ghost fun ghostData(value: Tag): Tag = value
             public fun ordinaryProof(value: Tag): Fact #total by proof { @exact(Fact.holds) }
             public fun echo(value: Tag): Tag #total = value

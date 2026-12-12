@@ -94,7 +94,7 @@ FootprintPlace ::= QualifiedName ("[" IndexBound ("..<" IndexBound)? "]")?
 IndexBound    ::= Number | QualifiedName
 Contract      ::= "#" "requires" ("static" Precondition | Precondition ("else" "throw" Expression)?)
                 | "#" "ensures" "throws"? "{" Expression "}" ProofBody?
-Precondition  ::= "(" Ident ":" Expression ")" | ("(" Ident ")")? "{" Expression "}"
+Precondition  ::= "(" Ident ":" Expression ")" | "{" Expression "}"
 Decreases     ::= "#" "decreases" "{" Expression "}"
 WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
 ```
@@ -131,7 +131,7 @@ Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 
 ## 调用与证据
 
-表达式包括名字、字面量、列表、二元组、字段、下标、半开范围、运算、调用、lambda、块、条件、匹配、异常和 `withContext` 等形式。运算分组见[表达式与语句](07-expressions-statements.md)。
+表达式包括名字、字面量、列表、二元组、字段、下标、半开范围、运算、调用、lambda、块、条件、匹配、异常、`check` 和 `withContext` 等形式。运算分组见[表达式与语句](07-expressions-statements.md)。
 
 ```text
 Call          ::= Callee "(" CallArguments? ")" Using? Gives?
@@ -147,6 +147,7 @@ LambdaParams  ::= LambdaParam ("," LambdaParam)*
 LambdaParam   ::= "ghost"? Ident (":" Type)?
 Using         ::= "using" "(" (Expression | NamedArguments) ")"
 Gives         ::= "gives" "(" Ident (":" Expression)? ")"
+Check         ::= "check" "{" Expression "}" ProofBody?
 WithContext   ::= "withContext" "(" ContextEntry ("," ContextEntry)* ")" Block
 ContextEntry  ::= (Ident "=")? Expression
                 | ("coercion" | "typeCoercion" | "functionCoercion") QualifiedName
@@ -161,7 +162,7 @@ ContextEntry  ::= (Ident "=")? Expression
 ```text
 Block         ::= "{" BlockContents "}"
 BlockContents ::= (Statement ";"?)* Expression?
-Statement     ::= Val | Var | Assignment | Check | Return | "break" | "continue"
+Statement     ::= Val | Var | Assignment | Return | "break" | "continue"
                 | LocalFun | "mutual" "{" (LocalFun ";"?)+ "}"
                 | While | For | "ghost" Block | Expression
 LocalFun      ::= "fun" TypeParams? Ident Params (":" Type)? FunctionSpec* ("=" Expression | Block)
@@ -170,7 +171,6 @@ Val           ::= "ghost"? "val" Ident (":" Type)? "=" Expression
                 | "val" QualifiedName "(" (FieldPattern ("," FieldPattern)*)? ")" "=" Expression
 Var           ::= "ghost"? "var" Ident (":" Type)? "=" Expression
 Assignment    ::= (Ident | Field | Index) "=" Expression
-Check         ::= "check" ("(" Ident ")")? "{" Expression "}" ProofBody?
 Return        ::= "return" Expression?
 While         ::= "while" "(" Expression ")" (LoopClause | Decreases)* LoopBody
 For           ::= "for" "(" FieldPattern "in" Expression ")" Progress? Yield? Done? LoopClause* LoopBody
@@ -184,7 +184,7 @@ Invariant     ::= "#" "invariant" "{" Expression "}"
 Exits         ::= "#" "exits" "{" Expression "}" ProofBody?
 ```
 
-块末尾未加分号的表达式给出块的值。局部函数不写可见性修饰符。`check(h) { P }` 中的 `h` 命名已建立的局部证据。 [块表达式](07-expressions-statements.md#72-块表达式) · [局部函数](08-effects-purity-termination.md#85-普通计算与局部函数) · [局部证明](12-flow-proof-primitives.md#121-局部-check)
+块末尾未加分号的表达式给出块的值。局部函数不写可见性修饰符。`check { P }` 是表达式，结果可用 `val h = check { P }` 绑定。作为独立语句时，它在当前路径上留下匿名事实。 [块表达式](07-expressions-statements.md#72-块表达式) · [局部函数](08-effects-purity-termination.md#85-普通计算与局部函数) · [局部证明](12-flow-proof-primitives.md#121-局部-check)
 
 `for` 的三个可选子句按 `progress`、`yield`、`done` 的顺序写在循环规格之前。它们分别绑定交付数与当前位置、下一位置与本次交付的证据、自然耗尽的证据。`_` 省略对应绑定。`done` 的证据不能用于 `break` 出口。 [有限遍历](07-expressions-statements.md#79-有限-for-与解构)
 

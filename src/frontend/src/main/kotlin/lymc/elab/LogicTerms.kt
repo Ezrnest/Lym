@@ -161,6 +161,13 @@ internal data class BlockBinding<T>(
     val name: String?, val type: LymTerm, val initializer: T, val loop: SirLoopLayout? = null,
 )
 
+/** A final check yields its evidence unless the surrounding block discards its result. */
+internal inline fun Expr.Block.checkAsStatementIf(discard: () -> Boolean): Expr.Block {
+    val check = result as? Expr.Check ?: return this
+    if (!discard()) return this
+    return copy(statements = statements + ExprStmt(check, check.span), result = null)
+}
+
 internal class BlockFrame<T>(
     var scope: LogicScope,
     private val bind: (LogicScope, BlockBinding<T>) -> LogicScope,
@@ -2232,6 +2239,7 @@ internal class LogicTerms(
         }
 
         val value = when (ast) {
+            is Expr.Check -> staticExpression().let { PureValue(SirValue.Proof(it), it) }
             is Expr.Name -> {
                 val local = scope.runtimeLocal(ast.value, ast.span)
                 val position = local?.let(scope::localPosition)
@@ -2618,7 +2626,10 @@ internal class LogicTerms(
         finish: ((LogicScope) -> T)? = null,
         provePostcondition: ((LogicScope, T) -> LymTerm)? = null,
     ): Pair<T, LymTerm?> {
-        for ((index, statement) in ast.statements.withIndex()) {
+        val body = ast.checkAsStatementIf {
+            finish != null || expected != null && kernel.whnf(frame.scope.context, expected) == CorePrelude.unitType()
+        }
+        for ((index, statement) in body.statements.withIndex()) {
             if (statementExtension?.invoke(statement) == true) continue
             val local = frame.scope
             val name: String?
@@ -2655,22 +2666,20 @@ internal class LogicTerms(
                     value = statement.expr
                     ghost = false
                 }
-                is CheckStmt -> {
-                    val goal = proposition(statement.proposition, local)
-                    val proof = checkLocalProof(statement, local, goal)
-                    frame.bindings.add(BlockBinding(statement.proofName, goal, proofValue(proof)))
-                    frame.scope = local.extend(statement.proofName, goal).withFact(bound(0))
-                    continue
-                }
                 is ReturnStmt -> {
-                    if (!tailPosition || index != ast.statements.lastIndex || ast.result != null) {
+                    if (!tailPosition || index != body.statements.lastIndex || body.result != null) {
                         throw LogicDiagnostic(statement.span, "this fragment supports return only in a function's tail position")
                     }
                     break
                 }
                 else -> throw LogicDiagnostic(statement.span, "statement is outside the immutable block fragment")
             }
-            if (ghost) {
+            if (value is Expr.Check) {
+                val goal = checkGoal(value, local, annotation)
+                val proof = checkLocalProof(value, local, goal)
+                frame.bindings.add(BlockBinding(name, goal, proofValue(proof)))
+                frame.scope = local.extend(name, goal, isGhost = ghost).withFact(bound(0))
+            } else if (ghost) {
                 val (term, type) = checkedGhostInitializer(value, local, annotation)
                 frame.append(name, type, ghostValue(term))
             } else {
@@ -2678,12 +2687,12 @@ internal class LogicTerms(
                 frame.append(name, localInitializerType(termOf(initializer), local, annotation, value.span), initializer)
             }
         }
-        val tail = ast.result ?: (ast.statements.lastOrNull() as? ReturnStmt)?.value ?: Expr.UnitLiteral(ast.span)
+        val tail = body.result ?: (body.statements.lastOrNull() as? ReturnStmt)?.value ?: Expr.UnitLiteral(ast.span)
         val local = frame.scope
         val result = elaborate(tail, local, expected?.weaken(frame.bindings.size), tailPosition)
         val proof = provePostcondition?.invoke(local, result)?.let { frame.closeTerm(it, termOf) }
         val value = if (finish == null) result else {
-            if (ast.result != null) frame.append(null, kernel.infer(local.context, termOf(result)), result)
+            if (body.result != null) frame.append(null, kernel.infer(local.context, termOf(result)), result)
             finish(frame.scope)
         }
         return frame.bindings.foldRight(value, let) to proof
@@ -2740,7 +2749,15 @@ internal class LogicTerms(
         return defaultDecision(proposition.term, target, scope, span).call.term()
     }
 
-    fun checkLocalProof(statement: CheckStmt, scope: LogicScope, goal: LymTerm): LymTerm = try {
+    fun checkGoal(check: Expr.Check, scope: LogicScope, annotation: LymTerm? = null): LymTerm {
+        val goal = proposition(check.proposition, scope)
+        if (annotation != null && !kernel.isTypeDefEq(scope.context, goal, annotation)) {
+            throw LogicDiagnostic(check.span, "check proposition differs from the declared evidence type")
+        }
+        return goal
+    }
+
+    fun checkLocalProof(statement: Expr.Check, scope: LogicScope, goal: LymTerm): LymTerm = try {
         kernel.checkTerm(scope.context, goal, prop())
         val proof = statement.proof?.let { prove(it, scope, goal) } ?: run {
             observeGoal(statement.span, scope, goal)
@@ -3662,6 +3679,7 @@ internal class LogicTerms(
         is Expr.Block -> logicalBlock(ast, scope, expected)
         is Expr.WithContext -> logicalContext(ast, scope, expected)
         is Expr.Hole -> throw LogicUnsolved(ast.span, "unresolved term placeholder")
+        is Expr.Check -> checkLocalProof(ast, scope, checkGoal(ast, scope))
         is Expr.Sort -> typeTerm(ast.sort, scope)
         is Expr.Unary -> integerLiteral(ast)?.let { integer(it, ast.span, scope, expected).term }
             ?: logicalOperator(ast.op, listOf(ast.expr), ast.span, scope, expected)

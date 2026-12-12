@@ -626,7 +626,7 @@ class EffectFieldPostTest {
                     return n
                 }
             }
-            public fun inspect(cell: Cell,n: Nat): Nat #requires static (valid) {n == 7}
+            public fun inspect(cell: Cell,n: Nat): Nat #requires static (valid: n == 7)
                 #ensures {cell.value == result}
                 #ensures {cell.value == old(cell.value)}
                 #ensures {cell.spare == old(cell.spare)} { return cell.value }
@@ -645,13 +645,13 @@ class EffectFieldPostTest {
             import api.Cell
             import api.inspect
             import api.bridge
-            public fun relay(cell: Cell,other: Cell,n: Nat): Nat #requires static (valid) {n == 7}
+            public fun relay(cell: Cell,other: Cell,n: Nat): Nat #requires static (valid: n == 7)
                 #ensures {cell.value == result} #ensures {cell.spare == old(cell.spare)} {
                 val local = cell.put
                 val read = inspect(cell,n) using (valid = valid)
                 return bridge(cell,read)
             }
-            public fun preserve(cell: Cell,n: Nat): Nat #requires static (valid) {n == 7}
+            public fun preserve(cell: Cell,n: Nat): Nat #requires static (valid: n == 7)
                 #ensures {cell.value == old(cell.value)} {
                 return inspect(cell,n) using (valid = valid)
             }

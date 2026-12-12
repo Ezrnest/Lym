@@ -83,7 +83,7 @@ public theorem uint16EqualSound(left: UInt16, right: UInt16): uint16Equal(left, 
 }
 
 public fun uint16DivRem(dividend: UInt16, divisor: UInt16): Pair<UInt16, UInt16> #transparent
-    #requires (nonzero) { Not<uint16ToNat(divisor) == Zero> }
+    #requires (nonzero: Not<uint16ToNat(divisor) == Zero>)
 = {
     val parts = natDivRemValues(uint16ToNat(dividend), uint16ToNat(divisor))
     Pair<UInt16, UInt16>(uint16FromIntWrapping(Int.NonNeg(Pair.first(parts))),

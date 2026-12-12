@@ -21,14 +21,14 @@ public fun partition(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
     val endpoint = lastOfInterval(n,lo,hi,nonempty,bounded)
     ghost val last: Index<n> = Index<n>(Size(endpoint.offset),endpoint.bound)
     check { natLe(lo,endpoint.offset) } by proof { @exact(endpoint.lower) }
-    check(windowHigh) { natLe(Nat.Succ(endpoint.offset),hi) } by proof {
+    val windowHigh = check { natLe(Nat.Succ(endpoint.offset),hi) } by proof {
         @exact(transport({ h: Nat -> natLe(Nat.Succ(endpoint.offset),h) },Nat.Succ(endpoint.offset),hi,endpoint.atEnd,natLeReflexive(Nat.Succ(endpoint.offset))))
     }
     val fits = natLeOfSucc(lo)(hi,nonempty)
     val pivot = a.getIndexed(Index<n>(Size(endpoint.offset),endpoint.bound))
-    check(pivotReply) { pivot == before.getIndexed(last) } by proof { @assumption() }
+    val pivotReply = check { pivot == before.getIndexed(last) } by proof { @assumption() }
     ghost val initial = a.snapshot()
-    check(initialHeap) { initial == before } by proof { @assumption() }
+    val initialHeap = check { initial == before } by proof { @assumption() }
     check {
         Rearranged(n,before,initial,lo,hi) &&
             (FilteredScan(n,before,initial,lo,hi,lo,lo,pivot) &&
@@ -61,34 +61,34 @@ public fun partition(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
         #invariant { natLe(Nat.Succ(r),n.toNat) }
         #invariant { natLe(w,r) }
         #invariant { natLe(r,endpoint.offset) } {
-        check(lower) { natLe(lo,w) } by proof { @assumption() }
-        check(middle) { natLe(w,r) } by proof { @assumption() }
-        check(upper) { natLe(r,endpoint.offset) } by proof { @assumption() }
+        val lower = check { natLe(lo,w) } by proof { @assumption() }
+        val middle = check { natLe(w,r) } by proof { @assumption() }
+        val upper = check { natLe(r,endpoint.offset) } by proof { @assumption() }
         val boundedW = natLeTransitive(w)(r,endpoint.offset,middle,upper)
-        check(wiBound) { natLe(Nat.Succ(w),n.toNat) } by proof {
+        val wiBound = check { natLe(Nat.Succ(w),n.toNat) } by proof {
             @exact(natLeTransitive(Nat.Succ(w))(Nat.Succ(endpoint.offset),n.toNat,
                 leSuccMono(w,endpoint.offset,boundedW),endpoint.bound))
         }
         ghost val wi: Index<n> = Index<n>(Size(w),wiBound)
         val highW = natLeTransitive(Nat.Succ(w))(Nat.Succ(endpoint.offset),hi,leSuccMono(w,endpoint.offset,boundedW),windowHigh)
         ghost val current = a.snapshot()
-        check(scanState) {
+        val scanState = check {
             Rearranged(n,before,current,lo,hi) &&
                 (FilteredScan(n,before,current,lo,hi,w,r,pivot) &&
                     (ScanOrder(n,current,lo,w,r,pivot) && HoldsPivot(n,current,last,pivot)))
         } by proof { @assumption() }
         when (natLeBool(Nat.Succ(r),endpoint.offset)) {
             case observed: true => {
-                check(selected) { natLeBool(Nat.Succ(r),endpoint.offset) == true } by proof {
+                val selected = check { natLeBool(Nat.Succ(r),endpoint.offset) == true } by proof {
                     @have(evaluated, natLeBool(Nat.Succ(r),endpoint.offset) == observed) { @assumption() }
                     @have(taken, observed == true) { @assumption() }
                     @exact(eqTrans(natLeBool(Nat.Succ(r),endpoint.offset),observed,true,evaluated,taken))
                 }
-                check(more) { natLe(Nat.Succ(r),endpoint.offset) } by proof { @exact(natLeBoolTrue(Nat.Succ(r),endpoint.offset,selected)) }
+                val more = check { natLe(Nat.Succ(r),endpoint.offset) } by proof { @exact(natLeBoolTrue(Nat.Succ(r),endpoint.offset,selected)) }
                 check { natLe(Nat.Succ(minus(endpoint.offset,Nat.Succ(r))),minus(endpoint.offset,r)) } by proof {
                     @exact(scanShorter(endpoint.offset,r)(more))
                 }
-                check(riBound) { natLe(Nat.Succ(r),n.toNat) } by proof {
+                val riBound = check { natLe(Nat.Succ(r),n.toNat) } by proof {
                     @exact(natLeTransitive(Nat.Succ(r))(endpoint.offset,n.toNat,more,
                         natLeOfSucc(endpoint.offset)(n.toNat,endpoint.bound)))
                 }
@@ -103,20 +103,20 @@ public fun partition(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
                     @exact(natLeTransitive(Nat.Succ(Nat.Succ(r)))(Nat.Succ(endpoint.offset),n.toNat,leSuccMono(Nat.Succ(r),endpoint.offset,more),endpoint.bound))
                 }
                 val x = a.getIndexed(Index<n>(Size(r),riBound))
-                check(reply) { x == current.getIndexed(ri) } by proof { @assumption() }
+                val reply = check { x == current.getIndexed(ri) } by proof { @assumption() }
                 when (natLeBool(x,pivot)) {
                     case observed: true => {
-                        check(take) { natLeBool(x,pivot) == true } by proof {
+                        val take = check { natLeBool(x,pivot) == true } by proof {
                             @have(evaluated, natLeBool(x,pivot) == observed) { @assumption() }
                             @have(taken, observed == true) { @assumption() }
                             @exact(eqTrans(natLeBool(x,pivot),observed,true,evaluated,taken))
                         }
-                        check(takeSlot) { natLeBool(current.getIndexed(ri),pivot) == true } by proof {
+                        val takeSlot = check { natLeBool(current.getIndexed(ri),pivot) == true } by proof {
                             @exact(transport({ value: Nat -> Eq<Bool>(natLeBool(value,pivot),true) },x,current.getIndexed(ri),reply,take))
                         }
                         exchangeIn(n,a,lo,hi,Index<n>(Size(w),wiBound),Index<n>(Size(r),riBound),fits,bounded,lower,highW,lowerR,highR)
                         ghost val after = a.snapshot()
-                        check(changed) { after == exchanged(current,wi,ri) } by proof { @assumption() }
+                        val changed = check { after == exchanged(current,wi,ri) } by proof { @assumption() }
                         check {
                             Rearranged(n,before,after,lo,hi) &&
                                 (FilteredScan(n,before,after,lo,hi,Nat.Succ(w),Nat.Succ(r),pivot) &&
@@ -141,7 +141,7 @@ public fun partition(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
                         continue
                     }
                     case observed: false => {
-                        check(skip) { natLeBool(x,pivot) == false } by proof {
+                        val skip = check { natLeBool(x,pivot) == false } by proof {
                             @have(evaluated, natLeBool(x,pivot) == observed) { @assumption() }
                             @have(skipped, observed == false) { @assumption() }
                             @exact(eqTrans(natLeBool(x,pivot),observed,false,evaluated,skipped))
@@ -167,18 +167,18 @@ public fun partition(n: Size,a: MutableArray<Nat,n>,lo: Nat,hi: Nat,
                 }
             }
             case observed: false => {
-                check(stopped) { natLeBool(Nat.Succ(r),endpoint.offset) == false } by proof {
+                val stopped = check { natLeBool(Nat.Succ(r),endpoint.offset) == false } by proof {
                     @have(evaluated, natLeBool(Nat.Succ(r),endpoint.offset) == observed) { @assumption() }
                     @have(skipped, observed == false) { @assumption() }
                     @exact(eqTrans(natLeBool(Nat.Succ(r),endpoint.offset),observed,false,evaluated,skipped))
                 }
-                check(closedOrder) { ScanOrder(n,current,lo,w,endpoint.offset,pivot) } by proof {
+                val closedOrder = check { ScanOrder(n,current,lo,w,endpoint.offset,pivot) } by proof {
                     @exact(exhaustedScan(current,lo,w,r,endpoint.offset,pivot,scanState.right.right.left,upper,stopped))
                 }
                 exchangeIn(n,a,lo,hi,Index<n>(Size(w),wiBound),Index<n>(Size(endpoint.offset),endpoint.bound),
                     fits,bounded,lower,highW,endpoint.lower,windowHigh)
                 ghost val after = a.snapshot()
-                check(changed) { after == exchanged(current,wi,last) } by proof { @assumption() }
+                val changed = check { after == exchanged(current,wi,last) } by proof { @assumption() }
                 check { Rearranged(n,before,after,lo,hi) } by proof {
                     @exact(chainOrder(before,current,after,lo,hi,scanState.left,
                         exchangeOrder(current,after,lo,hi,wi,last,lower,highW,endpoint.lower,windowHigh,changed)))

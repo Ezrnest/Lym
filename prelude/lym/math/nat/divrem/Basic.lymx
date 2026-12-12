@@ -22,7 +22,7 @@ public fun natDivRemSuccValues(dividend: Nat, predecessorDivisor: Nat): Pair<Nat
 }
 
 public fun natDivRemValues(dividend: Nat, divisor: Nat): Pair<Nat, Nat> #transparent
-    #requires (nonzero) { Not<divisor == Zero> }
+    #requires (nonzero: Not<divisor == Zero>)
 = when (divisor) {
     case Zero => falseElim<Pair<Nat, Nat>>(nonzero(eqRefl(Zero)))
     case Succ(previous) => natDivRemSuccValues(dividend, previous)

@@ -8,13 +8,61 @@ import kotlin.test.assertTrue
 
 class EverydaySyntaxParserTest {
     @Test
+    fun checkIsAnExpressionAndUsesOrdinaryValueBindings() {
+        val fn = function("""
+            fun test(flag: Bool): Bool {
+                val h = check { flag } by proof { @assumption() }
+                use(h, check { flag })
+            }
+        """)
+        val body = assertIs<Expr.Block>(fn.body)
+        val local = assertIs<ValStmt>(body.statements.single())
+        assertEquals("h", local.name)
+        assertEquals("check { flag } by proof { ... }", assertIs<Expr.Check>(local.value).render())
+        assertIs<Expr.Check>(assertIs<Expr.Call>(body.result).args.last())
+        val (_, diagnostics) = parse("fun invalid(): Unit { check(h) { true } }")
+        assertTrue(diagnostics.any { "val name = check" in it.message })
+    }
+
+    @Test
+    fun preconditionNamesDoNotChangeTheCheckModeOrFailureClause() {
+        val fn = function("""
+            fun guarded(x: Nat, issue: Failure): Nat
+                #requires static { permitted(x) }
+                #requires static (valid: inRange(x))
+                #requires { positive(x) }
+                #requires (ready: usable(x, valid)) else throw issue
+            = x
+        """)
+        val requirements = fn.contracts.map { assertIs<Requires>(it) }
+        assertEquals(listOf(null, "valid", null, "ready"), requirements.map { it.proofName })
+        assertEquals(listOf(true, true, false, false), requirements.map { it.isStatic })
+        assertEquals(listOf("permitted(x)", "inRange(x)", "positive(x)", "usable(x, valid)"),
+            requirements.map { it.expr.render() })
+        assertEquals(listOf(null, null, null, "issue"), requirements.map { it.error?.render() })
+    }
+
+    @Test
+    fun preconditionNameAndPropositionShareOneBinder() {
+        for (prefix in listOf("#requires", "#requires static")) {
+            val (program, diagnostics) = parse("""
+                fun keep(flag: Bool): Bool $prefix (valid) { flag } #ensures { result == flag } = flag
+            """)
+            assertTrue("(valid: condition)" in diagnostics.single().message, prefix)
+            val fn = assertIs<FunDecl>(program.declarations.single())
+            assertIs<Ensures>(fn.contracts.last())
+            assertEquals("flag", fn.body?.render())
+        }
+    }
+
+    @Test
     fun noThrowProofAndContractsKeepTheirOwnScopes() {
         val declared = function("fun main(): Bool #nothrow = true")
         assertTrue(declared.noThrow)
         assertEquals(null, declared.noThrowProof)
         val certified = function("""
             fun main(flag: Bool): Bool #nothrow by proof { @exact(outcome) }
-                #requires (valid) { flag == true }
+                #requires (valid: flag == true)
                 #ensures { result == true }
             = flag
         """)

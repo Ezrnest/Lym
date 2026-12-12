@@ -20,7 +20,7 @@ public fun scan(n: Size,a: MutableArray<Nat,n>,end: Index<n>,value: Nat): Nat #t
         when (rest) {
             case Zero => { break }
             case Succ(k) => {
-                check(upper) { natLe(Nat.Succ(k),end.value.toNat) } by proof { @assumption() }
+                val upper = check { natLe(Nat.Succ(k),end.value.toNat) } by proof { @assumption() }
                 val inside = natLeTransitive(Nat.Succ(k))(end.value.toNat,n.toNat,upper,natLeOfSucc(end.value.toNat)(n.toNat,end.valid))
                 val i = Index<n>(Size(k),inside)
                 val x = a.getIndexed(i)

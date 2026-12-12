@@ -40,7 +40,6 @@ import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AssignStmt
 import lymc.frontend.ast.BreakStmt
-import lymc.frontend.ast.CheckStmt
 import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.ContinueStmt
 import lymc.frontend.ast.DecreaseClause
@@ -266,6 +265,7 @@ private fun Expr.isEmptyStatement(): Boolean =
     this is Expr.UnitLiteral || this is Expr.Block && statements.isEmpty() && result == null
 
 private fun Expr.hasBranchCheck(): Boolean = when (this) {
+    is Expr.Check -> true
     is Expr.Block -> statements.any { it.hasBranchCheck() } || result?.hasBranchCheck() == true
     is Expr.If -> thenBranch.hasBranchCheck() || elseBranch.hasBranchCheck()
     is Expr.When -> cases.any { it.body.hasBranchCheck() }
@@ -275,7 +275,7 @@ private fun Expr.hasBranchCheck(): Boolean = when (this) {
 }
 
 private fun Stmt.hasBranchCheck(): Boolean = when (this) {
-    is CheckStmt -> true
+    is ValStmt -> value.hasBranchCheck()
     is ExprStmt -> expr.hasBranchCheck()
     is GhostStmt -> statement.hasBranchCheck()
     is ForStmt -> body.hasBranchCheck()
@@ -4652,6 +4652,51 @@ internal fun elaborateEffectBody(
             }
         }
 
+        fun establishCheck(statement: Expr.Check, name: String? = null, annotation: TypeAst? = null) {
+            val (planned, dependencies) = heapProof.planAssertion(statement, annotation, scope)
+            val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.typeAnnotation(it, planned.scope) })
+            if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
+                val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
+                val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.caseBlock == null
+                val byReflexivity = script?.name == "exact" && script.body == null && script.caseBlock == null &&
+                    (script.args.singleOrNull() as? Expr.Name)?.value == "refl"
+                val premises = ArrayList<LymTerm>()
+                val proof = if (statement.proof == null || byAssumption || byReflexivity) null else {
+                    var proofScope = planned.scope
+                    for ((name, dependency) in dependencies) {
+                        val domain = planned.domain(dependency)
+                        proofScope = proofScope.extend(name, domain.weaken(premises.size), isGhost = true).withFact(bound(0))
+                        premises.add(domain)
+                    }
+                    val evidence = terms.checkLocalProof(statement, proofScope, proposition.weaken(premises.size))
+                    proofScope.lambda(evidence, planned.scope.bindings.size)
+                }
+                val closed = planned.close(proposition, proof, premises)
+                val claim = if (name == null) closed.predicate else {
+                    val frozen = freezeAtPoint(planned.captureTypes(closed.predicate))
+                    val preserved = closed.predicate.copy(inputs = frozen.keys.toList())
+                    mutable = mutable.remove(name)
+                    scope = scope.withHeapFact(name, preserved, frozen)
+                    preserved
+                }
+                val evidence = when {
+                    closed.proof != null -> SirHeapAssertionProof.Explicit(closed.proof, closed.premises)
+                    byReflexivity -> SirHeapAssertionProof.Reflexivity
+                    else -> SirHeapAssertionProof.Search
+                }
+                noteProofDirective(SirEffectProofDirective.Assert(claim, evidence))
+                return
+            }
+            val localProposition = planned.close(proposition).predicate.proposition
+            val proof = terms.checkLocalProof(statement, scope, localProposition)
+            noteProofDirective(SirEffectProofDirective.StaticFact(localProposition, proof))
+            scope = scope.withFact(proof)
+            name?.let {
+                mutable = mutable.remove(it)
+                scope = scope.withAlias(it, proof)
+            }
+        }
+
         fun elaborateStatement(statement: Stmt, inFunctionFlow: Boolean) {
             when (statement) {
                 is VarStmt -> {
@@ -4680,57 +4725,14 @@ internal fun elaborateEffectBody(
                     val observation = if (carried) observeEvaluation(assigned) else null
                     update(variable, observation?.local(scope) ?: assigned)
                 }
-                is CheckStmt -> {
-                    val (planned, dependencies) = heapProof.planAssertion(statement, scope)
-                    val proposition = terms.proposition(statement.proposition, planned.scope)
-                    if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
-                        val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
-                        val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.caseBlock == null
-                        val byReflexivity = script?.name == "exact" && script.body == null && script.caseBlock == null &&
-                            (script.args.singleOrNull() as? Expr.Name)?.value == "refl"
-                        val premises = ArrayList<LymTerm>()
-                        val proof = if (statement.proof == null || byAssumption || byReflexivity) null else {
-                            var proofScope = planned.scope
-                            for ((name, dependency) in dependencies) {
-                                val domain = planned.domain(dependency)
-                                proofScope = proofScope.extend(name, domain.weaken(premises.size), isGhost = true).withFact(bound(0))
-                                premises.add(domain)
-                            }
-                            val evidence = terms.checkLocalProof(statement, proofScope, proposition.weaken(premises.size))
-                            proofScope.lambda(evidence, planned.scope.bindings.size)
-                        }
-                        val closed = planned.close(proposition, proof, premises)
-                        val name = statement.proofName
-                        val claim = if (name == null) closed.predicate else {
-                            val frozen = freezeAtPoint(planned.captureTypes(closed.predicate))
-                            val preserved = closed.predicate.copy(inputs = frozen.keys.toList())
-                            mutable = mutable.remove(name)
-                            scope = scope.withHeapFact(name, preserved, frozen)
-                            preserved
-                        }
-                        val evidence = when {
-                            closed.proof != null -> SirHeapAssertionProof.Explicit(closed.proof, closed.premises)
-                            byReflexivity -> SirHeapAssertionProof.Reflexivity
-                            else -> SirHeapAssertionProof.Search
-                        }
-                        noteProofDirective(SirEffectProofDirective.Assert(claim, evidence))
-                        return
-                    }
-                    val localProposition = planned.close(proposition).predicate.proposition
-                    val proof = terms.checkLocalProof(statement, scope, localProposition)
-                    noteProofDirective(SirEffectProofDirective.StaticFact(localProposition, proof))
-                    scope = scope.withFact(proof)
-                    statement.proofName?.let {
-                        mutable = mutable.remove(it)
-                        scope = scope.withAlias(it, proof)
-                    }
-                }
                 is WhileStmt -> whileLoop(statement, inFunctionFlow)
                 is ForStmt -> forLoop(statement, inFunctionFlow)
                 is BreakStmt, is ContinueStmt -> throw LogicDiagnostic(statement.span, "loop transfer cannot leave a value block")
                 is ValStmt -> {
                     checkShadow(statement.name, statement.span)
-                    if (statement.isGhost) {
+                    if (statement.value is Expr.Check) {
+                        establishCheck(statement.value, statement.name, statement.type)
+                    } else if (statement.isGhost) {
                         val planned = heapProof.planBinding(statement, scope)
                         val annotation = statement.type?.let { terms.typeAnnotation(it, planned.scope) }
                         val (value, type) = terms.checkedGhostInitializer(statement.value, planned.scope, annotation)
@@ -4768,6 +4770,7 @@ internal fun elaborateEffectBody(
                     val conditional = value.effectConditional()
                     when {
                         value is Expr.UnitLiteral -> Unit
+                        value is Expr.Check -> establishCheck(value)
                         conditional != null -> evaluated(value, if (value is Expr.If) unit else CorePrelude.boolType(),
                             inFunctionFlow = inFunctionFlow)
                         value is Expr.When -> evaluated(value, unit, inFunctionFlow = inFunctionFlow)
@@ -4816,7 +4819,10 @@ internal fun elaborateEffectBody(
             }
         }
 
-        evaluateBlock = { value, resultType, binding, inFunctionFlow ->
+        evaluateBlock = { expressionBlock, resultType, binding, inFunctionFlow ->
+            val value = expressionBlock.checkAsStatementIf {
+                resultType != null && kernel.whnf(scope.context, resultType) == unit
+            }
             val depth = scope.bindings.size
             val before = checkedExits
             val result = inValueScope {
@@ -4947,7 +4953,9 @@ internal fun elaborateEffectBody(
                 }
             }
         }
-        val block = expression as? Expr.Block ?: Expr.Block(emptyList(), expression, expression.span)
+        val block = (expression as? Expr.Block ?: Expr.Block(emptyList(), expression, expression.span)).checkAsStatementIf {
+            loop != null || expected != null && kernel.whnf(scope.context, expected) == unit
+        }
         val last = block.statements.lastOrNull()
         val tailReturn = (last as? ReturnStmt)?.takeIf { functionBody && block.result == null }
         val statements = if (tailReturn != null) block.statements.dropLast(1) else block.statements

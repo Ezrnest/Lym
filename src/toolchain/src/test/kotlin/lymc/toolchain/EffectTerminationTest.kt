@@ -248,7 +248,7 @@ class EffectTerminationTest {
                 public fun count(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
                     case Zero => 0
                     case Succ(smaller) => {
-                        check(step) { natLe(Nat.Succ(smaller),Nat.Succ(smaller)) } by proof {
+                        val step = check { natLe(Nat.Succ(smaller),Nat.Succ(smaller)) } by proof {
                             @exact(natLeReflexive(Nat.Succ(smaller)))
                         }
                         count(smaller)

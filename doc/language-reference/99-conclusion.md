@@ -43,7 +43,7 @@
 | `#ensures`、`#ensures throws`、`result`、`error`、`old` | [正常出口与入口状态](10-contracts.md#102-ensures) · [异常出口](10-contracts.md#106-异常路径) |
 | `#reads`、`#modifies`、`#noescape` | [对象字段范围](08-effects-purity-termination.md#87-对象字段的读写范围) · [非逃逸契约](08-effects-purity-termination.md#89-非逃逸契约) |
 | `#invariant`、`#decreases`、`#exits` | [循环义务](10-contracts.md#105-循环) · [递归下降](08-effects-purity-termination.md#81-结构递归) |
-| `using`、`gives`、`check` | [调用证据](14-ebnf.md#调用与证据) · [局部证明](12-flow-proof-primitives.md#121-局部-check) |
+| `using`、`gives`、`val h = check { P }` | [传入和取得证据](10-contracts.md#传入和取得证据) · [局部证明](12-flow-proof-primitives.md#121-局部-check) · [语法](14-ebnf.md#调用与证据) |
 | `theorem`、`axiom`、`trusted` | [定理与公理](05-declarations.md#54-定理与公理) · [信任摘要](19-diagnostics-trust-build.md#192-trust-summary) |
 | `by proof`、`@exact`、`@apply`、`@rewrite`、`@induct` | [目标与证据](11-proof-language.md#111-目标与局部事实) · [等式](11-proof-language.md#112-等式与计算) · [归纳](11-proof-language.md#113-归纳与分情况) |
 | `@tactic`、`ProofPlan` | [自定义策略](11-proof-language.md#115-自定义-tactic) · [预算与诊断](11-proof-language.md#预算和诊断) |

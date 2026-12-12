@@ -20,9 +20,9 @@ public fun observe(n: Size,a: MutableArray<Nat,n>,i: Index<n>,rounds: Nat): Nat 
             case Zero => { break }
             case Succ(k) => {
                 ghost val head = a.snapshot()
-                check(pre) { SameAt(n,before,head,i) } by proof { @assumption() }
+                val pre = check { SameAt(n,before,head,i) } by proof { @assumption() }
                 val x = a.getIndexed(i)
-                check(read) { x == head.getIndexed(i) } by proof { @assumption() }
+                val read = check { x == head.getIndexed(i) } by proof { @assumption() }
                 a.setIndexed(i,x)
                 check { SameAt(n,before,a.snapshot(),i) } by proof {
                     @exact(keepSlot(before,head,i,x,pre,eqSym(x,head.getIndexed(i),read)))

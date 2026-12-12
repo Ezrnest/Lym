@@ -6,7 +6,7 @@ public type Id = fun(n: Nat): Nat #nothrow #ensures { result == n }
 public fun use(f: Id, n: Nat): Nat #nothrow {
     val input = n
     val r = f(input)
-    check(kept) { r == n } by proof { @assumption() }
+    val kept = check { r == n } by proof { @assumption() }
     val saved = r
     check { n == saved } by proof { @exact(eqSym(saved,n,kept)) }
     return saved

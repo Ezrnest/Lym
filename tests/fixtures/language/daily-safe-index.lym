@@ -8,7 +8,7 @@ import lym.math.nat.order.*
 
 // Generic content, rather than only a successful boundary check.
 public fun <A: Type> at(xs: List<A>, index: Size): A #total
-    #requires (valid) { index < xs.size }
+    #requires (valid: index < xs.size)
     #ensures { listAtValue(xs, index.toNat, result) } by proof {
         @exact(listGetAt(xs, index.toNat, listBoundsOfIndexBool(xs, index.toNat, valid)))
     }

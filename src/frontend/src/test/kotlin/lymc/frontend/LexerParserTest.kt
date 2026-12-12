@@ -24,7 +24,7 @@ class LexerParserTest {
     @Test fun specificationsUseTheirOwnCallableLayer() {
         val source = SourceFile("specifications.lym", """
             fun build(flag: Bool): (fun(x: Nat): Nat #pure #nothrow #reads {} #ensures { result == x })
-                #requires static (accepted) { flag == true }
+                #requires static (accepted: flag == true)
                 #ensures { True } by proof { @exact(True.intro) }
                 #total
             = { x -> x }

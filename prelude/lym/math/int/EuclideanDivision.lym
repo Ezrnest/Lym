@@ -17,18 +17,18 @@ public fun intDivisorNonzeroDecision(divisor: Int): Decidable<intDivisorNonzero(
     decidableNot(divisor == intZero, intZeroDecision(divisor))
 
 public fun divRem(dividend: Int, divisor: Int): DivRem<Int> #total #transparent
-    #requires (nonzero) { intDivisorNonzero(divisor) }
+    #requires (nonzero: intDivisorNonzero(divisor))
         else throw ArithmeticException("division by zero") {
     val parts = intDivRem(dividend, divisor) using (nonzero)
     return DivRem(parts.first, natToInt(parts.second))
 }
 
 public operator("/", infixl) fun intDivide(dividend: Int, divisor: Int): Int #total #transparent
-    #requires (nonzero) { intDivisorNonzero(divisor) }
+    #requires (nonzero: intDivisorNonzero(divisor))
         else throw ArithmeticException("division by zero")
 = divRem(dividend, divisor).quotient
 
 public operator("%", infixl) fun intRemainder(dividend: Int, divisor: Int): Int #total #transparent
-    #requires (nonzero) { intDivisorNonzero(divisor) }
+    #requires (nonzero: intDivisorNonzero(divisor))
         else throw ArithmeticException("division by zero")
 = divRem(dividend, divisor).remainder
