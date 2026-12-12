@@ -1097,8 +1097,11 @@ internal data class LogicScope(
         )
     }
 
+    fun localFacts(): Sequence<LymTerm> =
+        facts.asReversed().asSequence().map { it.proof.weaken(bindings.size - it.depth) }
+
     fun localEvidence(includeGhostValues: () -> Boolean = { false }): Sequence<LymTerm> = sequence {
-        yieldAll(facts.asReversed().asSequence().map { it.proof.weaken(bindings.size - it.depth) })
+        yieldAll(localFacts())
         val names = mutableSetOf<String>()
         for (position in bindings.indices.reversed()) {
             val name = bindings[position].nameHint

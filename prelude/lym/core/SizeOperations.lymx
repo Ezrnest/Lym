@@ -3,7 +3,11 @@ package lym.core
 import lym.math.nat.minus
 import lym.math.nat.plus
 import lym.math.nat.compare.natEqual
+import lym.logic.Iff
+import lym.math.nat.order.Lt
+import lym.math.nat.order.natLe
 import lym.math.nat.order.natLeBool
+import lym.math.nat.order.natLeBoolIff
 import lym.core.Nat.Succ
 
 public operator("+", infixl) fun sizeAdd(left: Size, right: Size): Size #transparent =
@@ -12,15 +16,29 @@ public operator("+", infixl) fun sizeAdd(left: Size, right: Size): Size #transpa
 public operator("-", infixl) fun sizeSubtract(left: Size, right: Size): Size #transparent =
     Size(minus(left.toNat, right.toNat))
 
-public operator("<", infix) fun sizeLess(left: Size, right: Size): Bool #transparent =
-    natLeBool(Succ(left.toNat), right.toNat)
+public operator("<", infix) fun sizeLess(left: Size, right: Size): Bool #transparent
+    #ensures { Iff<result == true, Lt<left.toNat, right.toNat>> } by proof {
+        @exact(natLeBoolIff(Succ(left.toNat), right.toNat))
+    }
+= natLeBool(Succ(left.toNat), right.toNat)
 
-public operator("<=", infix) fun sizeLessEqual(left: Size, right: Size): Bool #transparent =
-    natLeBool(left.toNat, right.toNat)
+public operator("<=", infix) fun sizeLessEqual(left: Size, right: Size): Bool #transparent
+    #ensures { Iff<result == true, natLe(left.toNat, right.toNat)> } by proof {
+        @exact(natLeBoolIff(left.toNat, right.toNat))
+    }
+= natLeBool(left.toNat, right.toNat)
 
-public operator(">", infix) fun sizeGreater(left: Size, right: Size): Bool = sizeLess(right, left)
+public operator(">", infix) fun sizeGreater(left: Size, right: Size): Bool
+    #ensures { Iff<result == true, Lt<right.toNat, left.toNat>> } by proof {
+        @exact(natLeBoolIff(Succ(right.toNat), left.toNat))
+    }
+= sizeLess(right, left)
 
-public operator(">=", infix) fun sizeGreaterEqual(left: Size, right: Size): Bool #transparent = sizeLessEqual(right, left)
+public operator(">=", infix) fun sizeGreaterEqual(left: Size, right: Size): Bool #transparent
+    #ensures { Iff<result == true, natLe(right.toNat, left.toNat)> } by proof {
+        @exact(natLeBoolIff(right.toNat, left.toNat))
+    }
+= sizeLessEqual(right, left)
 
 public operator("==", infix) fun sizeEqual(left: Size, right: Size): Bool =
     natEqual(left.toNat, right.toNat)

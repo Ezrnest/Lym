@@ -152,6 +152,29 @@ if (cond) {
 
 `if` 和 `while` 的 `a != b` 条件表示 `Not<a == b>`。可用否定命题自身的词法判定，也可由条件所在作用域可见的等式判定和实际操作数构造。条件成立时取得不等证据，条件不成立时取得该命题的否定。
 
+### 保存判定结果
+
+在全函数里，返回 `Bool` 的调用若有受检后件 `Iff<result == true, P>`，则成功分支可使用 `P`，失败分支可使用 `Not<P>`。把结果存入局部 `val` 后再分支也保留这份证据。例如 `decide(d)` 把 `d: Decidable<P>` 的结果保存为布尔值，分支无需再次执行判定。
+
+下例中 `Size` 的 `<` 带有这样的后件。数组长度由类型中的 `n` 决定，因此 `valid` 成立时可以给 `read(i)` 补上最后一组需要的[静态前提](10-contracts.md#分组全函数的静态前提)。
+
+```lym
+import lym.core.*
+import lym.collections.array.*
+
+fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
+    #requires static (valid: arrayInBounds(xs, i))
+= xs[i]
+
+public fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {
+    val read = at(xs)
+    val valid = i < xs.size
+    return if (valid) read(i) else fallback
+}
+```
+
+把条件改为 `j < xs.size`，在没有 `i == j` 等额外依据时就无法推出 `i` 在范围内。一个独立的布尔参数同样不能证明数组下标有效。
+
 ## 7.4 when 表达式
 
 `when` 对一个值做模式匹配。每个分支写成 `case Pattern => Expr`，`->` 用于函数类型和 lambda。

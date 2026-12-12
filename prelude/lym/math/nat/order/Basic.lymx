@@ -20,9 +20,23 @@ public operator("<=", infix) fun natLeBool(left: Nat, right: Nat): Bool #transpa
     }
 }
 
-public operator("<", infix) fun natLess(left: Nat, right: Nat): Bool #transparent = natLeBool(Succ(left), right)
-public operator(">", infix) fun natGreater(left: Nat, right: Nat): Bool #transparent = natLess(right, left)
-public operator(">=", infix) fun natGreaterEqual(left: Nat, right: Nat): Bool #transparent = natLeBool(right, left)
+public operator("<", infix) fun natLess(left: Nat, right: Nat): Bool #transparent
+    #ensures { Iff<result == true, Lt<left, right>> } by proof {
+        @exact(natLeBoolIff(Succ(left), right))
+    }
+= natLeBool(Succ(left), right)
+
+public operator(">", infix) fun natGreater(left: Nat, right: Nat): Bool #transparent
+    #ensures { Iff<result == true, Lt<right, left>> } by proof {
+        @exact(natLeBoolIff(Succ(right), left))
+    }
+= natLess(right, left)
+
+public operator(">=", infix) fun natGreaterEqual(left: Nat, right: Nat): Bool #transparent
+    #ensures { Iff<result == true, natLe(right, left)> } by proof {
+        @exact(natLeBoolIff(right, left))
+    }
+= natLeBool(right, left)
 
 public theorem natLeReflexive(value: Nat): natLe(value, value) by proof {
     @induct(value) {

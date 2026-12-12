@@ -1346,9 +1346,12 @@ internal class LogicElimination(
                         if (explicit != null) throw LogicDiagnostic(span, "constructor case '${constructor.constructorName}' is unreachable")
                         impossible = CaseBody.Impossible(eliminateFalse(scope, expected, proof))
                     }
-                } else if (motive.subjectName != null) {
-                    val selected = LymTerm.Const(constructor.constructorName, head.levels)
-                    scope = scope.withFact(CorePrelude.eqRefl(CorePrelude.boolType(), selected))
+                } else {
+                    scope = scope.withBooleanConsequences(kernel, bound(0))
+                    if (motive.subjectName != null) {
+                        val selected = LymTerm.Const(constructor.constructorName, head.levels)
+                        scope = scope.withFact(CorePrelude.eqRefl(CorePrelude.boolType(), selected))
+                    }
                 }
             }
             if (selection.condition == Condition.DECISION) {

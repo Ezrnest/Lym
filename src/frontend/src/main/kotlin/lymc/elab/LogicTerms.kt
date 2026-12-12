@@ -212,8 +212,8 @@ internal class PureCondition(
     }
 }
 
-private val trueConstructor = CorePrelude.BOOL.child("true")
-private val falseConstructor = CorePrelude.BOOL.child("false")
+internal val trueConstructor = CorePrelude.BOOL.child("true")
+internal val falseConstructor = CorePrelude.BOOL.child("false")
 private val unitConstructor = CorePrelude.UNIT.child("unit")
 private val sizeFamily = CorePrelude.SIZE
 private val sizeConstructor = sizeFamily.child("intro")
@@ -256,7 +256,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT64),
     decisionFamily, decisionFamily.child("rec"), decisionFamily.child("isTrue"), decisionFamily.child("isFalse"),
     pullResultFamily, pullResultFamily.child("rec"), pullResultFamily.child("item"), pullResultFamily.child("end"),
-    negationFamily, decisionNegation,
+    negationFamily, decisionNegation, boolTrueProof, boolFalseRefutation,
 ) + defaultLogicConnectiveSpellings.map { LName("lym.logic.$it") }
 
 internal class ResolvedProjection(val field: RecordFieldBinding, val levels: List<CoreLevel>, val arguments: List<LymTerm>) {
@@ -2484,7 +2484,7 @@ internal class LogicTerms(
         condition: PureCondition, conditionSpan: SourceSpan, span: SourceSpan, expected: LymTerm?, genericCount: Int,
         branch: (Boolean, LogicScope, LymTerm) -> PureValue,
     ): PureValue {
-        val local = condition.scope
+        val local = condition.subject.postconditionProof?.let { condition.scope.withFact(it) } ?: condition.scope
         val selected = elimination.programGuarded(conditionSpan, span, local, expected?.weaken(condition.initializers.size),
             condition.subject, condition.isDecision, { position -> caseOperand(local, position, span, genericCount) }, branch)
         return condition.initializers.foldRight(selected, ::programLet)

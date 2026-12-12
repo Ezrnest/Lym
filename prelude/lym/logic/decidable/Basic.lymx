@@ -6,22 +6,26 @@ import lym.logic.*
 
 universe u
 
-public fun decide<P: Prop>(decision: Decidable<P>): Bool #transparent = when (decision) {
+public fun decide<P: Prop>(decision: Decidable<P>): Bool #transparent
+    #ensures { Iff<result == true, P> } by proof {
+        when (decision) {
+            case Decidable.isTrue(property) => {
+                @exact(And({ same: true == true -> property }, { h: P -> eqRefl(true) }))
+            }
+            case Decidable.isFalse(refutation) => {
+                @have(forward, false == true -> P) { @intro(impossible) when (impossible) {} }
+                @have(backward, P -> false == true) { @intro(h) @have(impossible, False) { @exact(refutation(h)) } when (impossible) {} }
+                @exact(And(forward, backward))
+            }
+        }
+    }
+= when (decision) {
     case Decidable.isTrue(proof) => true
     case Decidable.isFalse(refutation) => false
 }
 
 public theorem decideTrueIff(P: Prop, decision: Decidable<P>): Iff<decide(decision) == true, P> by proof {
-    when (decision) {
-        case Decidable.isTrue(property) => {
-            @exact(And({ same: true == true -> property }, { h: P -> eqRefl(true) }))
-        }
-        case Decidable.isFalse(refutation) => {
-            @have(forward, false == true -> P) { @intro(impossible) when (impossible) {} }
-            @have(backward, P -> false == true) { @intro(h) @have(impossible, False) { @exact(refutation(h)) } when (impossible) {} }
-            @exact(And(forward, backward))
-        }
-    }
+    @exact(decide.ensures(decision))
 }
 
 public theorem decideFalseIff(P: Prop, decision: Decidable<P>): Iff<decide(decision) == false, Not<P>> by proof {
