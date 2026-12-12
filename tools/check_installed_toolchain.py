@@ -484,8 +484,8 @@ def check_nested_tree(checker, maintenance, directory, environment):
     proof, proof_time = run(maintenance, [
         "replay", "trees.mapSize", "--dependencies", *provider_inputs,
     ], project, environment)
-    if "replayed trees.mapSize" not in proof or "axioms=[]" not in proof:
-        raise RuntimeError("unexpected nested tree replay output\n" + "\n".join(proof))
+    if "replayed trees.mapSize" not in proof or "opaque=[]" not in proof or "axioms=[]" not in proof:
+        raise RuntimeError("unexpected nested induction replay output\n" + "\n".join(proof))
 
     library = project / "Trees.lymlib"
     published, publish_time = run(checker, [
@@ -510,7 +510,7 @@ private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<
     if ("replayed customer.preservedSize" not in replay or "opaque=[trees.mapSize]" not in replay
             or "axioms=[]" not in replay):
         raise RuntimeError("unexpected published nested tree replay output\n" + "\n".join(replay))
-    print(f"Installed checker verified nested tree map and size in "
+    print(f"Installed checker verified nested tree induction, map and size in "
           f"{proof_time:.2f}s proof replay, {check_time:.2f}s client check, {replay_time:.2f}s client replay")
     return {
         "interfaceSha256": digest, "providerReplay": proof, "clientReplay": replay,

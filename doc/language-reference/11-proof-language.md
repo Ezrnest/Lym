@@ -63,6 +63,12 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 }
 ```
 
+### 列表形嵌套归纳
+
+对带受检嵌套消去器的类型，`@induct(subject)` 从当前目标构造主归纳动机。用 `with hypothesis: proposition` 声明伴随容器的归纳结论。命题可以引用对应的递归字段，定型器抽象该字段，得到伴随动机。归纳块使用同一个受检消去器，并为主类型和容器的构造器提供分支。
+
+树的 `mapSize` 用 `case Tree.node(label, children) with childrenIH: sumSizes(mapChildren(transform, children)) == sumSizes(children)` 指定孩子列表的动机。`case List.nil` 证明空列表的结论。`case List.cons(child, tail) with childIH, tailIH` 分别取得当前孩子的树命题与剩余列表的列表命题。两份假设针对实际字段的值。 [完整的树证明](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
+
 ## 11.4 实现边界
 
 `@apply` 与显式规则搜索 `@solve` 按相同的匹配规则实例化参数。规则前提在所依赖的实参通过检查后，以这些实际值实例化。回溯恢复候选实参，已消耗的额度仍计入本次证明。

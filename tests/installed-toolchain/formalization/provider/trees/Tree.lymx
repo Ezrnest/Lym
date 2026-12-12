@@ -60,11 +60,11 @@ private theorem mapSizeConsStep<A: Type u, B: Type v>(transform: A -> B, child: 
 
 public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
     treeSize(treeMap(transform, tree)) == treeSize(tree) by proof {
-    @exact(Tree.nestedRec.{u, 0}<A>(
-        { item: Tree<A> -> treeSize(treeMap(transform, item)) == treeSize(item) },
-        { items: List<Tree<A>> -> sumSizes(mapChildren(transform, items)) == sumSizes(items) },
-        { label, children, childrenIH -> mapSizeNodeStep(transform, label, children, childrenIH) },
-        eqRefl(Nat.Zero),
-        { child, childIH, tail, tailIH -> mapSizeConsStep(transform, child, childIH, tail, tailIH) },
-        tree))
+    @induct(tree) {
+        case Tree.node(label, children) with childrenIH: sumSizes(mapChildren(transform, children)) == sumSizes(children) =>
+            @exact(mapSizeNodeStep(transform, label, children, childrenIH))
+        case List.nil => @exact(refl)
+        case List.cons(child, tail) with childIH, tailIH =>
+            @exact(mapSizeConsStep(transform, child, childIH, tail, tailIH))
+    }
 }

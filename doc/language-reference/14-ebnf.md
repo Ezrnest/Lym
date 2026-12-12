@@ -140,7 +140,8 @@ ProofActionName ::= QualifiedName (".{" Level ("," Level)* "}")? ("<" Type ("," 
 ProofCases    ::= "{" (ProofCase | CaseSeparator)* "}"
 InductionCases ::= "{" (InductionCase | CaseSeparator)* "}"
 ProofCase     ::= "case" Pattern "=>" ProofBranchBody
-InductionCase ::= "case" Pattern ("with" Ident ("," Ident)*)? "=>" ProofBranchBody
+InductionCase ::= "case" Pattern ("with" InductionHypothesis ("," InductionHypothesis)*)? "=>" ProofBranchBody
+InductionHypothesis ::= Ident (":" Expression)?
 ProofBranchBody ::= ProofStep | ProofSteps | ProofBlock
 ```
 
