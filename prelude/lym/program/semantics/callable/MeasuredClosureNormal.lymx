@@ -73,9 +73,9 @@ public type LinkedMeasuredClosureBodyNormal(S: Type,E: Type,F: Type,A: Type a,B:
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,measure: A -> Nat,
     ready: (ClosureHandle.{a,b}<A,B,F>, EntryState.{max(max(a,b),h)}<S,E,table>) -> Prop,
     worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>,base: LinkedRegistry<S,E,table>) =
-    (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (x: A) -> (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
-    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> -> ready(wrapped,before) ->
-    LinkedSmallerClosureNormal.{h,a,b}<S,E,F,A,B,table,base,wrapped,measure,ready,x> ->
+    (wrapped: ClosureHandle.{a,b}<A,B,F>, x: A, before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>, ready(wrapped,before),
+    LinkedSmallerClosureNormal.{h,a,b}<S,E,F,A,B,table,base,wrapped,measure,ready,x>) ->
     NormalRunAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
         B(x),worker(x),before>
 

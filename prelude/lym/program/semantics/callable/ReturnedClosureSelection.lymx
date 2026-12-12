@@ -17,7 +17,7 @@ public type LinkedClosureWorker(S: Type,E: Type,A: Type a,B: A -> Type b) =
 // body and any independently proved property of that body.
 public type LinkedClosureWorkerProperty(S: Type,E: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>) =
-    LinkedClosureWorker.{h,a,b}<S,E,A,B> -> LinkedRegistry<S,E,table> -> Prop
+    (LinkedClosureWorker.{h,a,b}<S,E,A,B>, LinkedRegistry<S,E,table>) -> Prop
 
 public type LinkedSelectedClosureReceipt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
@@ -65,8 +65,8 @@ public ghost fun returnedClosureSelection<S: Type,E: Type,F: Type,A: Type a,B: A
 public type LinkedWorkerReturnsSelectedClosure(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
     base: LinkedRegistry<S,E,table>,program: Computation.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>>) =
-    (before: EntryState.{max(max(a,b),h)}<S,E,table>) ->
-    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    (before: EntryState.{max(max(a,b),h)}<S,E,table>,
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>) ->
     ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,entryMachine<S,E>(table),
         ClosureHandle.{a,b}<A,B,F>,program,before,returnedClosureSelection.{h,a,b}<S,E,F,A,B,table,P>>
 

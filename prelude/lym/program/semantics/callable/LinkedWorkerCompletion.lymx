@@ -23,7 +23,7 @@ public type LinkedCompletionGrowth(S: Type,E: Type,table: List<PublishedCode.{h}
 // The contract promises a completed run of this computation from the admitted entry.
 public type LinkedWorkerCompletes(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>) =
-    (before: EntryState<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
+    (before: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>) ->
         HasCompletion(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),A,program,before)
 
 // Creation readiness is separate from the selected method's termination guarantee.

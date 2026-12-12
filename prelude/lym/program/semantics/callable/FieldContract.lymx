@@ -19,7 +19,7 @@ public fun fieldContractHandle<A: Type u,B: A -> Type u,E: Type,R: AccessBound<A
 
 public type FieldExitReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,A: Type h,B: A -> Type h,
     call: (x: A) -> Computation<S,E,B(x)>,permit: A -> OperationBound.{h}<S>,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,issued: St) =
-    (x: A) -> (s: St) -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> ->
+    (x: A, s: St, RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>) ->
     And<RequestSafe<S,K,spec,E,St,m,B(x),{ T: Type h,op: HeapOp<S,T>,_: St -> permit(x)(T,op) },start(call(x),s)>,
         And<(out: Exit<E,B(x)>) -> (end: St) -> Runs<S,K,spec,E,St,m,B(x),call(x),s,out,end> -> valueExit(P(x),Q(x),out),
             AtEveryPrefix<S,K,spec,E,St,m,B(x),start(call(x),s),{ c: Cursor<S,E,St,B(x)> -> cursorEnabled(m,c) }> ->

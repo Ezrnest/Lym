@@ -59,7 +59,7 @@ public theorem linkedWorkerPublicExitPost<S: Type,E: Type,A: Type u,table: List<
     @intro(before) @intro(grew) @intro(outcome)
     when (outcome) {
         case Exit.ok(value) => { @intro(after) @intro(run) @exact(observed(before,grew,value,after,run)) }
-        case Exit.failed(error) => { @intro(after) @intro(run) @exact(normal(before,grew,Exit.failed.{max(u,h)}<E,A>(error),after,run)) }
+        case Exit.failed(error) => { @intro(after) @intro(run) @exact(normal(before,grew)(Exit.failed.{max(u,h)}<E,A>(error),after,run)) }
     }
 }
 

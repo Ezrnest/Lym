@@ -4773,7 +4773,8 @@ internal fun elaborateEffectBody(
                         }
                     } else {
                         val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
-                        val declaredGroups = statement.type.totalParameterGroups ?: scope.aliasGroups(statement.value)
+                        val declaredGroups = terms.totalParameterGroups(statement.type, declared)
+                            ?: scope.aliasGroups(statement.value)
                         val actual = localInitializer(statement.value, declared, statement.name)
                         rememberImmutableProjection(statement.name, actual)
                         // An Evaluate reply can hide the checked head of a partial application.

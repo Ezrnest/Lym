@@ -10,7 +10,7 @@ public inductive class Signature(Arg: Type h, Ret: Arg -> Type h): Type (h + 1)
 public inductive class CodeSpec(Env: Type h, sig: Env -> Signature.{h}): Type (h + 1)
 
 public type Bodies(K: Type k, spec: K -> CodeSpec.{h}, P: Type h -> Type p) =
-    (code: K) -> (env: spec(code).Env) -> (arg: spec(code).sig(env).Arg) -> P(spec(code).sig(env).Ret(arg))
+    (code: K, env: spec(code).Env) -> (arg: spec(code).sig(env).Arg) -> P(spec(code).sig(env).Ret(arg))
 
 // The provider publishes the worker with its dependent telescope. Two owners
 // can both use local ordinal zero, including when their telescopes coincide.

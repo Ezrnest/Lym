@@ -59,7 +59,7 @@ public theorem issuedBodyAfterGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},P: 
     bodies: Bodies<K,spec,P>,arg: entrySignature(row).Arg):
     resolveBody(after,freshFn(before,row),bodies,
         validAfterGrowth<S,K,spec,extendRegistry(before,row),after,entrySignature(row).Arg,entrySignature(row).Ret,
-            freshFn(before,row)>(grew)(registerFn(before,row)),arg) == bodies(row.code,row.env,arg) by proof {
+            freshFn(before,row)>(grew)(registerFn(before,row)),arg) == bodies(row.code,row.env)(arg) by proof {
     @exact({
         val initial = extendRegistry(before,row)
         val f = freshFn(before,row)
@@ -73,7 +73,7 @@ public theorem issuedBodyAfterGrowth<S: Type,K: Type,spec: K -> CodeSpec.{h},P: 
         val signature = eqTrans(original,entrySignature(current),Signature.{h}(original.Arg,original.Ret),
             congrArg({ item: ClosureEntry<K,spec> -> entrySignature(item) },row,current,eqSym(current,row,same)),valid.signature)
         eqTrans(resolveBody(after,f,bodies,valid,arg),
-            enterAt<K,spec,P,original.Arg,original.Ret>(row,bodies,signature,arg),bodies(row.code,row.env,arg),
+            enterAt<K,spec,P,original.Arg,original.Ret>(row,bodies,signature,arg),bodies(row.code,row.env)(arg),
             sameWorker<K,spec,P,original.Arg,original.Ret>(current,row,same,bodies,arg)(valid.signature,signature),
             transportSignatureEta<P>(original,signature,bodies(row.code,row.env),arg))
     })
@@ -96,8 +96,8 @@ public theorem correspondingFreshBodies<S: Type,K: Type k,spec: K -> CodeSpec.{h
 public type SelectedCalls(S: Type,K: Type,spec: K -> CodeSpec.{h},J: Type,target: J -> CodeSpec.{h},E: Type,
     left: Registry<S,K,spec>,leftCode: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>,
     right: Registry<S,J,target>,rightCode: Bodies<J,target,{ Y: Type h -> Program<S,E,Y> }>) =
-    (X: Type h) -> (B: X -> Type h) -> (f: Fn<S,X,B>) ->
-    (valid: ValidFn<S,K,spec,left,X,B,f>) -> Exists<ValidFn<S,J,target,right,X,B,f>,
+    (X: Type h, B: X -> Type h, f: Fn<S,X,B>,
+    valid: ValidFn<S,K,spec,left,X,B,f>) -> Exists<ValidFn<S,J,target,right,X,B,f>,
         { found: ValidFn<S,J,target,right,X,B,f> -> (x: X) ->
             resolveBody(right,f,rightCode,found,x) == resolveBody(left,f,leftCode,valid,x) }>
 

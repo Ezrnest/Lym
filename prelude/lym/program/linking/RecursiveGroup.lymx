@@ -124,7 +124,7 @@ public fun registeredGroupMember<S: Type,E: Type,Env: Type h,group: RecursiveGro
 
 // Membership names the raw handle at its exact batch offset and dependent signature.
 public type MemberAdmissions(S: Type,E: Type,Env: Type h,members: List<RecursiveMember.{h}<S,E,Env>>) =
-    (index: Nat) -> (at: listInBounds(members,index)) -> listGet(members,index,at).A -> Prop
+    (index: Nat, at: listInBounds(members,index), listGet(members,index,at).A) -> Prop
 
 public ghost fun groupAdmitsAt(flags: List<Bool>,index: Nat): Prop #transparent =
     when (listLookupAt(flags,index)) {
@@ -166,7 +166,7 @@ public fun installGroupMembers<S: Type,E: Type,K: Type,image: K -> PublishedCode
 public type GroupMemberSelections(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
     group: RecursiveGroup.{h}<S,E,Env>,registered: RegisteredGroup.{h}<S,E,Env,group>,capture: Env,
     issued: LinkedRegistry<S,E,table>) =
-    (index: Nat) -> (at: listInBounds(group.members,index)) ->
+    (index: Nat, at: listInBounds(group.members,index)) ->
         SelectedWorkerFrom<S,E,table,listGet(group.members,index,at).A,listGet(group.members,index,at).B,
             memberHandle<S,E,Env,group,listGet(group.members,index,at)>(registeredGroupMember<S,E,Env,group>(registered,index,at)),
             listGet(group.members,index,at).worker(capture),issued>

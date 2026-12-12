@@ -44,10 +44,10 @@ public fun receiveContracted<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -
 public type ContractFactory(E: Type,A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop,
     K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
     factory: Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,Q,D>>) =
-    (allowed: CallbackLivePolicy<E,K,image>) -> (before: CallbackLiveState<E,K,image>) ->
-    (f: ContractedClosure.{u}<A,B,E,P,Q,D>) -> (issued: CallbackLiveState<E,K,image>) ->
+    (allowed: CallbackLivePolicy<E,K,image>, before: CallbackLiveState<E,K,image>,
+    f: ContractedClosure.{u}<A,B,E,P,Q,D>, issued: CallbackLiveState<E,K,image>,
     Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),
-        ContractedClosure.{u}<A,B,E,P,Q,D>,factory,before,f,issued> ->
+        ContractedClosure.{u}<A,B,E,P,Q,D>,factory,before,f,issued>) ->
     CallReceipt<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
         { x: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x) },P,Q,D,issued>
 

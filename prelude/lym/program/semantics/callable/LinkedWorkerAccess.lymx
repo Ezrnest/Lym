@@ -32,7 +32,7 @@ public inductive class SelectedWorkerAt<S: Type,E: Type,table: List<PublishedCod
 
 public type SelectedWorkerFrom(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
     f: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>) =
-    (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> ->
+    (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>) ->
         SelectedWorkerAt<S,E,table,A,B,f,worker,at>
 
 public theorem selectedWorkerFromBoundHandle<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,
@@ -183,7 +183,7 @@ public theorem installedBoundBatchMemberSelection<S: Type,E: Type,table: List<Pu
 // The current registry can grow from the common base; the heap precondition is checked at the current state.
 public type LinkedWorkerDataAccessFrom(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop) =
-    (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> pre(at.heap) ->
+    (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>, pre(at.heap)) ->
         EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),reads,writes,start(p,at)>
 
 public theorem linkedWorkerAccessAfterGrowth<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
@@ -198,10 +198,10 @@ public theorem linkedWorkerAccessAfterGrowth<S: Type,E: Type,A: Type h,table: Li
 
 public type LinkedWorkerAtExit(S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     p: Computation<S,E,X>,pre: Heap.{h}<S> -> Prop,V: Type h,select: V -> Exit<E,X>,post: V -> Heap.{h}<S> -> Prop) =
-    (at: EntryState.{h}<S,E,table>) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> pre(at.heap) ->
-        (v: V) -> (end: EntryState.{h}<S,E,table>) ->
-        EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,select(v),end> -> post(v)(end.heap)
+    (at: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>, pre(at.heap),
+        v: V, end: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,select(v),end>) -> post(v)(end.heap)
 
 public type LinkedWorkerReplyPost(S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     p: Computation<S,E,X>,pre: Heap.{h}<S> -> Prop,post: X -> Heap.{h}<S> -> Prop) =

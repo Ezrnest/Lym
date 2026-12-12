@@ -163,9 +163,6 @@ private class ProgramOperand(
     fun logicalTerm(domain: LymTerm?): LymTerm = logical?.invoke(domain) ?: build(domain).term
 }
 
-internal val TypeAst?.totalParameterGroups: ApplicationGroups?
-    get() = (this as? TypeAst.Pi)?.parameterGroupSizes?.takeIf { it.isNotEmpty() }?.let { ApplicationGroups(it) }
-
 internal data class BlockBinding<T>(
     val name: String?, val type: LymTerm, val initializer: T, val loop: SirLoopLayout? = null,
     val parameterGroups: ApplicationGroups? = null,
@@ -314,6 +311,7 @@ internal class LogicTerms(
     private val linkedEntry: (LName) -> LName? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
+    private val aliasParameterGroups: Map<LName, List<Int>>,
     tacticLimits: TacticLimits,
 ) {
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
@@ -649,11 +647,24 @@ internal class LogicTerms(
         is LevelAst.IMax -> CoreLevel.IMax(levelTerm(ast.left, recordUse), levelTerm(ast.right, recordUse))
     }
 
+    // Use the resolved constant before normalization erases the alias. This also handles
+    // renamed imports, explicit type arguments and an alias following an arrow.
+    fun totalParameterGroups(source: TypeAst?, checked: LymTerm?): ApplicationGroups? {
+        if (checked == null) return null
+        val widths = (source as? TypeAst.Pi)?.parameterGroupSizes.orEmpty()
+        var tail: LymTerm = checked
+        while (tail is LymTerm.Pi) tail = tail.codomain
+        val alias = head(tail)?.let { aliasParameterGroups[it.name] }
+        if (alias == null && widths.isEmpty()) return null
+        return ApplicationGroups(if (alias == null) widths else widths + alias)
+    }
+
     fun bind(start: LogicScope, typeParams: List<TypeParam>, params: List<Param>, recordFields: Boolean = false): LogicScope {
         var scope = start
         for (p in typeParams) {
             if (p.isOutput) throw LogicDiagnostic(p.span, "output parameters require instance elaboration")
-            scope = scope.extend(p.name, typeAnnotation(p.bound, scope), parameterGroups = p.bound.totalParameterGroups)
+            val bound = typeAnnotation(p.bound, scope)
+            scope = scope.extend(p.name, bound, parameterGroups = totalParameterGroups(p.bound, bound))
         }
         for (p in params) {
             if (!recordFields && p.coercionRoles.isNotEmpty()) throw LogicDiagnostic(p.span, "parameter requires instance elaboration")
@@ -663,7 +674,7 @@ internal class LogicTerms(
                 throw LogicDiagnostic(p.span, "context parameter requires an ordinary value type")
             }
             scope = scope.extend(p.name, type, p.isContext, isGhost = p.isGhost,
-                parameterGroups = p.type.totalParameterGroups)
+                parameterGroups = totalParameterGroups(p.type, type))
         }
         return scope
     }
@@ -2067,7 +2078,7 @@ internal class LogicTerms(
         is TypeAst.Pi -> {
             val domain = typeAnnotation(ast.domain, scope)
             val body = scope.extend(ast.paramName, domain,
-                parameterGroups = ast.domain.totalParameterGroups)
+                parameterGroups = totalParameterGroups(ast.domain, domain))
             val type = LymTerm.Pi(ast.paramName, domain, typeAnnotation(ast.codomain, body))
             if (ast.isGhost && !kernel.isTypeBinding(scope.context, domain) && !isProofType(scope, domain) &&
                 !kernel.isTypeBinding(scope.context, type) && !isProofType(scope, type)) {
@@ -2836,12 +2847,12 @@ internal class LogicTerms(
                 }
                 else -> throw LogicDiagnostic(statement.span, "statement is outside the immutable block fragment")
             }
-            val groups = (statement as? ValStmt)?.type.totalParameterGroups
+            val groups = totalParameterGroups((statement as? ValStmt)?.type, annotation)
             if (value is Expr.Check) {
                 val goal = checkGoal(value, local, annotation)
                 val proof = checkLocalProof(value, local, goal)
                 frame.bindings.add(BlockBinding(name, goal, proofValue(proof)))
-                frame.scope = local.extend(name, goal, isGhost = ghost).withFact(bound(0))
+                frame.scope = local.extend(name, goal, isGhost = ghost, parameterGroups = groups).withFact(bound(0))
             } else if (ghost) {
                 val (term, type) = checkedGhostInitializer(value, local, annotation)
                 frame.append(name, type, ghostValue(term), parameterGroups = groups)
@@ -3765,7 +3776,7 @@ internal class LogicTerms(
                 pi?.domain ?: throw LogicUnsolved(parameter.span, "unresolved lambda parameter '${parameter.name}'")
             } else typeAnnotation(parameter.type, body)
             body = body.extend(parameter.name, input, isGhost = index == ghostParameter,
-                parameterGroups = parameter.type.totalParameterGroups)
+                parameterGroups = totalParameterGroups(parameter.type, input))
             target = pi?.codomain
         }
         if (ast.isParameterGroup && (ast.body as? Expr.Lambda)?.isParameterGroup != true) {

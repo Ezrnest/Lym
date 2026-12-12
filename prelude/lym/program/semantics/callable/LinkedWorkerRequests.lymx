@@ -11,7 +11,7 @@ universe h
 // Every request is checked in the deployed table, including an issued request without a reply.
 public type LinkedWorkerRequests(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     allowed: (T: Type h) -> HeapOp<S,T> -> Prop,p: Computation<S,E,A>) =
-    (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> ->
+    (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>) ->
         RequestSafe<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,
             requestPolicyFor.{h,h + 1}<S,EntryState.{h}<S,E,table>>(allowed),start(p,at)>
 

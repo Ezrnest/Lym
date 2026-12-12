@@ -142,7 +142,7 @@ internal object LogicLibraryCodec {
 
 // The first two tags retain the original optional-name encoding. A curried Core type
 // alone cannot distinguish (x)(y, z) from (x)(y)(z).
-private enum class ParameterTag { ABSENT, SINGLE, GROUPED, GROUPED_REQUIRES }
+private enum class ParameterTag { ABSENT, SINGLE, GROUPED, GROUPED_REQUIRES, FUNCTION_ALIAS }
 
 private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     writeString(symbol.spelling)
@@ -159,6 +159,7 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     val tag = when {
         symbol.finalRequirementNames.isNotEmpty() -> ParameterTag.GROUPED_REQUIRES
         symbol.parameterGroupSizes.isNotEmpty() -> ParameterTag.GROUPED
+        symbol.aliasParameterGroups.isNotEmpty() -> ParameterTag.FUNCTION_ALIAS
         symbol.parameterNames != null -> ParameterTag.SINGLE
         else -> ParameterTag.ABSENT
     }
@@ -166,6 +167,7 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     if (tag != ParameterTag.ABSENT) values(requireNotNull(symbol.parameterNames), ::writeString)
     if (symbol.parameterGroupSizes.isNotEmpty()) values(symbol.parameterGroupSizes, ::writeInt)
     if (tag == ParameterTag.GROUPED_REQUIRES) values(symbol.finalRequirementNames, ::writeString)
+    if (tag == ParameterTag.FUNCTION_ALIAS) values(symbol.aliasParameterGroups, ::writeInt)
 }
 
 private fun ReplayReader.symbol(): LogicSymbol {
@@ -191,8 +193,14 @@ private fun ReplayReader.symbol(): LogicSymbol {
                 "invalid final group requirements for '$name'")
         }
     } else emptyList()
+    val aliasGroups = if (tag == ParameterTag.FUNCTION_ALIAS) {
+        values(::index).also { sizes ->
+            format(sizes.isNotEmpty() && sizes.all { it > 0 } && sizes.sumOf { it.toLong() } <= Int.MAX_VALUE,
+                "invalid function type alias groups for '$name'")
+        }
+    } else emptyList()
     return LogicSymbol(spelling, name, visibility, implicit, primary, member, operator, parameters,
-        parameterGroupSizes = groups, finalRequirementNames = requirements)
+        parameterGroupSizes = groups, finalRequirementNames = requirements, aliasParameterGroups = aliasGroups)
 }
 
 private fun ReplayReader.names() = values(::name).let { names ->

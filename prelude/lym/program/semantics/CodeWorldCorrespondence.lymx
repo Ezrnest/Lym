@@ -24,8 +24,8 @@ public type EntryPath(S: Type,E: Type,codes: List<PublishedCode.{h}<S,E>>,A: Typ
 public type EntryStepCorrespondence(S: Type,E: Type,source: List<PublishedCode.{h}<S,E>>,
     target: List<PublishedCode.{h}<S,E>>,A: Type h,W: Type u,grows: (W, W) -> Prop,
     related: (W, Nat, EntryPosition<S,E,source,A>, EntryPosition<S,E,target,A>) -> Prop) =
-    (world: W) -> (rest: Nat) -> (before: EntryPosition<S,E,source,A>) -> (mapped: EntryPosition<S,E,target,A>) ->
-    related(world,Nat.Succ(rest),before,mapped) -> (after: EntryPosition<S,E,source,A>) -> EntryTransition<S,E,source,A,before,after> ->
+    (world: W, rest: Nat, before: EntryPosition<S,E,source,A>, mapped: EntryPosition<S,E,target,A>,
+    related(world,Nat.Succ(rest),before,mapped), after: EntryPosition<S,E,source,A>, EntryTransition<S,E,source,A,before,after>) ->
     Exists<W,{ next: W -> Exists<EntryPosition<S,E,target,A>,{ dest: EntryPosition<S,E,target,A> ->
         And<grows(world,next),And<EntryTransition<S,E,target,A,mapped,dest>,related(next,rest,after,dest)>> }> }>
 

@@ -15,13 +15,13 @@ import lym.program.heap.nominalFieldView
 universe h
 
 public type NominalFieldUpdateAt(S: Type,P: Type h,before: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,
-    key: ObjectFieldKey,change: P -> P) = (old: P) ->
-    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,old) ->
+    key: ObjectFieldKey,change: P -> P) = (old: P,
+    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,old)) ->
     nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,change(old))
 
 public type NominalSiblingFrame(S: Type,before: Heap.{h}<S>,after: Heap.{h}<S>,receiver: Nat,written: ObjectFieldKey) =
-    (P: Type h) -> (key: ObjectFieldKey) -> (saved: P) -> Not<key == written> ->
-    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,saved) ->
+    (P: Type h, key: ObjectFieldKey, saved: P, Not<key == written>,
+    nominalFieldHolds(before,receiver,nominalFieldView<P>(key),key,saved)) ->
     nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,saved)
 
 // The write and every framed field use the descriptor registered for the actual receiver.

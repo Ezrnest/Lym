@@ -123,8 +123,8 @@ public theorem openCallExits<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) 
 // Projection out of actually supplied entries may copy or reorder an entry.
 // The obligation keeps the full dependent handle and the machine state.
 public type InputSelection(E: Type,available: CallbackInputs.{h}<E>,needed: CallbackInputs.{h}<E>) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) -> (m: Machine<Unit,K,spec,E,St>) ->
-    (at: St) -> inputEntries<E,K,spec,St,m>(available,at) -> inputEntries<E,K,spec,St,m>(needed,at)
+    (K: Type, spec: K -> CodeSpec.{h}, St: Type (h + 1), m: Machine<Unit,K,spec,E,St>,
+    at: St, inputEntries<E,K,spec,St,m>(available,at)) -> inputEntries<E,K,spec,St,m>(needed,at)
 
 public theorem emptySelection<E: Type>(available: CallbackInputs.{h}<E>):
     InputSelection<E,available,CallbackInputs.empty.{h}<E>> by proof {
@@ -132,8 +132,8 @@ public theorem emptySelection<E: Type>(available: CallbackInputs.{h}<E>):
 }
 
 public type InputLookup(E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,action: (x: A) -> Computation.{h}<Unit,E,B(x)>,available: CallbackInputs.{h}<E>) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) -> (m: Machine<Unit,K,spec,E,St>) ->
-    (at: St) -> inputEntries<E,K,spec,St,m>(available,at) -> SpecifiedCallbackEntry<E,A,B,P,action,K,spec,St,m,at>
+    (K: Type, spec: K -> CodeSpec.{h}, St: Type (h + 1), m: Machine<Unit,K,spec,E,St>,
+    at: St, inputEntries<E,K,spec,St,m>(available,at)) -> SpecifiedCallbackEntry<E,A,B,P,action,K,spec,St,m,at>
 
 public theorem firstInput<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop>(action: (x: A) -> Computation.{h}<Unit,E,B(x)>,rest: CallbackInputs.{h}<E>):
     InputLookup<E,A,B,P,action,CallbackInputs.use.{h}<E,A,B,P>(action,rest)> by proof {
@@ -159,9 +159,9 @@ public theorem selectInput<E: Type,A: Type h,B: A -> Type h,P: (x: A) -> B(x) ->
 public type IssuedActionObservation(E: Type,F: Type h,A: Type h,B: A -> Type h,P: (x: A) -> B(x) -> Prop,
     action: F -> (x: A) -> Computation.{h}<Unit,E,B(x)>,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,
     first: Computation.{h}<Unit,E,F>) =
-    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
-    (before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) -> (f: F) -> (after: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>) ->
-    Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),F,first,before,f,after> ->
+    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop,
+    before: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>, f: F, after: LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,
+    Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),F,first,before,f,after>) ->
     CallbackEntry<E,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
         A,B,action(f),P,after>
 
@@ -220,7 +220,7 @@ public theorem observeIssuedCalls<E: Type,R: Type h,K: Type,image: K -> Publishe
                 openCallChecks(body),liveAtomicUnique<Unit,K,linkedSpec<Unit,E,K>(image),E>(sites,linkedBodies<Unit,E,K>(image),allowed),at,
                 select(K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),at,inputs)) },
         { supplied,F,A,B,P,prefix,action,observed,next,continueWith,at,inputs ->
-            observed(allowed,at,{ f: F,s: CallbackLiveState<E,K,image> -> issuedObservations(next(f),allowed)(s) },
+            observed(allowed)(at)({ f: F,s: CallbackLiveState<E,K,image> -> issuedObservations(next(f),allowed)(s) })(
                 { f,s,entry,growth -> continueWith(f)(s,And(entry,inputsAfterGrowth<E,K,linkedSpec<Unit,E,K>(image),
                     CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),at,s>(supplied,growth)(inputs))) }) },available,calls)(before,entries))
 }

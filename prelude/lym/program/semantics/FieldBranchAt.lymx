@@ -12,9 +12,9 @@ universe h
 
 public type FieldBranchAt(E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},
     actual: Computation<Unit,E,A>,model: Computation<Unit,E,A>) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>) ->
-    (allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop) -> (table: Registry<Unit,K,spec>) ->
-    (at: FieldRecursionContext<P,Q,r,w,k>) -> at.writer.actual == descriptor -> ProgramReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,
+    (K: Type, spec: K -> CodeSpec.{h}, sites: Nat -> Option<K>, bodies: Bodies<K,spec,{ Y: Type h -> Computation<Unit,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<Unit,K,spec> -> Prop, table: Registry<Unit,K,spec>,
+    at: FieldRecursionContext<P,Q,r,w,k>, at.writer.actual == descriptor) -> ProgramReplay<Unit,K,spec,E,LiveState<Unit,K,spec>,
         liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),A,actual,model,LiveState<Unit,K,spec>(table,at.heap)>
 
 public theorem equalFieldBranchAt<E: Type,A: Type h,P: Type h,Q: Type h,r: Nat,w: ObjectFieldKey,k: ObjectFieldKey,descriptor: ObjectDescription.{h,h},

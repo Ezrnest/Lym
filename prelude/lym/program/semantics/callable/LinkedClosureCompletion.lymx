@@ -69,7 +69,7 @@ public theorem linkedMeasuredClosureCompletion<S: Type,E: Type,F: Type,A: Type a
             measure,ready,post,selected,{ x,at,grew,available,smaller ->
                 each(x,at,grew,available,{ y,reached,less,extension,required ->
                     linkedClosureInvokeCompletion.{h,a,b}<S,E,F,A,B,table,handle,raw>(y,reached,post(y,reached,required),
-                        invokes(y),smaller(y,reached,less,extension,required)) })
+                        invokes(y),smaller(y)(reached)(less)(extension)(required)) })
             },initial,before,growth,prepared)
         val invoked = linkedWorkerInvokeCompletion.{max(max(a,b),h)}<S,E,table,base,A,B>(
             raw,worker,initial,selected,before,growth,post(initial,before,prepared),completed)

@@ -20,7 +20,7 @@ public ghost fun addressObject<S: Type>(place: PlaceAddress<S>): Nat #transparen
 public ghost fun outsideAddress<S: Type>(id: Nat,p: PlaceAddress<S>): Prop #transparent = Not<id == addressObject(p)>
 
 public type WritesOutsideObject(S: Type,id: Nat,writes: PlaceAddress<S> -> Prop) =
-    (p: PlaceAddress<S>) -> writes(p) -> Not<id == addressObject(p)>
+    (p: PlaceAddress<S>, writes(p)) -> Not<id == addressObject(p)>
 
 private theorem resolvedObject<S: Type>(id: Nat,path: ProjectionPath): addressObject(resolvePlace<S>(id,path)) == id by proof {
     @induct(path) {

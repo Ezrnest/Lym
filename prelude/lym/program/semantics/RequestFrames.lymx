@@ -30,7 +30,7 @@ import lym.logic.Exists
 
 universe h,w
 
-public type RequestPolicy(S: Type,St: Type w) = (T: Type h) -> HeapOp<S,T> -> St -> Prop
+public type RequestPolicy(S: Type,St: Type w) = (T: Type h, HeapOp<S,T>, St) -> Prop
 
 private fun permitsProgram<S: Type,E: Type,St: Type w,A: Type h>(
     policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,state: St): Prop #transparent = when (p) {
@@ -47,7 +47,7 @@ public fun requestPermitted<S: Type,E: Type,St: Type w,A: Type h>(
 
 public type RequestSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,policy: RequestPolicy.{h,w}<S,St>,first: Cursor<S,E,St,A>) =
-    (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,at> -> requestPermitted(policy,at)
+    (at: Cursor<S,E,St,A>, Reaches<S,K,spec,E,St,m,A,first,at>) -> requestPermitted(policy,at)
 
 public ghost fun requestPolicyFor<S: Type,St: Type w>(allowed: (T: Type h, HeapOp<S,T>) -> Prop):
     RequestPolicy.{h,w}<S,St> #transparent = { T: Type h,op: HeapOp<S,T>,_: St -> allowed(T,op) }
@@ -323,9 +323,9 @@ public theorem restoreCallValueDataAccessCondition<S: Type,E: Type,A: Type h,
 
 public type WorkerDataAccess(S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     p: Program<S,E,A>) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) ->
-    (bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>) ->
-    (admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) ->
+    (K: Type, spec: K -> CodeSpec.{h}, sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>,
+    admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop, before: LiveState<S,K,spec>) ->
     RequestSafe<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,admission),A,
         requestPolicyFor.{h,h + 1}<S,LiveState<S,K,spec>>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) }),start(p,before)>
 
@@ -338,9 +338,9 @@ public theorem checkedWorkerDataAccess<S: Type,E: Type,A: Type h,reads: PlaceAdd
 
 public type WorkerDataAccessFrom(S: Type,E: Type,A: Type h,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
     p: Program<S,E,A>,pre: Heap.{h}<S> -> Prop) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) ->
-    (bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>) ->
-    (admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> pre(before.heap) ->
+    (K: Type, spec: K -> CodeSpec.{h}, sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>,
+    admission: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop, before: LiveState<S,K,spec>, pre(before.heap)) ->
     RequestSafe<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,admission),A,
         requestPolicyFor.{h,h + 1}<S,LiveState<S,K,spec>>({ T: Type h,op: HeapOp<S,T> -> dataAccessAllowed(reads,writes,op) }),start(p,before)>
 

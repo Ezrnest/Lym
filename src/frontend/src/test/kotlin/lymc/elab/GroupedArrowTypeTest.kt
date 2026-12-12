@@ -100,6 +100,33 @@ class GroupedArrowTypeTest {
         }
     }
 
+    @Test fun functionTypeAliasesKeepTheDeclaredWidthsOnParametersAndLocals() {
+        val program = parseLogic(SourceFile("Alias.lymx", """
+            public inductive class Tag: Type { case mark: Tag }
+            public type Curried = Tag -> Tag -> Tag
+            public type Together<A> = (A, A) -> A
+            public fun first(f: Curried, x: Tag): Tag = f(x)(x)
+            public fun second(f: Together<Tag>, x: Tag): Tag = f(x, x)
+            public fun local(f: Curried, x: Tag): Tag { val g: Together<Tag> = f; return g(x, x) }
+            public fun nested(f: Tag -> Together<Tag>, x: Tag): Tag = f(x)(x, x)
+            public fun merged(f: Curried, x: Tag): Tag = f(x, x)
+            public fun split(f: Together<Tag>, x: Tag): Tag = f(x)(x)
+            public fun wrongLocal(f: Together<Tag>, x: Tag): Tag { val g: Curried = f; return g(x, x) }
+            public ghost fun wrongProof(f: Curried, x: Tag): Tag = f(x, x)
+            public fun wrongResult(f: Tag -> Together<Tag>, x: Tag): Tag = f(x)(x)(x)
+        """.trimIndent()))
+        val kernel = LymKernel.create()
+        val elaborator = SourceElaborator(program)
+        fun elaborate(index: Int) = elaborator.elaborate(program.declarations[index], kernel, { null }, { null })
+        kernel.checkInductive(assertIs<DeclarationCandidate.Inductive>(elaborate(0)).inductive)
+        for (index in 1..2) kernel.checkDeclaration(assertIs<DeclarationCandidate.Definition>(elaborate(index)).declaration)
+        for (index in 3..6) kernel.checkDeclaration(assertIs<DeclarationCandidate.Program>(elaborate(index)).definition)
+        for (index in 7..11) {
+            val error = assertFailsWith<LogicDiagnostic> { elaborate(index) }
+            assertContains(error.message.orEmpty(), "parameter group")
+        }
+    }
+
     @Test fun groupsRejectDuplicateNamesAndMalformedArrows() {
         for (text in listOf("(x: A, x: B) -> C", "fun(x: A)(x: B): C #total", "(x: A) -> (x: B, y: C) -> D")) {
             val error = assertFailsWith<LogicDiagnostic> { type(text) }

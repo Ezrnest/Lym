@@ -31,7 +31,7 @@ public inductive class PositionTransport<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>>(
 // Existing allocated positions keep their nominal description, including the
 // dynamic methods selected by that allocation. Cell contents can still change.
 public type KeepsDescriptions(S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>) =
-    (T: Type h) -> (r: Ref<S,T>) -> RefAt<S,T,b.world,r> ->
+    (T: Type h, r: Ref<S,T>, RefAt<S,T,b.world,r>) ->
         allocationDescription(a.origins,r.id) == allocationDescription(b.origins,r.id)
 
 public type AllocationTransport(S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>) =

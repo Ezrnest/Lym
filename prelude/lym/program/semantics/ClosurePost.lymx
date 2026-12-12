@@ -19,8 +19,8 @@ public fun forgetClosure<A: Type h,B: A -> Type h,E: Type,P: (x: A) -> B(x) -> P
 
 public type NativeValueLaw(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
     P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop) =
-    (x: code.shape.sig(env).Arg) -> (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) ->
-        (m: Machine<Unit,K,spec,E,St>) -> (s: St) -> atomicUnique(m) ->
+    (x: code.shape.sig(env).Arg, K: Type, spec: K -> CodeSpec.{h}, St: Type (h + 1),
+        m: Machine<Unit,K,spec,E,St>, s: St, atomicUnique(m)) ->
         ExitPost<Unit,K,spec,E,St,m,code.shape.sig(env).Ret(x),code.worker(env,x),s,
             { ex: Exit<E,code.shape.sig(env).Ret(x)>,after: St -> exitCondition<E,code.shape.sig(env).Ret(x),St>(
                 { v: code.shape.sig(env).Ret(x),t: St -> P(x,v) },{ e: E,t: St -> True },ex,after) }>
@@ -44,15 +44,15 @@ public theorem workerValueLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.
 public type MachineValueLaw(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
     P: (x: code.shape.sig(env).Arg, code.shape.sig(env).Ret(x)) -> Prop,K: Type,spec: K -> CodeSpec.{h},
     St: Type (h + 1),m: Machine<Unit,K,spec,E,St>) =
-    (x: code.shape.sig(env).Arg) -> (s: St) -> atomicUnique(m) ->
+    (x: code.shape.sig(env).Arg, s: St, atomicUnique(m)) ->
         ExitPost<Unit,K,spec,E,St,m,code.shape.sig(env).Ret(x),code.worker(env,x),s,
             { ex: Exit<E,code.shape.sig(env).Ret(x)>,after: St -> exitCondition<E,code.shape.sig(env).Ret(x),St>(
                 { v: code.shape.sig(env).Ret(x),t: St -> P(x,v) },{ e: E,t: St -> True },ex,after) }>
 
 public type LinkedValueLaw(E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
     P: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x) -> Prop) =
-    (K: Type) -> (image: K -> PublishedCode.{h}<Unit,E>) -> (sites: Nat -> Option<K>) ->
-    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (K: Type, image: K -> PublishedCode.{h}<Unit,E>, sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
     MachineValueLaw<E,code,env,P,K,linkedSpec<Unit,E,K>(image),LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed)>
 
 public theorem nativeAtLinks<E: Type,code: PublishedCode.{h}<Unit,E>,env: code.shape.Env,
@@ -122,9 +122,9 @@ public inductive class SelectedNormalEntry<E: Type,K: Type,spec: K -> CodeSpec.{
 }
 
 public type NormalReturnCheck(E: Type,T: Type h,call: Computation<Unit,E,T>,P: T -> Prop,Q: T -> Prop) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (St: Type (h + 1)) -> (m: Machine<Unit,K,spec,E,St>) ->
-    (s: St) -> atomicUnique(m) -> SelectedNormalEntry<E,K,spec,St,m,T,call,s,P> ->
-    (v: T) -> (t: St) -> Returns<Unit,K,spec,E,St,m,T,call,s,v,t> -> Q(v)
+    (K: Type, spec: K -> CodeSpec.{h}, St: Type (h + 1), m: Machine<Unit,K,spec,E,St>,
+    s: St, atomicUnique(m), SelectedNormalEntry<E,K,spec,St,m,T,call,s,P>,
+    v: T, t: St, Returns<Unit,K,spec,E,St,m,T,call,s,v,t>) -> Q(v)
 
 private theorem selectedNormalReturn<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),
     m: Machine<Unit,K,spec,E,St>,T: Type h,call: Computation<Unit,E,T>,s: St,P: T -> Prop>(

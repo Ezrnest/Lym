@@ -31,6 +31,7 @@ data class LogicNameBinding(
     val recordProjectionOf: LName? = null,
     val parameterGroupSizes: List<Int> = emptyList(),
     val finalRequirementNames: List<String?> = emptyList(),
+    val aliasParameterGroups: List<Int> = emptyList(),
 )
 
 data class LogicSymbol(
@@ -45,6 +46,7 @@ data class LogicSymbol(
     val recordProjectionOf: LName? = null,
     val parameterGroupSizes: List<Int> = emptyList(),
     val finalRequirementNames: List<String?> = emptyList(),
+    val aliasParameterGroups: List<Int> = emptyList(),
 ) {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -89,7 +91,8 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     for (symbol in symbols) {
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
-            parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames)
+            parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
+            aliasParameterGroups = symbol.aliasParameterGroups)
         for (spelling in symbol.sourceSpellings) {
             bindings.getOrPut(spelling, ::mutableListOf).add(binding)
             if (packageName != null) {
@@ -219,7 +222,8 @@ fun logicSymbols(
         add(LogicSymbol(spelling, name, visibility, implicits,
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
             parameters, parameterGroupSizes = (decl as? FunDecl)?.parameterGroupSizes.orEmpty(),
-            finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty()))
+            finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty(),
+            aliasParameterGroups = ((decl as? TypeAliasDecl)?.body as? TypeAst.Pi)?.parameterGroupSizes.orEmpty()))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))

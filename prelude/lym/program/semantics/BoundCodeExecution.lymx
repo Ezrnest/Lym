@@ -34,7 +34,7 @@ public inductive class BoundIssue<S: Type,E: Type,table: List<PublishedCode.{h}<
         BoundSelection<S,E,table,code,env,boundIssuedHandle<S,E,table,code>(env,before),at>): Type h
 
 public type BoundIssuer(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,slot: Nat) =
-    (env: PublishedCode.shape<S,E>(code).Env) -> (before: EntryState.{h}<S,E,table>) -> BoundIssue<S,E,table,code,slot,env,before>
+    (env: PublishedCode.shape<S,E>(code).Env, before: EntryState.{h}<S,E,table>) -> BoundIssue<S,E,table,code,slot,env,before>
 
 // The logical consumer may use the same deployment at arbitrarily many later
 // allocation points, each with its own environment and incoming registry.

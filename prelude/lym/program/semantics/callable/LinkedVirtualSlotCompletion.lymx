@@ -17,8 +17,8 @@ public type LinkedVirtualHandleCompletionAt(S: Type,E: Type,A: Type h,B: A -> Ty
     Post: (arg: A, before: EntryState.{h}<S,E,table>, Ready(arg,before)) -> Exit.{h}<E,B(arg)> -> EntryState.{h}<S,E,table> -> Prop,
     base: LinkedRegistry<S,E,table>,receiver: Nat,
     handle: Fn.{0,h,h}<S,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>) =
-    (arg: A) -> (before: EntryState.{h}<S,E,table>) -> LinkedCompletionGrowth<S,E,table,base,before> ->
-    (prepared: Ready(arg,before)) ->
+    (arg: A, before: EntryState.{h}<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>,
+    prepared: Ready(arg,before)) ->
     CompletionPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
         B(arg),Computation.invoke.{h}<S,E,Pair.{1,h + 1}<Nat,A>,{ request: Pair.{1,h + 1}<Nat,A> -> B(request.second) }>(
             handle,Pair.{1,h + 1}<Nat,A>(receiver,arg)),before,Post(arg,before,prepared))

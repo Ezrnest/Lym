@@ -70,7 +70,7 @@ private inductive class InCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type
 
 private type CallerExit(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
     first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop) =
-    (ex: Exit<E,A>) -> (s: St) -> Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,s)> ->
+    (ex: Exit<E,A>, s: St, Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,s)>) ->
         AtEveryPrefix<S,K,spec,E,St,m,R,Cursor.yielded<S,E,St,R,A>(ex,caller,s),P>
 
 private theorem advanceLocal<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,

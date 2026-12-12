@@ -8,7 +8,7 @@ universe h,u
 
 // The client chooses what to observe about the actual reply at its actual post-state.
 public type ReplyProperty(E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,R: Type h) =
-    CallbackLivePolicy<E,K,image> -> R -> CallbackLiveState<E,K,image> -> Prop
+    (CallbackLivePolicy<E,K,image>, R, CallbackLiveState<E,K,image>) -> Prop
 
 public ghost fun observesResult<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,R: Type h>(
     program: Computation<Unit,E,R>,post: ReplyProperty<E,K,image,R>): Prop #transparent =

@@ -16,12 +16,12 @@ universe h,w
 // can freeze its selectors in the entry state and observe the actual cursor.
 public type PrefixSafe(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,entry: Cursor<S,E,St,A>,permit: Cursor<S,E,St,A> -> Prop) =
-    (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,entry,at> ->
+    (at: Cursor<S,E,St,A>, Reaches<S,K,spec,E,St,m,A,entry,at>) ->
         And<Progress<S,K,spec,E,St,m,A,at>,permit(at)>
 
 public type ExitPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,post: (Exit<E,A>, St) -> Prop) =
-    (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,initial,outcome,after> -> post(outcome,after)
+    (outcome: Exit<E,A>, after: St, Runs<S,K,spec,E,St,m,A,p,initial,outcome,after>) -> post(outcome,after)
 
 public type Wlp(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,p: Program<S,E,A>,initial: St,

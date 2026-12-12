@@ -45,7 +45,7 @@ internal class PureLoopElaboration(
                 if (kernel.isTypeBinding(scope.context, type) || sort(scope, type) == level(0)) {
                     throw LogicDiagnostic(statement.span, "a mutable local needs a data type")
                 }
-                val local = Local(statement.name, type, scope.bindings.size, statement.type.totalParameterGroups)
+                val local = Local(statement.name, type, scope.bindings.size, terms.totalParameterGroups(statement.type, explicit))
                 bind(frame, local, initial)
             }
             is AssignStmt -> {

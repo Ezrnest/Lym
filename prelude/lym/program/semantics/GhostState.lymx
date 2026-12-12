@@ -36,8 +36,8 @@ public theorem projectGhostPrefix<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 public type CoversGhostSteps(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,G: Type g,update: (Cursor<S,E,St,A>, G, Cursor<S,E,St,A>, G) -> Prop,
     invariant: (Cursor<S,E,St,A>, G) -> Prop) =
-    (p: Cursor<S,E,St,A>) -> (x: G) -> invariant(p,x) -> (q: Cursor<S,E,St,A>) ->
-        Step<S,K,spec,E,St,m,A,p,q> -> Exists<G,{ y: G -> And<update(p,x,q,y),invariant(q,y)> }>
+    (p: Cursor<S,E,St,A>, x: G, invariant(p,x), q: Cursor<S,E,St,A>,
+        Step<S,K,spec,E,St,m,A,p,q>) -> Exists<G,{ y: G -> And<update(p,x,q,y),invariant(q,y)> }>
 
 // Coverage quantifies over each actual successor. A ghost equation that fails
 // on an error path or on a loop backedge cannot discharge this premise.

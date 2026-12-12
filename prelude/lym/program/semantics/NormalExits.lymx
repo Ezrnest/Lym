@@ -33,7 +33,7 @@ public ghost fun normalExit<E: Type,A: Type h>(outcome: Exit<E,A>): Prop #transp
 
 public type RunPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St) =
-    (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,before,outcome,after> -> Prop
+    (outcome: Exit<E,A>, after: St, Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) -> Prop
 
 public ghost fun normalRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St>(
@@ -274,13 +274,13 @@ public type NormalConditionAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 
 private type NormalPostLift(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>) =
-    (outcome: Exit<E,A>) -> (after: St) -> (run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) ->
-        normalExit(outcome) -> post(outcome,after,run)
+    (outcome: Exit<E,A>, after: St, run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,
+        normalExit(outcome)) -> post(outcome,after,run)
 
 private type LiftNormalCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>) =
-    (before: St) -> (post: RunPost<S,K,spec,E,St,m,A,p,before>) ->
-    NormalPostLift<S,K,spec,E,St,m,A,p,before,post> -> NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before> ->
+    (before: St, post: RunPost<S,K,spec,E,St,m,A,p,before>,
+    NormalPostLift<S,K,spec,E,St,m,A,p,before,post>, NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before>) ->
     RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>
 
 private theorem liftNormalEvidence<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,

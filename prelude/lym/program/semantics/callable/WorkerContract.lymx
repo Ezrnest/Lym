@@ -10,14 +10,14 @@ universe h,w
 public type BodyContract(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,B: X -> Type h,worker: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,
     failed: X -> E -> Prop,demand: Prop) =
-    (x: X) -> (s: St) -> And<RequestWlp<S,K,spec,E,St,m,B(x),{ T: Type h,_: HeapOp<S,T>,_: St -> True },
+    (x: X, s: St) -> And<RequestWlp<S,K,spec,E,St,m,B(x),{ T: Type h,_: HeapOp<S,T>,_: St -> True },
         { out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },worker(x),s>,
         demand -> HasCompletion(S,K,spec,E,St,m,B(x),worker(x),s)>
 
 public type LinkedContract(E: Type,X: Type h,B: X -> Type h,worker: (x: X) -> Computation<Unit,E,B(x)>,
     ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop) =
-    (K: Type) -> (image: K -> PublishedCode.{h}<Unit,E>) -> (sites: Nat -> Option<K>) ->
-    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (K: Type, image: K -> PublishedCode.{h}<Unit,E>, sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
     BodyContract<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
         X,B,worker,ok,failed,demand>
 

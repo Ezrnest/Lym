@@ -11,9 +11,9 @@ universe h,w
 // is supplied independently, at the exact exit and state of the segment.
 public type ExitPrefixFrame(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,p: Computation<S,E,X>,s: St,outcome: Exit<E,X>,t: St,H: St -> Prop) =
-    (A: Type h) -> (stack: Stack<S,E,A,X>) ->
+    (A: Type h, stack: Stack<S,E,A,X>,
     AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.yielded<S,E,St,A,X>(outcome,stack,t),
-        { c: Cursor<S,E,St,A> -> H(cursorState(c)) }> ->
+        { c: Cursor<S,E,St,A> -> H(cursorState(c)) }>) ->
     AtEveryPrefix<S,K,spec,E,St,m,A,Cursor.active<S,E,St,A,X>(p,stack,s),
         { c: Cursor<S,E,St,A> -> H(cursorState(c)) }>
 

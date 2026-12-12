@@ -86,4 +86,4 @@ public type Reaches(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m
 
 public type AtEveryPrefix(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
     first: Cursor<S,E,St,A>,P: Cursor<S,E,St,A> -> Prop) =
-    (at: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,at> -> P(at)
+    (at: Cursor<S,E,St,A>, Reaches<S,K,spec,E,St,m,A,first,at>) -> P(at)

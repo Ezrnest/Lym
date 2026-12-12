@@ -35,7 +35,7 @@ public theorem reservedMemberBody<S: Type,K: Type,spec: K -> CodeSpec.{h},P: Typ
     grew: RegistryGrowth<S,K,spec,extendRegistry(before,row),after>,id: Nat,same: listSize(before.entries) == id,
     bodies: Bodies<K,spec,P>,x: entrySignature(row).Arg):
     (valid: ValidFn<S,K,spec,after,entrySignature(row).Arg,entrySignature(row).Ret,Fn<S,entrySignature(row).Arg,entrySignature(row).Ret>(id)>) ->
-        resolveBody(after,Fn<S,entrySignature(row).Arg,entrySignature(row).Ret>(id),bodies,valid,x) == bodies(row.code,row.env,x) by proof {
+        resolveBody(after,Fn<S,entrySignature(row).Arg,entrySignature(row).Ret>(id),bodies,valid,x) == bodies(row.code,row.env)(x) by proof {
     @rewriteBack(same) @intro(valid)
     @exact(issuedBodyAfterGrowth<S,K,spec,P>(before,row,after,grew,bodies,x))
 }

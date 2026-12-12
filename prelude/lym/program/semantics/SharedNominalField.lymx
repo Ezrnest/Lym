@@ -128,7 +128,7 @@ private theorem selectSharedField<S: Type,P: Type u,receiver: Nat,key: ObjectFie
 
 private type SiblingFrame(S: Type,receiver: Nat,key: ObjectFieldKey,
     low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,lowAfter: Heap.{u}<S>,highAfter: Heap.{max(u,v)}<S>) =
-    (Q: Type u) -> (other: ObjectFieldKey) -> Not<other == key> -> SharedNominalField.{u,v}<S,Q,receiver,other,low,high> ->
+    (Q: Type u, other: ObjectFieldKey, Not<other == key>, SharedNominalField.{u,v}<S,Q,receiver,other,low,high>) ->
         SharedNominalField.{u,v}<S,Q,receiver,other,lowAfter,highAfter>
 
 private theorem frameSharedFields<S: Type,receiver: Nat,key: ObjectFieldKey,low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,

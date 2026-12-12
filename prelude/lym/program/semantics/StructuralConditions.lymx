@@ -40,7 +40,7 @@ public ghost fun structuralCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 
 private type ConditionSound(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     policy: RequestPolicy.{h,w}<S,St>,A: Type h,p: Program<S,E,A>) =
-    (q: Exit<E,A> -> St -> Prop) -> (at: St) -> structuralCondition<S,K,spec,E,St,m,A>(policy,p,q,at) ->
+    (q: Exit<E,A> -> St -> Prop, at: St, structuralCondition<S,K,spec,E,St,m,A>(policy,p,q,at)) ->
         RequestWlp<S,K,spec,E,St,m,A,policy,q,p,at>
 
 private theorem requestConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,

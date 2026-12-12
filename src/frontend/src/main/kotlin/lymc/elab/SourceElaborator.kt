@@ -218,6 +218,8 @@ class SourceElaborator(
     }
     private val names = lexicalNames.mapValues { it.value.first() }
     private val parameterGroups = applicationGroups(lexicalNames, generics)
+    private val aliasParameterGroups = lexicalNames.values.asSequence().flatten().flatten()
+        .filter { it.aliasParameterGroups.isNotEmpty() }.associate { it.name to it.aliasParameterGroups }
     private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
         candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
     }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
@@ -354,7 +356,8 @@ class SourceElaborator(
             knowsNominalClass = knowsNominalClass, effectNominalMember = effectNominalMember,
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
-            nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, tacticLimits = tacticLimits,
+            nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups,
+            aliasParameterGroups = aliasParameterGroups, tacticLimits = tacticLimits,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -464,7 +467,8 @@ class SourceElaborator(
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
-                nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, tacticLimits = tacticLimits)
+                nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups,
+                aliasParameterGroups = aliasParameterGroups, tacticLimits = tacticLimits)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC

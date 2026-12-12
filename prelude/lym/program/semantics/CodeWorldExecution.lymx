@@ -29,7 +29,7 @@ universe h
 // expanded registry. Newly registered rows may follow the retained identities.
 public type RetainedCodeRows(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
     before: LinkedRegistry<S,E,table>,after: LinkedRegistry<S,E,listAppend(table,added)>) =
-    (id: Nat) -> (at: listInBounds(before.entries,id)) ->
+    (id: Nat, at: listInBounds(before.entries,id)) ->
     listAtValue(after.entries,id,appendedClosureRow(table,added,listGet(before.entries,id,at)))
 
 private theorem retainedCodeCalls<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,

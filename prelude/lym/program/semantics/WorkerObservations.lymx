@@ -12,9 +12,9 @@ universe h
 // which the worker actually ran. The continuation receives that run as well.
 public type WorkerReturn(S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,before: EntryState<S,E,entry.table>,
     Q: (Exit<E,A>, Heap.{h}<S>) -> Prop,P: (Exit<E,A>, EntryState<S,E,entry.table>) -> Prop) =
-    (ex: Exit<E,A>) -> (after: EntryState<S,E,entry.table>) -> RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,after.table> ->
-        PositionTransport<S,before.heap,after.heap> -> Q(ex,after.heap) ->
-        EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after> -> P(ex,after)
+    (ex: Exit<E,A>, after: EntryState<S,E,entry.table>, RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),before.table,after.table>,
+        PositionTransport<S,before.heap,after.heap>, Q(ex,after.heap),
+        EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after>) -> P(ex,after)
 
 private theorem resumeWorker<S: Type,E: Type,A: Type h,entry: LinkedComputation<S,E,A>,before: EntryState<S,E,entry.table>,
     r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,Q: Exit<E,A> -> Heap.{h}<S> -> Prop,P: (Exit<E,A>, EntryState<S,E,entry.table>) -> Prop>(

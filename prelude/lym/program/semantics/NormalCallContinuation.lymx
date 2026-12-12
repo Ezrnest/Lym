@@ -23,8 +23,8 @@ public theorem normalCallContinuation<E: Type,K: Type,spec: K -> CodeSpec.{h},St
 // actual operand, so the result type and promise may both depend on it.
 public type CallbackEntry(E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
     A: Type h,B: A -> Type h,call: (x: A) -> Computation<Unit,E,B(x)>,P: (x: A) -> B(x) -> Prop,s: St) =
-    (later: St) -> RegistryGrowth<Unit,K,spec,m.registry(s),m.registry(later)> ->
-    (x: A) -> SelectedNormalEntry<E,K,spec,St,m,B(x),call(x),later,P(x)>
+    (later: St, RegistryGrowth<Unit,K,spec,m.registry(s),m.registry(later)>,
+    x: A) -> SelectedNormalEntry<E,K,spec,St,m,B(x),call(x),later,P(x)>
 
 public theorem callbackEntryAfterRun<E: Type,K: Type,spec: K -> CodeSpec.{h},St: Type (h + 1),m: Machine<Unit,K,spec,E,St>,
     A: Type h,B: A -> Type h,call: (x: A) -> Computation<Unit,E,B(x)>,P: (x: A) -> B(x) -> Prop,

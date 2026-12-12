@@ -104,7 +104,7 @@ private theorem completeLoopIteration<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 public type MeasuredIterationPost(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,
     measure: X -> Nat,invariant: (X, St) -> Prop,post: Exit<E,A> -> St -> Prop) =
-    (x: X) -> (s: St) -> invariant(x,s) ->
+    (x: X, s: St, invariant(x,s)) ->
         CompletionPost(S,K,spec,E,St,m,LoopStep.{h + 1,h + 1}<X,A>,step(x),s,measuredIterationPost(measure,invariant,post,x))
 
 public type MeasuredIteration(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
@@ -143,8 +143,8 @@ public theorem measuredEntryIteration<S: Type,E: Type,table: List<PublishedCode.
 public type LoopEntryRule(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,A: Type h,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,A>>,repeat: X -> Computation.{h}<S,E,A>,
     invariant: (X, St) -> Prop) =
-    (x: X) -> (s: St) -> invariant(x,s) -> (outcome: Exit<E,A>) -> (after: St) ->
-        Runs<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step(x),repeat),s,outcome,after> ->
+    (x: X, s: St, invariant(x,s), outcome: Exit<E,A>, after: St,
+        Runs<S,K,spec,E,St,m,A,resumeLoopIteration.{h}<S,E,X,A>(step(x),repeat),s,outcome,after>) ->
         Runs<S,K,spec,E,St,m,A,repeat(x),s,outcome,after>
 
 // Re-entry may pack the loop state with the original captured inputs. The

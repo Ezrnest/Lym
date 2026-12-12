@@ -60,7 +60,7 @@ public theorem extendFrozenSlots<S: Type>(parent: PlaceAddress<S>,lo: Nat,hi: Na
 
 // Exclusion is quantified over every address permitted by the declared interval.
 public type OutsideSlotInterval(lo: Nat,hi: Nat,watched: Nat) =
-    (i: Nat) -> natLe(lo,i) -> natLe(Nat.Succ(i),hi) -> Not<i == watched>
+    (i: Nat, natLe(lo,i), natLe(Nat.Succ(i),hi)) -> Not<i == watched>
 
 public theorem watchedBeforeSlots(lo: Nat,hi: Nat,j: Nat,before: natLe(Nat.Succ(j),lo)): OutsideSlotInterval(lo,hi,j) by proof {
     @intro(i) @intro(low) @intro(high) @intro(same)

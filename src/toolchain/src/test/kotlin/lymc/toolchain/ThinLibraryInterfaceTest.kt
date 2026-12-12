@@ -100,6 +100,42 @@ class ThinLibraryInterfaceTest {
         }
     }
 
+    @Test fun importedFunctionTypeAliasesRetainTheirGroupingAcrossRenames() {
+        val provider = root.resolve("api/Functions.lymx")
+        provider.parent.createDirectories()
+        provider.writeText("""
+            package api
+            public type Curried = Nat -> Nat -> Nat
+            public type Together<A> = (A, A) -> A
+        """.trimIndent())
+        val archive = root.resolve("functions.lymlib")
+        val input = CompilationSession().use { publisher ->
+            LogicLibraryInput(archive, publisher.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+        val client = root.resolve("use/Main.lymx")
+        client.parent.createDirectories()
+        val source = """
+            package use
+            import api.Curried
+            import api.Together as Both
+            public fun first(f: Curried): Nat = f(1)(2)
+            public fun second(g: Both<Nat>): Nat = g(1, 2)
+            public fun saved(g: Both<Nat>): Nat { val h: Curried = g; return h(1)(2) }
+        """.trimIndent()
+        CompilationSession(listOf(input)).use { compiler ->
+            client.writeText(source)
+            compiler.check(listOf(client), listOf(root))
+            for ((before, after) in listOf(
+                "f(1)(2)" to "f(1, 2)", "g(1, 2)" to "g(1)(2)", "h(1)(2)" to "h(1, 2)",
+            )) {
+                client.writeText(source.replace(before, after))
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "parameter group")
+            }
+        }
+    }
+
     @Test fun publishingUsesThePreviouslyCheckedImplementation() {
         val source = root.resolve("api/Inc.lym")
         Files.createDirectories(source.parent)

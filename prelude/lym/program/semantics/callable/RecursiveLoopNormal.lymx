@@ -24,7 +24,7 @@ public ghost fun normalLoopExitPost<E: Type,St: Type w,R: Type h>(
 private type ObservedRound(S: Type,E: Type,X: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     step: X -> Computation.{h}<S,E,RoundResult(X,R)>,ready: (X, EntryState.{h}<S,E,table>) -> Prop,
     accepted: R -> EntryState.{h}<S,E,table> -> Prop) =
-    (x: X) -> (before: EntryState.{h}<S,E,table>) -> ready(x,before) ->
+    (x: X, before: EntryState.{h}<S,E,table>, ready(x,before)) ->
     ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
         RoundResult(X,R),step(x),before,
         loopIterationPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,X,R>(
@@ -32,14 +32,14 @@ private type ObservedRound(S: Type,E: Type,X: Type h,R: Type h,table: List<Publi
 
 private type ReadyRoundNormal(S: Type,E: Type,X: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     step: X -> Computation.{h}<S,E,RoundResult(X,R)>,ready: EntryState.{h}<S,E,table> -> Prop) =
-    (x: X) -> (before: EntryState.{h}<S,E,table>) -> ready(before) ->
+    (x: X, before: EntryState.{h}<S,E,table>, ready(before)) ->
     NormalRunAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
         RoundResult(X,R),step(x),before>
 
 private type RetainedRoundReadiness(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,ready: EntryState.{h}<S,E,table> -> Prop) =
-    (T: Type h) -> (first: Computation.{h}<S,E,T>) ->
-    (before: EntryState.{h}<S,E,table>) -> ready(before) -> (value: T) -> (after: EntryState.{h}<S,E,table>) ->
-    EntryRuns.{h}<S,E,T,linkEntry.{h}<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok.{h}<E,T>(value),after> -> ready(after)
+    (T: Type h, first: Computation.{h}<S,E,T>,
+    before: EntryState.{h}<S,E,table>, ready(before), value: T, after: EntryState.{h}<S,E,table>,
+    EntryRuns.{h}<S,E,T,linkEntry.{h}<S,E,T>(table,first),entryRegistration.{h}<S,E,table>,before,Exit.ok.{h}<E,T>(value),after>) -> ready(after)
 
 private theorem keepKnownSuccessor<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     from: LinkedCursor(S,E,R,table),expected: LinkedCursor(S,E,R,table)>(
@@ -78,8 +78,8 @@ public type LinkedLoopRoundEntry(S: Type,E: Type,X: Type h,R: Type h,
     table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     call: X -> Computation.{h}<S,E,R>,step: X -> Computation.{h}<S,E,LoopStep.{h + 1,h + 1}<X,R>>,
     again: X -> X -> Computation.{h}<S,E,R>) =
-    (input: X) -> (before: EntryState.{h}<S,E,table>) ->
-    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table> ->
+    (input: X, before: EntryState.{h}<S,E,table>,
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>) ->
     Step.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,
         start(call(input),before),start(resumeLoopIteration.{h}<S,E,X,R>(step(input),again(input)),before)>
 
@@ -233,7 +233,7 @@ private theorem advanceOpenRound<S: Type,E: Type,X: Type h,R: Type h,
             }
             @have(observed,loopIterationPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,X,R>(
                 ready,normalLoopExitPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,R>(accepted),out,after)) {
-                @exact(each(input,initial,held,out,after,run))
+                @exact(each(input,initial,held)(out,after,run))
             }
             when (out) {
                 case Exit.failed(error) => {
@@ -372,7 +372,7 @@ private theorem observeNormalRound<S: Type,E: Type,X: Type h,R: Type h,
     when (outcome) {
         case Exit.failed(error) => {
             @intro(after) @intro(run)
-            @exact(each(x,before,held,Exit.failed.{h}<E,RoundResult(X,R)>(error),after,run))
+            @exact(each(x,before,held)(Exit.failed.{h}<E,RoundResult(X,R)>(error),after,run))
         }
         case Exit.ok(reply) => {
             when (reply) {

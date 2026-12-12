@@ -33,9 +33,9 @@ universe h,w
 // Keep the initial heap, selected exit and final heap indexed by a single execution.
 public type WorkerAtExit(S: Type,E: Type,A: Type h,program: Computation.{h}<S,E,A>,X: Type h,select: X -> Exit<E,A>,
     pre: Heap.{h}<S> -> Prop,post: (X, Heap.{h}<S>) -> Prop) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
-    (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (x: X) -> (after: LiveState<S,K,spec>) ->
-    pre(before.heap) -> Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,program,before,select(x),after> ->
+    (K: Type, spec: K -> CodeSpec.{h}, sites: Nat -> Option<K>, bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop, before: LiveState<S,K,spec>, x: X, after: LiveState<S,K,spec>,
+    pre(before.heap), Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,program,before,select(x),after>) ->
     post(x,after.heap)
 
 public type WorkerHeapPost(S: Type,E: Type,A: Type h,program: Computation<S,E,A>,P: Heap.{h}<S> -> Prop,Q: Heap.{h}<S> -> Prop) =
@@ -69,14 +69,14 @@ public theorem bindHeapPost<S: Type,E: Type,X: Type h,A: Type h,first: Computati
 }
 
 public type AtomicHeapPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,P: Heap.{h}<S> -> Prop,M: Heap.{h}<S> -> Prop) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
-    (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (v: T) -> (after: LiveState<S,K,spec>) ->
-    P(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,v,after> -> M(after.heap)
+    (K: Type, spec: K -> CodeSpec.{h}, sites: Nat -> Option<K>, bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop, before: LiveState<S,K,spec>, v: T, after: LiveState<S,K,spec>,
+    P(before.heap), LiveStep<S,K,spec,sites,allowed,T,op,before,v,after>) -> M(after.heap)
 
 public type AtomicReplyPost(S: Type,E: Type,T: Type h,op: HeapOp<S,T>,pre: Heap.{h}<S> -> Prop,post: (T, Heap.{h}<S>) -> Prop) =
-    (K: Type) -> (spec: K -> CodeSpec.{h}) -> (sites: Nat -> Option<K>) -> (bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>) ->
-    (allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop) -> (before: LiveState<S,K,spec>) -> (reply: T) -> (after: LiveState<S,K,spec>) ->
-    pre(before.heap) -> LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after> -> post(reply,after.heap)
+    (K: Type, spec: K -> CodeSpec.{h}, sites: Nat -> Option<K>, bodies: Bodies<K,spec,{ Y: Type h -> Computation<S,E,Y> }>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop, before: LiveState<S,K,spec>, reply: T, after: LiveState<S,K,spec>,
+    pre(before.heap), LiveStep<S,K,spec,sites,allowed,T,op,before,reply,after>) -> post(reply,after.heap)
 
 public ghost fun readOnlyRequest<S: Type,T: Type h>(op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.read(_,_) => True

@@ -86,7 +86,7 @@ public theorem linkedWorkerAdaptNormalExit<S: Type,E: Type,A: Type h,table: List
         }
         case Exit.failed(error) => {
             @intro(end) @intro(run)
-            @exact(falseElim<requested(Exit.failed<E,A>(error),end.heap)>(normal(at,grew,Exit.failed<E,A>(error),end,run)))
+            @exact(falseElim<requested(Exit.failed<E,A>(error),end.heap)>(normal(at,grew)(Exit.failed<E,A>(error),end,run)))
         }
     }
 }
