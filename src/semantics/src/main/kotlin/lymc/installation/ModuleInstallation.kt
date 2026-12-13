@@ -1106,8 +1106,13 @@ class InstallationFileScope internal constructor(
     visibleNames: Set<LName>,
     private val packageDeclarations: Set<LName>?,
     private val decisionReexports: Map<LName, Set<LName>>,
+    sharedNames: Set<LName>,
 ) {
-    private val visible = visibleNames.toMutableSet()
+    // Successful declarations extend only this file, in addition to its imports and package scope.
+    private val visible = java.util.LinkedHashSet.newLinkedHashSet<LName>(visibleNames.size + sharedNames.size).apply {
+        addAll(visibleNames)
+        addAll(sharedNames)
+    }
     private val opaque = mutableSetOf<LName>()
 
     fun <T> declaration(build: InstallationTransaction.() -> T): T = declaration(null, build = build)
@@ -5095,10 +5100,11 @@ class InstallationTransaction internal constructor(
         visibleNames: Set<LName> = emptySet(),
         packageDeclarations: Set<LName>? = null,
         decisionReexports: Map<LName, Set<LName>> = emptyMap(),
+        sharedNames: Set<LName> = emptySet(),
     ): InstallationFileScope {
         ensureOpen()
         check(outer == null) { "a source file belongs to its module transaction" }
-        return InstallationFileScope(this, visibleNames, packageDeclarations, decisionReexports)
+        return InstallationFileScope(this, visibleNames, packageDeclarations, decisionReexports, sharedNames)
     }
 
     fun <T> file(visibleNames: Set<LName> = emptySet(), build: InstallationTransaction.() -> T): T =
@@ -5169,12 +5175,11 @@ class InstallationTransaction internal constructor(
     internal fun seal() = submit {
         for (name in exports) {
             val source = effectPrograms[name]?.sourceInterface
-            if (source == null) {
-                val declaration = checkNotNull(kernel.environment.lookup(recordAccessors[name]?.accessor ?: name))
+            val accessor = recordAccessors[name]?.accessor
+            if (source != null) checkPublicEffectInterface(name, source)
+            if (source == null || accessor != null) {
+                val declaration = checkNotNull(kernel.environment.lookup(accessor ?: name))
                 checkPublicReferences(name, declaration.type)
-            } else checkPublicEffectInterface(name, source)
-            recordAccessors[name]?.let { accessor ->
-                checkPublicReferences(name, checkNotNull(kernel.environment.lookup(accessor.accessor)).type)
             }
             programs[name]?.postcondition?.let { proof ->
                 val certificate = checkNotNull(kernel.environment.lookup(proof))

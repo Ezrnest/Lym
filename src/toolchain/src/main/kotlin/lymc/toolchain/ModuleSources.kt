@@ -139,7 +139,7 @@ internal class ModuleSources(
     }
 
     private fun resource(path: String): String =
-        javaClass.classLoader.getResourceAsStream(path)?.bufferedReader()?.use { it.readText() }
+        javaClass.classLoader.getResourceAsStream(path)?.use { it.readAllBytes().decodeToString() }
             ?: throw LogicInputError("missing bootstrap resource '$path'")
 
     private fun sourcePaths(manifest: String, description: String): List<String> =

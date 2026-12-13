@@ -68,12 +68,7 @@ internal class PackageScopes(name: String, val files: List<ReplayFileScope>) {
     private val sharedSymbols = symbols.filter { it.visibility != Visibility.PRIVATE }
     val shared by lazy(LazyThreadSafetyMode.NONE) { bindLogicNames(name.ifEmpty { null }, sharedSymbols) }
     val publicNames = symbols.filter { it.visibility == Visibility.PUBLIC }.mapTo(mutableSetOf()) { it.name }
-    // Spelling aliases and qualified bindings can refer to the same declaration. Resolve those
-    // identities once per package, retaining import order before the common scope in each file.
-    val permissions = run {
-        val common = sharedSymbols.mapTo(implicitCoreReferences.toMutableSet()) { it.name }
-        files.map { file -> if (file.importedNames.isEmpty()) common else file.importedNames + common }
-    }
+    val sharedNames = sharedSymbols.mapTo(implicitCoreReferences.toMutableSet()) { it.name }
     val explicitAxioms = files.flatMapTo(mutableSetOf()) { it.explicitAxioms }
 }
 

@@ -37,8 +37,9 @@
 | `source-inputs` | 读取清单、组织输入、解析直接请求的文件。 |
 | `prelude-read-parse` | 源码路径按包读取、计算文本摘要并解析清单源码。 |
 | `prelude-scope` | 源码路径确定声明身份、导入、重导出和文件权限。 |
-| `prelude-decode`、`prelude-cache-load` | 分别核对并解码随包发布物、尝试读取本机工件。是否成功恢复见 `moduleChecks`。 |
-| `prelude-install` | 安装声明、程序并核对发布签名。源码检查、本机工件恢复和独立复核还会核验证明。 |
+| `prelude-decode` | 核对清单源码及完整载荷摘要，解码随包的文件作用域和声明。只有独立复核会解码定理及纯程序后件的证明图。 |
+| `prelude-cache-load` | 尝试读取本机工件。是否成功恢复见 `moduleChecks`。 |
+| `prelude-install` | 合并每个文件的导入名与包内可见名，安装声明、程序并核对发布签名。源码检查、本机工件恢复和独立复核还会核验证明。 |
 | `prelude-reuse` | 直接复用已安装的随包模块，在当前请求登记符号。 |
 
 这些阶段包含在 `source-check` 内。若 JVM 支持并已开启线程分配统计，`threadBytes` 为本次阶段执行线程累计分配的字节数，包含嵌套阶段。进程峰值和 GC 需另行测量。

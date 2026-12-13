@@ -760,7 +760,9 @@ internal class ModuleChecker(
     ): CheckedModule {
         val check: InstallationTransaction.() -> Unit = {
             build(scopes.flatMap { scope ->
-                scope.permissions.map { visible -> sourceFile(visible, scope.declaredNames, decisionReexports) }
+                scope.files.map { file ->
+                    sourceFile(file.importedNames, scope.declaredNames, decisionReexports, sharedNames = scope.sharedNames)
+                }
             })
             for (scope in scopes) for (file in scope.files) for (symbols in file.declarations) {
                 if (symbols.size < 2) continue
@@ -821,7 +823,7 @@ internal class ModuleChecker(
                 tacticLimits = tacticLimits,
             )
         }
-        val fileScopes = plan.scopes.values.flatMap { it.files.zip(it.permissions) }
+        val fileScopes = plan.scopes.values.flatMap { it.files }
         val bundledDependencies = if (bundled) plan.scopes.values.flatMapTo(hashSetOf()) { it.declaredNames } else emptySet()
         val pendingDecisions = linkedMapOf<LName, PendingSourceDecision>()
         for ((file, program) in plan.files.withIndex()) {
@@ -830,16 +832,18 @@ internal class ModuleChecker(
             for ((index, declaration) in program.declarations.withIndex()) {
                 val function = declaration as? FunDecl ?: continue
                 val proposition = elab.decisionProposition(function) ?: continue
-                val symbol = fileScopes[file].first.declarations[index].first()
+                val symbol = fileScopes[file].declarations[index].first()
                 val authorities = packageScope.declaredNames + plan.decisionReexports[symbol.name].orEmpty()
                 pendingDecisions[symbol.name] = PendingSourceDecision(symbol, proposition, authorities, elab, function)
             }
         }
         val jobs = plan.files.flatMapIndexed { file, program ->
             val elab = elaborators[file]
-            val (fileScope, permissions) = fileScopes[file]
+            val fileScope = fileScopes[file]
             val visible by lazy(LazyThreadSafetyMode.NONE) {
-                fileScope.declarations.asSequence().flatten().mapTo(permissions.toMutableSet()) { it.name }
+                val names = fileScope.importedNames.toMutableSet()
+                names.addAll(plan.scopes.getValue(program.packageName.orEmpty()).sharedNames)
+                fileScope.declarations.asSequence().flatten().mapTo(names) { it.name }
             }
             fun InstallationTransaction.decisions(
                 current: LName?, read: ProofGroupReads?, proposition: LName, nominals: Map<Int, LName>, span: SourceSpan,
