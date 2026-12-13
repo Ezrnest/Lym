@@ -1488,14 +1488,6 @@ class InstallationTransaction internal constructor(
                     checkHeapPostcondition(kernel, postScope, prefix.size, parameterTypes.size, postcondition, observationLayouts)
                 }
             }
-            fun invalidClosureGuarantee(): Nothing =
-                throw CoreKernelException("invalid returned callback guarantee in public effect signature '$name'")
-            if (signature.returnedClosureDepth < 0 || signature.returnsNormalClosure && !source.noThrow) invalidClosureGuarantee()
-            var reply = source.returnType
-            repeat(signature.returnedClosureDepth) {
-                val shape = EffectCallbackType.shape(reply)?.takeIf { it.hasSupportedBound } ?: invalidClosureGuarantee()
-                reply = shape.resultFamily.body
-            }
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,

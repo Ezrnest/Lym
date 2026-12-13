@@ -172,6 +172,9 @@ object EffectCallbackType {
         fun handleType(): LymTerm =
             apply(handle, listOf(argumentUniverse, resultUniverse), listOf(argumentType, resultFamily, errorType))
 
+        internal fun withResult(body: LymTerm): Shape =
+            Shape(layout, LymTerm.Lam(resultFamily.nameHint, resultFamily.domain, body), resultUniverse, errorType)
+
         fun weaken(count: Int, under: Int = 0): Shape = if (count == 0) this else
             transform({ term, depth -> term.weaken(count, under + depth) })
 

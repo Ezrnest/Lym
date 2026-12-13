@@ -128,12 +128,13 @@ class CheckedEffectInterface private constructor(
             val parameters = List(convention.explicitParameterCount - convention.genericParameterCount) { takeBinder() }
             val callbacks = linkedMapOf<Int, EffectCallbackType.Shape>()
             val parameterSorts = parameters.mapIndexed { position, binder ->
-                checkedCallbackParameter(kernel, prefix, binder.domain)?.let { callbacks[position] = it }
+                checkedCallbackShape(kernel, prefix, binder.domain)?.let { callbacks[position] = it }
                 val sort = kernel.whnf(prefix, kernel.infer(prefix, binder.domain)) as? LymTerm.Sort
                     ?: throw CoreKernelException("invalid parameter type in public effect signature '${signature.name}'")
                 prefix = prefix.extend(binder.nameHint, binder.domain)
                 sort.level
             }
+            val parameterScope = prefix
             val paths = contract.entryObservations
             if (paths.distinct().size != paths.size) {
                 throw CoreKernelException("public effect signature '${signature.name}' repeats an entry observation")
@@ -176,6 +177,11 @@ class CheckedEffectInterface private constructor(
             }
             val authoredResult = resultWithRequirements.withoutInnerBinders(observations.size + requirements.size)
                 ?: throw CoreKernelException("public effect result '${signature.name}' depends on an entry observation or precondition proof")
+            val depth = signature.returnedClosureDepth
+            if (depth < 0 || depth > 0 && (!contract.guarantees.noThrow ||
+                    checkedCallbackShape(kernel, parameterScope, authoredResult, depth) == null)) {
+                throw CoreKernelException("invalid returned callback guarantee in public effect signature '${signature.name}'")
+            }
             return CheckedEffectInterface(arguments, authoredResult, contract, universes, errorBound, kernel)
         }
     }
@@ -186,15 +192,32 @@ internal fun checkedCallbackArguments(kernel: LymKernel, arguments: EffectArgume
     var scope = arguments.typeParameters.fold(CoreContext.empty) { prefix, binder -> prefix.extend(binder.nameHint, binder.type) }
     val callbacks = buildMap {
         for ((position, type) in arguments.parameterTypes.withIndex()) {
-            checkedCallbackParameter(kernel, scope, type)?.let { put(position, it) }
+            checkedCallbackShape(kernel, scope, type)?.let { put(position, it) }
             scope = scope.extend(null, type)
         }
     }
     return arguments.withCallbackParameters(callbacks)
 }
 
-private fun checkedCallbackParameter(kernel: LymKernel, scope: CoreContext, type: LymTerm): EffectCallbackType.Shape? =
-    EffectCallbackType.shape(kernel.whnf(scope, type))?.takeIf { it.hasSupportedBound }
+/** Expose only the handles required by the evidence, each under its own argument packet. */
+internal fun checkedCallbackShape(
+    kernel: LymKernel, scope: CoreContext, type: LymTerm, depth: Int = 1,
+): EffectCallbackType.Shape? {
+    fun read(context: CoreContext, result: LymTerm) =
+        EffectCallbackType.shape(kernel.whnf(context, result))?.takeIf { it.hasSupportedBound }
+    var shape = read(scope, type) ?: return null
+    if (depth <= 1) return shape
+    var context = scope
+    val parents = ArrayList<EffectCallbackType.Shape>()
+    repeat(depth - 1) {
+        parents.add(shape)
+        val family = shape.resultFamily
+        context = context.extend(family.nameHint, family.domain)
+        shape = read(context, family.body) ?: return null
+    }
+    for (parent in parents.asReversed()) shape = parent.withResult(shape.handleType())
+    return shape
+}
 
 /** Project only the authored binders, retaining the names from the independently checked worker. */
 private fun authoredEffectType(sir: SirEffectFunction, worker: CheckedEffectBody, arguments: EffectArgumentTelescope): LymTerm {

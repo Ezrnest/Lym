@@ -80,9 +80,11 @@ internal class ReturnedClosureContract(
     }
 }
 
-internal fun LinkedCallReference.returnedClosureSignature(packet: LymTerm, accessor: (LName) -> LName): LinkedCallbackReceiptSignature {
+internal fun LinkedCallReference.returnedClosureSignature(
+    kernel: LymKernel, scope: CoreContext, packet: LymTerm, accessor: (LName) -> LName, depth: Int,
+): LinkedCallbackReceiptSignature {
     val type = authoredResult(arguments.decode(packet, accessor).workerOperands)
-    val shape = EffectCallbackType.shape(type)
+    val shape = checkedCallbackShape(kernel, scope, type, depth)
         ?: throw CoreKernelException("registered call to '${instance.target}' has no checked callback result family")
     return linkedCallbackNormalSignature(system, error, table, shape, universe)
 }
@@ -97,14 +99,13 @@ internal fun LinkedCallReference.returnedFieldGuarantee(
 }
 
 internal fun linkedInvocationReturnedClosureType(
-    kernel: LymKernel?, scope: CoreContext, call: LinkedCallReference, accessor: (LName) -> LName, depth: Int,
+    kernel: LymKernel, scope: CoreContext, call: LinkedCallReference, accessor: (LName) -> LName, depth: Int,
 ): LymTerm {
     val under = call.weaken(1)
     val packet = bound(0)
-    val signature = under.returnedClosureSignature(packet, accessor)
-    val measured = if (under.returnedMeasuredField == null) null else {
-        under.returnedFieldGuarantee(checkNotNull(kernel), scope.extend("argument", call.argumentType), packet, accessor)
-    }
+    val context = scope.extend("argument", call.argumentType)
+    val signature = under.returnedClosureSignature(kernel, context, packet, accessor, depth)
+    val measured = under.returnedFieldGuarantee(kernel, context, packet, accessor)
     val contract = ReturnedClosureContract(signature, depth, measured?.property())
     return LymTerm.Pi("argument", call.argumentType, applyConstant(contract.guarantee, signature.levels,
         contract.indices + listOf(under.base, under.invoke(packet))))
@@ -129,8 +130,6 @@ internal fun returnedClosureGoal(
 ): ReturnedClosureGoal? {
     val body = worker.body
     val creation = worker.directlyReturnedCallback() ?: return null
-    val shape = EffectCallbackType.shape(kernel.whnf(body.context, body.resultType))
-        ?.takeIf { it.hasSupportedBound } ?: return null
     val target = creation.origin.instance
     val callee = worker.callees[target.target] ?: return null
     if (!callee.hasNormalExitProof || worker.callbackParameters(target.target).isNotEmpty() ||
@@ -142,10 +141,12 @@ internal fun returnedClosureGoal(
     }
 
     val depth = 1 + if (captured == null) callee.returnedClosureDepth else 0
+    val shape = checkedCallbackShape(kernel, body.context, body.resultType, depth)
+        ?: throw CoreKernelException("nested callback evidence exceeds its checked return type")
     val requirements = LinkedWorkerRequirements(calls = listOf(target), factories = emptyList(), callbacks = listOf(target),
         returnedCalls = if (depth > 1) setOf(target) else emptySet(),
         measuredCalls = if (captured == null) emptySet() else setOf(target))
-    val calls = LinkedWorkerCalls.prepare(body.context, worker, requirements, accessor) { scope, call, _ ->
+    val calls = LinkedWorkerCalls.prepare(body.context, worker, requirements, accessor, kernel = kernel) { scope, call, _ ->
         if (captured == null) linkedInvocationNormalType(call, accessor) else {
             LinkedMeasuredFieldInvocation(kernel, scope, call, checkNotNull(measured).field, accessor).type()
         }

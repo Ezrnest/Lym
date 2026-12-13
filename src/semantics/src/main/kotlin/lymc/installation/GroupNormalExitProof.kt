@@ -99,7 +99,7 @@ internal fun groupNormalExitGoals(
             NormalCallCapability(argument, family, handle, null)
         }
         val registry = calls.workerPremises?.let { premises ->
-            LinkedWorkerCalls.prepare(initial, linkedWorkers, premises, accessor) { _, call, _ ->
+            LinkedWorkerCalls.prepare(initial, linkedWorkers, premises, accessor, kernel = kernel) { _, call, _ ->
                 linkedInvocationNormalType(call, accessor)
             }
         }
