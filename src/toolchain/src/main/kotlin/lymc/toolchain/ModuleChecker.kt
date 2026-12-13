@@ -16,6 +16,7 @@ import lymc.installation.InstallationTransaction
 import lymc.installation.ModuleInstallation
 import lymc.installation.NominalMemberDeclaration
 import lymc.installation.NominalMemberScope
+import lymc.installation.PreludeOrigin
 import lymc.installation.ProgramPostconditionException
 import lymc.installation.RecursiveEffectWorker
 import lymc.installation.ScopedProofSearch
@@ -154,7 +155,7 @@ internal data class CheckedModuleSnapshot(
     val packages: Map<String, LogicPackage>,
     val artifactIdentity: ArtifactIdentity?,
     val library: LibraryOrigin? = null,
-    val bundledPrelude: Boolean = false,
+    val bundledPrelude: PreludeOrigin? = null,
     val proofGroups: List<ProofGroupReplay> = emptyList(),
     val sourceInterfaceIdentity: Lazy<ArtifactIdentity?>? = null,
 ) {
@@ -177,7 +178,7 @@ internal class ModuleChecker(
     private val libraries: Map<String, PublishedLogicLibrary> = emptyMap(),
     private val publication: LogicLibraryCapture? = null,
     private val sourceLookup: SourceDeclarationLookup? = null,
-    private val useBundledPrelude: Boolean = false,
+    private val bundledPrelude: PreludeOrigin? = null,
     private val capturePrelude: ((List<LogicSourceRevision>, List<ModuleReplayStep>) -> Unit)? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onPreludeInstalled: ((CheckedModuleSnapshot) -> Unit)? = null,
@@ -385,10 +386,14 @@ internal class ModuleChecker(
     }
 
     private fun checkSourceModule(source: LogicSourceModule): CheckedModuleSnapshot {
-        val cached = previous[source.name]?.takeIf { artifacts == null || it.artifactIdentity != null }
+        // An imported signature cannot supply local evidence, even when the sources match.
+        val cached = previous[source.name]?.takeIf {
+            (artifacts == null || it.artifactIdentity != null) &&
+                (it.bundledPrelude != PreludeOrigin.PUBLICATION || bundledPrelude == PreludeOrigin.PUBLICATION)
+        }
         // Bundled Prelude sources and their manifest belong to this session's immutable class loader.
         val measurePrelude = if (source.isPrelude) timings else null
-        if (cached?.bundledPrelude == true && sources.isResourcePrelude(source)) {
+        if (cached?.bundledPrelude != null && sources.isResourcePrelude(source)) {
             return measurePrelude.measurePhase("prelude-reuse") { reuse(source.name, cached) }
         }
         val inputs = measurePrelude.measurePhase("prelude-read-parse") {
@@ -432,9 +437,18 @@ internal class ModuleChecker(
         val quotientOrigin = sources.workspacePrelude?.resolve(quotientSource)?.toString() ?: quotientSource
         val quotientFile = if (source.isPrelude) fileScopes.indexOfFirst { it.origin == quotientOrigin } else -1
         val recursiveGroups = plan.files.map(Program::recursiveEffectGroups)
+        val bundled = sources.isResourcePrelude(source)
+        val bundledSteps = if (bundled && bundledPrelude != null) {
+            measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(revisions) }
+        } else null
+        val origin = when {
+            bundledSteps != null -> checkNotNull(bundledPrelude)
+            source.isPrelude -> PreludeOrigin.SOURCE
+            else -> null
+        }
         fun install(poll: () -> Unit, build: InstallationTransaction.(List<InstallationFileScope>) -> Unit): CheckedModule =
             measurePrelude.measurePhase("prelude-install") {
-                installModule(source.name, providers, scopes, poll, plan.decisionReexports, bundled = source.isPrelude, build = build)
+                installModule(source.name, providers, scopes, poll, plan.decisionReexports, origin, build)
             }
 
         val sourceTacticLimits = if (source.isToolchainOwned) TacticLimits() else tacticLimits
@@ -443,10 +457,6 @@ internal class ModuleChecker(
             provider.sourceInterfaceIdentity?.value ?: checkNotNull(provider.artifactIdentity)
         } else emptyList()
         val identity = artifacts?.identity(source.name, source.isPrelude, revisions, imports, sourceTacticLimits)
-        val bundled = sources.isResourcePrelude(source)
-        val bundledSteps = if (bundled && useBundledPrelude) {
-            measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(revisions) }
-        } else null
         val restoredModule = if (bundledSteps != null) {
             bundledSteps.sourceMismatch(fileScopes, recursiveGroups)?.let { throw LogicInputError("invalid installed Prelude replay: $it") }
             install(checkpoint) { sessions -> replaySteps(sessions, bundledSteps, resourceOrigins, quotientFile) }
@@ -502,9 +512,12 @@ internal class ModuleChecker(
             }
             sourceEffectInterfaceIdentity(module, opaqueWorkers, parsed.map(ParsedLogicSource::interfaceRevision), imports)
         } else null
-        val snapshot = CheckedModuleSnapshot(revisions, providers, packages, identity, bundledPrelude = bundled,
+        val snapshot = CheckedModuleSnapshot(revisions, providers, packages, identity, bundledPrelude = origin.takeIf { bundled },
             proofGroups = checkedGroups, sourceInterfaceIdentity = sourceInterfaceIdentity)
-        if (bundled) capturePrelude?.invoke(revisions, checkNotNull(steps))
+        if (bundled && capturePrelude != null) {
+            check(module.trustedAxioms.isEmpty()) { "the constructive Prelude cannot publish axioms" }
+            capturePrelude(revisions, checkNotNull(steps))
+        }
         if (capture != null) captureSource(capture, source, plan, dependencies, snapshot, steps.orEmpty())
         return snapshot
     }
@@ -704,7 +717,7 @@ internal class ModuleChecker(
 
     private fun installModule(
         name: String, dependencies: List<CheckedModule>, scopes: Collection<PackageScopes>, poll: () -> Unit,
-        decisionReexports: Map<LName, Set<LName>> = emptyMap(), bundled: Boolean = false,
+        decisionReexports: Map<LName, Set<LName>> = emptyMap(), prelude: PreludeOrigin? = null,
         build: InstallationTransaction.(List<InstallationFileScope>) -> Unit,
     ): CheckedModule {
         val check: InstallationTransaction.() -> Unit = {
@@ -717,7 +730,7 @@ internal class ModuleChecker(
                 for (symbol in symbols) registerConstructorParameters(symbol.name, authored)
             }
         }
-        return if (bundled) installation.installBundledPrelude(name, checkpoint = poll, build = check)
+        return if (prelude != null) installation.installBundledPrelude(name, prelude, poll, check)
         else installation.install(name, dependencies, scopes.flatMapTo(mutableSetOf()) { it.explicitAxioms }, poll, check)
     }
 
@@ -916,7 +929,6 @@ internal class ModuleChecker(
         sessions: List<InstallationFileScope>, steps: List<ModuleReplayStep>, resourceOrigins: List<String> = emptyList(),
         quotientFile: Int = -1,
     ) {
-        steps.recursiveGroupMismatch()?.let { throw IOException(it) }
         var index = 0
         while (index < steps.size) {
             val step = steps[index]

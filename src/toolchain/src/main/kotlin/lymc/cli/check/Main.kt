@@ -45,12 +45,7 @@ fun runLogic(args: List<String>, out: PrintStream, err: PrintStream): Int {
     return runSourceAction(action, args.drop(1), logicUsage, out, err)
 }
 
-internal fun runProofSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
-    require(action == "replay" || action == "export-proof")
-    return runSourceAction(action, args, usage, out, err)
-}
-
-private fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
+internal fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
     val proofGoal = action == "goal"
     val replay = action == "replay"
     val exportProof = action == "export-proof"
@@ -147,7 +142,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
         if (exportProof) {
             val destination = output ?: run { err.println(usage); return 2 }
             if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
-            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
+            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits, verifyPrelude = true).use { session ->
                 session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
             }
             out.println("exported proof ${receipt.target}")
@@ -181,7 +176,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
         }
         val result = try {
             val check = CompilationSession.forProject(libraries, extension, persist = observations == null && !cold, timings = timings,
-                tacticLimits = limits)
+                tacticLimits = limits, verifyPrelude = replay)
             check.use { session ->
                 when {
                     libraryOnly -> session.checkLibraryFor(checkNotNull(symbol))

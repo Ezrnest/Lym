@@ -17,7 +17,7 @@ private val maintenanceUsage = """
 
 internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
     "prelude" -> runPrelude(args.drop(1), out, err)
-    "replay", "export-proof" -> runProofSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
+    "replay", "export-proof" -> runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
     "verify-proof" -> runProofAudit(args.drop(1), out, err)
     else -> { err.println(maintenanceUsage); 2 }
 }

@@ -8,11 +8,12 @@ import java.nio.file.Path
 import java.util.jar.JarFile
 import lymc.artifact.ArtifactIdentity
 
-/** Distribution-owned installation inputs. The checker still installs every declaration and proof. */
+/** The defining checker archive pins the publication. Its digest binds inputs and evidence together. */
 internal object BundledPreludeReplay {
     private const val resource = "META-INF/lym-prelude.replay"
 
-    private fun identity(revisions: List<LogicSourceRevision>) = ArtifactIdentity.build("bundled Prelude replay") {
+    private fun identity(revisions: List<LogicSourceRevision>, payload: ByteArray) = ArtifactIdentity.build("published Prelude") {
+        hash(ArtifactIdentity.content(payload))
         count(ModuleReplayCodec.formatVersion)
         count(revisions.size)
         for (revision in revisions) {
@@ -30,18 +31,19 @@ internal object BundledPreludeReplay {
         return try {
             JarFile(path.toFile()).use { jar ->
                 val entry = jar.getJarEntry(resource) ?: return null
-                val expected = identity(revisions).bytes()
-                if (entry.size !in (expected.size + 1L)..(ModuleReplayCodec.maxBytes + expected.size.toLong())) {
+                val digestSize = 32
+                if (entry.size !in (digestSize + 1L)..(ModuleReplayCodec.maxBytes + digestSize.toLong())) {
                     throw LogicInputError("invalid size for installed Prelude replay")
                 }
                 jar.getInputStream(entry).use { stream ->
                     val input = DataInputStream(stream)
-                    if (!input.readNBytes(expected.size).contentEquals(expected)) {
-                        throw LogicInputError("installed Prelude replay does not match the installed sources")
-                    }
-                    val payload = ByteArray(entry.size.toInt() - expected.size)
+                    val digest = input.readNBytes(digestSize)
+                    val payload = ByteArray(entry.size.toInt() - digestSize)
                     input.readFully(payload)
                     if (input.read() != -1) throw IOException("invalid payload length")
+                    if (!digest.contentEquals(identity(revisions, payload).bytes())) {
+                        throw LogicInputError("installed Prelude publication does not match its sources or payload")
+                    }
                     ModuleReplayCodec.decode(DataInputStream(payload.inputStream()))
                 }
             }
@@ -57,7 +59,7 @@ internal object BundledPreludeReplay {
             val payload = ModuleReplayCodec.encodeBundled(steps)
             Files.createDirectories(destination.parent)
             DataOutputStream(Files.newOutputStream(destination).buffered()).use { output ->
-                output.write(identity(revisions).bytes())
+                output.write(identity(revisions, payload).bytes())
                 output.write(payload)
             }
         })

@@ -13,6 +13,7 @@ import lymc.installation.CheckedExecutable
 import lymc.installation.CheckedModule
 import lymc.installation.CheckedProgram
 import lymc.installation.ComputationExecution
+import lymc.installation.PreludeOrigin
 import lymc.installation.RuntimeNominalClassTemplate
 import lymc.installation.RuntimeNominalType
 import lymc.frontend.project.ProjectPlan
@@ -207,7 +208,8 @@ class CompilationSession internal constructor(
     private val modules: List<SourceModule> = emptyList(),
     private val standardLibrary: InstalledStandardLibrary? = null,
     private val timings: CompilationTimings? = null,
-    private val useBundledPrelude: Boolean = false,
+    // A null selection disables the distribution artifact, including for explicit cold checks.
+    private val bundledPrelude: PreludeOrigin? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val sharedSourcePrelude: AtomicReference<CheckedModuleSnapshot>? = null,
 ) : AutoCloseable {
@@ -230,7 +232,7 @@ class CompilationSession internal constructor(
 
         /** No local snapshots, project discovery or execution materials participate in an audit. */
         internal fun forProofAudit(records: List<PublishedLogicLibrary>): CompilationSession =
-            CompilationSession(replayCache = null, useBundledPrelude = true,
+            CompilationSession(replayCache = null, bundledPrelude = PreludeOrigin.SOURCE,
                 sharedSourcePrelude = checkedSourcePrelude.takeIf { expandedToolchain }).apply {
                 selectedLibraries = selectLibraries(records)
             }
@@ -238,15 +240,20 @@ class CompilationSession internal constructor(
         fun installed(libraries: List<LogicLibraryInput> = emptyList()): CompilationSession = installed(libraries, emptyList())
 
         fun installed(libraries: List<LogicLibraryInput>, modules: List<SourceModule>): CompilationSession =
-            CompilationSession(ModuleReplayCache.forInstallation(), libraries, modules.toList(), useBundledPrelude = true,
+            CompilationSession(ModuleReplayCache.forInstallation(), libraries, modules.toList(), bundledPrelude = PreludeOrigin.PUBLICATION,
                 sharedSourcePrelude = checkedSourcePrelude.takeIf { expandedToolchain })
 
         fun forProject(
             libraries: List<LogicLibraryInput>, standardLibrary: InstalledStandardLibrary?, persist: Boolean = true,
             timings: CompilationTimings? = null, tacticLimits: TacticLimits = TacticLimits(),
+            verifyPrelude: Boolean = false,
         ): CompilationSession = CompilationSession(
             if (persist) ModuleReplayCache.forInstallation() else null, libraries, standardLibrary = standardLibrary, timings = timings,
-            useBundledPrelude = persist, tacticLimits = tacticLimits,
+            bundledPrelude = when {
+                !persist -> null
+                verifyPrelude -> PreludeOrigin.SOURCE
+                else -> PreludeOrigin.PUBLICATION
+            }, tacticLimits = tacticLimits,
             sharedSourcePrelude = checkedSourcePrelude.takeIf { persist && expandedToolchain },
         )
     }
@@ -288,7 +295,7 @@ class CompilationSession internal constructor(
 
     /** Private archives capture fresh source submissions and may reuse their checked imports. */
     private fun Map<String, CheckedModuleSnapshot>.archiveDependencies() =
-        filterValues { it.library != null || it.bundledPrelude }
+        filterValues { it.library != null || it.bundledPrelude != null }
 
     private var snapshot = Snapshot()
     private var checking = false
@@ -567,8 +574,8 @@ class CompilationSession internal constructor(
                 val writable = sharedPrelude?.takeIf { shared == null && observations == null && replayCache == null }
                 val publishPrelude: ((CheckedModuleSnapshot) -> Unit)? = writable?.let { slot ->
                     { installed ->
-                        if (installed.bundledPrelude && installed.importProviders.isEmpty() && installed.module.trustedAxioms.isEmpty() &&
-                            installed.artifactIdentity == null) {
+                        if (installed.bundledPrelude == PreludeOrigin.SOURCE && installed.importProviders.isEmpty() &&
+                            installed.module.trustedAxioms.isEmpty() && installed.artifactIdentity == null) {
                             checkpoint()
                             check(!closed) { "compilation session is closed" }
                             // This standalone module has no inputs from the rest of the request.
@@ -576,8 +583,13 @@ class CompilationSession internal constructor(
                         }
                     }
                 }
+                val bootstrapOrigin = when {
+                    bundledPrelude == null || observations != null -> null
+                    prelude || privateArchive -> PreludeOrigin.SOURCE
+                    else -> bundledPrelude
+                }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
-                    useBundledPrelude = (reuse || privateArchive) && useBundledPrelude, tacticLimits = tacticLimits,
+                    bundledPrelude = bootstrapOrigin, tacticLimits = tacticLimits,
                     onPreludeInstalled = publishPrelude, timings = timings)
                 val requested = driver.checkRequested(if (prelude) sources.preludeModule.packages else packages)
                 val nativeTargets = project?.let(driver::checkNativeTargets).orEmpty()
