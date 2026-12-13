@@ -316,6 +316,7 @@ internal class LogicTerms(
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
     private val sourceBindings: Map<LName, LogicNameBinding>,
+    private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
     canUseEliminator: (LName) -> Boolean = { true },
@@ -504,10 +505,6 @@ internal class LogicTerms(
     }
     val grouping = FunctionGrouping(lexicalNames)
 
-    private val virtualMembers by lazy(LazyThreadSafetyMode.NONE) {
-        lexicalNames.values.asSequence().flatten().flatten()
-            .filter { it.member?.nominalKind?.virtual == true }.mapTo(hashSetOf()) { it.name }
-    }
     var totalDefinition: TotalDefinition? = null
     private var conditionApplications: IdentityHashMap<LymTerm, List<LogicArgument>>? = null
 

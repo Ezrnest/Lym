@@ -12,6 +12,8 @@
 
 [`ModuleChecker`](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt) 为各文件创建 `SourceElaborator`。`installInDependencyOrder` 调度声明，遇到 `LogicPendingDeclaration` 时暂存当前工作，待依赖安装后重试。互递归效果函数组由 `elaborateEffectGroup` 先准备成员签名，再检查各自的函数体，整组提交。
 
+同一文件的各次定型共享名称索引。普通名称、接收者和运算符查找从当前可见层开始。若一组候选全是尚待确认的归纳族成员，检查后可能整组失效，因此 `SourceElaborator` 也为被遮蔽层保留声明信息和虚方法标记。各声明的 `LogicTerms` 直接使用文件的虚方法集合，别名仍按原声明身份检查派发权限。
+
 `SourceElaborator.elaborate` 返回 `DeclarationCandidate`。逻辑定义和定理携带待检查的核心声明，可执行函数还携带语义中间表示（SIR）。[模块安装](../../src/semantics/src/main/kotlin/lymc/installation/ModuleInstallation.kt) 在 `InstallationFileScope.declaration` 中启动子事务，使用独立的 kernel 副本。核验成功后才把声明、程序、证书、访问器和可见名字合并到模块事务。失败尝试不能把这些结果留给下一次检查。
 
 kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespondence`](../../src/semantics/src/main/kotlin/lymc/installation/ProgramCorrespondence.kt) 和 [`checkEffectProgramCorrespondence`](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) 核对 SIR 与实际定义的对应关系，包括绑定、操作数、调用目标和控制流。证明结果相等本身不能保证求值次数、状态更新或异常顺序。
@@ -28,7 +30,7 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 ### 调用与试探
 
-[`LogicApplication`](../../src/frontend/src/main/kotlin/lymc/elab/LogicApplication.kt) 按已检查的参数顺序实例化依赖类型，通过 `TelescopeInference` 从实际参数和预期结果求解参数及宇宙层级。具名实参先由 `bindAuthoredArgumentSlots` 映射到声明位置，求值仍遵循源码顺序。后续实参可以提供类型约束，不能为取得约束而提前执行。未解参数或层级会产生诊断。
+[`LogicApplication`](../../src/frontend/src/main/kotlin/lymc/elab/LogicApplication.kt) 按已检查的参数顺序实例化依赖类型，通过 `TelescopeInference` 从实际参数和预期结果求解参数及宇宙层级。具名实参先由 `bindAuthoredArgumentSlots` 映射到声明位置，求值仍遵循源码顺序。后续实参可以提供类型约束，不能为取得约束而提前执行。若效果调用中的匿名函数仍缺参数类型，先探测其他实参，再用已知类型实参的 [Sort 下界](../language-reference/16-elaboration.md) 实例化回调域。显式和省略层级的调用都须通过[回调重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt)。未解参数或层级会产生诊断。
 
 省略的 `context` 实参按所需类型和当前词法层查找。重载试探分别保存层级使用记录和有序求值产生的步骤。效果程序用 `RegionEmission` 暂存作用域、局部版本、操作、证明指令、异常及出口状态。只有选中的候选能提交这些变更。被拒候选的名字查询仍可进入依赖记录，因为候选变化可能改变选择。见[上下文实参](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt)、[重载排序](../../src/frontend/src/main/kotlin/lymc/elab/ContextOverloads.kt)和[具名调用回归](../../src/frontend/src/test/kotlin/lymc/elab/NamedCallElaborationTest.kt)。
 

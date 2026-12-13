@@ -238,8 +238,11 @@ internal class LogicApplication(
         val formal = domains[i]
         // A lambda may need its codomain to elaborate the body. The argument's
         // principal sort is a hint until all family constraints have been seen.
-        val known = if (hint && formal.maxUniverseParameterId >= 0 && levels.size < declaration.universeParameters.size)
-            levels + inference.argumentSorts() else levels
+        val known = if (hint && formal.maxUniverseParameterId >= 0 && levels.size < declaration.universeParameters.size) {
+            val candidates = inference.argumentSorts()
+            if (candidates.isEmpty()) return null
+            if (levels.isEmpty()) candidates else levels + candidates
+        } else levels
         if (formal.maxUniverseParameterId >= 0 && declaration.universeParameters.any { it !in known }) return null
         val specialized = formal.instantiateLevels(known)
         if (formal.maxLooseBVarIndex < 0) return specialized

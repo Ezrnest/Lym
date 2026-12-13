@@ -216,22 +216,42 @@ class SourceElaborator(
             // An entire bucket of provisional members can disappear when its families are checked.
             val shadowed = if (candidates.isNotEmpty() && candidates.all { it.checkedFamilyMemberOf != null }) get(spelling).orEmpty()
             else emptyList()
-            put(spelling, listOf(candidates) + shadowed)
+            put(spelling, if (shadowed.isEmpty()) listOf(candidates) else listOf(candidates) + shadowed)
         }
     }
-    private val names = lexicalNames.mapValues { it.value.first() }
-    private val sourceBindings = lexicalNames.values.asSequence().flatten().flatten().associateBy { it.name }
     private val parameterGroups = applicationGroups(lexicalNames, generics)
-    private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
-        candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
-    }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
-    private val operators = names.values.flatten().distinctBy { it.name }.mapNotNull { binding ->
-        binding.operatorName?.let { it to binding.name }
-    }.groupBy({ it.first }, { it.second })
-    private val accessible = names.values.flatten().mapTo(hashSetOf()) { it.name }
+    private val virtualMembers = hashSetOf<LName>()
+    private val sourceBindings = buildMap {
+        // A provisional family can reveal a hidden layer. Keep its declaration
+        // metadata, including virtual dispatch, for every term checked in this file.
+        for (layers in lexicalNames.values) for (bindings in layers) for (binding in bindings) {
+            put(binding.name, binding)
+            if (binding.member?.nominalKind?.virtual == true) virtualMembers.add(binding.name)
+        }
+    }
+
+    private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
+
+    private val accessible = hashSetOf<LName>()
+    private val operators = mutableMapOf<String, MutableList<LName>>()
+    private val receiverNames: Map<String, List<LogicNameBinding>>
+
+    init {
+        // Only the visible layer contributes to unqualified operator and receiver lookup.
+        val receivers = mutableMapOf<String, MutableSet<LogicNameBinding>>()
+        for ((spelling, layers) in lexicalNames) for (binding in layers.first()) {
+            if (accessible.add(binding.name)) {
+                binding.operatorName?.let { operators.getOrPut(it, ::mutableListOf).add(binding.name) }
+            }
+            if (binding.receiverLookup) {
+                receivers.getOrPut(spelling.substringAfterLast('.'), ::linkedSetOf).add(binding)
+            }
+        }
+        receiverNames = receivers.mapValues { it.value.toList() }
+    }
 
     /** The ordered lexical bucket used to resolve a direct spelling in this file. */
-    fun lexicalBindings(spelling: String): List<LexicalBindingRead> = names[spelling].orEmpty().map {
+    fun lexicalBindings(spelling: String): List<LexicalBindingRead> = visibleBindings(spelling).map {
         LexicalBindingRead(it, generics[it.name] ?: 0, it.name in primary)
     }
 
@@ -264,7 +284,7 @@ class SourceElaborator(
         declaration.decisionFor?.let { annotation ->
             val spelling = logicName(annotation.proposition)
                 ?: throw LogicDiagnostic(annotation.span, "@decisionFor expects a proposition declaration name")
-            DecisionClaim(resolveLogicName(spelling, annotation.span, logicNameCandidates(names[spelling]), observe), annotation.span)
+            DecisionClaim(resolveLogicName(spelling, annotation.span, logicNameCandidates(visibleBindings(spelling)), observe), annotation.span)
         }
 
     fun decisionProposition(declaration: FunDecl): LName? = decisionClaim(declaration) { _, _, _ -> }?.proposition
@@ -275,7 +295,7 @@ class SourceElaborator(
             val name = (type as? TypeAst.Name)?.parts ?: return null
             val first = name.first()
             if (declaration.typeParams.any { it.name == first } || declaration.params.any { it.name == first }) return null
-            return names[name.joinToString(".")].orEmpty().map { it.name }.distinct().singleOrNull()
+            return visibleBindings(name.joinToString(".")).map { it.name }.distinct().singleOrNull()
         }
         fun nominal(type: TypeAst): LName? = named((type as? TypeAst.App)?.callee ?: type)?.takeIf(isInductive)
         val result = declaration.returnType as? TypeAst.App ?: return emptyMap()
@@ -362,6 +382,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+            virtualMembers = virtualMembers,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
         )
@@ -476,6 +497,7 @@ class SourceElaborator(
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+                virtualMembers = virtualMembers,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
                 tacticImplementation = tacticImplementation, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())

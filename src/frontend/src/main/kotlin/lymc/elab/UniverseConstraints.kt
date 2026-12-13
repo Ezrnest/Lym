@@ -7,7 +7,6 @@ import lymc.core.equivalentTo
 import lymc.core.leq
 import lymc.core.level
 import lymc.core.max
-import lymc.core.parameterIds
 import lymc.core.render
 import lymc.core.substituteParams
 
@@ -26,6 +25,15 @@ internal data class UniverseConstraint(
     val pattern: CoreLevel, val relation: LevelRelation, val actual: CoreLevel, val family: LName?,
 ) {
     fun describe(): String = "${family ?: "Sort"} requires ${pattern.render()} ${relation.symbol} ${actual.render()}"
+}
+
+/** Stop at the first unsolved parameter without collecting a set for each subexpression. */
+internal fun CoreLevel.isResolved(parameters: List<Int>, levels: Map<Int, CoreLevel>): Boolean = when (this) {
+    is CoreLevel.Fixed -> true
+    is CoreLevel.Param -> id in levels || id !in parameters
+    is CoreLevel.Succ -> level.isResolved(parameters, levels)
+    is CoreLevel.Max -> left.isResolved(parameters, levels) && right.isResolved(parameters, levels)
+    is CoreLevel.IMax -> left.isResolved(parameters, levels) && right.isResolved(parameters, levels)
 }
 
 /**
@@ -53,8 +61,7 @@ internal class UniversePropagation(
     }
 
     private fun known(pattern: CoreLevel): CoreLevel? =
-        if (pattern.parameterIds().any { it in parameters && it !in levels }) null
-        else pattern.substituteParams(levels)
+        if (pattern.isResolved(parameters, levels)) pattern.substituteParams(levels) else null
 
     private fun bound(id: Int, relation: LevelRelation, actual: CoreLevel): Boolean {
         var minimum = lower[id] ?: PROP_SORT_LEVEL

@@ -140,7 +140,7 @@ internal class TelescopeInference(
                 candidates[id] = candidates[id]?.max(value) ?: value
             }
         }
-        if (candidates.isEmpty()) return emptyMap()
+        if (candidates.isEmpty() || constraints.none { it.family != null }) return candidates
         // A direct sort can also occur in a family equation. Keep its principal
         // instance only if it satisfies that equation together with the other inputs.
         val proposed = levels + candidates
@@ -156,8 +156,9 @@ internal class TelescopeInference(
 
     fun inferArgumentSorts(): Boolean {
         val inferred = argumentSorts()
+        if (inferred.isEmpty()) return false
         levels.putAll(inferred)
-        return inferred.isNotEmpty()
+        return true
     }
 
     fun matchLevel(pattern: CoreLevel, actual: CoreLevel, head: LName? = null): Boolean {
@@ -191,7 +192,7 @@ internal class TelescopeInference(
 
     private fun constrain(pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel, family: LName? = null): Boolean {
         if (pattern.maxParameterId < 0) return relation.holds(pattern, actual)
-        if (pattern.parameterIds().none { it in universeParameters && it !in levels }) {
+        if (pattern.isResolved(universeParameters, levels)) {
             return relation.holds(pattern.substituteParams(levels), actual)
         }
         val constraint = UniverseConstraint(pattern, relation, actual, family)
