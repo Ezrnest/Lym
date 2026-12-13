@@ -231,7 +231,7 @@ internal class KotlinValues(
     fun render(value: JvmValue, depth: Int = 0, returning: Boolean = false): String = with(value) {
         val expression = when (this) {
             is JvmValue.Parameter -> "p$slot"
-            is JvmValue.Local -> "v$slot"
+            is JvmValue.Local -> directApplications.local(slot)
             JvmValue.UnitValue -> "kotlin.Unit"
             is JvmValue.Unreachable -> {
                 val failure = "throw java.lang.AssertionError(\"reached an impossible Lym value\")"
@@ -239,6 +239,7 @@ internal class KotlinValues(
                 "kotlin.run<${typeName(type)}> { $failure }"
             }
             is JvmValue.Let -> {
+                directApplications.renderBinding(this, this@KotlinValues, depth, returning)?.let { return@with scope(returning, it) }
                 val annotation = (type as? JvmValueType)?.let { ": ${typeName(it)}" }.orEmpty()
                 return@with scope(returning,
                     "val v$depth$annotation = ${render(initializer, depth)}; ${render(body, depth + 1, returning)}")
@@ -399,7 +400,9 @@ internal class KotlinValues(
             appendLine("    val ${label}Input$slot = ${render(argument, depth)}")
         }
         for (slot in region.arguments.indices) appendLine("    val p$slot = ${label}Input$slot")
-        writeRegionBody(region.body, this@KotlinValues, nominalLayouts, nominalAbi, emptySet(), "    ", label)
+        directApplications.inRegion {
+            writeRegionBody(region.body, this@KotlinValues, nominalLayouts, nominalAbi, emptySet(), "    ", label)
+        }
         append("}")
     }
 
@@ -739,15 +742,15 @@ internal class KotlinValues(
 
     private fun invocation(call: JvmValue.Invoke, depth: Int): String {
         directApplications.render(call, this, depth)?.let { return it }
-        val function = render(call.function, depth)
-        if (call.steps == 1) {
-            val argument = call.arguments.singleOrNull()?.let { render(it, depth) }.orEmpty()
-            return "($function).invoke($argument)"
-        }
+        return invoke(call, render(call.function, depth), call.arguments.map { render(it, depth) })
+    }
+
+    fun invoke(call: JvmValue.Invoke, function: String, arguments: List<String>): String {
+        if (call.steps == 1) return "($function).invoke(${arguments.singleOrNull().orEmpty()})"
         // A single source application evaluates all its arguments before entering any callable body.
         return buildString {
             append("kotlin.run { val callee = $function; ")
-            for ((slot, argument) in call.arguments.withIndex()) append("val a$slot = ${render(argument, depth)}; ")
+            for ((slot, argument) in arguments.withIndex()) append("val a$slot = $argument; ")
             append("callee")
             var operand = 0
             var result: JvmResultType = call.type

@@ -56,6 +56,7 @@ class SaturatedPureJvmTest {
                 return []
             }
         """)
+        assertNoReachableClosures(jar)
         withJvmFixture(jar) { runtime ->
             assertEquals("[[2, 3, 5, 7], [2, 3, 5, 11]]", runtime.display(2, 3, true))
             val bad = Int.MAX_VALUE.toLong() + 1
@@ -63,6 +64,19 @@ class SaturatedPureJvmTest {
             val error = assertFailsWith<LymExecutionError> { runtime.call(bad, bad + 1, false) }
             assertContains(error.message.orEmpty(), "Size ${bad + 1} exceeds native capacity")
         }
+    }
+
+    @Test fun anEscapingAliasAndDirectUsesShareTheSameArguments() {
+        val jar = compile("""
+            private fun apply(f: Nat -> List<Nat>, n: Nat): List<Nat> #total = f(n)
+            public fun entry(a: Nat, b: Nat): List<List<Nat>> #total {
+                val first = collect(a)
+                val prefix = first(b, 5)
+                val alias = prefix
+                return [prefix(7), apply(alias, 11), first(b, 6)(13)]
+            }
+        """)
+        withJvmFixture(jar) { assertEquals("[[2, 3, 5, 7], [2, 3, 5, 11], [2, 3, 6, 13]]", it.display(2, 3)) }
     }
 
     private fun compile(entry: String): Path {

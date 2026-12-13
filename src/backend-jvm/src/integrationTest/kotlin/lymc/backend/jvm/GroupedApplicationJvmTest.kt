@@ -46,6 +46,7 @@ class GroupedApplicationJvmTest {
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val jar = root.resolve("grouped.jar")
         generateJvmFixture(checked).compile().writeJar(jar)
+        assertNoReachableClosures(jar)
         withJvmFixture(jar) { runtime ->
             assertEquals("[[1, 2, 3, 4], [1, 2, 5, 6], [7, 8, 9, 10]]", runtime.display())
         }

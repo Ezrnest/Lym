@@ -349,25 +349,64 @@ private class PendingApplication(
     val arguments: List<Int?>? = null,
 )
 
-/** Only replace handles consumed exactly once, in the same scope as their definition.
- * Saved arguments stay in scope across joins and are never evaluated on a different path. */
-private class RegionApplications(blocks: Sequence<JvmEffectBlock>, uses: Map<Int, Int>) {
+/** Effect slots are defined once in the entire worker. A definition dominates every use,
+ * including those in nested branches, loops and handlers. Only follow calls and aliases:
+ * an extra use in any operand (including a control-flow edge) requires a real handle. */
+private class RegionApplications(blocks: List<JvmEffectBlock>, private val uses: Map<Int, Int>) {
     val pending = mutableMapOf<Int, PendingApplication>()
-    val consumers = buildMap {
+    private val consumers = mutableMapOf<Int, MutableList<JvmEffectInstruction>>()
+
+    init {
         for (block in blocks) for (instruction in block.instructions) {
-            val invocation = instruction.application() ?: continue
-            val slot = (invocation.function as? JvmValue.Local)?.slot ?: continue
-            if (uses[slot] == 1) put(slot, instruction)
+            val value = instruction.application()?.function ?: (instruction as? JvmEffectInstruction.Bind)?.value
+            val local = value as? JvmValue.Local ?: continue
+            consumers.getOrPut(local.slot) { mutableListOf() }.add(instruction)
         }
+    }
+
+    /** At each depth all consumers must apply the same callable shape. Stop before a
+     * value escapes or a declared group ends, even if the result is itself callable. */
+    fun chain(target: Int, method: JvmStaticMethod, direct: DirectApplications): List<JvmValue.Invoke> {
+        if (target !in consumers) return emptyList()
+        val chain = mutableListOf<JvmValue.Invoke>()
+        // Local effect forwarders are checked one worker at a time.
+        var remaining = direct.factorySteps(method) ?: 1
+        var slots = ArrayDeque<Int>().apply { add(target) }
+        while (remaining > 0 && slots.isNotEmpty()) {
+            val next = ArrayDeque<Int>()
+            var sample: JvmValue.Invoke? = null
+            var discarded = false
+            while (slots.isNotEmpty()) {
+                val slot = slots.removeFirst()
+                val reads = consumers[slot].orEmpty()
+                if (reads.size != (uses[slot] ?: 0)) return chain
+                for (read in reads) {
+                    val call = read.application()
+                    if (call == null) {
+                        slots.addLast((read as JvmEffectInstruction.Bind).target)
+                        continue
+                    }
+                    if (sample == null) sample = call
+                    else if (call.steps != sample.steps || call.arguments.size != sample.arguments.size || call.type != sample.type) {
+                        return chain
+                    }
+                    if (read is JvmEffectInstruction.Bind) next.addLast(read.target) else discarded = true
+                }
+            }
+            val call = sample ?: break
+            chain.add(call)
+            remaining -= call.steps
+            if (discarded) break
+            slots = next
+        }
+        return chain
     }
 }
 
 private fun StringBuilder.writeApplications(
     instructions: List<JvmEffectInstruction>, workers: Map<JvmStaticMethod, JvmFunction>,
-    applications: RegionApplications?, values: KotlinValues, indent: String, ordinary: (JvmEffectInstruction) -> Unit,
+    applications: RegionApplications, values: KotlinValues, indent: String, ordinary: (JvmEffectInstruction) -> Unit,
 ) {
-    if (applications == null || applications.consumers.isEmpty()) return instructions.forEach(ordinary)
-    val consumers = applications.consumers
     val pending = applications.pending
     fun retain(target: Int, arguments: List<String>): List<String> = arguments.mapIndexed { index, argument ->
         val local = "group${target}_$index"
@@ -377,8 +416,8 @@ private fun StringBuilder.writeApplications(
 
     fun save(target: Int?, method: JvmStaticMethod, adapter: JvmValueAdaptation? = null, arguments: () -> List<String>): Boolean {
         if (target == null) return false
-        val consumer = consumers[target] ?: return false
-        val application = checkNotNull(consumer.application())
+        val chain = applications.chain(target, method, values.directApplications)
+        val application = chain.firstOrNull() ?: return false
         val factory = if (adapter == null) workers[method]?.forwarder(
             application.type, application.steps, application.arguments.size,
         ) else null
@@ -388,9 +427,6 @@ private fun StringBuilder.writeApplications(
             pending[target] = PendingApplication(DirectCall(factory.worker), factory.captures.map(saved::get), 1, factory.arguments)
         } else {
             // A total function or an imported group can use a single entry for the entire chain.
-            val chain = generateSequence(consumer) { use ->
-                (use as? JvmEffectInstruction.Bind)?.target?.let(consumers::get)
-            }.map { checkNotNull(it.application()) }.toList()
             val direct = values.directApplications.resolve(method, chain, adapter) ?: return false
             pending[target] = PendingApplication(direct, retain(target, arguments()), chain.size)
         }
@@ -403,6 +439,12 @@ private fun StringBuilder.writeApplications(
                 instruction.arguments.map { values.render(it) }
             }) continue
         if (instruction is JvmEffectInstruction.Bind) {
+            val alias = instruction.value as? JvmValue.Local
+            val saved = alias?.let { pending[it.slot] }
+            if (saved != null) {
+                pending[instruction.target] = saved
+                continue
+            }
             val adapted = instruction.value as? JvmValue.Adapt
             val call = (adapted?.value ?: instruction.value) as? JvmValue.Call
             if (call != null && save(instruction.target, call.method, adapted?.adaptation) {
@@ -411,7 +453,7 @@ private fun StringBuilder.writeApplications(
         }
         val invocation = instruction.application()
         val handle = invocation?.function as? JvmValue.Local
-        val prior = handle?.let { pending.remove(it.slot) }
+        val prior = handle?.let { pending[it.slot] }
         if (prior == null) {
             ordinary(instruction)
             continue
@@ -506,12 +548,10 @@ internal fun StringBuilder.writeRegionBody(
     }
 
     val blocks = function.blocks.associateBy { it.id }
-    val localUses by lazy(LazyThreadSafetyMode.NONE) {
-        buildMap<Int, Int> {
-            for (operand in function.operands()) operand.anyValue {
-                if (it is JvmValue.Local) put(it.slot, (get(it.slot) ?: 0) + 1)
-                false
-            }
+    val localUses = buildMap<Int, Int> {
+        for (operand in function.operands()) operand.anyValue {
+            if (it is JvmValue.Local) put(it.slot, (get(it.slot) ?: 0) + 1)
+            false
         }
     }
     fun joinBinding(id: Int): String =
@@ -630,12 +670,13 @@ internal fun StringBuilder.writeRegionBody(
         appendLine("$indent$transfer@loop${active.header}")
     }
 
+    val applications = RegionApplications(function.blocks, localUses)
+
     fun writeRegion(
         first: Int, join: Int?, handler: ExceptionRegion?, indent: String, loop: LoopRegion? = null, capture: CaptureRegion? = null,
         assignedJoin: Int? = null,
     ) {
         val scope = generateSequence(blocks.getValue(first)) { it.terminator.continuation()?.let(blocks::getValue) }
-        val applications = if (workers.isEmpty()) null else RegionApplications(scope, localUses)
         for (block in scope) {
             val next = block.terminator.continuation()
             writeApplications(block.instructions, workers, applications, values, indent) { instruction ->

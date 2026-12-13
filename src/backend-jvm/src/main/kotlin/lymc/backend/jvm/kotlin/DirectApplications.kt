@@ -93,19 +93,106 @@ internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>) {
         return JvmValue.Call(worker.method, operands)
     }
 
-    fun render(call: JvmValue.Invoke, values: KotlinValues, depth: Int): String? {
+    /** Bound specialization by the published groups or by the contiguous local
+     * lambda constructors. Never infer extra stages from the result type alone. */
+    fun factorySteps(method: JvmStaticMethod): Int? {
+        grouped[method]?.let { return it.steps }
+        var body = factories[method]?.returnExpression ?: return null
+        var steps = 0
+        while (body is JvmValue.Lambda) {
+            steps++
+            body = body.body
+        }
+        return steps
+    }
+
+    /** A lexical binding can be read as a value as well as being applied. Render the
+     * body first to find out if it needs the original closure. The generated argument
+     * bindings always precede the body, even if it takes a branch with no applications. */
+    private class Prefix(
+        val slot: Int, val factory: DirectCall, val stages: List<JvmValue.Invoke>, val captured: List<String>,
+    ) {
+        var needsValue = false
+            private set
+
+        fun reference(): String {
+            needsValue = true
+            return "v$slot"
+        }
+    }
+
+    private var prefixes = mutableMapOf<Int, Prefix>()
+
+    fun local(slot: Int): String = prefixes[slot]?.reference() ?: "v$slot"
+
+    // A nested region has its own slot numbering and receives explicit arguments.
+    fun <T> inRegion(block: () -> T): T {
+        if (prefixes.isEmpty()) return block()
+        val outer = prefixes
+        prefixes = mutableMapOf()
+        return try { block() } finally { prefixes = outer }
+    }
+
+    private class Application(
+        val factory: DirectCall, val arguments: List<JvmValue>,
+        val stages: List<JvmValue.Invoke>, val prior: Prefix?,
+    ) {
+        val chain = if (prior == null) stages else prior.stages + stages
+    }
+
+    private fun application(value: JvmValue): Application? {
         if (factories.isEmpty() && grouped.isEmpty()) return null
-        val applications = mutableListOf<JvmValue.Invoke>()
-        var base: JvmValue = call
+        val stages = mutableListOf<JvmValue.Invoke>()
+        var base = value
         while (base is JvmValue.Invoke) {
-            applications.add(base)
+            stages.add(base)
             base = base.function
         }
+        stages.reverse()
+        if (base is JvmValue.Local) {
+            val prefix = prefixes[base.slot] ?: return null
+            return Application(prefix.factory, emptyList(), stages, prefix)
+        }
         val adapted = base as? JvmValue.Adapt
-        val factory = (adapted?.value ?: base) as? JvmValue.Call ?: return null
-        val direct = resolve(factory.method, applications.asReversed(), adapted?.adaptation) ?: return null
-        val arguments = factory.arguments + applications.asReversed().flatMap { it.arguments }
-        return direct.render(arguments.map { values.render(it, depth) }, values, depth)
+        val call = (adapted?.value ?: base) as? JvmValue.Call ?: return null
+        return Application(DirectCall(call.method, adapted?.adaptation), call.arguments, stages, null)
+    }
+
+    fun render(call: JvmValue.Invoke, values: KotlinValues, depth: Int): String? {
+        val applied = application(call) ?: return null
+        val direct = resolve(applied.factory.method, applied.chain, applied.factory.resultAdapter) ?: return null
+        val arguments = applied.arguments + applied.stages.flatMap { it.arguments }
+        val operands = arguments.map { values.render(it, depth) }
+        return direct.render(applied.prior?.let { it.captured + operands } ?: operands, values, depth)
+    }
+
+    fun renderBinding(binding: JvmValue.Let, values: KotlinValues, depth: Int, returning: Boolean): String? {
+        val type = binding.type as? JvmValueType.Callable ?: return null
+        val applied = application(binding.initializer) ?: return null
+        val factory = applied.factory
+        val limit = factorySteps(factory.method) ?: return null
+        if (applied.chain.sumOf { it.steps } >= limit) return null
+        if (factory.resultAdapter != null && grouped[factory.method]?.directCall(factory.resultAdapter) == null) return null
+
+        val declarations = mutableListOf<String>()
+        fun retain(operand: JvmValue): String {
+            val name = "prefix${depth}_${declarations.size}"
+            declarations.add("val $name = ${values.render(operand, depth)}")
+            return name
+        }
+        val initial = applied.arguments.map(::retain)
+        val later = applied.stages.map { it.arguments.map(::retain) }
+        val prefix = Prefix(depth, factory, applied.chain, (applied.prior?.captured ?: initial) + later.flatten())
+        check(prefixes.put(depth, prefix) == null)
+        val body = try { values.render(binding.body, depth + 1, returning) } finally { prefixes.remove(depth) }
+        if (prefix.needsValue) {
+            // An escaping alias needs its original handle, including all earlier bindings.
+            var value = applied.prior?.reference() ?: factory.render(initial, values, depth)
+            for ((index, stage) in applied.stages.withIndex()) value = values.invoke(stage, value, later[index])
+            declarations.add("val v$depth: ${values.typeName(type)} = $value")
+        }
+        declarations.add(body)
+        return declarations.joinToString("; ")
     }
 
     /** Passing an argument to an erased Object slot already performs the required widening.
