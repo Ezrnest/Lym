@@ -133,6 +133,11 @@ internal class ModuleSources(
     fun preludeInventory(revisions: List<LogicSourceRevision>): PreludeSourceInventory =
         PreludeSourceInventory(preludePaths, ArtifactIdentity.content(preludeManifest.toByteArray()).hex, revisions)
 
+    fun bundledRevisions(): List<LogicSourceRevision> = prelude.values.flatten().map { path ->
+        checkpoint()
+        LogicSourceRevision(path, sourceTextDigest(resource(path)))
+    }
+
     private fun resource(path: String): String =
         javaClass.classLoader.getResourceAsStream(path)?.bufferedReader()?.use { it.readText() }
             ?: throw LogicInputError("missing bootstrap resource '$path'")
@@ -146,8 +151,6 @@ internal class ModuleSources(
                 throw LogicInputError("invalid $description source manifest: expected unique listed package source files")
             }
         }
-
-    private fun packageOfPath(path: String): String = path.substringBeforeLast('/').replace('/', '.')
 
     private fun parse(path: String, text: String, cacheGroups: Boolean = false, allowNativeBindings: Boolean = false): ParsedLogicSource {
         val revision = LogicSourceRevision(path, sourceTextDigest(text))
@@ -310,3 +313,5 @@ private fun Program.effectInterfaceRevision(source: SourceFile, bodies: List<Int
     }
     return LogicSourceRevision(source.path, digest.hex)
 }
+
+internal fun packageOfPath(path: String): String = path.substringBeforeLast('/').replace('/', '.')

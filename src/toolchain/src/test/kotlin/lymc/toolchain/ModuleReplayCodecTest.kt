@@ -1,6 +1,8 @@
 package lymc.toolchain
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.math.BigInteger
 import java.nio.ByteBuffer
@@ -153,8 +155,26 @@ class ModuleReplayCodecTest {
                 LymTerm.Lam(binder, nat, LymTerm.BVar(0, binder)))
             ModuleReplayStep(0, index, DeclarationCandidate.Definition(declaration, exported = true))
         }
-        val payload = ModuleReplayCodec.encodeBundled(steps)
-        val restored = DataInputStream(payload.inputStream()).use(ModuleReplayCodec::decode)
+        val revision = LogicSourceRevision("fixture/File.lymx", ArtifactIdentity.content(byteArrayOf(1)).hex)
+        val file = ReplayFileScope(revision.path, steps.mapIndexed { index, step ->
+            listOf(LogicSymbol("id$index", step.candidate.replayName, Visibility.PUBLIC))
+        }, emptySet(), emptySet())
+        val pkg = PublishedLogicPackage("fixture", listOf(file), emptyList())
+        val claim = PublishedLogicModule("<prelude>", emptyList(), mapOf(pkg.name to pkg), steps)
+        val image = BundledPreludeReplay(listOf(revision), claim, listOf("rule"))
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use(image::write)
+        val payload = bytes.toByteArray()
+        fun read(source: LogicSourceRevision) = DataInputStream(payload.inputStream()).use {
+            BundledPreludeReplay.read(it, payload.size.toLong(), listOf(source))
+        }
+        val decoded = read(revision)
+        assertEquals(image.kernelRules, decoded.kernelRules)
+        assertEquals(claim.packages, decoded.module.packages)
+        assertFailsWith<IOException> { read(revision.copy(digest = ArtifactIdentity.content(byteArrayOf(2)).hex)) }
+        payload[payload.lastIndex] = (payload.last().toInt() xor 1).toByte()
+        assertFailsWith<IOException> { read(revision) }
+        val restored = decoded.module.steps
         assertEquals(steps, restored)
         val values = restored.map { assertIs<LymTerm.Lam>(assertIs<DeclarationCandidate.Definition>(it.candidate).declaration.value) }
         assertSame(values.first(), values[1])

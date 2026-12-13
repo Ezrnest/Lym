@@ -179,7 +179,7 @@ internal class ModuleChecker(
     private val publication: LogicLibraryCapture? = null,
     private val sourceLookup: SourceDeclarationLookup? = null,
     private val bundledPrelude: PreludeOrigin? = null,
-    private val capturePrelude: ((List<LogicSourceRevision>, List<ModuleReplayStep>) -> Unit)? = null,
+    private val capturePrelude: ((BundledPreludeReplay) -> Unit)? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onPreludeInstalled: ((CheckedModuleSnapshot) -> Unit)? = null,
     private val timings: CompilationTimings? = null,
@@ -393,8 +393,13 @@ internal class ModuleChecker(
         }
         // Bundled Prelude sources and their manifest belong to this session's immutable class loader.
         val measurePrelude = if (source.isPrelude) timings else null
-        if (cached?.bundledPrelude != null && sources.isResourcePrelude(source)) {
+        val bundled = sources.isResourcePrelude(source)
+        if (cached?.bundledPrelude != null && bundled) {
             return measurePrelude.measurePhase("prelude-reuse") { reuse(source.name, cached) }
+        }
+        if (bundled && bundledPrelude != null) {
+            val image = measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(sources) }
+            if (image != null) return importPrelude(image, bundledPrelude)
         }
         val inputs = measurePrelude.measurePhase("prelude-read-parse") {
             source.packages.associateWith(sources::packageSources)
@@ -433,19 +438,11 @@ internal class ModuleChecker(
         val scopes = plan.scopes.values
         scopes.forEach { registerSymbols(it.symbolsByFile) }
         val fileScopes = scopes.flatMap { it.files }
-        val resourceOrigins = if (sources.isResourcePrelude(source)) fileScopes.map { it.origin } else emptyList()
+        val resourceOrigins = if (bundled) fileScopes.map { it.origin } else emptyList()
         val quotientOrigin = sources.workspacePrelude?.resolve(quotientSource)?.toString() ?: quotientSource
         val quotientFile = if (source.isPrelude) fileScopes.indexOfFirst { it.origin == quotientOrigin } else -1
         val recursiveGroups = plan.files.map(Program::recursiveEffectGroups)
-        val bundled = sources.isResourcePrelude(source)
-        val bundledSteps = if (bundled && bundledPrelude != null) {
-            measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(revisions) }
-        } else null
-        val origin = when {
-            bundledSteps != null -> checkNotNull(bundledPrelude)
-            source.isPrelude -> PreludeOrigin.SOURCE
-            else -> null
-        }
+        val origin = if (source.isPrelude) PreludeOrigin.SOURCE else null
         fun install(poll: () -> Unit, build: InstallationTransaction.(List<InstallationFileScope>) -> Unit): CheckedModule =
             measurePrelude.measurePhase("prelude-install") {
                 installModule(source.name, providers, scopes, poll, plan.decisionReexports, origin, build)
@@ -457,10 +454,7 @@ internal class ModuleChecker(
             provider.sourceInterfaceIdentity?.value ?: checkNotNull(provider.artifactIdentity)
         } else emptyList()
         val identity = artifacts?.identity(source.name, source.isPrelude, revisions, imports, sourceTacticLimits)
-        val restoredModule = if (bundledSteps != null) {
-            bundledSteps.sourceMismatch(fileScopes, recursiveGroups)?.let { throw LogicInputError("invalid installed Prelude replay: $it") }
-            install(checkpoint) { sessions -> replaySteps(sessions, bundledSteps, resourceOrigins, quotientFile) }
-        } else if (identity != null) {
+        val restoredModule = if (identity != null) {
             restore(source.name, artifacts, identity, fileScopes, recursiveGroups, resourceOrigins, quotientFile, ::install)
         } else null
         val collectSteps = identity != null || capture?.publicOnly == false || (bundled && capturePrelude != null)
@@ -516,11 +510,27 @@ internal class ModuleChecker(
             proofGroups = checkedGroups, sourceInterfaceIdentity = sourceInterfaceIdentity)
         if (bundled && capturePrelude != null) {
             check(module.trustedAxioms.isEmpty()) { "the constructive Prelude cannot publish axioms" }
-            capturePrelude(revisions, checkNotNull(steps))
+            val schedule = checkNotNull(steps)
+            check(schedule.sourceMismatch(fileScopes, recursiveGroups) == null)
+            val claim = PublishedLogicModule(source.name, emptyList(), snapshot.publishedPackages(plan, publicOnly = false), schedule)
+            capturePrelude(BundledPreludeReplay(revisions, claim, module.kernelRules.sorted()))
         }
         if (capture != null) captureSource(capture, source, plan, dependencies, snapshot, steps.orEmpty())
         return snapshot
     }
+
+    private fun CheckedModuleSnapshot.publishedPackages(plan: LogicModuleScope, publicOnly: Boolean) =
+        packages.mapValues { (name, pkg) ->
+            val aliases = pkg.names.flatMap { (spelling, bindings) ->
+                bindings.filter { it.declaringPackage != name }.map { LibraryAlias(spelling, it.name, it.declaringPackage) }
+            }
+            val files = plan.scopes.getValue(name).files
+            val publishedFiles = if (publicOnly) listOf(ReplayFileScope(name,
+                files.flatMap { it.declarations }.mapNotNull { symbols ->
+                    symbols.filter { it.visibility == Visibility.PUBLIC && it.name in module.exports }.takeIf { it.isNotEmpty() }
+                }, emptySet(), emptySet())) else files
+            PublishedLogicPackage(name, publishedFiles, aliases)
+        }
 
     private fun captureSource(
         capture: LogicLibraryCapture, source: LogicSourceModule, plan: LogicModuleScope,
@@ -528,18 +538,10 @@ internal class ModuleChecker(
     ) {
         val module = snapshot.module
         val projectPublication = capture.project
-        val packages = snapshot.packages.mapValues { (name, pkg) ->
+        for (name in snapshot.packages.keys) {
             if (!sources.isPublishablePackage(name)) throw LogicInputError("invalid published package '$name'")
-            val aliases = pkg.names.flatMap { (spelling, bindings) ->
-                bindings.filter { it.declaringPackage != name }.map { LibraryAlias(spelling, it.name, it.declaringPackage) }
-            }
-            val files = plan.scopes.getValue(name).files
-            val publishedFiles = if (capture.publicOnly) listOf(ReplayFileScope(name,
-                files.flatMap { it.declarations }.mapNotNull { symbols ->
-                    symbols.filter { it.visibility == Visibility.PUBLIC && it.name in module.exports }.takeIf { it.isNotEmpty() }
-                }, emptySet(), emptySet())) else files
-            PublishedLogicPackage(name, publishedFiles, aliases)
         }
+        val packages = snapshot.publishedPackages(plan, capture.publicOnly)
         val externalInterfaces = buildMap {
             for (pkg in dependencies.keys) {
                 val provider = libraries[pkg] ?: continue
@@ -591,6 +593,27 @@ internal class ModuleChecker(
         val owner = if (declaredHere(name)) module else importedOwner(name)
             ?: throw LogicInputError("declaration '$name' has no checked source or interface")
         sourceMatch = CheckedDeclaration(name, owner)
+    }
+
+    private fun importPrelude(image: BundledPreludeReplay, origin: PreludeOrigin): CheckedModuleSnapshot {
+        val claim = image.module
+        fun reject(message: String): Nothing = throw LogicInputError("invalid installed Prelude: $message")
+        val packages = timings.measurePhase("prelude-install") {
+            val scopes = claim.packages.mapValues { (pkg, spec) -> PackageScopes(pkg, spec.files) }
+            val exports = claim.exports(scopes, emptyList(), ::reject)
+            val origins = image.revisions.map { it.path }
+            claim.steps.sourceMismatch(claim.files)?.let(::reject)
+            val module = installModule(claim.name, emptyList(), scopes.values, checkpoint, decisionReexports(exports, scopes), origin) { sessions ->
+                replaySteps(sessions, claim.steps, origins, origins.indexOf(quotientSource))
+            }
+            if (module.trustedAxioms.isNotEmpty() || module.kernelRules.sorted() != image.kernelRules) {
+                reject("the installed trust dependencies differ from the publication")
+            }
+            claim.installedPackages(module, scopes, exports, library = null)
+        }
+        val identity = artifacts?.identity(claim.name, true, image.revisions, emptyList(), TacticLimits())
+        restored.add(claim.name)
+        return CheckedModuleSnapshot(image.revisions, emptyList(), packages, identity, bundledPrelude = origin)
     }
 
     private fun checkPublished(library: PublishedLogicLibrary, claim: PublishedLogicModule): CheckedModuleSnapshot {
@@ -645,21 +668,8 @@ internal class ModuleChecker(
             return reuse(name, cached.copy(packages = packages, library = origin))
         }
         val scopes = claim.packages.mapValues { (pkg, spec) -> PackageScopes(pkg, spec.files) }
-        val own = scopes.mapValues { (pkg, scope) -> ownExports(pkg, scope.symbolsByFile.values.flatten()) }
         val visibleImports = if (claim.surface == null) dependencies else dependencies.filterKeys { it in claim.interfaceImports }
-        val availableBindings = (own.values + visibleImports.values.map { it.names }).asSequence()
-            .flatMap { it.values.asSequence().flatten() }
-            .associateBy { it.declaringPackage to it.name }
-        val exports = claim.packages.mapValues { (pkg, spec) ->
-            val reexports = linkedMapOf<String, MutableList<Export>>()
-            for (alias in spec.aliases) {
-                val binding = availableBindings[alias.owner to alias.name]
-                    ?: library.reject("'${alias.name}' is unavailable for re-export by '$pkg'")
-                reexports.getOrPut(alias.spelling, ::mutableListOf).add(binding.reexportedAs(alias.spelling))
-            }
-            for ((spelling, bindings) in own.getValue(pkg)) reexports.getOrPut(spelling, ::mutableListOf).addAll(bindings)
-            reexports.mapValues { it.value.distinct() }
-        }
+        val exports = claim.exports(scopes, visibleImports.values, library::reject)
         val module = try {
             val surface = claim.surface
             if (surface != null) {
@@ -684,8 +694,36 @@ internal class ModuleChecker(
         } catch (failure: LogicDiagnostic) {
             library.reject("cannot install '$name' (${failure.message})")
         }
+        val checked = claim.installedPackages(module, scopes, exports, library)
+        imported.addAll(claim.packages.keys)
+        return CheckedModuleSnapshot(emptyList(), modules, checked, identity, origin)
+    }
+
+    private fun PublishedLogicModule.exports(
+        scopes: Map<String, PackageScopes>, imports: Collection<LogicPackage>, reject: (String) -> Nothing,
+    ): Map<String, Map<String, List<Export>>> {
+        val own = scopes.mapValues { (pkg, scope) -> ownExports(pkg, scope.symbolsByFile.values.flatten()) }
+        val availableBindings = (own.values + imports.map { it.names }).asSequence()
+            .flatMap { it.values.asSequence().flatten() }
+            .associateBy { it.declaringPackage to it.name }
+        return packages.mapValues { (pkg, spec) ->
+            val reexports = linkedMapOf<String, MutableList<Export>>()
+            for (alias in spec.aliases) {
+                val binding = availableBindings[alias.owner to alias.name]
+                    ?: reject("'${alias.name}' is unavailable for re-export by '$pkg'")
+                reexports.getOrPut(alias.spelling, ::mutableListOf).add(binding.reexportedAs(alias.spelling))
+            }
+            for ((spelling, bindings) in own.getValue(pkg)) reexports.getOrPut(spelling, ::mutableListOf).addAll(bindings)
+            reexports.mapValues { it.value.distinct() }
+        }
+    }
+
+    private fun PublishedLogicModule.installedPackages(
+        module: CheckedModule, scopes: Map<String, PackageScopes>, exports: Map<String, Map<String, List<Export>>>,
+        library: PublishedLogicLibrary?,
+    ): Map<String, LogicPackage> {
         val unavailable = buildSet {
-            for (step in claim.steps) {
+            for (step in steps) {
                 val candidate = step.candidate as? DeclarationCandidate.Inductive ?: continue
                 val family = candidate.inductive
                 if (family is UncheckedRecordClass && module.hasPropOnlyElimination(family.name)) {
@@ -696,15 +734,15 @@ internal class ModuleChecker(
             }
         }
         if (module.exports != scopes.values.flatMapTo(mutableSetOf()) { it.publicNames } - unavailable) {
-            library.reject("public declarations of '$name' differ from its interface")
+            val error = "public declarations of '$name' differ from its interface"
+            library?.reject(error) ?: throw LogicInputError(error)
         }
-        val checked = claim.packages.mapValues { (pkg, spec) ->
-            val origins = publishedOrigins(library, spec).withoutUnavailableSymbols(unavailable)
+        return packages.mapValues { (pkg, spec) ->
+            val files = if (library == null) scopes.getValue(pkg).symbolsByFile else publishedOrigins(library, spec)
+            val origins = files.withoutUnavailableSymbols(unavailable)
             registerSymbols(origins)
             LogicPackage(pkg, module, exports.getValue(pkg).withoutUnavailable(unavailable), origins)
         }
-        imported.addAll(claim.packages.keys)
-        return CheckedModuleSnapshot(emptyList(), modules, checked, identity, origin)
     }
 
     private fun publishedOrigins(library: PublishedLogicLibrary, pkg: PublishedLogicPackage): Map<String, List<LogicSymbol>> =
@@ -1125,7 +1163,9 @@ private fun Program.recursiveEffectGroups(): Map<Int, Int> = buildMap {
     }
 }
 
-private fun List<ModuleReplayStep>.sourceMismatch(files: List<ReplayFileScope>, recursiveGroups: List<Map<Int, Int>>): String? {
+private fun List<ModuleReplayStep>.sourceMismatch(
+    files: List<ReplayFileScope>, recursiveGroups: List<Map<Int, Int>>? = null,
+): String? {
     val expectedCount = files.sumOf { it.declarations.size }
     if (size != expectedCount) return "expected $expectedCount declarations, found $size"
     val seen = files.map { BooleanArray(it.declarations.size) }
@@ -1135,7 +1175,7 @@ private fun List<ModuleReplayStep>.sourceMismatch(files: List<ReplayFileScope>, 
             ?: return "step ${index + 1} references unknown declaration index ${step.declaration} in '${file.origin}'"
         val symbol = slot.firstOrNull()
             ?: return "step ${index + 1} references unknown declaration index ${step.declaration} in '${file.origin}'"
-        if (step.recursiveMemberCount != (recursiveGroups[step.file][step.declaration] ?: 0)) {
+        if (recursiveGroups != null && step.recursiveMemberCount != (recursiveGroups[step.file][step.declaration] ?: 0)) {
             return "step ${index + 1} changes the recursive effect group of '${symbol.name}'"
         }
         if (seen[step.file][step.declaration]) return "step ${index + 1} repeats '${symbol.name}' in '${file.origin}'"

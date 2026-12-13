@@ -59,20 +59,7 @@ internal object LogicLibraryCodec {
                 if (isInterface) {
                     values(claim.interfaceImports.sorted(), ::writeString)
                 }
-                values(claim.packages.values) { pkg ->
-                    writeString(pkg.name)
-                    values(pkg.files) { file ->
-                        writeString(file.origin)
-                        values(file.declarations) { values(it, ::symbol) }
-                        values(file.importedNames, ::name)
-                        values(file.explicitAxioms, ::name)
-                    }
-                    values(pkg.aliases) { alias ->
-                        writeString(alias.spelling)
-                        name(alias.name)
-                        writeString(alias.owner)
-                    }
-                }
+                writePackages(this, claim.packages.values)
                 val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface), includeTactics)
                     else ModuleReplayCodec.encodeLocal(claim.steps)
                 writeInt(payload.size)
@@ -80,6 +67,35 @@ internal object LogicLibraryCodec {
             }
         }
         return bytes.toByteArray()
+    }
+
+    internal fun writePackages(writer: ReplayWriter, packages: Collection<PublishedLogicPackage>) = with(writer) {
+        values(packages) { pkg ->
+            writeString(pkg.name)
+            values(pkg.files) { file ->
+                writeString(file.origin)
+                values(file.declarations) { values(it, ::symbol) }
+                values(file.importedNames, ::name)
+                values(file.explicitAxioms, ::name)
+            }
+            values(pkg.aliases) { alias ->
+                writeString(alias.spelling)
+                name(alias.name)
+                writeString(alias.owner)
+            }
+        }
+    }
+
+    internal fun readPackages(reader: ReplayReader): Map<String, PublishedLogicPackage> = with(reader) {
+        unique(values {
+            val packageName = readRequiredString()
+            format(validLibraryPackage(packageName), "invalid published package '$packageName'")
+            val files = values {
+                ReplayFileScope(readRequiredString(), values { values(::symbol) }, names(), names())
+            }
+            val aliases = values { LibraryAlias(readRequiredString(), name(), readRequiredString()) }
+            packageName to PublishedLogicPackage(packageName, files, aliases)
+        })
     }
 
     /** A JVM publication adds names for the selected module after the exact logical publication. */
@@ -146,15 +162,7 @@ internal object LogicLibraryCodec {
                         "invalid public import scope for '$moduleName'")
                     packages.toSet()
                 } else emptySet()
-                val packages = unique(values {
-                    val packageName = readRequiredString()
-                    format(validLibraryPackage(packageName), "invalid published package '$packageName'")
-                    val files = values {
-                        ReplayFileScope(readRequiredString(), values { values(::symbol) }, names(), names())
-                    }
-                    val aliases = values { LibraryAlias(readRequiredString(), name(), readRequiredString()) }
-                    packageName to PublishedLogicPackage(packageName, files, aliases)
-                })
+                val packages = readPackages(reader)
                 format(packages.isNotEmpty(), "no packages in '$moduleName'")
                 val length = readCount(available())
                 val payload = DataInputStream(ByteArrayInputStream(readNBytes(length)))
