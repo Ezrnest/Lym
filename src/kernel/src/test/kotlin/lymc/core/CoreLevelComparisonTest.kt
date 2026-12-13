@@ -70,6 +70,19 @@ class CoreLevelComparisonTest {
     }
 
     @Test
+    fun aParametricLevelIsPropOnlyIfItIsZeroForEveryAssignment() {
+        val u = universeParam(0)
+        val v = universeParam(1)
+        val zero = CoreLevel.IMax(CoreLevel.Succ(u), PROP_SORT_LEVEL)
+        val joined = CoreLevel.Max(zero, CoreLevel.IMax(v, zero))
+        val conditional = CoreLevel.IMax(zero, v)
+        assertTrue(joined.equivalentTo(PROP_SORT_LEVEL))
+        assertTrue(joined.leq(conditional))
+        assertFalse(conditional.leq(joined))
+        assertFalse(joined.equivalentTo(conditional))
+    }
+
+    @Test
     fun independentGuardsCanBeBoundedWithoutConsideringEverySignAssignment() {
         val u = universeParam(0)
         val guards = (1..24).map(::universeParam)

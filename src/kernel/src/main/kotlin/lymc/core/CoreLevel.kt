@@ -13,9 +13,13 @@ import java.util.IdentityHashMap
 sealed interface CoreLevel {
     val maxParameterId: Int
 
+    /** True exactly when every instantiation of this level denotes Prop. */
+    val isAlwaysZero: Boolean
+
     /** Concrete non-negative universe level. */
     data class Fixed(val value: Int) : CoreLevel {
         override val maxParameterId: Int get() = -1
+        override val isAlwaysZero: Boolean get() = value == 0
         init {
             require(value >= 0) { "universe level must be non-negative" }
         }
@@ -24,6 +28,7 @@ sealed interface CoreLevel {
     /** Universe parameter bound by a declaration's `universeParameters`. */
     data class Param(val id: Int) : CoreLevel {
         override val maxParameterId: Int get() = id
+        override val isAlwaysZero: Boolean get() = false
         init {
             require(id >= 0) { "universe parameter id must be non-negative" }
         }
@@ -32,16 +37,19 @@ sealed interface CoreLevel {
     /** Successor universe level. */
     data class Succ(val level: CoreLevel) : CoreLevel {
         override val maxParameterId: Int = level.maxParameterId
+        override val isAlwaysZero: Boolean get() = false
     }
 
     /** Predicative maximum of two universe levels. */
     data class Max(val left: CoreLevel, val right: CoreLevel) : CoreLevel {
         override val maxParameterId: Int = maxOf(left.maxParameterId, right.maxParameterId)
+        override val isAlwaysZero: Boolean = left.isAlwaysZero && right.isAlwaysZero
     }
 
     /** Impredicative maximum used by dependent function sorts. */
     data class IMax(val left: CoreLevel, val right: CoreLevel) : CoreLevel {
         override val maxParameterId: Int = maxOf(left.maxParameterId, right.maxParameterId)
+        override val isAlwaysZero: Boolean = right.isAlwaysZero
     }
 }
 

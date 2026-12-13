@@ -13,7 +13,8 @@ internal fun compareLevels(left: CoreLevel, right: CoreLevel, equality: Boolean)
         lhs === rhs -> true
         lhs is CoreLevel.Fixed && rhs is CoreLevel.Fixed ->
             if (equality) lhs.value == rhs.value else lhs.value <= rhs.value
-        !equality && lhs == PROP_SORT_LEVEL -> true
+        lhs.isAlwaysZero -> !equality || rhs.isAlwaysZero
+        rhs.isAlwaysZero -> false
         lhs is CoreLevel.Param && rhs is CoreLevel.Param -> lhs.id == rhs.id
         lhs is CoreLevel.Fixed && rhs is CoreLevel.Param || lhs is CoreLevel.Param && rhs is CoreLevel.Fixed -> false
         else -> LevelComparison(lhs, rhs, equality).compare()
@@ -30,8 +31,6 @@ private class LevelComparison(private val left: CoreLevel, private val right: Co
     private var remainingWork = 250_000
 
     fun compare(): Boolean {
-        if (right == PROP_SORT_LEVEL) return requirements(left)?.isEmpty() == true
-        if (left == PROP_SORT_LEVEL) return requirements(right)?.isEmpty() == true
         if (sameStructure()) return true
         val splits = ArrayDeque<Int>()
         while (true) {
