@@ -375,10 +375,10 @@ internal class LogicTerms(
         }
     }
 
-    fun effectWorkerGroups(target: EffectCallSignature): ApplicationGroups? =
-        parameterGroups[target.name]?.takeIf { it.effectWorker }
+    fun effectWorkerGroups(target: LName): ApplicationGroups? =
+        parameterGroups[target]?.takeIf { it.effectWorker }
 
-    fun hasParameterGroups(target: LName): Boolean = (parameterGroups[target]?.sizes?.size ?: 0) > 1
+    private fun hasParameterGroups(target: LName): Boolean = (parameterGroups[target]?.sizes?.size ?: 0) > 1
 
     fun groupedEffectTarget(
         reference: Expr, scope: LogicScope, peers: Set<LName>, lookup: (LName) -> EffectCallSignature?,
@@ -386,9 +386,8 @@ internal class LogicTerms(
         if (parameterGroups.isEmpty()) return null
         val source = (reference as? Expr.TypeApply)?.callee ?: reference
         val (spelling, target) = directCallee(source, scope) ?: return null
-        if (!hasParameterGroups(target) || target in peers || target in virtualMembers) return null
+        if (effectWorkerGroups(target) == null || target in peers || target in virtualMembers) return null
         val signature = lookup(target) ?: return null
-        if (effectWorkerGroups(signature) == null) return null
         onLookup(spelling, reference.span, listOf(target))
         return signature
     }
@@ -2197,7 +2196,10 @@ internal class LogicTerms(
         }
         val authored = bind(scope, emptyList(), ast.params)
         val parameters = authored.bindings.drop(scope.bindings.size)
-        val result = typeAnnotation(ast.result, authored)
+        // Preserve the next packet under this result binder. A transparent callable
+        // alias would otherwise hide the next application from the closure proof.
+        val declared = typeAnnotation(ast.result, authored)
+        val result = kernel.whnf(authored.context, declared).takeIf { head(it)?.name == closureHandle } ?: declared
         fun rank(context: CoreContext, type: LymTerm, span: SourceSpan): CoreLevel {
             val sort = kernel.whnf(context, kernel.infer(context, type)) as? LymTerm.Sort
                 ?: throw LogicDiagnostic(span, "an effect callable parameter or result needs a supported payload type")

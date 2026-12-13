@@ -81,9 +81,27 @@ enum class Visibility {
     PUBLIC,
 }
 
+/** Specifications shared by a declared function and a callable type at one application. */
+sealed interface CallableSpec {
+    val modifiers: Set<FunModifier>
+    val noThrow: Boolean
+    val throwsTypes: List<TypeAst>?
+    val reads: FootprintClause?
+    val modifies: FootprintClause?
+    val noEscape: List<NoEscapeClause>
+
+    val isGhost: Boolean get() = FunModifier.GHOST in modifiers
+    val isPure: Boolean get() = isGhost || FunModifier.PURE in modifiers || FunModifier.TOTAL in modifiers
+    val requiresTermination: Boolean get() = isGhost || FunModifier.TERMINATING in modifiers || FunModifier.TOTAL in modifiers
+    val requiresNoThrow: Boolean get() = isGhost || FunModifier.TOTAL in modifiers || noThrow
+    val isTotal: Boolean get() = isPure && requiresTermination && requiresNoThrow
+    /** An explicit empty range is binding. A wildcard imposes no upper bound. */
+    val hasAccessBound: Boolean get() = reads?.places != null || modifies?.places != null
+}
+
 data class FunDecl(
     val name: String,
-    val modifiers: Set<FunModifier>,
+    override val modifiers: Set<FunModifier>,
     val typeParams: List<TypeParam>,
     val params: List<Param>,
     val returnType: TypeAst,
@@ -95,8 +113,8 @@ data class FunDecl(
     /** Source member spelling; receiver declarations have a separate signature-qualified [name]. */
     val extensionMemberName: String? = null,
     /** Source-declared errors in addition to the default runtime error. */
-    val throwsTypes: List<TypeAst>? = null,
-    val noThrow: Boolean = false,
+    override val throwsTypes: List<TypeAst>? = null,
+    override val noThrow: Boolean = false,
     val noThrowProof: ProofBlock? = null,
     val decreases: DecreaseClause? = null,
     val wellFoundedDecrease: WellFoundedDecreaseClause? = null,
@@ -108,20 +126,16 @@ data class FunDecl(
     val decisionFor: DecisionAnnotation? = null,
     val isExtensionProperty: Boolean = false,
     val mayReferenceSelf: Boolean = true,
-    val reads: FootprintClause? = null,
-    val modifies: FootprintClause? = null,
-    val noEscape: List<NoEscapeClause> = emptyList(),
+    override val reads: FootprintClause? = null,
+    override val modifies: FootprintClause? = null,
+    override val noEscape: List<NoEscapeClause> = emptyList(),
     /** An exported computational equation may be used in conversion by another source module. */
     val transparent: Boolean = false,
     val coercionRoles: Set<CoercionRole> = emptySet(),
     /** Authored value arities, including the first group. Empty for single-list declarations. */
     val parameterGroupSizes: List<Int> = emptyList(),
-) : Decl {
-    val isGhost: Boolean get() = FunModifier.GHOST in modifiers
-    val isPure: Boolean get() = isGhost || FunModifier.PURE in modifiers || FunModifier.TOTAL in modifiers
-    val requiresTermination: Boolean get() = isGhost || FunModifier.TERMINATING in modifiers || FunModifier.TOTAL in modifiers
-    val requiresNoThrow: Boolean get() = isGhost || FunModifier.TOTAL in modifiers || noThrow
-    val isTotal: Boolean get() = isPure && requiresTermination && requiresNoThrow
+) : Decl, CallableSpec {
+    val hasFinalGroupContract: Boolean get() = contracts.isNotEmpty() || hasAccessBound || requiresTermination
     val hasDecreaseClause: Boolean get() = decreases != null || wellFoundedDecrease != null
 }
 
@@ -494,23 +508,18 @@ sealed interface TypeAst {
         val parameterGroupSizes: List<Int> = emptyList(),
     ) : TypeAst
     data class Callable(
-        val modifiers: Set<FunModifier>,
+        override val modifiers: Set<FunModifier>,
         val params: List<Param>,
         val result: TypeAst,
-        val throwsTypes: List<TypeAst>,
-        val noThrow: Boolean,
+        override val throwsTypes: List<TypeAst>,
+        override val noThrow: Boolean,
         override val span: SourceSpan,
-        val reads: FootprintClause? = null,
-        val modifies: FootprintClause? = null,
+        override val reads: FootprintClause? = null,
+        override val modifies: FootprintClause? = null,
         val ensures: List<Ensures> = emptyList(),
         val exceptional: ExceptionalEnsures? = null,
-        val noEscape: List<NoEscapeClause> = emptyList(),
-    ) : TypeAst {
-        val isPure get() = FunModifier.PURE in modifiers || FunModifier.TOTAL in modifiers
-        val requiresTermination get() = FunModifier.TERMINATING in modifiers || FunModifier.TOTAL in modifiers
-        val requiresNoThrow get() = noThrow || FunModifier.TOTAL in modifiers
-        val isTotal get() = isPure && requiresTermination && requiresNoThrow
-    }
+        override val noEscape: List<NoEscapeClause> = emptyList(),
+    ) : TypeAst, CallableSpec
     /** An authored operator. Its operands may themselves contain binders or type applications. */
     data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Equality(val left: TypeAst, val right: TypeAst, override val span: SourceSpan) : TypeAst

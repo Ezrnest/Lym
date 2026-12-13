@@ -17,6 +17,121 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun accessBoundsBelongToTheLastApplicationAndSurviveAPrivateWorkerAndSnapshot() {
+        val provider = root.resolve("store").createDirectories().resolve("Store.lym")
+        val source = """
+            package store
+            public class Cell(var value: Nat, var spare: Nat)
+            private fun put(cell: Cell)(n: Nat): Unit #nothrow #reads {} #modifies {cell.value} {
+                cell.value = n
+            }
+            public fun copy(from: Cell)(into: Cell): Unit #nothrow
+                #reads {from.value} #modifies {into.value} = put(into)(from.value)
+            public fun untouched(a: Nat)(b: Nat): Nat #nothrow #reads {} #modifies {} = a
+        """.trimIndent()
+        val archive = root.resolve("store.snapshot")
+        val input = CompilationSession().use { session ->
+            provider.writeText(source)
+            val id = session.writeLocalBuildSnapshot(listOf(provider), listOf(root), archive)
+            for (wrong in listOf("cell.value = n" to "cell.spare = n", "from.value)" to "from.spare)")) {
+                provider.writeText(source.replace(wrong.first, wrong.second))
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(provider), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#reads/#modifies")
+            }
+            LogicLibraryInput.localSnapshot(archive, id)
+        }
+        Files.delete(provider)
+        val client = root.resolve("client").createDirectories().resolve("Use.lym")
+        val usage = """
+            package client
+            import store.*
+            public fun use(a: Cell, b: Cell): Nat #nothrow #reads {a.value} #modifies {b.value} {
+                val save = copy(a)
+                save(b)
+                return untouched(1)(2)
+            }
+        """.trimIndent()
+        CompilationSession(listOf(input)).use { compiler ->
+            client.writeText(usage)
+            compiler.check(listOf(client), listOf(root)).selectExport("client.use")
+            client.writeText(usage.replace("save(b)", "save(a)"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#modifies")
+        }
+    }
+
+    @Test fun exceptionalPostconditionUsesTheActualArgumentsOfBothGroups() {
+        val file = root.resolve("raise").createDirectories().resolve("Store.lym")
+        val source = """
+            package raise
+            import lym.core.*
+            public class Cell(var count: Nat)
+            public fun fail(cell: Cell, selected: RuntimeException)(v: Nat): Nat
+                #terminating #throws RuntimeException #ensures throws { (error == selected) ∧ (cell.count == v) } {
+                cell.count = v
+                throw selected
+            }
+            public fun use(cell: Cell, selected: RuntimeException, n: Nat): Nat {
+                val write = fail(cell, selected)
+                return try { write(n) } catch {
+                    case caught: RuntimeException => {
+                        check { (caught == selected) ∧ (cell.count == n) } by proof { @assumption() }
+                        cell.count
+                    }
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("raise.use")
+            file.writeText(source.replace("cell.count = v", "cell.count = 0"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+        }
+    }
+
+    @Test fun aGroupedFunctionReferenceKeepsEachApplicationAndItsEvidence() {
+        val file = root.resolve("handles").createDirectories().resolve("Choose.lym")
+        val source = """
+            package handles
+            private fun pick(a: Nat)(b: Nat, c: Nat): Nat #nothrow #requires static (ok: a == a) = c
+            public type Pick = fun(Nat)(Nat, Nat): Nat #nothrow
+            public fun make(): Pick #nothrow = pick
+            public fun use(n: Nat): Nat #nothrow = make()(n)(1, 2)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("handles.use")
+            file.writeText(source.replace("a == a", "a == b"))
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'ok'")
+            file.writeText(source.replace("fun(Nat)(Nat, Nat)", "fun(Nat, Nat, Nat)"))
+            val flat = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(flat.message.orEmpty(), "parameter group")
+        }
+    }
+
+    @Test fun anErasedIndexIsRebasedInTheCapturedScopeAndNeverBecomesACallbackArgument() {
+        val file = root.resolve("capture").createDirectories().resolve("Choose.lym")
+        val source = """
+            package capture
+            import lym.core.*
+            public type Action = fun(Nat): Nat #nothrow
+            public inductive class Box<A: Type, n: Nat>(value: A): Type
+            private fun read<A, n: Nat>(actual: Nat, box: Box<A,n>)(later: Nat): A #nothrow
+                #requires static (ok: n == actual) = box.value
+            public fun make(extra: Nat, n: Nat, box: Box<Nat,n>): Action #nothrow =
+                read<Nat,n>(n, box)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val entry = session.check(listOf(file), listOf(root)).selectExport("capture.make")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            file.writeText(source.replace("read<Nat,n>(n, box)", "read<Nat,n>(extra, box)"))
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(missing.message.orEmpty(), "outside its capture telescope")
+        }
+    }
+
     @Test fun onlyACompleteCallMayEnterTheCheckedWorker() {
         val provider = root.resolve("api").createDirectories().resolve("Pick.lym")
         provider.writeText("""

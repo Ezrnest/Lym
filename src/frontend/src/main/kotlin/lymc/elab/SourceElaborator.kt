@@ -332,7 +332,7 @@ class SourceElaborator(
         }
         val measured = declarations.any { it.requiresTermination || it.hasDecreaseClause }
         for (declaration in declarations) {
-            if (declaration.parameterGroupSizes.isNotEmpty() && declaration.contracts.isNotEmpty()) {
+            if (declaration.usesEffectGroupWorker) {
                 throw LogicDiagnostic(declaration.span, "a contracted parameter group requires a non-mutual function")
             }
             if (!declaration.usesEffectWorker || declaration.extensionMemberName != null) {
@@ -344,8 +344,7 @@ class SourceElaborator(
             if (declaration.isPure) {
                 throw LogicDiagnostic(declaration.span, "this mutual effect group does not support #pure")
             }
-            if (!measured && (declaration.reads?.places != null ||
-                    declaration.modifies?.places != null || declaration.contracts.any { it !is Requires })) {
+            if (!measured && (declaration.hasAccessBound || declaration.contracts.any { it !is Requires })) {
                 throw LogicDiagnostic(declaration.span, "this partial mutual group supports only preconditions and #nothrow")
             }
         }
@@ -706,7 +705,6 @@ class SourceElaborator(
                             slot.takeIf { reference }
                         }
                     }
-                    val hasAccessBound = declaration.reads?.places != null || declaration.modifies?.places != null
                     if (declaration.usesEffectWorker) {
                         val workerName = nominalWorker ?: qualified(declaration)
                         if (declaration.mutualGroup != null) {
@@ -736,7 +734,7 @@ class SourceElaborator(
                             kernel, decisionClaim(declaration, onLookup), nominalAllocation, exceptionClass, nominalField)
                     }
                     if (declaration.contracts.any { (!declaration.isGhost && declaration.tacticAnnotation == null) || it !is Requires } ||
-                        hasAccessBound ||
+                        declaration.hasAccessBound ||
                         declaration.hasDecreaseClause || declaration.noThrowProof != null || declaration.noEscape.isNotEmpty() ||
                         declaration.throwsTypes != null || declaration.intrinsic != null || declaration.decisionFor != null ||
                         declaration.coercionRoles.isNotEmpty() || declaration.mutualGroup != null) {

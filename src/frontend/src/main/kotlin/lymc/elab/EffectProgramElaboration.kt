@@ -746,7 +746,7 @@ internal fun elaborateEffectBody(
     indexedObject: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
     indexedOperation: IndexedOperation? = null,
     literalTerms: (() -> LogicTerms)? = null,
-    groupAdapter: EffectGroupAdapter? = null,
+    bindGroup: ((LogicScope, Int) -> LogicScope)? = null,
     callbackOutcome: CallbackOutcome? = null,
 ): ElaboratedEffectBody {
     val declaration = prepared.declaration
@@ -1082,7 +1082,7 @@ internal fun elaborateEffectBody(
         }
     }
     val typePrefix = bindTypeParameters(ambient)
-    val parameters = bindWorkerValues(typePrefix).let { groupAdapter?.bind(it, typePrefixDepth) ?: it }
+    val parameters = bindWorkerValues(typePrefix).let { bindGroup?.invoke(it, typePrefixDepth) ?: it }
     fun resultAt(depth: Int): LymTerm = workerResult.weaken(depth - parameters.bindings.size)
     fun usesMeasuredParameter(position: Int): Boolean =
         position in typePrefixDepth until parameters.bindings.size &&
@@ -2687,10 +2687,10 @@ internal fun elaborateEffectBody(
             val applied = call.callee as? Expr.TypeApply
             val explicitTypes = applied?.args.orEmpty()
             val named = invocation as? EffectInvocation.Named
-            if (prefix == null && named != null && terms.effectWorkerGroups(named.target) != null) {
+            if (prefix == null && named != null && terms.effectWorkerGroups(named.name) != null) {
                 throw LogicDiagnostic(call.span, "a contracted function requires separate parameter groups")
             }
-            if (invocation is EffectInvocation.Peer && declaration.contracts.isNotEmpty() && terms.hasParameterGroups(invocation.name)) {
+            if (invocation is EffectInvocation.Peer && terms.effectWorkerGroups(invocation.name) != null) {
                 throw LogicDiagnostic(call.span, "a recursive call cannot bypass a contracted parameter group")
             }
             val explicitTypeCount = if (named?.target?.nominalOwner != null && invocation.arguments.size > call.args.size) 0 else typeCount
@@ -3161,19 +3161,22 @@ internal fun elaborateEffectBody(
                 if (target in peers) throw LogicDiagnostic(reference.span, "a recursive group member must be called directly within its group")
                 lookupCall(target)
             } ?: return null
-            if (terms.effectWorkerGroups(target) != null) {
-                throw LogicDiagnostic(reference.span, "a contracted parameter group cannot be bound as a callback")
-            }
+            val groups = terms.effectWorkerGroups(target.name)
             val view = EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }
                 ?: throw LogicDiagnostic(reference.span, "function reference needs a supported callback signature")
             val outcome = CallbackOutcome.forBound(view.errorType)
-            if (outcome != null && target.arguments.requirements.isEmpty() &&
-                target.nominalOwner == null) {
+            if (groups != null) {
+                // This application captures the first group. The result view must admit the
+                // remaining groups and only the final one can enter the contracted worker.
+                terms.checkGroup(target.name.value, groups, view.parameterTypes.size, reference.span)
+            } else if (outcome != null && target.nominalOwner == null) {
                 for (error in target.contract?.exceptions.orEmpty()) {
                     if (outcome.errors.none { it == error || it in exceptionLineage(error) }) {
                         throw LogicDiagnostic(reference.span, "exception '$error' is outside the callback's #throws bound")
                     }
                 }
+            }
+            if (groups != null || outcome != null && target.nominalOwner == null) {
                 val parameters = view.parameterTypes.indices.map { index ->
                     Param("\$argument$index", TypeAst.Hole(reference.span), false, reference.span)
                 }
@@ -3280,7 +3283,7 @@ internal fun elaborateEffectBody(
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                 pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms,
-                groupAdapter = adapter, callbackOutcome = outcome)
+                bindGroup = adapter?.inLiteral(::rebase), callbackOutcome = outcome)
             if (region.inferredError != null) {
                 if (outcome != null) {
                     throw LogicDiagnostic(expression.span, "a callback can raise an exception outside its declared #throws bound")
@@ -3399,9 +3402,6 @@ internal fun elaborateEffectBody(
                 EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }?.errorType
                     ?: throw LogicDiagnostic(span, "a partial application needs a supported callback signature")
             val outcome = CallbackOutcome.forBound(errorType)
-            if (prefix.valueIndices.isNotEmpty() || signature.arguments.requirements.any { it.runtime != null }) {
-                throw LogicDiagnostic(span, "a grouped callback needs a worker without runtime preconditions or value indices")
-            }
             // Only the last application can run the worker. Compare the public bounds,
             // even if this particular implementation has a narrower inferred carrier.
             if (final && !signature.noThrow) {
@@ -3421,9 +3421,10 @@ internal fun elaborateEffectBody(
             // A closed literal can stay in the checked call. It consumes no runtime slot,
             // remains available for proofs and leaves a returned factory as the first step.
             val keepConstants = expected != null && literalTerms != null && prefix.arguments.any { it.isClosedNatural }
-            if (keepConstants || !final || outcome != null || signature.arguments.requirements.isNotEmpty()) {
-                // Run normal call elaboration inside a fresh checked worker. Static proofs
-                // must work there for every argument accepted by the requested callback.
+            if (keepConstants || !final || outcome != null || prefix.valueIndices.isNotEmpty() ||
+                signature.arguments.requirements.isNotEmpty()) {
+                // Recheck static evidence for every admitted argument. Dynamic decisions
+                // use the heap on each invocation and must fit the callback's error bound.
                 if (expected == null) throw LogicUnsolved(span, "partial application needs a callback type")
                 val slots = prefix.arguments.map { if (it.isClosedNatural) null else capture(it) }
                 val adapter = EffectGroupAdapter(prefix, slots)

@@ -156,6 +156,33 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun opaqueEffectReplayPreservesParameterGroupsAndFinalRequirements() {
+        val original = """
+            package api
+            public fun pick(a: Nat)(b: Nat, c: Nat): Nat #nothrow
+                #requires static (same: a == b) = b
+        """.trimIndent()
+        val provider = source("api/Pick.lym", original)
+        val client = source("client/Main.lym", """
+            package client
+            import api.pick
+            public fun use(x: Nat, y: Nat): Nat #nothrow = pick(x)(x, y)
+        """)
+        compileClient(client, provider).selectExport("client.use")
+
+        provider.writeText(original.replace(") = b", ") = c"))
+        assertContains(compileClient(client, provider).restoredModules, "client")
+
+        // The flattened worker has the same arguments, but the client must issue another application.
+        provider.writeText(original.replace("b: Nat, c: Nat", "b: Nat)(c: Nat"))
+        val regrouped = assertFailsWith<LogicDiagnostic> { compileClient(client, provider) }
+        assertContains(regrouped.message.orEmpty(), "parameter group")
+
+        provider.writeText(original.replace("a == b", "a == c"))
+        val strengthened = assertFailsWith<LogicDiagnostic> { compileClient(client, provider) }
+        assertContains(strengthened.message.orEmpty(), "missing static evidence for precondition 'same'")
+    }
+
     @Test fun proofGroupsReplayAcrossProviderChangesOnlyWhileTheirActualReadsMatch() {
         val original = """
             package api

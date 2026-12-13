@@ -11,7 +11,7 @@ import lymc.sir.EffectCallSignature
 import lymc.sir.SirValue
 
 internal val FunDecl.usesEffectGroupWorker: Boolean
-    get() = usesEffectWorker && parameterGroupSizes.isNotEmpty() && contracts.isNotEmpty()
+    get() = usesEffectWorker && parameterGroupSizes.isNotEmpty() && hasFinalGroupContract
 
 /** The checked worker receives all operands. The source interface also retains the group boundaries. */
 internal fun FunDecl.effectGroupWorker(): FunDecl {
@@ -64,17 +64,24 @@ internal class EffectGroupAdapter(private val prefix: EffectGroupPrefix, private
         return Expr.Lambda(params, call, span)
     }
 
-    fun bind(parameters: LogicScope, typePrefixDepth: Int): LogicScope {
+    /** Rebase erased indices through the same capture mapping as the literal's parameter types. */
+    fun inLiteral(rebase: (LymTerm, Int) -> LymTerm): (LogicScope, Int) -> LogicScope {
+        val indices = prefix.valueIndices.map { rebase(it, prefix.depth) }
+        return { parameters, typePrefixDepth -> bind(parameters, typePrefixDepth, indices) }
+    }
+
+    private fun bind(parameters: LogicScope, typePrefixDepth: Int, indices: List<LymTerm>): LogicScope {
         // Literal workers inherit exactly the enclosing type parameters. Registration
         // arguments are already independent of the enclosing runtime telescope.
         val depth = parameters.bindings.size
-        val signature = prefix.registration.weakenAmbient(depth - typePrefixDepth)
+        val signature = prefix.registration.weakenAmbient(depth - typePrefixDepth).atValueIndices(indices)
         val arguments = slots.mapIndexed { index, local ->
             if (local == null) return@mapIndexed prefix.arguments[index].also { check(it.isClosedNatural) }
             val slot = typePrefixDepth + positions.getValue(local.index)
             PureValue(SirValue.Local(slot), parameters.valueAt(slot))
         }
-        return parameters.withEffectGroup(name, prefix.copy(signature = signature, arguments = arguments, depth = depth))
+        return parameters.withEffectGroup(name, prefix.copy(signature = signature, valueIndices = indices,
+            arguments = arguments, depth = depth))
     }
 }
 
@@ -97,7 +104,7 @@ internal fun LogicTerms.effectGroupPlan(
     }
     val prefix = (base as? Expr.Name)?.let { scope.effectGroup(it.value) }
     val target = prefix?.signature ?: groupedEffectTarget(base, scope, peers, lookup) ?: return null
-    val groups = prefix?.groups ?: effectWorkerGroups(target) ?: return null
+    val groups = prefix?.groups ?: effectWorkerGroups(target.name) ?: return null
     if (groups.sizes.sum() != target.parameterTypes.size) {
         throw LogicDiagnostic(expression.span, "parameter groups do not match the checked worker of '${target.name}'")
     }

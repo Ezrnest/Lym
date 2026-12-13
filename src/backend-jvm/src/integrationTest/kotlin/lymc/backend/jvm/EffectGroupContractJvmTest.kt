@@ -14,6 +14,48 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun callbackChecksTheCurrentHeapBeforeEveryFinalApplication() {
+        val source = root.resolve("guarded").createDirectories().resolve("Use.lym")
+        source.writeText("""
+            package guarded
+            import lym.core.*
+            private class Missing(): Exception("missing")
+            private class Cell(var value: Nat, var calls: Nat)
+            private type Action = fun(Nat, Bool): Nat #throws Exception
+            private fun read(cell: Cell)(expected: Nat, fail: Bool): Nat #throws Missing
+                #requires { cell.value == expected } {
+                cell.calls = Nat.Succ(cell.calls)
+                if (fail) { throw Missing() }
+                return cell.value
+            }
+            private fun bind(cell: Cell): Action #nothrow = read(cell)
+            private fun run(f: Action, n: Nat, fail: Bool): Nat =
+                try { f(n, fail) } catch {
+                    case caught: Missing => 81
+                    case other: RuntimeException => 91
+                    case unexpected: Exception => 101
+                }
+            public fun entry(): List<Nat> {
+                val cell = Cell(1, 0)
+                val alias = cell
+                val f = bind(cell)
+                val before = cell.calls
+                val a = run(f, 1, false)
+                alias.value = 2
+                val b = run(f, 1, true)
+                val c = run(f, 2, true)
+                val d = run(f, 2, false)
+                return [before, a, b, c, d, cell.calls]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("guarded.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("guards.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[0, 1, 91, 81, 2, 3]", runtime.display()) }
+    }
+
     @Test fun callbackUsesTheOriginalCaptureOnEveryInvocation() {
         val source = root.resolve("callbacks").createDirectories().resolve("Entry.lym")
         source.writeText("""

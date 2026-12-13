@@ -51,7 +51,7 @@ internal fun elaboratePureProgram(
         else -> false
     }
     if (!total ||
-        declaration.reads?.places != null || declaration.modifies?.places != null ||
+        declaration.hasAccessBound ||
         declaration.hasDecreaseClause || declaration.noThrowProof != null ||
         declaration.noEscape.isNotEmpty() || declaration.throwsTypes != null ||
         declaration.tacticAnnotation != null || declaration.coercionRoles.isNotEmpty() ||

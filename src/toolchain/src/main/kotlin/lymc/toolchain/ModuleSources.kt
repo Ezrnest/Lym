@@ -7,6 +7,7 @@ import lymc.artifact.ArtifactIdentity
 import lymc.elab.parseLogic
 import lymc.elab.usesEffectWorker
 import lymc.frontend.SourceFile
+import lymc.frontend.ast.Expr
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.ImportDecl
 import lymc.frontend.ast.Program
@@ -302,9 +303,11 @@ private fun Program.effectInterfaceRevision(source: SourceFile, bodies: List<Int
         count(bodies.size)
         var start = 0
         for (index in bodies) {
-            val span = checkNotNull((declarations[index] as FunDecl).body).span
-            text(source.text.substring(start, span.start.offset))
-            start = span.end.offset
+            var body = checkNotNull((declarations[index] as FunDecl).body)
+            // Synthetic lambdas start at the next parameter list, before the result type and contract.
+            while (body is Expr.Lambda && body.isParameterGroup) body = body.body
+            text(source.text.substring(start, body.span.start.offset))
+            start = body.span.end.offset
         }
         text(source.text.substring(start))
     }

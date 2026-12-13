@@ -32,17 +32,22 @@ internal fun FunDecl.withParameterGroups(groups: List<ParameterGroup>, diagnosti
         diagnostics.error("parameter groups require an ordinary function declaration", span)
     }
     val unsupported = contracts.firstOrNull { clause ->
-        isGhost || clause !is Ensures && !(clause is Requires && (clause.isStatic || clause.span.permitsLanguageExceptions))
+        isGhost || when (clause) {
+            is Requires -> !clause.isStatic && !clause.span.permitsLanguageExceptions
+            is Ensures -> false
+            is ExceptionalEnsures -> isTotal || !clause.span.permitsLanguageExceptions
+            else -> true
+        }
     }
-    if (unsupported != null || hasDecreaseClause || reads != null || modifies != null ||
+    if (unsupported != null || hasDecreaseClause || isTotal && (reads != null || modifies != null) ||
         noEscape.isNotEmpty() || noThrowProof != null) {
         diagnostics.error("a grouped function cannot yet attach a contract to the final application",
             unsupported?.span ?: span)
     }
-    if (!isTotal && (isPure || requiresTermination)) {
-        diagnostics.error("a grouped program function cannot yet attach purity or termination to the final application", span)
+    if (!isTotal && isPure) {
+        diagnostics.error("a grouped program function cannot yet attach purity to the final application", span)
     }
-    if (!isTotal && contracts.isNotEmpty() && (mutualGroup != null || extensionMemberName != null)) {
+    if (!isTotal && hasFinalGroupContract && (mutualGroup != null || extensionMemberName != null)) {
         diagnostics.error("a contracted parameter group requires a top-level function without a receiver", span)
     }
     var result = returnType

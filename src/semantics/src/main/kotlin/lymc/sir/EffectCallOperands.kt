@@ -139,6 +139,17 @@ class EffectCallSignature internal constructor(
             contract = contract, indexedOperation = indexedOperation)
     }
 
+    /** Recover the source call at the current indices. A registration moves indices to
+     * the logical packet and omits the decision rules that belong to source callers. */
+    fun atValueIndices(indices: List<LymTerm>): EffectCallSignature {
+        if (indices.isEmpty()) return this
+        val source = arguments.atValueIndices(indices)
+        val result = returnType.instantiateArgumentsUnder(indices, source.parameterTypes.size)
+        return EffectCallSignature(name, source, result, ownerText, ownerAccessor, errorBound, mayEscape, nominalOwner,
+            noThrow, workerCarrier, instance.copy(typeArguments = source.appliedTypeArguments, packsValueIndices = false),
+            contract = contract, indexedOperation = indexedOperation)
+    }
+
     private fun instantiateTypes(typeArguments: List<LymTerm>): EffectCallSignature {
         require(typeArguments.size == arguments.typeParameters.size)
         if (typeArguments.isEmpty()) return this
@@ -320,6 +331,12 @@ class EffectArgumentTelescope private constructor(
 
     /** Checked erased arguments rebased together with this instantiated telescope. */
     internal val appliedTypeArguments: List<LymTerm> get() = typeApplication?.actual.orEmpty()
+
+    internal fun atValueIndices(indices: List<LymTerm>): EffectArgumentTelescope {
+        val packed = checkNotNull(packedTypes)
+        require(indices.size == packed.width)
+        return packed.declaration.atTypes(packed.arguments(indices))
+    }
 
     internal fun withCallbackParameters(parameters: Map<Int, EffectCallbackType.Shape>): EffectArgumentTelescope =
         if (parameters.isEmpty() && callbackParameters.isEmpty()) this else EffectArgumentTelescope(

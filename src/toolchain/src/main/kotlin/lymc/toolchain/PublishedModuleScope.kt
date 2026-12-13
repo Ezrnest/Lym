@@ -87,12 +87,13 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
 /** Use the installed authored binders to check the labels clients will use for named calls. */
 internal fun PublishedLogicModule.validateEffectParameterNames(module: CheckedModule) {
     for (file in files) for (declaration in file.declarations) for (symbol in declaration) {
-        val signature = module.effectInterfaceOf(symbol.name)
+        val signature = module.effectInterfaceOf(symbol.name) ?: module.localEffectDeclarationInterface(symbol.name)
         if (signature == null) {
             format(!symbol.effectGroupWorker, "missing checked effect worker for '${symbol.name}'")
             continue
         }
-        val contracted = signature.arguments.requirements.isNotEmpty() || signature.postconditions.isNotEmpty()
+        val contracted = signature.arguments.requirements.isNotEmpty() || signature.postconditions.isNotEmpty() ||
+            signature.access != null || signature.terminating
         format(symbol.effectGroupWorker == (symbol.parameterGroupSizes.isNotEmpty() && contracted),
             "parameter groups of '${symbol.name}' differ from its checked effect signature")
         format(symbol.parameterNames == signature.parameterNames,
