@@ -416,10 +416,21 @@ internal fun normalExitRequirements(
                 is SirEffectTerminator.AdaptCallback -> source = body.callbackAdapterOrigins[binding.ordinal]
             }
         }
-        if (source is CheckedCallbackSource.Returned) {
-            val direct = source.site as? SirEffectTerminator.Invoke
-                ?: throw CoreKernelException("a #nothrow proof needs a linked receipt for a callback returned by another callback")
-            returnedCalls += direct.instance
+        while (source is CheckedCallbackSource.Returned) {
+            when (val site = source.site) {
+                is SirEffectTerminator.Invoke -> {
+                    returnedCalls += site.instance
+                    return
+                }
+                is SirEffectTerminator.InvokeCallback -> {
+                    val parent = body.calls.callbackInvocations.getValue(site).origin as? CheckedCallbackSource.Returned
+                    if (parent == null || parent.depth != source.depth + 1) {
+                        throw CoreKernelException("a #nothrow proof needs a linked receipt for each returned callback")
+                    }
+                    source = parent
+                }
+                else -> throw CoreKernelException("a #nothrow proof needs a checked returning call")
+            }
         }
     }
     val factoryNormals = mutableSetOf<LName>()
@@ -2040,10 +2051,13 @@ internal class NormalExitProof(
                             }
                         }
                     if (head != null) {
-                        val issued = (next.invocation as? EffectProofInvocation.Named)?.let { named ->
-                            currentRegistry.returnedClosureAt(kernel, inner, named, before) {
+                        val issued = when (val site = next.invocation) {
+                            is EffectProofInvocation.Named -> currentRegistry.returnedClosureAt(kernel, inner, site, before) {
                                 currentRegistry.growthAt(inner, world, failure, registryAt(before), growth)
                             }
+                            is EffectProofInvocation.Callback -> currentRegistry.nestedClosureAt(kernel, inner, site, next.reply,
+                                before, registryAt(before), growth)
+                            else -> null
                         }
                         val accepts = accepted(next.reply, joins)
                         val prefix = if (point.pending?.observesFailure() == true) {
@@ -2079,7 +2093,7 @@ internal class NormalExitProof(
                                 }
                                 val afterRegistry = registryAt(after, added)
                                 val tailRegistry = currentRegistry.withCallbackReceipt(reached, signature.weaken(added), reply,
-                                    afterRegistry, bound(1), receipt)
+                                    afterRegistry, bound(1), receipt, issued.depth)
                                 val same = applyConstant(sameNormalRegistry, rank, live.map { it.weaken(added) } + afterRegistry)
                                 proveAt(reached, tail, out.copy(growth = same), tailRegistry)
                             }

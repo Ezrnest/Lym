@@ -216,7 +216,7 @@ public fun entry(): List<Nat> {
 
 例如，`fun identity(x: Nat): Nat #nothrow = x` 可以绑定给 `val f: fun(Nat): Nat = identity`。去掉 `identity` 的 `#nothrow` 后，这个绑定就会被拒绝。反过来，实际绑定的函数没有异常逸出，也不会给调用它的函数自动加上公开的 `#nothrow` 保证。跨模块调用按已发布的签名检查。 [跨模块检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallbackExceptionBoundTest.kt) · [JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackExceptionBoundJvmTest.kt)
 
-逐组返回回调的程序函数可以跨模块连续调用。发布接口记录已核验的返回层数。例如，调用三组函数需要两层已核验的返回回调，缺少任意一层都不能仅凭类型继续应用。调用方若还要证明自身 `#nothrow`，目前只能使用一层已返回的回调。
+逐组返回回调的程序函数可以跨模块连续调用。发布接口记录已核验的返回层数。例如，调用三组函数需要两层已核验的返回回调，缺少任意一层都不能仅凭类型继续应用。调用方可以用这些证据逐层证明自己的 `#nothrow`。例如，先保存 `val g = pick(a)`，再分别调用 `g(b)(c)` 和 `g(d)(e)`，两次调用都沿用 `g` 捕获的 `a`，后续各层的证明分别对应本次调用交回的函数。其他调用即便有相同的返回类型，也不能借用这份证据。 [跨模块检查与证明重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedClosureDepthTest.kt)
 
 **其他限制。** 程序回调类型要求普通数据形参，可以使用空参数组。下文涉及单独的 `#pure`、`#terminating`、读写范围、后置条件和非逃逸保证的回调类型描述语言规则，当前检查器尚不接受这些标注。具名函数声明的规则见[函数效果速查](#函数效果速查)。 [函数类型检查](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt)
 

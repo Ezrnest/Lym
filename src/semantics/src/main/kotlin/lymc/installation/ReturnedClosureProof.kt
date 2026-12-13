@@ -13,14 +13,72 @@ import lymc.sir.EffectCallbackType
 
 private val returnedClosureType = LName("lym.program.semantics.callable.LinkedWorkerReturnsNormalClosure")
 private val returnedFactoryLaw = LName("lym.program.semantics.callable.linkedNativeFactoryReturnsNormalClosure")
-internal val returnedClosureObservation = LName("lym.program.semantics.callable.returnedClosureNormal")
+private val returnedClosureObservation = LName("lym.program.semantics.callable.returnedClosureNormal")
+private val callable = LName("lym.program.semantics.callable")
+private val nestedClosureType = callable.child("LinkedWorkerReturnsClosureWith")
+private val nestedFactoryLaw = callable.child("linkedNativeFactoryReturnsClosureWith")
+private val nestedObservation = callable.child("returnedClosureWith")
+private val nestedNormal = callable.child("returnedClosureWithNormal")
+private val nestedPost = callable.child("returnedClosureWithPost")
 
 internal val returnedClosureReferences = linkedNormalExitReferences + boundNormalExitReferences +
-    callbackNormalExitReferences + setOf(returnedClosureType, returnedFactoryLaw, returnedClosureObservation)
+    callbackNormalExitReferences + setOf(returnedClosureType, returnedFactoryLaw, returnedClosureObservation,
+        nestedClosureType, nestedFactoryLaw, nestedObservation, nestedNormal, nestedPost)
 
 internal data class ReturnedClosureAt(
     val signature: LinkedCallbackReceiptSignature, val post: LymTerm, val measured: LinkedMeasuredFieldGuarantee?,
+    val depth: Int,
 )
+
+/** Each nested clause describes the invocation of the very handle returned at this point.
+ * Only a certified factory chain supplies the depth. The family supplies the packet binders. */
+internal class ReturnedClosureContract(
+    private val signature: LinkedCallbackReceiptSignature, depth: Int, private val measured: LymTerm? = null,
+) {
+    private val nested = depth > 1
+    val indices: List<LymTerm> = if (!nested) signature.indices + listOfNotNull(measured) else {
+        check(measured == null)
+        val (system, error) = signature.indices
+        val family = signature.indices[4] as LymTerm.Lam
+        val shape = EffectCallbackType.shape(family.body)
+            ?: throw CoreKernelException("nested callback evidence exceeds its checked return type")
+        val next = linkedCallbackNormalSignature(system.weaken(1), error.weaken(1), signature.indices.last().weaken(1),
+            shape, signature.levels.first())
+        signature.indices + LymTerm.Lam(family.domain, ReturnedClosureContract(next, depth - 1).observation())
+    }
+
+    val guarantee get() = when {
+        measured != null -> linkedWorkerReturnsSelectedClosure
+        nested -> nestedClosureType
+        else -> returnedClosureType
+    }
+
+    val factoryLaw get() = when {
+        measured != null -> linkedNativeFactoryReturnsSelectedClosure
+        nested -> nestedFactoryLaw
+        else -> returnedFactoryLaw
+    }
+
+    val growthLaw get() = callable.child(when {
+        measured != null -> "linkedReturnedSelectedClosureAfterGrowth"
+        nested -> "linkedReturnedClosureWithAfterGrowth"
+        else -> "linkedReturnedClosureAfterGrowth"
+    })
+
+    fun observation(): LymTerm = applyConstant(when {
+        measured != null -> returnedClosureSelection
+        nested -> nestedObservation
+        else -> returnedClosureObservation
+    }, signature.levels, indices)
+
+    fun normal(registry: LymTerm, handle: LymTerm, receipt: LymTerm): LymTerm =
+        if (!nested) receipt else applyConstant(nestedNormal, signature.levels, indices + listOf(registry, handle, receipt))
+
+    fun post(registry: LymTerm, handle: LymTerm, receipt: LymTerm): LymTerm {
+        check(nested)
+        return applyConstant(nestedPost, signature.levels, indices + listOf(registry, handle, receipt))
+    }
+}
 
 internal fun LinkedCallReference.returnedClosureSignature(packet: LymTerm, accessor: (LName) -> LName): LinkedCallbackReceiptSignature {
     val type = authoredResult(arguments.decode(packet, accessor).workerOperands)
@@ -39,7 +97,7 @@ internal fun LinkedCallReference.returnedFieldGuarantee(
 }
 
 internal fun linkedInvocationReturnedClosureType(
-    kernel: LymKernel?, scope: CoreContext, call: LinkedCallReference, accessor: (LName) -> LName,
+    kernel: LymKernel?, scope: CoreContext, call: LinkedCallReference, accessor: (LName) -> LName, depth: Int,
 ): LymTerm {
     val under = call.weaken(1)
     val packet = bound(0)
@@ -47,9 +105,9 @@ internal fun linkedInvocationReturnedClosureType(
     val measured = if (under.returnedMeasuredField == null) null else {
         under.returnedFieldGuarantee(checkNotNull(kernel), scope.extend("argument", call.argumentType), packet, accessor)
     }
-    val guarantee = if (measured == null) returnedClosureType else linkedWorkerReturnsSelectedClosure
-    return LymTerm.Pi("argument", call.argumentType, applyConstant(guarantee, signature.levels,
-        signature.indices + listOfNotNull(measured?.property()) + listOf(under.base, under.invoke(packet))))
+    val contract = ReturnedClosureContract(signature, depth, measured?.property())
+    return LymTerm.Pi("argument", call.argumentType, applyConstant(contract.guarantee, signature.levels,
+        contract.indices + listOf(under.base, under.invoke(packet))))
 }
 
 internal class ReturnedClosureGoal(
@@ -83,7 +141,9 @@ internal fun returnedClosureGoal(
         capturedCallbackField(kernel, worker, target, measured.field, accessor) ?: return null
     }
 
+    val depth = 1 + if (captured == null) callee.returnedClosureDepth else 0
     val requirements = LinkedWorkerRequirements(calls = listOf(target), factories = emptyList(), callbacks = listOf(target),
+        returnedCalls = if (depth > 1) setOf(target) else emptySet(),
         measuredCalls = if (captured == null) emptySet() else setOf(target))
     val calls = LinkedWorkerCalls.prepare(body.context, worker, requirements, accessor) { scope, call, _ ->
         if (captured == null) linkedInvocationNormalType(call, accessor) else {
@@ -105,20 +165,22 @@ internal fun returnedClosureGoal(
         val concrete = LinkedCallbackField(place, place.signature(kernel, context, system, error, table, body.workUniverse))
         concrete.measuredGuarantee(kernel, context, linkedNormalStateType(system, error, table, body.workUniverse), accessor)
     }
-    val parameters = signature.indices + listOfNotNull(field?.property()) + calls.baseAt(context)
+    val contract = ReturnedClosureContract(signature, depth, field?.property())
+    val parameters = contract.indices + calls.baseAt(context)
     val program = applyConstant(worker.sir.name, worker.sir.workerUniverses, (context.size - 1 downTo added).map(::bound))
-    val result = if (field == null) returnedClosureType else linkedWorkerReturnsSelectedClosure
-    val nested = (callee as? CheckedEffectProgram)?.returnedClosure
-    val depth = if (captured == null && nested != null && nested.measuredField == null) 1 + nested.depth else 1
-    return ReturnedClosureGoal(context, applyConstant(result, signature.levels, parameters + program), requirements, depth, captured) {
+    return ReturnedClosureGoal(context, applyConstant(contract.guarantee, signature.levels, parameters + program), requirements, depth, captured) {
         val site = checkNotNull((worker.entry(added).checkedStep() as EffectProofStep.Bind).callbackCreation)
         val operands = site.adapter.factoryOperands
         val checked = if (field == null) registry.callbackWorkerNormal(context, site) else {
             returnedMeasuredWorker(kernel, context, calls, site, field)
         }
-        val rule = if (field == null) returnedFactoryLaw else linkedNativeFactoryReturnsSelectedClosure
-        applyConstant(rule, signature.levels, parameters + listOf(operands[2], operands[4], operands[5],
-            site.ticket, site.adapter.worker, calls.callbackSelection(context, target), site.capture, checked))
+        val nested = if (depth > 1) {
+            val packet = LymTerm.App(site.adapter.unpack.weaken(1), bound(0))
+            val law = calls.returnedClosureLaw(context, target)
+            LymTerm.Lam(site.adapter.signature.first(), LymTerm.App(law.weaken(1), packet))
+        } else null
+        applyConstant(contract.factoryLaw, signature.levels, parameters + listOf(operands[2], operands[4], operands[5],
+            site.ticket, site.adapter.worker, calls.callbackSelection(context, target), site.capture, checked) + listOfNotNull(nested))
     }
 }
 

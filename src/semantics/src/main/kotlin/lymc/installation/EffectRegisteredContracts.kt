@@ -166,9 +166,7 @@ internal class EffectRegisteredContracts(
         val checkedWorker = applyPremises(certificate, call, row, checked.requirements, 1, ::normal)
         val signature = call.returnedClosureSignature(packet, image::accessor)
         val measured = call.returnedFieldGuarantee(image.kernel, scope.extend("argument", reference.argumentType), packet, image::accessor)
-        val post = if (measured == null) applyConstant(returnedClosureObservation, signature.levels, signature.indices) else {
-            applyConstant(returnedClosureSelection, signature.levels, signature.indices + measured.property())
-        }
+        val post = ReturnedClosureContract(signature, checked.depth, measured?.property()).observation()
         val law = applyConstant(callable.child("linkedWorkerInvokeExitPostFrom"), call.rank,
             invokeArguments(call, worker, packet) + listOf(select(index).weaken(1), post, checkedWorker))
         LymTerm.Lam("argument", reference.argumentType, law)
@@ -182,9 +180,9 @@ internal class EffectRegisteredContracts(
         val signature = call.returnedClosureSignature(packet, image::accessor)
         val law = LymTerm.App(returnedClosure(index).weaken(depth + 1), packet)
         val measured = call.returnedFieldGuarantee(image.kernel, context.extend("argument", reference.argumentType), packet, image::accessor)
-        val rule = if (measured == null) "linkedReturnedClosureAfterGrowth" else "linkedReturnedSelectedClosureAfterGrowth"
-        val carried = applyConstant(callable.child(rule), signature.levels,
-            signature.indices + listOfNotNull(measured?.property()) + listOf(call.base, registry.weaken(1), call.invoke(packet), law, growth.weaken(1)))
+        val contract = ReturnedClosureContract(signature, named(index).program.returnedClosureDepth, measured?.property())
+        val carried = applyConstant(contract.growthLaw, signature.levels,
+            contract.indices + listOf(call.base, registry.weaken(1), call.invoke(packet), law, growth.weaken(1)))
         return LymTerm.Lam("argument", reference.argumentType, carried)
     }
 
