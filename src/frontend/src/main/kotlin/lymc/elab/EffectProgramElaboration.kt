@@ -1963,7 +1963,10 @@ internal fun elaborateEffectBody(
             val availableMutable = if (state.isEmpty()) emptyMap() else mutable
             val (cleanupScope, cleanupVersions) = enterState(scope, state, availableMutable, preserved)
             // Check whether cleanup can resume before giving the protected body a result type.
-            val finalizerRegion = elaborateRegion(EffectRegionBody.Source(finalizer), cleanupScope, null, functionBody = false, allowsReturn = allowsReturn,
+            // A trailing check proves a fact about the cleaned state. Its evidence
+            // stays in this scope and does not become the result of the try expression.
+            val cleanupBody = finalizer.checkAsStatementIf { true }
+            val finalizerRegion = elaborateRegion(EffectRegionBody.Source(cleanupBody), cleanupScope, null, functionBody = false, allowsReturn = allowsReturn,
                 capturedMutable = availableMutable, capturedVersions = cleanupVersions, normalLocals = state,
                 inheritedWriteScope = writeScope,
                 returnLocals = returnLocals, failureLocals = failureLocals, caughtFailure = caughtFailure,
@@ -4106,6 +4109,15 @@ internal fun elaborateEffectBody(
             return solve(input, 0)
         }
 
+        fun proveLoopExit(
+            conclusion: CheckedLoopExits, at: LogicScope, packet: LymTerm, observed: List<CheckedLocal>, natural: Boolean = false,
+        ): LymTerm? {
+            val refinement = conclusion.refinementAt(at.bindings.size)
+            return proveOnEdge(at, packet, observed, { refinement.weaken(1).goal(it) }) { value ->
+                conclusion.prove(terms, at, value, natural)
+            }
+        }
+
         fun proveLoopBack(
             loop: LoopState, back: EffectLoopBack, at: LogicScope, value: LymTerm, observed: List<CheckedLocal>,
             missing: (LoopBackProof) -> Nothing,
@@ -4157,7 +4169,8 @@ internal fun elaborateEffectBody(
                 }
                 val proof = if (exitCertificate == null) backProof else {
                     val conclusion = checkNotNull(loopDestination?.iteration?.conclusion)
-                    val evidence = conclusion.prove(terms, completionScope, exitCertificate.projected(payload, ::accessor))
+                    val actual = exitCertificate.projected(payload, ::accessor)
+                    val evidence = proveLoopExit(conclusion, completionScope, actual, captures)
                         ?: throw LogicDiagnostic(regionBody.span, "break after cleanup needs evidence for the actual #exits state")
                     exitCertificate.combine(payload, backProof, evidence, ::accessor)
                 }
@@ -4186,8 +4199,9 @@ internal fun elaborateEffectBody(
             if (direction != LoopTransfer.BACK) {
                 val conclusion = destination.iteration.conclusion.takeUnless { destination.crossesCleanup }
                 val proof = conclusion?.let {
-                    it.prove(terms, scope, packed, natural = direction == LoopTransfer.NATURAL_EXIT) ?: throw LogicDiagnostic(span,
-                        "${if (direction == LoopTransfer.EXIT) "break" else "natural loop completion"} needs evidence for the actual #exits state")
+                    proveLoopExit(it, scope, packed, retained, natural = direction == LoopTransfer.NATURAL_EXIT)
+                        ?: throw LogicDiagnostic(span,
+                            "${if (direction == LoopTransfer.EXIT) "break" else "natural loop completion"} needs evidence for the actual #exits state")
                 }
                 val output = conclusion?.refinementAt(scope.bindings.size)?.pack(packed, checkNotNull(proof)) ?: packed
                 return complete(SirEffectTerminator.LoopExit(values, proof?.let { SirValue.Proof(it) }), null) { target ->
@@ -4671,29 +4685,17 @@ internal fun elaborateEffectBody(
                 }
                 fun reaches(at: LogicScope, cursor: LymTerm): LymTerm =
                     application(LymTerm.Const(reach, levels), elementType(at), cursorType, iteratorAt(at), initialAt(at), cursor)
-                fun initialReach(at: LogicScope): LymTerm {
-                    val start = initialAt(at)
-                    val actual = checkNotNull(initialObservation)
-                    val first = application(LymTerm.Const(reach.child("initial"), levels), elementType(at), cursorType, iteratorAt(at), start)
-                    val family = LymTerm.Lam(cursorType, LymTerm.App(reaches(at, start).let { (it as LymTerm.App).function }.weaken(1), bound(0)))
-                    return application(LymTerm.Const(LName("lym.core.subst"), listOf(level(1))), cursorType, family,
-                        start, actual.local(at).term, actual.equality(at), first)
-                }
+                // Entry evidence is built on initializers. proveOnEdge transports the
+                // entire invariant to the evaluated cursor and counter exactly once.
+                fun initialReach(at: LogicScope): LymTerm =
+                    application(LymTerm.Const(reach.child("initial"), levels), elementType(at), cursorType, iteratorAt(at), initialAt(at))
                 val followingAlias = "\$forObservedFollowing$ordinal"
                 fun initialPosition(at: LogicScope, type: LymTerm): Pair<LymTerm, LymTerm> {
-                    val actual = checkNotNull(initialObservation)
-                    val start = initialAt(at)
                     val initial = field(at, specAt(at), "initial")
-                    val model = modelAt(at)
-                    val from = application(model, start)
-                    val to = application(model, actual.local(at).term)
+                    val from = application(modelAt(at), initialAt(at))
                     val specToStart = application(LymTerm.Const(preludeName("lym.core.eqSym"), listOf(level(1))),
                         type, from, initial, field(at, positionsAt(at), "initialModel"))
-                    val startToActual = application(LymTerm.Const(preludeName("lym.core.congrArg"), listOf(level(1), level(1))),
-                        cursorType, type, model, start, actual.local(at).term, actual.equality(at))
-                    val path = application(LymTerm.Const(preludeName("lym.core.eqTrans"), listOf(level(1))),
-                        type, initial, from, to, specToStart, startToActual)
-                    return initial to path
+                    return initial to specToStart
                 }
                 fun loopInvariants(at: LogicScope): List<LoopInvariantClause> = buildList {
                     val current = checkNotNull(at.local(cursor.value))
