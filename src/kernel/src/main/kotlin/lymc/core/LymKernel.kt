@@ -1056,13 +1056,15 @@ class LymKernel private constructor(
     }
 
     private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: () -> LymTerm): LymTerm {
+        // Shifted bindings and instantiated constants already have their own caches.
+        if (term.childCount == 0) return inferType()
         val cache = cacheFor(context)
         cachedInference(cache, term)?.let { return it }
         val result = inferType()
         cache.putInfer(term, result)
         // Every syntactic child was checked by inference in the same declaration environment.
         // A subsequent structural comparison needs only the already established name check.
-        if (term.childCount != 0) checkedStructuralConstants.store(term, Unit)
+        checkedStructuralConstants.store(term, Unit)
         return result
     }
 
@@ -1228,13 +1230,14 @@ class LymKernel private constructor(
             while (true) {
                 if (current.argumentIndex == current.spine.arity) {
                     val actual = current.telescope.result()
-                    cache.putInfer(current.term, actual)
-                    checkedStructuralConstants.store(current.term, Unit)
                     // Closed applications have the same type in every valid local scope.
                     if (canShareApplicationType(current.term) && actual.maxLooseBVarIndex < 0) {
                         completedClosedApplicationTypes.store(current.term, actual)
                     }
+                    // inferCached records the root. Only nested applications bypass it.
                     if (pending.isEmpty()) return actual
+                    cache.putInfer(current.term, actual)
+                    checkedStructuralConstants.store(current.term, Unit)
                     current = pending.removeLast()
                     try {
                         current.telescope.requireArgumentType(context, actual)

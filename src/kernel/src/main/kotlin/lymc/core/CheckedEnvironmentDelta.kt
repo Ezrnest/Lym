@@ -267,7 +267,7 @@ private fun visitConstants(
         if (terms.put(term, Unit) != null) continue
         if (terms.size.toLong() > termNodeLimit) return null
         if (!term.visitDependency(acceptLiteral, accept)) return null
-        term.forEachChild(pending::addLast)
+        for (index in 0 until term.childCount) pending.addLast(term.childAt(index)!!)
     }
     return terms.size.toLong()
 }

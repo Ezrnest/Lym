@@ -648,6 +648,7 @@ internal fun UncheckedInductiveBlock.toCheckedInductives(
 }
 
 internal fun requireDistinctUniverseParameters(parameters: List<Int>, subject: String) {
+    if (parameters.size < 2) return
     val seen = HashSet<Int>(parameters.size * 2)
     for (parameter in parameters) {
         if (!seen.add(parameter)) {

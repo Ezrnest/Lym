@@ -128,6 +128,7 @@ internal class ClosureConversion(
     }
 
     private fun compare(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?, depth: Int): Boolean {
+        val start = remaining
         if (depth >= 128 || !step()) return false
         if ((leftEnv === rightEnv || left.maxLooseBVarIndex < 0 && right.maxLooseBVarIndex < 0) &&
             left.sameStructure(right)) return true
@@ -139,6 +140,9 @@ internal class ClosureConversion(
         var b = expose(right, rightEnv) ?: return false
         while (step()) {
             if (congruent(a, b, depth)) {
+                // The root is never revisited. An immediate match costs four steps
+                // (compare, two head inspections, congruence). Keep longer reductions.
+                if (depth == 0 || start - remaining <= 4) return true
                 val equations = completed ?: arrayOfNulls<Equation>(MEMO_SIZE).also { completed = it }
                 equations[slot] = Equation(left, leftEnv, right, rightEnv, depth)
                 return true
