@@ -19,7 +19,7 @@ universe h,b,w
 // an unknown invocation must finish before the caller's continuation runs.
 public fun checkedBind<S: Type,E: Type,A: Type h,Z: Type h>(
     p: Computation<S,E,A>,ok: A -> Prop,bad: E -> Prop,known: valueCondition(p,ok,bad),
-    returned: (v: A) -> ok(v) -> Computation<S,E,Z>,failed: (e: E) -> bad(e) -> Computation<S,E,Z>):
+    returned: (v: A, ok(v)) -> Computation<S,E,Z>,failed: (e: E, bad(e)) -> Computation<S,E,Z>):
     Computation<S,E,Z> #transparent =
     Computation.rec.{h,h + 1 + 1}(S,E,
         { X: Type h,part: Computation<S,E,X> -> (P: X -> Prop) -> (Q: E -> Prop) -> valueCondition(part,P,Q) ->

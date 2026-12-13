@@ -51,12 +51,11 @@ private ghost fun expected<S: Type,K: Type,spec: K -> CodeSpec.{h},X: Type h>(si
     case HeapOp.allocate(T,origin,v) => heapExpected<S,K,spec,Ref<S,T>>(HeapOp.allocate<S,T>(origin,v))
     case HeapOp.view(To,source,r,sourceName,target) => heapExpected<S,K,spec,Option<To>>(HeapOp.view<S,To>(source,r,sourceName,target))
     case HeapOp.selectVirtual(Handle,receiver,key) => heapExpected<S,K,spec,Handle>(HeapOp.selectVirtual<S,Handle>(receiver,key))
-    case HeapOp.installGroup(group) => { before,reply,after -> (linked: LinkedBatch<K,spec,sites,group>) ->
-        Agreement<S,K,spec,Nat,reply,after,listSize(before.table.entries),publishedBatch<S,K,spec>(sites,group,before,linked)> }
-    case HeapOp.create(Env,A,B,site,env) => { before,reply,after ->
-        (key: K) -> sites(site) == Option.some<K>(key) -> (same: Env == spec(key).Env) ->
+    case HeapOp.installGroup(group) => { before -> { reply -> { after -> (linked: LinkedBatch<K,spec,sites,group>) ->
+        Agreement<S,K,spec,Nat,reply,after,listSize(before.table.entries),publishedBatch<S,K,spec>(sites,group,before,linked)> } } }
+    case HeapOp.create(Env,A,B,site,env) => { before -> { reply -> { after -> (key: K) -> sites(site) == Option.some<K>(key) -> (same: Env == spec(key).Env) ->
         Agreement<S,K,spec,Fn<S,A,B>,reply,after,Fn<S,A,B>(listSize(before.table.entries)),
-            LiveState<S,K,spec>(extendRegistry(before.table,observedRow<K,spec,Env>(key,env,same)),before.heap)> }
+            LiveState<S,K,spec>(extendRegistry(before.table,observedRow<K,spec,Env>(key,env,same)),before.heap)> } } }
 }
 
 private theorem matchRow<K: Type,spec: K -> CodeSpec.{h}>(key: K,other: K,linked: key == other):

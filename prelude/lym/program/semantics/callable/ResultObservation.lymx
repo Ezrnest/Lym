@@ -63,7 +63,8 @@ public ghost fun observesPrefixAt<E: Type,K: Type,image: K -> PublishedCode.{h}<
     (post: (F, CallbackLiveState<E,K,image>) -> Prop) ->
     ((f: F) -> (at: CallbackLiveState<E,K,image>) -> property(allowed,f,at) ->
         RegistryGrowth<Unit,K,linkedSpec<Unit,E,K>(image),before.table,at.table> -> post(f,at)) ->
-    atIssueReply<E,F,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(prefix,post)(before)
+    atIssueReply<E,F,K,linkedSpec<Unit,E,K>(image),CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed)>(
+        prefix,{ f: F -> { at: CallbackLiveState<E,K,image> -> post(f,at) } })(before)
 
 public theorem prefixValue<E: Type,K: Type,image: K -> PublishedCode.{h}<Unit,E>,sites: Nat -> Option<K>,F: Type h>(
     f: F,property: ReplyProperty<E,K,image,F>,allowed: CallbackLivePolicy<E,K,image>,at: CallbackLiveState<E,K,image>,

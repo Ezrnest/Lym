@@ -32,7 +32,7 @@ public inductive class Finite<A: Type u, C: Type w, it: Iterator.{u, w}<A, C>, s
 ): Type w
 
 public fun finiteByRank<A: Type u, C: Type w>(ghost it: Iterator.{u, w}<A, C>, ghost start: C, ghost rank: C -> Nat,
-    decreases: (next: C) -> (current: C) -> Next.{u, w}<A, C>(it, next, current) -> Lt(rank(next), rank(current))
+    decreases: (next: C, current: C, Next.{u, w}<A, C>(it, next, current)) -> Lt(rank(next), rank(current))
 ): Finite.{u, w}<A, C, it, start> #transparent #total = Finite.{u, w}<A, C, it, start>(
     accessibilityPullback<C, Nat, Lt, Next.{u, w}<A, C>(it)>(rank, decreases, start, natAccessibility(rank(start))))
 

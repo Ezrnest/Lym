@@ -458,10 +458,10 @@ public ghost fun handleWorkerPost<S: Type,E: Type,A: Type h>(next: E -> Computat
 
 private ghost fun handlerCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,A: Type h>(
     m: Machine<S,K,spec,E,St>,p: Computation<S,E,A>,b: St): Exit<E,A> -> St -> Prop #transparent = when (p) {
-    case Computation.handle(T,first,next) => { ex: Exit<E,T>,after: St -> (R: Prop) ->
+    case Computation.handle(T,first,next) => { ex: Exit<E,T> -> { after: St -> (R: Prop) ->
         ((v: T) -> Returns<S,K,spec,E,St,m,T,first,b,v,after> -> ex == Exit.ok<E,T>(v) -> R) ->
-        ((e: E) -> (mid: St) -> Throws<S,K,spec,E,St,m,T,first,b,e,mid> -> Runs<S,K,spec,E,St,m,T,next(e),mid,ex,after> -> R) -> R }
-    case _ => { _,_ -> True }
+        ((e: E) -> (mid: St) -> Throws<S,K,spec,E,St,m,T,first,b,e,mid> -> Runs<S,K,spec,E,St,m,T,next(e),mid,ex,after> -> R) -> R } }
+    case _ => { _ -> { _ -> True } }
 }
 
 private theorem handlerRuns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,

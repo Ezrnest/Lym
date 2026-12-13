@@ -51,7 +51,7 @@ public theorem wellFoundedGroupDataWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E
                 ih(g.measure(j,y),transport({ bound: R -> order(g.measure(j,y),bound) },g.measure(i,x),n,size,lt))(j,y,t,eqRefl(g.measure(j,y)),ok) }
             val policy = { T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(read(i,x),write(i,x),op) }
             val post = { _: Exit<E,g.sig(i).Ret(x)>,_: St -> True }
-            invokeWlp<S,K,spec,E,St,m,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x,s,located(i,x,s,good),unique,policy,post,each(i,x,s,good,smaller))
+            invokeWlp<S,K,spec,E,St,m,g.sig(i).Arg,g.sig(i).Ret>(g.handle(i),x,s,located(i,x,s,good),unique,policy,post,each(i,x,s,good,{ arg1 -> { arg2 -> { arg3 -> { arg4 -> { arg5 -> smaller(arg1,arg2,arg3,arg4,arg5) } } } } }))
         } } })(initial,arg,before,eqRefl(g.measure(initial,arg)),ready)
     })
 }

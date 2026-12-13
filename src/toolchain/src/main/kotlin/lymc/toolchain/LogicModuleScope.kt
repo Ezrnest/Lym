@@ -1,6 +1,7 @@
 package lymc.toolchain
 
 import lymc.core.LName
+import lymc.elab.DeclarationShape
 import lymc.elab.LogicDiagnostic
 import lymc.elab.LogicNameBinding
 import lymc.elab.LogicSymbol
@@ -29,17 +30,14 @@ internal data class Export(
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
-    val parameterGroupSizes: List<Int> = emptyList(),
+    val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
-    val aliasParameterGroups: List<Int> = emptyList(),
-    val resultParameterGroups: List<Int> = emptyList(),
     val effectGroupWorker: Boolean = false,
 ) {
     val includeByPrefix: Boolean get() = member == null || member.kind == ReceiverMemberKind.NOMINAL_METHOD
 
     fun binding() = LogicNameBinding(name, member, operatorName = operatorName, parameterNames = parameterNames,
-        recordProjectionOf = recordProjectionOf, parameterGroupSizes = parameterGroupSizes, finalRequirementNames = finalRequirementNames,
-        aliasParameterGroups = aliasParameterGroups, resultParameterGroups = resultParameterGroups,
+        recordProjectionOf = recordProjectionOf, sourceShape = sourceShape, finalRequirementNames = finalRequirementNames,
         effectGroupWorker = effectGroupWorker)
 
     fun reexportedAs(spelling: String): Export = copy(
@@ -53,8 +51,7 @@ internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, L
         if (symbol.visibility != Visibility.PUBLIC) continue
         val binding = Export(symbol.name, name, member = symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
-            parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
-            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups,
+            sourceShape = symbol.sourceShape, finalRequirementNames = symbol.finalRequirementNames,
             effectGroupWorker = symbol.effectGroupWorker)
         for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
     }
@@ -106,12 +103,12 @@ internal class LogicModuleScope(
     val declarationSymbols = run {
         val providers = fileImports.mapValues { (_, imports) -> imports.toMap() }
         val dependencies = importedPackages.associateWith { external(it, null) }
-        val aliasGroups = buildMap {
+        val aliases = buildMap {
             for (exports in dependencies.values) for (bindings in exports.values) for (binding in bindings) {
-                if (binding.aliasParameterGroups.isNotEmpty()) put(binding.name.value, binding.aliasParameterGroups)
+                (binding.sourceShape as? DeclarationShape.Alias)?.let { put(binding.name.value, it.type) }
             }
         }
-        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }, aliasGroups) { provider ->
+        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }, aliases) { provider ->
             buildMap {
                 for ((spelling, candidates) in dependencies.getValue(provider)) {
                     val original = candidates.map { it.name.sourceDeclarationSpelling() }.distinct().singleOrNull() ?: continue

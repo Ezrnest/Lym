@@ -217,9 +217,8 @@ class SourceElaborator(
         }
     }
     private val names = lexicalNames.mapValues { it.value.first() }
+    private val sourceBindings = lexicalNames.values.asSequence().flatten().flatten().associateBy { it.name }
     private val parameterGroups = applicationGroups(lexicalNames, generics)
-    private val aliasParameterGroups = lexicalNames.values.asSequence().flatten().flatten()
-        .filter { it.aliasParameterGroups.isNotEmpty() }.associate { it.name to it.aliasParameterGroups }
     private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
         candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
     }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
@@ -359,8 +358,8 @@ class SourceElaborator(
             knowsNominalClass = knowsNominalClass, effectNominalMember = effectNominalMember,
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
-            nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups,
-            aliasParameterGroups = aliasParameterGroups, exceptionClass = exceptionClass,
+            nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+            exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
@@ -471,8 +470,8 @@ class SourceElaborator(
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
-                nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups,
-                aliasParameterGroups = aliasParameterGroups, exceptionClass = exceptionClass,
+                nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+                exceptionClass = exceptionClass,
                 exceptionLineage = exceptionLineage, tacticLimits = tacticLimits)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
@@ -654,6 +653,7 @@ class SourceElaborator(
                 }
                 is TopValDecl -> {
                     val declared = declaration.type?.let { terms.typeTerm(it, root) }
+                    terms.grouping.expect(declaration.value, terms.grouping.type(declaration.type))
                     val value = terms.expr(declaration.value, root, declared)
                     val type = declared ?: kernel.infer(root.context, value)
                     DeclarationCandidate.Definition(candidate(declaration.name, root, type, value), exported,
@@ -679,6 +679,7 @@ class SourceElaborator(
                         }
                         declaration.effectGroupWorker()
                     } else declaration
+                    if (!worker.usesEffectWorker) terms.grouping.definition(worker)
                     val parameters = terms.bind(root, worker.typeParams, worker.params)
                     val returnType = terms.typeTerm(worker.returnType, parameters)
                     declaration.comparisonToken?.let { token ->
@@ -934,10 +935,11 @@ internal data class LogicScope(
 
     fun visibleContextPositions(): Sequence<Int> = visibleContextBindings().map { it.position }
 
-    fun withContextAlias(name: String, position: Int): LogicScope {
+    fun withContextAlias(name: String, position: Int, groups: ApplicationGroups? = groupedParameters[position]): LogicScope {
         val size = bindings.size
-        val alias = ScopedValue(valueAt(position), size, size, match = null, contextDepth = contextDepth)
-        return copy(aliases = aliases.put(name, alias), unavailableProofNames = namesAfterBinding(name))
+        val alias = ScopedValue(valueAt(position), size, size, match = null, contextDepth = contextDepth, parameterGroups = groups)
+        return copy(aliases = aliases.put(name, alias), unavailableProofNames = namesAfterBinding(name),
+            groupedParameters = if (groups == null) groupedParameters else groupedParameters.put(position, groups))
     }
 
     fun withAlias(name: String, term: LymTerm, match: Int? = null, isGhost: Boolean = false) =
@@ -955,10 +957,21 @@ internal data class LogicScope(
     private fun visibleAlias(name: String): ScopedValue? =
         aliases[name]?.takeIf { lastNamedPosition(name) < it.shadowsBefore }
 
+    fun hasLocalName(name: String): Boolean = lastNamedPosition(name) >= 0 || visibleAlias(name) != null
+
+    fun localGroups(name: String): ApplicationGroups? {
+        val alias = visibleAlias(name)
+        return if (alias != null) alias.parameterGroups else groupedParameters[lastNamedPosition(name)]
+    }
+
     fun aliasGroups(name: String): ApplicationGroups? = visibleAlias(name)?.parameterGroups
 
+    fun withLambdaInput(name: String, groups: ApplicationGroups?): LogicScope =
+        copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null, parameterGroups = groups)))
+
     fun withEffectGroup(name: String, prefix: EffectGroupPrefix): LogicScope =
-        copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null, effectGroup = prefix)),
+        copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null,
+            parameterGroups = prefix.groups.drop(prefix.next), effectGroup = prefix)),
             heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
 
     fun effectGroup(name: String): EffectGroupPrefix? = visibleAlias(name)?.effectGroup

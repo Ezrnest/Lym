@@ -167,7 +167,7 @@ public theorem measuredComputationCompletion<S: Type,K: Type,spec: K -> CodeSpec
 
 // Back edges retain the invariant at their actual next packet and machine state.
 public ghost fun measuredIterationPost<E: Type,St: Type w,State: Type h,Result: Type h>(
-    measure: State -> Nat,current: State,invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    measure: State -> Nat,current: State,invariant: (State, St) -> Prop,post: (Exit.{h}<E,Result>, St) -> Prop,
     outcome: Exit.{h}<E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     after: St): Prop #transparent = {
     val Next = Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>
@@ -201,7 +201,7 @@ private theorem completeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,current: State,
     first: Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    invariant: (State, St) -> Prop,post: (Exit.{h}<E,Result>, St) -> Prop,
     advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,before: St,
     completed: CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
         first,before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
@@ -229,7 +229,7 @@ private theorem measuredComputationInvariantInduction<S: Type,E: Type,St: Type w
     invariant: (State, St) -> Prop,law: (Computation.{h}<S,E,Result>, St) -> Prop,
     round: (current: State, advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,
         at: St, invariant(current,at),
-        ((next: State) -> (smaller: Lt<measure(next),measure(current)>) -> (after: St) -> invariant(next,after) -> law(advance(next,smaller),after))) ->
+        ((next: State, smaller: Lt<measure(next),measure(current)>, after: St, invariant(next,after)) -> law(advance(next,smaller),after))) ->
         law(Computation.bind.{h}(step(current),{ reply: LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result> ->
             resumeMeasured<S,E,State,Result>(measure,current,advance,reply) }),at),
     initial: State,before: St,admitted: invariant(initial,before)):
@@ -268,7 +268,7 @@ public theorem measuredComputationWithInvariant<S: Type,K: Type,spec: K -> CodeS
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    invariant: (State, St) -> Prop,post: (Exit.{h}<E,Result>, St) -> Prop,
     each: (current: State, before: St, invariant(current,before)) ->
         CompletionPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             step(current),before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
@@ -284,7 +284,7 @@ private theorem observeMeasuredIteration<S: Type,K: Type,spec: K -> CodeSpec.{h}
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,current: State,
     first: Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    invariant: (State, St) -> Prop,post: (Exit.{h}<E,Result>, St) -> Prop,
     advance: (next: State, Lt<measure(next),measure(current)>) -> Computation.{h}<S,E,Result>,before: St,
     observed: ExitPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
         first,before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
@@ -308,7 +308,7 @@ public theorem measuredComputationWithInvariantExitPost<S: Type,K: Type,spec: K 
     m: Machine.{h,w}<S,K,spec,E,St>,State: Type h,Result: Type h>(
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
-    invariant: (State, St) -> Prop,post: Exit.{h}<E,Result> -> St -> Prop,
+    invariant: (State, St) -> Prop,post: (Exit.{h}<E,Result>, St) -> Prop,
     each: (current: State, before: St, invariant(current,before)) ->
         ExitPost.{h,w}(S,K,spec,E,St,m,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             step(current),before,measuredIterationPost.{h,w}<E,St,State,Result>(measure,current,invariant,post)),
@@ -359,7 +359,7 @@ public theorem measuredComputationLinkedConditionWithInvariantAt<S: Type,E: Type
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     ready: (State, EntryState.{h}<S,E,table>) -> Prop,
-    observed: Exit.{h}<E,Result> -> EntryState.{h}<S,E,table> -> Prop,
+    observed: (Exit.{h}<E,Result>, EntryState.{h}<S,E,table>) -> Prop,
     each: (current: State, before: EntryState.{h}<S,E,table>, ready(current,before)) ->
         LinkedWorkerConditionAtObserving.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>,
             table,P,step(current),measuredIterationPost.{h,h + 1}<E,EntryState.{h}<S,E,table>,State,Result>(measure,current,ready,observed),before>,
@@ -415,12 +415,12 @@ public theorem measuredComputationLinkedConditionAt<S: Type,E: Type,State: Type 
                         case Exit.ok(reply) => when (reply) {
                             case LoopStep.next(next) => { after,run,_ -> {
                                 val actual: Reply = LoopStep.next(next)
-                                finish(Exit.ok.{h}<E,Reply>(actual),after,run,retained(Reply,first,at,admitted,actual,after,run))
+                                finish(Exit.ok.{h}<E,Reply>(actual))(after,run,retained(Reply,first,at,admitted,actual,after,run))
                             } }
                             case LoopStep.exit(value) => { after,run,holds ->
-                                finish(Exit.ok.{h}<E,Reply>(LoopStep.exit(value)),after,run,holds) }
+                                finish(Exit.ok.{h}<E,Reply>(LoopStep.exit(value)))(after,run,holds) }
                         }
-                        case Exit.failed(error) => { after,run,impossible -> finish(Exit.failed.{h}<E,Reply>(error),after,run,impossible) }
+                        case Exit.failed(error) => { after,run,impossible -> finish(Exit.failed.{h}<E,Reply>(error))(after,run,impossible) }
                     } }) }
                 enriched
             } },initial,before,held)
@@ -428,7 +428,7 @@ public theorem measuredComputationLinkedConditionAt<S: Type,E: Type,State: Type 
 }
 
 public theorem measuredComputationRequestCondition<S: Type, E: Type, State: Type h, Result: Type h>(
-    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    allowed: (T: Type h, HeapOp<S,T>) -> Prop,
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     safeStep: (current: State) -> requestCondition(allowed,step(current)),
@@ -443,7 +443,7 @@ public theorem measuredComputationRequestCondition<S: Type, E: Type, State: Type
 
 public theorem measuredComputationLinkedRequests<S: Type, E: Type, State: Type h, Result: Type h>(
     table: List<PublishedCode.{h}<S,E>>, base: LinkedRegistry<S,E,table>,
-    allowed: (T: Type h) -> HeapOp<S,T> -> Prop,
+    allowed: (T: Type h, HeapOp<S,T>) -> Prop,
     measure: State -> Nat,
     step: (current: State) -> Computation.{h}<S,E,LoopStep.{h+1,h+1}<Subtype.{h+1}<State,{ next: State -> Lt<measure(next),measure(current)> }>,Result>>,
     safeStep: (current: State) ->

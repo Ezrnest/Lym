@@ -24,9 +24,9 @@ public inductive class InstalledWorker<S: Type,E: Type,A: Type h,B: A -> Type h,
 
 public ghost fun observedLoopReady<S: Type,E: Type,X: Type h>(table: List<PublishedCode.{h}<S,E>>,
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1),
-    observe: (x: X, heap: Heap.{h}<S>) -> (held: positions(heap)) -> Prop): X -> EntryState<S,E,table> -> Prop #transparent =
-    { x,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
-        Exists<positions(state.heap),observe(x,state.heap)>> }
+    observe: (x: X, heap: Heap.{h}<S>, held: positions(heap)) -> Prop): X -> EntryState<S,E,table> -> Prop #transparent =
+    { x -> { state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
+        Exists<positions(state.heap),{ held: positions(state.heap) -> observe(x,state.heap,held) }>> } }
 
 // A caller can use the typed positions and the field observations at any loop head.
 public theorem observedLoopCases<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h>(

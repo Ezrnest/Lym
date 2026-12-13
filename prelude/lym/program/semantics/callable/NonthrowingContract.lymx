@@ -13,7 +13,7 @@ public ghost fun receiveNonthrowingContract<E: Type,A: Type u,B: A -> Type u,K: 
     law: FiniteWorkerContract.{max(h,u)}<E,A,B,alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env)),
         P,{ _: A,_: E -> False }>): Computation.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,Nothing,P,Q,D>> #transparent = {
     val actual = receiveLinkedClosure.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same)
-    val impossible = { _: A,_: E -> False }
+    val impossible = { _: A -> { _: E -> False } }
     val issued = receiveFiniteContract.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,P,impossible,D,law,actual,eqRefl(actual))
     Computation.bind.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,E,P,impossible,D>,ContractedClosure.{u}<A,B,Nothing,P,Q,D>>(issued,
         { f -> Computation.done.{max(h,u)}<Unit,E,ContractedClosure.{u}<A,B,Nothing,P,Q,D>>(nonthrowingContractView<E,A,B,P,Q,D>(f)) })

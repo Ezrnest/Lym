@@ -90,7 +90,7 @@ public theorem wellFoundedGroupCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h
                 ih(g.measure(j,y),transport({ bound: R -> order(g.measure(j,y),bound) },g.measure(i,x),n,size,lt))(
                     j,y,t,eqRefl(g.measure(j,y)),ok) }
             invocationCompletion(m = m,callee = g.handle(i),arg = x,before = s,valid = located(i,x,s,good),
-                post = g.post(i,x,s),finished = each(i,x,s,good,smaller))
+                post = g.post(i,x,s),finished = each(i,x,s,good,{ arg1 -> { arg2 -> { arg3 -> { arg4 -> { arg5 -> smaller(arg1,arg2,arg3,arg4,arg5) } } } } }))
         } } })(initial,arg,before,eqRefl(g.measure(initial,arg)),ready)
     })
 }

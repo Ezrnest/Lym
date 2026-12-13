@@ -5,6 +5,8 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.weaken
 import lymc.frontend.SourceSpan
+import lymc.frontend.SourceShape
+import lymc.frontend.afterGroups
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.Requires
 import lymc.signature.CallRequirement
@@ -17,10 +19,11 @@ internal data class ApplicationGroups(
     val implicitCount: Int = 0,
     val resultSizes: List<Int> = emptyList(),
     val effectWorker: Boolean = false,
+    val shape: SourceShape? = null,
 ) {
     fun drop(count: Int): ApplicationGroups? = when {
-        count < sizes.size -> copy(sizes = sizes.drop(count), implicitCount = 0)
-        count < sizes.size + resultSizes.size -> ApplicationGroups(resultSizes.drop(count - sizes.size))
+        count < sizes.size -> copy(sizes = sizes.drop(count), implicitCount = 0, shape = shape.afterGroups(count))
+        count < sizes.size + resultSizes.size -> ApplicationGroups(resultSizes.drop(count - sizes.size), shape = shape.afterGroups(count))
         else -> null
     }
 }
@@ -29,11 +32,13 @@ internal fun applicationGroups(
     lexicalNames: Map<String, List<List<LogicNameBinding>>>, generics: Map<LName, Int>,
 ): Map<LName, ApplicationGroups> = buildMap {
     for (layers in lexicalNames.values) for (bindings in layers) for (binding in bindings) {
-        if (binding.parameterGroupSizes.isEmpty() && binding.resultParameterGroups.isEmpty()) continue
+        if (binding.parameterGroupSizes.isEmpty() && binding.resultParameterGroups.isEmpty() &&
+            binding.functionShape?.result !is SourceShape.Parameter) continue
         val requirements = binding.finalRequirementNames.map { CallRequirement(it, isStatic = true) }
         val implicit = generics[binding.name] ?: 0
         val sizes = binding.parameterGroupSizes.ifEmpty { listOf(checkNotNull(binding.parameterNames).size - implicit) }
-        val groups = ApplicationGroups(sizes, requirements, implicit, binding.resultParameterGroups, binding.effectGroupWorker)
+        val groups = ApplicationGroups(sizes, requirements, implicit, binding.resultParameterGroups,
+            binding.effectGroupWorker, binding.functionShape)
         put(binding.name, groups)
         if (requirements.isNotEmpty()) put(purePostconditionName(binding.name), groups.copy(resultSizes = emptyList()))
     }

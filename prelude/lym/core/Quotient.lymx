@@ -27,7 +27,7 @@ private theorem quotLiftSecondRespects<A: Sort u, B: Sort v, C: Sort w,
     R: (A, A) -> Prop, S: (B, B) -> Prop>(
     f: A -> B -> C,
     left: (a: A, a2: A, R(a, a2), b: B) -> f(a)(b) == f(a2)(b),
-    right: (a: A) -> (b: B) -> (b2: B) -> S(b, b2) -> f(a)(b) == f(a)(b2),
+    right: (a: A) -> (b: B, b2: B, S(b, b2)) -> f(a)(b) == f(a)(b2),
     q: Quot<B, S>, a: A, a2: A, related: R(a, a2)
 ): quotLift(f(a), right(a), q) == quotLift(f(a2), right(a2), q) by proof {
     @exact(quotInd<B, S>(
@@ -39,8 +39,8 @@ private theorem quotLiftSecondRespects<A: Sort u, B: Sort v, C: Sort w,
 
 public fun quotLift2<A: Sort u, B: Sort v, C: Sort w, R: (A, A) -> Prop, S: (B, B) -> Prop>(
     f: A -> B -> C,
-    left: (a: A) -> (a2: A) -> R(a, a2) -> (b: B) -> f(a)(b) == f(a2)(b),
-    right: (a: A) -> (b: B) -> (b2: B) -> S(b, b2) -> f(a)(b) == f(a)(b2),
+    left: (a: A, a2: A, R(a, a2), b: B) -> f(a)(b) == f(a2)(b),
+    right: (a: A) -> (b: B, b2: B, S(b, b2)) -> f(a)(b) == f(a)(b2),
     p: Quot<A, R>, q: Quot<B, S>
 ): C #transparent =
     quotLift<A, R, C>(

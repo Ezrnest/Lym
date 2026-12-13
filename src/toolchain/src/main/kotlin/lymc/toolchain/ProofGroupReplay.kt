@@ -243,14 +243,9 @@ private fun proofGroupReadIdentity(
                     count(it.size)
                     it.forEach(::text)
                 }
-                count(binding.parameterGroupSizes.size)
-                binding.parameterGroupSizes.forEach(::count)
+                binding.sourceShape.writeShape(::count, ::count)
                 count(binding.finalRequirementNames.size)
                 binding.finalRequirementNames.forEach(::optionalText)
-                count(binding.aliasParameterGroups.size)
-                binding.aliasParameterGroups.forEach(::count)
-                count(binding.resultParameterGroups.size)
-                binding.resultParameterGroups.forEach(::count)
                 flag(binding.effectGroupWorker)
             }
         }

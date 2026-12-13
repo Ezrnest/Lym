@@ -144,7 +144,7 @@ class LogicCheckTest {
 
         val current = Files.readAllBytes(interfaceFile)
         // This theorem-only archive has no nominal classes or effects. Only the header differs in the previous formats.
-        for (version in listOf(0x4C594D2B, 0x4C594D2C, 0x4C594D2D)) {
+        for (version in listOf(0x4C594D2B, 0x4C594D2C, 0x4C594D2D, 0x4C594D2E, 0x4C594D2F)) {
             val obsolete = current.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
             val path = root.resolve("obsolete-$version.lymlib")
             Files.write(path, obsolete)

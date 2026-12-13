@@ -94,18 +94,22 @@ class FunctionParameterGroupTest {
                 public inductive class Tag: Type { case mark: Tag }
                 public fun flat(a: Tag, b: Tag, c: Tag): Tag = a
                 public ${prefix}fun valid(t: Tag): Tag {
-                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val f: fun(Tag)(Tag, Tag): Tag #total = { a -> { b, c -> flat(a, b, c) } }
                     val g = f(t)
                     return g(t, t)
                 }
                 public ${prefix}fun merged(t: Tag): Tag {
-                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val f: fun(Tag)(Tag, Tag): Tag #total = { a -> { b, c -> flat(a, b, c) } }
                     return f(t, t, t)
                 }
                 public ${prefix}fun split(t: Tag): Tag {
-                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val f: fun(Tag)(Tag, Tag): Tag #total = { a -> { b, c -> flat(a, b, c) } }
                     val g = f(t)
                     return g(t)(t)
+                }
+                public ${prefix}fun regrouped(t: Tag): Tag {
+                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    return t
                 }
             """.trimIndent()))
             val elaborator = SourceElaborator(source)
@@ -119,7 +123,7 @@ class FunctionParameterGroupTest {
             val valid = elaborate(2)
             kernel.checkDeclaration(if (prefix.isEmpty()) assertIs<DeclarationCandidate.Program>(valid).definition
                 else assertIs<DeclarationCandidate.Definition>(valid).declaration)
-            for (index in 3..4) {
+            for (index in 3..5) {
                 val failure = assertFailsWith<LogicDiagnostic> { elaborate(index) }
                 assertContains(failure.message.orEmpty(), "parameter group")
             }

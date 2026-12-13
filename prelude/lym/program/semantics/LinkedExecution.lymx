@@ -28,7 +28,7 @@ public theorem issueInLinkedMachine<S: Type,E: Type,K: Type,image: K -> Publishe
         val result = freshFn(before.table,row)
         val after = LiveState<S,K,linkedSpec<S,E,K>(image)>(extendRegistry(before.table,row),before.heap)
         val step = LiveStep.create<S,K,linkedSpec<S,E,K>(image),sites,allowed>(slot,key,env,before,selected,valid)
-        val m = linkedMachine(image,sites,allowed)
+        val m = linkedMachine(image,sites,{ arg1 -> { arg2 -> allowed(arg1,arg2) } })
         val F = Fn<S,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>
         Runs.perform<S,K,linkedSpec<S,E,K>(image),E,LiveState<S,K,linkedSpec<S,E,K>(image)>,m,F,F>(
             HeapOp.create.{h}<S,image(key).shape.Env,image(key).shape.sig(env).Arg,image(key).shape.sig(env).Ret>(slot,env),

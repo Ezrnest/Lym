@@ -25,14 +25,15 @@ public fun interpretCodeOutcomes<S: Type,E: Type,F: Type>(source: PublishedCode.
     PublishedCode.{h}<S,F>(source.owner,source.ordinal,
         CodeSpec.{h}(source.shape.Env,{ env ->
             Signature.{h}(source.shape.sig(env).Arg,{ arg -> Exit<E,source.shape.sig(env).Ret(arg)> }) }),
-        { env,arg -> interpretCallOutcomes<S,E,F,source.shape.sig(env).Ret(arg)>(source.worker(env,arg),invoke(env)) })
+        { env,arg -> interpretCallOutcomes<S,E,F,source.shape.sig(env).Ret(arg)>(source.worker(env,arg),
+            { X,B,callee,argument -> invoke(env)(X)(B)(callee)(argument) }) })
 
 public ghost fun linkedSpec<S: Type,E: Type,K: Type>(image: K -> PublishedCode.{h}<S,E>,key: K): CodeSpec.{h} #transparent =
     image(key).shape
 
 public ghost fun linkedBodies<S: Type,E: Type,K: Type>(image: K -> PublishedCode.{h}<S,E>):
     Bodies<K,linkedSpec<S,E,K>(image),{ T: Type h -> Computation<S,E,T> }> #transparent =
-    { key -> image(key).worker }
+    { key,env -> { arg -> image(key).worker(env,arg) } }
 
 // The compact index resolves the entire published entry, including its owner,
 // local ordinal, signature and definition. The runtime handle is allocated later.

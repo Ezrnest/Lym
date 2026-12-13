@@ -94,7 +94,7 @@ public theorem observeFieldScope<E: Type,A: Type u,B: A -> Type u,K: Type,image:
         val spec = linkedSpec<Unit,E,K>(image)
         val m = linkedMachine(image,sites,allowed)
         val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
-        val bound = { x: A,T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) }
+        val bound = { x: A -> { T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) } }
         val property = { g: FieldScopedClosure.{u}<A,B,E,R,W,policy>,at: state ->
             And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,g,at>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,g,at)> }
         val public = FieldScopedClosure.{u}<A,B,E,R,W,policy>
@@ -107,7 +107,7 @@ public theorem observeFieldScope<E: Type,A: Type u,B: A -> Type u,K: Type,image:
             val call = { x: A -> closureCall.{h,u,u}<E,A,B>(g,x) }
             And({ x,later,growth -> selectedBodyAccess<Unit,K,spec,E,state,m,A,B>(call,worker,at,chosen,
                 liveAtomicUnique<Unit,K,spec,E>(sites,linkedBodies<Unit,E,K>(image),allowed),x,later,growth,
-                { T: Type max(h,u),op: HeapOp<Unit,T>,_: state -> bound(x,T,op) },
+                { T: Type max(h,u),op: HeapOp<Unit,T>,_: state -> bound(x)(T,op) },
                 workerRequests<Unit,K,spec,E,state,m,B(x)>(bound(x),worker(x),law(x),later)) },
                 selectedWorkerCompletion<Unit,K,spec,E,state,m,A,B>(call,worker,at,chosen,bound,law))
         } },f,issued,returned)

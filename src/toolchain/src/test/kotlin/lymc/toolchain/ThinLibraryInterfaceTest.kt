@@ -121,13 +121,14 @@ class ThinLibraryInterfaceTest {
             import api.Together as Both
             public fun first(f: Curried): Nat = f(1)(2)
             public fun second(g: Both<Nat>): Nat = g(1, 2)
-            public fun saved(g: Both<Nat>): Nat { val h: Curried = g; return h(1)(2) }
+            public fun saved(g: Both<Nat>): Nat { val h: Curried = { x -> { y -> g(x, y) } }; return h(1)(2) }
         """.trimIndent()
         CompilationSession(listOf(input)).use { compiler ->
             client.writeText(source)
             compiler.check(listOf(client), listOf(root))
             for ((before, after) in listOf(
                 "f(1)(2)" to "f(1, 2)", "g(1, 2)" to "g(1)(2)", "h(1)(2)" to "h(1, 2)",
+                "val h: Curried = { x -> { y -> g(x, y) } }" to "val h: Curried = g",
             )) {
                 client.writeText(source.replace(before, after))
                 val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }

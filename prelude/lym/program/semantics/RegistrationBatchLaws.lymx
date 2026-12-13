@@ -17,9 +17,9 @@ universe h
 public ghost fun batchPlaced<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
     Nat -> Registry<S,K,spec> -> Prop #transparent =
     when (rows) {
-        case List.nil => { _,_ -> True }
-        case List.cons(row,tail) => { id,ready -> And<listAtValue(ready.entries,id,row),
-            batchPlaced<S,K,spec>(tail)(Nat.Succ(id))(ready)> }
+        case List.nil => { _ -> { _ -> True } }
+        case List.cons(row,tail) => { id -> { ready -> And<listAtValue(ready.entries,id,row),
+            batchPlaced<S,K,spec>(tail)(Nat.Succ(id))(ready)> } }
     }
 
 public theorem batchPlacement<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):

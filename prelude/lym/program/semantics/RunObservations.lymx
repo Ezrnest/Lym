@@ -14,11 +14,11 @@ universe h,w
 private ghost fun bindCases<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>(
     m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
-        case Computation.bind(X,A,first,next) => { ex: Exit<E,A>,t: St -> (R: Prop) ->
+        case Computation.bind(X,A,first,next) => { ex: Exit<E,A> -> { t: St -> (R: Prop) ->
             ((v: X) -> (u: St) -> Returns<S,K,spec,E,St,m,X,first,s,v,u> ->
                 Runs<S,K,spec,E,St,m,A,next(v),u,ex,t> -> R) ->
-            ((e: E) -> Throws<S,K,spec,E,St,m,X,first,s,e,t> -> ex == Exit.failed<E,A>(e) -> R) -> R }
-        case _ => { _,_ -> True }
+            ((e: E) -> Throws<S,K,spec,E,St,m,X,first,s,e,t> -> ex == Exit.failed<E,A>(e) -> R) -> R } }
+        case _ => { _ -> { _ -> True } }
     }
 
 private theorem bindSubruns<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
@@ -61,13 +61,11 @@ public theorem observeBindFirst<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,
 // Recover the actual first atomic reply and continuation, or eliminate an immediately raised outcome.
 public ghost fun headOutcome<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
     p: Computation<S,E,A>): St -> Exit<E,A> -> St -> Prop #transparent = when (p) {
-    case Computation.done(R,v) => { b,ex,end ->
-        (F: (Exit<E,R>, St) -> Prop) -> F(Exit.ok<E,R>(v),b) -> F(ex,end) }
-    case Computation.perform(T,R,op,next) => { b,ex,end -> Exists<T,{ reply: T -> Exists<St,{ middle: St ->
-        And<Machine.atomic<S,K,spec,E,St>(m)(T,op,b,reply,middle),Runs<S,K,spec,E,St,m,R,next(reply),middle,ex,end>> }> }> }
-    case Computation.raise(R,e) => { b,ex,end ->
-        (F: (Exit<E,R>, St) -> Prop) -> F(Exit.failed<E,R>(e),b) -> F(ex,end) }
-    case _ => { _,_,_ -> True }
+    case Computation.done(R,v) => { b -> { ex -> { end -> (F: (Exit<E,R>, St) -> Prop) -> F(Exit.ok<E,R>(v),b) -> F(ex,end) } } }
+    case Computation.perform(T,R,op,next) => { b -> { ex -> { end -> Exists<T,{ reply: T -> Exists<St,{ middle: St ->
+        And<Machine.atomic<S,K,spec,E,St>(m)(T,op,b,reply,middle),Runs<S,K,spec,E,St,m,R,next(reply),middle,ex,end>> }> }> } } }
+    case Computation.raise(R,e) => { b -> { ex -> { end -> (F: (Exit<E,R>, St) -> Prop) -> F(Exit.failed<E,R>(e),b) -> F(ex,end) } } }
+    case _ => { _ -> { _ -> { _ -> True } } }
 }
 
 public theorem observeHead<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
@@ -128,12 +126,11 @@ public theorem performExactExitPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: T
 private ghost fun invocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>(
     m: Machine<S,K,spec,E,St>,p: Computation<S,E,T>,s: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
-        case Computation.invoke(A,B,f,x) => { ex: Exit<E,B(x)>,t: St ->
-            (post: (Exit<E,B(x)>, St) -> Prop) ->
+        case Computation.invoke(A,B,f,x) => { ex: Exit<E,B(x)> -> { t: St -> (post: (Exit<E,B(x)>, St) -> Prop) ->
             ((valid: ValidFn<S,K,spec,m.registry(s),A,B,f>) ->
                 ExitPost<S,K,spec,E,St,m,B(x),resolveBody<S,K,spec,{ Y: Type h -> Computation<S,E,Y> },A,B>(
-                    m.registry(s),f,m.bodies,valid,x),s,post>) -> post(ex,t) }
-        case _ => { ex,t -> True }
+                    m.registry(s),f,m.bodies,valid,x),s,post>) -> post(ex,t) } }
+        case _ => { ex -> { t -> True } }
     }
 
 private theorem runInvocationPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,

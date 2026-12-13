@@ -40,17 +40,13 @@ private type Rewind(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m
 private fun controlRewind<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,T: Type h>(
     m: Machine<S,K,spec,E,St>,p: Program<S,E,T>,middle: St): Exit<E,T> -> St -> Prop #transparent =
     when (p) {
-        case Program.bind(X,Y,first,next) => { exit: Exit<E,Y>, end: St ->
-            (replacement: Program<S,E,X>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,X,replacement,initial,first,middle> ->
-                Runs<S,K,spec,E,St,m,Y,Program.bind<S,E,X,Y>(replacement,next),initial,exit,end> }
-        case Program.handle(Y,first,handler) => { exit: Exit<E,Y>, end: St ->
-            (replacement: Program<S,E,Y>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,Y,replacement,initial,first,middle> ->
-                Runs<S,K,spec,E,St,m,Y,Program.handle<S,E,Y>(replacement,handler),initial,exit,end> }
-        case Program.done(Y,value) => { exit: Exit<E,Y>, end: St ->
-            (P: (Exit<E,Y>, St) -> Prop) -> P(Exit.ok<E,Y>(value),middle) -> P(exit,end) }
-        case Program.raise(Y,error) => { exit: Exit<E,Y>, end: St ->
-            (P: (Exit<E,Y>, St) -> Prop) -> P(Exit.failed<E,Y>(error),middle) -> P(exit,end) }
-        case _ => { exit, end -> True }
+        case Program.bind(X,Y,first,next) => { exit: Exit<E,Y> -> { end: St -> (replacement: Program<S,E,X>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,X,replacement,initial,first,middle> ->
+                Runs<S,K,spec,E,St,m,Y,Program.bind<S,E,X,Y>(replacement,next),initial,exit,end> } }
+        case Program.handle(Y,first,handler) => { exit: Exit<E,Y> -> { end: St -> (replacement: Program<S,E,Y>) -> (initial: St) -> Rewind<S,K,spec,E,St,m,Y,replacement,initial,first,middle> ->
+                Runs<S,K,spec,E,St,m,Y,Program.handle<S,E,Y>(replacement,handler),initial,exit,end> } }
+        case Program.done(Y,value) => { exit: Exit<E,Y> -> { end: St -> (P: (Exit<E,Y>, St) -> Prop) -> P(Exit.ok<E,Y>(value),middle) -> P(exit,end) } }
+        case Program.raise(Y,error) => { exit: Exit<E,Y> -> { end: St -> (P: (Exit<E,Y>, St) -> Prop) -> P(Exit.failed<E,Y>(error),middle) -> P(exit,end) } }
+        case _ => { exit -> { end -> True } }
     }
 
 private theorem rewindFrame<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,

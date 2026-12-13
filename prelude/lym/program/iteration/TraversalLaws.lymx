@@ -55,8 +55,8 @@ public fun stepWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, R: 
     ghost laws: StepLaws.{u, v, w}<A, spec, C, it, start>, current: C,
     reached: Reach.{u, w}<A, C, it, start, current>,
     done: spec.completed(laws.model(current)) -> R,
-    emit: (item: A) -> (next: C) -> Next.{u, w}<A, C>(it, next, current) ->
-        spec.yielded(laws.model(current), item, laws.model(next)) -> R
+    emit: (item: A, next: C, Next.{u, w}<A, C>(it, next, current),
+        spec.yielded(laws.model(current), item, laws.model(next))) -> R
 ): R = {
     val actual = it.next(current)
     matchStepWithLaws<A, spec, C, it, start, laws, R, current>(reached, actual, eqRefl(actual), done, emit)
@@ -79,13 +79,13 @@ public fun runTraversalWithLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Typ
     wellFoundedRec<C, Next.{u, w}<A, C>(it),
         { current: C -> Reach.{u, w}<A, C, it, first, current> ->
             (count: Nat) -> Subtype<S, invariant(count, laws.model(current))> -> R }>(
-        first, finite.access, { current, advance -> { reached, count, state ->
+        first, finite.access, { current, advance -> { reached -> { count -> { state ->
             stepWithLaws<A, spec, C, R>(it, first, laws, current, reached,
                 { proof -> completed(count, laws.model(current), proof, state) },
                 { item, next, edge, proof -> when (yielded(count, laws.model(current), item, laws.model(next), proof, state)) {
                     case LoopStep.next(updated) =>
-                        advance(next, edge)(Reach.advance<A, C, it, first, current, next>(reached, edge), Succ(count), updated)
+                        advance(next, edge)(Reach.advance<A, C, it, first, current, next>(reached, edge))(Succ(count))(updated)
                     case LoopStep.exit(value) => value
                 } })
-        } })(Reach.initial<A, C, it, first>, Zero, initialState)
+        } } } })(Reach.initial<A, C, it, first>)(Zero)(initialState)
 }

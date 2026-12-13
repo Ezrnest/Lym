@@ -20,13 +20,16 @@ public fun applyCursorStep<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: S
     case LoopStep.exit(value) => value
 }
 
-public fun runAccessibleCursor<C: Type u, S: C -> Type v, edge: C -> C -> Prop, R: Sort w>(
+public fun runAccessibleCursor<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: Sort w>(
     at: C,
     ghost tree: AccessibilityTree<C, edge, at>,
     step: (current: C, S(current)) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     state: S(at)
 ): R #transparent = wellFoundedRec<C, edge, { current: C -> S(current) -> R }>(
-    at, tree, { current, advance -> { data -> applyCursorStep<C, S, edge, R, current>(step(current, data), advance) } })(state)
+    at, tree, { current, advance -> { data ->
+        applyCursorStep<C, S, edge, R, current>(step(current, data),
+            { next, accepted, updated -> advance(next, accepted)(updated) })
+    } })(state)
 
 private fun rankedCursorAction<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: Sort w, at: C, rank: C -> Nat>(
     decrease: (next: C, current: C, edge(next, current)) -> Lt<rank(next), rank(current)>,
@@ -44,15 +47,15 @@ private fun cursorRank<C: Type u, S: C -> Type v>(rank: C -> Nat, current: Sigma
     rank(current.first)
 
 private fun rankedCursorStep<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: Sort w, rank: C -> Nat>(
-    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    decrease: (next: C, current: C, edge(next, current)) -> Lt<rank(next), rank(current)>,
     step: (current: C, S(current)) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     current: Sigma<C, S>
 ): LoopStep<Subtype<Sigma<C, S>, { next: Sigma<C, S> -> Lt<cursorRank<C, S>(rank, next), cursorRank<C, S>(rank, current)> }>, R> =
     rankedCursorAction<C, S, edge, R, current.first, rank>(decrease, step(current.first, current.second))
 
 public fun runRankedCursor<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: Sort w, rank: C -> Nat>(
-    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
-    step: (current: C) -> S(current) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
+    decrease: (next: C, current: C, edge(next, current)) -> Lt<rank(next), rank(current)>,
+    step: (current: C, S(current)) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     at: C, state: S(at)
 ): R #transparent = runCheckedWhileStep<Sigma<C, S>, R>(cursorRank<C, S>(rank),
     rankedCursorStep<C, S, edge, R, rank>(decrease, step), Sigma.intro<C, S>(at, state))
@@ -74,7 +77,7 @@ private theorem compareCursorStep<C: Type u, S: C -> Type v, edge: (C, C) -> Pro
 
 // Apply the induction hypothesis only to the successor chosen by the actual step.
 public theorem runRankedCursorMatchesAccessibility<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: Sort w, rank: C -> Nat>(
-    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    decrease: (next: C, current: C, edge(next, current)) -> Lt<rank(next), rank(current)>,
     step: (current: C, S(current)) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     at: C, tree: AccessibilityTree<C, edge, at>
 ): (state: S(at)) -> runAccessibleCursor<C, S, edge, R>(at, tree, step, state) ==
@@ -94,7 +97,7 @@ public theorem runRankedCursorMatchesAccessibility<C: Type u, S: C -> Type v, ed
 }
 
 public theorem runRankedCursorUnfold<C: Type u, S: C -> Type v, edge: (C, C) -> Prop, R: Sort w, rank: C -> Nat>(
-    decrease: (next: C) -> (current: C) -> edge(next, current) -> Lt<rank(next), rank(current)>,
+    decrease: (next: C, current: C, edge(next, current)) -> Lt<rank(next), rank(current)>,
     step: (current: C, S(current)) -> LoopStep<CursorAdvance<C, S, edge, current>, R>,
     at: C, state: S(at)
 ): runRankedCursor<C, S, edge, R, rank>(decrease, step, at, state) ==

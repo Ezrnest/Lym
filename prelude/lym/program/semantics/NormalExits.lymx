@@ -54,32 +54,38 @@ private ghost fun bindRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
     first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>,
         tail: (reply: X, middle: St, RunPost<S,K,spec,E,St,m,R,next(reply),middle>) -> Prop):
-    RunPost<S,K,spec,E,St,m,X,first,before> #transparent = { outcome,middle ->
-    when (outcome) {
-        case Exit.ok(value) => { left -> {
-            val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,next(value),middle,out,end> ->
-                post(out,end,Runs.bindOk<S,K,spec,E,St,m,X,R>(first,next,before,value,middle,out,end,left,ran)) }
-            RunPostOr<S,K,spec,E,St,m,R,next(value),middle,rest,tail(value,middle,rest)>
-        } }
-        case Exit.failed(error) => { left ->
-            post(Exit.failed<E,R>(error),middle,Runs.bindFailed<S,K,spec,E,St,m,X,R>(first,next,before,error,middle,left)) }
+    RunPost<S,K,spec,E,St,m,X,first,before> #transparent = { out,finalState,ranFirst ->
+    val derive: (outcome: Exit<E,X>, middle: St) -> Runs<S,K,spec,E,St,m,X,first,before,outcome,middle> -> Prop = { outcome,middle ->
+        when (outcome) {
+            case Exit.ok(value) => { left -> {
+                val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,next(value),middle,out,end> ->
+                    post(out,end,Runs.bindOk<S,K,spec,E,St,m,X,R>(first,next,before,value,middle,out,end,left,ran)) }
+                RunPostOr<S,K,spec,E,St,m,R,next(value),middle,rest,tail(value,middle,rest)>
+            } }
+            case Exit.failed(error) => { left ->
+                post(Exit.failed<E,R>(error),middle,Runs.bindFailed<S,K,spec,E,St,m,X,R>(first,next,before,error,middle,left)) }
+        }
     }
+    derive(out,finalState)(ranFirst)
 }
 
 private ghost fun handleRunPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
     first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>,
         tail: (error: E, middle: St, RunPost<S,K,spec,E,St,m,R,recover(error),middle>) -> Prop):
-    RunPost<S,K,spec,E,St,m,R,first,before> #transparent = { outcome,middle ->
-    when (outcome) {
-        case Exit.ok(value) => { left ->
-            post(Exit.ok<E,R>(value),middle,Runs.handleOk<S,K,spec,E,St,m,R>(first,recover,before,value,middle,left)) }
-        case Exit.failed(error) => { left -> {
-            val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,recover(error),middle,out,end> ->
-                post(out,end,Runs.handleFailed<S,K,spec,E,St,m,R>(first,recover,before,error,middle,out,end,left,ran)) }
-            RunPostOr<S,K,spec,E,St,m,R,recover(error),middle,rest,tail(error,middle,rest)>
-        } }
+    RunPost<S,K,spec,E,St,m,R,first,before> #transparent = { out,finalState,ranFirst ->
+    val derive: (outcome: Exit<E,R>, middle: St) -> Runs<S,K,spec,E,St,m,R,first,before,outcome,middle> -> Prop = { outcome,middle ->
+        when (outcome) {
+            case Exit.ok(value) => { left ->
+                post(Exit.ok<E,R>(value),middle,Runs.handleOk<S,K,spec,E,St,m,R>(first,recover,before,value,middle,left)) }
+            case Exit.failed(error) => { left -> {
+                val rest = { out: Exit<E,R>,end: St,ran: Runs<S,K,spec,E,St,m,R,recover(error),middle,out,end> ->
+                    post(out,end,Runs.handleFailed<S,K,spec,E,St,m,R>(first,recover,before,error,middle,out,end,left,ran)) }
+                RunPostOr<S,K,spec,E,St,m,R,recover(error),middle,rest,tail(error,middle,rest)>
+            } }
+        }
     }
+    derive(out,finalState)(ranFirst)
 }
 
 // The left child proves the condition of exactly the continuation selected by its exit.
@@ -108,12 +114,12 @@ public ghost fun runConditionStructure<S: Type,K: Type,spec: K -> CodeSpec.{h},E
         R,p)
 
 public type RunConditionAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,
+    A: Type h,allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,p: Computation<S,E,A>,
     before: St,post: RunPost<S,K,spec,E,St,m,A,p,before>) =
     RunPostOr<S,K,spec,E,St,m,A,p,before,post,runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before)(post)>
 
 public theorem runConditionDoneBindAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    R: Type h,T: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,before: St>(
+    R: Type h,T: Type h,allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,before: St>(
     value: T,next: T -> Computation<S,E,R>,
     post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,T,R>(Computation.done<S,E,T>(value),next),before>,
     tail: RunConditionAt<S,K,spec,E,St,m,R,allowed,next(value),before,
@@ -125,22 +131,22 @@ public theorem runConditionDoneBindAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 }
 
 public ghost fun runConditionBindPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,X: Type h,R: Type h>(
-    allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+    allowed: (T: Type h, B: T -> Type h, Fn<S,T,B>, T, St) -> Prop,
         first: Computation<S,E,X>,next: X -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.bind<S,E,X,R>(first,next),before>):
     RunPost<S,K,spec,E,St,m,X,first,before> #transparent =
-    bindRunPost<S,K,spec,E,St,m,X,R>(first,next,before,post,{ reply -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,next(reply)) })
+    bindRunPost<S,K,spec,E,St,m,X,R>(first,next,before,post,{ reply, middle, rest -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,next(reply))(middle)(rest) })
 
 public ghost fun runConditionHandlePost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h>(
-    allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+    allowed: (T: Type h, B: T -> Type h, Fn<S,T,B>, T, St) -> Prop,
         first: Computation<S,E,R>,recover: E -> Computation<S,E,R>,before: St,
         post: RunPost<S,K,spec,E,St,m,R,Computation.handle<S,E,R>(first,recover),before>):
     RunPost<S,K,spec,E,St,m,R,first,before> #transparent =
-    handleRunPost<S,K,spec,E,St,m,R>(first,recover,before,post,{ error -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,recover(error)) })
+    handleRunPost<S,K,spec,E,St,m,R>(first,recover,before,post,{ error, middle, rest -> runConditionStructure<S,K,spec,E,St,m,R>(allowed,recover(error))(middle)(rest) })
 
 private theorem applyRunCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St,outcome: Exit<E,A>,after: St>(
-    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,
+    allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,
     run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>,post: RunPost<S,K,spec,E,St,m,A,p,before>,
     checked: RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>,
     local: runConditionStructure<S,K,spec,E,St,m,A>(allowed,p)(before)(post) -> post(outcome,after,run)): post(outcome,after,run) by proof {
@@ -271,7 +277,7 @@ public ghost fun normalExitConditionAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E
         A,p)
 
 public type NormalConditionAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,before: St) =
+    A: Type h,allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,p: Computation<S,E,A>,before: St) =
     NormalRunOr<S,K,spec,E,St,m,A,p,before,normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,p)(before)>
 
 private type NormalPostLift(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
@@ -280,13 +286,13 @@ private type NormalPostLift(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
         normalExit(outcome)) -> post(outcome,after,run)
 
 private type LiftNormalCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>) =
+    A: Type h,allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,p: Computation<S,E,A>) =
     (before: St, post: RunPost<S,K,spec,E,St,m,A,p,before>,
     NormalPostLift<S,K,spec,E,St,m,A,p,before,post>, NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before>) ->
     RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>
 
 private theorem liftNormalEvidence<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,before: St,
+    A: Type h,allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,p: Computation<S,E,A>,before: St,
     post: RunPost<S,K,spec,E,St,m,A,p,before>>(
     lift: NormalPostLift<S,K,spec,E,St,m,A,p,before,post>,evidence: NormalConditionAt<S,K,spec,E,St,m,A,allowed,p,before>,
     structure: normalExitConditionAt<S,K,spec,E,St,m,A>(allowed,p)(before) -> RunConditionAt<S,K,spec,E,St,m,A,allowed,p,before,post>):
@@ -298,7 +304,7 @@ private theorem liftNormalEvidence<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 }
 
 private theorem liftNormalBindPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    X: Type h,A: Type h,allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+    X: Type h,A: Type h,allowed: (T: Type h, B: T -> Type h, Fn<S,T,B>, T, St) -> Prop,
     first: Computation<S,E,X>,next: X -> Computation<S,E,A>,before: St>(
     post: RunPost<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),before>,
     lift: NormalPostLift<S,K,spec,E,St,m,A,Computation.bind<S,E,X,A>(first,next),before,post>,
@@ -326,7 +332,7 @@ private theorem liftNormalBindPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 }
 
 private theorem liftNormalHandlePost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,allowed: (T: Type h) -> (B: T -> Type h) -> Fn<S,T,B> -> T -> St -> Prop,
+    A: Type h,allowed: (T: Type h, B: T -> Type h, Fn<S,T,B>, T, St) -> Prop,
     first: Computation<S,E,A>,recover: E -> Computation<S,E,A>,before: St>(
     post: RunPost<S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,recover),before>,
     lift: NormalPostLift<S,K,spec,E,St,m,A,Computation.handle<S,E,A>(first,recover),before,post>,
@@ -354,7 +360,7 @@ private theorem liftNormalHandlePost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
 }
 
 public theorem normalConditionAtWithPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    A: Type h,allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> St -> Prop,p: Computation<S,E,A>,before: St>(
+    A: Type h,allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X, St) -> Prop,p: Computation<S,E,A>,before: St>(
     post: RunPost<S,K,spec,E,St,m,A,p,before>,
     lift: (outcome: Exit<E,A>) -> (after: St) -> (run: Runs<S,K,spec,E,St,m,A,p,before,outcome,after>) ->
         normalExit(outcome) -> post(outcome,after,run),

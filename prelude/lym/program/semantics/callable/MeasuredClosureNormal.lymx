@@ -65,8 +65,8 @@ public type LinkedClosureNormalAt(S: Type,E: Type,F: Type,A: Type a,B: A -> Type
 public type LinkedSmallerClosureNormal(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,wrapped: ClosureHandle.{a,b}<A,B,F>,
     measure: A -> Nat,ready: (ClosureHandle.{a,b}<A,B,F>, EntryState.{max(max(a,b),h)}<S,E,table>) -> Prop,parent: A) =
-    (y: A) -> (at: EntryState.{max(max(a,b),h)}<S,E,table>) -> Lt<measure(y),measure(parent)> ->
-    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table> -> ready(wrapped,at) ->
+    (y: A, at: EntryState.{max(max(a,b),h)}<S,E,table>, Lt<measure(y),measure(parent)>,
+    RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>, ready(wrapped,at)) ->
         LinkedClosureNormalAt.{h,a,b}<S,E,F,A,B,table,wrapped,y,at>
 
 public type LinkedMeasuredClosureBodyNormal(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,

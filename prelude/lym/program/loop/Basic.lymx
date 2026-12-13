@@ -229,17 +229,17 @@ public fun runCheckedWhile<S: Sort u>(guard: S -> Bool, measure: S -> Nat,
     step: (state: S, guard(state) == true) -> Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>,
     initial: S): Subtype<S, { finalState: S -> guard(finalState) == false }> =
     runCheckedWhileControl<S, Subtype<S, { finalState: S -> guard(finalState) == false }>>(guard, measure,
-        { state: S -> { active: guard(state) == true ->
+        { state: S, active: guard(state) == true ->
             LoopStep.next<Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>,
                 Subtype<S, { finalState: S -> guard(finalState) == false }>>(step(state, active))
-        } },
-        { state: S -> { stopped: guard(state) == false ->
+        },
+        { state: S, stopped: guard(state) == false ->
             Subtype<S, { finalState: S -> guard(finalState) == false }>(state, stopped)
-        } },
+        },
         initial)
 
 public theorem runCheckedWhileExit<S: Sort u>(guard: S -> Bool, measure: S -> Nat,
-    step: (state: S) -> guard(state) == true -> Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>,
+    step: (state: S, guard(state) == true) -> Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>,
     initial: S): guard(Subtype.value(runCheckedWhile(guard, measure, step, initial))) == false by proof {
     @exact(Subtype.property(runCheckedWhile(guard, measure, step, initial)))
 }

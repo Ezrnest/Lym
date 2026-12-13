@@ -130,8 +130,8 @@ public ghost fun cleanupIndexedLinkedWorkerPost<S: Type,E: Type,A: Type h,C: Exi
     base: LinkedRegistry<S,E,table>>(cleanup: (pending: Exit<E,A>) -> Computation<S,E,C(pending)>,
     resume: (pending: Exit<E,A>) -> C(pending) -> Computation<S,E,R>,post: Exit<E,R> -> Heap.{h}<S> -> Prop):
     Exit<E,A> -> Heap.{h}<S> -> Prop #transparent =
-    { pending: Exit<E,A>,b: Heap.{h}<S> -> LinkedWorkerFromHeap<S,E,C(pending),table,base,cleanup(pending),b,
-        bindLinkedWorkerPost<S,E,C(pending),R,table,base>(resume(pending),post)> }
+    { pending: Exit<E,A> -> { b: Heap.{h}<S> -> LinkedWorkerFromHeap<S,E,C(pending),table,base,cleanup(pending),b,
+        bindLinkedWorkerPost<S,E,C(pending),R,table,base>(resume(pending),post)> } }
 
 public ghost fun cleanupWithLinkedWorkerPost<S: Type,E: Type,A: Type h,C: Type h,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>>(cleanup: Exit<E,A> -> Computation<S,E,C>,

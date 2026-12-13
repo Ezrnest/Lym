@@ -4,6 +4,9 @@ import java.util.HexFormat
 import lymc.core.LName
 import lymc.frontend.CallableSignatureScope
 import lymc.frontend.SourceOperators
+import lymc.frontend.SourceShape
+import lymc.frontend.afterGroups
+import lymc.frontend.groupWidths
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.frontend.ordinaryCallableSpelling
@@ -22,6 +25,25 @@ data class ReceiverMember(
     val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
 }
 
+/** The declaration boundary determines where preconditions are discharged, even when the result is callable. */
+sealed interface DeclarationShape {
+    data class Function(val type: SourceShape.Function, val groupCount: Int = 1) : DeclarationShape {
+        val parameterGroups = if (groupCount == 1) emptyList() else type.groupWidths().take(groupCount)
+        val resultGroups = type.afterGroups(groupCount).groupWidths()
+    }
+    data class Alias(val type: SourceShape) : DeclarationShape
+    data class Value(val type: SourceShape) : DeclarationShape
+}
+
+interface ShapedSymbol {
+    val sourceShape: DeclarationShape?
+    val functionShape: SourceShape.Function? get() = (sourceShape as? DeclarationShape.Function)?.type
+    val aliasShape: SourceShape? get() = (sourceShape as? DeclarationShape.Alias)?.type
+    val valueShape: SourceShape? get() = (sourceShape as? DeclarationShape.Value)?.type
+    val parameterGroupSizes: List<Int> get() = (sourceShape as? DeclarationShape.Function)?.parameterGroups.orEmpty()
+    val resultParameterGroups: List<Int> get() = (sourceShape as? DeclarationShape.Function)?.resultGroups.orEmpty()
+}
+
 data class LogicNameBinding(
     val name: LName,
     val member: ReceiverMember? = null,
@@ -29,12 +51,10 @@ data class LogicNameBinding(
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
-    val parameterGroupSizes: List<Int> = emptyList(),
+    override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
-    val aliasParameterGroups: List<Int> = emptyList(),
-    val resultParameterGroups: List<Int> = emptyList(),
     val effectGroupWorker: Boolean = false,
-)
+) : ShapedSymbol
 
 data class LogicSymbol(
     val spelling: String,
@@ -46,12 +66,10 @@ data class LogicSymbol(
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val recordProjectionOf: LName? = null,
-    val parameterGroupSizes: List<Int> = emptyList(),
+    override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
-    val aliasParameterGroups: List<Int> = emptyList(),
-    val resultParameterGroups: List<Int> = emptyList(),
     val effectGroupWorker: Boolean = false,
-) {
+) : ShapedSymbol {
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
         null -> if ('$' in spelling) spelling.replace(ordinaryOverloadSuffix, "") else spelling
@@ -95,8 +113,7 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     for (symbol in symbols) {
         val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
             parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
-            parameterGroupSizes = symbol.parameterGroupSizes, finalRequirementNames = symbol.finalRequirementNames,
-            aliasParameterGroups = symbol.aliasParameterGroups, resultParameterGroups = symbol.resultParameterGroups,
+            sourceShape = symbol.sourceShape, finalRequirementNames = symbol.finalRequirementNames,
             effectGroupWorker = symbol.effectGroupWorker)
         for (spelling in symbol.sourceSpellings) {
             bindings.getOrPut(spelling, ::mutableListOf).add(binding)
@@ -174,19 +191,8 @@ fun logicSymbolsByDeclaration(
     }
 }
 
-/** A declaration's final precondition precedes, and never belongs to, an explicit arrow result. */
-private fun FunDecl.resultGroups(scope: CallableSignatureScope, program: Program): List<Int> {
-    if (!isTotal) return emptyList()
-    var result = returnType
-    val shadowed = typeParams.mapTo(mutableSetOf()) { it.name }
-    params.mapTo(shadowed) { it.name }
-    repeat(parameterGroupSizes.drop(1).sum()) {
-        val binder = result as? TypeAst.Pi ?: return emptyList()
-        binder.paramName?.let(shadowed::add)
-        result = binder.codomain
-    }
-    return scope.totalGroups(program, result, shadowed)
-}
+private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Program) =
+    DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1))
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
@@ -243,11 +249,13 @@ fun logicSymbols(
         }
         add(LogicSymbol(spelling, name, visibility, implicits,
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
-            parameters, parameterGroupSizes = (decl as? FunDecl)?.parameterGroupSizes.orEmpty(),
+            parameters, sourceShape = when (decl) {
+                is FunDecl -> decl.declarationShape(scope, program)
+                is TypeAliasDecl -> scope.aliasShape(program, decl)?.let(DeclarationShape::Alias)
+                is TopValDecl -> decl.type?.let { scope.valueShape(program, it) }?.let(DeclarationShape::Value)
+                else -> null
+            },
             finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty(),
-            aliasParameterGroups = if (decl is TypeAliasDecl) scope.totalGroups(program, decl.body, parameters.orEmpty().toSet())
-                else emptyList(),
-            resultParameterGroups = (decl as? FunDecl)?.resultGroups(scope, program).orEmpty(),
             effectGroupWorker = decl is FunDecl && decl.usesEffectGroupWorker))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
@@ -279,8 +287,7 @@ fun logicSymbols(
                     implicitParameters = function.typeParams.size,
                     member = ReceiverMember(method.declaration.params.size, ReceiverMemberKind.NOMINAL_METHOD, method.nominalKind()),
                     parameterNames = function.typeParams.map { it.name } + function.params.map { it.name },
-                    parameterGroupSizes = function.parameterGroupSizes, finalRequirementNames = function.finalRequirementNames,
-                    resultParameterGroups = function.resultGroups(scope, program)))
+                    sourceShape = function.declarationShape(scope, program), finalRequirementNames = function.finalRequirementNames))
             }
         }
         if (decl is InductiveClassDecl) {

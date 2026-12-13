@@ -25,7 +25,7 @@ public ghost fun measuredIterationPost<E: Type,St: Type w,X: Type h,A: Type h>(
 public ghost fun iterationPreserves<E: Type,St: Type w,X: Type h,A: Type h>(
     measure: X -> Nat,invariant: X -> St -> Prop,current: X,
     result: Exit.{h}<E,LoopStep.{h + 1,h + 1}<X,A>>,after: St): Prop #transparent =
-    measuredIterationPost(measure,invariant,{ _,_ -> True },current,result,after)
+    measuredIterationPost(measure,{ arg1, arg2 -> invariant(arg1)(arg2) },{ _,_ -> True },current,result,after)
 
 public theorem completionImpliesTermination<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,program: Computation.{h}<S,E,A>,before: St>(
@@ -114,8 +114,8 @@ public type MeasuredIteration(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 
 public ghost fun measuredEntryReady<S: Type,E: Type,X: Type h>(table: List<PublishedCode.{h}<S,E>>,
     issued: LinkedRegistry<S,E,table>,positions: Heap.{h}<S> -> Type (h + 1)): X -> EntryState<S,E,table> -> Prop #transparent =
-    { _,state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
-        Exists<positions(state.heap),{ _: positions(state.heap) -> True }>> }
+    { _ -> { state -> And<RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,state.table>,
+        Exists<positions(state.heap),{ _: positions(state.heap) -> True }>> } }
 
 // The checked iteration receives its typed positions together in the actual heap.
 public theorem measuredEntryIteration<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,X: Type h,A: Type h>(

@@ -63,9 +63,9 @@ public type LinkedWorkerConditionAtObserving(S: Type,E: Type,A: Type h,table: Li
     P: LinkedNormalCallPolicy<S,E,table>,p: Computation<S,E,A>,
     observed: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,before: EntryState.{h}<S,E,table>) =
     (post: RunPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,p,before>,
-    ((outcome: Exit<E,A>) -> (after: EntryState.{h}<S,E,table>) ->
-        (run: EntryRuns<S,E,A,linkEntry<S,E,A>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,after>) ->
-        observed(outcome,after) -> post(outcome,after,run))) ->
+    ((outcome: Exit<E,A>) -> (after: EntryState.{h}<S,E,table>,
+        run: EntryRuns<S,E,A,linkEntry<S,E,A>(table,p),entryRegistration.{h}<S,E,table>,before,outcome,after>,
+        observed(outcome,after)) -> post(outcome,after,run))) ->
     RunConditionAt<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,
         stateNormalCalls<S,E,table>(P),p,before,post>
 
@@ -91,7 +91,7 @@ public theorem closedLinkedWorkerConditionAtObserving<S: Type,E: Type,A: Type h,
     law: ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),A,p,before,observed>):
     LinkedWorkerConditionAtObserving.{h}<S,E,A,table,P,p,observed,before> by proof {
     @intro(post) @intro(resume)
-    @exact(Or.inl({ outcome,after,run -> resume(outcome,after,run,law(outcome,after,run)) }))
+    @exact(Or.inl({ outcome,after,run -> resume(outcome)(after,run,law(outcome,after,run)) }))
 }
 
 public theorem closedLinkedWorkerNormalConditionAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
@@ -136,11 +136,11 @@ public theorem closedLinkedWorkerObservation<S: Type,E: Type,R: Type h,table: Li
     law: LinkedWorkerObservedExit<S,E,R,table,base,p,observed>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,p,observed> by proof {
     @intro(before) @intro(grew) @intro(post) @intro(resume)
-    @exact(Or.inl({ outcome,after,run -> resume(outcome,after,run,law(before,grew,True.intro,outcome,after,run)) }))
+    @exact(Or.inl({ outcome,after,run -> resume(outcome)(after,run,law(before,grew,True.intro,outcome,after,run)) }))
 }
 
 public theorem liftLinkedWorkerNormalCondition<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
-    base: LinkedRegistry<S,E,table>,P: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,p: Computation<S,E,R>>(
+    base: LinkedRegistry<S,E,table>,P: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,p: Computation<S,E,R>>(
     checked: normalExitConditionWithCalls<S,E,R>(P,p)):
     LinkedWorkerNormalCondition<S,E,R,table,base,staticLinkedNormalCalls<S,E,table>(P),p> by proof {
     @intro(before) @intro(grew) @intro(post) @intro(resume)
@@ -180,7 +180,7 @@ public theorem linkedConditionWeakenObservation<S: Type,E: Type,R: Type h,table:
     first: LinkedWorkerConditionWith<S,E,R,table,base,P,p,from>,convert: (outcome: Exit<E,R>, from(outcome)) -> to(outcome)):
     LinkedWorkerConditionWith<S,E,R,table,base,P,p,to> by proof {
     @intro(before) @intro(grew) @intro(post) @intro(resume)
-    @exact(first(before,grew)(post,{ outcome,after,run,known -> resume(outcome,after,run,convert(outcome,known)) }))
+    @exact(first(before,grew)(post,{ outcome -> { after,run,known -> resume(outcome)(after,run,convert(outcome,known)) } }))
 }
 
 public theorem linkedConditionNormalImpliesWith<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
@@ -199,7 +199,7 @@ public theorem linkedConditionAlways<S: Type,E: Type,R: Type h,table: List<Publi
     base: LinkedRegistry<S,E,table>,P: LinkedNormalCallPolicy<S,E,table>>(p: Computation<S,E,R>):
     LinkedWorkerConditionWith<S,E,R,table,base,P,p,{ _: Exit<E,R> -> True }> by proof {
     @intro(before) @intro(grew) @intro(post) @intro(resume)
-    @exact(Or.inl({ outcome,after,run -> resume(outcome,after,run,True.intro) }))
+    @exact(Or.inl({ outcome,after,run -> resume(outcome)(after,run,True.intro) }))
 }
 
 private theorem everyValueExit<E: Type,A: Type h>(
@@ -227,7 +227,7 @@ public theorem linkedConditionDoneObservingAt<S: Type,E: Type,R: Type h,table: L
     before: EntryState.{h}<S,E,table>,fact: observed(Exit.ok<E,R>(value),before)):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,Computation.done<S,E,R>(value),observed,before> by proof {
     @intro(post) @intro(resume)
-    @exact(Or.inr(resume(Exit.ok<E,R>(value),before,
+    @exact(Or.inr(resume(Exit.ok<E,R>(value))(before,
         Runs.done.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R>(value,before),fact)))
 }
 
@@ -237,7 +237,7 @@ public theorem linkedConditionRaiseObservingAt<S: Type,E: Type,R: Type h,table: 
     before: EntryState.{h}<S,E,table>,fact: observed(Exit.failed<E,R>(error),before)):
     LinkedWorkerConditionAtObserving.{h}<S,E,R,table,P,Computation.raise<S,E,R>(error),observed,before> by proof {
     @intro(post) @intro(resume)
-    @exact(Or.inr(resume(Exit.failed<E,R>(error),before,
+    @exact(Or.inr(resume(Exit.failed<E,R>(error))(before,
         Runs.raise.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R>(error,before),fact)))
 }
 
@@ -277,8 +277,8 @@ public theorem linkedConditionPerformObservingAt<S: Type,E: Type,R: Type h,table
         Or.inr({ reply,middle,step -> {
             val known = concatenateGrowth(grew,effectGrowth(m.registryEffect(T,op,before,reply,middle,step)))
             val suffix = runConditionPerformPost<S,K,spec,E,St,m,T,R>(op,next,before,post,reply,middle,step)
-            tail(reply,middle,step,known)(suffix,{ ex,end,rest,normal ->
-                resume(ex,end,Runs.perform.{h,h + 1}<S,K,spec,E,St,m,T,R>(op,next,before,reply,middle,ex,end,step,rest),normal) })
+            tail(reply,middle,step,known)(suffix,{ ex -> { end,rest,normal ->
+                resume(ex)(end,Runs.perform.{h,h + 1}<S,K,spec,E,St,m,T,R>(op,next,before,reply,middle,ex,end,step,rest),normal) } })
         } })
     })
 }
@@ -487,9 +487,9 @@ public theorem linkedConditionBindObservingAt<S: Type,E: Type,R: Type h,table: L
             case Exit.ok(reply) => { middle,ran,accepted ->
                 tail(reply,middle,ran,concatenateGrowth(grew,runRegistryGrowth(ran)),accepted)({ ex,end,rest ->
                     post(ex,end,Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,T,R>(first,next,before,reply,middle,ex,end,ran,rest)) },
-                    { ex,end,rest,result ->
-                        resume(ex,end,Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,T,R>(first,next,before,reply,middle,ex,end,ran,rest),result) }) }
-            case Exit.failed(error) => { middle,ran,result -> resume(Exit.failed<E,R>(error),middle,
+                    { ex -> { end,rest,result ->
+                        resume(ex)(end,Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,T,R>(first,next,before,reply,middle,ex,end,ran,rest),result) } }) }
+            case Exit.failed(error) => { middle,ran,result -> resume(Exit.failed<E,R>(error))(middle,
                 Runs.bindFailed.{h,h + 1}<S,K,spec,E,St,m,T,R>(first,next,before,error,middle,ran),result) }
         } }))
     })
@@ -505,7 +505,7 @@ public theorem linkedConditionObserveNormalRepliesAt<S: Type,E: Type,R: Type h,t
         valueExit({ reply: R -> accepted(reply,at) },{ error: E -> failed(error,at) },out) },before> by proof {
     @intro(post) @intro(resume)
     @exact(normal(post,{ out -> when (out) {
-        case Exit.ok(value) => { at,ran,known -> resume(Exit.ok<E,R>(value),at,ran,known) }
+        case Exit.ok(value) => { at,ran,known -> resume(Exit.ok<E,R>(value))(at,ran,known) }
         case Exit.failed(error) => { at,ran,impossible -> falseElimProp(post(Exit.failed<E,R>(error),at,ran),impossible) }
     } }))
 }
@@ -543,7 +543,7 @@ public theorem linkedConditionDoneBindObservingAt<S: Type,E: Type,R: Type h,tabl
             Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,T,R>(first,next,before,value,before,ex,end,ran,rest) }
         runConditionDoneBindAt<S,K,spec,E,St,m,R,T,stateNormalCalls<S,E,table>(P),before>(value,next,post,
             tail({ ex,end,rest -> post(ex,end,joined(ex,end,rest)) },
-                { ex,end,rest,result -> resume(ex,end,joined(ex,end,rest),result) }))
+                { ex -> { end,rest,result -> resume(ex)(end,joined(ex,end,rest),result) } }))
     })
 }
 
@@ -603,14 +603,14 @@ public theorem linkedConditionHandleWith<S: Type,E: Type,A: Type h,table: List<P
         val policy = stateNormalCalls<S,E,table>(P)
         val prefix = runConditionHandlePost<S,K,spec,E,St,m,A>(policy,first,recover,before,post)
         val checked: RunConditionAt<S,K,spec,E,St,m,A,policy,first,before,prefix> = head(before,grew)(prefix,{ outcome -> when (outcome) {
-            case Exit.ok(value) => { middle,ran,result -> resume(Exit.ok<E,A>(value),middle,
+            case Exit.ok(value) => { middle,ran,result -> resume(Exit.ok<E,A>(value))(middle,
                 Runs.handleOk.{h,h + 1}<S,K,spec,E,St,m,A>(first,recover,before,value,middle,ran),result) }
             case Exit.failed(error) => { middle,raised,_ -> {
                 val known = concatenateGrowth(grew,runRegistryGrowth(raised))
                 handler(error)(middle,known)({ ex,end,rest ->
                     post(ex,end,Runs.handleFailed.{h,h + 1}<S,K,spec,E,St,m,A>(first,recover,before,error,middle,ex,end,raised,rest)) },
-                    { ex,end,rest,normal ->
-                        resume(ex,end,Runs.handleFailed.{h,h + 1}<S,K,spec,E,St,m,A>(first,recover,before,error,middle,ex,end,raised,rest),normal) })
+                    { ex -> { end,rest,normal ->
+                        resume(ex)(end,Runs.handleFailed.{h,h + 1}<S,K,spec,E,St,m,A>(first,recover,before,error,middle,ex,end,raised,rest),normal) } })
             } }
         } })
         Or.inr(checked)
@@ -664,8 +664,8 @@ public ghost fun eitherNormalCalls<S: Type>(
 public ghost fun noNormalCalls<S: Type>(X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X): Prop #transparent = False
 
 public theorem linkedCallNormalEither<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,issued: LinkedRegistry<S,E,table>,
-    left: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
-    right: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop>(
+    left: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,
+    right: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop>(
     l: LinkedCallNormality<S,E,table,issued,left>,r: LinkedCallNormality<S,E,table,issued,right>):
     LinkedCallNormality<S,E,table,issued,eitherNormalCalls<S>(left,right)> by proof {
     @intro(X) @intro(B) @intro(f) @intro(x) @intro(call)
@@ -688,7 +688,7 @@ public ghost fun groupNormalCalls<S: Type,E: Type,Env: Type h,group: RecursiveGr
 
 public theorem groupNormalCallMember<S: Type,E: Type,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,
     first: Nat,admits: MemberAdmissions<S,E,Env,group.members>,
-    external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop>(
+    external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop>(
     index: Nat,at: listInBounds(group.members,index),x: listGet(group.members,index,at).A,allowed: admits(index,at,x)):
     groupNormalCalls<S,E,Env,group>(first,admits,external,listGet(group.members,index,at).A,listGet(group.members,index,at).B,
         Fn.{0,h,h}<S,listGet(group.members,index,at).A,listGet(group.members,index,at).B>(plus(index,first)),x) by proof {
@@ -701,13 +701,13 @@ public type LinkedMemberAdmissions(S: Type,E: Type,table: List<PublishedCode.{h}
 
 public ghost fun groupNormalCallsAt<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>>(
     first: Nat,admits: LinkedMemberAdmissions<S,E,table,Env,group.members>,
-    external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,
+    external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,x: X,before: EntryState.{h}<S,E,table>): Prop #transparent =
     groupNormalCalls<S,E,Env,group>(first,admits(before),external,X,B,f,x)
 
 public theorem groupNormalCallMemberAt<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,group: RecursiveGroup.{h}<S,E,Env>,
     first: Nat,admits: LinkedMemberAdmissions<S,E,table,Env,group.members>,
-    external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop>(
+    external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop>(
     index: Nat,at: listInBounds(group.members,index),x: listGet(group.members,index,at).A,before: EntryState.{h}<S,E,table>,
     allowed: admits(before)(index,at,x)):
     groupNormalCallsAt<S,E,table,Env,group>(first,admits,external,listGet(group.members,index,at).A,listGet(group.members,index,at).B,
@@ -716,7 +716,7 @@ public theorem groupNormalCallMemberAt<S: Type,E: Type,table: List<PublishedCode
 }
 
 public type GroupWorkerNormalCase(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,issued: LinkedRegistry<S,E,table>,
-    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop,p: Computation<S,E,A>) =
+    allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop,p: Computation<S,E,A>) =
     Or<LinkedWorkerNormalExits<S,E,A,table,issued,p>,normalExitConditionWithCalls<S,E,A>(allowed,p)>
 
 // The roster follows the same ordered member list as the registration witness.
@@ -733,7 +733,7 @@ public ghost fun groupNormalRoster<S: Type,E: Type,Env: Type h>(
 
 public ghost fun groupNormalCases<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h>(
     members: List<RecursiveMember.{h}<S,E,Env>>,capture: Env,issued: LinkedRegistry<S,E,table>,
-    allowed: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop): MemberAdmissions<S,E,Env,members> -> Prop #transparent =
+    allowed: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop): MemberAdmissions<S,E,Env,members> -> Prop #transparent =
     groupNormalRoster<S,E,Env>(members,capture,
         { A: Type h,p: Computation<S,E,A> -> GroupWorkerNormalCase<S,E,A,table,issued,allowed,p> })
 
@@ -879,7 +879,7 @@ public theorem linkedWorkerGroupStateNormal<S: Type,E: Type,R: Type h,table: Lis
                         { peer -> Or.inr(classify(X,B,f,x,peer,at,valid,known)(at,same,childPost,{ _,_,_,normal -> normal })) },
                         { outside -> Or.inl(foreign(X,B,f,x,outside)(at,known)(ex,end,invoked)) }) },
                     { law -> Or.inl(law(ex,end,invoked)) })
-            } },run,concatenateGrowth(reachesEntry,growth),post,checked(before,growth)(post,{ _,_,_,normal -> normal }))
+            } },run,concatenateGrowth(reachesEntry,growth),post,checked(before,growth)(post,{ _ -> { _,_,normal -> normal } }))
     })
 }
 
@@ -906,7 +906,7 @@ public theorem linkedWorkerExitFromConditionAt<S: Type,E: Type,A: Type h,table: 
                 val goal = Or<normalExit(ex),RunConditionAt<S,K,spec,E,St,m,B(x),policy,resolved,at,childPost>>
                 orElim(False,reached,goal,admitted,{ impossible -> falseElimProp(goal,impossible) },
                     { law -> Or.inl(law(ex,end,Runs.invoke.{h,h + 1}<S,K,spec,E,St,m,X,B>(f,x,at,valid,ex,end,child))) })
-            } },run,True.intro,post,checked(post,{ _,_,_,normal -> normal }))
+            } },run,True.intro,post,checked(post,{ _ -> { _,_,normal -> normal } }))
     })
 }
 
@@ -1042,8 +1042,8 @@ public theorem linkedConditionBindCaptureObservingAt<S: Type,E: Type,A: Type h,t
             val extended = concatenateGrowth(grew,runRegistryGrowth(ran))
             tail(pending,middle,ran,extended,known)({ ex,end,rest ->
                 post(ex,end,Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,saved,R>(captured,next,before,pending,middle,ex,end,capture,rest)) },
-                { ex,end,rest,normal ->
-                    resume(ex,end,Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,saved,R>(captured,next,before,pending,middle,ex,end,capture,rest),normal) })
+                { ex -> { end,rest,normal ->
+                    resume(ex)(end,Runs.bindOk.{h,h + 1}<S,K,spec,E,St,m,saved,R>(captured,next,before,pending,middle,ex,end,capture,rest),normal) } })
         } }
         val prefix = first(callPost,{ outcome -> when (outcome) {
             case Exit.ok(value) => { middle,ran,known -> Or.inr(continueSaved(Exit.ok<E,A>(value),middle,ran,known)) }
@@ -1227,7 +1227,7 @@ public theorem linkedWorkerInvokeNormal<S: Type,E: Type,table: List<PublishedCod
 // Select the entry worker's condition from the same roster used for recursive calls.
 public theorem linkedWorkerGroupStateMemberInvokeNormal<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,Env: Type h,
     group: RecursiveGroup.{h}<S,E,Env>,first: Nat,registered: RegisteredGroup.{h}<S,E,Env,group>,issued: LinkedRegistry<S,E,table>,
-    admits: LinkedMemberAdmissions<S,E,table,Env,group.members>,external: (X: Type h) -> (B: X -> Type h) -> Fn<S,X,B> -> X -> Prop>(
+    admits: LinkedMemberAdmissions<S,E,table,Env,group.members>,external: (X: Type h, B: X -> Type h, Fn<S,X,B>, X) -> Prop>(
     starts: registeredGroupStart<S,E,Env,group>(registered) == first,
     selected: GroupMemberSelections<S,E,table,Env,group,registered,group.reserve(first),issued>,
     each: GroupStateNormalCases<S,E,table,Env,group.members,group.reserve(first),issued,
@@ -1244,11 +1244,11 @@ public theorem linkedWorkerGroupStateMemberInvokeNormal<S: Type,E: Type,table: L
         val capture = group.reserve(first)
         val policy = groupNormalCallsAt<S,E,table,Env,group>(first,admits,external)
         val worker = member.worker(capture)
-        val condition: LinkedWorkerNormalCondition<S,E,member.B(arg),table,entry,policy,worker(arg)> = { before,growth,post,resume -> {
+        val condition: LinkedWorkerNormalCondition<S,E,member.B(arg),table,entry,policy,worker(arg)> = { before,growth -> { post,resume -> {
             val evidence = { A: Type h,p: Computation<S,E,A> -> LinkedWorkerNormalCondition<S,E,A,table,before.table,policy,p> }
             val admitted = groupNormalRosterAt<S,E,Env>(group.members,capture,evidence)(admits(before),each(before,concatenateGrowth(reachesEntry,growth)),index,at,arg,allowed(before,growth))
-            admitted(before,RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(before.table),post,resume)
-        } }
+            admitted(before,RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(before.table))(post,resume)
+        } } }
         val law = linkedWorkerGroupStateNormal<S,E,member.B(arg),table,Env,group,first,registered,issued,admits,external,worker(arg)>(
             starts,selected,each,foreign,entry,reachesEntry,condition)
         val ready = registeredGroupMember<S,E,Env,group>(registered,index,at)
@@ -1521,7 +1521,7 @@ public theorem linkedFactoryBindConditionObservingAt<S: Type,E: Type,R: Type h,t
             valueExit.{h}<E,F>({ f: F -> accept(f,at) },{ e: E -> observed(Exit.failed<E,R>(e),at) },out) }
         val head: LinkedWorkerConditionAtObserving.{h}<S,E,F,table,P,first,headObservation,before> = { post,resume ->
             Or.inl({ outcome -> when (outcome) {
-                case Exit.ok(f) => { at,ran -> resume(Exit.ok.{h}<E,F>(f),at,ran,True.intro) }
+                case Exit.ok(f) => { at,ran -> resume(Exit.ok.{h}<E,F>(f))(at,ran,True.intro) }
                 case Exit.failed(error) => { at,ran -> falseElimProp(post(Exit.failed.{h}<E,F>(error),at,ran),
                     law(capture,before,Exit.failed.{h}<E,F>(error),at,ran).left) }
             } })
@@ -1613,9 +1613,9 @@ private theorem linkedDecodedFactoryBindConditionObservingAt<S: Type,E: Type,R: 
         val first = bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)
         val doneWrap = { raw: Raw -> Computation.done.{h}<S,E,View>(wrap(raw)) }
         val decoded = Computation.bind.{h}<S,E,Raw,View>(first,doneWrap)
-        val receipt = { wrapped: View,at: St,raw: Raw ->
+        val receipt = { wrapped: View,at: St -> { raw: Raw ->
             And<SelectedWorkerFrom<S,E,table,Arg,Ret,raw,worker(capture),at.table>,
-                And<sameCall(wrapped,raw),And<at.heap == before.heap,RegistryGrowth<S,K,spec,before.table,at.table>>>> }
+                And<sameCall(wrapped,raw),And<at.heap == before.heap,RegistryGrowth<S,K,spec,before.table,at.table>>>> } }
         val accept = { wrapped: View,at: St -> Exists<Raw,receipt(wrapped,at)> }
         val headObservation = { ex: Exit.{h}<E,View>,at: St ->
             valueExit.{h}<E,View>({ wrapped: View -> accept(wrapped,at) },{ e: E -> observed(Exit.failed<E,R>(e),at) },ex) }

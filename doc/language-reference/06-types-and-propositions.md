@@ -99,9 +99,19 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 
 `A -> B -> C` 右结合为 `A -> (B -> C)`。第一次调用 `f(a)` 返回 `B -> C`，第二次调用才传入 `b`。合写成 `f(a, b)` 会多传一个实参。`(A, B) -> C` 则要求一次传入两个实参，调用 `f(a)` 会缺少一个实参。 [分组调用](07-expressions-statements.md#分组调用)
 
+**参数分组是全函数类型的一部分。** 绑定局部值、传入函数实参和返回函数时，分组都须匹配。例如，给定 `f: Nat -> Nat -> Nat`，写 `val g: (Nat, Nat) -> Nat = f` 会在绑定处报错。要合并或拆开参数组，可用 lambda 明确每次调用接收哪些实参。
+
+```lym
+fun together(f: Nat -> Nat -> Nat): (Nat, Nat) -> Nat #total =
+    { a, b -> f(a)(b) }
+
+fun separate(f: (Nat, Nat) -> Nat): Nat -> Nat -> Nat #total =
+    { x -> { y -> f(x, y) } }
+```
+
 函数类型别名保留定义中的分组。例如 `type Curried = Nat -> Nat -> Nat` 要求 `f(a)(b)`，`type Together<A> = (A, A) -> A` 要求 `f(a, b)`。通过已发布接口导入这些别名或用 `as` 改名时，形参、局部值和显式声明的全函数返回类型仍遵守相同的调用规则。别名再引用另一个函数类型别名时，按定义处可见的名称逐层展开。
 
-依赖函数的前一个形参在后续形参类型和结果类型中可见，同一签名中的具名形参不能重名。类型标注和类型别名允许成组绑定。定理目标和证明动作中的命题逐层引入参数。两种形式均对应嵌套的核心 `Pi`。
+依赖函数的前一个形参在后续形参类型和结果类型中可见，同一签名中的具名形参不能重名。类型标注和类型别名允许成组绑定。定理目标和证明动作中的命题逐层引入参数。即使两种分组对应相同的嵌套核心 `Pi`，源码中的全函数值仍须遵守各自的分组。
 
 ```lym
 type KeepFlag = (flag: Bool, evidence: flag == flag) -> Bool

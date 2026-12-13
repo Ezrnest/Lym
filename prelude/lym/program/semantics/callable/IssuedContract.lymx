@@ -84,8 +84,8 @@ public theorem receiptExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
         val invoke = Computation.invoke<S,E,X,B>(raw,x)
         val native = transport({ p: Computation<S,E,B(x)> -> Runs<S,K,spec,E,St,m,B(x),p,s,out,t> },call(x),invoke,calls(x),run)
         val admit = { _: X,b: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(b)> }
-        val access = { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True }
-        val exit = { v: X,_: St,ex: Exit<E,B(v)>,_: St -> valueExit<E,B(v)>(ok(v),bad(v),ex) }
+        val access = { _: X,_: St -> { T: Type h,_: HeapOp<S,T>,_: St -> True } }
+        val exit = { v: X,_: St -> { ex: Exit<E,B(v)>,_: St -> valueExit<E,B(v)>(ok(v),bad(v),ex) } }
         val total = { _: X,_: St -> demand }
         val contract = requestContract<S,E,St,X,B>(admit,access,exit,total)
         observedPost<S,K,spec,E,St,m,B(x),invoke,s,permits(contract,x,s),ensuresExit(contract,x,s)>(proved(x,s,growth).right.left,

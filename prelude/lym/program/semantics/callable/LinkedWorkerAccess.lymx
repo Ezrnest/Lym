@@ -434,7 +434,7 @@ public theorem linkedWorkerInvokeAccess<S: Type,E: Type,table: List<PublishedCod
 public type LinkedSmallerWorkerAccess(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
     callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
     reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,parent: A) =
-    (y: A) -> Lt<measure(y),measure(parent)> ->
+    (y: A, Lt<measure(y),measure(parent)>) ->
         LinkedWorkerDataAccessFrom<S,E,B(y),table,base,reads(y),writes(y),Computation.invoke<S,E,A,B>(callee,y),pre(y)>
 
 // Every smaller worker preserves its own footprint on all finite prefixes from an admitted entry.

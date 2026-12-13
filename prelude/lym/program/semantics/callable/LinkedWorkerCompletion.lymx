@@ -100,7 +100,7 @@ public theorem linkedFactoryBindCompletionAt<S: Type,E: Type,R: Type h,table: Li
             }
             resume
         }
-        val prefix: CompletionPost(S,K,spec,E,St,m,F,first,before,required) = Exists(run,reached(run.outcome,run.after,run.evidence))
+        val prefix: CompletionPost(S,K,spec,E,St,m,F,first,before,required) = Exists(run,reached(run.outcome,run.after)(run.evidence))
         continueBindCompletion.{h,h + 1}<S,K,spec,E,St,m,F,R,post,first,next,before>(prefix)
     })
 }
@@ -196,8 +196,8 @@ public type LinkedSmallerWorkerCompletion(S: Type,E: Type,table: List<PublishedC
     ready: (A, EntryState<S,E,table>) -> Type w,
     post: (x: A, before: EntryState<S,E,table>, ready(x,before)) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
     parent: A) =
-    (y: A) -> (at: EntryState<S,E,table>) -> Lt<measure(y),measure(parent)> -> LinkedCompletionGrowth<S,E,table,base,at> ->
-        (prepared: ready(y,at)) ->
+    (y: A, at: EntryState<S,E,table>, Lt<measure(y),measure(parent)>, LinkedCompletionGrowth<S,E,table,base,at>,
+        prepared: ready(y,at)) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
             B(y),Computation.invoke<S,E,A,B>(callee,y),at,post(y,at,prepared))
 
@@ -237,7 +237,7 @@ public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<Publis
 }
 
 public ghost fun normalCompletionPost<E: Type,A: Type h,State: Type w>(post: (A, State) -> Prop):
-    Exit.{h}<E,A> -> State -> Prop #transparent = { outcome,after -> when (outcome) {
+    (Exit.{h}<E,A>, State) -> Prop #transparent = { outcome,after -> when (outcome) {
         case Exit.ok(value) => post(value,after)
         case Exit.failed(_) => True
     } }

@@ -22,7 +22,9 @@ import lymc.core.bound
 import lymc.core.level
 import lymc.core.universeParam
 import lymc.elab.DeclarationCandidate
+import lymc.elab.DeclarationShape
 import lymc.elab.LogicSymbol
+import lymc.frontend.SourceShape
 import lymc.frontend.ast.Visibility
 import lymc.frontend.spanOf
 import lymc.installation.EffectNormalProof
@@ -69,23 +71,31 @@ import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
 
 class ModuleReplayCodecTest {
+    private fun archive(symbol: LogicSymbol): ByteArray {
+        val file = ReplayFileScope("api", listOf(listOf(symbol)), emptySet(), emptySet())
+        val pkg = PublishedLogicPackage("api", listOf(file), emptyList())
+        val surface = PublishedModuleInterface(emptyList(), emptyList(), emptyMap(), emptyList(), emptyMap())
+        val module = PublishedLogicModule("api", listOf("lym.core"), mapOf("api" to pkg), emptyList(), surface,
+            interfaceImports = setOf("lym.core"))
+        return LogicLibraryCodec.encode(LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())),
+            mapOf("api" to module)))
+    }
+
+    private fun roundTrip(symbol: LogicSymbol) = DataInputStream(archive(symbol).inputStream()).use {
+        LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
+    }
+
     @Test fun groupedParameterMetadataDistinguishesArityFromGenericBinders() {
-        fun archive(groups: List<Int>, result: List<Int>, proofs: List<String?>): ByteArray {
-            val symbol = LogicSymbol("keep", LName("api.keep"), Visibility.PUBLIC, implicitParameters = 1,
-                parameterNames = listOf("A", "x"), parameterGroupSizes = groups,
-                resultParameterGroups = result, finalRequirementNames = proofs)
-            val file = ReplayFileScope("api", listOf(listOf(symbol)), emptySet(), emptySet())
-            val pkg = PublishedLogicPackage("api", listOf(file), emptyList())
-            val surface = PublishedModuleInterface(emptyList(), emptyList(), emptyMap(), emptyList(), emptyMap())
-            val module = PublishedLogicModule("api", listOf("lym.core"), mapOf("api" to pkg), emptyList(), surface,
-                interfaceImports = setOf("lym.core"))
-            return LogicLibraryCodec.encode(LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())),
-                mapOf("api" to module)))
-        }
-        fun read(groups: List<Int>, result: List<Int> = emptyList(), proofs: List<String?> = emptyList()) =
-            DataInputStream(archive(groups, result, proofs).inputStream()).use {
-                LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
+        fun read(groups: List<Int>, result: List<Int> = emptyList(), proofs: List<String?> = emptyList()): LogicSymbol {
+            val widths = groups.ifEmpty { listOf(1) } + result
+            val shape = widths.foldRight<Int, SourceShape.Function?>(null) { size, remaining ->
+                SourceShape.Function(java.util.Collections.nCopies(size, null), remaining, isProgram = 0 in groups)
             }
+            val count = if (groups.isEmpty()) 1 else groups.size.coerceAtLeast(2)
+            return roundTrip(LogicSymbol("keep", LName("api.keep"), Visibility.PUBLIC, implicitParameters = 1,
+                parameterNames = listOf("A", "x"), sourceShape = DeclarationShape.Function(checkNotNull(shape), count),
+                finalRequirementNames = proofs))
+        }
         for (groups in listOf(emptyList(), listOf(1, 0), listOf(1, 2), listOf(1, 1, 1))) {
             val symbol = read(groups)
             assertEquals(groups, symbol.parameterGroupSizes)
@@ -106,9 +116,29 @@ class ModuleReplayCodecTest {
             val failure = assertFailsWith<IOException> { read(emptyList(), invalid) }
             assertContains(failure.message.orEmpty(), "invalid function groups")
         }
-        for (groups in listOf(listOf(1), listOf(2, 1), listOf(1, Int.MAX_VALUE))) {
+        for (groups in listOf(listOf(1), listOf(2, 1))) {
             val failure = assertFailsWith<IOException> { read(groups) }
             assertContains(failure.message.orEmpty(), "invalid parameter groups")
+        }
+    }
+
+    @Test fun interfacesPreserveGenericShapesInBothArgumentsAndResults() {
+        val type = SourceShape.Parameter(0)
+        val pair = SourceShape.Function(listOf(type, type), type)
+        val curry = SourceShape.Function(listOf(type), SourceShape.Function(listOf(type), type))
+        val signature = SourceShape.Function(listOf(pair), SourceShape.Applied(listOf(null, type)))
+        val symbol = LogicSymbol("apply", LName("api.apply"), Visibility.PUBLIC, implicitParameters = 1,
+            parameterNames = listOf("A", "f"), sourceShape = DeclarationShape.Function(signature))
+        assertEquals(symbol, roundTrip(symbol))
+        val other = symbol.copy(sourceShape = DeclarationShape.Function(signature.copy(parameters = listOf(curry))))
+        assertTrue(!archive(symbol).contentEquals(archive(other)))
+        val alias = symbol.copy(sourceShape = DeclarationShape.Alias(pair))
+        assertEquals(alias, roundTrip(alias))
+        assertFailsWith<IOException> { roundTrip(alias.copy(sourceShape = DeclarationShape.Alias(SourceShape.Parameter(1)))) }
+        assertFailsWith<IOException> { roundTrip(alias.copy(sourceShape = DeclarationShape.Alias(SourceShape.Applied(listOf(null))))) }
+        assertFailsWith<IOException> {
+            roundTrip(symbol.copy(sourceShape = DeclarationShape.Function(signature.copy(
+                parameters = java.util.Collections.nCopies(Int.MAX_VALUE, null)))))
         }
     }
 
@@ -143,9 +173,9 @@ class ModuleReplayCodecTest {
         val contents = LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), mapOf(plain.name to plain))
         fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.decode(it) }
         val individual = LogicLibraryCodec.encode(contents)
-        assertEquals(0x4C594D2E, ByteBuffer.wrap(individual).int)
+        assertEquals(0x4C594D30, ByteBuffer.wrap(individual).int)
         val combined = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + (caller.name to caller)))
-        assertEquals(0x4C594D2E, ByteBuffer.wrap(combined).int)
+        assertEquals(0x4C594D30, ByteBuffer.wrap(combined).int)
         val restored = read(combined).modules
         assertEquals(listOf(need), restored.getValue(caller.name).surface!!.effects.single().virtualAccessAdmissions)
         assertEquals(LogicLibraryCodec.interfaceIdentity(read(individual).modules.getValue(plain.name)),

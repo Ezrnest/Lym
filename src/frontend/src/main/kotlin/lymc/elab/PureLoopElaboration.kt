@@ -39,19 +39,21 @@ internal class PureLoopElaboration(
             is VarStmt -> {
                 val scope = frame.scope
                 val explicit = statement.type?.let { terms.typeAnnotation(it, scope) }
+                val groups = terms.initializerGroups(statement.value, scope, statement.type)
                 val initial = terms.programValue(statement.value, scope,
                     explicit ?: terms.localLiteralType(statement.value, scope), generics)
                 val type = terms.localInitializerType(initial.term, scope, explicit, statement.value.span)
                 if (kernel.isTypeBinding(scope.context, type) || sort(scope, type) == level(0)) {
                     throw LogicDiagnostic(statement.span, "a mutable local needs a data type")
                 }
-                val local = Local(statement.name, type, scope.bindings.size, terms.totalParameterGroups(statement.type, explicit))
+                val local = Local(statement.name, type, scope.bindings.size, groups)
                 bind(frame, local, initial)
             }
             is AssignStmt -> {
                 val scope = frame.scope
                 val local = visible(statement.name, scope)
                     ?: throw LogicDiagnostic(statement.span, "assignment requires a mutable local '${statement.name}'")
+                terms.grouping.expect(statement.value, local.parameterGroups?.shape)
                 val type = local.typeAt(scope)
                 val value = terms.programValue(statement.value, scope, type, generics)
                 terms.localInitializerType(value.term, scope, type, statement.value.span)

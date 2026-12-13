@@ -237,8 +237,8 @@ public theorem observeClosureFactoryIn<S: Type,E: Type,F: Type,C: Type h,sig: C 
         val signature = sig(capture)
         use(closureFromReply.{h,h,h}<S,F,signature.Arg,signature.Ret>,
             eqRefl(bindClosureFactoryIn.{h}<S,E,F,C,sig,owner,ordinal>(factory,capture)),
-            { f: Fn.{0,h,h}<S,signature.Arg,signature.Ret>,x: signature.Arg ->
-                nativeReplyCall.{h,h,h}<S,E,F,signature.Arg,signature.Ret>(f,x) })
+            { f: Fn.{0,h,h}<S,signature.Arg,signature.Ret> -> { x: signature.Arg ->
+                nativeReplyCall.{h,h,h}<S,E,F,signature.Arg,signature.Ret>(f,x) } })
     })
 }
 
@@ -279,7 +279,7 @@ public theorem observeClosureIssuanceIn<S: Type,E: Type,A: Type u,B: A -> Type u
         afterTransport<Signature.{max(h,u)},{ sig: Signature.{max(h,u)} -> HeapOp.{max(h,u)}<S,Fn<S,sig.Arg,sig.Ret>> },
             code.shape.sig(env),Signature.{max(h,u)}(A,B),Computation.{max(h,u)}<S,E,ClosureHandle.{u,u}<A,B,E>>>(same,
             linkedCreation.{max(h,u)}<S,E,K,image,sites,code>(slot,binding,env),receiveClosureReply.{h,u,u}<S,E,A,B>),
-        { f: Fn.{0,max(h,u),max(h,u)}<S,A,B>,x: A -> nativeReplyCall.{h,u,u}<S,E,E,A,B>(f,x) }))
+        { f: Fn.{0,max(h,u),max(h,u)}<S,A,B> -> { x: A -> nativeReplyCall.{h,u,u}<S,E,E,A,B>(f,x) } }))
 }
 
 public theorem observeLinkedClosure<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,

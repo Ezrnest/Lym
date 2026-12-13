@@ -60,7 +60,7 @@ private theorem modifyingInvokePrefixes<E: Type,K: Type,spec: K -> CodeSpec.{h},
         val write = HeapOp.writeField.{h}<Unit,P>(r,writer,change(old))
         val read = HeapOp.readField.{h}<Unit,Q>(r,reader)
         val call = { q: Q -> Computation.invoke.{h}<Unit,E,A,B>(callee(q),arg(q)) }
-        val resume = { q: Q,v: B(arg(q)) -> Computation.done.{h}<Unit,E,R>(finish(q,v)) }
+        val resume = { q: Q -> { v: B(arg(q)) -> Computation.done.{h}<Unit,E,R>(finish(q,v)) } }
         val select = { q: Q -> Computation.bind.{h}<Unit,E,B(arg(q)),R>(call(q),resume(q)) }
         val after = advanceFields<P,Q,r,writer,reader>(change,at)
         val seen = LiveStep.heap.{h}<Unit,K,spec,sites,allowed,P>(first,table,at.heap,old,at.heap,HeapStep.readField.{h}<Unit,P>(at.heap,r,writer,at.writer))
@@ -131,7 +131,7 @@ public theorem projectedRecursionPrefixFrameAt<E: Type,K: Type,spec: K -> CodeSp
                 val afterUpdate = registeredProjectedFrame<P,at.heap,r,writer>(at.writer,change(old),at.layout,actual,sameActual,view,spareKey,original,different)(spare,named,kept)
                 val child = ih(next,sameActual,slot,afterUpdate)
                 val finish = afterProjectedCalls<P,Q,r,writer,reader>(change,k,next)
-                val resultAt = { count: P -> projectedResult<R,P,Q>(change,empty,extend,saved,k,count) }
+                val resultAt = { count: P -> projectedResult<R,P,Q>(change,empty,{ arg1, arg2, arg3 -> extend(arg1)(arg2)(arg3) },saved,k,count) }
                 val out = resultAt(change(old))
                 val smaller = transport.{h + 1,0}<R(k)>({ value: R(k) -> ProjectedInvocationFrame<E,K,spec,sites,bodies,allowed,table,R,f,k,P,Q,r,writer,reader,next,value,finish,H> },
                     resultAt(readNominalField(next.writer)),out,congrArg.{h + 1,h + 1}<P,R(k)>(resultAt,readNominalField(next.writer),change(old),moved.left),child.left)

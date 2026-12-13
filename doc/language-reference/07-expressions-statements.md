@@ -334,6 +334,20 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 显式返回函数的声明也保留调用边界。例如，给定 `fun keep(f: Nat -> Nat -> Nat): Nat -> Nat -> Nat #total = f`，应写 `keep(f)(x)(y)`。写成 `keep(f, x)(y)` 会把 `x` 交给 `keep`，写成 `keep(f)(x, y)` 会把两个实参交给返回函数的第一组。两种写法都会报错。若 `keep` 本身声明了前提，调用 `keep(f)` 时就需满足该前提。返回函数的实参不能用于补齐这次调用的前提或推断类型实参。
 
+返回类型是泛型参数时，调用结果保留该参数实例化后的分组。下例的 `pass(f)` 从 `f` 推断出 `A`，`pass<(Nat, Nat) -> Nat>(f)` 显式指定 `A`。两种写法都要求实参与 `A` 的分组一致。
+
+```lym
+fun pass<A>(value: A): A #total = value
+
+fun applySeparate(f: Nat -> Nat -> Nat, x: Nat, y: Nat): Nat #total =
+    pass(f)(x)(y)
+
+fun applyTogether(f: (Nat, Nat) -> Nat, x: Nat, y: Nat): Nat =
+    pass<(Nat, Nat) -> Nat>(f)(x, y)
+```
+
+若将 `applySeparate` 中的调用改为 `pass(f)(x, y)`，会给返回函数的第一组多传一个实参。改成 `pass<(Nat, Nat) -> Nat>(f)(x, y)` 则在传入 `f` 时就会报错。要改变分组，见[用 lambda 适配全函数](06-types-and-propositions.md#全函数与参数分组)。
+
 ### 具名实参与类型推断
 
 类型和命题中也可以继续读取调用结果的字段或调用其方法，例如 `Iff<parse(input).isOk() == true, Valid<input>>`。类型实参和 lambda 参数类型沿用同一调用规则。显式 universe 参数写作 `.{...}`。

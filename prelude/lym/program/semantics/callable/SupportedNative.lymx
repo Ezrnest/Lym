@@ -37,7 +37,7 @@ public fun relatedResult<A: Type u,E: Type v>(value: (A, A) -> Prop,error: (E, E
         case Result.err(x) => when (right) { case Result.ok(_) => False case Result.err(y) => error(x,y) }
     }
 
-public fun relatedCallback<A: Type u,E: Type v,count: Nat>(value: A -> A -> Prop,error: E -> E -> Prop,
+public fun relatedCallback<A: Type u,E: Type v,count: Nat>(value: (A, A) -> Prop,error: (E, E) -> Prop,
     left: ExceptionCallbackResult<A,E,count>,right: ExceptionCallbackResult<A,E,count>): Prop #transparent =
     relatedResult(value,error,exceptionCallbackOutcome(left),exceptionCallbackOutcome(right))
 
@@ -46,7 +46,7 @@ public theorem renamedComparison<cutoff: Nat>(change: NativeRenaming<cutoff>,x: 
     @exact(eqTrans(natEqual(x,y),natEqual(change.move(x),change.move(y)),natEqual(mx,my),
         eqSym(natEqual(change.move(x),change.move(y)),natEqual(x,y),change.equal(x,y)),
         congr(natEqual(change.move(x)),natEqual(mx),change.move(y),my,
-            congrArg(natEqual,change.move(x),mx,first),second)))
+            congrArg({ n: Nat -> { k: Nat -> natEqual(n,k) } },change.move(x),mx,first),second)))
 }
 
 public theorem mismatchedTests<P: Prop>(x: Bool,y: Bool,same: x == y,yes: x == true,no: y == false): P by proof {

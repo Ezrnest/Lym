@@ -81,7 +81,7 @@ private theorem bindConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
         val middle = { ex: Exit<E,T>,t: St -> exitCondition<E,T,St>(
             { x,after -> structuralCondition<S,K,spec,E,St,m,A>(policy,next(x),q,after) },
             { e,after -> q(Exit.failed<E,A>(e),after) },ex,t) }
-        bindWlp<S,K,spec,E,St,m,T,A,policy,middle,q>(first,next,at,unique,prefix(middle,at,condition),
+        bindWlp<S,K,spec,E,St,m,T,A,policy,middle,q>(first,next,at,unique,prefix({ arg1 -> { arg2 -> middle(arg1,arg2) } },at,condition),
             { x,t,rest -> tail(x)(q,t,rest) },{ e,t,holds -> holds })
     })
 }
@@ -96,7 +96,7 @@ private theorem handleConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
         val middle = { ex: Exit<E,A>,t: St -> exitCondition<E,A,St>(
             { x,after -> q(Exit.ok<E,A>(x),after) },
             { e,after -> structuralCondition<S,K,spec,E,St,m,A>(policy,handler(e),q,after) },ex,t) }
-        handleWlp<S,K,spec,E,St,m,A,policy,middle,q>(first,handler,at,unique,prefix(middle,at,condition),
+        handleWlp<S,K,spec,E,St,m,A,policy,middle,q>(first,handler,at,unique,prefix({ arg1 -> { arg2 -> middle(arg1,arg2) } },at,condition),
             { x,t,holds -> holds },{ e,t,rest -> tail(e)(q,t,rest) })
     })
 }

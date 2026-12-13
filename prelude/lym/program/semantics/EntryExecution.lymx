@@ -22,7 +22,7 @@ public type EntryState(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
 
 // This machine registers every typed capture. Contracts on subsequent calls are a separate judgment.
 public ghost fun entryRegistration<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
-    row: ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>,state: EntryState.{h}<S,E,table>): Prop #transparent = True
+    row: ClosureEntry<CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>)(state: EntryState.{h}<S,E,table>): Prop #transparent = True
 
 public ghost fun entryMachine<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>):
     Machine<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>> #transparent =

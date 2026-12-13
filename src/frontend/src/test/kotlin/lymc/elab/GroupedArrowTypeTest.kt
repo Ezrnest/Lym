@@ -107,7 +107,7 @@ class GroupedArrowTypeTest {
             public type Together<A> = (A, A) -> A
             public fun first(f: Curried, x: Tag): Tag = f(x)(x)
             public fun second(f: Together<Tag>, x: Tag): Tag = f(x, x)
-            public fun local(f: Curried, x: Tag): Tag { val g: Together<Tag> = f; return g(x, x) }
+            public fun local(f: Curried, x: Tag): Tag { val g: Together<Tag> = { a, b -> f(a)(b) }; return g(x, x) }
             public fun nested(f: Tag -> Together<Tag>, x: Tag): Tag = f(x)(x, x)
             public fun merged(f: Curried, x: Tag): Tag = f(x, x)
             public fun split(f: Together<Tag>, x: Tag): Tag = f(x)(x)

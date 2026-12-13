@@ -51,11 +51,11 @@ public theorem createdWorkerSelection<S: Type,E: Type,K: Type,image: K -> Publis
             val seen = createdInstance<S,K,spec,sites,allowed>(key,index,where,env,before,f,at,step)
             val lease = { g: Fn<S,sig.Arg,sig.Ret>,s: state ->
                 IssuedWorkerSelection<S,K,spec,E,state,m,sig.Arg,sig.Ret,g,image(key).worker(env),s> }
-            val exact: IssuedWorkerSelection<S,K,spec,E,state,m,sig.Arg,sig.Ret,issued,image(key).worker(env),created> = { later: state,growth: RegistryGrowth<S,K,spec,reg,later.table>,x: sig.Arg -> {
+            val exact: IssuedWorkerSelection<S,K,spec,E,state,m,sig.Arg,sig.Ret,issued,image(key).worker(env),created> = { later: state -> { growth: RegistryGrowth<S,K,spec,reg,later.table> -> { x: sig.Arg -> {
                 val valid = validAfterGrowth<S,K,spec,reg,later.table,sig.Arg,sig.Ret,issued>(growth)(registerFn(before.table,row))
                 val selected = issuedBodyAfterGrowth<S,K,spec,{ Y: Type h -> Computation<S,E,Y> }>(before.table,row,later.table,growth,m.bodies,x)
                 Exists(valid,selected)
-            } }
+            } } } }
             val reached = transport({ s: state -> lease(issued,s) },created,at,eqSym(at,created,seen.right),exact)
             transport.{h + 1,0}({ g: Fn<S,sig.Arg,sig.Ret> -> lease(g,at) },issued,f,eqSym.{h + 1}(f,issued,seen.left),reached)
         })

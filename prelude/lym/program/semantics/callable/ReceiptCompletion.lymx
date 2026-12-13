@@ -42,8 +42,8 @@ public theorem receiptCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type
     growth: RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)>): HasCompletion(S,K,spec,E,St,m,B(x),call(x),s) by proof {
     @exact({
         val contract = requestContract<S,E,St,X,B>({ _: X,b: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(b)> },
-            { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True },
-            { a: X,_: St,out: Exit<E,B(a)>,_: St -> valueExit<E,B(a)>(ok(a),failed(a),out) },{ _: X,_: St -> True })
+            { _: X,_: St -> { T: Type h,_: HeapOp<S,T>,_: St -> True } },
+            { a: X,_: St -> { out: Exit<E,B(a)>,_: St -> valueExit<E,B(a)>(ok(a),failed(a),out) } },{ _: X,_: St -> True })
         val actual = receiptInvocation<S,K,spec,E,St,m,X,B>(call,contract,receipt,x,s,growth)
         when (actual.right(True.intro)) { case Exists(tree,_) =>
             finishTree<S,K,spec,E,St,m,B(x),call(x),s,start(call(x),s)>({ c,path -> actual.left.left(c,path).left },tree)(

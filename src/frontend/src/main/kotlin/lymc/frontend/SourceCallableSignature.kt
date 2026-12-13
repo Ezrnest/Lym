@@ -11,7 +11,7 @@ import lymc.frontend.ast.*
 class CallableSignatureScope(
     programs: List<Program>,
     private val packageFor: ((Program, ImportDecl) -> String)? = null,
-    private val externalAliasGroups: Map<String, List<Int>> = emptyMap(),
+    private val externalAliases: Map<String, SourceShape> = emptyMap(),
     private val external: (String) -> Map<String, String> = { emptyMap() },
 ) {
     private val packages = programs.groupBy { it.packageName.orEmpty() }
@@ -28,42 +28,41 @@ class CallableSignatureScope(
         }
     }
 
-    /** Preserve each written arrow, following only the result of a type in its defining file. */
-    internal fun totalGroups(program: Program, type: TypeAst, shadowed: Set<String>): List<Int> = buildList {
-        var file = program
-        var tail = type
-        val bound = shadowed.toMutableSet()
-        val seen = mutableSetOf<Pair<Program, String>>()
-        while (true) {
-            // The outer Pi already records all contiguous arrows. Inner binders still shadow names.
-            if (tail is TypeAst.Pi) addAll(tail.parameterGroupSizes)
-            while (tail is TypeAst.Pi) {
-                tail.paramName?.let(bound::add)
-                tail = tail.codomain
-            }
-            while (tail is TypeAst.App) tail = tail.callee
-            val name = tail as? TypeAst.Name ?: break
-            if (name.parts.first() in bound) break
-            val spelling = name.parts.joinToString(".")
-            val owner = file.packageName.orEmpty()
-            val local = spelling.removePrefix("$owner.")
-            val privateAlias = privateAliases[file to local]
-            val alias = if (privateAlias != null) privateAlias else {
-                val origin = references(file)[spelling] ?: "$owner.$local"
-                val definition = aliases[origin]
-                if (definition == null) {
-                    externalAliasGroups[origin]?.let(::addAll)
-                    break
-                }
-                file = definition.first
-                definition.second
-            }
-            if (!seen.add(file to alias.name)) break // Cycles are diagnosed during elaboration.
-            bound.clear()
-            alias.typeParams.mapTo(bound) { it.name }
-            alias.params.mapTo(bound) { it.name }
-            tail = alias.body
+    private val aliasShapes = mutableMapOf<Pair<Program, String>, SourceShape?>()
+
+    private fun resolveAlias(file: Program, spelling: String): SourceShape? {
+        val owner = file.packageName.orEmpty()
+        val local = spelling.removePrefix("$owner.")
+        privateAliases[file to local]?.let { return aliasShape(file, it) }
+        val origin = references(file)[spelling] ?: "$owner.$local"
+        val (program, declaration) = aliases[origin] ?: return externalAliases[origin]
+        return aliasShape(program, declaration)
+    }
+
+    private fun lookup(file: Program, parameters: List<TypeParam>): (String) -> SourceShape? {
+        val variables = parameters.mapIndexed { index, parameter ->
+            parameter.name to SourceShape.Parameter(index)
+        }.toMap()
+        return { name ->
+            if (name.substringBefore('.') in variables) variables[name] else resolveAlias(file, name)
         }
+    }
+
+    internal fun functionShape(file: Program, function: FunDecl): SourceShape.Function =
+        function.functionShape(lookup(file, function.typeParams))
+
+    internal fun valueShape(file: Program, type: TypeAst): SourceShape? =
+        typeShape(type) { resolveAlias(file, it) }
+
+    /** Alias arguments live in the caller, but the alias body belongs to its defining file. */
+    internal fun aliasShape(file: Program, alias: TypeAliasDecl): SourceShape? {
+        val key = file to alias.name
+        if (key in aliasShapes) return aliasShapes[key]
+        aliasShapes[key] = null // Break recursive references. Elaboration diagnoses cycles.
+        val lookup = lookup(file, alias.typeParams)
+        return typeShape(alias.body) { name ->
+            if (alias.params.any { it.name == name.substringBefore('.') }) null else lookup(name)
+        }.also { aliasShapes[key] = it }
     }
 
     private fun exports(provider: String): Map<String, String> {
