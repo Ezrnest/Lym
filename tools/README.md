@@ -36,13 +36,13 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.same Same.lymx --dependencies
 ```
 
-依赖报告列出本次重放的本地证明及采信的公开声明。普通库客户通过公开 `check` 使用签发的接口。 [标准库证据](../doc/implementation/stdlib-check.md)
+依赖报告沿目标证明列出本次核验的声明和仍缺证据的依赖。普通 `check` 汇总显式公理和传递信任依赖，按模块记录外部接口的发布身份。 [标准库证据](../doc/implementation/stdlib-check.md)
 
 ### 独立复核普通定理
 
 `lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
 
-以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。第一次把外部定理列入 `opaque`，第二次要求全部外部定理及不透明定义都已消除。
+以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。首次复核时，`opaque` 指出客户证明仍缺 `trees.mapSize` 的证据。第二次提供该证明，`--complete` 要求目标所需的定理和定义都有可核验的证据。
 
 ```sh
 checker=src/toolchain/build/install/lymc-checker
@@ -60,7 +60,7 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 "$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha" --with-proof tree.lymproof "$tree_sha" --complete
 ```
 
-`verified` 仅列已核验的公开定理。私有辅助引理在独立作用域内检查。`opaque` 列出仍采信的签发定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
+`verified` 仅列已核验的公开定理。私有辅助引理在独立作用域内检查。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
 
 每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
 
@@ -72,7 +72,7 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 报告中的 `multiset` 使用同一次[多重集发布](../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)导出的 `cardOfList` 和 `swapAdjacent`。前者用商归约证明 `card(ofList(xs)) == length(xs)`，后者由[独立客户](../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)引用。三次核验的 `packageAxioms` 均只含 `lym.quotient.quotSound`。脚本分别核对以下结果。
 
-| 阶段 | 复核目标 | 仍采信的定理 `opaque` | `axioms` | `reportedAxioms` |
+| 阶段 | 复核目标 | 缺少证明的依赖 `opaque` | `axioms` | `reportedAxioms` |
 | --- | --- | --- | --- | --- |
 | `computation` | 单独核验 `cardOfList` | 空 | 空 | 空 |
 | `clientOnly` | 只核验客户的 `useSwap` | `fixture.quotient.swapAdjacent` | 空 | `lym.quotient.quotSound` |

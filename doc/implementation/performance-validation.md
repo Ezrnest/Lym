@@ -2,7 +2,7 @@
 
 按改动范围选择定向检查。测试运行使用 JDK 28 preview，常规堆上限 512 MiB。Gradle 将测试类分派给多个 JVM，工具链组至多四个进程，JVM 集成组至多三个进程。同一 JVM 可以依次执行多个测试类。 [验证工具](../../tools/README.md)
 
-构建发行包时，`:toolchain:compileBundledPrelude` 从源码检查完整 Prelude 并生成重放工件，单独使用 1 GiB 堆上限。冷查基准和安装版验收仍使用 512 MiB。
+构建发行包时，`:toolchain:compileBundledPrelude` 从源码检查完整 Prelude 并生成含作用域和证明的发布物，单独使用 1 GiB 堆上限。冷查基准和安装版验收仍使用 512 MiB。
 
 | 验证项 | 命令 | 范围 |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 ## 冷热会话
 
-区分新进程空缓存冷查、同一会话复查、只编辑一条声明、跨进程安装工件和独立客户检查。已独立安装的构造性 Prelude 可在同一进程的普通会话之间共享。显式冷查、工作区 Prelude、独立工件和各自的读集观察按实际请求校验。对用户模块记录重做的定型、生成并核验的契约和本地发布次数。更换源码、作用域、工件或依赖后，仍在本次环境核验相关证据。 [会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [跨进程示例](../../tests/fixtures/program-contracts/incremental-fields/README.md)
+区分新进程空缓存冷查、同一会话复查、只编辑一条声明、跨进程安装工件和独立客户检查。普通安装版的首次启动使用新进程和空缓存，保留随包发布物。用 `lymc check --timings --work FILE` 记录解码和安装耗时。显式 `--cold` 从源码引导，单独记录。已完整核验的构造性 Prelude 可在同一进程的源码会话之间共享。显式冷查、工作区 Prelude、独立工件和各自的读集观察按实际请求校验。对用户模块记录重做的定型、生成并核验的契约和本地发布次数。更换源码、作用域、工件或依赖后，仍在本次环境核验相关证据。 [会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [跨进程示例](../../tests/fixtures/program-contracts/incremental-fields/README.md)
 
 JVM 测试对同一个已核验的正向候选可复用结构断言、代码生成和执行所需的结果。MIR 与 JVM 的独立核验各自在其候选表示上拒绝错误。删源客户必须检查自己的契约，跨库链接须绑定消费者实际使用的实现。 [架构与转换核验](architecture.md#编译转换核验)
 

@@ -106,7 +106,11 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 ### 跨进程模块恢复
 
-发行构建从清单源码检查 Prelude，将声明、程序和证明编码到检查器及 JVM 编译器的工具链 JAR。首次启动即能装入该重放工件。安装器核对有序源码摘要、声明位置和递归组，再逐项核验证明及程序对应关系。工作区 Prelude 与显式 `--cold` 走源码引导；同一会话后续请求可以直接复用已安装的发行版 Prelude。[发行引导](../../src/toolchain/src/main/kotlin/lymc/toolchain/BundledPreludeReplay.kt) · [安装验收](../../tools/check_installed_toolchain.py)
+发行构建从清单源码完整核验构造性 Prelude，检查声明位置及递归组，确认公理集合为空。工具链 JAR 保存包与文件作用域、重导出、计算规则、声明、程序和证明。作用域与普通库共用包编码器。随包发布物把各文件重复导入的名字写成同一张表中的索引，每个文件仍保留自己的可见范围。构建时共享重复的 Core 子项，保留绑定名和来源。
+
+普通导入只接受定义检查器的 JAR 中的 Prelude 发布物。检查器核对有序源码和载荷的摘要、文件归属、声明位置、导出与计算规则。摘要用于检测内容不一致，发布来源由所选工具链确定。安装器核对定义和程序对应关系，对定理与契约使用和公开接口相同的内核签名规则。普通导入跳过源码解析和内部定理的证明核验。随包证明与声明共用一个 Core 图，解码时仍会读取证明项。发布物损坏直接报错。开发环境缺少发布物时走源码或受检的本机工件。
+
+`lym-maintenance prelude`、`replay` 和 `verify-proof` 需要本地证据，会检查随包证明。`export-proof` 只导出目标所在模块的证据，对已发布依赖沿用普通导入。核验请求不能沿用只导入签名的快照。工作区 Prelude 和显式 `--cold` 从源码引导。[发行引导](../../src/toolchain/src/main/kotlin/lymc/toolchain/BundledPreludeReplay.kt) · [安装验收](../../tools/check_installed_toolchain.py)
 
 安装版在 `~/.cache/lym/modules` 保存本地重放工件，自动使用用户目录中的签发密钥进行完整性核验。整模块缓存键包含实际安装的有序 JAR 及其内容、JVM 版本、模块的有序源码路径和内容摘要，以及实际解析到的有序依赖身份。缓存不可用时从源码检查。Prelude 仍按整个模块失效。[增量设计](module-artifacts.md)
 
@@ -126,7 +130,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 `lymc check --work` 输出本次重新检查、会话内复用、跨进程恢复和写入工件的模块（`rebuilt`、`reused`、`restored`、`published`）。恢复被拒时，报告保留首条拒绝的分类和可用的具体原因，包括格式错误、声明位置不符或安装核验诊断。只改客户源码并保持文件大小和修改时间，新进程恢复 Prelude 与提供方，只为客户重新定型及发布工件。`buildPrelude` 的维护入口也能恢复完整的受检 Prelude 快照。 [检查结果接口](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) · [恢复用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
-每个模块的 `work` 行记录源码声明定型尝试数、已生成并核验的程序契约条件数及本地缓存发布次数。因依赖尚未就绪而延后的定型会计入尝试。效果函数分别计正常退出、组合读写权限和每条后件的条件，纯程序计已签发的后件。重放用保存的证明项重新核验命题，无需再次生成源码契约条件。导入多包归档时，计数按归档模块名报告。[计数与恢复测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
+每个模块的 `work` 行记录源码声明定型尝试数、已生成并核验的程序契约条件数及本地缓存发布次数。因依赖尚未就绪而延后的定型会计入尝试。效果函数分别计正常退出、组合读写权限和每条后件的条件，纯程序计已签发的后件。本机源码工件重放用保存的证明项重新核验命题，无需再次生成源码契约条件。导入多包归档时，计数按归档模块名报告。[计数与恢复测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
 多个分支汇合时，完成证明可以在实际返回值、后堆和必要的对象存活条件上独立证明一次公共后继。各分支仍须证明到达时满足这些前提；若后件依赖分支特有的堆事实，则保留精确路径。堆断言在其到达点核验，已成功的公共后继连同必要的断言证据进入私有重放工件。权限检查单独检查执行前缀的真实读写。[完成证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCompletionProof.kt) · [分支重放与拒绝例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
 
@@ -136,7 +140,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 ### 独立发布与无源码导入
 
-`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。签发定理的证明项、未选入发布物的内部工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，然后直接采信发行方签发的契约和定理。`replay` 处理本次从源码获得的证明，依赖报告把用到的外部定理列为可信的不透明前提。目前无法仅凭这份接口独立复核发行方的定理。
+`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。签发定理的证明项、未选入发布物的内部工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，按发布签名使用契约和定理。普通信任摘要保留显式公理和传递信任依赖，外部库按模块列出发布身份。`replay --dependencies` 只沿目标证明追踪尚缺证据的依赖。独立复核提供方定理时，向 `verify-proof` 提供匹配的证明附件。
 
 ```sh
 lymc publish --output Demo.lymlib Same.lymx
