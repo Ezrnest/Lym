@@ -55,11 +55,15 @@ class CallbackExceptionBoundTest {
         client.writeText("""
             package client
             import api.*
-            public fun use(n: Nat): Nat = checked(n)(n)
+            public fun use(n: Nat): Nat #throws Missing = checked(n)(n)
         """.trimIndent())
         CompilationSession(listOf(input)).use { session ->
             verify(session.checkLibraryFor("api.plain"))
             assertNotNull(session.check(listOf(client), listOf(root)).effectExecutionEntry("client.use"))
+            client.writeText(Files.readString(client).replace(" #throws Missing", ""))
+            val wrong = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
+            assertContains(wrong.message.orEmpty(), "api.Missing")
+            assertContains(wrong.message.orEmpty(), "outside the implicit RuntimeException bound")
         }
     }
 
@@ -101,6 +105,25 @@ class CallbackExceptionBoundTest {
             }
             val entry = compiled.selectExport("plain.entry")
             assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+        }
+    }
+
+    @Test fun aLocalHandlerCanCloseTheReceiptWithoutStrengtheningThePublicSignature() {
+        val file = root.resolve("guarded").createDirectories().resolve("Apply.lym")
+        val source = """
+            package guarded
+            public class Missing(): Exception("missing")
+            public fun apply(f: fun(Nat): Nat #throws Missing, n: Nat): Nat =
+                try { f(n) } catch { case caught: Exception => 0 }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val compiled = session.check(listOf(file), listOf(root))
+            val entry = assertNotNull(compiled.effectExecutionEntry("guarded.apply"))
+            assertEquals(false, entry.sourceInterface.noThrow)
+            file.writeText(source.replace("case caught: Exception => 0", "case caught: Missing => 0"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "normal-exit proof")
         }
     }
 

@@ -751,6 +751,8 @@ internal fun elaborateEffectBody(
     indexedObject: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
     indexedOperation: IndexedOperation? = null,
     literalTerms: (() -> LogicTerms)? = null,
+    groupAdapter: EffectGroupAdapter? = null,
+    callbackOutcome: CallbackOutcome? = null,
 ): ElaboratedEffectBody {
     val declaration = prepared.declaration
     terms.grouping.definition(declaration)
@@ -1083,7 +1085,7 @@ internal fun elaborateEffectBody(
         }
     }
     val typePrefix = bindTypeParameters(ambient)
-    val parameters = bindWorkerValues(typePrefix)
+    val parameters = bindWorkerValues(typePrefix).let { groupAdapter?.bind(it, typePrefixDepth) ?: it }
     fun resultAt(depth: Int): LymTerm = workerResult.weaken(depth - parameters.bindings.size)
     fun usesMeasuredParameter(position: Int): Boolean =
         position in typePrefixDepth until parameters.bindings.size &&
@@ -1341,14 +1343,19 @@ internal fun elaborateEffectBody(
             SirValue.Call(call.name, call.universes, call.genericArguments, call.arguments.map { sourceOperand(it, span) })
 
         fun declaredResult(expression: Expr, candidates: (Expr) -> List<CallCandidate>): LymTerm? = when (expression) {
-            is Expr.Name -> scope.local(expression.value)?.let { kernel.infer(scope.context, it) }
+            is Expr.Name -> if (scope.effectGroup(expression.value) != null) null else
+                scope.local(expression.value)?.let { kernel.infer(scope.context, it) }
             is Expr.Index -> declaredResult(expression.getCall(), candidates)
             is Expr.Call -> candidates(expression).let { calls ->
                 if (calls.any { it !is EffectInvocation || it.telescope.typeParameters.isNotEmpty() ||
                         it is EffectInvocation.Named && it.target.universeParameters.isNotEmpty() }) null
                 else calls.filterIsInstance<EffectInvocation>().map {
                     when (it) {
-                        is EffectInvocation.Callback -> it.shapeAt(scope).independentResult
+                        is EffectInvocation.Callback -> it.shapeAt(scope).let { shape ->
+                            shape.independentResult?.let { reply ->
+                                CallbackOutcome.forBound(shape.errorType)?.valueType(reply, expression.span) ?: reply
+                            }
+                        }
                         else -> it.returnType.takeIf { result -> result.maxLooseBVarIndex < 0 }
                     }
                 }.distinct().singleOrNull()
@@ -2566,7 +2573,11 @@ internal fun elaborateEffectBody(
             if (callError != null) {
                 if (invocation !is EffectInvocation.Peer) {
                     recordRaisedException(callError, span, caughtFailure)
-                    bodyEmission = bodyEmission.copy(callCarrier = joinFailureCarriers(bodyEmission.callCarrier, callError, ::lineage, span))
+                    // A registered call can deliver its exceptional reply to a lexical handler
+                    // without specializing the public carrier of a callback adapter.
+                    if (callbackOutcome == null || named == null || caughtFailure == null) {
+                        bodyEmission = bodyEmission.copy(callCarrier = joinFailureCarriers(bodyEmission.callCarrier, callError, ::lineage, span))
+                    }
                 } else caughtFailure?.accept(callError, span)
             }
             if (invocation is EffectInvocation.Peer && requiredCarrier == null && packetsFailure) {
@@ -2894,7 +2905,10 @@ internal fun elaborateEffectBody(
                     is EffectInvocation.Named -> invocation.signatureAt(scope).let { signature ->
                         if (signature.returnType.maxLooseBVarIndex >= 0) signature.resultFor(actuals()) else signature.returnType
                     }
-                    is EffectInvocation.Callback -> invocation.shapeAt(scope).resultFor(actuals())
+                    is EffectInvocation.Callback -> invocation.shapeAt(scope).let { shape ->
+                        val reply = shape.resultFor(actuals())
+                        CallbackOutcome.forBound(shape.errorType)?.valueType(reply, span) ?: reply
+                    }
                     is EffectInvocation.Peer -> invocation.target.resultFor(actuals())
                     else -> invocation.returnType.instantiateArguments(actuals())
                 }
@@ -2984,12 +2998,19 @@ internal fun elaborateEffectBody(
                     emitCheckedInvocation(call.span, invocation, written.error, workerArguments)
                 }
             }
-            val result = CheckedLocal(value.sir as SirValue.Local, value.term)
+            val reply = CheckedLocal(value.sir as SirValue.Local, value.term)
+            val outcome = (invocation as? EffectInvocation.Callback)?.let { CallbackOutcome.forBound(it.shape.errorType) }
+            val result = if (outcome == null) reply else inValueScope {
+                val slot = Expr.Name("\$callbackReply${reply.operand.index}", call.span)
+                val type = outcome.valueType(kernel.infer(scope.context, reply.term), call.span)
+                scope = scope.withAlias(slot.value, reply.term)
+                evaluateOperand(outcome.resume(slot), type)
+            }
             contexts.resultCoercion?.let { coercion ->
                 val added = scope.bindings.size - trialDepth
                 return convertValue(result, coercion, checkNotNull(written.expected).weaken(added), call.span, binding, added)
             }
-            if (binding != null) scope = scope.withAlias(binding, value.term)
+            if (binding != null) scope = scope.withAlias(binding, result.term)
             return result
         }
 
@@ -3131,13 +3152,32 @@ internal fun elaborateEffectBody(
             return reply()
         }
 
-        fun bindCallback(reference: Expr, expected: LymTerm, binding: String?): CheckedLocal? {
+        fun bindCallback(
+            reference: Expr, expected: LymTerm, binding: String?,
+            bindLiteral: (Expr.Lambda, LymTerm, String?) -> CheckedLocal,
+        ): CheckedLocal? {
             val target = terms.directEffectReference(reference, scope, pendingCalls, peers.keys) { target ->
                 if (target in peers) throw LogicDiagnostic(reference.span, "a recursive group member must be called directly within its group")
                 lookupCall(target)
             } ?: return null
             if (terms.effectWorkerGroups(target) != null) {
                 throw LogicDiagnostic(reference.span, "a contracted parameter group cannot be bound as a callback")
+            }
+            val view = EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }
+                ?: throw LogicDiagnostic(reference.span, "function reference needs a supported callback signature")
+            val outcome = CallbackOutcome.forBound(view.errorType)
+            if (outcome != null && target.arguments.requirements.isEmpty() &&
+                target.nominalOwner == null) {
+                for (error in target.contract?.exceptions.orEmpty()) {
+                    if (outcome.errors.none { it == error || it in exceptionLineage(error) }) {
+                        throw LogicDiagnostic(reference.span, "exception '$error' is outside the callback's #throws bound")
+                    }
+                }
+                val parameters = view.parameterTypes.indices.map { index ->
+                    Param("\$argument$index", TypeAst.Hole(reference.span), false, reference.span)
+                }
+                val call = Expr.Call(reference, parameters.map { Expr.Name(it.name, reference.span) }, reference.span)
+                return bindLiteral(Expr.Lambda(parameters, call, reference.span), expected, binding)
             }
             val applied = reference as? Expr.TypeApply
             val explicit = applied?.args.orEmpty()
@@ -3162,25 +3202,15 @@ internal fun elaborateEffectBody(
                 throw LogicDiagnostic(reference.span,
                     "'${signature.name}' needs a checked #nothrow signature with no call preconditions to bind as a callback")
             }
-            val view = EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }
-                ?: throw LogicDiagnostic(reference.span, "function reference needs a supported callback signature")
             return bindResolvedCallback(callback, binding, view.errorType)
         }
 
-        fun bindLiteral(expression: Expr.Lambda, expected: LymTerm, binding: String?): CheckedLocal {
-            val childTerms = literalTerms?.invoke()
-                ?: throw LogicDiagnostic(expression.span, "effect literals in this fragment need a top-level enclosing worker")
-            val sourceShape = EffectCallbackType.shape(kernel.whnf(scope.context, expected))
-                ?: throw LogicDiagnostic(expression.span, "effect literal needs a checked dependent callable type")
-            if (!sourceShape.hasSupportedBound ||
-                sourceShape.parameterTypes.size != expression.params.size) {
-                throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of its callback signature")
-            }
+        fun literalCaptures(expression: Expr.Lambda): List<Pair<String, Int>> {
             val names = linkedSetOf<String>()
             expression.visitHeapObservationSyntax { occurrence, shadowed ->
                 occurrence.bindingName()?.takeIf { it !in shadowed }?.let(names::add)
             }
-            val captures = names.mapNotNull { name ->
+            return names.mapNotNull { name ->
                 val value = scope.local(name) ?: return@mapNotNull null
                 val slot = scope.localPosition(value)
                     ?: throw LogicDiagnostic(expression.span, "capture '$name' needs a local value")
@@ -3190,6 +3220,20 @@ internal fun elaborateEffectBody(
                 }
                 name to slot
             }.sortedBy { it.second }
+        }
+
+        fun bindLiteral(
+            expression: Expr.Lambda, expected: LymTerm, binding: String?, adapter: EffectGroupAdapter? = null,
+        ): CheckedLocal {
+            val childTerms = literalTerms?.invoke()
+                ?: throw LogicDiagnostic(expression.span, "effect literals in this fragment need a top-level enclosing worker")
+            val sourceShape = EffectCallbackType.shape(kernel.whnf(scope.context, expected))
+                ?: throw LogicDiagnostic(expression.span, "effect literal needs a checked dependent callable type")
+            if (!sourceShape.hasSupportedBound ||
+                sourceShape.parameterTypes.size != expression.params.size) {
+                throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of its callback signature")
+            }
+            val captures = adapter?.captures ?: literalCaptures(expression)
             var parameters = bindTypeParameters(LogicScope())
             val mapped = sourceTypeSlots.withIndex().associate { it.value to it.index }.toMutableMap()
             fun rebase(term: LymTerm, originalDepth: Int): LymTerm {
@@ -3225,15 +3269,21 @@ internal fun elaborateEffectBody(
                 shape.weaken(expression.params.size).resultFor(expression.params.indices.reversed().map(::bound)))
             val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.nextLiteral)
             val captureParameters = captures.map { (spelling, _) -> Param(spelling, TypeAst.Hole(expression.span), false, expression.span) }
+            val outcome = CallbackOutcome.forBound(shape.errorType)
+            val body = outcome?.protect(expression.body) { childTerms.callbackExceptionType(it, expression.span) } ?: expression.body
             val function = FunDecl(worker.value, emptySet(), declaration.typeParams, captureParameters + expression.params,
-                TypeAst.Hole(expression.span), emptyList(), expression.body, expression.span, Visibility.PRIVATE, noThrow = true)
+                TypeAst.Hole(expression.span), emptyList(), body, expression.span, Visibility.PRIVATE, noThrow = true)
             // These parameters and the dependent reply came from the already elaborated outer telescope.
             val lifted = prepareEffectSource(function, worker, childTerms, parameters, result, kernel, exceptionClass, nominalField,
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
-                pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms)
+                pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms,
+                groupAdapter = adapter, callbackOutcome = outcome)
             if (region.inferredError != null) {
+                if (outcome != null) {
+                    throw LogicDiagnostic(expression.span, "a callback can raise an exception outside its declared #throws bound")
+                }
                 throw LogicDiagnostic(expression.span, "effect literal needs a checked nonthrowing worker even under a wider exception bound")
             }
             val definition = region.close(null)
@@ -3318,35 +3368,84 @@ internal fun elaborateEffectBody(
             error("a grouped application requires a call")
         }
 
+        fun evaluatePrefix(plan: EffectGroupPlan, span: SourceSpan): EffectGroupPrefix {
+            val written = terms.withinCall { writtenGroups(plan, null) }
+            val named = written.invocation as EffectInvocation.Named
+            val depth = scope.bindings.size
+            val added = depth - (named.checkedAt ?: typePrefixDepth)
+            return EffectGroupPrefix(named.signatureAt(scope), named.registration, named.valueIndices.map { it.weaken(added) },
+                written.operands.map(::checkNotNull), plan.groups, plan.start + plan.calls.size, depth, span)
+        }
+
         fun bindEffectGroup(statement: ValStmt): Boolean {
+            // An annotated val requests a real handle. Keep an inferred prefix available for
+            // direct calls, including ones that supply evidence only at the last application.
+            if (statement.type != null) return false
             val source = statement.value
-            val copy = (source as? Expr.Name)?.let { scope.effectGroup(it.value) }
-            val plan = (source as? Expr.Call)?.let { terms.effectGroupPlan(it, scope, peers.keys, lookupCall) }
-            if (copy == null && (plan == null || plan.complete)) return false
-            if (statement.type != null) {
-                throw LogicDiagnostic(statement.span, "a contracted parameter group needs an inferred local val")
-            }
-            val prefix = copy ?: run {
-                val partial = checkNotNull(plan)
-                val written = terms.withinCall { writtenGroups(partial, null) }
-                val named = written.invocation as EffectInvocation.Named
-                val depth = scope.bindings.size
-                val added = depth - (named.checkedAt ?: typePrefixDepth)
-                EffectGroupPrefix(named.signatureAt(scope), named.registration, named.valueIndices.map { it.weaken(added) },
-                    written.operands.map(::checkNotNull), partial.groups, partial.start + partial.calls.size, depth, source.span)
+            val prefix = (source as? Expr.Name)?.let { scope.effectGroup(it.value) } ?: run {
+                val plan = (source as? Expr.Call)?.let { terms.effectGroupPlan(it, scope, peers.keys, lookupCall) }
+                if (plan == null || plan.complete) return false
+                evaluatePrefix(plan, source.span)
             }
             scope = scope.withEffectGroup(statement.name, prefix)
             return true
         }
 
+        fun bindGroupCallback(prefix: EffectGroupPrefix, expected: LymTerm?, binding: String?, span: SourceSpan): CheckedLocal {
+            val signature = prefix.registration
+            val final = prefix.next == prefix.groups.sizes.lastIndex
+            val errorType = if (expected == null) LymTerm.Const(CorePrelude.NOTHING) else
+                EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }?.errorType
+                    ?: throw LogicDiagnostic(span, "a partial application needs a supported callback signature")
+            val outcome = CallbackOutcome.forBound(errorType)
+            if (prefix.valueIndices.isNotEmpty() || signature.arguments.requirements.any { it.runtime != null }) {
+                throw LogicDiagnostic(span, "a grouped callback needs a worker without runtime preconditions or value indices")
+            }
+            // Only the last application can run the worker. Compare the public bounds,
+            // even if this particular implementation has a narrower inferred carrier.
+            if (final && !signature.noThrow) {
+                val errors = signature.contract?.exceptions
+                if (outcome == null || errors == null || errors.any { error ->
+                        error !in outcome.errors && lineage(LymTerm.Const(error)).none { it in outcome.errors }
+                    }) {
+                    throw LogicDiagnostic(span, "callback type must cover the #throws bound of '${signature.name}'")
+                }
+            }
+            val depth = scope.bindings.size
+            fun capture(operand: PureValue): SirValue.Local {
+                if (operand.sir is SirValue.Local) return operand.sir
+                val value = operand.weakenOperand(scope.bindings.size - prefix.depth)
+                return recordEvaluation(value, kernel.infer(scope.context, value.term), span).operand
+            }
+            // A closed literal can stay in the checked call. It consumes no runtime slot,
+            // remains available for proofs and leaves a returned factory as the first step.
+            val keepConstants = expected != null && literalTerms != null && prefix.arguments.any { it.isClosedNatural }
+            if (keepConstants || !final || outcome != null || signature.arguments.requirements.isNotEmpty()) {
+                // Run normal call elaboration inside a fresh checked worker. Static proofs
+                // must work there for every argument accepted by the requested callback.
+                if (expected == null) throw LogicUnsolved(span, "partial application needs a callback type")
+                val slots = prefix.arguments.map { if (it.isClosedNatural) null else capture(it) }
+                val adapter = EffectGroupAdapter(prefix, slots)
+                return bindLiteral(adapter.expression(span), expected.weaken(scope.bindings.size - depth), binding, adapter)
+            }
+            val captures = prefix.arguments.map(::capture)
+            val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context,
+                prefix.arguments.size) ?: throw LogicDiagnostic(span, "callback type must be independent of its captures")
+            return bindResolvedCallback(callback, binding, errorType, captures)
+        }
+
         fun atom(expression: Expr, expected: LymTerm? = null, binding: String? = null): CheckedLocal {
             if (expression is Expr.Index) return atom(expression.getCall(), expected, binding)
+            if (expression is Expr.Name) scope.effectGroup(expression.value)?.let {
+                return bindGroupCallback(it, expected, binding, expression.span)
+            }
             if (expression is Expr.Lambda && expected != null && terms.isEffectCallbackType(expected, scope)) {
                 return bindLiteral(expression, expected, binding)
             }
             if (expected != null && (expression is Expr.Name || expression is Expr.Field || expression is Expr.TypeApply) &&
                 terms.isEffectCallbackType(expected, scope)) {
-                bindCallback(expression, expected, binding)?.let { return it }
+                bindCallback(expression, expected, binding) { literal, type, slot -> bindLiteral(literal, type, slot) }
+                    ?.let { return it }
             }
             if (expression is Expr.Field && !terms.isQualifiedValue(expression, scope)) return selectMember(expression, expected, binding)
             if (expression is Expr.Call) {
@@ -3354,7 +3453,8 @@ internal fun elaborateEffectBody(
                 val entered = scope.bindings.size
                 terms.effectGroupPlan(expression, scope, peers.keys, lookupCall)?.let { plan ->
                     if (!plan.complete) {
-                        throw LogicDiagnostic(expression.span, "complete the remaining parameter groups or save the prefix in a local val")
+                        val prefix = evaluatePrefix(plan, expression.span)
+                        return bindGroupCallback(prefix, expected?.weaken(scope.bindings.size - entered), binding, expression.span)
                     }
                     val written = terms.withinCall { writtenGroups(plan, expected) }
                     val contexts = invocationContexts(written, expression.span)

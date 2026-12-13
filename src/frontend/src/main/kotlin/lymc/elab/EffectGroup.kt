@@ -5,8 +5,10 @@ import lymc.core.LymTerm
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.FunDecl
+import lymc.frontend.ast.Param
 import lymc.frontend.ast.TypeAst
 import lymc.sir.EffectCallSignature
+import lymc.sir.SirValue
 
 internal val FunDecl.usesEffectGroupWorker: Boolean
     get() = usesEffectWorker && parameterGroupSizes.isNotEmpty() && contracts.isNotEmpty()
@@ -46,6 +48,35 @@ internal data class EffectGroupPrefix(
     val depth: Int,
     val span: SourceSpan,
 )
+
+internal val PureValue.isClosedNatural: Boolean get() = sir is SirValue.Natural && term.maxLooseBVarIndex < 0
+
+/** A checked literal for one remaining application. Its child scope can use the actual
+ * captured slots, but none of the parent's facts about future arguments. */
+internal class EffectGroupAdapter(private val prefix: EffectGroupPrefix, private val slots: List<SirValue.Local?>) {
+    private val name = "\$partial"
+    private val positions = slots.mapNotNull { it?.index }.distinct().sorted().withIndex().associate { it.value to it.index }
+    val captures = positions.map { (slot, index) -> "\$capture$index" to slot }
+
+    fun expression(span: SourceSpan): Expr.Lambda {
+        val params = List(prefix.groups.sizes[prefix.next]) { Param("\$arg$it", TypeAst.Hole(span), false, span) }
+        val call = Expr.Call(Expr.Name(name, span), params.map { Expr.Name(it.name, span) }, span)
+        return Expr.Lambda(params, call, span)
+    }
+
+    fun bind(parameters: LogicScope, typePrefixDepth: Int): LogicScope {
+        // Literal workers inherit exactly the enclosing type parameters. Registration
+        // arguments are already independent of the enclosing runtime telescope.
+        val depth = parameters.bindings.size
+        val signature = prefix.registration.weakenAmbient(depth - typePrefixDepth)
+        val arguments = slots.mapIndexed { index, local ->
+            if (local == null) return@mapIndexed prefix.arguments[index].also { check(it.isClosedNatural) }
+            val slot = typePrefixDepth + positions.getValue(local.index)
+            PureValue(SirValue.Local(slot), parameters.valueAt(slot))
+        }
+        return parameters.withEffectGroup(name, prefix.copy(signature = signature, arguments = arguments, depth = depth))
+    }
+}
 
 internal data class EffectGroupPlan(
     val target: EffectCallSignature, val groups: ApplicationGroups, val prefix: EffectGroupPrefix?,

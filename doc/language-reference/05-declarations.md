@@ -100,10 +100,9 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
     #ensures { result == a } by proof { @exact(refl) } = a
 ```
 
-分组程序函数的异常上界也属于最后一次应用。各组实参求值产生的异常另计。能否把前几组的结果作为回调使用，取决于声明中是否有前提或后置条件。
+分组程序函数的异常上界也属于最后一次应用。例如 `fun first(x: Nat)(y: Nat): Nat #throws Missing = x` 的 `first(x)` 返回 `fun(Nat): Nat #throws Missing`。调用者在传入 `y` 时才需要处理或声明 `Missing`。各组实参求值产生的异常另计。 [回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)
 
-- 有 `#requires`、`#requires static` 或 `#ensures` 时，前几组的结果仅供继续调用或保存在推断类型的局部 `val` 中。末组按普通程序调用检查前提、函数体的异常上界和正常返回保证。
-- 没有这些子句时，前几组可返回[程序回调](06-types-and-propositions.md#程序回调类型)。例如 `fun first(x: Nat)(y: Nat): Nat #throws Missing = x` 的 `first(x)` 返回 `fun(Nat): Nat #throws Missing`，仍须通过[回调的无异常检查](08-effects-purity-termination.md#回调签名与异常上界)。
+传齐前几组并保留其余组待用，称为部分应用。带契约的程序函数可以用局部 `val` 保存部分应用，再继续传参。要把它作为回调传递或返回，还须保留剩余分组和异常上界，并保证每次调用都能满足前提。 [部分应用作为程序回调](10-contracts.md#部分应用作为程序回调)
 
 **当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。
 

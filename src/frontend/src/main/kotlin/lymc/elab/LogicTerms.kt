@@ -2220,9 +2220,18 @@ internal class LogicTerms(
             }
             EffectCallbackType.errorBound(errors.filter { name -> exceptionLineage(name).drop(1).none { it in errors } })
         }
-        return EffectCallbackType.callable(parameters.zip(ranks), result, resultRank, bound) {
+        val reply = CallbackOutcome.forBound(bound)?.packet(result, resultRank) ?: result
+        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, bound) {
             effectArgumentAccessor(it, ast.span)
         }
+    }
+
+    fun callbackExceptionType(error: LName, span: SourceSpan): TypeAst {
+        val spelling = lexicalNames.keys.firstOrNull { spelling ->
+            lexicalNames.getValue(spelling).any { layer -> layer.any { it.name == error } } &&
+                lexicalCandidates(spelling, span).singleOrNull()?.name == error
+        } ?: throw LogicDiagnostic(span, "the exception type '$error' of this callback is not visible")
+        return TypeAst.Name(spelling.split('.'), span)
     }
 
     fun declaredExceptions(

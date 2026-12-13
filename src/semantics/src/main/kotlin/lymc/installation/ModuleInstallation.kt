@@ -3599,13 +3599,19 @@ class InstallationTransaction internal constructor(
         val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }
             .mapValues { (target, _) -> checkedCallees.getValue(target).hasNormalExitProof } +
             group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
-        // A wider public bound is not a normal-exit proof. For a worker without a failure
-        // carrier, build the conditional law locally and discharge its callback premises at
-        // each call. Keep the authored contract (including its public error bound) unchanged.
+        // A handler may consume every failure even though the body needs a failure carrier.
+        // Control flow decides whether to *attempt* the local proof. Only certifyNormalExits
+        // can discharge the callback premises, and the published upper bound is unchanged.
+        val escapesWithoutProof by lazy(LazyThreadSafetyMode.NONE) {
+            if (group != null) sir.name in group.escaping else
+                effectRegionExitsAtCalls(sir.blocks) { invocation ->
+                    body.calls.direct(invocation)?.escapingType != null
+                }.mayEscape
+        }
         val needsReceipts = body.calls.callbackInvocations.values.any { it.parameter != null } ||
             body.calls.directSites.any { it.target in callbackCallees }
         val localReceiptProof = !noThrow && needsReceipts && group == null && memberOwner == null &&
-            constructorOwner == null && sir.coreErrorType == null && sir.errorType == null
+            constructorOwner == null && !escapesWithoutProof
         if (!noThrow && !localReceiptProof && body.calls.callbackInvocations.values.any { it.parameter != null }) {
             throw CoreKernelException("invoking an effect callback parameter needs a normal-exit proof to carry its receipt")
         }
@@ -3788,10 +3794,7 @@ class InstallationTransaction internal constructor(
                     certificateReferences, supplied?.publicObservation)
             }
         }
-        val escapes = normal == null && if (group != null) sir.name in group.escaping else
-            effectRegionExitsAtCalls(sir.blocks) { invocation ->
-                body.calls.direct(invocation)?.escapingType != null
-            }.mayEscape
+        val escapes = normal == null && escapesWithoutProof
         if (escapes && (carrier == null || installedExceptionLineage(carrier).none(declaredErrors::contains))) {
             val unadmitted = checkedExceptionExits(sir.blocks, body, { invocation ->
                 val checked = body.calls.direct(invocation)

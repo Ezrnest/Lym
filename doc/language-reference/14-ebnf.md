@@ -170,6 +170,8 @@ ContextEntry  ::= (Ident "=")? Expression
 
 显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
 
+带前提或正常后置条件的分组程序函数只接受位置实参，`using` 只能跟在最后一组之后，暂不支持 `gives`。部分应用可在完整的一组后结束。作为回调传递或返回时，剩余各组须符合[目标回调类型](10-contracts.md#部分应用作为程序回调)。
+
 `using` 提供前提证据，`gives` 命名正常返回后取得的证据。各子句至多出现一次，关键字须与前一部分的结束记号同一行。两者同时出现时，顺序为 `f(x) using (valid = h) gives (ok)`。无名写法 `using (h)` 要求恰有一条前提。 [前提](10-contracts.md#101-requires) · [后置条件](10-contracts.md#102-ensures)
 
 ## 语句与循环

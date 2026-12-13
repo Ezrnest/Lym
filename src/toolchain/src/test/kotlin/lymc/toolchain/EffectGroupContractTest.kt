@@ -107,6 +107,110 @@ class EffectGroupContractTest {
         }
     }
 
+    @Test fun checkedPrefixCanBeReturnedOrPassedWithoutRunningItsWorker() {
+        val file = root.resolve("callbacks").createDirectories().resolve("Entry.lym")
+        file.writeText("""
+            package callbacks
+            public type Action = fun(Nat): Nat #nothrow
+            private fun first<A>(a: A)(b: A): A #nothrow #ensures { result == a } = a
+            private fun apply(f: Action, x: Nat): Nat #nothrow = f(x)
+            public fun make(x: Nat): Action #nothrow {
+                val partial = first(x)
+                return partial
+            }
+            public fun pass(x: Nat): Nat #nothrow {
+                val f: Action = first<Nat>(x)
+                val partial = first(x)
+                val alias = partial
+                return apply(first<Nat>(4), apply(alias, f(0)))
+            }
+        """.trimIndent())
+        CompilationSession().use { session ->
+            val compilation = session.check(listOf(file), listOf(root))
+            for ((function, bindings) in listOf("make" to 1, "pass" to 3)) {
+                val entry = compilation.selectExport("callbacks.$function")
+                val sir = assertNotNull(entry.owner.effectProgramOf(entry.name))
+                val sites = effectTerminators(sir.blocks).toList()
+                val factories = sites.filterIsInstance<SirEffectTerminator.BindFunction>()
+                assertEquals(bindings, factories.size)
+                assertEquals(if (function == "pass") listOf(0, 1, 1) else listOf(1), factories.map { it.captures.size }.sorted())
+                assertEquals(emptyList(), sites.filterIsInstance<SirEffectTerminator.Invoke>().filter { it.target.value.substringBefore("\$overload").endsWith(".first") })
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            }
+        }
+    }
+
+    @Test fun adaptedApplicationMustProveStaticConditionsForEveryFutureArgument() {
+        val file = root.resolve("adapt").createDirectories().resolve("Entry.lym")
+        val source = """
+            package adapt
+            public type Action = fun(Nat): Nat #nothrow
+            public type Two = fun(Nat): Action #nothrow
+            private fun same(a: Nat, b: Nat)(later: Nat): Nat #nothrow
+                #requires static (agree: a == b) = later
+            private fun first(a: Nat)(b: Nat)(c: Nat): Nat #nothrow #ensures { result == a } = a
+            private fun four(a: Nat)(later: Nat): Nat #nothrow #requires static { a == 4 } = a
+            public fun make(x: Nat): Action #nothrow = same(x, x)
+            public fun constant(): Action #nothrow = four(4)
+            public fun run(): Nat #nothrow = constant()(5)
+            public fun two(x: Nat): Two #nothrow = first(x)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root))
+            for (name in listOf("make", "two", "constant", "run")) {
+                val entry = checked.selectExport("adapt.$name")
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            }
+            file.writeText(source.replace("agree: a == b", "agree: a == later"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "missing static evidence for precondition 'agree'")
+        }
+    }
+
+    @Test fun escapingPrefixCannotDropPreconditionsOrFlattenLaterApplications() {
+        val file = root.resolve("bad").createDirectories().resolve("Entry.lym")
+        CompilationSession().use { session ->
+            for (provider in listOf(
+                "fun first(a: Nat)(b: Nat): Nat #requires { a == b } = a",
+                "fun first(a: Nat)(b: Nat): Nat #ensures { result == a } = a",
+                "fun first(a: Nat)(b: Nat)(c: Nat): Nat #nothrow #ensures { result == a } = a",
+            )) {
+                val params = if ("(c: Nat)" in provider) "Nat, Nat" else "Nat"
+                file.writeText("""
+                    package bad
+                    private $provider
+                    public type Action = fun($params): Nat #nothrow
+                    public fun make(x: Nat): Action #nothrow = first(x)
+                """.trimIndent())
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), if ("(c: Nat)" in provider) "parameter group" else "callback")
+            }
+        }
+    }
+
+    @Test fun exceptionalPrefixChecksItsPublicBoundBeforeCreatingTheCallback() {
+        val file = root.resolve("bounds").createDirectories().resolve("Entry.lym")
+        val source = """
+            package bounds
+            public class Missing(): Exception("missing")
+            public class Other(): Exception("other")
+            public type Action = fun(Bool): Nat #throws Missing
+            private fun first(a: Nat)(later: Bool): Nat #throws Missing #requires static { a == a } {
+                if (later) { throw Missing() }
+                return a
+            }
+            public fun make(x: Nat): Action #nothrow = first(x)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("bounds.make")
+            file.writeText(source.replace("fun(Bool): Nat #throws Missing", "fun(Bool): Nat #throws Other"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#throws")
+        }
+    }
+
     @Test fun standalonePostconditionMustBeEstablishedForTheFinalBody() {
         val source = root.resolve("bad").createDirectories().resolve("Bad.lym")
         source.writeText("package bad\npublic fun wrong(a: Nat)(b: Nat): Nat #ensures { result == a } = b")

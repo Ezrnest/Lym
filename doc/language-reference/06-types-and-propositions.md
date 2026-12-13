@@ -143,7 +143,7 @@ theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
 
 连续的参数组表示[分组应用](05-declarations.md#参数分组)。前几次调用无异常地返回下一组的函数值，最后一次调用才使用声明的异常上界。省略异常声明时也如此。`fun(A)(B, C): D` 展开为 `fun(A): (fun(B, C): D) #nothrow`。若末组声明 `#nothrow`，则每次调用都保证无异常逸出。
 
-**实现范围。** 签名可表示较宽的异常上界，当前检查器仍要求实际绑定的回调具备无异常证明。 [回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界) · [类型与形参](14-ebnf.md#类型与形参)
+分组程序函数的部分应用须匹配剩余的每一组。例如，`f: fun(A)(B)(C): D #throws E` 的 `f(a)` 仍须分两次调用。将其赋给 `fun(B, C): D #throws E` 会错误地合并两组，赋给 `fun(B)(C): D #nothrow` 会丢失末组可能抛出的异常。 [部分应用作为程序回调](10-contracts.md#部分应用作为程序回调) · [回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界) · [类型与形参](14-ebnf.md#类型与形参)
 
 ## 6.5 精化类型
 
