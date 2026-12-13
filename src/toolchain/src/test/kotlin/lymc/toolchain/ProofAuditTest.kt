@@ -17,14 +17,14 @@ import org.junit.jupiter.api.io.TempDir
 class ProofAuditTest {
     @TempDir lateinit var root: Path
 
-    private val fixtures = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/formalization") }
-        .first { Files.isDirectory(it) }
+    private val tests = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+        .map { it.resolve("tests") }
+        .first { Files.isDirectory(it.resolve("installed-toolchain/formalization")) }
 
-    private fun source(relative: String): Path {
+    private fun source(relative: String, from: Path = tests.resolve("installed-toolchain/formalization/$relative")): Path {
         val destination = root.resolve(relative)
         Files.createDirectories(destination.parent)
-        return Files.copy(fixtures.resolve(relative), destination)
+        return Files.copy(from, destination)
     }
 
     private fun maintain(args: List<String>, expected: Int = 0): String {
@@ -171,6 +171,60 @@ class ProofAuditTest {
         Files.delete(client)
         Files.delete(library)
         checkDependency(proof, provider)
+    }
+
+    @Test fun multisetComputationNeedsTheStabilityProofAndOnlyExchangeUsesQuotSound() {
+        val fixtures = tests.resolve("fixtures/language/packages/fixture/quotient")
+        val multiset = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
+        val sources = listOf(multiset)
+        val module = "fixture.quotient"
+        val library = root.resolve("multiset.lymlib")
+        val publication = publish(module, sources, library)
+        val inputs = providerInputs(module, sources) + listOf("--publication", publication)
+        val card = export("$module.cardOfList", inputs)
+        val swap = export("$module.swapAdjacent", inputs)
+        Files.delete(multiset)
+
+        val client = source("client/fixture/quotient/client/Swap.lymx", fixtures.resolve("client/Swap.lymx"))
+        val use = export("$module.client.useSwap", clientInputs(client, library, publication))
+        Files.delete(client)
+        Files.delete(library)
+
+        val axiom = "lym.quotient.quotSound"
+        val computation = verify(card, complete = true).lines()
+        val partial = verify(use).lines()
+        assertContains(verify(use, complete = true, expected = 1), swap.target)
+        val complete = verify(use, swap, complete = true).lines()
+        for (report in listOf(computation, partial, complete)) {
+            assertContains(report, "packageAxioms=[$axiom]")
+            assertContains(report, "opaqueDefinitions=[]")
+        }
+        assertContains(computation, "verified=[${card.target}]")
+        assertContains(computation, "axioms=[]")
+        assertFalse(computation.any { it.startsWith("dependency ") })
+        assertEquals(listOf("dependency ${use.target} -> ${swap.target}"), partial.filter { it.startsWith("dependency ") })
+        assertEquals(listOf("dependency ${use.target} -> ${swap.target} -> $axiom"), complete.filter { it.startsWith("dependency ") })
+        assertContains(partial, "verified=[${use.target}]")
+        assertContains(partial, "opaque=[${swap.target}]")
+        assertContains(partial, "opaque ${swap.target} publication=$publication")
+        assertContains(partial, "axioms=[]")
+        assertContains(partial, "reportedAxioms=[$axiom]")
+        assertEquals(listOf("issuer ${swap.target} axioms=[$axiom]"), partial.filter { it.startsWith("issuer ") })
+        assertContains(complete, "verified=[${use.target}, ${swap.target}]")
+        assertContains(complete, "axioms=[$axiom]")
+        for (report in listOf(computation, complete)) {
+            assertContains(report, "opaque=[]")
+            assertContains(report, "reportedAxioms=[]")
+            assertFalse(report.any { it.startsWith("issuer ") })
+        }
+
+        val missing = tamper(card) { proof ->
+            val stable = proof.evidence.single { it.name.value.endsWith(".sizeStable") }
+            proof.copy(evidence = proof.evidence - stable)
+        }
+        assertContains(verify(missing, expected = 1), "sizeStable")
+        val forward = tamper(card) { it.copy(evidence = it.evidence.reversed()) }
+        assertContains(verify(forward, expected = 1), "circular or forward theorem dependency")
     }
 
     @Test fun sharedTheoremIsDischargedOnlyByItsOwnerAndReportedAxiomsBecomeChecked() {

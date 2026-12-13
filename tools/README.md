@@ -62,13 +62,23 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 `verified` 仅列已核验的公开定理。私有辅助引理在独立作用域内检查。`opaque` 列出仍采信的签发定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
 
+每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
+
 当前支持能由公开逻辑方程和附件中的同模块引理核验的普通定理。需要未公开的计算定义、工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree 并导出五条证明。导出提供方证明时，固定对应的发布摘要。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 并行核验两组用例。
+脚本在临时目录签发 Fold、Tree 和多重集三个项目，导出八份证明附件。导出提供方证明时，固定对应的发布摘要。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
 
-按仓库的构建环境安装检查器后，使用 JDK 28 运行验收脚本。每个阶段通过后更新报告，保留定理、发布物与附件摘要、字节数、两轮信任清单和各阶段耗时。中途失败或超时时 `complete` 保持为 `false`。只有整组核对通过后才改为 `true`。
+报告中的 `multiset` 使用同一次[多重集发布](../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)导出的 `cardOfList` 和 `swapAdjacent`。前者用商归约证明 `card(ofList(xs)) == length(xs)`，后者由[独立客户](../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)引用。三次核验的 `packageAxioms` 均只含 `lym.quotient.quotSound`。脚本分别核对以下结果。
+
+| 阶段 | 复核目标 | 仍采信的定理 `opaque` | `axioms` | `reportedAxioms` |
+| --- | --- | --- | --- | --- |
+| `computation` | 单独核验 `cardOfList` | 空 | 空 | 空 |
+| `clientOnly` | 只核验客户的 `useSwap` | `fixture.quotient.swapAdjacent` | 空 | `lym.quotient.quotSound` |
+| `withProvider` | 给同一客户证明补入 `swapAdjacent` 附件 | 空 | `lym.quotient.quotSound` | 空 |
+
+按仓库的构建环境安装检查器后，使用 JDK 28 运行验收脚本。每个阶段通过后更新报告，保留定理、发布物与附件摘要、字节数、补证前后的信任清单、计算对照和各阶段耗时。中途失败或超时时 `complete` 保持为 `false`。只有整组核对通过后才改为 `true`。
 
 ```sh
 ./gradlew :toolchain:installDist

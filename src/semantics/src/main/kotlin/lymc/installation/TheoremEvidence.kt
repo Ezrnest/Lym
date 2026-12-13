@@ -26,16 +26,14 @@ class VerifiedTheoremEvidence internal constructor(
     val opaqueDefinitions: Set<LName>,
     val axioms: Set<LName>,
     val reportedAxioms: Map<LName, Set<LName>>,
+    val dependencyPaths: Map<LName, List<LName>>,
 )
 
-/**
- * Select support from the installed publication alone. Recreate required equations and whole
- * inductive blocks on the import scope, leaving every local theorem to be established by a proof.
- */
-internal fun LymKernel.theoremSupport(
+/** No attachment may shadow an import or change a statement in the pinned publication. */
+internal fun LymKernel.checkedEvidenceNames(
     imports: LymEnvironment, target: LName, evidence: List<TheoremEvidence>,
-): List<CoreInterfaceEntry> {
-    val names = linkedSetOf<LName>()
+): Set<LName> {
+    val names = hashSetOf<LName>()
     for (item in evidence) {
         val name = item.name
         if (!names.add(name)) throw CoreKernelException("duplicate theorem certificate for '$name'")
@@ -47,58 +45,56 @@ internal fun LymKernel.theoremSupport(
         }
     }
     if (target !in names) throw CoreKernelException("missing certificate for '$target'")
+    return names
+}
 
-    val roots = linkedSetOf<LName>()
-    val preceding = hashSetOf<LName>()
-    for (item in evidence) {
-        for (reference in termDependencies(item.proposition, item.proof)) {
-            if (reference in names) {
-                if (reference !in preceding) {
-                    throw CoreKernelException("circular or forward theorem dependency '$reference' of '${item.name}'")
-                }
-            } else if (imports.lookup(reference) == null) {
-                if (environment.lookup(reference) == null) {
-                    throw CoreKernelException("missing dependency '$reference' of '${item.name}'", reference)
-                }
-                roots.add(reference)
-            }
-        }
-        preceding.add(item.name)
-    }
+/**
+ * Project newly required equations and inductive blocks just before checking this proof.
+ * Earlier proofs are already in scope. Never install a local theorem as an assumption,
+ * including one reached only through the body of a transparent definition.
+ */
+internal fun LymKernel.theoremSupport(
+    item: TheoremEvidence, installed: LymEnvironment, remaining: Set<LName>, supplied: Set<LName>,
+): List<CoreInterfaceEntry> {
+    val roots = termDependencies(item.proposition, item.proof).filterTo(linkedSetOf()) { installed.lookup(it) == null }
     if (roots.isEmpty()) return emptyList()
-    val owned = environment.allDeclarations().mapNotNullTo(hashSetOf()) { declaration ->
-        declaration.name.takeIf { imports.lookup(it) == null }
+    fun missing(name: LName): Nothing {
+        if (name in supplied) throw CoreKernelException("circular or forward theorem dependency '$name' of '${item.name}'")
+        throw CoreKernelException("missing dependency '$name' of '${item.name}'", name)
     }
+    for (name in roots) if (name !in remaining || name in supplied) missing(name)
     val projection = try {
-        projectCoreInterface(owned, roots, selectedInterfaceEquations(owned))
+        projectCoreInterface(remaining, roots, selectedInterfaceEquations(remaining))
     } catch (failure: CoreKernelException) {
-        throw CoreKernelException("cannot recover logical support for '$target': ${failure.message}", failure.missingDeclaration)
+        throw CoreKernelException("cannot recover logical support for '${item.name}': ${failure.message}", failure.missingDeclaration)
     }
     for (entry in projection.entries) {
-        if (entry is CoreInterfaceEntry.Signature && entry.theorem) {
-            throw CoreKernelException("proof of '$target' requires local theorem '${entry.name}' before its use")
-        }
+        if (entry is CoreInterfaceEntry.Signature && entry.theorem) missing(entry.name)
     }
     return projection.entries
 }
 
 /** Only freshly checked terms and the pinned import scope contribute to this traversal. */
 internal fun LymEnvironment.evidenceReport(target: LName, supplied: Set<LName>): VerifiedTheoremEvidence {
-    val reached = hashSetOf<LName>()
+    val previous = hashMapOf<LName, LName>()
     val pending = ArrayDeque<LName>()
     val opaque = linkedSetOf<LName>()
     val definitions = linkedSetOf<LName>()
     val axioms = linkedSetOf<LName>()
     val reported = linkedMapOf<LName, Set<LName>>()
+    fun enqueue(parent: LName, dependencies: Set<LName>) {
+        for (name in dependencies.sorted()) {
+            if (name != target && previous.putIfAbsent(name, parent) == null) pending.add(name)
+        }
+    }
     pending.add(target)
     while (pending.isNotEmpty()) {
-        val name = pending.removeLast()
-        if (!reached.add(name)) continue
+        val name = pending.removeFirst()
         val declaration = checkNotNull(lookup(name))
         when (declaration.kind) {
             LDeclarationKind.CHECKED_THEOREM -> {
                 // checkTheorem collected references from both the proposition and the actual proof.
-                pending.addAll(declaration.proofDependencies)
+                enqueue(name, declaration.proofDependencies)
                 continue
             }
             LDeclarationKind.IMPORTED_THEOREM, LDeclarationKind.IMPORTED_DEFINITION -> {
@@ -108,11 +104,15 @@ internal fun LymEnvironment.evidenceReport(target: LName, supplied: Set<LName>):
             LDeclarationKind.TRUSTED_AXIOM -> axioms.add(name)
             LDeclarationKind.KERNEL_DECLARATION, LDeclarationKind.CHECKED_DEFINITION -> Unit
         }
-        pending.addAll(termDependencies(declaration.type, declaration.value))
+        enqueue(name, termDependencies(declaration.type, declaration.value))
     }
     for (name in supplied) {
-        if (name !in reached) throw CoreKernelException("unrelated theorem certificate '$name' for '$target'")
+        if (name != target && name !in previous) throw CoreKernelException("unrelated theorem certificate '$name' for '$target'")
+    }
+    // A reported axiom is an issuer's claim. Only checked references form edges in these paths.
+    val paths = (opaque + definitions + axioms).associateWith { endpoint ->
+        generateSequence(endpoint) { previous[it] }.toList().asReversed()
     }
     return VerifiedTheoremEvidence(java.util.Set.copyOf(supplied), java.util.Set.copyOf(opaque),
-        java.util.Set.copyOf(definitions), java.util.Set.copyOf(axioms), java.util.Map.copyOf(reported))
+        java.util.Set.copyOf(definitions), java.util.Set.copyOf(axioms), java.util.Map.copyOf(reported), paths)
 }

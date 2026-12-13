@@ -28,6 +28,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 两组补证后均通过 `--complete`。`customer.selectedFoldResults` 单独通过 `--complete`。五次复核的不透明定义、包公理、实际公理和签发方申报的公理清单均为空。
 
+### 多重集的商归约与公理依赖
+
+[多重集](../../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)的同一份发布包含 `cardOfList` 和 `swapAdjacent`。移走生成目录后，安装版单独复核 `cardOfList`，先检查 `sizeStable` 再恢复 `card` 方程。代表元上的基数等式通过 `refl` 和 `--complete` 检查。包公理列有 `lym.quotient.quotSound`，实际公理、申报公理和不透明前提均为空。
+
+只核验[客户](../../../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)的 `useSwap` 时，路径止于 `swapAdjacent`，`quotSound` 仅出现在签发方申报与包公理中。补入提供方的 `swapAdjacent` 附件后，同一客户证明通过 `--complete`，不透明前提和申报公理清空。实际公理只有 `lym.quotient.quotSound`，路径为 `fixture.quotient.client.useSwap -> fixture.quotient.swapAdjacent -> lym.quotient.quotSound`。这组对照覆盖相邻交换，完整的有限集合项目仍需单独验收。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

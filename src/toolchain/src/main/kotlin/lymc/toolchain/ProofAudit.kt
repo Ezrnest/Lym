@@ -11,6 +11,7 @@ internal data class ProofAuditReport(
     val issuerClaims: Map<LName, Set<LName>>,
     val packageAxioms: Set<LName>,
     val kernelRules: List<String>,
+    val dependencyPaths: Map<LName, List<LName>>,
 ) {
     val opaque: Set<LName> get() = pending.keys
     val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
@@ -44,6 +45,7 @@ internal fun verifyProof(
         val pending = linkedMapOf<LName, String>()
         val axioms = linkedSetOf<LName>()
         val reported = linkedMapOf<LName, Set<LName>>()
+        val paths = linkedMapOf<LName, List<LName>>()
         val required = linkedMapOf(root.target to selected.owner)
         val queue = ArrayDeque<LName>()
         queue.add(root.target)
@@ -69,6 +71,10 @@ internal fun verifyProof(
             definitions.addAll(result.opaqueDefinitions)
             axioms.addAll(result.axioms)
             reported.putAll(result.reportedAxioms)
+            val prefix = paths[name].orEmpty().dropLast(1)
+            for ((endpoint, path) in result.dependencyPaths) {
+                paths.getOrPut(endpoint) { prefix + path }
+            }
             for (dependency in result.opaque) {
                 if (dependency !in required) {
                     required[dependency] = checked.proofOwner(dependency)
@@ -88,6 +94,6 @@ internal fun verifyProof(
         if (complete && pending.isNotEmpty()) throw LogicInputError("unverified external theorems: ${pending.keys.sorted()}")
         if (complete && definitions.isNotEmpty()) throw LogicInputError("unverified opaque definitions: ${definitions.sorted()}")
         ProofAuditReport(root.publication.hex, publicProofs.keys, pending, definitions, axioms, reported,
-            selected.owner.trustedAxioms, root.rules)
+            selected.owner.trustedAxioms, root.rules, paths.filterKeys { it in pending || it in definitions || it in axioms })
     }
 }

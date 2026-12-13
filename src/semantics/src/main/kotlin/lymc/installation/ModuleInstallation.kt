@@ -2627,11 +2627,20 @@ class InstallationTransaction internal constructor(
     internal fun installTheoremEvidence(
         publication: LymKernel, target: LName, evidence: List<TheoremEvidence>,
     ): Unit = submit {
-        val support = publication.theoremSupport(priorEnvironment, target, evidence)
-        if (support.isNotEmpty()) localNames.addAll(kernel.installPinnedCoreInterface(support))
+        val supplied = publication.checkedEvidenceNames(priorEnvironment, target, evidence)
+        val remaining = publication.environment.allDeclarations().mapNotNullTo(hashSetOf()) { declaration ->
+            declaration.name.takeIf { priorEnvironment.lookup(it) == null }
+        }
         for (item in evidence) {
+            val support = publication.theoremSupport(item, kernel.environment, remaining, supplied)
+            if (support.isNotEmpty()) {
+                val installed = kernel.installPinnedCoreInterface(support)
+                localNames.addAll(installed)
+                remaining.removeAll(installed)
+            }
             val declaration = UncheckedDeclaration(item.name, item.proposition, item.proof, universeParameters = item.universes)
             installTheorem(declaration, exported = false)
+            remaining.remove(item.name)
         }
     }
 

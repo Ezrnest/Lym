@@ -13,7 +13,9 @@ from threading import Lock
 from check_installed_toolchain import maintenance_tool, receipt, run
 
 
-FIXTURES = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+TESTS = Path(__file__).resolve().parents[1] / "tests"
+FORMALIZATION = TESTS / "installed-toolchain/formalization"
+PACKAGES = TESTS / "fixtures/language/packages"
 
 
 def isolated_environment(directory):
@@ -23,7 +25,9 @@ def isolated_environment(directory):
     return {**os.environ, "JAVA_OPTS": f'{options} "-Duser.home={home}" "-Dlymc.home={directory / "installation"}"'}
 
 
-def check_case(checker, record, module, sources, client, theorem, target, control=None, check_mismatch=False):
+def check_case(checker, record, module, sources, client, theorem, target, *, control=None, check_mismatch=False,
+               provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
+               provider_control=None, theorem_axiom=""):
     maintenance = maintenance_tool(checker)
     elapsed = {}
     files = {}
@@ -34,10 +38,10 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
             issuer = Path(staging)
             environment = isolated_environment(issuer)
 
-            def copy(relative):
-                path = issuer / relative
+            def copy(root, side, relative):
+                path = issuer / side / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                return str(shutil.copy2(FIXTURES / relative, path))
+                return str(shutil.copy2(root / relative, path))
 
             def export(name, inputs, publication=None):
                 path = receiver / f"{name}.lymproof"
@@ -57,7 +61,7 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
 
             library = issuer / "published.lymlib"
             provider = ["--module", module, "--source-root", str(issuer / "provider"),
-                        *(copy(f"provider/{source}") for source in sources)]
+                        *(copy(provider_root, "provider", source) for source in sources)]
             published, elapsed["publish"] = run(checker, [
                 "publish", "--output", str(library), *provider,
             ], issuer, environment)
@@ -65,6 +69,8 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
             publication = receipt(published, "publication")
             record("publish", publication=publication, sha256=digest, seconds=elapsed.copy())
             supplement = export(theorem, provider, publication)
+            if provider_control:
+                provider_computation = export(provider_control, provider, publication)
             if check_mismatch:
                 wrong = ("1" if publication[0] == "0" else "0") + publication[1:]
                 _, elapsed["wrongPublication"] = run(maintenance, [
@@ -75,7 +81,7 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
                 record("wrongPublication", rejectedMismatchedPublication=True, seconds=elapsed.copy())
             shutil.rmtree(issuer / "provider")
             inputs = ["--source-root", str(issuer / "client"), "--library", str(library), digest,
-                      copy(f"client/customer/{client}")]
+                      copy(client_root, "client", client)]
             customer = export(target, inputs)
             if control:
                 computation = export(control, inputs)
@@ -84,7 +90,7 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
         environment = isolated_environment(receiver)
         rules = None
 
-        def verify(stage, name, arguments, dependencies, required):
+        def verify(stage, name, arguments, dependencies, required, *, actual="", reported=""):
             nonlocal rules
             lines, elapsed[stage] = run(maintenance, ["verify-proof", name, *arguments], receiver, environment)
             header = f"verified proof {name} publication={files[name]['publication']}"
@@ -93,16 +99,26 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
             if not current or current == "kernelRules=[]" or rules is not None and current != rules:
                 raise RuntimeError(f"inconsistent kernel rules for {name}")
             rules = current
+            claims = [f"issuer {dependencies} axioms=[{reported}]"] if reported else []
             if (header not in lines or verified not in lines or f"opaque=[{dependencies}]" not in lines
-                    or "opaqueDefinitions=[]" not in lines or "axioms=[]" not in lines
-                    or "reportedAxioms=[]" not in lines or "packageAxioms=[]" not in lines):
+                    or "opaqueDefinitions=[]" not in lines or f"axioms=[{actual}]" not in lines
+                    or f"reportedAxioms=[{reported}]" not in lines or f"packageAxioms=[{theorem_axiom}]" not in lines
+                    or [line for line in lines if line.startswith("issuer ")] != claims):
                 raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
+            if theorem_axiom:
+                path = [f"dependency {target} -> {theorem}"] if dependencies else (
+                    [f"dependency {target} -> {theorem} -> {actual}"] if actual else [])
+                if [line for line in lines if line.startswith("dependency ")] != path:
+                    raise RuntimeError(f"unexpected {stage} dependency path: {lines}")
             if dependencies and f"opaque {dependencies} publication={publication}" not in lines:
                 raise RuntimeError(f"unmatched imported publication for {dependencies}")
             record(stage, seconds=elapsed.copy(), **{stage: lines})
 
-        verify("clientOnly", target, customer, theorem, {target})
-        verify("withProvider", target, [*customer, "--with-proof", *supplement, "--complete"], "", {target, theorem})
+        if provider_control:
+            verify("computation", provider_control, [*provider_computation, "--complete"], "", {provider_control})
+        verify("clientOnly", target, customer, theorem, {target}, reported=theorem_axiom)
+        verify("withProvider", target, [*customer, "--with-proof", *supplement, "--complete"], "",
+               {target, theorem}, actual=theorem_axiom)
         if control:
             verify("computation", control, [*computation, "--complete"], "", {control})
 
@@ -111,7 +127,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checker", type=Path, help="installed lymc-checker/bin/lymc")
     parser.add_argument("report", type=Path, help="output JSON")
-    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="independent fixture processes to run at once")
+    parser.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1, help="independent fixture processes to run at once")
     args = parser.parse_args()
     checker = args.checker.resolve(strict=True)
     args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -136,10 +152,15 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         tasks = [
             pool.submit(check_case, checker, reporter("publishedFoldProof"), "formalization",
-                        ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "Fold.lymx", "algebra.monoidFoldAppend",
+                        ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
                         "customer.explicitUniverse", control="customer.selectedFoldResults"),
             pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
-                        "TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
+                        "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
+            pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
+                        ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
+                        "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",
+                        provider_root=PACKAGES, client_root=PACKAGES, provider_control="fixture.quotient.cardOfList",
+                        theorem_axiom="lym.quotient.quotSound"),
         ]
         for task in as_completed(tasks):
             task.result()

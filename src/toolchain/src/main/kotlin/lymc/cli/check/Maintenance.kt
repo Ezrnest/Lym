@@ -51,6 +51,7 @@ private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream
         out.println("axioms=${report.axioms.sorted()}")
         out.println("reportedAxioms=${report.reportedAxioms.sorted()}")
         for ((name, axioms) in report.issuerClaims.toSortedMap()) out.println("issuer $name axioms=${axioms.sorted()}")
+        for (path in report.dependencyPaths.toSortedMap().values) out.println("dependency ${path.joinToString(" -> ")}")
         out.println("kernelRules=${report.kernelRules}")
         0
     }
