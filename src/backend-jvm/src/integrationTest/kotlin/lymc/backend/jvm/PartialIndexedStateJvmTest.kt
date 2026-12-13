@@ -1,0 +1,74 @@
+package lymc.backend.jvm
+
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import lymc.erasure.lowerEffectToMir
+import lymc.mir.MirEffectBlock
+import lymc.mir.MirEffectEdge
+import lymc.mir.MirEffectTerminator
+import lymc.mir.MirFunction
+import lymc.mir.MirProgram
+import lymc.toolchain.CompilationSession
+import lymc.translation.validation.CheckedEffectMir
+import org.junit.jupiter.api.io.TempDir
+
+class PartialIndexedStateJvmTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun anOutlinedLoopKeepsDistinctIndicesWithTheSameErasedLayout() {
+        val source = root.resolve("indexed").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package indexed
+            import lym.core.*
+            private inductive class Box<k: Nat>(value: Nat): Type
+            public fun entry(k: Nat, other: Nat, enabled: Bool): Pair<Nat, Nat> #nothrow {
+                var active = enabled
+                var left = Box<k>(k)
+                var right = Box<other>(other)
+                while (active) {
+                    val prior = left.value
+                    left = Box<k>(right.value)
+                    right = Box<other>(Nat.Succ(prior))
+                    active = false
+                }
+                return (left.value, right.value)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("indexed.entry"))
+        val mir = lowerEffectToMir(entry)
+        val checked = CheckedEffectMir.verifyErasure(entry, mir)
+
+        val worker = mir.functions.first()
+        val loop = worker.blocks.map { it.terminator }.filterIsInstance<MirEffectTerminator.Loop>().single()
+        val header = worker.blocks.single { it.id == loop.enter.target }
+        assertEquals(3, header.parameters.size)
+        assertEquals(header.parameters[1].type, header.parameters[2].type)
+        val blocks = worker.blocks.map { block ->
+            val jump = block.terminator as? MirEffectTerminator.Jump
+            if (jump?.target != header.id) block else {
+                val (active, left, right) = jump.edge.arguments
+                MirEffectBlock(block.id, block.parameters, block.instructions,
+                    MirEffectTerminator.Jump(MirEffectEdge(header.id, listOf(active, right, left))))
+            }
+        }
+        val swapped = MirFunction(worker.name, worker.parameterTypes, worker.returnType, blocks,
+            worker.exceptionType, worker.convention, worker.mayEscape, worker.publicExceptionType)
+        val changed = MirProgram(listOf(swapped) + mir.functions.drop(1), mir.layouts)
+        val failure = assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(entry, changed) }
+        assertContains(failure.message.orEmpty(), "changed loop back edge operands")
+
+        val jar = root.resolve("indexed.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(9, 17)", runtime.display(9, 17, false))
+            assertEquals("(17, 10)", runtime.display(9, 17, true))
+        }
+    }
+}

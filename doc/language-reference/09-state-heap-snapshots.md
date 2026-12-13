@@ -48,7 +48,9 @@ public fun replace(first: Nat, second: Nat): Nat #nothrow {
 
 把赋值改成 `item = Box<second>(second)` 会被拒绝。`second` 和 `k` 都是 `Nat`，但这里无法证明两个索引相同。另一个可变局部变量的当前值不能直接充当固定索引。若索引也需要改变，可以让一条记录同时保存索引和依赖它的数据，每次用一条完整的新记录替换旧值。
 
-分支汇合和带 `#decreases` 的 `while` 可以传递这样的局部变量。循环入口、各条回边和退出边都使用同一个外部索引。例如 `RunningSum<map>` 每轮可以更换累计结果和证明，所有轮次都使用入口给定的 `map`。当前有状态函数中，交给无显式下降量的循环、异常处理或 `finally` 清理的局部状态仍要求闭合类型，即类型不引用外层局部值或参数。 [循环契约](10-contracts.md#105-循环) · [累计记录的定义](../../tests/fixtures/program-contracts/surface/SumMappedLaws.lym)
+分支汇合、循环、异常处理和 `finally` 都沿用声明时确定的索引。以 `item: Box<k>` 为例，若在 `try` 中给 `item` 赋值后抛出异常，处理器看到的是赋值后的 `Box<k>`。清理代码也可以更新它，离开清理块时必须交回同一类型的值。
+
+`while` 无论是否声明 `#decreases`，都在循环入口、各条回边和退出边使用同一个外部索引。例如 `RunningSum<map>` 每轮可以更换累计结果和证明，所有轮次都使用入口给定的 `map`。下降量用于证明终止，省略它不会放宽类型检查。 [循环契约](10-contracts.md#105-循环) · [累计记录的定义](../../tests/fixtures/program-contracts/surface/SumMappedLaws.lym)
 
 ## 对象字段与引用
 

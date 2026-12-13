@@ -366,26 +366,38 @@ class CheckedEffectExecutionEntry private constructor(
             val projection = projectionOf(site) ?: return null
             return checkNotNull(projection.receiverType.record).fields[projection.slot].type
         }
+        if (site is SirEffectTerminator.Cleanup) return site.next?.let { protectedResultTypeOf(site) }
         installed.values.openReplies[site]?.let { return runtimeOpenReply(site, it) }
         return replyTypes[site]?.let(::runtimeReply)
     }
 
     private fun runtimeOpenReply(site: SirEffectTerminator, occurrences: List<CheckedEffectValueType>): RuntimeValueType? {
         runtimeOpenReplies[site]?.let { return it }
+        val reply = openReplyLayout(occurrences) ?: return null
+        return runtimeOpenReplies.putIfAbsent(site, reply) ?: reply
+    }
+
+    private fun openReplyLayout(occurrences: List<CheckedEffectValueType>): RuntimeValueType? {
         val checker = implementation.copy()
         fun layout(occurrence: CheckedEffectValueType): RuntimeValueType? =
             runtimeTypes.nominalLayouts.resolveScoped(occurrence.context, occurrence.type, staticSlots)
                 ?: checker.runtimeTypeArgument(occurrence.context, occurrence.type, runtimeTypes, runtimeTypeSlots)
         val reply = layout(occurrences.first()) ?: return null
         if (occurrences.drop(1).any { layout(it) != reply }) return null
-        return runtimeOpenReplies.putIfAbsent(site, reply) ?: reply
+        return reply
     }
 
-    fun protectedResultTypeOf(site: SirEffectTerminator.Cleanup): RuntimeValueType? =
-        if (site in cleanupSites) site.protectedResult?.let(::runtimeReply) else null
+    fun protectedResultTypeOf(site: SirEffectTerminator.Cleanup): RuntimeValueType? {
+        if (site !in cleanupSites) return null
+        installed.values.openReplies[site]?.let { return runtimeOpenReply(site, it) }
+        return site.protectedResult?.let(::runtimeReply)
+    }
 
-    fun cleanupReplyTypeOf(site: SirEffectTerminator.Cleanup): RuntimeValueType? =
-        if (site in cleanupSites) site.cleanupResult?.let(::runtimeReply) else null
+    fun cleanupReplyTypeOf(site: SirEffectTerminator.Cleanup): RuntimeValueType? {
+        if (site !in cleanupSites) return null
+        installed.values.openFinalizerReplies[site]?.let { return openReplyLayout(it) }
+        return site.cleanupResult?.let(::runtimeReply)
+    }
 
     private fun runtimeReply(type: LymTerm): RuntimeValueType? {
         runtimeReplies[type]?.let { return it }
@@ -806,7 +818,6 @@ class CheckedEffectExecutionEntry private constructor(
                     is SirEffectTerminator.Conditional -> put(site, site.joinedType)
                     is SirEffectTerminator.Match -> site.join?.let { put(site, it.joinedType) }
                     is SirEffectTerminator.Handle -> put(site, site.joinedType)
-                    is SirEffectTerminator.Cleanup -> if (site.next != null) put(site, checkNotNull(site.protectedResult))
                     is SirEffectTerminator.Evaluate -> if (site !in program.values.erasedObservations && site.value !is SirValue.Call) {
                         put(site, site.result)
                     }

@@ -29,7 +29,9 @@ core term；更新 `current` 不会把关于旧值的证书改写成关于新值
 
 有下降量的循环在构造不变式时，同时收集命题和局部类型所依赖的固定值，以及确定这些固定值的类型所需的更早绑定。即使不变式没有直接提到 `map`，只要循环携带 `RunningSum<map>`，就要保留这个索引。`EffectLoopArguments` 用依赖对 `Sigma` 表达固定输入与后续槽位的依赖。代入本次循环的固定输入后，各可变槽位之间独立，仍使用普通积传递状态。
 
-独立核验在实际的 Core 作用域中重建各槽位的类型，核对循环初值、回边和出口，以及对应的投影与证明。运行时布局也按核验时的作用域解析。同一控制点若有多次出现，各次的布局必须一致。异常恢复、清理以及单独提取的无度量循环仍要求携带闭合类型。 [固定索引与重放测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/StableMutableStateTest.kt)
+独立核验在实际的 Core 作用域中重建各槽位的类型，核对循环初值、回边和出口，以及对应的投影与证明。运行时布局也按核验时的作用域解析。同一控制点若有多次出现，各次的布局必须一致。单独提取无度量循环的工作体时，先把槽位类型移到只包含固定捕获的作用域中。重放时从工作体重建这些类型，拒绝依赖前序可变槽的形参，再代入实际捕获，与调用处声明逐槽核对。 [固定索引与重放测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/StableMutableStateTest.kt)
+
+异常恢复和清理在建立转移目标时保留各槽位的类型和词法深度。在实际抛出、返回或穿越清理块时，按该处的作用域调整类型，核对传出的值和接收端的投影。即使两个索引对应同一运行时布局，也不能互换它们的值。 [无度量循环](../../src/toolchain/src/test/kotlin/lymc/toolchain/PartialIndexedStateTest.kt) · [异常状态](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedExceptionStateTest.kt)
 
 ## 控制流与词法作用域
 

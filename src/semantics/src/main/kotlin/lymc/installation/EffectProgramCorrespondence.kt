@@ -139,7 +139,7 @@ internal class CheckedEffectBody(
 
 internal class CheckedPartialLoopWorker(
     val ordinal: Int, val name: LName, val prefix: CoreContext,
-    val signature: SirPartialLoopSignature, val carriedTypes: List<LymTerm>,
+    val signature: SirPartialLoopSignature, private val carriedTypes: List<LymTerm>,
     private val specification: SirLoopRefinement?, private val accessor: (LName) -> LName,
     val universe: CoreLevel, val universeParameters: List<Int>,
     private val errorCarrier: LymTerm?,
@@ -151,7 +151,7 @@ internal class CheckedPartialLoopWorker(
     fun unpackState(captures: List<LymTerm>, packet: LymTerm, operands: EffectPartialLoopOperands): List<LymTerm> {
         val refinement = operands.stateRefinement(captures)
         val raw = refinement?.value(packet, accessor) ?: packet
-        val values = EffectCallOperands.unpack(carriedTypes, raw, accessor)
+        val values = EffectCallOperands.unpack(operands.carriedAt(captures), raw, accessor)
         return if (refinement == null) values else values + refinement.property(packet, accessor)
     }
 
@@ -412,14 +412,23 @@ private data class ScopedLoopExit(val refinement: EffectValueRefinement, val dep
     fun at(scopeSize: Int): EffectValueRefinement = refinement.weaken(scopeSize - depth)
 }
 
+/** Slots of a nonlocal destination, in the Core scope where the destination was checked. */
+private class TransferState(private val types: List<LymTerm>, private val depth: Int) {
+    val size = types.size
+    private val open = types.any { it.maxLooseBVarIndex >= 0 }
+
+    fun at(scopeSize: Int): List<LymTerm> =
+        if (scopeSize == depth || !open) types else types.map { it.weaken(scopeSize - depth) }
+}
+
 /** Nonlocal targets inherited by a branch, independently of its normal completion. */
 private data class RegionTransfers(
-    val returnedState: List<LymTerm> = emptyList(),
-    val failedState: List<LymTerm> = emptyList(),
+    val returnedState: TransferState? = null,
+    val failedState: TransferState? = null,
     val lexicalFailure: LymTerm? = null,
     val iteration: LoopIteration? = null,
-    val leavingState: List<LymTerm>? = null,
-    val pendingBackState: List<LymTerm>? = null,
+    val leavingState: TransferState? = null,
+    val pendingBackState: TransferState? = null,
     val exitRefinement: ScopedLoopExit? = null,
     val preservedBack: Map<Int, Int> = emptyMap(),
     val cleanupCapture: CheckedCleanupTarget? = null,
@@ -427,7 +436,7 @@ private data class RegionTransfers(
     val failureOrigins: ReachedExceptionOrigins? = null,
 ) {
     fun enterLoop(loop: LoopIteration, conclusion: ScopedLoopExit?): RegionTransfers =
-        copy(iteration = loop, leavingState = loop.carried, pendingBackState = null, exitRefinement = conclusion, preservedBack = emptyMap())
+        copy(iteration = loop, leavingState = null, pendingBackState = null, exitRefinement = conclusion, preservedBack = emptyMap())
 }
 
 private sealed interface CleanupCompletionProof {
@@ -817,8 +826,23 @@ internal fun checkEffectProgramCorrespondence(
         if (captures != captures.distinct().sorted() || frozenSlots != frozenSlots.distinct().sorted() ||
             frozenSlots.any { it !in captures }) reject("partial loop changes its fixed capture order")
         checkCaptures(frozen.map { it.type })
-        loop.carriedTypes.forEach { requireClosedDataType(it, level(0)) }
-        val worker = CheckedPartialLoopWorker(control.ordinal, name, prefix, loopSignature, loop.carriedTypes,
+        // The worker is registered before we visit the lexical loop site. Recover the
+        // state templates here, then check their specialization against SIR at that site.
+        var iteration = candidate.iteration
+        fun nextDomain(): LymTerm {
+            val binder = iteration as? LymTerm.Lam ?: reject("partial loop worker needs its complete parameter bindings")
+            iteration = binder.body
+            return binder.domain
+        }
+        repeat(captureScope.size) { nextDomain() }
+        val carried = loop.carriedTypes.indices.map { slot ->
+            val type = nextDomain().withoutInnerBinders(slot)
+                ?: reject("partial loop state cannot depend on a preceding carried value")
+            if (type.maxLooseBVarIndex >= captures.size || type.maxUniverseParameterId >= 0 ||
+                !isDataType(captureScope, type, level(0))) reject("partial loop state needs a data type on its fixed captures")
+            type
+        }
+        val worker = CheckedPartialLoopWorker(control.ordinal, name, prefix, loopSignature, carried,
             control.refinement, argumentAccessor, workUniverse, sir.universeParameters, coreCarrier)
         val operands = worker.operands(ambient[0], ambient[1])
         val captureValues = captures.indices.reversed().map(::bound)
@@ -834,11 +858,12 @@ internal fun checkEffectProgramCorrespondence(
         val exitTemplate = loopSignature.actionType
         if (exitTemplate.maxLooseBVarIndex >= captures.size ||
             !isPayloadType(captureScope, exitTemplate)) reject("partial loop result does not fit the computation universe")
-        val carried = loop.carriedTypes
-        val dataScope = carried.fold(captureScope) { scope, type -> scope.extend(null, type) }
-        val refinement = operands.stateRefinement(captureValues.map { it.weaken(carried.size) })
+        val dataScope = operands.stateDomains.fold(captureScope) { scope, type -> scope.extend(null, type) }
+        val fixed = captureValues.map { it.weaken(carried.size) }
+        val refinement = operands.stateRefinement(fixed)
         val iterationScope = if (refinement == null) dataScope else {
-            val dataPacket = EffectCallOperands.pack(carried, carried.indices.reversed().map(::bound))
+            nextDomain()
+            val dataPacket = EffectCallOperands.pack(operands.carriedAt(fixed), carried.indices.reversed().map(::bound))
             dataScope.extend(null, refinement.goal(dataPacket))
         }
         val localDepth = iterationScope.size - captureScope.size
@@ -851,10 +876,6 @@ internal fun checkEffectProgramCorrespondence(
             type = LymTerm.Pi(binder.nameHint, binder.type, type)
         }
         kernel.checkTerm(closed, candidate.iteration, type)
-        var iteration = candidate.iteration
-        repeat(iterationScope.size) {
-            iteration = (iteration as? LymTerm.Lam)?.body ?: reject("partial loop worker needs its complete parameter bindings")
-        }
         bindParameter(EffectCore.functionHandle(system(worker.slot), operands.resultFamily, workUniverse))
         PartialLoopBody(iteration, worker, UncheckedDeclaration(name, type, candidate.iteration,
             universeParameters = sir.universeParameters))
@@ -930,6 +951,7 @@ internal fun checkEffectProgramCorrespondence(
     val applications = mutableMapOf<SirEffectTerminator.Evaluate, MutableList<CheckedEffectApplication>>()
     val decisions = linkedMapOf<SirEffectTerminator.Selection, CheckedEffectDecision>()
     val openReplies = IdentityHashMap<SirEffectTerminator, MutableList<CheckedEffectValueType>>()
+    val openFinalizerReplies = IdentityHashMap<SirEffectTerminator.Cleanup, MutableList<CheckedEffectValueType>>()
     val openStates = IdentityHashMap<SirEffectTerminator, MutableList<List<CheckedEffectValueType>>>()
     val matches = IdentityHashMap<SirEffectTerminator.Match, MutableList<CheckedEffectValueType>>()
     val runtimeGuardEliminations = IdentityHashMap<LymTerm, CheckedRuntimeGuardReferences>()
@@ -997,10 +1019,12 @@ internal fun checkEffectProgramCorrespondence(
         val coreOnlySlots = bindings.coreOnly.toMutableList()
         val functionResult = if (workerResult.maxLooseBVarIndex < 0) workerResult else
             workerResult.weaken(incomingScope.size - context.size)
-        val returnState = EffectValuePacket(returnedState)
-        val returnPacket = returnState.prepend(functionResult, functionResultSort).type
+        fun returnedStateAt(depth: Int) = returnedState?.at(depth).orEmpty()
+        fun failedStateAt(depth: Int) = failedState?.at(depth).orEmpty()
+        val returnPacket = EffectValuePacket(returnedStateAt(incomingScope.size)).prepend(functionResult, functionResultSort).type
         fun conclusionAt(depth: Int): EffectValueRefinement? = transfers.exitRefinement?.at(depth)
-        fun leavingStateAt(depth: Int): List<LymTerm>? = resumingIteration?.carriedAt(depth) ?: leavingState
+        fun leavingStateAt(depth: Int): List<LymTerm>? = resumingIteration?.carriedAt(depth) ?: leavingState?.at(depth)
+        fun backStateAt(depth: Int): List<LymTerm>? = resumingIteration?.carriedAt(depth) ?: pendingBackState?.at(depth)
         fun leavingPacketAt(depth: Int): LymTerm? = conclusionAt(depth)?.type ?: leavingStateAt(depth)?.let(EffectCallOperands::argumentType)
         fun cleanupCapture(route: CleanupRoute): CheckedCleanupTarget? = when (route) {
             CleanupRoute.NORMAL -> null
@@ -1454,16 +1478,16 @@ internal fun checkEffectProgramCorrespondence(
                 }
             }
             fun failureCarrier(depth: Int): LymTerm = lexicalFailure ?: error(depth)
-            fun failureType(depth: Int, state: List<LymTerm>): LymTerm? =
-                if (lexicalFailure != null || state.isNotEmpty()) EffectCallOperands.argumentType(listOf(failureCarrier(depth)) + state)
-                else null
+            val packetsFailure = lexicalFailure != null || failedState != null
+            fun failurePacket(depth: Int): EffectValuePacket =
+                EffectValuePacket(listOf(failureCarrier(depth)) + failedStateAt(depth))
             fun carriedFailureType(mayFail: Boolean): LymTerm? =
-                failureType(scopeSize, failedState).takeIf { mayFail }
+                if (mayFail && packetsFailure) failurePacket(scopeSize).type else null
             fun checkFailure(
                 term: LymTerm, target: EffectRegionOutput, depth: Int, payload: LymTerm, payloadType: LymTerm,
                 locals: List<LymTerm>, signedOwner: LName? = null,
             ): EffectProofStep.Exit {
-                if (locals.size != failedState.size) reject("failure changes the number of carried local slots")
+                if (locals.size != (failedState?.size ?: 0)) reject("failure changes the number of carried local slots")
                 val types = staticTypes(depth) + target.type
                 val destination = failureCarrier(depth)
                 val view = if (payloadType == destination) null else {
@@ -1471,7 +1495,7 @@ internal fun checkEffectProgramCorrespondence(
                         ?: reject("failure needs its checked exception carrier")
                 }
                 val converted = view?.apply(payload) ?: payload
-                if (lexicalFailure == null && failedState.isEmpty()) {
+                if (!packetsFailure) {
                     if (operands(term, coreHead(EffectCore.raise), 4) != types + converted) reject("failure changes the actual exception")
                     if (view != null) failureViewReferences.addAll(view.references)
                     return EffectProofStep.Exit(converted, raised = true,
@@ -1481,8 +1505,9 @@ internal fun checkEffectProgramCorrespondence(
                     is EffectRegionResult -> target.exceptional
                     is EffectIterationResult -> target.exit.exceptional
                 }
-                if (exceptional != failureType(depth, failedState)) reject("failure changes its actual exception packet type")
-                val packet = EffectCallOperands.pack(listOf(destination) + failedState, listOf(converted) + locals)
+                val layout = failurePacket(depth)
+                if (exceptional != layout.type) reject("failure changes its actual exception packet type")
+                val packet = layout.pack(listOf(converted) + locals)
                 val done = operands(term, coreHead(EffectCore.done), 4)
                 if (done != types + target.failure(packet)) {
                     reject("failure changes the actual exception or carried local state")
@@ -1492,7 +1517,7 @@ internal fun checkEffectProgramCorrespondence(
                     cleanupTransfer = savedCleanup(CleanupRoute.FAILURE, locals, converted))
             }
             fun backType(depth: Int): LymTerm {
-                pendingBackState?.let { return EffectCallOperands.argumentType(it) }
+                pendingBackState?.let { return EffectCallOperands.argumentType(it.at(depth)) }
                 val loop = resumingIteration ?: reject("loop back edge has no checked lexical destination")
                 return loop.backAt(depth).type
             }
@@ -1528,7 +1553,7 @@ internal fun checkEffectProgramCorrespondence(
                 type: LymTerm, state: List<LymTerm>?, end: SirEffectTerminator,
             ): RegionCompletion.Ordinary {
                 val sort = payloadSort(scope, type) ?: reject("branch join needs a checked result in the payload universe")
-                val carried = state?.let { listOf(type) + checkedState(end, it) }
+                val carried = state?.let { listOf(type) + it }
                 val sorts = state?.let { listOf(sort) + List(it.size) { level(1) } }
                 val packet = if (carried == null) type else EffectCallOperands.argumentType(carried, checkNotNull(sorts))
                 val flow = resultFor(packet, end)
@@ -1766,11 +1791,11 @@ internal fun checkEffectProgramCorrespondence(
                         null -> encoded
                     }
                     val actualState = ordinary?.state ?: (end as SirEffectTerminator.FunctionReturn).state
-                    val layout = if (transferred && returnedState.isNotEmpty()) listOf(functionResult.weaken(added)) + returnedState else
+                    val layout = if (transferred && returnedState != null) listOf(functionResult.weaken(added)) + returnedState.at(scopeSize) else
                         carriedResult.takeUnless { transferred }.orEmpty()
                     val fields = if (layout.isNotEmpty()) {
                         if (actualState.size != layout.size - 1) reject("region exit changes the number of carried local slots")
-                        val sorts = if (transferred) listOf(functionResultSort) + List(returnedState.size) { level(1) }
+                        val sorts = if (transferred) listOf(functionResultSort) + List(layout.size - 1) { level(1) }
                             else completionAtBlock.carriedSorts ?: List(layout.size) { level(1) }
                         val payload = packets.packetValues(value, layout, sorts = sorts)
                         if (!transferred) checkPreserved(payload.drop(1), completionAtBlock.preserved)
@@ -1873,6 +1898,7 @@ internal fun checkEffectProgramCorrespondence(
                             }
                             if (actual != expected) reject("partial loop changes a fixed captured argument")
                         }
+                        if (format.carriedAt(captures) != types) reject("partial loop changes its captured state types")
                         if (!kernel.isTypeDefEq(scope, format.resultAt(packed), loopExit.type)) {
                             reject("partial loop changes the actual exit packet")
                         }
@@ -1889,9 +1915,9 @@ internal fun checkEffectProgramCorrespondence(
                         end.initial.zip(data).forEach { (source, actual) ->
                             checkReturnValue(source, actual, "partial loop changes a carried argument")
                         }
-                        val rawScope = types.fold(scope) { inner, type -> inner.extend(null, type) }
+                        val rawScope = types.foldIndexed(scope) { slot, inner, type -> inner.extend(null, type.weaken(slot)) }
                         val iterationScope = if (refinement == null) rawScope else {
-                            val rawState = EffectCallOperands.pack(types, types.indices.reversed().map(::bound))
+                            val rawState = EffectCallOperands.pack(types.map { it.weaken(types.size) }, types.indices.reversed().map(::bound))
                             rawScope.extend(null, refinement.weaken(types.size).goal(rawState))
                         }
                         val added = iterationScope.size - scope.size
@@ -1923,8 +1949,8 @@ internal fun checkEffectProgramCorrespondence(
                         runtimeGuardOrigins = if (runtimeGuardTargets.isEmpty()) emptyMap()
                             else specializedOrigins(auxiliary.iteration, iteration)
                         try {
-                            val loop = LoopIteration(iterationScope.size, types,
-                                EffectLoopBack(state, invariant = refinement?.predicate?.weaken(added)), progress?.back)
+                            val loop = LoopIteration(iterationScope.size, types.map { it.weaken(added) },
+                                EffectLoopBack(state.weaken(added), invariant = refinement?.predicate?.weaken(added)), progress?.back)
                             val capturedDefinitions = captureSlots.mapNotNull { slot ->
                                 val index = coreSlot(slot)
                                 evaluatedLocals[index]?.let { index to it }
@@ -2127,7 +2153,7 @@ internal fun checkEffectProgramCorrespondence(
                 }
                 is SirEffectTerminator.PendingLoopBack -> {
                     if (index != blocks.lastIndex) reject("pending loop transfer in block $index leaves unreachable blocks")
-                    val state = pendingBackState ?: reject("pending continue requires its enclosing cleanup capture")
+                    val state = pendingBackState?.at(scopeSize) ?: reject("pending continue requires its enclosing cleanup capture")
                     if (end.values.size != state.size) reject("pending continue changes the carried arity")
                     val locals = end.values.map { value ->
                         (value as? SirValue.Local)?.let(::localOperand) ?: reject("pending continue needs its actual local state")
@@ -2140,7 +2166,9 @@ internal fun checkEffectProgramCorrespondence(
                 is SirEffectTerminator.Selection -> {
                     val joined = end as? SirEffectTerminator.Conditional
                     val joinedType = joined?.joinedType?.let { specializeReply(it, scopeSize) }
-                    val joinedCompletion = joinedType?.let { selectionCompletion(it, joined.state?.types, end) }
+                    val joinedCompletion = joinedType?.let { type ->
+                        selectionCompletion(type, joined.state?.let { checkedState(end, it.types) }, end)
+                    }
                     val armCompletion = joinedCompletion ?: completionAtBlock
                     val armResult = armCompletion.output
                     val bind = if (joined != null) {
@@ -2326,7 +2354,9 @@ internal fun checkEffectProgramCorrespondence(
                 is SirEffectTerminator.Match -> {
                     val joined = end.join
                     val joinedType = joined?.joinedType?.let { specializeReply(it, scopeSize) }
-                    val joinedCompletion = joinedType?.let { selectionCompletion(it, joined.state?.types, end) }
+                    val joinedCompletion = joinedType?.let { type ->
+                        selectionCompletion(type, joined.state?.let { checkedState(end, it.types) }, end)
+                    }
                     val armCompletion = joinedCompletion ?: completionAtBlock
                     val armResult = armCompletion.output
                     val bind = if (joined != null) {
@@ -2504,7 +2534,7 @@ internal fun checkEffectProgramCorrespondence(
                     val declaredReply = virtual?.returnType ?: peer?.returnType ?: checkNotNull(callee).returnType
                     val mayFail = mayRaise(peer, callee)
                     if (mayFail) transfers.failureOrigins?.include(null)
-                    val capturesFailure = mayFail && (failedState.isNotEmpty() || lexicalFailure != null)
+                    val capturesFailure = mayFail && packetsFailure
                     if (end.capturesFailure != capturesFailure) reject("call changes whether it captures the actual exception")
                     val candidate = operands(body, coreHead(EffectCore.bind), 6)
                     val boundMethod = boundCapture?.takeIf { virtual == null }?.let { boundSignatures.getValue(it.origin.target) }
@@ -3129,8 +3159,7 @@ internal fun checkEffectProgramCorrespondence(
                     val handlerCarrier = caught ?: carrier ?: reject("try needs a concrete exception carrier")
                     if (caught == null && handlerCarrier != error(scopeSize)) reject("handler changes the ambient exception carrier")
                     recordExceptionBinder(end, scopeSize, handlerCarrier)
-                    val state = end.state?.types.orEmpty()
-                    state.forEach { requireClosedDataType(it, level(0)) }
+                    val state = checkedState(end, end.state?.types.orEmpty())
                     val joined = end as? SirEffectTerminator.Handle
                     val joinedType = joined?.let { specializeReply(it.joinedType, scopeSize) }
                     val joinedCompletion = joinedType?.let { selectionCompletion(it, state.takeIf { it.isNotEmpty() }, end) }
@@ -3156,7 +3185,7 @@ internal fun checkEffectProgramCorrespondence(
                         if (nominalTypeHead(binding.type)?.name != owner) reject("handler changes its signed exception carrier")
                         return bindings.exceptionOrigins + HandlerExceptionOrigin(binding, owner)
                     }
-                    val recovered = transfers.copy(failedState = failedState.takeIf { protectedExits.mayEscape }.orEmpty(),
+                    val recovered = transfers.copy(failedState = failedState.takeIf { protectedExits.mayEscape },
                         failureOrigins = transfers.failureOrigins.takeIf { protectedExits.mayEscape })
                     val checkedHandle = if (state.isEmpty() && caught == null) {
                         val handle = operands(computation, coreHead(EffectCore.handle), 5)
@@ -3165,12 +3194,12 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         val handler = handle[4] as? LymTerm.Lam ?: reject("try has no checked exception binder")
                         if (handler.domain != handlerCarrier) reject("handler changes the checked exception binder type")
-                        checkRegion(end.protected.blocks, handle[3], bindingsAt(scope, evaluated = emptyMap()), armCompletion,
-                            transfers.copy(failedState = emptyList(), lexicalFailure = null, cleanupFailure = null,
+                        checkRegion(end.protected.blocks, handle[3], bindingsAt(scope), armCompletion,
+                            transfers.copy(failedState = null, lexicalFailure = null, cleanupFailure = null,
                                 failureOrigins = protectedOrigins))
                         val entered = scope.extend(handler.nameHint, handler.domain)
                         checkRegion(end.handler.blocks, handler.body,
-                            bindingsAt(entered, evaluated = emptyMap(), exceptionOrigins = handlerOrigins(entered, 0)),
+                            bindingsAt(entered, exceptionOrigins = handlerOrigins(entered, 0)),
                             armCompletion.weaken(1), recovered)
                         EffectProofStep.Handle(handle[3], handler)
                     } else {
@@ -3226,7 +3255,7 @@ internal fun checkEffectProgramCorrespondence(
                                 lexicalRecursor to operands(success.body, lexicalRecursor, 6), bound(0),
                                 mapOf(normalCase to EffectProofArm.Core(normal, 1), transferCase to EffectProofArm.Core(transfer, 1)))
                         }
-                        val entered = packets.unpackLambda(dispatchScope, recovery, failureTypes, packet)
+                        val entered = packets.unpackLambda(dispatchScope, recovery, failureTypes.map { it.weaken(depth) }, packet.weaken(depth))
                         proofPoints[dispatch] = EffectProofStep.Selection(
                             lexicalRecursor to operands(dispatch, lexicalRecursor, 6), bound(0),
                             mapOf(normalCase to EffectProofArm.Core(success, 1), transferCase to EffectProofArm.Core(recovery, 1)),
@@ -3235,12 +3264,15 @@ internal fun checkEffectProgramCorrespondence(
                             is RegionCompletion.Ordinary -> armCompletion.copy(output = protected)
                             is RegionCompletion.Cleanup -> armCompletion.copy(output = protected)
                         }
-                        checkRegion(end.protected.blocks, captured[4], bindingsAt(scope, evaluated = emptyMap()), protectedCompletion,
-                            transfers.copy(failedState = state, lexicalFailure = caught, cleanupFailure = null,
+                        // Outer value slots still dominate both arms. Recovered mutable versions
+                        // are new binders and cannot use an initializer from an earlier slot.
+                        checkRegion(end.protected.blocks, captured[4], bindingsAt(scope), protectedCompletion,
+                            transfers.copy(failedState = state.takeIf { it.isNotEmpty() }?.let { TransferState(it, scopeSize) },
+                                lexicalFailure = caught, cleanupFailure = null,
                                 failureOrigins = protectedOrigins))
                         checkRegion(end.handler.blocks, entered.body,
                             bindingsAt(entered.context, coreOnly = coreOnlySlots + (scopeSize until dispatchScope.size),
-                                evaluated = emptyMap(), exceptionOrigins = handlerOrigins(entered.context, failureTypes.lastIndex)),
+                                exceptionOrigins = handlerOrigins(entered.context, failureTypes.lastIndex)),
                             armCompletion.weaken(depth + failureTypes.size), recovered)
                         EffectProofStep.Bind(protected.type, captured[4], next, replyFlow = protected,
                             unreachableHandler = end.takeUnless { protectedExits.mayEscape })
@@ -3268,8 +3300,15 @@ internal fun checkEffectProgramCorrespondence(
                         ?: reject("protected result does not fit the computation universe") }
                     val cleanupSort = cleanupResult?.let { payloadSort(scope, it)
                         ?: reject("cleanup result does not fit the computation universe") }
-                    val state = end.state?.types.orEmpty()
-                    state.forEach { requireClosedDataType(it, level(0)) }
+                    // The pending value and the finalizer's own result have independent types.
+                    // Both are needed even when the finalizer supersedes the pending exit.
+                    if (protectedResult != null && protectedResult.maxLooseBVarIndex >= 0) {
+                        openReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, protectedResult))
+                    }
+                    if (cleanupResult != null && cleanupResult.maxLooseBVarIndex >= 0) {
+                        openFinalizerReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, cleanupResult))
+                    }
+                    val state = checkedState(end, end.state?.types.orEmpty())
                     val statePacket = EffectValuePacket(state)
                     val captures = end.transfers
                     val preserved = linkedMapOf<Int, Int>()
@@ -3296,17 +3335,17 @@ internal fun checkEffectProgramCorrespondence(
                         reject("cleanup changes whether it captures reached locals on an exceptional edge")
                     }
                     val failureSlots = capturesFailure?.outerState.orEmpty()
-                    checkProjection(failureSlots, failedState.takeIf { restores && protectedExits.mayEscape }, "exception")
+                    checkProjection(failureSlots, failedStateAt(scopeSize).takeIf { restores && protectedExits.mayEscape }, "exception")
                     val restoreSlots = captures.outerReturn
-                    checkProjection(restoreSlots, returnedState.takeIf { restores && protectedExits.returns }, "return")
+                    checkProjection(restoreSlots, returnedStateAt(scopeSize).takeIf { restores && protectedExits.returns }, "return")
                     val capturedLoop = captures.loopExit
-                    if ((capturedLoop != null) != protectedExits.breaks || (protectedExits.breaks && leavingState == null)) {
+                    if ((capturedLoop != null) != protectedExits.breaks || (protectedExits.breaks && leavingStateAt(scopeSize) == null)) {
                         reject("cleanup changes its lexical loop exit capture")
                     }
                     val loopSlots = capturedLoop?.outerState.orEmpty()
-                    checkProjection(loopSlots, leavingState.takeIf { restores && protectedExits.breaks }, "loop exit")
+                    checkProjection(loopSlots, leavingStateAt(scopeSize).takeIf { restores && protectedExits.breaks }, "loop exit")
                     val capturedBack = captures.loopBack
-                    val backState = pendingBackState ?: resumingIteration?.carried
+                    val backState = backStateAt(scopeSize)
                     if ((capturedBack != null) != protectedExits.continues || (protectedExits.continues && backState == null)) {
                         reject("cleanup changes its lexical loop back capture")
                     }
@@ -3334,7 +3373,7 @@ internal fun checkEffectProgramCorrespondence(
                         if (!back.requiresProof) null else {
                             val fixed = if (restoredProgress == null) emptyMap() else
                                 preserved.mapValues { (_, slot) -> bound(scopeSize - 1 - slot) }
-                            EffectCleanupBack(cleanupResult, state, loop.carried, backSlots, back, preserved = fixed)
+                            EffectCleanupBack(cleanupResult, state, loop.carriedAt(scopeSize), backSlots, back, preserved = fixed)
                         }
                     } else null
                     val conclusion = conclusionAt(scopeSize)
@@ -3456,7 +3495,7 @@ internal fun checkEffectProgramCorrespondence(
                         }
                     }
                     fun restoredFailure(value: LymTerm): EffectProofStep.Exit = EffectProofStep.Exit(value, raised = true,
-                        cleanupTransfer = if (lexicalFailure == null && failedState.isEmpty())
+                        cleanupTransfer = if (!packetsFailure)
                             savedCleanup(CleanupRoute.RAISE, emptyList(), value) else null,
                         cleanupRestoration = CheckedCleanupRestoration(cleanupTarget, CleanupRoute.RAISE, emptyMap(), null))
                     fun restoredRoute(
@@ -3495,7 +3534,7 @@ internal fun checkEffectProgramCorrespondence(
                                 val locals = if (transferred) slots.map(updates::get) else updates
                                 val fields = listOf(value) + locals
                                 val packet = when {
-                                    transferred -> returnState.prepend(returnValueType, functionResultSort)
+                                    transferred -> EffectValuePacket(returnedStateAt(scopeSize)).prepend(returnValueType, functionResultSort)
                                         .pack(fields, depth)
                                     protectedResult != null -> ordinary.pack(fields, depth)
                                     else -> value
@@ -3507,7 +3546,7 @@ internal fun checkEffectProgramCorrespondence(
                                     cleanupRestoration = restoration(locals, slots, value))
                             }
                             CleanupRoute.CONTINUE -> {
-                                val types = backState ?: reject("cleanup restores an unchecked loop back edge")
+                                val types = backStateAt(scopeSize + depth) ?: reject("cleanup restores an unchecked loop back edge")
                                 val packet = restoredBack?.resume(innerCompletion(), argumentAccessor, workUniverse) ?: run {
                                     val slots = backSlots.map(updatedLocals()::get)
                                     checkPreserved(slots, transfers.preservedBack, scopeSize + depth)
@@ -3531,7 +3570,7 @@ internal fun checkEffectProgramCorrespondence(
                                     cleanupTransfer = savedCleanup(route, locals), cleanupRestoration = restoration(locals, backSlots))
                             }
                             CleanupRoute.BREAK -> {
-                                val types = leavingState ?: reject("cleanup restores a loop exit outside its loop")
+                                val types = leavingStateAt(scopeSize + depth) ?: reject("cleanup restores a loop exit outside its loop")
                                 val packet = if (indexed == null) EffectCallOperands.pack(types, loopSlots.map(updatedLocals()::get))
                                 else indexed.resumeBreak(checkNotNull(guard), cleaned, argumentAccessor)
                                 val value = loopExitValue(term, target, scopeSize + depth, packet)
@@ -3702,20 +3741,23 @@ internal fun checkEffectProgramCorrespondence(
                     // This body captures non-local transfers. Its normal exit does not complete the finalizer.
                     val protectedOrigins = transfers.failureOrigins?.takeIf { restores && protectedExits.mayEscape }
                         ?.let { ReachedExceptionOrigins() }
+                    val destination = TransferState(state, scopeSize)
+                    val locals = destination.takeIf { state.isNotEmpty() }
                     val capturedTransfers = RegionTransfers(
-                        returnedState = state, failedState = state.takeIf { capturesFailure != null }.orEmpty(),
+                        returnedState = locals, failedState = locals.takeIf { capturesFailure != null },
                         lexicalFailure = lexicalFailure.takeIf { capturesFailure != null },
-                        leavingState = state.takeIf { capturedLoop != null }, pendingBackState = state.takeIf { capturedBack != null },
+                        leavingState = destination.takeIf { capturedLoop != null }, pendingBackState = destination.takeIf { capturedBack != null },
                         preservedBack = preserved.takeIf { capturedBack != null }.orEmpty(),
                         cleanupCapture = cleanupTarget, cleanupFailure = cleanupTarget, failureOrigins = protectedOrigins)
                     val protectedValues = protectedResult?.let { listOf(it) + state }.takeIf { state.isNotEmpty() }.orEmpty()
                     val protectedSorts = protectedSort?.let { listOf(it) + List(state.size) { level(1) } }
                     val protectedCompletion = RegionCompletion.Ordinary(protectedFlow, protectedValues, carriedSorts = protectedSorts,
                         cleanupTransfer = { value, locals -> CheckedCleanupTransfer.Saved(cleanupTarget, CleanupRoute.NORMAL, locals, value) })
-                    checkRegion(end.protected.blocks, args[5], bindingsAt(scope, evaluated = emptyMap()),
+                    checkRegion(end.protected.blocks, args[5], bindingsAt(scope),
                         protectedCompletion, capturedTransfers)
                     if (protectedOrigins != null) transfers.failureOrigins.include(protectedOrigins.signedOwner)
-                    val completedValues = cleanupResult?.let { listOf(it.weaken(1)) + state }.takeIf { state.isNotEmpty() }.orEmpty()
+                    val completedValues = cleanupResult?.let { listOf(it.weaken(1)) + destination.at(scopeSize + 1) }
+                        .takeIf { state.isNotEmpty() }.orEmpty()
                     val completedSorts = cleanupSort?.let { listOf(it) + List(state.size) { level(1) } }
                     val completionProof = breakCertificate?.weaken(1)?.let { CleanupCompletionProof.Exit(it, breakGuard(1, bound(0))) }
                         ?: backCertificate?.weaken(1)?.let { CleanupCompletionProof.Back(it) }
@@ -3730,7 +3772,7 @@ internal fun checkEffectProgramCorrespondence(
                             reject("cleanup uses a pending exit with no SIR operand")
                         }
                         checkRegion(end.cleanup.blocks, cleanup.body,
-                            bindingsAt(atPending, coreOnly = coreOnlySlots + scopeSize, evaluated = emptyMap()),
+                            bindingsAt(atPending, coreOnly = coreOnlySlots + scopeSize),
                             cleanupCompletion, transfers)
                         null
                     } else {
@@ -3740,12 +3782,12 @@ internal fun checkEffectProgramCorrespondence(
                             returned, statePacket, bound(0), argumentAccessor, failedPacket, addedBinders = 2)
                         if (call.argument != supplied) reject("cleanup entry changes the saved local state")
                         val atSaved = atPending.extend(ok.nameHint, ok.domain)
-                        val stateType = statePacket.type
-                        val unpacked = packets.unpackLambda(atSaved, call.function, state, stateType)
+                        val stateType = statePacket.type.weaken(atSaved.size - scopeSize)
+                        val unpacked = packets.unpackLambda(atSaved, call.function, destination.at(atSaved.size), stateType)
                         val packet = CheckedArmPacket.Projected(CapturedCallExit.Returned.constructor, unpacked, supplied, stateType)
                         recordExitDispatch(cleanup.body, bound(0), ok, failed, packet)
                         checkRegion(end.cleanup.blocks, unpacked.body,
-                            bindingsAt(unpacked.context, coreOnly = coreOnlySlots + listOf(scopeSize, scopeSize + 1), evaluated = emptyMap()),
+                            bindingsAt(unpacked.context, coreOnly = coreOnlySlots + listOf(scopeSize, scopeSize + 1)),
                             cleanupCompletion.weaken(1 + state.size), transfers)
                         packet
                     }
@@ -3762,9 +3804,6 @@ internal fun checkEffectProgramCorrespondence(
                         proofPoints[computation] = step
                         val next = bind[5] as? LymTerm.Lam ?: reject("cleanup has no checked normal continuation")
                         val reply = checkNotNull(protectedResult)
-                        if (reply.maxLooseBVarIndex >= 0) {
-                            openReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, reply))
-                        }
                         val entered = enterJoin(next, checkNotNull(joinResult), protectedValues.takeIf { it.isNotEmpty() },
                             reply, carriedSorts = protectedSorts, normalTarget = joinTarget)
                         EffectProofStep.Bind(resumed.type, computation, next, checkedJoin = entered.checked, replyFlow = resumed,
@@ -4035,7 +4074,8 @@ internal fun checkEffectProgramCorrespondence(
     checkRegion(sir.blocks, body, RegionBindings(context, erasedEntrySlots),
         RegionCompletion.Ordinary(EffectRegionResult(workerResult, workUniverse = workUniverse)))
     val checkedValues = CheckedEffectValues(java.util.Map.copyOf(checkedPureCalls), applications.mapValues { java.util.List.copyOf(it.value) },
-        java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), openStates.freezeOccurrences(), matches.freezeOccurrences(),
+        java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), openFinalizerReplies.freezeOccurrences(),
+        openStates.freezeOccurrences(), matches.freezeOccurrences(),
         constructions.mapValues { java.util.List.copyOf(it.value) }, projections.freezeOccurrences(),
         Collections.unmodifiableMap(stableFields), Collections.unmodifiableMap(nominalUpcasts),
         lambdas.freezeOccurrences(), observationUses.erased())

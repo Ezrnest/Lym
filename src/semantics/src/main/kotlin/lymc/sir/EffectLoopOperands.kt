@@ -102,6 +102,7 @@ fun SirLoopRefinement.lexicalState(
 /** An outlined worker takes fixed captures and state indexed by those captures. */
 class EffectPartialLoopOperands internal constructor(
     private val signature: SirPartialLoopSignature,
+    /** Templates under the fixed captures alone, never under earlier state fields. */
     private val carried: List<LymTerm>,
     private val refinement: SirLoopRefinement?,
     private val accessor: (LName) -> LName,
@@ -112,19 +113,28 @@ class EffectPartialLoopOperands internal constructor(
     private val frozenIndices = refinement?.frozen.orEmpty().map { frozen ->
         signature.captures.indexOf(frozen.local).also { require(it >= 0) }
     }
-    private val rawState = EffectCallOperands.argumentType(carried)
+    private val indexed = carried.any { it.maxLooseBVarIndex >= 0 }
+    val stateDomains: List<LymTerm> get() = carried.mapIndexed { slot, type -> type.weaken(slot) }
     val argumentLayout = EffectLoopArguments(listOf(captureLayout.type,
-        stateType(if (frozenIndices.isEmpty()) emptyList() else captureLayout.unpack(bound(0), accessor, addedBinders = 1))), scopeSize)
+        stateType(if (indexed || frozenIndices.isNotEmpty()) captureLayout.unpack(bound(0), accessor, addedBinders = 1)
+            else emptyList())), scopeSize)
     val argumentType: LymTerm get() = argumentLayout.type
     val resultFamily = LymTerm.Lam(argumentType, resultAt(bound(0), addedBinders = 1))
 
+    fun inAmbient(values: List<LymTerm>): EffectPartialLoopOperands =
+        EffectPartialLoopOperands(signature, carried, refinement, accessor, values)
+
     fun weaken(count: Int): EffectPartialLoopOperands = if (count == 0 || scopeSize == 0) this else
-        EffectPartialLoopOperands(signature, carried, refinement, accessor, ambient.map { it.weaken(count) })
+        inAmbient(ambient.map { it.weaken(count) })
+
+    fun carriedAt(captures: List<LymTerm>): List<LymTerm> =
+        if (!indexed) carried else carried.map { it.instantiateArguments(captures) }
 
     fun stateRefinement(captures: List<LymTerm>): EffectValueRefinement? =
-        refinement?.lexicalState(carried, frozenIndices.map(captures::get), accessor)
+        refinement?.lexicalState(carriedAt(captures), frozenIndices.map(captures::get), accessor)
 
-    fun stateType(captures: List<LymTerm>): LymTerm = stateRefinement(captures)?.type ?: rawState
+    fun stateType(captures: List<LymTerm>): LymTerm =
+        stateRefinement(captures)?.type ?: EffectCallOperands.argumentType(carriedAt(captures))
 
     fun pack(captures: List<LymTerm>, state: LymTerm): LymTerm =
         argumentLayout.pack(listOf(captureLayout.pack(captures), state))
