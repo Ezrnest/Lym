@@ -75,7 +75,7 @@ public theorem selected(f: Nat -> Nat, g: Nat -> Nat, pointwise: (x: Nat) -> f(x
     "lym.quotient.quotSound": """
 import lym.core.Quot
 import lym.core.quotMk
-public theorem selected(r: Nat -> Nat -> Prop, a: Nat, b: Nat, related: r(a, b)):
+public theorem selected(r: (Nat, Nat) -> Prop, a: Nat, b: Nat, related: r(a, b)):
     quotMk<Nat, r>(a) == quotMk<Nat, r>(b) by proof { @exact(quotSound<Nat, r>(a, b, related)) }
 """,
 }
