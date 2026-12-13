@@ -114,6 +114,15 @@ class StableMutableStateTest {
             import lym.core.*
 
             public inductive class Box<k: Nat>(value: Nat): Type
+            private fun box<k: Nat>(n: Nat): Box<k> #total #transparent = Box<k>(n)
+            public fun transform(f: Nat -> Nat, x: Nat): Nat #nothrow {
+                val y = f(x)
+                check { y == f(x) } by proof { @exact(eqRefl(y)) }
+                var item = Box<x>(x)
+                item = box<x>(y)
+                check { item.value == f(x) } by proof { @exact(refl) }
+                return item.value
+            }
             public fun replace(first: Nat, second: Nat, count: Size): Nat #nothrow {
                 var remaining: Nat = count.toNat
                 check { remaining == count.toNat } by proof { @exact(refl) }

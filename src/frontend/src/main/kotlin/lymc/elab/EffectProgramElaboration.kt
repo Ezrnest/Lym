@@ -4256,14 +4256,19 @@ internal fun elaborateEffectBody(
         ): List<SirLoopCapture> =
             checkNotNull(checkedDataCaptures(scope, read, retainAmbient) { throw LogicDiagnostic(span, it) })
 
-        fun rememberInitializer(name: String, local: CheckedLocal, carried: Boolean = false) {
+        fun rememberInitializer(name: String, local: CheckedLocal, observe: Boolean = false) {
             val definition = local.definition ?: return
             val slot = local.operand.index
             if (scope.programLocalDefinition(slot) == null) {
                 val evaluation = steps.lastOrNull()?.end as? SirEffectTerminator.Evaluate ?: return
-                if (slot != scope.bindings.lastIndex ||
-                    evaluation.value !is SirValue.Projection && evaluation.value !is SirValue.StableField &&
-                    evaluation.value !is SirValue.Constructor) return
+                if (slot != scope.bindings.lastIndex) return
+                when (evaluation.value) {
+                    is SirValue.Projection, is SirValue.StableField, is SirValue.Constructor -> Unit
+                    is SirValue.Apply, is SirValue.Call -> {
+                        if (kernel.whnf(scope.context, evaluation.result.weaken(1)) is LymTerm.Pi) return
+                    }
+                    else -> return
+                }
                 val dependencies = listOf(definition.initializer, evaluation.result)
                 if (dependencies.any { it.maxLooseBVarIndex >= slot - EffectCore.ambientBinders || it.maxUniverseParameterId >= 0 }) return
                 val read = (EffectCore.ambientBinders until slot).filter { position ->
@@ -4273,7 +4278,7 @@ internal fun elaborateEffectBody(
                 if (checkedDataCaptures(scope, read) == null) return
                 // A loop packet contains the actual slot. Keep its equality to the initializer
                 // so entry proofs can be transported without replacing a runtime operand.
-                if (carried && dataUniverse(evaluation.result.weaken(1), scope.context) == 0) observeEvaluation(local)
+                if (observe && dataUniverse(evaluation.result.weaken(1), scope.context) == 0) observeEvaluation(local)
             }
             scope = scope.withProgramLocalAlias(name, slot, definition)
         }
@@ -4981,7 +4986,7 @@ internal fun elaborateEffectBody(
                     mutable = mutable.put(statement.name, variable)
                     declaredHere += variable
                     update(variable, initializer)
-                    rememberInitializer(statement.name, initializer, carried = true)
+                    rememberInitializer(statement.name, initializer, observe = true)
                 }
                 is AssignStmt -> {
                     val variable = mutable[statement.name]
@@ -4993,9 +4998,9 @@ internal fun elaborateEffectBody(
                     kernel.checkTerm(scope.context, assigned.term, variable.typeAt(scope.bindings.size))
                     if (versions.getValue(variable) != assigned.operand.index) assignments = assignments + variable
                     val carried = loopDestination?.iteration?.let { it.measure != null && variable in it.variables } == true
-                    val observation = if (carried) observeEvaluation(assigned) else null
-                    update(variable, observation?.local(scope) ?: assigned)
-                    if (observation == null) rememberInitializer(statement.name, assigned, carried = true)
+                    update(variable, assigned)
+                    rememberInitializer(statement.name, assigned, observe = !carried)
+                    if (carried) observeEvaluation(assigned)
                 }
                 is WhileStmt -> whileLoop(statement, inFunctionFlow)
                 is ForStmt -> forLoop(statement, inFunctionFlow)
