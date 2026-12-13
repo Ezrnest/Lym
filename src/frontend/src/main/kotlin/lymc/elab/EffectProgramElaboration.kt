@@ -4256,13 +4256,14 @@ internal fun elaborateEffectBody(
         ): List<SirLoopCapture> =
             checkNotNull(checkedDataCaptures(scope, read, retainAmbient) { throw LogicDiagnostic(span, it) })
 
-        fun rememberImmutableProjection(name: String, local: CheckedLocal) {
+        fun rememberInitializer(name: String, local: CheckedLocal, carried: Boolean = false) {
             val definition = local.definition ?: return
             val slot = local.operand.index
             if (scope.programLocalDefinition(slot) == null) {
                 val evaluation = steps.lastOrNull()?.end as? SirEffectTerminator.Evaluate ?: return
                 if (slot != scope.bindings.lastIndex ||
-                    evaluation.value !is SirValue.Projection && evaluation.value !is SirValue.StableField) return
+                    evaluation.value !is SirValue.Projection && evaluation.value !is SirValue.StableField &&
+                    evaluation.value !is SirValue.Constructor) return
                 val dependencies = listOf(definition.initializer, evaluation.result)
                 if (dependencies.any { it.maxLooseBVarIndex >= slot - EffectCore.ambientBinders || it.maxUniverseParameterId >= 0 }) return
                 val read = (EffectCore.ambientBinders until slot).filter { position ->
@@ -4270,6 +4271,9 @@ internal fun elaborateEffectBody(
                 }
                 // A proof view must not introduce captures the actual value can outlive.
                 if (checkedDataCaptures(scope, read) == null) return
+                // A loop packet contains the actual slot. Keep its equality to the initializer
+                // so entry proofs can be transported without replacing a runtime operand.
+                if (carried && dataUniverse(evaluation.result.weaken(1), scope.context) == 0) observeEvaluation(local)
             }
             scope = scope.withProgramLocalAlias(name, slot, definition)
         }
@@ -4277,7 +4281,7 @@ internal fun elaborateEffectBody(
         fun emitLoop(
             loopBody: LoopIteration, decreases: DecreaseClause?, inFunctionFlow: Boolean,
             invariants: (LogicScope) -> LoopClauseSet = { LoopClauseSet(emptyList()) }, exitClauses: List<Exits> = emptyList(),
-            controlled: List<MutableLocal> = emptyList(), observed: MutableLocal? = null,
+            controlled: List<MutableLocal> = emptyList(),
             accessibility: LoopAccessibility? = null,
         ): LoopExitEvidence? {
             val iterationBody = loopBody.expression
@@ -4319,7 +4323,7 @@ internal fun elaborateEffectBody(
                 val arguments = SirLoopRefinement.arguments(captures, types, depth)
                 val invariants = CheckedLoopInvariants(clauses) { arguments.bind(it.instantiateArguments(values), ::accessor) }
                 val actual = arguments.pack(captures.map { bound(depth - 1 - it.local.index) } + initialValues)
-                val proof = checkNotNull(proveOnEdge(scope, actual, listOfNotNull(observed?.let(::current)),
+                val proof = checkNotNull(proveOnEdge(scope, actual, initial,
                     { body -> LymTerm.App(invariants.predicate.weaken(1), body) }, initial = true) { packet ->
                     invariants.prove(terms, scope, packet, initial = true)
                 })
@@ -4861,7 +4865,7 @@ internal fun elaborateEffectBody(
                     }
                 }
                 emitLoop(LoopIteration.Match(match), null, inFunctionFlow, { at -> LoopClauseSet(loopInvariants(at)) }, exits,
-                    controlled = listOfNotNull(state, count), observed = count.takeIf { observesCount },
+                    controlled = listOfNotNull(state, count),
                     accessibility = if (usesFiniteIterator || usesFiniteEffectView) finiteAccessibility(scope) else null)
             }
             if (concluded != null) scope = concluded.expose(scope)
@@ -4977,6 +4981,7 @@ internal fun elaborateEffectBody(
                     mutable = mutable.put(statement.name, variable)
                     declaredHere += variable
                     update(variable, initializer)
+                    rememberInitializer(statement.name, initializer, carried = true)
                 }
                 is AssignStmt -> {
                     val variable = mutable[statement.name]
@@ -4990,6 +4995,7 @@ internal fun elaborateEffectBody(
                     val carried = loopDestination?.iteration?.let { it.measure != null && variable in it.variables } == true
                     val observation = if (carried) observeEvaluation(assigned) else null
                     update(variable, observation?.local(scope) ?: assigned)
+                    if (observation == null) rememberInitializer(statement.name, assigned, carried = true)
                 }
                 is WhileStmt -> whileLoop(statement, inFunctionFlow)
                 is ForStmt -> forLoop(statement, inFunctionFlow)
@@ -5014,7 +5020,7 @@ internal fun elaborateEffectBody(
                         val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
                         val declaredGroups = terms.initializerGroups(statement.value, scope, statement.type)
                         val actual = localInitializer(statement.value, declared, statement.name)
-                        rememberImmutableProjection(statement.name, actual)
+                        rememberInitializer(statement.name, actual)
                         // An Evaluate reply can hide the checked head of a partial application.
                         val slot = actual.operand.index
                         val groups = declaredGroups ?: actual.definition?.let { terms.remainingGroups(it.initializer, scope, slot) }

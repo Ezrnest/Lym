@@ -37,10 +37,14 @@ public inductive class Box<k: Nat>(value: Nat): Type
 public fun replace(first: Nat, second: Nat): Nat #nothrow {
     val k = Nat.Succ(first)
     var item: Box<k> = Box<k>(first)
+    check { item.value == first } by proof { @exact(refl) }
     item = Box<k>(second)
+    check { item.value == second } by proof { @exact(refl) }
     return item.value
 }
 ```
+
+每次赋值会产生一个新值。上例中的两条等式各自描述当时的 `item`。第二次检查若仍写 `item.value == first`，就不能用自反性证明。
 
 把赋值改成 `item = Box<second>(second)` 会被拒绝。`second` 和 `k` 都是 `Nat`，但这里无法证明两个索引相同。另一个可变局部变量的当前值不能直接充当固定索引。若索引也需要改变，可以让一条记录同时保存索引和依赖它的数据，每次用一条完整的新记录替换旧值。
 

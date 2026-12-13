@@ -10,6 +10,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import lymc.elab.LogicDiagnostic
 import lymc.installation.RuntimeDataType
 import lymc.sir.SirEffectTerminator
 import lymc.sir.effectTerminators
@@ -28,6 +29,19 @@ class StableMutableStateTest {
 
             public type Mapper = fun(n: Nat): Nat #total
             public inductive class Sum<map: Mapper>(value: Nat): Type
+            public fun preserve(map: Mapper, rounds: Nat): Nat #terminating #nothrow {
+                var current = Sum<map>(rounds)
+                var remaining = rounds
+                var next = natPredecessor(remaining)
+                while (natLe(Nat.Succ(next), remaining))
+                    #invariant { current.value == rounds }
+                    #decreases { remaining } {
+                    current = Sum<map>(rounds)
+                    remaining = next
+                    next = natPredecessor(remaining)
+                }
+                return current.value
+            }
             public fun advance(map: Mapper, other: Mapper, rounds: Nat, enabled: Bool): Nat #terminating #nothrow {
                 var remaining = rounds
                 var subtotal = Sum<map>(0)
@@ -60,6 +74,31 @@ class StableMutableStateTest {
         CompilationSession().use { compiler ->
             val failure = assertFailsWith<IllegalArgumentException> { compiler.check(listOf(file), listOf(root)) }
             assertContains(failure.message.orEmpty(), "type mismatch")
+        }
+    }
+
+    @Test fun anInitializerEquationDescribesOnlyItsOwnVersion() {
+        val file = root.resolve("versions").createDirectories().resolve("Versions.lym")
+        val source = """
+            package versions
+            import lym.core.*
+
+            public inductive class Box<k: Nat>(value: Nat): Type
+            public fun replace(first: Nat, second: Nat, count: Size): Nat #nothrow {
+                var remaining: Nat = count.toNat
+                check { remaining == count.toNat } by proof { @exact(refl) }
+                var item = Box<first>(first)
+                check { item.value == first } by proof { @exact(refl) }
+                item = Box<first>(second)
+                check { item.value == second } by proof { @exact(refl) }
+                return item.value
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root))
+            file.writeText(source.replace("item.value == second", "item.value == first"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
         }
     }
 
