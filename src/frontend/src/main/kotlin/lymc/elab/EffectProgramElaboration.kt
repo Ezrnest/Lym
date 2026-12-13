@@ -2841,6 +2841,11 @@ internal fun elaborateEffectBody(
                         callInference.at(scope).constrainEffectType(parameterTypes[laterSlot], hint, typeCount + laterSlot, telescope.callbackParameter(laterSlot))
                         argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
                     }
+                    // A callback literal may need the sort of a written type argument.
+                    // Give later family instances priority over this principal sort.
+                    if (callInference.at(scope).inferArgumentSorts()) {
+                        argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                    }
                     throw delayed
                 }
                 val type = kernel.infer(scope.context, value.term)
