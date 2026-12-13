@@ -22,7 +22,10 @@ internal class BundledPreludeReplay(
         val bytes = BoundedBytes(ModuleReplayCodec.maxBytes)
         val writer = ReplayWriter(bytes)
         writer.values(kernelRules, writer::writeString)
-        LogicLibraryCodec.writePackages(writer, module.packages.values)
+        // File scopes often import the same hundreds of names. Store each identity once.
+        val imports = module.files.flatMapTo(linkedSetOf()) { it.importedNames }
+        writer.values(imports, writer::name)
+        LogicLibraryCodec.writePackages(writer, module.packages.values, imports.withIndex().associate { it.value to it.index })
         writer.write(ModuleReplayCodec.encodeBundled(module.steps))
         val payload = bytes.toByteArray()
         output.write(identity(revisions, payload).bytes())
@@ -34,7 +37,7 @@ internal class BundledPreludeReplay(
         private const val digestSize = 32
 
         private fun identity(revisions: List<LogicSourceRevision>, payload: ByteArray) =
-            ArtifactIdentity.build("published Prelude with package scopes v1") {
+            ArtifactIdentity.build("published Prelude with indexed imports v2") {
                 count(ModuleReplayCodec.formatVersion)
                 count(revisions.size)
                 for (revision in revisions) {
@@ -73,7 +76,9 @@ internal class BundledPreludeReplay(
                 "installed Prelude publication does not match its sources or payload")
             val reader = ReplayReader(DataInputStream(payload.inputStream()), emptyList())
             val rules = reader.values(reader::readRequiredString)
-            val packages = LogicLibraryCodec.readPackages(reader)
+            val imports = reader.values(reader::name)
+            format(imports.toSet().size == imports.size, "duplicate installed Prelude import")
+            val packages = LogicLibraryCodec.readPackages(reader, imports)
             val paths = packages.values.flatMap { pkg ->
                 format(pkg.files.isNotEmpty(), "empty installed Prelude package '${pkg.name}'")
                 pkg.files.map { file ->

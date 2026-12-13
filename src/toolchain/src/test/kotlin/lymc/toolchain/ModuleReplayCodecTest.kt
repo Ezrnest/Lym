@@ -158,19 +158,23 @@ class ModuleReplayCodecTest {
         val revision = LogicSourceRevision("fixture/File.lymx", ArtifactIdentity.content(byteArrayOf(1)).hex)
         val file = ReplayFileScope(revision.path, steps.mapIndexed { index, step ->
             listOf(LogicSymbol("id$index", step.candidate.replayName, Visibility.PUBLIC))
-        }, emptySet(), emptySet())
-        val pkg = PublishedLogicPackage("fixture", listOf(file), emptyList())
+        }, linkedSetOf(CorePrelude.NAT, CorePrelude.BOOL), emptySet())
+        val other = file.copy(origin = "fixture/Other.lymx", declarations = emptyList(), importedNames = setOf(CorePrelude.NAT))
+        val pkg = PublishedLogicPackage("fixture", listOf(file, other), emptyList())
         val claim = PublishedLogicModule("<prelude>", emptyList(), mapOf(pkg.name to pkg), steps)
-        val image = BundledPreludeReplay(listOf(revision), claim, listOf("rule"))
+        val second = revision.copy(path = other.origin)
+        val image = BundledPreludeReplay(listOf(revision, second), claim, listOf("rule"))
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use(image::write)
         val payload = bytes.toByteArray()
         fun read(source: LogicSourceRevision) = DataInputStream(payload.inputStream()).use {
-            BundledPreludeReplay.read(it, payload.size.toLong(), listOf(source))
+            BundledPreludeReplay.read(it, payload.size.toLong(), listOf(source, second))
         }
         val decoded = read(revision)
         assertEquals(image.kernelRules, decoded.kernelRules)
         assertEquals(claim.packages, decoded.module.packages)
+        val files = decoded.module.files
+        assertSame(files.first().importedNames.first().value, files.last().importedNames.single().value)
         assertFailsWith<IOException> { read(revision.copy(digest = ArtifactIdentity.content(byteArrayOf(2)).hex)) }
         payload[payload.lastIndex] = (payload.last().toInt() xor 1).toByte()
         assertFailsWith<IOException> { read(revision) }

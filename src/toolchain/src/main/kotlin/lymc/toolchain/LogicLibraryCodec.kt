@@ -69,13 +69,15 @@ internal object LogicLibraryCodec {
         return bytes.toByteArray()
     }
 
-    internal fun writePackages(writer: ReplayWriter, packages: Collection<PublishedLogicPackage>) = with(writer) {
+    internal fun writePackages(
+        writer: ReplayWriter, packages: Collection<PublishedLogicPackage>, importIds: Map<LName, Int>? = null,
+    ) = with(writer) {
         values(packages) { pkg ->
             writeString(pkg.name)
             values(pkg.files) { file ->
                 writeString(file.origin)
                 values(file.declarations) { values(it, ::symbol) }
-                values(file.importedNames, ::name)
+                values(file.importedNames) { if (importIds == null) name(it) else writeInt(importIds.getValue(it)) }
                 values(file.explicitAxioms, ::name)
             }
             values(pkg.aliases) { alias ->
@@ -86,12 +88,14 @@ internal object LogicLibraryCodec {
         }
     }
 
-    internal fun readPackages(reader: ReplayReader): Map<String, PublishedLogicPackage> = with(reader) {
+    internal fun readPackages(
+        reader: ReplayReader, imports: List<LName>? = null,
+    ): Map<String, PublishedLogicPackage> = with(reader) {
         unique(values {
             val packageName = readRequiredString()
             format(validLibraryPackage(packageName), "invalid published package '$packageName'")
             val files = values {
-                ReplayFileScope(readRequiredString(), values { values(::symbol) }, names(), names())
+                ReplayFileScope(readRequiredString(), values { values(::symbol) }, names(imports), names())
             }
             val aliases = values { LibraryAlias(readRequiredString(), name(), readRequiredString()) }
             packageName to PublishedLogicPackage(packageName, files, aliases)
@@ -327,7 +331,9 @@ private fun ReplayReader.symbol(): LogicSymbol {
         sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker)
 }
 
-private fun ReplayReader.names() = values(::name).let { names ->
+private fun ReplayReader.names(imports: List<LName>? = null) = values {
+    if (imports == null) name() else imports[readCount(imports.lastIndex)]
+}.let { names ->
     names.toSet().also { format(it.size == names.size, "duplicate name in a library file scope") }
 }
 
