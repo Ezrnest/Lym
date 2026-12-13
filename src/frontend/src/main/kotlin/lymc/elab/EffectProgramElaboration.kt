@@ -4271,10 +4271,16 @@ internal fun elaborateEffectBody(
                 }
                 val dependencies = listOf(definition.initializer, evaluation.result)
                 if (dependencies.any { it.maxLooseBVarIndex >= slot - EffectCore.ambientBinders || it.maxUniverseParameterId >= 0 }) return
+                // A local initializer may use erased evidence, e.g. the bound of an Index.
+                // Keep the proof in the checked term, but do not require a Type 0 slot for it.
+                // The result type and any actual loop captures still undergo the full check.
                 val read = (EffectCore.ambientBinders until slot).filter { position ->
-                    dependencies.any { it.usesOuterBinder(slot - 1 - position) }
+                    val index = slot - 1 - position
+                    if (evaluation.result.usesOuterBinder(index)) return@filter true
+                    if (!definition.initializer.usesOuterBinder(index)) return@filter false
+                    val domain = scope.bindings[position].type.weaken(scope.bindings.size - position)
+                    kernel.whnf(scope.context, kernel.infer(scope.context, domain)) != prop()
                 }
-                // A proof view must not introduce captures the actual value can outlive.
                 if (checkedDataCaptures(scope, read) == null) return
                 // A loop packet contains the actual slot. Keep its equality to the initializer
                 // so entry proofs can be transported without replacing a runtime operand.
