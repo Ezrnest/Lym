@@ -1057,14 +1057,14 @@ class LymKernel private constructor(
 
     private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: () -> LymTerm): LymTerm {
         // Shifted bindings and instantiated constants already have their own caches.
-        if (term.childCount == 0) return inferType()
-        val cache = cacheFor(context)
-        cachedInference(cache, term)?.let { return it }
+        val cache = if (term.childCount == 0) null else cacheFor(context)
+        if (cache != null) cachedInference(cache, term)?.let { return it }
         val result = inferType()
-        cache.putInfer(term, result)
-        // Every syntactic child was checked by inference in the same declaration environment.
-        // A subsequent structural comparison needs only the already established name check.
-        checkedStructuralConstants.store(term, Unit)
+        if (cache != null) {
+            cache.putInfer(term, result)
+            // Inference already checked all child names in this declaration environment.
+            checkedStructuralConstants.store(term, Unit)
+        }
         return result
     }
 

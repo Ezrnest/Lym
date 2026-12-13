@@ -186,15 +186,20 @@ internal object ModuleReplayCodec {
         return bytes.toByteArray()
     }
 
-    /** Both sections are covered by the publication digest before either is decoded. */
+    // Bound each graph independently. A bundled record already owns the complete
+    // authenticated payload, so both graphs can be read in place.
+    private fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
+        val size = readCount(available() - Int.SIZE_BYTES)
+        if (payload == null) return DataInputStream(ByteArray(size).also(::readFully).inputStream())
+        val section = payload.inputStream(payload.size - available(), size)
+        skipNBytes(size.toLong())
+        return DataInputStream(section)
+    }
+
     fun decodeBundled(input: DataInputStream, payload: ByteArray, origin: PreludeOrigin): List<ModuleReplayStep> {
-        val size = input.readCount(input.available())
-        val proofs = if (origin == PreludeOrigin.SOURCE) {
-            val evidence = payload.inputStream(payload.size - input.available(), size)
-            terms.decode(DataInputStream(evidence)).roots.iterator()
-        } else null
-        input.skipNBytes(size.toLong())
-        val steps = decode(input) { name ->
+        val evidence = input.coreSection(payload)
+        val proofs = if (origin == PreludeOrigin.SOURCE) terms.decode(evidence).roots.iterator() else null
+        val steps = decode(input, payload) { name ->
             if (proofs == null) null else {
                 format(proofs.hasNext(), "missing theorem evidence for '$name'")
                 proofs.next()
@@ -205,11 +210,12 @@ internal object ModuleReplayCodec {
     }
 
     /** The input is the bounded payload of a single authenticated record. */
-    fun decode(input: DataInputStream, evidence: ((LName) -> LymTerm?)? = null): List<ModuleReplayStep> {
+    fun decode(
+        input: DataInputStream, payload: ByteArray? = null, evidence: ((LName) -> LymTerm?)? = null,
+    ): List<ModuleReplayStep> {
         format(input.available() <= maxBytes, "module replay exceeds the byte limit")
         format(input.readInt() == formatVersion, "unknown module replay format")
-        val sectionSize = input.readCount(input.available() - Int.SIZE_BYTES)
-        val core = terms.decode(ByteArray(sectionSize).also(input::readFully))
+        val core = terms.decode(input.coreSection(payload))
         val reader = ReplayReader(input, core.roots)
         val steps = reader.values {
             val file = reader.index()

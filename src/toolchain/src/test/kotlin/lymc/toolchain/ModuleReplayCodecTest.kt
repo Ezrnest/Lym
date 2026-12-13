@@ -209,8 +209,15 @@ class ModuleReplayCodecTest {
         assertEquals(theorem, assertIs<DeclarationCandidate.Theorem>(checked[0].candidate).declaration)
         assertEquals(certificate, assertIs<DeclarationCandidate.Program>(checked[1].candidate).certificate)
 
-        // Replace just the evidence section with a well-formed graph of the wrong arity.
         val start = Int.SIZE_BYTES + ByteBuffer.wrap(bytes).int
+        // Neither graph can borrow bytes from the next section.
+        for (offset in listOf(0, start + Int.SIZE_BYTES)) {
+            val truncated = bytes.copyOf()
+            ByteBuffer.wrap(truncated).putInt(offset, bytes.size - offset)
+            for (origin in PreludeOrigin.entries) assertFailsWith<IOException> { read(truncated, origin) }
+        }
+
+        // Replace just the evidence section with a well-formed graph of the wrong arity.
         for (size in listOf(1, 3)) {
             val graph = lymc.artifact.CoreTermCodec().encode(List(size) { nat })
             val altered = ByteBuffer.allocate(Int.SIZE_BYTES + graph.size + bytes.size - start)
