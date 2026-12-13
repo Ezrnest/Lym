@@ -17,7 +17,7 @@
 
 普通请求在提交前重新核对项目清单、包目录、源码内容、取消和会话状态。有暂存记录时，在发布锁内核对并提交输出，再逐个发布缓存文件。成功后用本次可达的源码和模块替换会话快照。检查或输出失败时保留上一次成功快照。缓存写入失败可以单独报告。[提交与恢复](logical-bootstrap.md#跨进程模块恢复) · [工件回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
-薄接口的客户根据选定的摘要采信公开契约和定理。查询纯函数的公理依赖会计入其后件使用的公理，隐藏声明仍不可由客户直接访问。客户只能重放自己持有的证明。[独立发布](logical-bootstrap.md#独立发布与无源码导入) · [安装测试](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
+客户用可信渠道取得的摘要选择薄接口。导入时核对文件、依赖身份、公开类型和透明方程，采信发布方的公开契约和定理。薄接口省去定理证明项。查询纯函数的公理依赖会计入其后件使用的公理，隐藏声明仍不可由客户直接访问。需要独立复核时，另用 `lym-maintenance verify-proof` 检查与该次逻辑发布匹配的证明附件。[独立发布](logical-bootstrap.md#独立发布与无源码导入) · [证明附件示例](../../tools/README.md#独立复核普通定理) · [安装测试](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
 
 ## 冷检查与复用记录
 
@@ -29,6 +29,8 @@
 ## 定位启动成本
 
 在同一安装版本上比较 `lymc check --timings --json --work FILE` 与 `lymc check --cold --timings --json --work FILE`。只检查构造性 Prelude 时可用安装目录的 `libexec/lym-maintenance prelude --cold --timings --json`。将标准错误与 JSON 分开保存。
+
+检查已发布库的客户时，`lymc check --timings --work --library FILE SHA256 CLIENT` 可以同时报告 `imported=[trees]` 和 `restored=[<prelude>]`。前者表示导入了 `trees` 的公开接口，后者表示从重放材料安装了 Prelude。`elaborationAttempts=0` 表示没有重新定型，`replayedProofGroups` 只统计单独复用的证明组。整模块重放时这两个计数都可以为零，内核仍会检查重放材料中的证明项。
 
 | 阶段 | 记录范围 |
 | --- | --- |
