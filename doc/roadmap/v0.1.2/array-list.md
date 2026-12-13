@@ -21,7 +21,7 @@ check { sum == 63 }
 ## 从定长到扩容
 
 1. **定长 Buffer。** 沿用[独立发布的 Buffer 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1135-L1152)，验证 `Index<n>`、固定长度替换、别名可见性和浅快照。在此基础上使用 [MutableArray](../../../prelude/lym/collections/array/Mutable.lym) 的单槽读写，验证未修改位置保持。
-2. **可扩容 Buffer。** 把容量及相应数组封装进[依赖状态](dependent-state.md)。从零容量起步，分别走无需扩容、恰好填满和连续扩容路径。每次替换都保留有效前缀和接收者身份。加入在复制阶段失败的测试，检验未提交的存储不会暴露给客户。
+2. **可扩容 Buffer。** 把容量及相应数组封装进[依赖记录](dependent-state.md)，用 `backing = Storage(newCapacity, newData)` 整体替换。拒绝只改变容量、拼接不匹配的数组或对独立字段联合赋值。从零容量起步，分别走无需扩容、恰好填满和连续扩容路径。每次替换都保留有效前缀和接收者身份。复制中途抛出时，验证已经发生的外部写入仍可见，本次替换未发生，新存储未泄漏。
 3. **ArrayList。** 将逻辑长度与物理容量分开。通过[逻辑属性](dependent-state.md#按需定义逻辑观察与范围)公开 `contents` 和存储范围，隐藏扩容策略、槽位编码和辅助证明。客户可以观察公开的 `size` 与 `capacity`，不得依赖未承诺的具体增长倍数。
 
 泛型 `A` 无需默认值。参考表示可使用 `MutableArray<Option<A>, capacity>`，有效区间 `[0,size)` 全部为 `some`，尾部为空槽。读取 `size <= i < capacity` 的槽作为元素必须被拒绝。空类型也可以创建带预留空间的空列表。`ArrayList<Option<T>>` 中合法的 `none` 元素必须与空槽可区分。
@@ -109,7 +109,7 @@ xs.snapshot().forEach { x -> alias.clear() }  // 按快照遍历，允许修改�
 | 增长 | 从零容量开始保证进度，使用几何增长。对从空表连续尾插 `n` 项，证明累计搬移量为 O(n)，记录扩容次数和搬移元素总数，核对均摊 O(1) |
 | 线性操作 | 搬移已有 `n` 项耗时 O(n)，另计新容量的分配和初始化。`insert`、`removeAt` 最坏 O(n)。单次线性遍历自身 O(n)，另计回调成本 |
 | 容量边界 | 核验加法、倍增和目标容量。用小上限覆盖拒绝路径，区分显式业务限额与 [JVM 资源错误](../../language-reference/06-types-and-propositions.md)，不依赖真实耗尽内存 |
-| 数据布局 | `Index<n>` 保持机器整数表示。核验引用和基本类型存储、尾槽清理及有效前缀。消除逐槽 `Option` 包装须有与参考表示对应的证据 |
+| 数据布局 | `Index<n>` 保持机器整数表示。核验私有 `Storage` 展开或从数组长度取得容量，无额外记录分配。检查引用和基本类型存储、尾槽清理及有效前缀。消除逐槽 `Option` 包装须有与参考表示对应的证据 |
 | 擦除与调用 | 模型、`old(contents)`、静态契约参数、下标证明和辅助历史不产生运行副本。显式快照保留语义。已知且不逃逸的回调检查直接调用和分配消除，真实逃逸的闭包保留捕获 |
 
 可以用 Ghost 计数记录实际搬移事件，证明几何增长的摊还界。执行测量另行报告输入规模、编译成本、运行耗时和分配情况。见[擦除规则](../../language-reference/18-erasure-semantics.md)与[性能验收](../../implementation/performance-validation.md)。
