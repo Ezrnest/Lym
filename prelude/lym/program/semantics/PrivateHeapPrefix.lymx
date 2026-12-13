@@ -11,7 +11,7 @@ private inductive class ReservedCell: Type h {
 
 // Keep every number up through an incoming reference unavailable to fresh allocation.
 // The private program has no position or nominal field permission for these cells.
-public ghost fun <S: Type> reservePrivateAddress(heap: Heap.{h}<S>,id: Nat): Heap.{h}<S> #transparent =
+public ghost fun reservePrivateAddress<S: Type>(heap: Heap.{h}<S>,id: Nat): Heap.{h}<S> #transparent =
     Nat.rec.{(h + 1) + 1}({ _: Nat -> Heap.{h}<S> },
         allocateCell<S,ReservedCell.{h}>(heap,ReservedCell.occupied.{h}),
         { _,prior -> allocateCell<S,ReservedCell.{h}>(prior,ReservedCell.occupied.{h}) },id)
@@ -24,13 +24,13 @@ public theorem reservedPrivateAddress<S: Type>(heap: Heap.{h}<S>,id: Nat):
     }
 }
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> reserveEntryAddress(
+public ghost fun reserveEntryAddress<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     state: EntryState.{h}<S,E,table>,id: Nat): EntryState.{h}<S,E,table> #transparent =
     withEntryHeap<S,E,table>(state,reservePrivateAddress(state.heap,id))
 
 // A support bound describes addresses strictly below it. An empty support
 // permits a genuinely empty private heap, even for an opaque callback value.
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> reserveEntryPrefix(
+public ghost fun reserveEntryPrefix<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     state: EntryState.{h}<S,E,table>,cutoff: Nat): EntryState.{h}<S,E,table> #transparent =
     withEntryHeap<S,E,table>(state,when (cutoff) {
         case Nat.Zero => state.heap

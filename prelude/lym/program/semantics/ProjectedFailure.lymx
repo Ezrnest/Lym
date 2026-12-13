@@ -8,7 +8,7 @@ import lym.program.heap.nominalFieldView
 
 universe h
 
-public ghost fun <E: Type,P: Type h,R: Type h> updateThenRaise(r: Nat,key: ObjectFieldKey,value: P,error: E):
+public ghost fun updateThenRaise<E: Type,P: Type h,R: Type h>(r: Nat,key: ObjectFieldKey,value: P,error: E):
     Computation.{h}<Unit,E,R> #transparent = Computation.perform.{h}<Unit,E,Unit,R>(HeapOp.writeField.{h}<Unit,P>(r,key,value),
         { _: Unit -> Computation.raise.{h}<Unit,E,R>(error) })
 

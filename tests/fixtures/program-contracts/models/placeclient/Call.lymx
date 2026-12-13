@@ -22,7 +22,7 @@ public ghost fun machine(env: Capture): Machine<Unit,Unit,spec,Unit,Heap.{0}<Uni
 public ghost fun call(env: Capture,i: Index<env.width>): Program<Unit,Unit,Array<Nat,env.width>> #transparent =
     Program.invoke<Unit,Unit,Index<env.width>,{ _: Index<env.width> -> Array<Nat,env.width> }>(freshFn(empty(),row(env)),i)
 
-public ghost fun <env: Capture,b: Heap.{0}<Unit>> updated(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+public ghost fun updated<env: Capture,b: Heap.{0}<Unit>>(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
     Heap.{0}<Unit> #transparent = putPart<Unit,Buffer<env.width>,Nat,b,env.receiver>(slot(env.width,i),pos,17)
 
 public theorem actualCall(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
@@ -81,7 +81,7 @@ public ghost fun fieldAddress(env: Capture): PlaceAddress<Unit> #transparent =
 public ghost fun slotAddress(env: Capture,i: Index<env.width>): PlaceAddress<Unit> #transparent =
     PlaceAddress.slot<Unit>(fieldAddress(env),i.value.toNat)
 
-public ghost fun <env: Capture,b: Heap.{0}<Unit>> expectedArray(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
+public ghost fun expectedArray<env: Capture,b: Heap.{0}<Unit>>(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>):
     Array<Nat,env.width> #transparent =
     Array.updatedIndexed(readPart<Unit,Buffer<env.width>,Array<Nat,env.width>,b,env.receiver>(field(env.width),pos),i,17)
 
@@ -90,7 +90,7 @@ private theorem returnedArray(env: Capture,i: Index<env.width>,b: Heap.{0}<Unit>
     @exact(arrayAfterSlotUpdate<Unit,Buffer<env.width>,Nat,env.width,b,env.receiver>(field(env.width),pos,i,17))
 }
 
-public ghost fun <env: Capture,b: Heap.{0}<Unit>> post(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,
+public ghost fun post<env: Capture,b: Heap.{0}<Unit>>(i: Index<env.width>,pos: RefAt<Unit,Buffer<env.width>,b.world,env.receiver>,
     exit: Exit<Unit,Array<Nat,env.width>>,after: Heap.{0}<Unit>): Prop #transparent =
     And<exit == Exit.ok<Unit,Array<Nat,env.width>>(expectedArray<env,b>(i,pos)),after == updated<env,b>(i,pos)>
 

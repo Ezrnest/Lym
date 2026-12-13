@@ -8,8 +8,8 @@ import lym.program.identity.*
 import lym.program.linking.*
 import lym.program.semantics.*
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type,X: Type,B: X -> Type>
-    pairModel(): ValueValidity.{0,1,0}<LiveState<S,K,spec>,LiveGrowth<S,K,spec>,Pair<Ref<S,T>,Fn<S,X,B>>> #transparent =
+public ghost fun pairModel<S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type,X: Type,B: X -> Type>():
+    ValueValidity.{0,1,0}<LiveState<S,K,spec>,LiveGrowth<S,K,spec>,Pair<Ref<S,T>,Fn<S,X,B>>> #transparent =
     pairValidity(liveReferenceValidity<S,K,spec,T>(),liveFunctionValidity<S,K,spec,X,B>())
 
 // The entry and prefix can come from ordinary source. The proof uses the
@@ -41,8 +41,8 @@ public theorem allocatedPairSurvives<S: Type,K: Type,spec: K -> CodeSpec.{0},T: 
 public inductive class Worklist<S: Type,T: Type,X: Type,B: X -> Type>(
     target: Ref<S,T>,pending: List<Fn<S,X,B>>)
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type,X: Type,B: X -> Type>
-    worklistModel(): ValueValidity.{0,1,0}<LiveState<S,K,spec>,LiveGrowth<S,K,spec>,Worklist<S,T,X,B>> #transparent =
+public ghost fun worklistModel<S: Type,K: Type,spec: K -> CodeSpec.{0},T: Type,X: Type,B: X -> Type>():
+    ValueValidity.{0,1,0}<LiveState<S,K,spec>,LiveGrowth<S,K,spec>,Worklist<S,T,X,B>> #transparent =
     projectedValidity({ work: Worklist<S,T,X,B> -> Pair<Ref<S,T>,List<Fn<S,X,B>>>(work.target,work.pending) },
         pairValidity(liveReferenceValidity<S,K,spec,T>(),listValidity(liveFunctionValidity<S,K,spec,X,B>())))
 

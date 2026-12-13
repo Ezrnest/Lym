@@ -50,8 +50,8 @@ class EffectInterfaceReplayTest {
             import lym.core.*
             universe u
             public inductive class Higher(value: Nat): Type 1
-            public fun <A: Type u> capture(seed: A): (fun(n: Nat): A #nothrow) #nothrow = { n: Nat -> seed }
-            public fun <A: Type u> keep(value: A): A #nothrow = value
+            public fun capture<A: Type u>(seed: A): (fun(n: Nat): A #nothrow) #nothrow = { n: Nat -> seed }
+            public fun keep<A: Type u>(value: A): A #nothrow = value
         """.trimIndent())
         val declared = source.functionNames()
         val library = root.resolve("factory.lymi")
@@ -308,7 +308,7 @@ class EffectInterfaceReplayTest {
                 case next<k: Nat>(value: A): Indexed<A,Succ(k)>
             }
             public class Cell<A: Type>(val value: A, var count: Nat)
-            public fun <A: Type> read(cell: Cell<A>, n: Nat): Indexed<A,n> #nothrow {
+            public fun read<A: Type>(cell: Cell<A>, n: Nat): Indexed<A,n> #nothrow {
                 cell.count = Succ(cell.count)
                 when (n) {
                     case Zero => Indexed.first<A>

@@ -42,7 +42,7 @@ private theorem slotDirectoryKept<S: Type,H: Type h,b: Heap.{h}<S>,a: Heap.{h}<S
 
 // A successful selection identifies an allocated nominal receiver even if its
 // interface hides the implementation type. Keep its exact activation at the new heap.
-public ghost fun <S: Type,H: Type h> retainedVirtualSlotAt(b: Heap.{h}<S>,a: Heap.{h}<S>,id: Nat,key: String,
+public ghost fun retainedVirtualSlotAt<S: Type,H: Type h>(b: Heap.{h}<S>,a: Heap.{h}<S>,id: Nat,key: String,
     directory: KeepsDescriptions(S,b,a),saved: VirtualSlotAt<S,H,b,id,key>): VirtualSlotAt<S,H,a,id,key> #transparent = {
     val old = allocatedVirtualSlot(b.origins,id,key)
     val fresh = allocatedVirtualSlot(a.origins,id,key)

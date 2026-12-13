@@ -8,7 +8,7 @@ import lym.core.Nat.Zero
 universe u
 
 // Zero-based indexing: validity and the value at a position are separate specifications.
-public fun <A: Type u> listInBounds(xs: List<A>, index: Nat): Prop #transparent = when (xs) {
+public fun listInBounds<A: Type u>(xs: List<A>, index: Nat): Prop #transparent = when (xs) {
     case List.nil => False
     case List.cons(head, tail) => when (index) {
         case Zero => True
@@ -16,7 +16,7 @@ public fun <A: Type u> listInBounds(xs: List<A>, index: Nat): Prop #transparent 
     }
 }
 
-public fun <A: Type u> listAtValue(xs: List<A>, index: Nat, value: A): Prop #transparent = when (xs) {
+public fun listAtValue<A: Type u>(xs: List<A>, index: Nat, value: A): Prop #transparent = when (xs) {
     case List.nil => False
     case List.cons(head, tail) => when (index) {
         case Zero => value == head
@@ -25,7 +25,7 @@ public fun <A: Type u> listAtValue(xs: List<A>, index: Nat, value: A): Prop #tra
 }
 
 @decisionFor(listInBounds)
-public fun <A: Type u> listIndexDecision(xs: List<A>, index: Nat): Decidable<listInBounds(xs, index)> #transparent = when (xs) {
+public fun listIndexDecision<A: Type u>(xs: List<A>, index: Nat): Decidable<listInBounds(xs, index)> #transparent = when (xs) {
     case List.nil => decidableFalse()
     case List.cons(head, tail) => when (index) {
         case Zero => decidableTrue()
@@ -33,7 +33,7 @@ public fun <A: Type u> listIndexDecision(xs: List<A>, index: Nat): Decidable<lis
     }
 }
 
-public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
+public fun listGet<A: Type u>(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
     case List.nil => falseElim<A>(valid)
     case List.cons(head, tail) => when (index) {
         case Zero => head
@@ -41,7 +41,7 @@ public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, 
     }
 }
 
-private fun <A: Type u> lookupAt(xs: List<A>, index: Nat): Option<A> #transparent = when (xs) {
+private fun lookupAt<A: Type u>(xs: List<A>, index: Nat): Option<A> #transparent = when (xs) {
     case List.nil => Option.none<A>
     case List.cons(head, tail) => when (index) {
         case Zero => Option.some<A>(head)
@@ -49,11 +49,11 @@ private fun <A: Type u> lookupAt(xs: List<A>, index: Nat): Option<A> #transparen
     }
 }
 
-public fun <A: Type u> List<A>.getOrNone(index: Size): Option<A> #transparent = lookupAt(this, index.toNat)
+public fun getOrNone<A: Type u>(this: List<A>, index: Size): Option<A> #transparent = lookupAt(this, index.toNat)
 
-public fun <A: Type u> listLookupAt(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
+public fun listLookupAt<A: Type u>(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
 
-public val <A: Type u> List<A>.indices: SizeRange #transparent = SizeRange(0, this.size)
+public val indices<A: Type u>(this: List<A>): SizeRange #transparent = SizeRange(0, this.size)
 
 public theorem listAtBounds<A: Type u>(xs: List<A>):
     (index: Nat) -> (value: A) -> listAtValue(xs, index, value) -> listInBounds(xs, index) by proof {

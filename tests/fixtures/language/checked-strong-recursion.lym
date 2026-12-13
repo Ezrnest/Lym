@@ -13,7 +13,7 @@ private theorem subtractTwoBound(n: Nat): natLe(Succ(minus(Succ(Succ(n)), 2)), S
     @exact(natLeStep(n, n, natLeReflexive(n)))
 }
 
-private fun halfStep(n: Nat, recurse: (m: Nat) -> natLe(Succ(m), n) -> Nat): Nat #total = when (n) {
+private fun halfStep(n: Nat, recurse: (m: Nat, natLe(Succ(m), n)) -> Nat): Nat #total = when (n) {
     case Zero => Zero
     case Succ(oneLess) => when (oneLess) {
         case Zero => Zero

@@ -18,7 +18,7 @@ import lym.program.heap.StoreLens
 
 universe h,w
 
-public ghost fun <S: Type,T: Type h> accessorsReadWritten(op: HeapOp<S,T>): Prop #transparent = when (op) {
+public ghost fun accessorsReadWritten<S: Type,T: Type h>(op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.inspect(W,P,r,raw) => (obj: W) -> (v: P) -> raw.read(raw.write(obj,v)) == v
     case HeapOp.update(W,P,r,raw,v) => (obj: W) -> (p: P) -> raw.read(raw.write(obj,p)) == p
     case _ => True

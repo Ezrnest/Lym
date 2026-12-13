@@ -257,7 +257,7 @@ class JvmEffectValidationTest {
                 }
             }
 
-            private fun EffectTraversalView.{0, 0, 0, 0}<Pulling, Nat, spec(), Cursor, advances>.next(at: Cursor):
+            private fun next(this: EffectTraversalView.{0, 0, 0, 0}<Pulling, Nat, spec(), Cursor, advances>, at: Cursor):
                 SpecifiedPull.{0, 0, 0}<Nat, spec(), Cursor, this.positions.model, advances, at> {
                 this.receiver.recordPull()
                 if (isSecond(at)) {
@@ -3012,7 +3012,7 @@ class JvmEffectValidationTest {
             import lym.core.*
             public class Cell(var value: Nat)
 
-            private fun <A: Type> keep(value: A): A #total = value
+            private fun keep<A: Type>(value: A): A #total = value
             private fun forward(value: Nat): Nat #total = value
             private fun replace(value: Nat): Nat #total = forward(17)
             private fun checkedSize(value: Nat): Unit #total {
@@ -3466,7 +3466,7 @@ class JvmEffectValidationTest {
                 return plus(value, visits)
             }
 
-            private fun <A: Type> keep(prefix: List<A>, value: A): A #total = value
+            private fun keep<A: Type>(prefix: List<A>, value: A): A #total = value
 
             public fun entry(): Pair<Int,Pair<Pair<Nat,Pair<Nat,Int>>,Pair<Nat,Nat>>> {
                 val trace = Trace(0)

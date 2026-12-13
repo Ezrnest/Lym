@@ -20,15 +20,17 @@ Declaration   ::= MutualGroup | MutualInductives | NativeBinding | QuotientPrimi
                 | Visibility? (TypeAlias | TopVal | ClassDecl | InductiveDecl
                             | InterfaceDecl | ObjectDecl | ProofDecl | RuleGroup | AxiomDecl)
 Visibility    ::= "public" | "internal" | "private"
-TypeAlias     ::= "type" Ident Params? "=" Type ";"?
+TypeAlias     ::= "type" Ident TypeParams? Params? "=" Type ";"?
 TopVal        ::= "val" Ident (":" Type)? Transparent? "=" Expression | ExtensionVal
-ExtensionVal  ::= "val" TypeParams? Receiver Ident ":" Type Transparent? "=" Expression
+ExtensionVal  ::= "val" Ident TypeParams? "(" Receiver ")" ":" Type Transparent? "=" Expression
 ProofDecl     ::= "theorem" QualifiedName TypeParams? Params ":" Expression ProofBody
 RuleGroup     ::= "rulegroup" Ident "{" QualifiedName ("," QualifiedName)* ","? "}"
 AxiomDecl     ::= "axiom" QualifiedName TypeParams? Params ":" Expression
 NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
                   StringLiteral StringLiteral StringLiteral "assumes" Ident ";"?
 ```
+
+类型别名可以单独或同时声明泛型参数和值参数，如 `type Endo<A> = A -> A`、`type At<A>(x: A) = Endo<A>`。顶层 `val` 只有在声明[扩展属性](05-declarations.md#扩展属性)时才可带泛型参数，且此时必须显式标注结果类型。
 
 公理和原生绑定要求显式 `trusted package`。原生绑定的三个字符串依次指定 JAR 相对路径、小写 SHA-256 和 `Class#method` 入口。普通源码及证明引用参考函数。 [包与导入](04-source-files-packages.md#42-包与导入) · [原生绑定与目标公理集](../implementation/native-execution.md)
 
@@ -65,11 +67,11 @@ ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," Cla
                   (":" Type ("(" Arguments? ")")?)? ("{" ClassMethod* "}")?
 ClassParameter ::= (Visibility? ("ghost"? "val" | "var"))? Ident ":" Type
 ClassMethod   ::= ("public" | "internal")? ("open" "override"? | "override")?
-                  "fun" TypeParams? Ident Params+ (":" Type)? FunctionSpec* FunctionBody
+                  "fun" Ident TypeParams? Params+ (":" Type)? FunctionSpec* FunctionBody
 InterfaceDecl ::= "interface" Ident TypeParams? "{" InterfaceMember+ "}"
                 | "interface" Ident TypeParams? ":" Type "{" InterfaceMember* "}"
                 | "ref" "interface" Ident "{" InterfaceMember+ "}"
-InterfaceMember ::= Visibility? ("fun" TypeParams? Ident Params ":" Type
+InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
                     | ContextField | "theorem" Ident TypeParams? Params ":" Expression)
 ContextField  ::= "context" "val" Ident ":" Type
 ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ContextField "=" Expression | ProofDecl))* "}"
@@ -80,9 +82,10 @@ ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ContextFie
 ## 函数与规格
 
 ```text
-FunDecl       ::= ("ghost" | OperatorSpec)* "fun" TypeParams? Receiver? Ident Params+ (":" Type)?
-                  FunctionSpec* FunctionBody
-Receiver      ::= Type "."
+FunDecl       ::= ("ghost" | OperatorSpec)* "fun" Ident TypeParams?
+                  (Params+ | ExtensionParams Params*) (":" Type)? FunctionSpec* FunctionBody
+ExtensionParams ::= "(" Receiver ("," Param)* ")"
+Receiver      ::= "this" ":" Type
 FunctionBody  ::= "=" Expression | Block | ProofBody
 MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
 OperatorSpec  ::= "operator" "(" StringLiteral "," Fixity ("," Number)? ")"
@@ -105,22 +108,24 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 
 顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。`ghost` 函数修饰符用于顶层声明。`#transparent` 控制定义能否跨文件展开。 [编译期函数](18-erasure-semantics.md#ghost-fun) · [可见性与展开](04-source-files-packages.md#43-可见性) · [运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)
 
-普通函数的 `Params+` 表示一组或多组值参数。每组括号对应一次应用。返回类型和尾部契约写在最后一组之后。适用范围见[参数分组](05-declarations.md#参数分组)和[工具链限制](capabilities.md#函数状态与契约)。
+泛型参数写在函数名之后。扩展函数的接收者 `this: T` 只能位于第一组值参数的首位，不能带 `ghost` 或 `context`。类方法的接收者由类提供。 [泛型与接收者](05-declarations.md#泛型与接收者)
+
+每组值参数对应一次应用。返回类型和尾部契约写在最后一组之后。普通分组全函数在 `.lym` 中可同时声明 `#requires` 和 `#requires static`，在 `.lymx` 中只接受 `#requires static`。[分组程序函数](10-contracts.md#分组程序函数的契约)也可声明这两种前提和正常后置条件 `#ensures`，暂不支持 `#ensures throws`。 [参数分组](05-declarations.md#参数分组) · [工具链限制](capabilities.md#函数状态与契约)
 
 每个函数至多一条 `#decreases`。带关系的形式用于普通无抛出顶层函数的直接自调用。`mutual` 组内的函数须采用同一阶段并显式声明结果类型。承诺终止的组要求各成员都声明自然数度量。 [递归与终止](08-effects-purity-termination.md#81-结构递归) · [函数契约](10-contracts.md)
 
 ## 类型与形参
 
 ```text
-Type          ::= QualifiedName | Sort | Application | DependentPi | FunctionType
+Type          ::= QualifiedName | Sort | Application | FunctionType
                 | CallableType | Equality | TypeLambda | "(" Type ")"
+Application   ::= QualifiedName UniverseArgs? (TypeArgs | TypeArgs? "(" CallArguments? ")")
 Sort          ::= "Prop" | "Type" Level? | "Sort" Level
 Level         ::= LevelAtom ("+" "1")*
 LevelAtom     ::= Number | Ident | "(" Level ")"
                 | "max" "(" Level "," Level ")" | "imax" "(" Level "," Level ")"
-DependentPi   ::= "(" Binder ("," Binder)* ")" "->" Type
-Binder        ::= "ghost"? Ident ":" Type
-FunctionType  ::= Type "->" Type
+FunctionType  ::= Type "->" Type | ArrowGroup "->" Type
+ArrowGroup    ::= "(" CallableParam ("," CallableParam)* ")"
 CallableType  ::= "fun" CallableGroup+ ":" Type CallableSpec*
 CallableGroup ::= "(" (CallableParam ("," CallableParam)*)? ")"
 CallableParam ::= "ghost"? (Ident ":")? Type
@@ -132,11 +137,15 @@ Params        ::= "(" (Param ("," Param)*)? ")"
 Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 ```
 
-类型位置可以成组引入具名参数，命题表达式逐层引入单个参数。层级在文件开头声明。未解的类型或层级参数必须在提交声明前解决。
+泛型参数省略标注时默认为 `Type`，例如 `<A>` 等同于 `<A: Type>`。层级在文件开头声明。未解的类型或层级参数必须在提交声明前解决。
+
+类型位置可以成组引入具名或匿名参数，命题表达式逐层引入单个参数。全函数类型的每组形参须非空。`(A, B) -> C` 与 `fun(A, B): C #total` 都要求一次传入两个实参。`A -> B -> C` 与 `fun(A)(B): C #total` 都要求分两次调用。 [全函数与参数分组](06-types-and-propositions.md#全函数与参数分组)
 
 类型中的前缀和中缀运算与值、契约和证明中的运算共用[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)。例如 `!a == b` 始终解析为 `!(a == b)`。分组确定后，再按预期类型和操作数检查运算。
 
-可调用类型的语法包含 `#ensures`，不包括证明块和 `#requires`。当前检查器接受的子集见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。返回带规格的函数时，用括号界定其规格。以 `fun make(): (fun(): Nat #nothrow) #total` 为例，`#nothrow` 属于返回的函数，`#total` 属于 `make`。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
+程序回调类型可省略异常声明，也可写 `#nothrow` 或 `#throws`。连续多组形参共用一个结果类型时，末尾的异常上界只约束最后一组。返回带规格的函数时，用括号界定各层的规格。以 `fun make(): (fun(): Nat #throws Missing) #nothrow` 为例，`#nothrow` 属于 `make`，`#throws Missing` 属于返回的函数。
+
+可调用类型的语法包含 `#ensures`，不包括证明块和 `#requires`。当前检查器接受的子集见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
 
 ## 调用与证据
 
@@ -165,6 +174,8 @@ ContextEntry  ::= (Ident "=")? Expression
 
 显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
 
+带前提或正常后置条件的分组程序函数只接受位置实参，`using` 只能跟在最后一组之后，暂不支持 `gives`。部分应用可在完整的一组后结束。作为回调传递或返回时，剩余各组须符合[目标回调类型](10-contracts.md#部分应用作为程序回调)。
+
 `using` 提供前提证据，`gives` 命名正常返回后取得的证据。各子句至多出现一次，关键字须与前一部分的结束记号同一行。两者同时出现时，顺序为 `f(x) using (valid = h) gives (ok)`。无名写法 `using (h)` 要求恰有一条前提。 [前提](10-contracts.md#101-requires) · [后置条件](10-contracts.md#102-ensures)
 
 ## 语句与循环
@@ -175,7 +186,7 @@ BlockContents ::= (Statement ";"?)* Expression?
 Statement     ::= Val | Var | Assignment | Return | "break" | "continue"
                 | LocalFun | "mutual" "{" (LocalFun ";"?)+ "}"
                 | While | For | "ghost" Block | Expression
-LocalFun      ::= "fun" TypeParams? Ident Params+ (":" Type)? FunctionSpec* ("=" Expression | Block)
+LocalFun      ::= "fun" Ident TypeParams? Params+ (":" Type)? FunctionSpec* ("=" Expression | Block)
 Val           ::= "ghost"? "val" Ident (":" Type)? "=" Expression
                 | "ghost"? "val" "(" Ident "," Ident ")" "=" Expression
                 | "val" QualifiedName "(" (FieldPattern ("," FieldPattern)*)? ")" "=" Expression

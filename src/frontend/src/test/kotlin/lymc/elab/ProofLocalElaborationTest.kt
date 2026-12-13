@@ -135,9 +135,9 @@ class ProofLocalElaborationTest {
     @Test
     fun namedCallAppliesItsResultAfterTheDeclaredOperandsAndPreconditions() {
         val source = """
-            public fun <T: Type> make(input: Tag): T -> T #requires (premise: Fact) = { value: T -> value }
+            public fun make<T: Type>(input: Tag): T -> T #requires (premise: Fact) = { value: T -> value }
             public fun use(input: Tag): Tag {
-                val result = make(input, echo(input)) using (premise = Fact.holds)
+                val result = (make<Tag>(input) using (premise = Fact.holds))(echo(input))
                 return result
             }
         """
@@ -163,7 +163,7 @@ class ProofLocalElaborationTest {
         val programs = elaborate("""
             public type Endomorphism(T: Type) = (value: T) -> T
             public fun make(input: Tag): Endomorphism<Tag> = { value: Tag -> value }
-            public fun use(input: Tag): Tag = make(input, input)
+            public fun use(input: Tag): Tag = make(input)(input)
         """)
         val application = assertIs<SirValue.Apply>(programs.getValue(programs.keys.callableName("use")).returned)
         assertEquals(listOf(SirValue.Local(0)), assertIs<SirValue.Call>(application.function).arguments)
@@ -179,7 +179,7 @@ class ProofLocalElaborationTest {
     fun proofExpressionsApplyRemainingOperandsAfterCheckedRequirements() {
         val programs = elaborate("""
             public fun make(input: Tag): Tag -> Fact #requires (premise: Fact) = { value: Tag -> premise }
-            public fun use(input: Tag): Fact = make(input, input) using (premise = Fact.holds)
+            public fun use(input: Tag): Fact = (make(input) using (premise = Fact.holds))(input)
         """)
         val proof = assertIs<SirValue.Proof>(programs.getValue(programs.keys.callableName("use")).returned)
         val application = assertIs<LymTerm.App>(proof.term)

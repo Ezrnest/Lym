@@ -4,7 +4,7 @@ import lym.core.*
 import lym.collections.array.*
 import containerlib.*
 
-public fun <A: Type> normalize(policy: Canonical<A>, input: A): A #total
+public fun normalize<A: Type>(policy: Canonical<A>, input: A): A #total
     #ensures { result == policy.canonical(input) } {
     val first = policy.canonical(input)
     val next = policy.canonical(first)

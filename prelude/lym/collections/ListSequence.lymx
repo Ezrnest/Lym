@@ -10,19 +10,19 @@ import lym.core.Nat.Succ
 
 universe u
 
-public fun <A: Type u> listSize(xs: List<A>): Nat #transparent = when (xs) {
+public fun listSize<A: Type u>(xs: List<A>): Nat #transparent = when (xs) {
     case List.nil => Zero
     case List.cons(head, tail) => Succ(listSize(tail))
 }
 
-public fun <A: Type u> List<A>.isEmpty(): Bool #transparent = when (this) {
+public fun isEmpty<A: Type u>(this: List<A>): Bool #transparent = when (this) {
     case List.nil => true
     case List.cons(head, tail) => false
 }
 
-public fun <A: Type u> listIsNotEmpty(xs: List<A>): Bool #transparent = boolNot(List.isEmpty(xs))
+public fun listIsNotEmpty<A: Type u>(xs: List<A>): Bool #transparent = boolNot(List.isEmpty(xs))
 
-public fun <A: Type u> listTake(xs: List<A>, count: Nat): List<A> #transparent = when (xs) {
+public fun listTake<A: Type u>(xs: List<A>, count: Nat): List<A> #transparent = when (xs) {
     case List.nil => List.nil<A>
     case List.cons(head, tail) => when (count) {
         case Zero => List.nil<A>
@@ -30,7 +30,7 @@ public fun <A: Type u> listTake(xs: List<A>, count: Nat): List<A> #transparent =
     }
 }
 
-public fun <A: Type u> listDrop(xs: List<A>, count: Nat): List<A> #transparent = when (xs) {
+public fun listDrop<A: Type u>(xs: List<A>, count: Nat): List<A> #transparent = when (xs) {
     case List.nil => List.nil<A>
     case List.cons(head, tail) => when (count) {
         case Zero => xs
@@ -38,11 +38,11 @@ public fun <A: Type u> listDrop(xs: List<A>, count: Nat): List<A> #transparent =
     }
 }
 
-public val <A: Type u> List<A>.size: Size #transparent = Size(listSize(this))
+public val size<A: Type u>(this: List<A>): Size #transparent = Size(listSize(this))
 
-public fun <A: Type u> List<A>.take(count: Size): List<A> = listTake(this, count.toNat)
+public fun take<A: Type u>(this: List<A>, count: Size): List<A> = listTake(this, count.toNat)
 
-public fun <A: Type u> List<A>.drop(count: Size): List<A> = listDrop(this, count.toNat)
+public fun drop<A: Type u>(this: List<A>, count: Size): List<A> = listDrop(this, count.toNat)
 
 public theorem listSizeNil<A: Type u>(): listSize(List.nil<A>) == Zero by proof { @exact(refl) }
 

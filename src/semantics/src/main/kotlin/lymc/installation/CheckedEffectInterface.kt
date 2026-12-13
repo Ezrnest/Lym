@@ -194,7 +194,7 @@ internal fun checkedCallbackArguments(kernel: LymKernel, arguments: EffectArgume
 }
 
 private fun checkedCallbackParameter(kernel: LymKernel, scope: CoreContext, type: LymTerm): EffectCallbackType.Shape? =
-    EffectCallbackType.shape(kernel.whnf(scope, type))?.takeIf { it.errorType == EffectCallbackType.publicError }
+    EffectCallbackType.shape(kernel.whnf(scope, type))?.takeIf { it.hasSupportedBound }
 
 /** Project only the authored binders, retaining the names from the independently checked worker. */
 private fun authoredEffectType(sir: SirEffectFunction, worker: CheckedEffectBody, arguments: EffectArgumentTelescope): LymTerm {
@@ -213,11 +213,13 @@ data class PublishedEffectSignature(
     val nominalOwner: LName?, val axioms: Set<LName>,
     val virtualMethod: PublishedVirtualMethod? = null,
     val universeParameters: List<Int> = emptyList(),
-    val returnsNormalClosure: Boolean = false,
+    /** Number of consecutive, checked factory replies. A callable result type alone contributes none. */
+    val returnedClosureDepth: Int = 0,
     val callbackFieldAdmissions: List<ParameterField> = emptyList(),
     val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
 ) {
     val type get() = contract.type
+    val returnsNormalClosure get() = returnedClosureDepth > 0
 }
 
 data class PublishedVirtualAccessAdmission(val parameter: Int, val slot: LName)

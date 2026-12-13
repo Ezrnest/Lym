@@ -46,7 +46,7 @@ class MutualInductiveTest {
             import paths.*
             universe u
 
-            public ghost fun <A: Type u> fromStart(value: Start<A>): Nat #transparent by proof {
+            public ghost fun fromStart<A: Type u>(value: Start<A>): Nat #transparent by proof {
                 @induct(value) {
                     case Start.stop(item) => @exact(Nat.Zero)
                     case Start.next(tail) with ih => @exact(Nat.Succ(ih))
@@ -55,7 +55,7 @@ class MutualInductiveTest {
                 }
             }
 
-            public ghost fun <A: Type u> fromEdge(value: Edge<A>): Nat #transparent by proof {
+            public ghost fun fromEdge<A: Type u>(value: Edge<A>): Nat #transparent by proof {
                 @induct(value) {
                     case Edge.next(tail) with ih => @exact(Nat.Succ(ih))
                     case Start.skip(tail) with ih => @exact(Nat.Succ(ih))
@@ -76,9 +76,9 @@ class MutualInductiveTest {
 
             public theorem coversBoth<A: Type u>(startLaw: Start<A> -> Prop, edgeLaw: Edge<A> -> Prop,
                 leaf: (item: A) -> startLaw(Start.stop<A>(item)),
-                startNext: (tail: Edge<A>) -> edgeLaw(tail) -> startLaw(Start.next<A>(tail)),
-                startSkip: (tail: Edge<A>) -> edgeLaw(tail) -> startLaw(Start.skip<A>(tail)),
-                edgeNext: (tail: Start<A>) -> startLaw(tail) -> edgeLaw(Edge.next<A>(tail)),
+                startNext: (tail: Edge<A>, edgeLaw(tail)) -> startLaw(Start.next<A>(tail)),
+                startSkip: (tail: Edge<A>, edgeLaw(tail)) -> startLaw(Start.skip<A>(tail)),
+                edgeNext: (tail: Start<A>, startLaw(tail)) -> edgeLaw(Edge.next<A>(tail)),
                 value: Start<A>): startLaw(value) by proof {
                 @induct(value) {
                     case Start.stop(item) => @exact(leaf(item))
@@ -183,12 +183,12 @@ class MutualInductiveTest {
             }
 
             public theorem coversBoth<n: Nat>(
-                leftLaw: (i: Nat) -> Left<i> -> Prop,
-                rightLaw: (marked: Bool) -> Right<marked> -> Prop,
+                leftLaw: (i: Nat, Left<i>) -> Prop,
+                rightLaw: (marked: Bool, Right<marked>) -> Prop,
                 zeroCase: leftLaw(Nat.Zero, Left.zero),
-                leftStep: (flag: Bool) -> (tail: Right<flag>) -> rightLaw(flag, tail) ->
+                leftStep: (flag: Bool, tail: Right<flag>, rightLaw(flag, tail)) ->
                     leftLaw(Nat.Succ(Nat.Zero), Left.more<flag>(tail)),
-                rightStep: (k: Nat) -> (tail: Left<k>) -> leftLaw(k, tail) ->
+                rightStep: (k: Nat, tail: Left<k>, leftLaw(k, tail)) ->
                     rightLaw(true, Right.back<k>(tail)),
                 value: Left<n>): leftLaw(n, value) by proof {
                 @induct(value) {

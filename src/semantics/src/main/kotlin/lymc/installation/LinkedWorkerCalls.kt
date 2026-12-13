@@ -16,6 +16,7 @@ import lymc.signature.preludeName
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCore
 import lymc.sir.EffectCallInstance
+import lymc.sir.EffectCallbackType
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.SirEffectFunction
@@ -259,6 +260,9 @@ internal class LinkedWorkerCalls private constructor(
     fun registeredAccessLaw(scope: CoreContext, target: EffectCallInstance): LymTerm? =
         laws[target]?.accessSlot?.let(scope::termAt)
 
+    fun returnedClosureLaw(scope: CoreContext, target: EffectCallInstance): LymTerm =
+        scope.termAt(checkNotNull(laws.getValue(target).returnedClosureSlot))
+
     fun returnedClosureAt(
         kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Named, before: LymTerm, entryGrowth: () -> LymTerm,
     ): ReturnedClosureAt? {
@@ -267,7 +271,7 @@ internal class LinkedWorkerCalls private constructor(
         val signature = call.reference.returnedClosureSignature(call.argument, accessor)
         val measured = call.reference.returnedFieldGuarantee(kernel, scope, call.argument, accessor)
         val post = listOf(call.argument, before, entryGrowth()).fold(scope.termAt(slot), LymTerm::App)
-        return ReturnedClosureAt(signature, post, measured)
+        return ReturnedClosureAt(signature, post, measured, call.callee.returnedClosureDepth)
     }
 
     fun hasNominalLaw(target: EffectCallInstance): Boolean = laws[target]?.call?.hasEntryAdmissions == true
@@ -360,7 +364,8 @@ internal class LinkedWorkerCalls private constructor(
                     if (!callee.returnsNormalClosure && callee.returnedMeasuredField == null) {
                         throw CoreKernelException("call to '${callee.name}' needs a checked returned callback")
                     }
-                    val type = linkedInvocationReturnedClosureType(kernel, scope, call.weaken(scope.size - slot), accessor)
+                    val type = linkedInvocationReturnedClosureType(kernel, scope, call.weaken(scope.size - slot), accessor,
+                        callee.returnedClosureDepth)
                     scope = scope.extend("returnedClosure", type)
                 }
                 laws[target] = RegisteredCallPremise(slot, call, valuePosts, accessSlot, returnedClosureSlot)
@@ -599,12 +604,30 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
 
     fun withCallbackReceipt(
         scope: CoreContext, signature: LinkedCallbackReceiptSignature, handle: LymTerm, registry: LymTerm,
-        growth: LymTerm, receipt: LymTerm,
-    ): LinkedProofRegistry = LinkedProofRegistry(calls, issued + ReceivedCallback(scope.size, signature, handle, registry, growth, receipt))
+        growth: LymTerm, receipt: LymTerm, depth: Int = 1,
+    ): LinkedProofRegistry = LinkedProofRegistry(calls, issued + ReceivedCallback(scope.size, signature, handle, registry, growth, receipt, depth))
     fun registered(scope: CoreContext, site: EffectProofInvocation.Named): RegisteredProofCall = calls.matchInvocation(scope, site)
     fun returnedClosureAt(
         kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Named, before: LymTerm, entryGrowth: () -> LymTerm,
     ): ReturnedClosureAt? = calls.returnedClosureAt(kernel, scope, site, before, entryGrowth)
+    /** Apply the postcondition attached to this exact handle, with growth from its issuance. */
+    fun nestedClosureAt(
+        kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Callback, reply: LymTerm,
+        before: LymTerm, registry: LymTerm, growth: LymTerm,
+    ): ReturnedClosureAt? {
+        val issuedHandle = issued.lastOrNull { it is ReceivedCallback && it.handle(scope) == site.handle }
+            as? ReceivedCallback ?: return null
+        if (issuedHandle.layers < 2) return null
+        val (system, error) = issuedHandle.signature(scope).indices
+        val from = issuedHandle.registry(scope)
+        val actualGrowth = growthAt(scope, system, error, registry, growth, from)
+        val post = listOf(site.argument, before, actualGrowth).fold(issuedHandle.post(scope), LymTerm::App)
+        val shape = EffectCallbackType.shape(kernel.whnf(scope, reply))
+            ?: throw CoreKernelException("a nested callback receipt requires a callable reply")
+        val signature = linkedCallbackNormalSignature(system, error, tableAt(scope), shape, universe)
+        return ReturnedClosureAt(signature, post, null, issuedHandle.layers - 1)
+    }
+
     fun hasRegisteredLaw(target: EffectCallInstance): Boolean = calls.hasRegisteredLaw(target)
     fun registeredAccessLaw(scope: CoreContext, target: EffectCallInstance): LymTerm? = calls.registeredAccessLaw(scope, target)
     fun hasNominalLaw(target: EffectCallInstance): Boolean = calls.hasNominalLaw(target)
@@ -1065,13 +1088,15 @@ internal sealed interface LinkedRegistryStep {
 /** Evidence supplied by the actual entry or normal return, in its original binder scope. */
 private class ReceivedCallback(
     private val depth: Int, private val signature: LinkedCallbackReceiptSignature, private val handle: LymTerm,
-    private val registry: LymTerm, private val growth: LymTerm, private val receipt: LymTerm,
+    private val registry: LymTerm, private val growth: LymTerm, private val receipt: LymTerm, val layers: Int,
 ) : LinkedRegistryStep {
+    private val contract = ReturnedClosureContract(signature, layers)
     fun signature(scope: CoreContext) = signature.weaken(scope.size - depth)
     fun handle(scope: CoreContext) = handle.weaken(scope.size - depth)
     override fun registry(scope: CoreContext) = registry.weaken(scope.size - depth)
     override fun growth(scope: CoreContext) = growth.weaken(scope.size - depth)
-    fun receipt(scope: CoreContext) = receipt.weaken(scope.size - depth)
+    fun receipt(scope: CoreContext) = contract.normal(registry, handle, receipt).weaken(scope.size - depth)
+    fun post(scope: CoreContext) = contract.post(registry, handle, receipt).weaken(scope.size - depth)
 }
 
 internal sealed class IssuedWorker(private val handleSlot: Int) : LinkedRegistryStep {

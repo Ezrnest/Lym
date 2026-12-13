@@ -5,17 +5,17 @@ import lym.logic.*
 
 universe u, v, w
 
-public fun <A: Type u> Option<A>.isSome(): Bool #transparent = when (this) {
+public fun isSome<A: Type u>(this: Option<A>): Bool #transparent = when (this) {
     case Option.none => false
     case Option.some(item) => true
 }
 
-public fun <A: Type u, B: Type v> Option<A>.map(transform: A -> B): Option<B> #transparent = when (this) {
+public fun map<A: Type u, B: Type v>(this: Option<A>, transform: A -> B): Option<B> #transparent = when (this) {
     case Option.none => Option.none<B>
     case Option.some(item) => Option.some<B>(transform(item))
 }
 
-public fun <A: Type u> Option<A>.getOrElse(fallback: Unit -> A): A #transparent = when (this) {
+public fun getOrElse<A: Type u>(this: Option<A>, fallback: Unit -> A): A #transparent = when (this) {
     case Option.none => fallback(unit)
     case Option.some(item) => item
 }

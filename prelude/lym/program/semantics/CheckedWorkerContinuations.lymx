@@ -4,10 +4,10 @@ import lym.program.computation.Computation
 
 universe h
 
-public fun <S: Type,E: Type,X: Type h,A: Type h> checkedHeapContinuation(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
+public fun checkedHeapContinuation<S: Type,E: Type,X: Type h,A: Type h>(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
     ghost Q: Heap.{h}<S> -> Prop,ghost after: WorkerHeapPost.{h}<S,E,X,first,nativeHeapLayouts.{h}<S>,Q>): Computation<S,E,A> #transparent =
     Computation.bind.{h}<S,E,X,A>(first,next)
 
-public fun <S: Type,E: Type,X: Type h,A: Type h> checkedHeapReplies(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
+public fun checkedHeapReplies<S: Type,E: Type,X: Type h,A: Type h>(first: Computation<S,E,X>,next: X -> Computation<S,E,A>,
     ghost post: X -> Heap.{h}<S> -> Prop,ghost after: WorkerReplyPost.{h}<S,E,X,first,nativeHeapLayouts.{h}<S>,post>):
     Computation<S,E,A> #transparent = Computation.bind.{h}<S,E,X,A>(first,next)

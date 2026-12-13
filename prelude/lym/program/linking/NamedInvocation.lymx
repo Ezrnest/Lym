@@ -13,7 +13,7 @@ import lym.program.semantics.linkedSelf
 
 universe h
 
-public fun <S: Type,E: Type,K: Type> installedShape(image: K -> PublishedCode.{h}<S,E>,key: K): CodeSpec.{h} #transparent =
+public fun installedShape<S: Type,E: Type,K: Type>(image: K -> PublishedCode.{h}<S,E>,key: K): CodeSpec.{h} #transparent =
     image(key).shape
 
 // Installation starts with the actual registry prefix. Reserving the next row
@@ -23,19 +23,19 @@ public inductive class NamedInstallation<S: Type,E: Type,A: Type h,B: A -> Type 
     before: Registry<S,K,installedShape<S,E,K>(image)>,
     shape: recursiveSignature<S,A,B>() == installedShape<S,E,K>(image,key)): Type (h + 1)
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
-    namedRegistry(link: NamedInstallation<S,E,A,B,code>): Registry<S,link.K,installedShape<S,E,link.K>(link.image)> #transparent =
+public fun namedRegistry<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>(
+    link: NamedInstallation<S,E,A,B,code>): Registry<S,link.K,installedShape<S,E,link.K>(link.image)> #transparent =
     extendRegistry(link.before,recursiveEntry<S,link.K,installedShape<S,E,link.K>(link.image),A,B>(link.before,link.key,link.shape))
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
-    namedInstance(link: NamedInstallation<S,E,A,B,code>): Fn<S,A,B> #transparent =
+public fun namedInstance<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>(
+    link: NamedInstallation<S,E,A,B,code>): Fn<S,A,B> #transparent =
     reservedSelf<S,link.K,installedShape<S,E,link.K>(link.image),A,B>(link.before)
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
-    namedInstanceValid(link: NamedInstallation<S,E,A,B,code>):
+public fun namedInstanceValid<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>(
+    link: NamedInstallation<S,E,A,B,code>):
     ValidFn<S,link.K,installedShape<S,E,link.K>(link.image),namedRegistry(link),A,B,namedInstance(link)> #transparent =
     linkedSelf<S,link.K,installedShape<S,E,link.K>(link.image),A,B>(link.before,link.key,link.shape)
 
-public fun <S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>
-    invokeNamed(link: NamedInstallation<S,E,A,B,code>,argument: A): Computation<S,E,B(argument)> #transparent =
+public fun invokeNamed<S: Type,E: Type,A: Type h,B: A -> Type h,code: PublishedCode.{h}<S,E>>(
+    link: NamedInstallation<S,E,A,B,code>,argument: A): Computation<S,E,B(argument)> #transparent =
     Computation.invoke<S,E,A,B>(namedInstance(link),argument)

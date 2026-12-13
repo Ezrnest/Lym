@@ -29,7 +29,7 @@ public val NatMultiplication: Monoid<Nat> #transparent =
         eqTrans(times(value, 1), times(1, value), value, timesComm(value, 1), plusZeroRight(value))
     })
 
-public fun <A: Type> monoidFold(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
+public fun monoidFold<A: Type>(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
     case List.nil => ctx.identity
     case List.cons(head, tail) => ctx.parent.op(head, monoidFold(ctx, tail))
 }

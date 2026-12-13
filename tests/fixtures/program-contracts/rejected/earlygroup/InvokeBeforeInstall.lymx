@@ -13,7 +13,7 @@ universe h
 // Try to run exactly the same invocation using only its post-install evidence.
 private theorem invokeBeforeInstall<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,X: Type h,H: Type h,
     A: Type h,B: A -> Type h>(sites: Nat -> Option<K>,bodies: Bodies<K,spec,{ Y: Type h -> Program<S,E,Y> }>,
-    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,g: GroupRequest<S,K,spec,X,H>,
+    allowed: (ClosureEntry<K,spec>, LiveState<S,K,spec>) -> Prop,g: GroupRequest<S,K,spec,X,H>,
     captured: X,before: LiveState<S,K,spec>,f: Fn<S,A,B>,arg: A,reserved: f.id == listSize(before.table.entries),
     issued: enabled(liveMachine<S,K,spec,E>(sites,bodies,allowed),Computation.invoke<S,E,A,B>(f,arg),groupState(g,captured,before))):
     enabled(liveMachine<S,K,spec,E>(sites,bodies,allowed),Computation.invoke<S,E,A,B>(f,arg),before) by proof {

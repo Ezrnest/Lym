@@ -23,7 +23,7 @@ public fun twins(): Table #transparent = extendRegistry(table(),captures(rightGe
 public ghost fun twinHeap(d: Fields): Heap.{0}<Unit> #transparent = allocateCell<Unit,Callback>(
     allocateCell<Unit,Nat>(allocateCell<Unit,Nat>(heap(d.leftCount,d.leftSpare,callback(2)),d.rightCount),d.rightSpare),callback(1))
 
-private ghost fun <A: Type,r: Ref<Unit,A>> keepLeft(at: RefAt<Unit,A,layout(),r>): RefAt<Unit,A,six(),r> #transparent =
+private ghost fun keepLeft<A: Type,r: Ref<Unit,A>>(at: RefAt<Unit,A,layout(),r>): RefAt<Unit,A,six(),r> #transparent =
     RefAt<Unit,A,six(),r>(extendLocation(extendLocation(extendLocation(at.location,Nat),Nat),Callback))
 
 private ghost fun rightCounterAt(): RefAt<Unit,Nat,six(),rightGenerator().count> #transparent =

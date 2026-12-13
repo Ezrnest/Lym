@@ -10,7 +10,7 @@ public inductive class Tree<A: Type u>: Type u {
 }
 
 // These definitions exercise logical computation through the checked eliminators.
-public ghost fun <A: Type u, B: Type v> treeMap(transform: A -> B, tree: Tree<A>): Tree<B> #transparent =
+public ghost fun treeMap<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>): Tree<B> #transparent =
     Tree.nestedRec.{u, v + 1}<A>(
         { _: Tree<A> -> Tree<B> },
         { _: List<Tree<A>> -> List<Tree<B>> },
@@ -19,11 +19,11 @@ public ghost fun <A: Type u, B: Type v> treeMap(transform: A -> B, tree: Tree<A>
         { child, mappedChild, tail, mappedTail -> List.cons<Tree<B>>(mappedChild, mappedTail) },
         tree)
 
-public ghost fun <A: Type u, B: Type v> mapChildren(transform: A -> B, children: List<Tree<A>>): List<Tree<B>> #transparent =
+public ghost fun mapChildren<A: Type u, B: Type v>(transform: A -> B, children: List<Tree<A>>): List<Tree<B>> #transparent =
     List.rec.{u, v + 1}(Tree<A>, { _: List<Tree<A>> -> List<Tree<B>> }, List.nil<Tree<B>>,
         { child, tail, mappedTail -> List.cons<Tree<B>>(treeMap(transform, child), mappedTail) }, children)
 
-public ghost fun <A: Type u> treeSize(tree: Tree<A>): Nat #transparent =
+public ghost fun treeSize<A: Type u>(tree: Tree<A>): Nat #transparent =
     Tree.nestedRec.{u, 1}<A>(
         { _: Tree<A> -> Nat },
         { _: List<Tree<A>> -> Nat },
@@ -32,7 +32,7 @@ public ghost fun <A: Type u> treeSize(tree: Tree<A>): Nat #transparent =
         { child, childSize, tail, tailSize -> plus(childSize, tailSize) },
         tree)
 
-public ghost fun <A: Type u> sumSizes(children: List<Tree<A>>): Nat #transparent =
+public ghost fun sumSizes<A: Type u>(children: List<Tree<A>>): Nat #transparent =
     List.rec.{u, 1}(Tree<A>, { _: List<Tree<A>> -> Nat }, Nat.Zero,
         { child, tail, tailSize -> plus(treeSize(child), tailSize) }, children)
 

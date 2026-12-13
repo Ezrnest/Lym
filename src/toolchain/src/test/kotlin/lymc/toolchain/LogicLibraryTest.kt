@@ -117,7 +117,7 @@ class LogicLibraryTest {
             package lib
             universe u
             public class Box<A: Type u, n: Size>(var stored: A) {
-                public fun <B: Type u> echo(value: B): B #total #transparent = value
+                public fun echo<B: Type u>(value: B): B #total #transparent = value
             }
         """)
         val input = publish(provider)
@@ -166,8 +166,8 @@ class LogicLibraryTest {
         val leaf = source("producer/leaf/Box.lymx", """
             package leaf
             public inductive class Box<A: Type>(item: A): Type
-            public fun <A: Type> Box<A>.read(): A #transparent = this.item
-            public fun <A: Type> Box<A>.read(fallback: Bool): Bool #transparent = fallback
+            public fun read<A: Type>(this: Box<A>): A #transparent = this.item
+            public fun read<A: Type>(this: Box<A>, fallback: Bool): Bool #transparent = fallback
             public theorem reflexive(n: Nat): n == n by proof { @exact(hidden(n)) }
             private theorem hidden(n: Nat): n == n by proof { @exact(refl) }
         """)
@@ -287,7 +287,7 @@ class LogicLibraryTest {
         val providerText = """
             package lib
             import lym.core.*
-            public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
+            public fun identity<A: Type>(x: A): A #total #ensures { result == x } = x
             public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
         """.trimIndent()
         val provider = source("producer/lib/Wrappers.lym", providerText)

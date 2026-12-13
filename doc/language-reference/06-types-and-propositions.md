@@ -31,8 +31,8 @@ x == y    : Bool  // 值位置；命题位置为核心等式
 ```lym
 universe u, v
 
-public fun <A: Type u> identity(x: A): A #total = x
-public type Function(A: Sort u, B: Sort v) = A -> B
+public fun identity<A: Type u>(x: A): A #total = x
+public type Function<A: Sort u, B: Sort v> = A -> B
 public theorem identityLaw<A: Type u>(x: A): identity(x) == x by proof {
     @exact(refl)
 }
@@ -84,12 +84,40 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 
 ## 6.4 函数类型
 
-非依赖函数类型用 `A -> B`。`A -> B -> C` 按右结合解析为 `A -> (B -> C)`。依赖函数用 `(x: A) -> B(x)`。嵌套形式 `(x: A) -> (y: B(x)) -> C(x, y)` 可用于类型、定理目标和证明动作的参数。前一个绑定在后续参数类型及最终结果类型中可见。
+### 全函数与参数分组
 
-类型标注和类型别名允许把具名参数合写成 `(x: A, y: B(x)) -> C(x, y)`。定理目标和证明动作中的命题使用逐层绑定。两种形式均对应嵌套的核心 `Pi`。
+箭头类型和显式标注 `#total` 的函数类型都要求[纯性、终止和无异常](08-effects-purity-termination.md#函数效果速查)。每次应用须传齐一组实参，可以在组与组之间保存返回的函数。
+
+| 箭头写法 | 显式全函数类型 | 调用 |
+| --- | --- | --- |
+| `A -> B` | `fun(A): B #total` | `f(a)` |
+| `(A, B) -> C` | `fun(A, B): C #total` | `f(a, b)` |
+| `A -> B -> C` | `fun(A)(B): C #total` | `f(a)(b)` |
+| `A -> (B, C) -> D` | `fun(A)(B, C): D #total` | `f(a)(b, c)` |
+| `(x: A, y: B(x)) -> C(x, y)` | `fun(x: A, y: B(x)): C(x, y) #total` | `f(a, b)`，其中 `b: B(a)` |
+| `(x: A) -> (y: B(x)) -> C(x, y)` | `fun(x: A)(y: B(x)): C(x, y) #total` | `f(a)(b)`，其中 `b: B(a)` |
+
+`A -> B -> C` 右结合为 `A -> (B -> C)`。第一次调用 `f(a)` 返回 `B -> C`，第二次调用才传入 `b`。合写成 `f(a, b)` 会多传一个实参。`(A, B) -> C` 则要求一次传入两个实参，调用 `f(a)` 会缺少一个实参。 [分组调用](07-expressions-statements.md#分组调用)
+
+**参数分组是全函数类型的一部分。** 绑定局部值、传入函数实参和返回函数时，分组都须匹配。例如，给定 `f: Nat -> Nat -> Nat`，写 `val g: (Nat, Nat) -> Nat = f` 会在绑定处报错。要合并或拆开参数组，可用 lambda 明确每次调用接收哪些实参。
+
+```lym
+fun together(f: Nat -> Nat -> Nat): (Nat, Nat) -> Nat #total =
+    { a, b -> f(a)(b) }
+
+fun separate(f: (Nat, Nat) -> Nat): Nat -> Nat -> Nat #total =
+    { x -> { y -> f(x, y) } }
+```
+
+函数类型别名保留定义中的分组。例如 `type Curried = Nat -> Nat -> Nat` 要求 `f(a)(b)`，`type Together<A> = (A, A) -> A` 要求 `f(a, b)`。通过已发布接口导入这些别名或用 `as` 改名时，形参、局部值和显式声明的全函数返回类型仍遵守相同的调用规则。别名再引用另一个函数类型别名时，按定义处可见的名称逐层展开。
+
+依赖函数的前一个形参在后续形参类型和结果类型中可见，同一签名中的具名形参不能重名。类型标注和类型别名允许成组绑定。定理目标和证明动作中的命题逐层引入参数。即使两种分组对应相同的嵌套核心 `Pi`，源码中的全函数值仍须遵守各自的分组。
 
 ```lym
 type KeepFlag = (flag: Bool, evidence: flag == flag) -> Bool
+
+fun applyBoth<A>(f: (A, A) -> A, x: A): A #total = f(x, x)
+fun applyInOrder<A>(f: A -> A -> A, x: A): A #total = f(x)(x)
 
 theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
     @intro(flag)
@@ -97,18 +125,25 @@ theorem reflexiveFlags(): (flag: Bool) -> flag == flag by proof {
 }
 ```
 
-下列类型的调用方式和保证不同。表中的 `A`、`B`、`C`、`D` 表示类型，`B(x)` 表示依赖 `x` 的类型。
+全函数类型每组至少要有一个参数。`() -> B` 和 `fun(): B #total` 当前不受支持。`Unit -> B` 接受一个参数，调用时写 `f(unit)`。具名函数仍可声明为 `fun f(): B #total`，调用时写 `f()`。
+
+<a name="无异常程序回调"></a>
+
+### 程序回调类型
+
+`fun(A): B` 描述一次程序调用。正常返回时结果类型为 `B`。省略异常声明时，签名允许 `RuntimeException` 及其子类逸出。写 `#throws E` 可增加业务异常，写 `#nothrow` 则保证无异常逸出。这三种签名都允许修改状态或不终止。
 
 | 写法 | 调用 | 签名给出的保证 |
 | --- | --- | --- |
-| `A -> B` | `f(a)` | 全函数，结果类型为 `B` |
-| `(x: A) -> B(x)` | `f(a)` | 全函数，结果类型为 `B(a)` |
-| `fun(x: A): B(x) #nothrow` | `f(a)` | 正常返回时结果类型为 `B(a)`。无异常保证本身不要求终止或纯性 |
+| `fun(x: A): B(x)` | `f(a)` | 正常返回时结果类型为 `B(a)`，异常上界为 `RuntimeException` |
+| `fun(A): B #throws E` | `f(a)` | 允许 `RuntimeException`、`E` 及其子类逸出 |
 | `fun(): B #nothrow` | `f()` | 无参回调，保证无异常逸出 |
 | `fun(Unit): B #nothrow` | `f(unit)` | 接受一个 `Unit` 实参，保证无异常逸出 |
-| `fun(A)(B, C): D #nothrow` | `f(a)(b, c)` | 第一次调用返回接受两个实参的函数，第二次调用返回 `D`。两次调用均保证无异常逸出 |
+| `fun(A)(B, C): D #throws E` | `f(a)(b, c)` | 第一次调用无异常地返回回调，第二次调用适用 `#throws E` |
 
-连续的参数组表示[分组应用](05-declarations.md#参数分组)。例如，`fun(A)(B, C): D #nothrow` 的第一次应用返回 `fun(B, C): D #nothrow`。显式写出每层的规格时，用括号划定范围，例如 `fun(A): (fun(B, C): D #nothrow) #nothrow`。见[类型与形参](14-ebnf.md#类型与形参)和[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。
+连续的参数组表示[分组应用](05-declarations.md#参数分组)。前几次调用无异常地返回下一组的函数值，最后一次调用才使用声明的异常上界。省略异常声明时也如此。`fun(A)(B, C): D` 展开为 `fun(A): (fun(B, C): D) #nothrow`。若末组声明 `#nothrow`，则每次调用都保证无异常逸出。
+
+分组程序函数的部分应用须匹配剩余的每一组。例如，`f: fun(A)(B)(C): D #throws E` 的 `f(a)` 仍须分两次调用。将其赋给 `fun(B, C): D #throws E` 会错误地合并两组，赋给 `fun(B)(C): D #nothrow` 会丢失末组可能抛出的异常。 [部分应用作为程序回调](10-contracts.md#部分应用作为程序回调) · [回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界) · [类型与形参](14-ebnf.md#类型与形参)
 
 ## 6.5 精化类型
 
@@ -264,6 +299,6 @@ lift(f, h, mk(a)) ≡ f(a)
 
 例如库可以把多重集 `Multiset<A>` 定义为列表按排列关系取商。长度在排列下保持，因而 `card(mk(xs)) ≡ length(xs)`。交换两个不同元素所得的商值由 `sound` 证明相等。取第一个元素的 `head?` 在两个排列上会给出不同结果，不能提升为多重集运算。运行时可保存代表元，但布尔比较、哈希和序列化等可观察结果都须与代表元的选择无关。商本身不提供可判定相等；用经典选择取得代表元只适用于非计算上下文。
 
-Prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: A -> A -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
+Prelude 以 `@primitive("quotient") public type Quot(A: Sort u, R: (A, A) -> Prop): Sort u` 声明 `Quot`。内核核验该类型族并生成引入和消去规则，供源码接口 `quotMk`、`quotLift` 和 `quotInd` 使用。商计算规则列入 `kernelRules`。库另提供 `Setoid`（等价关系及其证明）、`Quotient`（按该关系取商）、`quotMap` 和 `quotLift2`。`quotMap` 接收目标商的等式证据。 [源码商接口](../../prelude/lym/core/Quot.lymx)
 
 使用 `sound` 时写 `import lym.quotient.quotSound`。该导入将 `quotSound` 公理计入 `trustSummary`。例如多重集用它证明交换相邻元素所得的商值相等。 [商等式公理](../../prelude/lym/quotient/Sound.lymx) · [多重集示例](../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)

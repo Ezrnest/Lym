@@ -41,16 +41,16 @@ public inductive class ProofGoal: Type {
         constructorView: Option<ProofTerm>): ProofGoal
 }
 
-public fun ProofLocal.name(): String #transparent = when (this) { case ProofLocal.binding(value, _, _, _) => value }
-public fun ProofLocal.bindingType(): ProofTerm #transparent = when (this) { case ProofLocal.binding(_, value, _, _) => value }
-public fun ProofLocal.reference(): ProofRef #transparent = when (this) { case ProofLocal.binding(_, _, value, _) => value }
-public fun ProofLocal.origin(): ProofLocalOrigin #transparent = when (this) { case ProofLocal.binding(_, _, _, value) => value }
+public fun name(this: ProofLocal): String #transparent = when (this) { case ProofLocal.binding(value, _, _, _) => value }
+public fun bindingType(this: ProofLocal): ProofTerm #transparent = when (this) { case ProofLocal.binding(_, value, _, _) => value }
+public fun reference(this: ProofLocal): ProofRef #transparent = when (this) { case ProofLocal.binding(_, _, value, _) => value }
+public fun origin(this: ProofLocal): ProofLocalOrigin #transparent = when (this) { case ProofLocal.binding(_, _, _, value) => value }
 
-public fun ProofGoal.target(): ProofTerm #transparent = when (this) { case ProofGoal.view(value, _, _, _, _) => value }
-public fun ProofGoal.locals(): List.{0}<ProofLocal> #transparent = when (this) { case ProofGoal.view(_, value, _, _, _) => value }
-public fun ProofGoal.goalCount(): Nat #transparent = when (this) { case ProofGoal.view(_, _, value, _, _) => value }
-public fun ProofGoal.position(): Nat #transparent = when (this) { case ProofGoal.view(_, _, _, value, _) => value }
-public fun ProofGoal.branch(): Option<ProofTerm> #transparent = when (this) { case ProofGoal.view(_, _, _, _, value) => value }
+public fun target(this: ProofGoal): ProofTerm #transparent = when (this) { case ProofGoal.view(value, _, _, _, _) => value }
+public fun locals(this: ProofGoal): List.{0}<ProofLocal> #transparent = when (this) { case ProofGoal.view(_, value, _, _, _) => value }
+public fun goalCount(this: ProofGoal): Nat #transparent = when (this) { case ProofGoal.view(_, _, value, _, _) => value }
+public fun position(this: ProofGoal): Nat #transparent = when (this) { case ProofGoal.view(_, _, _, value, _) => value }
+public fun branch(this: ProofGoal): Option<ProofTerm> #transparent = when (this) { case ProofGoal.view(_, _, _, _, value) => value }
 
 public inductive class ProofTypePattern: Type 1 {
     case goal: ProofTypePattern
@@ -123,9 +123,9 @@ public inductive class ProofPlan: Type 1 {
     private case deferred(identity: Nat): ProofPlan
 }
 
-public fun <P: Prop> proofRule(evidence: P): ProofAction #transparent = ProofAction.rule<P>(evidence)
-public fun <P: Prop> proofRuleAt(evidence: P, argument: ProofRef): ProofAction #transparent = ProofAction.ruleAt<P>(evidence, argument)
-public fun <P: Prop> proofRuleWith(evidence: P, arguments: List<ProofRef>): ProofAction #transparent = ProofAction.ruleWith<P>(evidence, arguments)
+public fun proofRule<P: Prop>(evidence: P): ProofAction #transparent = ProofAction.rule<P>(evidence)
+public fun proofRuleAt<P: Prop>(evidence: P, argument: ProofRef): ProofAction #transparent = ProofAction.ruleAt<P>(evidence, argument)
+public fun proofRuleWith<P: Prop>(evidence: P, arguments: List<ProofRef>): ProofAction #transparent = ProofAction.ruleWith<P>(evidence, arguments)
 
-public fun <State: Type> proofStepping(initial: State, next: State -> ProofGoal -> ProofStep<State, ProofPlan>): ProofPlan #transparent =
+public fun proofStepping<State: Type>(initial: State, next: State -> ProofGoal -> ProofStep<State, ProofPlan>): ProofPlan #transparent =
     ProofPlan.stepping<State>(initial, next)

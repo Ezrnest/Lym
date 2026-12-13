@@ -10,24 +10,24 @@ universe h,w
 public type BodyContract(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,B: X -> Type h,worker: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,
     failed: X -> E -> Prop,demand: Prop) =
-    (x: X) -> (s: St) -> And<RequestWlp<S,K,spec,E,St,m,B(x),{ T: Type h,_: HeapOp<S,T>,_: St -> True },
+    (x: X, s: St) -> And<RequestWlp<S,K,spec,E,St,m,B(x),{ T: Type h,_: HeapOp<S,T>,_: St -> True },
         { out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },worker(x),s>,
         demand -> HasCompletion(S,K,spec,E,St,m,B(x),worker(x),s)>
 
 public type LinkedContract(E: Type,X: Type h,B: X -> Type h,worker: (x: X) -> Computation<Unit,E,B(x)>,
     ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop) =
-    (K: Type) -> (image: K -> PublishedCode.{h}<Unit,E>) -> (sites: Nat -> Option<K>) ->
-    (allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
+    (K: Type, image: K -> PublishedCode.{h}<Unit,E>, sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,linkedSpec<Unit,E,K>(image)> -> LiveState<Unit,K,linkedSpec<Unit,E,K>(image)> -> Prop) ->
     BodyContract<Unit,K,linkedSpec<Unit,E,K>(image),E,LiveState<Unit,K,linkedSpec<Unit,E,K>(image)>,linkedMachine(image,sites,allowed),
         X,B,worker,ok,failed,demand>
 
 // This common introduction covers a worker ending in a typed return or throw after
 // reducing its pure control flow. Written effects require their own checked body law.
-public ghost fun <S: Type,E: Type,A: Type h> immediate(p: Computation<S,E,A>):
+public ghost fun immediate<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>):
     (A -> Prop) -> (E -> Prop) -> Prop #transparent = when (p) {
-        case Computation.done(T,v) => { ok,_ -> ok(v) }
-        case Computation.raise(T,e) => { _,failed -> failed(e) }
-        case _ => { _,_ -> False }
+        case Computation.done(T,v) => { ok -> { _ -> ok(v) } }
+        case Computation.raise(T,e) => { _ -> { failed -> failed(e) } }
+        case _ => { _ -> { _ -> False } }
     }
 
 private type At(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
@@ -37,7 +37,7 @@ private type At(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Ma
 
 private theorem immediateAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
     p: Computation<S,E,A>,s: St,unique: atomicUnique(m)):
-    (ok: A -> Prop) -> (bad: E -> Prop) -> immediate(p)(ok,bad) -> At<S,K,spec,E,St,m,A,p,s,ok,bad> by proof {
+    (ok: A -> Prop) -> (bad: E -> Prop) -> immediate(p)(ok)(bad) -> At<S,K,spec,E,St,m,A,p,s,ok,bad> by proof {
     when (p) {
         case Computation.done(T,v) => {
             @intro(ok) @intro(bad) @intro(holds)
@@ -55,7 +55,7 @@ private theorem immediateAt<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
 
 public theorem immediateContract<E: Type,X: Type h,B: X -> Type h>(worker: (x: X) -> Computation<Unit,E,B(x)>,
     ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop,
-    checked: (x: X) -> immediate.{h}<Unit,E,B(x)>(worker(x))(ok(x),failed(x))): LinkedContract<E,X,B,worker,ok,failed,demand> by proof {
+    checked: (x: X) -> immediate.{h}<Unit,E,B(x)>(worker(x))(ok(x))(failed(x))): LinkedContract<E,X,B,worker,ok,failed,demand> by proof {
     @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(x) @intro(s)
     @exact({
         val spec = linkedSpec<Unit,E,K>(image)

@@ -14,5 +14,5 @@ private fun planFor(application: Application): ProofPlan = when (application) {
 }
 
 @tactic
-public fun <A: Type u> applyTo(evidence: ProofRef, argument: ProofRef): ProofPlan =
+public fun applyTo<A: Type u>(evidence: ProofRef, argument: ProofRef): ProofPlan =
     planFor(Application.arguments(evidence, argument))

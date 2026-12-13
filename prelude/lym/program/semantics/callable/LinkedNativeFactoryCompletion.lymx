@@ -20,11 +20,11 @@ public theorem linkedNativeClosureFactoryBindCompletion<S: Type,E: Type,F: Type,
         bindLinkedFactory.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>(factory,capture)>,
     post: Exit.{max(max(a,b),h)}<E,R> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
     before: EntryState.{max(max(a,b),h)}<S,E,table>,growth: LinkedCompletionGrowth<S,E,table,base,before>,
-    tail: (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>) ->
-        (issued: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,A,B,raw,worker(capture),issued> ->
-        ((x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    tail: (wrapped: ClosureHandle.{a,b}<A,B,F>, raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+        issued: LinkedRegistry<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,A,B,raw,worker(capture),issued>,
+        ((x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)),
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
             entryMachine<S,E>(table),R,next(wrapped),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),post)):
     CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
@@ -67,11 +67,11 @@ public theorem linkedNativeClosureFactoryBindExitPost<S: Type,E: Type,F: Type,R:
     capture: C,next: ClosureHandle.{a,b}<A,B,F> -> Computation.{max(max(a,b),h)}<S,E,R>,
     post: Exit.{max(max(a,b),h)}<E,R> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
     before: EntryState.{max(max(a,b),h)}<S,E,table>,growth: LinkedCompletionGrowth<S,E,table,base,before>,
-    tail: (wrapped: ClosureHandle.{a,b}<A,B,F>) -> (raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>) ->
-        (issued: LinkedRegistry<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued> ->
-        SelectedWorkerFrom<S,E,table,A,B,raw,worker(capture),issued> ->
-        ((x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)) ->
-        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued> ->
+    tail: (wrapped: ClosureHandle.{a,b}<A,B,F>, raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+        issued: LinkedRegistry<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,A,B,raw,worker(capture),issued>,
+        ((x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)),
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),before.table,issued>) ->
         ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
             entryMachine<S,E>(table),R,next(wrapped),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(issued,before.heap),post)):
     ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,

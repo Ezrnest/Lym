@@ -22,7 +22,7 @@ private theorem objectMemberKeyPresentFromSome(key: Option<ObjectFieldKey>,
         eqSym(key,Option.some<ObjectFieldKey>(found),same),True.intro))
 }
 
-public ghost fun <shape: ObjectProductShape.{u},Part: Type u> productMemberLens(slot: ObjectProductSlot<shape>,
+public ghost fun productMemberLens<shape: ObjectProductShape.{u},Part: Type u>(slot: ObjectProductSlot<shape>,
     typed: objectProductSlotType(slot) == Part): StoreLens<objectProductStorage(shape),Part> #transparent =
     transport({ T: Type u -> StoreLens<objectProductStorage(shape),T> },objectProductSlotType(slot),Part,typed,objectProductSlotLens(slot))
 

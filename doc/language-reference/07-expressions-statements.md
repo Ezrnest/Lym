@@ -40,11 +40,26 @@
 
 ## 日常比较与布尔值
 
-普通值表达式中的 `==` 返回 `Bool`。编译器先查找类型匹配的词法 `context` 比较函数 `A -> A -> Bool`，再查找可见的 `operator("==", infix)`。匹配多个词法比较函数时报告歧义。自然数、整数、文本和布尔值比较分别从 `lym.math.nat.compare`、`lym.math.int`、`lym.text` 和 `lym.logic.bool` 导入。`Char` 比较也从 `lym.text` 导入，`UInt16` 比较从 `lym.core` 导入。 [数系](../stdlib/numbers.md)
+值位置的比较计算 `Bool`。在契约、`check`、不变式、定理等期望 `Prop` 的位置，`==` 直接表示核心等式，无需导入布尔比较函数。顺序比较需要可见的运算符。若其[反射证明](13-formal-declarations.md#比较运算符的反射证明)给出 `Iff<result == true, P>`，则该比较在命题位置表示代入实际操作数后的 `P`。
 
-`!=` 对值相等结果取布尔否定。布尔 `&&`、`||` 按短路分支检查，右侧可使用左侧分支提供的等式证据；`!` 计算布尔否定。例如 `0 < xs.size && xs[0] == xs[0]` 的右侧索引须由实际左侧条件取得边界证明。
+例如，令 `i`、`n` 为 `Nat`，导入 `lym.math.nat.compare.natEqual` 和 `lym.math.nat.order.*`。
 
-在 `#requires`、`#ensures`、`check`、不变式、定理命题及期望 `Prop` 的位置，`==` 表示核心命题等式。逻辑连接词可以组合命题，布尔条件按 `condition == true` 解释。在要求可执行的前提和对应局部证据中，纯布尔操作数可直接用 `&&`、`||` 和 `!` 组成一个布尔条件。函数类型和依赖 `Pi` 的定义域、值域也属于类型或命题位置。Lambda 先按调用者提供的函数类型检查，再从已完成的核心项推断结果。
+| 写法 | 值位置的计算 | 命题位置的含义 |
+| --- | --- | --- |
+| `i == n` | `natEqual(i, n)` | `i` 与 `n` 的核心等式 |
+| `i != n` | `!natEqual(i, n)` | `Not<i == n>` |
+| `i < n` | `natLess(i, n)` | `Lt<i, n>` |
+| `i <= n` | `natLeBool(i, n)` | `natLe(i, n)` |
+| `i > n` | `natGreater(i, n)` | `Lt<n, i>` |
+| `i >= n` | `natGreaterEqual(i, n)` | `natLe(n, i)` |
+
+`Int` 的比较从 `lym.math.int` 导入。`String` 和 `Char` 的相等判定从 `lym.text` 导入，`Bool` 的从 `lym.logic.bool` 导入。`Size`、`UInt16`、`Int32`、`Int64` 和 `Float64` 的比较由 `lym.core` 提供。 [数系](../stdlib/numbers.md)
+
+`lym.core` 为 `Float64` 提供的 `==` 判定核心等式。NaN 与自身相等，正零与负零不相等。需要 IEEE 754 数值比较时，用 `float64NumericEqual(a, b)`，它对任何包含 NaN 的输入都返回 `false`，对正负零返回 `true`。 [浮点比较与等式证据](../stdlib/numbers.md#binary64-值与比较)
+
+布尔 `&&`、`||` 按短路分支检查，右侧可使用左侧分支提供的证据。`!` 计算布尔否定。例如 `0 < xs.size && xs[0] == xs[0]` 的右侧索引须由实际左侧条件取得边界证明。
+
+逻辑连接词可以组合命题，布尔条件按 `condition == true` 解释。在要求可执行的前提和对应局部证据中，纯布尔操作数可直接用 `&&`、`||` 和 `!` 组成一个布尔条件。函数类型和依赖 `Pi` 的定义域、值域也属于类型或命题位置。Lambda 先按调用者提供的函数类型检查，再从已完成的核心项推断结果。
 
 显式预期类型先决定表达式模式：`Prop` 请求命题，其余预期类型请求值；不会为选择模式而试探逻辑操作数。没有预期类型时，逻辑操作数中已知的命题类型可确定命题组合，否则使用布尔运算。布尔数据不是命题证明；`fun proposition(): Prop = false` 定义了一个命题，并不能证明它。
 
@@ -103,7 +118,7 @@ fun sum(): Nat = {
 }
 ```
 
-块的最后一个表达式可以作为块值。块尾的 [`check { P }`](12-flow-proof-primitives.md#121-局部-check) 在需要证明时给出 `P` 的证据。若块预期返回 `Unit`，或循环体丢弃块的结果，则按独立的局部检查处理。
+块的最后一个表达式可以作为块值。块尾的 [`check { P }`](12-flow-proof-primitives.md#121-局部-check) 在需要证明时给出 `P` 的证据。若块预期返回 `Unit`，或循环体、`finally` 丢弃块的结果，则按独立的局部检查处理。
 
 函数控制流中的嵌套块和 `if`、`when` 分支可以用 `return` 提前返回。未返回的分支继续执行后续语句。每个返回路径都须满足函数返回类型。局部初始化器、调用实参和 lambda 中不得以非局部 `return` 退出外层函数。
 
@@ -150,6 +165,38 @@ if (cond) {
 
 `if` 和 `while` 的 `a != b` 条件表示 `Not<a == b>`。可用否定命题自身的词法判定，也可由条件所在作用域可见的等式判定和实际操作数构造。条件成立时取得不等证据，条件不成立时取得该命题的否定。
 
+在全函数里，若 `a != b` 由 `a == b` 的判定取反得到，假分支还可以复用原判定，从 `Not<Not<a == b>>` 得到 `a == b`。因此在自然数上直接判断 `if (a != b)`、写成 `if (!(a == b))` 或先保存布尔比较再分支，都能在假分支使用相等证据。若只有 `Decidable<Not<P>>`，则不能据此从双重否定恢复 `P`。 [判定与取反测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/BooleanReflectionTest.kt)
+
+在可执行程序中，若没有可用的命题判定，还可以用带反射证明的值相等运算符计算不等。保存 `val different = a != b` 后，`if (different)` 的真分支取得 `Not<a == b>`，假分支可由同一份相等判定恢复 `a == b`。 [字符与字符串分支测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/TextComparisonReflectionTest.kt)
+
+### 保存判定结果
+
+在全函数里，返回 `Bool` 的调用若有受检后件 `Iff<result == true, P>`，则成功分支可使用 `P`，失败分支可使用 `Not<P>`。把结果存入局部 `val` 后再分支也保留这份证据，分支无需再次执行判定。
+
+例如，对上表中的自然数写 `val valid = i < n`，则 `if (valid)` 的两个分支分别得到 `Lt<i, n>` 和 `Not<Lt<i, n>>`。对一般的 `<`，失败分支只能据此否定该关系，不能直接推出 `>=`。同样可以保存 `a == b`、`a != b` 或 `decide(d)` 的结果，其中 `d: Decidable<P>`。
+
+下例中 `Size` 的 `<` 带有这样的后件。数组长度由类型中的 `n` 决定，因此 `valid` 成立时可以给 `read(i)` 补上最后一组需要的[静态前提](10-contracts.md#分组全函数的静态前提)。
+
+```lym
+import lym.core.*
+import lym.collections.array.*
+
+fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
+    #requires static (valid: arrayInBounds(xs, i))
+= xs[i]
+
+public fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {
+    val read = at(xs)
+    val valid = i < xs.size
+    if (valid) { return read(i) }
+    return fallback
+}
+```
+
+在全函数的不可变块里，`if (valid) { return read(i) }` 之后只有条件为假的路径继续执行。这里也可写成 `return if (valid) read(i) else fallback`。
+
+把条件改为 `j < xs.size`，在没有 `i == j` 等额外依据时就无法推出 `i` 在范围内。一个独立的布尔参数同样不能证明数组下标有效。
+
 ## 7.4 when 表达式
 
 `when` 对一个值做模式匹配。每个分支写成 `case Pattern => Expr`，`->` 用于函数类型和 lambda。
@@ -192,7 +239,7 @@ fun readNested(box: Option<Option<Bool>>): Bool = {
 import dependentgenerator.Vec
 universe u
 
-fun <A: Type u, n: Nat> first(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
+fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
     case Vec.cons(head, tail) => head
 }
 ```
@@ -263,7 +310,11 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 ## 7.6 调用
 
-`f(x, y)` 按源码顺序求值并传递实参。引用实参传递本次实际得到的引用，调用方与被调方可通过它访问同一对象。接收者调用由作用域内的源码函数解析。`x[i]` 调用 `x.get(i)`，`x[i] = value` 调用 `x.set(i, value)`。标准 `List`、`String` 和 `Array` 接受 `Size` 下标。`x.getOrNone(i)` 用 `Option` 表达越界。 [标准索引接口](../stdlib/conditionals-and-indexing.md#标准索引接口)
+`f(x, y)` 按源码顺序求值并传递实参。引用实参传递本次实际得到的引用，调用方与被调方可通过它访问同一对象。
+
+`x.f(y)` 中类方法优先于同名扩展。若选中[扩展函数](05-declarations.md#泛型与接收者)，`x` 传给首个参数 `this`。同一个扩展也能写成 `f(x, y)`，此时从同名的可见函数中选择重载。 [导入扩展](04-source-files-packages.md#导入扩展)
+
+`x[i]` 调用 `x.get(i)`，`x[i] = value` 调用 `x.set(i, value)`。标准 `List`、`String` 和 `Array` 接受 `Size` 下标。`x.getOrNone(i)` 用 `Option` 表达越界。 [标准索引接口](../stdlib/conditionals-and-indexing.md#标准索引接口)
 
 `receiver().method(arg())` 先求接收者，`factory()(arg())` 先求被调函数值。若随后求 `arg()` 时抛错，处理器看到求接收者或函数值时已经写入的堆。若前一步已经抛错，这次执行就直接进入匹配的处理器。两步可有不同的异常类型，公开的 `#nothrow` 约束所有可能逸出函数的路径。
 
@@ -273,7 +324,29 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 对于声明 `fun f(a: A)(b: B, c: C)(d: D): R`，`f(x)(y, z)(w)` 按 `((f(x))(y, z))(w)` 求值。先求值 `x` 并调用 `f`，再依次求值 `y`、`z` 并调用前一步返回的函数，最后求值 `w` 并调用第二步返回的函数。若某一步抛出异常，后续组的实参不再求值。
 
-可以在任意完整的一组后停下，例如 `val g = f(x)(y, z)`。随后调用 `g(w)` 时，前两组实参不会再次求值。捕获对象引用时，各次调用访问同一对象。直接调用须遵守声明的分组，把所有实参合写成 `f(x, y, z, w)` 或将第二组拆成 `f(x)(y)(z)(w)` 都会改变应用方式。 [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
+可以在任意完整的一组后停下，例如 `val g = f(x)(y, z)`。随后调用 `g(w)` 时，前两组实参不会再次求值。捕获对象引用时，各次调用访问同一对象。合并参数组写成 `f(x, y, z, w)` 或拆开第二组写成 `f(x)(y)(z)(w)` 都会报错。
+
+若 `f` 是[带前提或正常后置条件的分组程序函数](10-contracts.md#分组程序函数的契约)，每组都须使用位置实参。写 `val alias = g` 后，`alias(w)` 仍可在最后一组用 `using` 传证。若写成 `val alias: Action = g`，其中 `Action` 是程序回调类型，检查器会在绑定处验证 `g` 能否接受 `Action` 允许的所有调用。 [部分应用作为程序回调](10-contracts.md#部分应用作为程序回调)
+
+每组应用都有函数语义。若编译器能确定中间函数的唯一用途是接收下一组实参，就可以省去中间函数对象。例如，JVM 后端可以把上面的连续调用编译成一次静态调用，依次求值 `x`、`y`、`z`、`w`，再检查末组前提并执行函数体。若 `y` 抛出异常，`z` 和 `w` 都不会求值。 [连续应用的直接调用](../implementation/kotlin-library.md#连续应用的直接调用)
+
+函数形参和局部函数值也按类型中的分组调用。例如，给定 `h: A -> B -> C`，可以连续调用 `h(x)(y)`，也可以先写 `val k = h(x)`，再调用 `k(y)`。即使先写 `val g = h`，调用 `g(x, y)` 仍会报错。 [全函数类型](06-types-and-propositions.md#全函数与参数分组) · [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
+
+显式返回函数的声明也保留调用边界。例如，给定 `fun keep(f: Nat -> Nat -> Nat): Nat -> Nat -> Nat #total = f`，应写 `keep(f)(x)(y)`。写成 `keep(f, x)(y)` 会把 `x` 交给 `keep`，写成 `keep(f)(x, y)` 会把两个实参交给返回函数的第一组。两种写法都会报错。若 `keep` 本身声明了前提，调用 `keep(f)` 时就需满足该前提。返回函数的实参不能用于补齐这次调用的前提或推断类型实参。
+
+返回类型是泛型参数时，调用结果保留该参数实例化后的分组。下例的 `pass(f)` 从 `f` 推断出 `A`，`pass<(Nat, Nat) -> Nat>(f)` 显式指定 `A`。两种写法都要求实参与 `A` 的分组一致。
+
+```lym
+fun pass<A>(value: A): A #total = value
+
+fun applySeparate(f: Nat -> Nat -> Nat, x: Nat, y: Nat): Nat #total =
+    pass(f)(x)(y)
+
+fun applyTogether(f: (Nat, Nat) -> Nat, x: Nat, y: Nat): Nat =
+    pass<(Nat, Nat) -> Nat>(f)(x, y)
+```
+
+若将 `applySeparate` 中的调用改为 `pass(f)(x, y)`，会给返回函数的第一组多传一个实参。改成 `pass<(Nat, Nat) -> Nat>(f)(x, y)` 则在传入 `f` 时就会报错。要改变分组，见[用 lambda 适配全函数](06-types-and-propositions.md#全函数与参数分组)。
 
 ### 具名实参与类型推断
 
@@ -289,7 +362,7 @@ fun example(boxed: Box<4>): Nat #total = index(boxed = boxed)
 fun fromExpected(): Box<4> #total = Box(value = true)
 ```
 
-具名应用在检查后是按原声明参数顺序构造的完整核心应用。参数名依据实际选中的声明解析。回调和接收者派发使用位置实参。
+具名应用在检查后是按原声明参数顺序构造的完整核心应用。参数名依据实际选中的声明解析。扩展函数中，接收者以外的参数可以具名。例如第 5 章的 [`choose`](05-declarations.md#泛型与接收者) 可写成 `flag.choose(yes = 1, no = 2)` 或 `choose(flag, yes = 1, no = 2)`。回调和类方法派发使用位置实参。
 
 调用可根据实参和结果预期类型推断泛型参数。例如下例从接收者推出 `item: Nat`。
 

@@ -58,7 +58,7 @@ class AggregateLiteralElaborationTest {
 
     @Test fun numericListsInferTheElementTypeBeforeDefaultingLiterals() {
         val source = parseLogic(SourceFile("NumericLists.lymx", """
-            private fun <A: Type> empty(): Sequence<A> #total = []
+            private fun empty<A: Type>(): Sequence<A> #total = []
             public fun literalFirst(n: Nat): Sequence<Nat> {
                 val values = [1, n]
                 return values
@@ -129,7 +129,7 @@ class AggregateLiteralElaborationTest {
 
     @Test fun aLaterReplyTypeCanConstrainAnEarlierEmptyOperandWithoutReorderingEvaluation() {
         val source = parseLogic(SourceFile("InferredList.lym", """
-            public fun <A: Type> keep(prefix: Sequence<A>, value: A): A #total = value
+            public fun keep<A: Type>(prefix: Sequence<A>, value: A): A #total = value
             public fun entry(input: Tag): Tag #nothrow {
                 val value = keep([], fetch(input))
                 return value

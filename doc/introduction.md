@@ -19,7 +19,7 @@ Lym 提供日常开发常用的语言机制。函数可以接收或返回函数�
 ```lym source=../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym
 class Generator<A: Type>(val seed: A, var calls: Nat, var action: fun(n: Nat): Vec<A, n> #nothrow)
 
-fun <A: Type> following(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
+fun following<A: Type>(g: Generator<A>)(n: Nat): Vec<A, n> #nothrow {
     g.calls = Succ(g.calls)
     when (n) {
         case Zero => Vec.nil<A>
@@ -54,13 +54,13 @@ public inductive class Vec<A: Type u, size: Nat>: Type u {
 考虑按从零开始的下标读取列表。最简单的接口接受任意下标，返回 `Option<A>`。Prelude 的 `listLookupAt` 在找到元素时返回 `some`，下标越界时返回 `none`，由调用者处理结果。
 
 ```lym source=../prelude/lym/collections/ListIndex.lymx
-public fun <A: Type u> listLookupAt(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
+public fun listLookupAt<A: Type u>(xs: List<A>, index: Nat): Option<A> #transparent = lookupAt(xs, index)
 ```
 
 如果调用者已有合法下标的证据，就可以用更精确的接口。Prelude 的 `listGet` 接受 `listInBounds(xs, index)` 的证据，直接返回 `A`。证据关联的是本次调用的列表和下标。在空表分支，证据的类型是 `False`，因此合法调用不会进入该分支。列表非空时，函数返回表头，或用较小的下标递归读取表尾。 [两个下标接口](../prelude/lym/collections/ListIndex.lymx)
 
 ```lym source=../prelude/lym/collections/ListIndex.lymx
-public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
+public fun listGet<A: Type u>(xs: List<A>, index: Nat, valid: listInBounds(xs, index)): A #transparent = when (xs) {
     case List.nil => falseElim<A>(valid)
     case List.cons(head, tail) => when (index) {
         case Zero => head
@@ -72,7 +72,7 @@ public fun <A: Type u> listGet(xs: List<A>, index: Nat, valid: listInBounds(xs, 
 [安全下标示例](../examples/safe-indexing) 将这个操作封装在 `elementAt` 中。前置条件将合法下标的证据命名为 `valid`，供函数体传给 `listGet`。后置条件说明返回值就是指定位置上的元素。这个保证比下标合法且返回某个 `A` 更强。
 
 ```lym source=../examples/safe-indexing/verified/access/Index.lym
-public fun <A: Type u> elementAt(xs: List<A>, index: Nat): A #total
+public fun elementAt<A: Type u>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))

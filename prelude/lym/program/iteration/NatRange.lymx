@@ -90,7 +90,7 @@ private theorem rangeRankDecreases(range: NatRange, next: Nat, current: Nat,
     @exact(rangeRemainingDecreases(current, range.end, upper))
 }
 
-public fun NatRange.traversal(): TraversalWithLaws<Nat, rangeTraversalSpec(this), Nat> = {
+public fun traversal(this: NatRange): TraversalWithLaws<Nat, rangeTraversalSpec(this), Nat> = {
     val it = natRangeIterator(this)
     ghost val complies = { current: Nat, reached: Reach<Nat, Nat, it, it.initial, current>, observed: PullResult<Nat, Nat>,
         same: it.next(current) == observed ->

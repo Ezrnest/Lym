@@ -12,7 +12,7 @@ universe h,w
 // progress at the zero-length prefix of the actual call.
 public theorem pendingCallCannotBeSafe<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(s: St,x: X,
-    permit: Cursor<S,E,St,B(x)> -> Prop,post: Exit<E,B(x)> -> St -> Prop):
+    permit: Cursor<S,E,St,B(x)> -> Prop,post: (Exit<E,B(x)>, St) -> Prop):
     Wlp<S,K,spec,E,St,m,B(x),Computation.invoke<S,E,X,B>(Fn<S,X,B>(listSize(m.registry(s).entries)),x),s,permit,post> -> False by proof {
     @intro(safe)
     @exact({

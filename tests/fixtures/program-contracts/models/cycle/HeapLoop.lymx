@@ -18,7 +18,7 @@ private fun repeatWrite(g: Generator,n: Nat,c: Nat): Action<Word<n>> #transparen
 public fun repeatBody(recursive: Bool): (g: Capture(recursive)) -> (n: Nat) -> Action<Word<n>> #transparent = when (recursive) {
     case true => { g: Generator,n: Nat -> Program.perform<Unit,Nat,Nat,Word<n>>(HeapOp.read<Unit,Nat>(g.count),
         { c -> repeatWrite(g,n,c) }) }
-    case false => { unit: Unit,n: Nat -> worker(false,unit,n) }
+    case false => { unit: Unit,n: Nat -> worker(false)(unit)(n) }
 }
 public ghost fun repeatMachine(): Machine<Unit,Bool,definition,Nat,Heap.{0}<Unit>> #transparent =
     heapMachine<Unit,Bool,definition,Nat>(table(),repeatBody)
@@ -43,7 +43,7 @@ private fun tick(p: Phase): Phase #transparent = when (p) {
 private ghost fun position(n: Nat,s: Nat,p: Phase): Cursor<Unit,Nat,Heap.{0}<Unit>,Word<n>> #transparent = when (p) {
     case Phase.readSlot(c) => repeatCursor(n,c,s)
     case Phase.enter(c) => start(invoke(callback(1),n),heap(c,s,callback(1)))
-    case Phase.readCount(c) => start(repeatBody(true,generator(),n),heap(c,s,callback(1)))
+    case Phase.readCount(c) => start(repeatBody(true)(generator())(n),heap(c,s,callback(1)))
     case Phase.writeCount(c) => start(repeatWrite(generator(),n,c),heap(c,s,callback(1)))
 }
 

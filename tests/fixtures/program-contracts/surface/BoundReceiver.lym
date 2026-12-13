@@ -2,7 +2,7 @@ package chosenmethod
 import lym.core.*
 public class Counter(var value: Nat)
 public type Next = fun(): Nat #nothrow
-fun Counter.bump(): Nat #nothrow {
+fun bump(this: Counter): Nat #nothrow {
     this.value = Nat.Succ(this.value)
     return this.value
 }
@@ -13,8 +13,8 @@ fun select(c: Counter): Counter #nothrow {
 public fun bind(c: Counter): Next #nothrow = select(c).bump
 
 public class Choice(val supplied: Next, var value: Nat)
-public val Choice.pick: Next = this.supplied
-public fun Choice.pick(): Nat #nothrow = this.value
+public val pick(this: Choice): Next = this.supplied
+public fun pick(this: Choice): Nat #nothrow = this.value
 public fun fromProperty(c: Choice): Next #nothrow = c.pick
 
 public fun run(): Pair<Nat,Pair<Nat,Pair<Nat,Nat>>> #nothrow {

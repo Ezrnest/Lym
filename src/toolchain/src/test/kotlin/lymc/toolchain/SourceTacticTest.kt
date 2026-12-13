@@ -110,7 +110,7 @@ class SourceTacticTest {
             private inductive class Stage: Type {
                 case ready(given: ProofRef): Stage
             }
-            private fun decide(state: Stage, _: ProofGoal): ProofStep<Stage, ProofPlan> = when (state) {
+            private fun decide(state: Stage)(_: ProofGoal): ProofStep<Stage, ProofPlan> = when (state) {
                 case Stage.ready(given) => ProofStep.runPlan<Stage, ProofPlan>(privatePlan(given), state, state)
             }
             @tactic public fun stepped(given: ProofRef): ProofPlan = proofStepping(Stage.ready(given), decide)
@@ -199,10 +199,10 @@ class SourceTacticTest {
             import lym.proof.plan.*
 
             universe u
-            @tactic public fun <A: Type u> applyTo(given: ProofRef, argument: ProofRef): ProofPlan #transparent =
+            @tactic public fun applyTo<A: Type u>(given: ProofRef, argument: ProofRef): ProofPlan #transparent =
                 ProofPlan.sequence([ProofAction.exactWith(given, [argument])])
 
-            @tactic public fun <A: Type u> choose(sample: A, given: ProofRef, body: ProofPlan, context direct: Bool): ProofPlan #transparent =
+            @tactic public fun choose<A: Type u>(sample: A, given: ProofRef, body: ProofPlan, context direct: Bool): ProofPlan #transparent =
                 if (direct) ProofPlan.sequence([ProofAction.exact(given)]) else body
         """.trimIndent())
         val interfaceFile = root.resolve("strategies.lymlib")
@@ -325,7 +325,7 @@ class SourceTacticTest {
                     case List.cons(given, _) => Option.some(given.reference())
                 }
             }
-            private fun decide(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.target()) {
+            private fun decide(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.target()) {
                 case ProofTerm.binder(_) => ProofStep.perform<Unit, ProofPlan>(ProofAction.intro, unit)
                 case _ => when (second(goal.locals())) {
                     case Option.none => ProofStep.fail<Unit, ProofPlan>("missing reached local")
@@ -334,13 +334,13 @@ class SourceTacticTest {
             }
             @tactic public fun fromReachedGoal(): ProofPlan = proofStepping(unit, decide)
 
-            private fun retain(saved: Option<ProofRef>, goal: ProofGoal): ProofStep<Option<ProofRef>, ProofPlan> = when (saved) {
+            private fun retain(saved: Option<ProofRef>)(goal: ProofGoal): ProofStep<Option<ProofRef>, ProofPlan> = when (saved) {
                 case Option.none => ProofStep.focus<Option<ProofRef>, ProofPlan>(1, second(goal.locals()))
                 case Option.some(old) => ProofStep.perform<Option<ProofRef>, ProofPlan>(ProofAction.exact(old), saved)
             }
             @tactic public fun stale(): ProofPlan = proofStepping(Option.none<ProofRef>, retain)
 
-            private fun fromInduction(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.branch()) {
+            private fun fromInduction(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.branch()) {
                 case Option.none => ProofStep.fail<Unit, ProofPlan>("missing constructor branch")
                 case Option.some(_) => when (goal.locals()) {
                     case List.nil => ProofStep.fail<Unit, ProofPlan>("missing recursive field")
@@ -394,7 +394,7 @@ class SourceTacticTest {
                 case List.nil => Option.none
                 case List.cons(local, rest) => if (textEqual(local.name(), "evidence")) Option.some(local.reference()) else named(rest)
             }
-            private fun decide(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (named(goal.locals())) {
+            private fun decide(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (named(goal.locals())) {
                 case Option.some(found) => ProofStep.perform<Unit, ProofPlan>(ProofAction.exact(found), unit)
                 case Option.none => ProofStep.fail<Unit, ProofPlan>("missing pattern binding named evidence")
             }
@@ -601,7 +601,7 @@ class SourceTacticTest {
 
             @tactic public fun forEveryGoal(body: ProofPlan): ProofPlan = ProofPlan.allGoals(body)
             @tactic public fun expandOrClose(): ProofPlan = ProofPlan.first([[ProofAction.refl], [proofRule(double)]])
-            private fun focusStep(moved: Bool, goal: ProofGoal): ProofStep<Bool, ProofPlan> = if (moved) {
+            private fun focusStep(moved: Bool)(goal: ProofGoal): ProofStep<Bool, ProofPlan> = if (moved) {
                 if (natEqual(goal.position(),2) && natEqual(goal.goalCount(),3)) ProofStep.finish<Bool, ProofPlan>
                 else ProofStep.fail<Bool, ProofPlan>("second goal should retain its position in the three-goal list")
             } else ProofStep.focus<Bool, ProofPlan>(2, true)
@@ -723,7 +723,7 @@ class SourceTacticTest {
 
         val message = "x".repeat(17_000)
         source.writeText(authored + "\n" + """
-            private fun large(_: Unit, _: ProofGoal): ProofStep<Unit, ProofPlan> = ProofStep.fail<Unit, ProofPlan>("$message")
+            private fun large(_: Unit)(_: ProofGoal): ProofStep<Unit, ProofPlan> = ProofStep.fail<Unit, ProofPlan>("$message")
             @tactic public fun exceedsOutput(): ProofPlan = attemptPlan(proofStepping(unit, large), true)
             theorem budget(): (given: True) -> True by proof { @exceedsOutput() }
         """.trimIndent())

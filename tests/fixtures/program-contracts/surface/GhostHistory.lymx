@@ -76,7 +76,7 @@ public type Keeps(C: Type u,V: Type w,c: C,saved: V,d: C,next: V) = next == save
 
 public theorem frozenObservationAtExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,A: Type h,V: Type u,p: Computation<S,E,A>,before: St,out: Exit<E,A>,after: St>(
-    view: St -> V,frame: (c: Cursor<S,E,St,A>) -> (d: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,c,d> ->
+    view: St -> V,frame: (c: Cursor<S,E,St,A>, d: Cursor<S,E,St,A>, Step<S,K,spec,E,St,m,A,c,d>) ->
         view(cursorState(d)) == view(cursorState(c)),run: Runs<S,K,spec,E,St,m,A,p,before,out,after>):
     view(after) == view(before) by proof {
     @have(cover,CoversGhostSteps<S,K,spec,E,St,m,A,V,Keeps<Cursor<S,E,St,A>,V>,

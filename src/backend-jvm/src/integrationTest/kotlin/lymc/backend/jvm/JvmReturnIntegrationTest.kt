@@ -50,7 +50,7 @@ class JvmReturnIntegrationTest {
                 while (natEqual(rounds, 1)) #decreases { rounds } {
                     check { Lt<0, rounds> } by proof {
                         @have(active, natEqual(rounds, 1) == true) { @assumption() }
-                        @have(one, rounds == 1) { @exact(natEqualSound(rounds, 1, active)) }
+                        @have(one, rounds == 1) { @exact(natEqualSound(rounds)(1)(active)) }
                         @rewrite(one)
                         @exact(ltSucc(0))
                     }
@@ -167,7 +167,7 @@ class JvmReturnIntegrationTest {
                 val deferred = proceed(at)
                 return when (at) {
                     case Nat.Zero => 3
-                    case Nat.Succ(prior) => Nat.Succ(proceed(prior, natLeReflexive(Nat.Succ(prior))))
+                    case Nat.Succ(prior) => Nat.Succ(proceed(prior)(natLeReflexive(Nat.Succ(prior))))
                 }
             }
             public fun entry(at: Nat): Nat = natStrongRec<Answer>(step, at)
@@ -223,7 +223,7 @@ class JvmReturnIntegrationTest {
         Files.writeString(source, """
             package jvmwrappers
             import lym.core.*
-            public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
+            public fun identity<A: Type>(x: A): A #total #ensures { result == x } = x
             public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
             public fun off(): Bool #total #ensures { result == false } = identity(false)
         """.trimIndent())

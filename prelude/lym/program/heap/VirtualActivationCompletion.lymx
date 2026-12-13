@@ -24,7 +24,7 @@ universe a,b,r,m,h
 
 // The row chooses the dynamic receiver type and its metadata. The argument
 // sent to its registered worker contains the identity used for the selection.
-public ghost fun <E: Type,A: Type a,B: A -> Type b> activationRequest(
+public ghost fun activationRequest<E: Type,A: Type a,B: A -> Type b>(
     plan: VirtualActivationPlan.{a,b,r,m}<E,A,B>,id: StoreIdentity<Nat.Zero>,arg: A): Pair.{r + 1,a + 1}<plan.Receiver,A> #transparent =
     Pair.{r + 1,a + 1}<plan.Receiver,A>(plan.actual(id),arg)
 

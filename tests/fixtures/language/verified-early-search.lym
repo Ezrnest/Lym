@@ -8,13 +8,13 @@ import lym.core.Nat.Succ
 
 universe u
 
-public fun <A: Type u> listFind(xs: List<A>, predicate: A -> Bool): Option<A> #total = when (xs) {
+public fun listFind<A: Type u>(xs: List<A>, predicate: A -> Bool): Option<A> #total = when (xs) {
     case List.nil => Option.none<A>
     case List.cons(head, tail) => if (predicate(head)) Option.some<A>(head) else listFind(tail, predicate)
 }
 
 // The early return agrees with the structural specification.
-public fun <A: Type u> firstMatch(xs: List<A>, predicate: A -> Bool): Option<A> #total
+public fun firstMatch<A: Type u>(xs: List<A>, predicate: A -> Bool): Option<A> #total
     #ensures { result == listFind(xs, predicate) } by proof {
         @induct(xs) {
             case List.nil => @exact(refl)

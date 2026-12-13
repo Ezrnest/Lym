@@ -1,0 +1,180 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import lymc.elab.LogicDiagnostic
+import lymc.installation.RuntimeDataType
+import lymc.sir.SirEffectTerminator
+import lymc.sir.effectTerminators
+import org.junit.jupiter.api.io.TempDir
+
+class StableMutableStateTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun anIndexedLocalKeepsItsOriginalFamilyThroughAJoinAndMeasuredBackEdge() {
+        val file = root.resolve("stable").createDirectories().resolve("State.lym")
+        val source = """
+            package stable
+            import lym.core.*
+            import lym.math.nat.compare.natPredecessor
+            import lym.math.nat.order.*
+
+            public type Mapper = fun(n: Nat): Nat #total
+            public inductive class Sum<map: Mapper>(value: Nat): Type
+            public fun preserve(map: Mapper, rounds: Nat): Nat #terminating #nothrow {
+                var current = Sum<map>(rounds)
+                var remaining = rounds
+                var next = natPredecessor(remaining)
+                while (natLe(Nat.Succ(next), remaining))
+                    #invariant { current.value == rounds }
+                    #decreases { remaining } {
+                    current = Sum<map>(rounds)
+                    remaining = next
+                    next = natPredecessor(remaining)
+                }
+                return current.value
+            }
+            public fun advance(map: Mapper, other: Mapper, rounds: Nat, enabled: Bool): Nat #terminating #nothrow {
+                var remaining = rounds
+                var subtotal = Sum<map>(0)
+                var next = natPredecessor(remaining)
+                while (natLe(Nat.Succ(next), remaining))
+                    #invariant { remaining == remaining }
+                    #decreases { remaining } {
+                    if (enabled) { subtotal = Sum<map>(Nat.Succ(subtotal.value)) }
+                    remaining = next
+                    next = natPredecessor(remaining)
+                }
+                return subtotal.value
+            }
+        """.trimIndent()
+        file.writeText(source)
+        val snapshot = root.resolve("stable.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot) }
+        val name = file.functionName("stable.advance")
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val checked = compiler.checkLibraryFor(name.value)
+            val entry = checked.selectExport(name.value)
+            assertTrue(entry.owner.replayDependencies(name).axioms.isEmpty())
+            val worker = assertNotNull(checked.effectExecutionEntry(name.value))
+            val loop = effectTerminators(worker.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
+            val indexed = loop.carriedTypes.indices.single { loop.carriedTypes[it].maxLooseBVarIndex >= 0 }
+            assertIs<RuntimeDataType>(worker.runtimeLocalStateTypeOf(loop, indexed))
+        }
+        file.writeText(source.replace("subtotal = Sum<map>(Nat.Succ", "subtotal = Sum<other>(Nat.Succ"))
+        CompilationSession().use { compiler ->
+            val failure = assertFailsWith<IllegalArgumentException> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "type mismatch")
+        }
+    }
+
+    @Test fun anAssumptionCanUseTheMatchedVersionOfAMutableValue() {
+        val file = root.resolve("branch").createDirectories().resolve("Branch.lym")
+        val source = """
+            package branch
+            import lym.core.*
+            public fun select(n: Nat, target: Nat, other: Nat): Nat #nothrow
+                #requires static (same: n == target) {
+                var current = n
+                when (current) {
+                    case Zero => {
+                        check { Nat.Zero == target } by proof { @assumption() }
+                        current = other
+                        return current
+                    }
+                    case Succ(previous) => {
+                        check { Nat.Succ(previous) == target } by proof { @assumption() }
+                        return previous
+                    }
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root))
+            file.writeText(source.replace("current = other", "current = other\ncheck { current == target } by proof { @assumption() }"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "no local evidence")
+        }
+    }
+
+    @Test fun anInitializerEquationDescribesOnlyItsOwnVersion() {
+        val file = root.resolve("versions").createDirectories().resolve("Versions.lym")
+        val source = """
+            package versions
+            import lym.core.*
+
+            public inductive class Box<k: Nat>(value: Nat): Type
+            private fun box<k: Nat>(n: Nat): Box<k> #total #transparent = Box<k>(n)
+            public inductive class Index<k: Nat>(value: Nat, valid: value == k): Type
+            public fun select(n: Nat, k: Nat): Nat #nothrow #requires static (same: n == k) {
+                val i = Index<k>(n,same)
+                check { i == Index<k>(n,same) } by proof { @exact(eqRefl(i)) }
+                return i.value
+            }
+            public fun transform(f: Nat -> Nat, x: Nat): Nat #nothrow {
+                val y = f(x)
+                check { y == f(x) } by proof { @exact(eqRefl(y)) }
+                var item = Box<x>(x)
+                item = box<x>(y)
+                check { item.value == f(x) } by proof { @exact(refl) }
+                return item.value
+            }
+            public fun replace(first: Nat, second: Nat, count: Size): Nat #nothrow {
+                var remaining: Nat = count.toNat
+                check { remaining == count.toNat } by proof { @exact(refl) }
+                var item = Box<first>(first)
+                check { item.value == first } by proof { @exact(refl) }
+                item = Box<first>(second)
+                check { item.value == second } by proof { @exact(refl) }
+                return item.value
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root))
+            file.writeText(source.replace("item.value == second", "item.value == first"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+        }
+    }
+
+    @Test fun aLocalMayUseAFixedIndexButNotTrackReassignmentsOfAnotherVariable() {
+        val file = root.resolve("fixed").createDirectories().resolve("State.lym")
+        val source = """
+            package fixed
+            import lym.core.*
+            public inductive class Box<k: Nat>(value: Nat): Type
+            public fun replace(first: Nat, second: Nat): Nat #nothrow {
+                val k = Nat.Succ(first)
+                var item: Box<k> = Box<k>(first)
+                item = Box<k>(second)
+                return item.value
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root))
+            val alias = source.replace("val k = Nat.Succ(first)", "var cursor = first; val k = cursor")
+                .replace("item = Box<k>(second)", "cursor = second; item = Box<k>(second)")
+            for (index in listOf("k", "first")) {
+                val fixed = alias.replace("Box<k>", "Box<$index>")
+                for (typed in listOf(fixed, fixed.replace(": Box<$index> =", " ="))) {
+                    file.writeText(typed)
+                    compiler.check(listOf(file), listOf(root))
+                }
+            }
+            file.writeText(source.replace("val k", "var k").replace("item = Box<k>(second)", "k = second"))
+            val failure = assertFailsWith<IllegalArgumentException> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "indexed by fixed values")
+        }
+    }
+}

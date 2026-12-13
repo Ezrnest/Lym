@@ -140,6 +140,8 @@ internal class CheckedEffectValues(
     val applications: Map<SirEffectTerminator.Evaluate, List<CheckedEffectApplication>>,
     val decisions: Map<SirEffectTerminator.Selection, CheckedEffectDecision>,
     val openReplies: Map<SirEffectTerminator, List<CheckedEffectValueType>>,
+    val openFinalizerReplies: Map<SirEffectTerminator.Cleanup, List<CheckedEffectValueType>>,
+    val openStates: Map<SirEffectTerminator, List<List<CheckedEffectValueType>>>,
     val matches: Map<SirEffectTerminator.Match, List<CheckedEffectValueType>>,
     val constructions: Map<EffectConstructionSite, List<CheckedEffectValueType>>,
     val projections: Map<SirEffectTerminator.Evaluate, List<CheckedEffectValueType>>,

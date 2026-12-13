@@ -23,7 +23,7 @@ public inductive class Array<A: Type u, n: Size>: Type u {
 private fun firstIndex(n: Nat): Index<Size(Succ(n))> #transparent =
     Index<Size(Succ(n))>(0, leZero(n))
 
-private fun <n: Size> nextIndex(i: Index<n>): Index<Size(Succ(n.toNat))> #transparent =
+private fun nextIndex<n: Size>(i: Index<n>): Index<Size(Succ(n.toNat))> #transparent =
     Index<Size(Succ(n.toNat))>(Size(Succ(i.value.toNat)), i.valid)
 
 // A concrete position and the number of following slots determine a
@@ -32,13 +32,13 @@ private fun tabulationIndex(position: Nat, following: Nat): Index<Size(plus(Succ
     Index<Size(plus(Succ(position), following))>(Size(position), natLePlusPrefix(Succ(position))(following))
 
 @intrinsic("array.length")
-public fun <A: Type u, n: Size> arraySize(xs: Array<A, n>): Size #transparent = n
+public fun arraySize<A: Type u, n: Size>(xs: Array<A, n>): Size #transparent = n
 
-public val <A: Type u, n: Size> Array<A, n>.size: Size #transparent = arraySize(this)
+public val size<A: Type u, n: Size>(this: Array<A, n>): Size #transparent = arraySize(this)
 
-public val <A: Type u, n: Size> Array<A, n>.indices: SizeRange #transparent = SizeRange(0, arraySize(this))
+public val indices<A: Type u, n: Size>(this: Array<A, n>): SizeRange #transparent = SizeRange(0, arraySize(this))
 
-public fun <A: Type u, n: Size> arrayInBounds(xs: Array<A, n>, i: Size): Prop #transparent = Lt<i.toNat, n.toNat>
+public fun arrayInBounds<A: Type u, n: Size>(xs: Array<A, n>, i: Size): Prop #transparent = Lt<i.toNat, n.toNat>
 
 public theorem arrayBoundsOfIndexBool<A: Type u, n: Size>(xs: Array<A, n>, i: Size,
     accepted: sizeLess(i, arraySize(xs)) == true): arrayInBounds(xs, i) by proof {
@@ -46,28 +46,28 @@ public theorem arrayBoundsOfIndexBool<A: Type u, n: Size>(xs: Array<A, n>, i: Si
 }
 
 @decisionFor(arrayInBounds)
-public fun <A: Type u, n: Size> arrayBoundsDecision(xs: Array<A, n>, i: Size): Decidable<arrayInBounds(xs, i)> #transparent =
+public fun arrayBoundsDecision<A: Type u, n: Size>(xs: Array<A, n>, i: Size): Decidable<arrayInBounds(xs, i)> #transparent =
     decisionOfBool(arrayInBounds(xs, i), natLeBool(Succ(i.toNat), arraySize(xs).toNat), natLeBoolIff(Succ(i.toNat), n.toNat))
 
-private fun <A: Type u> tabulateNat(n: Nat, element: Index<Size(n)> -> A): Array<A, Size(n)> #transparent = when (n) {
+private fun tabulateNat<A: Type u>(n: Nat, element: Index<Size(n)> -> A): Array<A, Size(n)> #transparent = when (n) {
     case Zero => Array.empty<A>
     case Succ(k) => Array.cons<A, Size(k)>(element(firstIndex(k)),
         tabulateNat(k, { i: Index<Size(k)> -> element(nextIndex(i)) }))
 }
 
 @intrinsic("array.tabulate")
-private fun <A: Type u> tabulateSized(size: Size, element: Index<size> -> A): Array<A, size> #transparent {
+private fun tabulateSized<A: Type u>(size: Size, element: Index<size> -> A): Array<A, size> #transparent {
     val make: (Index<size> -> A) -> Array<A, size> = when (size) {
         case Size(n) => { at: (Index<Size(n)> -> A) -> tabulateNat(n, at) }
     }
     return make(element)
 }
 
-public fun <A: Type u> tabulate(size: Size, element: Index<size> -> A): Array<A, size> #transparent =
+public fun tabulate<A: Type u>(size: Size, element: Index<size> -> A): Array<A, size> #transparent =
     tabulateSized(size, element)
 
 @intrinsic("array.read")
-private fun <A: Type u, n: Size> readAt(xs: Array<A, n>, i: Nat): Lt<i, n.toNat> -> A #transparent = when (xs) {
+private fun readAt<A: Type u, n: Size>(xs: Array<A, n>, i: Nat): Lt<i, n.toNat> -> A #transparent = when (xs) {
     case Array.empty => { impossible: Lt<i, Zero> -> falseElim(impossible) }
     case Array.cons(k, head, tail) => when (i) {
         case Zero => { valid: Lt<Zero, Succ(k.toNat)> -> head }
@@ -75,20 +75,20 @@ private fun <A: Type u, n: Size> readAt(xs: Array<A, n>, i: Nat): Lt<i, n.toNat>
     }
 }
 
-public fun <A: Type u, n: Size> Array<A, n>.get(i: Size): A #transparent
+public fun get<A: Type u, n: Size>(this: Array<A, n>, i: Size): A #transparent
     #requires (valid: arrayInBounds(this, i))
 = readAt(this, i.toNat)(valid)
 
-public fun <A: Type u, n: Size> Array<A, n>.getOrNone(i: Size): Option<A> #transparent =
+public fun getOrNone<A: Type u, n: Size>(this: Array<A, n>, i: Size): Option<A> #transparent =
     boolCasesWithEquation<Option<A>>(sizeLess(i, arraySize(this)),
         { accepted -> Option.some<A>(readAt(this, i.toNat)(arrayBoundsOfIndexBool(this, i, accepted))) },
         { _ -> Option.none<A> })
 
-public fun <A: Type u, n: Size> Array<A, n>.getIndexed(i: Index<n>): A #transparent =
+public fun getIndexed<A: Type u, n: Size>(this: Array<A, n>, i: Index<n>): A #transparent =
     readAt(this, i.value.toNat)(i.valid)
 
 @intrinsic("array.update")
-private fun <A: Type u, n: Size> replaceAt(xs: Array<A, n>, i: Nat, value: A): Lt<i, n.toNat> -> Array<A, n> #transparent = when (xs) {
+private fun replaceAt<A: Type u, n: Size>(xs: Array<A, n>, i: Nat, value: A): Lt<i, n.toNat> -> Array<A, n> #transparent = when (xs) {
     case Array.empty => { impossible: Lt<i, Zero> -> falseElim(impossible) }
     case Array.cons(k, head, tail) => when (i) {
         case Zero => { valid: Lt<Zero, Succ(k.toNat)> -> Array.cons<A, k>(value, tail) }
@@ -96,14 +96,14 @@ private fun <A: Type u, n: Size> replaceAt(xs: Array<A, n>, i: Nat, value: A): L
     }
 }
 
-public fun <A: Type u, n: Size> Array<A, n>.updated(i: Size, value: A): Array<A, n> #transparent
+public fun updated<A: Type u, n: Size>(this: Array<A, n>, i: Size, value: A): Array<A, n> #transparent
     #requires (valid: arrayInBounds(this, i))
 = replaceAt(this, i.toNat, value)(valid)
 
-public fun <A: Type u> fill(size: Size, value: A): Array<A, size> #transparent =
+public fun fill<A: Type u>(size: Size, value: A): Array<A, size> #transparent =
     tabulate(size, { i: Index<size> -> value })
 
-public fun <A: Type u, n: Size> Array<A, n>.updatedIndexed(i: Index<n>, value: A): Array<A, n> #transparent =
+public fun updatedIndexed<A: Type u, n: Size>(this: Array<A, n>, i: Index<n>, value: A): Array<A, n> #transparent =
     replaceAt(this, i.value.toNat, value)(i.valid)
 
 private theorem readTabulate<A: Type u>(n: Nat):

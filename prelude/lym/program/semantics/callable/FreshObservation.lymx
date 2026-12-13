@@ -19,7 +19,7 @@ universe u,v,w
 // observe includes the continuation that consumes the reply. A returned or
 // thrown reference may change identity when an allocation is renamed.
 public type FreshObservation(O: Type v,observe: Nat -> O,limit: Nat) =
-    (i: Nat) -> (j: Nat) -> natLe(limit,i) -> natLe(limit,j) -> observe(i) == observe(j)
+    (i: Nat, j: Nat, natLe(limit,i), natLe(limit,j)) -> observe(i) == observe(j)
 
 public theorem constantObservation<O: Type v>(value: O,limit: Nat):
     FreshObservation<O,{ _: Nat -> value },limit> by proof {

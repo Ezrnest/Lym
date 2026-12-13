@@ -32,10 +32,10 @@ import lym.program.places.rawProjection
 universe h
 
 // The witness locates the same typed reference in the current world, even after growth.
-public ghost fun <S: Type,A: Type h> cellHolds(ref: Ref<S,A>,value: A,hp: Heap.{h}<S>): Prop #transparent =
+public ghost fun cellHolds<S: Type,A: Type h>(ref: Ref<S,A>,value: A,hp: Heap.{h}<S>): Prop #transparent =
     Exists<RefAt<S,A,hp.world,ref>,{ pos: RefAt<S,A,hp.world,ref> -> readRef(pos,hp.cells) == value }>
 
-public fun <S: Type,A: Type h,T: Type h> avoidsCellWrite(ref: Ref<S,A>,op: HeapOp<S,T>): Prop #transparent = when (op) {
+public fun avoidsCellWrite<S: Type,A: Type h,T: Type h>(ref: Ref<S,A>,op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.update(W,P,target,path,value) => Not<ref.id == target.id>
     case HeapOp.write(X,target,value) => Not<ref.id == target.id>
     case HeapOp.writeField(_,target,key,value) => Not<ref.id == target>

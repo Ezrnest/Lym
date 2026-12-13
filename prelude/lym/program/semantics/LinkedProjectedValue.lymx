@@ -47,7 +47,7 @@ public theorem linkedProjectedLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: c
     path: (x: code.shape.sig(env).Arg) -> Projection<Whole(x),code.shape.sig(env).Ret(x)>,
     value: (x: code.shape.sig(env).Arg) -> code.shape.sig(env).Ret(x),
     matches: (x: code.shape.sig(env).Arg) -> code.worker(env,x) == updateThenInspect.{h}<Unit,E,Whole(x),code.shape.sig(env).Ret(x)>(
-        receiver(x),path(x),value(x)),ensuresValue: (x: code.shape.sig(env).Arg) -> P(x,value(x))): LinkedValueLaw<E,code,env,P> by proof {
+        receiver(x),path(x),value(x)),ensuresValue: (x: code.shape.sig(env).Arg) -> P(x)(value(x))): LinkedValueLaw<E,code,env,P> by proof {
     @intro(K) @intro(image) @intro(sites) @intro(allowed) @intro(x) @intro(s) @intro(unique)
     @exact({
         val spec = linkedSpec<Unit,E,K>(image)
@@ -55,7 +55,7 @@ public theorem linkedProjectedLaw<E: Type,code: PublishedCode.{h}<Unit,E>,env: c
         val R = code.shape.sig(env).Ret(x)
         val expected = updateThenInspect.{h}<Unit,E,Whole(x),R>(receiver(x),path(x),value(x))
         val post = { ex: Exit<E,R>,t: LiveState<Unit,K,spec> -> exitCondition<E,R,LiveState<Unit,K,spec>>(
-            { v: R,end: LiveState<Unit,K,spec> -> P(x,v) },{ e: E,end: LiveState<Unit,K,spec> -> True },ex,t) }
+            { v: R,end: LiveState<Unit,K,spec> -> P(x)(v) },{ e: E,end: LiveState<Unit,K,spec> -> True },ex,t) }
         transport({ program: Computation<Unit,E,R> -> ExitPost<Unit,K,spec,E,LiveState<Unit,K,spec>,m,R,program,s,post> },
             expected,code.worker(env,x),eqSym(code.worker(env,x),expected,matches(x)),
             projectedValueAt<Unit,K,spec,E,Whole(x),R>(sites,linkedBodies<Unit,E,K>(image),allowed,

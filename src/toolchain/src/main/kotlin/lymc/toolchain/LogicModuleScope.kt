@@ -33,9 +33,15 @@ internal data class Export(
     )
 }
 
-internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> =
-    symbols.filter { it.visibility == Visibility.PUBLIC }
-        .groupBy(LogicSymbol::sourceSpelling) { Export(it.toNameBinding(), name) }
+internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> {
+    val exports = linkedMapOf<String, MutableList<Export>>()
+    for (symbol in symbols) {
+        if (symbol.visibility != Visibility.PUBLIC) continue
+        val binding = Export(symbol.toNameBinding(), name)
+        for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
+    }
+    return exports
+}
 
 internal fun Map<String, List<Export>>.withoutUnavailable(names: Set<LName>): Map<String, List<Export>> =
     if (names.isEmpty()) this else buildMap {
@@ -78,11 +84,18 @@ internal class LogicModuleScope(
 ) {
     val files = packages.values.flatten()
     private val fileImports = files.associateWith { file -> file.imports.map { it to packageFor(file, it) } }
+    val importedPackages: Set<String> = fileImports.values.flatten().mapTo(linkedSetOf()) { it.second } - packages.keys
     val declarationSymbols = run {
         val providers = fileImports.mapValues { (_, imports) -> imports.toMap() }
-        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }) { provider ->
+        val dependencies = importedPackages.associateWith { external(it, null) }
+        val aliases = buildMap {
+            for (exports in dependencies.values) for (bindings in exports.values) for (export in bindings) {
+                export.binding.aliasShape?.let { put(export.name.value, it) }
+            }
+        }
+        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }, aliases) { provider ->
             buildMap {
-                for ((spelling, candidates) in external(provider, null)) {
+                for ((spelling, candidates) in dependencies.getValue(provider)) {
                     val original = candidates.map { it.name.sourceDeclarationSpelling() }.distinct().singleOrNull() ?: continue
                     put(spelling, original)
                 }
@@ -94,7 +107,6 @@ internal class LogicModuleScope(
         ownExports(name, programs.flatMap { declarationSymbols.getValue(it).flatten() })
     }
     private val namedImportTargets = mutableMapOf<ImportDecl, Set<LName>>()
-    val importedPackages: Set<String> = fileImports.values.flatten().mapTo(linkedSetOf()) { it.second } - packages.keys
 
     val exports: Map<String, Map<String, List<Export>>>
     val imports: Map<Program, Map<String, List<LogicNameBinding>>>
@@ -144,8 +156,9 @@ internal class LogicModuleScope(
             for ((provider, spellings) in listOf("lym.core" to defaultCoreSpellings, "lym.logic" to defaultLogicConnectiveSpellings)) {
                 for ((spelling, symbols) in index(provider, null)) {
                     if (spelling !in spellings) continue
-                    val bindings = symbols.filter { it.declaringPackage == provider }
-                        .map { it.binding.copy(receiverLookup = false) }
+                    val bindings = symbols.filter {
+                        it.declaringPackage == provider && it.binding.member?.kind != ReceiverMemberKind.EXTENSION_FUNCTION
+                    }.map { it.binding.copy(receiverLookup = false) }
                     if (bindings.isEmpty()) continue
                     put(spelling, bindings)
                     put("$provider.$spelling", bindings)

@@ -38,7 +38,7 @@ class IndexedEffectProgramTest {
             import lym.core.*
             universe u
             public inductive class Captured<A: Type u, index: Nat>(value: A): Type u
-            public fun <A: Type u> read(index: Nat, held: Captured<A,index>): A #nothrow = held.value
+            public fun read<A: Type u>(index: Nat, held: Captured<A,index>): A #nothrow = held.value
         """.trimIndent())
         val header = root.resolve("indexed.lymi")
         val publication = CompilationSession().use { it.publishInterface(listOf(source), listOf(providerRoot), header) }
@@ -71,8 +71,8 @@ class IndexedEffectProgramTest {
             import lym.collections.array.Array
             import lym.core.*
 
-            public fun <n: Size> keep(values: Array<Bool,n>): Array<Bool,n> #nothrow = values
-            public fun <n: Size> relay(values: Array<Bool,n>): Array<Bool,n> #nothrow = keep(values)
+            public fun keep<n: Size>(values: Array<Bool,n>): Array<Bool,n> #nothrow = values
+            public fun relay<n: Size>(values: Array<Bool,n>): Array<Bool,n> #nothrow = keep(values)
             public fun forward(values: Array<Bool,2>): Array<Bool,2> #nothrow = keep<2>(values)
         """.trimIndent()
         Files.writeString(source, program)
@@ -89,7 +89,7 @@ class IndexedEffectProgramTest {
                 assertEquals(1, call.arguments.size)
             }
 
-            Files.writeString(source, program + "\npublic fun <n: Size> expose(): Size #nothrow = n\n")
+            Files.writeString(source, program + "\npublic fun expose<n: Size>(): Size #nothrow = n\n")
             val rejected = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(source), listOf(root)) }
             assertContains(rejected.message.orEmpty(), "ghost")
         }
@@ -100,7 +100,7 @@ class IndexedEffectProgramTest {
         source.parent.createDirectories()
         Files.writeString(source, """
             package indexed
-            private fun <n: Size> checkedLength(actual: Size): Size #total #transparent = n
+            private fun checkedLength<n: Size>(actual: Size): Size #total #transparent = n
             public fun correct(length: Size): Size #nothrow = checkedLength<length>(length)
             public fun different(length: Size, other: Size): Size #nothrow = checkedLength<length>(other)
         """.trimIndent())
@@ -207,21 +207,21 @@ class IndexedEffectProgramTest {
             public class Box<A: Type u, n: Size>(var contents: Array<A,n>)
             public class Holder<A: Type u, n: Size>(var current: Box<A,n>)
 
-            public fun <A: Type u, n: Size> set(box: Box<A,n>, first: Index<n>, second: Index<n>, value: A): Unit
+            public fun set<A: Type u, n: Size>(box: Box<A,n>, first: Index<n>, second: Index<n>, value: A): Unit
                 #nothrow #reads {} #modifies { box.contents[first] } {
                 box.contents = box.contents.updatedIndexed(first, value)
             }
 
-            public fun <A: Type u, n: Size> setVia(holder: Holder<A,n>, first: Index<n>, second: Index<n>, value: A): Unit
+            public fun setVia<A: Type u, n: Size>(holder: Holder<A,n>, first: Index<n>, second: Index<n>, value: A): Unit
                 #nothrow #reads { holder.current } #modifies { holder.current.contents[first] } =
                 set(holder.current, first, second, value)
 
-            public fun <A: Type u, n: Size> get(box: Box<A,n>, index: Size): A
+            public fun get<A: Type u, n: Size>(box: Box<A,n>, index: Size): A
                 #nothrow #requires static (valid: Lt<index.toNat, n.toNat>)
                 #reads { box.contents[index] } #modifies {} =
                 box.contents.getIndexed(Index<n>(index, valid))
 
-            public fun <A: Type u, n: Size> getLifted(box: Box<Nat,n>, index: Index<n>, tag: A): A
+            public fun getLifted<A: Type u, n: Size>(box: Box<Nat,n>, index: Index<n>, tag: A): A
                 #nothrow #reads { box.contents[index] } #modifies {} {
                 val slot = box.contents.getIndexed(index)
                 return tag
@@ -303,7 +303,7 @@ class IndexedEffectProgramTest {
             import lym.collections.array.Index
             import lym.core.*
             universe u, v
-            public fun <A: Type v, B: Type u, n: Size> forward(
+            public fun forward<A: Type v, B: Type u, n: Size>(
                 holder: Holder<A,n>, first: Index<n>, second: Index<n>, value: A, tag: B
             ): B #nothrow #reads { holder.current } #modifies { holder.current.contents[first] } {
                 setVia(holder, first, second, value)

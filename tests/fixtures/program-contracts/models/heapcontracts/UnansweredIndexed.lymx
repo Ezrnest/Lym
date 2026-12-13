@@ -8,7 +8,7 @@ import lym.program.semantics.*
 universe h
 
 // A worker reaches its first instruction normally. This interpretation has no atomic replies.
-public ghost fun <E: Type> silent(row: PublishedCode.{h}<Unit,E>): Machine<Unit,Unit,linkedSpec<Unit,E,Unit>({ k: Unit -> row }),E,Unit> #transparent = {
+public ghost fun silent<E: Type>(row: PublishedCode.{h}<Unit,E>): Machine<Unit,Unit,linkedSpec<Unit,E,Unit>({ k: Unit -> row }),E,Unit> #transparent = {
     val spec = linkedSpec<Unit,E,Unit>({ k: Unit -> row })
     return Machine<Unit,Unit,spec,E,Unit>({ s -> Registry<Unit,Unit,spec>([]) },linkedBodies<Unit,E,Unit>({ k: Unit -> row }),
         { T,op,s,reply,t -> False },{ slot -> Option.none<Unit> },{ T,op,s,reply,t,impossible -> falseElim(impossible) })

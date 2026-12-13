@@ -22,7 +22,7 @@ public type GuardedEntryBody(S: Type,E: Type,A: Type h,entry: LinkedComputation.
 // installed state. Every registration must be permitted by the same policy.
 public type GuardedEntryRule(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,
     initial: EntryState.{h}<S,E,entry.table>,body: Computation.{h}<S,E,A>,ready: EntryState.{h}<S,E,entry.table>) =
-    (member: PreparedCursor(S,E,A,entry) -> PreparedCursor(S,E,A,entry) -> Prop) ->
+    (member: (PreparedCursor(S,E,A,entry), PreparedCursor(S,E,A,entry)) -> Prop) ->
     (permit: PreparedCursor(S,E,A,entry) -> Prop) -> (post: Exit<E,A> -> EntryState.{h}<S,E,entry.table> -> Prop) ->
     ((at: PreparedCursor(S,E,A,entry)) -> registrationCursor(at) -> permit(at)) ->
     ((site: PreparedCursor(S,E,A,entry)) -> (at: PreparedCursor(S,E,A,entry)) -> member(site,at) ->
@@ -37,7 +37,7 @@ private theorem rewindPreparation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
     p: Computation.{h}<S,E,A>,before: LiveState.{h}<S,K,spec>,n: Nat,body: Computation.{h}<S,E,A>,ready: LiveState.{h}<S,K,spec>>(
     prepared: RegistrationPreparation.{h}<S,K,spec,E,sites,allow,A,p,before,n,body,ready>,
     permit: Cursor<S,E,LiveState.{h}<S,K,spec>,A> -> Prop,post: Exit<E,A> -> LiveState.{h}<S,K,spec> -> Prop,
-    registrations: (at: Cursor<S,E,LiveState.{h}<S,K,spec>,A>) -> registrationCursor(at) -> permit(at)):
+    registrations: (at: Cursor<S,E,LiveState.{h}<S,K,spec>,A>, registrationCursor(at)) -> permit(at)):
     CursorWlp<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allow),A,permit,post,start(body,ready)> ->
     CursorWlp<S,K,spec,E,LiveState.{h}<S,K,spec>,liveMachine<S,K,spec,E>(sites,code,allow),A,permit,post,start(p,before)> by proof {
     @induct(prepared) {

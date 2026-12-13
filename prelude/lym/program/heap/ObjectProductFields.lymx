@@ -32,13 +32,13 @@ public inductive class ObjectProductSlot<shape: ObjectProductShape.{u}>: Type (u
         ObjectProductSlot<ObjectProductShape.branch(L,R)>
 }
 
-public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotType(slot: ObjectProductSlot<shape>): Type u #transparent = when (slot) {
+public ghost fun objectProductSlotType<shape: ObjectProductShape.{u}>(slot: ObjectProductSlot<shape>): Type u #transparent = when (slot) {
     case ObjectProductSlot.leaf(_,Part) => Part
     case ObjectProductSlot.left(_,_,inner) => objectProductSlotType(inner)
     case ObjectProductSlot.right(_,_,inner) => objectProductSlotType(inner)
 }
 
-public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotLens(slot: ObjectProductSlot<shape>):
+public ghost fun objectProductSlotLens<shape: ObjectProductShape.{u}>(slot: ObjectProductSlot<shape>):
     StoreLens<objectProductStorage(shape),objectProductSlotType(slot)> #transparent = when (slot) {
     case ObjectProductSlot.leaf(_,P) => storeIdentityLens<P>()
     case ObjectProductSlot.left(L,R,inner) =>
@@ -49,7 +49,7 @@ public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotLens(slot: Obj
             storeSecondLens<objectProductStorage(L),objectProductStorage(R)>(),objectProductSlotLens(inner))
 }
 
-public ghost fun <shape: ObjectProductShape.{u}> objectProductSlotNumber(slot: ObjectProductSlot<shape>): Nat #transparent = when (slot) {
+public ghost fun objectProductSlotNumber<shape: ObjectProductShape.{u}>(slot: ObjectProductSlot<shape>): Nat #transparent = when (slot) {
     case ObjectProductSlot.leaf(number,_) => number
     case ObjectProductSlot.left(_,_,inner) => objectProductSlotNumber(inner)
     case ObjectProductSlot.right(_,_,inner) => objectProductSlotNumber(inner)

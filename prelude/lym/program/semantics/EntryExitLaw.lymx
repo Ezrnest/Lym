@@ -12,7 +12,7 @@ universe h
 
 // Keep the initial state, selected exit and final heap indexed by the same run.
 public type EntryExitLawAt(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,X: Type h,
-    select: X -> Exit<E,A>,post: X -> Heap.{h}<S> -> Prop,before: EntryState.{h}<S,E,entry.table>) =
+    select: X -> Exit<E,A>,post: (X, Heap.{h}<S>) -> Prop,before: EntryState.{h}<S,E,entry.table>) =
     (x: X) -> (after: EntryState.{h}<S,E,entry.table>) ->
     EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,select(x),after> -> post(x,after.heap)
 

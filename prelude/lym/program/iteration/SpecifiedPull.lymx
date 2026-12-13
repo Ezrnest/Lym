@@ -3,7 +3,7 @@ package lym.program.iteration
 universe u, v, w
 
 public inductive class SpecifiedPull<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w,
-    model: C -> spec.state, successor: C -> C -> Prop, current: C>: Type max(u, w) {
+    model: C -> spec.state, successor: (C, C) -> Prop, current: C>: Type max(u, w) {
     case end(completion: spec.completed(model(current))): SpecifiedPull.{u, v, w}<A, spec, C, model, successor, current>
     case item(item: A, next: C, edge: successor(next, current), transition: spec.yielded(model(current), item, model(next))):
         SpecifiedPull.{u, v, w}<A, spec, C, model, successor, current>

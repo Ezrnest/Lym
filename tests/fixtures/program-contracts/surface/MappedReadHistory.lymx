@@ -82,6 +82,6 @@ public theorem completedScanSum<S: Type,W: Type h,B: Type h,n: Size,r: Ref<S,W>,
     reads: ScanPrefix<S,W,B,n,r,backing,operations,entry,after,Nat.Zero,subtotal.samples>,at: RefAt<S,W,entry.world,r>,
     initial: readPart<S,W,B,entry,r>(backing,at) == saved,
     represents: (i: Index<n>) -> arrayBodySlotLens(operations,i).read(saved) == xs.getIndexed(i)):
-    subtotal.value == plus(subtotal.initial,mappedRest(n,xs,map,n.toNat)(0,natLeReflexive(n.toNat))) by proof {
+    subtotal.value == plus(subtotal.initial,mappedRest(n,xs,map,n.toNat)(0)(natLeReflexive(n.toNat))) by proof {
     @exact(snapshotTotal<n,xs,map>(subtotal,scannedFromEntry(reads,at,initial,represents).right))
 }

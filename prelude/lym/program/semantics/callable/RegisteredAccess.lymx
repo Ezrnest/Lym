@@ -24,9 +24,9 @@ public theorem workerPrefixWithReturn<S: Type,E: Type,R: Type h,entry: LinkedCom
     P: Cursor<S,E,EntryState.{h}<S,E,entry.table>,R> -> Prop>(
     local: EntryEvery<S,E,X,linkEntry<S,E,X>(entry.table,worker),
         { c: Cursor<S,E,EntryState.{h}<S,E,entry.table>,X> -> P(inCaller(c,stack)) },start(worker,state)>,
-    resume: (ex: Exit<E,X>) -> (end: EntryState.{h}<S,E,entry.table>) ->
-        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table> ->
-        EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,worker),entryRegistration.{h}<S,E,entry.table>,state,ex,end> ->
+    resume: (ex: Exit<E,X>, end: EntryState.{h}<S,E,entry.table>,
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table>,
+        EntryRuns<S,E,X,linkEntry<S,E,X>(entry.table,worker),entryRegistration.{h}<S,E,entry.table>,state,ex,end>) ->
         EntryEvery<S,E,R,entry,P,Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,end)>):
     EntryEvery<S,E,R,entry,P,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(worker,stack,state)> by proof {
     @exact({
@@ -67,8 +67,8 @@ public theorem workerBoundInCaller<S: Type,E: Type,R: Type h,entry: LinkedComput
     known: EntryDataBound<S,E,X,linkEntry<S,E,X>(entry.table,worker),r,w,start(worker,state)>,
     read: (a: PlaceAddress<S>) -> r(a) -> reads(a),write: (a: PlaceAddress<S>) -> w(a) -> writes(a),
     stack: Stack<S,E,R,X>,
-    resume: (ex: Exit<E,X>) -> (end: EntryState.{h}<S,E,entry.table>) ->
-        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table> ->
+    resume: (ex: Exit<E,X>, end: EntryState.{h}<S,E,entry.table>,
+        RegistryGrowth<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),state.table,end.table>) ->
         EntryDataBound<S,E,R,entry,reads,writes,Cursor.yielded<S,E,EntryState.{h}<S,E,entry.table>,R,X>(ex,stack,end)>):
     EntryDataBound<S,E,R,entry,reads,writes,Cursor.active<S,E,EntryState.{h}<S,E,entry.table>,R,X>(worker,stack,state)> by proof {
     @exact(workerBoundWithReturn<S,E,R,entry,X,worker,state,r,w,reads,writes>(known,read,write,stack,

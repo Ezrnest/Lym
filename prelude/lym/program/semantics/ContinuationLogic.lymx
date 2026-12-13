@@ -36,7 +36,7 @@ public theorem stepVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w
 }
 
 public theorem exitVc<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
-    permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,exit: Exit<E,A>,s: St>(
+    permit: Cursor<S,E,St,A> -> Prop,post: (Exit<E,A>, St) -> Prop,exit: Exit<E,A>,s: St>(
     unique: atomicUnique(m),allowed: permit(finalCursor<S,E,St,A>(exit,s)),holds: post(exit,s)):
     CursorWlp<S,K,spec,E,St,m,A,permit,post,finalCursor<S,E,St,A>(exit,s)> by proof {
     @exact(atFinalPrefix<S,K,spec,E,St,m,A,{ x: Cursor<S,E,St,A> -> ObligationsAt<S,K,spec,E,St,m,A,permit,post,x> },exit,s>(

@@ -12,7 +12,7 @@ import lym.program.identity.Fn
 universe h,w
 
 private type RequestCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
-    T: Type h,op: HeapOp<S,T>,s: St,policy: RequestPolicy.{h,w}<S,St>,tail: T -> St -> Prop) =
+    T: Type h,op: HeapOp<S,T>,s: St,policy: RequestPolicy.{h,w}<S,St>,tail: (T, St) -> Prop) =
     And<policy(T,op,s),Exists<T,{ reply: T -> Exists<St,{ after: St ->
         And<Machine.atomic<S,K,spec,E,St>(m)(T,op,s,reply,after),tail(reply,after)> }> }>>
 
@@ -24,8 +24,8 @@ private type CallCondition(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
 
 // Compute obligations on the syntax of one body. Indirect calls stop at a
 // contract obligation, so an ordinary recursive program needs no expansion bound.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>
-    structuralCondition(policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,post: Exit<E,A> -> St -> Prop,s: St): Prop #transparent =
+public ghost fun structuralCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    policy: RequestPolicy.{h,w}<S,St>,p: Program<S,E,A>,post: Exit<E,A> -> St -> Prop,s: St): Prop #transparent =
     Program.rec.{h,max(h + 1,w + 1)}(S,E,
         { X: Type h, part: Program<S,E,X> -> (Exit<E,X> -> St -> Prop) -> St -> Prop },
         { X,x -> { q,at -> q(Exit.ok<E,X>(x),at) } },
@@ -40,7 +40,7 @@ public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: 
 
 private type ConditionSound(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     policy: RequestPolicy.{h,w}<S,St>,A: Type h,p: Program<S,E,A>) =
-    (q: Exit<E,A> -> St -> Prop) -> (at: St) -> structuralCondition<S,K,spec,E,St,m,A>(policy,p,q,at) ->
+    (q: Exit<E,A> -> St -> Prop, at: St, structuralCondition<S,K,spec,E,St,m,A>(policy,p,q,at)) ->
         RequestWlp<S,K,spec,E,St,m,A,policy,q,p,at>
 
 private theorem requestConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
@@ -55,9 +55,9 @@ private theorem requestConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E:
 
 public theorem callContractCondition<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     X: Type h,B: X -> Type h>(f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>,checked: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,
-    arg: X,at: St,entry: requiresEntry(contract,arg,at),policy: RequestPolicy.{h,w}<S,St>,post: Exit<E,B(arg)> -> St -> Prop,
-    effects: (c: Cursor<S,E,St,B(arg)>) -> permits(contract,arg,at,c) -> requestPermitted(policy,c),
-    exits: (ex: Exit<E,B(arg)>) -> (t: St) -> ensuresExit(contract,arg,at,ex,t) -> post(ex,t)):
+    arg: X,at: St,entry: requiresEntry(contract,arg,at),policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,B(arg)>, St) -> Prop,
+    effects: (c: Cursor<S,E,St,B(arg)>) -> permits(contract,arg,at)(c) -> requestPermitted(policy,c),
+    exits: (ex: Exit<E,B(arg)>) -> (t: St) -> ensuresExit(contract,arg,at)(ex)(t) -> post(ex,t)):
     structuralCondition<S,K,spec,E,St,m,B(arg)>(policy,Program.invoke<S,E,X,B>(f,arg),post,at) by proof {
     @destruct(checked(arg,at,entry),And(valid,behavior)) @destruct(behavior,And(partial,termination))
     @exact(And(valid,refineWlp<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),at,permits(contract,arg,at),
@@ -81,7 +81,7 @@ private theorem bindConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
         val middle = { ex: Exit<E,T>,t: St -> exitCondition<E,T,St>(
             { x,after -> structuralCondition<S,K,spec,E,St,m,A>(policy,next(x),q,after) },
             { e,after -> q(Exit.failed<E,A>(e),after) },ex,t) }
-        bindWlp<S,K,spec,E,St,m,T,A,policy,middle,q>(first,next,at,unique,prefix(middle,at,condition),
+        bindWlp<S,K,spec,E,St,m,T,A,policy,middle,q>(first,next,at,unique,prefix({ arg1 -> { arg2 -> middle(arg1,arg2) } },at,condition),
             { x,t,rest -> tail(x)(q,t,rest) },{ e,t,holds -> holds })
     })
 }
@@ -96,7 +96,7 @@ private theorem handleConditionSound<S: Type,K: Type,spec: K -> CodeSpec.{h},E: 
         val middle = { ex: Exit<E,A>,t: St -> exitCondition<E,A,St>(
             { x,after -> q(Exit.ok<E,A>(x),after) },
             { e,after -> structuralCondition<S,K,spec,E,St,m,A>(policy,handler(e),q,after) },ex,t) }
-        handleWlp<S,K,spec,E,St,m,A,policy,middle,q>(first,handler,at,unique,prefix(middle,at,condition),
+        handleWlp<S,K,spec,E,St,m,A,policy,middle,q>(first,handler,at,unique,prefix({ arg1 -> { arg2 -> middle(arg1,arg2) } },at,condition),
             { x,t,holds -> holds },{ e,t,rest -> tail(e)(q,t,rest) })
     })
 }

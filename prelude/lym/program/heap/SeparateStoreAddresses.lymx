@@ -8,7 +8,7 @@ import lym.math.nat.order.*
 
 universe u
 
-private ghost fun <D: Type u> priorWorld(world: List<D>): List<D> = when (world) {
+private ghost fun priorWorld<D: Type u>(world: List<D>): List<D> = when (world) {
     case List.nil => List.nil<D>
     case List.cons(_, previous) => previous
 }

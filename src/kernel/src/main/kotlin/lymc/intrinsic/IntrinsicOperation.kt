@@ -82,6 +82,7 @@ enum class BuiltinIntrinsic(
     TEXT_GET("text.get", textAndIndex, IntrinsicType.CHAR),
     TEXT_GET_OPTION("text.get-or-none", textAndIndex, IntrinsicType.Option(IntrinsicType.CHAR)),
     TEXT_SUBSTRING("text.substring", listOf(IntrinsicType.TEXT, IntrinsicType.NAT, IntrinsicType.NAT), IntrinsicType.TEXT),
+    FLOAT64_VALUE_EQUAL("float64.value-equal", twoFloats, IntrinsicType.BOOL),
 }
 
 enum class FixedWidthInteger(

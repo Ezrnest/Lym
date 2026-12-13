@@ -1076,7 +1076,7 @@ class EffectNoThrowTest {
             import lym.core.*
             import store.Cell
             import store.put
-            private fun <A: Type> keep(value: A): A #total = value
+            private fun keep<A: Type>(value: A): A #total = value
 
             public fun entry(value: Nat): Subtype<Nat, {selected: Nat -> selected == value}> #nothrow {
                 val initial = keep<Nat>(9)

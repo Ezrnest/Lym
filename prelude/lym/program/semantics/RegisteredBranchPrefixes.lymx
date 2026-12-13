@@ -10,7 +10,7 @@ import lym.program.heap.*
 
 universe h
 
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h,W: Type h,Q: Type h> cursorPartHolds(
+public ghost fun cursorPartHolds<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,A: Type h,W: Type h,Q: Type h>(
     r: Ref<S,W>,reader: Projection<W,Q>,saved: Q,c: Cursor<S,E,LiveState<S,K,spec>,A>): Prop #transparent =
     partHolds(r,reader,saved,cursorState(c).heap)
 

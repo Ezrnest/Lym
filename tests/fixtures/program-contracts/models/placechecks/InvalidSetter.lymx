@@ -9,7 +9,7 @@ import lym.program.places.projectionPath
 import placeprovider.*
 
 // Even with the correct printed field and index, returning a fixed zero cannot implement this slot.
-public fun <T: Type> bogus(p: ProjectionPath): RawProjection<T,Nat> #transparent =
+public fun bogus<T: Type>(p: ProjectionPath): RawProjection<T,Nat> #transparent =
     RawProjection<T,Nat>(p,{ _ -> 0 },{ obj,v -> obj })
 
 private theorem zeroDiffersFromOne(same: Nat.Zero == Nat.Succ(Nat.Zero)): False by proof { when (same) {} }

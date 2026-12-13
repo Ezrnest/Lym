@@ -21,7 +21,7 @@ public theorem linkedWorkerReplies<E: Type,code: PublishedCode.{h}<Unit,E>,env: 
         val spec = linkedSpec<Unit,E,K>(image)
         val St = LiveState<Unit,K,spec>
         val R = code.shape.sig(env).Ret(x)
-        val ok = { v: R,_: St -> P(x,v) }
+        val ok = { v: R,_: St -> P(x)(v) }
         normallyObserved<Unit,K,spec,E,St,linkedMachine(image,sites,allowed),R,code.worker(env,x),s,ok>(
             { v,after,run -> each(x)(K,spec,sites,linkedBodies<Unit,E,K>(image),allowed,s,v,after,True.intro,run) })
     })
@@ -42,7 +42,7 @@ public theorem continueWorkerReply<S: Type,E: Type,T: Type h,A: Type h>(op: Heap
 }
 
 public theorem knownWorkerReply<S: Type,E: Type,T: Type h,A: Type h>(op: HeapOp<S,T>,v: T,next: T -> Computation<S,E,A>,
-    pre: Heap.{h}<S> -> Prop,P: A -> Prop,read: (b: Heap.{h}<S>) -> pre(b) -> HeapStep<S,T,op,b,v,b>,
+    pre: Heap.{h}<S> -> Prop,P: A -> Prop,read: (b: Heap.{h}<S>, pre(b)) -> HeapStep<S,T,op,b,v,b>,
     tail: ValueOnReturn<S,E,A,next(v),pre,P>): ValueOnReturn<S,E,A,Computation.perform.{h}<S,E,T,A>(op,next),pre,P> by proof {
     @intro(K) @intro(spec) @intro(sites) @intro(bodies) @intro(allowed) @intro(before)
     @destruct(before,LiveState(reg,b)) @intro(reply) @intro(after) @intro(held) @intro(run)

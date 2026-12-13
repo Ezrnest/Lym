@@ -10,7 +10,7 @@ import lym.core.Nat.Succ
 universe u
 
 // The policy reserves index zero, even when the list has a first element.
-public fun <A: Type u> acceptsIndex(xs: List<A>, index: Nat): Bool #total = when (index) {
+public fun acceptsIndex<A: Type u>(xs: List<A>, index: Nat): Bool #total = when (index) {
     case Zero => false
     case Succ(previous) => decide(listIndexDecision(xs, Succ(previous)))
 }
@@ -31,14 +31,14 @@ public theorem acceptedIndexInBounds<A: Type u>(xs: List<A>, index: Nat):
     }
 }
 
-public fun <A: Type u> readAt(xs: List<A>, index: Nat): A #total
+public fun readAt<A: Type u>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))
     }
 = listGet(xs, index, valid)
 
-public fun <A: Type u> readIfAccepted(xs: List<A>, index: Nat): Option<A> #total {
+public fun readIfAccepted<A: Type u>(xs: List<A>, index: Nat): Option<A> #total {
     val accepted: Bool = acceptsIndex(xs, index)
     if (accepted) {
         check { listInBounds(xs, index) } by proof {

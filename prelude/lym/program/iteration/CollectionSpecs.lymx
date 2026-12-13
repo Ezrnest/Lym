@@ -14,12 +14,12 @@ import lym.math.nat.order.natLe
 
 universe u
 
-public fun <A: Type u> listTraversalSpec(xs: List<A>): TraversalSpec.{u, 0}<A> #transparent =
+public fun listTraversalSpec<A: Type u>(xs: List<A>): TraversalSpec.{u, 0}<A> #transparent =
     TraversalSpec(Nat, Zero,
         { index, item, next -> And<next == Succ(index), listAtValue(xs, index, item)> },
         { index -> index == listSize(xs) })
 
-public fun <A: Type u> indexedListTraversalSpec(xs: List<A>): TraversalSpec.{u, 0}<Pair.{1, u + 1}<Size, A>> #transparent = {
+public fun indexedListTraversalSpec<A: Type u>(xs: List<A>): TraversalSpec.{u, 0}<Pair.{1, u + 1}<Size, A>> #transparent = {
     val source = listTraversalSpec(xs)
     TraversalSpec(Nat, source.initial,
         { index, item, next -> And<item.first.toNat == index, source.yielded(index, item.second, next)> },

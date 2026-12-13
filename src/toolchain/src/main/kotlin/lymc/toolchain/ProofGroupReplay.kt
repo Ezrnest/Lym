@@ -79,7 +79,7 @@ private fun Decl.supportsProofGroupReplay(): Boolean {
     when (this) {
         is FunDecl -> return usesEffectWorker && mutualGroup == null
         is TopValDecl -> return type?.directLogicalType() != false && value.directLogicalTerm()
-        is TypeAliasDecl -> return body.directLogicalType() &&
+        is TypeAliasDecl -> return body.directLogicalType() && typeParams.all { it.bound.directLogicalType() } &&
             params.all { it.type.directLogicalType() && !it.isContext && it.coercionRoles.isEmpty() }
         else -> Unit
     }
@@ -243,8 +243,10 @@ private fun proofGroupReadIdentity(
                     count(it.size)
                     it.forEach(::text)
                 }
-                count(binding.parameterGroupSizes.size)
-                binding.parameterGroupSizes.forEach(::count)
+                binding.sourceShape.writeShape(::count, ::count)
+                count(binding.finalRequirementNames.size)
+                binding.finalRequirementNames.forEach(::optionalText)
+                flag(binding.effectGroupWorker)
             }
         }
         count(signatures.size)

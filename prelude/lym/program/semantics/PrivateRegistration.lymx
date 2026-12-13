@@ -16,7 +16,7 @@ import lym.program.semantics.callable.WorkerRun
 
 universe h,a,b
 
-public ghost fun <S: Type,T: Type h> registryOnlyRequest(op: HeapOp.{h}<S,T>): Prop #transparent = when (op) {
+public ghost fun registryOnlyRequest<S: Type,T: Type h>(op: HeapOp.{h}<S,T>): Prop #transparent = when (op) {
     case HeapOp.installGroup(_) => True
     case HeapOp.create(_,_,_,_,_) => True
     case _ => False

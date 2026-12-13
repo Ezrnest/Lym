@@ -15,7 +15,7 @@
 
 例如，`#terminating #nothrow` 保证正常返回，函数仍可更新调用者传入的对象。[`#ensures`](10-contracts.md#102-ensures) 约束每次正常返回的结果，单独使用时不要求终止。访问哪些位置、对象能否发布，分别由[读写范围](#87-对象字段的读写范围)和[非逃逸契约](#89-非逃逸契约)约束。
 
-**函数体与完整调用。** 求值实参和运行前提判定都可能先抛出异常。即便被调函数声明了 `#total`，调用者仍须对这些路径负责。见[前提何时检查](10-contracts.md#前提何时检查)。
+**函数体与完整调用。** 求值实参和运行前提判定都可能先抛出异常。即便被调函数声明了 `#total`，调用者仍须对这些路径负责。分组函数的每组实参在该次应用时求值，前提判定的失败路径只计入最后一次应用。 [分组全函数的运行判定](10-contracts.md#分组全函数的运行判定) · [分组程序函数的契约](10-contracts.md#分组程序函数的契约)
 
 **全函数。** [`.lymx` 文件](04-source-files-packages.md#源码后缀)中的函数和[裸箭头](06-types-and-propositions.md#64-函数类型)按全函数检查。类型、命题、证明和透明顶层 `val` 中的计算要求被调接口具备全函数保证。全函数调用可用作依赖类型的索引。
 
@@ -168,21 +168,57 @@ mutual {
 
 显式返回 `Result<A, E>` 的函数按普通数据类型检查。调用方可以保存、返回或匹配该值。`Result.err` 构造本身不会启动异常传播。 [Result](../stdlib/result-data.md)
 
+**分组程序函数。** 无论是否声明前提和后置条件，`#throws` 都约束最后一组执行的函数体。保存前几组时，调用方只需考虑当前实参求值产生的异常。把带契约的[部分应用作为程序回调](10-contracts.md#部分应用作为程序回调)时，检查器还会核验其余各组的前提和异常上界。
+
 ### 回调签名与异常上界
 
-**当前检查器的限制。** 全函数类型可写成 `A -> B`。程序回调类型的写法如 `fun(A): B #nothrow`，目前要求显式的 `#nothrow` 和普通数据形参。下文涉及额外效果、读写范围、后置条件和非逃逸保证的回调类型描述语言规则，当前检查器尚不接受这些标注。此限制针对 `fun(...): ...` 类型标注，具名函数声明的规则见[函数效果速查](#函数效果速查)。 [函数类型检查](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt)
+[程序回调类型](06-types-and-propositions.md#程序回调类型)与具名函数使用上表中的异常上界。省略异常声明允许 `RuntimeException`，`#throws E` 或 `#throws { E, F }` 额外允许列出的异常及其子类。每一项都须解析到已检查的 `Exception` 或其子类。类型别名与局部绑定保留签名的异常上界。
 
-将具名函数或绑定方法用作 `Bool -> Bool` 这样的全函数时，公开接口须提供纯性、终止和无异常三项保证。编译器也检查 lambda 的函数体，按相同规则处理括号内实参和尾随 lambda。传递别名、少传参数和接口投影都会受到同一边界约束。
+**绑定时检查实现，调用时检查异常出口。** 声明 `#throws Missing` 的回调可以在调用时实际抛出 `Missing`。调用者须捕获它或允许它逸出。处理器接收原异常对象，并能看到抛出前已完成的写入。
 
-按语言语法，无参全函数值写作 `fun(): A #total`，可传入 `{ -> e }` 或符合该签名的具名函数。若工厂返回函数值，`val f = obtain()` 取得返回的函数，`f()` 才调用它。声明 `#pure #terminating #throws E` 的无参回调有正常和异常两个出口，调用方按真实出口执行后续代码。
+```lym
+public class Missing(var count: Nat): Exception("missing")
 
-当形参与返回类型相符、纯性和终止性满足目标签名时，回调的实际异常集合须为目标上界的子集。例如，`fun(Bool): Bool #throws { ReadFailure, WriteFailure }` 可以接收只声明 `#throws ReadFailure` 的 `Bool` 回调，也可以接收全函数。适配保留正常结果和异常的实际载荷。
+private fun read(cell: Missing)(fail: Bool): Nat #throws Missing {
+    if (fail) {
+        cell.count = 29
+        throw cell
+    }
+    return cell.count
+}
 
-将普通函数、方法或带效果的 lambda 用作回调时，由接口或局部类型标注提供程序回调签名。已有程序回调的别名保留原签名。
+private fun apply(f: fun(Bool): Nat #throws Missing, fail: Bool): Nat #nothrow =
+    try { f(fail) } catch {
+        case caught: Missing => caught.count
+        case other: Exception => 99
+    }
 
-带状态的回调可写 `fun(Nat): Unit #nothrow`，加上 `#terminating` 才向调用者保证终止。省略 `#nothrow` 时允许 `RuntimeException` 逸出，`#throws E` 可增加业务错误。结果若依赖实参，可写 `fun(n: Size): Array<Nat, n> #terminating #nothrow`。传入的 lambda 按接口检查，可以写在括号内，也可作为尾随实参。
+public fun entry(): List<Nat> {
+    val cell = Missing(7)
+    val saved = read(cell)
+    val before = apply(saved, false)
+    val caught = apply(saved, true)
+    return [before, caught, cell.count]
+}
+```
 
-同时声明 `#pure` 和 `#terminating` 的函数在每次调用中封闭自己的私有状态，正常值和声明的错误都可用于接续调用方的计算。
+`read(cell)` 只保存引用。第一次调用读出 `7`。第二次调用把同一对象的 `count` 改为 `29` 再抛出，处理器和调用者读到相同的值，`entry()` 返回 `[7, 29, 29]`。
+
+当前检查器要求调用回调形参的函数能够建立正常退出证据。上例的 `apply` 处理两类异常，包括隐含的 `RuntimeException`。单靠在 `apply` 上标注 `#throws Missing` 不能把回调形参的异常直接转交给外层。
+
+**当前检查器对绑定的要求**
+
+| 目标回调签名 | 绑定要求 |
+| --- | --- |
+| `#nothrow` | 须证明没有异常逸出。直接绑定的具名程序函数须声明 `#nothrow` 且无前提。 |
+| 省略异常声明，或只列出 `RuntimeException` 及其子类 | 当前仍要求实际绑定的函数具备无异常证明。直接绑定具名程序函数时同样要求 `#nothrow` 且无前提。 |
+| `#throws` 额外列出业务异常 | 可绑定 lambda、无前提的具名顶层程序函数和符合要求的部分应用。异常类型须可见，目标上界须覆盖所绑定函数的公开异常范围。 |
+
+例如，`fun identity(x: Nat): Nat #nothrow = x` 可以绑定给 `val f: fun(Nat): Nat = identity`。去掉 `identity` 的 `#nothrow` 后，这个绑定就会被拒绝。反过来，实际绑定的函数没有异常逸出，也不会给调用它的函数自动加上公开的 `#nothrow` 保证。跨模块调用按已发布的签名检查。 [跨模块检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallbackExceptionBoundTest.kt) · [JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackExceptionBoundJvmTest.kt)
+
+逐组返回回调的程序函数可以跨模块连续调用。发布接口记录已核验的返回层数。例如，调用三组函数需要两层已核验的返回回调，缺少任意一层都不能仅凭类型继续应用。调用方可以用这些证据逐层证明自己的 `#nothrow`。例如，先保存 `val g = pick(a)`，再分别调用 `g(b)(c)` 和 `g(d)(e)`，两次调用都沿用 `g` 捕获的 `a`，后续各层的证明分别对应本次调用交回的函数。其他调用即便有相同的返回类型，也不能借用这份证据。 [跨模块检查与证明重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedClosureDepthTest.kt)
+
+**其他限制。** 程序回调类型要求普通数据形参，可以使用空参数组。下文涉及单独的 `#pure`、`#terminating`、读写范围、后置条件和非逃逸保证的回调类型描述语言规则，当前检查器尚不接受这些标注。具名函数声明的规则见[函数效果速查](#函数效果速查)。 [函数类型检查](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt)
 
 ### 纯且终止的回调如何保留对象身份
 
@@ -267,9 +303,7 @@ public fun read(): Nat #nothrow {
 
 在已检查的终止函数中，实际执行从同一次结果投影成功载荷。遗漏的处理分支、处理器再次抛出和无效证书仍可能留下失败路径，编译器会拒绝错误的 `#nothrow` 保证。 [成功规格](10-contracts.md#106-异常路径) · [降低与认证](../implementation/checked-exceptions.md)
 
-普通 `#nothrow` 入口可以完整捕获回调抛出的异常。递归回调先把共享计数从 38 改到 40，再把 40 放进异常对象。处理器从别名和异常对象分别读到 40。编译器为该入口证明，每次完成的执行都正常返回。证明使用本次调用的登记表和退出状态，允许回调持续运行。该回调组合要求各工作体在同一执行中使用相同的内部异常载荷类型。[普通递归回调与处理器](../../tests/fixtures/program-contracts/surface/RecursiveArguments.lym) · [入口无异常证明](../../prelude/lym/program/semantics/NormalExits.lymx)
-
-返回回调的工厂可以声明 `#nothrow`。独立编译的调用方可以凭工厂的公开证明转交这个句柄。随后调用句柄时须满足回调自己的异常规格。例如 `make(cell)` 正常交回一个 `Action`，而 `Action` 的调用可以抛出 `Failure`。工厂的终止保证还须证明本次登记能够完成。[工厂源码](../../tests/fixtures/program-contracts/surface/RecoverCallback.lym)
+返回回调的工厂可以声明 `#nothrow`。该保证约束工厂交回函数值的过程。调用返回的函数值时，按回调自身的签名检查。若回调本身也声明了 `#nothrow`，则必须在绑定时证明这项保证。[全函数类型](06-types-and-propositions.md#全函数与参数分组)还要求纯性和终止性。 [回调签名与异常上界](#回调签名与异常上界) · [入口无异常证明](../../prelude/lym/program/semantics/NormalExits.lymx)
 
 ## 8.5 普通计算与局部函数
 

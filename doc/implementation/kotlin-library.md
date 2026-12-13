@@ -34,6 +34,19 @@ JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总�
 
 泛型运行类和函数值使用已检查的参数、结果和运行载荷。证明、`ghost` 实参及纯逻辑数据按阶段规则擦除。泛型数组按当前发布约定保持对象身份与别名。[阶段与擦除](../language-reference/18-erasure-semantics.md) · [运行布局](architecture.md#数据与运行布局)
 
+### 连续应用的直接调用
+
+源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。程序函数在同一词法作用域中只转发一次的中间值可以省去。即使后续实参包含条件分支，生成器也可以在分支汇合后直接调用。各实参仍在原指令处求值，抛出异常时会跳过后续实参和函数体。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
+
+独立发布时，薄接口区分声明中的参数组与显式返回的函数。例如 `fun f(a: Nat)(b: Nat): Nat` 声明了两组，`fun g(a: Nat): (fun(Nat): Nat)` 只声明了一组。调用 `g(a)` 可能先修改状态或抛出异常，客户必须在求值 `b` 之前取得它返回的函数。生成器只为明确声明的分组提供跨库直调。程序函数的薄接口还记录已核验的连续回调返回层数。导入时会逐层核对回调类型和异常上界。这个记录允许继续应用，调用方自身的 `#nothrow` 仍须单独证明。
+
+- 对返回闭包的分组函数，发布方保留原入口供部分应用使用。发布方核对每个中间步骤只构造或转发函数后，再导出以 `_direct` 结尾的全参静态方法。带契约的程序分组已有接收全部参数的受检入口，直接沿用它。
+- 客户编译 `f(a)(b)` 时可只凭薄接口生成两个方法的签名桩。完整应用可以调用全参入口。保存并复用 `f(a)` 时，原入口返回保留捕获值的函数。泛型实参可直接传入擦除后的 `Object` 槽位，结果按受检类型转换。需要改变实参位置或引入额外转换时保留闭包路径。全参签名超过 JVM 的 255 个参数槽位时只提供原入口。
+
+签发记录中的 `directDescriptor` 和 `directGeneric` 一起参与导出 ABI 摘要。读取 JVM 库时检查摘要以及类中实际公开的静态方法。若出现 `public JVM ABI digest differs`，应核对归档和签发记录是否来自同一次发布。出现 `public interface or ABI differs` 则说明所选实现无法满足客户的链接要求。用匹配的逻辑接口和工具链重新发布提供方，随后可对同一份客户工件重新运行 `link-jvm`。 [独立编译与链接测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/GroupedLibraryJvmTest.kt)
+
+测试沿生成字节码中从程序入口可达的调用检查闭包分配和调用，同时执行成功、失败与复用路径。 [全函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SaturatedPureJvmTest.kt) · [程序函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/DirectEffectApplicationJvmTest.kt) · [运行前提](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/DynamicGroupJvmTest.kt)
+
 ## Kotlin 调用与重新编译
 
 Kotlin 客户按发布库中的有类型 JVM 入口调用，实际载荷由公开 ABI 确定。Lym 客户可以先用薄接口编译，部署时重新链接兼容实现。当公开接口身份保持一致，已受检的客户调用可以继续使用，运行采用本次链接选择的实现。升级工具链后用源码重新签发不兼容的接口及实现。[替换实现的回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt) · [模块恢复](module-artifacts.md)

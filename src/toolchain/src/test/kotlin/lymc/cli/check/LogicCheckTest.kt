@@ -143,8 +143,8 @@ class LogicCheckTest {
         assertContains(check(1, snapshot, snapshotDigest), "expected a public interface; republish with this toolchain")
 
         val current = Files.readAllBytes(interfaceFile)
-        // This theorem-only archive has no nominal classes or effects. Only the header differs in the previous formats.
-        for (version in listOf(0x4C594D2B, 0x4C594D2C, 0x4C594D2D, 0x4C594D2E)) {
+        // Reject retired headers before decoding the payload, even for a theorem-only archive.
+        for (version in 0x4C594D2B..0x4C594D31) {
             val obsolete = current.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
             val path = root.resolve("obsolete-$version.lymlib")
             Files.write(path, obsolete)
@@ -463,12 +463,12 @@ class LogicCheckTest {
     @Test fun anOrdinaryPropositionResultCanUseTheProofBody() {
         val input = source("ProofFunction.lymx", """
             import lym.core.Nat
-            public fun <A: Type> identityProof(x: A): x == x #transparent by proof { @exact(refl) }
+            public fun identityProof<A: Type>(x: A): x == x #transparent by proof { @exact(refl) }
             theorem replayable(n: Nat): n == n by proof { @exact(identityProof(n)) }
         """)
         assertContains(maintain(0, "replay", "replayable", input), "axioms=[]")
         source("ProofFunction.lymx", """
-            public fun <A: Type> identityProof(x: A, y: A): x == y #transparent by proof { @exact(refl) }
+            public fun identityProof<A: Type>(x: A, y: A): x == y #transparent by proof { @exact(refl) }
         """)
         assertContains(run(1, "check", input), "type mismatch")
     }
@@ -515,7 +515,7 @@ class LogicCheckTest {
         source("lib/Choice.lymx", """
             package lib
             universe u
-            public fun <A: Type u> second(x: A, y: A): A #transparent = y
+            public fun second<A: Type u>(x: A, y: A): A #transparent = y
         """)
         source("relay/Exports.lymx", """
             package relay
@@ -524,7 +524,7 @@ class LogicCheckTest {
         val client = source("app/Client.lymx", """
             package app
             import relay.choose
-            public fun applyChoice(f: Nat -> Nat -> Nat): Nat #transparent = f(3, 7)
+            public fun applyChoice(f: (Nat, Nat) -> Nat): Nat #transparent = f(3, 7)
             public fun inferred(): Nat #ensures { result == 7 } = applyChoice(choose)
             public fun explicit(): Nat #ensures { result == 7 } = applyChoice(choose.{0}<Nat>)
         """)
@@ -574,8 +574,12 @@ class LogicCheckTest {
     @Test fun importedOperatorsFollowBindingsAndKeepValueAndPropositionEqualitySeparate() {
         source("lib/Operators.lymx", """
             package lib
+            import lym.math.nat.compare.natEqual
+            import lym.math.nat.compare.natEqualIff
             public operator("+", infixl) fun right(left: Nat, right: Nat): Nat #transparent = right
-            public operator("==", infix) fun comparison(left: Nat, right: Nat): Bool #transparent = false
+            public operator("==", infix) fun comparison(left: Nat, right: Nat): Bool #transparent
+                #ensures { Iff<result == true, left == right> } by proof { @exact(natEqualIff(left, right)) }
+            = natEqual(left, right)
             private operator("*", infixl) fun hidden(left: Nat, right: Nat): Nat #transparent = left
         """)
         source("relay/Exports.lymx", """
@@ -586,9 +590,12 @@ class LogicCheckTest {
         val client = source("app/Client.lymx", """
             package app
             import relay.*
+            import lym.core.Nat
             public fun sum(n: Nat): Nat #ensures { result == 2 } = n + 2
-            public fun compare(n: Nat): Bool #ensures { result == false } = n == n
-            public theorem value(n: Nat): (n == n) == false by proof { @exact(refl) }
+            public type Computed(F: Bool -> Type, x: Nat, y: Nat) = F(x == y)
+            public type Stated(F: Prop -> Type, x: Nat, y: Nat) = F(x == y)
+            public fun compare(): Bool #ensures { result == true } = Nat.Zero == Nat.Zero
+            public theorem value(): (Nat.Zero == Nat.Zero) == true by proof { @exact(refl) }
             public theorem identity(n: Nat): n == n by proof { @exact(refl) }
         """)
         val rootOption = arrayOf("--source-root", root.toString(), client)
@@ -769,7 +776,7 @@ class LogicCheckTest {
                 fun read(value: A): A #total
             }
 
-            public fun <A: Type> viaDictionary(reader: Reader<A>, value: A): A #total {
+            public fun viaDictionary<A: Type>(reader: Reader<A>, value: A): A #total {
                 ghost val saved = value
                 check { saved == value } by proof { @exact(refl) }
                 return reader.read(value)
@@ -801,7 +808,7 @@ class LogicCheckTest {
                 theorem fixed(value: A): keep(value) == value
             }
 
-            public fun <A: Type> keepWith(value: A, context op: Operation<A>): A #transparent = op.keep(value)
+            public fun keepWith<A: Type>(value: A, context op: Operation<A>): A #transparent = op.keep(value)
 
             public interface WithDefault<A: Type>: Operation<A> {
                 context val defaultValue: A
@@ -886,7 +893,7 @@ class LogicCheckTest {
     @Test fun checkAndReplayThePostconditionOfAnOrdinaryTotalFunction() {
         val input = source("Identity.lym", """
             package example
-            public fun <A: Type> identity(x: A): A #total
+            public fun identity<A: Type>(x: A): A #total
                 #ensures { result == x } by proof { @exact(refl) }
                 = x
         """)
@@ -895,7 +902,7 @@ class LogicCheckTest {
         assertContains(maintain(0, "replay", "example.identity", input), "replayed example.identity")
         source("Identity.lym", """
             package example
-            public fun <A: Type> identity(x: A, y: A): A #total
+            public fun identity<A: Type>(x: A, y: A): A #total
                 #ensures { result == y } by proof { @exact(refl) }
                 = x
         """)
@@ -908,7 +915,7 @@ class LogicCheckTest {
         val input = source("Wrappers.lym", """
             package example
             import lym.core.*
-            public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
+            public fun identity<A: Type>(x: A): A #total #ensures { result == x } = x
             public fun seven(): Nat #total #ensures { result == 7 } = identity(7)
             public fun off(): Bool #total #ensures { result == false } = identity(false)
         """)
@@ -920,7 +927,7 @@ class LogicCheckTest {
         source("Wrappers.lym", """
             package example
             import lym.core.*
-            public fun <A: Type> identity(x: A): A #total #ensures { result == x } = x
+            public fun identity<A: Type>(x: A): A #total #ensures { result == x } = x
             public fun seven(): Nat #total #ensures { result == 8 } = identity(7)
         """)
         val rejected = run(1, "check", input)
@@ -953,7 +960,7 @@ class LogicCheckTest {
         val body = """
             package example
             import lym.core.*
-            private fun <n: Size> upper(): Size #transparent = n
+            private fun upper<n: Size>(): Size #transparent = n
             public fun select(n: Nat, other: Nat): Nat #ensures { result == n } {
                 val held = Size(n)
                 val witness: True = True.intro
@@ -1000,7 +1007,7 @@ class LogicCheckTest {
     }
 
     @Test fun aLogicalIndexUsePointsToTheMissingSourceAtEntryPreparation() {
-        val declaration = "public fun <n: Size> upperBound(i: Index<n>): Size #transparent = n"
+        val declaration = "public fun upperBound<n: Size>(i: Index<n>): Size #transparent = n"
         val input = source("Bound.lymx", """
             import lym.core.*
             import lym.collections.array.Index
@@ -1020,7 +1027,7 @@ class LogicCheckTest {
     @Test fun anOrdinaryArgumentSuppliesExactlyItsComputedIndex() {
         val input = source("ComputedIndex.lymx", """
             import lym.core.*
-            private fun <n: Nat> pick(actual: Nat): Nat #transparent = n
+            private fun pick<n: Nat>(actual: Nat): Nat #transparent = n
             public fun correct(x: Nat): Nat = pick<Nat.Succ(x)>(Nat.Succ(x))
             public fun different(x: Nat): Nat = pick<Nat.Succ(x)>(x)
         """)
@@ -1037,7 +1044,7 @@ class LogicCheckTest {
             import lym.collections.NatRange
             import lym.program.iteration.*
 
-            private fun <spec: TraversalSpec.{0, 0}<Nat>> applyModel(model: Nat -> spec.state, current: Nat): spec.state =
+            private fun applyModel<spec: TraversalSpec.{0, 0}<Nat>>(model: Nat -> spec.state, current: Nat): spec.state =
                 model(current)
 
             public fun observe(range: NatRange): Nat =
@@ -1097,7 +1104,7 @@ class LogicCheckTest {
                 case empty: Count
                 case step(pred: Count): Count
             }
-            public ghost fun <A: Type> identity(x: A): A = x
+            public ghost fun identity<A: Type>(x: A): A = x
             theorem preserved(x: Count): identity<Count>(x) == x by proof { @exact(refl) }
             public ghost fun tag(x: Count): Count #transparent =
                 Count.rec.{1}({ unused: Count -> Count }, Count.step(Count.empty),
@@ -1181,7 +1188,7 @@ class LogicCheckTest {
         val a = source("pkg/A.lymx", """
             package pkg
             public theorem result<A: Type>(x: A): x == x by proof { @exact(b<A>(x)) }
-            private ghost fun <A: Type> localId(x: A): A = x
+            private ghost fun localId<A: Type>(x: A): A = x
             public theorem c<A: Type>(x: A): x == x by proof { @exact(refl) }
             private theorem inside<A: Type>(x: A): localId<A>(x) == x by proof { @exact(refl) }
         """)

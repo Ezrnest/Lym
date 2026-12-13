@@ -69,12 +69,12 @@ private theorem compareNominalFields<S: Type,b: Heap.{u}<S>,receiver: Nat,view: 
                 val r = registeredObjectFieldLens(rf)
                 val positions = positionUnique(lp,rp)
                 val lenses = registeredFieldLensUnique(lf,rf)
-                val read = { pos: Position,lens: Lens -> lens.read(readRef(pos,b.cells).body) }
-                val put = { v: part,pos: Position,lens: Lens -> putCell<S,ObjectValue<actual>,b,ref>(pos,
-                    ObjectValue<actual>(lens.write(readRef(pos,b.cells).body,v))) }
+                val read = { pos: Position -> { lens: Lens -> lens.read(readRef(pos,b.cells).body) } }
+                val put = { v: part -> { pos: Position -> { lens: Lens -> putCell<S,ObjectValue<actual>,b,ref>(pos,
+                    ObjectValue<actual>(lens.write(readRef(pos,b.cells).body,v))) } } }
                 val reads = congrArg.{(u + 1) + 1,imax(u + 1,u + 1)}(read,lp,rp,positions)
                 And(congr.{u + 1,u + 1}(read(lp),read(rp),l,r,reads,lenses),{ v: part ->
-                    congr.{u + 1,(u + 1) + 1}(put(v,lp),put(v,rp),l,r,
+                    congr.{u + 1,(u + 1) + 1}(put(v)(lp),put(v)(rp),l,r,
                         congrArg.{(u + 1) + 1,imax(u + 1,(u + 1) + 1)}(put(v),lp,rp,positions),lenses) })
             })
         }
@@ -90,7 +90,7 @@ private theorem nominalFieldsAgree<S: Type,b: Heap.{u}<S>,receiver: Nat,view: Ob
         ld,lp,lf,ln,rd,rp,rf,rn))
 }
 
-private ghost fun <S: Type,X: Type u> atomicResult(op: HeapOp<S,X>,h: Heap.{u}<S>,reply: X,after: Heap.{u}<S>): Prop #transparent =
+private ghost fun atomicResult<S: Type,X: Type u>(op: HeapOp<S,X>,h: Heap.{u}<S>,reply: X,after: Heap.{u}<S>): Prop #transparent =
     when (op) {
         case HeapOp.installGroup(group) => False
         case HeapOp.create(Env,A,B,site,env) => False

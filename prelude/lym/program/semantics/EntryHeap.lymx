@@ -8,15 +8,15 @@ import lym.program.linking.*
 
 universe h
 
-public ghost fun <S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>> withEntryHeap(
+public ghost fun withEntryHeap<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>>(
     state: EntryState.{h}<S,E,table>,heap: Heap.{h}<S>): EntryState.{h}<S,E,table> #transparent =
     LiveState.{h}<S,CodeKey.{h}<S,E,table>,tableShape.{h}<S,E>(table)>(state.table,heap)
 
-public ghost fun <S: Type,A: Type h> freshHeapPosition(prefix: Heap.{h}<S>):
+public ghost fun freshHeapPosition<S: Type,A: Type h>(prefix: Heap.{h}<S>):
     RefAt<S,A,addedWorld<S,A>(prefix.world),newestRef<S,A>(prefix.world)> #transparent =
     newestPosition<S,A>(prefix.world)
 
-public ghost fun <S: Type,A: Type h,Next: Type h> keepHeapPosition(
+public ghost fun keepHeapPosition<S: Type,A: Type h,Next: Type h>(
     prefix: Heap.{h}<S>,ref: Ref<S,A>,at: RefAt<S,A,prefix.world,ref>):
     RefAt<S,A,addedWorld<S,Next>(prefix.world),ref> #transparent =
     RefAt<S,A,addedWorld<S,Next>(prefix.world),ref>(extendLocation(at.location,Next))

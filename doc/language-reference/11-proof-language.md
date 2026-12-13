@@ -25,9 +25,11 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 内置动作使用未限定的名字，实参可以引用限定名，例如 `@apply(lib.rule)`。自定义策略按普通导入和可见性规则解析。
 
+在程序的 `when` 分支中，若已记录匹配值与构造器的等式，`@assumption()` 会先直接匹配局部证据。直接匹配失败时，可以用一条分支等式代入已有事实。例如，已知 `n == target`，当 `current` 保存 `n` 并匹配到 `Zero` 时，就可以得到 `Nat.Zero == target`。给 `current` 重新赋值后，分支等式仍只描述匹配时的值。推导出的证明须通过内核检查。
+
 ### 应用规则与搜索
 
-若已有 `r: P -> Q -> R`，目标为 `R`，则 `@apply(r)` 依次留下 `P` 和 `Q`。若还持有 `hp: P` 和 `hq: Q`，可用 `@exact(r(hp, hq))` 一次完成证明。
+若已有 `r: P -> Q -> R`，目标为 `R`，则 `@apply(r)` 依次留下 `P` 和 `Q`。若还持有 `hp: P` 和 `hq: Q`，可用 `@exact(r(hp)(hq))` 完成证明。第一次应用得到 `Q -> R`，第二次应用得到 `R` 的证明。
 
 `@apply` 从规则结论和目标推断实参。必要时在预算内展开透明定义，包括规则类型中隐藏的函数参数。其余实参和前提按声明顺序排列。前一个实参通过检查后，依赖它的目标使用填入的实际值。动作、组合块及分步计划看到的都是更新后的目标。
 
@@ -182,13 +184,13 @@ Prelude 中的 `ProofRuleGroup` 和 `ProofAction.solve` 保留了数据表示，
 
 ### 分步计划
 
-`proofStepping(initial, next)` 构造分步 `ProofPlan`。状态类型为 `Type` 中的普通数据类型，`next` 是从状态和 `ProofGoal` 到 `ProofStep<State, ProofPlan>` 的全函数。`ProofStep` 的第二个类型参数指定子计划类型，`proofStepping` 使用 `ProofPlan`。
+`proofStepping(initial, next)` 构造分步 `ProofPlan`。状态类型为 `Type` 中的普通数据类型，`next` 的类型是 `State -> ProofGoal -> ProofStep<State, ProofPlan>`，按 `next(state)(goal)` 分两组应用。`ProofStep` 的第二个类型参数指定子计划类型，`proofStepping` 使用 `ProofPlan`。
 
 ```lym
 import lym.core.*
 import lym.proof.plan.*
 
-private fun next(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> #total = when (goal.target()) {
+private fun next(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> #total = when (goal.target()) {
     case ProofTerm.binder(_) => ProofStep.perform<Unit, ProofPlan>(ProofAction.intro, unit)
     case _ => ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
 }

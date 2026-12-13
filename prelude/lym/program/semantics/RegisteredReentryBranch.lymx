@@ -10,7 +10,7 @@ import lym.program.heap.*
 
 universe h
 
-public ghost fun <E: Type,P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h> modifyThenInvoke(
+public ghost fun modifyThenInvoke<E: Type,P: Type h,Q: Type h,A: Type h,B: A -> Type h,R: Type h>(
     r: Nat,writer: ObjectFieldKey,change: P -> P,reader: ObjectFieldKey,callee: Q -> Fn<Unit,A,B>,arg: Q -> A,
     resume: (q: Q) -> B(arg(q)) -> Computation<Unit,E,R>): Computation<Unit,E,R> #transparent =
     Computation.perform.{h}<Unit,E,P,R>(HeapOp.readField.{h}<Unit,P>(r,writer),{ old: P ->
@@ -45,7 +45,7 @@ public theorem modifiedInvokeReturns<E: Type,K: Type,spec: K -> CodeSpec.{h},sit
     invoked: Returns<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),B(arg(saved)),
         Computation.invoke.{h}<Unit,E,A,B>(callee(saved),arg(saved)),LiveState<Unit,K,spec>(table,advanceFields<P,Q,r,writer,reader>(change,at).heap),value,middle>,
     ex: Exit<E,R>,end: LiveState<Unit,K,spec>,continued: Runs<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),
-        R,resume(saved,value),middle,ex,end>):
+        R,resume(saved)(value),middle,ex,end>):
     Runs<Unit,K,spec,E,LiveState<Unit,K,spec>,liveMachine.{h}<Unit,K,spec,E>(sites,bodies,allowed),R,
         modifyThenInvoke.{h}<E,P,Q,A,B,R>(r,writer,change,reader,callee,arg,resume),LiveState<Unit,K,spec>(table,at.heap),ex,end> by proof {
     @exact({

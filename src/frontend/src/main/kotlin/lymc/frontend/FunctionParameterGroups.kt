@@ -31,33 +31,71 @@ internal fun FunDecl.withParameterGroups(groups: List<ParameterGroup>, diagnosti
     if (proofBody != null && !isTotal || operatorSpec != null || intrinsic != null || decisionFor != null || tacticAnnotation != null) {
         diagnostics.error("parameter groups require an ordinary function declaration", span)
     }
-    val unsupported = contracts.firstOrNull { !isTotal || isGhost || it !is Ensures }
+    val unsupported = contracts.firstOrNull { clause ->
+        isGhost || clause !is Ensures && !(clause is Requires && (clause.isStatic || clause.span.permitsLanguageExceptions))
+    }
     if (unsupported != null || hasDecreaseClause || reads != null || modifies != null ||
         noEscape.isNotEmpty() || noThrowProof != null) {
         diagnostics.error("a grouped function cannot yet attach a contract to the final application",
             unsupported?.span ?: span)
     }
-    if (!isTotal && (throwsTypes != null || isPure || requiresTermination)) {
-        diagnostics.error("a grouped program function currently needs a nonthrowing callback without extra effects", span)
+    if (!isTotal && (isPure || requiresTermination)) {
+        diagnostics.error("a grouped program function cannot yet attach purity or termination to the final application", span)
+    }
+    if (!isTotal && contracts.isNotEmpty() && (mutualGroup != null || extensionMemberName != null)) {
+        diagnostics.error("a contracted parameter group requires a top-level function without a receiver", span)
     }
     var result = returnType
     var expression: Expr? = proofBody?.let { Expr.Check(Expr.TypeOperand(returnType), it, it.span) } ?: body
     for (group in groups.asReversed()) {
-        result = group.returning(result, isTotal, diagnostics)
+        // Only the final application executes the body. The earlier ones construct closures.
+        result = if (!isTotal && group === groups.last()) {
+            TypeAst.Callable(emptySet(), group.params, result, throwsTypes.orEmpty(), noThrow,
+                SourceSpan(group.start, result.span.end))
+        } else group.returning(result, isTotal, diagnostics)
         if (expression != null) expression = Expr.Lambda(group.params, expression,
             SourceSpan(group.start, expression.span.end), isParameterGroup = true)
     }
-    return copy(returnType = result, body = expression, proofBody = null, noThrow = noThrow || !isTotal,
+    return copy(returnType = result, body = expression, proofBody = null, noThrow = noThrow || !isTotal, throwsTypes = null,
         parameterGroupSizes = listOf(params.size) + groups.map { it.params.size })
+}
+
+// Each arrow contributes exactly one source group, even when its domain
+// consists of several successive Pi binders in the kernel.
+internal fun totalParameterWidths(widths: List<Int>, result: TypeAst): List<Int> =
+    widths + (result as? TypeAst.Pi)?.parameterGroupSizes.orEmpty()
+
+private fun checkGroupNames(groups: List<ParameterGroup>, diagnostics: DiagnosticBag, result: TypeAst? = null) {
+    val names = mutableSetOf<String>()
+    for (group in groups) for (parameter in group.params) {
+        if (parameter.name != "_" && !names.add(parameter.name)) {
+            diagnostics.error("duplicate parameter '${parameter.name}' in function type", parameter.span)
+        }
+    }
+    var tail = result
+    while (tail is TypeAst.Pi && names.isNotEmpty()) {
+        val name = tail.paramName
+        if (name != null && name in names) diagnostics.error("duplicate parameter '$name' in function type", tail.span)
+        tail = tail.codomain
+    }
+}
+
+internal fun totalFunctionType(
+    groups: List<ParameterGroup>, result: TypeAst, diagnostics: DiagnosticBag,
+): TypeAst {
+    checkGroupNames(groups, diagnostics, result)
+    val type = groups.foldRight(result) { group, tail -> group.returning(tail, true, diagnostics) }
+    if (type !is TypeAst.Pi) return type
+    val widths = totalParameterWidths(groups.map { it.params.size }, result)
+    return type.copy(parameterGroupSizes = widths)
 }
 
 internal fun TypeAst.Callable.withParameterGroups(groups: List<ParameterGroup>, diagnostics: DiagnosticBag): TypeAst {
     val plain = throwsTypes.isEmpty() && reads == null && modifies == null && noEscape.isEmpty() &&
         ensures.isEmpty() && exceptional == null
-    if (plain && (isTotal || modifiers.isEmpty())) {
-        val type = groups.foldRight(result) { group, tail -> group.returning(tail, isTotal, diagnostics) }
-        return if (type is TypeAst.Pi) type.copy(parameterGroupSizes = groups.map { it.params.size }) else type
-    }
+    if (plain && isTotal) return totalFunctionType(groups, result, diagnostics)
+    checkGroupNames(groups, diagnostics)
+    if (groups.size == 1) return this
     // Specifications after the result belong to the innermost application.
     return groups.dropLast(1).foldRight<ParameterGroup, TypeAst>(this) { group, tail ->
         group.returning(tail, false, diagnostics)

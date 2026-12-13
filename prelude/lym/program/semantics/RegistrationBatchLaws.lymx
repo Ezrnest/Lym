@@ -14,16 +14,16 @@ universe h
 
 // Rows keep declaration order. The first new identity is the incoming size
 // even when older closures already exist, and every capture is the one linked.
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> batchPlaced(rows: List<ClosureEntry<K,spec>>):
+public ghost fun batchPlaced<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
     Nat -> Registry<S,K,spec> -> Prop #transparent =
     when (rows) {
-        case List.nil => { _,_ -> True }
-        case List.cons(row,tail) => { id,ready -> And<listAtValue(ready.entries,id,row),
-            batchPlaced<S,K,spec>(tail)(Nat.Succ(id),ready)> }
+        case List.nil => { _ -> { _ -> True } }
+        case List.cons(row,tail) => { id -> { ready -> And<listAtValue(ready.entries,id,row),
+            batchPlaced<S,K,spec>(tail)(Nat.Succ(id))(ready)> } }
     }
 
 public theorem batchPlacement<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: List<ClosureEntry<K,spec>>):
-    (reg: Registry<S,K,spec>) -> batchPlaced<S,K,spec>(rows)(listSize(reg.entries),appendBatchRows<S,K,spec>(rows)(reg)) by proof {
+    (reg: Registry<S,K,spec>) -> batchPlaced<S,K,spec>(rows)(listSize(reg.entries))(appendBatchRows<S,K,spec>(rows)(reg)) by proof {
     @induct(rows) {
         case List.nil => { @intro(reg) @exact(True.intro) }
         case List.cons(row,tail) with ih => {
@@ -39,7 +39,7 @@ public theorem batchPlacement<S: Type,K: Type,spec: K -> CodeSpec.{h}>(rows: Lis
                 val selected = selectedGroupMember<S,K,spec,reg,row,ready>(grow)(live)
                 val at = transport({ r: ClosureEntry<K,spec> -> listAtValue(ready.entries,fn.id,r) },
                     actual,row,selected,listGetAt(ready.entries)(fn.id,live.bounds))
-                val rest = transport({ n: Nat -> batchPlaced<S,K,spec>(tail)(n,ready) },
+                val rest = transport({ n: Nat -> batchPlaced<S,K,spec>(tail)(n)(ready) },
                     listSize(issued.entries),Nat.Succ(listSize(reg.entries)),nextMemberReservation(reg,row),ih(issued))
                 And(at,rest)
             })

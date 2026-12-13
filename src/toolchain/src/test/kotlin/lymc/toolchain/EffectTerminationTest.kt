@@ -131,7 +131,7 @@ class EffectTerminationTest {
                 case prepend<k: Nat>(head: A, tail: Copies<A, k>): Copies<A, Nat.Succ(k)>
             }
 
-            public ghost fun <A: Type> copies(n: Nat, seed: A): Copies<A,n> #transparent = when (n) {
+            public ghost fun copies<A: Type>(n: Nat, seed: A): Copies<A,n> #transparent = when (n) {
                 case Nat.Zero => Copies.empty<A>
                 case Nat.Succ(k) => Copies.prepend<A,k>(seed,copies(k,seed))
             }
@@ -140,15 +140,15 @@ class EffectTerminationTest {
             public type Table = List<PublishedCode.{0}<Unit,Nothing>>
             public type State(table: Table) = EntryState.{0}<Unit,Nothing,table>
 
-            public ghost fun <A: Type> next(k: Nat,seed: A,tail: Copies<A,k>): Computation<Unit,Nothing,Copies<A,Nat.Succ(k)>> #transparent =
+            public ghost fun next<A: Type>(k: Nat,seed: A,tail: Copies<A,k>): Computation<Unit,Nothing,Copies<A,Nat.Succ(k)>> #transparent =
                 Computation.done<Unit,Nothing,Copies<A,Nat.Succ(k)>>(Copies.prepend<A,k>(seed,tail))
 
-            public ghost fun <A: Type> worker(selected: Callback<A>,seed: A,n: Nat): Computation<Unit,Nothing,Copies<A,n>> #transparent = when (n) {
+            public ghost fun worker<A: Type>(selected: Callback<A>,seed: A,n: Nat): Computation<Unit,Nothing,Copies<A,n>> #transparent = when (n) {
                 case Nat.Zero => Computation.done<Unit,Nothing,Copies<A,Nat.Zero>>(Copies.empty<A>)
                 case Nat.Succ(k) => Computation.bind<Unit,Nothing,Copies<A,k>,Copies<A,Nat.Succ(k)>>(callClosureIn.{0,0,0}<Unit,Nothing,Nothing,Nat,{ i: Nat -> Copies<A,i> }>(selected,k),{ tail -> next(k,seed,tail) })
             }
 
-            public ghost fun <A: Type> observed(table: Table,n: Nat,seed: A,before: State<table>,out: Exit<Nothing,Copies<A,n>>,after: State<table>): Prop #transparent = when (out) {
+            public ghost fun observed<A: Type>(table: Table,n: Nat,seed: A,before: State<table>,out: Exit<Nothing,Copies<A,n>>,after: State<table>): Prop #transparent = when (out) {
                 case Exit.ok(value) => And<value == copies(n,seed),after == before>
                 case Exit.failed(_) => False
             }
@@ -533,7 +533,7 @@ class EffectTerminationTest {
             public fun fail(error: RuntimeException): Nat #terminating = throw error
             public fun recover(error: RuntimeException): Nat #terminating #nothrow =
                 try { throw error } catch { case caught: RuntimeException => 11 }
-            public fun <A: Type> chooseOrRaise(value: A, error: RuntimeException, abort: Bool): A #terminating {
+            public fun chooseOrRaise<A: Type>(value: A, error: RuntimeException, abort: Bool): A #terminating {
                 if (abort) { throw error }
                 return value
             }
@@ -861,7 +861,7 @@ class EffectTerminationTest {
                 return remaining
             }
 
-            public fun <A: Sort u> choose(start: Nat, end: Nat, early: Bool, exhausted: A, stopped: A): A
+            public fun choose<A: Sort u>(start: Nat, end: Nat, early: Bool, exhausted: A, stopped: A): A
                 #terminating #nothrow {
                 var leftEarly = false
                 val range = NatRange(start, end)
@@ -947,7 +947,7 @@ class EffectTerminationTest {
                     item, prior, ltSucc(prior), True.intro)
             }
 
-            private fun EffectTraversalView.{0, 0, 0, 0}<Unit, Nat, spec(), Nat, Lt>.next(at: Nat):
+            private fun next(this: EffectTraversalView.{0, 0, 0, 0}<Unit, Nat, spec(), Nat, Lt>, at: Nat):
                 SpecifiedPull.{0, 0, 0}<Nat, spec(), Nat, this.positions.model, Lt, at> #terminating #nothrow {
                 val fresh = Cell(at)
                 return pull(this.positions.model, at, fresh.value)
@@ -1029,7 +1029,7 @@ class EffectTerminationTest {
             import lym.core.*
             import api.*
             universe u
-            public fun <A: Type u> relay(view: Slot<A>, other: Slot<A>, next: A): Stored<A,next> #terminating #nothrow
+            public fun relay<A: Type u>(view: Slot<A>, other: Slot<A>, next: A): Stored<A,next> #terminating #nothrow
                 #reads {view} #modifies {view} #ensures {result.value == next} = view.store(next)
             public fun entry(): List<Nat> #terminating #nothrow {
                 val first = Marked(5,2)
@@ -1063,7 +1063,7 @@ class EffectTerminationTest {
             import lym.core.*
             universe u
             public class Box<A: Type u>(var value: A)
-            public fun <A: Type u> update(box: Box<A>, next: A): A #terminating #nothrow
+            public fun update<A: Type u>(box: Box<A>, next: A): A #terminating #nothrow
                 #reads {} #modifies {box.value} #ensures {box.value == result} {
                 box.value = next
                 return next
@@ -1085,7 +1085,7 @@ class EffectTerminationTest {
             import lym.core.*
             import api.*
             universe u
-            public fun <A: Type u> relay(box: Box<A>, other: Box<A>, next: A): A #terminating #nothrow
+            public fun relay<A: Type u>(box: Box<A>, other: Box<A>, next: A): A #terminating #nothrow
                 #reads {} #modifies {box.value,other.value} #ensures {box.value == result} = update(box,next)
         """.trimIndent()
         CompilationSession(listOf(input)).use { compiler ->

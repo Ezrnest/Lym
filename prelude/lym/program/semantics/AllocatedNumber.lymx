@@ -17,11 +17,11 @@ universe h
 
 // A valid nominal input existed before the allocation that produces a result.
 // This also applies if the caller retained several aliases for that input.
-public ghost fun <S: Type> allocatedNumber(b: Heap.{h}<S>,id: Nat): Prop #transparent =
+public ghost fun allocatedNumber<S: Type>(b: Heap.{h}<S>,id: Nat): Prop #transparent =
     natLe(Nat.Succ(id),listSize(b.world.entries))
 
 // A frozen range restricts data accesses to allocations that already existed at entry.
-public ghost fun <S: Type> freshAtEntry(b: Heap.{h}<S>,address: PlaceAddress<S>): Prop #transparent = when (address) {
+public ghost fun freshAtEntry<S: Type>(b: Heap.{h}<S>,address: PlaceAddress<S>): Prop #transparent = when (address) {
     case PlaceAddress.whole(id) => Not<allocatedNumber(b,id)>
     case PlaceAddress.field(id,_,_) => Not<allocatedNumber(b,id)>
     case PlaceAddress.slot(parent,_) => freshAtEntry(b,parent)

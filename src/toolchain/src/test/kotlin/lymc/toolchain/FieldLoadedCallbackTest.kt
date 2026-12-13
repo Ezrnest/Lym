@@ -128,7 +128,7 @@ class FieldLoadedCallbackTest {
         provider.writeText("""
             package storage
             public class Box<A: Type>(var action: fun(n: Nat): A #nothrow,var calls: Nat)
-            public fun <A: Type> invoke(g: Box<A>,n: Nat): A #nothrow {
+            public fun invoke<A: Type>(g: Box<A>,n: Nat): A #nothrow {
                 g.calls = Nat.Succ(g.calls)
                 return g.action(n)
             }

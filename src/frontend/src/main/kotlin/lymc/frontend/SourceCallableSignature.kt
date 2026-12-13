@@ -23,12 +23,59 @@ private inline fun Program.forEachSignatureName(visit: (String, Visibility) -> U
 class CallableSignatureScope(
     programs: List<Program>,
     private val packageFor: ((Program, ImportDecl) -> String)? = null,
+    private val externalAliases: Map<String, SourceShape> = emptyMap(),
     private val external: (String) -> Map<String, String> = { emptyMap() },
 ) {
     private val packages = programs.groupBy { it.packageName.orEmpty() }
     private val shared = mutableMapOf<String, Set<String>>()
     private val providers = mutableMapOf<String, Map<String, String>>()
     private val files = mutableMapOf<Program, Map<String, String>>()
+    private val aliases = mutableMapOf<String, Pair<Program, TypeAliasDecl>>()
+    private val privateAliases = mutableMapOf<Pair<Program, String>, TypeAliasDecl>()
+
+    init {
+        for (file in programs) for (decl in file.declarations) if (decl is TypeAliasDecl) {
+            if (decl.visibility == Visibility.PRIVATE) privateAliases[file to decl.name] = decl
+            else aliases["${file.packageName.orEmpty()}.${decl.name}"] = file to decl
+        }
+    }
+
+    private val aliasShapes = mutableMapOf<Pair<Program, String>, SourceShape?>()
+
+    private fun resolveAlias(file: Program, spelling: String): SourceShape? {
+        val owner = file.packageName.orEmpty()
+        val local = spelling.removePrefix("$owner.")
+        privateAliases[file to local]?.let { return aliasShape(file, it) }
+        val origin = references(file)[spelling] ?: "$owner.$local"
+        val (program, declaration) = aliases[origin] ?: return externalAliases[origin]
+        return aliasShape(program, declaration)
+    }
+
+    private fun lookup(file: Program, parameters: List<TypeParam>): (String) -> SourceShape? {
+        val variables = parameters.mapIndexed { index, parameter ->
+            parameter.name to SourceShape.Parameter(index)
+        }.toMap()
+        return { name ->
+            if (name.substringBefore('.') in variables) variables[name] else resolveAlias(file, name)
+        }
+    }
+
+    internal fun functionShape(file: Program, function: FunDecl): SourceShape.Function =
+        function.functionShape(lookup(file, function.typeParams))
+
+    internal fun valueShape(file: Program, type: TypeAst): SourceShape? =
+        typeShape(type) { resolveAlias(file, it) }
+
+    /** Alias arguments live in the caller, but the alias body belongs to its defining file. */
+    internal fun aliasShape(file: Program, alias: TypeAliasDecl): SourceShape? {
+        val key = file to alias.name
+        if (key in aliasShapes) return aliasShapes[key]
+        aliasShapes[key] = null // Break recursive references. Elaboration diagnoses cycles.
+        val lookup = lookup(file, alias.typeParams)
+        return typeShape(alias.body) { name ->
+            if (alias.params.any { it.name == name.substringBefore('.') }) null else lookup(name)
+        }.also { aliasShapes[key] = it }
+    }
 
     private fun exports(provider: String): Map<String, String> {
         providers[provider]?.let { return it }

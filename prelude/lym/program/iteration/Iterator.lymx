@@ -10,4 +10,4 @@ public inductive class Iterator<A: Type u, C: Type w>(
     next: C -> PullResult.{u, w}<A, C>
 ): Type max(u, w)
 
-public fun <A: Type u, C: Type w> Iterator.{u, w}<A, C>.traversal(): Iterator.{u, w}<A, C> #transparent = this
+public fun traversal<A: Type u, C: Type w>(this: Iterator.{u, w}<A, C>): Iterator.{u, w}<A, C> #transparent = this

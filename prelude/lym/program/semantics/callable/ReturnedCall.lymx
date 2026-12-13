@@ -33,9 +33,9 @@ public theorem observeCalledResult<E: Type,K: Type,image: K -> PublishedCode.{ma
 
 // Both exit predicates and the promised termination condition belong to this
 // issued instance. A caller can consume the receipt after registry growth.
-public ghost fun <E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
-    A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>
-    contractProperty(): ReplyProperty<E,K,image,ContractedClosure.{u}<A,B,E,P,Q,D>> #transparent =
+public ghost fun contractProperty<E: Type,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>,
+    A: Type u,B: A -> Type u,P: (x: A) -> B(x) -> Prop,Q: A -> E -> Prop,D: Prop>():
+    ReplyProperty<E,K,image,ContractedClosure.{u}<A,B,E,P,Q,D>> #transparent =
     { allowed,f,issued ->
         CallReceipt<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),A,B,
             { x: A -> closureCall.{h,u,u}<E,A,B>(forgetContract.{u}<A,B,E,P,Q,D>(f),x) },P,Q,D,issued> }

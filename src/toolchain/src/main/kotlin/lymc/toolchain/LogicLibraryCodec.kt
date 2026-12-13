@@ -10,19 +10,23 @@ import lymc.artifact.readRequiredString
 import lymc.artifact.readString
 import lymc.artifact.readTag
 import lymc.artifact.writeString
+import lymc.elab.DeclarationShape
+import lymc.core.LName
 import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
+import lymc.frontend.SourceShape
+import lymc.frontend.groupWidths
 import lymc.frontend.ast.Visibility
 import lymc.sir.NominalMemberKind
 
 /** Public logical interfaces and explicitly requested source-free local snapshots. */
 internal object LogicLibraryCodec {
     const val maxBytes = 64 * 1024 * 1024
-    // Both earlier formats used 2E, one without signature-qualified function identities.
-    // Require a fresh publication with those identities and the checked elimination rules.
-    private const val interfaceVersion = 0x4C594D30
-    private const val snapshotVersion = 0x4C594D2F
+    // Two incompatible interfaces used 30. Require both the source call shape and
+    // the checked elimination policy, including when reading a local snapshot.
+    private const val interfaceVersion = 0x4C594D32
+    private const val snapshotVersion = 0x4C594D33
 
     fun interfaceIdentity(claim: PublishedLogicModule): ArtifactIdentity {
         check(claim.surface != null)
@@ -64,7 +68,7 @@ internal object LogicLibraryCodec {
                     }
                 }
                 val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface), includeTactics)
-                    else ModuleReplayCodec.encode(claim.steps)
+                    else ModuleReplayCodec.encodeLocal(claim.steps)
                 writeInt(payload.size)
                 write(payload)
             }
@@ -141,9 +145,87 @@ internal object LogicLibraryCodec {
     }
 }
 
-// The first two tags retain the original optional-name encoding. A curried Core type
-// alone cannot distinguish (x)(y, z) from (x)(y)(z).
-private enum class ParameterTag { ABSENT, SINGLE, GROUPED }
+private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE }
+private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM }
+private const val maxShapeDepth = 256
+private const val maxShapeChildren = 1_000_000
+
+/** Library publication and proof replay must agree on every source-level type distinction. */
+internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> Unit) {
+    fun write(type: SourceShape?, depth: Int) {
+        format(depth <= maxShapeDepth, "source type exceeds the module replay depth limit")
+        fun children(types: List<SourceShape?>) {
+            format(types.size <= maxShapeChildren, "invalid function groups: too many arguments")
+            number(types.size)
+            for (child in types) write(child, depth + 1)
+        }
+        when (type) {
+            null -> tag(ShapeTag.NONE.ordinal)
+            is SourceShape.Parameter -> {
+                tag(ShapeTag.PARAMETER.ordinal)
+                number(type.index)
+            }
+            is SourceShape.Applied -> {
+                tag(ShapeTag.APPLIED.ordinal)
+                children(type.arguments)
+            }
+            is SourceShape.Function -> {
+                tag(if (type.isProgram) ShapeTag.PROGRAM.ordinal else ShapeTag.FUNCTION.ordinal)
+                children(type.parameters)
+                write(type.result, depth + 1)
+            }
+        }
+    }
+    when (this) {
+        null -> tag(DeclarationTag.NONE.ordinal)
+        is DeclarationShape.Function -> {
+            tag(DeclarationTag.FUNCTION.ordinal)
+            number(groupCount)
+            write(type, 0)
+        }
+        is DeclarationShape.Alias -> {
+            tag(DeclarationTag.ALIAS.ordinal)
+            write(type, 0)
+        }
+        is DeclarationShape.Value -> {
+            tag(DeclarationTag.VALUE.ordinal)
+            write(type, 0)
+        }
+    }
+}
+
+private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape? {
+    fun read(depth: Int, declaration: Boolean = false): SourceShape? {
+        format(depth <= maxShapeDepth, "source type exceeds the module replay depth limit")
+        fun children() = List(readCount(minOf(maxShapeChildren, available()))) { read(depth + 1) }
+        return when (val tag = readTag(ShapeTag.entries)) {
+            ShapeTag.NONE -> null
+            ShapeTag.PARAMETER -> SourceShape.Parameter(readCount(implicit - 1))
+            ShapeTag.APPLIED -> SourceShape.Applied(children()).also {
+                format(it.arguments.any { argument -> argument != null }, "empty type application shape for '$name'")
+            }
+            ShapeTag.FUNCTION, ShapeTag.PROGRAM -> {
+                val parameters = children()
+                val program = tag == ShapeTag.PROGRAM
+                format(declaration || program || parameters.isNotEmpty(), "invalid function groups for '$name'")
+                SourceShape.Function(parameters, read(depth + 1), program)
+            }
+        }
+    }
+    fun type() = read(0) ?: throw java.io.IOException("missing source type for '$name'")
+    return when (readTag(DeclarationTag.entries)) {
+        DeclarationTag.NONE -> null
+        DeclarationTag.ALIAS -> DeclarationShape.Alias(type())
+        DeclarationTag.VALUE -> DeclarationShape.Value(type())
+        DeclarationTag.FUNCTION -> {
+            val groups = index()
+            val function = read(0, declaration = true) as? SourceShape.Function
+                ?: throw java.io.IOException("missing function shape for '$name'")
+            format(groups in 1..function.groupWidths().size, "invalid parameter groups for '$name'")
+            DeclarationShape.Function(function, groups)
+        }
+    }
+}
 
 private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     writeString(symbol.spelling)
@@ -157,14 +239,10 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
         writeByte(member.nominalKind.ordinal)
     }
     writeString(symbol.operatorName)
-    val tag = when {
-        symbol.parameterGroupSizes.isNotEmpty() -> ParameterTag.GROUPED
-        symbol.parameterNames != null -> ParameterTag.SINGLE
-        else -> ParameterTag.ABSENT
-    }
-    writeByte(tag.ordinal)
-    if (tag != ParameterTag.ABSENT) values(requireNotNull(symbol.parameterNames), ::writeString)
-    if (tag == ParameterTag.GROUPED) values(symbol.parameterGroupSizes, ::writeInt)
+    optional(symbol.parameterNames) { values(it, ::writeString) }
+    symbol.sourceShape.writeShape(::writeByte, ::writeInt)
+    values(symbol.finalRequirementNames, ::writeString)
+    writeBoolean(symbol.effectGroupWorker)
 }
 
 private fun ReplayReader.symbol(): LogicSymbol {
@@ -175,16 +253,27 @@ private fun ReplayReader.symbol(): LogicSymbol {
     val primary = flag()
     val member = optional { ReceiverMember(index(), readTag(ReceiverMemberKind.entries), readTag(NominalMemberKind.entries)) }
     val operator = readString()
-    val tag = readTag(ParameterTag.entries)
-    val parameters = if (tag == ParameterTag.ABSENT) null else values(::readRequiredString)
-    val groups = if (tag == ParameterTag.GROUPED) {
-        values(::index).also { sizes ->
-            format(sizes.size >= 2 && sizes.first() == parameters.orEmpty().size - implicit &&
-                sizes.sumOf { it.toLong() } <= Int.MAX_VALUE, "invalid parameter groups for '$name'")
-        }
-    } else emptyList()
+    val parameters = optional { values(::readRequiredString) }
+    val shape = readShape(name, implicit)
+    val requirements = values(::readString)
+    val worker = flag()
+    val callable = shape as? DeclarationShape.Function
+    if (callable != null) {
+        val named = if (worker) callable.parameterGroups.sum() else callable.type.parameters.size
+        format(parameters != null && named == parameters.size - implicit, "invalid parameter groups for '$name'")
+    }
+    if (worker) {
+        format(callable != null && callable.groupCount > 1 && callable.type.isProgram && requirements.isEmpty(),
+            "invalid grouped worker for '$name'")
+    }
+    if (requirements.isNotEmpty()) {
+        val named = requirements.filterNotNull()
+        format(callable != null && callable.groupCount > 1 && !callable.type.isProgram &&
+            named.distinct().size == named.size && callable.parameterGroups.drop(1).all { it > 0 },
+            "invalid final group requirements for '$name'")
+    }
     return LogicSymbol(spelling, name, visibility, implicit, primary, member, operator, parameters,
-        parameterGroupSizes = groups)
+        sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker)
 }
 
 private fun ReplayReader.names() = values(::name).let { names ->

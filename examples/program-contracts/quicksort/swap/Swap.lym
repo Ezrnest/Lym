@@ -3,7 +3,7 @@ import lym.core.*
 import sortbag.*
 import lym.collections.array.*
 
-public fun <n: Size> swap(a: MutableArray<Nat,n>, i: Index<n>, j: Index<n>): Unit
+public fun swap<n: Size>(a: MutableArray<Nat,n>, i: Index<n>, j: Index<n>): Unit
     #terminating #nothrow #reads {a[i],a[j]} #modifies {a[i],a[j]}
     #ensures {a.snapshot() == exchanged(old(a.snapshot()),i,j)} {
     val first = a.getIndexed(i)

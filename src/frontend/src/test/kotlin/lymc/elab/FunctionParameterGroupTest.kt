@@ -43,7 +43,7 @@ class FunctionParameterGroupTest {
             val total = if (extension == "lym") "#total" else ""
             val source = parseLogic(SourceFile("Groups.$extension", """
                 public inductive class Tag: Type { case mark: Tag }
-                public fun <A: Type> pick(a: A)(b: A, c: A)(d: A): A $total { return b }
+                public fun pick<A: Type>(a: A)(b: A, c: A)(d: A): A $total { return b }
                 public fun direct(t: Tag): Tag $total = pick(t)(t, t)(t)
                 public fun staged(t: Tag): Tag $total {
                     val f = pick(t)
@@ -94,18 +94,22 @@ class FunctionParameterGroupTest {
                 public inductive class Tag: Type { case mark: Tag }
                 public fun flat(a: Tag, b: Tag, c: Tag): Tag = a
                 public ${prefix}fun valid(t: Tag): Tag {
-                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val f: fun(Tag)(Tag, Tag): Tag #total = { a -> { b, c -> flat(a, b, c) } }
                     val g = f(t)
                     return g(t, t)
                 }
                 public ${prefix}fun merged(t: Tag): Tag {
-                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val f: fun(Tag)(Tag, Tag): Tag #total = { a -> { b, c -> flat(a, b, c) } }
                     return f(t, t, t)
                 }
                 public ${prefix}fun split(t: Tag): Tag {
-                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    val f: fun(Tag)(Tag, Tag): Tag #total = { a -> { b, c -> flat(a, b, c) } }
                     val g = f(t)
                     return g(t)(t)
+                }
+                public ${prefix}fun regrouped(t: Tag): Tag {
+                    val f: fun(Tag)(Tag, Tag): Tag #total = flat
+                    return t
                 }
             """.trimIndent()))
             val elaborator = SourceElaborator(source)
@@ -119,7 +123,7 @@ class FunctionParameterGroupTest {
             val valid = elaborate(2)
             kernel.checkDeclaration(if (prefix.isEmpty()) assertIs<DeclarationCandidate.Program>(valid).definition
                 else assertIs<DeclarationCandidate.Definition>(valid).declaration)
-            for (index in 3..4) {
+            for (index in 3..5) {
                 val failure = assertFailsWith<LogicDiagnostic> { elaborate(index) }
                 assertContains(failure.message.orEmpty(), "parameter group")
             }
@@ -130,11 +134,14 @@ class FunctionParameterGroupTest {
         for ((text, expected) in listOf(
             "fun pick(a: A)(a: A): A = a" to "duplicate parameter",
             "fun pick(a: A)(): A #total = a" to "at least one parameter",
-            "fun pick(a: A)(b: A): A #ensures { result == a } = a" to "contract",
         )) {
             val error = assertFailsWith<LogicDiagnostic> { parseLogic(SourceFile("Groups.lym", text)) }
             assertContains(error.message.orEmpty(), expected)
         }
+        val source = parseLogic(SourceFile("Groups.lym", "fun pick(a: A)(b: A): A #ensures { result == a } = a"))
+        val worker = assertIs<FunDecl>(source.declarations.single()).effectGroupWorker()
+        assertEquals(listOf("a", "b"), worker.params.map { it.name })
+        assertIs<lymc.frontend.ast.Ensures>(worker.contracts.single())
     }
 
     @Test fun logicalApplicationsRetainDependentBindersAndGroupWidths() {

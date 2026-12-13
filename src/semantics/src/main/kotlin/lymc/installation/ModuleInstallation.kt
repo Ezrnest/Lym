@@ -260,7 +260,8 @@ internal sealed interface EffectCallBinding {
     val fieldPostconditions: List<CheckedFieldPostcondition>
     val publicNominalAdmissions: List<CheckedNominalAdmission>
     val hasNormalExitProof: Boolean get() = sourceInterface.noThrow
-    val returnsNormalClosure: Boolean
+    val returnedClosureDepth: Int
+    val returnsNormalClosure: Boolean get() = returnedClosureDepth > 0
     val returnedMeasuredField: CheckedFieldCallbackAdmission? get() = null
 }
 
@@ -275,7 +276,7 @@ internal class ImportedEffectCall(
     val publication: String?,
     override val constructorOwner: LName? = null,
     override val publicNominalAdmissions: List<CheckedNominalAdmission> = emptyList(),
-    override val returnsNormalClosure: Boolean = false,
+    override val returnedClosureDepth: Int = 0,
     val callbackFieldAdmissions: List<CheckedFieldCallbackAdmission> = emptyList(),
     override val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
 ) : EffectCallBinding {
@@ -285,7 +286,7 @@ internal class ImportedEffectCall(
 
     fun withPublicNominalAdmissions(admissions: List<CheckedNominalAdmission>): ImportedEffectCall =
         ImportedEffectCall(name, sourceInterface, nominalOwner, virtualMethod, accessPolicy, fieldPostconditions,
-            axioms, publication, constructorOwner, admissions, returnsNormalClosure, callbackFieldAdmissions, virtualAccessAdmissions)
+            axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions)
 }
 
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
@@ -326,7 +327,7 @@ internal class CheckedEffectProgram(
     override val accessPolicy get() = dataAccess?.policy
     override val virtualAccessAdmissions = dataAccess?.virtualAdmissions.orEmpty()
     override val fieldPostconditions = postconditions.map(CheckedEffectFieldPost::condition)
-    override val returnsNormalClosure get() = returnedClosure != null && returnedClosure.measuredField == null
+    override val returnedClosureDepth get() = returnedClosure?.takeIf { it.measuredField == null }?.depth ?: 0
     override val returnedMeasuredField get() = returnedClosure?.measuredField
     override val hasNormalExitProof get() = normalExits != null
     override val name get() = sir.name
@@ -591,7 +592,7 @@ class CheckedModule private constructor(
         val effects = effectPrograms.filterKeys { it in exports || it in constructorNames }.map { (name, program) ->
             val source = program.sourceInterface
             PublishedEffectSignature(name, source.contract, program.nominalOwner, declarationAxioms(name),
-                program.virtualMethod, source.universeParameters, program.returnsNormalClosure,
+                program.virtualMethod, source.universeParameters, program.returnedClosureDepth,
                 program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions)
         }
         val privateStorage = publishedClasses.filter { it.second.opaqueConstructor != null }
@@ -1487,13 +1488,17 @@ class InstallationTransaction internal constructor(
                     checkHeapPostcondition(kernel, postScope, prefix.size, parameterTypes.size, postcondition, observationLayouts)
                 }
             }
-            if (signature.returnsNormalClosure && (!source.noThrow ||
-                    EffectCallbackType.shape(source.returnType)?.errorType != EffectCallbackType.publicError)) {
+            fun invalidClosureGuarantee(): Nothing =
                 throw CoreKernelException("invalid returned callback guarantee in public effect signature '$name'")
+            if (signature.returnedClosureDepth < 0 || signature.returnsNormalClosure && !source.noThrow) invalidClosureGuarantee()
+            var reply = source.returnType
+            repeat(signature.returnedClosureDepth) {
+                val shape = EffectCallbackType.shape(reply)?.takeIf { it.hasSupportedBound } ?: invalidClosureGuarantee()
+                reply = shape.resultFamily.body
             }
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
-                returnsNormalClosure = signature.returnsNormalClosure, callbackFieldAdmissions = callbackFields,
+                returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
                 virtualAccessAdmissions = signature.virtualAccessAdmissions)
             localNames.add(name)
         }
@@ -3263,7 +3268,11 @@ class InstallationTransaction internal constructor(
         if (sir.partialLoopSignatures.values.any { signature -> signature.captureTypes.any { it.maxLooseBVarIndex >= 0 } } ||
             loops.any { loop ->
                 val frozen = loop.control.refinement?.frozen.orEmpty()
-                frozen.any { it.type.maxLooseBVarIndex >= 0 } || loop.control is SirLoopControl.Partial && frozen.isNotEmpty()
+                val indexed = loop.carriedTypes.any { it.maxLooseBVarIndex >= 0 }
+                frozen.any { it.type.maxLooseBVarIndex >= 0 } || when (loop.control) {
+                    is SirLoopControl.Partial -> frozen.isNotEmpty() || indexed
+                    is SirLoopControl.Measured -> frozen.isNotEmpty() && indexed
+                }
             }) {
             val sigma = EffectLoopArguments.sigma
             compilerReferences.addAll(listOf(sigma, sigma.child("intro"), effectArgumentProjection(sigma.child("first")),
@@ -3372,6 +3381,9 @@ class InstallationTransaction internal constructor(
                 ?: throw CoreKernelException("binding '${instance.target}' changes its capture telescope")
             directCalls[instance]?.let { RegisteredEffectCallback.resolve(it, kernel.typeQueries(), callerPrefix, captureArity) }
                 ?: throw CoreKernelException("binding '${instance.target}' needs an installed #nothrow worker with a compatible capture telescope")
+        }
+        if (callbackBindings.values.any { it.captureCount == 0 }) {
+            compilerReferences.add(RegisteredEffectCallback.registeredCallbackWorker)
         }
         val invokesCallback = terminators.any { it is SirEffectTerminator.InvokeCallback }
         val adaptsCallback = terminators.any { it is SirEffectTerminator.AdaptCallback }
@@ -3627,7 +3639,7 @@ class InstallationTransaction internal constructor(
                 if (virtualMember == null && constructorOwner == null) findNominalClass(owner) else null
             }, calledFieldAdmissions = { target -> checkedCallees[target]?.fieldCallbackNormalAdmissions().orEmpty() },
             returnedCallbackDepths = checkedCallees.filterValues { it.returnsNormalClosure || it.returnedMeasuredField != null }
-                .mapValues { (_, callee) -> (callee as? CheckedEffectProgram)?.returnedClosure?.depth ?: 1 })
+                .mapValues { (_, callee) -> if (callee.returnedMeasuredField == null) callee.returnedClosureDepth else 1 })
         val checksFailureViews = lexicalCarriers.isNotEmpty() ||
             coreException != null && terminators.any { it is SirEffectTerminator.Raise }
         val body = if (runtimeGuardTargets.isEmpty() && !checksFailureViews && inheritedDomains.isEmpty() && staticWorkers.isEmpty()) {
@@ -3685,8 +3697,24 @@ class InstallationTransaction internal constructor(
         if (privateNominalTargets.isNotEmpty() && (!ordinaryNominalProof || !noThrow || privateNominalTargets.any { it in boundTargets })) {
             throw CoreKernelException("program '${sir.name}' needs a #nothrow call with checked nominal arguments")
         }
-        if (!noThrow && body.calls.callbackInvocations.values.any { it.parameter != null }) {
-            throw CoreKernelException("invoking an effect callback parameter needs a checked #nothrow declaration to carry its receipt")
+        val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }
+            .mapValues { (target, _) -> checkedCallees.getValue(target).hasNormalExitProof } +
+            group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
+        // A handler may consume every failure even though the body needs a failure carrier.
+        // Control flow decides whether to *attempt* the local proof. Only certifyNormalExits
+        // can discharge the callback premises, and the published upper bound is unchanged.
+        val escapesWithoutProof by lazy(LazyThreadSafetyMode.NONE) {
+            if (group != null) sir.name in group.escaping else
+                effectRegionExitsAtCalls(sir.blocks) { invocation ->
+                    body.calls.direct(invocation)?.escapingType != null
+                }.mayEscape
+        }
+        val needsReceipts = body.calls.callbackInvocations.values.any { it.parameter != null } ||
+            body.calls.directSites.any { it.target in callbackCallees }
+        val localReceiptProof = !noThrow && needsReceipts && group == null && memberOwner == null &&
+            constructorOwner == null && !escapesWithoutProof
+        if (!noThrow && !localReceiptProof && body.calls.callbackInvocations.values.any { it.parameter != null }) {
+            throw CoreKernelException("invoking an effect callback parameter needs a normal-exit proof to carry its receipt")
         }
         if (!noThrow && body.calls.callbackInvocations.values.any { it.fieldRead != null }) {
             throw CoreKernelException("invoking a callback read from a mutable field needs a checked #nothrow declaration")
@@ -3694,11 +3722,9 @@ class InstallationTransaction internal constructor(
         if (!noThrow && body.calls.directSites.any { checkedCallees[it.target]?.fieldCallbackNormalAdmissions()?.isNotEmpty() == true }) {
             throw CoreKernelException("a call that admits callback fields needs a checked #nothrow declaration to carry their receipts")
         }
-        val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }.mapValues { it.value.noThrow } +
-            group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
         if (callbackCallees.isNotEmpty()) for (call in body.calls.directSites) {
             val signed = callbackCallees[call.target] ?: continue
-            if (!noThrow || !signed || call !is SirEffectTerminator.Invoke) {
+            if ((!noThrow && !localReceiptProof) || !signed || call !is SirEffectTerminator.Invoke) {
                 throw CoreKernelException("call to '${call.target}' needs checked #nothrow argument receipts for the actual callbacks")
             }
         }
@@ -3778,7 +3804,7 @@ class InstallationTransaction internal constructor(
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess)
         }
         // A private straight-line worker may have a checked local normal law under a wider authored upper bound.
-        val localNormal = !exported && terminating && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
+        val localNormal = localReceiptProof || !exported && terminating && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
             when (block.end) {
                 is SirEffectTerminator.Request, is SirEffectTerminator.Evaluate, is SirEffectTerminator.Return,
                 SirEffectTerminator.ReturnUnit -> true
@@ -3869,10 +3895,7 @@ class InstallationTransaction internal constructor(
                     certificateReferences, supplied?.publicObservation)
             }
         }
-        val escapes = normal == null && if (group != null) sir.name in group.escaping else
-            effectRegionExitsAtCalls(sir.blocks) { invocation ->
-                body.calls.direct(invocation)?.escapingType != null
-            }.mayEscape
+        val escapes = normal == null && escapesWithoutProof
         if (escapes && (carrier == null || installedExceptionLineage(carrier).none(declaredErrors::contains))) {
             val unadmitted = checkedExceptionExits(sir.blocks, body, { invocation ->
                 val checked = body.calls.direct(invocation)

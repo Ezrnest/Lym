@@ -7,26 +7,26 @@ import lym.core.Nat.Succ
 
 universe u, w
 
-private fun <A: Type u, C: Type w> boundedTransition(
+private fun boundedTransition<A: Type u, C: Type w>(
     actual: PullResult.{u, w}<A, C>, remaining: Nat
 ): PullResult.{u, w}<A, Pair<Nat, C>> #transparent = when (actual) {
     case PullResult.end => PullResult.end<A, Pair<Nat, C>>
     case PullResult.item(item, next) => PullResult.item<A, Pair<Nat, C>>(item, Pair<Nat, C>(remaining, next))
 }
 
-private fun <A: Type u, C: Type w, it: Iterator.{u, w}<A, C>> boundedStep(remaining: Nat, at: C):
+private fun boundedStep<A: Type u, C: Type w, it: Iterator.{u, w}<A, C>>(remaining: Nat, at: C):
     PullResult.{u, w}<A, Pair<Nat, C>> #transparent = when (remaining) {
     case Zero => PullResult.end<A, Pair<Nat, C>>
     case Succ(previous) => boundedTransition<A, C>(it.next(at), previous)
 }
 
-private fun <C: Type w> rankAfterStep(remaining: Nat, at: C,
+private fun rankAfterStep<C: Type w>(remaining: Nat, at: C,
     next: Pair<Nat, C>, edge: Pair<Nat, C>(remaining, at) == next
 ): Lt(next.first, Succ(remaining)) =
     subst<Pair<Nat, C>>({ dest -> Lt(dest.first, Succ(remaining)) },
         Pair<Nat, C>(remaining, at), next, edge, ltSucc(remaining))
 
-private fun <A: Type u, C: Type w> boundedTransitionDecreases(
+private fun boundedTransitionDecreases<A: Type u, C: Type w>(
     actual: PullResult.{u, w}<A, C>, remaining: Nat, next: Pair<Nat, C>,
     edge: stepLeadsTo(boundedTransition<A, C>(actual, remaining), next)
 ): Lt(next.first, Succ(remaining)) = when (actual) {
@@ -34,14 +34,14 @@ private fun <A: Type u, C: Type w> boundedTransitionDecreases(
     case PullResult.item(_, at) => rankAfterStep<C>(remaining, at, next, edge)
 }
 
-private fun <A: Type u, C: Type w, it: Iterator.{u, w}<A, C>> boundedStepDecreases(
+private fun boundedStepDecreases<A: Type u, C: Type w, it: Iterator.{u, w}<A, C>>(
     remaining: Nat, at: C, next: Pair<Nat, C>, edge: stepLeadsTo(boundedStep<A, C, it>(remaining, at), next)
 ): Lt(next.first, remaining) = when (remaining) {
     case Zero => falseElim(edge)
     case Succ(previous) => boundedTransitionDecreases<A, C>(it.next(at), previous, next, edge)
 }
 
-public fun <A: Type u, C: Type w> Iterator.{u, w}<A, C>.take(limit: Nat): Traversal.{u, w}<A, Pair<Nat, C>> #transparent = {
+public fun take<A: Type u, C: Type w>(this: Iterator.{u, w}<A, C>, limit: Nat): Traversal.{u, w}<A, Pair<Nat, C>> #transparent = {
     val it = Iterator.{u, w}<A, Pair<Nat, C>>(Pair<Nat, C>(limit, this.initial),
         { current -> boundedStep<A, C, this>(current.first, current.second) })
     Traversal.{u, w}<A, Pair<Nat, C>>(it, finiteByRank.{u, w}<A, Pair<Nat, C>>(it, it.initial,

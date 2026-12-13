@@ -22,14 +22,14 @@ universe h
 public type LinkedRow(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>) =
     ClosureEntry<CodeKey<S,E,table>,tableShape<S,E>(table)>
 
-internal ghost fun <S: Type,E: Type> retainedCapture(old: PublishedCode.{h}<S,E>,extended: PublishedCode.{h}<S,E>,
+internal ghost fun retainedCapture<S: Type,E: Type>(old: PublishedCode.{h}<S,E>,extended: PublishedCode.{h}<S,E>,
     same: extended == old,env: old.shape.Env): extended.shape.Env #transparent =
     transport({ T: Type h -> T },old.shape.Env,extended.shape.Env,
         congrArg({ code: PublishedCode.{h}<S,E> -> code.shape.Env },old,extended,eqSym(extended,old,same)),env)
 
 // Only this selected row needs a key at the extended table type. The original
 // capture is transported along equality of the whole code, including its body.
-public ghost fun <S: Type,E: Type> appendedClosureRow(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
+public ghost fun appendedClosureRow<S: Type,E: Type>(table: List<PublishedCode.{h}<S,E>>,added: List<PublishedCode.{h}<S,E>>,
     old: LinkedRow<S,E,table>): LinkedRow<S,E,listAppend(table,added)> #transparent =
     ClosureEntry<CodeKey<S,E,listAppend(table,added)>,tableShape<S,E>(listAppend(table,added))>(
         appendedCodeKey(table,added,old.code),
@@ -124,7 +124,7 @@ public theorem handleAfterCodeAppend<S: Type,E: Type,table: List<PublishedCode.{
     })
 }
 
-private ghost fun <S: Type,E: Type,A: Type h,B: A -> Type h> enterPublishedWorker(
+private ghost fun enterPublishedWorker<S: Type,E: Type,A: Type h,B: A -> Type h>(
     code: PublishedCode.{h}<S,E>,env: code.shape.Env,
     signature: Signature.{h}(code.shape.sig(env).Arg,code.shape.sig(env).Ret) == Signature.{h}(A,B),arg: A):
     Computation<S,E,B(arg)> #transparent =

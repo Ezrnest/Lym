@@ -10,7 +10,7 @@ import lym.program.semantics.*
 
 universe h
 
-public fun <S: Type,E: Type,X: Type h,A: Type h> captureThenPublish(get: Computation.{h}<S,E,X>,
+public fun captureThenPublish<S: Type,E: Type,X: Type h,A: Type h>(get: Computation.{h}<S,E,X>,
     batch: X -> ClosureBatch.{h},resume: X -> Nat -> Computation.{h}<S,E,A>): Computation.{h}<S,E,A> #transparent =
     Computation.bind.{h}<S,E,X,A>(get,{ x -> Computation.perform.{h}<S,E,Nat,A>(HeapOp.installGroup.{h}<S>(batch(x)),resume(x)) })
 
@@ -37,7 +37,7 @@ public theorem completedCapture<S: Type,E: Type,table: List<PublishedCode.{h}<S,
     captured: Run<S,E,table,X,get,before,Exit.ok<E,X>(x),ready>,
     linked: LinkedBatch<CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),batch(x)>,
     out: Exit<E,A>,after: EntryState<S,E,table>,
-    rest: Run<S,E,table,A,resume(x,listSize(ready.table.entries)),
+    rest: Run<S,E,table,A,resume(x)(listSize(ready.table.entries)),
         publishedBatch<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(tableSite<S,E>(table),batch(x),ready,linked),out,after>):
     Run<S,E,table,A,captureThenPublish<S,E,X,A>(get,batch,resume),before,out,after> by proof {
     @exact({
@@ -57,7 +57,7 @@ public theorem publishedMembers<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type 
     sites: Nat -> Option<K>,batch: ClosureBatch.{h},ready: LiveState<S,K,spec>,
     checked: LinkedBatch<K,spec,sites,batch>,prior: Fn<S,A,B>,valid: ValidFn<S,K,spec,ready.table,A,B,prior>):
     And<ValidFn<S,K,spec,publishedBatch<S,K,spec>(sites,batch,ready,checked).table,A,B,prior>,
-        batchPlaced<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked))(listSize(ready.table.entries),
+        batchPlaced<S,K,spec>(linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked))(listSize(ready.table.entries))(
             publishedBatch<S,K,spec>(sites,batch,ready,checked).table)> by proof {
     @exact({
         val rows = linkedBatchEntries<S,K,spec>(sites,batch,ready.table,checked)

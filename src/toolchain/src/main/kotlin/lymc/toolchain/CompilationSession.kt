@@ -44,6 +44,7 @@ class CheckedCompilation internal constructor(
     private val libraryPublications: Map<CheckedModule, String>,
     private val libraryInterfaces: Map<CheckedModule, String>,
     moduleWork: Map<String, ModuleCheckWork>,
+    callableGroups: Map<String, List<Int>>,
     internal val preludeSourceRoot: Path?,
     internal val sourceLookup: CheckedDeclaration?,
     nativeTargets: Map<String, CheckedNativeTarget>,
@@ -74,6 +75,9 @@ class CheckedCompilation internal constructor(
             }
         }
     })
+
+    /** Application widths for public grouped factories, including erased final evidence. */
+    val callableGroups: Map<String, List<Int>> = java.util.Map.copyOf(callableGroups)
 
     internal fun libraryPublicationOf(module: CheckedModule): String? = libraryPublications[module]
     internal fun proofOwner(name: LName): CheckedModule =
@@ -157,7 +161,7 @@ class LibraryTargets internal constructor(
     val logicSha256: String, programs: Map<String, CheckedExecutable>, publicClasses: List<RuntimeNominalType>,
     nominalTemplates: List<RuntimeNominalClassTemplate>, libraryOrigins: Map<String, String>,
     private val publication: ProjectPublication?, private val sourceDependencies: Map<String, CheckedModule>,
-    trustedAxioms: List<String>,
+    trustedAxioms: List<String>, val callableGroups: Map<String, List<Int>>,
 ) {
     val programs: Map<String, CheckedExecutable> = java.util.Collections.unmodifiableMap(LinkedHashMap(programs))
     val publicClasses: List<RuntimeNominalType> = java.util.List.copyOf(publicClasses)
@@ -429,7 +433,7 @@ class CompilationSession internal constructor(
         for (program in roots.values) if (program is CheckedExecutable.Effect) program.entry
         val publication = capture.project
         return LibraryTargets(capture.interfaceIdentity(owner.name), roots.mapKeys { it.key.value }, classes, templates, libraryOrigins,
-            publication, publication?.let(::projectSourceDependencies).orEmpty(), trustedAxioms())
+            publication, publication?.let(::projectSourceDependencies).orEmpty(), trustedAxioms(), callableGroups)
     }
 
     private fun <T> publishLibraryInterface(

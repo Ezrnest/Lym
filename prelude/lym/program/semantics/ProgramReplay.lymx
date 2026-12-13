@@ -11,7 +11,7 @@ universe h,w
 // every exit and the final state are shared. Prefixes use the caller's own stack.
 public type ProgramReplay(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,actual: Computation<S,E,A>,model: Computation<S,E,A>,before: St) =
-    (out: Exit<E,A>) -> (end: St) -> And<
+    (out: Exit<E,A>, end: St) -> And<
         Runs<S,K,spec,E,St,m,A,model,before,out,end> -> Runs<S,K,spec,E,St,m,A,actual,before,out,end>,
         (H: St -> Prop) -> H(before) -> ExitPrefixFrame<S,K,spec,E,St,m,A,model,before,out,end,H> ->
             ExitPrefixFrame<S,K,spec,E,St,m,A,actual,before,out,end,H>>

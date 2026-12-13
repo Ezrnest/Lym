@@ -67,10 +67,10 @@ public type PeerAt(hp: Heap.{0}<Unit>,id: Nat) = NominalFieldAt<Unit,hp,id,peerV
 public type PacketAt(hp: Heap.{0}<Unit>,id: Nat) = NominalFieldAt<Unit,hp,id,packetView(),packetKey()>
 public type NominalOrigin(hp: Heap.{0}<Unit>,id: Nat,pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>) =
     storeRead<Type,{ T: Type -> AllocationOrigin<T> },hp.world.entries,id,Node>(pos.location,hp.origins) == AllocationOrigin.nominal(nodeLayout())
-public ghost fun <hp: Heap.{0}<Unit>,id: Nat> locatePeer(pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>,origin: NominalOrigin<hp,id,pos>):
+public ghost fun locatePeer<hp: Heap.{0}<Unit>,id: Nat>(pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>,origin: NominalOrigin<hp,id,pos>):
     PeerAt<hp,id> #transparent = fieldAtAllocation(hp,id,nodeLayout(),peerView(),peerKey(),pos,peerField(),
         eqRefl(Option.some<ObjectFieldKey>(peerKey())),origin)
-public ghost fun <hp: Heap.{0}<Unit>,id: Nat> locatePacket(pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>,origin: NominalOrigin<hp,id,pos>):
+public ghost fun locatePacket<hp: Heap.{0}<Unit>,id: Nat>(pos: RefAt<Unit,Node,hp.world,Ref<Unit,Node>(id)>,origin: NominalOrigin<hp,id,pos>):
     PacketAt<hp,id> #transparent = fieldAtAllocation(hp,id,nodeLayout(),packetView(),packetKey(),pos,packetField(),
         eqRefl(Option.some<ObjectFieldKey>(packetKey())),origin)
 

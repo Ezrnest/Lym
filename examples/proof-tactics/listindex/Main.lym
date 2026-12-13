@@ -6,7 +6,7 @@ import lym.collections.*
 import lym.logic.*
 import lym.proof.plan.*
 
-public fun <A: Type> guardedRead(xs: List<A>, index: Size, fallback: A): A #total = when (xs) {
+public fun guardedRead<A: Type>(xs: List<A>, index: Size, fallback: A): A #total = when (xs) {
     case List.nil => fallback
     case List.cons(head, tail) => when (index.toNat) {
         case Zero => head
@@ -43,7 +43,7 @@ public theorem guardedReadSpec<A: Type>(xs: List<A>):
     }
 }
 
-public fun <A: Type> atOr(xs: List<A>, index: Size, fallback: A): A #total
+public fun atOr<A: Type>(xs: List<A>, index: Size, fallback: A): A #total
     #ensures { result == Option.getOrElse(List.getOrNone(xs, index), { _: Unit -> fallback }) } by proof {
         @rewriteBack(sizeFromNatProjection(index))
         @exact(guardedReadSpec(xs, index.toNat, fallback))

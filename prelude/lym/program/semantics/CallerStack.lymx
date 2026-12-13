@@ -11,14 +11,14 @@ import lym.program.identity.Fn
 
 universe h,w
 
-public fun <S: Type,E: Type,R: Type h,A: Type h,X: Type h> withCaller(local: Stack<S,E,A,X>,caller: Stack<S,E,R,A>): Stack<S,E,R,X> #transparent =
+public fun withCaller<S: Type,E: Type,R: Type h,A: Type h,X: Type h>(local: Stack<S,E,A,X>,caller: Stack<S,E,R,A>): Stack<S,E,R,X> #transparent =
     when (local) {
         case Stack.empty => caller
         case Stack.bind(T,Y,next,rest) => Stack.bind<S,E,R,T,Y>(next,withCaller(rest,caller))
         case Stack.handle(Y,handler,rest) => Stack.handle<S,E,R,Y>(handler,withCaller(rest,caller))
     }
 
-public fun <S: Type,E: Type,St: Type w,R: Type h,A: Type h> inCaller(c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): Cursor<S,E,St,R> #transparent =
+public fun inCaller<S: Type,E: Type,St: Type w,R: Type h,A: Type h>(c: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>): Cursor<S,E,St,R> #transparent =
     when (c) {
         case Cursor.active(X,p,k,s) => Cursor.active<S,E,St,R,X>(p,withCaller(k,caller),s)
         case Cursor.yielded(X,outcome,k,s) => Cursor.yielded<S,E,St,R,X>(outcome,withCaller(k,caller),s)
@@ -70,7 +70,7 @@ private inductive class InCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type
 
 private type CallerExit(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
     first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop) =
-    (ex: Exit<E,A>) -> (s: St) -> Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,s)> ->
+    (ex: Exit<E,A>, s: St, Reaches<S,K,spec,E,St,m,A,first,finalCursor<S,E,St,A>(ex,s)>) ->
         AtEveryPrefix<S,K,spec,E,St,m,R,Cursor.yielded<S,E,St,R,A>(ex,caller,s),P>
 
 private theorem advanceLocal<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
@@ -113,7 +113,7 @@ private theorem advanceCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
 
 private theorem factInCaller<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
     first: Cursor<S,E,St,A>,caller: Stack<S,E,R,A>,P: Cursor<S,E,St,R> -> Prop,c: Cursor<S,E,St,R>>(
-    local: (t: Cursor<S,E,St,A>) -> Reaches<S,K,spec,E,St,m,A,first,t> -> P(inCaller(t,caller)),
+    local: (t: Cursor<S,E,St,A>, Reaches<S,K,spec,E,St,m,A,first,t>) -> P(inCaller(t,caller)),
     at: InCaller<S,K,spec,E,St,m,R,A,first,caller,P,c>): P(c) by proof {
     when (at) {
         case InCaller.local(t,seen) => @exact(local(t,seen))
@@ -187,10 +187,10 @@ private theorem callerWlpFacts<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
 }
 
 public theorem reuseWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,R: Type h,A: Type h,
-    localPermit: Cursor<S,E,St,A> -> Prop,localPost: Exit<E,A> -> St -> Prop,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop,
+    localPermit: Cursor<S,E,St,A> -> Prop,localPost: (Exit<E,A>, St) -> Prop,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop,
     p: Program<S,E,A>,s: St>(caller: Stack<S,E,R,A>,unique: atomicUnique(m),verified: Wlp<S,K,spec,E,St,m,A,p,s,localPermit,localPost>,
-    respect: (c: Cursor<S,E,St,A>) -> localPermit(c) -> permit(inCaller(c,caller)),
-    onExit: (ex: Exit<E,A>) -> (end: St) -> localPost(ex,end) ->
+    respect: (c: Cursor<S,E,St,A>, localPermit(c)) -> permit(inCaller(c,caller)),
+    onExit: (ex: Exit<E,A>, end: St, localPost(ex,end)) ->
         CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.yielded<S,E,St,R,A>(ex,caller,end)>):
     CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.active<S,E,St,R,A>(p,caller,s)> by proof {
     @destruct(verified,And(safe,exits))
@@ -211,8 +211,8 @@ public theorem useCallContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
     X: Type h,B: X -> Type h,f: Fn<S,X,B>,contract: CallContract<S,E,St,X,B>,permit: Cursor<S,E,St,R> -> Prop,post: Exit<E,R> -> St -> Prop>(
     fOk: FnSatisfies<S,K,spec,E,St,m,X,B,f,contract>,x: X,s: St,pre: requiresEntry(contract,x,s),
     caller: Stack<S,E,R,B(x)>,unique: atomicUnique(m),
-    respect: (c: Cursor<S,E,St,B(x)>) -> permits(contract,x,s,c) -> permit(inCaller(c,caller)),
-    onExit: (ex: Exit<E,B(x)>) -> (end: St) -> ensuresExit(contract,x,s,ex,end) ->
+    respect: (c: Cursor<S,E,St,B(x)>) -> permits(contract,x,s)(c) -> permit(inCaller(c,caller)),
+    onExit: (ex: Exit<E,B(x)>) -> (end: St) -> ensuresExit(contract,x,s)(ex)(end) ->
         CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.yielded<S,E,St,R,B(x)>(ex,caller,end)>):
     CursorWlp<S,K,spec,E,St,m,R,permit,post,Cursor.active<S,E,St,R,B(x)>(Program.invoke<S,E,X,B>(f,x),caller,s)> by proof {
     @destruct(fOk(x,s,pre),And(valid,behavior)) @destruct(behavior,And(partial,total))

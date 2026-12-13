@@ -47,16 +47,16 @@ class SharedParentProjectionTest {
                 theorem inverse(x: A): addition.op(x, neg(x)) == addition.identity
             }
 
-            public fun <A: Type u> asSemiring(r: RingData<A>): SemiringView<A> #transparent =
+            public fun asSemiring<A: Type u>(r: RingData<A>): SemiringView<A> #transparent =
                 SemiringView.mk<A>(r.addition, r.multiplication)
 
-            public fun <A: Type u> asAddGroup(r: RingData<A>): AddGroupView<A> #transparent =
+            public fun asAddGroup<A: Type u>(r: RingData<A>): AddGroupView<A> #transparent =
                 AddGroupView.mk<A>(r.addition, r.neg, r.inverse)
 
-            public fun <A: Type u> combine(m: Monoid<A>)(left: A, right: A): A #transparent =
+            public fun combine<A: Type u>(m: Monoid<A>)(left: A, right: A): A #transparent =
                 m.op(left, right)
 
-            public fun <A: Type u> withUnit(context m: Monoid<A>, x: A): A #transparent =
+            public fun withUnit<A: Type u>(context m: Monoid<A>, x: A): A #transparent =
                 m.op(x, m.identity)
 
             public theorem unitLaw<A: Type u>(m: Monoid<A>, x: A): withUnit(m, x) == x by proof {
@@ -86,7 +86,7 @@ class SharedParentProjectionTest {
                 @exact(unitLaw(asAddGroup(r).parent, x))
             }
 
-            public fun <A: Type u> addZero(r: RingData<A>, x: A): A #transparent {
+            public fun addZero<A: Type u>(r: RingData<A>, x: A): A #transparent {
                 val add = combine(asSemiring(r).parent)
                 return add(x, r.addition.identity)
             }
@@ -95,7 +95,7 @@ class SharedParentProjectionTest {
                 @exact(asAddGroup(r).parent.rightUnit(x))
             }
 
-            public fun <A: Type u> explicitChoice(r: RingData<A>, x: A): A =
+            public fun explicitChoice<A: Type u>(r: RingData<A>, x: A): A =
                 withContext(addition = r.addition, multiplication = r.multiplication) {
                     withUnit(addition, withUnit(multiplication, x))
                 }
@@ -124,7 +124,7 @@ class SharedParentProjectionTest {
             assertEquals(split.lines().indexOfFirst { "add(x)(" in it } + 1, regrouped.span.start.line)
 
             val wrongParent = client + "\n" + """
-                public fun <A: Type u> wrong(r: RingData<A>): AddGroupView<A> =
+                public fun wrong<A: Type u>(r: RingData<A>): AddGroupView<A> =
                     AddGroupView.mk<A>(r.multiplication, r.neg, r.inverse)
             """.trimIndent()
             val conflict = assertFailsWith<LogicDiagnostic> { check(wrongParent) }

@@ -70,7 +70,7 @@ internal inductive class ObjectRegistryLookup<Member: Type u, registry: List<Mem
 
 // Resolving against the tail supplies both the ordinal and its actual member.
 // A second hit discards the selection instead of choosing either member.
-internal ghost fun <Member: Type u> resolveObjectRegistryKey(registry: List<Member>, keyOf: Member -> Option<ObjectFieldKey>,
+internal ghost fun resolveObjectRegistryKey<Member: Type u>(registry: List<Member>, keyOf: Member -> Option<ObjectFieldKey>,
     key: ObjectFieldKey): ObjectRegistryLookup<Member, registry, keyOf, Option.some<ObjectFieldKey>(key)> #transparent = when (registry) {
     case List.nil => ObjectRegistryLookup.missing<Member, List.nil<Member>, keyOf, Option.some<ObjectFieldKey>(key)>
     case List.cons(head, rest) => {
@@ -99,8 +99,8 @@ internal ghost fun <Member: Type u> resolveObjectRegistryKey(registry: List<Memb
     }
 }
 
-internal ghost fun <Member: Type u, registry: List<Member>, keyOf: Member -> Option<ObjectFieldKey>, wanted: Option<ObjectFieldKey>>
-    objectRegistryResolution(lookup: ObjectRegistryLookup<Member, registry, keyOf, wanted>): ObjectFieldResolution #transparent = when (lookup) {
+internal ghost fun objectRegistryResolution<Member: Type u, registry: List<Member>, keyOf: Member -> Option<ObjectFieldKey>, wanted: Option<ObjectFieldKey>>(
+    lookup: ObjectRegistryLookup<Member, registry, keyOf, wanted>): ObjectFieldResolution #transparent = when (lookup) {
     case ObjectRegistryLookup.missing => ObjectFieldResolution.missing
     case ObjectRegistryLookup.duplicate => ObjectFieldResolution.duplicate
     case ObjectRegistryLookup.found(_, _, index, _, _) => ObjectFieldResolution.found(index)

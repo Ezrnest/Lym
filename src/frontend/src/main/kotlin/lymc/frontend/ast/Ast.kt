@@ -162,6 +162,7 @@ data class TypeAliasDecl(
     val body: TypeAst,
     override val span: SourceSpan,
     val visibility: Visibility = Visibility.INTERNAL,
+    val typeParams: List<TypeParam> = emptyList(),
 ) : Decl
 
 data class QuotientDecl(
@@ -854,6 +855,7 @@ fun TypeAst.render(): String = when (this) {
         else -> "<${args.joinToString(", ") { it.render() }}>"
     }
     is TypeAst.Field -> "${target.render()}.$name"
+    is TypeAst.Pi if parameterGroupSizes.isNotEmpty() -> renderGroupedFunction()
     is TypeAst.Pi -> {
         val ghost = if (isGhost) "ghost " else ""
         val input = if (paramName == null) domain.renderAsFunctionDomain() else "($ghost$paramName: ${domain.render()})"
@@ -898,6 +900,26 @@ fun TypeAst.render(): String = when (this) {
     is TypeAst.Literal -> text
     is TypeAst.Hole -> "_"
     is TypeAst.Error -> "<error>"
+}
+
+private fun TypeAst.Pi.renderGroupedFunction(): String = buildString {
+    var tail: TypeAst = this@renderGroupedFunction
+    for (width in parameterGroupSizes) {
+        val first = tail as TypeAst.Pi
+        val parenthesize = width > 1 || first.paramName != null || first.isGhost
+        if (parenthesize) append('(')
+        repeat(width) { i ->
+            val binder = tail as TypeAst.Pi
+            if (i > 0) append(", ")
+            if (binder.isGhost) append("ghost ")
+            if (binder.paramName != null) append(binder.paramName).append(": ")
+            append(if (parenthesize) binder.domain.render() else binder.domain.renderAsFunctionDomain())
+            tail = binder.codomain
+        }
+        if (parenthesize) append(')')
+        append(" -> ")
+    }
+    append(tail.render())
 }
 
 private tailrec fun TypeAst.endsWithCallable(): Boolean = when (this) {

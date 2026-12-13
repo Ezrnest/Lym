@@ -55,7 +55,7 @@ public inductive class LiveGenerator<reg: Table,h: Heap.{0}<Unit>,g: Generator>(
     selected: ValidFn<Unit,Bool,definition,reg,Nat,{ n: Nat -> Word<n> },readRef(slot,h.cells)>
 ): Type 1
 
-public ghost fun <reg: Table,f: Callback> live(count: Nat,spare: Nat,
+public ghost fun live<reg: Table,f: Callback>(count: Nat,spare: Nat,
     selected: ValidFn<Unit,Bool,definition,reg,Nat,{ n: Nat -> Word<n> },f>):
     LiveGenerator<reg,heap(count,spare,f),generator()> #transparent =
     LiveGenerator<reg,heap(count,spare,f),generator()>(counterAt(),

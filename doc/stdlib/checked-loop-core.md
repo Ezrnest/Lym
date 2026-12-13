@@ -10,7 +10,7 @@ import lym.math.nat.order.Lt
 
 universe u
 
-public fun <S: Sort u> runCheckedWhile(
+public fun runCheckedWhile<S: Sort u>(
     guard: S -> Bool,
     measure: S -> Nat,
     step: (state: S) -> guard(state) == true ->

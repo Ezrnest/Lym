@@ -39,7 +39,7 @@ private theorem checkedBody(issue: Nat,x: Bool,s: Memory):
 }
 
 private theorem selectedAt(issue: Nat,x: Bool,s: Memory):
-    SelectedWorkerAt<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),x,s,access(x,s),post(issue,x,s),True> by proof {
+    SelectedWorkerContractAt<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),x,s,access(x,s),post(issue,x,s),True> by proof {
     @exact({
         val f = handler(issue)
         val valid = registerFn(empty(),row(issue))
@@ -56,8 +56,8 @@ private theorem selectedAt(issue: Nat,x: Bool,s: Memory):
 
 public theorem handlerSatisfies(issue: Nat):
     FnSatisfies<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),
-        requestContract<Unit,Nat,Memory,Bool,{ _: Bool -> Bool }>(admitted,access,post(issue),admitted)> by proof {
+        requestContract<Unit,Nat,Memory,Bool,{ _: Bool -> Bool }>(admitted,access,{ x: Bool,s: Memory -> post(issue,x,s) },admitted)> by proof {
     @exact(selectedWorkerSatisfies<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool }>(
-        handler(issue),admitted,access,post(issue),admitted,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),
+        handler(issue),admitted,access,{ x: Bool,s: Memory -> post(issue,x,s) },admitted,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),
         { x,s,pre -> selectedAt(issue,x,s) }))
 }

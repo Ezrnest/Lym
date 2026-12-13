@@ -76,10 +76,10 @@ public theorem loopTaggedZero(flag: Bool, count: Nat): Pair.first(Subtype.value(
             Subtype<Pair<Nat, Bool>, { pair: Pair<Nat, Bool> -> Pair.second(pair) == flag }>(Pair<Nat, Bool>(count, flag), eqRefl(flag)))))
 }
 
-public fun <S: Sort u> loopNeverStep(state: S, active: false == true): Subtype<S, { next: S -> Lt<Zero, Zero> }> #total =
+public fun loopNeverStep<S: Sort u>(state: S, active: false == true): Subtype<S, { next: S -> Lt<Zero, Zero> }> #total =
     falseElim<Subtype<S, { next: S -> Lt<Zero, Zero> }>>(loopFalseTrueImpossible(active))
 
-public fun <S: Sort u> loopStoppedIdentity(state: S): S #total = Subtype.value(runCheckedWhile<S>(
+public fun loopStoppedIdentity<S: Sort u>(state: S): S #total = Subtype.value(runCheckedWhile<S>(
     { value: S -> false }, { value: S -> Zero }, loopNeverStep<S>, state))
 
 public theorem loopProofState(proof: True): loopStoppedIdentity<True>(proof) == proof by proof { @exact(refl) }

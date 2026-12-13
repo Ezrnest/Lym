@@ -68,9 +68,9 @@ class GroupedApplicationTest {
             import lym.core.*
             fun flat(a: Nat, b: Nat, c: Nat): Nat #total = a
             public fun apply(t: Nat): Nat {
-                val direct: fun(Nat)(Nat, Nat): Nat #total = flat
+                val direct: fun(Nat)(Nat, Nat): Nat #total = { a -> { b, c -> flat(a, b, c) } }
                 val source = flat
-                val f: fun(Nat)(Nat, Nat): Nat #total = source
+                val f: fun(Nat)(Nat, Nat): Nat #total = { a -> { b, c -> source(a, b, c) } }
                 val g = f(t)
                 val ungrouped = source(t, t, t)
                 return $call
@@ -82,6 +82,11 @@ class GroupedApplicationTest {
             for (call in listOf("direct(t, t, t)", "f(t, t, t)", "f(t)(t)(t)", "g(t)(t)")) {
                 source.writeText(program(call))
                 val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+                assertContains(error.message.orEmpty(), "parameter group")
+            }
+            for (name in listOf("flat", "source")) {
+                source.writeText(program("g(t, t)").replace("{ a -> { b, c -> $name(a, b, c) } }", name))
+                val error = assertFailsWith<LogicDiagnostic>(name) { session.check(listOf(source), listOf(root)) }
                 assertContains(error.message.orEmpty(), "parameter group")
             }
         }

@@ -26,26 +26,26 @@ class FunctorUniverseInterfaceTest {
 
             public inductive class Category(
                 obj: Type uC,
-                hom: obj -> obj -> Type vC,
+                hom: (obj, obj) -> Type vC,
                 id: (x: obj) -> hom(x, x),
-                compose: (x: obj) -> (y: obj) -> (z: obj) -> hom(y, z) -> hom(x, y) -> hom(x, z)
+                compose: (x: obj, y: obj, z: obj, hom(y, z), hom(x, y)) -> hom(x, z)
             ): Type max(uC + 1, vC + 1)
 
             public inductive class Functor<C: Category.{uC, vC}, D: Category.{uD, vD}>(
                 onObj: C.obj -> D.obj,
-                onHom: (x: C.obj) -> (y: C.obj) -> C.hom(x, y) -> D.hom(onObj(x), onObj(y)),
+                onHom: (x: C.obj, y: C.obj, C.hom(x, y)) -> D.hom(onObj(x), onObj(y)),
                 preservesId: (x: C.obj) -> onHom(x, x, C.id(x)) == D.id(onObj(x))
             ): Type max(max(uC, vC), max(uD, vD))
 
             public inductive class NatTrans<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
                 component: (x: C.obj) -> D.hom(F.onObj(x), G.onObj(x)),
-                natural: (x: C.obj) -> (y: C.obj) -> (f: C.hom(x, y)) ->
+                natural: (x: C.obj, y: C.obj, f: C.hom(x, y)) ->
                     D.compose(F.onObj(x), F.onObj(y), G.onObj(y), component(y), F.onHom(x, y, f)) ==
                     D.compose(F.onObj(x), G.onObj(x), G.onObj(y), G.onHom(x, y, f), component(x))
             ): Type max(uC, vD)
 
-            public ghost fun <C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>
-                componentAt(t: NatTrans<C, D, F, G>, x: C.obj): D.hom(F.onObj(x), G.onObj(x)) #transparent =
+            public ghost fun componentAt<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
+                t: NatTrans<C, D, F, G>, x: C.obj): D.hom(F.onObj(x), G.onObj(x)) #transparent =
                     t.component(x)
 
             public ghost fun identityAt(C: Category.{max(uC, vC), 0}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
@@ -77,7 +77,7 @@ class FunctorUniverseInterfaceTest {
             ${compare("mixed", 0, 3, 2, 1)}
 
             public ghost fun functorType(C: Category.{0, 3}, D: Category.{2, 1}): Type 3 = Functor<C, D>
-            public ghost fun <C: Category.{0, 3}, D: Category.{2, 1}> transformationType(
+            public ghost fun transformationType<C: Category.{0, 3}, D: Category.{2, 1}>(
                 F: Functor<C, D>, G: Functor<C, D>): Type 1 = NatTrans<C, D, F, G>
 
             public theorem merged(C: Category.{2, 0}, x: C.obj):

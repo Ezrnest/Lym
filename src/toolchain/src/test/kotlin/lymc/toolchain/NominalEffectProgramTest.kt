@@ -237,12 +237,12 @@ class NominalEffectProgramTest {
                 return store(box, value)
             }
 
-            public fun <A: Type, n: Size> storeOpen(box: Box.{0}<A, n>, value: A): A #nothrow {
+            public fun storeOpen<A: Type, n: Size>(box: Box.{0}<A, n>, value: A): A #nothrow {
                 box.value = value
                 return box.value
             }
 
-            public fun <n: Size, m: Size> storeIndexed(left: Box<Index<n>, 2>, right: Box<Index<m>, 2>,
+            public fun storeIndexed<n: Size, m: Size>(left: Box<Index<n>, 2>, right: Box<Index<m>, 2>,
                 first: Index<n>, second: Index<m>): Index<n> #nothrow {
                 left.value = first
                 right.value = second
@@ -480,9 +480,9 @@ class NominalEffectProgramTest {
                     return before
                 }
             }
-            public fun <B: Type> relay(box: Box<B>, value: B): B #nothrow = box.exchange(value)
-            private fun <B: Type> keep(value: B): B #nothrow = value
-            public fun <B: Type> openWith(value: B, spare: B): Box<B> #nothrow = Box<B>(keep<B>(value), spare)
+            public fun relay<B: Type>(box: Box<B>, value: B): B #nothrow = box.exchange(value)
+            private fun keep<B: Type>(value: B): B #nothrow = value
+            public fun openWith<B: Type>(value: B, spare: B): Box<B> #nothrow = Box<B>(keep<B>(value), spare)
         """)
         val declared = provider.functionNames()
         val exchange = LName("api.Box.exchange")

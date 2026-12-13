@@ -18,7 +18,7 @@ public ghost fun payloadOf(x: Node): NominalSlot<Nat> #transparent = x.data
 public ghost fun insertionEntry(x: Node,value: Nat): LinkedComputation<Unit,Nothing,Option<Node>> #transparent = insertAfter(x,value)
 
 public theorem eliminateInsertion(x: Node,value: Nat,b: EntryState<Unit,Nothing,insertionEntry(x,value).table>,
-    ok: Option<Node> -> Heap.{0}<Unit> -> Prop,failed: Nothing -> Heap.{0}<Unit> -> Prop,
+    ok: (Option<Node>, Heap.{0}<Unit>) -> Prop,failed: (Nothing, Heap.{0}<Unit>) -> Prop,
     cases: finiteHeapCases(entryProgram(insertionEntry(x,value),b),ok,failed,b.heap),ex: Exit<Nothing,Option<Node>>,
     a: EntryState<Unit,Nothing,insertionEntry(x,value).table>,
     actual: EntryRuns<Unit,Nothing,Option<Node>,insertionEntry(x,value),entryRegistration.{0}<Unit,Nothing,insertionEntry(x,value).table>,b,ex,a>):

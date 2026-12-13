@@ -15,12 +15,12 @@ private fun spec(_: Unit): CodeSpec.{0} #transparent =
 private inductive class Holder(Kind: Type, value: Kind, stored: Callback): Type 1
 private type Table = Registry<Unit,Unit,spec>
 
-private fun <A: Type, n: Nat> first(xs: Series<A,n>): Option<A> #transparent = when (xs) {
+private fun first<A: Type, n: Nat>(xs: Series<A,n>): Option<A> #transparent = when (xs) {
     case Series.empty => Option.none<A>
     case Series.cons(k,x,tail) => Option.some<A>(x)
 }
 
-private fun <T: Type> read(cells: List<Nat>, r: LowRef<Nat>, next: Nat -> Option<T>): Option<T> #transparent =
+private fun read<T: Type>(cells: List<Nat>, r: LowRef<Nat>, next: Nat -> Option<T>): Option<T> #transparent =
     when (listLookupAt(cells,r.id)) {
         case Option.none => Option.none<T>
         case Option.some(value) => next(value)

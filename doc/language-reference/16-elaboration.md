@@ -19,7 +19,7 @@
 
 同一归纳族的层级实参须相等。若形参要求 `Box.{max(u,v)}`，实参类型为 `Box.{2}`，单凭这个实参不能确定两个层级。另一个实参若确定 `u = 1`，则可推断 `v = 2`，两个实参的先后次序不影响结果。若 `u = 2`，仍须显式指定层级。最大值为零时两项均为零。这条推断规则只用于族实例的等式，允许向上累积的 `Sort` 检查仍按[类型与层级](06-types-and-propositions.md#61-sort)处理。
 
-定型使用解析时已按[统一优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)分组的操作数。在值位置，`==` 计算出 `Bool`。在命题位置，`==` 表示核心等式 `Eq`，布尔条件 `b` 解释为 `b == true`。类型位置和依赖函数的结果类型保留相应的命题上下文。尝试不同调用候选不会改变分组。 [布尔值与命题](07-expressions-statements.md#日常比较与布尔值)
+定型使用解析时已按[统一优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)分组的操作数。尝试不同调用候选不会改变分组。值位置的比较计算出 `Bool`。在命题位置，`==` 表示核心等式 `Eq`，顺序比较表示所选运算符的[反射证明](13-formal-declarations.md#比较运算符的反射证明)中代入实参后的关系，普通布尔条件 `b` 解释为 `b == true`。类型位置和依赖函数的结果类型保留相应的命题上下文。 [布尔值与命题](07-expressions-statements.md#日常比较与布尔值)
 
 先比较候选的普通适用性，再按词法 `context` 为同等候选排序。唯一候选进入实际调用，随后插入前提证据并检查完整的核心应用。 [调用和上下文重载](07-expressions-statements.md#76-调用) · [日常表达式](../implementation/daily-elaboration.md)
 
@@ -47,7 +47,7 @@ universe u, v
 public inductive class Subgroup<G: Type u>(contains: G -> Prop): Type u
 
 @coercion(type)
-public val <G: Type u> Subgroup<G>.carrier: Type u =
+public val carrier<G: Type u>(this: Subgroup<G>): Type u =
     Subtype<G, this.contains>
 
 public inductive class GroupHom<G: Type u, K: Type v>(
@@ -58,7 +58,7 @@ public inductive class GroupHom<G: Type u, K: Type v>(
 Prelude 的 [`Subtype`](../../prelude/lym/core/Subtype.lymx) 的 `value: A` 字段标有 `@coercion(value)`。给定 `H: Subgroup<G>` 和 `φ: GroupHom<G, K>`，可以直接写下列调用。
 
 ```lym
-fun <G: Type u, K: Type v> applyToMember(
+fun applyToMember<G: Type u, K: Type v>(
     H: Subgroup<G>, φ: GroupHom<G, K>, x: H
 ): K #total = φ(x)
 ```

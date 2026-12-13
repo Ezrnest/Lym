@@ -230,7 +230,7 @@ class NamedCallElaborationTest {
         val source = parseLogic(SourceFile("EffectArguments.lym", """
             public inductive class Tag: Type { case mark: Tag }
             public inductive class Other: Type { case mark: Other }
-            public fun <A: Type> keep(left: A, right: A): A #total = left
+            public fun keep<A: Type>(left: A, right: A): A #total = left
             public fun entry(first: Tag, second: Tag): Tag #nothrow {
                 val saved = keep(fetchLeft(first), fetchRight(second))
                 return saved
@@ -337,8 +337,8 @@ class NamedCallElaborationTest {
         val source = parseLogic(SourceFile("EffectMembers.lym", """
             public inductive class Tag: Type { case mark: Tag }
             public inductive class Other: Type { case mark: Other }
-            public fun Tag.choose(value: Tag): Tag #total = value
-            public fun Tag.choose(value: Other): Tag #total = this
+            public fun choose(this: Tag, value: Tag): Tag #total = value
+            public fun choose(this: Tag, value: Other): Tag #total = this
             public fun entry(input: Tag): Tag #nothrow = getReceiver(input).choose(getArgument(input))
         """.trimIndent()))
         val tag = LymTerm.Const(LName("Tag"))

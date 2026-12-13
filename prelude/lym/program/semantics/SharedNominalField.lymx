@@ -106,7 +106,7 @@ public inductive class SharedFieldMember<P: Type u,key: ObjectFieldKey,fields: S
         selected: SharedFieldMember.{u}<P,key,rest>): SharedFieldMember.{u}<P,key,SharedFieldSet.field.{u}(Q,other,rest)>
 }
 
-public ghost fun <S: Type> sharedFieldObservations(receiver: Nat,fields: SharedFieldSet.{u},
+public ghost fun sharedFieldObservations<S: Type>(receiver: Nat,fields: SharedFieldSet.{u},
     low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>): Prop #transparent = when (fields) {
     case SharedFieldSet.empty => True
     case SharedFieldSet.field(P,key,rest) => And<SharedNominalField.{u,v}<S,P,receiver,key,low,high>,
@@ -128,7 +128,7 @@ private theorem selectSharedField<S: Type,P: Type u,receiver: Nat,key: ObjectFie
 
 private type SiblingFrame(S: Type,receiver: Nat,key: ObjectFieldKey,
     low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,lowAfter: Heap.{u}<S>,highAfter: Heap.{max(u,v)}<S>) =
-    (Q: Type u) -> (other: ObjectFieldKey) -> Not<other == key> -> SharedNominalField.{u,v}<S,Q,receiver,other,low,high> ->
+    (Q: Type u, other: ObjectFieldKey, Not<other == key>, SharedNominalField.{u,v}<S,Q,receiver,other,low,high>) ->
         SharedNominalField.{u,v}<S,Q,receiver,other,lowAfter,highAfter>
 
 private theorem frameSharedFields<S: Type,receiver: Nat,key: ObjectFieldKey,low: Heap.{u}<S>,high: Heap.{max(u,v)}<S>,

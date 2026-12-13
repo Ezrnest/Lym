@@ -20,7 +20,7 @@ public type Model(A: Type) = ValueValidity.{0,1,0}<World,Growth,A>
 
 // A native function must map admissible arguments to admissible dependent
 // results in every future world. This includes the current world by reflexivity.
-public ghost fun <A: Type,B: A -> Type> nativeFunctionModel(arg: Model<A>,result: (x: A) -> Model<B(x)>):
+public ghost fun nativeFunctionModel<A: Type,B: A -> Type>(arg: Model<A>,result: (x: A) -> Model<B(x)>):
     Model<(x: A) -> B(x)> #transparent =
     ValueValidity.{0,1,0}<World,Growth,(x: A) -> B(x)>(
         { before,f -> (later: World) -> Growth<before,later> -> (x: A) -> arg.admissible(later,x) -> result(x).admissible(later,f(x)) },

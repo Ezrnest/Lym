@@ -160,10 +160,12 @@ internal class LogicElimination(
     private enum class CaseMode(val generated: Boolean = false) {
         VALUE, PROOF, INDUCTION, DESTRUCTURE, TACTIC_CASES(true), TACTIC_INDUCTION(true)
     }
-    private enum class Condition {
-        BOOLEAN, PATTERN_GUARD, DECISION;
+    private sealed interface Condition {
+        data object BooleanGuard : Condition
+        data object PatternGuard : Condition
+        data class Decision(val subject: LymTerm) : Condition
 
-        val testsBool: Boolean get() = this != DECISION
+        val testsBool: Boolean get() = this !is Decision
     }
 
     private data class NestedPattern(val subjectName: String, val pattern: Pattern)
@@ -890,7 +892,7 @@ internal class LogicElimination(
         elaborateCase: (Expr, LogicScope, LymTerm?) -> LymTerm = elaborate,
     ): LymTerm {
         val subject = elaborate(ast.condition, scope, CorePrelude.boolType())
-        val selected = match(ifSelection(ast, Condition.BOOLEAN, elaborateCase), scope, expected, subject, logicalMatch)
+        val selected = match(ifSelection(ast, Condition.BooleanGuard, elaborateCase), scope, expected, subject, logicalMatch)
         return selected.select(subject, scope)
     }
 
@@ -902,7 +904,7 @@ internal class LogicElimination(
         localOperand: (Int) -> SirValue,
         elaborateCase: (Expr, LogicScope, LymTerm?) -> PureValue,
     ): PureValue {
-        val selected = match(ifSelection(ast, Condition.BOOLEAN, elaborateCase), scope, expected, subject.term, executableMatch)
+        val selected = match(ifSelection(ast, Condition.BooleanGuard, elaborateCase), scope, expected, subject.term, executableMatch)
         return selected.programMatch(subject, scope, localOperand = localOperand)
     }
 
@@ -913,7 +915,7 @@ internal class LogicElimination(
         subject: LymTerm,
         elaborateCase: (Expr, LogicScope, LymTerm?) -> LymTerm,
     ): LymTerm {
-        val selected = match(ifSelection(ast, Condition.DECISION, elaborateCase), scope, expected, subject, logicalMatch)
+        val selected = match(ifSelection(ast, Condition.Decision(subject), elaborateCase), scope, expected, subject, logicalMatch)
         return selected.select(subject, scope)
     }
 
@@ -928,7 +930,7 @@ internal class LogicElimination(
         elaborateCase: (Boolean, LogicScope, LymTerm) -> PureValue,
     ): PureValue {
         val selection = conditionSelection(conditionSpan, span,
-            if (isDecision) Condition.DECISION else Condition.BOOLEAN, { conditionSpan }, elaborateCase)
+            if (isDecision) Condition.Decision(subject.term) else Condition.BooleanGuard, { conditionSpan }, elaborateCase)
         val selected = match(selection, scope, expected, subject.term, executableMatch)
         return selected.programMatch(subject, scope, localOperand = localOperand)
     }
@@ -942,12 +944,12 @@ internal class LogicElimination(
     ): Selection<T> {
         fun branch(constructor: String, positive: Boolean): Branch<T> {
             val location = branchSpan(positive)
-            val fields = if (kind == Condition.DECISION) listOf(Pattern.Wildcard(location)) else emptyList()
+            val fields = if (kind is Condition.Decision) listOf(Pattern.Wildcard(location)) else emptyList()
             return Branch(Pattern.Constructor(constructor, fields, location), location) { scope, goal, _ ->
                 elaborateCase(positive, scope, goal)
             }
         }
-        val (positive, negative) = if (kind == Condition.DECISION) "isTrue" to "isFalse" else "true" to "false"
+        val (positive, negative) = if (kind is Condition.Decision) "isTrue" to "isFalse" else "true" to "false"
         return Selection(conditionSpan, listOf(branch(positive, true), branch(negative, false)), span, condition = kind)
     }
 
@@ -1011,7 +1013,7 @@ internal class LogicElimination(
             throw LogicDiagnostic(selection.subjectSpan, "conditional expression needs a Bool value")
         }
         val family = matchedFamily(scope, subjectType, selection.subjectSpan)
-        if (selection.condition == Condition.DECISION && family.family.name != decisionFamily) {
+        if (selection.condition is Condition.Decision && family.family.name != decisionFamily) {
             throw LogicDiagnostic(selection.subjectSpan, "proposition condition needs an executable Decidable value")
         }
         if (selection.mode == CaseMode.DESTRUCTURE && family.family.recursor.constructorCases.size != 1) {
@@ -1059,7 +1061,7 @@ internal class LogicElimination(
         val annotation = selection.annotation
         val generalized = family.indexBinders(scope.bindings.size, scope::localPosition)
         // A failed guard resumes the same constructor path with the same field slots.
-        val subjectPosition = if (selection.condition == Condition.PATTERN_GUARD) null else scope.localPosition(subject)
+        val subjectPosition = if (selection.condition == Condition.PatternGuard) null else scope.localPosition(subject)
         val replacements = generalized.mapValuesTo(linkedMapOf()) { (_, offset) -> scope.bindings.size + offset }
         if (subjectPosition != null) replacements[subjectPosition] = motiveScope.bindings.lastIndex
         val caseParameters = mutableListOf<CaseParameter>()
@@ -1619,13 +1621,21 @@ internal class LogicElimination(
                         if (explicit != null) throw LogicDiagnostic(span, "constructor case '${constructor.constructorName}' is unreachable")
                         impossible = CaseBody.Impossible(eliminateFalse(scope, expected, proof))
                     }
-                } else if (caseMotive.subjectName != null) {
-                    val selected = LymTerm.Const(constructor.constructorName, owner.head.levels)
-                    scope = scope.withFact(CorePrelude.eqRefl(CorePrelude.boolType(), selected))
+                } else {
+                    scope = scope.withBooleanConsequences(kernel, bound(0))
+                    if (caseMotive.subjectName != null) {
+                        val selected = LymTerm.Const(constructor.constructorName, owner.head.levels)
+                        scope = scope.withFact(CorePrelude.eqRefl(CorePrelude.boolType(), selected))
+                    }
                 }
             }
-            if (selection.condition == Condition.DECISION) {
-                scope = scope.withFact(bound(scope.bindings.lastIndex - fields.single()))
+            if (selection.condition is Condition.Decision) {
+                val evidence = bound(scope.bindings.lastIndex - fields.single())
+                scope = scope.withFact(evidence)
+                if (constructor.constructorName == decisionFamily.child("isFalse")) {
+                    val decision = selection.condition.subject.weaken(scope.bindings.size - outerDepth)
+                    scope = scope.withRefutedDecision(kernel, decision, evidence)
+                }
             }
             val body = impossible ?: run {
                 if (source == null) missing()
@@ -1826,7 +1836,7 @@ internal class LogicElimination(
         val matched = leaf.bind(scope)
         val guard = row.branch.authored?.guard ?: return row.branch.elaborate(matched, expected, emptyList())
         val subject = checkNotNull(guard.evaluate)(matched)
-        val selection = conditionSelection(guard.span, row.branch.span, Condition.PATTERN_GUARD, { guard.span }) { passed, local, goal ->
+        val selection = conditionSelection(guard.span, row.branch.span, Condition.PatternGuard, { guard.span }) { passed, local, goal ->
             if (passed) row.branch.elaborate(leaf.bind(local), goal, emptyList())
             else choosePatternRow(leaf.remaining, local, goal, mode, emitter)
         }

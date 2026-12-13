@@ -108,7 +108,7 @@ Term t,u,A,B ::= x
 import lym.core.Sigma
 universe u, v
 
-fun <A: Type u, B: A -> Type v> pack(first: A, second: B(first)): Sigma<A, B> =
+fun pack<A: Type u, B: A -> Type v>(first: A, second: B(first)): Sigma<A, B> =
     Sigma.intro<A, B>(first, second)
 ```
 

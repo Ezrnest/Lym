@@ -6,7 +6,7 @@ universe u
 
 public type Not(P: Prop) = P -> False
 
-public fun <A: Sort u> falseElim(absurd: False): A #transparent by proof {
+public fun falseElim<A: Sort u>(absurd: False): A #transparent by proof {
     when (absurd) {
     }
 }

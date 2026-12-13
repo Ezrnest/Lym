@@ -108,7 +108,7 @@ class AbruptArgumentElaborationTest {
         public inductive class Failure: Type { case stop: Failure }
         public operator("⋆", infixl, 70) fun other(left: Tag, right: $firstCandidateRight): Tag #total = left
         public operator("⋆", infixl, 70) fun choose(left: Other, right: Tag): Tag #total = right
-        public fun <A: Type> keep(left: A, right: A): A #total = right
+        public fun keep<A: Type>(left: A, right: A): A #total = right
         public fun entry(input: Tag, original: Failure): Tag #nothrow = try {
     """.trimIndent() + "\n" + protected.trimIndent().prependIndent("    ") + "\n" +
         "} catch { case caught: Failure => input }")

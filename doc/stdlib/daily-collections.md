@@ -3,7 +3,7 @@
 日常接口使用普通 checked 源码函数实现。Prelude 的 `lym.collections` 提供列表长度、映射、下标、前缀与后缀。LymStdlib 的 `lym.collections.list` 提供查询、计数、左折叠及编号列表。
 `lym.collections.option` 与 `lym.collections.result` 提供可选值及类型化错误的组合。
 
-`xs.size` 返回 `Size`，`xs.getOrNone(i)` 通过一次遍历取得可选元素，从 `lym.collections` 导入。`xs.count(predicate)` 对每个元素应用一次谓词，返回满足条件的元素数。排列与筛选的证明使用同一个 `List.count` 定义。`xs.take(count)` 与 `xs.drop(count)` 接受 `Size`，在列表结束处截断。参考函数 `listTake` 与 `listDrop` 的数学长度分别是最小值与自然数截断差。LymStdlib 的 `lym.collections.aggregates.listZip` 按位置配对，在较短输入结束时停止。`List.fold` 从左到右更新累加值，回调类型为 `B -> A -> B`，空输入返回显式初值。LymStdlib 的 `listSum` 将幺半群折叠实例化为自然数加法，连接定理由一般折叠定理得到。
+`xs.size` 返回 `Size`，`xs.getOrNone(i)` 通过一次遍历取得可选元素，从 `lym.collections` 导入。`xs.count(predicate)` 对每个元素应用一次谓词，返回满足条件的元素数。排列与筛选的证明使用同一个 `List.count` 定义。`xs.take(count)` 与 `xs.drop(count)` 接受 `Size`，在列表结束处截断。参考函数 `listTake` 与 `listDrop` 的数学长度分别是最小值与自然数截断差。LymStdlib 的 `lym.collections.aggregates.listZip` 按位置配对，在较短输入结束时停止。`List.fold` 从左到右遍历列表，每一步用当前累加值 `B` 和元素 `A` 计算新的 `B`，空列表返回给定的初值。LymStdlib 的 `listSum` 将幺半群折叠实例化为自然数加法，连接定理由一般折叠定理得到。
 
 `xs.withIndex()` 从 `lym.program.iteration` 导入，逐项交付从零编号的 `Pair<Size, A>`。`xs.toIndexedList()` 从 `lym.collections.list` 导入，立即构造这些二元组的列表。 [带编号的受检遍历](checked-for.md#prelude-的带规格遍历)
 

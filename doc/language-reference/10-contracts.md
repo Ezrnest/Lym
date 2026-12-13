@@ -46,6 +46,130 @@ fun keep(flag: Bool): Bool
 
 证据可以来自调用者自己的前提、条件分支、遍历或显式传入的证明。例如 `if (flag) keep(flag) else false` 中，真分支已经提供了 `flag == true`，调用无需再次判定。
 
+### 分组全函数的静态前提
+
+普通[分组全函数](05-declarations.md#参数分组)的 `#requires static` 可以引用各组的形参。检查器在最后一组调用处按全部实参建立证据。前几组返回的函数保留这项要求。
+
+```lym
+fun select<A>(a: A)(b: A): A #total
+    #requires static (same: a == b)
+    #ensures { result == b } by proof { @exact(same) }
+= a
+
+fun checked(x: Nat, y: Nat): Nat #total
+    #requires static (given: x == y) {
+    val partial = select(x)
+    return partial(y) using (same = given)
+}
+```
+
+`select(x)` 只保存 `x`。`partial(y)` 需要 `x == y`，这里由 `given` 提供。若写 `select(x)(x)`，检查器可用自反性补齐证据。函数体和后置条件的证明均可使用 `same`。前提证据在执行时擦除，不占用值实参的位置。
+
+`using` 只能跟在最后一组之后。若缺少证据，直接调用和通过局部 `val` 调用都会报错。将 `select(x)` 标成无前提的 `Nat -> Nat` 也会被拒绝。通过已发布接口导入函数或用 `as` 改名时，最后一组仍需满足同一前提。
+
+### 分组全函数的运行判定
+
+在 `.lym` 中，分组 `#total` 函数可以混用普通 `#requires` 和 `#requires static`。两种前提都在最后一组调用处按全部实参检查。是否可以执行判定，取决于调用所在的位置。
+
+| 调用位置 | 最后一组需要的证据 |
+| --- | --- |
+| 纯计算、类型、证明或 `.lymx` 文件 | 编译期建立全部前提 |
+| `.lym` 中允许处理或传播异常的程序调用 | 静态前提仍须在编译期建立。普通前提先复用已有证据，缺少证据时按声明顺序运行判定 |
+
+```lym
+import lym.logic.bool.boolDecidableEq
+
+public fun pick(a: Bool)(b: Bool)(c: Bool, d: Bool): Bool #total
+    #requires static { b == b }
+    #requires (same: a == c)
+    #requires (other: b == d)
+    #ensures { result == c } by proof { @exact(same) }
+= a
+
+fun staged(x: Bool, y: Bool): Bool {
+    val partial = pick(x)
+    val select = partial(y)
+    return select(y, x)
+}
+
+fun proved(x: Bool, y: Bool): Bool #nothrow
+    #requires static (p: x == y)
+= pick(x)(x)(y, y) using (same = p, other = p)
+
+fun pure(x: Bool): Bool #total = pick(x)(x)(x, x)
+```
+
+`staged` 的前两次应用分别保存 `x` 和 `y`。`select(y, x)` 先用自反性解决静态前提，再依次判定 `x == y` 和 `y == x`。第一项判定失败就抛出 `RuntimeException`，不会进入 `pick` 的函数体。再次调用 `select` 时，前两组实参不会重新求值，末组前提按本次实参重新检查。
+
+`proved` 在最后一组用 `using` 提供两条前提的证据。`pure` 中的三条前提都由自反性建立。两处调用均无需运行判定。
+
+直接写 `pick(x)(y)(y, x)`、通过局部 `val` 逐组调用，或从已发布接口导入 `pick` 并改名，都保留相同的分组与检查顺序。带动态前提的分组全函数要求各组使用普通值参数，调用时暂不支持观察入口堆字段。其他限制见[参数分组](05-declarations.md#参数分组)。
+
+### 分组程序函数的契约
+
+`.lym` 中的普通顶层程序函数可在最后一组之后写 `#requires static`、`#requires` 和正常返回的 `#ensures`。前几组只求值并保存已经传入的实参。每次传齐最后一组时，才按全部实参检查前提、执行函数体。正常返回时，调用方可以使用本次的后置条件。
+
+```lym
+fun choose(a: Nat)(b: Nat)(c: Nat, d: Nat): Nat
+    #requires static (same: b == d)
+    #requires (agree: a == c)
+= b
+
+fun saved(x: Nat, y: Nat): Nat {
+    val partial = choose(x)
+    val alias = partial
+    val select = alias(y)
+    return select(y, y)
+}
+
+fun approved(x: Nat, y: Nat): Nat
+    #requires static (p: x == y)
+= choose(x)(y)(y, y) using (agree = p)
+```
+
+`saved` 中，`select(y, y)` 用自反性证明 `b == d`，再判定 `x == y`。判定失败时抛出 `RuntimeException`。改成 `select(y, x)` 会缺少 `b == d` 的静态证据，编译时就会报错。`approved` 在最后一组后用 `using` 传证，无需运行判定。
+
+即使只写正常后置条件，检查的也是末组的函数体。例如 `fun first(a: Nat)(b: Nat): Nat #ensures { result == a } = a` 允许调用者由 `first(7)(2)` 得到结果为 `7` 的保证。把函数体改为 `= b` 就无法证明该保证。函数体可抛出的异常由[末组的异常上界](08-effects-purity-termination.md#83-错误类型与调用)决定。
+
+**当前检查器的限制。**
+
+- 函数名须能唯一解析。各组都使用普通值形参，暂不支持接收者、方法或互递归组。跨库导入和导入改名保留分组及契约。
+- 每组传齐位置实参。只有最后一组可附 `using`，暂不支持 `gives` 和 `#ensures throws`。
+- 用不写类型标注的局部 `val` 保存、复制和重复调用部分应用时，仍按每次的实际参数检查前提。前几组确定的泛型实参和依赖索引也保留下来。
+
+### 部分应用作为程序回调
+
+当带契约的分组程序函数已经接收了前几组实参，可以用程序回调类型标注局部 `val`，也可以把部分应用传给接受回调的函数，或从函数返回。检查器按目标回调类型核验所有后续调用。创建回调时保留已求值的实参，调用时不会重算它们。
+
+```lym
+type Action = fun(Nat): Nat #nothrow
+
+fun same(a: Nat, b: Nat)(later: Nat): Nat #nothrow
+    #requires static (agree: a == b)
+= later
+
+fun make(x: Nat): Action #nothrow = same(x, x)
+
+fun use(f: Action, x: Nat): Nat #nothrow = f(x)
+fun run(x: Nat): Nat #nothrow {
+    val saved = same(x, x)
+    return use(saved, 7)
+}
+```
+
+`same(x, x)` 的前提对任意 `later` 都由自反性成立。`make` 可以返回它，`run` 也可以把 `saved` 传给 `use`。若改为 `#requires static (agree: a == later)`，`Action` 允许传入任意自然数，因而两处都缺少所需证据。此时仍可直接写 `same(x, x)(x)`。
+
+| 检查项 | 转为程序回调的条件 |
+| --- | --- |
+| 参数分组 | 已传入至少一组，剩余各组与目标类型逐组匹配。还剩两组时，应返回接受下一组的回调，不能合并为一次调用。 |
+| 前提 | 若有前提，只接受 `#requires static`，且须根据保留的实参和回调形参证明。普通 `#requires` 仍须在直接调用处处理。 |
+| 参数与结果类型 | 允许实例化普通类型参数。带有 `<n: Nat>` 这类值索引参数的声明暂不支持转换。回调形参和结果的类型不能依赖已捕获的局部值。 |
+| 异常 | 末组的[回调异常上界](08-effects-purity-termination.md#回调签名与异常上界)须覆盖函数声明的异常范围。即便函数体恰好没有抛出异常，也不能据此缩小公开上界。 |
+
+检查器保留同一捕获值的重复引用和直接传入的自然数字面量。例如，前提为 `a == 4` 时，前一组直接传入 `4` 可以保留证明所需的值。创建处的局部分支事实不会自动带入回调。
+
+原函数仍须证明自己的 `#ensures`。转换后，调用方只能依赖回调类型提供的保证。要在末组显式传证或使用原函数的后置条件，可保留未标注类型的局部绑定后直接调用。
+
 ### 传入和取得证据
 
 ```lym
@@ -73,7 +197,7 @@ fun example(flag: Bool): Bool {
 
 实参从左到右各求值一次。静态前提在调用处核验。需要运行的判定在实参求值后按声明顺序执行，后续前提可引用已建立的具名证据。只有全部前提都满足时才进入函数体。
 
-判定失败默认抛出 `RuntimeException`。前提后可写 `else throw payload`，用已绑定的参数构造异常对象。调用者须允许该异常逸出、处理异常或证明失败不可达，即使被调函数声明了 `#nothrow` 或 `#total`。具名函数用作程序回调时保留同一入口检查及其异常上界。
+判定失败默认抛出 `RuntimeException`。前提后可写 `else throw payload`，用已绑定的参数构造异常对象。调用者须允许该异常逸出、处理异常或证明失败不可达，即使被调函数声明了 `#nothrow` 或 `#total`。当前检查器要求直接绑定为[程序回调](08-effects-purity-termination.md#回调签名与异常上界)的具名程序函数没有调用前提。
 
 定制的载荷构造须纯、终止且无异常。声明了 `#reads` 或 `#modifies` 的调用者也可执行这种构造，构造时的可变字段读写限于新分配的对象。在使用准备堆的程序中，显式指定载荷时完整调用的前提失败上界为 `Exception`。普通类构造器在本次调用的堆上分配对象，处理器收到该对象。已有证据或判定成功时，跳过载荷构造。
 
@@ -189,6 +313,10 @@ fun keep(flag: Bool): Bool
 
 `#invariant { counter.count == current }` 可以把实际堆中的字段与局部变量关联。进入循环时须由该次读取或已有事实建立等式。每条 `continue` 或自然回边须在本轮全部写入后重新建立等式。
 
+在 [`sumMapped`](../../tests/fixtures/program-contracts/surface/SumMapped.lym) 中，循环同时维护输入数组的快照、累计值和已处理的项数。匹配到 `Zero` 时，可以把关于剩余项数的不变式用于零值分支。此时证明的 `subtotal.processed == n.toNat` 与 `acc.count == plus(initialCount,subtotal.processed)` 一起推出最终计数。函数返回时还要证明累计结果正确，且未修改的 `acc.spare` 等于入口值。三个条件针对同一次执行的退出状态。
+
+写入 `acc.sum` 和 `acc.count` 后，数组快照依然可用，因为这两个字段属于普通对象，而数组存储属于另一处分配。两个数组参数则可能指向同一数组。若要在写入 `b[i]` 后继续使用 `a` 的旧快照来描述当前内容，必须证明这次写入没有改变所观察的内容。 [快照与别名检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)
+
 同时观察同一对象的多个字段时，更新一个字段要保留其他仍被观察的字段。按语义，即使省略下降量，不变式也约束每个可达的循环头，`break` 后的语句照常检查。[多个字段](../../tests/fixtures/program-contracts/surface/FramedFieldInvariants.lym) · [可持续运行的循环](../../tests/fixtures/program-contracts/surface/UnmeasuredFieldInvariant.lym)
 
 **当前检查器的限制。** 普通程序中的 `while` 若在不变式中观察堆字段，所在函数须承诺终止，循环须声明 `#decreases`。仅涉及局部值的不变式不受这一限制。 [循环检查](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
@@ -234,7 +362,7 @@ fun certified(failure: Failure): Bool #nothrow by proof { @exact(refl) }
 
 ### 异常后置条件
 
-普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。
+单组普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。
 
 异常上界须覆盖所有公开异常。省略 `#throws` 时使用默认的 `RuntimeException`。命题中的 `error` 具有该上界类型。每个异常出口都须证明该命题。`#nothrow` 不能与 `#ensures throws` 并用。当前检查器要求自动建立异常后置条件，不接受条款后的显式 [`by proof`](#102-ensures)。处理器在接收本次调用的异常时可以使用证据，所捕获的仍是原异常对象。
 

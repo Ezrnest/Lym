@@ -9,7 +9,7 @@ import lym.core.Nat.Succ
 
 universe u
 
-public fun <A: Type u> readAt(xs: List<A>, index: Nat): A #total
+public fun readAt<A: Type u>(xs: List<A>, index: Nat): A #total
     #requires (valid: listInBounds(xs, index))
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))
@@ -17,7 +17,7 @@ public fun <A: Type u> readAt(xs: List<A>, index: Nat): A #total
 = listGet(xs, index, valid)
 
 // The Boolean branch supplies an equality; the library proves its logical meaning.
-public fun <A: Type u> readOr(xs: List<A>, index: Nat, fallback: A): A #total
+public fun readOr<A: Type u>(xs: List<A>, index: Nat, fallback: A): A #total
     #ensures { result == Option.getOrElse(List.getOrNone(xs, Size(index)), { _: Unit -> fallback }) } by proof {
         when (listIndexDecision(xs, index)) {
             case Decidable.isTrue(valid) => {

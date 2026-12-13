@@ -17,7 +17,7 @@ import lym.program.places.ObjectValue
 
 universe h
 
-internal ghost fun <S: Type,T: Type h> heapRequest(op: HeapOp<S,T>): Prop #transparent = when (op) {
+internal ghost fun heapRequest<S: Type,T: Type h>(op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.installGroup(group) => False
     case HeapOp.create(Env,A,B,site,env) => False
     case _ => True
@@ -25,7 +25,7 @@ internal ghost fun <S: Type,T: Type h> heapRequest(op: HeapOp<S,T>): Prop #trans
 
 // A client must cover every actual reply and successor heap in sequence.
 // A raised exit observes the heap at the point where it leaves the computation.
-public ghost fun <S: Type,E: Type,A: Type h> finiteHeapCases(p: Computation<S,E,A>,
+public ghost fun finiteHeapCases<S: Type,E: Type,A: Type h>(p: Computation<S,E,A>,
     ok: A -> Heap.{h}<S> -> Prop,bad: E -> Heap.{h}<S> -> Prop,b: Heap.{h}<S>): Prop #transparent =
     Computation.rec.{h,h + 1 + 1}(S,E,{ R: Type h,_: Computation<S,E,R> ->
         (R -> Heap.{h}<S> -> Prop) -> (E -> Heap.{h}<S> -> Prop) -> Heap.{h}<S> -> Prop },

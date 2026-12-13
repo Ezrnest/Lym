@@ -44,7 +44,7 @@ class IndexedReferenceTest {
             public fun readZero(): Bool = sample().getIndexed(Index<2>(0, True.intro))
             public fun readOne(): Bool = sample().getIndexed(Index<2>(1, True.intro))
 
-            private fun <n: Size> upperBound(i: Index<n>): Size #transparent = n
+            private fun upperBound<n: Size>(i: Index<n>): Size #transparent = n
             private fun supplied(n: Size, i: Index<n>): Size #transparent = upperBound(i)
             public fun one(): Size = supplied(1, Index<1>(0, True.intro))
             public fun two(): Size = supplied(2, Index<2>(0, True.intro))

@@ -5,7 +5,7 @@ import lym.program.identity.Fn
 import lym.program.semantics.*
 
 universe h
-private ghost fun <S: Type,T: Type h> notSingleCreation(op: HeapOp<S,T>): Prop #transparent = when (op) {
+private ghost fun notSingleCreation<S: Type,T: Type h>(op: HeapOp<S,T>): Prop #transparent = when (op) {
     case HeapOp.create(Env,A,B,site,env) => False
     case _ => True
 }
@@ -23,7 +23,7 @@ private theorem heapCannotCreate<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S
         case HeapStep.allocate(X,h,origin,v) => @exact(True.intro)
     }
 }
-public ghost fun <S: Type,K: Type,spec: K -> CodeSpec.{h}> denyRegistration(row: ClosureEntry<K,spec>,state: LiveState<S,K,spec>): Prop #transparent = False
+public ghost fun denyRegistration<S: Type,K: Type,spec: K -> CodeSpec.{h}>(row: ClosureEntry<K,spec>,state: LiveState<S,K,spec>): Prop #transparent = False
 private theorem deniedCannotCreate<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,T: Type h,op: HeapOp<S,T>,
     b: LiveState<S,K,spec>,r: T,a: LiveState<S,K,spec>>(step: LiveStep<S,K,spec,sites,denyRegistration<S,K,spec>,T,op,b,r,a>): notSingleCreation<S,T>(op) by proof {
     when (step) {

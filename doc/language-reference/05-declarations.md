@@ -13,23 +13,36 @@
 
 ## 5.1 类型与值
 
+`type` 声明透明的类型或命题别名。可推断的泛型参数用尖括号，显式传入的值参数用圆括号。两者同时出现时，先写泛型参数。
+
 ```lym
-type Predicate(A: Type) = A -> Prop
-val origin: Nat = Nat.Zero
+import lym.core.*
+
+inductive class Tag: Type { case mark: Tag }
+
+type Endo<A> = A -> A
+type IsZero(n: Nat) = n == Nat.Zero
+type At<A>(x: A) = Endo<A>
+type Explicit(x: Tag) = At<Tag>(x)
+type Inferred(x: Tag) = At(x)
 ```
 
-`type` 是透明的类型或命题别名。顶层 `val` 必须有定义体。要让其他文件在证明中展开取值，须声明 [`#transparent`](04-source-files-packages.md#跨文件展开)。顶层和局部 `val` 都可以省略能够推断的类型标注。
+`Endo<Tag>` 展开为 `Tag -> Tag`。`IsZero(n)` 是关于 `n` 的命题。给定 `x: Tag`，`At<Tag>(x)` 显式指定 `A`，`At(x)` 从 `x` 推断出 `A`，两者都展开为 `Tag -> Tag`。
 
-带接收者的顶层 `val` 声明扩展属性。它需要显式结果类型，结果类型和定义体均可引用 `this`。
+顶层 `val` 必须有定义体，例如 `val origin: Nat = Nat.Zero`。普通顶层值不能声明泛型参数。顶层和局部 `val` 都可省略能够推断的类型标注。要让其他文件在证明中展开取值，须声明 [`#transparent`](04-source-files-packages.md#跨文件展开)。
+
+### 扩展属性
+
+带接收者的顶层 `val` 声明只读扩展属性。属性名后可以写泛型参数。圆括号中必须恰有一个接收者 `this: T`。结果类型必须显式写出，结果类型和定义体均可引用 `this`。
 
 ```lym
 universe u
 
 inductive class Box<A: Type u>(value: A): Type u
-val <A: Type u> Box<A>.content: A = this.value
+val content<A: Type u>(this: Box<A>): A = this.value
 ```
 
-用 `box.content` 读取属性。读取先查找字段，再按作用域和接收者类型选择扩展属性，沿用接收者声明的导入与别名规则。每次读取求值接收者一次。扩展属性按 `total` 检查，读取可用在程序、类型、契约和证明中，并按其透明定义归约。
+用 `box.content` 读取属性。读取时只求值一次接收者，先查找字段，再按作用域和接收者类型选择扩展属性。扩展属性按 `#total` 检查，可用在程序、类型、契约和证明中，并按可见的透明定义归约。 [导入扩展](04-source-files-packages.md#导入扩展)
 
 源类型的定义模块可为公开的归纳记录字段或只读扩展属性标注 `@coercion`。该声明将投影随源类型的公开接口发布。 [注解角色与转换规则](16-elaboration.md#1621-隐式参数与受控转换)
 
@@ -41,7 +54,7 @@ fun keep(flag: Bool): Bool
 = flag
 ```
 
-函数签名可包含泛型参数、依赖参数和 `context` 参数。返回类型缺省为 `Unit`。函数体可写为 `= 表达式`、语句块或 `by proof { … }`，都须通过检查。接收者函数以 `this` 为隐含的首个值参数。
+函数签名可包含[泛型参数与接收者](#泛型与接收者)、依赖参数和 `context` 参数。返回类型缺省为 `Unit`。函数体可写为 `= 表达式`、语句块或 `by proof { … }`，都须通过检查。
 
 签名后的 `#requires` 约束本次调用，`#ensures` 约束正常出口。`result` 指实际返回值。上例的函数体直接返回 `flag`，故可用自反性证明返回保证。写法和适用位置见[函数规格](14-ebnf.md#函数与规格)与[契约](10-contracts.md)。
 
@@ -72,20 +85,34 @@ fun scores(): Pair<Nat, Nat> #total {
 
 前组形参在后组的形参类型、结果类型和函数体中可见。各组形参名须互异。声明末尾的结果类型和契约属于最后一次应用，`result` 指该次应用的结果。 [分组调用](07-expressions-statements.md#分组调用) · [函数类型](06-types-and-propositions.md#64-函数类型)
 
-分组全函数可以声明一条正常后置条件。例如，`keep` 的保证对后两项实参的每种取值都成立。证明中可以直接使用这三项实参。
+前提可以引用各组的形参。普通分组全函数可声明多条前提和一条正常后置条件。普通程序函数也可把前提和正常后置条件写在末组之后。
+
+| 声明位置 | 支持的前提 |
+| --- | --- |
+| `.lymx` 中的分组全函数 | [`#requires static`](10-contracts.md#分组全函数的静态前提) |
+| `.lym` 中的分组 `#total` 函数 | 可混用 `#requires static` 和[允许运行判定的 `#requires`](10-contracts.md#分组全函数的运行判定) |
+| `.lym` 中的普通顶层程序函数 | 可混用 `#requires static` 和 `#requires`。支持[连续调用或用局部 `val` 保存前几组](10-contracts.md#分组程序函数的契约) |
+
+下列 `keep` 没有前提，保证对后两项实参的每种取值都成立。证明中可以直接使用这三项实参。
 
 ```lym
 fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
     #ensures { result == a } by proof { @exact(refl) } = a
 ```
 
-**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。程序函数即使省略 `#nothrow`，返回的回调仍须通过无异常检查。对于三组及以上的程序函数，检查器需要沿实际函数体核验每次返回的闭包。仅持有发布接口或调用方还须证明自身 `#nothrow` 时，目前仅支持一层已返回的回调。
+分组程序函数的异常上界也属于最后一次应用。例如 `fun first(x: Nat)(y: Nat): Nat #throws Missing = x` 的 `first(x)` 返回 `fun(Nat): Nat #throws Missing`。调用者在传入 `y` 时才需要处理或声明 `Missing`。各组实参求值产生的异常另计。 [回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)
 
-分组声明目前不接受 `#requires`、下降量、读写范围、非逃逸子句或显式无异常证明。分组程序函数不接受 `#ensures`、`#throws`，也不能单独声明 `#pure` 或 `#terminating`。 [回调限制](08-effects-purity-termination.md#回调签名与异常上界) · [支持范围](capabilities.md#函数状态与契约)
+传齐前几组并保留其余组待用，称为部分应用。带契约的程序函数可以用局部 `val` 保存部分应用，再继续传参。要把它作为回调传递或返回，还须保留剩余分组和异常上界，并保证每次调用都能满足前提。 [部分应用作为程序回调](10-contracts.md#部分应用作为程序回调)
+
+**当前检查器的限制。** 后续组只接受普通形参，不能引入 `ghost` 或 `context` 形参。全函数的后续组须非空。
+
+带普通 `#requires` 的分组全函数要求各组都使用普通值形参，首组也不能有 `ghost` 或 `context` 形参。调用时暂不支持需要观察入口堆字段的前提。
+
+分组 `ghost fun` 不接受前提和后置条件。分组程序函数不能单独声明 `#pure` 或 `#terminating`。所有分组声明均不接受异常后置条件、下降量、读写范围、非逃逸子句或显式无异常证明。 [支持范围](capabilities.md#函数状态与契约)
 
 ### 重载与函数值
 
-同一包内的普通顶层函数可以同名，参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [调用选择](07-expressions-statements.md#76-调用) · [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
+同一包内的普通顶层函数和扩展函数可以同名，计入接收者后的参数签名须各自可区分。直接调用根据实参类型和显式类型参数选出唯一声明，导入或用 `as` 改名时会带入可见的重载。整数字面量有多个可行类型时，可以先将它绑定到带类型的局部 `val`。同名函数作为独立函数值时需改用一个参数类型明确的转发函数。 [调用选择](07-expressions-statements.md#76-调用) · [Kotlin/JVM 重载](../implementation/kotlin-library.md#运行布局与跨库调用)
 
 ### 阶段与异常
 
@@ -95,15 +122,28 @@ fun keep(a: Nat)(b: Nat, c: Nat): Nat #total
 
 ### 泛型与接收者
 
+泛型参数紧跟声明名，位于第一组值参数之前。`<A>` 是 `<A: Type>` 的简写。前面的参数在后续参数的类型中可见。
+
 ```lym
 import lym.core.*
 universe u
 
-fun <A: Type u> chooseLeft(left: A, right: A): A = left
-fun <A: Type> List<A>.keep(): List<A> = this
+fun id<A>(x: A): A = x
+fun chooseLeft<A: Type u>(left: A, right: A): A = left
+fun keep<A>(this: List<A>): List<A> = this
+fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 ```
 
-`chooseLeft` 的类型参数可在不同宇宙层级实例化。`keep` 的接收者类型为 `List<A>`，在作用域中可用 `xs.keep()` 调用。
+调用时可显式写出泛型实参，如 `id<Bool>(true)`，也可由检查器推断，如 `id(true)`。`chooseLeft` 的 `A` 可在不同的[宇宙层级](06-types-and-propositions.md#61-sort)实例化。泛型实参只用于实例化，每组圆括号对应一次[函数应用](#参数分组)。
+
+扩展函数把接收者写成第一组的首个值参数 `this: T`。`this` 不能带 `ghost` 或 `context`。在[类方法](09-state-heap-snapshots.md#对象字段与引用)中，类已提供 `this`，不能再次声明。
+
+| 接收者调用 | 普通调用 | 传给 `this` 的值 |
+| --- | --- | --- |
+| `xs.keep()` | `keep(xs)` | 列表 `xs` |
+| `flag.choose(1, 2)` | `choose(flag, 1, 2)` | 布尔值 `flag` |
+
+两种写法都只求值一次接收者，再按书写顺序求值其余实参。 [导入扩展](04-source-files-packages.md#导入扩展) · [调用与重载](07-expressions-statements.md#76-调用)
 
 ### 运算符声明
 
@@ -113,6 +153,8 @@ fun <A: Type> List<A>.keep(): List<A> = this
 | --- | --- | --- |
 | 内置符号 | 结合方式须与内置定义匹配，不能指定优先级 | `operator("+", infixl)` |
 | 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)` |
+
+声明 `==` 或顺序比较运算符时，还须[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
 
 例如，Prelude 为自然数加法提供了下列定义。表达式的分组由[运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)决定，选用的函数由[参数类型和可见候选](13-formal-declarations.md#139-operator)决定。
 

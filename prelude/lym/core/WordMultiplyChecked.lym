@@ -3,7 +3,7 @@ package lym.core
 import lym.core.Nat.Zero
 import lym.logic.*
 import lym.logic.bool.*
-import lym.math.int.intLess
+import lym.math.int.intEqual
 import lym.math.int.intZero
 import lym.math.nat.compare.natEqual
 
@@ -12,7 +12,7 @@ private fun int64ProductFits(left: Int64, right: Int64, product: Int64): Bool #t
         val nonzero = check { Not<int64ToInt(right) == intZero> } by proof {
             @intro(equal)
             @have(isZero, int64Equal(right, 0) == true) {
-                @exact(congrArg<Int, Bool>({ n: Int -> if (boolNot(intLess(n, intZero))) boolNot(intLess(intZero, n)) else false },
+                @exact(congrArg<Int, Bool>({ n: Int -> intEqual(n, intZero) },
                     int64ToInt(right), intZero, equal))
             }
             @have(isNotZero, int64Equal(right, 0) == false) { @assumption() }

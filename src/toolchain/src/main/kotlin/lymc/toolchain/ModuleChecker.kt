@@ -69,7 +69,8 @@ private val preludeIntrinsics = mapOf<String, Map<LName, IntrinsicOperation>>(
         preludeName("lym.core.float64Infinity") to BuiltinIntrinsic.FLOAT64_INFINITY,
         LName("lym.core.float64Negate") to BuiltinIntrinsic.FLOAT64_NEGATE,
         preludeName("lym.core.float64Compare") to BuiltinIntrinsic.FLOAT64_COMPARE,
-        LName("lym.core.float64NumericEqual") to BuiltinIntrinsic.FLOAT64_EQUAL,
+        LName("lym.core.float64Equal") to BuiltinIntrinsic.FLOAT64_VALUE_EQUAL,
+        preludeName("lym.core.float64NumericEqual") to BuiltinIntrinsic.FLOAT64_EQUAL,
         LName("lym.core.float64Less") to BuiltinIntrinsic.FLOAT64_LESS,
         LName("lym.core.float64LessEqual") to BuiltinIntrinsic.FLOAT64_LE,
     ),
@@ -322,6 +323,21 @@ internal class ModuleChecker(
                 val work = sourceWork[name]
                 ModuleCheckWork(work?.elaborationAttempts ?: 0, work?.generatedContractConditions ?: 0,
                     cachePublications = 0, replayedProofGroups = work?.replayedProofGroups ?: 0)
+            },
+            buildMap {
+                for (module in complete.values) for (pkg in module.packages.values) {
+                    for (exports in pkg.names.values) for (export in exports) {
+                        val binding = export.binding
+                        // Contracted effect workers already take every group in their primary signature.
+                        val shape = binding.sourceShape as? DeclarationShape.Function ?: continue
+                        if (shape.parameterGroups.isNotEmpty() && !binding.effectGroupWorker) {
+                            // Erased proof arrows are still consumed at the final application.
+                            val widths = shape.parameterGroups.toMutableList()
+                            widths[widths.lastIndex] += binding.finalRequirementNames.size
+                            put(binding.name.value, java.util.List.copyOf(widths))
+                        }
+                    }
+                }
             },
             sources.workspacePrelude,
             sourceMatch,

@@ -47,8 +47,8 @@ public fun lookupObjectAncestor(layout: ObjectLayout.{u, v}, depth: Nat): Option
     }
 }
 
-public fun <actual: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>
-    objectPathLens(path: ObjectPath.{u, v}<actual, viewed>):
+public fun objectPathLens<actual: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>(
+    path: ObjectPath.{u, v}<actual, viewed>):
     StoreLens<objectLayoutBody(actual), objectLayoutBody(viewed)> = when (path) {
     case ObjectPath.here(layout) => storeIdentityLens<objectLayoutBody(layout)>()
     case ObjectPath.parent(parent, own, viewed, remainder) =>
@@ -59,6 +59,6 @@ public type ObjectStoreView(scope: Nat, entry: ObjectDescription.{u, v}, viewed:
     StoreView<ObjectDescription.{u, v}, objectBody.{u, v}, scope, entry, objectLayoutBody(viewed)>
 
 // A path changes only the projected body. The reference keeps the original heap descriptor.
-public fun <scope: Nat, entry: ObjectDescription.{u, v}, start: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>
-    projectObjectView(view: ObjectStoreView<scope, entry, start>, path: ObjectPath.{u, v}<start, viewed>):
+public fun projectObjectView<scope: Nat, entry: ObjectDescription.{u, v}, start: ObjectLayout.{u, v}, viewed: ObjectLayout.{u, v}>(
+    view: ObjectStoreView<scope, entry, start>, path: ObjectPath.{u, v}<start, viewed>):
     ObjectStoreView<scope, entry, viewed> #transparent = projectStoreView(view, objectPathLens(path))

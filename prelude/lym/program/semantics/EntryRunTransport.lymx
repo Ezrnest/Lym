@@ -93,7 +93,7 @@ public theorem entryNominalReadState<S: Type,E: Type,T: Type h,table: List<Publi
     })
 }
 
-private ghost fun <S: Type,T: Type h> storedFieldAfter(op: HeapOp<S,T>,after: Heap.{h}<S>): Prop #transparent = when (op) {
+private ghost fun storedFieldAfter<S: Type,T: Type h>(op: HeapOp<S,T>,after: Heap.{h}<S>): Prop #transparent = when (op) {
     case HeapOp.writeField(P,receiver,key,value) => nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,value)
     case _ => True
 }
@@ -118,7 +118,7 @@ public theorem entryAtomicNominalFieldWritten<S: Type,E: Type,T: Type h,table: L
     @exact(actualFieldAfter.{h}<S,E,Unit,table,HeapOp.writeField<S,T>(receiver,key,value),before,reply,after>(step))
 }
 
-private ghost fun <S: Type,T: Type h,P: Type h> sameReceiverFieldFrame(op: HeapOp<S,T>,after: Heap.{h}<S>,
+private ghost fun sameReceiverFieldFrame<S: Type,T: Type h,P: Type h>(op: HeapOp<S,T>,after: Heap.{h}<S>,
     receiver: Nat,key: ObjectFieldKey,saved: P): Prop #transparent = when (op) {
     case HeapOp.writeField(W,written,member,_) => written == receiver -> Not<key == member> ->
         nominalFieldHolds(after,receiver,nominalFieldView<P>(key),key,saved)

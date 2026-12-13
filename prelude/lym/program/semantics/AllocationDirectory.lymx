@@ -26,7 +26,7 @@ public type AllocationOrigins(entries: List<Type h>) =
 public ghost fun emptyAllocationOrigins(): AllocationOrigins(List.nil<Type h>) #transparent =
     Store.empty<Type h,{ T: Type h -> AllocationOrigin<T> }>
 
-private ghost fun <T: Type h> originDescription(o: AllocationOrigin<T>): Option<ObjectDescription.{h,h}> #transparent = when (o) {
+private ghost fun originDescription<T: Type h>(o: AllocationOrigin<T>): Option<ObjectDescription.{h,h}> #transparent = when (o) {
     case AllocationOrigin.plain(_) => Option.none<ObjectDescription.{h,h}>
     case AllocationOrigin.nominal(d) => Option.some<ObjectDescription.{h,h}>(d)
 }
@@ -34,7 +34,7 @@ private ghost fun <T: Type h> originDescription(o: AllocationOrigin<T>): Option<
 private type LocatedCell(world: List<Type h>,number: Nat) =
     Sigma<Type h,{ T: Type h -> Location<Type h,world,number,T> }>
 
-private ghost fun <world: List<Type h>,number: Nat> selectedDescription(
+private ghost fun selectedDescription<world: List<Type h>,number: Nat>(
     origins: AllocationOrigins(world),selected: Option<LocatedCell(world,number)>):
     Option<ObjectDescription.{h,h}> #transparent = when (selected) {
     case Option.none => Option.none<ObjectDescription.{h,h}>
@@ -43,7 +43,7 @@ private ghost fun <world: List<Type h>,number: Nat> selectedDescription(
     }
 }
 
-public ghost fun <world: List<Type h>> allocationDescription(origins: AllocationOrigins(world),number: Nat):
+public ghost fun allocationDescription<world: List<Type h>>(origins: AllocationOrigins(world),number: Nat):
     Option<ObjectDescription.{h,h}> #transparent =
     selectedDescription<world,number>(origins,lookupLocation(world,number))
 
@@ -170,7 +170,7 @@ public ghost fun viewForDescription(description: Option<ObjectDescription.{h,h}>
     case Option.some(actual) => registeredClassView(actual,name)
 }
 
-public ghost fun <world: List<Type h>> allocatedClassView(origins: AllocationOrigins(world),number: Nat,name: String):
+public ghost fun allocatedClassView<world: List<Type h>>(origins: AllocationOrigins(world),number: Nat,name: String):
     Option<ObjectClassView.{h}> #transparent = viewForDescription(allocationDescription(origins,number),name)
 
 public ghost fun slotForDescription(description: Option<ObjectDescription.{h,h}>,key: String): Option<ObjectClassView.{h}> #transparent =
@@ -179,7 +179,7 @@ public ghost fun slotForDescription(description: Option<ObjectDescription.{h,h}>
         case Option.some(actual) => registeredVirtualSlot(actual,key)
     }
 
-public ghost fun <world: List<Type h>> allocatedVirtualSlot(origins: AllocationOrigins(world),number: Nat,key: String):
+public ghost fun allocatedVirtualSlot<world: List<Type h>>(origins: AllocationOrigins(world),number: Nat,key: String):
     Option<ObjectClassView.{h}> #transparent = slotForDescription(allocationDescription(origins,number),key)
 
 public theorem allocationKeepsEarlierDescription<entries: List<Type h>,number: Nat,T: Type h>(

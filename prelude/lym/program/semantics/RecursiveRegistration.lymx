@@ -10,11 +10,11 @@ universe h
 
 // Reserve the next row in the actual table. This handle becomes callable only
 // after the row with the resolved code and its self environment is installed.
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>
-    reservedSelf(reg: Registry<S,K,spec>): Fn<S,A,B> #transparent = Fn<S,A,B>(listSize(reg.entries))
+public fun reservedSelf<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>(
+    reg: Registry<S,K,spec>): Fn<S,A,B> #transparent = Fn<S,A,B>(listSize(reg.entries))
 
 // The equality relates whole descriptors. Only the original capture has a native value.
-private fun <original: CodeSpec.{h},actual: CodeSpec.{h}> captureAt(shape: original == actual,self: original.Env): actual.Env #transparent =
+private fun captureAt<original: CodeSpec.{h},actual: CodeSpec.{h}>(shape: original == actual,self: original.Env): actual.Env #transparent =
     cast<original.Env,actual.Env>(congrArg({ s: CodeSpec.{h} -> s.Env },original,actual,shape),self)
 
 private theorem signatureAtCapture(original: CodeSpec.{h},actual: CodeSpec.{h},match: original == actual,
@@ -24,12 +24,12 @@ private theorem signatureAtCapture(original: CodeSpec.{h},actual: CodeSpec.{h},m
     when (match) { case Eq.refl(at) => { @intro(capture) @exact(refl) } }
 }
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>
-    recursiveEntry(reg: Registry<S,K,spec>,key: K,shape: recursiveSignature<S,A,B>() == spec(key)):
+public fun recursiveEntry<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>(
+    reg: Registry<S,K,spec>,key: K,shape: recursiveSignature<S,A,B>() == spec(key)):
     ClosureEntry<K,spec> #transparent =
     ClosureEntry<K,spec>(key,captureAt<recursiveSignature<S,A,B>(),spec(key)>(shape,reservedSelf<S,K,spec,A,B>(reg)))
 
-public fun <S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h> linkedSelf(
+public fun linkedSelf<S: Type,K: Type,spec: K -> CodeSpec.{h},A: Type h,B: A -> Type h>(
     reg: Registry<S,K,spec>,key: K,shape: recursiveSignature<S,A,B>() == spec(key)):
     ValidFn<S,K,spec,extendRegistry(reg,recursiveEntry<S,K,spec,A,B>(reg,key,shape)),A,B,
         reservedSelf<S,K,spec,A,B>(reg)> #transparent {

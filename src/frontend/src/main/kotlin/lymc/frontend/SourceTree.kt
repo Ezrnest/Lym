@@ -24,7 +24,8 @@ private fun Decl.freeze(): Decl = when (this) {
         proposition = proposition.freeze(), proof = proof.freeze())
     is AxiomDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, params = params.frozen { it.freeze() },
         proposition = proposition.freeze())
-    is TypeAliasDecl -> copy(params = params.frozen { it.freeze() }, body = body.freeze())
+    is TypeAliasDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, params = params.frozen { it.freeze() },
+        body = body.freeze())
     is QuotientDecl -> copy(params = params.frozen { it.freeze() }, sort = sort.freeze())
     is FormalInterfaceDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, parents = parents.frozen { it.freeze() },
         members = members.frozen { it.freeze() })

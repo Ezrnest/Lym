@@ -6,7 +6,7 @@ import lym.core.Nat.Succ
 
 universe u, v
 
-public fun <A: Type u, B: Type v> List<A>.map(transform: A -> B): List<B> #transparent = when (this) {
+public fun map<A: Type u, B: Type v>(this: List<A>, transform: A -> B): List<B> #transparent = when (this) {
     case List.nil => List.nil<B>
     case List.cons(head, tail) => List.cons<B>(transform(head), List.map(tail, transform))
 }

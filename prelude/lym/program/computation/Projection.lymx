@@ -21,7 +21,7 @@ public inductive class PlaceAddress<S: Type>: Type {
     case slot(parent: PlaceAddress<S>,index: Nat): PlaceAddress<S>
 }
 
-public fun <S: Type> resolvePlace(id: Nat,p: ProjectionPath): PlaceAddress<S> #transparent = when (p) {
+public fun resolvePlace<S: Type>(id: Nat,p: ProjectionPath): PlaceAddress<S> #transparent = when (p) {
     case ProjectionPath.whole => PlaceAddress.whole<S>(id)
     case ProjectionPath.field(owner,name) => PlaceAddress.field<S>(id,owner,name)
     case ProjectionPath.slot(parent,i) => PlaceAddress.slot<S>(resolvePlace<S>(id,parent),i)

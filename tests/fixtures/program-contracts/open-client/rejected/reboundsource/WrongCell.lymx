@@ -13,7 +13,7 @@ private fun finish(value: Sample<Nat,zero(),one()>): Nat #transparent = 5
 
 // The captures have identical public types, saved lengths and code. A theorem about a
 // read of one address cannot justify substituting the other address into the same worker.
-private theorem wrongCell(first: Nat, other: Nat, read: Nat -> (Nat -> Nat) -> Nat, Good: Nat -> Prop,
+private theorem wrongCell(first: Nat, other: Nat, read: (Nat, Nat -> Nat) -> Nat, Good: Nat -> Prop,
     proof: Good(sample<Named,Nat,Nat>(captured(first),one(),finish,read))):
     Good(sample<Named,Nat,Nat>(captured(other),one(),finish,read)) by proof {
     @exact(proof)

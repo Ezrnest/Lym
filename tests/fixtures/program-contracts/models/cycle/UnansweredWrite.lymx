@@ -24,7 +24,7 @@ public theorem unansweredWriteDenied(): Not<RequestSafe<Unit,Bool,definition,Nat
             eqRefl(generator().spare.id)))
 }
 
-private fun <T: Type> writeHasLocation(hp: Heap.{0}<Unit>,op: HeapOp<Unit,T>): Prop #transparent = when (op) {
+private fun writeHasLocation<T: Type>(hp: Heap.{0}<Unit>,op: HeapOp<Unit,T>): Prop #transparent = when (op) {
     case HeapOp.write(X,r,v) => validRef(hp.world,r)
     case _ => True
 }
@@ -44,7 +44,7 @@ private theorem stepLocatesWrite<T: Type,op: HeapOp<Unit,T>,before: Heap.{0}<Uni
     }
 }
 
-private ghost fun <A: Type u> noResult(found: Option<A>): Prop #transparent = when (found) {
+private ghost fun noResult<A: Type u>(found: Option<A>): Prop #transparent = when (found) {
     case Option.none => True
     case Option.some(_) => False
 }
@@ -70,7 +70,7 @@ public theorem everyReplyIsPermitted(reply: Unit,after: Heap.{0}<Unit>,
     @intro(same) @exact(unansweredWriteHasNoReply(reply,after,step))
 }
 
-public theorem forbiddenWriteHasNoStructuralCertificate(post: Exit<Nat,Unit> -> Heap.{0}<Unit> -> Prop):
+public theorem forbiddenWriteHasNoStructuralCertificate(post: (Exit<Nat,Unit>, Heap.{0}<Unit>) -> Prop):
     Not<structuralCondition<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Unit>(protectsSpare(),writeSpare(),post,emptyHeap())> by proof {
     @intro(condition) @destruct(condition,And(permission,responds))
     @exact(permission(eqRefl(generator().spare.id)))

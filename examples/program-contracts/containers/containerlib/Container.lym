@@ -5,15 +5,15 @@ import lym.collections.array.*
 
 public class Box<A: Type>(var value: A)
 
-public fun <A: Type> put(box: Box<A>, next: A): Unit #nothrow #terminating
+public fun put<A: Type>(box: Box<A>, next: A): Unit #nothrow #terminating
     #reads {} #modifies { box.value }
     #ensures { box.value == next } { box.value = next }
 
-public fun <A: Type> get(box: Box<A>): A #nothrow #terminating
+public fun get<A: Type>(box: Box<A>): A #nothrow #terminating
     #reads { box.value } #modifies {}
     #ensures { box.value == result } { return box.value }
 
-public fun <n: Size> select(keys: Box<Index<n>>, i: Index<n>): Index<n> #nothrow #terminating
+public fun select<n: Size>(keys: Box<Index<n>>, i: Index<n>): Index<n> #nothrow #terminating
     #reads {} #modifies { keys.value }
     #ensures { keys.value == i }
     #ensures { result == i } { keys.value = i; return i }

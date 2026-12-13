@@ -1,7 +1,6 @@
 package lym.core
 
 import lym.logic.*
-import lym.logic.bool.boolNot
 import lym.math.int.*
 
 public inductive class Int32: Type {
@@ -87,9 +86,51 @@ public theorem int32NegateExact(value: Int32, fits: wordSignedFits(intNeg(int32T
     @exact(int32PreservesValue(intNeg(int32ToInt(value)), fits))
 }
 
-public operator("<", infix) fun int32Less(left: Int32, right: Int32): Bool #transparent = intLess(int32ToInt(left), int32ToInt(right))
-public operator("<=", infix) fun int32LessEqual(left: Int32, right: Int32): Bool = intLessEqual(int32ToInt(left), int32ToInt(right))
-public operator(">", infix) fun int32Greater(left: Int32, right: Int32): Bool = int32Less(right, left)
-public operator(">=", infix) fun int32GreaterEqual(left: Int32, right: Int32): Bool = int32LessEqual(right, left)
-public operator("==", infix) fun int32Equal(left: Int32, right: Int32): Bool =
-    if (boolNot(intLess(int32ToInt(left), int32ToInt(right)))) boolNot(intLess(int32ToInt(right), int32ToInt(left))) else false
+public operator("<", infix) fun int32Less(left: Int32, right: Int32): Bool #transparent
+    #ensures { Iff<result == true, intLt(int32ToInt(left), int32ToInt(right))> } by proof {
+        @exact(iffRefl(intLt(int32ToInt(left), int32ToInt(right))))
+    }
+= intLess(int32ToInt(left), int32ToInt(right))
+
+public operator("<=", infix) fun int32LessEqual(left: Int32, right: Int32): Bool
+    #ensures { Iff<result == true, intLe(int32ToInt(left), int32ToInt(right))> } by proof {
+        @exact(iffRefl(intLe(int32ToInt(left), int32ToInt(right))))
+    }
+= intLessEqual(int32ToInt(left), int32ToInt(right))
+
+public operator(">", infix) fun int32Greater(left: Int32, right: Int32): Bool
+    #ensures { Iff<result == true, intLt(int32ToInt(right), int32ToInt(left))> } by proof {
+        @exact(iffRefl(intLt(int32ToInt(right), int32ToInt(left))))
+    }
+= int32Less(right, left)
+
+public operator(">=", infix) fun int32GreaterEqual(left: Int32, right: Int32): Bool
+    #ensures { Iff<result == true, intLe(int32ToInt(right), int32ToInt(left))> } by proof {
+        @exact(iffRefl(intLe(int32ToInt(right), int32ToInt(left))))
+    }
+= int32LessEqual(right, left)
+
+private theorem int32PackedEqual(a: Int, b: Int, same: a == b):
+    (aFits: wordSignedFits(a, 2147483647) == true) -> (bFits: wordSignedFits(b, 2147483647) == true) ->
+        Int32.packed(a, aFits) == Int32.packed(b, bFits) by proof {
+    when (same) {
+        case Eq.refl(_) => { @intro(aFits) @intro(bFits) @exact(refl) }
+    }
+}
+
+public operator("==", infix) fun int32Equal(left: Int32, right: Int32): Bool
+    #ensures { Iff<result == true, left == right> } by proof {
+        @have(injective, int32ToInt(left) == int32ToInt(right) -> left == right) {
+            when (left) {
+                case Int32.packed(a, aFits) => when (right) {
+                    case Int32.packed(b, bFits) => {
+                        @intro(same)
+                        @exact(int32PackedEqual(a, b, same)(aFits)(bFits))
+                    }
+                }
+            }
+        }
+        @exact(wordEqualityIff(int32ToInt, left, right, result,
+            intEqual.ensures(int32ToInt(left), int32ToInt(right)), injective))
+    }
+= intEqual(int32ToInt(left), int32ToInt(right))

@@ -10,7 +10,7 @@ public inductive class ExceptionCallbackResult<A: Type u, E: Type v, alternative
     case pack(outcome: Result<A, E>): ExceptionCallbackResult<A, E, alternatives>
 }
 
-public fun <A: Type u, E: Type v, alternatives: Nat> exceptionCallbackOutcome(
+public fun exceptionCallbackOutcome<A: Type u, E: Type v, alternatives: Nat>(
     value: ExceptionCallbackResult<A, E, alternatives>
 ): Result<A, E> #transparent = when (value) {
     case ExceptionCallbackResult.pack(outcome) => outcome

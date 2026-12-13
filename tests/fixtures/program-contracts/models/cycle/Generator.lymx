@@ -104,7 +104,7 @@ public type InTable(reg: Table, A: Type, p: Action<A>, before: Heap.{0}<Unit>, v
 public theorem counted(reg: Table, g: Generator, n: Nat, before: Heap.{0}<Unit>,
     at: RefAt<Unit,Nat,before.world,g.count>, value: Word<n>, after: Heap.{0}<Unit>,
     rest: InTable<reg,Word<n>,produce(g,n),putCell<Unit,Nat,before,g.count>(at,Succ(readRef(at,before.cells))),value,after>):
-    InTable<reg,Word<n>,worker(true,g,n),before,value,after> by proof {
+    InTable<reg,Word<n>,worker(true)(g)(n),before,value,after> by proof {
     @exact(Runs.perform<Unit,Bool,definition,Nat,Heap.{0}<Unit>,active(reg),Nat,Word<n>>(
         HeapOp.read<Unit,Nat>(g.count),{ c -> increment(g,n,c) },before,
         readRef(at,before.cells),before,Exit.ok<Nat,Word<n>>(value),after,HeapStep.read<Unit,Nat>(before,g.count,at),
@@ -171,7 +171,7 @@ private theorem reachesTail(k: Nat,count: Nat,spare: Nat): Reaches<Unit,Bool,def
         val bindTail = Step.bind<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Word<n>,Word<k>,Word<n>>(
             generate(k),{ xs -> prepend(k,xs) },stack,changed)
         val atCall = start(invoke(callback(1),n),state)
-        val atRead = start(worker(true,generator(),n),state)
+        val atRead = start(worker(true)(generator())(n),state)
         val atWrite = start(increment(generator(),n,count),state)
         val atChoice = start(produce(generator(),n),changed)
         val atTail = Cursor.active<Unit,Nat,Heap.{0}<Unit>,Word<n>,Word<k>>(generate(k),

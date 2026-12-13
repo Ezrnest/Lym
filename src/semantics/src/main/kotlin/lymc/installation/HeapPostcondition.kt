@@ -31,6 +31,9 @@ private val advanceProjection = LName("lym.program.semantics.advanceComposedProj
 private val readUpdatedPart = LName("lym.program.semantics.readUpdatedPart")
 private val partHoldsAt = LName("lym.program.semantics.partHoldsAt")
 private val partHoldsRead = LName("lym.program.semantics.partHoldsRead")
+private val keepReadAcrossUpdate = LName("lym.program.semantics.keepReadAcrossUpdate")
+private val differentAllocationNumbers = LName("lym.program.semantics.differentAllocationNumbers")
+private val differentAllocationKinds = LName("lym.program.semantics.differentAllocationKinds")
 private val readPartAfterAllocation = LName("lym.program.semantics.readPartAfterAllocation")
 private val readDistinctFieldAfterWrite = LName("lym.program.semantics.readDistinctFieldAfterWrite")
 private val readNominalFieldAcrossAllocations = LName("lym.program.semantics.readNominalFieldAcrossAllocations")
@@ -44,6 +47,7 @@ private val transport = preludeName("lym.core.transport")
 internal val readNominalFieldInEqualHeap = LName("lym.program.semantics.readNominalFieldInEqualHeap")
 
 internal val heapPostconditionReferences = setOf(heap, readPart, exists, exists.child("intro"), observedAtNominalPosition, advanceProjection,
+    keepReadAcrossUpdate, differentAllocationNumbers, differentAllocationKinds,
     readPartAfterAllocation, readDistinctFieldAfterWrite, nominalFieldKeysApart, readUpdatedPart, partHoldsAt, partHoldsRead,
     slotLens, lensWrite, lensReadWritten, eqSym, eqTrans, transport) +
     exitObservationReferences + indexedObjectReferences + readNominalFieldAcrossAllocations + addressSeparationReferences
@@ -194,8 +198,25 @@ internal data class HeapReadProjection(
                 kernel.isTypeDefEq(scope, type, backing?.type ?: target.partType) &&
                 kernel.isDefEq(scope, pathType, path, backing?.path ?: target.path)
             if (!sameProjection) {
-                val reader = nominal ?: return null
-                val writer = write.nominal ?: return null
+                // Indexed storage and ordinary fields can coexist in the same heap. Use
+                // the allocation directory at the write, never a comparison of source types.
+                if (nominal == null || write.nominal == null) {
+                    val other = write.receiver
+                    val descriptors = listOf(known.descriptor, other.descriptor)
+                    val kinds = applyConstant(differentAllocationKinds, levels, descriptors)
+                    val apart = if (kernel.whnf(scope, kinds) == LymTerm.Const(LName("lym.core.True"))) {
+                        applyConstant(differentAllocationNumbers, levels, listOf(world, write.before, known.address,
+                            other.address) + descriptors + listOf(known.declaration, other.declaration,
+                            LymTerm.Const(LName("lym.core.True.intro"))))
+                    } else facts().distinctAddresses(known.address, other.address) ?: return null
+                    val prior = read(rank, write.before, position)
+                    val frame = applyConstant(keepReadAcrossUpdate, levels, listOf(world, whole, type, target.cellType,
+                        target.partType, write.before, reference, target.reference, path, position, target.path, write.at,
+                        value, prior, CorePrelude.eqRefl(type, prior, rank.succ()), apart))
+                    return preserve(read(rank, at, position), prior, frame, follow(write.before, known, slot))
+                }
+                val reader = nominal
+                val writer = write.nominal
                 val field = writer.field
                 val keys = if (reader.key == field.key) null else distinctNominalFieldKeys(kernel, scope, reader.key, field.key)
                 val frame = if (keys != null) {

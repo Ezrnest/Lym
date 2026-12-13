@@ -54,9 +54,9 @@
 import lym.core.*
 import lym.collections.array.Index
 
-fun <n: Size> indexValue(i: Index<n>): Size = i.value
+fun indexValue<n: Size>(i: Index<n>): Size = i.value
 fun upperBound(n: Size, i: Index<n>): Size = n
-ghost fun <n: Size> upperBoundSpec(i: Index<n>): Size = n
+ghost fun upperBoundSpec<n: Size>(i: Index<n>): Size = n
 ```
 
 具体调用如果已知实参类型为 `Index<Size(Succ(Zero))>`，所需上界就是常量 `1`。如果实参类型为 `Index<Size(Succ(k))>` 且运行时只有 `k`，调用者须显式计算上界，例如 `upperBound(Size(Succ(k)), i)`。已经取得上界时，可直接复用该值。独立运行的通用函数须保证所有合法输入都有相应数据来源。例如，实际下标 `Size(Zero)` 同时适用于上界 `1` 和 `2`，因此仅接收 `Index<n>` 的通用函数需要额外的数据才能返回 `n`。

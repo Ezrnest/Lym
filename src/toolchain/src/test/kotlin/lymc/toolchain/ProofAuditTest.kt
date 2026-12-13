@@ -143,7 +143,7 @@ class ProofAuditTest {
             import lym.core.*
             import lym.logic.*
             import laws.*
-            public theorem useBoth(P: Prop, f: Or<P, Not(P)> -> Or<P, Not(P)> -> True): True by proof {
+            public theorem useBoth(P: Prop, f: (Or<P, Not(P)>, Or<P, Not(P)>) -> True): True by proof {
                 @exact(f(check { Or<P, Not(P)> } by proof { @exact(first(P)) }, second(P)))
             }
             public theorem usesSignature(x: Nat): hidden(x) == hidden(x) by proof { @exact(refl) }

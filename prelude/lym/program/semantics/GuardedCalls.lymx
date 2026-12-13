@@ -13,7 +13,7 @@ universe h,w
 // A finite derivation may stop at an independently checked tail, take an
 // actual step, or use a group member at the body selected by an actual call.
 public inductive class GuardedBody<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,member: Cursor<S,E,St,A> -> Cursor<S,E,St,A> -> Prop,
+    m: Machine<S,K,spec,E,St>,A: Type h,member: (Cursor<S,E,St,A>, Cursor<S,E,St,A>) -> Prop,
     permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>>: Prop {
     case checked(at: Cursor<S,E,St,A>,tail: CursorWlp<S,K,spec,E,St,m,A,permit,post,at>):
         GuardedBody<S,K,spec,E,St,m,A,member,permit,post,at>
@@ -51,10 +51,10 @@ public theorem guardedProgress<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,S
 }
 
 public theorem guardedPreservation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,member: Cursor<S,E,St,A> -> Cursor<S,E,St,A> -> Prop,
+    m: Machine<S,K,spec,E,St>,A: Type h,member: (Cursor<S,E,St,A>, Cursor<S,E,St,A>) -> Prop,
     permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>>(
     unique: atomicUnique(m),
-    bodies: (site: Cursor<S,E,St,A>) -> (at: Cursor<S,E,St,A>) -> member(site,at) -> GuardedBody<S,K,spec,E,St,m,A,member,permit,post,at>,
+    bodies: (site: Cursor<S,E,St,A>, at: Cursor<S,E,St,A>, member(site,at)) -> GuardedBody<S,K,spec,E,St,m,A,member,permit,post,at>,
     body: GuardedBody<S,K,spec,E,St,m,A,member,permit,post,c>):
     (after: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,c,after> ->
     GuardedBody<S,K,spec,E,St,m,A,member,permit,post,after> by proof {
@@ -83,7 +83,7 @@ public theorem guardedPreservation<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Ty
 // Induction on an arbitrary real Prefix consumes one step before reopening a
 // member. There is no global Wlp assumption, termination claim, or user fuel.
 public theorem guardedGroupCursor<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,member: Cursor<S,E,St,A> -> Cursor<S,E,St,A> -> Prop,
+    m: Machine<S,K,spec,E,St>,A: Type h,member: (Cursor<S,E,St,A>, Cursor<S,E,St,A>) -> Prop,
     permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,c: Cursor<S,E,St,A>>(
     unique: atomicUnique(m),
     bodies: (site: Cursor<S,E,St,A>) -> (at: Cursor<S,E,St,A>) -> member(site,at) -> GuardedBody<S,K,spec,E,St,m,A,member,permit,post,at>,
@@ -96,7 +96,7 @@ public theorem guardedGroupCursor<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Typ
 }
 
 public theorem guardedGroupWlp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
-    m: Machine<S,K,spec,E,St>,A: Type h,member: Cursor<S,E,St,A> -> Cursor<S,E,St,A> -> Prop,
+    m: Machine<S,K,spec,E,St>,A: Type h,member: (Cursor<S,E,St,A>, Cursor<S,E,St,A>) -> Prop,
     permit: Cursor<S,E,St,A> -> Prop,post: Exit<E,A> -> St -> Prop,p: Computation<S,E,A>,s: St>(
     unique: atomicUnique(m),
     bodies: (site: Cursor<S,E,St,A>) -> (at: Cursor<S,E,St,A>) -> member(site,at) -> GuardedBody<S,K,spec,E,St,m,A,member,permit,post,at>,

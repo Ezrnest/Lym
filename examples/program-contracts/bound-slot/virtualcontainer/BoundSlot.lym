@@ -20,7 +20,7 @@ public class Marked(initial: Nat, var uses: Nat): Slot<Nat>(initial) {
         return Stored<Nat,next>(next,eqRefl(next))
     }
 }
-public fun <A: Type u,x: A> readBack(stored: Stored<A,x>): A #total
+public fun readBack<A: Type u,x: A>(stored: Stored<A,x>): A #total
     #ensures { result == x } {
     check { stored.value == x } by proof { @exact(stored.same) }
     return stored.value
