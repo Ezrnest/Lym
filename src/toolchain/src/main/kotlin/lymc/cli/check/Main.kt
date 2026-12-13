@@ -142,7 +142,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
         if (exportProof) {
             val destination = output ?: run { err.println(usage); return 2 }
             if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
-            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits, verifyPrelude = true).use { session ->
+            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
                 session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
             }
             out.println("exported proof ${receipt.target}")

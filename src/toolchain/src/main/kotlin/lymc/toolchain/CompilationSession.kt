@@ -208,7 +208,7 @@ class CompilationSession internal constructor(
     private val modules: List<SourceModule> = emptyList(),
     private val standardLibrary: InstalledStandardLibrary? = null,
     private val timings: CompilationTimings? = null,
-    // A null selection disables the distribution artifact, including for explicit cold checks.
+    // The default for module checks. Explicit cold checks disable the distribution artifact.
     private val bundledPrelude: PreludeOrigin? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val sharedSourcePrelude: AtomicReference<CheckedModuleSnapshot>? = null,
@@ -584,6 +584,8 @@ class CompilationSession internal constructor(
                     }
                 }
                 val bootstrapOrigin = when {
+                    // A workspace goal observes only the selected source, even with local caching disabled.
+                    observations?.workspaceGoalOnly == true -> PreludeOrigin.PUBLICATION
                     bundledPrelude == null || observations != null -> null
                     prelude || privateArchive -> PreludeOrigin.SOURCE
                     else -> bundledPrelude
