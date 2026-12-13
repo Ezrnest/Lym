@@ -1279,7 +1279,7 @@ internal class LogicTerms(
         val (spelling, name) = directCallee(entry.value, scope) ?: invalid()
         val declaration = kernel.environment.lookup(name) ?: throw LogicPendingDeclaration(name, entry.span)
         val signature = checkedCallable(name) ?: invalid()
-        if (declaration.kind !in listOf(LDeclarationKind.CHECKED_DEFINITION, LDeclarationKind.IMPORTED_DEFINITION) ||
+        if (!declaration.kind.definition ||
             signature.phase == CallPhase.EFFECTFUL || signature.explicitParameterCount - signature.genericParameterCount != 1 ||
             signature.contextParameters.isNotEmpty() || signature.ghostParameters.isNotEmpty()) invalid()
         onLookup(spelling, entry.span, listOf(name))
@@ -3557,7 +3557,7 @@ internal class LogicTerms(
         val family = head(result)?.let { kernel.environment.lookupInductive(it.name) }
             ?.takeIf { data -> data.constructors.any { it.name == target } }
         val signature = callable.takeIf { family == null }
-        val theorem = declaration.kind == LDeclarationKind.CHECKED_THEOREM || declaration.kind == LDeclarationKind.IMPORTED_THEOREM
+        val theorem = declaration.kind.theorem
         val logicalCall = theorem || signature?.phase == CallPhase.LOGIC_ONLY
         if (labels.isNotEmpty() && !logicalCall && signature?.phase != CallPhase.PROGRAM) {
             throw LogicDiagnostic(span, "named arguments require a checked function call")

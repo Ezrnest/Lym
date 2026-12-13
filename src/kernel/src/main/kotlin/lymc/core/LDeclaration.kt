@@ -14,7 +14,8 @@ enum class LDeclarationKind {
     IMPORTED_THEOREM;
 
     internal val fromInterface get() = this == IMPORTED_DEFINITION || this == IMPORTED_THEOREM
-    internal val theorem get() = this == CHECKED_THEOREM || this == IMPORTED_THEOREM
+    val definition get() = this == CHECKED_DEFINITION || this == IMPORTED_DEFINITION
+    val theorem get() = this == CHECKED_THEOREM || this == IMPORTED_THEOREM
     internal val recordsDependencies get() = theorem || this == IMPORTED_DEFINITION
 }
 

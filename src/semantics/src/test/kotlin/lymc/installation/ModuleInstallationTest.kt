@@ -380,6 +380,35 @@ class ModuleInstallationTest {
         assertEquals(setOf(alias, tentative, result), checked.exports)
     }
 
+    @Test fun onlyPublishedPreludeTheoremsCanEnterWithoutLocalEvidence() {
+        val store = ModuleInstallation()
+        val name = LName("base.identity")
+        val proposition = LymTerm.Pi(prop(), LymTerm.Pi(bound(0), bound(1)))
+        val signature = UncheckedDeclaration(name, proposition)
+        assertFailsWith<CoreKernelException> {
+            store.installBundledPrelude("<prelude>") { theorem(signature) }
+        }
+        assertFailsWith<CoreKernelException> {
+            store.installBundledPrelude("<prelude>", PreludeOrigin.PUBLICATION) {
+                theorem(signature.copy(type = type(0)))
+            }
+        }
+        assertNull(store.lookup("<prelude>"))
+        val published = store.installBundledPrelude("<prelude>", PreludeOrigin.PUBLICATION) {
+            sourceFile(emptySet()).declaration { theorem(signature) }
+        }
+        assertEquals(proposition, published.typeOf(name))
+        assertNull(published.localDeclarationEvidence(name))
+        val claim = LName("customer.claim")
+        val customer = store.install("customer", listOf(published)) {
+            theorem(UncheckedDeclaration(claim, proposition, LymTerm.Const(name)))
+        }
+        val replay = customer.replayDependencies(claim)
+        assertEquals(setOf(name), replay.opaqueTheorems)
+        assertEquals(setOf(claim), replay.certificates.keys)
+        assertEquals(emptySet(), replay.axioms)
+    }
+
     @Test fun proofCandidatesMustRespectEachFilesSelectedDeclarations() {
         val store = ModuleInstallation()
         val identity = LymTerm.Pi(prop(), LymTerm.Pi(bound(0), bound(1)))

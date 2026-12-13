@@ -849,7 +849,7 @@ class CheckedModule private constructor(
             checked.environment.lookup(target)?.kind != LDeclarationKind.IMPORTED_THEOREM) {
             throw CoreKernelException("expected a published theorem '$target' in '$name'")
         }
-        val verified = check(name, imports, emptySet(), {}, interfaceImports, bundledPrelude = false) {
+        val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
             installTheoremEvidence(checked, target, evidence)
         }
         return verified.checked.environment.evidenceReport(target, verified.certificates.keys)
@@ -906,7 +906,7 @@ class CheckedModule private constructor(
             explicitAxioms: Set<LName>,
             checkpoint: () -> Unit,
             visibleImports: Set<LName>?,
-            bundledPrelude: Boolean,
+            prelude: PreludeOrigin?,
             build: InstallationTransaction.() -> Unit,
         ): CheckedModule {
             val kernel = LymKernel.create()
@@ -976,7 +976,7 @@ class CheckedModule private constructor(
                 explicitAxioms, checkpoint, importedPrograms = importedPrograms, importedAccessors = importedAccessors,
                 importedLogicalSignatures = importedLogicalSignatures, importedGhosts = importedGhosts, importedClasses = importedClasses,
                 importedEffects = importedEffects, importedDecisions = importedDecisions, importedPureCalls = importedPureCalls,
-                bundledPrelude = bundledPrelude, importedTacticImplementations = importedTacticImplementations)
+                prelude = prelude, importedTacticImplementations = importedTacticImplementations)
             try {
                 tx.build()
                 val publication = tx.seal()
@@ -1004,6 +1004,9 @@ class CheckedModule private constructor(
     }
 }
 
+/** Only a publication shipped by the selected toolchain can supply opaque bootstrap theorems. */
+enum class PreludeOrigin { SOURCE, PUBLICATION }
+
 /** Successful snapshots remain usable after a later check replaces the current module. */
 class ModuleInstallation {
     private val modules = mutableMapOf<String, CheckedModule>()
@@ -1025,16 +1028,16 @@ class ModuleInstallation {
         explicitAxioms: Set<LName> = emptySet(),
         checkpoint: () -> Unit = {},
         build: InstallationTransaction.() -> Unit,
-    ): CheckedModule = install(name, imports, explicitAxioms, checkpoint, visibleImports = null, bundledPrelude = false, build = build)
+    ): CheckedModule = install(name, imports, explicitAxioms, checkpoint, visibleImports = null, prelude = null, build = build)
 
-    /** Entry for the toolchain's checked Prelude source manifest and its local replay. */
     fun installBundledPrelude(
         name: String,
+        origin: PreludeOrigin = PreludeOrigin.SOURCE,
         checkpoint: () -> Unit = {},
         build: InstallationTransaction.() -> Unit,
     ): CheckedModule {
         require(name == "<prelude>") { "bundled Prelude installation requires the Prelude module" }
-        return install(name, emptyList(), emptySet(), checkpoint, visibleImports = null, bundledPrelude = true, build = build)
+        return install(name, emptyList(), emptySet(), checkpoint, visibleImports = null, prelude = origin, build = build)
     }
 
     /**
@@ -1049,7 +1052,7 @@ class ModuleInstallation {
         surface: PublishedModuleInterface,
         checkpoint: () -> Unit = {},
         publication: String? = null,
-    ): CheckedModule = install(name, imports, emptySet(), checkpoint, java.util.Set.copyOf(visibleImports), bundledPrelude = false) {
+    ): CheckedModule = install(name, imports, emptySet(), checkpoint, java.util.Set.copyOf(visibleImports), prelude = null) {
         importPublishedInterface(publicNames, surface, publication)
     }
 
@@ -1059,7 +1062,7 @@ class ModuleInstallation {
         explicitAxioms: Set<LName>,
         checkpoint: () -> Unit,
         visibleImports: Set<LName>?,
-        bundledPrelude: Boolean,
+        prelude: PreludeOrigin?,
         build: InstallationTransaction.() -> Unit,
     ): CheckedModule {
         require(name.isNotBlank()) { "empty module name" }
@@ -1070,7 +1073,7 @@ class ModuleInstallation {
             modules[name]
         }
         val next = CheckedModule.check(name, dependencies, java.util.Set.copyOf(explicitAxioms), checkpoint, visibleImports,
-            bundledPrelude, build)
+            prelude, build)
         synchronized(this) {
             checkImports(name, closure)
             if (modules[name] !== previous) throw CoreKernelException("concurrent publication of '$name'")
@@ -1191,9 +1194,10 @@ class InstallationTransaction internal constructor(
     private val importedPureCalls: Map<LName, ImportedPureCall> = emptyMap(),
     private val packageDeclarations: Set<LName>? = null,
     private val decisionReexports: Map<LName, Set<LName>> = emptyMap(),
-    private val bundledPrelude: Boolean = outer?.bundledPrelude == true,
+    private val prelude: PreludeOrigin? = outer?.prelude,
     private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
 ) {
+    private val bundledPrelude get() = prelude != null
     private val priorEnvironment = kernel.environment
     private val owner = Thread.currentThread()
     private var open = true
@@ -1304,7 +1308,7 @@ class InstallationTransaction internal constructor(
                 layout ?: throw CoreKernelException("public class '$name' has unavailable parent '$ancestor'")
             }
             val layout = restoreNominalClass(specification, parent, staged,
-                checkLayoutTheorem = { checkAndRetainTheorem(it, checkNotNull(it.value), staged) },
+                checkLayoutTheorem = { admitTheorem(it, staged) },
                 declaresVirtualSlots = name in virtualOwners)
             if (layout.generatedNames.any { it != name && it in publicNames }) {
                 throw CoreKernelException("public interface exposes generated class members of '$name'")
@@ -2648,14 +2652,22 @@ class InstallationTransaction internal constructor(
         declaration: UncheckedDeclaration, exported: Boolean, checkedCompilerReferences: Set<LName> = emptySet(),
     ) {
         if (declaration.trusted) throw CoreKernelException("theorem '${declaration.name}' requires a checked proof")
-        val proof = declaration.value ?: throw CoreKernelException("missing proof for '${declaration.name}'")
+        val proof = if (prelude == PreludeOrigin.PUBLICATION) null else declaration.value
         checkReferences(declaration.type, proof, checkedCompilerReferences)
-        checkAndRetainTheorem(declaration, proof)
-        fileTheorems.add(declaration.name)
+        admitTheorem(declaration)
+        if (proof != null) fileTheorems.add(declaration.name)
         recordName(declaration.name, exported)
     }
 
-    private fun checkAndRetainTheorem(declaration: UncheckedDeclaration, proof: LymTerm, checker: LymKernel = kernel) {
+    private fun admitTheorem(declaration: UncheckedDeclaration, checker: LymKernel = kernel) {
+        if (prelude == PreludeOrigin.PUBLICATION) {
+            // The constructive bootstrap has no imports or axioms. Opt-in axioms are separate modules.
+            checker.installImportedSignature(CoreInterfaceEntry.Signature(
+                declaration.name, declaration.type, declaration.universeParameters, theorem = true, axioms = emptySet(),
+            ))
+            return
+        }
+        val proof = declaration.value ?: throw CoreKernelException("missing proof for '${declaration.name}'")
         checker.checkTheorem(declaration.name, declaration.type, proof, declaration.universeParameters)
         certificates[declaration.name] = proof
     }
@@ -4962,7 +4974,7 @@ class InstallationTransaction internal constructor(
             layout to parentType
         }
         val installed = installNominalClass(name, recipe, parent?.first, parent?.second, kernel,
-            checkLayoutTheorem = { checkAndRetainTheorem(it, checkNotNull(it.value)) },
+            checkLayoutTheorem = { admitTheorem(it) },
             declaresVirtualSlots = declaresVirtualSlots, opaqueConstructor = constructor, indexed = indexed,
             bundledPrelude = bundledPrelude)
         registerNominalLayout(installed)

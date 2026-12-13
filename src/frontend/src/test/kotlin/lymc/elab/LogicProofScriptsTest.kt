@@ -1,12 +1,17 @@
 package lymc.elab
 
+import lymc.core.CoreInterfaceEntry
 import lymc.core.CorePrelude
+import lymc.core.LName
 import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.lccInductive
 import lymc.core.lccTerm
 import lymc.core.prop
 import lymc.frontend.SourceFile
 import lymc.frontend.spanOf
+import lymc.signature.preludeName
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
@@ -230,6 +235,47 @@ class LogicProofScriptsTest {
         val local = "public theorem reuse(P: Prop, evidence: P): P by proof { @solve() }"
         checkProof(local)
         assertFailsWith<LogicDiagnostic> { checkProof(local.replace("@solve()", "@solve(unavailable)")) }
+    }
+
+    @Test
+    fun simplificationRequiresAVisibleIffReflexivitySignature() {
+        val refl = preludeName("lym.logic.iffRefl")
+        val type = lccTerm { pi("P", prop) { const(iff)("P".v, "P".v) } }
+        val source = "public theorem same(P: Prop): Iff(P, P) by proof { @simp() }"
+        val imports = mapOf("Iff" to listOf(LogicNameBinding(iff)), "iffRefl" to listOf(LogicNameBinding(refl)))
+        for (theorem in listOf(true, false)) {
+            val kernel = LymKernel.create()
+            kernel.installIffHelper(refl, type, theorem)
+            val hidden = assertFailsWith<LogicDiagnostic> { checkProof(source, kernel, imports - "iffRefl") }
+            assertContains(hidden.message.orEmpty(), "requires checked logical support")
+            checkProof(source, kernel, imports)
+        }
+    }
+
+    @Test
+    fun aPublishedRefutationSuppliesTheFalseBranchFact() {
+        val kernel = booleanEqualityKernel()
+        kernel.checkInductive(lccInductive(CorePrelude.FALSE_PROP.value, prop()) {})
+        val bool = CorePrelude.boolType()
+        val flag = LymTerm.Const(falseConstructor)
+        val test = CorePrelude.eqType(bool, flag, LymTerm.Const(trueConstructor))
+        val refutation = lccTerm {
+            pi("P", prop) { pi("same", const(iff)(test, "P".v)) { pi("yes", "P".v) { CorePrelude.falseType() } } }
+        }
+        kernel.installIffHelper(boolFalseRefutation, refutation, theorem = true)
+        val scope = LogicScope().extend("P", prop()).extend("same", lccTerm { const(iff)(test, bound(0)) }).withFact(bound(0))
+        val branch = scope.withBooleanConsequences(kernel.typeQueries(), CorePrelude.eqRefl(bool, flag))
+        kernel.checkTerm(branch.context, branch.localFacts().first(), LymTerm.Pi(bound(1), CorePrelude.falseType()))
+    }
+
+    private val iff = LName("lym.logic.Iff")
+
+    private fun LymKernel.installIffHelper(name: LName, type: LymTerm, theorem: Boolean) {
+        val relation = lccTerm { pi("P", prop) { pi("Q", prop) { prop } } }
+        installPinnedCoreInterface(listOf(
+            CoreInterfaceEntry.Signature(iff, relation, emptyList(), false, emptySet()),
+            CoreInterfaceEntry.Signature(name, type, emptyList(), theorem, emptySet()),
+        ))
     }
 
     private fun equalityKernel() = LymKernel.create().apply {

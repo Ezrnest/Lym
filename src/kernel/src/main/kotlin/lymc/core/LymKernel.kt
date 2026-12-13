@@ -591,7 +591,8 @@ class LymKernel private constructor(
         return staged.typeQueries()
     }
 
-    private fun installImportedSignature(signature: CoreInterfaceEntry.Signature) {
+    /** Admit a signature from a pinned publication, checking its type and explicit axiom dependencies. */
+    fun installImportedSignature(signature: CoreInterfaceEntry.Signature) {
         val (name, type, universes, theorem, axioms) = signature
         requireDistinctUniverseParameters(universes, "imported declaration '$name'")
         validateUniverseParameterScope(type, universes, "imported declaration '$name' type")

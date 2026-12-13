@@ -3,7 +3,6 @@ package lymc.installation
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CorePrelude
-import lymc.core.LDeclarationKind
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -23,7 +22,7 @@ class CheckedExecutionConversion private constructor(
                 throw CoreKernelException("invalid execution conversion for '${original.name}': $reason")
 
             val witness = kernel.environment.lookup(theorem)
-            if (witness?.kind != LDeclarationKind.CHECKED_THEOREM && witness?.kind != LDeclarationKind.IMPORTED_THEOREM) {
+            if (witness?.kind?.theorem != true) {
                 reject("'$theorem' needs a checked theorem declaration")
             }
             val source = original.program.sir
