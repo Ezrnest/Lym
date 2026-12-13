@@ -218,8 +218,13 @@ internal class ExitObservationProofs(
         val shape = shape(goal)
         val previous = answers.getOrPut(shape) { mutableListOf() }
         previous.firstOrNull { it.type == goal }?.let { return it.proof }
-        val specialized by lazy(LazyThreadSafetyMode.NONE) { substituteReachedEqualities(goal) }
-        val proof = search(goal, shape) { specialized } ?: specialized
+        // Conjunctions are split by search. Rewriting the whole tree after a failed leaf
+        // would retry every prefix with an expanding set of equivalent observations.
+        val atomic = goal.constantApplication().andOperands() == null
+        val specialized by lazy(LazyThreadSafetyMode.NONE) {
+            if (atomic) substituteReachedEqualities(goal) else null
+        }
+        val proof = search(goal, shape) { specialized } ?: specialized ?: (if (atomic) specializeFact(goal) else null)
             ?: reached.measured.firstNotNullOfOrNull { proveMeasuredValueBridge(kernel, scope, goal, it) }
         previous.add(Answer(goal, proof))
         return proof
@@ -308,15 +313,63 @@ internal class ExitObservationProofs(
         return if (originalConjuncts == null) application.andOperands()?.let(::split) else null
     }
 
+    /** Transport a reached invariant to the branch value, or reduce a goal on a
+     * snapshot to the corresponding observation of the current heap. A single
+     * equation suffices here. Do not orient a search recursively in both directions. */
+    private fun specializeFact(goal: LymTerm): LymTerm? {
+        val target = reduce(goal)
+        val candidates = reached.byShape[shape(target)].orEmpty()
+        val equality = target.constantApplication()?.takeIf { (head, args) ->
+            head.name == CorePrelude.EQ && head.levels.size == 1 && args.size == 3
+        }
+        if (candidates.isEmpty() && equality == null) return null
+        for (equation in equations()) {
+            val (head, operands) = checkNotNull(equation.type.constantApplication())
+            val universe = head.levels.singleOrNull() ?: continue
+            val (type, from, to) = operands
+            if (from is LymTerm.Const || from == to) continue
+            fun transportAcross(body: LymTerm, prove: () -> LymTerm?): LymTerm? {
+                // Abstracting a subterm can invalidate dependent arguments.
+                try {
+                    kernel.checkTerm(scope.extend(null, type), body, prop())
+                } catch (failure: CoreKernelException) {
+                    if (failure.missingDeclaration != null) throw failure
+                    return null
+                }
+                val evidence = prove() ?: return null
+                return applyConstant(transport, listOf(universe, level(0)),
+                    listOf(type, LymTerm.Lam(type, body), from, to, equation.proof, evidence))
+            }
+            for (candidate in candidates) {
+                val body = candidate.type.abstractOccurrences(from) ?: continue
+                transportAcross(body) {
+                    candidate.proof.takeIf { kernel.isTypeDefEq(scope, body.instantiateArguments(listOf(to)), target) }
+                }?.let { return it }
+            }
+            if (equality == null || to is LymTerm.Const) continue
+            val body = target.abstractOccurrences(to) ?: continue
+            transportAcross(body) {
+                val observed = body.instantiateArguments(listOf(from)).constantApplication() ?: return@transportAcross null
+                val (carrier, left, right) = observed.second
+                if (kernel.isDefEq(scope, carrier, left, right)) CorePrelude.eqRefl(carrier, left, equality.first.levels.single())
+                else null
+            }?.let { return it }
+        }
+        return null
+    }
+
+    private fun equations(): List<Candidate> {
+        val equality = Shape(LymTerm.Const::class.java, CorePrelude.EQ, 3)
+        return reached.byShape[equality].orEmpty() +
+            if (includeLocalProofs) local.byShape[equality].orEmpty() else emptyList()
+    }
+
     /** Specialize a proposition by the actual reached value of a request or call. */
     private fun substituteReachedEqualities(goal: LymTerm): LymTerm? {
-        val equality = Shape(LymTerm.Const::class.java, CorePrelude.EQ, 3)
-        val equations = reached.byShape[equality].orEmpty() +
-            if (includeLocalProofs) local.byShape[equality].orEmpty() else emptyList()
         val substitutions = mutableListOf<Substitution>()
         var target = goal
         val seen = hashSetOf(target)
-        for (equation in equations) {
+        for (equation in equations()) {
             val (head, operands) = checkNotNull(equation.type.constantApplication())
             val universe = head.levels.singleOrNull() ?: continue
             val (type, from, to) = operands

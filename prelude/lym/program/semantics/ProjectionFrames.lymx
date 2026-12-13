@@ -5,6 +5,7 @@ import lym.program.places.AllocationOrigin
 import lym.program.places.projectionLens
 import lym.program.places.Projection
 import lym.program.places.Projection.slot
+import lym.program.heap.ObjectDescription
 import lym.program.heap.ObjectArrayBody
 import lym.program.heap.objectArrayBody
 import lym.program.heap.arrayBodySlotLens
@@ -16,6 +17,7 @@ import lym.collections.array.Index
 import lym.core.*
 import lym.logic.Exists
 import lym.logic.Not
+import lym.logic.bool.boolXor
 import lym.program.heap.readAfterSeparateStoreWrite
 import lym.program.heap.readExtendedStore
 import lym.program.heap.separateStoreLocationsWithDifferentNumbers
@@ -89,6 +91,47 @@ public theorem advanceComposedProjection<S: Type,W: Type h,B: Type h,P: Type h,b
         eqTrans(readPart<S,W,B,after,r>(parent,rp),child.write(oldData,value),child.write(saved,value),
             readParentAfterComposedWrite<S,W,B,P,b,r>(parent,child,rp,value),
             congrArg({ data: B -> child.write(data,value) },oldData,saved,was))
+    })
+}
+
+private ghost fun indexedAllocation(d: ObjectDescription.{h,h}): Bool #transparent = when (d) {
+    case ObjectDescription.intro(_,_,_) => false
+    case ObjectDescription.classified(_,_,_,_) => false
+    case ObjectDescription.fieldView(_,_,_,_) => false
+    case ObjectDescription.partitioned(_,_,_,_,_) => false
+    case ObjectDescription.indexed(_,_,_,_) => true
+}
+
+private ghost fun differentIndexTags(a: Bool,b: Bool): Prop #transparent = when (boolXor(a,b)) {
+    case true => True
+    case false => False
+}
+
+private theorem indexTagMatches(tag: Bool): Not<differentIndexTags(tag,tag)> by proof {
+    when (tag) {
+        case true => { @intro(impossible) @exact(impossible) }
+        case false => { @intro(impossible) @exact(impossible) }
+    }
+}
+
+public ghost fun differentAllocationKinds(first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}): Prop #transparent =
+    differentIndexTags(indexedAllocation(first),indexedAllocation(second))
+
+// Each address has a unique registered description, even when the object admits several views.
+public theorem differentAllocationNumbers<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,
+    first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}>(
+    rd: allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(first),
+    wd: allocationDescription(b.origins,t) == Option.some<ObjectDescription.{h,h}>(second),
+    apart: differentAllocationKinds(first,second)): Not<r == t> by proof {
+    @intro(same)
+    @have(also,allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(second)) {
+        @rewrite(same)
+        @exact(wd)
+    }
+    @exact({
+        val equal = nominalDescriptionUnique(b.origins,r,first,second,rd,also)
+        val clash = transport({ d: ObjectDescription.{h,h} -> differentAllocationKinds(d,second) },first,second,equal,apart)
+        indexTagMatches(indexedAllocation(second))(clash)
     })
 }
 

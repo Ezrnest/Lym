@@ -114,11 +114,12 @@ internal sealed interface CompletedProjectionChange {
     fun map(transform: (LymTerm) -> LymTerm): CompletedProjectionChange
 
     data class Write(
-        override val before: LymTerm, override val after: LymTerm, val target: EffectProofProjection, val at: LymTerm,
-        val nominal: CompletedNominalWrite? = null,
+        override val before: LymTerm, override val after: LymTerm, val target: EffectProofProjection,
+        val receiver: CompletionObject, val nominal: CompletedNominalWrite? = null,
     ) : CompletedProjectionChange {
+        val at get() = receiver.position
         override fun map(transform: (LymTerm) -> LymTerm): Write = Write(
-            transform(before), transform(after), target.map(transform), transform(at), nominal?.map(transform))
+            transform(before), transform(after), target.map(transform), receiver.map(transform), nominal?.map(transform))
     }
 
     data class Allocate(
@@ -367,7 +368,7 @@ private class CompletionHeap(
             val projection = selected.projection()
             val target = EffectProofProjection(projection.whole, projection.type, receiver, projection.reference, projection.path, written)
             val nominal = known.place.separatedLayout?.let { CompletedNominalWrite(selected, at, it) }
-            CompletedProjectionChange.Write(heap, after, target, known.position, nominal)
+            CompletedProjectionChange.Write(heap, after, target, known, nominal)
         } else null
         return CompletionHeapStep(LymTerm.Const(unit), after, applyConstant(writeFieldStep, levels, inputs + written), objects, change)
     }
@@ -387,7 +388,7 @@ private class CompletionHeap(
         // A projected update replaces stored data while preserving the heap's world and allocation origins.
         val update = inputs + written
         val after = applyConstant(putPart, levels, update)
-        val observed = if (trackProjectionChanges) CompletedProjectionChange.Write(heap, after, operation, known.position) else null
+        val observed = if (trackProjectionChanges) CompletedProjectionChange.Write(heap, after, operation, known) else null
         return CompletionHeapStep(LymTerm.Const(unit), after, applyConstant(updateStep, levels, update), objects, observed)
     }
 

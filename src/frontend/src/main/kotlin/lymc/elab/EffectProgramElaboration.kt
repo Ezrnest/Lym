@@ -924,6 +924,10 @@ internal fun elaborateEffectBody(
     }
     val normalScope = prepared.contractParameters.extend("result", workerResult)
     val authoredClauses = declaration.contracts.filterNot { it is Requires }
+    fun heapPost(expression: Expr, postScope: LogicScope, exit: SirPostExit): SirHeapPost =
+        elaborateHeapPost(expression, postScope, typeCount until typeCount + parameterTypes.size,
+            terms, kernel, ::checkedField, indexedObject, { context, type -> nominalArraySlot(context, null, type) },
+            prepared.signature.name, indexedOperation, pendingCalls, exit)
     val authoredPosts = authoredClauses.map { clause ->
         val exit = when (clause) {
             is Ensures -> SirPostExit.RETURNED
@@ -957,9 +961,7 @@ internal fun elaborateEffectBody(
                 if (entry?.first == place) return@map SirFieldPost(place, SirFieldPostKind.OLD)
             }
         }
-        elaborateHeapPost(clause.expr, postScope, typeCount until typeCount + parameterTypes.size,
-            terms, kernel, ::checkedField, indexedObject, { context, type -> nominalArraySlot(context, null, type) },
-            prepared.signature.name, indexedOperation, pendingCalls, exit)
+        heapPost(clause.expr, postScope, exit)
     }
     val explicitValuePosts = authoredClauses.zip(authoredPosts).mapNotNull { (clause, post) ->
         val script = when (clause) {
@@ -5330,8 +5332,17 @@ internal fun elaborateEffectBody(
     }
     val hasObservedExits = observedCalls || authoredPosts.any { it is SirHeapPost &&
         (it.exit == SirPostExit.RAISED || it.observations.isNotEmpty()) }
-    val postconditions: List<SirEffectPost> = if (hasObservedExits) authoredPosts else authoredPosts.map {
-        if (it is SirHeapPost) SirValuePost(it.proposition) else it
+    // The measured-loop rule proves all exit observations together. Keep the same
+    // proposition for a field equality as for any other clause referring to that field.
+    val observesLoop = authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
+        it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured
+    }
+    val postconditions: List<SirEffectPost> = when {
+        observesLoop -> authoredPosts.mapIndexed { index, post ->
+            if (post is SirFieldPost) heapPost(authoredClauses[index].expr, normalScope, SirPostExit.RETURNED) else post
+        }
+        hasObservedExits -> authoredPosts
+        else -> authoredPosts.map { if (it is SirHeapPost) SirValuePost(it.proposition) else it }
     }
     if (bodyEmission.workUniverse != level(0) && effectTerminators(region.blocks).any { end ->
             when (end) {

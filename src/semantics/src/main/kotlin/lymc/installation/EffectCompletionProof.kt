@@ -1467,7 +1467,13 @@ private class EffectCompletionProof(
         target: RequiredCompletion, saveAtEntry: Boolean = false,
     ): LymTerm {
         val directives = code.proofDirectives()
-        val reached = if (directives.isEmpty()) before else followProofDirectives(scope, machine, before, directives)
+        // Static checks and heap assertions can justify the same exit. Retain the checked
+        // proposition, including its indices, even if the proof infers a convertible type.
+        val checked = code.staticFacts()
+        val known = if (checked.isEmpty()) before else before.copy(facts = before.facts + checked.map {
+            LymTerm.Let(it.proposition, it.proof, bound(0))
+        })
+        val reached = if (directives.isEmpty()) known else followProofDirectives(scope, machine, known, directives)
         return proveStep(scope, machine, result, code, reached, target, saveAtEntry)
     }
 
@@ -2055,7 +2061,7 @@ private class EffectCompletionProof(
 
     private fun selectedIterationEntry(scope: CoreContext, code: EffectProofCode): EffectProofCode {
         var reached = code
-        while (reached.proofDirectives().isEmpty()) {
+        while (reached.proofDirectives().isEmpty() && reached.staticFacts().isEmpty()) {
             val selection = reached.checkedSelection() ?: break
             val (case, fields) = selection.knownConstructor(kernel, scope) ?: break
             reached = reached.selectUnder(case, 0, fields)

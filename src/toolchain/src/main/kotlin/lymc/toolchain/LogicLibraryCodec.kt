@@ -67,7 +67,7 @@ internal object LogicLibraryCodec {
                     }
                 }
                 val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface))
-                    else ModuleReplayCodec.encode(claim.steps)
+                    else ModuleReplayCodec.encodeLocal(claim.steps)
                 writeInt(payload.size)
                 write(payload)
             }
