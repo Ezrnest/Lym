@@ -40,7 +40,7 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.sam
 
 ### 独立复核普通定理
 
-`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方可以用 `--publication SHA256` 要求导出匹配这次发布的证书。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
+`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
 
 以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。第一次把外部定理列入 `opaque`，第二次要求全部外部定理及不透明定义都已消除。
 
@@ -51,7 +51,8 @@ fixtures=tests/installed-toolchain/formalization
 provider="$fixtures/provider/trees/Tree.lymx"
 receipt=$("$checker/bin/lymc" publish --module trees --source-root "$fixtures/provider" --output Trees.lymlib "$provider")
 library_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
-receipt=$("$maintenance" export-proof trees.mapSize --publication "$library_sha" --module trees --source-root "$fixtures/provider" --output tree.lymproof "$provider")
+publication=$(printf '%s\n' "$receipt" | sed -n 's/^publication=//p')
+receipt=$("$maintenance" export-proof trees.mapSize --publication "$publication" --module trees --source-root "$fixtures/provider" --output tree.lymproof "$provider")
 tree_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 receipt=$("$maintenance" export-proof customer.preservedSize --library Trees.lymlib "$library_sha" --output client.lymproof "$fixtures/client/customer/TreeProofs.lymx")
 client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')

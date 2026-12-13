@@ -144,13 +144,15 @@ lymc lookup demo.same --library Demo.lymlib "$digest"
 lymc check --work --library Demo.lymlib "$digest" Client.lymx
 ```
 
-上例的 `digest` 是发布命令报告的摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
+上例的 `digest` 是 `sha256` 报告的完整文件摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
 [核心项编码](../../src/semantics/src/main/kotlin/lymc/artifact/CoreTermCodec.kt)按层级构造子和有序子节点编号共享相同的层级表达式。首次定型和缓存恢复时，即使相同层级使用了不同数量的对象，这一差异也不会改变发布摘要。编码保留 `max`、`imax` 和原操作数顺序。解码格式不变。重新发布后若摘要变化，请同步更新所固定的接口及配套附件。见[层级编码回归](../../src/semantics/src/test/kotlin/lymc/artifact/CoreTermCodecTest.kt)。
 
 公开接口使用 `0x4C594D32`，本地快照使用 `0x4C594D33`。两个开发分支先前都使用过接口格式号 `0x4C594D30`，但对调用分组、归纳族消去权限和编译期策略实现的约定不同。仅凭核心函数类型无法还原源码中的参数分组。工具链拒绝旧格式，请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
 
-发布模块时，已独立发行的依赖以所导入的包和接口发行物摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。
+`publish` 和 `publish-jvm` 都用 `publication` 标识本次逻辑发布。摘要覆盖整个库的公开接口、引导依赖、外部逻辑发布身份及编译期策略实现。普通 `publish` 输出的文件正是这份内容，所以 `publication` 与 `sha256` 相等。`publish-jvm` 另用 `interface-sha256` 固定接口文件，用 `sha256` 固定 JAR。JVM 链接按每个导入模块的接口身份及实际 ABI 核对入口。独立复核所用的 [证明附件](../../tools/README.md#独立复核普通定理) 绑定原逻辑发布身份，移除策略实现后另行核对附件摘要。
+
+发布模块时，已独立发行的依赖以所导入的包和逻辑发布摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。
 
 薄接口保存本模块导入的公开包。为恢复原始声明而加载的重导出提供方仍保留原声明身份。公开签名、契约与方程的直接外部引用依这些包的公开导出核验。Kernel 保留完整的依赖环境，可展开已授权方程所需的隐藏支持，并传递公理摘要。公理摘要不会赋予客户对隐藏名字的源码访问权。[跨包导入与信任回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 

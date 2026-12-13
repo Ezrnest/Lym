@@ -61,11 +61,12 @@ internal data class LogicLibraryContents(
 
 /** A pinned container supplies candidates. Only the installer issues checked modules. */
 internal class PublishedLogicLibrary private constructor(
-    val origin: Path, val identity: ArtifactIdentity, val contents: LogicLibraryContents,
+    val origin: Path, val fileIdentity: ArtifactIdentity, val publication: ArtifactIdentity,
+    val contents: LogicLibraryContents,
 ) {
     fun moduleIdentity(name: String): ArtifactIdentity = contents.modules.getValue(name).let { claim ->
         if (claim.surface != null) LogicLibraryCodec.interfaceIdentity(claim) else ArtifactIdentity.build("published logic library module") {
-            hash(identity)
+            hash(fileIdentity)
             text(name)
         }
     }
@@ -99,7 +100,8 @@ internal class PublishedLogicLibrary private constructor(
 
         /** Only the separately pinned proof record binds these logical bytes to the original archive. */
         fun forProofAudit(record: Path, publication: ArtifactIdentity, bytes: ByteArray): PublishedLogicLibrary {
-            val library = decode(record, publication, bytes, standardLibrary = false, localSnapshot = false)
+            val library = decode(record, ArtifactIdentity.content(bytes), bytes, standardLibrary = false,
+                localSnapshot = false, proofPublication = publication)
             if (library.contents.modules.values.any { it.surface?.tacticImplementations?.isEmpty() != true }) {
                 library.reject("proof audit requires public interfaces without tactic implementations")
             }
@@ -107,7 +109,8 @@ internal class PublishedLogicLibrary private constructor(
         }
 
         private fun decode(
-            path: Path, expected: ArtifactIdentity, bytes: ByteArray, standardLibrary: Boolean, localSnapshot: Boolean,
+            path: Path, fileIdentity: ArtifactIdentity, bytes: ByteArray, standardLibrary: Boolean, localSnapshot: Boolean,
+            proofPublication: ArtifactIdentity? = null,
         ): PublishedLogicLibrary {
             val contents = try {
                 LogicLibraryCodec.decode(DataInputStream(ByteArrayInputStream(bytes)), allowLocalSnapshot = localSnapshot)
@@ -125,7 +128,7 @@ internal class PublishedLogicLibrary private constructor(
                     throw LogicInputError("library '$path': reserved package '$name' requires a selected standard library release")
                 }
             }
-            return PublishedLogicLibrary(path, expected, contents)
+            return PublishedLogicLibrary(path, fileIdentity, proofPublication ?: fileIdentity, contents)
         }
     }
 }
@@ -166,23 +169,22 @@ internal class LogicLibraryCapture(
         }
     }
 
-    fun write(output: Path): String = write(output) {}.first
+    fun write(output: Path): String = writeBytes(output, LogicLibraryCodec.encode(contents()))
 
     fun contents(): LogicLibraryContents {
         if (modules.isEmpty()) throw LogicInputError("a library needs at least one named source package")
         return LogicLibraryContents(bootstrap, modules)
     }
 
-    fun <T> write(output: Path, prepare: () -> T): Pair<String, T> =
-        writeBytes(output, LogicLibraryCodec.encode(contents()), prepare)
+    fun writeBytes(output: Path, bytes: ByteArray): String = writePrepared(output) { bytes to Unit }.first
 
-    fun <T> writeBytes(output: Path, bytes: ByteArray, prepare: () -> T): Pair<String, T> {
+    fun <T> writePrepared(output: Path, prepare: () -> Pair<ByteArray, T>): Pair<String, T> {
         checkOutput(output)
-        val digest = ArtifactIdentity.content(bytes).hex
         val staging = Files.createTempFile(output.parent, "lym-library-", ".tmp")
         return try {
+            val (bytes, prepared) = prepare()
+            val digest = ArtifactIdentity.content(bytes).hex
             Files.write(staging, bytes)
-            val prepared = prepare()
             commitOutput { Files.move(staging, output, ATOMIC_MOVE, REPLACE_EXISTING) }
             digest to prepared
         } finally {

@@ -125,6 +125,7 @@ class LogicCheckTest {
         val interfaceFile = root.resolve("api.lymlib")
         val publication = run(0, "publish", "--project", providerRoot.toString(), "--output", interfaceFile.toString())
         val digest = publication.lineSequence().single { it.startsWith("sha256=") }.removePrefix("sha256=")
+        assertContains(publication, "publication=$digest")
         val snapshot = root.resolve("api.snapshot")
         val snapshotDigest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot) }
         Files.delete(provider)

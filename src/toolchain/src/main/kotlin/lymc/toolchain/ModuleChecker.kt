@@ -143,13 +143,17 @@ internal data class LogicPackage(
 
 internal data class SourceDeclarationLookup(val source: String, val spelling: String)
 
+/** File pins select inputs, publications bind proofs, module interfaces identify executable imports. */
+internal data class LibraryOrigin(
+    val file: ArtifactIdentity, val publication: ArtifactIdentity, val moduleInterface: ArtifactIdentity?,
+)
+
 internal data class CheckedModuleSnapshot(
     val sources: List<LogicSourceRevision>,
     val importProviders: List<CheckedModule>,
     val packages: Map<String, LogicPackage>,
     val artifactIdentity: ArtifactIdentity?,
-    val libraryIdentity: ArtifactIdentity? = null,
-    val libraryInterface: ArtifactIdentity? = null,
+    val library: LibraryOrigin? = null,
     val bundledPrelude: Boolean = false,
     val proofGroups: List<ProofGroupReplay> = emptyList(),
     val sourceInterfaceIdentity: Lazy<ArtifactIdentity?>? = null,
@@ -234,8 +238,8 @@ internal class ModuleChecker(
             count(complete.size)
             for ((name, snapshot) in complete.toSortedMap()) {
                 text(name)
-                flag(snapshot.libraryIdentity != null)
-                snapshot.libraryIdentity?.let(::hash)
+                flag(snapshot.library != null)
+                snapshot.library?.file?.let(::hash)
                 count(snapshot.sources.size)
                 for (revision in snapshot.sources.sortedBy(LogicSourceRevision::path)) {
                     text(revision.path)
@@ -312,13 +316,7 @@ internal class ModuleChecker(
             complete.keys.filter { it in sourceWork },
             reused.toList(), restored.toList(),
             imported.toList(),
-            buildMap {
-                for (snapshot in complete.values) {
-                    val publication = snapshot.libraryIdentity ?: continue
-                    put(snapshot.module, publication.hex)
-                }
-            },
-            complete.values.mapNotNull { snapshot -> snapshot.libraryInterface?.let { snapshot.module to it.hex } }.toMap(),
+            complete.values.mapNotNull { snapshot -> snapshot.library?.let { snapshot.module to it } }.toMap(),
             complete.keys.associateWith { name ->
                 val work = sourceWork[name]
                 ModuleCheckWork(work?.elaborationAttempts ?: 0, work?.generatedContractConditions ?: 0,
@@ -520,7 +518,7 @@ internal class ModuleChecker(
         val externalInterfaces = buildMap {
             for (pkg in dependencies.keys) {
                 val provider = libraries[pkg] ?: continue
-                if (provider.contents.packageModules.getValue(pkg).surface != null) put(pkg, provider.identity)
+                if (provider.contents.packageModules.getValue(pkg).surface != null) put(pkg, provider.publication)
             }
         }
         val projection = if (capture.publicOnly) module.publicationProjection() else null
@@ -581,7 +579,7 @@ internal class ModuleChecker(
         for ((dependency, expected) in claim.externalInterfaces) {
             val selected = libraries[dependency]
                 ?: library.reject("missing external interface for dependency '$dependency' of '$name'")
-            if (selected.identity != expected) {
+            if (selected.publication != expected) {
                 library.reject("external interface identity differs for dependency '$dependency' of '$name'")
             }
             if (selected.contents.packageModules.getValue(dependency).surface == null) {
@@ -602,6 +600,7 @@ internal class ModuleChecker(
         }
         val modules = dependencies.values.map(LogicPackage::module).distinct()
         val publicIdentity = library.moduleIdentity(name)
+        val origin = LibraryOrigin(library.fileIdentity, library.publication, publicIdentity.takeIf { claim.surface != null })
         val identity = if (claim.surface == null) publicIdentity else ArtifactIdentity.build("published interface dependency closure") {
             hash(publicIdentity)
             for (provider in modules) complete.getValue(provider.name).artifactIdentity?.let { hash(it) }
@@ -614,7 +613,7 @@ internal class ModuleChecker(
                     symbols.filter { it.name in retained }
                 })
             }
-            return reuse(name, cached.copy(packages = packages, libraryIdentity = library.identity))
+            return reuse(name, cached.copy(packages = packages, library = origin))
         }
         val scopes = claim.packages.mapValues { (pkg, spec) -> PackageScopes(pkg, spec.files) }
         val own = scopes.mapValues { (pkg, scope) -> ownExports(pkg, scope.symbolsByFile.values.flatten()) }
@@ -676,8 +675,7 @@ internal class ModuleChecker(
             LogicPackage(pkg, module, exports.getValue(pkg).withoutUnavailable(unavailable), origins)
         }
         imported.addAll(claim.packages.keys)
-        return CheckedModuleSnapshot(emptyList(), modules, checked, identity, library.identity,
-            publicIdentity.takeIf { claim.surface != null })
+        return CheckedModuleSnapshot(emptyList(), modules, checked, identity, origin)
     }
 
     private fun publishedOrigins(library: PublishedLogicLibrary, pkg: PublishedLogicPackage): Map<String, List<LogicSymbol>> =

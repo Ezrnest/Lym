@@ -3,6 +3,7 @@ package lymc.toolchain
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
+import lymc.artifact.ArtifactIdentity
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.elab.sourceDeclarationSpelling
@@ -41,8 +42,7 @@ class CheckedCompilation internal constructor(
     reusedModules: List<String>,
     restoredModules: List<String>,
     importedPackages: List<String>,
-    private val libraryPublications: Map<CheckedModule, String>,
-    private val libraryInterfaces: Map<CheckedModule, String>,
+    private val libraries: Map<CheckedModule, LibraryOrigin>,
     moduleWork: Map<String, ModuleCheckWork>,
     callableGroups: Map<String, List<Int>>,
     internal val preludeSourceRoot: Path?,
@@ -65,10 +65,10 @@ class CheckedCompilation internal constructor(
     var moduleWork: Map<String, ModuleCheckWork> = java.util.Map.copyOf(moduleWork)
         private set
     val nativeTargets: Map<String, CheckedNativeTarget> = java.util.Map.copyOf(nativeTargets)
-    /** The precise publication of each installed public library symbol and its signed constructor entry. */
+    /** Module interface identities used to link symbols and their signed constructor entries. */
     val libraryOrigins: Map<String, String> = java.util.Map.copyOf(buildMap {
-        for ((module, digest) in libraryPublications) {
-            val identity = libraryInterfaces[module] ?: digest
+        for ((module, origin) in libraries) {
+            val identity = (origin.moduleInterface ?: origin.file).hex
             for (symbol in module.exports) {
                 put(symbol.value, identity)
                 module.nominalClassOf(symbol)?.opaqueConstructor?.let { put(it.value, identity) }
@@ -79,14 +79,17 @@ class CheckedCompilation internal constructor(
     /** Application widths for public grouped factories, including erased final evidence. */
     val callableGroups: Map<String, List<Int>> = java.util.Map.copyOf(callableGroups)
 
-    internal fun libraryPublicationOf(module: CheckedModule): String? = libraryPublications[module]
+    internal fun libraryPublicationOf(module: CheckedModule): String? = libraries[module]?.publication?.hex
+    private fun libraryOwner(name: LName) = libraries.keys.singleOrNull { name in it.exports }
+    internal fun libraryPublicationOf(symbol: LName): String? = libraryOwner(symbol)?.let(::libraryPublicationOf)
     internal fun proofOwner(name: LName): CheckedModule =
-        libraryPublications.keys.singleOrNull { name in it.exports }
+        libraryOwner(name)
             ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
 
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
-        libraryInterfaces.map { (module, identity) ->
-            TrustedInterfacePublication(module.name, identity, libraryPublications.getValue(module))
+        libraries.mapNotNull { (module, origin) ->
+            val identity = origin.moduleInterface ?: return@mapNotNull null
+            TrustedInterfacePublication(module.name, identity.hex, origin.file.hex)
         }.sortedBy(TrustedInterfacePublication::module)
 
     internal fun projectSourceDependencies(publication: ProjectPublication): Map<String, CheckedModule> =
@@ -158,7 +161,7 @@ class LibraryExecutable internal constructor(
 
 /** Checked target roots and dependency identities for one logical module publication. */
 class LibraryTargets internal constructor(
-    val logicSha256: String, programs: Map<String, CheckedExecutable>, publicClasses: List<RuntimeNominalType>,
+    val logicSha256: String, val publicationId: String, programs: Map<String, CheckedExecutable>, publicClasses: List<RuntimeNominalType>,
     nominalTemplates: List<RuntimeNominalClassTemplate>, libraryOrigins: Map<String, String>,
     private val publication: ProjectPublication?, private val sourceDependencies: Map<String, CheckedModule>,
     trustedAxioms: List<String>, val callableGroups: Map<String, List<Int>>,
@@ -244,20 +247,16 @@ class CompilationSession internal constructor(
         val inputPaths = linkedSetOf<Path>()
         val moduleOwners = mutableMapOf<String, PublishedLogicLibrary>()
         val byPackage = linkedMapOf<String, PublishedLogicLibrary>()
+        fun register(owners: MutableMap<String, PublishedLogicLibrary>, kind: String, name: String, library: PublishedLogicLibrary) {
+            val previous = owners.putIfAbsent(name, library) ?: return
+            if (previous.fileIdentity != library.fileIdentity || previous.publication != library.publication) {
+                library.reject("$kind '$name' is also provided by '${previous.origin}'")
+            }
+        }
         for (library in selected) {
             inputPaths.add(library.origin)
-            for (name in library.contents.modules.keys) {
-                val previous = moduleOwners.putIfAbsent(name, library)
-                if (previous != null && previous.identity != library.identity) {
-                    library.reject("module '$name' is also provided by '${previous.origin}'")
-                }
-            }
-            for (name in library.contents.packageModules.keys) {
-                val previous = byPackage.putIfAbsent(name, library)
-                if (previous != null && previous.identity != library.identity) {
-                    library.reject("package '$name' is also provided by '${previous.origin}'")
-                }
-            }
+            for (name in library.contents.modules.keys) register(moduleOwners, "module", name, library)
+            for (name in library.contents.packageModules.keys) register(byPackage, "package", name, library)
         }
         return LibrarySelection(inputPaths, byPackage)
     }
@@ -269,7 +268,7 @@ class CompilationSession internal constructor(
 
     /** Private archives capture fresh source submissions and may reuse their checked imports. */
     private fun Map<String, CheckedModuleSnapshot>.archiveDependencies() =
-        filterValues { it.libraryIdentity != null || it.bundledPrelude }
+        filterValues { it.library != null || it.bundledPrelude }
 
     private var snapshot = Snapshot()
     private var checking = false
@@ -369,13 +368,13 @@ class CompilationSession internal constructor(
     ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
         val selected = checked.selectExport(target)
         val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
-        val dependencies = libraries.values.distinct().filter { it.identity.hex in used }
+        val dependencies = libraries.values.distinct().filter { it.fileIdentity.hex in used }
         val attachment = ProofAttachment.create(selected, capture.contents(), dependencies)
         val publication = attachment.publication.hex
         if (expectedPublication != null && expectedPublication != publication) {
             throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
         }
-        val digest = capture.writeBytes(destination, attachment.encode()) {}.first
+        val digest = capture.writeBytes(destination, attachment.encode())
         ProofExportReceipt(attachment.target, publication, digest)
     }
 
@@ -406,12 +405,15 @@ class CompilationSession internal constructor(
         files: List<Path>, roots: List<Path>, output: Path, entries: List<String>, module: String?,
         standardLibrarySources: StandardLibrarySources?, project: ProjectPlan?, build: (LibraryTargets) -> T,
     ): Pair<String, T> = publishLibraryInterface(files, roots, output, module, {}, standardLibrarySources, project) { capture, destination, compilation ->
-        val selected = compilation.libraryTargets(capture, entries)
-        capture.write(destination) { build(selected) }
+        capture.writePrepared(destination) {
+            val bytes = LogicLibraryCodec.encode(capture.contents())
+            val selected = compilation.libraryTargets(capture, entries, ArtifactIdentity.content(bytes).hex)
+            bytes to build(selected)
+        }
     }
 
     private fun CheckedCompilation.libraryTargets(
-        capture: LogicLibraryCapture, entries: List<String>,
+        capture: LogicLibraryCapture, entries: List<String>, publicationId: String,
     ): LibraryTargets {
         val explicit = entries.map(::selectExport)
         for ((entry, selection) in entries.zip(explicit)) {
@@ -432,7 +434,7 @@ class CompilationSession internal constructor(
         }
         for (program in roots.values) if (program is CheckedExecutable.Effect) program.entry
         val publication = capture.project
-        return LibraryTargets(capture.interfaceIdentity(owner.name), roots.mapKeys { it.key.value }, classes, templates, libraryOrigins,
+        return LibraryTargets(capture.interfaceIdentity(owner.name), publicationId, roots.mapKeys { it.key.value }, classes, templates, libraryOrigins,
             publication, publication?.let(::projectSourceDependencies).orEmpty(), trustedAxioms(), callableGroups)
     }
 
@@ -565,7 +567,7 @@ class CompilationSession internal constructor(
                 val next = when {
                     reuse -> Snapshot(sources.snapshot(), checked)
                     privateArchive -> Snapshot(snapshot.sources,
-                        snapshot.modules.filterValues { it.libraryIdentity == null } + checked.archiveDependencies())
+                        snapshot.modules.filterValues { it.library == null } + checked.archiveDependencies())
                     else -> snapshot
                 }
                 Triple(result, next, sources)

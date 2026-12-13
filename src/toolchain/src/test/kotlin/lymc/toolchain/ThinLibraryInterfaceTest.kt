@@ -1778,6 +1778,8 @@ class ThinLibraryInterfaceTest {
         val (originalDigest, originalTargets) = before
         val (replacementDigest, replacementTargets) = after
         assertEquals(originalDigest, replacementDigest)
+        assertEquals(originalDigest, originalTargets.publicationId)
+        assertEquals(originalTargets.publicationId, replacementTargets.publicationId)
         assertContentEquals(Files.readAllBytes(original), Files.readAllBytes(replacement))
         val read = apiName("api.read")
         val workers = listOf(originalTargets to "workerBefore", replacementTargets to "workerAfter").map { (targets, worker) ->

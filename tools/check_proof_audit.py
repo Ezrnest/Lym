@@ -62,13 +62,14 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
                 "publish", "--output", str(library), *provider,
             ], issuer, environment)
             digest = receipt(published, "sha256")
-            record("publish", publication=digest, seconds=elapsed.copy())
-            supplement = export(theorem, provider, digest)
+            publication = receipt(published, "publication")
+            record("publish", publication=publication, sha256=digest, seconds=elapsed.copy())
+            supplement = export(theorem, provider, publication)
             if check_mismatch:
-                wrong = ("1" if digest[0] == "0" else "0") + digest[1:]
+                wrong = ("1" if publication[0] == "0" else "0") + publication[1:]
                 _, elapsed["wrongPublication"] = run(maintenance, [
                     "export-proof", theorem, "--output", supplement[0], "--publication", wrong, *provider,
-                ], issuer, environment, rejection=[f"publication mismatch for '{theorem}'", digest, wrong])
+                ], issuer, environment, rejection=[f"publication mismatch for '{theorem}'", publication, wrong])
                 if hashlib.sha256(Path(supplement[0]).read_bytes()).hexdigest() != supplement[1]:
                     raise RuntimeError("rejected export replaced the existing proof")
                 record("wrongPublication", rejectedMismatchedPublication=True, seconds=elapsed.copy())
@@ -96,7 +97,7 @@ def check_case(checker, record, module, sources, client, theorem, target, contro
                     or "opaqueDefinitions=[]" not in lines or "axioms=[]" not in lines
                     or "reportedAxioms=[]" not in lines or "packageAxioms=[]" not in lines):
                 raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
-            if dependencies and f"opaque {dependencies} publication={digest}" not in lines:
+            if dependencies and f"opaque {dependencies} publication={publication}" not in lines:
                 raise RuntimeError(f"unmatched imported publication for {dependencies}")
             record(stage, seconds=elapsed.copy(), **{stage: lines})
 

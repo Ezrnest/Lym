@@ -75,7 +75,7 @@ internal data class ProofAttachment(
             val interfaces = buildMap {
                 put(publication, LogicLibraryCodec.encode(contents, includeTactics = false))
                 for (library in imports) {
-                    put(library.identity, LogicLibraryCodec.encode(library.contents, includeTactics = false))
+                    put(library.publication, LogicLibraryCodec.encode(library.contents, includeTactics = false))
                 }
             }
             return ProofAttachment(selected.name, publication, interfaces, selected.owner.kernelRules.sorted(), evidence)

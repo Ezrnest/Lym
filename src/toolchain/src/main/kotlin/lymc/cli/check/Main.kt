@@ -162,6 +162,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                 else session.publishProjectInterface(projectPlan, destination, module = module)
             }
             out.println("published $destination")
+            out.println("publication=${publication.sha256}")
             out.println("sha256=${publication.sha256}")
             return 0
         }
@@ -232,7 +233,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                     }
                     out.println("opaque=${audit.opaqueTheorems.sorted()}")
                     for (axiom in audit.axioms.sorted()) {
-                        val publication = result.libraryOrigins[axiom.value] ?: continue
+                        val publication = result.libraryPublicationOf(axiom) ?: continue
                         out.println("axiom $axiom publication=$publication")
                     }
                 }
