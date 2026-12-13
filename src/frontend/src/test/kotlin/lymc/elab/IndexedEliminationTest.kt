@@ -178,6 +178,32 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun aTypeValuedResultCanUseALargerUniverseThanTheActualFamily() {
+        val source = """
+            universe u, w
+            public inductive class Box(value: Type u): Type (u + 1)
+            public inductive class Tag: Type { case mark: Tag }
+            public ghost fun inspect(box: Box.{u}): Type u = Tag
+            public ghost fun explicit(box: Box.{w}): Type (w + 1) = inspect.{w}(box)
+            public ghost fun inferred(box: Box.{w}): Type (w + 1) = inspect(box)
+            public ghost fun select(A: Type u, box: Box.{u}): Type u = A
+            public ghost fun other(box: Box.{u}, A: Type u): Type u = A
+            public ghost fun smallFirst(box: Box.{1}): Type 1 = select(Tag, box)
+            public ghost fun smallLast(box: Box.{1}): Type 1 = other(box, Tag)
+            public ghost fun writtenFirst(box: Box.{1}): Type 1 = select.{1}(Tag, box)
+            public ghost fun writtenLast(box: Box.{1}): Type 1 = other.{1}(box, Tag)
+        """
+        val environment = check(source).environment
+        val explicit = checkNotNull(environment.lookup(LName("explicit"))?.value)
+        assertEquals(explicit, environment.lookup(LName("inferred"))?.value)
+        for (order in listOf("First", "Last")) {
+            assertEquals(checkNotNull(environment.lookup(LName("written$order"))?.value),
+                environment.lookup(LName("small$order"))?.value)
+        }
+        assertFailsWith<LogicDiagnostic> { check(source.replace("inspect.{w}(box)", "inspect.{w + 1}(box)")) }
+    }
+
+    @Test
     fun explicitUniverseArgumentsFollowSourceOrderAndSkipUnusedLevels() {
         val source = """
             universe unused, u, v

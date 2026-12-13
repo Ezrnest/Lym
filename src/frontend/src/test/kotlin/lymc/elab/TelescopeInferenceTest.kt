@@ -10,9 +10,11 @@ import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
+import lymc.core.imax
 import lymc.core.lccInductive
 import lymc.core.level
 import lymc.core.max
+import lymc.core.succ
 import lymc.core.type
 import lymc.core.universeParam
 
@@ -49,5 +51,77 @@ class TelescopeInferenceTest {
         assertNull(inference.levels[1])
         assertTrue(inference.match(box(u.max(v)), box(level(3)), 0))
         assertEquals(level(3), inference.levels[1])
+    }
+
+    private val u = universeParam(0)
+    private val v = universeParam(1)
+    private val w = universeParam(2)
+    private val family = LName("Witness")
+    private val environment = LymKernel.create().apply {
+        checkInductive(lccInductive(family.value, type(u), universeParameters = listOf(0)) {})
+    }.environment
+
+    private fun inference() = TelescopeInference(1, listOf(0, 1, 2), environment = environment)
+    private fun witness(level: CoreLevel) = LymTerm.Const(family, listOf(level))
+
+    @Test fun maximaUseBoundsAcrossEquationsWithoutPairingOperandsByPosition() {
+        // Caller levels deliberately reuse the ids of the unknowns.
+        val upper = u.succ().max(v)
+        val solver = inference()
+        assertTrue(solver.match(witness(u.max(v)), witness(upper), 0))
+        assertTrue(solver.levels.isEmpty())
+        assertTrue(solver.match(witness(v.max(w)), witness(u), 0))
+        assertEquals(upper, solver.levels[0])
+        assertNull(solver.levels[1])
+        assertNull(solver.levels[2])
+        assertTrue(solver.match(witness(w), witness(level(0)), 0))
+        assertEquals(u, solver.levels[1])
+    }
+
+    @Test fun imaxUsesItsRightGuardBeforePropagatingTheLeftOperand() {
+        val zero = inference()
+        assertTrue(zero.match(witness(u.imax(v)), witness(level(0)), 0))
+        assertEquals(mapOf(1 to level(0)), zero.levels)
+        assertTrue(zero.match(witness(u), witness(w.succ()), 0))
+
+        val positive = inference()
+        assertTrue(positive.match(witness(u.imax(v)), witness(w.succ()), 0))
+        assertTrue(positive.match(witness(u), witness(w), 0))
+        assertEquals(w.succ(), positive.levels[1])
+
+        val guarded = inference()
+        assertTrue(guarded.match(witness(u.imax(v)), witness(w), 0))
+        assertTrue(guarded.match(witness(v), witness(w), 0))
+        assertNull(guarded.levels[0])
+        val impossible = inference()
+        assertTrue(impossible.match(witness(u.imax(v)), witness(w.succ()), 0))
+        assertFalse(impossible.match(witness(v), witness(w), 0))
+    }
+
+    @Test fun aSortUpperBoundOnlyDeterminesALevelWhenTheLowerBoundMeetsIt() {
+        val solver = inference()
+        val maximum = LymTerm.Sort(u.max(v))
+        assertTrue(solver.match(maximum, LymTerm.Sort(w.succ()), 0, sort = LevelRelation.AT_MOST))
+        assertTrue(solver.levels.isEmpty())
+        assertTrue(solver.match(witness(u), witness(w), 0))
+        assertNull(solver.levels[1])
+        assertTrue(solver.match(maximum, LymTerm.Sort(w.succ()), 0, sort = LevelRelation.AT_LEAST))
+        assertEquals(w.succ(), solver.levels[1])
+
+        val loose = inference()
+        assertTrue(loose.match(maximum, LymTerm.Sort(w.succ()), 0, sort = LevelRelation.AT_LEAST))
+        assertTrue(loose.match(witness(u), witness(w), 0))
+        assertNull(loose.levels[1])
+    }
+
+    @Test fun aFailedHeadMatchRestoresOldEquationsAndDiscardsNewSolutions() {
+        val solver = inference()
+        assertTrue(solver.match(witness(u.max(v)), witness(w.succ()), 0))
+        val pattern = LymTerm.App(LymTerm.App(bound(0), witness(u)), witness(level(1)))
+        val actual = LymTerm.App(LymTerm.App(LymTerm.Const(LName("f")), witness(w)), witness(level(2)))
+        assertFalse(solver.match(pattern, actual, 1))
+        assertTrue(solver.levels.isEmpty())
+        assertTrue(solver.match(witness(v), witness(w), 0))
+        assertEquals(w.succ(), solver.levels[0])
     }
 }

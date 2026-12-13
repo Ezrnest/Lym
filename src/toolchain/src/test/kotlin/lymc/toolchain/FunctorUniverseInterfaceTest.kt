@@ -51,6 +51,7 @@ class FunctorUniverseInterfaceTest {
             public ghost fun identityAt(C: Category.{max(uC, vC), 0}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
             public ghost fun wideObjects(C: Category.{max(uC, vC), uC}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
             public ghost fun wideArrows(C: Category.{uC, max(uC, vC)}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
+            public ghost fun guardedArrows(C: Category.{uC, imax(vC, uC)}, x: C.obj): C.hom(x, x) = C.id(x)
         """.trimIndent())
         val archive = root.resolve("category.lymi")
         val input = CompilationSession().use { publisher ->
@@ -69,8 +70,10 @@ class FunctorUniverseInterfaceTest {
             import category.NatTrans
             import category.componentAt as atPoint
             import category.identityAt
-            import category.wideObjects
+            import category.wideObjects as objectIdentity
             import category.wideArrows
+            import category.guardedArrows
+            universe w, z
 
             ${compare("small", 0, 0, 0, 0)}
             ${compare("differentEnds", 0, 0, 1, 1)}
@@ -84,31 +87,65 @@ class FunctorUniverseInterfaceTest {
                 identityAt.{1, 2}(C, x) == C.id(x) by proof { @exact(refl) }
 
             public theorem maximumFirst(C: Category.{2, 1}, x: C.obj):
-                wideObjects(C, x) == wideObjects.{1, 2}(C, x) by proof { @exact(refl) }
+                objectIdentity(C, x) == objectIdentity.{1, 2}(C, x) by proof { @exact(refl) }
             public theorem maximumLast(C: Category.{1, 2}, x: C.obj):
                 wideArrows(C, x) == wideArrows.{1, 2}(C, x) by proof { @exact(refl) }
             public theorem maximumReached(C: Category.{2, 2}, x: C.obj):
-                wideObjects.{2, 1}(C, x) == C.id(x) by proof { @exact(refl) }
+                objectIdentity.{2, 1}(C, x) == C.id(x) by proof { @exact(refl) }
+
+            public theorem symbolicFirst(C: Category.{w + 1, w}, x: C.obj):
+                objectIdentity(C, x) == objectIdentity.{w, w + 1}(C, x) by proof { @exact(refl) }
+            public theorem symbolicLast(C: Category.{w, w + 1}, x: C.obj):
+                wideArrows(C, x) == wideArrows.{w, w + 1}(C, x) by proof { @exact(refl) }
+            public theorem independentBound(C: Category.{max(w + 1, z), w}, x: C.obj):
+                objectIdentity(C, x) == objectIdentity.{w, max(w + 1, z)}(C, x) by proof { @exact(refl) }
+            public theorem symbolicReached(C: Category.{w + 1, w + 1}, x: C.obj):
+                objectIdentity.{w + 1, w}(C, x) == C.id(x) by proof { @exact(refl) }
+
+            public theorem positiveGuard(C: Category.{w + 1, w + 1 + 1}, x: C.obj):
+                guardedArrows(C, x) == guardedArrows.{w + 1, w + 1 + 1}(C, x) by proof { @exact(refl) }
+            public ghost fun possibleZero(C: Category.{w, w}, x: C.obj): C.hom(x, x) = guardedArrows.{w, 0}(C, x)
         """.trimIndent()
         client.writeText(source)
         CompilationSession(listOf(input)).use { session ->
             val checked = session.check(listOf(client), listOf(clientRoot)).modules.single()
-            for (name in listOf("small", "differentEnds", "mixed", "merged", "maximumFirst", "maximumLast", "maximumReached")) {
+            val theorems = listOf(
+                "small", "differentEnds", "mixed", "merged", "maximumFirst", "maximumLast", "maximumReached",
+                "symbolicFirst", "symbolicLast", "independentBound", "symbolicReached", "positiveGuard",
+            )
+            for (name in theorems) {
                 val theorem = LName("client.$name")
                 checked.replay(theorem)
                 assertEquals(emptySet<LName>(), checked.axiomsOf(theorem))
             }
 
-            fun reject(original: String, replacement: String, reason: String) {
-                client.writeText(source.replace(original, replacement))
+            fun rejectSource(invalid: String, reason: String): LogicDiagnostic {
+                client.writeText(invalid)
                 val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
                 assertContains(failure.message.orEmpty(), reason)
+                return failure
+            }
+            fun reject(original: String, replacement: String, reason: String) {
+                rejectSource(source.replace(original, replacement), reason)
             }
             reject("identityAt.{1, 2}", "identityAt", "unresolved universe")
-            reject("wideObjects.{2, 1}", "wideObjects", "unresolved universe")
+            reject("objectIdentity.{2, 1}", "objectIdentity", "unresolved universe")
+            reject("objectIdentity.{w + 1, w}", "objectIdentity", "missing positions 2")
+            reject("guardedArrows.{w, 0}", "guardedArrows", "missing positions 2")
             reject("atPoint.{0, 3, 2, 1}", "atPoint.{0, 3, 2, 0}", "type mismatch")
             reject("Type 3 = Functor", "Type 2 = Functor", "type mismatch")
             reject("Type 1 = NatTrans", "Type 0 = NatTrans", "type mismatch")
+
+            // Isolate the inferred call so a malformed explicit comparison cannot cause the rejection.
+            fun conflict(levels: String, call: String) {
+                val invalid = source + "\npublic ghost fun bad(C: Category.{$levels}, x: C.obj): C.hom(x, x) = $call(C, x)"
+                val failure = rejectSource(invalid, "incompatible universe arguments")
+                assertEquals(invalid.lines().size, failure.span.start.line)
+            }
+            conflict("w + 1, w + 1 + 1", "objectIdentity")
+            conflict("w + 1 + 1, w + 1", "wideArrows")
+            // With w = 0, imax(v, w) is zero even when v is positive.
+            conflict("w, w + 1", "guardedArrows")
         }
     }
 

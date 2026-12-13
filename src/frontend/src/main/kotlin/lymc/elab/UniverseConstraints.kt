@@ -1,0 +1,134 @@
+package lymc.elab
+
+import lymc.core.CoreLevel
+import lymc.core.LName
+import lymc.core.PROP_SORT_LEVEL
+import lymc.core.equivalentTo
+import lymc.core.leq
+import lymc.core.level
+import lymc.core.max
+import lymc.core.parameterIds
+import lymc.core.render
+import lymc.core.substituteParams
+
+/** Relation of the declaration's pattern to a rigid level in the caller's scope. */
+internal enum class LevelRelation(val symbol: String) {
+    EQUAL("="), AT_LEAST(">="), AT_MOST("<=");
+
+    fun holds(value: CoreLevel, actual: CoreLevel): Boolean = when (this) {
+        EQUAL -> value.equivalentTo(actual)
+        AT_LEAST -> actual.leq(value)
+        AT_MOST -> value.leq(actual)
+    }
+}
+
+internal data class UniverseConstraint(
+    val pattern: CoreLevel, val relation: LevelRelation, val actual: CoreLevel, val family: LName?,
+) {
+    fun describe(): String = "${family ?: "Sort"} requires ${pattern.render()} ${relation.symbol} ${actual.render()}"
+}
+
+/**
+ * The caller's level parameters are rigid, even if their numeric ids coincide with the
+ * declaration's. Only inspect the pattern for unknowns. Bounds are reconstructed from
+ * the current candidate's constraints, so speculative matching only snapshots the
+ * equations and the keys of the monotonically growing substitution.
+ */
+internal class UniversePropagation(
+    private val parameters: List<Int>,
+    private val levels: MutableMap<Int, CoreLevel>,
+) {
+    private val lower = mutableMapOf<Int, CoreLevel>()
+    private val upper = mutableMapOf<Int, MutableList<CoreLevel>>()
+    private var changed = false
+
+    fun conflict(constraints: List<UniverseConstraint>): UniverseConstraint? {
+        do {
+            changed = false
+            for (constraint in constraints) {
+                if (!constrain(constraint.pattern, constraint.relation, constraint.actual)) return constraint
+            }
+        } while (changed)
+        return null
+    }
+
+    private fun known(pattern: CoreLevel): CoreLevel? =
+        if (pattern.parameterIds().any { it in parameters && it !in levels }) null
+        else pattern.substituteParams(levels)
+
+    private fun bound(id: Int, relation: LevelRelation, actual: CoreLevel): Boolean {
+        var minimum = lower[id] ?: PROP_SORT_LEVEL
+        val limits = upper.getOrPut(id) { mutableListOf() }
+        if (relation != LevelRelation.AT_MOST && !actual.leq(minimum)) {
+            minimum = if (minimum.leq(actual)) actual else minimum.max(actual)
+            lower[id] = minimum
+            changed = true
+        }
+        if (relation != LevelRelation.AT_LEAST && limits.none { it.leq(actual) }) {
+            limits += actual
+            changed = true
+        }
+        if (limits.any { !minimum.leq(it) }) return false
+        if (limits.any { it.leq(minimum) }) {
+            levels[id] = minimum
+            changed = true
+        }
+        return true
+    }
+
+    private fun positive(pattern: CoreLevel): Boolean {
+        val minimum = pattern.substituteParams(parameters.associateWith { levels[it] ?: lower[it] ?: PROP_SORT_LEVEL })
+        return level(1).leq(minimum)
+    }
+
+    // max(x, y) >= a forces y >= a if x cannot reach a. At zero, y >= a holds
+    // unconditionally, so an identically zero x can also be dropped.
+    private fun below(pattern: CoreLevel, actual: CoreLevel): Boolean {
+        fun sufficient(limit: CoreLevel) = limit.leq(PROP_SORT_LEVEL) || CoreLevel.Succ(limit).leq(actual)
+        known(pattern)?.let { return sufficient(it) }
+        return when (pattern) {
+            is CoreLevel.Param -> upper[pattern.id]?.any(::sufficient) == true
+            is CoreLevel.Max -> below(pattern.left, actual) && below(pattern.right, actual)
+            else -> false
+        }
+    }
+
+    private fun constrain(pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel): Boolean {
+        known(pattern)?.let { return relation.holds(it, actual) }
+        if (pattern is CoreLevel.Param) return bound(pattern.id, relation, actual)
+        if (relation == LevelRelation.EQUAL) {
+            return constrain(pattern, LevelRelation.AT_MOST, actual) && constrain(pattern, LevelRelation.AT_LEAST, actual)
+        }
+        val atMost = relation == LevelRelation.AT_MOST
+        if (!atMost && actual.leq(PROP_SORT_LEVEL)) return true
+        return when (pattern) {
+            is CoreLevel.Succ -> when (actual) {
+                is CoreLevel.Fixed -> actual.value > 0 && constrain(pattern.level, relation, level(actual.value - 1))
+                is CoreLevel.Succ -> constrain(pattern.level, relation, actual.level)
+                // A symbolic maximum need not have an expressible predecessor.
+                else -> !atMost || level(1).leq(actual)
+            }
+            is CoreLevel.Max -> maximum(pattern.left, pattern.right, relation, actual)
+            is CoreLevel.IMax -> {
+                // imax(x, y) is zero exactly when y is zero. Its left branch can
+                // contribute an unconditional bound only when y is always positive.
+                when {
+                    known(pattern.right)?.leq(PROP_SORT_LEVEL) == true -> relation.holds(PROP_SORT_LEVEL, actual)
+                    atMost && !positive(pattern.right) -> constrain(pattern.right, relation, actual)
+                    !atMost && level(1).leq(actual) -> constrain(pattern.right, relation, level(1)) &&
+                        maximum(pattern.left, pattern.right, relation, actual)
+                    else -> maximum(pattern.left, pattern.right, relation, actual)
+                }
+            }
+            is CoreLevel.Fixed, is CoreLevel.Param -> error("atomic universe already handled")
+        }
+    }
+
+    private fun maximum(left: CoreLevel, right: CoreLevel, relation: LevelRelation, actual: CoreLevel): Boolean =
+        when {
+            relation == LevelRelation.AT_MOST -> constrain(left, relation, actual) && constrain(right, relation, actual)
+            below(left, actual) -> constrain(right, relation, actual)
+            below(right, actual) -> constrain(left, relation, actual)
+            else -> true
+        }
+}
