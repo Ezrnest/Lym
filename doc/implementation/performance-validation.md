@@ -2,6 +2,8 @@
 
 按改动范围选择定向检查。测试运行使用 JDK 28 preview，常规堆上限 512 MiB。Gradle 将测试类分派给多个 JVM，工具链组至多四个进程，JVM 集成组至多三个进程。同一 JVM 可以依次执行多个测试类。 [验证工具](../../tools/README.md)
 
+构建发行包时，`:toolchain:compileBundledPrelude` 从源码检查完整 Prelude 并生成重放工件，单独使用 1 GiB 堆上限。冷查基准和安装版验收仍使用 512 MiB。
+
 | 验证项 | 命令 | 范围 |
 | --- | --- | --- |
 | 依赖边界 | `./gradlew :foundationTest` | 检查生产源码及项目之间的依赖方向，快速验证限 1 分钟。 |

@@ -39,7 +39,7 @@ val compileBundledPrelude = tasks.register<JavaExec>("compileBundledPrelude") {
     mainClass.set("lymc.toolchain.BundledPreludeReplay")
     javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(28) })
     jvmArgs("--enable-preview")
-    maxHeapSize = "512m"
+    maxHeapSize = "1g"
     args(preludeReplayFile.get().asFile)
     outputs.file(preludeReplayFile)
 }
