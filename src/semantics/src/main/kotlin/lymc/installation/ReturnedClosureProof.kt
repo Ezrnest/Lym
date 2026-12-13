@@ -15,6 +15,7 @@ private val returnedClosureType = LName("lym.program.semantics.callable.LinkedWo
 private val returnedFactoryLaw = LName("lym.program.semantics.callable.linkedNativeFactoryReturnsNormalClosure")
 private val returnedClosureObservation = LName("lym.program.semantics.callable.returnedClosureNormal")
 private val callable = LName("lym.program.semantics.callable")
+private val bindNormalThenExit = callable.child("linkedWorkerBindNormalThenExit")
 private val nestedClosureType = callable.child("LinkedWorkerReturnsClosureWith")
 private val nestedFactoryLaw = callable.child("linkedNativeFactoryReturnsClosureWith")
 private val nestedObservation = callable.child("returnedClosureWith")
@@ -23,7 +24,7 @@ private val nestedPost = callable.child("returnedClosureWithPost")
 
 internal val returnedClosureReferences = linkedNormalExitReferences + boundNormalExitReferences +
     callbackNormalExitReferences + setOf(returnedClosureType, returnedFactoryLaw, returnedClosureObservation,
-        nestedClosureType, nestedFactoryLaw, nestedObservation, nestedNormal, nestedPost)
+        nestedClosureType, nestedFactoryLaw, nestedObservation, nestedNormal, nestedPost, bindNormalThenExit)
 
 internal data class ReturnedClosureAt(
     val signature: LinkedCallbackReceiptSignature, val post: LymTerm, val measured: LinkedMeasuredFieldGuarantee?,
@@ -115,12 +116,41 @@ internal class ReturnedClosureGoal(
     val depth: Int, val measuredField: CheckedFieldCallbackAdmission? = null, val prove: () -> LymTerm,
 )
 
-internal fun CheckedLinkedWorkers.directlyReturnedCallback(): EffectProofCallbackCreation? {
-    if (body.calls.callbackSites.isEmpty()) return null
-    val entry = entry(0)
-    val bind = entry.checkedStep() as? EffectProofStep.Bind ?: return null
+private fun EffectProofCode.returnedFactory(): EffectProofCallbackCreation? {
+    val bind = checkedStep() as? EffectProofStep.Bind ?: return null
     val creation = bind.callbackCreation ?: return null
-    return creation.takeIf { entry.resume(bind.next, bound(0), addedBinders = 1).checkedReturnValue() == bound(0) }
+    return creation.takeIf { resume(bind.next, bound(0), addedBinders = 1).checkedReturnValue() == bound(0) }
+}
+
+// Completion can be inferred for a bare factory. A normal-exit proof for a
+// preceding computation does not establish that the computation terminates.
+internal fun CheckedLinkedWorkers.directlyReturnedCallback(): EffectProofCallbackCreation? =
+    if (body.calls.callbackSites.isEmpty()) null else entry(0).returnedFactory()
+
+private class FactoryPath(
+    val creation: EffectProofCallbackCreation, val prefixLength: Int, val calls: Set<EffectCallInstance>,
+)
+
+/** Follow only ordinary straight-line binds. A conditional call needs its own
+ * entry receipts, and a branch needs evidence for every returned handle. */
+private fun CheckedLinkedWorkers.factoryPath(): FactoryPath? {
+    if (body.calls.callbackSites.isEmpty()) return null
+    val calls = linkedSetOf<EffectCallInstance>()
+    var code = entry(0)
+    var length = 0
+    while (true) {
+        code.returnedFactory()?.let { return FactoryPath(it, length, calls) }
+        val bind = code.checkedStep() as? EffectProofStep.Bind ?: return null
+        if (bind.staticCall == null && bind.returned == null) {
+            val instance = (bind.invocation as? EffectProofInvocation.Named)?.instance ?: return null
+            val name = instance.target
+            if (!callee(name).sourceInterface.noThrow || callbackParameters(name).isNotEmpty() ||
+                nominalAdmissions(name).isNotEmpty() || fieldAdmissions(name).isNotEmpty()) return null
+            calls += instance
+        }
+        code = code.resume(bind.next, bound(0), addedBinders = 1)
+        length++
+    }
 }
 
 /** Certify an issued callback only if this worker returns the exact reply from its checked factory. */
@@ -128,21 +158,21 @@ internal fun returnedClosureGoal(
     kernel: LymKernel, worker: CheckedLinkedWorkers, accessor: (LName) -> LName,
 ): ReturnedClosureGoal? {
     val body = worker.body
-    val creation = worker.directlyReturnedCallback() ?: return null
+    val path = worker.factoryPath() ?: return null
     val shape = EffectCallbackType.shape(kernel.whnf(body.context, body.resultType))
         ?.takeIf { it.hasSupportedBound } ?: return null
-    val target = creation.origin.instance
+    val target = path.creation.origin.instance
     val callee = worker.callees[target.target] ?: return null
     if (!callee.hasNormalExitProof || worker.callbackParameters(target.target).isNotEmpty() ||
         worker.nominalAdmissions(target.target).isNotEmpty()) return null
     val measured = (callee as? CheckedEffectProgram)?.measuredFieldNormal
     val captured = if (worker.fieldAdmissions(target.target).isEmpty()) null else {
-        if (measured == null) return null
+        if (measured == null || path.prefixLength != 0) return null
         capturedCallbackField(kernel, worker, target, measured.field, accessor) ?: return null
     }
 
     val depth = 1 + if (captured == null) callee.returnedClosureDepth else 0
-    val requirements = LinkedWorkerRequirements(calls = listOf(target), factories = emptyList(), callbacks = listOf(target),
+    val requirements = LinkedWorkerRequirements(calls = (path.calls + target).toList(), factories = emptyList(), callbacks = listOf(target),
         returnedCalls = if (depth > 1) setOf(target) else emptySet(),
         measuredCalls = if (captured == null) emptySet() else setOf(target))
     val calls = LinkedWorkerCalls.prepare(body.context, worker, requirements, accessor) { scope, call, _ ->
@@ -169,18 +199,39 @@ internal fun returnedClosureGoal(
     val parameters = contract.indices + calls.baseAt(context)
     val program = applyConstant(worker.sir.name, worker.sir.workerUniverses, (context.size - 1 downTo added).map(::bound))
     return ReturnedClosureGoal(context, applyConstant(contract.guarantee, signature.levels, parameters + program), requirements, depth, captured) {
-        val site = checkNotNull((worker.entry(added).checkedStep() as EffectProofStep.Bind).callbackCreation)
-        val operands = site.adapter.factoryOperands
-        val checked = if (field == null) registry.callbackWorkerNormal(context, site) else {
-            returnedMeasuredWorker(kernel, context, calls, site, field)
+        fun prove(scope: CoreContext, code: EffectProofCode, remaining: Int): LymTerm {
+            val extra = scope.size - context.size
+            if (remaining > 0) {
+                val bind = code.checkedStep() as EffectProofStep.Bind
+                val system = worker.systemAt(scope)
+                val error = worker.errorAt(scope)
+                val head = if (bind.staticCall != null || bind.returned != null) {
+                    NormalExitProof(kernel, accessor = accessor, universe = body.workUniverse)
+                        .prove(scope, system, error, bind.reply, code.first(bind.first), registry)
+                } else {
+                    val call = bind.invocation as EffectProofInvocation.Named
+                    registry.namedNormal(scope, system, error, bind.reply, bind.first, call, registry.registered(scope, call))
+                }
+                val tail = prove(scope.extend("reply", bind.reply), code.resume(bind.next, bound(0), addedBinders = 1), remaining - 1)
+                return applyConstant(bindNormalThenExit, listOf(body.workUniverse), listOf(system, error, body.resultAt(scope),
+                    calls.tableAt(scope), calls.baseAt(scope), bind.reply, bind.first, bind.next,
+                    contract.observation().weaken(extra), head, LymTerm.Lam(bind.reply, tail)))
+            }
+            val site = checkNotNull(code.returnedFactory())
+            val operands = site.adapter.factoryOperands
+            val checked = if (field == null) registry.callbackWorkerNormal(scope, site) else {
+                returnedMeasuredWorker(kernel, scope, calls, site, field)
+            }
+            val nested = if (depth > 1) {
+                val packet = LymTerm.App(site.adapter.unpack.weaken(1), bound(0))
+                val law = calls.returnedClosureLaw(scope, target)
+                LymTerm.Lam(site.adapter.signature.first(), LymTerm.App(law.weaken(1), packet))
+            } else null
+            return applyConstant(contract.factoryLaw, signature.levels, parameters.map { it.weaken(extra) } +
+                listOf(operands[2], operands[4], operands[5], site.ticket, site.adapter.worker,
+                    calls.callbackSelection(scope, target), site.capture, checked) + listOfNotNull(nested))
         }
-        val nested = if (depth > 1) {
-            val packet = LymTerm.App(site.adapter.unpack.weaken(1), bound(0))
-            val law = calls.returnedClosureLaw(context, target)
-            LymTerm.Lam(site.adapter.signature.first(), LymTerm.App(law.weaken(1), packet))
-        } else null
-        applyConstant(contract.factoryLaw, signature.levels, parameters + listOf(operands[2], operands[4], operands[5],
-            site.ticket, site.adapter.worker, calls.callbackSelection(context, target), site.capture, checked) + listOfNotNull(nested))
+        prove(context, worker.entry(added), path.prefixLength)
     }
 }
 

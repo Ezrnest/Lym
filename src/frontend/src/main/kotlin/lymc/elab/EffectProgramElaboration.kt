@@ -503,6 +503,11 @@ private sealed interface EffectInvocation : CallCandidate {
     }
 }
 
+/** Entry evidence and values already belong to this region's incoming scope. */
+private class EnteredCall(
+    override val span: SourceSpan, val target: EffectInvocation.Named, val error: LymTerm.Const, val arguments: List<PureValue>,
+) : EffectRegionBody
+
 private data class WrittenEffectCall(
     val invocation: EffectInvocation, val error: LymTerm.Const?, val parameters: List<LymTerm>,
     val operands: List<PureValue?>, val receiver: PureValue?, val expected: LymTerm?,
@@ -602,7 +607,10 @@ private fun joinFailureCarriers(
 private class ObservedFailure(val type: LymTerm.Const, val signed: RuntimeFailureOperand? = null)
 
 /** The incoming exception type and any common signed source are determined by the protected exits. */
-private class FailureLanding(private val fallback: LymTerm.Const, private val lineage: (LymTerm.Const) -> List<LName>) {
+private class FailureLanding(
+    private val fallback: LymTerm.Const, private val lineage: (LymTerm.Const) -> List<LName>,
+    val callback: CallbackOutcome.ProtectedBody?,
+) {
     var observed: ObservedFailure? = null
     private var resolved: ObservedFailure? = null
     val type: LymTerm.Const get() = checkNotNull(resolved) { "exception landing has not been resolved" }.type
@@ -747,7 +755,7 @@ internal fun elaborateEffectBody(
     indexedOperation: IndexedOperation? = null,
     literalTerms: (() -> LogicTerms)? = null,
     bindGroup: ((LogicScope, Int) -> LogicScope)? = null,
-    callbackOutcome: CallbackOutcome? = null,
+    callbackBody: CallbackOutcome.ProtectedBody? = null,
 ): ElaboratedEffectBody {
     val declaration = prepared.declaration
     terms.grouping.definition(declaration)
@@ -2245,9 +2253,10 @@ internal fun elaborateEffectBody(
             }
         }
 
-        fun handle(expression: Expr.Try, expected: LymTerm?, allowsReturn: Boolean = false): CheckedControl {
-            expression.finalizer?.let { return withCleanup(expression, it, expected, allowsReturn) }
-            val clauses = expression.handlers.map { handler ->
+        fun handleRegion(
+            body: EffectRegionBody, handlers: List<WhenCase>, expected: LymTerm?, allowsReturn: Boolean,
+        ): CheckedControl {
+            val clauses = handlers.map { handler ->
                 fun unsupported(): Nothing =
                     throw LogicDiagnostic(handler.span, "catch requires a binding or wildcard pattern")
                 if (handler.guard != null || handler.alternatives.isNotEmpty()) unsupported()
@@ -2258,17 +2267,20 @@ internal fun elaborateEffectBody(
                     else -> unsupported()
                 }
             }
-            val first = clauses.firstOrNull() ?: throw LogicDiagnostic(expression.span, "catch requires at least one handler")
-            val landing = FailureLanding(first.type ?: LymTerm.Const(LName("lym.core.RuntimeException")), ::lineage)
+            val first = clauses.firstOrNull() ?: throw LogicDiagnostic(body.span, "catch requires at least one handler")
+            // Only the synthetic outer catch may finish the callback. A source catch
+            // shadows it even when its protected body contains the same call.
+            val landing = FailureLanding(first.type ?: LymTerm.Const(LName("lym.core.RuntimeException")), ::lineage,
+                callbackBody?.takeIf { it.expression.handlers === handlers })
             val state = (mutable.values + returnLocals + failureLocals).distinct()
             val lexicalDepth = scope.bindings.size
             val stateTypes = state.map { it.typeAt(lexicalDepth) }
             val layout = stateTypes.takeIf { it.isNotEmpty() }?.let(::SirLocalStateLayout)
             fun handlerResult(region: CheckedEffectRegion): LymTerm? =
                 region.resultAt(lexicalDepth) {
-                    throw LogicDiagnostic(expression.span, "try result uses a binder local to the protected body or handler")
+                    throw LogicDiagnostic(body.span, "try result uses a binder local to the protected body or handler")
                 }
-            val firstRegion = elaborateRegion(EffectRegionBody.Source(expression.body), scope, expected, functionBody = false, allowsReturn = allowsReturn,
+            val firstRegion = elaborateRegion(body, scope, expected, functionBody = false, allowsReturn = allowsReturn,
                 capturedMutable = mutable, capturedVersions = versions, normalLocals = state,
                 inheritedWriteScope = writeScope,
                 returnLocals = returnLocals, failureLocals = state, caughtFailure = landing,
@@ -2325,12 +2337,12 @@ internal fun elaborateEffectBody(
                 }
             }
             if (!exhaustive) {
-                recordRaisedException(incoming, expression.span, caughtFailure, reachedFailure.signed)
+                recordRaisedException(incoming, body.span, caughtFailure, reachedFailure.signed)
             }
             val recoveryRegions = arms.map(CheckedCatchArm::region)
-            val joined = join(expected, listOf(firstRegion) + recoveryRegions, expression.span,
+            val joined = join(expected, listOf(firstRegion) + recoveryRegions, body.span,
                 "protected body and catch handlers have incompatible result types")
-            val reply = joined?.let { RegionReplyType(it, lexicalDepth, payloadSort(it, scope.context, expression.span)) }
+            val reply = joined?.let { RegionReplyType(it, lexicalDepth, payloadSort(it, scope.context, body.span)) }
             reply?.let { includePayload(it.sort) }
             val protected = firstRegion.withState(state, replyType = reply)
             val checkedArms = arms.map { it.copy(region = it.region.withState(state, replyType = reply)) }
@@ -2415,6 +2427,11 @@ internal fun elaborateEffectBody(
                 val continued = LymTerm.Lam(protectedFlow.type, resumed)
                 coreCall(EffectCore.bind, ambientTypes + listOf(protectedFlow.type, resultType.type, protected.core(protectedFlow), continued))
             }
+        }
+
+        fun handle(expression: Expr.Try, expected: LymTerm?, allowsReturn: Boolean = false): CheckedControl {
+            expression.finalizer?.let { return withCleanup(expression, it, expected, allowsReturn) }
+            return handleRegion(EffectRegionBody.Source(expression.body), expression.handlers, expected, allowsReturn)
         }
 
         fun registrationArgument(target: LName, actual: LymTerm, span: SourceSpan): LymTerm {
@@ -2576,7 +2593,7 @@ internal fun elaborateEffectBody(
                     recordRaisedException(callError, span, caughtFailure)
                     // A registered call can deliver its exceptional reply to a lexical handler
                     // without specializing the public carrier of a callback adapter.
-                    if (callbackOutcome == null || named == null || caughtFailure == null) {
+                    if (callbackBody == null || named == null || caughtFailure == null) {
                         bodyEmission = bodyEmission.copy(callCarrier = joinFailureCarriers(bodyEmission.callCarrier, callError, ::lineage, span))
                     }
                 } else caughtFailure?.accept(callError, span)
@@ -2922,6 +2939,35 @@ internal fun elaborateEffectBody(
             return EffectCallContexts(contexts, rank, coercion)
         }
 
+        fun bindControlResult(control: CheckedControl, binding: String? = null): CheckedLocal {
+            val replyType = checkNotNull(control.replyType)
+            val types = listOf(replyType) + control.state.map { it.typeAt(scope.bindings.size) }
+            val ambient = ambientArgs()
+            val exits = effectRegionExitsAtCalls(control.end, ::callMayEscape)
+            val packet = EffectValuePacket(types, listOf(control.replySort) + List(control.state.size) { level(1) })
+            val depth = scope.bindings.size
+            val returned = if (exits.returns) returnPacketAt(scope.bindings.size) else null
+            val loopExit = loopDestination?.exitType(scope.bindings.size).takeIf { exits.breaks }
+            val unpack: ((LymTerm) -> LymTerm.Lam)? =
+                if (control.state.isEmpty()) null else { tail ->
+                    val inner = types.indices.reversed().fold(tail) { body, index -> LymTerm.Lam(types[index].weaken(index), body) }
+                    packet.bind(inner, ::accessor)
+                }
+            steps += EffectStep(control.end, replyType, ambient, emit = {
+                val failure = failureType(depth, ambient[1], exits.mayEscape)
+                val reply = EffectRegionResult(packet.type, returned, failure, loopExit,
+                    backType(exits.continues, depth), encodingUniverse)
+                EffectStepCore.Action(control.core(reply), reply)
+            }, continueWith = unpack)
+            scope = scope.extend(binding, replyType)
+            val slot = scope.bindings.lastIndex
+            for (variable in control.state) {
+                scope = scope.extend(null, variable.typeAt(scope.bindings.size))
+                if (variable in control.changed) update(variable, reply())
+            }
+            return CheckedLocal(SirValue.Local(slot), bound(control.state.size))
+        }
+
         fun finishInvocation(
             call: Expr.Call, written: WrittenEffectCall, contexts: EffectCallContexts, binding: String?,
         ): CheckedLocal {
@@ -2996,7 +3042,18 @@ internal fun elaborateEffectBody(
                         }
                         arguments
                     }
-                    emitCheckedInvocation(call.span, invocation, written.error, workerArguments)
+                    // A decision failure belongs to the caller. Catch a checked body failure
+                    // only after the last guard, before joining it with the decision's error.
+                    val error = written.error
+                    val handler = if (named != null && error != null && requirements.any { it.runtime != null } &&
+                        mutable.isEmpty() && returnLocals.isEmpty() && failureLocals.isEmpty()) {
+                        caughtFailure?.callback?.workerFailure(error.name, lineage(error))
+                    } else null
+                    if (handler == null) emitCheckedInvocation(call.span, invocation, error, workerArguments)
+                    else {
+                        val entered = EnteredCall(call.span, checkNotNull(named), checkNotNull(error), workerArguments)
+                        bindControlResult(handleRegion(entered, listOf(handler), null, allowsReturn = true)).value()
+                    }
                 }
             }
             val reply = CheckedLocal(value.sir as SirValue.Local, value.term)
@@ -3072,7 +3129,10 @@ internal fun elaborateEffectBody(
         fun invoke(call: Expr.Call, candidates: List<CallCandidate>, expected: LymTerm?, binding: String?): CheckedLocal =
             terms.withinCall { selectInvocation(call, candidates, expected, binding) }()
 
-        fun selectMember(selection: Expr.Field, expected: LymTerm?, binding: String?): CheckedLocal {
+        fun selectMember(
+            selection: Expr.Field, expected: LymTerm?, binding: String?,
+            bindReceiver: (LocalBoundEffectMethod.Registered, LymTerm, String?, SourceSpan) -> CheckedLocal,
+        ): CheckedLocal {
             val depth = scope.bindings.size
             val receiver = evaluateOperand(selection.target, null)
             val receiverType = kernel.whnf(scope.context, kernel.infer(scope.context, receiver.term))
@@ -3118,6 +3178,15 @@ internal fun elaborateEffectBody(
                 ?: throw LogicDiagnostic(selection.span, "effect method '${selection.name}' cannot be bound as a local value")
             val owner = checkedView(receiver, method.receiverType, selection.target.span)
             val captured = LocalBoundEffectMethod.Registered(method, owner.operand)
+            if (expected != null && literalTerms != null) {
+                val type = expected.weaken(scope.bindings.size - depth)
+                val view = EffectCallbackType.shape(kernel.whnf(scope.context, type))
+                // A plain local can keep its direct method handle until it actually escapes.
+                if (view != null && (binding == null || !target.noThrow || target.arguments.requirements.isNotEmpty() ||
+                        view.errorType != LymTerm.Const(CorePrelude.NOTHING))) {
+                    return bindReceiver(captured, type, binding, selection.span)
+                }
+            }
             val receiverTerm = captured.receiverValue(scope).term
             val factory = boundFactory(method)
             val types = ambientArgs()
@@ -3176,7 +3245,8 @@ internal fun elaborateEffectBody(
                     }
                 }
             }
-            if (groups != null || outcome != null && target.nominalOwner == null) {
+            val needsEvidence = target.noThrow && target.arguments.requirements.isNotEmpty()
+            if (groups != null || target.nominalOwner == null && (outcome != null || needsEvidence)) {
                 val parameters = view.parameterTypes.indices.map { index ->
                     Param("\$argument$index", TypeAst.Hole(reference.span), false, reference.span)
                 }
@@ -3274,7 +3344,8 @@ internal fun elaborateEffectBody(
             val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.nextLiteral)
             val captureParameters = captures.map { (spelling, _) -> Param(spelling, TypeAst.Hole(expression.span), false, expression.span) }
             val outcome = CallbackOutcome.forBound(shape.errorType)
-            val body = outcome?.protect(expression.body) { childTerms.callbackExceptionType(it, expression.span) } ?: expression.body
+            val protected = outcome?.protect(expression.body) { childTerms.callbackExceptionType(it, expression.span) }
+            val body = protected?.expression ?: expression.body
             val function = FunDecl(worker.value, emptySet(), declaration.typeParams, captureParameters + expression.params,
                 TypeAst.Hole(expression.span), emptyList(), body, expression.span, Visibility.PRIVATE, noThrow = true)
             // These parameters and the dependent reply came from the already elaborated outer telescope.
@@ -3283,7 +3354,7 @@ internal fun elaborateEffectBody(
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                 pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms,
-                bindGroup = adapter?.inLiteral(::rebase), callbackOutcome = outcome)
+                bindGroup = adapter?.inLiteral(::rebase), callbackBody = protected)
             if (region.inferredError != null) {
                 if (outcome != null) {
                     throw LogicDiagnostic(expression.span, "a callback can raise an exception outside its declared #throws bound")
@@ -3421,7 +3492,7 @@ internal fun elaborateEffectBody(
             // A closed literal can stay in the checked call. It consumes no runtime slot,
             // remains available for proofs and leaves a returned factory as the first step.
             val keepConstants = expected != null && literalTerms != null && prefix.arguments.any { it.isClosedNatural }
-            if (keepConstants || !final || outcome != null || prefix.valueIndices.isNotEmpty() ||
+            if (keepConstants || !final || outcome != null || signature.nominalOwner != null || prefix.valueIndices.isNotEmpty() ||
                 signature.arguments.requirements.isNotEmpty()) {
                 // Recheck static evidence for every admitted argument. Dynamic decisions
                 // use the heap on each invocation and must fit the callback's error bound.
@@ -3436,6 +3507,21 @@ internal fun elaborateEffectBody(
             return bindResolvedCallback(callback, binding, errorType, captures)
         }
 
+        fun bindReceiver(
+            captured: LocalBoundEffectMethod.Registered, expected: LymTerm, binding: String?, span: SourceSpan,
+        ): CheckedLocal {
+            val target = captured.method.signature
+            if (target.arguments.callSignature.contextParameters.isNotEmpty()) {
+                throw LogicDiagnostic(span, "a method callback needs explicit ordinary parameters")
+            }
+            // The receiver was evaluated and checked at selection. Its heap observations
+            // belong to the subsequent invocation, just as for a grouped prefix.
+            val groups = ApplicationGroups(listOf(1, target.parameterTypes.size - 1))
+            val prefix = EffectGroupPrefix(target, target, emptyList(), listOf(captured.receiverValue(scope)),
+                groups, 1, scope.bindings.size, span)
+            return bindGroupCallback(prefix, expected, binding, span)
+        }
+
         fun atom(expression: Expr, expected: LymTerm? = null, binding: String? = null): CheckedLocal {
             if (expression is Expr.Index) return atom(expression.getCall(), expected, binding)
             if (expression is Expr.Name) scope.effectGroup(expression.value)?.let {
@@ -3446,10 +3532,17 @@ internal fun elaborateEffectBody(
             }
             if (expected != null && (expression is Expr.Name || expression is Expr.Field || expression is Expr.TypeApply) &&
                 terms.isEffectCallbackType(expected, scope)) {
+                if (expression is Expr.Name && literalTerms != null) {
+                    val method = scope.runtimeLocal(expression.value, expression.span)
+                        ?.let(scope::localPosition)?.let(scope::boundMethodAt)
+                    if (method is LocalBoundEffectMethod.Registered) return bindReceiver(method, expected, binding, expression.span)
+                }
                 bindCallback(expression, expected, binding) { literal, type, slot -> bindLiteral(literal, type, slot) }
                     ?.let { return it }
             }
-            if (expression is Expr.Field && !terms.isQualifiedValue(expression, scope)) return selectMember(expression, expected, binding)
+            if (expression is Expr.Field && !terms.isQualifiedValue(expression, scope)) {
+                return selectMember(expression, expected, binding, ::bindReceiver)
+            }
             if (expression is Expr.Call) {
                 arraySlotRequest(expression, binding = binding)?.let { return it }
                 val entered = scope.bindings.size
@@ -3509,35 +3602,6 @@ internal fun elaborateEffectBody(
                 return value
             }
             return compute(expression, expected, binding)
-        }
-
-        fun bindControlResult(control: CheckedControl, binding: String? = null): CheckedLocal {
-            val replyType = checkNotNull(control.replyType)
-            val types = listOf(replyType) + control.state.map { it.typeAt(scope.bindings.size) }
-            val ambient = ambientArgs()
-            val exits = effectRegionExitsAtCalls(control.end, ::callMayEscape)
-            val packet = EffectValuePacket(types, listOf(control.replySort) + List(control.state.size) { level(1) })
-            val depth = scope.bindings.size
-            val returned = if (exits.returns) returnPacketAt(scope.bindings.size) else null
-            val loopExit = loopDestination?.exitType(scope.bindings.size).takeIf { exits.breaks }
-            val unpack: ((LymTerm) -> LymTerm.Lam)? =
-                if (control.state.isEmpty()) null else { tail ->
-                    val inner = types.indices.reversed().fold(tail) { body, index -> LymTerm.Lam(types[index].weaken(index), body) }
-                    packet.bind(inner, ::accessor)
-                }
-            steps += EffectStep(control.end, replyType, ambient, emit = {
-                val failure = failureType(depth, ambient[1], exits.mayEscape)
-                val reply = EffectRegionResult(packet.type, returned, failure, loopExit,
-                    backType(exits.continues, depth), encodingUniverse)
-                EffectStepCore.Action(control.core(reply), reply)
-            }, continueWith = unpack)
-            scope = scope.extend(binding, replyType)
-            val slot = scope.bindings.lastIndex
-            for (variable in control.state) {
-                scope = scope.extend(null, variable.typeAt(scope.bindings.size))
-                if (variable in control.changed) update(variable, reply())
-            }
-            return CheckedLocal(SirValue.Local(slot), bound(control.state.size))
         }
 
         fun selectionState(regions: List<CheckedEffectRegion>, hasJoin: Boolean): List<MutableLocal> {
@@ -5210,6 +5274,11 @@ internal fun elaborateEffectBody(
         }
 
         val expression = when (regionBody) {
+            is EnteredCall -> {
+                val depth = scope.bindings.size
+                val value = emitCheckedInvocation(regionBody.span, regionBody.target, regionBody.error, regionBody.arguments)
+                return finishTailValue(value, expected, depth, regionBody.span)
+            }
             is EffectRegionBody.Source -> regionBody.expression
             is EffectRegionBody.Rows -> when (val decision = regionBody.continuation.next(scope)) {
                 is EffectPatternDecision.Leaf -> {

@@ -962,21 +962,39 @@ public theorem linkedWorkerPerformNormal<S: Type,E: Type,R: Type h,table: List<P
     })
 }
 
-public theorem linkedWorkerBindNormal<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+// The continuation observes the actual reply and the state reached by the first computation.
+public theorem linkedWorkerBindNormalThenExit<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,T: Type h>(first: Computation<S,E,T>,next: T -> Computation<S,E,R>,
+    observed: (Exit<E,R>, EntryState.{h}<S,E,table>) -> Prop,
     head: LinkedWorkerNormalExits<S,E,T,table,base,first>,
-    tail: (reply: T) -> LinkedWorkerNormalExits<S,E,R,table,base,next(reply)>):
-    LinkedWorkerNormalExits<S,E,R,table,base,Computation.bind<S,E,T,R>(first,next)> by proof {
-    @intro(before) @intro(grew) @intro(outcome) @intro(after) @intro(run)
+    tail: (reply: T) -> (at: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>) ->
+        ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+            R,next(reply),at,observed>,
+    before: EntryState.{h}<S,E,table>,grew: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>):
+    ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        R,Computation.bind<S,E,T,R>(first,next),before,observed> by proof {
+    @intro(outcome) @intro(after) @intro(run)
     @exact({
         val K = CodeKey<S,E,table>
         val spec = tableShape<S,E>(table)
         val St = EntryState.{h}<S,E,table>
         val m = entryMachine<S,E>(table)
-        bindExitPost<S,K,spec,E,St,m,T,R,first,next,before,{ ex: Exit<E,R>,_: St -> normalExit(ex) }>(
+        bindExitPost.{h,h + 1}<S,K,spec,E,St,m,T,R,first,next,before,observed>(
             { reply,middle,ran,ex,end,rest -> tail(reply)(middle,concatenateGrowth(grew,runRegistryGrowth(ran)))(ex,end,rest) },
-            { error,end,raised -> head(before,grew)(Exit.failed<E,T>(error),end,raised) })(outcome,after,run)
+            { error,end,raised -> falseElimProp(observed(Exit.failed<E,R>(error),end),
+                head(before,grew)(Exit.failed<E,T>(error),end,raised)) })(outcome,after,run)
     })
+}
+
+public theorem linkedWorkerBindNormal<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,T: Type h>(first: Computation<S,E,T>,next: T -> Computation<S,E,R>,
+    head: LinkedWorkerNormalExits<S,E,T,table,base,first>,
+    tail: (reply: T) -> LinkedWorkerNormalExits<S,E,R,table,base,next(reply)>):
+    LinkedWorkerNormalExits<S,E,R,table,base,Computation.bind<S,E,T,R>(first,next)> by proof {
+    @intro(before) @intro(grew)
+    @exact(linkedWorkerBindNormalThenExit<S,E,R,table,base,T>(first,next,
+        { ex: Exit<E,R>,_: EntryState.{h}<S,E,table> -> normalExit(ex) },head,tail,before,grew))
 }
 
 public theorem linkedWorkerDoneBindNormal<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,

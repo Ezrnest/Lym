@@ -27,7 +27,17 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
         return applied.argument
     }
 
-    fun protect(source: Expr, typeName: (LName) -> TypeAst): Expr {
+    /** Reuse the same exception injection for an early exit from a guarded application. */
+    class ProtectedBody(val expression: Expr.Try, private val errors: List<LName>) {
+        fun workerFailure(error: LName, lineage: List<LName>): WhenCase? {
+            val index = errors.indexOfFirst { it == error || it in lineage }
+            if (index <= 0) return null // The outer handler already receives runtime failures.
+            val arm = expression.handlers[index]
+            return arm.copy(body = Expr.Block(listOf(ReturnStmt(arm.body, arm.span)), null, arm.span))
+        }
+    }
+
+    fun protect(source: Expr, typeName: (LName) -> TypeAst): ProtectedBody {
         val body = if (source is Expr.Block) source else Expr.Block(emptyList(), source, source.span)
         val handlers = errors.mapIndexed { index, error ->
             val name = "\$caught$index"
@@ -37,7 +47,7 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
             repeat(errors.lastIndex - index) { value = result(true, value) }
             WhenCase(binding, result(false, value), source.span)
         }
-        return Expr.Try(wrapBlock(body, true), handlers, source.span)
+        return ProtectedBody(Expr.Try(wrapBlock(body, true), handlers, source.span), errors)
     }
 
     /** Wrap only the exits of this literal, never a return belonging to a nested function. */

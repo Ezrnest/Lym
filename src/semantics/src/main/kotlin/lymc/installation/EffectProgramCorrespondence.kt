@@ -1161,6 +1161,12 @@ internal fun checkEffectProgramCorrespondence(
             if (guardEntrance != null || observationEntrance != null) {
                 when (val end = block.end) {
                     is SirEffectTerminator.Evaluate, is SirEffectTerminator.Invocation -> Unit
+                    // A lexical handler may isolate the body's exception from guard failures.
+                    // It may not evaluate anything between the evidence and its invocation.
+                    is SirEffectTerminator.Handle -> if (guardEntrance == null || end.state != null ||
+                        end.caughtType == null || end.protected.blocks.firstOrNull()?.end !is SirEffectTerminator.Invoke) {
+                        reject("runtime guard needs its checked call at the handler entry")
+                    }
                     is SirEffectTerminator.Decide -> if (end.runtimeGuard == null) {
                         reject("runtime guard cannot branch before its checked call")
                     }
@@ -3269,7 +3275,8 @@ internal fun checkEffectProgramCorrespondence(
                         checkRegion(end.protected.blocks, captured[4], bindingsAt(scope), protectedCompletion,
                             transfers.copy(failedState = state.takeIf { it.isNotEmpty() }?.let { TransferState(it, scopeSize) },
                                 lexicalFailure = caught, cleanupFailure = null,
-                                failureOrigins = protectedOrigins))
+                                failureOrigins = protectedOrigins),
+                            runtimeEntrance = guardEntrance, pendingObservations = observationEntrance)
                         checkRegion(end.handler.blocks, entered.body,
                             bindingsAt(entered.context, coreOnly = coreOnlySlots + (scopeSize until dispatchScope.size),
                                 exceptionOrigins = handlerOrigins(entered.context, failureTypes.lastIndex)),

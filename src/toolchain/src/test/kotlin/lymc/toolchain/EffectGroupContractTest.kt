@@ -17,6 +17,59 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun functionReferencesAndLambdasMustJustifyTheSameEntryConditions() {
+        val file = root.resolve("entries").createDirectories().resolve("Entries.lym")
+        val source = """
+            package entries
+            public type Action = fun(Nat): Nat #nothrow
+            private fun identity(x: Nat): Nat #nothrow #requires static (ok: x == x) = x
+            public fun make(): Action #nothrow = identity
+        """.trimIndent()
+        CompilationSession().use { session ->
+            for (expression in listOf("identity", "{ x -> identity(x) }")) {
+                val program = source.replace("= identity", "= $expression")
+                file.writeText(program)
+                session.check(listOf(file), listOf(root)).selectExport("entries.make")
+                file.writeText(program.replace("x == x", "x == 0"))
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "missing static evidence for precondition 'ok'")
+                file.writeText(program.replace("static (ok: x == x)", "{ x == 0 }"))
+                val dynamic = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(dynamic.message.orEmpty(), "nonthrowing")
+            }
+        }
+    }
+
+    @Test fun bindingAReceiverCannotDiscardAPremiseOrWidenTheCallbackBound() {
+        val file = root.resolve("owners").createDirectories().resolve("Cell.lym")
+        val source = """
+            package owners
+            public class Missing(): Exception("missing")
+            public class Other(): Exception("other")
+            public type Action = fun(Nat): Nat #throws Missing
+            public class Cell(var value: Nat) {
+                public fun inspect(n: Nat): Nat #throws Missing #requires { this.value == n } = n
+            }
+            public fun make(cell: Cell): Action #nothrow = cell.inspect
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("owners.make")
+            val saved = source.replace("= cell.inspect", "{ val saved = cell.inspect\n return saved }")
+            file.writeText(saved)
+            session.check(listOf(file), listOf(root)).selectExport("owners.make")
+            file.writeText(saved.replace("return saved", "ghost val proofOnly = saved\n return proofOnly"))
+            val ghost = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(ghost.message.orEmpty(), "ghost")
+            file.writeText(source.replace("fun(Nat): Nat #throws Missing", "fun(Nat): Nat #throws Other"))
+            val wrong = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(wrong.message.orEmpty(), "#throws")
+            file.writeText(source.replace("#requires { this.value == n }", "#requires static (ok: n == 0)"))
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'ok'")
+        }
+    }
+
     @Test fun accessBoundsBelongToTheLastApplicationAndSurviveAPrivateWorkerAndSnapshot() {
         val provider = root.resolve("store").createDirectories().resolve("Store.lym")
         val source = """

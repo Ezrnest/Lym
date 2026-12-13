@@ -14,6 +14,61 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun guardedCallbacksKeepTheCheckedExceptionBoundAndReceiverIdentity() {
+        val source = root.resolve("narrow").createDirectories().resolve("Use.lym")
+        source.writeText("""
+            package narrow
+            import lym.core.*
+            private class Missing(): Exception("missing")
+            private type Action = fun(Nat, Bool): Nat #throws Missing
+            private class Cell(var value: Nat, var calls: Nat) {
+                public fun read(n: Nat, fail: Bool): Nat #throws Missing
+                    #requires { this.value == n } {
+                    this.calls = Nat.Succ(this.calls)
+                    if (fail) { throw Missing() }
+                    return this.value
+                }
+            }
+            private fun choose(cell: Cell)(n: Nat, fail: Bool): Nat #throws Missing
+                #requires { cell.value == n } {
+                cell.calls = Nat.Succ(cell.calls)
+                if (fail) { throw Missing() }
+                return cell.value
+            }
+            private fun bind(cell: Cell): Action #nothrow = choose(cell)
+            private fun receiver(cell: Cell): Cell #nothrow {
+                cell.calls = Nat.Succ(cell.calls)
+                return cell
+            }
+            private fun method(cell: Cell): Action #nothrow = receiver(cell).read
+            private fun run(f: Action, n: Nat, fail: Bool): Nat =
+                try { f(n, fail) } catch {
+                    case caught: Missing => 81
+                    case other: RuntimeException => 91
+                    case unexpected: Exception => 101
+                }
+            public fun entry(): List<Nat> {
+                val cell = Cell(1, 0)
+                val f = bind(cell)
+                val g = method(cell)
+                val first = run(f, 1, false)
+                val second = run(g, 1, true)
+                cell.value = 2
+                val third = run(f, 1, true)
+                val fourth = run(g, 1, true)
+                val fifth = run(f, 2, true)
+                val sixth = run(g, 2, false)
+                return [first, second, third, fourth, fifth, sixth, cell.calls]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("narrow.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("narrow.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[1, 81, 91, 91, 81, 2, 5]", runtime.display()) }
+    }
+
     @Test fun callbackChecksTheCurrentHeapBeforeEveryFinalApplication() {
         val source = root.resolve("guarded").createDirectories().resolve("Use.lym")
         source.writeText("""

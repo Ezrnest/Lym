@@ -3705,8 +3705,11 @@ class InstallationTransaction internal constructor(
         val dataAccess = accessPolicy?.let {
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess)
         }
-        // A private straight-line worker may have a checked local normal law under a wider authored upper bound.
-        val localNormal = localReceiptProof || !exported && terminating && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
+        // A straight-line implementation may need a local receipt even when its
+        // public #throws admits more exits. Keep the public signature unchanged.
+        val localCandidate = !exported && terminating ||
+            sir.declaredExceptions.isNotEmpty() && virtualMember == null && constructorOwner == null
+        val localNormal = localReceiptProof || localCandidate && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
             when (block.end) {
                 is SirEffectTerminator.Request, is SirEffectTerminator.Evaluate, is SirEffectTerminator.Return,
                 SirEffectTerminator.ReturnUnit -> true
