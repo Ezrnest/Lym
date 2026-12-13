@@ -398,7 +398,7 @@ internal class ModuleChecker(
             return measurePrelude.measurePhase("prelude-reuse") { reuse(source.name, cached) }
         }
         if (bundled && bundledPrelude != null) {
-            val image = measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(sources) }
+            val image = measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(sources, bundledPrelude) }
             if (image != null) return importPrelude(image, bundledPrelude)
         }
         val inputs = measurePrelude.measurePhase("prelude-read-parse") {

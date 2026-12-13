@@ -11,6 +11,7 @@ import lymc.artifact.BoundedBytes
 import lymc.artifact.format
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
+import lymc.installation.PreludeOrigin
 
 /** The defining checker archive pins the publication. Its digest binds inputs and evidence together. */
 internal class BundledPreludeReplay(
@@ -37,7 +38,7 @@ internal class BundledPreludeReplay(
         private const val digestSize = 32
 
         private fun identity(revisions: List<LogicSourceRevision>, payload: ByteArray) =
-            ArtifactIdentity.build("published Prelude with indexed imports v2") {
+            ArtifactIdentity.build("published Prelude with separate theorem evidence v3") {
                 count(ModuleReplayCodec.formatVersion)
                 count(revisions.size)
                 for (revision in revisions) {
@@ -47,7 +48,7 @@ internal class BundledPreludeReplay(
                 hash(ArtifactIdentity.content(payload))
             }
 
-        fun load(sources: ModuleSources): BundledPreludeReplay? {
+        fun load(sources: ModuleSources, origin: PreludeOrigin): BundledPreludeReplay? {
             val location = BundledPreludeReplay::class.java.protectionDomain.codeSource?.location ?: return null
             if (location.protocol != "file") return null
             val path = Path.of(location.toURI())
@@ -56,7 +57,7 @@ internal class BundledPreludeReplay(
                 JarFile(path.toFile()).use { jar ->
                     val entry = jar.getJarEntry(resource) ?: return null
                     jar.getInputStream(entry).use { stream ->
-                        read(DataInputStream(stream), entry.size, sources.bundledRevisions())
+                        read(DataInputStream(stream), entry.size, sources.bundledRevisions(), origin)
                     }
                 }
             } catch (failure: IOException) {
@@ -66,7 +67,9 @@ internal class BundledPreludeReplay(
             }
         }
 
-        fun read(input: DataInputStream, size: Long, revisions: List<LogicSourceRevision>): BundledPreludeReplay {
+        fun read(
+            input: DataInputStream, size: Long, revisions: List<LogicSourceRevision>, origin: PreludeOrigin,
+        ): BundledPreludeReplay {
             format(size in (digestSize + 1L)..(ModuleReplayCodec.maxBytes + digestSize.toLong()),
                 "invalid size for installed Prelude")
             val digest = input.readNBytes(digestSize)
@@ -88,7 +91,7 @@ internal class BundledPreludeReplay(
                 }
             }
             format(paths == revisions.map { it.path }, "installed Prelude file order differs from its manifest")
-            val steps = ModuleReplayCodec.decode(reader)
+            val steps = ModuleReplayCodec.decodeBundled(reader, payload, origin)
             val module = PublishedLogicModule("<prelude>", emptyList(), packages, steps)
             return BundledPreludeReplay(revisions, module, rules)
         }

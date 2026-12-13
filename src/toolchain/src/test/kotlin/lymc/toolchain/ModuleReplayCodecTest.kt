@@ -34,6 +34,7 @@ import lymc.frontend.ast.Visibility
 import lymc.frontend.spanOf
 import lymc.installation.EffectNormalProof
 import lymc.installation.EffectProofs
+import lymc.installation.PreludeOrigin
 import lymc.installation.PublishedEffectSignature
 import lymc.installation.PublishedModuleInterface
 import lymc.installation.PublishedVirtualAccessAdmission
@@ -168,7 +169,7 @@ class ModuleReplayCodecTest {
         DataOutputStream(bytes).use(image::write)
         val payload = bytes.toByteArray()
         fun read(source: LogicSourceRevision) = DataInputStream(payload.inputStream()).use {
-            BundledPreludeReplay.read(it, payload.size.toLong(), listOf(source, second))
+            BundledPreludeReplay.read(it, payload.size.toLong(), listOf(source, second), PreludeOrigin.SOURCE)
         }
         val decoded = read(revision)
         assertEquals(image.kernelRules, decoded.kernelRules)
@@ -184,6 +185,38 @@ class ModuleReplayCodecTest {
         assertSame(values.first(), values[1])
         assertEquals(listOf("x", "x", "y"), values.map { it.nameHint })
         assertEquals(listOf("x", "x", "y"), values.map { assertIs<LymTerm.BVar>(it.body).nameHint })
+    }
+
+    @Test fun publicationSkipsTheoremBodiesButAuditRequiresEveryProofInOrder() {
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val definition = UncheckedDeclaration(LName("fixture.id"), LymTerm.Pi(nat, nat), LymTerm.Lam(nat, bound(0)))
+        val theorem = UncheckedDeclaration(LName("fixture.same"), LymTerm.Pi(nat, nat), LymTerm.Lam("x", nat, bound(0)))
+        val certificate = theorem.copy(name = LName("fixture.post"), value = LymTerm.Lam("result", nat, bound(0)))
+        val program = DeclarationCandidate.Program(definition,
+            SirFunction(definition.name, emptyList(), listOf(nat), nat, SirValue.Local(0), 0),
+            certificate, spanOf("", 0, 0, "fixture"), true, false, null, null)
+        val steps = listOf(ModuleReplayStep(0, 0, DeclarationCandidate.Theorem(theorem, true)), ModuleReplayStep(0, 1, program))
+        val bytes = ModuleReplayCodec.encodeBundled(steps)
+        fun read(bytes: ByteArray, origin: PreludeOrigin) = DataInputStream(bytes.inputStream()).use {
+            ModuleReplayCodec.decodeBundled(it, bytes, origin)
+        }
+        val published = read(bytes, PreludeOrigin.PUBLICATION)
+        assertEquals(theorem.copy(value = null), assertIs<DeclarationCandidate.Theorem>(published[0].candidate).declaration)
+        val imported = assertIs<DeclarationCandidate.Program>(published[1].candidate)
+        assertEquals(definition, imported.definition)
+        assertEquals(certificate.copy(value = null), imported.certificate)
+        val checked = read(bytes, PreludeOrigin.SOURCE)
+        assertEquals(theorem, assertIs<DeclarationCandidate.Theorem>(checked[0].candidate).declaration)
+        assertEquals(certificate, assertIs<DeclarationCandidate.Program>(checked[1].candidate).certificate)
+
+        // Replace just the evidence section with a well-formed graph of the wrong arity.
+        val start = Int.SIZE_BYTES + ByteBuffer.wrap(bytes).int
+        for (size in listOf(1, 3)) {
+            val graph = lymc.artifact.CoreTermCodec().encode(List(size) { nat })
+            val altered = ByteBuffer.allocate(Int.SIZE_BYTES + graph.size + bytes.size - start)
+                .putInt(graph.size).put(graph).put(bytes, start, bytes.size - start).array()
+            assertFailsWith<IOException> { read(altered, PreludeOrigin.SOURCE) }
+        }
     }
 
     private fun effectModule(name: String, admissions: List<PublishedVirtualAccessAdmission> = emptyList()): PublishedLogicModule {
