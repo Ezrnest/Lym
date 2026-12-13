@@ -319,7 +319,7 @@ class JvmLibraryTest {
             package prefix
             import lym.math.nat.plus
 
-            private fun choose<A: Type>(first: A, second: A, useFirst: Bool): A #total =
+            private fun choose<A: Type>(first: A, second: A)(useFirst: Bool): A #total =
                 if (useFirst) first else second
 
             public fun entry(value: Nat): Pair<Nat, Nat> #total {
@@ -331,13 +331,13 @@ class JvmLibraryTest {
         val entry = assertIs<CheckedExecutable.Pure>(compilation.executable("prefix.entry")).entry
         val candidate = lowerToMir(entry)
         val binding = assertIs<MirValue.Let>(candidate.functions[candidate.roots.single()].returnExpression)
-        val prefix = assertIs<MirValue.Invoke>(binding.initializer)
-        assertIs<MirValue.Lambda>(prefix.function)
-        assertEquals(2, prefix.steps)
+        val prefix = assertIs<MirValue.Call>(binding.initializer)
+        assertIs<MirValue.Lambda>(candidate.functions[prefix.target].returnExpression)
         assertEquals(2, prefix.arguments.size)
         val checked = CheckedMir.verifyErasure(entry, candidate)
         val jar = root.resolve("partial.jar")
         generateJvmFixture(checked).compile().writeJar(jar)
+        assertNoReachableClosures(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(7, 13)", executable.display(4))
         }
