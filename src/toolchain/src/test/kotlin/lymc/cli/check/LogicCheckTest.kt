@@ -145,7 +145,7 @@ class LogicCheckTest {
 
         val current = Files.readAllBytes(interfaceFile)
         // Reject retired headers before decoding the payload, even for a theorem-only archive.
-        for (version in 0x4C594D2B..0x4C594D31) {
+        for (version in 0x4C594D2B..0x4C594D32) {
             val obsolete = current.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
             val path = root.resolve("obsolete-$version.lymlib")
             Files.write(path, obsolete)

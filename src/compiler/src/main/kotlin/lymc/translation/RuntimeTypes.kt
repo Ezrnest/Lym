@@ -93,7 +93,7 @@ internal fun RuntimeDataType.toMirType(): MirDataType = MirDataType(
                     is RuntimeVariantField.Self -> MirVariantField.Self
                 }
             })
-        }, opaque = shape.opaque)
+        }, opaque = shape.opaque, specialized = shape.specialized)
         null -> null
     },
 )

@@ -8,7 +8,6 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 import lymc.backend.jvm.ir.JvmEffectInstruction
 import lymc.backend.jvm.ir.JvmValue
 import lymc.erasure.lowerEffectToMir
@@ -163,9 +162,10 @@ class DirectEffectApplicationJvmTest {
             return [x, y]
         """)
         val body = application.entryBody()
-        assertTrue(".invoke(" in body, body)
+        assertFalse(".invoke(" in body, body)
         val jar = root.resolve("saved.jar")
         application.compile().writeJar(jar)
+        assertNoReachableClosures(jar)
         withJvmFixture(jar) { assertEquals("[[3, 1, 2, 4], [6, 1, 5, 7]]", it.display()) }
     }
 }

@@ -14,12 +14,11 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
 import lymc.backend.jvm.abi.JvmNominalAbi
-import lymc.backend.jvm.abi.virtualSlotMethodName
 import lymc.backend.jvm.application.CheckedJvmLinkPlan
 import lymc.backend.jvm.application.JvmLibraryInput
 import lymc.backend.jvm.application.LibraryRequirement
 import lymc.backend.jvm.application.defaultJvmTarget
-import lymc.backend.jvm.application.libraryModuleClassName
+import lymc.backend.jvm.application.libraryFunctionOwner
 import lymc.backend.jvm.application.publishJvmArchive
 import lymc.backend.jvm.ir.JvmEffectBlock
 import lymc.backend.jvm.ir.JvmEffectEdge
@@ -107,9 +106,11 @@ class JvmEffectIrTest {
                 return defineClass(name, bytes, 0, bytes.size)
             }
         }
-        val parent = loader.loadClass(assertNotNull(abi.className(0)))
-        val child = loader.loadClass(assertNotNull(abi.className(2)))
-        val method = parent.getMethod(virtualSlotMethodName(slot), Any::class.java)
+        assertEquals("fixture.Slot", abi.className(0))
+        assertEquals("fixture.Marked", abi.className(2))
+        val parent = loader.loadClass("fixture.Slot")
+        val child = loader.loadClass("fixture.Marked")
+        val method = parent.getMethod("choose", Any::class.java)
         assertEquals(false, method.invoke(parent.getConstructor(Any::class.java).newInstance(true), false))
         assertEquals(true, method.invoke(child.getConstructor(Boolean::class.java).newInstance(false), false))
     }
@@ -322,21 +323,24 @@ class JvmEffectIrTest {
             virtualMembers = listOf(MirVirtualMember(slot, MirVirtualMemberKind.OPEN, 0, listOf(value), value)))
         val program = MirProgram(listOf(method, helper, leaf), listOf(layout), roots = emptyList())
         val identity = ArtifactIdentity.content(byteArrayOf(1))
-        val config = defaultJvmTarget(JvmStaticMethod(libraryModuleClassName(identity.hex), "implementation"))
+        val config = defaultJvmTarget(JvmStaticMethod(libraryFunctionOwner(nominal.owner), "implementation"))
         val lowered = lowerJvmProgram(program, config, program.roots, emptyMap())
         CheckedJvmEffect.verifyProgram(program, null, lowered, config, emptyMap())
         val abi = JvmNominalAbi(lowered.layouts, setOf(0), implementationsFor = { lowered.staticCalleesOf(program, it) })
         val owner = lowered.localAt(1).method.className
+        assertEquals("fixture.\$Fns", owner)
+        assertEquals("fixture.Cell", abi.className(0))
+        assertEquals(setOf("lym/abi/Pair\$ZZ.class"), abi.valueAbi.storageClasses.keys)
         val implementation = buildString {
             appendLine("package ${owner.substringBeforeLast('.')}")
-            appendLine("object ${owner.substringAfterLast('.')} {")
+            appendLine("object `${owner.substringAfterLast('.')}` {")
             val values = KotlinValues(owner, abi.valueAbi, lowered.layouts, nominalAbi = abi)
             writeJvmMethods(lowered, values, abi, emptySet(), exportsLibrary = true, sharedHelpers = abi.implementationMethods) { false }
             appendLine("}")
         }
         val file = directory.resolve("provider.jar")
         val standalone = CheckedJvmLinkPlan(emptyMap(), emptyMap()).link(emptyList())
-        val digest = publishJvmArchive(implementation, emptyList(), standalone, file, identity,
+        val digest = publishJvmArchive(mapOf("LymLibrary.kt" to implementation), emptyList(), standalone, file, identity,
             renderNominalClassSources(abi, abi.valueAbi, lowered), abi.ownedProviderClasses, abi.valueAbi.storageClasses)
         val slotAbi = abi.ownedProviderClasses.getValue(nominal.owner).abi
         val client = CheckedJvmLinkPlan(mapOf(nominal.owner to LibraryRequirement(identity.hex, slotAbi)),
@@ -350,8 +354,8 @@ class JvmEffectIrTest {
         }
         val cell = loader.loadClass(assertNotNull(abi.className(0)))
         val instance = cell.getConstructor().newInstance()
-        assertEquals(true, cell.getMethod(virtualSlotMethodName(slot), Boolean::class.java).invoke(instance, true))
-        assertEquals(false, cell.getMethod(virtualSlotMethodName(slot), Boolean::class.java).invoke(instance, false))
+        assertEquals(true, cell.getMethod("run", Boolean::class.java).invoke(instance, true))
+        assertEquals(false, cell.getMethod("run", Boolean::class.java).invoke(instance, false))
         assertTrue(lowered.roots.isEmpty())
         val support = loader.loadClass(lowered.localAt(1).method.className)
         assertTrue(support.getDeclaredMethod(lowered.localAt(1).method.methodName, Boolean::class.java).isSynthetic)

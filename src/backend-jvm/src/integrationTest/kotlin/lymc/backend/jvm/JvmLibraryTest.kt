@@ -66,6 +66,7 @@ import org.jetbrains.org.objectweb.asm.ClassVisitor
 import org.jetbrains.org.objectweb.asm.FieldVisitor
 import org.jetbrains.org.objectweb.asm.MethodVisitor
 import org.jetbrains.org.objectweb.asm.Opcodes
+import org.jetbrains.org.objectweb.asm.Type
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -82,6 +83,18 @@ import kotlin.test.assertTrue
 class JvmLibraryTest {
     @TempDir lateinit var root: Path
 
+    private fun JarFile.assertVariantClasses(owner: String, vararg cases: String) {
+        val expected = listOf("$owner.class") + cases.map { "$owner\$$it.class" }
+        val carriers = entries().asSequence().map { it.name }.filter { it.startsWith(owner) && it.endsWith(".class") }
+        assertEquals(expected.sorted(), carriers.sorted().toList())
+    }
+
+    private fun ClassLoader.exportedMethod(entry: Map<String, String>) =
+        loadClass(entry.getValue("owner")).declaredMethods.single {
+            Modifier.isPublic(it.modifiers) && Modifier.isStatic(it.modifiers) &&
+                it.name == entry.getValue("method") && Type.getMethodDescriptor(it) == entry.getValue("descriptor")
+        }
+
     @Test fun invokesTheActualCallbackReturnedByASourceFreeFactory() {
         val providerRoot = root.resolve("provider")
         val provider = Files.createDirectories(providerRoot.resolve("factories")).resolve("Cell.lym")
@@ -97,7 +110,7 @@ class JvmLibraryTest {
         Files.delete(provider)
         val factory = LibrarySnapshot.read(library).exports.getValue(make)
         URLClassLoader(arrayOf(library.file.toUri().toURL()), javaClass.classLoader).use { loader ->
-            val method = loader.loadClass(factory.getValue("owner")).methods.single { it.name == factory.getValue("method") }
+            val method = loader.exportedMethod(factory)
             val constructor = method.parameterTypes.single().getConstructor(BigInteger::class.java)
             val actual = constructor.newInstance(BigInteger.TEN)
             val closure = method.invoke(null, actual)
@@ -184,7 +197,7 @@ class JvmLibraryTest {
         val exports = LibrarySnapshot.read(JvmLibraryInput(clientJar, clientDigest)).exports
         val entry = exports.getValue(FixtureFunctions(exports.keys)["use.select"])
         URLClassLoader(arrayOf(clientJar.toUri().toURL(), providerJar.toUri().toURL()), javaClass.classLoader).use { loader ->
-            val select = loader.loadClass(entry.getValue("owner")).methods.single { it.name == entry.getValue("method") }
+            val select = loader.exportedMethod(entry)
             val apply = select.returnType.declaredMethods.single { it.parameterCount == 1 }
             val n = BigInteger.valueOf(17)
             assertEquals(n, apply.invoke(select.invoke(null, true), n))
@@ -286,13 +299,10 @@ class JvmLibraryTest {
 
         val clientExports = LibrarySnapshot.read(JvmLibraryInput(clientJar, clientJvm)).exports
         URLClassLoader(arrayOf(clientJar.toUri().toURL(), jar.toUri().toURL()), javaClass.classLoader).use { loader ->
-            fun method(entry: Map<String, String>) = loader.loadClass(entry.getValue("owner")).methods
-                .single { it.name == entry.getValue("method") }
-
-            val read = method(providerExports.getValue(readName))
+            val read = loader.exportedMethod(providerExports.getValue(readName))
             val cell = read.parameterTypes.single().getConstructor(BigInteger::class.java)
             for (name in wrappers) {
-                val call = method(clientExports.getValue(clientNames["use.$name"]))
+                val call = loader.exportedMethod(clientExports.getValue(clientNames["use.$name"]))
                 val issue = call.parameterTypes[2].getConstructor(String::class.java).newInstance("write failed")
                 val receiver = cell.newInstance(BigInteger.ONE)
                 assertEquals(BigInteger.TWO, call.invoke(null, receiver, BigInteger.TWO, issue, false, true, true))
@@ -319,7 +329,7 @@ class JvmLibraryTest {
             package prefix
             import lym.math.nat.plus
 
-            private fun choose<A: Type>(first: A, second: A, useFirst: Bool): A #total =
+            private fun choose<A: Type>(first: A, second: A)(useFirst: Bool): A #total =
                 if (useFirst) first else second
 
             public fun entry(value: Nat): Pair<Nat, Nat> #total {
@@ -331,13 +341,13 @@ class JvmLibraryTest {
         val entry = assertIs<CheckedExecutable.Pure>(compilation.executable("prefix.entry")).entry
         val candidate = lowerToMir(entry)
         val binding = assertIs<MirValue.Let>(candidate.functions[candidate.roots.single()].returnExpression)
-        val prefix = assertIs<MirValue.Invoke>(binding.initializer)
-        assertIs<MirValue.Lambda>(prefix.function)
-        assertEquals(2, prefix.steps)
+        val prefix = assertIs<MirValue.Call>(binding.initializer)
+        assertIs<MirValue.Lambda>(candidate.functions[prefix.target].returnExpression)
         assertEquals(2, prefix.arguments.size)
         val checked = CheckedMir.verifyErasure(entry, candidate)
         val jar = root.resolve("partial.jar")
         generateJvmFixture(checked).compile().writeJar(jar)
+        assertNoReachableClosures(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(7, 13)", executable.display(4))
         }
@@ -1156,17 +1166,18 @@ class JvmLibraryTest {
                 assertTrue(read.blocks.any { block -> block.instructions.any { it is MirEffectInstruction.ReadArrayField } })
                 assertTrue(write.blocks.any { block -> block.instructions.any { it is MirEffectInstruction.UpdateArrayField } })
                 val checked = CheckedExecutableMir.verifyLibraryErasure(roots, candidate, classes, nominalTemplates = templates)
-                publishJvmInterfaceLibrary(checked, selected.logicSha256, library, logicOrigins = selected.libraryOrigins)
+                publishJvmInterfaceLibrary(checked, selected.logicSha256, library, logicOrigins = selected.libraryOrigins,
+                    memberSymbols = selected.memberSymbols, recordJvmNames = selected::recordJvmNames)
             }
         }
         Files.delete(provider)
 
         val published = JvmLibraryInput(library, jvm)
         val methods = LibrarySnapshot.read(published).exports
+        assertEquals(setOf("buffers.\$Fns"), methods.values.mapTo(hashSetOf()) { it.getValue("owner") })
+        assertEquals("Buffer", methods.getValue("buffers.Buffer.\$construct").getValue("method"))
         URLClassLoader(arrayOf(library.toUri().toURL()), javaClass.classLoader).use { loader ->
-            fun method(name: String) = methods.getValue("buffers.Buffer.$name").let { entry ->
-                loader.loadClass(entry.getValue("owner")).declaredMethods.single { it.name == entry.getValue("method") }
-            }
+            fun method(name: String) = loader.exportedMethod(methods.getValue("buffers.Buffer.$name"))
             val original = booleanArrayOf(true)
             val replacement = booleanArrayOf(false)
             val buffer = method("\$construct").invoke(null, original)
@@ -1311,7 +1322,8 @@ class JvmLibraryTest {
         JarFile(clientJar.toFile()).use { executable ->
             val entryBytes = executable.getInputStream(executable.getJarEntry("lym/generated/LymEntry.class")).use { it.readBytes() }
             val calls = staticCalls(entryBytes)
-            val product = published.classes.keys.single { it.startsWith("lym/generated/abi/v1/Product_") }
+            val product = published.classes.keys.single { it.startsWith("lym/abi/Pair\$") }
+            assertEquals("lym/abi/Pair\$NN.class", product)
             for ((member, methodUseCount) in members.zip(listOf(2, 1, 1))) {
                 val metadata = published.exports.getValue(member)
                 val carrier = providerNominalClassEntry(member.substringBeforeLast('.'))
@@ -1737,10 +1749,13 @@ class JvmLibraryTest {
         val standalone = root.resolve("standalone.jar")
         val checked = CompilationSession().use { it.check(listOf(source), listOf(providerRoot)) }
         val entry = assertNotNull(checked.effectExecutionEntry("localbridge.entry"))
-        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(standalone)
+        val lowered = lowerEffectToMir(entry)
+        val owner = lowered.layouts.map { it.nominal.owner }.distinct().single { it.endsWith(".Cell") }
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowered)).compile().writeJar(standalone)
         withJvmFixture(standalone) { assertEquals(expected, it.display()) }
         JarFile(standalone.toFile()).use {
-            assertEquals(1, it.entries().asSequence().count { entry -> entry.name.startsWith("lym/generated/abi/v1/Nominal_") })
+            val cell = it.entries().asSequence().single { entry -> entry.name.startsWith("localbridge/") && entry.name.endsWith(".class") }
+            assertEquals(providerNominalClassEntry(owner), cell.name)
         }
 
         val (logic, library) = publishJvmFixtureLibrary(source, providerRoot, root.resolve("provider.jar"), listOf("localbridge.entry"))
@@ -2339,8 +2354,7 @@ class JvmLibraryTest {
         Files.move(parkedJar, providerJar)
         val method = LibrarySnapshot.read(published).exports.getValue(symbol)
         URLClassLoader(arrayOf(providerJar.toUri().toURL()), javaClass.classLoader).use { loader ->
-            val owner = loader.loadClass(method.getValue("owner"))
-            val walk = owner.declaredMethods.single { it.name == method.getValue("method") }
+            val walk = loader.exportedMethod(method)
             val progress = walk.parameterTypes[0].getConstructor(BigInteger::class.java, BigInteger::class.java)
                 .newInstance(BigInteger.valueOf(17), BigInteger.ZERO)
             val signal = walk.parameterTypes[1].getConstructor(String::class.java).newInstance("stop")
@@ -2485,14 +2499,17 @@ class JvmLibraryTest {
                     receipt.getValue("export.0.method"), receipt.getValue("export.0.descriptor"))
                 val clientCalls = staticCalls(entry)
                 assertContains(clientCalls, call)
-                assertTrue(clientCalls.none { (owner, method, _) -> owner == call.first && "_lym_pure" in method })
+                assertTrue(clientCalls.none { it.first == call.first && it != call })
                 val providerClass = provided.getInputStream(provided.getJarEntry("${call.first}.class")).use { it.readBytes() }
-                val pure = Triple(call.first, "${call.second}_lym_pure", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;")
+                val pure = Triple(call.first, "prepare", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;")
                 assertContains(staticCalls(providerClass), pure)
                 val dependency = executable.getJarEntry("META-INF/lym/launch-libraries/0.jar")
                 assertContentEquals(Files.readAllBytes(providerJar), executable.getInputStream(dependency).use { it.readBytes() })
-                val carriers = provided.entries().asSequence().filter { it.name.startsWith("lym/generated/abi/v1/Nominal_") }.toList()
-                assertEquals(2, carriers.size)
+                val expected = setOf("model/Cell.class", "model/Head.class")
+                val carriers = provided.entries().asSequence().filter {
+                    it.name.startsWith("model/") && it.name.endsWith(".class") && '$' !in it.name
+                }.toList()
+                assertEquals(expected, carriers.mapTo(mutableSetOf()) { it.name })
                 for (carrier in carriers) {
                     assertContentEquals(provided.getInputStream(carrier).use { it.readBytes() },
                         executable.getInputStream(executable.getJarEntry(carrier.name)).use { it.readBytes() })
@@ -2625,7 +2642,7 @@ class JvmLibraryTest {
             assertEquals(8804.toBigInteger(), method.invoke(null, 7.toBigInteger()))
 
             val open = clientExports.getValue(clientNames["use.forward"])
-            val relay = loader.loadClass(open.getValue("owner")).methods.single { it.name == open.getValue("method") }
+            val relay = loader.exportedMethod(open)
             assertEquals(Any::class.java, relay.parameterTypes.first())
             for (value in listOf(7.toBigInteger(), Unit)) {
                 val callback = Proxy.newProxyInstance(loader, arrayOf(relay.parameterTypes[1])) { _, _, arguments ->
@@ -3029,11 +3046,10 @@ class JvmLibraryTest {
             assertEquals("(false, (560, $chain))", runtime.display(true))
         }
 
-        val sharedVariant = Regex("lym/generated/abi/v1/Variant_[0-9a-f]{64}\\.class")
         JarFile(providerJar.toFile()).use { providerArchive ->
-            val carrier = providerArchive.entries().asSequence().single { sharedVariant.matches(it.name) }
-            val internalName = carrier.name.removeSuffix(".class")
-            val linkCase = assertNotNull(providerArchive.getJarEntry("${internalName}Case1.class"))
+            val internalName = "chains/Chain"
+            providerArchive.assertVariantClasses(internalName, "empty", "link")
+            val linkCase = assertNotNull(providerArchive.getJarEntry("$internalName\$link.class"))
             val bytes = providerArchive.getInputStream(linkCase).use { it.readBytes() }
             val storage = buildMap {
                 ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9) {
@@ -3047,7 +3063,7 @@ class JvmLibraryTest {
             }
             assertEquals(mapOf("f0" to "Ljava/lang/Object;", "f1" to "Ljava/lang/Object;", "f2" to "L$internalName;"), storage)
             JarFile(output.toFile()).use { executable ->
-                assertEquals(carrier.name, executable.entries().asSequence().single { sharedVariant.matches(it.name) }.name)
+                executable.assertVariantClasses(internalName, "empty", "link")
                 assertContentEquals(bytes, executable.getInputStream(executable.getJarEntry(linkCase.name)).use { it.readBytes() })
             }
         }
@@ -3128,12 +3144,11 @@ class JvmLibraryTest {
             assertEquals("(false, [8, 13, 21, 35, 5, 7])", runtime.display(false))
         }
 
-        val variantClass = Regex("lym/generated/abi/v1/Variant_[0-9a-f]{64}\\.class")
         JarFile(providerJar.toFile()).use { providerArchive ->
-            val carrier = providerArchive.entries().asSequence().single { variantClass.matches(it.name) }
-            val case = assertNotNull(providerArchive.getJarEntry(carrier.name.removeSuffix(".class") + "Case1.class"))
+            providerArchive.assertVariantClasses("lym/core/List", "nil", "cons")
+            val case = assertNotNull(providerArchive.getJarEntry("lym/core/List\$cons.class"))
             JarFile(output.toFile()).use { linked ->
-                assertEquals(carrier.name, linked.entries().asSequence().single { variantClass.matches(it.name) }.name)
+                linked.assertVariantClasses("lym/core/List", "nil", "cons")
                 assertContentEquals(providerArchive.getInputStream(case).use { it.readBytes() },
                     linked.getInputStream(assertNotNull(linked.getJarEntry(case.name))).use { it.readBytes() })
             }
@@ -3322,13 +3337,11 @@ class JvmLibraryTest {
                 }, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
             }
             assertEquals(mapOf("s0" to "Ljava/lang/Object;", "s1" to "Ljava/lang/Object;"), viewStorage)
-            val shared = listOf("Product_", "Variant_").flatMap { kind ->
-                val carriers = providerArchive.entries().asSequence().filter {
-                    it.name.startsWith("lym/generated/abi/v1/$kind")
-                }.toList()
-                assertTrue(carriers.isNotEmpty(), "missing published $kind carrier")
-                carriers
-            }
+            val pull = "lym/program/iteration/SpecifiedPull\$sXNZ"
+            providerArchive.assertVariantClasses(pull, "end", "item")
+            val pairs = providerArchive.entries().asSequence().filter { it.name.startsWith("lym/abi/Pair\$") }.toList()
+            assertTrue(pairs.isNotEmpty(), "missing published pair carrier")
+            val shared = pairs + providerArchive.entries().asSequence().filter { it.name.startsWith(pull) }
             JarFile(jar.toFile()).use { linked ->
                 for (carrier in shared + view) {
                     val installed = assertNotNull(linked.getJarEntry(carrier.name))
@@ -3524,6 +3537,7 @@ class JvmLibraryTest {
         }
 
         val shared = generated.valueAbi.classes.keys.single()
+        assertEquals("lym/abi/Fn\$ZN.class", shared)
         val providerSnapshot = LibrarySnapshot.read(published)
         val receipt = providerSnapshot.exports.getValue(symbol)
         val nominal = providerNominalClassEntry("callbacks.Cell")
@@ -3594,6 +3608,7 @@ class JvmLibraryTest {
         }
 
         val shared = generated.valueAbi.classes.keys.single()
+        assertEquals("lym/abi/Fn\$ZN.class", shared)
         val providerSnapshot = LibrarySnapshot.read(published)
         val receipt = providerSnapshot.exports.getValue(symbol)
         val nominal = providerNominalClassEntry("closures.Cell")

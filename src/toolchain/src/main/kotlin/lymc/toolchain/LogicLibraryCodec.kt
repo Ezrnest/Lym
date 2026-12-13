@@ -23,10 +23,16 @@ import lymc.sir.NominalMemberKind
 /** Public logical interfaces and explicitly requested source-free local snapshots. */
 internal object LogicLibraryCodec {
     const val maxBytes = 64 * 1024 * 1024
-    // Two incompatible interfaces used 30. Require both the source call shape and
-    // the checked elimination policy, including when reading a local snapshot.
-    private const val interfaceVersion = 0x4C594D32
+    // 30 and 32 each described incompatible public interfaces on different branches.
+    private const val interfaceVersion = 0x4C594D34
     private const val snapshotVersion = 0x4C594D33
+    private const val jvmNamesVersion = 0x4A564D01
+    private val methodName = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")
+
+    private fun checkJvmMethod(symbol: String, method: String, direct: String?) {
+        format(method.matches(methodName) && (direct == null || direct.matches(methodName)),
+            "invalid published JVM method for '$symbol'")
+    }
 
     fun interfaceIdentity(claim: PublishedLogicModule): ArtifactIdentity {
         check(claim.surface != null)
@@ -76,7 +82,45 @@ internal object LogicLibraryCodec {
         return bytes.toByteArray()
     }
 
-    fun decode(input: DataInputStream, allowLocalSnapshot: Boolean = false): LogicLibraryContents {
+    /** A JVM publication adds names for the selected module after the exact logical publication. */
+    fun withJvmNames(publication: ByteArray, module: String, names: Map<String, Pair<String, String?>>): ByteArray {
+        if (names.isEmpty()) return publication
+        val bytes = BoundedBytes(maxBytes)
+        ReplayWriter(bytes).apply {
+            write(publication)
+            writeInt(jvmNamesVersion)
+            writeString(module)
+            values(names.toSortedMap().entries) { (symbol, methods) ->
+                checkJvmMethod(symbol, methods.first, methods.second)
+                writeString(symbol)
+                writeString(methods.first)
+                writeString(methods.second)
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    fun readJvmNames(input: DataInputStream, contents: LogicLibraryContents): JvmExports {
+        with(ReplayReader(input, emptyList())) {
+            format(readInt() == jvmNamesVersion, "unsupported JVM name table")
+            val module = readRequiredString()
+            val surface = contents.modules[module]?.surface ?: throw java.io.IOException("no public interface for '$module'")
+            val names = unique(values {
+                val symbol = readRequiredString()
+                val method = readRequiredString()
+                val direct = readString()
+                checkJvmMethod(symbol, method, direct)
+                symbol to (method to direct)
+            })
+            val owned = surface.signatures.keys.mapTo(hashSetOf()) { it.value }
+            surface.effects.mapTo(owned) { it.name.value }
+            format(names.isNotEmpty() && owned.containsAll(names.keys), "invalid JVM exports for '$module'")
+            return JvmExports(module, names)
+        }
+    }
+
+    /** Consume just the logical section so the file reader can hash it independently of target names. */
+    fun readContents(input: DataInputStream, allowLocalSnapshot: Boolean = false): LogicLibraryContents {
         format(input.available() <= maxBytes, "logic library exceeds the byte limit")
         val reader = ReplayReader(input, emptyList())
         with(reader) {
@@ -129,7 +173,6 @@ internal object LogicLibraryCodec {
                 } }, "private source metadata in a public interface")
                 moduleName to PublishedLogicModule(moduleName, imports, packages, steps, surface, externalInterfaces, interfaceImports)
             })
-            format(available() == 0, "trailing logic library data")
             format(modules.isNotEmpty(), "empty logic library")
             val packages = modules.values.flatMap { it.packages.keys }
             format(packages.distinct().size == packages.size, "package belongs to multiple published modules")

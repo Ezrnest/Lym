@@ -10,7 +10,7 @@ lymc check Client.lym --library Api.lymlib "$logicSha"
 lymc Client.lym --library Api.lymlib "$logicSha" --jvm-library api.jar "$jvmSha"
 ~~~
 
-`logicSha` 和 `jvmSha` 分别取自发布命令输出的 `interface-sha256` 和 `sha256`。以上应用编译直接生成可运行的 `Client.jar`。如需稍后选择库实现，先生成待链接工件，再传入它的 `sha256` 和选中的实现。
+`logicSha` 和 `jvmSha` 分别取自发布命令输出的 `interface-sha256` 和 `sha256`。接口文件携带编译客户所需的 JVM 入口名，编译时无需读取库 JAR。导出证明时，`--publication` 取发布命令输出的 `publication`，它只覆盖名称表之前的逻辑内容。以上应用编译直接生成可运行的 `Client.jar`。如需稍后选择库实现，先生成待链接工件，再传入它的 `sha256` 和选中的实现。
 
 ~~~sh
 lymc Client.lym --library Api.lymlib "$logicSha" --link-input Client.link
@@ -36,12 +36,16 @@ JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总�
 
 ### 连续应用的直接调用
 
-源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。程序函数在同一词法作用域中只转发一次的中间值可以省去。即使后续实参包含条件分支，生成器也可以在分支汇合后直接调用。各实参仍在原指令处求值，抛出异常时会跳过后续实参和函数体。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
+源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。即使后续实参包含条件分支，生成器也可以在分支汇合后直接调用。各实参仍在原指令处求值，抛出异常时会跳过后续实参和函数体。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
 独立发布时，薄接口区分声明中的参数组与显式返回的函数。例如 `fun f(a: Nat)(b: Nat): Nat` 声明了两组，`fun g(a: Nat): (fun(Nat): Nat)` 只声明了一组。调用 `g(a)` 可能先修改状态或抛出异常，客户必须在求值 `b` 之前取得它返回的函数。生成器只为明确声明的分组提供跨库直调。程序函数的薄接口还记录已核验的连续回调返回层数。导入时会逐层核对回调类型和异常上界。这个记录允许继续应用，调用方自身的 `#nothrow` 仍须单独证明。
 
 - 对返回闭包的分组函数，发布方保留原入口供部分应用使用。发布方核对每个中间步骤只构造或转发函数后，再导出以 `_direct` 结尾的全参静态方法。带契约的程序分组已有接收全部参数的受检入口，直接沿用它。
-- 客户编译 `f(a)(b)` 时可只凭薄接口生成两个方法的签名桩。完整应用可以调用全参入口。保存并复用 `f(a)` 时，原入口返回保留捕获值的函数。泛型实参可直接传入擦除后的 `Object` 槽位，结果按受检类型转换。需要改变实参位置或引入额外转换时保留闭包路径。全参签名超过 JVM 的 255 个参数槽位时只提供原入口。
+- 客户编译 `f(a)(b)` 时可只凭薄接口生成两个方法的签名桩。完整应用可以调用全参入口。泛型实参可直接传入擦除后的 `Object` 槽位，结果按受检类型转换。需要改变实参位置或引入额外转换时保留闭包路径。全参签名超过 JVM 的 255 个参数槽位时只提供原入口。
+
+例如，客户先保存 `val g = f(next())`，再分别调用 `g(x)` 和 `g(y)`。若两处都能使用全参入口，生成代码在绑定处将 `next()` 的结果保存到局部变量。两次调用复用这个值，分别执行一次函数体，省去中间闭包。即使运行时跳过两次调用，`next()` 也仍在绑定处执行一次。
+
+在控制流图中，生成器沿局部别名和后续各组调用检查所有使用点，包括分支、循环体和异常处理器。若中间值还被存入字段、作为实参传出或随控制流边传递，生成器保留其函数值。在全函数表达式中，各层绑定保存已求值的实参。按函数值读取绑定时，生成器才为该绑定保留原入口及所需的捕获。跨库直调与原入口均可在不重新编译客户的情况下链接到兼容实现。
 
 签发记录中的 `directDescriptor` 和 `directGeneric` 一起参与导出 ABI 摘要。读取 JVM 库时检查摘要以及类中实际公开的静态方法。若出现 `public JVM ABI digest differs`，应核对归档和签发记录是否来自同一次发布。出现 `public interface or ABI differs` 则说明所选实现无法满足客户的链接要求。用匹配的逻辑接口和工具链重新发布提供方，随后可对同一份客户工件重新运行 `link-jvm`。 [独立编译与链接测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/GroupedLibraryJvmTest.kt)
 

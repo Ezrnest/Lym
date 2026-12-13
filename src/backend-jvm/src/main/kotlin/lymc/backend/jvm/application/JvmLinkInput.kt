@@ -144,11 +144,11 @@ private fun DataInputStream.readDigest(): String = ArtifactIdentity.parse(readUT
 
 private fun clientResource(name: String): Boolean =
     name != JVM_LINK_PLAN && name != JVM_METADATA_FILE && name != KOTLIN_EXECUTABLE_MANIFEST &&
-        !isJvmLinkedResource(name) && !name.startsWith("lym/generated/library/") &&
+        !isJvmLinkedResource(name) && !name.substringAfterLast('/').let { it == "\$Fns.class" || it.startsWith("\$Fns\$") } &&
         '\\' !in name && name.split('/').none { it.isEmpty() || it == "." || it == ".." }
 
 private val entryClass = JVM_ENTRY_CLASS.replace('.', '/') + ".class"
-private const val commandLineLinkPlanVersion = 0x4C594D03
+private const val commandLineLinkPlanVersion = 0x4C594D05
 private const val maxArchiveEntries = 65_536
 private const val maxPlanSymbols = 65_536
 private const val maxPlanBytes = 8 * 1024 * 1024

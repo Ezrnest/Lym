@@ -45,7 +45,9 @@ sealed interface JvmValueType : JvmResultType {
     }
 
     /** A carrier whose fields can refer back to this instance without expanding it. */
-    class Variant(val classifier: String, constructors: List<JvmVariantConstructor>) : JvmValueType {
+    class Variant(
+        val classifier: String, constructors: List<JvmVariantConstructor>, val specialized: Boolean = false,
+    ) : JvmValueType {
         val constructors: List<JvmVariantConstructor> = java.util.List.copyOf(constructors)
 
         internal val carrierLayout: Variant by lazy {
@@ -58,7 +60,7 @@ sealed interface JvmValueType : JvmResultType {
                         JvmVariantField.Self -> field
                     }
                 })
-            })
+            }, specialized)
         }
 
         init {
@@ -77,9 +79,9 @@ sealed interface JvmValueType : JvmResultType {
         }
 
         override fun equals(other: Any?): Boolean =
-            other is Variant && classifier == other.classifier && constructors == other.constructors
+            other is Variant && classifier == other.classifier && constructors == other.constructors && specialized == other.specialized
 
-        override fun hashCode(): Int = 31 * classifier.hashCode() + constructors.hashCode()
+        override fun hashCode(): Int = 31 * (31 * classifier.hashCode() + constructors.hashCode()) + specialized.hashCode()
     }
 }
 
@@ -221,7 +223,7 @@ data class JvmStaticMethod(val className: String, val methodName: String) {
     }
 
     private fun validIdentifier(name: String): Boolean =
-        name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) && name.any { it != '_' }
+        name.matches(Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")) && name.any { it != '_' }
 }
 
 /** Requested ABI layout, expressed in terms of actual source constructors. */
@@ -342,7 +344,7 @@ internal val canonicalJvmDecidableLayout = JvmDataLayout.BooleanData(
 internal val canonicalJvmDecidableType = MirDataType("lym.logic.Decidable", MirVariant(listOf(
     MirVariantConstructor(canonicalJvmDecidableLayout.trueConstructor, emptyList()),
     MirVariantConstructor(canonicalJvmDecidableLayout.falseConstructor, emptyList()),
-)))
+), specialized = true))
 
 internal val canonicalJvmScalarLayouts: Map<MirDataType, JvmDataLayout> = mapOf(
     MirBuiltinScalars.unitType to JvmDataLayout.UnitData,
@@ -362,7 +364,8 @@ internal val canonicalJvmScalarLayouts: Map<MirDataType, JvmDataLayout> = mapOf(
 ) + FixedWidthInteger.entries.associate { it.mirType to JvmDataLayout.FixedWidthData(it) }
 
 private fun MirDataType.nativeVariantLayout(fieldType: (MirResultType) -> JvmResultType): JvmDataLayout.Variant {
-    val constructors = checkNotNull(variant).constructors.map { constructor ->
+    val shape = checkNotNull(variant)
+    val constructors = shape.constructors.map { constructor ->
         JvmVariantConstructor(constructor.name, constructor.fields.map { field ->
             when (field) {
                 is MirVariantField.Stored -> JvmVariantField.Stored(fieldType(field.type), field.familyParameter != null)
@@ -370,7 +373,7 @@ private fun MirDataType.nativeVariantLayout(fieldType: (MirResultType) -> JvmRes
             }
         })
     }
-    return JvmDataLayout.Variant(JvmValueType.Variant(classifier, constructors))
+    return JvmDataLayout.Variant(JvmValueType.Variant(classifier, constructors, shape.specialized))
 }
 
 private fun MirDataType.canonicalScalarVariantLayout(): JvmDataLayout.Variant =
@@ -425,12 +428,14 @@ class JvmTargetConfig internal constructor(
             "a JVM target without an entry cannot bind methods"
         }
         require(this.ordinaryImports.keys.all { it > 0 }) { "the JVM entry must have a local implementation" }
-        require(this.ordinaryImports.values.all { it.method.className != entryMethod?.className && it.exceptionLayout == null && it.result != null }) {
+        val owners = this.exportMethods.values.mapTo(hashSetOf()) { it.className }
+        entryMethod?.let { owners.add(it.className) }
+        require(this.ordinaryImports.values.all { it.method.className !in owners && it.exceptionLayout == null && it.result != null }) {
             "an external JVM method needs a distinct owner"
         }
         require(this.exportMethods.all { (index, export) ->
-            index !in this.ordinaryImports && export.className == entryMethod?.className && (index != 0 || export == entryMethod)
-        }) { "JVM exports must have local implementations in one owner" }
+            index !in this.ordinaryImports && (index != 0 || export == entryMethod)
+        }) { "JVM exports must have local implementations" }
         require(this.nativeBridges.keys.none(this.ordinaryImports::containsKey)) {
             "a native JVM bridge must be a local worker"
         }

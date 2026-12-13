@@ -63,7 +63,9 @@ class JvmLibraryLinkageTest {
         JarFile(output.toFile()).use { archive ->
             val dependency = archive.getJarEntry("META-INF/lym/launch-libraries/0.jar")
             assertContentEquals(Files.readAllBytes(provided), archive.getInputStream(dependency).use { it.readBytes() })
-            assertTrue(archive.entries().asSequence().none { it.name.startsWith("lym/generated/library/") })
+            val owner = external.method.className.replace('.', '/')
+            assertEquals("provider/\$Fns", owner)
+            assertTrue(archive.entries().asSequence().none { it.name == "$owner.class" || it.name.startsWith("$owner\$") })
         }
     }
 
@@ -179,7 +181,8 @@ class JvmLibraryLinkageTest {
             val changed = receipt.toMutableMap()
             changed["export.0.$key"] = previous
             changed["export.0.abi"] = ArtifactIdentity.build("JVM library exported ABI") {
-                for (field in listOf("owner", "method", "descriptor", "generic", "target", "kotlin")) {
+                text(changed.getValue("interface"))
+                for (field in listOf("symbol", "owner", "method", "hint", "descriptor", "generic", "target", "kotlin")) {
                     text(changed.getValue("export.0.$field"))
                 }
                 hash(noSharedClasses)

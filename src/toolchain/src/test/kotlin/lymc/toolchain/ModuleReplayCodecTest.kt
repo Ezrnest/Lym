@@ -4,11 +4,14 @@ import java.io.DataInputStream
 import java.io.IOException
 import java.math.BigInteger
 import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -69,6 +72,7 @@ import lymc.sir.SirPartialLoopSignature
 import lymc.sir.SirPreservedLocal
 import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
+import org.junit.jupiter.api.io.TempDir
 
 class ModuleReplayCodecTest {
     private fun archive(symbol: LogicSymbol): ByteArray {
@@ -82,7 +86,7 @@ class ModuleReplayCodecTest {
     }
 
     private fun roundTrip(symbol: LogicSymbol) = DataInputStream(archive(symbol).inputStream()).use {
-        LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
+        LogicLibraryCodec.readContents(it).modules.getValue("api").files.single().declarations.single().single()
     }
 
     @Test fun groupedParameterMetadataDistinguishesArityFromGenericBinders() {
@@ -158,28 +162,54 @@ class ModuleReplayCodecTest {
         assertEquals(listOf("x", "x", "y"), values.map { assertIs<LymTerm.BVar>(it.body).nameHint })
     }
 
+    private fun effectModule(name: String, admissions: List<PublishedVirtualAccessAdmission> = emptyList()): PublishedLogicModule {
+        val contract = CallableContract.effect(LymTerm.Const(CorePrelude.NAT), CallableSignature(CallPhase.EFFECTFUL, 0, 0, emptyList()),
+            CallableGuarantees(false, true, false), access = null, postconditions = emptyList())
+        val effect = PublishedEffectSignature(LName("$name.run"), contract, null, emptySet(), virtualAccessAdmissions = admissions)
+        val surface = PublishedModuleInterface(emptyList(), listOf(effect), emptyMap(), emptyList(), emptyMap())
+        return PublishedLogicModule(name, listOf("lym.core"), mapOf(name to PublishedLogicPackage(name, emptyList(), emptyList())),
+            emptyList(), surface, interfaceImports = setOf("lym.core"))
+    }
+
+    private fun effectArchive(vararg modules: PublishedLogicModule): ByteArray = LogicLibraryCodec.encode(
+        LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), modules.associateBy { it.name }))
+
     @Test fun ordinaryInterfacesKeepTheirIdentityInAnArchiveWithVirtualAccess() {
         val need = PublishedVirtualAccessAdmission(0, LName("caller.Gate.submit"))
-        fun module(name: String, admissions: List<PublishedVirtualAccessAdmission>): PublishedLogicModule {
-            val contract = CallableContract.effect(LymTerm.Const(CorePrelude.NAT), CallableSignature(CallPhase.EFFECTFUL, 0, 0, emptyList()),
-                CallableGuarantees(false, true, false), access = null, postconditions = emptyList())
-            val effect = PublishedEffectSignature(LName("$name.run"), contract, null, emptySet(), virtualAccessAdmissions = admissions)
-            val surface = PublishedModuleInterface(emptyList(), listOf(effect), emptyMap(), emptyList(), emptyMap())
-            return PublishedLogicModule(name, listOf("lym.core"), mapOf(name to PublishedLogicPackage(name, emptyList(), emptyList())),
-                emptyList(), surface, interfaceImports = setOf("lym.core"))
-        }
-        val plain = module("ordinary", emptyList())
-        val caller = module("caller", listOf(need))
-        val contents = LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), mapOf(plain.name to plain))
-        fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.decode(it) }
-        val individual = LogicLibraryCodec.encode(contents)
-        assertEquals(0x4C594D32, ByteBuffer.wrap(individual).int)
-        val combined = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + (caller.name to caller)))
-        assertEquals(0x4C594D32, ByteBuffer.wrap(combined).int)
+        val plain = effectModule("ordinary")
+        val caller = effectModule("caller", listOf(need))
+        fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.readContents(it) }
+        val individual = effectArchive(plain)
+        assertEquals(0x4C594D34, ByteBuffer.wrap(individual).int)
+        val combined = effectArchive(plain, caller)
+        assertEquals(0x4C594D34, ByteBuffer.wrap(combined).int)
         val restored = read(combined).modules
         assertEquals(listOf(need), restored.getValue(caller.name).surface!!.effects.single().virtualAccessAdmissions)
         assertEquals(LogicLibraryCodec.interfaceIdentity(read(individual).modules.getValue(plain.name)),
             LogicLibraryCodec.interfaceIdentity(restored.getValue(plain.name)))
+    }
+
+    @Test fun jvmNamesChangeOnlyTheFileDigestAndRequireAnOwnedExport(@TempDir root: Path) {
+        val plain = effectModule("ordinary")
+        val individual = effectArchive(plain)
+        val names = mapOf("ordinary.run" to ("run" to "runDirect"))
+        val named = LogicLibraryCodec.withJvmNames(individual, plain.name, names)
+        val file = root.resolve("ordinary.lymlib")
+        fun read(bytes: ByteArray) = PublishedLogicLibrary.read(
+            LogicLibraryInput(Files.write(file, bytes), ArtifactIdentity.content(bytes).hex))
+        val library = read(named)
+        assertEquals(ArtifactIdentity.content(individual), library.publication)
+        assertEquals(ArtifactIdentity.content(named), library.fileIdentity)
+        assertNotEquals(library.publication, library.fileIdentity)
+        assertEquals(names, library.jvmNames(plain.name))
+        assertFailsWith<LogicInputError> { PublishedLogicLibrary.forProofAudit(file, library.publication, named) }
+
+        // Pin each malformed file so rejection must come from the name table itself.
+        assertFailsWith<LogicInputError> { read(LogicLibraryCodec.withJvmNames(individual, "other", names)) }
+        assertFailsWith<LogicInputError> {
+            read(LogicLibraryCodec.withJvmNames(individual, plain.name, mapOf("ordinary.missing" to ("run" to null))))
+        }
+        assertFailsWith<LogicInputError> { read(named.copyOf(named.size - 1)) }
     }
 
     @Test fun preservesEffectUniverseBindersAndCallInstances() {

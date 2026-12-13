@@ -148,9 +148,9 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 [核心项编码](../../src/semantics/src/main/kotlin/lymc/artifact/CoreTermCodec.kt)按层级构造子和有序子节点编号共享相同的层级表达式。首次定型和缓存恢复时，即使相同层级使用了不同数量的对象，这一差异也不会改变发布摘要。编码保留 `max`、`imax` 和原操作数顺序。解码格式不变。重新发布后若摘要变化，请同步更新所固定的接口及配套附件。见[层级编码回归](../../src/semantics/src/test/kotlin/lymc/artifact/CoreTermCodecTest.kt)。
 
-公开接口使用 `0x4C594D32`，本地快照使用 `0x4C594D33`。两个开发分支先前都使用过接口格式号 `0x4C594D30`，但对调用分组、归纳族消去权限和编译期策略实现的约定不同。仅凭核心函数类型无法还原源码中的参数分组。工具链拒绝旧格式，请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
+公开接口使用 `0x4C594D34`，本地快照沿用 `0x4C594D33`。两个开发分支曾用相同的格式号 `0x4C594D30` 和 `0x4C594D32` 表示不同内容，涉及调用分组、归纳族消去权限、编译期策略实现及 JVM 名称。工具链拒绝旧接口。请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256，并重新导出证明附件。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
 
-`publish` 和 `publish-jvm` 都用 `publication` 标识本次逻辑发布。摘要覆盖整个库的公开接口、引导依赖、外部逻辑发布身份及编译期策略实现。普通 `publish` 输出的文件正是这份内容，所以 `publication` 与 `sha256` 相等。`publish-jvm` 另用 `interface-sha256` 固定接口文件，用 `sha256` 固定 JAR。JVM 链接按每个导入模块的接口身份及实际 ABI 核对入口。独立复核所用的 [证明附件](../../tools/README.md#独立复核普通定理) 绑定原逻辑发布身份，移除策略实现后另行核对附件摘要。
+`publish` 和 `publish-jvm` 都用 `publication` 标识本次逻辑发布。摘要覆盖整个库的公开接口、引导依赖、外部逻辑发布身份及编译期策略实现。普通 `publish` 输出的文件正是这份内容，所以 `publication` 与 `sha256` 相等。`publish-jvm` 在上述逻辑内容之后按需追加所选模块的 JVM 名称表。名称表只参与完整文件的摘要。该命令用 `interface-sha256` 固定接口文件，用 `sha256` 固定 JAR。JVM 链接按每个导入模块的接口身份及实际 ABI 核对入口。独立复核所用的 [证明附件](../../tools/README.md#独立复核普通定理) 绑定原逻辑发布身份，移除策略实现后另行核对附件摘要。
 
 发布模块时，已独立发行的依赖以所导入的包和逻辑发布摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。
 

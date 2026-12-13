@@ -127,6 +127,52 @@ class ProofAuditTest {
         verify(application, provider.copy(digest = other.digest), expected = 1)
     }
 
+    @Test fun jvmExportNamesPreserveTheProofPublicationAcrossFilePins() {
+        val source = Files.createDirectories(root.resolve("provider/laws")).resolve("Pick.lymx")
+        Files.writeString(source, """
+            package laws
+            import lym.core.*
+            public fun pick(x: Nat): Nat #transparent = x
+            public theorem pickEq(x: Nat): pick(x) == x by proof { @exact(refl) }
+        """.trimIndent())
+        val sources = listOf(source)
+        val library = root.resolve("laws.lymlib")
+        val (file, publication) = CompilationSession().use { session ->
+            session.publishExecutables(sources, listOf(root.resolve("provider")), library, module = "laws") {
+                it.recordJvmNames(mapOf(it.programs.keys.single() to ("pick\$Nat" to null)))
+                it.publicationId
+            }
+        }
+        assertNotEquals(file, publication)
+        val plain = root.resolve("plain.lymlib")
+        assertEquals(publication, publish("laws", sources, plain))
+        assertEquals(publication, ArtifactIdentity.file(plain).hex)
+        Files.delete(plain)
+
+        val inputs = providerInputs("laws", sources) + "--publication"
+        val provider = export("laws.pickEq", inputs + publication)
+        val command = listOf("export-proof", provider.target, "--output", provider.file.toString()) + inputs
+        assertContains(maintain(command + file, expected = 1), "publication mismatch")
+        Files.writeString(source, Files.readString(source) + "\npublic fun marker(): Bool = true\n")
+        assertContains(maintain(command + publication, expected = 1), "publication mismatch")
+        assertEquals(provider.digest, ArtifactIdentity.file(provider.file).hex)
+        Files.delete(source)
+
+        val client = Files.createDirectories(root.resolve("client/users")).resolve("Proof.lymx")
+        Files.writeString(client, """
+            package users
+            import lym.core.*
+            import laws.*
+            public theorem usePick(x: Nat): pick(x) == x by proof { @exact(pickEq(x)) }
+        """.trimIndent())
+        val proof = export("users.usePick", clientInputs(client, library, file))
+        val wrongPin = listOf("export-proof", proof.target, "--output", proof.file.toString())
+        assertContains(maintain(wrongPin + clientInputs(client, library, publication), expected = 1), "SHA-256")
+        Files.delete(client)
+        Files.delete(library)
+        checkDependency(proof, provider)
+    }
+
     @Test fun sharedTheoremIsDischargedOnlyByItsOwnerAndReportedAxiomsBecomeChecked() {
         val provider = root.resolve("provider/laws/Rules.lymx")
         Files.createDirectories(provider.parent)

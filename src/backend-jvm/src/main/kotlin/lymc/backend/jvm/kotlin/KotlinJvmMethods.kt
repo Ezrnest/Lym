@@ -4,7 +4,7 @@ import java.math.BigInteger
 import lymc.backend.jvm.ir.JvmCommandResult
 import lymc.backend.jvm.ir.JvmCommandScalar
 import lymc.backend.jvm.abi.JvmValueAbi
-import lymc.backend.jvm.abi.structuralVariantCaseName
+import lymc.backend.jvm.abi.jvmMethodStem
 import lymc.backend.jvm.abi.JvmNominalAbi
 import lymc.backend.jvm.ir.JvmNominalLayout
 import lymc.backend.jvm.ir.JvmParentConstructor
@@ -14,6 +14,8 @@ import lymc.backend.jvm.ir.JvmFunction
 import lymc.backend.jvm.ir.JvmGroupedEntry
 import lymc.backend.jvm.ir.JvmMatchProjection
 import lymc.backend.jvm.ir.JvmResultType
+import lymc.backend.jvm.ir.JvmProgram
+import lymc.backend.jvm.ir.resultType
 import lymc.backend.jvm.ir.JvmStaticMethod
 import lymc.backend.jvm.ir.JvmValue
 import lymc.backend.jvm.ir.JvmValueAdaptation
@@ -33,6 +35,25 @@ import lymc.intrinsic.FixedWidthIntrinsic
 import lymc.intrinsic.ScalarOpcode
 import lymc.compiler.backend.writeBigIntegerSizeConversion
 
+/** Each package owns its actual exported methods. A private layout used by several
+ * packages is declared once, in the first owner, after collecting uses in the other files. */
+internal fun renderKotlinLibrary(
+    checked: CheckedJvmExecutable, valueAbi: JvmValueAbi, nominalAbi: JvmNominalAbi,
+    groupedEntries: List<JvmGroupedEntry>, exportedNames: Map<JvmStaticMethod, String>,
+): Map<String, String> {
+    val owners = checked.target.staticWorkers().map { it.second.method.className }.distinct().toList()
+    if (owners.isEmpty()) return emptyMap()
+    val shared = if (owners.size > 1) LocalCarriers(owners.first()) else null
+    return buildMap {
+        for ((index, owner) in owners.withIndex().reversed()) {
+            val names = exportedNames.filterKeys { it.className == owner }
+            put("LymLibrary$index.kt", renderKotlin(checked, valueAbi, sharesCapacityError = true,
+                nominalAbi = nominalAbi, groupedEntries = groupedEntries, exportedNames = names,
+                packageOwner = owner, shared = shared))
+        }
+    }
+}
+
 internal fun renderKotlin(
     checked: CheckedJvmExecutable,
     valueAbi: JvmValueAbi,
@@ -42,10 +63,12 @@ internal fun renderKotlin(
     exportRoots: Boolean = commandLine == null,
     displayedResult: JvmCommandResult? = null,
     groupedEntries: List<JvmGroupedEntry> = emptyList(),
+    exportedNames: Map<JvmStaticMethod, String> = emptyMap(),
+    packageOwner: String? = null, shared: LocalCarriers? = null,
 ): String = buildString {
     require(commandLine == null || commandLine.entry === checked) { "JVM result encoding belongs to another entry" }
     val target = checked.target
-    val owner = target.roots.firstOrNull()?.let { target.localAt(it).method.className }
+    val owner = packageOwner ?: target.roots.firstOrNull()?.let { target.localAt(it).method.className }
         ?: target.staticWorkers().first().second.method.className
     val className = owner.substringAfterLast('.')
     val pkg = owner.substringBeforeLast('.', "")
@@ -58,11 +81,14 @@ internal fun renderKotlin(
     if (sharesCapacityError && (convertsSize || commandLine != null || target.roots.any(checked::isOrdinaryWorker))) {
         appendLine("import lymc.runtime.LymExecutionError as ExecutionCapacityError")
     }
+    val importOffset = length
     appendLine("public object `$className` {")
     if (convertsSize) writeSizeConversion(sharesCapacityError)
-    val values = KotlinValues(owner, valueAbi, target.layouts, nominalAbi = nominalAbi, groupedEntries = groupedEntries)
+    val values = KotlinValues(owner, valueAbi, target.layouts, nominalAbi = nominalAbi, groupedEntries = groupedEntries,
+        shared = shared)
     val publicEntries = if (exportRoots) target.roots.mapTo(mutableSetOf()) { target.localAt(it).method } else emptySet()
-    writeJvmMethods(target, values, nominalAbi, publicEntries, exportsLibrary = exportRoots,
+    val names = if (exportedNames.isEmpty()) null else LibraryMethodNames(values, target, groupedEntries, exportedNames)
+    writeJvmMethods(target, values, nominalAbi, publicEntries, exportsLibrary = exportRoots, names = names,
         sharedHelpers = nominalAbi?.implementationMethods.orEmpty(), hasExpressionWorker = { index ->
             checked.isOrdinaryWorker(index) && target.localAt(index).let { it.returnExpression != null || it.nativeBridge != null }
         })
@@ -76,6 +102,49 @@ internal fun renderKotlin(
     )
     values.writeTypeDeclarations(this)
     appendLine("}")
+    insert(importOffset, values.rootImports())
+}
+
+/** Kotlin calls retain unambiguous source names. The JVM can share a name across all
+ * specialization workers whose erased parameter lists differ, including direct entries. */
+internal class LibraryMethodNames(
+    private val values: KotlinValues, target: JvmProgram, groups: List<JvmGroupedEntry>,
+    private val exports: Map<JvmStaticMethod, String>,
+) {
+    private val occupied = mutableMapOf<List<String>, MutableSet<String>>()
+
+    init {
+        fun reserve(method: JvmStaticMethod, parameters: List<JvmEffectType>) {
+            val name = exports.getValue(method)
+            require(names(parameters.map { it.resultType() }).add(name)) { "duplicate JVM library entry '$name'" }
+        }
+        for (root in target.roots) {
+            val worker = target.localAt(root)
+            if (worker.method in exports) reserve(worker.method, worker.parameters)
+        }
+        for (group in groups) if (group.factory.method in exports) reserve(group.direct.method, group.direct.parameters)
+    }
+
+    private fun erased(type: JvmResultType): String = when (type) {
+        is JvmValueType.Array -> "[" + erased(type.element)
+        is JvmEffectType.Nominal -> values.typeName(type).substringBefore('<')
+        else -> values.typeName(type)
+    }
+
+    private fun names(parameters: List<JvmResultType>): MutableSet<String> =
+        occupied.getOrPut(parameters.map(::erased)) { mutableSetOf() }
+
+    fun write(output: StringBuilder, method: JvmStaticMethod, source: String, parameters: List<JvmResultType>) {
+        val name = exports[method] ?: run {
+            val stem = jvmMethodStem(source)
+            val reserved = names(parameters)
+            var candidate = stem
+            var ordinal = 0
+            while (!reserved.add(candidate)) candidate = "${stem}\$${ordinal++}"
+            candidate
+        }
+        output.appendLine("    @kotlin.jvm.JvmName(${name.kotlinLiteral()})")
+    }
 }
 
 internal fun JvmValue.requiresSizeConversion(): Boolean =
@@ -209,19 +278,45 @@ internal fun JvmValue.anyValue(predicate: (JvmValue) -> Boolean): Boolean {
     }
 }
 
+internal class LocalCarriers(val owner: String) {
+    val interfaces = linkedMapOf<JvmValueType.Callable, String>()
+    val records = linkedMapOf<JvmValueType.Product, String>()
+    val variants = linkedMapOf<JvmValueType.Variant, String>()
+}
+
 internal class KotlinValues(
-    private val owner: String,
+    val owner: String,
     private val valueAbi: JvmValueAbi? = null,
     private val nominalLayouts: List<JvmNominalLayout> = emptyList(),
     private val privateTypePrefix: String = "",
     private val nominalAbi: JvmNominalAbi? = null,
     groupedEntries: List<JvmGroupedEntry> = emptyList(),
+    private val shared: LocalCarriers? = null,
 ) {
-    val directApplications = DirectApplications(groupedEntries)
-    private val interfaces = linkedMapOf<JvmValueType.Callable, String>()
+    val directApplications = DirectApplications(groupedEntries, owner)
+    private val carriers = shared ?: LocalCarriers(owner)
+    private val interfaces = carriers.interfaces
+    private val records = carriers.records
+    private val variants = carriers.variants
     private val proofCallables = linkedMapOf<JvmValueType.Callable, String>()
-    private val records = linkedMapOf<JvmValueType.Product, String>()
-    private val variants = linkedMapOf<JvmValueType.Variant, String>()
+    private val rootClasses = linkedMapOf<String, String>()
+    val declaresCarriers get() = owner == carriers.owner
+    val internalVisibility get() = if (shared == null) "private" else "internal"
+
+    fun classReference(name: String): String {
+        if ('.' in name || '.' !in owner) return qualifiedName(name)
+        return rootClasses.getOrPut(name) { "`\$Root${rootClasses.size}`" }
+    }
+
+    fun rootImports(): String = buildString {
+        for ((name, alias) in rootClasses) appendLine("import `$name` as $alias")
+    }
+
+    fun localType(name: String): String {
+        val simple = if ('$' in name) qualifiedName(name) else name
+        return if (declaresCarriers) simple else "${classReference(carriers.owner)}.$simple"
+    }
+
     private val packedText = linkedMapOf<JvmDataLayout.NativeText, String>()
     private val unpackedText = linkedMapOf<JvmDataLayout.NativeText, String>()
     private var usesDecimalCoefficientLimit = false
@@ -231,7 +326,7 @@ internal class KotlinValues(
     fun render(value: JvmValue, depth: Int = 0, returning: Boolean = false): String = with(value) {
         val expression = when (this) {
             is JvmValue.Parameter -> "p$slot"
-            is JvmValue.Local -> "v$slot"
+            is JvmValue.Local -> directApplications.local(slot)
             JvmValue.UnitValue -> "kotlin.Unit"
             is JvmValue.Unreachable -> {
                 val failure = "throw java.lang.AssertionError(\"reached an impossible Lym value\")"
@@ -239,6 +334,7 @@ internal class KotlinValues(
                 "kotlin.run<${typeName(type)}> { $failure }"
             }
             is JvmValue.Let -> {
+                directApplications.renderBinding(this, this@KotlinValues, depth, returning)?.let { return@with scope(returning, it) }
                 val annotation = (type as? JvmValueType)?.let { ": ${typeName(it)}" }.orEmpty()
                 return@with scope(returning,
                     "val v$depth$annotation = ${render(initializer, depth)}; ${render(body, depth + 1, returning)}")
@@ -399,7 +495,9 @@ internal class KotlinValues(
             appendLine("    val ${label}Input$slot = ${render(argument, depth)}")
         }
         for (slot in region.arguments.indices) appendLine("    val p$slot = ${label}Input$slot")
-        writeRegionBody(region.body, this@KotlinValues, nominalLayouts, nominalAbi, emptySet(), "    ", label)
+        directApplications.inRegion {
+            writeRegionBody(region.body, this@KotlinValues, nominalLayouts, nominalAbi, emptySet(), "    ", label)
+        }
         append("}")
     }
 
@@ -501,13 +599,14 @@ internal class KotlinValues(
         is JvmValueType.Callable -> proofCallables.getOrPut(type) {
             typeName(type)
             proofCarrier(type.result)
-            "${privateTypePrefix}ErasedCallable${proofCallables.size}"
+            val name = "${privateTypePrefix}ErasedCallable${proofCallables.size}"
+            if ('$' in name) qualifiedName(name) else name
         }
         else -> error("an erased instantiation cannot supply '$type'")
     }
 
     fun staticCall(method: JvmStaticMethod, arguments: List<String>): String {
-        val qualifier = if (method.className == owner) "" else qualifiedName(method.className) + "."
+        val qualifier = if (method.className == owner) "" else classReference(method.className) + "."
         return "$qualifier`${method.methodName}`(${arguments.joinToString()})"
     }
 
@@ -739,15 +838,15 @@ internal class KotlinValues(
 
     private fun invocation(call: JvmValue.Invoke, depth: Int): String {
         directApplications.render(call, this, depth)?.let { return it }
-        val function = render(call.function, depth)
-        if (call.steps == 1) {
-            val argument = call.arguments.singleOrNull()?.let { render(it, depth) }.orEmpty()
-            return "($function).invoke($argument)"
-        }
+        return invoke(call, render(call.function, depth), call.arguments.map { render(it, depth) })
+    }
+
+    fun invoke(call: JvmValue.Invoke, function: String, arguments: List<String>): String {
+        if (call.steps == 1) return "($function).invoke(${arguments.singleOrNull().orEmpty()})"
         // A single source application evaluates all its arguments before entering any callable body.
         return buildString {
             append("kotlin.run { val callee = $function; ")
-            for ((slot, argument) in call.arguments.withIndex()) append("val a$slot = ${render(argument, depth)}; ")
+            for ((slot, argument) in arguments.withIndex()) append("val a$slot = $argument; ")
             append("callee")
             var operand = 0
             var result: JvmResultType = call.type
@@ -777,26 +876,30 @@ internal class KotlinValues(
         JvmValueType.Unit -> "kotlin.Unit"
         JvmValueType.Erased -> "kotlin.Any"
         is JvmValueType.Array -> type.element.primitiveArrayName ?: "kotlin.Array<${typeName(type.element)}>"
-        is JvmValueType.Callable -> valueAbi?.className(type) ?: interfaces.getOrPut(type) {
+        is JvmValueType.Callable -> valueAbi?.className(type)?.let(::classReference) ?: interfaces.getOrPut(type) {
             type.parameter?.let(::typeName)
             typeName(type.result)
             "${privateTypePrefix}Closure${interfaces.size}"
-        }
-        is JvmValueType.Product -> valueAbi?.className(type) ?: records.getOrPut(type) {
+        }.let(::localType)
+        is JvmValueType.Product -> valueAbi?.className(type)?.let(::classReference) ?: records.getOrPut(type) {
             type.fields.forEach(::typeName)
             "${privateTypePrefix}Record${records.size}"
-        }
-        is JvmValueType.Variant -> valueAbi?.className(type) ?: variants.getOrPut(type.carrierLayout) {
+        }.let(::localType)
+        is JvmValueType.Variant -> valueAbi?.className(type)?.let(::classReference) ?: variants.getOrPut(type.carrierLayout) {
             for (constructor in type.carrierLayout.constructors) {
                 for (field in constructor.fields) {
                     if (field is JvmVariantField.Stored) typeName(field.type)
                 }
             }
             "${privateTypePrefix}Variant${variants.size}"
-        }
+        }.let(::localType)
     }
 
-    private fun variantCaseName(type: JvmValueType.Variant, tag: Int): String = structuralVariantCaseName(typeName(type), tag)
+    private fun variantCaseName(type: JvmValueType.Variant, tag: Int): String {
+        valueAbi?.variantCaseName(type, tag)?.let { return classReference(it) }
+        typeName(type)
+        return localType("${variants.getValue(type.carrierLayout)}Case$tag")
+    }
 
     fun constructVariant(type: JvmValueType.Variant, tag: Int, operands: List<String>): String =
         if (operands.isEmpty()) variantCaseValue(type, tag) else "${variantCaseName(type, tag)}(${operands.joinToString()})"
@@ -817,10 +920,6 @@ internal class KotlinValues(
         }
         if (usesFiniteFloat64Truncation) writeFiniteFloat64Truncation(output)
         writeTextConversions(output)
-        for ((type, name) in interfaces) {
-            val parameter = type.parameter?.let { "value: ${typeName(it)}" }.orEmpty()
-            output.appendLine("    private interface $name { fun invoke($parameter): ${typeName(type.result)} }")
-        }
         for ((type, name) in proofCallables) {
             val parameter = type.parameter?.let { "ignored: ${typeName(it)}" }.orEmpty()
             val result = proofCarrier(type.result)
@@ -828,19 +927,24 @@ internal class KotlinValues(
             output.appendLine("        override fun invoke($parameter): ${typeName(type.result)} = $result")
             output.appendLine("    }")
         }
+        if (!declaresCarriers) return
+        for ((type, name) in interfaces) {
+            val parameter = type.parameter?.let { "value: ${typeName(it)}" }.orEmpty()
+            output.appendLine("    $internalVisibility interface ${localType(name)} { fun invoke($parameter): ${typeName(type.result)} }")
+        }
         for ((type, name) in records) {
             val fields = type.fields.mapIndexed { slot, field -> "val f$slot: ${typeName(field)}" }
-            output.appendLine("    private class $name(${fields.joinToString()})")
+            output.appendLine("    $internalVisibility class ${localType(name)}(${fields.joinToString()})")
         }
         for ((type, name) in variants) {
-            output.appendLine("    private sealed interface $name")
+            output.appendLine("    $internalVisibility sealed interface ${localType(name)}")
             for ((tag, constructor) in type.constructors.withIndex()) {
                 val case = variantCaseName(type, tag)
                 if (constructor.fields.isEmpty()) {
-                    output.appendLine("    private object $case : $name")
+                    output.appendLine("    $internalVisibility object $case : ${localType(name)}")
                 } else {
                     val fields = type.fieldTypes(tag).mapIndexed { slot, field -> "val f$slot: ${typeName(field)}" }
-                    output.appendLine("    private class $case(${fields.joinToString()}) : $name")
+                    output.appendLine("    $internalVisibility class $case(${fields.joinToString()}) : ${localType(name)}")
                 }
             }
         }

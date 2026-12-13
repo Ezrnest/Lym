@@ -56,6 +56,7 @@ class SaturatedPureJvmTest {
                 return []
             }
         """)
+        assertNoReachableClosures(jar)
         withJvmFixture(jar) { runtime ->
             assertEquals("[[2, 3, 5, 7], [2, 3, 5, 11]]", runtime.display(2, 3, true))
             val bad = Int.MAX_VALUE.toLong() + 1
@@ -63,6 +64,19 @@ class SaturatedPureJvmTest {
             val error = assertFailsWith<LymExecutionError> { runtime.call(bad, bad + 1, false) }
             assertContains(error.message.orEmpty(), "Size ${bad + 1} exceeds native capacity")
         }
+    }
+
+    @Test fun anEscapingAliasAndDirectUsesShareTheSameArguments() {
+        val jar = compile("""
+            private fun apply(f: Nat -> List<Nat>, n: Nat): List<Nat> #total = f(n)
+            public fun entry(a: Nat, b: Nat): List<List<Nat>> #total {
+                val first = collect(a)
+                val prefix = first(b, 5)
+                val alias = prefix
+                return [prefix(7), apply(alias, 11), first(b, 6)(13)]
+            }
+        """)
+        withJvmFixture(jar) { assertEquals("[[2, 3, 5, 7], [2, 3, 5, 11], [2, 3, 6, 13]]", it.display(2, 3)) }
     }
 
     private fun compile(entry: String): Path {
@@ -110,6 +124,7 @@ class SaturatedPureJvmTest {
 // A public or reusable factory may remain in the class. Only follow calls made from this entry.
 internal fun assertNoReachableClosures(
     jar: Path, ownerClass: String = JVM_ENTRY_CLASS, rootMethod: String = "lymEntry",
+    rootDescriptor: String? = null,
 ) = JarFile(jar.toFile()).use { archive ->
     fun readClass(name: String): ClassNode {
         val file = assertNotNull(archive.getJarEntry("$name.class"))
@@ -136,5 +151,5 @@ internal fun assertNoReachableClosures(
                 "lambda factory in ${method.name}")
         }
     }
-    inspect(owner.methods.single { it.name == rootMethod })
+    inspect(owner.methods.single { it.name == rootMethod && (rootDescriptor == null || it.desc == rootDescriptor) })
 }

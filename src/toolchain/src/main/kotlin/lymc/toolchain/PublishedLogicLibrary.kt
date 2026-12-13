@@ -9,6 +9,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import lymc.artifact.ArtifactIdentity
+import lymc.artifact.format
 import lymc.core.LName
 import lymc.elab.LogicSymbol
 import lymc.installation.PublishedModuleInterface
@@ -59,11 +60,16 @@ internal data class LogicLibraryContents(
     }
 }
 
+internal class JvmExports(val module: String, val names: Map<String, Pair<String, String?>>)
+
 /** A pinned container supplies candidates. Only the installer issues checked modules. */
 internal class PublishedLogicLibrary private constructor(
     val origin: Path, val fileIdentity: ArtifactIdentity, val publication: ArtifactIdentity,
-    val contents: LogicLibraryContents,
+    val contents: LogicLibraryContents, private val jvmExports: JvmExports?,
 ) {
+    fun jvmNames(moduleName: String): Map<String, Pair<String, String?>> =
+        if (jvmExports?.module == moduleName) jvmExports.names else emptyMap()
+
     fun moduleIdentity(name: String): ArtifactIdentity = contents.modules.getValue(name).let { claim ->
         if (claim.surface != null) LogicLibraryCodec.interfaceIdentity(claim) else ArtifactIdentity.build("published logic library module") {
             hash(fileIdentity)
@@ -112,8 +118,21 @@ internal class PublishedLogicLibrary private constructor(
             path: Path, fileIdentity: ArtifactIdentity, bytes: ByteArray, standardLibrary: Boolean, localSnapshot: Boolean,
             proofPublication: ArtifactIdentity? = null,
         ): PublishedLogicLibrary {
-            val contents = try {
-                LogicLibraryCodec.decode(DataInputStream(ByteArrayInputStream(bytes)), allowLocalSnapshot = localSnapshot)
+            val contents: LogicLibraryContents
+            val publication: ArtifactIdentity
+            val jvmExports: JvmExports?
+            try {
+                val input = DataInputStream(ByteArrayInputStream(bytes))
+                contents = LogicLibraryCodec.readContents(input, allowLocalSnapshot = localSnapshot)
+                if (input.available() != 0 && proofPublication == null && !localSnapshot) {
+                    val length = bytes.size - input.available()
+                    jvmExports = LogicLibraryCodec.readJvmNames(input, contents)
+                    publication = ArtifactIdentity.content(ByteArrayInputStream(bytes, 0, length))
+                } else {
+                    jvmExports = null
+                    publication = proofPublication ?: fileIdentity
+                }
+                format(input.available() == 0, "trailing logic library data")
             } catch (failure: IOException) {
                 throw LogicInputError("library '$path': invalid archive (${failure.message})")
             } catch (failure: IllegalArgumentException) {
@@ -128,7 +147,7 @@ internal class PublishedLogicLibrary private constructor(
                     throw LogicInputError("library '$path': reserved package '$name' requires a selected standard library release")
                 }
             }
-            return PublishedLogicLibrary(path, fileIdentity, proofPublication ?: fileIdentity, contents)
+            return PublishedLogicLibrary(path, fileIdentity, publication, contents, jvmExports)
         }
     }
 }

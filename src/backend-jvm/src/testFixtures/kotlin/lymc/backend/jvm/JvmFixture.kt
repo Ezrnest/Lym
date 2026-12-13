@@ -48,18 +48,20 @@ internal fun generateJvmFixture(
 internal fun compileJvmFixtureLinkInput(
     input: CheckedExecutableMir, logicOrigins: Map<String, String> = emptyMap(),
     callableGroups: Map<String, List<Int>> = emptyMap(),
+    jvmNames: Map<String, Pair<String, String?>> = emptyMap(),
 ): JvmLinkInput {
-    val code = GeneratedJvmApplication.prepare(input, emptyList(), logicOrigins, commandLine = false, callableGroups = callableGroups)
-    return JvmLinkInput(code.compileFixture(code.abi + code.nominalHeaders + code.calls.signatureClasses()), code.calls.plan)
+    val code = GeneratedJvmApplication.prepare(input, emptyList(), logicOrigins, commandLine = false, callableGroups = callableGroups,
+        jvmNames = jvmNames)
+    return JvmLinkInput(code.compileFixture(code.abi + code.nominalHeaders, detached = true), code.calls.plan)
 }
 
-private fun ApplicationCode.compileFixture(classpath: Map<String, ByteArray>): Map<String, ByteArray> {
+private fun ApplicationCode.compileFixture(classpath: Map<String, ByteArray>, detached: Boolean = false): Map<String, ByteArray> {
     val signature = checked.applicationSignature()
     val result = lowerJvmCommandResult(signature.result, signature.config)
     checkJvmResultEncoding(signature.result, signature.config, result)
     val sourceWithFormatter = renderKotlin(checked, valueAbi, sharesCapacityError = true, nominalAbi = nominalAbi,
         exportRoots = false, displayedResult = result, groupedEntries = calls.groupedEntries)
-    return compile(classpath, sourceWithFormatter)
+    return compile(classpath, sourceWithFormatter, detached)
 }
 
 internal fun <T> withJvmFixture(jar: Path, test: (JvmFixtureCall) -> T): T {

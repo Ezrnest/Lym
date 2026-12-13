@@ -15,6 +15,7 @@ import lymc.backend.jvm.ir.JvmTargetConfig
 import lymc.backend.jvm.ir.canonicalJvmScalarLayouts
 import lymc.backend.jvm.ir.nominalBoundary
 import lymc.backend.jvm.kotlin.renderKotlin
+import lymc.backend.jvm.kotlin.renderLibraryStubs
 import lymc.backend.jvm.kotlin.renderNominalClassSources
 import lymc.backend.jvm.lowering.lowerJvmCommandResult
 import lymc.backend.jvm.lowering.lowerJvmEffect
@@ -88,10 +89,12 @@ class GeneratedJvmApplication internal constructor(
             nativeArchives: Map<String, ByteArray> = emptyMap(),
             observer: JvmBuildObserver? = null,
             callableGroups: Map<String, List<Int>> = emptyMap(),
+            jvmNames: Map<String, Pair<String, String?>> = emptyMap(),
         ): GeneratedJvmApplication {
             val code = prepare(input, libraries, logicOrigins, nativeBindings = nativeBindings,
-                nativeArchives = nativeArchives, observer = observer, callableGroups = callableGroups)
-            val linked = observer.during(JvmBuildPhase.LINKING) { code.calls.link(availableLibrary) }
+                nativeArchives = nativeArchives, observer = observer, callableGroups = callableGroups, availableLibrary = availableLibrary,
+                jvmNames = jvmNames)
+            val linked = observer.during(JvmBuildPhase.LINKING) { code.calls.link() }
             return GeneratedJvmApplication(code, linked)
         }
 
@@ -101,11 +104,14 @@ class GeneratedJvmApplication internal constructor(
             nativeBindings: List<JvmNativeBinding> = emptyList(), nativeArchives: Map<String, ByteArray> = emptyMap(),
             observer: JvmBuildObserver? = null,
             callableGroups: Map<String, List<Int>> = emptyMap(),
+            jvmNames: Map<String, Pair<String, String?>> = emptyMap(),
+            memberSymbols: Set<String> = input.memberSymbols(),
         ): JvmLinkInput {
             val code = prepare(input, emptyList(), logicOrigins, nativeBindings = nativeBindings,
-                nativeArchives = nativeArchives, observer = observer, callableGroups = callableGroups)
+                nativeArchives = nativeArchives, observer = observer, callableGroups = callableGroups, jvmNames = jvmNames,
+                memberSymbols = memberSymbols)
             val files = observer.during(JvmBuildPhase.HOST_COMPILATION) {
-                code.compile(code.abi + code.nominalHeaders + code.calls.signatureClasses())
+                code.compile(code.abi + code.nominalHeaders, detached = true)
             }
             return JvmLinkInput(files, code.calls.plan)
         }
@@ -116,6 +122,9 @@ class GeneratedJvmApplication internal constructor(
             nativeBindings: List<JvmNativeBinding> = emptyList(), nativeArchives: Map<String, ByteArray> = emptyMap(),
             observer: JvmBuildObserver? = null,
             callableGroups: Map<String, List<Int>> = emptyMap(),
+            availableLibrary: JvmLibraryInput? = null,
+            jvmNames: Map<String, Pair<String, String?>> = emptyMap(),
+            memberSymbols: Set<String> = input.memberSymbols(),
         ): ApplicationCode {
             require(input.roots.size == 1) { "JVM application needs one checked entry" }
             if (input is CheckedMir) {
@@ -125,7 +134,8 @@ class GeneratedJvmApplication internal constructor(
             }
             val method = JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry")
             val bridges = checkedNativeBridges(input, nativeBindings)
-            val bound = bindJvmLibraries(input, libraries, logicOrigins, defaultJvmTarget(method), bridges.keys, callableGroups)
+            val bound = bindJvmLibraries(input, libraries, logicOrigins, defaultJvmTarget(method), bridges.keys,
+                callableGroups, availableLibrary, jvmNames, memberSymbols)
             val config = defaultJvmTarget(bound.pureMethods, method).withNativeBridges(bridges)
             val candidate = observer.during(JvmBuildPhase.JVM_LOWERING) {
                 when (input) {
@@ -199,9 +209,15 @@ internal class ApplicationCode(
 ) {
     val valueAbi: JvmValueAbi get() = nominalAbi.valueAbi
 
-    fun compile(classpath: Map<String, ByteArray>, source: String = this.source): Map<String, ByteArray> {
+    fun compile(classpath: Map<String, ByteArray>, source: String = this.source, detached: Boolean = false): Map<String, ByteArray> {
         val dependencies = if (classpath.isEmpty()) emptyList() else listOf(classpath)
-        val classes = compileKotlinJvmSources(nominalSources + (ENTRY_FILE to source), dependencies, usesHostRuntime)
+        val stubs = if (detached) renderLibraryStubs(nominalAbi,
+            checked.target.externalSignatures + calls.groupedEntries.map { it.direct }, calls.names) else emptyMap()
+        val sources = nominalSources + (ENTRY_FILE to source) +
+            stubs.values.mapIndexed { i, text -> "LymImport$i.kt" to text }
+        val omitted = stubs.keys.mapTo(hashSetOf()) { it.replace('.', '/') + ".class" }
+        val classes = compileKotlinJvmSources(sources, dependencies, usesHostRuntime) - omitted
+        require(classes.keys.none { it in classpath }) { "JVM application shadows a dependency class" }
         val entry = JVM_ENTRY_CLASS.replace('.', '/') + ".class"
         check(entry in classes) { "Kotlin compiler produced no JVM class '$entry'" }
         for (nominal in nominalClasses.values) {
