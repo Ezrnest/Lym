@@ -436,9 +436,17 @@ def check_prelude_arithmetic(compiler, launcher, directory, environment):
     return {"result": expected, "compile": compile_time, "launch": launch_time}
 
 
-def check_formalization_client(checker, inputs, project, environment, module, digest):
-    lines, elapsed = run(checker, ["check", "--json", *inputs], project, environment)
+def check_fresh_client(checker, inputs, project, environment):
+    lines, elapsed = run(checker, ["check", "--work", "--json", *inputs], project, environment)
     report = json.loads("\n".join(lines))
+    bundled = next(row for row in report["moduleChecks"] if row["module"] == "<prelude>")
+    if not bundled["restored"] or bundled["elaborationAttempts"] != 0:
+        raise RuntimeError(f"first installed check did not load the packaged Prelude: {bundled}")
+    return report, elapsed
+
+
+def check_formalization_client(checker, inputs, project, environment, module, digest):
+    report, elapsed = check_fresh_client(checker, inputs, project, environment)
     publications = report["trustedInterfacePublications"]
     if (report["trustSummary"] != {"entries": [], "executionTargets": []} or len(publications) != 1
             or publications[0]["module"] != module or publications[0]["sha256"] != digest):
@@ -476,11 +484,12 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     shutil.rmtree(provider)
 
     inputs = ["--source-root", str(consumer), "--library", str(library), digest, str(client)]
-    trust, check_time = check_formalization_client(checker, inputs, project, environment, "formalization", digest)
+    client_state = isolated_home(environment, project / "client-state")
+    trust, check_time = check_formalization_client(checker, inputs, project, client_state, "formalization", digest)
     replay, replay_time = replay_formalization_proof(
-        maintenance, "customer.explicitUniverse", inputs, project, environment, "algebra.monoidFoldAppend")
+        maintenance, "customer.explicitUniverse", inputs, project, client_state, "algebra.monoidFoldAppend")
     choices, choices_time = replay_formalization_proof(
-        maintenance, "customer.selectedFoldResults", inputs, project, environment)
+        maintenance, "customer.selectedFoldResults", inputs, project, client_state)
 
     original = client.read_text(encoding="utf-8")
     explicit_tactic = "@applyTo.{0}<List<Nat>>(given, suffix)"
@@ -493,9 +502,12 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         ("hiddenStrategyHelper", "import strategies.applyTo", "import strategies.planFor",
          "'planFor' is not exported by 'strategies'"),
     ):
+        line = original.count("\n", 0, original.index(valid_call)) + 1
         client.write_text(original.replace(valid_call, bad_call, 1), encoding="utf-8")
-        _, rejection_times[label] = run(checker, ["check", "--cold", *inputs], project, environment,
-                                        rejection=(client.name, diagnostic))
+        # Isolate each mutation without bypassing the installed Prelude with --cold.
+        state = isolated_home(environment, project / f"{label}-state")
+        _, rejection_times[label] = run(checker, ["check", *inputs], project, state,
+                                        rejection=(f"{client.name}:{line}:", diagnostic))
     print(f"Installed checker verified published fold and generic tactics in "
           f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
     return {
@@ -529,14 +541,16 @@ private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<
     otherIH: treeSize(treeMap(transform, other)) == treeSize(other)):
     treeSize(treeMap(transform, child)) == treeSize(child) by proof { @exact(otherIH) }
 """)
-    _, rejection_time = run(checker, ["check", "--cold", *provider_inputs], project, environment,
+    state = isolated_home(environment, project / "wrong-child-state")
+    _, rejection_time = run(checker, ["check", *provider_inputs], project, state,
                             rejection=(source.name, "type mismatch"))
     shutil.rmtree(provider)
 
     client_inputs = ["--source-root", str(client), "--library", str(library), digest, str(consumer)]
-    trust, check_time = check_formalization_client(checker, client_inputs, project, environment, "trees", digest)
+    client_state = isolated_home(environment, project / "client-state")
+    trust, check_time = check_formalization_client(checker, client_inputs, project, client_state, "trees", digest)
     replay, replay_time = replay_formalization_proof(
-        maintenance, "customer.preservedSize", client_inputs, project, environment, "trees.mapSize")
+        maintenance, "customer.preservedSize", client_inputs, project, client_state, "trees.mapSize")
     print(f"Installed checker verified nested tree induction, map and size in "
           f"{proof_time:.2f}s proof replay, {check_time:.2f}s client check, {replay_time:.2f}s client replay")
     return {
@@ -582,11 +596,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         source_count, core_count = check_prelude_report(prelude, packaged)
         print(f"Installed Prelude checked {source_count} manifest sources in {prelude_time:.2f}s, "
               f"with Core evidence for all {core_count} indexed declarations")
-        first_check, _ = run(checker, ["check", "--work", "--json", provider.name], directory, environment)
-        first_report = json.loads("\n".join(first_check))
-        bundled = next(row for row in first_report["moduleChecks"] if row["module"] == "<prelude>")
-        if not bundled["restored"] or bundled["elaborationAttempts"] != 0:
-            raise RuntimeError(f"first installed check did not replay the packaged Prelude: {bundled}")
+        first_report, _ = check_fresh_client(checker, [provider.name], directory, environment)
         if first_report["trustSummary"]["entries"] or any(row["module"] in opt_in_packages for row in first_report["moduleChecks"]):
             raise RuntimeError("a client with no opt-in imports loaded trusted Prelude")
         trusted, trusted_time = check_installed_opt_in(checker, directory, environment, opt_in_packages)
