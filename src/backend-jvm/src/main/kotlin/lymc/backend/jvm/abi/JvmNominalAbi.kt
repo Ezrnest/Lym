@@ -23,20 +23,12 @@ import org.jetbrains.org.objectweb.asm.ClassWriter
 import org.jetbrains.org.objectweb.asm.Opcodes
 import org.jetbrains.org.objectweb.asm.Type
 
-internal fun providerNominalClassEntry(owner: String): String {
-    val identity = ArtifactIdentity.build("v0.43 JVM nominal ABI v1 owner") { text(owner) }.hex
-    return "lym/generated/abi/v1/Nominal_$identity.class"
-}
-
-internal fun virtualSlotMethodName(slot: String): String =
-    "virtual_" + ArtifactIdentity.build("v0.43 JVM virtual method slot") { text(slot) }.hex
-
 internal fun isProviderNominalAuxiliaryClass(classEntry: String, entry: String): Boolean {
     val stem = classEntry.removeSuffix(".class")
     if (!entry.startsWith(stem)) return false
     val suffix = entry.removePrefix(stem)
-    if (suffix == "Kt.class" || suffix == "\$CleanupPending.class") return true
-    return (suffix.startsWith("Support") || suffix.startsWith("\$CleanupPending\$")) &&
+    if (suffix == "\$Kt.class" || suffix == "\$CleanupPending.class") return true
+    return (suffix.startsWith("\$Support") || suffix.startsWith("\$CleanupPending\$")) &&
         suffix.endsWith(".class") && '/' !in suffix
 }
 
@@ -52,9 +44,17 @@ internal class JvmNominalAbi(
     private val internalNames: Map<Int, String> = run {
         if (roots.isEmpty() && templates.isEmpty()) return@run emptyMap()
         val byOwner by lazy(LazyThreadSafetyMode.NONE) { layouts.indices.groupBy { layouts[it].owner } }
+        val owners = mutableMapOf<String, String>()
+        fun className(owner: String): String {
+            val name = providerNominalClassEntry(owner).removeSuffix(".class")
+            val previous = owners.putIfAbsent(name, owner)
+            require(previous == null || previous == owner) { "JVM class name collision between '$owner' and '$previous'" }
+            return name
+        }
         val reachable = linkedMapOf<Int, String>()
         val pending = ArrayDeque(roots)
         for (template in templates) {
+            className(template.owner)
             byOwner[template.owner]?.forEach(pending::addLast)
             for (storage in template.constructorStorage.filterIsInstance<JvmNominalArgumentStorage.Fixed>()) {
                 storage.type.resultType().visitNominalSlots(pending::addLast)
@@ -64,7 +64,7 @@ internal class JvmNominalAbi(
             val slot = pending.removeFirst()
             if (slot in reachable) continue
             val layout = requireNotNull(layouts.getOrNull(slot)) { "unknown shared JVM nominal layout $slot" }
-            val name = providerNominalClassEntry(layout.owner).removeSuffix(".class")
+            val name = className(layout.owner)
             val instances = if (includeOtherInstances) byOwner.getValue(layout.owner) else listOf(slot)
             if (instances.size > 1) {
                 val ids = instances.map { layouts[it].instance }.toSet()

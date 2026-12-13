@@ -197,6 +197,7 @@ internal class ModuleChecker(
     private val implicitParameters = mutableMapOf<LName, Int>()
     private val primaryConstructors = mutableSetOf<LName>()
     private val origins = mutableMapOf<LName, String>()
+    private val jvmNames = mutableMapOf<String, Pair<String, String?>>()
     private val sourceWork = mutableMapOf<String, SourceModuleWork>()
     private val nativeScopes = mutableMapOf<String, LogicModuleScope>()
     private var sourceMatch: CheckedDeclaration? = null
@@ -333,6 +334,17 @@ internal class ModuleChecker(
                             widths[widths.lastIndex] += binding.finalRequirementNames.size
                             put(binding.name.value, java.util.List.copyOf(widths))
                         }
+                    }
+                }
+            },
+            jvmNames,
+            buildSet {
+                for (snapshot in complete.values) {
+                    for (pkg in snapshot.packages.values) for (exports in pkg.names.values) {
+                        for (binding in exports) if (binding.member != null) add(binding.name.value)
+                    }
+                    for (symbol in snapshot.module.exports) {
+                        snapshot.module.nominalClassOf(symbol)?.opaqueConstructor?.let { add(it.value) }
                     }
                 }
             },
@@ -598,6 +610,10 @@ internal class ModuleChecker(
             checked
         }
         val modules = dependencies.values.map(LogicPackage::module).distinct()
+        // A replacement may reuse all checked declarations yet supply different target names.
+        for ((symbol, names) in claim.jvmNames) {
+            if (jvmNames.putIfAbsent(symbol, names) != null) library.reject("duplicate JVM export '$symbol'")
+        }
         val publicIdentity = library.moduleIdentity(name)
         val identity = if (claim.surface == null) publicIdentity else ArtifactIdentity.build("published interface dependency closure") {
             hash(publicIdentity)

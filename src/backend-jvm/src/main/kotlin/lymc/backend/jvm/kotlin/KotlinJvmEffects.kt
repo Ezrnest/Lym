@@ -45,10 +45,10 @@ internal fun KotlinValues.nominalTypeName(
         val layout = layouts[type.layout]
         val sharedName = layout.nativeException ?: nominalAbi?.className(type.layout)
         if (sharedName == null) {
-            "Nominal${type.layout}"
+            localType("Nominal${type.layout}")
         } else {
             val arguments = layout.typeArguments()
-            val name = qualifiedName(sharedName)
+            val name = classReference(sharedName)
             if (arguments.isEmpty()) name else name + arguments.joinToString(prefix = "<", postfix = ">") {
                 nominalTypeName(it, layouts, nominalAbi)
             }
@@ -109,19 +109,24 @@ internal fun renderNominalClassSources(
         val layout = nominalAbi.layouts[slot]
         val className = checkNotNull(nominalAbi.className(slot))
         val simpleName = className.substringAfterLast('.')
-        val values = KotlinValues(className, valueAbi, nominalAbi.layouts, "${simpleName}Support", nominalAbi)
+        val values = KotlinValues(className, valueAbi, nominalAbi.layouts, "${simpleName}\$Support", nominalAbi)
         val parentArguments = (layout.parentConstructor as? JvmParentConstructor.Local)?.arguments.orEmpty()
         val workers = layout.virtualSlots.map { target.localAt(checkNotNull(it.worker)) }
-        put("$simpleName.kt", buildString {
-            appendLine("package " + qualifiedName(className.substringBeforeLast('.')))
+        put("LymNominal$slot.kt", buildString {
+            val facade = "${simpleName}\$Kt"
+            appendLine("@file:kotlin.jvm.JvmName(${facade.kotlinLiteral()})")
+            val pkg = className.substringBeforeLast('.', "")
+            if (pkg.isNotEmpty()) appendLine("package " + qualifiedName(pkg))
+            val importOffset = length
             if (parentArguments.any(JvmValue::requiresSizeConversion) || workers.any(JvmFunction::requiresSizeConversion)) {
-                val capacityError = if (sharesCapacityError) "ExecutionCapacityError" else "${simpleName}SupportCapacityError"
+                val capacityError = if (sharesCapacityError) "ExecutionCapacityError" else "`${simpleName}\$SupportCapacityError`"
                 if (sharesCapacityError) appendLine("import lymc.runtime.LymExecutionError as $capacityError")
                 else appendLine("private class $capacityError(message: String) : Error(message)")
                 writeBigIntegerSizeConversion(capacityError) { appendLine(it) }
             }
-            writeNominalClass(target, slot, values, nominalAbi, simpleName, indent = "", publicFields = true)
+            writeNominalClass(target, slot, values, nominalAbi, "`$simpleName`", indent = "", publicFields = true)
             values.writeTypeDeclarations(this)
+            insert(importOffset, values.rootImports())
         })
     }
 }
@@ -130,6 +135,7 @@ internal fun StringBuilder.writeJvmMethods(
     target: JvmProgram, values: KotlinValues,
     nominalAbi: JvmNominalAbi?, publicEntries: Set<JvmStaticMethod>, exportsLibrary: Boolean,
     sharedHelpers: Set<JvmStaticMethod> = emptySet(),
+    names: LibraryMethodNames? = null,
     hasExpressionWorker: (Int) -> Boolean,
 ) {
     val sharedLayouts = buildSet<Int> {
@@ -150,18 +156,19 @@ internal fun StringBuilder.writeJvmMethods(
     }
     fun typeName(type: JvmEffectType): String = values.nominalTypeName(type, target.layouts, nominalAbi)
 
-    for ((slot, layout) in target.layouts.withIndex()) {
+    if (values.declaresCarriers) for ((slot, layout) in target.layouts.withIndex()) {
         if (layout.nativeException != null || nominalAbi?.className(slot) != null) continue
         writeNominalClass(target, slot, values, nominalAbi, "Nominal$slot", indent = "    ", publicFields = false)
     }
 
     // Keep method and carrier declaration order stable for already published JVM receipts.
     val (expressions, regions) = target.staticWorkers()
+        .filter { (_, worker) -> worker.method.className == values.owner }
         .map { (index, function) -> function to hasExpressionWorker(index) }
         .partition { (_, expression) -> expression }
     val cleanupTags = regions.map { it.first }.cleanupTags()
     val workers = target.staticWorkers().associate { (_, worker) -> worker.method to worker }
-    for ((function, expression) in regions + expressions) values.directApplications.register(function, expression)
+    for ((index, function) in target.staticWorkers()) values.directApplications.register(function, hasExpressionWorker(index))
     values.directApplications.publish(workers)
     writeCleanupSupport(cleanupTags, "    ")
     for ((function, expression) in regions + expressions) {
@@ -169,15 +176,17 @@ internal fun StringBuilder.writeJvmMethods(
         val visibility = when (function.method) {
             in publicEntries -> "public"
             in sharedHelpers -> "internal"
-            else -> "private"
+            else -> values.internalVisibility
         }
         val result = values.resultTypeName(function.result, target.layouts, nominalAbi)
         val signature = "fun `${function.method.methodName}`(${parameters.joinToString()}): $result"
         val bridge = function.nativeBridge
         val returned = if (expression && bridge == null) checkNotNull(function.returnExpression) else null
         val tailrec = returned?.canUseTailrec(function.method) == true
-        if (visibility == "internal") {
-            appendLine("    @kotlin.jvm.JvmSynthetic")
+        if (visibility == "internal") appendLine("    @kotlin.jvm.JvmSynthetic")
+        if (names != null) {
+            names.write(this, function.method, function.sourceName, function.parameters.map { it.resultType() })
+        } else if (visibility == "internal") {
             appendLine("    @kotlin.jvm.JvmName(${function.method.methodName.kotlinLiteral()})")
         }
         appendLine("    @kotlin.jvm.JvmStatic")
@@ -199,7 +208,7 @@ internal fun StringBuilder.writeJvmMethods(
             appendLine("    }")
         }
     }
-    values.directApplications.writeMethods(this, values)
+    values.directApplications.writeMethods(this, values, names)
 }
 
 private fun KotlinValues.resultTypeName(
@@ -215,7 +224,7 @@ private fun StringBuilder.writeNominalClass(
     name: String, indent: String, publicFields: Boolean,
 ) {
     val layout = target.layouts[owner]
-    val visibility = if (publicFields) "public" else "private"
+    val visibility = if (publicFields) "public" else values.internalVisibility
     if (layout.referenceProtocol) {
         appendLine("$indent$visibility interface $name")
         return

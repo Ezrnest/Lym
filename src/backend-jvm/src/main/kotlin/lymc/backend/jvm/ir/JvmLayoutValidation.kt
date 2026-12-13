@@ -116,7 +116,8 @@ internal fun JvmTargetConfig.checkLayout(
                     }
                 })
             }
-            require(layout.type.classifier == type.classifier && layout.type.constructors == constructors) {
+            require(layout.type.classifier == type.classifier && layout.type.constructors == constructors &&
+                layout.type.specialized == variant.specialized) {
                 "JVM variant layout changes a constructor or field of '${type.classifier}'"
             }
         }

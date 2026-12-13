@@ -1,7 +1,7 @@
 package lymc.backend.jvm.ir
 
-/** Stable companion of an exported method. The ordinary entry remains callable at any prefix. */
-internal fun JvmStaticMethod.groupedMethod() = copy(methodName = methodName + "_direct")
+/** Internal Kotlin spelling for the direct entry. The ordinary entry remains callable at any prefix. */
+internal fun JvmStaticMethod.groupedMethod() = copy(methodName = methodName + "\$d")
 
 /** The declared group boundaries determine exactly how many returned arrows a caller can consume.
  * An arbitrary function-valued result carries no promise about effects between applications. */

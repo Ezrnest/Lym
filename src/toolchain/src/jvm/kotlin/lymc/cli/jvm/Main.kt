@@ -333,7 +333,9 @@ private fun runCompiler(args: List<String>, out: PrintStream, err: PrintStream):
                             selected.requirePublishedRuntimeDependencies(mir.program.functions.asSequence().map { it.name } +
                                 mir.program.layouts.asSequence().map { it.nominal.owner })
                             return publishJvmInterfaceLibrary(mir, selected.logicSha256, output, request.jvmLibraries, selected.libraryOrigins,
-                                availableLibrary = installedLibrary, observer = observer, callableGroups = selected.callableGroups)
+                                availableLibrary = installedLibrary, observer = observer, callableGroups = selected.callableGroups,
+                                memberSymbols = selected.memberSymbols, jvmNames = selected.jvmNames,
+                                recordJvmNames = selected::recordJvmNames)
                                 .also { createdJar = output }
                         }
                         val publication = if (plan == null) {
@@ -389,12 +391,12 @@ private fun runCompiler(args: List<String>, out: PrintStream, err: PrintStream):
         val nativeArchives = bindings.distinctBy { it.sha256 }.associate { it.sha256 to it.archiveBytes() }
         val digest = if (request.format == Output.LINK_INPUT) {
             val linkInput = GeneratedJvmApplication.compileLinkInput(mir, checked.libraryOrigins, nativeBindings, nativeArchives, observer,
-                callableGroups = checked.callableGroups)
+                callableGroups = checked.callableGroups, jvmNames = checked.jvmNames, memberSymbols = checked.memberSymbols)
             timings.measurePhase("output") { linkInput.write(output) }
         } else {
             val application = GeneratedJvmApplication.generate(mir, request.jvmLibraries, checked.libraryOrigins,
                 availableLibrary = installedLibrary, nativeBindings = nativeBindings, nativeArchives = nativeArchives, observer = observer,
-                callableGroups = checked.callableGroups)
+                callableGroups = checked.callableGroups, jvmNames = checked.jvmNames)
             when (request.format) {
                 Output.KOTLIN -> { timings.measurePhase("output") { application.writeSources(output) }; null }
                 Output.CLASSES, Output.JAR -> {

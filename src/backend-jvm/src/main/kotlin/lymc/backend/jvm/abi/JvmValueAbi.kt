@@ -38,24 +38,38 @@ internal class JvmValueAbi private constructor(
         override fun classes(): Map<String, ByteArray> = productCarrier(name, fields)
     }
 
-    private data class Variant(override val name: String, val cases: List<List<String?>>) : Carrier {
-        override fun classes(): Map<String, ByteArray> = variantCarrier(name, cases.map { fields ->
+    private data class Variant(
+        override val name: String, val identity: ArtifactIdentity, val constructors: List<String>, val cases: List<List<String?>>,
+    ) : Carrier {
+        override fun classes(): Map<String, ByteArray> = variantCarrier(name, identity, constructors, cases.map { fields ->
             fields.map { it ?: "L$name;" }
         })
     }
 
     private val classesByName by lazy {
-        carriers.values.distinctBy { it.name }.associate { it.name to it.classes() }
+        val unique = linkedMapOf<String, Carrier>()
+        for (carrier in carriers.values) {
+            val previous = unique.putIfAbsent(carrier.name, carrier)
+            require(previous == null || previous == carrier) { "JVM carrier name collision at '${carrier.name}'" }
+        }
+        unique.mapValues { it.value.classes() }
     }
 
     val classes: Map<String, ByteArray> by lazy { classesFor(carriers.keys) }
     val storageClasses: Map<String, ByteArray> by lazy { classesFor(storedTypes) }
 
     private fun classesFor(types: Set<JvmValueType>): Map<String, ByteArray> = buildMap {
-        for (name in types.map { carriers.getValue(it).name }.distinct().sorted()) putAll(classesByName.getValue(name))
+        for (name in types.map { carriers.getValue(it).name }.distinct().sorted()) {
+            for ((file, bytes) in classesByName.getValue(name)) {
+                require(put(file, bytes) == null) { "JVM carrier name collision at '$file'" }
+            }
+        }
     }
 
     fun className(type: JvmValueType): String? = carriers[type.carrierKey()]?.name?.replace('/', '.')
+
+    fun variantCaseName(type: JvmValueType.Variant, tag: Int): String? =
+        (carriers[type.carrierLayout] as? Variant)?.constructors?.get(tag)?.replace('/', '.')
 
     fun descriptor(signature: JvmMethodSignature): String =
         methodDescriptor(signature.parameters, signature.result, ::descriptor)
@@ -102,19 +116,13 @@ internal class JvmValueAbi private constructor(
                             methodDescriptor(parameters, type.result) { endpointDescriptor(it, generic = true) }
                                 .takeUnless { it == descriptor }
                         } else null
-                        val digest = ArtifactIdentity.build("v0.43 JVM callable ABI v1") {
-                            text(descriptor)
-                            signature?.let(::text)
-                        }.hex
-                        Callable("lym/generated/abi/v1/Callable_$digest", descriptor, signature)
+                        val parameter = type.parameter?.let { endpointDescriptor(it, generic = true) }
+                        val result = if (type.result == JvmValueType.Unit) "V" else endpointDescriptor(type.result, generic = true)
+                        Callable(callableClassName(parameter, result), descriptor, signature)
                     }
                     is JvmValueType.Product -> {
                         val descriptors = type.fields.map(::dataDescriptor)
-                        val digest = ArtifactIdentity.build("v0.43 JVM product ABI v1") {
-                            count(descriptors.size)
-                            descriptors.forEach(::text)
-                        }.hex
-                        Product("lym/generated/abi/v1/Product_$digest", descriptors)
+                        Product(productClassName(descriptors), descriptors)
                     }
                     is JvmValueType.Variant -> {
                         val descriptors = type.constructors.map { constructor -> constructor.fields.map { field ->
@@ -123,7 +131,7 @@ internal class JvmValueAbi private constructor(
                                 JvmVariantField.Self -> null
                             }
                         } }
-                        val digest = ArtifactIdentity.build("v0.43 JVM variant ABI v1") {
+                        val digest = ArtifactIdentity.build("JVM variant ABI v2") {
                             text(type.classifier)
                             count(descriptors.size)
                             for ((constructor, fields) in type.constructors.zip(descriptors)) {
@@ -131,8 +139,10 @@ internal class JvmValueAbi private constructor(
                                 count(fields.size)
                                 fields.forEach(::optionalText)
                             }
-                        }.hex
-                        Variant("lym/generated/abi/v1/Variant_$digest", descriptors)
+                        }
+                        val name = variantClassName(type.classifier, descriptors.takeIf { type.specialized })
+                        val constructors = type.constructors.map { variantConstructorName(name, it.name) }
+                        Variant(name, digest, constructors, descriptors)
                     }
                     else -> error("a native JVM value needs no generated carrier")
                 }

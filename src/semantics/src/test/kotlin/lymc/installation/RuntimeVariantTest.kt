@@ -21,8 +21,10 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 class RuntimeVariantTest {
     private val sequence = LName("fixture.Sequence")
@@ -74,9 +76,10 @@ class RuntimeVariantTest {
 
         val producer = checkNotNull(module.programOf(produce)).prepare().function
         assertEquals(listOf(0), producer.runtimeParameters.map { it.sourceIndex })
-        val layout = assertIs<RuntimeDataType>(producer.resultType).variant
+        val layout = checkNotNull(assertIs<RuntimeDataType>(producer.resultType).variant)
+        assertTrue(layout.specialized)
         assertEquals(listOf(RuntimeVariantConstructor(witness, emptyList()), RuntimeVariantConstructor(absent, emptyList())),
-            checkNotNull(layout).constructors)
+            layout.constructors)
         val call = producer.runtimeCall(assertIs<SirValue.Call>(producer.sir.returned))
         assertEquals(listOf(1), call.target.runtimeParameters.map { it.sourceIndex })
         assertEquals(listOf(SirValue.Local(0)), call.arguments)
@@ -112,6 +115,7 @@ class RuntimeVariantTest {
         val construction = producer.construction(assertIs<SirValue.Constructor>(producer.sir.returned), producer.valueScope)
         val data = construction.type
         val shape = checkNotNull(data.variant)
+        assertFalse(shape.specialized)
         val natType = RuntimeDataType(nat.name)
         assertEquals(listOf(empty, prepend), shape.constructors.map { it.name })
         assertEquals(listOf(RuntimeVariantField.Stored(0, natType, familyParameter = 0), RuntimeVariantField.Self(2)),

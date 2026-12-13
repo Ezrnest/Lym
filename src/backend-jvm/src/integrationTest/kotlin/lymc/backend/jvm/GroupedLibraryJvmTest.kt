@@ -25,6 +25,7 @@ import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import lymc.translation.validation.CheckedMir
 import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.Opcodes
 import org.jetbrains.org.objectweb.asm.tree.ClassNode
 import org.jetbrains.org.objectweb.asm.tree.MethodInsnNode
 import org.junit.jupiter.api.io.TempDir
@@ -42,6 +43,7 @@ class GroupedLibraryJvmTest {
             private fun select(a: Nat, b: Nat): Nat #total = $selected
             public fun first(a: Nat)(b: Nat)(c: Nat): Nat #total = select(a, b)
             public fun last<A>(a: A)(b: A): A #total = b
+            public fun both(n: Nat, flag: Bool): Pair<Nat, Bool> #total = (last<Nat>(0)(n), last<Bool>(false)(flag))
             public fun witness(a: Nat)(b: Nat): Nat #total #requires static (same: a == b) = b
             public fun ordinary(a: Nat): (fun(b: Nat): Nat #nothrow) #nothrow = { b: Nat -> a }
         """.trimIndent())
@@ -50,22 +52,29 @@ class GroupedLibraryJvmTest {
         return published
     }
 
-    private fun entryCalls(jar: Path): List<MethodInsnNode> = JarFile(jar.toFile()).use { archive ->
+    private fun readClass(jar: Path, name: String): ClassNode = JarFile(jar.toFile()).use { archive ->
         val owner = ClassNode()
-        val file = archive.getJarEntry(JVM_ENTRY_CLASS.replace('.', '/') + ".class")
+        val file = archive.getJarEntry(name.replace('.', '/') + ".class")
         ClassReader(archive.getInputStream(file).use { it.readBytes() }).accept(owner, ClassReader.SKIP_DEBUG)
-        owner.methods.single { it.name == "lymEntry" }.instructions.toArray().filterIsInstance<MethodInsnNode>()
+        owner
     }
+
+    private fun entryCalls(jar: Path): List<MethodInsnNode> = readClass(jar, JVM_ENTRY_CLASS)
+        .methods.single { it.name == "lymEntry" }.instructions.toArray().filterIsInstance<MethodInsnNode>()
+
+    private fun MethodInsnNode.calls(export: Map<String, String>, direct: Boolean = false): Boolean =
+        owner == export.getValue("owner").replace('.', '/') &&
+            name == export.getValue(if (direct) "directMethod" else "method") &&
+            desc == export.getValue(if (direct) "directDescriptor" else "descriptor")
 
     private fun assertDirectCalls(jar: Path, vararg exports: Map<String, String>) {
         assertNoReachableClosures(jar)
         val calls = entryCalls(jar)
         for (export in exports) {
-            val owner = export.getValue("owner").replace('.', '/')
-            val factory = export.getValue("method")
-            val method = factory + "_direct"
-            assertTrue(calls.any { it.owner == owner && it.name == method && it.desc == export.getValue("directDescriptor") }, method)
-            assertFalse(calls.any { it.owner == owner && it.name == factory }, factory)
+            val method = export.getValue("method")
+            assertEquals(method, export.getValue("directMethod"))
+            assertTrue(calls.any { it.calls(export, direct = true) }, method)
+            assertFalse(calls.any { it.calls(export) }, method)
         }
     }
 
@@ -92,7 +101,8 @@ class GroupedLibraryJvmTest {
         val entry = client.program("client.entry").prepare()
         val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
         val jar = root.resolve("client.jar")
-        compileJvmFixtureLinkInput(checked, client.libraryOrigins, client.callableGroups).link(listOf(published.jvm)).writeJar(jar)
+        compileJvmFixtureLinkInput(checked, client.libraryOrigins, client.callableGroups, jvmNames = client.jvmNames)
+            .link(listOf(published.jvm)).writeJar(jar)
         assertDirectCalls(jar, exports.getValue(published.functions["groups.first"]),
             exports.getValue(published.functions["groups.last"]))
         withJvmFixture(jar) {
@@ -103,12 +113,28 @@ class GroupedLibraryJvmTest {
 
     @Test fun independentlyCompiledGroupsLinkToStaticMethodsAndKeepTheirClosureAbi() {
         val published = publish("library", "a")
-        val exports = LibrarySnapshot.read(published.jvm).exports
+        val library = LibrarySnapshot.read(published.jvm)
+        val exports = library.exports
+        val digestSuffix = Regex("[0-9a-f]{64}|_[A-Za-z0-9]{22}")
+        assertFalse(library.classes.keys.any(digestSuffix::containsMatchIn))
+        assertEquals(setOf("groups.\$Fns"), exports.values.mapTo(mutableSetOf()) { it.getValue("owner") })
         val middle = exports.getValue(published.functions["groups.middle"])
         val first = exports.getValue(published.functions["groups.first"])
         val last = exports.getValue(published.functions["groups.last"])
         val witness = exports.getValue(published.functions["groups.witness"])
         assertFalse("directDescriptor" in exports.getValue(published.functions["groups.ordinary"]))
+        assertEquals(listOf("middle", "first", "last", "witness"),
+            listOf(middle, first, last, witness).map { it.getValue("method") })
+        // The Nat and Bool specializations in both() share one public pair of erased entries.
+        val methods = readClass(published.jvm.file, last.getValue("owner")).methods
+        val publicLast = methods.filter { it.name == "last" && it.access and Opcodes.ACC_PUBLIC != 0 }
+        assertEquals(setOf(last.getValue("descriptor"), "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
+            publicLast.mapTo(mutableSetOf()) { it.desc })
+        val privateLast = methods.filter { it.name == "last" && it.access and Opcodes.ACC_PRIVATE != 0 }
+        val specialized = privateLast.mapTo(mutableSetOf()) { it.desc }
+        assertTrue("(ZZ)Z" in specialized)
+        assertTrue("(Ljava/math/BigInteger;Ljava/math/BigInteger;)Ljava/math/BigInteger;" in specialized)
+        assertFalse(methods.any { it.name.startsWith("export_") || "_lym_" in it.name || digestSuffix.containsMatchIn(it.name) })
 
         val clientRoot = root.resolve("client")
         val source = clientRoot.resolve("client").createDirectories().resolve("Entry.lym")
@@ -136,7 +162,8 @@ class GroupedLibraryJvmTest {
             val entry = assertNotNull(client.effectExecutionEntry("client.entry"))
             val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
             val path = root.resolve("$name.link")
-            val digest = compileJvmFixtureLinkInput(checked, client.libraryOrigins, client.callableGroups).write(path)
+            val digest = compileJvmFixtureLinkInput(checked, client.libraryOrigins, client.callableGroups, jvmNames = client.jvmNames)
+                .write(path)
             return JvmLinkInput.read(path, digest)
         }
 
@@ -150,10 +177,11 @@ class GroupedLibraryJvmTest {
         val jar = root.resolve("direct.jar")
         val application = pending.link(listOf(published.jvm))
         application.writeJar(jar)
+        assertClientClassesUnchanged(root.resolve("direct.link"), jar)
         assertDirectCalls(jar, middle, first, last, witness)
         for (export in listOf(middle, first, last, witness)) {
-            val method = export.getValue("method") + "_direct"
-            assertNoReachableClosures(published.jvm.file, export.getValue("owner"), method)
+            assertNoReachableClosures(published.jvm.file, export.getValue("owner"),
+                export.getValue("directMethod"), export.getValue("directDescriptor"))
         }
         withJvmFixture(jar) {
             assertEquals("[2, 4, 7, 8, 7]", it.display(true))
@@ -205,6 +233,7 @@ class GroupedLibraryJvmTest {
         val partial = root.resolve("partial.jar")
         val linked = reused.link(listOf(published.jvm))
         linked.writeJar(partial)
+        assertClientClassesUnchanged(root.resolve("partial.link"), partial)
         assertDirectCalls(partial, middle, first, last)
         withJvmFixture(partial) {
             assertEquals("[2, 2, 2, 5, 8, 2, 10, 11, 11, 2, 11]", it.display(true))
@@ -228,8 +257,8 @@ class GroupedLibraryJvmTest {
         """)
         val stored = root.resolve("stored.jar")
         escaped.link(listOf(published.jvm)).writeJar(stored)
-        val factory = first.getValue("method")
-        assertEquals(2, entryCalls(stored).count { it.name == factory })
+        assertClientClassesUnchanged(root.resolve("stored.link"), stored)
+        assertEquals(2, entryCalls(stored).count { it.calls(first) })
         withJvmFixture(stored) { assertEquals("[1, 1, 4, 7]", it.display(true)) }
     }
 }

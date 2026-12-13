@@ -332,13 +332,16 @@ class RuntimeVariant internal constructor(
     val parameterCount: Int,
     constructors: List<RuntimeVariantConstructor>,
     val opaque: Boolean = false,
+    /** A parameterized family whose storage was determined from this instance rather than a shared template. */
+    val specialized: Boolean = false,
 ) : RuntimeDataShape {
     val constructors: List<RuntimeVariantConstructor> = java.util.List.copyOf(constructors)
 
     override fun equals(other: Any?): Boolean =
-        other is RuntimeVariant && parameterCount == other.parameterCount && constructors == other.constructors && opaque == other.opaque
+        other is RuntimeVariant && parameterCount == other.parameterCount && constructors == other.constructors &&
+            opaque == other.opaque && specialized == other.specialized
 
-    override fun hashCode(): Int = 31 * (31 * parameterCount + constructors.hashCode()) + opaque.hashCode()
+    override fun hashCode(): Int = 31 * (31 * (31 * parameterCount + constructors.hashCode()) + opaque.hashCode()) + specialized.hashCode()
 }
 
 class RuntimeVariantConstructor internal constructor(
@@ -365,7 +368,7 @@ private fun RuntimeVariant.instantiateTypes(
                 is RuntimeVariantField.Self -> field
             }
         }, constructor.staticFieldCount)
-    }, opaque)
+    }, opaque, specialized)
 
 sealed interface RuntimeVariantField {
     val sourceIndex: Int
@@ -569,7 +572,7 @@ private fun LymKernel.runtimeVariant(
     val recursiveFamily = recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }
     if (levels.values.any { it.maxParameterId >= 0 } || recursiveFamily && !closedInstance) return null
 
-    return family.variantConstructors(bindings) { declaration, recursive, _ ->
+    return family.variantConstructors(bindings, specialized = family.parameterCount > 0) { declaration, recursive, _ ->
         val telescope = declaration.type.instantiateLevels(levels).applyRuntimeParameters(arguments)
             ?: return@variantConstructors null
         retainedFields(context, telescope, bindings.ghostsOf(declaration.name), family.parameterCount) { scope, index, domain ->
@@ -616,6 +619,7 @@ private fun LymKernel.runtimeVariantTemplate(
 
 private inline fun LInductiveClass.variantConstructors(
     bindings: RuntimeTypeBindings,
+    specialized: Boolean = false,
     fieldsOf: (LConstructor, Set<Int>, Int) -> List<RuntimeVariantField>?,
 ): RuntimeVariant? {
     val declarations = constructors.associateBy { it.name }
@@ -629,7 +633,7 @@ private inline fun LInductiveClass.variantConstructors(
         val fields = fieldsOf(declaration, recursive, prefix) ?: return null
         RuntimeVariantConstructor(declaration.name, fields, prefix)
     }
-    return RuntimeVariant(parameterCount, constructors)
+    return RuntimeVariant(parameterCount, constructors, specialized = specialized)
 }
 
 private fun LymTerm.applyRuntimeParameters(arguments: List<LymTerm>): LymTerm? {

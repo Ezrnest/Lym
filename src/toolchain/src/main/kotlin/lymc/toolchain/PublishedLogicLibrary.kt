@@ -44,6 +44,7 @@ internal data class PublishedLogicModule(
     val surface: PublishedModuleInterface? = null,
     val externalInterfaces: Map<String, ArtifactIdentity> = emptyMap(),
     val interfaceImports: Set<String> = emptySet(),
+    val jvmNames: Map<String, Pair<String, String?>> = emptyMap(),
 ) {
     val files: List<ReplayFileScope> get() = packages.values.flatMap { it.files }
 }
@@ -141,6 +142,13 @@ internal class LogicLibraryCapture(
 
     fun interfaceIdentity(name: String): String = LogicLibraryCodec.interfaceIdentity(modules.getValue(name)).hex
 
+    fun recordJvmNames(module: String, names: Map<String, Pair<String, String?>>) {
+        if (names.isEmpty()) return
+        val claim = modules.getValue(module)
+        check(claim.surface != null && claim.jvmNames.isEmpty())
+        modules[module] = claim.copy(jvmNames = names)
+    }
+
     fun checkOutput(output: Path) {
         if (inputs.any { sameInputFile(output, it) }) {
             throw LogicInputError("library output would overwrite an input: $output")
@@ -156,12 +164,13 @@ internal class LogicLibraryCapture(
     fun <T> write(output: Path, prepare: () -> T): Pair<String, T> {
         if (modules.isEmpty()) throw LogicInputError("a library needs at least one named source package")
         checkOutput(output)
-        val bytes = LogicLibraryCodec.encode(LogicLibraryContents(bootstrap, modules))
-        val digest = ArtifactIdentity.content(bytes).hex
         val staging = Files.createTempFile(output.parent, "lym-library-", ".tmp")
         return try {
-            Files.write(staging, bytes)
+            // The target selects overload spellings using the checked physical signatures.
             val prepared = prepare()
+            val bytes = LogicLibraryCodec.encode(LogicLibraryContents(bootstrap, modules))
+            val digest = ArtifactIdentity.content(bytes).hex
+            Files.write(staging, bytes)
             commitOutput { Files.move(staging, output, ATOMIC_MOVE, REPLACE_EXISTING) }
             digest to prepared
         } finally {

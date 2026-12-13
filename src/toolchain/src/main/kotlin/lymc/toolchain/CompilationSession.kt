@@ -45,6 +45,8 @@ class CheckedCompilation internal constructor(
     private val libraryInterfaces: Map<CheckedModule, String>,
     moduleWork: Map<String, ModuleCheckWork>,
     callableGroups: Map<String, List<Int>>,
+    jvmNames: Map<String, Pair<String, String?>>,
+    memberSymbols: Set<String>,
     internal val preludeSourceRoot: Path?,
     internal val sourceLookup: CheckedDeclaration?,
     nativeTargets: Map<String, CheckedNativeTarget>,
@@ -78,6 +80,12 @@ class CheckedCompilation internal constructor(
 
     /** Application widths for public grouped factories, including erased final evidence. */
     val callableGroups: Map<String, List<Int>> = java.util.Map.copyOf(callableGroups)
+
+    /** Non-default method names for imported declarations, including their optional grouped entry. */
+    val jvmNames: Map<String, Pair<String, String?>> = java.util.Map.copyOf(jvmNames)
+
+    /** Receiver-qualified declarations have one more name component than their source package. */
+    val memberSymbols: Set<String> = java.util.Set.copyOf(memberSymbols)
 
     internal fun libraryPublicationOf(module: CheckedModule): String? = libraryPublications[module]
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
@@ -158,12 +166,24 @@ class LibraryTargets internal constructor(
     nominalTemplates: List<RuntimeNominalClassTemplate>, libraryOrigins: Map<String, String>,
     private val publication: ProjectPublication?, private val sourceDependencies: Map<String, CheckedModule>,
     trustedAxioms: List<String>, val callableGroups: Map<String, List<Int>>,
+    val jvmNames: Map<String, Pair<String, String?>>,
+    val memberSymbols: Set<String>, internal val moduleName: String,
 ) {
     val programs: Map<String, CheckedExecutable> = java.util.Collections.unmodifiableMap(LinkedHashMap(programs))
     val publicClasses: List<RuntimeNominalType> = java.util.List.copyOf(publicClasses)
     val nominalTemplates: List<RuntimeNominalClassTemplate> = java.util.List.copyOf(nominalTemplates)
     val libraryOrigins: Map<String, String> = java.util.Map.copyOf(libraryOrigins)
     val trustedAxioms: List<String> = java.util.List.copyOf(trustedAxioms)
+
+    internal var exportedJvmNames: Map<String, Pair<String, String?>> = emptyMap()
+        private set
+
+    /** Record only spellings chosen for this publication's checked executable roots. */
+    fun recordJvmNames(names: Map<String, Pair<String, String?>>) {
+        require(programs.keys.containsAll(names.keys)) { "unexpected JVM export in the public interface" }
+        check(exportedJvmNames.isEmpty()) { "JVM export names already recorded" }
+        exportedJvmNames = java.util.Map.copyOf(names)
+    }
 
     fun requirePublishedRuntimeDependencies(symbols: Sequence<String>) {
         publication?.requirePublishedDependencies(symbols.map(::LName), sourceDependencies, "JVM implementation")
@@ -378,7 +398,11 @@ class CompilationSession internal constructor(
         standardLibrarySources: StandardLibrarySources?, project: ProjectPlan?, build: (LibraryTargets) -> T,
     ): Pair<String, T> = publishLibraryInterface(files, roots, output, module, {}, standardLibrarySources, project) { capture, destination, compilation ->
         val selected = compilation.libraryTargets(capture, entries)
-        capture.write(destination) { build(selected) }
+        capture.write(destination) {
+            build(selected).also {
+                capture.recordJvmNames(selected.moduleName, selected.exportedJvmNames)
+            }
+        }
     }
 
     private fun CheckedCompilation.libraryTargets(
@@ -404,7 +428,7 @@ class CompilationSession internal constructor(
         for (program in roots.values) if (program is CheckedExecutable.Effect) program.entry
         val publication = capture.project
         return LibraryTargets(capture.interfaceIdentity(owner.name), roots.mapKeys { it.key.value }, classes, templates, libraryOrigins,
-            publication, publication?.let(::projectSourceDependencies).orEmpty(), trustedAxioms(), callableGroups)
+            publication, publication?.let(::projectSourceDependencies).orEmpty(), trustedAxioms(), callableGroups, jvmNames, memberSymbols, owner.name)
     }
 
     private fun <T> publishLibraryInterface(

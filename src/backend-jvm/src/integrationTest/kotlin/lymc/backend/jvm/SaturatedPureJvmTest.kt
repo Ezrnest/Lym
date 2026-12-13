@@ -124,6 +124,7 @@ class SaturatedPureJvmTest {
 // A public or reusable factory may remain in the class. Only follow calls made from this entry.
 internal fun assertNoReachableClosures(
     jar: Path, ownerClass: String = JVM_ENTRY_CLASS, rootMethod: String = "lymEntry",
+    rootDescriptor: String? = null,
 ) = JarFile(jar.toFile()).use { archive ->
     fun readClass(name: String): ClassNode {
         val file = assertNotNull(archive.getJarEntry("$name.class"))
@@ -150,5 +151,5 @@ internal fun assertNoReachableClosures(
                 "lambda factory in ${method.name}")
         }
     }
-    inspect(owner.methods.single { it.name == rootMethod })
+    inspect(owner.methods.single { it.name == rootMethod && (rootDescriptor == null || it.desc == rootDescriptor) })
 }

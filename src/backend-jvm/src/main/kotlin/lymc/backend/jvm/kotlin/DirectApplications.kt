@@ -22,7 +22,7 @@ internal class DirectCall(val method: JvmStaticMethod, val resultAdapter: JvmVal
  * their applications. Keep its callable ABI for first-class uses, but give direct callers
  * a static entry whose parameters are the original p slots followed by retained v slots.
  */
-internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>) {
+internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>, private val owner: String) {
     private val grouped = groupedEntries.associateBy { it.factory.method }
     private val factories = mutableMapOf<JvmStaticMethod, JvmFunction>()
     private val reserved = mutableSetOf<JvmStaticMethod>()
@@ -31,7 +31,7 @@ internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>) {
 
     private class Entry(
         val method: JvmStaticMethod, val parameters: List<JvmResultType>, val locals: List<JvmResultType>,
-        val result: JvmResultType, val body: JvmValue, val published: Boolean = false,
+        val result: JvmResultType, val body: JvmValue, val sourceName: String, val published: Boolean = false,
     )
 
     fun register(function: JvmFunction, expression: Boolean) {
@@ -45,7 +45,8 @@ internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>) {
      * factory that changes state before returning a callback cannot satisfy this ABI. */
     fun publish(workers: Map<JvmStaticMethod, JvmFunction>) {
         for ((method, group) in grouped) {
-            val factory = workers[method] ?: continue // Imported, its implementation is linked separately.
+            if (method.className != owner) continue
+            val factory = workers.getValue(method)
             check(reserved.add(group.direct.method))
             val parameters = factory.parameters.map { it.resultType() }
             val locals = group.direct.parameters.drop(parameters.size).map { it.resultType() }
@@ -56,7 +57,7 @@ internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>) {
                 forwardingBody(group, workers)
             }
             requireNotNull(body) { "cannot verify grouped JVM entry for '${factory.sourceName}'" }
-            pending.add(Entry(group.direct.method, parameters, locals, result, body, published = true))
+            pending.add(Entry(group.direct.method, parameters, locals, result, body, factory.sourceName, published = true))
         }
     }
 
@@ -244,18 +245,19 @@ internal class DirectApplications(groupedEntries: List<JvmGroupedEntry>) {
                 check(locals.size - before == application.arguments.size)
             }
             if (!fitsJvmParameters(signature.parameters + locals)) return null
-            var name = base.copy(methodName = "lymDirect${entries.size}")
+            var name = JvmStaticMethod(owner, "lymDirect${entries.size}")
             while (!reserved.add(name)) name = name.copy(methodName = name.methodName + "_")
-            pending.add(Entry(name, signature.parameters, locals, result, body))
+            pending.add(Entry(name, signature.parameters, locals, result, body, factory.sourceName))
             DirectCall(name).also { entries[key] = it }
         }
     }
 
-    fun writeMethods(output: StringBuilder, values: KotlinValues) {
+    fun writeMethods(output: StringBuilder, values: KotlinValues, names: LibraryMethodNames?) {
         while (pending.isNotEmpty()) {
             val entry = pending.removeFirst()
             val parameters = entry.parameters.mapIndexed { i, t -> "p$i: ${values.typeName(t)}" } +
                 entry.locals.mapIndexed { i, t -> "v$i: ${values.typeName(t)}" }
+            names?.write(output, entry.method, entry.sourceName, entry.parameters + entry.locals)
             output.appendLine("    @kotlin.jvm.JvmStatic")
             val visibility = if (entry.published) "public" else "private"
             output.appendLine("    $visibility fun `${entry.method.methodName}`(${parameters.joinToString()}): ${values.typeName(entry.result)} =")

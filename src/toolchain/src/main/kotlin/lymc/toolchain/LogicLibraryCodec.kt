@@ -26,18 +26,33 @@ internal object LogicLibraryCodec {
     // The source shape is part of the call contract, even if the Core type is unchanged.
     private const val interfaceVersion = 0x4C594D30
     private const val snapshotVersion = 0x4C594D31
+    private const val namedInterfaceVersion = 0x4C594D32
+    private val methodName = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")
+
+    private fun checkJvmMethod(symbol: String, method: String, direct: String?) {
+        format(method.matches(methodName) && (direct == null || direct.matches(methodName)),
+            "invalid published JVM method for '$symbol'")
+    }
 
     fun interfaceIdentity(claim: PublishedLogicModule): ArtifactIdentity {
         check(claim.surface != null)
-        return ArtifactIdentity.content(encode(LogicLibraryContents(emptyMap(), mapOf(claim.name to claim))))
+        // The archive digest authenticates target names. Logical identity stays target independent.
+        val logical = claim.copy(jvmNames = emptyMap())
+        return ArtifactIdentity.content(encode(LogicLibraryContents(emptyMap(), mapOf(claim.name to logical))))
     }
 
     fun encode(contents: LogicLibraryContents): ByteArray {
         val bytes = BoundedBytes(maxBytes)
         val isInterface = contents.modules.values.all { it.surface != null }
         require(isInterface || contents.modules.values.none { it.surface != null }) { "cannot mix replay and public interface sections" }
+        val named = contents.modules.values.any { it.jvmNames.isNotEmpty() }
+        require(!named || isInterface) { "JVM exports require a public interface" }
         ReplayWriter(bytes).apply {
-            writeInt(if (isInterface) interfaceVersion else snapshotVersion)
+            writeInt(when {
+                named -> namedInterfaceVersion
+                isInterface -> interfaceVersion
+                else -> snapshotVersion
+            })
             values(contents.bootstrap.entries) { (name, identity) ->
                 writeString(name)
                 writeString(identity.hex)
@@ -70,6 +85,12 @@ internal object LogicLibraryCodec {
                     else ModuleReplayCodec.encodeLocal(claim.steps)
                 writeInt(payload.size)
                 write(payload)
+                if (named) values(claim.jvmNames.toSortedMap().entries) { (symbol, methods) ->
+                    checkJvmMethod(symbol, methods.first, methods.second)
+                    writeString(symbol)
+                    writeString(methods.first)
+                    writeString(methods.second)
+                }
             }
         }
         return bytes.toByteArray()
@@ -80,7 +101,8 @@ internal object LogicLibraryCodec {
         val reader = ReplayReader(input, emptyList())
         with(reader) {
             val formatVersion = readInt()
-            val isInterface = formatVersion == interfaceVersion
+            val named = formatVersion == namedInterfaceVersion
+            val isInterface = named || formatVersion == interfaceVersion
             format(formatVersion == snapshotVersion || isInterface,
                 "unsupported logic library format; republish with this toolchain")
             format(isInterface || allowLocalSnapshot, "expected a public interface; republish with this toolchain")
@@ -126,7 +148,21 @@ internal object LogicLibraryCodec {
                     file.declarations.flatten().all { it.visibility == Visibility.PUBLIC } &&
                         file.importedNames.isEmpty() && file.explicitAxioms.isEmpty()
                 } }, "private source metadata in a public interface")
-                moduleName to PublishedLogicModule(moduleName, imports, packages, steps, surface, externalInterfaces, interfaceImports)
+                val jvmNames = if (named) unique(values {
+                    val symbol = readRequiredString()
+                    val method = readRequiredString()
+                    val direct = readString()
+                    checkJvmMethod(symbol, method, direct)
+                    symbol to (method to direct)
+                }) else emptyMap()
+                if (jvmNames.isNotEmpty()) {
+                    val target = checkNotNull(surface)
+                    val owned = target.signatures.keys.mapTo(hashSetOf()) { it.value }
+                    target.effects.mapTo(owned) { it.name.value }
+                    format(owned.containsAll(jvmNames.keys), "JVM method outside the public interface of '$moduleName'")
+                }
+                moduleName to PublishedLogicModule(moduleName, imports, packages, steps, surface, externalInterfaces,
+                    interfaceImports, jvmNames)
             })
             format(available() == 0, "trailing logic library data")
             format(modules.isNotEmpty(), "empty logic library")

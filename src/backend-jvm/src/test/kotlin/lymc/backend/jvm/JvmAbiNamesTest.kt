@@ -1,0 +1,67 @@
+package lymc.backend.jvm
+
+import java.util.HexFormat
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import lymc.backend.jvm.abi.JvmValueAbi
+import lymc.backend.jvm.abi.callableClassName
+import lymc.backend.jvm.abi.productClassName
+import lymc.backend.jvm.abi.providerNominalClassEntry
+import lymc.backend.jvm.abi.sharedLibraryClass
+import lymc.backend.jvm.abi.virtualSlotMethodName
+import lymc.backend.jvm.ir.JvmValueType
+import lymc.backend.jvm.ir.JvmVariantConstructor
+import lymc.backend.jvm.ir.JvmVariantField
+
+class JvmAbiNamesTest {
+    @Test fun nominalNamesUseTheSourcePackageAndOnlyEscapeHostConflicts() {
+        assertEquals("model/Cell.class", providerNominalClassEntry("model.Cell"))
+        assertEquals("other/Cell.class", providerNominalClassEntry("other.Cell"))
+        assertEquals("when/容器.class", providerNominalClassEntry("when.容器"))
+        val source = HexFormat.of().formatHex("/project/model/File.lym".toByteArray())
+        assertEquals("model/Cell\$pFile.class", providerNominalClassEntry("model.\$private$source.Cell"))
+        assertTrue(sharedLibraryClass.matches(providerNominalClassEntry("model.容器'")))
+        for (invalid in listOf("api/\$Fns.class", "api/../Cell.class", "/Cell.class", "java/lang/Object.class")) {
+            assertFalse(sharedLibraryClass.matches(invalid))
+        }
+    }
+
+    @Test fun structuralNamesEncodeRetainedTypesAndGenericSignatures() {
+        assertEquals("lym/abi/Fn\$IZ", callableClassName("I", "Z"))
+        assertEquals("lym/abi/Pair\$NN", productClassName(List(2) { "Ljava/math/BigInteger;" }))
+        assertNotEquals(callableClassName("Lapi/Cell<Ljava/lang/String;>;", "Z"),
+            callableClassName("Lapi/Cell<Ljava/lang/Integer;>;", "Z"))
+        assertNotEquals(productClassName(listOf("Lapi/A;", "LBC;")), productClassName(listOf("Lapi/AB;", "LC;")))
+        assertNotEquals(callableClassName(null, "[Z"), callableClassName("Z", "Z"))
+    }
+
+    @Test fun distinctSpecializationsKeepSeparateClassesWithoutChangingTemplateNames() {
+        fun variant(type: JvmValueType, specialized: Boolean) = JvmValueType.Variant("model.Tag", listOf(
+            JvmVariantConstructor("model.Tag.some", listOf(JvmVariantField.Stored(type))),
+            JvmVariantConstructor("model.Tag.none", emptyList()),
+        ), specialized)
+        val flags = variant(JvmValueType.Scalar.BOOLEAN, true)
+        val ints = variant(JvmValueType.Scalar.INT, true)
+        val template = variant(JvmValueType.Erased, false)
+        val abi = JvmValueAbi.forSignatures(emptyList(), storedTypes = listOf(flags, ints, template))
+        assertEquals("model.Tag", abi.className(template))
+        assertEquals("model.Tag\$some", abi.variantCaseName(template, 0))
+        assertEquals("model.Tag\$sZX", abi.className(flags))
+        assertEquals("model.Tag\$sIX", abi.className(ints))
+        assertEquals(9, abi.classes.size)
+        assertFailsWith<IllegalArgumentException> {
+            JvmValueAbi.forSignatures(emptyList(), storedTypes = listOf(template, variant(JvmValueType.Scalar.INT, false))).classes
+        }
+    }
+
+    @Test fun virtualMethodsEscapeHostConflictsWithoutStealingOtherSpellings() {
+        assertEquals("inspect", virtualSlotMethodName("model.Counter.inspect"))
+        assertNotEquals("hashCode", virtualSlotMethodName("model.Counter.hashCode"))
+        assertNotEquals(virtualSlotMethodName("model.Counter.hashCode"), virtualSlotMethodName("model.Counter.hashCode\$"))
+        assertNotEquals(virtualSlotMethodName("model.Counter.step'"), virtualSlotMethodName("model.Counter.step_"))
+    }
+}

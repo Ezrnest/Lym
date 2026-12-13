@@ -227,13 +227,19 @@ def require_published_call(code, implementation, symbol):
     return owner
 
 
-def check_sort_bytecode(implementation, partition):
-    identity, sort_owner, sort_method = published_method(implementation, "sortengine.quicksort")
-    owner_path = sort_owner.replace(".", "/")
+def implementation_classes(implementation, owner):
+    owner_path = owner.replace(".", "/")
     with zipfile.ZipFile(implementation) as jar:
         classes = [name for name in jar.namelist() if name.endswith(".class") and
                    (name == owner_path + ".class" or name.startswith(owner_path + "$"))]
-        compiled = b"".join(jar.read(name) for name in classes)
+        if owner_path + ".class" not in classes:
+            raise SystemExit(f"missing published class {owner} in {implementation}")
+        return classes, b"".join(jar.read(name) for name in classes)
+
+
+def check_sort_bytecode(implementation, partition):
+    identity, sort_owner, sort_method = published_method(implementation, "sortengine.quicksort")
+    classes, compiled = implementation_classes(implementation, sort_owner)
     if sort_method.encode() not in compiled:
         raise SystemExit(f"missing implementation for the published sort entry {sort_owner}.{sort_method}")
     for logical in (b"CompletionPost", b"$completionPoint$", b"pivotBefore", b"leftBefore", b"rightBefore", b"snapshot",
@@ -262,10 +268,8 @@ def jvm_launcher(compiler, runtime):
 
 
 def check_partition_erasure(implementation, swap=None):
-    with zipfile.ZipFile(implementation) as jar:
-        classes = [name for name in jar.namelist()
-                   if name.startswith("lym/generated/library/") and name.endswith(".class")]
-        compiled = b"".join(jar.read(name) for name in classes)
+    _, owner, _ = published_method(implementation, "partitionloop.partition")
+    classes, compiled = implementation_classes(implementation, owner)
     for logical in (b"CompletionPost", b"$completionPoint$", b"scanFilter", b"listAppend", b"partitionhistory",
                     b"sortbag", b"partitionmath", b"PartitionOrder", b"Rearranged", b"snapshot",
                     b"java/util/List", b"java/util/ArrayList"):

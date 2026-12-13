@@ -54,14 +54,29 @@ internal fun JvmTargetConfig.linkage(
     }
     val imports = reachable.mapNotNull { index -> bindings[index]?.let { index to it } }.toMap()
     val mixed = effectIndices.isNotEmpty()
+    // These are unique Kotlin references, independent of the final JVM overload names.
+    val reserved = exportMethods.values.flatMapTo(mutableSetOf()) { listOf(it, it.groupedMethod()) }
+    var worker = 0
+    fun libraryWorker(): JvmStaticMethod {
+        var candidate: JvmStaticMethod
+        do {
+            candidate = JvmStaticMethod(method.className, "w${worker++}")
+        } while (candidate in reserved)
+        return candidate
+    }
     var effectsSeen = 0
     var pureSeen = 0
     val methods = functions.mapIndexed { index, function ->
-        val default = when (function.convention) {
+        if (exportMethods.isNotEmpty() || roots.isEmpty()) {
+            val imported = when (function.convention) {
+                MirCallConvention.EFFECTFUL -> effects[function.name]
+                MirCallConvention.ORDINARY -> ordinaryImports[index]
+            }
+            return@mapIndexed exportMethods[index] ?: imported?.method ?: libraryWorker()
+        }
+        when (function.convention) {
             MirCallConvention.EFFECTFUL -> {
-                // In a publication the base name is already assigned to an export, which may be pure.
-                val local = if (exportMethods.isEmpty()) localMethodFor(effectsSeen++)
-                    else JvmStaticMethod(method.className, "${method.methodName}_lym_effect_$index")
+                val local = localMethodFor(effectsSeen++)
                 effects[function.name]?.method ?: local
             }
             MirCallConvention.ORDINARY -> if (mixed) {
@@ -71,7 +86,6 @@ internal fun JvmTargetConfig.linkage(
                 ordinaryImports[index]?.method ?: JvmStaticMethod(method.className, name)
             } else methodFor(index)
         }
-        exportMethods[index] ?: default
     }
     return JvmLinkage(roots, reachable, imports, methods)
 }

@@ -1,19 +1,32 @@
 package lymc.backend.jvm.abi
 
+import lymc.artifact.ArtifactIdentity
+import org.jetbrains.org.objectweb.asm.Attribute
+import org.jetbrains.org.objectweb.asm.ByteVector
 import org.jetbrains.org.objectweb.asm.ClassWriter
 import org.jetbrains.org.objectweb.asm.Opcodes
 import org.jetbrains.org.objectweb.asm.Type
 
-internal fun structuralVariantCaseName(className: String, tag: Int): String = "${className}Case$tag"
-
 internal fun productCarrier(internalName: String, fieldDescriptors: List<String>): Map<String, ByteArray> =
     mapOf("$internalName.class" to recordCarrier(internalName, fieldDescriptors))
 
-internal fun variantCarrier(internalName: String, caseFieldDescriptors: List<List<String>>): Map<String, ByteArray> = buildMap {
-    val cases = caseFieldDescriptors.indices.map { structuralVariantCaseName(internalName, it) }
+// Keep the full logical identity with the layout to check matching definitions at link time.
+private class VariantIdentity(identity: ArtifactIdentity) : Attribute("LymVariantIdentity") {
+    private val digest = identity.bytes()
+    override fun write(writer: ClassWriter, code: ByteArray?, length: Int, maxStack: Int, maxLocals: Int): ByteVector =
+        ByteVector(digest.size).putByteArray(digest, 0, digest.size)
+}
+
+internal fun variantCarrier(
+    internalName: String, identity: ArtifactIdentity, cases: List<String>, caseFieldDescriptors: List<List<String>>,
+): Map<String, ByteArray> = buildMap {
+    require(cases.size == caseFieldDescriptors.size && cases.toSet().size == cases.size && internalName !in cases) {
+        "conflicting JVM constructor names for '$internalName'"
+    }
     val carrier = ClassWriter(0).apply {
         visit(Opcodes.V17, Opcodes.ACC_PUBLIC or Opcodes.ACC_INTERFACE or Opcodes.ACC_ABSTRACT,
             internalName, null, "java/lang/Object", null)
+        visitAttribute(VariantIdentity(identity))
         cases.forEach(::visitPermittedSubclass)
         visitEnd()
     }

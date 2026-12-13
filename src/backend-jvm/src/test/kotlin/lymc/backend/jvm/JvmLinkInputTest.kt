@@ -89,7 +89,7 @@ class JvmLinkInputTest {
     @Test fun rejectsPinnedClientsWithRetiredByteAndScalarEntryPlans() {
         val plan = CheckedJvmLinkPlan(emptyMap(), emptyMap())
         val entry = "lym/generated/LymEntry.class" to byteArrayOf(1)
-        val retired = mapOf("byte-chunk" to 0x4C594D02, "host-scalar" to 0x4C594D04)
+        val retired = mapOf("byte-chunk" to 0x4C594D02, "hashed-methods" to 0x4C594D03, "host-scalar" to 0x4C594D04)
         for ((kind, version) in retired) {
             val oldPlan = ByteBuffer.wrap(linkPlanResource(plan).second).putInt(version).array()
             val old = root.resolve("$kind.jar")

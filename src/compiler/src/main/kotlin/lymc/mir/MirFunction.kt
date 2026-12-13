@@ -271,7 +271,9 @@ class MirVariantConstructor(val name: String, fields: List<MirVariantField>) {
     override fun hashCode(): Int = 31 * name.hashCode() + fields.hashCode()
 }
 
-class MirVariant(constructors: List<MirVariantConstructor>, val opaque: Boolean = false) : MirDataShape {
+class MirVariant(
+    constructors: List<MirVariantConstructor>, val opaque: Boolean = false, val specialized: Boolean = false,
+) : MirDataShape {
     val constructors: List<MirVariantConstructor> = java.util.List.copyOf(constructors)
     val hasOpenField: Boolean get() = typeParameterIndices().any()
 
@@ -288,7 +290,7 @@ class MirVariant(constructors: List<MirVariantConstructor>, val opaque: Boolean 
             }
         }
         if (fields == constructor.fields) constructor else MirVariantConstructor(constructor.name, fields)
-    }, opaque)
+    }, opaque, specialized)
 
     init {
         require(this.constructors.isNotEmpty() && this.constructors.distinctBy { it.name }.size == this.constructors.size) {
@@ -296,8 +298,10 @@ class MirVariant(constructors: List<MirVariantConstructor>, val opaque: Boolean 
         }
     }
 
-    override fun equals(other: Any?): Boolean = other is MirVariant && constructors == other.constructors && opaque == other.opaque
-    override fun hashCode(): Int = 31 * constructors.hashCode() + opaque.hashCode()
+    override fun equals(other: Any?): Boolean =
+        other is MirVariant && constructors == other.constructors && opaque == other.opaque && specialized == other.specialized
+
+    override fun hashCode(): Int = 31 * (31 * constructors.hashCode() + opaque.hashCode()) + specialized.hashCode()
 }
 
 class MirCase(val constructor: MirConstructor, val body: MirValue)
