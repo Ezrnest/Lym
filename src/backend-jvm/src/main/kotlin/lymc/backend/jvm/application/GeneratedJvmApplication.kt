@@ -87,9 +87,10 @@ class GeneratedJvmApplication internal constructor(
             nativeBindings: List<JvmNativeBinding> = emptyList(),
             nativeArchives: Map<String, ByteArray> = emptyMap(),
             observer: JvmBuildObserver? = null,
+            callableGroups: Map<String, List<Int>> = emptyMap(),
         ): GeneratedJvmApplication {
             val code = prepare(input, libraries, logicOrigins, nativeBindings = nativeBindings,
-                nativeArchives = nativeArchives, observer = observer)
+                nativeArchives = nativeArchives, observer = observer, callableGroups = callableGroups)
             val linked = observer.during(JvmBuildPhase.LINKING) { code.calls.link(availableLibrary) }
             return GeneratedJvmApplication(code, linked)
         }
@@ -99,9 +100,10 @@ class GeneratedJvmApplication internal constructor(
             input: CheckedExecutableMir, logicOrigins: Map<String, String> = emptyMap(),
             nativeBindings: List<JvmNativeBinding> = emptyList(), nativeArchives: Map<String, ByteArray> = emptyMap(),
             observer: JvmBuildObserver? = null,
+            callableGroups: Map<String, List<Int>> = emptyMap(),
         ): JvmLinkInput {
             val code = prepare(input, emptyList(), logicOrigins, nativeBindings = nativeBindings,
-                nativeArchives = nativeArchives, observer = observer)
+                nativeArchives = nativeArchives, observer = observer, callableGroups = callableGroups)
             val files = observer.during(JvmBuildPhase.HOST_COMPILATION) {
                 code.compile(code.abi + code.nominalHeaders + code.calls.signatureClasses())
             }
@@ -113,6 +115,7 @@ class GeneratedJvmApplication internal constructor(
             commandLine: Boolean = true,
             nativeBindings: List<JvmNativeBinding> = emptyList(), nativeArchives: Map<String, ByteArray> = emptyMap(),
             observer: JvmBuildObserver? = null,
+            callableGroups: Map<String, List<Int>> = emptyMap(),
         ): ApplicationCode {
             require(input.roots.size == 1) { "JVM application needs one checked entry" }
             if (input is CheckedMir) {
@@ -122,7 +125,7 @@ class GeneratedJvmApplication internal constructor(
             }
             val method = JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry")
             val bridges = checkedNativeBridges(input, nativeBindings)
-            val bound = bindJvmLibraries(input, libraries, logicOrigins, defaultJvmTarget(method), bridges.keys)
+            val bound = bindJvmLibraries(input, libraries, logicOrigins, defaultJvmTarget(method), bridges.keys, callableGroups)
             val config = defaultJvmTarget(bound.pureMethods, method).withNativeBridges(bridges)
             val candidate = observer.during(JvmBuildPhase.JVM_LOWERING) {
                 when (input) {
@@ -151,7 +154,8 @@ class GeneratedJvmApplication internal constructor(
                     requireNotNull(nativeArchives[sha256]) { "missing pinned native JAR '$sha256'" }
                 })
                 val usesHostRuntime = calls.plan.hasImports || nativeResources.isNotEmpty() || command == null
-                val source = renderKotlin(checked, valueAbi, usesHostRuntime, command, nominalAbi, exportRoots = false)
+                val source = renderKotlin(checked, valueAbi, usesHostRuntime, command, nominalAbi, exportRoots = false,
+                    groupedEntries = calls.groupedEntries)
                 val carriers = (nominalAbi.classes - nominalAbi.importedGenericClassEntries) + valueAbi.classes
                 ApplicationCode(checked, nominalAbi, source, calls, carriers,
                     renderNominalClassSources(nominalAbi, valueAbi, target, sharesCapacityError = usesHostRuntime), nominalAbi.ownedProviderClasses,

@@ -322,6 +322,20 @@ internal class ModuleChecker(
                 ModuleCheckWork(work?.elaborationAttempts ?: 0, work?.generatedContractConditions ?: 0,
                     cachePublications = 0, replayedProofGroups = work?.replayedProofGroups ?: 0)
             },
+            buildMap {
+                for (module in complete.values) for (pkg in module.packages.values) {
+                    for (exports in pkg.names.values) for (binding in exports) {
+                        // Contracted effect workers already take every group in their primary signature.
+                        val shape = binding.sourceShape as? DeclarationShape.Function ?: continue
+                        if (shape.parameterGroups.isNotEmpty() && !binding.effectGroupWorker) {
+                            // Erased proof arrows are still consumed at the final application.
+                            val widths = shape.parameterGroups.toMutableList()
+                            widths[widths.lastIndex] += binding.finalRequirementNames.size
+                            put(binding.name.value, java.util.List.copyOf(widths))
+                        }
+                    }
+                }
+            },
             sources.workspacePrelude,
             sourceMatch,
             nativeTargets,

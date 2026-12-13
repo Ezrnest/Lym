@@ -12,6 +12,8 @@ import lymc.backend.jvm.abi.JvmNominalClassSignature
 import lymc.backend.jvm.abi.isProviderNominalAuxiliaryClass
 import lymc.backend.jvm.abi.providerNominalAbiIdentity
 import lymc.backend.jvm.abi.providerNominalClassEntry
+import lymc.backend.jvm.ir.JvmGroupedEntry
+import lymc.backend.jvm.ir.groupedMethod
 import lymc.backend.jvm.ir.JvmPhysicalMethodSignature
 import lymc.backend.jvm.ir.JvmNominalLayout
 import lymc.backend.jvm.ir.JvmNominalPlacement
@@ -58,12 +60,13 @@ fun publishJvmInterfaceLibrary(
     libraries: List<JvmLibraryInput> = emptyList(), logicOrigins: Map<String, String> = emptyMap(),
     availableLibrary: JvmLibraryInput? = null,
     observer: JvmBuildObserver? = null,
+    callableGroups: Map<String, List<Int>> = emptyMap(),
 ): String {
     val identity = ArtifactIdentity.parse(interfaceSha256)
     val methods = input.roots.associateWith { index -> libraryMethod(identity, input.program.functions[index].name) }
     val method = methods.values.firstOrNull() ?: JvmStaticMethod(libraryModuleClassName(identity.hex), "implementation")
         .takeIf { input.program.functions.isNotEmpty() }
-    val bound = bindJvmLibraries(input, libraries, logicOrigins, defaultJvmTarget(method))
+    val bound = bindJvmLibraries(input, libraries, logicOrigins, defaultJvmTarget(method), callableGroups = callableGroups)
     val config = defaultJvmTarget(bound.pureMethods, method, methods)
     val candidate = observer.during(JvmBuildPhase.JVM_LOWERING) {
         when (input) {
@@ -80,7 +83,7 @@ fun publishJvmInterfaceLibrary(
     val target = checked.target
     val exports = target.roots.map { index ->
         val function = target.localAt(index)
-        physicalContract(function.physicalSignature(), target.layouts, identity, function.sourceName)
+        physicalContract(function.physicalSignature(), target.layouts, identity, function.sourceName, callableGroups[function.sourceName])
     }
     val boundary = target.roots.map { target.localAt(it).physicalSignature() } + target.externalSignatures
     val publicClassSlots = input.program.layouts.withIndex().filter { it.value.nominal in input.publicClasses }.map { it.index }
@@ -95,10 +98,12 @@ fun publishJvmInterfaceLibrary(
             layout.owner to entry else null
     }.toMap()
     val valueAbi = nominal.valueAbi
-    val deployment = observer.during(JvmBuildPhase.LINKING) { bound.calls(target.externalSignatures, nominal).link(availableLibrary) }
+    val calls = bound.calls(target.externalSignatures, nominal)
+    val deployment = observer.during(JvmBuildPhase.LINKING) { calls.link(availableLibrary) }
     val (source, derivedSources) = observer.during(JvmBuildPhase.KOTLIN_EMISSION) {
         val source = if (target.staticWorkers().any()) {
-            renderKotlin(checked, valueAbi, sharesCapacityError = true, nominalAbi = nominal)
+            renderKotlin(checked, valueAbi, sharesCapacityError = true, nominalAbi = nominal,
+                groupedEntries = calls.groupedEntries + exports.mapNotNull { it.grouped })
         } else null
         source to renderNominalClassSources(nominal, valueAbi, target, sharesCapacityError = true)
     }
@@ -190,6 +195,12 @@ internal class BoundJvmLibraries(
                 contract.genericSignature == nominalAbi.methodSignature(signature.parameters, signature.result)) {
                 "checked caller descriptor differs for '${contract.symbol}'"
             }
+            contract.grouped?.direct?.let { direct ->
+                require(contract.receipt["directDescriptor"] == nominalAbi.methodDescriptor(direct.parameters, direct.result) &&
+                    contract.receipt["directGeneric"] == nominalAbi.methodSignature(direct.parameters, direct.result).orEmpty()) {
+                    "checked direct caller descriptor differs for '${contract.symbol}'"
+                }
+            }
             contract
         }.distinctBy { it.symbol }
         val required = roots.associateTo(linkedMapOf()) { it.symbol to it.requirement() }
@@ -208,13 +219,15 @@ internal class CheckedJvmCalls(
 ) {
     fun link(availableLibrary: JvmLibraryInput? = null): LinkedJvmLibraries = plan.link(available, availableLibrary)
 
+    val groupedEntries = roots.mapNotNull { it.grouped }
+
     fun signatureClasses(): Map<String, ByteArray> {
         return roots.groupBy { it.method.className }.map { (className, exports) ->
             val owner = className.replace('.', '/')
             val writer = ClassWriter(0)
             writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC or Opcodes.ACC_FINAL or Opcodes.ACC_SUPER,
                 owner, null, "java/lang/Object", null)
-            for (contract in exports) {
+            for (contract in exports.flatMap { it.methods }) {
                 writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC or Opcodes.ACC_NATIVE,
                     contract.method.methodName, contract.descriptor, contract.genericSignature, null).visitEnd()
             }
@@ -322,7 +335,7 @@ private fun missingJvmLibrary(symbol: String): Nothing =
 
 internal fun bindJvmLibraries(
     input: CheckedExecutableMir, libraries: List<JvmLibraryInput>, logicOrigins: Map<String, String>, config: JvmTargetConfig,
-    nativeFunctions: Set<Int> = emptySet(),
+    nativeFunctions: Set<Int> = emptySet(), callableGroups: Map<String, List<Int>> = emptyMap(),
 ): BoundJvmLibraries {
     val available = readJvmLibraries(libraries)
     val pure = linkedMapOf<Int, JvmPhysicalMethodSignature>()
@@ -347,7 +360,7 @@ internal fun bindJvmLibraries(
             MirCallConvention.EFFECTFUL ->
                 config.effectMethodSignature(caller, layouts, method).also { effects[symbol] = it }
         }
-        val contract = physicalContract(signature, physicalLayouts, origin, symbol)
+        val contract = physicalContract(signature, physicalLayouts, origin, symbol, callableGroups[symbol])
         val previous = contracts.putIfAbsent(contract.method, contract)
         require(previous == null || previous.receipt == contract.receipt) { "multiple JVM signatures for '$symbol'" }
     }
@@ -472,11 +485,20 @@ internal class LibrarySnapshot private constructor(
     }
 }
 
+internal class LibraryMethod(val method: JvmStaticMethod, val descriptor: String, val genericSignature: String?)
+
 internal class LibraryContract(
     val method: JvmStaticMethod, val descriptor: String,
     val sharedClasses: Map<String, ByteArray>, val receipt: Map<String, String>,
     val genericSignature: String?,
+    val grouped: JvmGroupedEntry? = null,
 ) {
+    val methods = buildList {
+        add(LibraryMethod(method, descriptor, genericSignature))
+        receipt["directDescriptor"]?.let {
+            add(LibraryMethod(method.groupedMethod(), it, receipt.getValue("directGeneric").ifEmpty { null }))
+        }
+    }
     val symbol: String get() = receipt.getValue("symbol")
 
     fun requirement(): LibraryRequirement = LibraryRequirement(receipt.getValue("interface"), receipt.getValue("abi"))
@@ -490,12 +512,15 @@ internal data class PublishedJvmNominalClass(
 
 private fun physicalContract(
     signature: JvmPhysicalMethodSignature, layouts: List<JvmNominalLayout>, identity: ArtifactIdentity, symbol: String,
+    widths: List<Int>?,
 ): LibraryContract {
+    val grouped = JvmGroupedEntry.from(signature, widths)
     val nominal = JvmNominalAbi(layouts, nominalBoundary(signature.parameters, signature.result, signature.exceptionLayout),
-        physicalSignatures = listOf(signature), includeOtherInstances = false, includeProviderStorage = false)
+        physicalSignatures = listOfNotNull(signature, grouped?.direct), includeOtherInstances = false, includeProviderStorage = false)
     val descriptor = nominal.methodDescriptor(signature.parameters, signature.result)
     val generic = nominal.methodSignature(signature.parameters, signature.result)
-    return libraryContract(signature.method, descriptor, nominal.classes + nominal.valueAbi.classes, identity, symbol, generic)
+    return libraryContract(signature.method, descriptor, nominal.classes + nominal.valueAbi.classes, identity, symbol, generic,
+        grouped, nominal)
 }
 
 internal fun List<JvmNominalLayout>.importedNominalSlots(): List<Int> =
@@ -514,7 +539,7 @@ internal fun libraryModuleClassName(identity: String): String = "lym.generated.l
 
 private fun libraryContract(
     method: JvmStaticMethod, descriptor: String, shared: Map<String, ByteArray>, identity: ArtifactIdentity, symbol: String,
-    genericSignature: String?,
+    genericSignature: String?, grouped: JvmGroupedEntry?, nominal: JvmNominalAbi,
 ): LibraryContract = LibraryContract(method, descriptor, shared, buildMap {
     putAll(mapOf(
         "interface" to identity.hex,
@@ -526,9 +551,13 @@ private fun libraryContract(
         "kotlin" to kotlinJvmCompilerVersion,
     ))
     put("generic", genericSignature.orEmpty())
+    grouped?.direct?.let {
+        put("directDescriptor", nominal.methodDescriptor(it.parameters, it.result))
+        put("directGeneric", nominal.methodSignature(it.parameters, it.result).orEmpty())
+    }
     put("shared", shared.keys.sorted().joinToString(","))
     put("abi", libraryAbiIdentity(this, shared))
-}, genericSignature)
+}, genericSignature, grouped)
 
 private fun sharedClasses(exports: List<LibraryContract>): Map<String, ByteArray> = buildMap {
     for (export in exports) for ((name, bytes) in export.sharedClasses) {
@@ -560,8 +589,9 @@ private fun verifyClasses(
         return
     }
     val entry = requireNotNull(classes["$owner.class"]) { "missing published JVM owner '$className'" }
-    val methods = exports.associateBy { it.method.methodName to it.descriptor }.toMutableMap()
-    require(methods.size == exports.size) { "duplicate published JVM method" }
+    val entries = exports.flatMap { it.methods }
+    val methods = entries.associateBy { it.method.methodName to it.descriptor }.toMutableMap()
+    require(methods.size == entries.size) { "duplicate published JVM method" }
     ClassReader(entry).accept(object : ClassVisitor(Opcodes.ASM9) {
         override fun visitMethod(
             access: Int, name: String, desc: String, genericSignature: String?, exceptions: Array<out String>?,
@@ -593,6 +623,11 @@ private fun classIdentity(classes: Map<String, ByteArray>): ArtifactIdentity = A
 private fun libraryAbiIdentity(receipt: Map<String, String>, shared: Map<String, ByteArray>): String =
     ArtifactIdentity.build("JVM library exported ABI") {
         for (field in listOf("owner", "method", "descriptor", "generic", "target", "kotlin")) text(receipt.getValue(field))
+        if ("directDescriptor" in receipt) {
+            text("grouped direct entry")
+            text(receipt.getValue("directDescriptor"))
+            text(receipt.getValue("directGeneric"))
+        }
         hash(classIdentity(shared))
     }.hex
 
@@ -638,7 +673,9 @@ private fun readExports(receipt: Map<String, String>, moduleInterface: ArtifactI
     require(exports.keys.withIndex().all { it.index == it.value }) { "invalid JVM export table" }
     val expected = methodFields + setOf("generic", "shared", "abi")
     val bySymbol = exports.values.associate { export ->
-        require(export.keys == expected) { "invalid JVM export receipt" }
+        require(export.keys == expected || export.keys == expected + setOf("directDescriptor", "directGeneric")) {
+            "invalid JVM export receipt"
+        }
         val symbol = export.getValue("symbol")
         require(symbol.isNotEmpty()) { "empty JVM export symbol" }
         symbol to (export + ("interface" to moduleInterface.hex))

@@ -213,11 +213,13 @@ data class PublishedEffectSignature(
     val nominalOwner: LName?, val axioms: Set<LName>,
     val virtualMethod: PublishedVirtualMethod? = null,
     val universeParameters: List<Int> = emptyList(),
-    val returnsNormalClosure: Boolean = false,
+    /** Number of consecutive, checked factory replies. A callable result type alone contributes none. */
+    val returnedClosureDepth: Int = 0,
     val callbackFieldAdmissions: List<ParameterField> = emptyList(),
     val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
 ) {
     val type get() = contract.type
+    val returnsNormalClosure get() = returnedClosureDepth > 0
 }
 
 data class PublishedVirtualAccessAdmission(val parameter: Int, val slot: LName)

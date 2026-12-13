@@ -11,6 +11,7 @@ import lymc.backend.jvm.ir.JvmParentConstructor
 import lymc.backend.jvm.ir.JvmDataLayout
 import lymc.backend.jvm.ir.JvmEffectType
 import lymc.backend.jvm.ir.JvmFunction
+import lymc.backend.jvm.ir.JvmGroupedEntry
 import lymc.backend.jvm.ir.JvmMatchProjection
 import lymc.backend.jvm.ir.JvmResultType
 import lymc.backend.jvm.ir.JvmStaticMethod
@@ -40,6 +41,7 @@ internal fun renderKotlin(
     nominalAbi: JvmNominalAbi? = null,
     exportRoots: Boolean = commandLine == null,
     displayedResult: JvmCommandResult? = null,
+    groupedEntries: List<JvmGroupedEntry> = emptyList(),
 ): String = buildString {
     require(commandLine == null || commandLine.entry === checked) { "JVM result encoding belongs to another entry" }
     val target = checked.target
@@ -58,7 +60,7 @@ internal fun renderKotlin(
     }
     appendLine("public object `$className` {")
     if (convertsSize) writeSizeConversion(sharesCapacityError)
-    val values = KotlinValues(owner, valueAbi, target.layouts, nominalAbi = nominalAbi)
+    val values = KotlinValues(owner, valueAbi, target.layouts, nominalAbi = nominalAbi, groupedEntries = groupedEntries)
     val publicEntries = if (exportRoots) target.roots.mapTo(mutableSetOf()) { target.localAt(it).method } else emptySet()
     writeJvmMethods(target, values, nominalAbi, publicEntries, exportsLibrary = exportRoots,
         sharedHelpers = nominalAbi?.implementationMethods.orEmpty(), hasExpressionWorker = { index ->
@@ -213,8 +215,9 @@ internal class KotlinValues(
     private val nominalLayouts: List<JvmNominalLayout> = emptyList(),
     private val privateTypePrefix: String = "",
     private val nominalAbi: JvmNominalAbi? = null,
+    groupedEntries: List<JvmGroupedEntry> = emptyList(),
 ) {
-    val directApplications = DirectApplications()
+    val directApplications = DirectApplications(groupedEntries)
     private val interfaces = linkedMapOf<JvmValueType.Callable, String>()
     private val proofCallables = linkedMapOf<JvmValueType.Callable, String>()
     private val records = linkedMapOf<JvmValueType.Product, String>()

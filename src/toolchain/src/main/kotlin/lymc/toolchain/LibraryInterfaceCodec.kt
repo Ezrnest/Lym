@@ -45,8 +45,16 @@ internal object LibraryInterfaceCodec {
                 writeInt(signature.genericParameterCount)
                 requirements(signature.requirements)
                 writeBoolean(contract.guarantees.pure)
-                require(!effect.returnsNormalClosure || contract.guarantees.noThrow)
-                writeByte(if (effect.returnsNormalClosure) 3 else if (contract.guarantees.noThrow) 1 else 0)
+                require(effect.returnedClosureDepth >= 0 && (!effect.returnsNormalClosure || contract.guarantees.noThrow))
+                // Preserve the existing single-reply encoding and append depth only for nested receipts.
+                when (effect.returnedClosureDepth) {
+                    0 -> writeByte(if (contract.guarantees.noThrow) 1 else 0)
+                    1 -> writeByte(3)
+                    else -> {
+                        writeByte(7)
+                        writeInt(effect.returnedClosureDepth)
+                    }
+                }
                 optional(contract.access, ::interfaceAccess)
                 values(contract.postconditions, ::effectPost)
                 optional(effect.nominalOwner, ::name)
@@ -151,7 +159,12 @@ internal object LibraryInterfaceCodec {
                 val requirements = requirements()
                 val pure = flag()
                 val normalGuarantees = readUnsignedByte()
-                format(normalGuarantees == 0 || normalGuarantees == 1 || normalGuarantees == 3, "invalid public normal exit guarantees")
+                format(normalGuarantees in listOf(0, 1, 3, 7), "invalid public normal exit guarantees")
+                val returnedClosureDepth = when (normalGuarantees) {
+                    7 -> index().also { format(it > 1, "invalid public returned closure depth") }
+                    3 -> 1
+                    else -> 0
+                }
                 val noThrow = normalGuarantees != 0
                 val access = optional(::interfaceAccess)
                 val postconditions = values(::effectPost)
@@ -168,7 +181,7 @@ internal object LibraryInterfaceCodec {
                 val contract = CallableContract.effect(type, signature, guarantees, access, postconditions,
                     exceptions = exceptions, entryObservations = entryObservations)
                 PublishedEffectSignature(name, contract, owner, axioms, virtualMethod, universeParameters = universes,
-                    returnsNormalClosure = normalGuarantees == 3, virtualAccessAdmissions = virtualAccess)
+                    returnedClosureDepth = returnedClosureDepth, virtualAccessAdmissions = virtualAccess)
             }
             val signatures = unique(values { name() to callableSignature() })
             val accessors = values { RecordFieldBinding(name(), name(), name(), flag()) }

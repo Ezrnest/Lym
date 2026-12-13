@@ -258,7 +258,8 @@ internal sealed interface EffectCallBinding {
     val fieldPostconditions: List<CheckedFieldPostcondition>
     val publicNominalAdmissions: List<CheckedNominalAdmission>
     val hasNormalExitProof: Boolean get() = sourceInterface.noThrow
-    val returnsNormalClosure: Boolean
+    val returnedClosureDepth: Int
+    val returnsNormalClosure: Boolean get() = returnedClosureDepth > 0
     val returnedMeasuredField: CheckedFieldCallbackAdmission? get() = null
 }
 
@@ -273,7 +274,7 @@ internal class ImportedEffectCall(
     val publication: String?,
     override val constructorOwner: LName? = null,
     override val publicNominalAdmissions: List<CheckedNominalAdmission> = emptyList(),
-    override val returnsNormalClosure: Boolean = false,
+    override val returnedClosureDepth: Int = 0,
     val callbackFieldAdmissions: List<CheckedFieldCallbackAdmission> = emptyList(),
     override val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
 ) : EffectCallBinding {
@@ -283,7 +284,7 @@ internal class ImportedEffectCall(
 
     fun withPublicNominalAdmissions(admissions: List<CheckedNominalAdmission>): ImportedEffectCall =
         ImportedEffectCall(name, sourceInterface, nominalOwner, virtualMethod, accessPolicy, fieldPostconditions,
-            axioms, publication, constructorOwner, admissions, returnsNormalClosure, callbackFieldAdmissions, virtualAccessAdmissions)
+            axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions)
 }
 
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
@@ -324,7 +325,7 @@ internal class CheckedEffectProgram(
     override val accessPolicy get() = dataAccess?.policy
     override val virtualAccessAdmissions = dataAccess?.virtualAdmissions.orEmpty()
     override val fieldPostconditions = postconditions.map(CheckedEffectFieldPost::condition)
-    override val returnsNormalClosure get() = returnedClosure != null && returnedClosure.measuredField == null
+    override val returnedClosureDepth get() = returnedClosure?.takeIf { it.measuredField == null }?.depth ?: 0
     override val returnedMeasuredField get() = returnedClosure?.measuredField
     override val hasNormalExitProof get() = normalExits != null
     override val name get() = sir.name
@@ -585,7 +586,7 @@ class CheckedModule private constructor(
         val effects = effectPrograms.filterKeys { it in exports || it in constructorNames }.map { (name, program) ->
             val source = program.sourceInterface
             PublishedEffectSignature(name, source.contract, program.nominalOwner, declarationAxioms(name),
-                program.virtualMethod, source.universeParameters, program.returnsNormalClosure,
+                program.virtualMethod, source.universeParameters, program.returnedClosureDepth,
                 program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions)
         }
         val privateStorage = publishedClasses.filter { it.second.opaqueConstructor != null }
@@ -1428,13 +1429,17 @@ class InstallationTransaction internal constructor(
                     checkHeapPostcondition(kernel, postScope, prefix.size, parameterTypes.size, postcondition, observationLayouts)
                 }
             }
-            if (signature.returnsNormalClosure && (!source.noThrow ||
-                    EffectCallbackType.shape(source.returnType)?.hasSupportedBound != true)) {
+            fun invalidClosureGuarantee(): Nothing =
                 throw CoreKernelException("invalid returned callback guarantee in public effect signature '$name'")
+            if (signature.returnedClosureDepth < 0 || signature.returnsNormalClosure && !source.noThrow) invalidClosureGuarantee()
+            var reply = source.returnType
+            repeat(signature.returnedClosureDepth) {
+                val shape = EffectCallbackType.shape(reply)?.takeIf { it.hasSupportedBound } ?: invalidClosureGuarantee()
+                reply = shape.resultFamily.body
             }
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
-                returnsNormalClosure = signature.returnsNormalClosure, callbackFieldAdmissions = callbackFields,
+                returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
                 virtualAccessAdmissions = signature.virtualAccessAdmissions)
             localNames.add(name)
         }
@@ -3532,7 +3537,7 @@ class InstallationTransaction internal constructor(
                 if (virtualMember == null && constructorOwner == null) findNominalClass(owner) else null
             }, calledFieldAdmissions = { target -> checkedCallees[target]?.fieldCallbackNormalAdmissions().orEmpty() },
             returnedCallbackDepths = checkedCallees.filterValues { it.returnsNormalClosure || it.returnedMeasuredField != null }
-                .mapValues { (_, callee) -> (callee as? CheckedEffectProgram)?.returnedClosure?.depth ?: 1 })
+                .mapValues { (_, callee) -> if (callee.returnedMeasuredField == null) callee.returnedClosureDepth else 1 })
         val checksFailureViews = lexicalCarriers.isNotEmpty() ||
             coreException != null && terminators.any { it is SirEffectTerminator.Raise }
         val body = if (runtimeGuardTargets.isEmpty() && !checksFailureViews && inheritedDomains.isEmpty() && staticWorkers.isEmpty()) {
