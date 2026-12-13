@@ -339,6 +339,7 @@ private data class LoopIteration(
     val backProgress: LoopBackProgress? = null,
 ) {
     fun backAt(depth: Int): EffectLoopBack = back.weaken(depth - scopeDepth)
+    fun carriedAt(depth: Int): List<LymTerm> = carried.map { it.weaken(depth - scopeDepth) }
 }
 
 private data class LoopBackProgress(val carriedSlot: Int, val relation: LymTerm, val current: LymTerm) {
@@ -929,6 +930,7 @@ internal fun checkEffectProgramCorrespondence(
     val applications = mutableMapOf<SirEffectTerminator.Evaluate, MutableList<CheckedEffectApplication>>()
     val decisions = linkedMapOf<SirEffectTerminator.Selection, CheckedEffectDecision>()
     val openReplies = IdentityHashMap<SirEffectTerminator, MutableList<CheckedEffectValueType>>()
+    val openStates = IdentityHashMap<SirEffectTerminator, MutableList<List<CheckedEffectValueType>>>()
     val matches = IdentityHashMap<SirEffectTerminator.Match, MutableList<CheckedEffectValueType>>()
     val runtimeGuardEliminations = IdentityHashMap<LymTerm, CheckedRuntimeGuardReferences>()
     val staticCallApplications = IdentityHashMap<LymTerm, List<LymTerm>>()
@@ -998,7 +1000,8 @@ internal fun checkEffectProgramCorrespondence(
         val returnState = EffectValuePacket(returnedState)
         val returnPacket = returnState.prepend(functionResult, functionResultSort).type
         fun conclusionAt(depth: Int): EffectValueRefinement? = transfers.exitRefinement?.at(depth)
-        fun leavingPacketAt(depth: Int): LymTerm? = conclusionAt(depth)?.type ?: leavingState?.let(EffectCallOperands::argumentType)
+        fun leavingStateAt(depth: Int): List<LymTerm>? = resumingIteration?.carriedAt(depth) ?: leavingState
+        fun leavingPacketAt(depth: Int): LymTerm? = conclusionAt(depth)?.type ?: leavingStateAt(depth)?.let(EffectCallOperands::argumentType)
         fun cleanupCapture(route: CleanupRoute): CheckedCleanupTarget? = when (route) {
             CleanupRoute.NORMAL -> null
             CleanupRoute.RETURN -> transfers.cleanupCapture
@@ -1499,14 +1502,33 @@ internal fun checkEffectProgramCorrespondence(
                     leavingPacketAt(scopeSize).takeIf { exits.breaks }, if (exits.continues) backType(scopeSize) else null, workUniverse)
             }
 
+            // The SIR types name lexical slots at the control site. Hidden Core binders must
+            // not change those indices, and later block scopes must keep the same instances.
+            fun checkedLocalType(type: LymTerm): LymTerm {
+                if (type.maxLooseBVarIndex < 0) {
+                    requireClosedDataType(type, level(0))
+                    return type
+                }
+                val depth = lexicalSize(scopeSize)
+                if (type.maxLooseBVarIndex >= depth - EffectCore.ambientBinders || type.maxUniverseParameterId >= 0) {
+                    reject("local state type depends on an unavailable index")
+                }
+                val checked = specializeReply(type, scopeSize)
+                if (!isDataType(scope, checked, level(0))) reject("local state requires a data type")
+                return checked
+            }
+            fun checkedState(site: SirEffectTerminator, types: List<LymTerm>): List<LymTerm> {
+                val checked = types.map(::checkedLocalType)
+                if (types.any { it.maxLooseBVarIndex >= 0 }) {
+                    openStates.getOrPut(site, ::mutableListOf).add(checked.map { CheckedEffectValueType(scope, it) })
+                }
+                return checked
+            }
             fun selectionCompletion(
                 type: LymTerm, state: List<LymTerm>?, end: SirEffectTerminator,
             ): RegionCompletion.Ordinary {
                 val sort = payloadSort(scope, type) ?: reject("branch join needs a checked result in the payload universe")
-                val carried = state?.let {
-                    it.forEach { slot -> requireClosedDataType(slot, level(0)) }
-                    listOf(type) + it
-                }
+                val carried = state?.let { listOf(type) + checkedState(end, it) }
                 val sorts = state?.let { listOf(sort) + List(it.size) { level(1) } }
                 val packet = if (carried == null) type else EffectCallOperands.argumentType(carried, checkNotNull(sorts))
                 val flow = resultFor(packet, end)
@@ -1622,9 +1644,11 @@ internal fun checkEffectProgramCorrespondence(
                     if (refinement == null) packets.unpackLambda(local, next, types.map { it.weaken(local.size - scopeSize) },
                         next.domain, sorts = carriedSorts ?: List(types.size) { level(1) }) else {
                         val reached = refinement.weaken(local.size - scopeSize)
-                        val actual = EffectCallOperands.pack(types, types.indices.reversed().map(::bound))
+                        val atJoin = types.map { it.weaken(local.size - scopeSize) }
+                        val actual = EffectCallOperands.pack(atJoin.map { it.weaken(types.size) }, types.indices.reversed().map(::bound))
                         val domain = reached.weaken(types.size).goal(actual)
-                        packets.unpackLambda(local, next, types + domain, reached.type, reached.projections(types, argumentAccessor))
+                        val binders = atJoin.mapIndexed { i, type -> type.weaken(i) }
+                        packets.unpackLambda(local, next, binders + domain, reached.type, reached.projections(atJoin, argumentAccessor))
                             .also { hiddenSlots.add(it.context.size - 1) }
                     }
                 }
@@ -1807,9 +1831,8 @@ internal fun checkEffectProgramCorrespondence(
                 }
                 is SirEffectTerminator.Loop -> {
                     if (end.normal.target != index + 1 || index == blocks.lastIndex) reject("invalid loop exit edge in block $index")
-                    val types = end.carriedTypes
+                    val types = checkedState(end, end.carriedTypes)
                     if (types.size != end.initial.size) reject("loop needs its complete carried initial state")
-                    types.forEach { requireClosedDataType(it, level(0)) }
                     val state = EffectCallOperands.argumentType(types)
                     val control = end.control
                     if (end.heapInvariant != null && control !is SirLoopControl.Measured) {
@@ -1932,8 +1955,13 @@ internal fun checkEffectProgramCorrespondence(
                                 kernel.checkTerm(scope, value, type)
                                 captured.add(value)
                             }
-                            val parameters = authored.arguments(types).type
-                            kernel.checkTerm(scope, authored.predicate(types, argumentAccessor), LymTerm.Pi(parameters, prop()))
+                            val fixed = authored.frozen.map { it.local.index }.toSet()
+                            val at = lexicalSize(scopeSize)
+                            if ((0 until at).any { slot ->
+                                    slot !in fixed && end.carriedTypes.any { it.usesOuterBinder(at - 1 - slot) }
+                                }) reject("measured loop omits a fixed state type index")
+                            val parameters = authored.arguments(end.carriedTypes, at)
+                            kernel.checkTerm(scope, parameters.bind(authored.proposition, argumentAccessor), LymTerm.Pi(parameters.type, prop()))
                             authored.lexicalState(types, captured, argumentAccessor)
                         }
                         val measuredState = invariant?.type ?: state
@@ -1952,13 +1980,14 @@ internal fun checkEffectProgramCorrespondence(
                             checkReturnValue(source, actual, "loop changes carried initial value ${slot + 1}")
                         }
                         val measure = parts[4]
-                        val rawHeader = EffectCallOperands.pack(types, types.indices.reversed().map(::bound))
+                        val binders = types.mapIndexed { slot, type -> type.weaken(slot) }
+                        val rawHeader = EffectCallOperands.pack(types.map { it.weaken(types.size) }, types.indices.reversed().map(::bound))
                         val property = invariant?.weaken(types.size)?.goal(rawHeader)
                         val projections = invariant?.projections(types, argumentAccessor)
                         fun unpackHeader(term: LymTerm): CheckedPacketLambda = if (property == null) {
                             packets.unpackLambda(scope, term, types, measuredState)
                         } else {
-                            packets.unpackLambda(scope, term, types + property, measuredState, checkNotNull(projections))
+                            packets.unpackLambda(scope, term, binders + property, measuredState, checkNotNull(projections))
                         }
                         val unpackedMeasure = unpackHeader(measure)
                         val authored = specializeReply(measured.measure, unpackedMeasure.context.size)
@@ -1967,7 +1996,7 @@ internal fun checkEffectProgramCorrespondence(
 
                         val step = unpackHeader(parts[5])
                         val heapInvariant = end.heapInvariant?.let { authored ->
-                            val carriedScope = types.fold(scope) { at, type -> at.extend(null, type) }
+                            val carriedScope = binders.fold(scope) { at, type -> at.extend(null, type) }
                             val predicate = checkHeapPredicate(carriedScope, authored).predicate
                             val values = step.projections.take(types.size)
                             val prefix = List(scope.size) { bound(scope.size - it) }
@@ -1977,8 +2006,8 @@ internal fun checkEffectProgramCorrespondence(
                         val currentInvariant = invariant?.weaken(depth)
                         val current = currentInvariant?.pack(rawHeader.weaken(1), bound(0)) ?: rawHeader
                         val restriction = EffectLoopOperands.decreasing(measuredState.weaken(depth), measure.weaken(depth), current)
-                        val back = EffectLoopBack(state, currentInvariant?.predicate, restriction, workUniverse)
-                        val loop = LoopIteration(step.context.size, types, back)
+                        val back = EffectLoopBack(state.weaken(depth), currentInvariant?.predicate, restriction, workUniverse)
+                        val loop = LoopIteration(step.context.size, types.map { it.weaken(depth) }, back)
                         val action = EffectIterationResult(back.type, loopExit.weaken(depth))
                         val hidden = if (invariant == null) hiddenSlots else hiddenSlots + (step.context.size - 1)
                         checkRegion(end.iteration.blocks, step.body, bindingsAt(step.context, hidden, evaluated = emptyMap()),
@@ -1991,7 +2020,7 @@ internal fun checkEffectProgramCorrespondence(
                 }
                 is SirEffectTerminator.LoopExit -> {
                     if (index != blocks.lastIndex) reject("loop transfer in block $index leaves unreachable blocks")
-                    val state = leavingState ?: reject("loop exit appears outside an iteration")
+                    val state = leavingStateAt(scopeSize) ?: reject("loop exit appears outside an iteration")
                     if (end.values.size != state.size) reject("loop transfer changes the carried arity")
                     val conclusion = conclusionAt(scopeSize)
                     val leavingPacket = conclusion?.type ?: EffectCallOperands.argumentType(state)
@@ -2077,7 +2106,7 @@ internal fun checkEffectProgramCorrespondence(
                         kernel.checkTerm(scope, proof, back.goal(payload))
                         payload
                     }
-                    val components = packets.packetValues(packet, loop.carried)
+                    val components = packets.packetValues(packet, loop.carriedAt(scopeSize))
                     components.zip(values).forEachIndexed { slot, (actual, source) ->
                         checkReturnValue(source, actual, "loop transfer changes carried value ${slot + 1}")
                     }
@@ -2920,7 +2949,7 @@ internal fun checkEffectProgramCorrespondence(
                     val candidate = operands(body, coreHead(EffectCore.bind), 6)
                     val done = operands(candidate[4], coreHead(EffectCore.done), 4)
                     val observedPacket = if (end.observesResult) {
-                        requireClosedDataType(reply, level(0))
+                        if (!isDataType(scope, reply, level(0))) reject("observed initializer needs a Type 0 value in its checked scope")
                         operands(done.last(), EffectValueRefinement.intro, 4)
                     } else null
                     val observation = observedPacket?.let { packet ->
@@ -4006,7 +4035,7 @@ internal fun checkEffectProgramCorrespondence(
     checkRegion(sir.blocks, body, RegionBindings(context, erasedEntrySlots),
         RegionCompletion.Ordinary(EffectRegionResult(workerResult, workUniverse = workUniverse)))
     val checkedValues = CheckedEffectValues(java.util.Map.copyOf(checkedPureCalls), applications.mapValues { java.util.List.copyOf(it.value) },
-        java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), matches.freezeOccurrences(),
+        java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), openStates.freezeOccurrences(), matches.freezeOccurrences(),
         constructions.mapValues { java.util.List.copyOf(it.value) }, projections.freezeOccurrences(),
         Collections.unmodifiableMap(stableFields), Collections.unmodifiableMap(nominalUpcasts),
         lambdas.freezeOccurrences(), observationUses.erased())

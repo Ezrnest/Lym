@@ -277,7 +277,9 @@ class CheckedEffectExecutionEntry private constructor(
 
     fun sameInstalledWorker(other: CheckedEffectExecutionEntry): Boolean = installed === other.installed
 
-    private class LocalState(val types: List<LymTerm>, val nominalTypes: List<RuntimeNominalType?>)
+    private class LocalState(
+        val types: List<LymTerm>, val nominalTypes: List<RuntimeNominalType?>, val scoped: List<RuntimeValueType?>?,
+    )
 
     private data class RuntimeCallInstantiation(val target: LName, val types: Map<Int, LymTerm>)
 
@@ -397,7 +399,9 @@ class CheckedEffectExecutionEntry private constructor(
 
     /** A carried ordinary slot at an installed control site, including erased Unit. */
     fun runtimeLocalStateTypeOf(site: SirEffectTerminator, slot: Int): RuntimeValueType? =
-        localStates[site]?.types?.getOrNull(slot)?.let(::runtimeReply)
+        localStates[site]?.let { state ->
+            if (state.scoped != null) state.scoped.getOrNull(slot) else state.types.getOrNull(slot)?.let(::runtimeReply)
+        }
 
     fun exceptionClass(): RuntimeNominalType? = errorLayout
 
@@ -739,7 +743,19 @@ class CheckedEffectExecutionEntry private constructor(
                     is SirEffectTerminator.Cleanup -> site.state?.types
                     else -> null
                 } ?: continue
-                localStates[site] = LocalState(types, types.map(nominalType))
+                // Resolve open families in the exact scopes checked at this control site. A shared
+                // site must admit one physical layout in every occurrence of its Core body.
+                val scoped = program.values.openStates[site]?.let { occurrences ->
+                    types.indices.map { slot ->
+                        occurrences.map { occurrence ->
+                            val value = occurrence[slot]
+                            nominalOf(value) ?: checker.runtimeTypeArgument(value.context, value.type, runtimeTypes,
+                                runtimeSlots, staticSlots)
+                        }.distinct().singleOrNull()
+                    }
+                }
+                val nominals = scoped?.map { it as? RuntimeNominalType } ?: types.map(nominalType)
+                localStates[site] = LocalState(types, nominals, scoped)
             }
             val orderedStates = terminators.mapNotNull(localStates::get)
             val errorLayout = program.sir.errorType?.let(nominalType)

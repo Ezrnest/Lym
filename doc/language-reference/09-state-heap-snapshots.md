@@ -27,6 +27,25 @@ fun copyThenUpdate(flag: Bool): Bool {
 
 编译期堆模型在合法堆世界中解释引用及其对象状态。堆扩张保留已有位置，字段值按所选堆版本解释。模型可比较两个堆版本、表达修改范围，并为作用域缓冲区的操作提供证据。普通程序保存历史状态时，可以使用字段读取结果或普通不可变数据。 [对象的局部访问契约](08-effects-purity-termination.md#86-对象的局部访问契约) · [作用域缓冲区](../stdlib/scoped-buffers.md) · [位置扩张定理](../../prelude/lym/program/heap/Typed.lymx)
 
+### 依赖固定值的局部变量
+
+在普通 `.lym` 函数中，局部 `var` 的类型可以依赖固定的参数或先前的不可变局部值。声明时确定索引，以后每次赋值都用原索引检查新值。下例的 `item` 始终具有 `Box<k>` 类型。
+
+```lym
+public inductive class Box<k: Nat>(value: Nat): Type
+
+public fun replace(first: Nat, second: Nat): Nat #nothrow {
+    val k = Nat.Succ(first)
+    var item: Box<k> = Box<k>(first)
+    item = Box<k>(second)
+    return item.value
+}
+```
+
+把赋值改成 `item = Box<second>(second)` 会被拒绝。`second` 和 `k` 都是 `Nat`，但这里无法证明两个索引相同。另一个可变局部变量的当前值不能直接充当固定索引。若索引也需要改变，可以让一条记录同时保存索引和依赖它的数据，每次用一条完整的新记录替换旧值。
+
+分支汇合和带 `#decreases` 的 `while` 可以传递这样的局部变量。循环入口、各条回边和退出边都使用同一个外部索引。例如 `RunningSum<map>` 每轮可以更换累计结果和证明，所有轮次都使用入口给定的 `map`。当前有状态函数中，交给无显式下降量的循环、异常处理或 `finally` 清理的局部状态仍要求闭合类型，即类型不引用外层局部值或参数。 [循环契约](10-contracts.md#105-循环) · [累计记录的定义](../../tests/fixtures/program-contracts/surface/SumMappedLaws.lym)
+
 ## 对象字段与引用
 
 普通类在主构造器的参数表中声明堆字段。`x: T` 是不保存为字段的构造参数，`val x: T` 声明稳定字段，`var x: T` 声明可变字段。类体只声明具体成员方法。构造实参从左到右各求值一次。一次成功构造产生一个新对象。构造失败时，在失败前已发生的实参求值效果仍可观察。

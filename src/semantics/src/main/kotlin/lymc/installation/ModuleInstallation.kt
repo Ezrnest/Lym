@@ -3170,7 +3170,8 @@ class InstallationTransaction internal constructor(
         if (sir.partialLoopSignatures.values.any { signature -> signature.captureTypes.any { it.maxLooseBVarIndex >= 0 } } ||
             loops.any { loop ->
                 val frozen = loop.control.refinement?.frozen.orEmpty()
-                frozen.any { it.type.maxLooseBVarIndex >= 0 } || loop.control is SirLoopControl.Partial && frozen.isNotEmpty()
+                frozen.any { it.type.maxLooseBVarIndex >= 0 } || frozen.isNotEmpty() &&
+                    (loop.control is SirLoopControl.Partial || loop.carriedTypes.any { it.maxLooseBVarIndex >= 0 })
             }) {
             val sigma = EffectLoopArguments.sigma
             compilerReferences.addAll(listOf(sigma, sigma.child("intro"), effectArgumentProjection(sigma.child("first")),

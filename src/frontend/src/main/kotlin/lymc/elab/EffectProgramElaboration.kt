@@ -85,7 +85,6 @@ import lymc.sir.EffectCleanupOperands
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopOperands
-import lymc.sir.EffectLoopArguments
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
@@ -341,8 +340,19 @@ private class LocalWriteScope
 
 /** A declaration identity, independent of the slot holding its current value. */
 private class MutableLocal(
-    val name: String, val type: LymTerm, val writeScope: LocalWriteScope, val loopControlled: Boolean = false,
-)
+    val name: String, private val type: LymTerm, val writeScope: LocalWriteScope, val loopControlled: Boolean = false,
+    private val depth: Int = 0,
+) {
+    // Assignment changes the value slot, never the lexical binders in the declared type.
+    fun typeAt(at: Int): LymTerm = if (type.maxLooseBVarIndex < 0) type else type.weaken(at - depth)
+
+    fun closedType(span: SourceSpan): LymTerm {
+        if (type.maxLooseBVarIndex >= 0) {
+            throw LogicDiagnostic(span, "a local carried through an exception handler or cleanup needs a closed type")
+        }
+        return type
+    }
+}
 
 private data class LoopAccessibility(val cursor: MutableLocal, val relation: LymTerm, val initial: LymTerm)
 
@@ -353,23 +363,24 @@ private data class LoopState(
     val accessibility: SirLoopAccessibility? = null,
     val refinement: EffectValueRefinement? = null,
 ) {
-    val types = variables.map { it.type }
-    private val invariantArguments = invariant?.refinement?.arguments(types)
+    val types = variables.map { it.typeAt(outerDepth) }
+    private val invariantArguments = invariant?.refinement?.arguments(types, outerDepth)
     fun originalValues(depth: Int): List<LymTerm> = types.indices.map { bound(depth - 1 - outerDepth - it) }
 
     fun invariantInput(depth: Int, value: LymTerm, accessor: (LName) -> LName): LymTerm {
         val frozen = checkNotNull(invariant).refinement.frozen.map { bound(depth - 1 - it.local.index) }
-        return checkNotNull(invariantArguments).pack(frozen + EffectCallOperands.unpack(types, value, accessor))
+        return checkNotNull(invariantArguments).pack(frozen + EffectCallOperands.unpack(variables.map { it.typeAt(depth) }, value, accessor))
     }
 
     fun back(depth: Int): EffectLoopBack {
         val added = depth - outerDepth
         val refined = refinement?.weaken(added)
-        if (measure == null) return EffectLoopBack(packet, refined?.predicate)
-        val raw = EffectCallOperands.pack(types, originalValues(depth))
+        val state = packet.weaken(added)
+        if (measure == null) return EffectLoopBack(state, refined?.predicate)
+        val raw = EffectCallOperands.pack(variables.map { it.typeAt(depth) }, originalValues(depth))
         val current = refined?.pack(raw, bound(added - types.size - 1)) ?: raw
-        val decrease = EffectLoopOperands.decreasing(refined?.type ?: packet, measure.weaken(added), current)
-        return EffectLoopBack(packet, refined?.predicate, decrease)
+        val decrease = EffectLoopOperands.decreasing(refined?.type ?: state, measure.weaken(added), current)
+        return EffectLoopBack(state, refined?.predicate, decrease)
     }
 
     fun backType(depth: Int, universe: CoreLevel): LymTerm = back(depth).atUniverse(universe).type
@@ -389,11 +400,11 @@ private enum class CleanupRoute { NORMAL, RETURN, FAILURE, BREAK, CONTINUE }
 private data class LoopDestination(
     val iteration: LoopState, val locals: List<MutableLocal> = iteration.variables, val crossesCleanup: Boolean = false,
 ) {
-    val types = locals.map { it.type }
+    val types = locals.map { it.typeAt(iteration.outerDepth) }
     val packet = EffectCallOperands.argumentType(types)
 
     fun backType(depth: Int, universe: CoreLevel): LymTerm = if (crossesCleanup) packet else iteration.backType(depth, universe)
-    fun exitType(depth: Int): LymTerm = if (crossesCleanup) packet else iteration.conclusion?.refinementAt(depth)?.type ?: packet
+    fun exitType(depth: Int): LymTerm = if (crossesCleanup) packet else iteration.conclusion?.refinementAt(depth)?.type ?: packet.weaken(depth - iteration.outerDepth)
 }
 
 private data class CheckedEffectRegion(
@@ -1107,7 +1118,7 @@ internal fun elaborateEffectBody(
         var assignments = emptySet<MutableLocal>()
         var declaredHere = emptySet<MutableLocal>()
         fun returnPacketAt(depth: Int): LymTerm =
-            EffectValuePacket(returnLocals.map { it.type }).prepend(resultAt(depth), functionResultSort).type
+            EffectValuePacket(returnLocals.map { it.typeAt(depth) }).prepend(resultAt(depth), functionResultSort).type
         fun local(expression: Expr, expected: LymTerm? = null): CheckedLocal {
             if (expression !is Expr.Name || scope.local(expression.value) == null) {
                 throw LogicDiagnostic(expression.span, "this field program fragment needs an evaluated local operand")
@@ -1142,7 +1153,7 @@ internal fun elaborateEffectBody(
             InvocationEscape.RAISES -> true
             InvocationEscape.PEER_CARRIER -> workerCarrier() != null
         }
-        val failureTypes = failureLocals.map { it.type }
+        val failureTypes = failureLocals.map { it.closedType(regionBody.span) }
         val packetsFailure = caughtFailure != null || failureTypes.isNotEmpty()
         fun failureType(error: LymTerm, escapes: Boolean): LymTerm? =
             if (packetsFailure && escapes) EffectCallOperands.argumentType(listOf(caughtFailure?.type ?: error) + failureTypes)
@@ -1199,7 +1210,7 @@ internal fun elaborateEffectBody(
             incoming: LogicScope, state: List<MutableLocal>, visible: Map<String, MutableLocal>,
             preserved: Set<MutableLocal> = emptySet(),
         ): Pair<LogicScope, Map<MutableLocal, Int>> {
-            var entered = state.fold(incoming) { current, variable -> current.extend(null, variable.type) }
+            var entered = state.fold(incoming) { current, variable -> current.extend(null, variable.typeAt(current.bindings.size)) }
             val carried = versions + state.withIndex().filter { it.value !in preserved }.associate { (index, variable) ->
                 variable to incoming.bindings.size + index
             }
@@ -1212,7 +1223,7 @@ internal fun elaborateEffectBody(
         }
 
         fun packetLambda(types: List<LymTerm>, body: LymTerm): LymTerm.Lam {
-            val inner = types.foldRight(body) { type, tail -> LymTerm.Lam(type, tail) }
+            val inner = types.foldRightIndexed(body) { slot, type, tail -> LymTerm.Lam(type.weaken(slot), tail) }
             return EffectCallOperands.packetLambda(types, inner, ::accessor)
         }
 
@@ -1930,9 +1941,9 @@ internal fun elaborateEffectBody(
             expression: Expr.Try, finalizer: Expr.Block, expected: LymTerm?, allowsReturn: Boolean,
         ): CheckedControl {
             val state = (mutable.values + returnLocals + failureLocals + loopDestination?.locals.orEmpty()).distinct()
-            val stateTypes = state.map { it.type }
+            val stateTypes = state.map { it.closedType(expression.span) }
             val statePacket = EffectValuePacket(stateTypes)
-            val returnState = EffectValuePacket(returnLocals.map { it.type })
+            val returnState = EffectValuePacket(returnLocals.map { it.closedType(expression.span) })
             val lexicalDepth = scope.bindings.size
             fun cleanupReply(region: CheckedEffectRegion): RegionReplyType? {
                 val exposed = region.resultAt(lexicalDepth) {
@@ -2242,7 +2253,7 @@ internal fun elaborateEffectBody(
             val first = clauses.firstOrNull() ?: throw LogicDiagnostic(expression.span, "catch requires at least one handler")
             val landing = FailureLanding(first.type ?: LymTerm.Const(LName("lym.core.RuntimeException")), ::lineage)
             val state = (mutable.values + returnLocals + failureLocals).distinct()
-            val stateTypes = state.map { it.type }
+            val stateTypes = state.map { it.closedType(expression.span) }
             val layout = stateTypes.takeIf { it.isNotEmpty() }?.let(::SirLocalStateLayout)
             val lexicalDepth = scope.bindings.size
             fun handlerResult(region: CheckedEffectRegion): LymTerm? =
@@ -3400,7 +3411,7 @@ internal fun elaborateEffectBody(
 
         fun bindControlResult(control: CheckedControl, binding: String? = null): CheckedLocal {
             val replyType = checkNotNull(control.replyType)
-            val types = listOf(replyType) + control.state.map { it.type }
+            val types = listOf(replyType) + control.state.map { it.typeAt(scope.bindings.size) }
             val ambient = ambientArgs()
             val exits = effectRegionExitsAtCalls(control.end, ::callMayEscape)
             val packet = EffectValuePacket(types, listOf(control.replySort) + List(control.state.size) { level(1) })
@@ -3421,7 +3432,7 @@ internal fun elaborateEffectBody(
             scope = scope.extend(binding, replyType)
             val slot = scope.bindings.lastIndex
             for (variable in control.state) {
-                scope = scope.extend(null, variable.type)
+                scope = scope.extend(null, variable.typeAt(scope.bindings.size))
                 if (variable in control.changed) update(variable, reply())
             }
             return CheckedLocal(SirValue.Local(slot), bound(control.state.size))
@@ -3471,7 +3482,7 @@ internal fun elaborateEffectBody(
             includePayload(replySort)
             val reply = joined?.let { RegionReplyType(it, scope.bindings.size, replySort) }
             val state = selectionState(regions, joined != null)
-            val stateLayout = state.takeIf { it.isNotEmpty() }?.let { SirLocalStateLayout(it.map(MutableLocal::type)) }
+            val stateLayout = state.takeIf { it.isNotEmpty() }?.let { SirLocalStateLayout(it.map { local -> local.typeAt(scope.bindings.size) }) }
             val recursor = kernel.environment.lookupInductive(family)?.recursor
                 ?: throw LogicPendingDeclaration(family, span)
             val ambientTypes = ambientArgs()
@@ -3585,7 +3596,7 @@ internal fun elaborateEffectBody(
             includePayload(replySort)
             val reply = joined?.let { RegionReplyType(it, depth, replySort) }
             val state = selectionState(regions, joined != null)
-            val stateLayout = state.takeIf { it.isNotEmpty() }?.let { SirLocalStateLayout(it.map(MutableLocal::type)) }
+            val stateLayout = state.takeIf { it.isNotEmpty() }?.let { SirLocalStateLayout(it.map { local -> local.typeAt(scope.bindings.size) }) }
             val next = joined?.let { SirEffectJoin(it, SirNormalEdge(steps.size + 1), stateLayout) }
             val ambientTypes = ambientArgs()
             fun selection(arms: List<CheckedEffectRegion>, join: SirEffectJoin?): CheckedSelectionBody {
@@ -4029,7 +4040,7 @@ internal fun elaborateEffectBody(
                 val captures = state.map(locals::getValue)
                 val payload = if (captures.isEmpty()) value.term else {
                     val reply = replyType?.let { it.type.weaken(depth - it.scope) } ?: type
-                    EffectCallOperands.pack(listOf(reply) + state.map { it.type }, listOf(value.term) + captures.map { it.term },
+                    EffectCallOperands.pack(listOf(reply) + state.map { it.typeAt(depth) }, listOf(value.term) + captures.map { it.term },
                         listOf(replyType?.sort ?: level(1)) + List(state.size) { level(1) })
                 }
                 val certificate = back?.weaken(depth - incoming.bindings.size)
@@ -4070,7 +4081,7 @@ internal fun elaborateEffectBody(
             reachedExit?.let { return finishExit(it) }
             val retained = destination.locals.map(::current)
             val values = retained.map { it.operand }
-            val packed = EffectCallOperands.pack(destination.types, retained.map { it.term })
+            val packed = EffectCallOperands.pack(destination.locals.map { it.typeAt(scope.bindings.size) }, retained.map { it.term })
             val types = ambientArgs()
             if (direction != LoopTransfer.BACK) {
                 val conclusion = destination.iteration.conclusion.takeUnless { destination.crossesCleanup }
@@ -4171,15 +4182,18 @@ internal fun elaborateEffectBody(
         ): LoopExitEvidence? {
             val iterationBody = loopBody.expression
             val variables = mutable.values.filter { !it.loopControlled || it in controlled }
-            val types = variables.map { it.type }
-            val initial = variables.map(::current)
             val depth = scope.bindings.size
+            val types = variables.map { it.typeAt(depth) }
+            if (decreases == null && types.any { it.maxLooseBVarIndex >= 0 }) {
+                throw LogicDiagnostic(iterationBody.span, "a loop carrying an indexed local needs #decreases")
+            }
+            val initial = variables.map(::current)
             val finite = accessibility?.let {
                 val slot = variables.indexOf(it.cursor)
                 check(slot >= 0) { "a finite loop must carry its cursor" }
                 SirLoopAccessibility(slot, it.relation, it.initial)
             }
-            val carried = variables.fold(scope) { current, variable -> current.extend(variable.name, variable.type) }
+            val carried = variables.fold(scope) { current, variable -> current.extend(variable.name, variable.typeAt(current.bindings.size)) }
             val packet = EffectCallOperands.argumentType(types)
             val initialValues = initial.map { it.term }
             val checkedInvariants = invariants(carried)
@@ -4193,7 +4207,8 @@ internal fun elaborateEffectBody(
                     }
                 }
                 val reads = (EffectCore.ambientBinders until depth).filter { slot ->
-                    clauses.any { it.proposition.usesOuterBinder(carried.bindings.lastIndex - slot) }
+                    clauses.any { it.proposition.usesOuterBinder(carried.bindings.lastIndex - slot) } ||
+                        types.any { it.usesOuterBinder(depth - 1 - slot) }
                 }
                 val captures = loopCaptures(scope, reads, clauses.first().span)
                 val frozenBinders = captures.mapIndexed { index, capture ->
@@ -4201,7 +4216,7 @@ internal fun elaborateEffectBody(
                 }.toMap()
                 val carriedBinders = types.indices.reversed().map(::bound)
                 val values = List(depth) { frozenBinders[it] ?: unitValue } + carriedBinders
-                val arguments = EffectLoopArguments(captures.map(SirLoopCapture::type) + types)
+                val arguments = SirLoopRefinement.arguments(captures, types, depth)
                 val invariants = CheckedLoopInvariants(clauses) { arguments.bind(it.instantiateArguments(values), ::accessor) }
                 val actual = arguments.pack(captures.map { bound(depth - 1 - it.local.index) } + initialValues)
                 val proof = checkNotNull(proveOnEdge(scope, actual, listOfNotNull(observed?.let(::current)),
@@ -4224,14 +4239,17 @@ internal fun elaborateEffectBody(
             val iterationScope = if (refinement == null) carried else {
                 val values = types.indices.reversed().map(::bound)
                 val frozen = refinement.frozen.map { bound(carried.bindings.lastIndex - it.local.index) }
-                val invariantInput = refinement.arguments(types).pack(frozen + values)
-                val domain = checkNotNull(lexicalRefinement).weaken(types.size).goal(EffectCallOperands.pack(types, values))
+                val invariantInput = refinement.arguments(types, depth).pack(frozen + values)
+                val raw = EffectCallOperands.pack(types.map { it.weaken(types.size) }, values)
+                val domain = checkNotNull(lexicalRefinement).weaken(types.size).goal(raw)
                 checkNotNull(invariant).proofs.expose(carried.extend(null, domain, isGhost = true), invariantInput.weaken(1), bound(0))
             }
             fun bindMeasuredHeader(body: LymTerm): LymTerm.Lam {
                 if (lexicalRefinement == null) return packetLambda(types, body)
                 val property = iterationScope.bindings.last().type
-                val telescope = types.foldRight(LymTerm.Lam(property, body) as LymTerm) { type, tail -> LymTerm.Lam(type, tail) }
+                val telescope = types.foldRightIndexed(LymTerm.Lam(property, body) as LymTerm) { slot, type, tail ->
+                    LymTerm.Lam(type.weaken(slot), tail)
+                }
                 return LymTerm.Lam(lexicalRefinement.type,
                     lexicalRefinement.projections(types, ::accessor).fold(telescope.weaken(1), LymTerm::App))
             }
@@ -4314,11 +4332,15 @@ internal fun elaborateEffectBody(
             val end = SirEffectTerminator.Loop(types, initial.map { it.operand }, control,
                 SirEffectRegion(region.blocks), SirNormalEdge(steps.size + 1), exitRefinement?.predicate,
                 heapInvariant = checkedInvariants.heap)
-            val exitPacket = conclusion?.let { EffectCallOperands.pack(types, state.originalValues(carried.bindings.size)) }
+            val exitPacket = conclusion?.let {
+                EffectCallOperands.pack(types.map { it.weaken(types.size) }, state.originalValues(carried.bindings.size))
+            }
             val domain = exitPacket?.let { checkNotNull(conclusion).refinementAt(carried.bindings.size).goal(it) }
             steps += EffectStep(end, null, ambientTypes, emit, { tail ->
                 if (exitRefinement == null) packetLambda(types, tail) else {
-                    val telescope = types.foldRight(LymTerm.Lam(checkNotNull(domain), tail) as LymTerm) { type, body -> LymTerm.Lam(type, body) }
+                    val telescope = types.foldRightIndexed(LymTerm.Lam(checkNotNull(domain), tail) as LymTerm) { slot, type, body ->
+                        LymTerm.Lam(type.weaken(slot), body)
+                    }
                     LymTerm.Lam(exitRefinement.type, exitRefinement.projections(types, ::accessor).fold(telescope.weaken(1), LymTerm::App))
                 }
             })
@@ -4451,7 +4473,7 @@ internal fun elaborateEffectBody(
                     Expr.Call(Expr.Name(CorePrelude.NAT.child("Succ").value, span), listOf(Expr.Name(it.name, span)), span)
                 }
                 val countObservation = if (observesCount) {
-                    RegionValueObservation("\$forNextCount$ordinal", checkNotNull(successor), checkNotNull(count).type, emptyList())
+                    RegionValueObservation("\$forNextCount$ordinal", checkNotNull(successor), checkNotNull(count).typeAt(scope.bindings.size), emptyList())
                 } else null
                 fun bindCount(at: LogicScope): LogicScope = if (count == null) at else
                     at.withAlias(checkNotNull(countName), checkNotNull(at.local(count.name)))
@@ -4820,12 +4842,38 @@ internal fun elaborateEffectBody(
             when (statement) {
                 is VarStmt -> {
                     checkShadow(statement.name, statement.span)
-                    val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
+                    val before = scope
+                    val declared = statement.type?.let { terms.typeAnnotation(it, before) }
                     val initializer = localInitializer(statement.value, declared)
-                    val type = declared ?: kernel.infer(scope.context, initializer.term)
-                    requireClosedDataType(type, statement.span)
-                    kernel.checkTerm(scope.context, initializer.term, type)
-                    val variable = MutableLocal(statement.name, type, writeScope)
+                    val depth = before.bindings.size
+                    val added = scope.bindings.size - depth
+                    val type = declared ?: kernel.infer(scope.context, initializer.term).withoutInnerBinders(added)
+                        ?: throw LogicDiagnostic(statement.span, "a mutable local type cannot depend on its initializer's temporary values")
+                    if (type.maxLooseBVarIndex < 0) requireClosedDataType(type, statement.span)
+                    else {
+                        val dependencies = (0 until depth).filter { type.usesOuterBinder(depth - 1 - it) }
+                        // Aliases can share a slot. A val snapshot of a var still names its old value.
+                        val mutableIndices = mutable.filterValues { versions.getValue(it) in dependencies }.keys
+                        if (mutableIndices.isNotEmpty()) {
+                            fun checkIndex(input: HeapObservationSyntax, shadowed: Set<String>) {
+                                val name = input.bindingName() ?: return
+                                if (name in mutableIndices && name !in shadowed) {
+                                    throw LogicDiagnostic(statement.span, "a mutable local needs a data type indexed by fixed values")
+                                }
+                            }
+                            val annotation = statement.type
+                            if (annotation == null) statement.value.visitHeapObservationSyntax(visit = ::checkIndex)
+                            else annotation.visitHeapObservationSyntax(emptySet(), ::checkIndex)
+                        }
+                        if (dependencies.any { it < EffectCore.ambientBinders } ||
+                            type.maxUniverseParameterId >= 0 || dataUniverse(type, before.context) != 0 ||
+                            kernel.whnf(before.context, type) is LymTerm.Sort) {
+                            throw LogicDiagnostic(statement.span, "a mutable local needs a data type indexed by fixed values")
+                        }
+                        loopCaptures(before, dependencies, statement.span)
+                    }
+                    kernel.checkTerm(scope.context, initializer.term, type.weaken(added))
+                    val variable = MutableLocal(statement.name, type, writeScope, depth = depth)
                     mutable = mutable.put(statement.name, variable)
                     declaredHere += variable
                     update(variable, initializer)
@@ -4836,9 +4884,8 @@ internal fun elaborateEffectBody(
                     if (variable.writeScope !== writeScope) {
                         throw LogicDiagnostic(statement.span, "a value expression cannot assign to enclosing mutable variable '${statement.name}'")
                     }
-                    val type = variable.type
-                    val assigned = evaluatedValue(statement.value, type)
-                    kernel.checkTerm(scope.context, assigned.term, type)
+                    val assigned = evaluatedValue(statement.value, variable.typeAt(scope.bindings.size))
+                    kernel.checkTerm(scope.context, assigned.term, variable.typeAt(scope.bindings.size))
                     if (versions.getValue(variable) != assigned.operand.index) assignments = assignments + variable
                     val carried = loopDestination?.iteration?.let { it.measure != null && variable in it.variables } == true
                     val observation = if (carried) observeEvaluation(assigned) else null
@@ -4933,7 +4980,7 @@ internal fun elaborateEffectBody(
                     proveReturn(value)
                     val types = ambientArgs()
                     val state = returnLocals.map(::current)
-                    val packet = EffectValuePacket(returnLocals.map { it.type }).prepend(type, functionResultSort)
+                    val packet = EffectValuePacket(returnLocals.map { it.typeAt(scope.bindings.size) }).prepend(type, functionResultSort)
                     val saved = packet.pack(listOf(value.term) + state.map { it.term })
                     recordExit(SirEffectTerminator.FunctionReturn(value.sir, state.map { it.operand })) { target ->
                         coreCall(EffectCore.done, types + target.type + target.transfer(saved))
@@ -5030,7 +5077,7 @@ internal fun elaborateEffectBody(
             val head = matchEntry.headObservation?.let(::observeRegionValue)
             if (head != null && loop?.invariant != null) {
                 val depth = scope.bindings.size
-                val raw = EffectCallOperands.pack(loop.types, loop.originalValues(depth))
+                val raw = EffectCallOperands.pack(loop.variables.map { it.typeAt(depth) }, loop.originalValues(depth))
                 val packet = loop.invariantInput(depth, raw, ::accessor)
                 scope = loop.invariant.proofs.exposePosition(terms, scope, packet,
                     head.initializer(scope), head.local(scope).term, head.equality(scope))

@@ -9,7 +9,9 @@ import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
+import lymc.core.instantiateArguments
 import lymc.core.instantiateArgumentsUnder
+import lymc.core.usesOuterBinder
 import lymc.core.level
 import lymc.core.universeParam
 import lymc.core.weaken
@@ -355,10 +357,25 @@ data class SirLoopCapture(val local: SirValue.Local, val type: LymTerm)
 
 /** The invariant body sees the frozen capture telescope, then the carried values. */
 data class SirLoopRefinement(val proposition: LymTerm, val initial: SirValue.Proof, val frozen: List<SirLoopCapture> = emptyList()) {
-    fun arguments(carried: List<LymTerm>): EffectLoopArguments = EffectLoopArguments(frozen.map(SirLoopCapture::type) + carried)
+    fun arguments(carried: List<LymTerm>, depth: Int): EffectLoopArguments = arguments(frozen, carried, depth)
 
-    fun predicate(carried: List<LymTerm>, accessor: (LName) -> LName): LymTerm.Lam =
-        arguments(carried).bind(proposition, accessor)
+    companion object {
+        /** An indexed slot depends on the fixed inputs, never on a preceding mutable value. */
+        fun arguments(frozen: List<SirLoopCapture>, carried: List<LymTerm>, depth: Int): EffectLoopArguments {
+            val prefix = frozen.map(SirLoopCapture::type)
+            if (carried.all { it.maxLooseBVarIndex < 0 }) return EffectLoopArguments(prefix + carried)
+            val indices = frozen.mapIndexed { i, capture -> capture.local.index to bound(frozen.lastIndex - i) }.toMap()
+            val arguments = List(depth) { slot ->
+                indices[slot] ?: run {
+                    require(carried.none { it.usesOuterBinder(depth - 1 - slot) }) { "missing fixed loop type argument" }
+                    LymTerm.Const(CorePrelude.UNIT.child("unit"))
+                }
+            }
+            return EffectLoopArguments(prefix + carried.mapIndexed { index, type ->
+                type.instantiateArguments(arguments).weaken(index)
+            })
+        }
+    }
 }
 
 /** The fixed lexical inputs and result template of the outlined iteration worker. */

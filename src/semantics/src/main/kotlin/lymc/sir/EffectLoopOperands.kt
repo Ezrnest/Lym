@@ -94,7 +94,7 @@ fun SirLoopRefinement.lexicalState(
 ): EffectValueRefinement {
     require(frozenValues.size == frozen.size)
     val raw = EffectCallOperands.argumentType(carried)
-    val values = EffectCallOperands.unpack(carried, bound(0), accessor)
+    val values = EffectCallOperands.unpack(carried.map { it.weaken(1) }, bound(0), accessor)
     val body = proposition.instantiateArguments(frozenValues.map { it.weaken(1) } + values)
     return EffectValueRefinement(raw, LymTerm.Lam(raw, body))
 }
