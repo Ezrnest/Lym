@@ -77,6 +77,36 @@ class StableMutableStateTest {
         }
     }
 
+    @Test fun anAssumptionCanUseTheMatchedVersionOfAMutableValue() {
+        val file = root.resolve("branch").createDirectories().resolve("Branch.lym")
+        val source = """
+            package branch
+            import lym.core.*
+            public fun select(n: Nat, target: Nat, other: Nat): Nat #nothrow
+                #requires static (same: n == target) {
+                var current = n
+                when (current) {
+                    case Zero => {
+                        check { Nat.Zero == target } by proof { @assumption() }
+                        current = other
+                        return current
+                    }
+                    case Succ(previous) => {
+                        check { Nat.Succ(previous) == target } by proof { @assumption() }
+                        return previous
+                    }
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root))
+            file.writeText(source.replace("current = other", "current = other\ncheck { current == target } by proof { @assumption() }"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "no local evidence")
+        }
+    }
+
     @Test fun anInitializerEquationDescribesOnlyItsOwnVersion() {
         val file = root.resolve("versions").createDirectories().resolve("Versions.lym")
         val source = """

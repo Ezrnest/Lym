@@ -7,6 +7,7 @@ import lymc.core.CorePrelude
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.prop
@@ -291,7 +292,7 @@ internal class LogicProofScripts(
             val sort = queries.whnf(context, queries.infer(context, target))
             sort is LymTerm.Sort && sort != prop()
         } else sequenceOf(state.scope.local(name)).filterNotNull()
-        return execution.solve(queries, state.goal, { assumption(candidates) })
+        return localAssumption(state.scope, state.goal, execution, candidates)
             ?: throw LogicDiagnostic(span, "no local evidence proves the goal")
     }
 
@@ -687,7 +688,38 @@ internal class LogicProofScripts(
     private fun patternError(message: String, span: SourceSpan): Nothing = throw LogicDiagnostic(span, message)
 
     fun assumption(scope: LogicScope, goal: LymTerm, includeGhostValues: Boolean = false): LymTerm? =
-        ProofExecution().solve(queries, ProofGoal(scope.context, goal), { assumption(scope.localEvidence { includeGhostValues }) })
+        localAssumption(scope, ProofGoal(scope.context, goal), ProofExecution(), scope.localEvidence { includeGhostValues })
+
+    /** One branch equation may specialize a fact about the matched slot. The original
+     * fact remains available, and no refinement survives reassignment of that slot. */
+    private fun localAssumption(
+        scope: LogicScope, goal: ProofGoal, execution: ProofExecution, candidates: Sequence<LymTerm>,
+    ): LymTerm? {
+        execution.solve(queries, goal, { assumption(candidates) })?.let { return it }
+        for (path in scope.constructorEquations()) {
+            val equality = Equality.read(queries.infer(goal.context, path)) ?: continue
+            val slot = equality.left as? LymTerm.BVar ?: continue
+            for (candidate in candidates) {
+                execution.spend()
+                val original = queries.infer(goal.context, candidate)
+                val body = original.abstractOccurrences(slot) ?: continue
+                val specialized = body.instantiateArguments(listOf(equality.right))
+                // An occurrence under a dependent binder need not admit generalization.
+                // Accept the substitution only if the resulting proof checks in this scope.
+                try {
+                    if (!queries.isTypeDefEq(goal.context, specialized, goal.proposition)) continue
+                    val transport = equality.transport(path, LymTerm.Lam(equality.carrier, body))
+                    val proof = LymTerm.App(transport, candidate)
+                    queries.checkTerm(goal.context, proof, goal.proposition)
+                    return proof
+                } catch (failure: CoreKernelException) {
+                    if (failure.missingDeclaration != null) throw failure
+                    continue
+                }
+            }
+        }
+        return null
+    }
 
     private fun ProofProgress.Open<LogicScope>.transport(rewritten: RewrittenGoal): ProofProgress.Open<LogicScope> =
         advance(scope, ProofGoal(goal.context, rewritten.goal)) { proof -> LymTerm.App(rewritten.transport, proof) }
