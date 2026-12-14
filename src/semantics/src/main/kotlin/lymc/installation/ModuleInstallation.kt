@@ -3108,8 +3108,7 @@ class InstallationTransaction internal constructor(
         val terminators = effectTerminators(sir.blocks).toList()
         val loops = terminators.filterIsInstance<SirEffectTerminator.Loop>()
         val ownPartialLoops = loops.any { it.control is SirLoopControl.Partial }
-        if (loops.isNotEmpty() && postconditions.isNotEmpty() &&
-            (loops.any { it.control !is SirLoopControl.Measured } || postconditions.any { it !is SirHeapPost })) {
+        if (loops.isNotEmpty() && postconditions.any { it !is SirHeapPost }) {
             throw CoreKernelException("program '${sir.name}' needs checked loop composition for its postcondition contract")
         }
         val fields = terminators.filterIsInstance<SirEffectTerminator.FieldRequest>().map { it.field }.distinct()
@@ -3523,7 +3522,9 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("program '${sir.name}' needs checked recursive composition for this contract")
         }
         val hasPartialDeployment = ownPartialLoops || callees.keys.any { (findEffectProgram(it) as? CheckedEffectProgram)?.hasPartialDeployment == true }
-        if (hasPartialDeployment && (sir.pure || boundedAccess != null || postconditions.isNotEmpty())) {
+        // The heap exit proof can continue from an arbitrary reached state
+        // of a loop worker. Purity and bounded access still need every step.
+        if (hasPartialDeployment && (sir.pure || boundedAccess != null || postconditions.any { it !is SirHeapPost })) {
             throw CoreKernelException("program '${sir.name}' needs checked contract composition for its unmeasured loop deployment")
         }
         val boundMethods = virtualMethods + boundTargets.associateWith { target ->

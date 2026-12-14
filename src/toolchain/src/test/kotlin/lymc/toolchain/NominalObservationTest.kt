@@ -102,6 +102,51 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun unconstrainedLoopExitPreservesThePositionButNotItsContents() {
+        val file = root.resolve("steps").createDirectories().resolve("Step.lym")
+        val program = """
+            package steps
+            import lym.core.*
+            public class Cell(var value: Nat) {
+                public ghost val current: Nat = this.value
+            }
+            public fun disrupt(c: Cell, count: Bool): Unit #nothrow {
+                var i = count
+                while (i) { c.value = 0; i = false }
+            }
+            public fun advance(c: Cell, count: Bool): Unit #nothrow
+                #ensures { c.current == Nat.Succ(old(c.current)) } {
+                val saved = c.value
+                disrupt(c,count)
+                c.value = Nat.Succ(saved)
+            }
+        """.trimIndent()
+        for ((index, body) in listOf("disrupt(c,count)", "var j = count; while (j) { c.value = 0; j = false }").withIndex()) {
+            val good = program.replace("disrupt(c,count)", body)
+            val snapshot = root.resolve("step$index.snapshot")
+            val digest = CompilationSession().use { compiler ->
+                file.writeText(good)
+                compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            }
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+                val entry = compiler.checkLibraryFor("steps.advance").selectExport("steps.advance")
+                val replay = entry.owner.replayDependencies(entry.name)
+                assertContains(replay.certificates.keys, entry.name.child("\$heapPost\$0"))
+                assertEquals(emptySet(), replay.axioms)
+            }
+            CompilationSession().use { compiler ->
+                for (bad in listOf(
+                    good.replace("Nat.Succ(saved)", "Nat.Succ(c.value)"),
+                    good.replace("c.value = Nat.Succ(saved)", "c.value = saved"),
+                    good.replace("#ensures", "#terminating #ensures"),
+                )) {
+                    file.writeText(bad)
+                    assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(file), listOf(root)) }
+                }
+            }
+        }
+    }
+
     @Test fun aGenericClientUsesOnlyTheTimeOfObservationPromisedByTheGetter() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")

@@ -118,6 +118,12 @@ public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow
 
 公开属性的定义和依赖位置参与接口核验。对于全部由私有可变字段组成的类，客户根据构造参数和已公开的观察重建逻辑布局，仍通过提供方的构造和方法访问对象。客户不能读写 `stored`，不能为 `current` 赋值，也不能在运行时直接返回 `current`。公开透明观察会公开相应的数学关系，不能用来保密其定义。当前不支持任意改变这些关系或构造参数的兼容替换。
 
+### 无度量循环后的观察
+
+堆后件约束已经到达的出口。即使循环没有终止证明，也可以在循环之前保存字段值，在循环正常退出后用保存的值写回，并据此证明方法的后件。这个规则同样适用于调用内部带循环的方法。若调用的某项保证需要尚未取得的对象位置证据，证明者可以放弃该保证，直接对所有可能到达的出口继续证明。
+
+例如先取 `val n = c.value`，经过可能写同一对象的循环，再执行 `c.value = Nat.Succ(n)`，可以得到 `c.value == Nat.Succ(old(c.value))`。改用 `Nat.Succ(c.value)` 时需要另证循环保持了字段值。原对象的位置仍有效，位置本身不蕴含字段值未变。`#terminating` 仍须证明循环或所调用的方法终止。
+
 ### 方法自身的类型参数
 
 普通类的非虚方法可以声明独立的类型参数。给定 `Box<A: Type>` 和方法 `choose<B: Type>(fallback: B, f: fun(A): B #throws Exception, take: Bool): B #throws Exception`，当 `flags` 的类型是 `Box<Bool>` 时，`flags.choose<Nat>(0,{ b -> if (b) 7 else 1 },true)` 固定 `A = Bool`、`B = Nat`。点号调用从接收者推断类参数，显式类型实参只对应方法自身的参数。普通实参和预期结果能确定方法参数时可省略它们。不能重复传入接收者的类型参数，也不能在同一方法中重用类参数名。[类型推断、拒绝与执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)

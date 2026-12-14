@@ -352,7 +352,8 @@ internal fun effectCompletionGoal(
                 if (ownObjects.openEntries.isNotEmpty() || callObjects.values.any { it.openEntries.isNotEmpty() }) {
                     completionBorrowedFieldProjections.associateWithTo(this, accessor)
                 }
-                if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.calls.hasVirtualCalls ||
+                if (measured || body.partialLoops.isNotEmpty() || body.registeredCalls.isNotEmpty() ||
+                    createsFactories || body.calls.hasVirtualCalls ||
                     body.calls.callbackInvocations.isNotEmpty()) {
                     completionTransportProjections.associateWithTo(this, accessor)
                 }
@@ -1581,6 +1582,10 @@ private class EffectCompletionProof(
             val callback = step?.invocation as? EffectProofInvocation.Callback
             val virtual = step?.virtualCall
             val prefix = when {
+                step?.loop is EffectProofLoop.Recursive -> {
+                    check(machine.runProof == RunProof.Exit)
+                    proveUnconstrainedExit(scope, machine, input, first, before, continuation)
+                }
                 virtual != null -> proveVirtualCall(scope, machine, input, first, virtual, before, continuation)
                 named != null -> {
                     val proof = proveCall(scope, machine, input, first, named, before, continuation)
@@ -1619,7 +1624,9 @@ private class EffectCompletionProof(
                     }
                     when (val loop = step.loop) {
                         is EffectProofLoop.Measured -> proveMeasuredLoop(scope, machine, result, code, before, target, step, loop)
-                        is EffectProofLoop.Recursive -> proveAccessibleLoop(scope, machine, result, code, before, target, step, loop)
+                        is EffectProofLoop.Recursive -> if (machine.runProof == RunProof.Exit) {
+                            compose(CompletionEdge.Bind, step.reply, step.first, step.next, step)
+                        } else proveAccessibleLoop(scope, machine, result, code, before, target, step, loop)
                         null -> compose(CompletionEdge.Bind, step.reply, step.first, step.next, step)
                     }
                 }
@@ -2422,15 +2429,15 @@ private class EffectCompletionProof(
         return callPositions(scope, machine, before, target.value, arguments, callObjects[target]?.entries.orEmpty())
     }
 
-    private fun callPositions(
+    private inline fun callPositions(
         scope: CoreContext, machine: CompletionMachine, before: CompletionState, target: String,
-        arguments: List<LymTerm>, positions: Map<Int, CheckedNominalClass>,
+        arguments: List<LymTerm>, positions: Map<Int, CheckedNominalClass>, unavailable: (String) -> Nothing = { reject(it) },
     ): Map<Int, CompletionObject> {
         if (positions.isEmpty()) return emptyMap()
         val places = checkNotNull(admissions).places(scope, machine.levels.first(), positions, arguments)
         return positions.keys.zip(places.map { required ->
             knownPosition(scope, before, required)
-                ?: reject("selected call to '$target' needs the actual nominal argument's current heap position")
+                ?: unavailable("selected call to '$target' needs the actual nominal argument's current heap position")
         }).toMap()
     }
 
@@ -2705,7 +2712,13 @@ private class EffectCompletionProof(
             return composeInvocationAtExit(scope, machine, result, program, before, targetPost, completed, observation,
                 capturesFailure, returnsOutcome = outcomeCarrier != null)
         }
-        val known = callPositions(scope, machine, before, target.target, invocation.actualArguments)
+        val known = callPositions(scope, machine, before, target.target.value, invocation.actualArguments,
+            callObjects[target.target]?.entries.orEmpty()) {
+            // A signed law needs admission evidence even if it is available in
+            // the registry. An exit proof can instead forget the entire law.
+            if (machine.runProof == RunProof.Completion) reject(it)
+            return proveUnconstrainedExit(scope, machine, result, program, before, targetPost, capturesFailure)
+        }
         val post = callPosts[target]
         val lawArguments = if (post == null) listOf(call.argument) else {
             checked.arguments.workerOperands
@@ -2762,6 +2775,13 @@ private class EffectCompletionProof(
         before: CompletionState, target: RequiredCompletion, name: LName, capturesFailure: Boolean = false,
     ): LymTerm {
         if (machine.runProof == RunProof.Completion) reject("selected call to '$name' needs a signed #terminating guarantee")
+        return proveUnconstrainedExit(scope, machine, result, program, before, target, capturesFailure)
+    }
+
+    private fun proveUnconstrainedExit(
+        scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm,
+        before: CompletionState, target: RequiredCompletion, capturesFailure: Boolean = false,
+    ): LymTerm {
         val exits = machine.apply(unconstrainedExitPost, listOf(result, program, before.value))
         return composeInvocationAtExit(scope, machine, result, program, before, target, exits, capturesFailure = capturesFailure)
     }
