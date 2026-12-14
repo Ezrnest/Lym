@@ -407,6 +407,53 @@ class EffectTerminationTest {
         reject(listOf(LymTerm.Const(preludeName("lym.core.Nat"))) + proofs.completionPoints.drop(1))
     }
 
+    @Test fun linearHeapProofsShareTheSurroundingContextAndRecheckTheirFinalStep() {
+        val chain = (1..16).joinToString("\n") { "            write(xs,i,$it)" }
+        val source = root.resolve("linear").createDirectories().resolve("Set.lym")
+        val program = """
+            package linear
+            import lym.core.*
+            import lym.collections.array.*
+
+            private fun write(xs: MutableArray<Nat,3>, i: Index<3>, x: Nat): Unit #nothrow #terminating
+                #reads { xs[i] } #modifies { xs[i] }
+                #ensures { xs.getIndexed(i) == x } = xs.setIndexed(i,x)
+
+            public fun fill(xs: MutableArray<Nat,3>, i: Index<3>): Unit #nothrow #terminating
+                #reads { xs[i] } #modifies { xs[i] }
+                #ensures { xs.getIndexed(i) == 16 } {
+                ghost val initial = xs.snapshot()
+                check { xs.getIndexed(i) == initial.getIndexed(i) }
+            $chain
+            }
+        """.trimIndent()
+        source.writeText(program)
+        val archive = root.resolve("linear.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), archive) }
+        val saved = LogicLibraryInput.localSnapshot(archive, digest)
+        val image = PublishedLogicLibrary.read(saved).contents
+        val module = image.modules.getValue("linear")
+        val name = module.functionName("linear.fill")
+        val worker = module.steps.single { it.candidate.replayName == name }
+        val proofs = assertNotNull(worker.effectProofs)
+        assertTrue(proofs.completionPoints.size in 2..8, "one assertion and grouped intermediate proofs, found ${proofs.completionPoints.size}")
+        Files.delete(source)
+        CompilationSession(listOf(saved)).use { it.checkLibraryFor(name.value).selectExport(name.value) }
+        // A forged root must fail even when the intermediate proofs were left intact.
+        val changed = EffectProofs(proofs.normalExits, proofs.dataAccess, proofs.postconditions, proofs.purity,
+            proofs.publicObservation, proofs.completionPoints.last(), proofs.completionPoints)
+        val steps = module.steps.map { if (it === worker) it.copy(effectProofs = changed) else it }
+        val bytes = LogicLibraryCodec.encode(image.copy(modules = image.modules + ("linear" to module.copy(steps = steps))))
+        val forged = root.resolve("forged.lymlib")
+        Files.write(forged, bytes)
+        val failure = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(forged, ArtifactIdentity.content(bytes).hex))).use {
+                it.checkLibraryFor(name.value)
+            }
+        }
+        assertContains(failure.message.orEmpty(), "completion root does not match the checked worker")
+    }
+
     @Test fun sharesHeapContinuationsAndChecksUnusedBranchAssertionsOnReplay() {
         val source = root.resolve("joins").createDirectories().resolve("Keep.lym")
         fun worker(name: String, guards: List<String>): String {
