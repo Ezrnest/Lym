@@ -56,7 +56,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 组是有序的声明身份表，存入[公开接口](../../../src/semantics/src/main/kotlin/lymc/installation/PublishedModuleInterface.kt)和本地重放记录。组名没有内核方程。策略接收本次调用传入的组引用，手写与生成动作共用[规则搜索](../../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleSearch.kt)。[安装版记录](acceptance.md#规则组的安装版记录)核对客户证明实际使用的定理。当前尚未接通策略定义体内静态捕获的组名和动态启用集合。
 
-**按目标查询已有跨包回归。** [策略](../../../tests/installed-toolchain/heuristic/search/Select.lymx)从本次调用传入的组里选择候选。预览同时给出待补项目和依赖边。发布后，客户只能用本步返回的引用应用定理。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleQueryTest.kt)核对去重、组内位置、较高层级上的应用、给定实参后的依赖重编号和过期引用。同会话和新会话均检查从空查询到首条匹配、改变未选组、切换活动组以及再次失去匹配。当前依赖变化可以触发整模块重查，尚未做到只复查读过的候选。
+**按目标查询已有跨包回归。** [策略](../../../tests/installed-toolchain/heuristic/search/Select.lymx)从本次调用传入的组里选择候选。预览同时给出待补项目和依赖边。发布后，客户只能用本步返回的引用应用定理。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleQueryTest.kt)核对去重、组内位置、较高层级上的应用、给定实参后的依赖重编号和过期引用。同会话和新会话均检查从空查询到首条匹配、改变未选组、切换活动组以及再次失去匹配。直接查询和满足条件的[嵌套证明块](acceptance.md#嵌套证明块的声明依赖)按定理核对已读候选。一个查询改变后重新检查所属定理。
 
 **重复出现的谓词。** 一条规则在两个位置使用 `P` 时，前一处可能要求 `P(a, b)`，后一处才有可抽象的 `P(i, j)`。[匹配器](../../../src/frontend/src/main/kotlin/lymc/elab/BoundPattern.kt)先按原结构匹配。失败后，只在同一目标和同一候选内保留重复出现的函数约束。若给出了整个函数项，采用该项。否则可使用不同绑定变量确定的抽象。每次重试都从空的普通实参和层级约束开始，在目标的局部作用域内匹配函数体，逐项核对取回的参数。实参、结果和重写端点仍需独立检查。未提供一般高阶统一或任意函数求逆。[验收记录](acceptance.md#从重复条件取回见证)
 

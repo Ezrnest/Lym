@@ -42,7 +42,8 @@ class Customer:
         self.issuer, self.inputs, self.target = issuer, inputs, target
         self.source = Path(inputs[-1])
         self.digest = digest_of(self.source)
-        self.names = {f'client.{declaration}' for declaration in declarations}
+        self.module = target.rsplit(".", 1)[0]
+        self.names = {f'{self.module}.{declaration}' for declaration in declarations}
         issuer.audit.record(label, **{label + "Sha256": self.digest})
 
     def session(self, stage, env, initial, replacement=(), reject=None):
@@ -63,14 +64,14 @@ class Customer:
         # appear in both lists, and forward references can trigger multiple attempts.
         expected = [(name, "replay" if name in replayed else "elaborate") for name in needed]
         actual = [(e["declaration"].split("$overload")[0], e["action"]) for e in result["declarationWork"]
-                  if e["module"] == "client"]
+                  if e["module"] == self.module]
         if sorted(actual) != sorted(expected):
             raise RuntimeError(f"unexpected declaration work at {self.target}: {actual} instead of {expected}")
         return len(needed) - len(replayed), len(replayed)
 
     def checked(self, result, opaque, libraries, mode, replayed=()):
         work = self.check_work(result, self.names if mode == "rebuilt" else set(), replayed)
-        module, = (m for m in result["moduleChecks"] if m["module"] == "client")
+        module, = (m for m in result["moduleChecks"] if m["module"] == self.module)
         if (not result["passed"] or not module[mode] or module["artifactFallback"] is not None
                 or (module["elaborationAttempts"], module["replayedProofGroups"]) != work):
             raise RuntimeError(f"unexpected {mode} work in {self.target}: {module}")
@@ -247,6 +248,40 @@ def family_case(checker, record, *, profile=False):
             customer.exercise("hidden", [types, plans], [closed, plans], replayed=["client.unchanged"],
                               rejection=(["inaccessible eliminator"], "@selectCases"))
         audit.verify("completeEvidence", customer.target)
+
+
+def branch_reads_case(checker, record, *, profile=False):
+    """Keep the original mixed tree customer, including its hand-written companion annotations."""
+    project = FIXTURES / "formalization"
+    source, tactic = "shapes/Tree.lymx", "companions/Induct.lymx"
+    shapes = (project / "provider" / source).read_text()
+    plans = (project / "provider" / tactic).read_text()
+    entry = "simplify(subject, [first, second])"
+    law = "shapes.joinEquation"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            types, pin = publish_version(issuer, "initial", source, shapes, law)
+            extra, _ = publish_version(issuer, "extra", source, shapes + "\npublic inductive class Other(value: Bool): Type")
+            closed, _ = publish_version(issuer, "private", source, shapes.replace("case stop:", "private case stop:"))
+            base, _ = publish_version(issuer, "strategy", tactic, plans)
+            changed, _ = publish_version(issuer, "edited", tactic, plans.replace(entry, f"ProofPlan.sequencePlans([{entry}])"))
+            wrong, _ = publish_version(issuer, "reversed", tactic, plans.replace(entry, "simplify(subject, [second, first])"))
+            client = issuer.sources(project / "client", "client", ["branching/Shapes.lymx"])
+            customer = Customer(issuer, client, "branching.rebuilt", ["rebuilt", "planned", "pick", "children", "higher"])
+            before = [types, base]
+            issuer.export(customer.target, [*selection(before), *client])
+            reusable = customer.names - {"branching.pick"}
+            customer.exercise("unrelated", before, [extra, base], initial=[law], replayed=reusable)
+            customer.exercise("strategyEdit", before, [types, changed], initial=[law], replayed=reusable - {"branching.planned"})
+            customer.exercise("swapped", before, [types, wrong], initial=[law], replayed=[customer.target],
+                              rejection=(["invalid companion motive for 'lym.core.List'"], "@simplifyBoth"),
+                              attempted=[customer.target, "branching.planned"])
+            customer.exercise("hidden", before, [closed, base], initial=[law],
+                              rejection=(["inaccessible eliminator 'shapes.Tree.nestedRec'"], "@induct"),
+                              attempted=[customer.target])
+        audit.verify("clientOnly", customer.target, pending={law: pin})
+        audit.verify("completeEvidence", customer.target, [law], verified=[law])
 
 
 def solve_case(checker, record, *, profile=False):

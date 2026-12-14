@@ -69,6 +69,7 @@ data class LexicalBindingRead(
  * selected from a receiver and an ordered parent search have different invalidation rules. */
 interface DeclarationReads {
     fun lookup(query: BindingQuery, choices: List<LName>)
+    fun family(name: LName)
     fun visibility(name: LName)
     fun projection(name: LName)
     fun parents(family: LName)

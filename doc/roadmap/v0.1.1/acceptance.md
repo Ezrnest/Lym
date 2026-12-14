@@ -1006,3 +1006,11 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 [跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt)分别覆盖同文件、同包另一文件、公开接口、本地快照，以及先发布容器再单独发布树。原来只隐藏 `Box.stop` 就会使整个模块在发布 `Tree.nestedRec` 时失败。现在普通消去器可独立使用，嵌套消去器的导出和安装同时检查真实遍历依赖。改动接口后重新计算摘要，不能用一个缺少公开 `Box.rec` 的容器发布 `Tree.nestedRec`。
 
 独立客户只导入树就能完整应用公开的嵌套消去器。分支体直接调用 `Box.stop` 仍须导入容器。将两库换成隐藏空构造器的版本，嵌套调用失败，原普通归纳通过，重新装入原版后恢复。这里同一棵树的声明未变。安装版另用 `--case shapes --case familyReads --profile --jobs 2` 检查混合容器的归纳与互归纳库的更换，耗时 33.60 秒，六份附件均通过预定复核。
+
+## 嵌套证明块的声明依赖
+
+安装版 `--case branchReads --case familyReads --profile --jobs 2` 用时 34.47 秒。[混合容器的客户原文](../../../tests/installed-toolchain/formalization/client/branching/Shapes.lymx)包含四条定理和一个逻辑函数。只在定义方增加无关记录时，四条定理全部回放，函数 `pick` 按源码检查。在策略内部把原计划包装进单元素序列时，定理中只有 `planned` 重新定型。恢复进程和干净重建得到相同的目标类型和实际依赖。
+
+把两个伴随动机交换后，手写证明仍回放，`@simplifyBoth` 在第 38 行拒绝错误的列表动机。单独隐藏 `Chain.stop` 则第 10 行的 `@induct` 已无法使用 `Tree.nestedRec`。同会话换库、独立进程和干净重建都在相同位置拒绝。客户的 `branching.rebuilt` 单独复核时待补 `shapes.joinEquation`，补齐后完整复核用时 1.63 秒，无公理依赖。
+
+[声明级回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedProofReplayTest.kt)还在 `@have` 和尾随证明块里分别改动前一个失败分支。将原先不适用的定理改成匹配当前类型，或者发布原来找不到的定理，都会使相应的 `@first` 重新选择证明。后一个分支的旧证书虽然仍然有效，不能据此跳过首次成功分支的选择。

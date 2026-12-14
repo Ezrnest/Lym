@@ -332,10 +332,16 @@ internal class LogicTerms(
     private val onContext: ((ContextTrace) -> Unit)? = null,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
     private val ruleGroup: (LName) -> List<LName>? = { null },
-    private val canUseEliminator: (LName) -> Boolean = { true },
+    canUseEliminator: (LName) -> Boolean = { true },
     private val exceptionClass: (LName) -> ExceptionAncestry? = { null },
     private val exceptionLineage: (LName) -> List<LName> = { emptyList() },
 ) {
+    private val permitsElimination: (LName) -> Boolean = if (reads == null) canUseEliminator else { name ->
+        val recursor = kernel.environment.lookupRecursorByName(name)
+        if (recursor == null) reads.unsupported() else reads.family(recursor.inductiveName)
+        canUseEliminator(name)
+    }
+
     private val onLookup: (String, SourceSpan, List<LName>) -> Unit = if (reads == null) observeLookup
         else { spelling, span, options ->
             reads.lookup(BindingQuery.Direct(spelling), options)
@@ -534,7 +540,7 @@ internal class LogicTerms(
     private var conditionApplications: IdentityHashMap<LymTerm, List<LogicArgument>>? = null
 
     private val elimination =
-        LogicElimination(kernel, ::resolveConstructor, ::canAccessConstructor, visibleNames::contains, canUseEliminator, ghostParametersOf,
+        LogicElimination(kernel, ::resolveConstructor, ::canAccessConstructor, visibleNames::contains, permitsElimination, ghostParametersOf,
             isNominalClass, ::expr) { ast, scope ->
             typeTerm(ast, scope)
         }
@@ -822,7 +828,7 @@ internal class LogicTerms(
     private fun lexicalCandidates(spelling: String, where: SourceSpan): List<LogicNameBinding> =
         checkedLexicalCandidates(lexicalNames[spelling].orEmpty()) { owner, member ->
             val family = kernel.environment.lookupInductive(owner) ?: throw LogicPendingDeclaration(owner, where)
-            if (family.nestedRecursor?.recursorName == member) canUseEliminator(member)
+            if (family.nestedRecursor?.recursorName == member) permitsElimination(member)
             else family is LRecordClass && member in family.projectionNames
         }
 
@@ -1690,7 +1696,8 @@ internal class LogicTerms(
         val constructor = family.constructors.singleOrNull()?.name
             ?: throw LogicDiagnostic(where, "'$spelling' has no unique checked primary constructor")
         val visible = constructor in visibleNames
-        onLookup(spelling, where, if (visible) listOf(constructor) else emptyList())
+        reads?.family(family.name)
+        observeLookup(spelling, where, if (visible) listOf(constructor) else emptyList())
         if (!visible) throw LogicDiagnostic(where, "inaccessible constructor '$constructor'")
         return constructor
     }
@@ -1698,6 +1705,9 @@ internal class LogicTerms(
     private fun canAccessConstructor(name: LName): Boolean = name in visibleNames || name in implicitCoreReferences
 
     private fun resolveConstructor(family: LInductiveClass, spelling: String, where: SourceSpan): LName {
+        // A short case name is resolved against the selected family before
+        // ordinary lexical lookup. The family can change even after a failed try.
+        reads?.family(family.name)
         val contextual = when (spelling) {
             "unit" -> unitConstructor
             "true" -> trueConstructor
@@ -1706,7 +1716,7 @@ internal class LogicTerms(
                 ?.name?.takeIf(::canAccessConstructor)
         }
         if (contextual == null) return valueCallee(resolve(spelling, where), spelling, where)
-        onLookup(spelling, where, listOf(contextual))
+        observeLookup(spelling, where, listOf(contextual))
         return contextual
     }
 
