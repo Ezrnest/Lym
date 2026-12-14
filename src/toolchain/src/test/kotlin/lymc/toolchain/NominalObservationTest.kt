@@ -102,6 +102,72 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun anEntryObservationIsAboutTheInvokedReceiverAtTheTimeOfEachCall() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Counter.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            import lym.math.nat.order.*
+            public class Counter(var stored: Nat, var other: Nat) {
+                public ghost val current: Nat = this.stored
+                public fun tick(): Nat #terminating #nothrow #ensures { this.current == Nat.Succ(old(this.current)) }
+                    #ensures { result == this.current } {
+                    this.stored = Nat.Succ(this.stored)
+                    return this.stored
+                }
+            }
+            public fun guarded(c: Counter,n: Nat): Nat #nothrow #terminating #requires { c.current == n }
+                #ensures { c.current == Nat.Succ(n) } = c.tick()
+            public fun checked(c: Counter,n: Nat): Nat #nothrow #requires static { c.current == n }
+                #ensures { c.current == Nat.Succ(n) } = c.tick()
+        """.trimIndent()
+        val snapshot = root.resolve("counter.snapshot")
+        val header = root.resolve("counter.lymlib")
+        val inputs = CompilationSession().use { compiler ->
+            for (bad in listOf(
+                source.replace("c.current == n", "c.other == n"),
+                source.replace("= c.tick()", "{ c.tick(); return c.tick() }"),
+            )) {
+                provider.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(providerRoot)) }
+                assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            }
+            provider.writeText(source)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot)
+            val abi = compiler.publishInterface(listOf(provider), listOf(providerRoot), header)
+            listOf(LogicLibraryInput.localSnapshot(snapshot, digest), LogicLibraryInput(header, abi.sha256))
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Calls.lym")
+        val use = """
+            package use
+            import cells.*
+            import lym.core.*
+            public fun advance(c: Counter,n: Nat): Nat #terminating #ensures { c.current == Nat.Succ(n) } = guarded(c,n)
+            public fun initialize(c: Counter,n: Nat): Nat #nothrow #ensures { c.current == Nat.Succ(n) } {
+                c.stored = n
+                return checked(c,n)
+            }
+        """.trimIndent()
+        for (input in inputs) CompilationSession(listOf(input)).use { compiler ->
+            client.writeText(use)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            for (name in listOf("use.advance", "use.initialize")) {
+                val entry = checked.selectExport(name)
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            }
+            for (bad in listOf(
+                use.replace("guarded(c,n)", "guarded(c,Nat.Succ(n))"),
+                use.replace("c.stored = n", "c.stored = n; c.stored = 0"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+        }
+    }
+
     @Test fun checkingAnEntryBoundBetweenCallsPreservesTheCurrentObservation() {
         val file = root.resolve("steps").createDirectories().resolve("Box.lym")
         val source = """

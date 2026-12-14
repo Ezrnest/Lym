@@ -106,6 +106,7 @@ internal fun checkHeapPostcondition(
 internal class HeapObservationReader(
     val place: CompletionObjectPlace, private val root: HeapReadProjection,
 ) {
+    val type get() = root.type
     val nominalField get() = root.nominal
 
     fun map(transform: (LymTerm) -> LymTerm): HeapObservationReader =

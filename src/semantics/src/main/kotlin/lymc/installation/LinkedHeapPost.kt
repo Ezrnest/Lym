@@ -3,19 +3,84 @@ package lymc.installation
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
+import lymc.core.CorePrelude
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.succ
 import lymc.core.weaken
 import lymc.sir.EffectCallPacketArguments
+import lymc.sir.EffectEntryPath
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapPost
 import lymc.sir.SirHeapProjection
 import lymc.sir.SirHeapReceiver
 import lymc.sir.SirPostExit
 
-internal data class HeapPostObjects(val context: CoreContext, val objects: Map<Int, CompletionObject>)
+internal data class HeapPostObjects(
+    val context: CoreContext, val objects: Map<Int, CompletionObject>, val facts: List<LymTerm> = emptyList(),
+)
+
+/** Every proof about a worker's entry observations is conditional on the
+ * packet values being reads at that same entry. The caller must supply
+ * those equalities for this invocation, including a statically proved one. */
+internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private val layouts: HeapObservationLayouts) {
+    private data class Read(
+        val reader: HeapObservationReader, val receiver: CompletionObject,
+        val type: LymTerm, val actual: LymTerm, val packet: LymTerm,
+    ) {
+        fun equality(rank: CoreLevel): LymTerm = CorePrelude.eqType(type, actual, packet, rank.succ())
+    }
+
+    private fun reads(
+        kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
+        values: List<LymTerm>, observations: List<LymTerm>, objects: Map<Int, CompletionObject>,
+    ): List<Read> {
+        if (observations.size != paths.size) throw CoreKernelException("entry heap packet has the wrong number of observations")
+        return paths.mapIndexed { index, path ->
+            val receiver = objects[path.parameter]
+                ?: throw CoreKernelException("an entry observation needs the receiver's current heap position")
+            val reader = heapObservationReader(kernel, scope, world, rank, values[path.parameter], receiver.place, path.projection, layouts)
+            val actual = reader.observe(rank, heap, receiver.position)
+            Read(reader, receiver, reader.type, actual, observations[index])
+        }
+    }
+
+    fun open(
+        kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
+        arguments: EffectCallPacketArguments, places: Map<Int, CompletionObjectPlace>,
+    ): HeapPostObjects {
+        val positioned = openHeapPostObjects(scope, world, rank, heap, places)
+        if (paths.isEmpty()) return positioned
+        val extra = positioned.context.size - scope.size
+        val packet = arguments.map { it.weaken(extra) }
+        val equations = reads(kernel, positioned.context, world.weaken(extra), rank, heap.weaken(extra),
+            packet.values, packet.observations, positioned.objects)
+        val entered = equations.foldIndexed(positioned.context) { i, at, read ->
+            at.extend("entryRead", read.equality(rank).weaken(i))
+        }
+        val objects = positioned.objects.mapValues { (_, value) -> value.map { it.weaken(equations.size) } }
+        return HeapPostObjects(entered, objects, equations.indices.reversed().map(::bound))
+    }
+
+    fun evidence(
+        kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
+        values: List<LymTerm>, observations: List<LymTerm>, objects: Map<Int, CompletionObject>,
+        changes: List<CompletedProjectionChange>, facts: List<LymTerm>,
+    ): List<LymTerm> {
+        val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, facts, includeLocalProofs = true) }
+        return reads(kernel, scope, world, rank, heap, values, observations, objects).map { read ->
+            if (kernel.isDefEq(scope, read.type, read.actual, read.packet)) {
+                CorePrelude.eqRefl(read.type, read.actual, rank.succ())
+            } else {
+                val prior = read.reader.afterWrites(kernel, scope, rank, heap, read.receiver, changes) { known }
+                if (prior != null && kernel.isDefEq(scope, read.type, prior.value, read.packet)) prior.proof
+                else known.prove(read.equality(rank))
+            }
+        }
+    }
+}
 
 internal data class HeapPostResult(val type: LymTerm, val shape: CompletionObjectShape)
 
