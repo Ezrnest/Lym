@@ -111,6 +111,52 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun directFieldEqualitiesUseTheCalledHeapClaimOrItsFrame() {
+        val file = root.resolve("direct").createDirectories().resolve("Call.lym")
+        val program = """
+            package direct
+            import lym.core.*
+
+            public class Box(var value: Nat) { public ghost val content: Nat = this.value }
+            public fun replace(x: Box,n: Nat): Unit #nothrow #terminating
+                #reads {} #modifies {x.value} #ensures {x.content == n} {
+                x.value = n
+            }
+            public fun set(x: Box,n: Nat): Nat #nothrow #terminating
+                #reads {} #modifies {x.value} #ensures {result == x.value} {
+                replace(x,n)
+                return n
+            }
+
+            public class Owner(var count: Nat)
+            public class State(var value: Nat)
+            public fun call(s: State,f: fun(x: Nat): Unit #nothrow #terminating #reads {s.value} #modifies {s.value}): Unit
+                #nothrow #terminating #reads {s.value} #modifies {s.value} = f(5)
+            public fun via(o: Owner,s: State,user: fun(x: Nat): Unit #nothrow #terminating #reads {s.value} #modifies {s.value}): Unit
+                #nothrow #terminating #reads {s.value} #modifies {s.value}
+                #ensures { o.count == old(o.count) } = call(s,user)
+        """.trimIndent()
+        val snapshot = root.resolve("direct.snapshot")
+        val input = CompilationSession().use { session ->
+            file.writeText(program)
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                program.replace("return n", "return 0"),
+                program.replace("o: Owner", "o: State").replace("o.count", "o.value"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { restored ->
+            restored.checkLibraryFor("direct.via").selectExport("direct.via")
+            restored.checkLibraryFor("direct.set").selectExport("direct.set")
+        }
+    }
+
     @Test fun matchingAddressesTransportTheReadButNotItsHeapOrField() {
         val file = root.resolve("store").createDirectories().resolve("Source.lym")
         val program = """

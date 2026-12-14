@@ -5535,22 +5535,25 @@ internal fun elaborateEffectBody(
 
     val region = elaborateRegion(EffectRegionBody.Source(body), parameters, workerResult, functionBody = true, inheritedWriteScope = LocalWriteScope(),
         indexedIntrinsic = indexedOperation, capturedFields = telescope.entryFields(typePrefixDepth, typePrefixDepth, parameters.bindings.size))
-    // A value guarantee may depend on the caller's own heap observations or those of a checked callee.
-    val observedCalls = authoredPosts.any { it is SirHeapPost } && effectTerminators(region.blocks).any { call ->
+    // A direct field equality is also an observation. A callee may supply its
+    // evidence through an abstract heap contract or a checked write frame.
+    val observesField = authoredPosts.any { it is SirFieldPost }
+    val preservesField = authoredPosts.any { it is SirFieldPost && it.kind == SirFieldPostKind.OLD }
+    val observedCalls = authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any { call ->
         val signature = when (call) {
             is SirEffectTerminator.Invoke -> bodyEmission.calls[call.instance]?.signature
             is SirEffectTerminator.InvokeBound -> bodyEmission.factories[call.target]?.method?.signature
             else -> null
         }
-        signature?.contract?.postconditions?.any { it is SirHeapPost } == true
+        val contract = signature?.contract ?: return@any false
+        contract.postconditions.any { it is SirHeapPost } ||
+            preservesField && contract.access?.modifies != null && contract.postconditions.none { it is SirFieldPost }
     }
     val hasObservedExits = observedCalls || authoredPosts.any { it is SirHeapPost &&
         (it.exit == SirPostExit.RAISED || it.observations.isNotEmpty()) }
-    // The measured-loop rule proves all exit observations together. Keep the same
-    // proposition for a field equality as for any other clause referring to that field.
-    val needsHeapProof = authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
+    val needsHeapProof = observesField && observedCalls || authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
         it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured ||
-            it is SirEffectTerminator.InvokeCallback && authoredPosts.any { post -> post is SirFieldPost }
+            it is SirEffectTerminator.InvokeCallback && observesField
     }
     val postconditions: List<SirEffectPost> = when {
         needsHeapProof -> authoredPosts.mapIndexed { index, post ->
