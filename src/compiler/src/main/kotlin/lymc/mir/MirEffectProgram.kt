@@ -138,7 +138,9 @@ data class MirEffectBinding(val slot: Int, val type: MirEffectType) {
     init { require(slot >= 0) { "negative effect MIR slot" } }
 }
 
-data class MirEffectField(val nominal: MirNominalType, val spelling: String, val type: MirEffectType)
+data class MirEffectField(
+    val nominal: MirNominalType, val spelling: String, val type: MirEffectType, val guardSlot: Int? = null,
+)
 
 internal fun MirEffectField.arrayElementType(): MirEffectType? =
     (type as? MirEffectType.Data)?.type?.array?.takeUnless(MirArray::mutable)?.element?.effectOperandType()
@@ -240,8 +242,10 @@ class MirNominalLayout(
         val stableSlots = this.stableFields.map { it.argumentSlot }
         val reserved = stableSlots + listOfNotNull(messageSlot)
         val mutableSlots = mutableArguments ?: parameters.indices.filter { it !in reserved }
-        require(mutableSlots.size == this.fields.size && mutableSlots.zipWithNext().all { (first, next) -> first < next } &&
-            mutableSlots.zip(this.fields).all { (slot, field) -> parameters.getOrNull(slot) == field.type }) {
+        val imported = origin == MirNominalOrigin.IMPORTED_REFERENCE
+        val storage = if (imported) emptyList() else this.fields
+        require(mutableSlots.size == storage.size && mutableSlots.zipWithNext().all { (first, next) -> first < next } &&
+            mutableSlots.zip(storage).all { (slot, field) -> parameters.getOrNull(slot) == field.type }) {
             "mutable fields differ from the MIR constructor arguments"
         }
         require(this.stableFields.all { field -> parameters.getOrNull(field.argumentSlot) == field.type } &&
@@ -272,9 +276,19 @@ class MirNominalLayout(
         require(origin != MirNominalOrigin.PROVIDER_STORAGE || this.erasedStorage != null) {
             "a provider MIR class needs its actual storage plan"
         }
-        require(origin != MirNominalOrigin.IMPORTED_REFERENCE ||
-            this.erasedStorage == null && this.fields.isEmpty() && parameters.isEmpty()) {
-            "an imported MIR reference has no local constructor or field storage"
+        if (imported) {
+            val slots = this.fields.map { requireNotNull(it.guardSlot) }
+            require(this.erasedStorage == null && parameters.isEmpty() && slots.all { it >= 0 } &&
+                slots.zipWithNext().all { (first, next) -> first < next }) {
+                "an imported MIR reference permits ordered guard reads only"
+            }
+        } else {
+            for ((slot, field) in this.fields.withIndex()) {
+                require(field.guardSlot == null || origin == MirNominalOrigin.PROVIDER_STORAGE &&
+                    field.guardSlot == mutableSlots[slot] && field.guardSlot !in erasedArguments) {
+                    "an exported guard must name its fixed storage slot"
+                }
+            }
         }
         require(erasedArguments.keys.all { it in parameters.indices } && erasedArguments.values.all { it >= 0 }) {
             "effect MIR erased constructor arguments need valid argument and storage slots"
@@ -309,6 +323,9 @@ class MirNominalClassTemplate(
             this.fields.map { it.spelling }.let { names -> names.none(String::isBlank) && names.toSet().size == names.size }) {
             "invalid MIR nominal class template fields"
         }
+        require(this.fields.none { it.guard && (it.stable || this.constructorStorage[it.argumentSlot] !is MirNominalArgumentStorage.Fixed) }) {
+            "a guard needs a fixed mutable storage slot"
+        }
     }
 }
 
@@ -319,7 +336,7 @@ sealed interface MirNominalArgumentStorage {
     }
 }
 
-data class MirNominalTemplateField(val spelling: String, val argumentSlot: Int, val stable: Boolean)
+data class MirNominalTemplateField(val spelling: String, val argumentSlot: Int, val stable: Boolean, val guard: Boolean = false)
 
 /** Prelude exception classes whose representation is common to independently compiled JVM libraries. */
 enum class MirBuiltinException(
@@ -642,7 +659,7 @@ internal class MirEffectFunctionTypes(
         }
         for (layout in layouts) {
             layout.fields.forEachIndexed { index, field ->
-                checkStorageType(layout, field.spelling, field.type, argumentSlot = layout.mutableArguments[index])
+                checkStorageType(layout, field.spelling, field.type, argumentSlot = layout.mutableArguments.getOrNull(index))
             }
             layout.stableFields.forEach { checkStorageType(layout, it.spelling, it.type, argumentSlot = it.argumentSlot) }
             layout.constructorParameters.forEachIndexed { index, type ->
@@ -892,7 +909,10 @@ internal class MirEffectFunctionTypes(
                 }
                 port
             }
-            fun checkField(field: MirEffectField, receiver: MirValue.BlockLocal) {
+            fun checkField(field: MirEffectField, receiver: MirValue.BlockLocal, read: Boolean = false) {
+                require(read || byNominal[field.nominal]?.origin != MirNominalOrigin.IMPORTED_REFERENCE) {
+                    "a provider guard slot supports only a direct read"
+                }
                 val actual = (typeOf(receiver) as? MirEffectType.Nominal)?.nominal
                 require(byNominal.hasAncestor(actual, field.nominal)) { "effect MIR field has the wrong receiver type" }
                 require(field in byNominal[field.nominal]?.fields.orEmpty()) { "effect MIR field does not belong to its layout" }
@@ -1026,7 +1046,7 @@ internal class MirEffectFunctionTypes(
                         require(typeOf(instruction.value) == element) { "effect MIR indexed write changes the element type" }
                     }
                     is MirEffectInstruction.Read -> {
-                        checkField(instruction.field, instruction.receiver)
+                        checkField(instruction.field, instruction.receiver, read = true)
                         bind(instruction.target, instruction.field.type)
                     }
                     is MirEffectInstruction.Write -> {

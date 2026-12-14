@@ -334,6 +334,7 @@ internal class LogicTerms(
     private val runtimeDecisionProjection: (CoreContext, LName, LymTerm) -> RuntimeDecisionProjection? = { _, _, _ -> null },
     private val purePostcondition: (LName) -> LName? = { null },
     private val referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
+    val guardProjection: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
     val nominalObservation: (CoreContext, LymTerm, String) -> NominalObservationOperand? = { _, _, _ -> null },
     private val nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
     private val nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },

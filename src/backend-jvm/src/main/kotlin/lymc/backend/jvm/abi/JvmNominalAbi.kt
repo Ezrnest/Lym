@@ -14,6 +14,7 @@ import lymc.backend.jvm.ir.JvmStaticMethod
 import lymc.backend.jvm.ir.JvmResultType
 import lymc.backend.jvm.ir.JvmValueType
 import lymc.backend.jvm.ir.JvmVirtualSlot
+import lymc.backend.jvm.ir.guardPropertyPrefix
 import lymc.backend.jvm.ir.parameterType
 import lymc.backend.jvm.ir.nominalPropertyName
 import lymc.backend.jvm.ir.resultType
@@ -82,6 +83,9 @@ internal class JvmNominalAbi(
                     "shared JVM nominal layout '${candidate.owner}' cannot use a local specialization"
                 }
                 reachable[instance] = candidate.nativeException?.replace('.', '/') ?: name
+                for (field in candidate.fields) if (field.guardSlot != null) {
+                    field.type.resultType().visitNominalSlots(pending::addLast)
+                }
                 if (!includeProviderStorage && candidate.placement == JvmNominalPlacement.PROVIDER_STORAGE) continue
                 candidate.parent?.let(pending::addLast)
                 for (type in candidate.constructorParameters) {
@@ -107,6 +111,7 @@ internal class JvmNominalAbi(
         }
         for (slot in internalNames.keys) {
             val layout = layouts[slot]
+            for (field in layout.fields) if (field.guardSlot != null) retain(field.type)
             if (!includeProviderStorage && layout.placement == JvmNominalPlacement.PROVIDER_STORAGE) continue
             // Host type arguments still need the exact carrier for values in erased storage.
             layout.constructorParameters.forEach(::retain)
@@ -157,7 +162,7 @@ internal class JvmNominalAbi(
         for ((slot, name) in internalNames.entries.sortedBy { it.value }) {
             val layout = layouts[slot]
             if (layout.placement != JvmNominalPlacement.STRUCTURAL) {
-                put(layout.owner, JvmNominalClassSignature(slot, "$name.class", referenceHeader(name),
+                put(layout.owner, JvmNominalClassSignature(slot, "$name.class", referenceHeader(name, slot),
                     parentConstructorDescriptor = null, imported = layout.placement == JvmNominalPlacement.IMPORTED_REFERENCE,
                     surface = JvmNominalAbiSurface.REFERENCE))
                 continue
@@ -184,8 +189,14 @@ internal class JvmNominalAbi(
     val importedReferenceHeaders: Map<String, ByteArray> get() = importedProviderClasses.values
         .filter { it.surface == JvmNominalAbiSurface.REFERENCE }.associate { it.classEntry to it.stub }
 
-    private fun referenceHeader(name: String): ByteArray = ClassWriter(0).apply {
+    private fun referenceHeader(name: String, slot: Int): ByteArray = ClassWriter(0).apply {
         visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC or Opcodes.ACC_SUPER or Opcodes.ACC_FINAL, name, null, "java/lang/Object", null)
+        for ((index, field) in layouts[slot].fields.withIndex()) {
+            val guard = field.guardSlot ?: continue
+            val property = layouts.nominalPropertyName(slot, index, stable = false)
+            val actual = classField(field.name, property, guard, null, field.type)
+            visitField(Opcodes.ACC_PUBLIC, property, actual.descriptor, actual.signature, null).visitEnd()
+        }
         visitEnd()
     }.toByteArray()
 
@@ -324,7 +335,9 @@ internal class JvmNominalAbi(
                 (storage as? JvmNominalArgumentStorage.Fixed)?.type)
         }
         val (stable, mutable) = template.fields.partition { it.stable }
-        val fields = mutable.mapIndexed { slot, info -> field(info, "f$slot") }
+        val fields = mutable.mapIndexed { slot, info ->
+            field(info, if (info.guard) "$guardPropertyPrefix${info.argumentSlot}" else "f$slot")
+        }
         val stableFields = stable.mapIndexed { slot, info -> field(info, "s$slot") }
         return classBytes(name, ClassStorage(template.owner, arguments, erased, fields, stableFields), open = template.open)
     }

@@ -206,7 +206,7 @@ internal class JvmNominalLayout(
             storageType(it.first().key)
         }
 
-    data class Field(val name: String, val type: JvmEffectType)
+    data class Field(val name: String, val type: JvmEffectType, val guardSlot: Int? = null)
     data class StableField(val name: String, val type: JvmEffectType, val argumentSlot: Int)
 }
 
@@ -218,7 +218,7 @@ internal class JvmNominalClassTemplate(
     val constructorStorage: List<JvmNominalArgumentStorage> = java.util.List.copyOf(constructorStorage)
     val fields: List<Field> = java.util.List.copyOf(fields)
 
-    data class Field(val spelling: String, val argumentSlot: Int, val stable: Boolean)
+    data class Field(val spelling: String, val argumentSlot: Int, val stable: Boolean, val guard: Boolean = false)
 }
 
 internal sealed interface JvmNominalArgumentStorage {
@@ -257,7 +257,10 @@ internal fun List<JvmNominalLayout>.parentChain(start: Int): Sequence<Int> = seq
     }
 }
 
+internal const val guardPropertyPrefix = "guard"
+
 internal fun List<JvmNominalLayout>.nominalPropertyName(layout: Int, slot: Int, stable: Boolean): String {
+    if (!stable) this[layout].fields[slot].guardSlot?.let { return "$guardPropertyPrefix$it" }
     val inherited = parentChain(layout).drop(1).sumOf { parent ->
         if (stable) this[parent].stableFields.size else this[parent].fields.size
     }
@@ -494,7 +497,7 @@ internal fun JvmTargetConfig.nominalLayouts(
     layouts: List<MirNominalLayout>, classSlots: Map<MirNominalType, Int>,
     lowerParentArgument: (MirValue) -> JvmValue,
 ): List<JvmNominalLayout> = layouts.map { layout ->
-    val fields = layout.fields.map { JvmNominalLayout.Field(it.spelling, effectType(it.type, classSlots)) }
+    val fields = layout.fields.map { JvmNominalLayout.Field(it.spelling, effectType(it.type, classSlots), it.guardSlot) }
     val stableFields = layout.stableFields.map {
         JvmNominalLayout.StableField(it.spelling, effectType(it.type, classSlots), it.argumentSlot)
     }

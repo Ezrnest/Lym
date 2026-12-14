@@ -58,7 +58,20 @@ class RuntimeNominalType internal constructor(
     }
     val argumentTypes: List<LymTerm> = if (referenceOnly) emptyList()
         else java.util.List.copyOf(declaration.constructor.argumentTypes.map(instance::specialize))
-    val fieldTypes: List<LymTerm> = java.util.List.copyOf(declaration.fields.map { instance.specialize(it.type) })
+    // A reference-only client gets a sparse read view, never constructor
+    // arguments. Keep its local field index distinct from the provider slot.
+    private val visibleGuards = declaration.guardSlots.entries.sortedBy { it.value }
+    val fieldNames: List<String> = java.util.List.copyOf(if (referenceOnly) visibleGuards.map { it.key.spelling }
+        else declaration.fields.map { it.spelling })
+    val fieldTypes: List<LymTerm> = java.util.List.copyOf(if (referenceOnly) visibleGuards.map {
+        instance.specialize(declaration.projectionFields.getValue(it.key).type)
+    } else declaration.fields.map { instance.specialize(it.type) })
+
+    fun guardSlot(slot: Int): Int? = when {
+        referenceOnly -> visibleGuards[slot].value
+        declaration.exportsOpaqueReference -> declaration.mutableArguments[slot].takeIf { it in declaration.guardSlots.values }
+        else -> null
+    }
     val stableFieldTypes: List<LymTerm> = java.util.List.copyOf(declaration.stable?.fields.orEmpty().map { instance.specialize(it.type) })
 
     /** Authored type arguments of an instance of a shared nominal template. */

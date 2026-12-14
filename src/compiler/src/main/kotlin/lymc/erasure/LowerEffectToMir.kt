@@ -169,7 +169,8 @@ internal fun lowerProgramToMir(
     val templates = nominalTemplates.map { template ->
         val declaration = template.declaration
         val mutable = declaration.fields.zip(declaration.mutableArguments).map { (field, slot) ->
-            MirNominalTemplateField(field.spelling, slot, stable = false)
+            MirNominalTemplateField(field.spelling, slot, stable = false,
+                guard = declaration.exportsOpaqueReference && slot in declaration.guardSlots.values)
         }
         val stable = declaration.stable?.fields.orEmpty().zip(declaration.stableArguments).map { (field, slot) ->
             MirNominalTemplateField(field.spelling, slot, stable = true)

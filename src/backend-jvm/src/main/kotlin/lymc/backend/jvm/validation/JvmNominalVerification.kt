@@ -78,7 +78,8 @@ internal fun checkJvmNominalLayouts(
             }
         }
         for ((field, emitted) in source.fields.zip(layout.fields)) {
-            require(emitted.name == field.spelling && emitted.type == config.effectType(field.type, classSlots)) {
+            require(emitted.name == field.spelling && emitted.guardSlot == field.guardSlot &&
+                emitted.type == config.effectType(field.type, classSlots)) {
                 "JVM lowering changes the declared field slot '${field.nominal.owner}.${field.spelling}'"
             }
         }
@@ -113,7 +114,7 @@ internal fun checkJvmNominalLayouts(
         }
         for ((field, emitted) in source.fields.zip(template.fields)) {
             require(emitted.spelling == field.spelling && emitted.argumentSlot == field.argumentSlot &&
-                emitted.stable == field.stable) { "JVM lowering changes field '${source.owner}.${field.spelling}'" }
+                emitted.stable == field.stable && emitted.guard == field.guard) { "JVM lowering changes field '${source.owner}.${field.spelling}'" }
         }
     }
 }

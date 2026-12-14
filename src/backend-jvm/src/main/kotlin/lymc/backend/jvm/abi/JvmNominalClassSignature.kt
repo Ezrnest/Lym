@@ -1,6 +1,7 @@
 package lymc.backend.jvm.abi
 
 import lymc.artifact.ArtifactIdentity
+import lymc.backend.jvm.ir.guardPropertyPrefix
 import org.jetbrains.org.objectweb.asm.ClassReader
 import org.jetbrains.org.objectweb.asm.ClassVisitor
 import org.jetbrains.org.objectweb.asm.FieldVisitor
@@ -56,7 +57,7 @@ private data class NominalHeader(
         count(interfaces.size)
         for (implemented in interfaces) text(implemented)
         val membersByKind = when {
-            surface == JvmNominalAbiSurface.REFERENCE -> emptyList()
+            surface == JvmNominalAbiSurface.REFERENCE -> if (fields.isEmpty()) emptyList() else listOf(fields)
             methods.isEmpty() -> listOf(fields, constructors)
             else -> listOf(fields, constructors, methods)
         }
@@ -93,7 +94,7 @@ private fun readNominalHeader(
         override fun visitField(
             access: Int, name: String, descriptor: String, signature: String?, value: Any?,
         ): FieldVisitor? {
-            if (surface == JvmNominalAbiSurface.REFERENCE) return null
+            if (surface == JvmNominalAbiSurface.REFERENCE && !name.startsWith(guardPropertyPrefix)) return null
             if (access and Opcodes.ACC_PUBLIC != 0) fields.add(ClassMember(name, descriptor, signature, access and fieldFlags))
             return null
         }

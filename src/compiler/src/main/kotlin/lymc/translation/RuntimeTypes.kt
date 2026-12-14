@@ -123,15 +123,16 @@ internal fun RuntimeNominalType.mirStableFields(): List<MirStableField>? {
     }
 }
 
-internal fun RuntimeNominalType.mirPrimaryFields(): List<MirEffectField>? = declaration.fields.mapIndexed { slot, field ->
+internal fun RuntimeNominalType.mirPrimaryFields(): List<MirEffectField>? = fieldNames.mapIndexed { slot, name ->
     val type = mirFieldType(slot) ?: return null
-    MirEffectField(mirIdentity(), field.spelling, type)
+    MirEffectField(mirIdentity(), name, type, guardSlot(slot))
 }
 
 internal fun RuntimeNominalType.referencedNominalTypes(): List<RuntimeNominalType> = buildList {
     parent?.let(::add)
     genericVirtualDeclaration?.takeUnless { it === this@referencedNominalTypes }?.let(::add)
     argumentTypes.indices.forEach { addAll(argumentType(it)?.nominalReferences().orEmpty()) }
+    if (referenceOnly) fieldTypes.indices.forEach { addAll(fieldType(it)?.nominalReferences().orEmpty()) }
 }
 
 internal fun RuntimeNominalType.mirConstructorTypes(): List<MirEffectType>? =

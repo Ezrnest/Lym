@@ -133,7 +133,8 @@ internal fun checkNominalTemplates(
             val field = candidate.fields[slot]
             val stableField = stable[slot]
             val spelling = stableField?.spelling ?: mutable.getValue(slot).spelling
-            if (field.spelling != spelling || field.argumentSlot != slot || field.stable != (stableField != null)) {
+            val guard = declaration.exportsOpaqueReference && slot in declaration.guardSlots.values
+            if (field.spelling != spelling || field.argumentSlot != slot || field.stable != (stableField != null) || field.guard != guard) {
                 reject("changed public field '$name.$spelling' or its constructor slot")
             }
             val actual = candidate.constructorStorage[slot]

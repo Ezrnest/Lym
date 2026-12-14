@@ -2186,6 +2186,17 @@ class InstallationTransaction internal constructor(
         return NominalStableFieldOperand(NominalFieldName(owner, spelling), instance.apply(field.getter), instance.specialize(field.type), slot)
     }
 
+    fun queryGuardProjection(context: CoreContext, field: NominalFieldName, receiverType: LymTerm): NominalFieldOperand? {
+        ensureOpen()
+        return findGuardProjection(context, field, receiverType)
+    }
+
+    private fun findGuardProjection(context: CoreContext, field: NominalFieldName, type: LymTerm): NominalFieldOperand? {
+        val instance = findNominalInstance(type, true, context) ?: return null
+        if (field !in instance.layout.guardSlots) return null
+        return projectedField(instance, field, null)
+    }
+
     fun queryNominalField(context: CoreContext, field: NominalFieldName, receiverType: LymTerm): NominalFieldOperand? {
         ensureOpen()
         return findNominalField(field, receiverType, context = context)
@@ -2374,6 +2385,12 @@ class InstallationTransaction internal constructor(
         checkVisibility: Boolean = true,
     ): NominalFieldOperand? {
         val instance = findNominalInstance(type, checkVisibility, context) ?: return null
+        return projectedField(instance, field, memberOwner)
+    }
+
+    private fun projectedField(
+        instance: CheckedNominalInstance, field: NominalFieldName, memberOwner: CheckedNominalClass?,
+    ): NominalFieldOperand? {
         val owner = instance.layout
         val projected = owner.projectionFields[field] ?: return nominalField(instance, field, memberOwner)
         if (field !in owner.publicProjectionFields && memberOwner !== owner) {
@@ -3111,7 +3128,9 @@ class InstallationTransaction internal constructor(
         if (loops.isNotEmpty() && postconditions.any { it !is SirHeapPost }) {
             throw CoreKernelException("program '${sir.name}' needs checked loop composition for its postcondition contract")
         }
-        val fields = terminators.filterIsInstance<SirEffectTerminator.FieldRequest>().map { it.field }.distinct()
+        val fields = terminators.filterIsInstance<SirEffectTerminator.FieldRequest>().distinctBy {
+            it.field to ((it as? SirEffectTerminator.ReadField)?.observation != null)
+        }
         fun checkedSlot(target: LName, slot: LName, receiverType: LymTerm): VirtualEffectCall {
             val call = findVirtualEffectCall(receiverType, target.value.substringAfterLast('.'))
             if (call == null || call.target != target || call.slot != slot || call.receiverType != receiverType) {
@@ -3676,11 +3695,15 @@ class InstallationTransaction internal constructor(
                 ?: throw CoreKernelException("effect control selection needs the checked '$family' recursor")
             compilerReferences.addAll(listOf(EffectCore.bind, recursor.recursorName))
         }
-        for (field in fields) {
+        for (request in fields) {
+            val field = request.field
             val owner = findNominalClass(field.owner)
                 ?: throw CoreKernelException("no checked nominal class '${field.owner}'")
             checkReference(field.owner)
             val member = owner.sourceField(field.spelling, memberOwner)
+                ?: owner.projectionFields[field]?.takeIf {
+                    request is SirEffectTerminator.ReadField && request.observation != null && field in owner.guardSlots
+                }
                 ?: throw CoreKernelException("no checked field '${field.owner}.${field.spelling}'")
             compilerReferences.add(owner.addressAccessor.name)
             compilerReferences.addAll(termDependencies(member.key, null))
@@ -3729,6 +3752,7 @@ class InstallationTransaction internal constructor(
             argumentAccessor, purePrograms,
             slotAt = { context, field, type -> findNominalArraySlot(context, field, type, memberOwner) },
             indexedSlotAt = { context, type -> findNominalArraySlot(context, null, type) }, indexedAt = ::findIndexedObject,
+            guardProjectionAt = ::findGuardProjection,
             proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
             entryObservationFieldAt = { context, field, type ->
                 findObservedField(context, field, type, memberOwner.takeUnless { exported })

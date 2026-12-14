@@ -78,7 +78,7 @@ internal fun lowerJvmProgram(
                 is MirNominalArgumentStorage.Fixed -> JvmNominalArgumentStorage.Fixed(config.effectType(storage.type, classSlots))
                 is MirNominalArgumentStorage.Erased -> JvmNominalArgumentStorage.Erased(storage.slot)
             }
-        }, template.fields.map { JvmNominalClassTemplate.Field(it.spelling, it.argumentSlot, it.stable) }, template.open)
+        }, template.fields.map { JvmNominalClassTemplate.Field(it.spelling, it.argumentSlot, it.stable, it.guard) }, template.open)
     }
     val plan = config.linkage(program, roots, externals)
     fun fieldSlot(field: MirEffectField): JvmFieldSlot {

@@ -40,6 +40,55 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallReplayTest {
     @TempDir lateinit var root: Path
 
+    @Test fun replayGrantsAHiddenFieldReadOnlyAtItsExactSignedEntry() {
+        val providerRoot = root.resolve("producer")
+        val provider = source("producer/ranges/Bounds.lym", """
+            package ranges
+            import lym.core.*
+            import lym.math.nat.order.*
+            public class Window(private var first: Size, private var last: Size) {
+                public ghost val start: Size = this.first
+                public ghost val end: Size = this.last
+                public fun admit(i: Size): Size #nothrow #requires { Lt(i.toNat, this.end.toNat) } = i
+            }
+            public fun probe(a: Window,b: Window,i: Size): Size = a.admit(i)
+        """)
+        val name = provider.functionName("ranges.probe")
+        val archive = root.resolve("window.snapshot")
+        CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
+            val valid = LogicLibraryInput.localSnapshot(archive, digest)
+            Files.delete(provider)
+            session.replaceLibraries(listOf(valid))
+            val restored = session.checkLibraryFor(name.value)
+            assertNotNull(restored.effectExecutionEntry("ranges.probe"))
+            val contents = PublishedLogicLibrary.read(valid).contents
+            val module = contents.modules.getValue("ranges")
+            val step = module.steps.single { it.candidate.replayName == name }
+            val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+            val sir = candidate.sir
+            val read = sir.blocks.map { it.end }.filterIsInstance<SirEffectTerminator.ReadField>().single()
+            assertNotNull(read.observation)
+            assertEquals(2, read.receiver.index) // system and exception type precede the three source parameters
+            assertEquals("\$observed1", read.field.spelling)
+            for ((index, changed) in listOf(
+                read.copy(observation = null),
+                read.copy(field = read.field.copy(spelling = "\$observed0")),
+                read.copy(field = read.field.copy(spelling = "last")),
+                read.copy(receiver = SirValue.Local(3)),
+            ).withIndex()) {
+                val changedSir = sir.replacingBlocks(sir.blocks.map { if (it.end === read) it.copy(end = changed) else it })
+                val altered = module.copy(steps = module.steps.map {
+                    if (it === step) it.copy(candidate = candidate.copy(sir = changedSir)) else it
+                })
+                val bytes = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("ranges" to altered)))
+                val file = Files.write(root.resolve("guard-$index.snapshot"), bytes)
+                session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(file, ArtifactIdentity.content(bytes).hex)))
+                assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
+            }
+        }
+    }
+
     @Test fun recursiveCallsBindDependentValuesToTheActualSize() {
         val providerRoot = root.resolve("producer")
         val path = "producer/dependent/Calls.lym"

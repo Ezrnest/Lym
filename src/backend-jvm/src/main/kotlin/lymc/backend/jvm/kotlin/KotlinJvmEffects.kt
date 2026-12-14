@@ -527,7 +527,8 @@ internal fun StringBuilder.writeRegionBody(
             is JvmEffectInstruction.Read -> {
                 val layout = layouts[instruction.field.layout]
                 val read = readField(instruction.field, field(instruction.field, instruction.receiver))
-                val value = values.loadField(layout, layout.argumentSlotForField(instruction.field.field), read)
+                val value = if (layout.placement == JvmNominalPlacement.IMPORTED_REFERENCE) read
+                    else values.loadField(layout, layout.argumentSlotForField(instruction.field.field), read)
                 appendLine("${indent}val v${instruction.target} = $value")
             }
             is JvmEffectInstruction.Write -> {

@@ -61,7 +61,7 @@ public inductive class Index<n: Size>(value: Size, valid: Lt<value.toNat, n.toNa
 
 类中带定义体的只读逻辑属性按接收者和所选堆版本解释，等价于对这两项求值的逻辑函数。构造器中的 [`ghost val` 字段](../../language-reference/18-erasure-semantics.md#ghost-形参与字段)仍在构造时固定。局部 `ghost val before = xs.contents` 保存该点的观察。执行 `xs.add(x)` 后，`before` 保持原值，重新取 `xs.contents` 才得到新序列。读取逻辑属性不在运行时维护第二份列表。
 
-[只读逻辑属性](../../language-reference/09-state-heap-snapshots.md#随堆变化的逻辑属性)已支持对实际字段值的计算、入口和出口观察及局部快照。[私有存储的公开观察](../../language-reference/09-state-heap-snapshots.md#私有存储的公开观察)已能让独立客户证明泛型先写再读，并阻止客户直接访问存储。下面是列表的目标写法，只展示公开观察的签名并省略实现中的定义体。`backing` 是私有字段，`size` 是客户可见的长度观察。范围 `storage` 覆盖表示所涉及的位置，`slots` 选择其中一段。实现方分别给出定义和良定义证明。
+[只读逻辑属性](../../language-reference/09-state-heap-snapshots.md#随堆变化的逻辑属性)已支持对实际字段值的计算、入口和出口观察及局部快照。[私有存储的公开观察](../../language-reference/09-state-heap-snapshots.md#私有存储的公开观察)已能让独立客户证明泛型先写再读，并阻止客户直接访问存储。[入口判定](../../language-reference/09-state-heap-snapshots.md#公开逻辑属性与入口判定)可以读取直接暴露为公开逻辑属性的固定类型字段，不能借此读写其他表示。下面是列表的目标写法，只展示公开观察的签名并省略实现中的定义体。`backing` 是私有字段，`size` 是客户可见的长度观察。范围 `storage` 覆盖表示所涉及的位置，`slots` 选择其中一段。实现方分别给出定义和良定义证明。
 
 ```text
 public ghost val contents: List<A>

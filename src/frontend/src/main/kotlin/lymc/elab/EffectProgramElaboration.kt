@@ -2984,9 +2984,12 @@ internal fun elaborateEffectBody(
                         ?: throw LogicDiagnostic(call.span, "entry heap observation needs a checked public field")
                     val operand = arguments[path.parameter].sir as? SirValue.Local
                         ?: throw LogicDiagnostic(call.span, "entry heap observation needs its evaluated receiver")
-                    val receiver = CheckedLocal(operand, scope.valueAt(operand.index))
+                    // The heap read targets the already evaluated register.
+                    // A pure initializer is available for proofs only.
+                    val receiver = CheckedLocal(operand, bound(scope.bindings.lastIndex - operand.index))
                     val receiverType = kernel.whnf(scope.context, kernel.infer(scope.context, receiver.term))
                     val member = nominalField(scope.context, field, receiverType)
+                        ?: terms.guardProjection(scope.context, field, receiverType)
                         ?: throw LogicDiagnostic(call.span, "entry heap observation needs checked field '${field.spelling}' of '${field.owner}'")
                     fieldRequest(receiver, member, null, observation = RuntimeGuardObservation(guard, position))
                     reply().value()

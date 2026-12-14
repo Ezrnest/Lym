@@ -672,6 +672,14 @@ class CheckedEffectExecutionEntry private constructor(
                 val nominal = checkNotNull(nominalOf(receiver))
                 fieldOwners.add(nominal)
                 val selector = site.field
+                if (site is SirEffectTerminator.ReadField && site.observation != null &&
+                    selector in nominal.declaration.guardSlots) {
+                    val parameter = nominal.declaration.guardSlots.getValue(selector)
+                    val slot = if (nominal.referenceOnly) nominal.fieldNames.indexOf(selector.spelling)
+                        else nominal.declaration.mutableArguments.indexOf(parameter)
+                    check(nominal.name == selector.owner && slot >= 0)
+                    return CheckedEffectField(nominal, slot)
+                }
                 val declared = nominal.declaration.sourceField(selector.spelling, nominal.declaration)
                 check(nominal.name == selector.owner && declared != null) {
                     "installed field '${selector.spelling}' is absent from '${nominal.name}'"

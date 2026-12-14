@@ -190,8 +190,8 @@ class CheckedNominalClass internal constructor(
         }
     }
 
-    /** Property slots never participate in source lookup, access permissions
-     * or machine field requests. The proof reads the original field key. */
+    /** Property slots never participate in source field lookup or grant
+     * write access. The proof reads the original field key. */
     internal fun observationName(index: Int): NominalFieldName {
         val parameter = constructor.parameters[index]
         val spelling = if (referenceOnly || parameter.privateToOwner) "\$observed$index" else parameter.spelling
@@ -209,6 +209,20 @@ class CheckedNominalClass internal constructor(
 
     internal val publicProjectionFields: Set<NominalFieldName> = observations.asSequence()
         .filterNot { it.privateToOwner }.flatMap { it.inputs }.map(::observationName).filter { it in projectionFields }.toSet()
+
+    /** A public identity observation of a closed field supplies its exact
+     * runtime value to a signed entry check. A derived property does not
+     * make its representation inputs executable. The ordinal belongs to
+     * the provider, even if a consumer sees only a subset of the fields. */
+    val guardSlots: Map<NominalFieldName, Int> = java.util.Map.copyOf(buildMap {
+        for (property in observations) {
+            val index = property.inputs.singleOrNull() ?: continue
+            if (property.privateToOwner || property.body != bound(0)) continue
+            val key = observationName(index)
+            val field = projectionFields[key] ?: continue
+            if (field.type.maxLooseBVarIndex < 0 && field.type.maxUniverseParameterId < 0) put(key, index)
+        }
+    })
 
     internal fun sourceField(spelling: String, memberOwner: CheckedNominalClass? = null): CheckedNominalField? {
         val own = fields.singleOrNull { it.spelling == spelling }

@@ -22,6 +22,61 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anEntryDecisionReadsOnlyItsSignedProjectionAndRechecksAfterAliasWrites() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("gates").createDirectories().resolve("Gate.lym")
+        provider.writeText("""
+            package gates
+            import lym.core.*
+            import lym.math.nat.order.*
+            public class Gate(private var tag: Size, private var count: Size) {
+                public ghost val length: Size = this.count
+                public ghost val twice: Size = this.count + this.count
+                public fun admit(i: Size): Size #nothrow #requires { valid: Lt(i.toNat,this.length.toNat) } = i
+                public fun close(): Unit #nothrow { this.count = 0 }
+            }
+        """.trimIndent())
+        val jar = root.resolve("gate.jar")
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, jar, listOf("gates.Gate.admit", "gates.Gate.close"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("clients").createDirectories().resolve("Main.lym")
+        val source = """
+            package clients
+            import lym.core.*
+            import gates.*
+            private class View(val owner: Gate)
+            public fun main(): List<Size> #nothrow = try {
+                val g = Gate(9,2)
+                val v = View(g)
+                val alias = v.owner
+                val inRange = g.admit(1)
+                val limit = try { alias.admit(2) } catch { case caught: Exception => 42 }
+                alias.close()
+                val stale = try { g.admit(0) } catch { case caught: Exception => 17 };
+                [inRange,limit,stale]
+            } catch { case caught: Exception => [99] }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf("g.length", "g.count", "g.tag")) {
+                client.writeText(source.replace("g.admit(1)", bad))
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("clients.main"))
+        val mir = lowerEffectToMir(entry)
+        val imported = mir.layouts.single { it.nominal.owner == "gates.Gate" }
+        assertEquals(listOf(1), imported.fields.map { it.guardSlot })
+        assertEquals(0, imported.constructorParameters.size)
+        val checked = CheckedEffectMir.verifyErasure(entry, mir)
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[1, 42, 17]", it.display()) }
+    }
+
     @Test fun aLogicalProjectionDoesNotGrantAccessToProviderStorage() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("sealedstate").createDirectories().resolve("Vault.lym")

@@ -120,6 +120,24 @@ public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow
 
 正常返回值的后件也可用于证明新对象的初始状态。例如 `keep(x)` 保证 `result == x` 时，`Box<A>(keep(x))` 可据此证明初始内容等于 `x`。这只给出了这次调用返回值的性质。对象在堆中的位置仍由实际构造或已证明的分配条件取得。
 
+### 公开逻辑属性与入口判定
+
+若公开属性直接等于一个私有可变字段，且字段类型不依赖类的参数或宇宙变量，普通前提可以在需要判定时读取该值。例如以下方法在每次调用时按当前上界检查，别名写入后不能沿用旧的判定结果。
+
+```lym
+import lym.core.*
+import lym.math.nat.order.*
+
+public class Window(private var count: Size) {
+    public ghost val length: Size = this.count
+    public fun admit(i: Size): Size #nothrow
+        #requires { valid: Lt(i.toNat, this.length.toNat) } = i
+    public fun close(): Unit #nothrow { this.count = 0 }
+}
+```
+
+判定读取绑定到实际接收者、前提和观察顺序。它不能用于直接访问或写入字段。只公开 `ghost val doubled: Size = this.count + this.count` 不会授权读取私有输入 `count`。对没有运行时来源的观察须提供静态证据。JVM 将允许判定读取的槽位和类型纳入引用接口，复用提供方的原字段，客户没有对象的本地构造布局。
+
 ### 无度量循环后的观察
 
 堆后件约束已经到达的出口。即使循环没有终止证明，也可以在循环之前保存字段值，在循环正常退出后用保存的值写回，并据此证明方法的后件。这个规则同样适用于调用内部带循环的方法。若调用的某项保证需要尚未取得的对象位置证据，证明者可以放弃该保证，直接对所有可能到达的出口继续证明。

@@ -541,6 +541,7 @@ internal fun checkEffectProgramCorrespondence(
     slotAt: (CoreContext, NominalFieldName, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
     indexedSlotAt: (CoreContext, LymTerm) -> NominalArraySlotOperand? = { _, _ -> null },
     indexedAt: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
+    guardProjectionAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
     proofObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     entryObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     ghostParametersOf: (LName) -> Set<Int>,
@@ -3972,7 +3973,9 @@ internal fun checkEffectProgramCorrespondence(
                                 if (writing == null) slot.elementType else unit
                             } else {
                                 checkedRequest = CheckedHeapRequest.Field(checkedReceiver)
+                                val markedRead = (end as? SirEffectTerminator.ReadField)?.observation
                                 val field = fieldAt(scope, end.field, receiverType)
+                                    ?: markedRead?.let { guardProjectionAt(scope, end.field, receiverType) }
                                     ?: reject("field '${end.field.spelling}' has no checked owner for this receiver type")
                                 if (!field.storageUniverse.leq(workUniverse)) {
                                     reject("field '${end.field.spelling}' changes the receiver's heap universe")
@@ -3991,7 +3994,7 @@ internal fun checkEffectProgramCorrespondence(
                                     if (source is SirValue.Local) checkEvaluatedLocal(source, args[4], "field write changes its SIR operand")
                                     else checkValue(source, args[4], "field write changes its SIR operand")
                                 }
-                                (end as? SirEffectTerminator.ReadField)?.observation?.let { marked ->
+                                markedRead?.let { marked ->
                                     val target = marked.guard.target as? RuntimeGuardCallee.Effect
                                         ?: reject("entry heap observation needs a checked effect call")
                                     val layout = authoredObservationArguments(target)
