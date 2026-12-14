@@ -5,7 +5,7 @@ import lym.core.Nat.Succ
 import grid.*
 import induction.byBranch
 
-universe u
+universe u, v
 
 public fun payload<A: Type u, r: Nat, c: Nat>(p: Mark<A, Succ(r), Succ(c)>):
     Position<A, Succ(r), Succ(c)> #transparent = when (p) {
@@ -48,3 +48,39 @@ public theorem diagonal<A: Type u, n: Nat>(goal: Prop, h: goal, p: Mark<A, n, n>
 
 public theorem arbitrary<A: Type u, r: Nat, c: Nat>(goal: Prop, h: goal, p: Mark<A, r, c>):
     goal by proof { @byBranch(p) }
+
+public fun carry<A: Type u, r: Nat, c: Nat>(
+    W: (i: Nat, j: Nat, p: Mark<A, i, j>) -> Type v, p: Mark<A, Succ(r), Succ(c)>,
+    w: W(Succ(r), Succ(c), p), D: W(Succ(r), Succ(c), p) -> Type v, x: D(w)): D(w) #transparent =
+    when (p) {
+        case Mark.interior(i, j, a) => x
+    }
+
+public theorem carryInterior<A: Type u, r: Nat, c: Nat>(
+    W: (i: Nat, j: Nat, p: Mark<A, i, j>) -> Type v, a: A,
+    w: W(Succ(r), Succ(c), Mark.interior<A, r, c>(a)),
+    D: W(Succ(r), Succ(c), Mark.interior<A, r, c>(a)) -> Type v, x: D(w)):
+    carry<A, r, c>(W, Mark.interior<A, r, c>(a), w, D, x) == x by proof { @exact(refl) }
+
+public theorem specialize<A: Type u, r: Nat, c: Nat>(
+    W: (i: Nat, j: Nat, p: Mark<A, i, j>) -> Type v,
+    Q: (i: Nat, j: Nat, p: Mark<A, i, j>, w: W(i, j, p)) -> Prop,
+    p: Mark<A, Succ(r), Succ(c)>, first: W(Succ(r), Succ(c), p), second: W(Succ(r), Succ(c), p),
+    h: Q(Succ(r), Succ(c), p, first)): Q(Succ(r), Succ(c), p, first) by proof {
+    @induct(p) {
+        case Mark.interior(i, j, a) => {
+            @intro(left)
+            @intro(right)
+            @intro(valid)
+            @exact(valid)
+        }
+    }
+}
+
+public theorem specializeByPlan<A: Type u, r: Nat, c: Nat>(
+    W: (i: Nat, j: Nat, p: Mark<A, i, j>) -> Type v,
+    Q: (i: Nat, j: Nat, p: Mark<A, i, j>, w: W(i, j, p)) -> Prop,
+    p: Mark<A, Succ(r), Succ(c)>, first: W(Succ(r), Succ(c), p), second: W(Succ(r), Succ(c), p),
+    h: Q(Succ(r), Succ(c), p, first)): Q(Succ(r), Succ(c), p, first) by proof {
+    @byBranch(p)
+}

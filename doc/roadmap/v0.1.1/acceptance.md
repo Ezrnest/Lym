@@ -219,6 +219,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 `client.inside` 单独复核时只缺 `grid.readInterior`，补入其 9,328 字节的附件后完成。公开方程、定理证据分开检查。另四份客户证明 `upInterior`、`diagonalValue`、`diagonal`、`corner` 分别可单独完整复核。六份证明均无公理依赖。
 
+加入后续依赖参数后，`--case grid --profile` 在 37.53 秒内核对九份附件。新增的计算方程 `carryInterior`、手写证明 `specialize` 和生成证明 `specializeByPlan` 可分别独立复核，附件为 28,198、31,277 和 31,352 字节。前者转交依赖于两个先前参数的值，后两者在格点具体化后使用对应于第一个值的证据。把目标换成第二个值都失败。JVM 核对中，两个标签依赖于同一个格点，交换标签次序后输入 7 和 0 分别得到 `(8, 7)` 和 `(1, 0)`。
+
 ### 多动机归纳
 
 [生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。

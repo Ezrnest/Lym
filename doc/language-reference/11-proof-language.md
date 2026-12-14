@@ -83,7 +83,9 @@ public theorem plusZeroRight(value: Nat): plus(value, Zero) == value by proof {
 
 归纳中需要随递归调用变化的参数应在目标中显式量化。固定索引或依赖计算的证明项可能需要显式等式、投影和上下文转换。分支字段保留原依赖类型，索引等式、沿等式的转换和归纳假设都须形成合法核心项。
 
-当 `@induct` 省略与固定索引冲突的分支时，返回族可以多一个索引等式前提。此时子对象的归纳假设也带有这个前提。只知道整棵树的高度是 `Succ(Succ(n))`，无法断言其子树也具有相同高度。[示例中的 `atFork`](../../tests/installed-toolchain/indexed/client/Mirror.lymx)直接使用任意高度的分叉步骤。若要对子树递归使用命题，通常应对所有高度先证明它，再取特例。
+当 `@induct` 省略与固定索引冲突的分支时，返回族可以带有索引等式前提。此时子对象的归纳假设也带有这些前提。只知道整棵树的高度是 `Succ(Succ(n))`，无法断言其子树也具有相同高度。[示例中的 `atFork`](../../tests/installed-toolchain/indexed/client/Mirror.lymx)直接使用任意高度的分叉步骤。若要对子树递归使用命题，通常应对所有高度先证明它，再取特例。
+
+若后续局部参数依赖被匹配的对象或可单独泛化的索引，分支目标会重新量化它们，包括间接依赖的参数。手写 `when` 证明和 `@induct` 按原次序用 `@intro` 引入，索引等式由分支检查自动处理。生成策略的 `cases` 和 `induction` 直接得到分支参数。[格点例子](../../tests/installed-toolchain/indexed/client/Grid.lymx)中，`specialize` 和 `specializeByPlan` 对照了两种写法。即使第二个值和第一个值同型，也不能直接把关于第一个值的证据用于第二个值。
 
 ### 分支与不可达性
 

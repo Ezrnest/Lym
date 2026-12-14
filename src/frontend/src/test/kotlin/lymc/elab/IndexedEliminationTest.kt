@@ -1,6 +1,7 @@
 package lymc.elab
 
 import lymc.core.CoreContext
+import lymc.core.CoreKernelException
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -331,6 +332,29 @@ class IndexedEliminationTest {
             assertEquals(3, continuation.binders.size)
             assertEquals(SirValue.Local(8), continuation.body)
         }
+    }
+
+    @Test
+    fun conditionsBindTheirProofBeforeDependentArgumentsInBothBranches() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Bool: Type { case true: Bool; case false: Bool }
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public fun choose<W: Bool -> Type>(flag: Bool, x: W(flag), y: W(flag)): W(flag) #transparent =
+                if (flag) x else y
+            public theorem atTrue<W: Bool -> Type>(x: W(true), y: W(true)): choose<W>(true,x,y) == x
+                by proof { @exact(refl) }
+            public theorem atFalse<W: Bool -> Type>(x: W(false), y: W(false)): choose<W>(false,x,y) == y
+                by proof { @exact(refl) }
+        """
+        installMatches("Choose.lymx", source)
+        val error = assertFailsWith<CoreKernelException> {
+            installMatches("Choose.lymx", source.replace("if (flag) x else y", "if (flag) y else x"))
+        }
+        assertContains(error.message.orEmpty(), "type mismatch")
     }
 
     @Test

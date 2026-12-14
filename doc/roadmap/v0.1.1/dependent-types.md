@@ -62,7 +62,7 @@
 | 嵌套递归字段 | 独立无索引族的字段形如 `C<I<P>>`，`P` 和层级原样传入。若 `C` 是单参数、无索引、可大消去的空与头尾两构造器容器，内核可额外生成 `I.nestedRec`。按实际形状检查，构造器次序可变。[容器规则](../../../src/kernel/src/main/kotlin/lymc/core/CoreNestedSpine.kt) | 对 `Option<Tree<A>>`、成对孩子、`List<List<Tree<A>>>` 和带索引的容器分别说明需要的动机、内部假设、归约与类型保持。能通过严格正性检查的字段仍可使用普通消去器，未建立遍历规则时不能给出内部假设 |
 | 源码归纳 | 手写 `@induct` 从目标取得主族动机，从归纳假设标注取得伴随动机。[树例](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)在节点取得整列假设，在非空列表分支分别取得孩子和尾部的假设 | [生成计划](acceptance.md#多动机归纳)已有单族 `ProofAction.induction` 和多动机 `ProofAction.inductionWith`，错误动机与误用外层树的假设被拒绝。后续检验复合索引和多层嵌套 |
 
-[固定索引](../../implementation/dependent-constructor-indices.md)的单族实例已覆盖复合后继和紧凑自然数字面量。值匹配可以抽象索引的整个字段，手写和生成归纳都要求对省去的分支给出矛盾证据。重复字段不产生额外等式。[行列实例](acceptance.md#多索引与重复变量)还核对两维的前驱、一个自由维度与重复变量。生成等式要求两端在新上下文中同型。带有依赖类型的索引、依赖于具体索引的后续参数和一般等式求解仍需分开处理。
+[固定索引](../../implementation/dependent-constructor-indices.md)的单族实例已覆盖复合后继和紧凑自然数字面量。值匹配可以抽象索引的整个字段，手写和生成归纳都要求对省去的分支给出矛盾证据。重复字段不产生额外等式。[行列实例](acceptance.md#多索引与重复变量)还核对两维的前驱、一个自由维度与重复变量。生成等式要求两端在新上下文中同型。[后续参数](../../implementation/dependent-constructor-indices.md#后续参数)按依赖次序在分支内重新量化。带有依赖类型的索引和一般等式求解仍需分开处理。
 
 新增嵌套形状时先在内核检查生成签名和每条归约前后的类型，再验证源码声明、导入、重新发布及重放。容器定义或消去权限变化后，重新检查依赖它的族。 [嵌套消去跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt) · [索引匹配](../../implementation/dependent-constructor-indices.md)
 

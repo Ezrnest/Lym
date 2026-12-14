@@ -114,7 +114,8 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             assertEquals(emptySet(), dependencies.axioms)
             assertEquals(setOf(LName("grid.readInterior")), dependencies.opaqueTheorems)
             val all = listOf("origin", "vertical", "horizontal", "interior")
-            assertEquals(listOf(listOf("interior"), listOf("vertical", "interior"), listOf("origin", "interior"), all),
+            assertEquals(listOf(listOf("interior"), listOf("vertical", "interior"), listOf("origin", "interior"), all,
+                listOf("interior")),
                 checkNotNull(log.tacticTrace).map { trace ->
                     trace.events.filter { it.operation == "assumption" }.map { it.branch?.substringAfterLast('.') }
                 })
@@ -125,6 +126,11 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             }
             reject("readInterior<A, i, j>", "readInterior<A, j, i>", "type mismatch")
             reject("i, Succ(j), x", "i, j, x", "type mismatch")
+            reject("@intro(valid)", "@exact(h)", "unknown logical name 'h'")
+            reject("first)): Q(Succ(r), Succ(c), p, first)", "first)): Q(Succ(r), Succ(c), p, second)", "type mismatch")
+            reject("p, first) by proof {\n    @byBranch(p)", "p, second) by proof {\n    @byBranch(p)",
+                "no local evidence proves the goal")
+            reject("Mark.interior(i, j, a) => x", "Mark.interior(i, j, a) => w", "type mismatch")
             reject("A: Type u, n: Nat>(p: Mark<A, n, n>", "A: Type u, n: Nat, m: Nat>(p: Mark<A, n, m>",
                 "missing constructor case 'grid.Mark.vertical'")
             reject("case Mark.interior(i, j, x) => Position.at<A>(Succ(i)", "case Mark.vertical(i, x) => Position.at<A>(Succ(i)",

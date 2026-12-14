@@ -391,10 +391,11 @@ internal class LogicElimination(
         val term: LymTerm get() = assemble(core)
 
         fun select(subject: LymTerm, outer: LogicScope, materialize: (T) -> LymTerm = core): LymTerm {
-            val selected = caseParameters.fold(LymTerm.App(assemble(materialize), contradiction ?: subject) as LymTerm) { applied, parameter ->
+            val selected: LymTerm = LymTerm.App(assemble(materialize), contradiction ?: subject)
+            val guarded = guardProofs.fold(selected, LymTerm::App)
+            return caseParameters.fold(guarded) { applied, parameter ->
                 LymTerm.App(applied, bound(outer.bindings.lastIndex - parameter.position, parameter.name))
             }
-            return guardProofs.fold(selected, LymTerm::App)
         }
     }
 
@@ -1085,7 +1086,7 @@ internal class LogicElimination(
             (coverage.hasWildcard || coverage.constructorCount < family.family.recursor.constructorCases.size)
         val restrictMotive = selection.mode != CaseMode.DESTRUCTURE
         if (annotation == null && expected != null && restrictMotive && restrictIndex) {
-            fixedIndexMotive(scope, motiveScope, family, subject, expected, selection.span)?.let {
+            fixedIndexMotive(scope, motiveScope, family, subject, expected, selection.span, split?.neededPositions.orEmpty())?.let {
                 return cases(selection, scope, family, it, null, emitter, coverage, chargeCase)
             }
         }
@@ -1100,6 +1101,51 @@ internal class LogicElimination(
         return cases(selection, scope, family, motive, null, emitter, coverage, chargeCase)
     }
 
+    private data class CaseTelescope(
+        val scope: LogicScope, val parameters: List<CaseParameter>, val replacements: Map<Int, Int>,
+    ) {
+        fun close(body: LymTerm): LymTerm = scope.bindings.takeLast(parameters.size).foldRight(body) { binder, rest ->
+            LymTerm.Pi(binder.nameHint, binder.type, rest)
+        }
+    }
+
+    /** Generalize every later dependent in declaration order. For fixed indices this is
+     * done in the original scope so the entire telescope can be specialized in one pass. */
+    private fun caseTelescope(
+        source: LogicScope, initial: LogicScope, moved: Map<Int, Int>, names: List<String?>, expected: LymTerm?,
+        forwarded: Set<Int>,
+    ): CaseTelescope {
+        val replacements = moved.toMutableMap()
+        val parameters = mutableListOf<CaseParameter>()
+        var scope = initial
+        for ((position, local) in source.bindings.withIndex()) {
+            if (position in replacements || replacements.keys.none { dependency ->
+                    dependency < position && local.type.usesOuterBinder(position - 1 - dependency)
+                }) continue
+            val name = source.sourceName(position)
+            if (name == null && position !in forwarded) {
+                if (!source.usesBinding(position, expected)) continue
+                // A constant motive may leave a vacuous scrutinee reference in a recursor binder.
+                val reduced = kernel.whnf(source.context, local.type.weaken(source.bindings.size - position))
+                if (replacements.keys.none { dependency ->
+                        dependency < position && reduced.usesOuterBinder(source.bindings.lastIndex - dependency)
+                    }) continue
+            }
+            val type = source.abstractProgramLocals(local.type, position, replacements.keys)
+            val domain = rebaseBindings(type, position, scope.bindings.size, replacements)
+            replacements[position] = scope.bindings.size
+            scope = scope.extend(name?.takeUnless { it in names }, domain)
+            parameters += CaseParameter(position, name, source.contextDepthOf(position))
+        }
+        return CaseTelescope(scope, parameters, replacements)
+    }
+
+    private fun CaseTelescope.rebase(source: LogicScope, type: LymTerm): LymTerm {
+        val abstracted = source.abstractProgramLocals(type, source.bindings.size, replacements.keys)
+        if (scope === source) return abstracted
+        return rebaseBindings(abstracted, source.bindings.size, scope.bindings.size, replacements)
+    }
+
     private fun <T> selectionMotive(
         selection: Selection<T>, scope: LogicScope, family: MatchedFamily, motiveScope: LogicScope,
         names: List<String?>, expected: LymTerm?, subject: LymTerm, split: PatternSplit<T>? = null,
@@ -1108,48 +1154,23 @@ internal class LogicElimination(
         val generalized = family.indexBinders(scope.bindings.size, scope::localPosition)
         // A failed guard resumes the same constructor path with the same field slots.
         val subjectPosition = if (selection.condition == Condition.PatternGuard) null else scope.localPosition(subject)
-        val replacements = generalized.mapValuesTo(linkedMapOf()) { (_, offset) -> scope.bindings.size + offset }
-        if (subjectPosition != null) replacements[subjectPosition] = motiveScope.bindings.lastIndex
-        val caseParameters = mutableListOf<CaseParameter>()
-        var resultScope = motiveScope
-        // Extending the replacements in declaration order also generalizes later dependents.
-        for ((position, local) in scope.bindings.withIndex()) {
-            if (position in replacements || replacements.keys.none { dependency ->
-                    dependency < position && local.type.usesOuterBinder(position - 1 - dependency)
-                }) continue
-            val name = scope.sourceName(position)
-            if (name == null && split?.neededPositions?.contains(position) != true) {
-                if (!scope.usesBinding(position, expected)) continue
-                // Applying a constant motive may put a vacuous scrutinee reference in a recursor binder.
-                val reduced = kernel.whnf(scope.context, local.type.weaken(scope.bindings.size - position))
-                if (replacements.keys.none { dependency ->
-                        dependency < position && reduced.usesOuterBinder(scope.bindings.lastIndex - dependency)
-                    }) continue
-            }
-            val type = scope.abstractProgramLocals(local.type, position, replacements.keys)
-            val domain = rebaseBindings(type, position, resultScope.bindings.size, replacements)
-            replacements[position] = resultScope.bindings.size
-            resultScope = resultScope.extend(name?.takeUnless { it in names }, domain)
-            caseParameters += CaseParameter(position, name, scope.contextDepthOf(position))
-        }
+        val moved = generalized.mapValuesTo(linkedMapOf()) { (_, offset) -> scope.bindings.size + offset }
+        if (subjectPosition != null) moved[subjectPosition] = motiveScope.bindings.lastIndex
+        val telescope = caseTelescope(scope, motiveScope, moved, names, expected, split?.neededPositions.orEmpty())
         val body = if (annotation == null) {
             val type = expected ?: throw LogicUnsolved(selection.span,
                 if (selection.condition != null) "if needs a known result type in this fragment"
                 else "when needs a known result type in this fragment")
-            val abstracted = scope.abstractProgramLocals(type, scope.bindings.size, replacements.keys)
-            rebaseBindings(abstracted, scope.bindings.size, resultScope.bindings.size, replacements)
-        } else elaborateType(annotation.result, resultScope)
-        val resultWithEvidence = if (selection.condition?.testsBool == true) {
-            val actual = subject.weaken(resultScope.bindings.size - scope.bindings.size)
-            val selected = bound(resultScope.bindings.size - motiveScope.bindings.size)
-            val equation = CorePrelude.eqType(CorePrelude.boolType(), actual, selected)
-            LymTerm.Pi(equation, body.weaken(1))
-        } else body
-        val result = resultScope.bindings.drop(motiveScope.bindings.size).foldRight(resultWithEvidence) { binder, rest ->
-            LymTerm.Pi(binder.nameHint, binder.type, rest)
-        }
-        return motive(scope, motiveScope, result, generalized, subjectPosition?.let { scope.sourceName(it) },
-            subjectPosition, caseParameters, selection.span).let {
+            telescope.rebase(scope, type)
+        } else elaborateType(annotation.result, telescope.scope)
+        val result = telescope.close(body)
+        val withEvidence = if (selection.condition?.testsBool == true) {
+            val actual = subject.weaken(motiveScope.bindings.size - scope.bindings.size)
+            val equation = CorePrelude.eqType(CorePrelude.boolType(), actual, bound(0))
+            LymTerm.Pi(equation, result.weaken(1))
+        } else result
+        return motive(scope, motiveScope, withEvidence, generalized, subjectPosition?.let { scope.sourceName(it) },
+            subjectPosition, telescope.parameters, selection.span).let {
             if (selection.condition?.testsBool == true) {
                 it.copy(guard = CaseGuard.Condition(CorePrelude.eqRefl(CorePrelude.boolType(), subject)))
             } else it
@@ -1166,14 +1187,19 @@ internal class LogicElimination(
         subject: LymTerm,
         expected: LymTerm,
         span: SourceSpan,
+        forwarded: Set<Int> = emptySet(),
     ): Motive? {
         val subjectPosition = outer.localPosition(subject)
         val written = subjectPosition?.let { bound(outer.bindings.lastIndex - it) } ?: subject
         val generalized = family.indexBinders(outer.bindings.size, outer::localPosition)
+        val moved = generalized.keys.associateWithTo(linkedMapOf()) { it }
+        if (subjectPosition != null) moved[subjectPosition] = subjectPosition
+        val telescope = caseTelescope(outer, outer, moved, emptyList(), expected, forwarded)
+        val resultType = telescope.close(telescope.rebase(outer, expected))
         val result = FixedIndexMotive(kernel, outer.context, family.indices, generalized.values,
-            written, expected, canAccessConstructor).build(scope.context, scope.bindings.drop(outer.bindings.size)) ?: return null
+            written, resultType, canAccessConstructor).build(scope.context, scope.bindings.drop(outer.bindings.size)) ?: return null
         return motive(outer, scope, result.body, generalized,
-            subjectPosition?.let { outer.sourceName(it) }, subjectPosition, emptyList(), span)
+            subjectPosition?.let { outer.sourceName(it) }, subjectPosition, telescope.parameters, span)
             .copy(guard = CaseGuard.FixedIndices(result.proofs))
     }
 
@@ -1317,8 +1343,8 @@ internal class LogicElimination(
         val input = contradiction?.let { SirValue.Proof(it) } ?: subject.sir
         val selected = SirValue.Match(family, universes, parameters, indices, motive, input, branches, structuralReturn = structural)
         val operands = buildList {
-            for (parameter in caseParameters) add(localOperand(parameter.position))
             for (proof in guardProofs) add(SirValue.Proof(proof))
+            for (parameter in caseParameters) add(localOperand(parameter.position))
         }
         return PureValue(
             if (operands.isEmpty()) selected else SirValue.Apply(selected, operands),
@@ -1615,6 +1641,11 @@ internal class LogicElimination(
             for (row in sourceRows) {
                 checkInductionAnnotations(outer, scope, owner, constructor, row, fields, hypothesisPositions)
             }
+            // Index and condition facts precede the dependent parameters. They can
+            // rule out a branch before a handwritten proof introduces its parameters.
+            val guardStart = scope.bindings.size
+            val guard = caseMotive.guard
+            for (ignored in guard?.proofs.orEmpty()) bind(null)
             val parameterStart = scope.bindings.size
             val restoreParameters = split != null || selection.mode == CaseMode.VALUE || selection.mode == CaseMode.DESTRUCTURE ||
                 selection.mode.generated
@@ -1666,24 +1697,20 @@ internal class LogicElimination(
                 if (whole != null) scope = scope.withAlias(whole.name, subject, match = outer.matchDepth)
             }
             var impossible: CaseBody.Impossible? = null
-            when (val guard = caseMotive.guard) {
+            when (guard) {
                 is CaseGuard.FixedIndices -> {
-                    var contradiction: LymTerm? = null
-                    for (ignored in guard.proofs) {
-                        bind(null)
-                        scope = scope.withFact(bound(0))
-                        contradiction = contradiction?.weaken(1)
-                            ?: contradictEquality(scope, kernel.infer(scope.context, bound(0)), bound(0))
-                    }
-                    if (contradiction != null) {
+                    for (position in guardStart until parameterStart) {
+                        val evidence = bound(scope.bindings.lastIndex - position)
+                        scope = scope.withFact(evidence)
+                        val contradiction = contradictEquality(scope, kernel.infer(scope.context, evidence), evidence) ?: continue
                         if (explicit != null) throw LogicDiagnostic(span, "constructor case '${constructor.constructorName}' is unreachable")
                         impossible = CaseBody.Impossible(eliminateFalse(scope, expected, contradiction))
+                        break
                     }
                 }
                 is CaseGuard.Condition -> {
-                    bind(null)
-                    scope = scope.withFact(bound(0))
-                    scope = scope.withBooleanConsequences(kernel, bound(0))
+                    val evidence = bound(scope.bindings.lastIndex - guardStart)
+                    scope = scope.withFact(evidence).withBooleanConsequences(kernel, evidence)
                     if (caseMotive.subjectName != null) {
                         val selected = LymTerm.Const(constructor.constructorName, owner.head.levels)
                         scope = scope.withFact(CorePrelude.eqRefl(CorePrelude.boolType(), selected))
