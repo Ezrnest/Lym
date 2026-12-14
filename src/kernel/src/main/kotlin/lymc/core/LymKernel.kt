@@ -1041,12 +1041,12 @@ class LymKernel private constructor(
             resultSpine.arguments[2] == LymTerm.BVar(0)
     }
 
-    private fun inferCore(context: CoreContext, term: LymTerm): LymTerm = inferCached(context, term) {
+    private fun inferCore(context: CoreContext, term: LymTerm): LymTerm = inferCached(context, term) { cache ->
         when (term) {
             is LymTerm.BVar -> inferBVar(context, term)
             is LymTerm.Sort -> inferSort(term)
             is LymTerm.Const -> inferConst(term)
-            is LymTerm.App -> inferApp(context, term)
+            is LymTerm.App -> inferApp(context, term, checkNotNull(cache))
             is LymTerm.Pi -> inferPi(context, term)
             is LymTerm.Lam -> inferLam(context, term)
             is LymTerm.Let -> inferLet(context, term)
@@ -1055,11 +1055,11 @@ class LymKernel private constructor(
         }
     }
 
-    private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: () -> LymTerm): LymTerm {
+    private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: (ContextQueries?) -> LymTerm): LymTerm {
         // Shifted bindings and instantiated constants already have their own caches.
         val cache = if (term.childCount == 0) null else queriesFor(context)
         if (cache != null) cachedInference(cache, term)?.let { return it }
-        val result = inferType()
+        val result = inferType(cache)
         if (cache != null) {
             cache.putInfer(term, result)
             // Inference already checked all child names in this declaration environment.
@@ -1151,9 +1151,10 @@ class LymKernel private constructor(
 
     /** A telescope and the actual arguments consumed since its last head reduction. */
     private inner class ApplicationTelescope(
-        private val spine: LymTermSpine, private var tail: LymTerm,
+        val spine: LymTermSpine, private var tail: LymTerm,
     ) {
-        private var position = 0
+        var position = 0
+            private set
         private var batchStart = 0
         private lateinit var parameter: LymTerm
         private var substitution: CoreTelescopeSubstitution? = null
@@ -1163,6 +1164,7 @@ class LymKernel private constructor(
 
         private fun specialize(term: LymTerm, end: Int): LymTerm {
             if (batchStart == end || term.maxLooseBVarIndex < 0) return term
+            if (term is LymTerm.BVar && term.index < end - batchStart) return spine[end - 1 - term.index]
             val actuals = substitution ?: CoreTelescopeSubstitution(spine.arguments).also { substitution = it }
             return actuals.apply(term, batchStart, end, transformBudget())
         }
@@ -1203,17 +1205,13 @@ class LymKernel private constructor(
 
     private class ApplicationInferenceFrame(
         val term: LymTerm.App,
-        val spine: LymTermSpine,
         val telescope: ApplicationTelescope,
         val parent: ApplicationInferenceFrame?,
-    ) {
-        var argumentIndex = 0
-    }
+    )
 
-    private fun inferApp(context: CoreContext, term: LymTerm.App): LymTerm {
+    private fun inferApp(context: CoreContext, term: LymTerm.App, cache: ContextQueries): LymTerm {
         // Application arguments share this context. Suspend their parent checks instead
         // of consuming one JVM frame per nested constructor, preserving argument order.
-        val cache = queriesFor(context)
         fun frame(application: LymTerm.App, parent: ApplicationInferenceFrame?): ApplicationInferenceFrame {
             var head = application.function
             var arity = 1
@@ -1228,13 +1226,15 @@ class LymKernel private constructor(
             }
             val spine = application.applicationSpine(head, arity)
             val type = prefixType ?: inferCore(context, head)
-            return ApplicationInferenceFrame(application, spine, ApplicationTelescope(spine, type), parent)
+            return ApplicationInferenceFrame(application, ApplicationTelescope(spine, type), parent)
         }
         var current = frame(term, null)
         try {
             while (true) {
-                if (current.argumentIndex == current.spine.arity) {
-                    val actual = current.telescope.result()
+                val telescope = current.telescope
+                val index = telescope.position
+                if (index == telescope.spine.arity) {
+                    val actual = telescope.result()
                     // Closed applications have the same type in every valid local scope.
                     if (canShareApplicationType(current.term) && actual.maxLooseBVarIndex < 0) {
                         completedClosedApplicationTypes.store(current.term, actual)
@@ -1249,24 +1249,22 @@ class LymKernel private constructor(
                     } catch (error: CoreKernelException) {
                         throw applicationArgumentFailure(error, current)
                     }
-                    current.argumentIndex += 1
                     continue
                 }
-                if (!current.telescope.advanceTo(current.argumentIndex)) throw CoreKernelException(
-                    "application target is not a Pi type: ${checkNotNull(current.telescope.nonFunction).renderDiagnostic()}")
-                val argument = current.spine[current.argumentIndex]
+                if (!telescope.advanceTo(index)) throw CoreKernelException(
+                    "application target is not a Pi type: ${checkNotNull(telescope.nonFunction).renderDiagnostic()}")
+                val argument = telescope.spine[index]
                 try {
                     val known = if (argument is LymTerm.App) cachedInference(cache, argument) else null
                     if (argument is LymTerm.App && known == null) {
                         current = frame(argument, current)
                         continue
                     }
-                    if (argument is LymTerm.Lam) checkCore(context, argument, current.telescope.domain())
-                    else current.telescope.requireArgumentType(context, known ?: inferCore(context, argument))
+                    if (argument is LymTerm.Lam) checkCore(context, argument, telescope.domain())
+                    else telescope.requireArgumentType(context, known ?: inferCore(context, argument))
                 } catch (error: CoreKernelException) {
                     throw applicationArgumentFailure(error, current)
                 }
-                current.argumentIndex += 1
             }
         } catch (error: CoreKernelException) {
             var failure = error
@@ -1280,8 +1278,8 @@ class LymKernel private constructor(
     }
 
     private fun applicationArgumentFailure(error: CoreKernelException, frame: ApplicationInferenceFrame): CoreKernelException {
-        var head = frame.spine.head
-        var index = frame.argumentIndex
+        var head = frame.telescope.spine.head
+        var index = frame.telescope.position - 1
         while (head is LymTerm.App) {
             index++
             head = head.function

@@ -17,6 +17,19 @@ class DependentApplicationInferenceTest {
     }
 
     @Test
+    fun aParameterUsesAnActualWhileTheResultRefersOutsideTheTelescope() {
+        val scope = lccContext {
+            bind("P", prop)
+            bind("Q", prop)
+            bind("q", "Q".v)
+            bind("f", pi("R", prop) { pi("r", "R".v) { "P".v } })
+        }
+        val kernel = LymKernel.create()
+        assertEquals(bound(3), kernel.infer(scope, bound(0).app(bound(2)).app(bound(1))))
+        assertFailsWith<CoreKernelException> { kernel.infer(scope, bound(0).app(bound(3)).app(bound(1))) }
+    }
+
+    @Test
     fun openArgumentsSurvivePartialApplicationAndAComputedFunctionType() {
         val kernel = LymKernel.create()
         val signature = lccTerm { pi("A", type(0)) { pi("x", "A".v) { "A".v } } }

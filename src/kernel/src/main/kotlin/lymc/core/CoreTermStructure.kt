@@ -465,7 +465,7 @@ private fun LymTerm.sameOpenBounds(other: LymTerm, depth: Int, weakening: Int): 
     return adjusted == other.maxLooseBVarIndex && maxUniverseParameterId == other.maxUniverseParameterId
 }
 
-private fun LymTerm.bindersBeforeChild(index: Int): Int = when (this) {
+internal fun LymTerm.bindersBeforeChild(index: Int): Int = when (this) {
     is LymTerm.Pi, is LymTerm.Lam -> if (index == 1) 1 else 0
     is LymTerm.Let -> if (index == 2) 1 else 0
     else -> 0
