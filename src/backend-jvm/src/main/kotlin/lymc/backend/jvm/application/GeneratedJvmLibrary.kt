@@ -97,10 +97,14 @@ fun publishJvmInterfaceLibrary(
         }
     }
     val target = checked.target
+    val boundary = ArrayList<JvmPhysicalMethodSignature>(target.roots.size + target.externalSignatures.size)
     val contracts = target.roots.map { index ->
         val function = target.localAt(index)
-        physicalContract(function.physicalSignature(), target.layouts, identity, function.sourceName, callableGroups[function.sourceName])
+        val signature = function.physicalSignature()
+        boundary.add(signature)
+        physicalContract(signature, target.layouts, identity, function.sourceName, callableGroups[function.sourceName])
     }
+    boundary.addAll(target.externalSignatures)
     val names = exportNames(contracts.map { it.receipt })
     val exports = contracts.map { it.published(names) }
     recordJvmNames(exports.mapNotNull { export ->
@@ -115,7 +119,6 @@ fun publishJvmInterfaceLibrary(
             export.grouped?.let { put(it.direct.method, export.receipt.getValue("directMethod")) }
         }
     }
-    val boundary = target.roots.map { target.localAt(it).physicalSignature() } + target.externalSignatures
     val publicClassSlots = input.program.layouts.withIndex().filter { it.value.nominal in input.publicClasses }.map { it.index }
     val shared = boundary.flatMap { nominalBoundary(it.parameters, it.result, it.exceptionLayout) }.toSet() +
         publicClassSlots + target.layouts.importedNominalSlots() + input.program.sharedGenericNominalSlots()
@@ -181,8 +184,9 @@ internal fun publishJvmArchive(
             }
         }
     }
-    verifyClasses(exports, abi, classes, nominalEntries.values.mapTo(hashSetOf()) { it.classEntry }, canonicalClasses.values.toSet())
-    val listedCarriers = additionalCarriers.keys - nominalEntries.values.map { it.classEntry }.toSet()
+    val nominalFiles = nominalEntries.values.mapTo(hashSetOf()) { it.classEntry }
+    verifyClasses(exports, abi, classes, nominalFiles, canonicalClasses.values.toSet())
+    val listedCarriers = additionalCarriers.keys - nominalFiles
     val receipt = archiveReceipt(exports, classIdentity(classes).hex, interfaceIdentity) + requirements + nominalEntries.map { (owner, entry) ->
         val surface = if (entry.surface == JvmNominalAbiSurface.REFERENCE) ":reference" else ""
         "$nominalPrefix$owner" to "${entry.classEntry}:${entry.abi}$surface"
@@ -200,9 +204,8 @@ internal fun publishJvmArchive(
 internal fun writeJvmLibraryArchive(output: Path, entries: Map<String, ByteArray>): String =
     stageOutput(output) { temporary, destination ->
         require(entries.values.sumOf { it.size.toLong() } <= maxLibraryBytes) { "expanded JVM library exceeds the byte limit" }
-        writeJvmArchive(temporary, entries)
+        val digest = writeJvmArchive(temporary, entries)
         require(Files.size(temporary) <= maxLibraryBytes) { "JVM library '$output' exceeds the byte limit" }
-        val digest = ArtifactIdentity.file(temporary).hex
         Files.move(temporary, destination)
         digest
     }
@@ -245,7 +248,7 @@ internal class BoundJvmLibraries(
 
 /** Checked JVM signatures are also sufficient to build the host compiler's private classpath. */
 internal class CheckedJvmCalls(
-    val plan: CheckedJvmLinkPlan, private val roots: List<LibraryContract>, private val available: Map<String, LibrarySnapshot>,
+    val plan: CheckedJvmLinkPlan, roots: List<LibraryContract>, private val available: Map<String, LibrarySnapshot>,
     private val installed: Lazy<LibrarySnapshot?>,
 ) {
     fun link(): LinkedJvmLibraries = plan.link(available, installed)
@@ -408,25 +411,12 @@ internal fun bindJvmLibraries(
     return BoundJvmLibraries(pure, effects, contracts, installed, available, logicOrigins)
 }
 
-private fun verifySnapshotClasses(snapshot: LibrarySnapshot, expected: List<LibraryContract>) {
-    try {
-        verifyClasses(expected, sharedClasses(expected) + snapshot.carriers, snapshot.classes,
-            snapshot.nominalClasses.values.mapTo(hashSetOf()) { it.classEntry }, snapshot.canonicalEntries)
-    } catch (failure: IllegalArgumentException) {
-        snapshot.reject(failure.message.orEmpty())
-    } catch (_: IndexOutOfBoundsException) {
-        snapshot.reject("malformed class file in the checked library")
-    }
-}
-
 internal class LibrarySnapshot private constructor(
     private val file: Path, val archive: ByteArray,
     val classes: Map<String, ByteArray>, val exports: Map<String, Map<String, String>>,
     val requirements: Map<String, LibraryRequirement>,
     val nominalClasses: Map<String, PublishedJvmNominalClass>,
-    val carriers: Map<String, ByteArray>,
     val moduleInterface: String,
-    val canonicalEntries: Set<String>,
 ) {
     val aliases = kotlinLibraryMethods(exports.keys, exports.filter { (symbol, export) ->
         export.getValue("owner") == libraryFunctionOwner(symbol, member = true)
@@ -485,7 +475,8 @@ internal class LibrarySnapshot private constructor(
                 require(actual == abi) { "public JVM ABI differs for '$owner'" }
                 owner to PublishedJvmNominalClass(parts[0], abi, surface)
             }
-            require(nominalClasses.values.map { it.classEntry }.distinct().size == nominalClasses.size) {
+            val nominalFiles = nominalClasses.values.mapTo(hashSetOf()) { it.classEntry }
+            require(nominalFiles.size == nominalClasses.size) {
                 "duplicate published JVM nominal class entry"
             }
             val canonicalClasses = receipt.entries.filter { it.key.startsWith(canonicalPrefix) }.associate { (key, entry) ->
@@ -501,10 +492,9 @@ internal class LibrarySnapshot private constructor(
             }
             val additionalCarriers = receipt["carriers"]?.split(',').orEmpty()
             require(additionalCarriers == additionalCarriers.distinct().sorted() && additionalCarriers.all { name ->
-                sharedLibraryClass.matches(name) && name in classes && nominalClasses.values.none { it.classEntry == name }
+                sharedLibraryClass.matches(name) && name in classes && name !in nominalFiles
             }) { "invalid additional JVM carrier class list" }
-            val snapshot = LibrarySnapshot(path, archive, classes, exports, requirements, nominalClasses,
-                additionalCarriers.associateWith(classes::getValue), moduleInterface.hex, canonicalClasses.values.toSet())
+            val snapshot = LibrarySnapshot(path, archive, classes, exports, requirements, nominalClasses, moduleInterface.hex)
             if (receipt["classes"] != classIdentity(classes).hex) snapshot.reject("class file digest differs from the publication")
             val names = exportNames(exports.values)
             val contracts = exports.map { (symbol, export) ->
@@ -529,7 +519,14 @@ internal class LibrarySnapshot private constructor(
                 val generic = export.getValue("generic").takeIf { it.isNotEmpty() }
                 LibraryContract(method, export.getValue("descriptor"), shared, export, generic)
             }
-            verifySnapshotClasses(snapshot, contracts)
+            try {
+                val shared = sharedClasses(contracts) + additionalCarriers.associateWith(classes::getValue)
+                verifyClasses(contracts, shared, classes, nominalFiles, canonicalClasses.values.toSet())
+            } catch (failure: IllegalArgumentException) {
+                snapshot.reject(failure.message.orEmpty())
+            } catch (_: IndexOutOfBoundsException) {
+                snapshot.reject("malformed class file in the checked library")
+            }
             return snapshot
         }
     }
@@ -543,7 +540,7 @@ internal data class LibraryContract(
     val genericSignature: String?,
     val grouped: JvmGroupedEntry? = null,
 ) {
-    val methods = buildList {
+    val methods: List<LibraryMethod> get() = buildList {
         add(LibraryMethod(method.copy(methodName = receipt.getValue("method")), descriptor, genericSignature))
         receipt["directDescriptor"]?.let {
             add(LibraryMethod(method.copy(methodName = receipt.getValue("directMethod")), it, receipt.getValue("directGeneric").ifEmpty { null }))
@@ -636,24 +633,30 @@ private fun verifyClasses(
     }
     require(canonicalEntries.all(shared::containsKey)) { "a public canonical JVM class needs its shared carrier" }
     for ((name, bytes) in classes) {
-        require(ClassReader(bytes).className + ".class" == name) { "class name differs from its JAR entry '$name'" }
+        val reader = ClassReader(bytes)
+        val owner = reader.className
+        require("$owner.class" == name) { "class name differs from its JAR entry '$name'" }
+        val group = owners[owner]
+        if (group != null) {
+            verifyMethods(reader, group.flatMap { it.methods })
+            continue
+        }
         if (name in shared || name in nominalEntries || nominalEntries.any { isProviderNominalAuxiliaryClass(it, name) }) continue
-        require(permitted.any { owner -> name == "$owner.class" || name.startsWith("$owner\$") && '/' !in name.removePrefix(owner) }) { "unexpected JVM library class '$name'" }
+        require(owner in permitted || permitted.any { name.startsWith("$it\$") && '/' !in name.removePrefix(it) }) {
+            "unexpected JVM library class '$name'"
+        }
     }
     if (exports.isEmpty()) {
         require(nominalEntries.isNotEmpty() || canonicalEntries.isNotEmpty()) { "JVM library has no public executable or class" }
         return
     }
-    for ((owner, group) in owners) {
-        val entry = requireNotNull(classes["$owner.class"]) { "missing published JVM owner '$owner'" }
-        verifyMethods(entry, group.flatMap { it.methods })
-    }
+    for (owner in owners.keys) require("$owner.class" in classes) { "missing published JVM owner '$owner'" }
 }
 
-private fun verifyMethods(entry: ByteArray, entries: List<LibraryMethod>) {
-    val methods = entries.associateBy { it.method.methodName to it.descriptor }.toMutableMap()
+private fun verifyMethods(reader: ClassReader, entries: List<LibraryMethod>) {
+    val methods = entries.associateByTo(mutableMapOf()) { it.method.methodName to it.descriptor }
     require(methods.size == entries.size) { "duplicate published JVM method" }
-    ClassReader(entry).accept(object : ClassVisitor(Opcodes.ASM9) {
+    reader.accept(object : ClassVisitor(Opcodes.ASM9) {
         override fun visitMethod(
             access: Int, name: String, desc: String, genericSignature: String?, exceptions: Array<out String>?,
         ): MethodVisitor? {

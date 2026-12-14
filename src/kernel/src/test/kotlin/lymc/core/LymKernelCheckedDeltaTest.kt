@@ -9,6 +9,18 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LymKernelCheckedDeltaTest {
+    @Test fun deltaCountsSharedLeavesOnceAcrossTypeAndBody() {
+        val kernel = kernelWithTestData()
+        val name = LName("delta.identity")
+        val bool = CorePrelude.boolType()
+        val type = LymTerm.Pi(bool, bool)
+        val body = LymTerm.Lam(bool, LymTerm.BVar(0))
+        kernel.checkDeclaration(UncheckedDeclaration(name, type, body))
+        assertEquals(setOf(CorePrelude.BOOL), termDependencies(type, body))
+        assertNull(CheckedEnvironmentDelta.capture(kernel.environment, setOf(name), termNodeLimit = 3))
+        assertEquals(4L, CheckedEnvironmentDelta.capture(kernel.environment, setOf(name), termNodeLimit = 4)?.termNodes)
+    }
+
     @Test fun scopeIndependentHeadsSurviveSealingAndNewObservers() {
         val kernel = kernelWithTestData()
         val hidden = LName("delta.hidden")

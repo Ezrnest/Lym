@@ -205,8 +205,14 @@ class SourceElaborator(
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
-    private val generics = implicitParameters + symbols.associate { it.name to it.implicitParameters }
-    private val primary = primaryConstructors + symbols.filter { it.primaryConstructor }.map { it.name }
+    // Module checks supply complete, frozen tables. Standalone callers can supply
+    // just their imports, in which case local declarations complete the tables.
+    private val generics = if (symbols.all { implicitParameters[it.name] == it.implicitParameters }) {
+        java.util.Map.copyOf(implicitParameters)
+    } else implicitParameters + symbols.associate { it.name to it.implicitParameters }
+    private val primary = if (symbols.all { !it.primaryConstructor || it.name in primaryConstructors }) {
+        java.util.Set.copyOf(primaryConstructors)
+    } else primaryConstructors + symbols.filter { it.primaryConstructor }.map { it.name }
     private val declarations = symbols.associate { it.spelling to it.name }
     private val lexicalNames = buildMap<String, List<List<LogicNameBinding>>> {
         val layers = listOf(importedNames,

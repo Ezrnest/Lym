@@ -123,14 +123,13 @@ fun LymTerm.withoutUnusedLets(): LymTerm {
 
 /** Whether the term refers to the given de Bruijn index in its outer context. */
 fun LymTerm.usesOuterBinder(index: Int): Boolean {
+    var found = false
     transformScoped(0) { term, depth ->
-        when {
-            term is LymTerm.BVar && term.index == index + depth -> return true
-            term.maxLooseBVarIndex < index + depth || term.childCount == 0 -> term
-            else -> null
-        }
+        val target = index + depth
+        if (term is LymTerm.BVar && term.index == target) found = true
+        if (found || term.maxLooseBVarIndex < target || term.childCount == 0) term else null
     }
-    return false
+    return found
 }
 
 /** Collect the referenced de Bruijn slots of the enclosing context. */
@@ -302,8 +301,8 @@ private inline fun LymTerm.substituteArguments(
     budget: CoreTransformBudget?,
     outerLift: Int = 0,
     under: Int = 0,
-    shiftArgument: (LymTerm, Int) -> LymTerm = { argument, depth -> argument.shift(depth, budget = budget) },
-    argumentAt: (Int) -> LymTerm,
+    crossinline shiftArgument: (LymTerm, Int) -> LymTerm = { argument, depth -> argument.shift(depth, budget = budget) },
+    crossinline argumentAt: (Int) -> LymTerm,
 ): LymTerm {
     var shifts: TelescopeArgumentShifts? = null
     return substituteOuterBinders(argumentCount, budget, argumentAt, outerLift, under) { argument, depth ->
@@ -315,10 +314,10 @@ private inline fun LymTerm.substituteArguments(
 private inline fun LymTerm.substituteOuterBinders(
     argumentCount: Int,
     budget: CoreTransformBudget?,
-    argumentAt: (Int) -> LymTerm,
+    crossinline argumentAt: (Int) -> LymTerm,
     outerLift: Int = 0,
     under: Int = 0,
-    shiftArgument: (LymTerm, Int) -> LymTerm,
+    crossinline shiftArgument: (LymTerm, Int) -> LymTerm,
 ): LymTerm {
     if (argumentCount == 0 || maxLooseBVarIndex < under) return this
     return transformScoped(under, budget) { term, depth ->
@@ -494,20 +493,24 @@ private class ScopedTransformScratch {
 
 private val scopedTransformScratch = ThreadLocal.withInitial(::ScopedTransformScratch)
 
-/** An iterative transform with fixed substitutions for the lifetime of this traversal.
- * Large traversals share rebuilt nodes at the same binder depth. */
-private inline fun LymTerm.transformScoped(
+// Keep the binder depth unboxed and share the iterative walk across substitution rules.
+private fun interface ScopedTransform {
+    fun finish(term: LymTerm, depth: Int): LymTerm?
+}
+
+/** Large traversals share rebuilt nodes at the same binder depth. */
+private fun LymTerm.transformScoped(
     initialDepth: Int,
     budget: CoreTransformBudget? = null,
-    finish: (LymTerm, Int) -> LymTerm?,
+    transform: ScopedTransform,
 ): LymTerm {
-    finish(this, initialDepth)?.let { return it }
+    transform.finish(this, initialDepth)?.let { return it }
     val scratch = scopedTransformScratch.get()
     val pending = scratch.spare ?: ScopedTransformStack()
     // Shifting an inserted argument can recursively start another transform.
     scratch.spare = null
     try {
-        return transformPending(pending, scratch, initialDepth, budget, finish)
+        return transformPending(pending, scratch, initialDepth, budget, transform)
     } finally {
         pending.memo?.let { scratch.releaseMemo(it) }
         pending.memo = null
@@ -515,12 +518,12 @@ private inline fun LymTerm.transformScoped(
     }
 }
 
-private inline fun LymTerm.transformPending(
+private fun LymTerm.transformPending(
     pending: ScopedTransformStack,
     scratch: ScopedTransformScratch,
     initialDepth: Int,
     budget: CoreTransformBudget?,
-    finish: (LymTerm, Int) -> LymTerm?,
+    transform: ScopedTransform,
 ): LymTerm {
     val values = pending.values
     var remainingBeforeMemo = 128
@@ -537,7 +540,7 @@ private inline fun LymTerm.transformPending(
             values.addLast(result)
             continue
         }
-        val result = finish(term, depth)
+        val result = if (term === this) null else transform.finish(term, depth)
         if (result != null) {
             values.addLast(result)
             continue
@@ -552,12 +555,7 @@ private inline fun LymTerm.transformPending(
         }
         pending.push(term, depth, rebuild = true)
         for (index in term.childCount - 1 downTo 0) {
-            val childDepth = depth + when {
-                term is LymTerm.Pi && index == 1 -> 1
-                term is LymTerm.Lam && index == 1 -> 1
-                term is LymTerm.Let && index == 2 -> 1
-                else -> 0
-            }
+            val childDepth = depth + term.bindersBeforeChild(index)
             pending.push(term.childAt(index)!!, childDepth)
         }
     }

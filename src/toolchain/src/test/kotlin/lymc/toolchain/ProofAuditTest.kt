@@ -2,15 +2,19 @@ package lymc.toolchain
 
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertSame
 import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runMaintenance
+import lymc.core.LName
 import lymc.core.LymTerm
 import org.junit.jupiter.api.io.TempDir
 
@@ -61,7 +65,18 @@ class ProofAuditTest {
         val args = mutableListOf("verify-proof", proof.target, proof.file.toString(), proof.digest)
         if (extra != null) args.addAll(listOf("--with-proof", extra.file.toString(), extra.digest))
         if (complete) args.add("--complete")
-        return maintain(args, expected)
+        if (extra == null || !complete || expected != 0) return maintain(args, expected)
+        val report = ByteArrayOutputStream()
+        val timings = ByteArrayOutputStream()
+        val status = runMaintenance(args + "--timings", PrintStream(report), PrintStream(timings))
+        assertEquals(0, status, timings.toString())
+        assertFalse("timing " in report.toString())
+        val lines = timings.toString().lines()
+        for (stage in listOf("proof-read", "proof-interfaces", "source-check", "proof-evidence")) {
+            assertEquals(1, lines.count { it == "timing $stage started" }, stage)
+            assertEquals(1, lines.count { it.startsWith("timing $stage finished ") }, stage)
+        }
+        return report.toString()
     }
 
     private fun assertReport(report: String, opaque: String, vararg verified: String) {
@@ -85,6 +100,29 @@ class ProofAuditTest {
         assertReport(verify(client), provider.target, client.target)
         assertContains(verify(client, complete = true, expected = 1), provider.target)
         assertReport(verify(client, provider, complete = true), "", client.target, provider.target)
+    }
+
+    @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {
+        val logic = byteArrayOf(1, 2, 3)
+        val publication = ArtifactIdentity.content(logic)
+        val attachment = ProofAttachment(LName("laws.first"), publication, mapOf(publication to logic), emptyList(), emptyList())
+        fun read(bytes: ByteArray, pinned: ProofAttachment? = null): ProofAttachment {
+            val file = Files.write(root.resolve("record.lymproof"), bytes)
+            return ProofAttachment.read(ProofInput(file, ArtifactIdentity.content(bytes).hex), pinned)
+        }
+        val encoded = attachment.encode()
+        val pinned = read(encoded)
+        val supplement = attachment.copy(target = LName("laws.second"))
+        assertSame(pinned.interfaces.getValue(publication), read(supplement.encode(), pinned).interfaces.getValue(publication))
+        val changed = supplement.copy(interfaces = mapOf(publication to byteArrayOf(1, 2, 4)))
+        val mismatch = assertFailsWith<LogicInputError> { read(changed.encode(), pinned) }
+        assertContains(mismatch.message.orEmpty(), "mismatched publication")
+
+        // Extending the graph into the target name must fail even with a matching file digest.
+        val header = ByteBuffer.wrap(encoded)
+        header.putInt(Int.SIZE_BYTES, header.getInt(Int.SIZE_BYTES) + 1)
+        val failure = assertFailsWith<LogicInputError> { read(encoded) }
+        assertContains(failure.message.orEmpty(), "trailing core-term bytes")
     }
 
     @Test fun foldProofNeedsOnlyTheMatchingPublicationAndNoStrategyImplementation() {
@@ -151,6 +189,8 @@ class ProofAuditTest {
 
         val inputs = providerInputs("laws", sources) + "--publication"
         val provider = export("laws.pickEq", inputs + publication)
+        val attachment = ProofAttachment.read(ProofInput(provider.file, provider.digest))
+        assertEquals(publication, ArtifactIdentity.content(attachment.interfaces.getValue(attachment.publication)).hex)
         val command = listOf("export-proof", provider.target, "--output", provider.file.toString()) + inputs
         assertContains(maintain(command + file, expected = 1), "publication mismatch")
         Files.writeString(source, Files.readString(source) + "\npublic fun marker(): Bool = true\n")
@@ -278,6 +318,9 @@ class ProofAuditTest {
         val digest = publish("trees", listOf(tree), library)
         val inputs = providerInputs("trees", listOf(tree))
         val provider = export("trees.mapSize", inputs)
+        val evidence = ProofAttachment.read(ProofInput(provider.file, provider.digest)).evidence
+        assertEquals(listOf("mapSizeConsStep", "mapSizeNodeStep", "mapSize"),
+            evidence.map { it.name.value.substringAfterLast('.') })
         val unrelated = export("trees.mapNode", inputs)
         Files.delete(tree)
 

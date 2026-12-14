@@ -10,9 +10,9 @@ import lymc.toolchain.verifyProof
 
 private val maintenanceUsage = """
     lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold] [--timings]
-    lym-maintenance replay NAME [--dependencies] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
-    lym-maintenance export-proof NAME --output FILE [--publication SHA256] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
-    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--complete]
+    lym-maintenance replay NAME [--dependencies] [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+    lym-maintenance export-proof NAME --output FILE [--timings] [--publication SHA256] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--complete] [--timings]
 """.trimIndent()
 
 internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
@@ -29,9 +29,11 @@ private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream
         val input = ProofInput(Path.of(args[1]), args[2])
         val additions = mutableListOf<ProofInput>()
         var complete = false
+        var timings: CompilationTimings? = null
         var i = 3
         while (i < args.size) {
             when (args[i++]) {
+                "--timings" -> if (timings != null) return usage() else timings = CompilationTimings(err)
                 "--complete" -> if (complete) return usage() else complete = true
                 "--with-proof" -> {
                     if (i + 1 >= args.size) return usage()
@@ -41,7 +43,7 @@ private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream
                 else -> return usage()
             }
         }
-        val report = verifyProof(args.first(), input, additions, complete)
+        val report = verifyProof(args.first(), input, additions, complete, timings)
         out.println("verified proof ${args.first()} publication=${report.publication}")
         out.println("verified=${report.verified.sorted()}")
         out.println("opaque=${report.opaque.sorted()}")

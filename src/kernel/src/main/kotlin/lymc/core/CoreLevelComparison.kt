@@ -2,6 +2,13 @@ package lymc.core
 
 import java.util.IdentityHashMap
 
+internal fun equivalentLevels(left: List<CoreLevel>, right: List<CoreLevel>): Boolean {
+    if (left === right) return true
+    if (left.size != right.size) return false
+    for (index in left.indices) if (!left[index].equivalentTo(right[index])) return false
+    return true
+}
+
 internal fun compareLevels(left: CoreLevel, right: CoreLevel, equality: Boolean): Boolean {
     var lhs = left
     var rhs = right

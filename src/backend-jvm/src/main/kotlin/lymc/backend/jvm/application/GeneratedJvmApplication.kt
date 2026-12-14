@@ -2,11 +2,9 @@ package lymc.backend.jvm.application
 
 import java.nio.file.Files
 import java.nio.file.Path
-import lymc.artifact.ArtifactIdentity
 import lymc.backend.jvm.abi.JvmValueAbi
 import lymc.backend.jvm.abi.JvmNominalAbi
 import lymc.backend.jvm.ir.sharedGenericNominalSlots
-import lymc.backend.jvm.abi.JvmNominalClassSignature
 import lymc.backend.jvm.ir.JvmDataLayout
 import lymc.backend.jvm.ir.JvmPhysicalMethodSignature
 import lymc.backend.jvm.ir.JvmMethodSignature
@@ -46,28 +44,30 @@ private const val ENTRY_FILE = "LymEntry.kt"
 private const val ABI_DIRECTORY = "callable-abi"
 
 class CompiledJvmApplication internal constructor(
-    private val clientFiles: Map<String, ByteArray>, private val libraries: LinkedJvmLibraries,
+    private val clientFiles: Map<String, ByteArray>, libraries: LinkedJvmLibraries,
 ) {
+    // The checked classpath can be released once compilation or linking is complete.
+    private val plan = libraries.plan
+    private val archives = libraries.archives()
+
     /** Replace the complete selection of imported implementations without recompiling the client. */
     fun relink(libraries: List<JvmLibraryInput>): CompiledJvmApplication {
-        val replaced = this.libraries.plan.link(libraries)
+        val replaced = plan.link(libraries)
         replaced.classesWith(clientFiles)
         return CompiledJvmApplication(clientFiles, replaced)
     }
 
     private fun files(): Map<String, ByteArray> = buildMap {
         putAll(clientFiles)
-        put(JVM_METADATA_FILE, libraries.executableMetadata(clientFiles.keys.any(::isPinnedNativeJvmResource)).toByteArray(Charsets.UTF_8))
-        val (name, bytes) = linkPlanResource(libraries.plan)
+        put(JVM_METADATA_FILE, jvmEntryMetadata(clientFiles.keys.any(::isPinnedNativeJvmResource), archives.size).toByteArray(Charsets.UTF_8))
+        val (name, bytes) = linkPlanResource(plan)
         put(name, bytes)
-        putAll(linkedJvmResources(libraries.archives()))
+        putAll(linkedJvmResources(archives))
     }
 
     fun writeClassDirectory(output: Path) = writeJvmClassDirectory(output, files())
 
-    fun writeJar(output: Path): String = writeJvmJar(output, files()) {
-        ArtifactIdentity.file(it).hex
-    }
+    fun writeJar(output: Path): String = writeJvmJar(output, files())
 }
 
 /** Exports a checked application with its command-line entry. */
@@ -168,8 +168,7 @@ class GeneratedJvmApplication internal constructor(
                     groupedEntries = calls.groupedEntries)
                 val carriers = (nominalAbi.classes - nominalAbi.importedGenericClassEntries) + valueAbi.classes
                 ApplicationCode(checked, nominalAbi, source, calls, carriers,
-                    renderNominalClassSources(nominalAbi, valueAbi, target, sharesCapacityError = usesHostRuntime), nominalAbi.ownedProviderClasses,
-                    nominalAbi.importedProviderClasses.values.associate { it.classEntry to it.stub }, nominalAbi.importedReferenceHeaders,
+                    renderNominalClassSources(nominalAbi, valueAbi, target, sharesCapacityError = usesHostRuntime),
                     usesHostRuntime, nativeResources)
             }
         }
@@ -180,7 +179,7 @@ class GeneratedJvmApplication internal constructor(
         Files.writeString(directory.resolve(ENTRY_FILE), source)
         for ((name, text) in code.nominalSources) Files.writeString(directory.resolve(name), text)
         Files.writeString(directory.resolve("lym-jvm.properties"),
-            libraries.executableMetadata(code.nativeResources.isNotEmpty()) + "source=$ENTRY_FILE\n")
+            jvmEntryMetadata(code.nativeResources.isNotEmpty(), libraries.size) + "source=$ENTRY_FILE\n")
         for ((name, bytes) in code.abi) {
             val target = directory.resolve(ABI_DIRECTORY).resolve(name)
             Files.createDirectories(target.parent)
@@ -201,13 +200,13 @@ class GeneratedJvmApplication internal constructor(
 internal class ApplicationCode(
     val checked: CheckedJvmExecutable, val nominalAbi: JvmNominalAbi,
     val source: String, val calls: CheckedJvmCalls, val abi: Map<String, ByteArray>,
-    val nominalSources: Map<String, String>, private val nominalClasses: Map<String, JvmNominalClassSignature>,
-    val nominalHeaders: Map<String, ByteArray>,
-    val referenceHeaders: Map<String, ByteArray>,
+    val nominalSources: Map<String, String>,
     private val usesHostRuntime: Boolean,
     val nativeResources: Map<String, ByteArray>,
 ) {
     val valueAbi: JvmValueAbi get() = nominalAbi.valueAbi
+    val nominalHeaders: Map<String, ByteArray> get() = nominalAbi.importedProviderClasses.values.associate { it.classEntry to it.stub }
+    val referenceHeaders: Map<String, ByteArray> get() = nominalAbi.importedReferenceHeaders
 
     fun compile(classpath: Map<String, ByteArray>, source: String = this.source, detached: Boolean = false): Map<String, ByteArray> {
         val dependencies = if (classpath.isEmpty()) emptyList() else listOf(classpath)
@@ -220,7 +219,7 @@ internal class ApplicationCode(
         require(classes.keys.none { it in classpath }) { "JVM application shadows a dependency class" }
         val entry = JVM_ENTRY_CLASS.replace('.', '/') + ".class"
         check(entry in classes) { "Kotlin compiler produced no JVM class '$entry'" }
-        for (nominal in nominalClasses.values) {
+        for (nominal in nominalAbi.ownedProviderClasses.values) {
             nominal.verifyImplementation(checkNotNull(classes[nominal.classEntry] ?: abi[nominal.classEntry]) {
                 "missing emitted class '${nominal.classEntry}'"
             })
@@ -228,9 +227,6 @@ internal class ApplicationCode(
         return classes + abi + nativeResources + (LYM_LICENSE_PATH to lymLicense.toByteArray(Charsets.UTF_8))
     }
 }
-
-private fun LinkedJvmLibraries.executableMetadata(hasNativeResources: Boolean) =
-    jvmEntryMetadata(requiresLymRuntime = size != 0 || hasNativeResources, linkedLibraryCount = size)
 
 internal fun defaultJvmTarget(
     method: JvmStaticMethod?, externals: Map<Int, JvmMethodSignature> = emptyMap(),

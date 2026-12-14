@@ -36,8 +36,7 @@ class JvmLinkInput internal constructor(
         require(files.values.sumOf { it.size.toLong() } <= maxClientBytes) { "expanded JVM client exceeds the byte limit" }
         val entries = mapOf(KOTLIN_EXECUTABLE_MANIFEST to jvmManifest(commandLine = false)) + files + linkPlanResource(plan)
         require(entries.size <= maxArchiveEntries) { "JVM link input '$output' has too many archive entries" }
-        writeJvmArchive(temporary, entries)
-        val digest = ArtifactIdentity.file(temporary).hex
+        val digest = writeJvmArchive(temporary, entries)
         Files.move(temporary, destination)
         digest
     }

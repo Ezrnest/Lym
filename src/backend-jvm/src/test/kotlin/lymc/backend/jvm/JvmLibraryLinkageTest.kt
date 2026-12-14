@@ -177,7 +177,17 @@ class JvmLibraryLinkageTest {
             .associate { it.substringBefore('=') to it.substringAfter('=') }
         assertEquals("", receipt.getValue("export.0.shared"))
         val noSharedClasses = ArtifactIdentity.build("v0.43 JVM library classes") { count(0) }
-        for ((key, previous) in listOf("target" to "25", "kotlin" to "2.0.0")) {
+        fun rejected(key: String, fields: Map<String, String>, contents: Map<String, ByteArray> = files): String {
+            val encoded = fields.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }.encodeToByteArray()
+            val incompatible = root.resolve("provider-$key.jar")
+            val hash = writeJvmArchive(incompatible, contents + (JVM_TARGET_LIBRARY to encoded))
+            return assertFailsWith<KotlinBackendException> {
+                LibrarySnapshot.read(JvmLibraryInput(incompatible, hash))
+            }.message.orEmpty()
+        }
+        val noClasses = files.filterKeys { !it.endsWith(".class") }
+        assertContains(rejected("missing", receipt + ("classes" to noSharedClasses.hex), noClasses), "missing published JVM owner")
+        for ((key, previous) in listOf("target" to "25", "kotlin" to "2.0.0", "descriptor" to "()V")) {
             val changed = receipt.toMutableMap()
             changed["export.0.$key"] = previous
             changed["export.0.abi"] = ArtifactIdentity.build("JVM library exported ABI") {
@@ -187,14 +197,9 @@ class JvmLibraryLinkageTest {
                 }
                 hash(noSharedClasses)
             }.hex
-            val encoded = changed.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }.encodeToByteArray()
-            val incompatible = root.resolve("provider-$key.jar")
-            writeJvmArchive(incompatible, files + (JVM_TARGET_LIBRARY to encoded))
-            val failure = assertFailsWith<KotlinBackendException> {
-                LibrarySnapshot.read(JvmLibraryInput(incompatible, ArtifactIdentity.file(incompatible).hex))
-            }
-            assertContains(failure.message.orEmpty(), "unsupported JVM ABI for '$selected'")
-            assertContains(failure.message.orEmpty(), previous)
+            val message = rejected(key, changed)
+            assertContains(message, if (key == "descriptor") "lacks the checked JVM descriptor" else "unsupported JVM ABI for '$selected'")
+            assertContains(message, previous)
         }
     }
 

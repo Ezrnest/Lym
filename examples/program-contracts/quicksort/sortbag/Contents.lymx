@@ -15,7 +15,7 @@ import lym.math.nat.compare.natEqual
 private type Weights(length: Nat) = (k: Nat, Lt<k,length>) -> Nat
 
 private ghost fun tail(length: Nat, f: Weights(Succ(length))): Weights(length) #transparent =
-    { k: Nat -> { valid: Lt<k,length> -> f(Succ(k),valid) } }
+    { k: Nat, valid: Lt<k,length> -> f(Succ(k),valid) }
 
 private ghost fun sumWeights(length: Nat): Weights(length) -> Nat #transparent = when (length) {
     case Zero => { _: Weights(Zero) -> Zero }
@@ -80,7 +80,7 @@ private theorem oneChangedWeight(length: Nat): (f: Weights(length)) -> (g: Weigh
 }
 
 private ghost fun indexWeights<n: Size>(f: Index<n> -> Nat): Weights(n.toNat) #transparent =
-    { k: Nat -> { valid: Lt<k,n.toNat> -> f(Index<n>(Size(k),valid)) } }
+    { k: Nat, valid: Lt<k,n.toNat> -> f(Index<n>(Size(k),valid)) }
 
 private ghost fun total<n: Size>(f: Index<n> -> Nat): Nat #transparent = sumWeights(n.toNat)(indexWeights<n>(f))
 

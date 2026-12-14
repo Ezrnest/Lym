@@ -71,6 +71,29 @@ class LymKernelNbeConversionTest {
     }
 
     @Test
+    fun proofArgumentsFollowTheZeroConditionsOfSparseUniverseParameters() {
+        val kernel = kernelWithPoint()
+        val name = LName("KernelNbe.observeGuarded")
+        val sort = CoreLevel.IMax(universeParam(7), CoreLevel.Max(universeParam(9), universeParam(3)))
+        val signature = LymTerm.Pi(LymTerm.Sort(sort), LymTerm.Pi(bound(0), pointType))
+        kernel.checkDeclaration(lccTrustedAxiom(name.value, signature, universeParameters = listOf(7, 3, 9)))
+
+        val proofs = lccContext {
+            bind("P", prop)
+            bind("first", "P".v)
+            bind("second", "P".v)
+        }
+        val other = LymTerm.Const(pointType.name.child("other"))
+        // imax ignores its left operand exactly when both right-hand levels are zero.
+        val proofCall = LymTerm.Const(name, listOf(level(1), level(0), level(0))).app(bound(2))
+        assertTrue(kernel.isDefEq(proofs, pointType, proofCall.app(bound(1)), proofCall.app(bound(0))))
+        for (levels in listOf(listOf(0, 1, 0), listOf(0, 0, 1))) {
+            val dataCall = LymTerm.Const(name, levels.map(::level)).app(pointType)
+            assertFalse(kernel.isDefEq(CoreContext.empty, pointType, dataCall.app(point), dataCall.app(other)))
+        }
+    }
+
+    @Test
     fun typedNormalizeProducesEtaLongFunctions() {
         val kernel = kernelWithPoint()
         val function = LName("KernelNbe.etaLongFunction")
@@ -133,6 +156,37 @@ class LymKernelNbeConversionTest {
         val expanded = lccTerm { const(mk)(const(field)(neutral)) }
         assertEquals(expanded, kernel.normalize(CoreContext.empty, boxType, neutral))
         assertTrue(kernel.isDefEq(CoreContext.empty, boxType, neutral, expanded))
+    }
+
+    @Test
+    fun comparingNestedNeutralRecordsDoesNotRetryTheSameFailedApplications() {
+        val kernel = kernelWithPoint()
+        val box = LName("KernelNbe.FunctionBox")
+        val boxType = LymTerm.Const(box)
+        val make = box.child("mk")
+        val get = box.child("get")
+        kernel.checkInductive(lccInductive(box.value, type(0)) {
+            constructor(make.value, lccTerm { (pointType to pointType) to boxType })
+            record("get")
+        })
+        val context = CoreContext.empty.extend("x", boxType).extend("y", boxType)
+        val wrap = LymTerm.Const(LName("KernelNbe.wrap"))
+        kernel.checkDeclaration(lccTrustedAxiom(wrap.name.value, lccTerm { boxType to boxType }))
+        fun nested(value: LymTerm) = (1..16).fold(value) { term, _ -> wrap.app(term) }
+        val left = nested(bound(1))
+        val right = nested(bound(0))
+        val expanded = lccTerm { const(make)(lam("p", pointType) { const(get)(left.weaken(1), "p".v) }) }
+        assertTrue(kernel.isDefEq(context, boxType, left, expanded))
+        assertFalse(kernel.withSpeculativeNormalizationLimit(10_000, 20_000) {
+            kernel.isDefEq(context, boxType, left, right)
+        })
+        assertFailsWith<CoreKernelException> { kernel.isDefEq(context, boxType, left, wrap.app(point)) }
+
+        // Failure of congruence is inconclusive when reduction can discard the argument.
+        val ignore = LymTerm.Const(LName("KernelNbe.ignore"))
+        kernel.checkDeclaration(lccDefinition(ignore.name.value, lccTerm { boxType to pointType },
+            lccTerm { lam("unused", boxType) { point } }))
+        assertTrue(kernel.isDefEq(context, pointType, ignore.app(left), ignore.app(right)))
     }
 
     @Test

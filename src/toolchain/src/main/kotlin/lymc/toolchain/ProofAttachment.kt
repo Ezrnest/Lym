@@ -71,9 +71,11 @@ internal data class ProofAttachment(
                 throw LogicInputError("export the proof from the defining module of '${selected.name}'")
             }
             val evidence = selected.owner.exportTheoremEvidence(selected.name)
-            val publication = ArtifactIdentity.content(LogicLibraryCodec.encode(contents))
+            val archive = LogicLibraryCodec.encode(contents)
+            val publication = ArtifactIdentity.content(archive)
             val interfaces = buildMap {
-                put(publication, LogicLibraryCodec.encode(contents, includeTactics = false))
+                val hasTactics = contents.modules.values.any { it.surface?.tacticImplementations?.isNotEmpty() == true }
+                put(publication, if (hasTactics) LogicLibraryCodec.encode(contents, includeTactics = false) else archive)
                 for (library in imports) {
                     put(library.publication, LogicLibraryCodec.encode(library.contents, includeTactics = false))
                 }
@@ -81,7 +83,7 @@ internal data class ProofAttachment(
             return ProofAttachment(selected.name, publication, interfaces, selected.owner.kernelRules.sorted(), evidence)
         }
 
-        fun read(input: ProofInput): ProofAttachment {
+        fun read(input: ProofInput, root: ProofAttachment? = null): ProofAttachment {
             if (!Files.isRegularFile(input.file)) throw LogicInputError("expected a proof file: ${input.file}")
             val bytes = Files.newInputStream(input.file).use { it.readNBytes(LogicLibraryCodec.maxBytes + 1) }
             if (bytes.size > LogicLibraryCodec.maxBytes) throw LogicInputError("proof attachment exceeds the byte limit")
@@ -91,12 +93,25 @@ internal data class ProofAttachment(
             try {
                 val stream = DataInputStream(bytes.inputStream())
                 format(stream.readInt() == FORMAT, "unsupported proof format")
-                val roots = CoreTermCodec().decode(stream.readNBytes(stream.readCount(stream.available()))).roots
+                val roots = CoreTermCodec().decode(stream.coreSection(bytes)).roots
                 with(ReplayReader(stream, roots)) {
                     val target = name()
                     val publication = ArtifactIdentity.parse(readRequiredString())
                     val materials = values {
-                        ArtifactIdentity.parse(readRequiredString()) to readNBytes(readCount(available()))
+                        val identity = ArtifactIdentity.parse(readRequiredString())
+                        val size = readCount(available() - Int.SIZE_BYTES)
+                        if (root == null) {
+                            identity to ByteArray(size).also(::readFully)
+                        } else {
+                            // Supplements may only repeat logical bytes already pinned by the root.
+                            val pinned = root.interfaces[identity]
+                            val offset = bytes.size - available()
+                            if (pinned == null || !java.util.Arrays.equals(bytes, offset, offset + size, pinned, 0, pinned.size)) {
+                                throw LogicInputError("mismatched publication ${identity.hex} for '$target'")
+                            }
+                            skipNBytes(size.toLong())
+                            identity to pinned
+                        }
                     }
                     val interfaces = materials.toMap()
                     format(materials.size == interfaces.size && publication in interfaces, "invalid proof publication records")

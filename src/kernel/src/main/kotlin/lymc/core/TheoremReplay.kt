@@ -58,6 +58,9 @@ internal class TheoremReplay {
             }
             if (!active.add(name)) throw CoreKernelException("circular theorem dependency at '$name'")
             val pending = ArrayDeque(declaration.proofDependencies)
+            // Set iteration can vary between JVMs. Visit siblings in name order
+            // while still recording every certificate after its dependencies.
+            if (pending.size > 1) pending.sortDescending()
             val visited = mutableSetOf<LName>()
             val axioms = linkedSetOf<LName>()
             while (pending.isNotEmpty()) {

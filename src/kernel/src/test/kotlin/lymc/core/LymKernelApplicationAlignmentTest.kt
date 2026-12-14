@@ -156,6 +156,17 @@ class LymKernelApplicationAlignmentTest {
         assertTrue(kernel.isDefEq(CoreContext.empty, head.app(argument), argument))
     }
 
+    @Test fun aFailureInANestedApplicationHeadKeepsEachRecursorArgument() {
+        val kernel = kernel()
+        val recursor = LymTerm.Const(CorePrelude.BOOL.child("rec"), listOf(level(1)))
+        val missing = LymTerm.Const(LName("ApplicationAlignment.missing")).app(bool)
+        val invalid = recursor.app(recursor.app(missing))
+        val error = assertFailsWith<CoreKernelException> { kernel.infer(CoreContext.empty, invalid) }
+        val message = error.message.orEmpty()
+        assertEquals(2, message.split("motive argument 1").size - 1, message)
+        assertTrue("unknown core declaration ApplicationAlignment.missing" in message, message)
+    }
+
     @Test fun unknownConstantsAndMalformedUniverseInstancesStillFail() {
         val kernel = kernel()
         val head = LymTerm.Const(identity)

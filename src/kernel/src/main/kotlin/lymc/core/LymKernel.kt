@@ -312,7 +312,7 @@ class LymKernel private constructor(
         validateExpectedType(context, expectedType, "typed definitional equality expected type")
         checkCore(context, left, expectedType)
         checkCore(context, right, expectedType)
-        return isDefEqTypedCore(context, expectedType, left, right, checked = true)
+        return isDefEqTypedCore(context, expectedType, left, right)
     }
 
     fun isDefEq(context: CoreContext, left: LymTerm, right: LymTerm): Boolean {
@@ -320,7 +320,7 @@ class LymKernel private constructor(
         val leftType = inferCore(context, left)
         val rightType = inferCore(context, right)
         if (!isTypeDefEqCore(context, leftType, rightType, checked = true)) return false
-        return isDefEqTypedCore(context, leftType, left, right, checked = true)
+        return isDefEqTypedCore(context, leftType, left, right)
     }
 
     fun normalize(context: CoreContext, expectedType: LymTerm, term: LymTerm): LymTerm {
@@ -395,7 +395,7 @@ class LymKernel private constructor(
         clearConversionCaches()
         completedHeads.clear()
         if (closed != null) {
-            closed.cache.clearComparisons()
+            closed.clearComparisons()
             contextCaches[closed.key] = closed
             recentQueries = closed
         }
@@ -1041,12 +1041,12 @@ class LymKernel private constructor(
             resultSpine.arguments[2] == LymTerm.BVar(0)
     }
 
-    private fun inferCore(context: CoreContext, term: LymTerm): LymTerm = inferCached(context, term) {
+    private fun inferCore(context: CoreContext, term: LymTerm): LymTerm = inferCached(context, term) { cache ->
         when (term) {
             is LymTerm.BVar -> inferBVar(context, term)
             is LymTerm.Sort -> inferSort(term)
             is LymTerm.Const -> inferConst(term)
-            is LymTerm.App -> inferApp(context, term)
+            is LymTerm.App -> inferApp(context, term, checkNotNull(cache))
             is LymTerm.Pi -> inferPi(context, term)
             is LymTerm.Lam -> inferLam(context, term)
             is LymTerm.Let -> inferLet(context, term)
@@ -1055,11 +1055,11 @@ class LymKernel private constructor(
         }
     }
 
-    private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: () -> LymTerm): LymTerm {
+    private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: (ContextQueries?) -> LymTerm): LymTerm {
         // Shifted bindings and instantiated constants already have their own caches.
-        val cache = if (term.childCount == 0) null else cacheFor(context)
+        val cache = if (term.childCount == 0) null else queriesFor(context)
         if (cache != null) cachedInference(cache, term)?.let { return it }
-        val result = inferType()
+        val result = inferType(cache)
         if (cache != null) {
             cache.putInfer(term, result)
             // Inference already checked all child names in this declaration environment.
@@ -1068,10 +1068,15 @@ class LymKernel private constructor(
         return result
     }
 
-    private fun cachedInference(cache: KernelContextCaches, term: LymTerm): LymTerm? =
+    private fun cachedInference(cache: ContextQueries, term: LymTerm): LymTerm? =
         cache.infer(term) ?: if (term is LymTerm.App && canShareApplicationType(term)) {
             completedClosedApplicationTypes[term]
         } else null
+
+    private fun bothInferred(context: CoreContext, left: LymTerm, right: LymTerm): Boolean {
+        val cache = queriesFor(context)
+        return cachedInference(cache, left) != null && cachedInference(cache, right) != null
+    }
 
     // Provisional inductive declarations may still be undergoing their scope check.
     private fun canShareApplicationType(term: LymTerm.App): Boolean =
@@ -1146,9 +1151,10 @@ class LymKernel private constructor(
 
     /** A telescope and the actual arguments consumed since its last head reduction. */
     private inner class ApplicationTelescope(
-        private val spine: LymTermSpine, private var tail: LymTerm,
+        val spine: LymTermSpine, private var tail: LymTerm,
     ) {
-        private var position = 0
+        var position = 0
+            private set
         private var batchStart = 0
         private lateinit var parameter: LymTerm
         private var substitution: CoreTelescopeSubstitution? = null
@@ -1158,6 +1164,7 @@ class LymKernel private constructor(
 
         private fun specialize(term: LymTerm, end: Int): LymTerm {
             if (batchStart == end || term.maxLooseBVarIndex < 0) return term
+            if (term is LymTerm.BVar && term.index < end - batchStart) return spine[end - 1 - term.index]
             val actuals = substitution ?: CoreTelescopeSubstitution(spine.arguments).also { substitution = it }
             return actuals.apply(term, batchStart, end, transformBudget())
         }
@@ -1198,18 +1205,14 @@ class LymKernel private constructor(
 
     private class ApplicationInferenceFrame(
         val term: LymTerm.App,
-        val spine: LymTermSpine,
         val telescope: ApplicationTelescope,
-    ) {
-        var argumentIndex = 0
-    }
+        val parent: ApplicationInferenceFrame?,
+    )
 
-    private fun inferApp(context: CoreContext, term: LymTerm.App): LymTerm {
+    private fun inferApp(context: CoreContext, term: LymTerm.App, cache: ContextQueries): LymTerm {
         // Application arguments share this context. Suspend their parent checks instead
         // of consuming one JVM frame per nested constructor, preserving argument order.
-        val pending = ArrayDeque<ApplicationInferenceFrame>()
-        val cache = cacheFor(context)
-        fun frame(application: LymTerm.App): ApplicationInferenceFrame {
+        fun frame(application: LymTerm.App, parent: ApplicationInferenceFrame?): ApplicationInferenceFrame {
             var head = application.function
             var arity = 1
             var prefixType: LymTerm? = null
@@ -1223,59 +1226,60 @@ class LymKernel private constructor(
             }
             val spine = application.applicationSpine(head, arity)
             val type = prefixType ?: inferCore(context, head)
-            return ApplicationInferenceFrame(application, spine, ApplicationTelescope(spine, type))
+            return ApplicationInferenceFrame(application, ApplicationTelescope(spine, type), parent)
         }
-        var current = frame(term)
+        var current = frame(term, null)
         try {
             while (true) {
-                if (current.argumentIndex == current.spine.arity) {
-                    val actual = current.telescope.result()
+                val telescope = current.telescope
+                val index = telescope.position
+                if (index == telescope.spine.arity) {
+                    val actual = telescope.result()
                     // Closed applications have the same type in every valid local scope.
                     if (canShareApplicationType(current.term) && actual.maxLooseBVarIndex < 0) {
                         completedClosedApplicationTypes.store(current.term, actual)
                     }
                     // inferCached records the root. Only nested applications bypass it.
-                    if (pending.isEmpty()) return actual
+                    val parent = current.parent ?: return actual
                     cache.putInfer(current.term, actual)
                     checkedStructuralConstants.store(current.term, Unit)
-                    current = pending.removeLast()
+                    current = parent
                     try {
                         current.telescope.requireArgumentType(context, actual)
                     } catch (error: CoreKernelException) {
                         throw applicationArgumentFailure(error, current)
                     }
-                    current.argumentIndex += 1
                     continue
                 }
-                if (!current.telescope.advanceTo(current.argumentIndex)) throw CoreKernelException(
-                    "application target is not a Pi type: ${checkNotNull(current.telescope.nonFunction).renderDiagnostic()}")
-                val argument = current.spine[current.argumentIndex]
-                if (argument is LymTerm.App && cachedInference(cache, argument) == null) {
-                    pending.addLast(current)
-                    current = frame(argument)
-                    continue
-                }
+                if (!telescope.advanceTo(index)) throw CoreKernelException(
+                    "application target is not a Pi type: ${checkNotNull(telescope.nonFunction).renderDiagnostic()}")
+                val argument = telescope.spine[index]
                 try {
-                    if (argument is LymTerm.Lam) checkCore(context, argument, current.telescope.domain())
-                    else current.telescope.requireArgumentType(context, inferCore(context, argument))
+                    val known = if (argument is LymTerm.App) cachedInference(cache, argument) else null
+                    if (argument is LymTerm.App && known == null) {
+                        current = frame(argument, current)
+                        continue
+                    }
+                    if (argument is LymTerm.Lam) checkCore(context, argument, telescope.domain())
+                    else telescope.requireArgumentType(context, known ?: inferCore(context, argument))
                 } catch (error: CoreKernelException) {
                     throw applicationArgumentFailure(error, current)
                 }
-                current.argumentIndex += 1
             }
         } catch (error: CoreKernelException) {
             var failure = error
-            while (pending.isNotEmpty()) {
-                val parent = pending.removeLast()
+            var parent = current.parent
+            while (parent != null) {
                 failure = applicationArgumentFailure(failure, parent)
+                parent = parent.parent
             }
             throw failure
         }
     }
 
     private fun applicationArgumentFailure(error: CoreKernelException, frame: ApplicationInferenceFrame): CoreKernelException {
-        var head = frame.spine.head
-        var index = frame.argumentIndex
+        var head = frame.telescope.spine.head
+        var index = frame.telescope.position - 1
         while (head is LymTerm.App) {
             index++
             head = head.function
@@ -1335,7 +1339,7 @@ class LymKernel private constructor(
         val leftKind = inferCore(context, leftType)
         val rightKind = inferCore(context, rightType)
         if (!defEqCore(context, leftKind, rightKind, checked = true)) return false
-        return isDefEqTypedCore(context, leftKind, leftType, rightType, checked = true)
+        return isDefEqTypedCore(context, leftKind, leftType, rightType)
     }
 
     private val activeRecordEta = ArrayList<RecordEtaComparison>()
@@ -1353,22 +1357,23 @@ class LymKernel private constructor(
         }
     }
 
+    // Both terms have been checked at the expected type. Projection preserves this
+    // judgement (earlier dependent fields agree), as does application to a fresh binder.
     private fun isDefEqTypedCore(
-        context: CoreContext, expectedType: LymTerm, left: LymTerm, right: LymTerm, checked: Boolean = false,
+        context: CoreContext, expectedType: LymTerm, left: LymTerm, right: LymTerm,
     ): Boolean {
         val typeWhnf = whnfCore(expectedType)
+        // Comparing two stuck projections can lead back to their receivers. The
+        // enclosing comparison already tried ordinary conversion before expanding them.
+        if (activeRecordEta.any { it.matches(context, typeWhnf, left, right) }) {
+            recordEtaCycles++
+            return false
+        }
         if (isProofTypeCore(context, typeWhnf)) return true
-        if (defEqCore(context, left, right, checked)) return true
+        if (defEqCore(context, left, right, checked = true)) return true
 
         val recordTarget = recordEtaTarget(typeWhnf)
         if (recordTarget != null) {
-            // A stuck projection can compare its record operands by congruence,
-            // which reaches the same eta expansion again. Extra binders may
-            // have been introduced when comparing function-valued fields.
-            if (activeRecordEta.any { it.matches(context, typeWhnf, left, right) }) {
-                recordEtaCycles++
-                return false
-            }
             activeRecordEta += RecordEtaComparison(context, typeWhnf, left, right)
             try {
                 val leftFields = recordConstructorFields(recordTarget, left)
@@ -1376,6 +1381,7 @@ class LymKernel private constructor(
                 for (fieldIndex in 0 until recordTarget.fieldCount) {
                     val leftField = leftFields?.get(fieldIndex) ?: recordProjection(recordTarget, left, fieldIndex)
                     val rightField = rightFields?.get(fieldIndex) ?: recordProjection(recordTarget, right, fieldIndex)
+                    if (leftField.sameStructure(rightField)) continue
                     val fieldType = inferCore(context, leftField)
                     if (!isDefEqTypedCore(context, fieldType, leftField, rightField)) return false
                 }
@@ -1441,7 +1447,7 @@ class LymKernel private constructor(
 
     private fun isProofTypeCore(context: CoreContext, type: LymTerm): Boolean {
         val kind = whnfCore(inferCore(context, type))
-        return kind is LymTerm.Sort && kind.level.equivalentTo(PROP_SORT_LEVEL)
+        return kind is LymTerm.Sort && kind.level.isAlwaysZero
     }
 
     private fun recordEtaTarget(typeWhnf: LymTerm): CoreRecordEtaTarget? {
@@ -1663,7 +1669,7 @@ class LymKernel private constructor(
     ): LymTerm? {
         if (recursor.motivePolicy != CoreRecursorMotivePolicy.LARGE ||
             head.levels.size != recursor.universeParameters.size ||
-            head.levels.last().equivalentTo(PROP_SORT_LEVEL) ||
+            head.levels.last().isAlwaysZero ||
             recursor.constructorCases.size != 1 || argumentCount < recursor.fixedArgumentCount) return null
         val plan = if (recursor.inductiveName in singletonProofs) singletonProofs[recursor.inductiveName] else {
             environment.lookupInductive(recursor.inductiveName)?.let(CoreSingletonProof::from)
@@ -2035,7 +2041,7 @@ class LymKernel private constructor(
             if (!checked) requireKnownConstantsForStructuralDefEq(left)
             return true
         }
-        val cache = cacheFor(context)
+        val cache = queriesFor(context)
         if (equalCompletedNormalForms(left, right)) return true
         val pair = ConversionPair(left, right)
         val state = cache.defEqState(pair)
@@ -2065,15 +2071,19 @@ class LymKernel private constructor(
     }
 
     private fun defEqUncached(context: CoreContext, left: LymTerm, right: LymTerm, checked: Boolean): Boolean {
-        if (left is LymTerm.App && right is LymTerm.App) {
+        val early = if (left is LymTerm.App && right is LymTerm.App) {
             if (left.sameStructure(right)) {
                 if (!checked) requireKnownConstantsForStructuralDefEq(left)
                 return true
             }
-            if (!aligningApplications && compareBeforeHeadReduction(context, left, right, checked)) return true
-        }
+            compareBeforeHeadReduction(context, left, right, checked)
+        } else null
+        if (early == true) return true
         val leftWhnf = whnfCore(left)
         val rightWhnf = whnfCore(right)
+        // A reducible head can discard a differing operand. For two unchanged
+        // applications the failed spine comparison would repeat exactly the same work.
+        if (early == false && leftWhnf === left && rightWhnf === right) return false
         if (leftWhnf.sameStructure(rightWhnf)) {
             if (!checked) requireKnownConstantsForStructuralDefEq(leftWhnf)
             return true
@@ -2123,9 +2133,7 @@ class LymKernel private constructor(
             leftWhnf is LymTerm.Sort && rightWhnf is LymTerm.Sort ->
                 leftWhnf.level.equivalentTo(rightWhnf.level)
             leftWhnf is LymTerm.Const && rightWhnf is LymTerm.Const ->
-                leftWhnf.name == rightWhnf.name &&
-                    leftWhnf.levels.size == rightWhnf.levels.size &&
-                    equivalentLevels(leftWhnf.levels, rightWhnf.levels)
+                leftWhnf.name == rightWhnf.name && equivalentLevels(leftWhnf.levels, rightWhnf.levels)
             leftWhnf is LymTerm.App || rightWhnf is LymTerm.App ->
                 defEqApplications(context, leftWhnf, rightWhnf, checked)
             leftWhnf is LymTerm.Pi && rightWhnf is LymTerm.Pi ->
@@ -2158,13 +2166,11 @@ class LymKernel private constructor(
         return defEqSpine(context, AlignedHead(left), AlignedHead(right), checked)
     }
 
+    /** Null means that no common application spine was compared. */
     private fun compareBeforeHeadReduction(
         context: CoreContext, left: LymTerm.App, right: LymTerm.App, checked: Boolean,
-    ): Boolean {
-        if (!checked) {
-            val cache = cacheFor(context)
-            if (cachedInference(cache, left) == null || cachedInference(cache, right) == null) return false
-        }
+    ): Boolean? {
+        if (aligningApplications || !checked && !bothInferred(context, left, right)) return null
         if (checkedClosuresEqual(left, right)) return true
         // A common neutral or definition has one declared telescope. Decide
         // proof irrelevance and eta on its original operands before delta
@@ -2173,23 +2179,27 @@ class LymKernel private constructor(
         val second = AlignedHead(right)
         first.inspect()
         second.inspect()
-        return first.arity == second.arity && first.head.sameStructure(second.head) &&
-            (first.head is LymTerm.Const || first.head is LymTerm.BVar) &&
-            defEqSpine(context, first, second, checkedApplications = true)
+        if (first.arity != second.arity || !first.head.sameStructure(second.head) ||
+            first.head !is LymTerm.Const && first.head !is LymTerm.BVar) return null
+        return defEqSpine(context, first, second, checkedApplications = true)
     }
+
+    // Alignment is non-reentrant. Resolve declarations through the current environment
+    // even after the kernel has installed more declarations or sealed a file.
+    private val closureConversion = ClosureConversion(
+        unfold = { reduceAtomicHead(it, UnfoldingGuard.empty)?.term },
+        recursor = { environment.lookupRecursorByName(it) },
+        proofParameter = ::declaredProofParameter,
+        limit = APPLICATION_ALIGNMENT_LIMIT,
+        projection = ::projectionApplication,
+        charge = { speculativeTransforms?.active()?.visitStep() },
+    )
 
     private fun checkedClosuresEqual(
         left: LymTerm, right: LymTerm, arguments: List<LymTerm> = emptyList(), start: Int = 0, end: Int = 0,
     ): Boolean {
         val ownsBudget = speculativeTransforms?.active() == null
-        fun compare(): Boolean = ClosureConversion(
-            unfold = { reduceAtomicHead(it, UnfoldingGuard.empty)?.term },
-            recursor = environment::lookupRecursorByName,
-            proofParameter = ::declaredProofParameter,
-            remaining = APPLICATION_ALIGNMENT_LIMIT,
-            projection = ::projectionApplication,
-            charge = { speculativeTransforms?.active()?.visitStep() },
-        ).equal(left, right, arguments, start, end)
+        fun compare(): Boolean = closureConversion.equal(left, right, arguments, start, end)
 
         aligningApplications = true
         return try {
@@ -2317,11 +2327,9 @@ class LymKernel private constructor(
         if (left.arity == 0) return true
         val leftSpine = left.applicationSpine()
         val rightSpine = right.applicationSpine()
-        val cache = cacheFor(context)
         // The heads and preceding arguments are convertible. Thus two checked
         // operands have definitionally equal domains even in a dependent telescope.
-        val checkedTelescope = checkedApplications ||
-            cachedInference(cache, left.term) != null && cachedInference(cache, right.term) != null
+        val checkedTelescope = checkedApplications || bothInferred(context, left.term, right.term)
         var telescope: ApplicationTelescope? = null
         for (index in 0 until leftSpine.arity) {
             val first = leftSpine[index]
@@ -2335,27 +2343,26 @@ class LymKernel private constructor(
                 checkCore(context, first, domain)
                 checkCore(context, second, domain)
             }
-            if (!isDefEqTypedCore(context, domain, first, second, checked = true)) return false
+            if (!isDefEqTypedCore(context, domain, first, second)) return false
         }
         return true
     }
 
-    private class ParameterSort(private val universes: List<Int>, private val level: CoreLevel) {
-        private val groundProof = if (level.maxParameterId < 0) level.equivalentTo(PROP_SORT_LEVEL) else null
-        private val parameter = (level as? CoreLevel.Param)?.let { universes.indexOf(it.id) } ?: -1
-        private var previousLevels: List<CoreLevel>? = null
-        private var previousProof = false
+    /** Record which universe arguments must be zero for this domain to be in Prop. */
+    private class ParameterSort(universes: List<Int>, level: CoreLevel) {
+        private val required = when {
+            level.isAlwaysZero -> emptyList()
+            level is CoreLevel.Fixed || level is CoreLevel.Succ -> null
+            level is CoreLevel.Param -> listOf(universes.indexOf(level.id))
+            else -> level.parametersRequiredForZero()?.let { ids ->
+                universes.indices.filter { universes[it] in ids }.takeIf { it.size == ids.size }
+            }
+        }
 
         fun isProofAt(levels: List<CoreLevel>): Boolean {
-            if (groundProof != null) return groundProof
-            if (parameter in levels.indices) return levels[parameter].equivalentTo(PROP_SORT_LEVEL)
-            if (previousLevels == levels) return previousProof
-            val arguments = HashMap<Int, CoreLevel>(universes.size)
-            for (index in 0 until minOf(universes.size, levels.size)) arguments[universes[index]] = levels[index]
-            val proof = level.substituteParams(arguments).equivalentTo(PROP_SORT_LEVEL)
-            previousLevels = levels
-            previousProof = proof
-            return proof
+            val positions = required ?: return false
+            for (index in positions.indices) if (levels.getOrNull(positions[index])?.isAlwaysZero != true) return false
+            return true
         }
     }
 
@@ -2381,13 +2388,6 @@ class LymKernel private constructor(
         return sort.isProofAt(constant.levels)
     }
 
-    private fun equivalentLevels(left: List<CoreLevel>, right: List<CoreLevel>): Boolean {
-        for (index in left.indices) {
-            if (!left[index].equivalentTo(right[index])) return false
-        }
-        return true
-    }
-
     private fun canReuseCheckedTheoremQueries(): Boolean = provisionalDeclarations.isEmpty() &&
         speculativeTransforms?.active() == null && unfoldingTrace?.active() == null
 
@@ -2396,7 +2396,7 @@ class LymKernel private constructor(
         // Keep inferred types in their original scopes. Raw reduction and failed
         // comparisons can depend on absent names and must be run again.
         removeReclaimedContexts()
-        for (queries in contextCaches.values) queries.cache.clearComparisons()
+        for (queries in contextCaches.values) queries.clearComparisons()
         clearReductionCaches()
         completedHeads.clear()
     }
@@ -2426,8 +2426,6 @@ class LymKernel private constructor(
         instantiatedTypes.clear()
         instantiatedValues.clear()
     }
-
-    private fun cacheFor(context: CoreContext): KernelContextCaches = queriesFor(context).cache
 
     // Re-entering the same binder should recover the typing already done in that scope.
     private val conversionScopes = arrayOfNulls<WeakReference<CoreContext>>(128)
@@ -2466,11 +2464,6 @@ class LymKernel private constructor(
             val reclaimed = reclaimedContexts.poll() as ContextKey? ?: return
             contextCaches.remove(reclaimed)
         }
-    }
-
-    private class ContextQueries(val key: ContextKey) {
-        val cache = KernelContextCaches()
-        var validated = false
     }
 
     private sealed interface ContextLookupKey {
@@ -2649,7 +2642,9 @@ class LymKernel private constructor(
         operator fun get(term: LymTerm): T? = current?.get(term) ?: previous?.get(term)
 
         fun store(term: LymTerm, value: T) {
-            var entries = current ?: IdentityHashMap<LymTerm, T>().also { current = it }
+            // Most binder scopes only see a handful of terms. A full generation still
+            // reuses its grown backing table when the next generation rotates.
+            var entries = current ?: IdentityHashMap<LymTerm, T>(4).also { current = it }
             if (entries.size >= generationSize) {
                 val next = previous?.also { it.clear() } ?: IdentityHashMap()
                 previous = entries
@@ -2665,7 +2660,8 @@ class LymKernel private constructor(
         }
     }
 
-    private class KernelContextCaches {
+    private class ContextQueries(val key: ContextKey) {
+        var validated = false
         private var infer: RecentTerms<LymTerm>? = null
         private var activeDefEq: HashSet<ConversionPair>? = null
         private var recentDefEq: LinkedHashMap<ConversionPair, LymDefEqState>? = null
@@ -2691,7 +2687,7 @@ class LymKernel private constructor(
         }
 
         fun startDefEq(pair: ConversionPair) {
-            val active = activeDefEq ?: HashSet<ConversionPair>().also { activeDefEq = it }
+            val active = activeDefEq ?: HashSet<ConversionPair>(4).also { activeDefEq = it }
             active += pair
         }
 
@@ -2702,7 +2698,7 @@ class LymKernel private constructor(
         fun rememberDefEq(pair: ConversionPair, state: LymDefEqState) {
             // Evict only completed comparisons. Active pairs still protect the
             // current conversion from revisiting a pair in either orientation.
-            val recent = recentDefEq ?: object : LinkedHashMap<ConversionPair, LymDefEqState>(16, 0.75f, true) {
+            val recent = recentDefEq ?: object : LinkedHashMap<ConversionPair, LymDefEqState>(4, 0.75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ConversionPair, LymDefEqState>?): Boolean =
                     size > 1024
             }.also { recentDefEq = it }

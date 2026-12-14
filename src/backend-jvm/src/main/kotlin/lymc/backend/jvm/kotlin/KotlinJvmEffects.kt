@@ -131,6 +131,25 @@ internal fun renderNominalClassSources(
     }
 }
 
+private fun JvmProgram.checkSharedLayouts(nominalAbi: JvmNominalAbi?, exportsLibrary: Boolean) {
+    val sharedLayouts = buildSet<Int> {
+        for (external in externalSignatures) {
+            addAll(nominalBoundary(external.parameters, external.result, external.exceptionLayout))
+        }
+        if (exportsLibrary) {
+            for (index in roots) {
+                val exported = localAt(index)
+                addAll(nominalBoundary(exported.parameters, exported.result, exported.exceptionLayout))
+            }
+        }
+    }
+    for (slot in sharedLayouts) {
+        require(nominalAbi?.className(slot) != null) {
+            "JVM boundary needs a shared class for '${layouts[slot].owner}'"
+        }
+    }
+}
+
 internal fun StringBuilder.writeJvmMethods(
     target: JvmProgram, values: KotlinValues,
     nominalAbi: JvmNominalAbi?, publicEntries: Set<JvmStaticMethod>, exportsLibrary: Boolean,
@@ -138,40 +157,31 @@ internal fun StringBuilder.writeJvmMethods(
     names: LibraryMethodNames? = null,
     hasExpressionWorker: (Int) -> Boolean,
 ) {
-    val sharedLayouts = buildSet<Int> {
-        for (external in target.externalSignatures) {
-            addAll(nominalBoundary(external.parameters, external.result, external.exceptionLayout))
-        }
-        if (exportsLibrary) {
-            for (index in target.roots) {
-                val exported = target.localAt(index)
-                addAll(nominalBoundary(exported.parameters, exported.result, exported.exceptionLayout))
-            }
-        }
-    }
-    for (slot in sharedLayouts) {
-        require(nominalAbi?.className(slot) != null) {
-            "JVM boundary needs a shared class for '${target.layouts[slot].owner}'"
-        }
-    }
     fun typeName(type: JvmEffectType): String = values.nominalTypeName(type, target.layouts, nominalAbi)
 
-    if (values.declaresCarriers) for ((slot, layout) in target.layouts.withIndex()) {
-        if (layout.nativeException != null || nominalAbi?.className(slot) != null) continue
-        writeNominalClass(target, slot, values, nominalAbi, "Nominal$slot", indent = "    ", publicFields = false)
+    if (values.declaresCarriers) {
+        target.checkSharedLayouts(nominalAbi, exportsLibrary)
+        for ((slot, layout) in target.layouts.withIndex()) {
+            if (layout.nativeException != null || nominalAbi?.className(slot) != null) continue
+            writeNominalClass(target, slot, values, nominalAbi, "Nominal$slot", indent = "    ", publicFields = false)
+        }
     }
 
     // Keep method and carrier declaration order stable for already published JVM receipts.
-    val (expressions, regions) = target.staticWorkers()
-        .filter { (_, worker) -> worker.method.className == values.owner }
-        .map { (index, function) -> function to hasExpressionWorker(index) }
-        .partition { (_, expression) -> expression }
-    val cleanupTags = regions.map { it.first }.cleanupTags()
-    val workers = target.staticWorkers().associate { (_, worker) -> worker.method to worker }
-    for ((index, function) in target.staticWorkers()) values.directApplications.register(function, hasExpressionWorker(index))
+    val workers = mutableMapOf<JvmStaticMethod, JvmFunction>()
+    val expressions = mutableListOf<JvmFunction>()
+    val regions = mutableListOf<JvmFunction>()
+    for ((index, function) in target.staticWorkers()) {
+        val expression = hasExpressionWorker(index)
+        workers[function.method] = function
+        values.directApplications.register(function, expression)
+        if (function.method.className != values.owner) continue
+        if (expression) expressions.add(function) else regions.add(function)
+    }
     values.directApplications.publish(workers)
+    val cleanupTags = regions.cleanupTags()
     writeCleanupSupport(cleanupTags, "    ")
-    for ((function, expression) in regions + expressions) {
+    fun writeMethod(function: JvmFunction, expression: Boolean) {
         val parameters = function.parameters.mapIndexed { slot, type -> "p$slot: ${typeName(type)}" }
         val visibility = when (function.method) {
             in publicEntries -> "public"
@@ -208,6 +218,8 @@ internal fun StringBuilder.writeJvmMethods(
             appendLine("    }")
         }
     }
+    for (function in regions) writeMethod(function, expression = false)
+    for (function in expressions) writeMethod(function, expression = true)
     values.directApplications.writeMethods(this, values, names)
 }
 

@@ -12,6 +12,18 @@ class CoreDeepTermTest {
     private val depth = 65_536
 
     @Test
+    fun scopedRewriteVisitsTheRootOnceAndPreservesBinderDepth() {
+        val term = LymTerm.Let(prop(), value, LymTerm.Lam(prop(), bound(2)))
+        val depths = mutableListOf<Int>()
+        val result = term.rewriteScoped { part, depth ->
+            depths += depth
+            if (part is LymTerm.BVar) step else null
+        }
+        assertEquals(listOf(0, 0, 0, 1, 1, 2), depths)
+        assertSame(step, ((result as LymTerm.Let).body as LymTerm.Lam).body)
+    }
+
+    @Test
     fun deepOpenApplicationsSupportShiftSubstitutionAndTelescopeInstantiation() {
         val open = spine(LymTerm.BVar(0))
         assertEquals(3, (bottom(open.shift(3)) as LymTerm.BVar).index)

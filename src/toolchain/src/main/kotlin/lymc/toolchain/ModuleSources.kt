@@ -80,11 +80,33 @@ internal class ModuleSources(
     private val byPackage = mutableMapOf<String, MutableList<ParsedLogicSource>>()
     private val discovered = mutableMapOf<String, List<Path>>()
     private val reachableProjects = mutableMapOf<Path, Set<Path>>()
-    private val preludeManifest = resource("META-INF/lym-prelude-sources")
-    private val preludePaths = sourcePaths(preludeManifest, "Prelude")
-    private val prelude = preludePaths.groupBy(::packageOfPath)
-    private val optIn = sourcePaths(resource("META-INF/lym-opt-in-sources"), "opt-in").groupBy(::packageOfPath).also { listed ->
-        listed.keys.firstOrNull { it in prelude || it in publishedPackages }?.let { name ->
+    // Manifest entries belong to this class loader. Source contents and provider
+    // conflicts are checked against the inputs of each request.
+    private companion object {
+        val preludeManifest by lazy { resource("META-INF/lym-prelude-sources") }
+        val preludePaths by lazy { sourcePaths(preludeManifest, "Prelude") }
+        val prelude by lazy { preludePaths.groupBy(::packageOfPath) }
+        val optIn by lazy { sourcePaths(resource("META-INF/lym-opt-in-sources"), "opt-in").groupBy(::packageOfPath) }
+
+        private fun resource(path: String): String =
+            ModuleSources::class.java.classLoader.getResourceAsStream(path)?.use { it.readAllBytes().decodeToString() }
+                ?: throw LogicInputError("missing bootstrap resource '$path'")
+
+        private fun sourcePaths(manifest: String, description: String): List<String> =
+            manifest.lineSequence().filter(String::isNotBlank).toList().also { paths ->
+                if (paths.isEmpty() || paths.toSet().size != paths.size || paths.any { path ->
+                        !path.startsWith("lym/") || path.split('/').any { it.isBlank() || it == "." || it == ".." } ||
+                            !validLibraryPackage(packageOfPath(path)) || !isSourceSpelling(path)
+                    }) {
+                    throw LogicInputError("invalid $description source manifest: expected unique listed package source files")
+                }
+            }
+
+        private fun isSourceSpelling(name: String): Boolean = name.endsWith(".lym", true) || name.endsWith(".lymx", true)
+    }
+
+    init {
+        optIn.keys.firstOrNull { it in prelude || it in publishedPackages }?.let { name ->
             throw LogicInputError("opt-in package '$name' has another installed or published provider")
         }
     }
@@ -139,20 +161,6 @@ internal class ModuleSources(
         LogicSourceRevision(path, sourceTextDigest(resource(path)))
     }
 
-    private fun resource(path: String): String =
-        javaClass.classLoader.getResourceAsStream(path)?.use { it.readAllBytes().decodeToString() }
-            ?: throw LogicInputError("missing bootstrap resource '$path'")
-
-    private fun sourcePaths(manifest: String, description: String): List<String> =
-        manifest.lineSequence().filter(String::isNotBlank).toList().also { paths ->
-            if (paths.isEmpty() || paths.toSet().size != paths.size || paths.any { path ->
-                    !path.startsWith("lym/") || path.split('/').any { it.isBlank() || it == "." || it == ".." } ||
-                        !validLibraryPackage(packageOfPath(path)) || !isSourceSpelling(path)
-                }) {
-                throw LogicInputError("invalid $description source manifest: expected unique listed package source files")
-            }
-        }
-
     private fun parse(path: String, text: String, cacheGroups: Boolean = false, allowNativeBindings: Boolean = false): ParsedLogicSource {
         val revision = LogicSourceRevision(path, sourceTextDigest(text))
         previous[path]?.takeIf { it.revision == revision && (allowNativeBindings || it.program.nativeBindings.isEmpty()) }?.let { return it }
@@ -188,7 +196,6 @@ internal class ModuleSources(
 
     private fun isSource(path: Path): Boolean = isSourceSpelling(path.fileName.toString())
 
-    private fun isSourceSpelling(name: String): Boolean = name.endsWith(".lym", true) || name.endsWith(".lymx", true)
 
     private fun discover(name: String): List<Path> = discovered.getOrPut(name) { findPackageFiles(name) }
 

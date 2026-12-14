@@ -134,13 +134,14 @@ data class NominalFieldOperand(
     /** Native fields store the authored payload itself. The slot denotes a place without performing a read. */
     fun logicalSlot(receiver: LymTerm, rank: CoreLevel): LymTerm {
         val identity = LymTerm.Lam(type, bound(0))
-        val constructor = LymTerm.Const(slotFamily.child("intro"), listOf(rank))
+        val constructor = LymTerm.Const(slotConstructor, listOf(rank))
         return listOf(type, type, key, LymTerm.App(addressAccessor, receiver), identity, identity)
             .fold(constructor as LymTerm, LymTerm::App)
     }
 
     companion object {
         val slotFamily = LName("lym.program.semantics.NominalSlot")
+        internal val slotConstructor = slotFamily.child("intro")
     }
 }
 

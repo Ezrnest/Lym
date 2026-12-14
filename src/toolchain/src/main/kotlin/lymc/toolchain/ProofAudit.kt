@@ -20,24 +20,24 @@ internal data class ProofAuditReport(
 /** Additional proofs may discharge assumptions but never supply or replace the customer's logical environment. */
 internal fun verifyProof(
     target: String, input: ProofInput, additions: List<ProofInput>, complete: Boolean,
+    timings: CompilationTimings?,
 ): ProofAuditReport {
-    val root = ProofAttachment.read(input)
-    if (root.target.value != target) throw LogicInputError("proof is for '${root.target}', expected '$target'")
-    val attachments = linkedMapOf(root.target to root)
-    for (extra in additions) {
-        val proof = ProofAttachment.read(extra)
-        if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
-        for ((identity, logic) in proof.interfaces) {
-            if (!logic.contentEquals(root.interfaces[identity])) {
-                throw LogicInputError("mismatched publication ${identity.hex} for '${proof.target}'")
-            }
+    val attachments = linkedMapOf<LName, ProofAttachment>()
+    val root = timings.measurePhase("proof-read") {
+        val main = ProofAttachment.read(input)
+        if (main.target.value != target) throw LogicInputError("proof is for '${main.target}', expected '$target'")
+        attachments[main.target] = main
+        for (extra in additions) {
+            val proof = ProofAttachment.read(extra, main)
+            if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
         }
+        main
     }
-    val records = root.interfaces.map { (identity, logic) ->
-        PublishedLogicLibrary.forProofAudit(input.file, identity, logic)
+    val records = timings.measurePhase("proof-interfaces") {
+        root.interfaces.map { (identity, logic) -> PublishedLogicLibrary.forProofAudit(input.file, identity, logic) }
     }
-    return CompilationSession.forProofAudit(records).use { session ->
-        val checked = session.checkLibraryFor(target)
+    val checked = CompilationSession.forProofAudit(records, timings).use { it.checkLibraryFor(target) }
+    return timings.measurePhase("proof-evidence") {
         val selected = checked.selectExport(target)
         if (selected.name != root.target) throw LogicInputError("expected the original declaration '$target'")
         val publicProofs = linkedMapOf<LName, String>()
@@ -73,7 +73,7 @@ internal fun verifyProof(
             reported.putAll(result.reportedAxioms)
             val prefix = paths[name].orEmpty().dropLast(1)
             for ((endpoint, path) in result.dependencyPaths) {
-                paths.getOrPut(endpoint) { prefix + path }
+                if (endpoint !in paths) paths[endpoint] = prefix + path
             }
             for (dependency in result.opaque) {
                 if (dependency !in required) {

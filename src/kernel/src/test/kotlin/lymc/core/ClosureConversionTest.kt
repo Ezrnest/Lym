@@ -50,6 +50,66 @@ class ClosureConversionTest {
     }
 
     @Test
+    fun repeatedComparisonsGetFreshFuelAndRespectChangesInVisibility() {
+        val pair = LymTerm.Const(LName("pair"))
+        val alias = LymTerm.Const(LName("alias"))
+        val value = LymTerm.Const(LName("value"))
+        val left = pair.app(alias).app(alias)
+        val right = pair.app(value).app(value)
+        var visible = true
+        val conversion = ClosureConversion(
+            { if (visible && it == alias) value else null }, { null }, { _, _ -> false }, 16,
+            { error("unexpected projection") },
+        ) {}
+        assertTrue(conversion.equal(left, right))
+        assertTrue(conversion.equal(left, right))
+        visible = false
+        assertFalse(conversion.equal(left, right))
+    }
+
+    @Test
+    fun aTelescopeIndexesItsActualsAndLeavesOlderVariablesOpen() {
+        val actuals = List(100) { bound(it) }
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 8, { error("unexpected projection") }) {}
+        assertTrue(conversion.equal(bound(99), bound(0), actuals, 0, 100))
+        assertFalse(conversion.equal(bound(98), bound(0), actuals, 0, 100))
+        assertTrue(conversion.equal(bound(1), bound(98), actuals, 0, 100))
+        assertTrue(conversion.equal(bound(0), bound(100), actuals, 0, 100))
+        assertFalse(conversion.equal(bound(1), bound(100), actuals, 0, 100))
+        assertFalse(equal(LymTerm.Lam(domain, bound(0)), LymTerm.Lam(domain, LymTerm.Const(LName("value")))))
+    }
+
+    @Test
+    fun directActualsAndLocallyBoundBodiesKeepTheirSharing() {
+        val head = LymTerm.Const(LName("F"))
+        var shared: LymTerm = bound(0)
+        repeat(1000) { shared = head.app(shared) }
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 16, { error("unexpected projection") }) {}
+        assertTrue(conversion.equal(head.app(shared), head.app(bound(0)), listOf(shared), 0, 1))
+        assertFalse(conversion.equal(head.app(shared), head.app(bound(0)), listOf(head), 0, 1))
+        assertTrue(conversion.equal(LymTerm.Pi(domain, shared), LymTerm.Pi(bound(0), shared), listOf(domain), 0, 1))
+        // Index 1 under the Pi refers to distinct outer scopes on the two sides.
+        assertFalse(conversion.equal(LymTerm.Pi(domain, bound(1)), LymTerm.Pi(bound(0), bound(1)), listOf(domain), 0, 1))
+    }
+
+    @Test
+    fun aSharedSubtermNeedsOnlyItsOwnBindings() {
+        val head = LymTerm.Const(LName("F"))
+        var shared: LymTerm = bound(0)
+        repeat(1000) { shared = head.app(shared) }
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 24, { error("unexpected projection") }) {}
+        // A sibling reads the outer actual, but the shared subtree only reads the Pi binder.
+        val left = LymTerm.Pi(domain, head.app(domain).app(shared))
+        val right = LymTerm.Pi(domain, head.app(bound(1)).app(shared))
+        assertTrue(conversion.equal(left, right, listOf(domain), 0, 1))
+        assertFalse(conversion.equal(left, right, listOf(head), 0, 1))
+        // Let and beta bindings at the same level can hold distinct values.
+        val body = head.app(bound(0))
+        assertFalse(equal(LymTerm.Let(domain, head, body), LymTerm.Lam(domain, body).app(domain)))
+        assertFalse(equal(LymTerm.Lam(domain, body), LymTerm.Lam(domain, LymTerm.Let(domain, head, body))))
+    }
+
+    @Test
     fun aSharedReductionIsReusedEvenWhenItsResultIsAtomic() {
         val pair = LymTerm.Const(LName("pair"))
         val value = LymTerm.Const(LName("value"))

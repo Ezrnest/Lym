@@ -201,9 +201,10 @@ internal class ModuleChecker(
             }
         }
     }
+    // A fully reused or replayed request never needs elaborator metadata.
+    private val pendingSymbols = mutableListOf<Map<String, List<LogicSymbol>>>()
     private val implicitParameters = mutableMapOf<LName, Int>()
     private val primaryConstructors = mutableSetOf<LName>()
-    private val origins = mutableMapOf<LName, String>()
     private val jvmNames = mutableMapOf<String, Pair<String, String?>>()
     private val sourceWork = mutableMapOf<String, SourceModuleWork>()
     private val nativeScopes = mutableMapOf<String, LogicModuleScope>()
@@ -314,7 +315,7 @@ internal class ModuleChecker(
         includePreludeInventory: Boolean,
     ): CheckedCompilation {
         return CheckedCompilation(
-            requested, complete.values.flatMap { it.packages.values }.associate { it.name to it.module }, origins.toMap(),
+            requested, complete.values.flatMap { it.packages.values }.associateBy(LogicPackage::name),
             complete.keys.filter { it in sourceWork },
             reused.toList(), restored.toList(),
             imported.toList(),
@@ -324,32 +325,7 @@ internal class ModuleChecker(
                 ModuleCheckWork(work?.elaborationAttempts ?: 0, work?.generatedContractConditions ?: 0,
                     cachePublications = 0, replayedProofGroups = work?.replayedProofGroups ?: 0)
             },
-            buildMap {
-                for (module in complete.values) for (pkg in module.packages.values) {
-                    for (exports in pkg.names.values) for (export in exports) {
-                        val binding = export.binding
-                        // Contracted effect workers already take every group in their primary signature.
-                        val shape = binding.sourceShape as? DeclarationShape.Function ?: continue
-                        if (shape.parameterGroups.isNotEmpty() && !binding.effectGroupWorker) {
-                            // Erased proof arrows are still consumed at the final application.
-                            val widths = shape.parameterGroups.toMutableList()
-                            widths[widths.lastIndex] += binding.finalRequirementNames.size
-                            put(binding.name.value, java.util.List.copyOf(widths))
-                        }
-                    }
-                }
-            },
             jvmNames,
-            buildSet {
-                for (snapshot in complete.values) {
-                    for (pkg in snapshot.packages.values) for (exports in pkg.names.values) {
-                        for (export in exports) if (export.binding.member != null) add(export.name.value)
-                    }
-                    for (symbol in snapshot.module.exports) {
-                        snapshot.module.nominalClassOf(symbol)?.opaqueConstructor?.let { add(it.value) }
-                    }
-                }
-            },
             sources.workspacePrelude,
             sourceMatch,
             nativeTargets,
@@ -436,7 +412,7 @@ internal class ModuleChecker(
             return reuse(source.name, cached)
         }
         val scopes = plan.scopes.values
-        scopes.forEach { registerSymbols(it.symbolsByFile) }
+        scopes.forEach { pendingSymbols.add(it.symbolsByFile) }
         val fileScopes = scopes.flatMap { it.files }
         val resourceOrigins = if (bundled) fileScopes.map { it.origin } else emptyList()
         val quotientOrigin = sources.workspacePrelude?.resolve(quotientSource)?.toString() ?: quotientSource
@@ -651,13 +627,17 @@ internal class ModuleChecker(
         for ((symbol, names) in library.jvmNames(name)) {
             if (jvmNames.putIfAbsent(symbol, names) != null) library.reject("duplicate JVM export '$symbol'")
         }
-        val publicIdentity = library.moduleIdentity(name)
+        val cached = previous[name]
+        // A byte-identical publication has the same canonical module interface.
+        // Its providers and JVM names still belong to the current request.
+        val publicIdentity = cached?.library?.takeIf {
+            it.file == library.fileIdentity && it.publication == library.publication
+        }?.moduleInterface ?: library.moduleIdentity(name)
         val origin = LibraryOrigin(library.fileIdentity, library.publication, publicIdentity.takeIf { claim.surface != null })
         val identity = if (claim.surface == null) publicIdentity else ArtifactIdentity.build("published interface dependency closure") {
             hash(publicIdentity)
             for (provider in modules) complete.getValue(provider.name).artifactIdentity?.let { hash(it) }
         }
-        val cached = previous[name]
         if (cached != null && cached.artifactIdentity == identity && cached.importProviders == modules) {
             val packages = cached.packages.mapValues { (pkg, old) ->
                 val retained = old.symbolsByFile.values.flatten().mapTo(mutableSetOf(), LogicSymbol::name)
@@ -740,7 +720,7 @@ internal class ModuleChecker(
         return packages.mapValues { (pkg, spec) ->
             val files = if (library == null) scopes.getValue(pkg).symbolsByFile else publishedOrigins(library, spec)
             val origins = files.withoutUnavailableSymbols(unavailable)
-            registerSymbols(origins)
+            pendingSymbols.add(origins)
             LogicPackage(pkg, module, exports.getValue(pkg).withoutUnavailable(unavailable), origins)
         }
     }
@@ -789,7 +769,7 @@ internal class ModuleChecker(
 
     private fun reuse(name: String, snapshot: CheckedModuleSnapshot): CheckedModuleSnapshot {
         installation.reuse(snapshot.module)
-        for (pkg in snapshot.packages.values) registerSymbols(pkg.symbolsByFile)
+        for (pkg in snapshot.packages.values) pendingSymbols.add(pkg.symbolsByFile)
         reused.add(name)
         return snapshot
     }
@@ -808,10 +788,19 @@ internal class ModuleChecker(
                 }
             }
         }.mapTo(hashSetOf()) { it.name }
+        // Consume each provider and the current scopes once. All files of this
+        // module share the frozen tables, with separate lexical visibility.
+        for (files in pendingSymbols) for (declarations in files.values) for (symbol in declarations) {
+            implicitParameters[symbol.name] = symbol.implicitParameters
+            if (symbol.primaryConstructor) primaryConstructors.add(symbol.name)
+        }
+        pendingSymbols.clear()
+        val generics = java.util.Map.copyOf(implicitParameters)
+        val primary = java.util.Set.copyOf(primaryConstructors)
         val activeReads = arrayOfNulls<ProofGroupReads>(plan.files.size)
         val elaborators = plan.files.mapIndexed { file, program ->
             SourceElaborator(
-                program, plan.imports.getValue(program), implicitParameters = implicitParameters, primaryConstructors = primaryConstructors,
+                program, plan.imports.getValue(program), implicitParameters = generics, primaryConstructors = primary,
                 onLookup = { spelling, span, options ->
                     activeReads[file]?.lookup(spelling, options)
                     observations?.lookup(spelling, span, options)
@@ -1056,14 +1045,6 @@ internal class ModuleChecker(
                     failure !is CoreResourceException && failure !is EffectPostconditionException && failure !is LogicDiagnostic)) throw failure
             val detail = if (failure is LogicDiagnostic) "${failure.span}: ${failure.message}" else failure.message
             request.reject(name, ArtifactRestoreFailure.INSTALLATION, detail)
-        }
-    }
-
-    private fun registerSymbols(symbols: Map<String, List<LogicSymbol>>) {
-        for ((path, declarations) in symbols) for (symbol in declarations) {
-            origins[symbol.name] = path
-            implicitParameters[symbol.name] = symbol.implicitParameters
-            if (symbol.primaryConstructor) primaryConstructors.add(symbol.name)
         }
     }
 }
