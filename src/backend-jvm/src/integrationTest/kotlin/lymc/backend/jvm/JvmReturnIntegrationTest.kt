@@ -34,6 +34,36 @@ import kotlin.test.assertTrue
 class JvmReturnIntegrationTest {
     @TempDir lateinit var output: Path
 
+    @Test fun structuralCallsFollowTheRetainedChildAtItsOwnErasedIndex() {
+        val source = Files.writeString(output.resolve("Trace.lymx"), """
+            import lym.core.*
+            private inductive class Fork<A: Type,n: Nat>: Type {
+                case leaf(value: A): Fork<A,0>
+                case split<m: Nat>(left: Fork<A,m>, right: Fork<A,m>): Fork<A,Nat.Succ(m)>
+            }
+            private fun trace<A: Type,n: Nat>(tree: Fork<A,n>, goLeft: Bool): A = when (tree) {
+                case Fork.leaf(item) => item
+                case Fork.split(m,left,right) =>
+                    if (goLeft) trace(left,false) else trace(right,true)
+            }
+            public fun entry(goLeft: Bool): Nat {
+                val left = Fork.split<Nat,0>(Fork.leaf<Nat>(1),Fork.leaf<Nat>(2))
+                val right = Fork.split<Nat,0>(Fork.leaf<Nat>(3),Fork.leaf<Nat>(4))
+                return trace(Fork.split<Nat,1>(left,right),goLeft)
+            }
+        """.trimIndent())
+        val entry = CompilationSession().use { it.check(listOf(source)).program("entry").prepare() }
+        val lowered = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, lowered)
+        assertEquals(listOf(1, 2), lowered.functions.map { it.ordinaryParameterTypes.size }.sorted())
+        val jar = output.resolve("trace.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("2", runtime.display(true))
+            assertEquals("3", runtime.display(false))
+        }
+    }
+
     @Test fun pureLoopErasesItsProofStateAndPreservesOrderedBackedgeOperands() {
         val source = Files.writeString(output.resolve("Loop.lym"), """
             import lym.core.*
@@ -163,7 +193,8 @@ class JvmReturnIntegrationTest {
             import lym.math.nat.recursion.natStrongRec
 
             private type Answer(at: Nat) = Nat
-            private fun step(at: Nat, proceed: (next: Nat) -> Lt(next, at) -> Nat): Nat {
+            private fun step(at: Nat, next: (n: Nat, Lt(n, at)) -> Nat): Nat {
+                val proceed: (n: Nat) -> Lt(n, at) -> Nat = { n -> { smaller -> next(n,smaller) } }
                 val deferred = proceed(at)
                 return when (at) {
                     case Nat.Zero => 3

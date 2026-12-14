@@ -303,6 +303,46 @@ class ProgramInstallationTest {
         assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "needs a checked structural entry")
     }
 
+    @Test fun anIndexedRecursorCannotCaptureItsOuterIndexInTheReusedCases() {
+        val function = LName("m.capturedIndex")
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val zero = nat.name.child("Zero")
+        val next = nat.name.child("Succ")
+        val family = LName("m.Stack")
+        val base = family.child("empty")
+        val push = family.child("push")
+        fun stack(n: LymTerm) = LymTerm.App(LymTerm.Const(family), n)
+        val stackAt = stack(bound(0))
+        val levels = listOf(level(1))
+        val motive = LymTerm.Lam(nat, LymTerm.Lam(stackAt, nat))
+        val match = SirValue.Match(family, levels, emptyList(), listOf(bound(1)), motive, SirValue.Local(1), listOf(
+            SirCase(base, emptyList(), SirValue.IndexUse(0, "depth")),
+            SirCase(push, listOf(nat, stackAt, nat), SirValue.RecursiveCall(0, 3, emptyList())),
+        ), structuralReturn = true)
+        val installed = ModuleInstallation().install("m") {
+            inductive(UncheckedInductive(nat.name, type(0), listOf(
+                UncheckedConstructor(zero, nat), UncheckedConstructor(next, LymTerm.Pi(nat, nat)),
+            )))
+            bindNaturalLiterals()
+            inductive(UncheckedInductive(family, LymTerm.Pi(nat, type(0)), listOf(
+                UncheckedConstructor(base, stack(LymTerm.Const(zero))),
+                UncheckedConstructor(push, LymTerm.Pi(nat, LymTerm.Pi(stackAt, stack(LymTerm.App(LymTerm.Const(next), bound(1)))))),
+            )))
+            val recursor = checkNotNull(environment.lookupInductive(family)).recursor
+            val step = LymTerm.Lam(nat, LymTerm.Lam(stackAt, LymTerm.Lam(nat, bound(0))))
+            val body = listOf(motive, bound(1), step, bound(1), bound(0))
+                .fold(LymTerm.Const(recursor.recursorName, levels) as LymTerm, LymTerm::App)
+            val candidate = SirFunction(function, emptyList(), listOf(nat, stackAt), nat, match, 1)
+            program(candidate, UncheckedDeclaration(function, LymTerm.Pi(nat, LymTerm.Pi(stackAt, nat)),
+                LymTerm.Lam(nat, LymTerm.Lam(stackAt, body))))
+        }
+        val depth = CorePrelude.natLiteral(BigInteger.ONE)
+        val entry = checkNotNull(installed.programOf(function)).specialize(emptyList(), listOf(depth))
+        val input = LymTerm.App(LymTerm.App(LymTerm.Const(push), LymTerm.Const(zero)), LymTerm.Const(base))
+        assertEquals(depth, entry.bind(listOf(input)).normalizeCall())
+        assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "needs a checked structural entry")
+    }
+
     private fun keep(postcondition: LymTerm?) =
         SirFunction(name, listOf(universe.id), domains, resultType, SirValue.Local(1), 1, postcondition)
 

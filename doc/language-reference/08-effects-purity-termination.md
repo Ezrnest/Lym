@@ -120,6 +120,12 @@ mutual {
 
 `AccessibilityTree` 仍是 `Type` 中的归纳类型。树作为 `wellFoundedRec` 的终止见证时在编译期使用。递归步骤在运行期接收实际索引，回调用更小的实际索引继续执行。作为普通数据构造、传递或匹配的树按普通数据处理。 [可达性树与良基递归](../../prelude/lym/logic/wellfounded/Accessibility.lymx)
 
+### 索引变化的结构递归
+
+若函数直接匹配一个归纳值，递归调用可以选择该构造器的直接递归字段。例如 `Fork<A,Nat.Succ(m)>` 的左右子树类型都是 `Fork<A,m>`。内核按实际子树的索引检查归纳假设。编译器在调用处转交选定子树和本次调用的其他参数，不需要在运行时把高度减一。
+
+这个转换要求变化的索引各自对应独立的泛型值参数，例如 `n: Nat`。复用的消去器参数、返回族和分支不能捕获原索引或原值形参，其他泛型参数的类型也不能依赖变化的索引。子树及结果的运行布局仍须一致。若某个分支要用入口高度计算结果，可以把它显式传给递归调用。仅能在逻辑中归约的定义不会因此自动得到可执行入口。[入口捕获反例](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt) · [两层树的 JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)
+
 ### 间接递归的终止证明
 
 在共同执行规则中，对间接递归按自然数归纳时，可以用 `descendingReturns` 证明每个输入均返回指定结果并到达指定后态。后继分支须先给出一段实际执行前缀，到达较小计算、它的入口状态及调用方等待结果的续体。归纳假设给出这次调用的返回值与后态。续体从该状态继续。

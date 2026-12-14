@@ -14,6 +14,7 @@ import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.isTypeBinding
+import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.sir.ErasedIndexRecursion
@@ -400,6 +401,29 @@ private fun checkProgramValueBody(
         return !kernel.isProposition(context, type) && !kernel.isTypeBinding(context, type)
     }
 
+    // The branch hypothesis computes with a child's indices. Re-entering the
+    // declaration is equivalent only if the original changing arguments
+    // cannot occur free in the reused part of the eliminator. An index may
+    // be generalized when it is a distinct, erased data parameter. Do not
+    // implicitly change a retained type or the type of another parameter.
+    fun canReenter(match: SirValue.Match, branches: List<LymTerm>): Boolean {
+        if (match !== structuralReturn) return false
+        val generalized = mutableSetOf<Int>()
+        for (index in match.indices) {
+            val position = parameters.lastIndex - ((index as? LymTerm.BVar)?.index ?: return false)
+            if (position !in 0 until genericCount || !generalized.add(position) || !isDataOperand(root.context, index)) return false
+        }
+        for (parameter in 0 until genericCount) {
+            if (parameter !in generalized && generalized.any { it < parameter && parameters[parameter].usesOuterBinder(parameter - 1 - it) }) {
+                return false
+            }
+        }
+        return (match.parameters + match.motive + branches).all { original ->
+            val fixed = original.withoutInnerBinders(parameters.size - genericCount) ?: return false
+            generalized.none { fixed.usesOuterBinder(genericCount - 1 - it) }
+        }
+    }
+
     fun recordEmptyElimination(
         value: SirValue, term: LymTerm, scope: ValueScope, recursor: CoreRecursor, target: LymTerm,
         explicitOperands: List<LymTerm> = emptyList(),
@@ -741,12 +765,7 @@ private fun checkProgramValueBody(
                 valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] = kernel.infer(scope.context, term)
                 recordEmptyElimination(value, term, scope, recursor, arguments.last())
 
-                // Re-entry uses the same recursor parameters, motive, and branches. These must
-                // be independent of the original ordinary arguments, and no family index may vary.
-                val canReenter = value === structuralReturn && recursor.indexCount == 0 &&
-                    (value.parameters + value.motive + arguments.take(layouts.size)).all {
-                        it.withoutInnerBinders(parameters.size - genericCount) != null
-                    }
+                val canReenter = canReenter(value, arguments.take(layouts.size))
                 val recursorLevels = recursor.universeParameters.zip(value.universes).toMap()
                 val familyLevels = family.universeParameters.map(recursorLevels::getValue)
                 for ((index, layout) in layouts.withIndex()) {
