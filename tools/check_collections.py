@@ -153,10 +153,6 @@ def publish(name, compiler, directory, environment, release, version, variant):
             law = "#ensures { result == old(this.length) }"
             if body.count(law) != 1:
                 raise RuntimeError(f"{name} missing size postcondition")
-            # addAll itself relies on the guarantee. Read the same field
-            # directly inside the class so the mutant is a valid provider.
-            if name == "array-list":
-                body = body.replace("val n = other.size()", "val n = other.count")
             provider.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
         descriptor, identity, elapsed = publish_extension(
             compiler, publisher, source, release, sources(source), version, isolated_home(environment, publisher / "state"),

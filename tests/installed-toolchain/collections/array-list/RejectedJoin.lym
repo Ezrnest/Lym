@@ -1,0 +1,10 @@
+package app
+import lym.collections.arraylist.*
+import lym.collections.listAppend
+import lym.core.*
+
+public fun reversed<A: Type>(xs: ArrayList<A>,ys: ArrayList<A>): Unit #terminating
+    #ensures { xs.contents == listAppend(old(ys.contents),old(xs.contents)) } =
+    xs.addAll(ys)
+
+public fun main(): Unit = Unit.unit

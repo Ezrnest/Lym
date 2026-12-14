@@ -1,0 +1,107 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.math.nat.plusComm
+import lym.math.nat.plusZeroRight
+import lym.math.nat.plusSuccRight
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listAppendNilRight
+import lym.collections.listAppendAssoc
+import lym.collections.listSize
+import lym.collections.listSizeAppend
+
+// The two loops count the unprocessed entries down and the next index up.
+// These facts justify both actual accesses before either one takes place.
+internal theorem pendingIndex(total: Nat,i: Nat,k: Nat,same: plus(Nat.Succ(k),i) == total):
+    Lt<i,total> by proof {
+    @rewriteBack(same)
+    @have(less, natLe(i,plus(k,i))) {
+        @rewrite(plusComm(k,i))
+        @exact(natLePlusPrefix(i,k))
+    }
+    @exact(leSuccMono(i,plus(k,i),less))
+}
+
+internal theorem advanceIndex(total: Nat,i: Nat,k: Nat,same: plus(Nat.Succ(k),i) == total):
+    plus(k,Nat.Succ(i)) == total by proof {
+    @rewrite(plusSuccRight(k,i))
+    @exact(same)
+}
+
+internal theorem appendRoom(start: Nat,count: Nat,limit: Nat,i: Nat,live: Lt<i,count>,room: natLe(plus(start,count),limit)):
+    Lt<plus(start,i),limit> by proof {
+    @have(bound, natLe(plus(start,Nat.Succ(i)),limit)) {
+        @exact(natLeTransitive(plus(start,Nat.Succ(i)),plus(start,count),limit,natLeAddLeft(start,Nat.Succ(i),count,live),room))
+    }
+    @exact(transport({ k: Nat -> natLe(k,limit) },plus(start,Nat.Succ(i)),Nat.Succ(plus(start,i)),plusSuccRight(start,i),bound))
+}
+
+internal theorem joinComplete<A: Type>(xs: List<A>,ys: List<A>,start: Size,count: Size):
+    complete(xs,start) -> complete(ys,count) -> complete(listAppend(xs,ys),start + count) by proof {
+    @intro(first) @intro(second)
+    @have(size, listSize(listAppend(xs,ys)) == plus(start.toNat,count.toNat)) {
+        @rewrite(listSizeAppend(xs,ys))
+        @rewrite(first) @rewrite(second)
+        @exact(refl)
+    }
+    @exact(size)
+}
+
+internal theorem joinEmpty<A: Type,n: Size,m: Size>(src: Array<Option<A>,n>,dst: Array<Option<A>,m>,start: Nat):
+    prefixValues(dst,plus(start,Nat.Zero)) == listAppend(prefixValues(dst,start),prefixValues(src,Nat.Zero)) by proof {
+    @rewrite(plusZeroRight(start))
+    @rewrite(emptyValues(src))
+    @rewrite(listAppendNilRight(prefixValues(dst,start)))
+    @exact(refl)
+}
+
+private theorem joinSlot<A: Type>(xs: List<A>,ys: List<A>,v: Option<A>):
+    includeSlot(listAppend(xs,ys),v) == listAppend(xs,includeSlot(ys,v)) by proof {
+    when (v) {
+        case Option.none => @exact(refl)
+        case Option.some(x) => @exact(listAppendAssoc(xs,ys,List.cons<A>(x,List.nil<A>)))
+    }
+}
+
+internal theorem extendJoin<A: Type,n: Size,m: Size>(src: Array<Option<A>,n>,dst: Array<Option<A>,m>,xs: List<A>,start: Nat,i: Nat,
+    right: Lt<plus(start,i),m.toNat>,v: Option<A>,saw: slot(src,i) == v,
+    prior: prefixValues(dst,plus(start,i)) == listAppend(xs,prefixValues(src,i))):
+    prefixValues(dst.updatedIndexed(Index<m>(Size(plus(start,i)),right),v),plus(start,Nat.Succ(i))) ==
+        listAppend(xs,prefixValues(src,Nat.Succ(i))) by proof {
+    @rewrite(plusSuccRight(start,i))
+    @rewrite(prefixStep(dst.updatedIndexed(Index<m>(Size(plus(start,i)),right),v),plus(start,i)))
+    @rewrite(earlierSlots(dst,plus(start,i),right,v))
+    @rewrite(fillCell(dst,plus(start,i),right,v))
+    @rewrite(prior)
+    @rewrite(prefixStep(src,i))
+    @rewrite(saw)
+    @exact(joinSlot(xs,prefixValues(src,i),v))
+}
+
+// In an in-place append the destination is also the source. Keep every
+// source slot, including unused ones, until all the reads are complete.
+internal ghost fun intact<A: Type,n: Size>(src: Array<Option<A>,n>,now: Array<Option<A>,n>,count: Nat): Prop #transparent =
+    (i: Nat) -> Lt<i,count> -> slot(now,i) == slot(src,i)
+
+internal theorem extendIntact<A: Type,n: Size>(src: Array<Option<A>,n>,now: Array<Option<A>,n>,count: Nat,i: Nat,
+    valid: Lt<plus(count,i),n.toNat>,v: Option<A>,prior: intact(src,now,count)):
+    intact(src,now.updatedIndexed(Index<n>(Size(plus(count,i)),valid),v),count) by proof {
+    @intro(j) @intro(live)
+    @have(less, Lt<j,plus(count,i)>) {
+        @exact(natLeTransitive(Nat.Succ(j),count,plus(count,i),live,natLePlusPrefix(count,i)))
+    }
+    @rewrite(otherSlot(now,plus(count,i),valid,v,j,{ eq -> separate(j,plus(count,i),less)(eqSym(plus(count,i),j,eq)) }))
+    @exact(prior(j)(live))
+}
+
+internal theorem joinEnd<A: Type,n: Size,m: Size>(src: Array<Option<A>,n>,dst: Array<Option<A>,m>,xs: List<A>,start: Nat,
+    count: Nat,i: Nat,same: plus(Nat.Zero,i) == count,
+    prior: prefixValues(dst,plus(start,i)) == listAppend(xs,prefixValues(src,i))):
+    prefixValues(dst,plus(start,count)) == listAppend(xs,prefixValues(src,count)) by proof {
+    @rewriteBack(same)
+    @exact(prior)
+}

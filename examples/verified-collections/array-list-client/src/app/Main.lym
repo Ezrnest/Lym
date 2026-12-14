@@ -122,8 +122,19 @@ private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size #terminating
     return xs.size()
 }
 
-private fun twice<A: Type>(xs: ArrayList<A>): Unit
-    #ensures { xs.length == old(xs.length) + old(xs.length) } = xs.addAll(xs)
+private fun twice<A: Type>(xs: ArrayList<A>): Unit #terminating
+    #ensures { xs.length == old(xs.length) + old(xs.length) }
+    #ensures { xs.contents == listAppend(old(xs.contents),old(xs.contents)) }
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) } = xs.addAll(xs)
+
+private fun join<A: Type>(xs: ArrayList<A>,ys: ArrayList<A>): Unit #terminating
+    #ensures { xs.length == old(xs.length) + old(ys.length) }
+    #ensures { xs.contents == listAppend(old(xs.contents),old(ys.contents)) }
+    #ensures { old(xs.dense) -> old(ys.dense) -> xs.dense }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) } = xs.addAll(ys)
 
 private fun count<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
     #noescape(xs) #reads {xs} #modifies {}
@@ -364,10 +375,10 @@ private fun objects(): List<List<Nat>> #nothrow = try {
     val xs = changed<Nat>(1,20)
     val ys = one<Nat>(10)
     ys.add(30)
-    xs.addAll(ys)
+    join(xs,ys)
     ys.clear()
     ys.clear()
-    xs.addAll(ys);
+    join(xs,ys);
     [[oldValue,if (same) 1 else 0,first,second,measuredSize(options).toNat],xs.snapshot(),ys.snapshot()]
 } catch { case err: Exception => [[99]] }
 

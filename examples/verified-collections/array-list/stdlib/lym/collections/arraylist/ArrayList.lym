@@ -4,6 +4,8 @@ import lym.core.*
 import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.minus
+import lym.math.nat.plus
+import lym.math.nat.plusZeroRight
 import lym.collections.array.*
 import lym.collections.listAppend
 import lym.collections.listSize
@@ -294,6 +296,142 @@ private fun shiftLeft<A: Type,n: Size>(data: MutableArray<Option<A>,n>,i: Size,l
     }
 }
 
+// The source may have a different capacity from the destination.
+private fun appendFrom<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,dst: MutableArray<Option<A>,m>,start: Size,count: Size): Unit
+    #nothrow #terminating
+    #requires static { apart: sameRef(src,dst) == false }
+    #requires static { fits: natLe(count.toNat,n.toNat) }
+    #requires static { room: natLe(plus(start.toNat,count.toNat),m.toNat) }
+    #reads {src} #modifies {dst}
+    #ensures { src.snapshot() == old(src.snapshot()) }
+    #ensures { prefixValues(dst.snapshot(),plus(start.toNat,count.toNat)) ==
+        listAppend(prefixValues(old(dst.snapshot()),start.toNat),prefixValues(old(src.snapshot()),count.toNat)) } {
+    ghost val before = src.snapshot()
+    ghost val initial = dst.snapshot()
+    ghost val xs = prefixValues(initial,start.toNat)
+    var i: Nat = Nat.Zero
+    var remaining: Nat = count.toNat
+    check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
+    check { prefixValues(initial,plus(start.toNat,i)) == listAppend(xs,prefixValues(before,i)) } by proof {
+        @exact(joinEmpty(before,initial,start.toNat))
+    }
+    while (true)
+        #invariant { plus(remaining,i) == count.toNat }
+        #invariant { src.snapshot() == before }
+        #invariant { prefixValues(dst.snapshot(),plus(start.toNat,i)) == listAppend(xs,prefixValues(before,i)) }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        ghost val target = dst.snapshot()
+        val built = check { prefixValues(target,plus(start.toNat,i)) == listAppend(xs,prefixValues(before,i)) } by proof { @assumption() }
+        when (remaining) {
+            case Zero => {
+                val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
+                check { prefixValues(target,plus(start.toNat,count.toNat)) == listAppend(xs,prefixValues(before,count.toNat)) } by proof {
+                    @exact(joinEnd(before,target,xs,start.toNat,count.toNat,i,end,built))
+                }
+                break
+            }
+            case Succ(k) => {
+                val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
+                val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
+                val left = check { Lt<i,n.toNat> } by proof {
+                    @exact(natLeTransitive(Nat.Succ(i),count.toNat,n.toNat,live,fits))
+                }
+                val right = check { Lt<plus(start.toNat,i),m.toNat> } by proof {
+                    @exact(appendRoom(start.toNat,count.toNat,m.toNat,i,live,room))
+                }
+                val from = Index<n>(Size(i),left)
+                val to = Index<m>(Size(plus(start.toNat,i)),right)
+                val v = src.getIndexed(from)
+                val read = check { before.getIndexed(from) == v } by proof { @assumption() }
+                val seen = check { slot(before,i) == v } by proof {
+                    @exact(eqTrans(slot(before,i),before.getIndexed(from),v,slotRead(before,i,left),read))
+                }
+                dst.setIndexed(to,v)
+                check { prefixValues(target.updatedIndexed(to,v),plus(start.toNat,Nat.Succ(i))) ==
+                    listAppend(xs,prefixValues(before,Nat.Succ(i))) } by proof {
+                    @exact(extendJoin(before,target,xs,start.toNat,i,right,v,seen,built))
+                }
+                check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
+                i = Nat.Succ(i)
+                remaining = k
+                check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                continue
+            }
+        }
+    }
+}
+
+// Self-append reads and writes one array, including after a reallocation.
+private fun duplicate<A: Type,n: Size>(dst: MutableArray<Option<A>,n>,count: Size): Unit
+    #nothrow #terminating
+    #requires static { fits: natLe(count.toNat,n.toNat) }
+    #requires static { room: natLe(plus(count.toNat,count.toNat),n.toNat) }
+    #reads {dst} #modifies {dst}
+    #ensures { intact(old(dst.snapshot()),dst.snapshot(),count.toNat) }
+    #ensures { prefixValues(dst.snapshot(),plus(count.toNat,count.toNat)) ==
+        listAppend(prefixValues(old(dst.snapshot()),count.toNat),prefixValues(old(dst.snapshot()),count.toNat)) } {
+    ghost val before = dst.snapshot()
+    ghost val xs = prefixValues(before,count.toNat)
+    var i: Nat = Nat.Zero
+    var remaining: Nat = count.toNat
+    check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
+    check { prefixValues(before,plus(count.toNat,i)) == listAppend(xs,prefixValues(before,i)) } by proof {
+        @exact(joinEmpty(before,before,count.toNat))
+    }
+    check { intact(before,before,count.toNat) } by proof { @intro(j) @intro(live) @exact(refl) }
+    while (true)
+        #invariant { plus(remaining,i) == count.toNat }
+        #invariant { intact(before,dst.snapshot(),count.toNat) }
+        #invariant { prefixValues(dst.snapshot(),plus(count.toNat,i)) == listAppend(xs,prefixValues(before,i)) }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        ghost val target = dst.snapshot()
+        val kept = check { intact(before,target,count.toNat) } by proof { @assumption() }
+        val built = check { prefixValues(target,plus(count.toNat,i)) == listAppend(xs,prefixValues(before,i)) } by proof { @assumption() }
+        when (remaining) {
+            case Zero => {
+                val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
+                check { prefixValues(target,plus(count.toNat,count.toNat)) == listAppend(xs,prefixValues(before,count.toNat)) } by proof {
+                    @exact(joinEnd(before,target,xs,count.toNat,count.toNat,i,end,built))
+                }
+                break
+            }
+            case Succ(k) => {
+                val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
+                val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
+                val left = check { Lt<i,n.toNat> } by proof {
+                    @exact(natLeTransitive(Nat.Succ(i),count.toNat,n.toNat,live,fits))
+                }
+                val right = check { Lt<plus(count.toNat,i),n.toNat> } by proof {
+                    @exact(appendRoom(count.toNat,count.toNat,n.toNat,i,live,room))
+                }
+                val from = Index<n>(Size(i),left)
+                val to = Index<n>(Size(plus(count.toNat,i)),right)
+                val v = dst.getIndexed(from)
+                val read = check { target.getIndexed(from) == v } by proof { @assumption() }
+                val seen = check { slot(before,i) == v } by proof {
+                    @rewriteBack(kept(i)(live))
+                    @exact(eqTrans(slot(target,i),target.getIndexed(from),v,slotRead(target,i,left),read))
+                }
+                dst.setIndexed(to,v)
+                check { intact(before,target.updatedIndexed(to,v),count.toNat) } by proof {
+                    @exact(extendIntact(before,target,count.toNat,i,right,v,kept))
+                }
+                check { prefixValues(target.updatedIndexed(to,v),plus(count.toNat,Nat.Succ(i))) ==
+                    listAppend(xs,prefixValues(before,Nat.Succ(i))) } by proof {
+                    @exact(extendJoin(before,target,xs,count.toNat,i,right,v,seen,built))
+                }
+                check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
+                i = Nat.Succ(i)
+                remaining = k
+                check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                continue
+            }
+        }
+    }
+}
+
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
@@ -351,7 +489,10 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { throw RuntimeException("inconsistent capacity") }
     }
 
-    public fun reserve(minimum: Size): Unit #terminating
+    // When the input is another list, growth must preserve the allocation
+    // it selected on entry. Reuse the loaded store for the same owner.
+    internal fun growReading(minimum: Size, other: ArrayList<A>): Unit #terminating
+        #ensures { storageData<A>(old(other.allocation)).snapshot() == old(storageData<A>(other.allocation).snapshot()) }
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
         #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
@@ -370,6 +511,11 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             }
             return
         }
+        val watched = if (sameRef(this,other)) {
+            check { this.allocation == other.allocation } by proof { @assumption() }
+            oldStore
+        } else { other.backing }
+        check { other.allocation == watched } by proof { @assumption() }
         val capacity = expandedCapacity(oldStore.capacity,minimum)
         check { natLe(minimum.toNat,capacity.toNat) } by proof {
             @exact(expandedCapacity.ensures(oldStore.capacity,minimum))
@@ -381,6 +527,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val count = this.count
         if (sameRef(oldStore.slots,slots)) { throw RuntimeException("aliased backing") }
         val apart = check { sameRef(oldStore.slots,slots) == false } by proof { @assumption() }
+        if (sameRef(watched.slots,slots)) { throw RuntimeException("aliased backing") }
+        val safe = check { sameRef(watched.slots,slots) == false } by proof { @assumption() }
         if (count <= oldStore.capacity) {
             val fit = check { sizeLessEqual(count,oldStore.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,oldStore.capacity.toNat) } by proof {
@@ -402,6 +550,16 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             }
         } else { throw RuntimeException("inconsistent capacity") }
         this.backing = Storage.store<A>(capacity,slots)
+    }
+
+    public fun reserve(minimum: Size): Unit #terminating
+        #ensures { this.contents == old(this.contents) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
+            ∧ natLe(old(this.limit).toNat,this.limit.toNat) }
+        #ensures throws { (this.length == old(this.length)) ∧ (this.limit == old(this.limit))
+            ∧ (this.allocation == old(this.allocation)) } {
+        this.growReading(minimum,this)
     }
 
     public fun set(i: Size, element: A): Unit #terminating
@@ -632,19 +790,90 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { throw RuntimeException("inconsistent capacity") }
     }
 
-    public fun addAll(other: ArrayList<A>): Unit
-        #ensures { this.length == old(this.length) + old(other.length) } {
-        // Both limits are fixed before any growth, even if other aliases this.
+    public fun addAll(other: ArrayList<A>): Unit #terminating
+        #ensures { this.length == old(this.length) + old(other.length) }
+        #ensures { this.contents == listAppend(old(this.contents),old(other.contents)) }
+        #ensures { old(this.dense) -> old(other.dense) -> this.dense }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) } {
         val start = this.count
-        val n = other.size()
-        this.reserve(start + n)
-        val data = this.backing.slots
-        var i: Size = 0
-        while (i < n) {
-            lym.collections.array.set(data,start + i,Option.some<A>(other.get(i)))
-            i = i + 1
+        val n = other.count
+        ghost val initial = this.contents
+        ghost val incoming = other.contents
+        val total = start + n
+        if (sameRef(this,other)) {
+            check { this.length == other.length } by proof { @assumption() }
+            check { this.allocation == other.allocation } by proof { @assumption() }
+            check { this.contents == other.contents } by proof { @assumption() }
+            ghost val count = other.length
+            val left = check { start == count } by proof { @assumption() }
+            val right = check { count == n } by proof { @assumption() }
+            this.reserve(total)
+            val store = this.backing
+            val data = store.slots
+            if (start + start <= store.capacity) {
+                val fit = check { sizeLessEqual(start + start,store.capacity) == true } by proof { @assumption() }
+                val room = check { natLe(plus(start.toNat,start.toNat),store.capacity.toNat) } by proof {
+                    @exact(natLeBoolTrue(plus(start.toNat,start.toNat),store.capacity.toNat,fit))
+                }
+                val fits = check { natLe(start.toNat,store.capacity.toNat) } by proof {
+                    @exact(natLeTransitive(start.toNat,plus(start.toNat,start.toNat),store.capacity.toNat,
+                        natLePlusPrefix(start.toNat,start.toNat),room))
+                }
+                ghost val before = data.snapshot()
+                val original = check { prefixValues(before,start.toNat) == initial } by proof { @assumption() }
+                val same = check { initial == incoming } by proof { @assumption() }
+                duplicate(data,start) using (fits = fits, room = room)
+                ghost val out = data.snapshot()
+                val joined = check { prefixValues(out,plus(start.toNat,start.toNat)) ==
+                    listAppend(prefixValues(before,start.toNat),prefixValues(before,start.toNat)) } by proof { @assumption() }
+                val appended = check { prefixValues(out,plus(start.toNat,n.toNat)) == listAppend(initial,incoming) } by proof {
+                    @rewriteBack(right) @rewriteBack(left)
+                    @rewriteBack(same) @rewriteBack(original) @exact(joined)
+                }
+                check { complete(initial,start) -> complete(incoming,n) ->
+                    complete(prefixValues(out,plus(start.toNat,n.toNat)),total) } by proof {
+                    @rewrite(appended) @exact(joinComplete(initial,incoming,start,n))
+                }
+                this.count = total
+            } else { throw RuntimeException("inconsistent capacity") }
+        } else {
+            val watched = other.backing
+            val src = watched.slots
+            this.growReading(total,other)
+            val store = this.backing
+            val data = store.slots
+            if (sameRef(src,data)) { throw RuntimeException("shared backing") }
+            val apart = check { sameRef(src,data) == false } by proof { @assumption() }
+            if (n <= watched.capacity) {
+                val fit = check { sizeLessEqual(n,watched.capacity) == true } by proof { @assumption() }
+                val fits = check { natLe(n.toNat,watched.capacity.toNat) } by proof {
+                    @exact(natLeBoolTrue(n.toNat,watched.capacity.toNat,fit))
+                }
+                if (total <= store.capacity) {
+                    val enough = check { sizeLessEqual(total,store.capacity) == true } by proof { @assumption() }
+                    val room = check { natLe(plus(start.toNat,n.toNat),store.capacity.toNat) } by proof {
+                        @exact(natLeBoolTrue(plus(start.toNat,n.toNat),store.capacity.toNat,enough))
+                    }
+                    ghost val before = data.snapshot()
+                    ghost val source = src.snapshot()
+                    val original = check { prefixValues(before,start.toNat) == initial } by proof { @assumption() }
+                    val copy = check { prefixValues(source,n.toNat) == incoming } by proof { @assumption() }
+                    appendFrom(src,data,start,n) using (apart = apart, fits = fits, room = room)
+                    ghost val out = data.snapshot()
+                    val joined = check { prefixValues(out,plus(start.toNat,n.toNat)) ==
+                        listAppend(prefixValues(before,start.toNat),prefixValues(source,n.toNat)) } by proof { @assumption() }
+                    val appended = check { prefixValues(out,plus(start.toNat,n.toNat)) == listAppend(initial,incoming) } by proof {
+                        @rewriteBack(original) @rewriteBack(copy) @exact(joined)
+                    }
+                    check { complete(initial,start) -> complete(incoming,n) ->
+                        complete(prefixValues(out,plus(start.toNat,n.toNat)),total) } by proof {
+                        @rewrite(appended) @exact(joinComplete(initial,incoming,start,n))
+                    }
+                    this.count = total
+                } else { throw RuntimeException("inconsistent capacity") }
+            } else { throw RuntimeException("inconsistent source length") }
         }
-        this.count = start + n
     }
 
     public fun snapshot(): List<A> #terminating

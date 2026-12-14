@@ -13,7 +13,7 @@ python3 tools/check_collections.py array-list
 
 脚本在不同目录重新发布两个变体。兼容变体把列表扩容的复制方向改为从前向后，或交换树查找时两次比较的先后次序。脚本要求公开接口逐字节相同，JVM 实现摘要不同。它在只有工件的新目录中调用 `link-jvm`，核对客户类文件的每一个字节和实际装入的库，再执行相同用例。错用旧库摘要和错误的客户摘要都必须失败。
 
-另一变体削弱 `size()` 的返回值保证，所有公开 JVM 方法描述符保持不变。列表的 `addAll` 本身依赖这条保证，因此该变体在类内直接读取同一个计数字段。脚本先要求新版通过独立发布，再验证原客户无法链接。保持项目、版本、缓存和客户源码不变，替换成弱接口后，客户的后件也必须在重新检查时失败。恢复兼容版本后再核对选中的公开接口和信任摘要。
+另一变体削弱 `size()` 的返回值保证，所有公开 JVM 方法描述符保持不变。脚本先要求新版通过独立发布，再验证原客户无法链接。保持项目、版本、缓存和客户源码不变，替换成弱接口后，客户的后件也必须在重新检查时失败。恢复兼容版本后再核对选中的公开接口和信任摘要。
 
 ## 运行成本
 
@@ -61,6 +61,10 @@ python3 tools/check_collections.py array-list
 `clear` 的循环每次将一个原有槽位写成 `none`。[区间证明](array-list/stdlib/lym/collections/arraylist/Clearing.lymx)使用写入后的实际数组，说明此槽已空且后面的已清空槽保持不变。`reset` 通过别名清空后再读取长度，同时验证内容、存储身份和 `released(old(xs.length))`。这只保证列表不再通过这些槽位保留引用，其他持有同一元素的对象仍可使用它。[清空后再次追加](../../tests/installed-toolchain/collections/array-list/RejectedRelease.lym)不能继续声称原区间全空。
 
 显式 `snapshot()` 逆序读取有效区间并将元素放到新列表头部。[逐次读取的证明](array-list/stdlib/lym/collections/arraylist/Snapshot.lymx)将未读前缀和已构造的列表拼接到同一份入口序列。客户 `saveAndAdd` 保存快照再通过别名追加元素，证明原快照保留旧序列，当前序列恰好多出尾项。[把快照等同于更新后的序列](../../tests/installed-toolchain/collections/array-list/RejectedSnapshot.lym)会失败。客户保存可变计数器后又修改其字段，运行中仍可通过快照中的原引用看到新值。
+
+`addAll(ys)` 捕获双方入口长度。扩容只替换目标表的记录，并证明原来的源数组不变。不同表从该源数组顺序读取。自追加则在扩容完成后直接读取目标表的前缀。两条[循环证明](array-list/stdlib/lym/collections/arraylist/Appending.lymx)都把实际写入的槽对应到源前缀，自追加还逐步证明旧槽不变。正常出口的内容等于两个入口序列依次拼接。两个入口都满足 `dense` 时，结果也满足它。异常出口保持目标表的内容和长度。
+
+独立客户 `join` 接受任意两个列表，`twice` 把同一引用作为两方，均证明了内容、长度和异常保证。[颠倒拼接顺序](../../tests/installed-toolchain/collections/array-list/RejectedJoin.lym)会失败。计数探针还检查预留足够空间后追加空源、另一张表和自身时，原数组及已有元素的包装身份均保持。
 
 客户还通过公开逻辑属性 `length` 和 `limit` 验证正常出口。工厂创建长度为零、容量与指定值相等的列表。`add` 与 `insert` 各增长一项，`removeAt` 减少一项，`clear` 后长度为零，`addAll` 的长度等于双方入口长度之和。`grow` 通过别名连续更新，`twice` 证明自身追加使长度翻倍。`initialized` 用工厂和容量查询的保证证明初始容量。`reset` 证明清空后查询得到零。这些证明适用于任意满足签名的输入，不保证调用必然正常返回。
 

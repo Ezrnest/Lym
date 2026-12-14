@@ -55,6 +55,38 @@ public final class Costs {
                 n, expansions, copies, allocated, reads, writes, wrappers);
     }
 
+    private static void appendRanges(int n) {
+        var xs = $Fns.withCapacity(3 * n);
+        var ys = $Fns.withCapacity(n);
+        for (int i = 0; i < n; i++) {
+            $Fns.add(xs, i);
+            $Fns.add(ys, i + 1);
+        }
+        Object[] target = backing(xs);
+        Object[] source = backing(ys);
+        reset();
+        $Fns.addAll(xs, xs);
+        require(arrays == 0 && reads == n && writes == n && bulkCopies == 0 &&
+                wrappers == 0 && listCells == 0 && target == backing(xs), "self with room");
+        require($Fns.size$(xs) == 2 * n, "self length");
+        for (int i = 0; i < n; i++) require(target[i] == target[i + n], "self slot identity");
+        reset();
+        $Fns.addAll(xs, ys);
+        require(arrays == 0 && reads == n && writes == n && bulkCopies == 0 &&
+                wrappers == 0 && listCells == 0 && target == backing(xs), "different source with room");
+        require($Fns.size$(xs) == 3 * n && backing(ys) == source && $Fns.size$(ys) == n, "source length");
+        for (int i = 0; i < n; i++) {
+            require(source[i] == target[i + 2 * n] && (int) $Fns.get(ys, i) == i + 1, "source identity");
+        }
+        $Fns.clear(ys);
+        reset();
+        $Fns.addAll(xs, ys);
+        require(arrays == 0 && reads == 0 && writes == 0 && bulkCopies == 0 &&
+                wrappers == 0 && listCells == 0 && target == backing(xs) && $Fns.size$(xs) == 3 * n, "empty source");
+        slots(xs);
+        slots(ys);
+    }
+
     private static void edits(int n) {
         var xs = $Fns.withCapacity(n + 1);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
@@ -100,6 +132,7 @@ public final class Costs {
 
     public static void main(String[] args) {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
+        for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
         edits(257);
     }
 }

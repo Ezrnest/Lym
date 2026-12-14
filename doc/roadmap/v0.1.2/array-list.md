@@ -18,7 +18,7 @@ check { ys.size == xs.size }
 check { sum == 63 }
 ```
 
-**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。十二组客户结果覆盖四种回调出口、比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加长度翻倍与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。当前用运行时重入保护、盒装槽位和相邻交换，仍需下面的静态保证、一般证明与成本验收。
+**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。十二组客户结果覆盖四种回调出口、比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。当前用运行时重入保护、盒装槽位和相邻交换，仍需下面的静态保证、一般证明与成本验收。
 
 ## 从定长到扩容
 
@@ -26,7 +26,7 @@ check { sum == 63 }
 
 `copyPrefix` 已在两个不同长度的数组上证明终止、无异常、读写上界、源快照保持及[前缀复制](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)。反向与正向循环在回边上都须证明实际堆满足区间命题。[序列模型](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Contents.lymx)已将逐槽复制证明转为前缀序列相等。`reserve` 在正常与异常出口均证明 `this.contents == old(this.contents)`，独立客户通过别名转发该保证。`reserve` 和 `add` 已证明终止。`add` 的正常后件将实际写后的序列与入口序列追加一个元素联系起来，异常后件保持内容和长度。客户 `appendTwice` 经过别名验证两次尾插的顺序，第二次失败时第一次的结果仍可见。所有前缀的逻辑序列长度都不超过计数。每个下标的实际读写次数仍需单独证明。
 
-[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)已证明 `dense` 等价于所有有效槽都已占用。此时长度不超过容量，且每个下标对应同一个公开序列元素。构造器建立 `dense`，尾插、插入、删除和单点替换正常返回时保持它。独立客户从空表构造、追加、替换到读回单元素序列，全程只用公开后件与模型定理。其余修改路径仍须分别证明保持性。
+[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)已证明 `dense` 等价于所有有效槽都已占用。此时长度不超过容量，且每个下标对应同一个公开序列元素。构造器建立 `dense`，尾插、插入、删除和单点替换正常返回时保持它。批量追加要求双方入口都满足它。独立客户从空表构造、追加、替换到读回单元素序列，全程只用公开后件与模型定理。其余修改路径仍须分别证明保持性。
 
 [定长缓冲区示例](../../../examples/program-contracts/buffer/buffers/Buffer.lym)已用私有数组字段验证了槽位写入、整个数组的更新等式和计数器更新。[独立客户](../../../examples/program-contracts/buffer/bufferclient/Main.lym)能够为任意元素类型和长度证明同下标写后读，回调只能访问公开观察选定的范围。[双数组用例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核验同一对象上两个数组字段与计数器交错更新时彼此保持。
 
@@ -54,7 +54,7 @@ check { sum == 63 }
 | `snapshot()` | 返回包含 `s` 的独立不可变快照 | 后续写入不影响旧槽位，引用元素仍指向原对象 |
 | `addAll(ys)` | 追加 `ys` 的入口序列 | 空源、两不同对象、`xs.addAll(xs)` 恰好得到 `s ++ s` |
 
-例如自身追加需要先确定输入的有效长度和内容关系。遍历的上界不能随目标增长。证明可使用入口模型，实现可在证明原前缀保持后复用它，无需为逻辑上的 `old` 额外复制输入。
+`addAll` 已通过[两个追加循环](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Appending.lymx)证明终止和完整的入口序列拼接。自追加先用 `sameRef` 的成功证据证明两个入口观察相等，随后逐次证明读取范围内的槽未变。不同表追加用扩容方法的后件保留旧源数组。长度和内容在异常出口均保持。客户 `twice` 证明结果为 `s ++ s`，`join` 验证任意源表。[交换两个入口序列](../../../tests/installed-toolchain/collections/array-list/RejectedJoin.lym)不能通过。
 
 [下标读取](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Positions.lymx)和[单点替换](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Replacement.lymx)已经连接实际的 `get`、`set` 与入口序列。两个方法都证明终止。客户通过别名证明了同位置写后读，且不需要知道存储表示。把槽位下标等同于序列下标时仍显式要求入口序列长度等于逻辑计数。写范围目前约束到入口数组，进一步缩小到单槽需要在入口证明该下标也在物理范围内。
 
