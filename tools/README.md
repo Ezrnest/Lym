@@ -107,7 +107,7 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case solve` 固定[显式搜索客户](../tests/installed-toolchain/heuristic/client/Solve.lymx)，只替换两个规则包之一。检查未启用组、失配候选签名、成员顺序、撤去和补回唯一匹配项对三条证明的影响。[搜索与重查](../doc/roadmap/v0.1.1/acceptance.md#显式搜索的候选依赖)
 
-通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/installed-toolchain/library-changes/client)固定源码和其余依赖，对照省略与显式传参，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)
+通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/installed-toolchain/library-changes/client)固定源码和其余依赖，先加入无关声明，再对照省略与显式传参。核对[哪些声明应回放](../doc/roadmap/v0.1.1/acceptance.md#字典查找的声明依赖)，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)
 
 通过 `--case rewrite` 对照[按组简化、正反改写和逻辑自反性](../tests/installed-toolchain/library-changes/client/Keep.lymx)。改变规则顺序，以及重命名或撤掉逻辑辅助定理的重导出。[可见性与重查](../doc/roadmap/v0.1.1/acceptance.md#改写规则和隐式辅助定理)
 

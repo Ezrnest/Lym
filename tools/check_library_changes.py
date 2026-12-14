@@ -347,14 +347,17 @@ def parent_case(checker, record, *, profile=False):
         audit = ProofAudit(checker, record, Path(directory), profile=profile)
         with audit.issue() as issuer:
             original, pin = publish_version(issuer, "initial", RING, ring, unit)
+            spare, _ = publish_version(issuer, "spare", RING, ring + "\npublic inductive class Spare(flag: Bool): Type")
             extra, _ = publish_version(issuer, "twoParents", RING, both)
             product, _ = publish_version(issuer, "product", RING, changed)
             customer = structure_customer(issuer, "Choose", "untouched")
             issuer.export(customer.target, [*selection([original]), *customer.inputs])
+            customer.exercise("unrelated", [original], [spare], initial=[unit], replayed=customer.names)
             customer.exercise("ambiguous", [original], [extra], initial=[unit], replayed=["client.untouched"],
                               rejection=(["ambiguous lexical context", "r.semiring.parent", "r.semiring.multiplication"],
                                          "withUnit(x)"))
-            structure_customer(issuer, "Explicit").exercise("specified", [original], [extra], initial=[unit])
+            structure_customer(issuer, "Explicit").exercise("specified", [original], [extra], initial=[unit],
+                                                           replayed=["client.explicit"])
             structure_customer(issuer, "Rebuild").exercise("conflict", [original], [product], rejection=(
                 ["shared record conflict", "Ring.semiring.multiplication.op", "Ring.additive.base.op"], "p).semiring"))
         audit.verify("clientOnly", customer.target, pending={unit: pin})
@@ -375,14 +378,18 @@ def premise_case(checker, record, *, profile=False):
                 (FIXTURES / "structures" / group).read_text(), ext, dependencies=[ring])
             shared = [ring, subgroup]
             original, _ = publish_version(issuer, "parent", source, law, dependencies=shared)
+            extra = law + "\npublic theorem spare(u: Nat): u == u by proof { @exact(refl) }"
+            spare, _ = publish_version(issuer, "spare", source, extra, dependencies=shared)
             changed, _ = publish_version(issuer, "field", source, field, dependencies=shared)
             before, after = [*shared, original], [*shared, changed]
             customer = structure_customer(issuer, "Restricted")
             issuer.export(customer.target, [*selection(before), *customer.inputs])
+            customer.exercise("unrelated", before, [*shared, spare], initial=[unit, ext], replayed=customer.names)
             customer.exercise("withdraw", before, after, initial=[unit, ext], rejection=(
                 ["missing lexical context", "algebra.groupAddition -> subgroup.subgroupGroup ->", "subgroup.Subgroup"],
                 "withUnit(x)"))
-            structure_customer(issuer, "Stated").exercise("stated", before, after, initial=[unit, ext])
+            structure_customer(issuer, "Stated").exercise("stated", before, after, initial=[unit, ext],
+                                                         replayed=["client.stated"])
         paths = audit.verify("clientOnly", customer.target, pending={unit: ring_pin, ext: subgroup_pin})
         via_builder, = (path for path in paths if path.endswith(" -> " + ext))
         if not via_builder.startswith(f"dependency {customer.target} -> subgroup.subgroupGroup$overload"):

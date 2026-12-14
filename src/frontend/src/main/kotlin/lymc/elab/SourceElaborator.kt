@@ -65,6 +65,16 @@ data class LexicalBindingRead(
     val binding: LogicNameBinding, val implicitParameters: Int, val primaryConstructor: Boolean,
 )
 
+/** Reads made while checking one declaration, including trials that did not win. A projection
+ * selected from a receiver and an ordered parent search have different invalidation rules. */
+interface DeclarationReads {
+    fun lookup(spelling: String, choices: List<LName>)
+    fun visibility(name: LName)
+    fun projection(name: LName)
+    fun parents(family: LName)
+    fun unsupported()
+}
+
 /** A proof can require a declaration by identity without ever resolving its source spelling. */
 internal class LexicalVisibility(
     private val names: Set<LName> = emptySet(), private val onRead: ((LName) -> Unit)? = null,
@@ -220,7 +230,6 @@ class SourceElaborator(
     private val onTactic: ((TacticTrace) -> Unit)? = null,
     dictionaryOutputs: Map<LName, Set<Int>>? = null,
     private val onContext: ((ContextTrace) -> Unit)? = null,
-    onVisibility: ((LName) -> Unit)? = null,
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
@@ -265,7 +274,7 @@ class SourceElaborator(
     private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
 
     private val accessible = hashSetOf<LName>()
-    private val visibility = LexicalVisibility(accessible, onVisibility)
+    private val visibility = LexicalVisibility(accessible)
     private val operators = mutableMapOf<String, MutableList<LName>>()
     private val receiverNames: Map<String, List<LogicNameBinding>>
 
@@ -289,6 +298,12 @@ class SourceElaborator(
     }
 
     fun implicitParameterCount(name: LName): Int = generics[name] ?: 0
+
+    fun dictionaryOutputs(name: LName): Set<Int> = outputs[name].orEmpty()
+
+    fun visibleParents(record: LRecordClass): List<LName> = record.projectionNames.filter { name ->
+        name in accessible && sourceBindings[name]?.sourceShape == DeclarationShape.Parent
+    }
 
     fun lexicallyVisible(name: LName): Boolean = name in accessible
 
@@ -419,7 +434,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-            virtualMembers = virtualMembers, dictionaryOutputs = outputs,
+            virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
             onContext = observations.context,
@@ -527,20 +542,22 @@ class SourceElaborator(
         tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
         ruleGroup: (LName) -> List<LName>? = { null },
         canUseEliminator: (LName) -> Boolean = { true },
+        reads: DeclarationReads? = null,
     ): DeclarationCandidate {
+        val names = if (reads == null) visibility else LexicalVisibility(accessible, reads::visibility)
         fun termElaborator(
             queries: CoreTypeQueries,
             provisional: Map<LName, LymTerm.Const> = emptyMap(),
             observations: EffectBodyObservations = EffectBodyObservations(onLookup, onGoal, onTactic, onContext),
         ) =
-            LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, visibility, generics,
+            LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, names, generics,
                 primary, observations.lookup, observations.goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass,
                 defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                virtualMembers = virtualMembers, dictionaryOutputs = outputs,
+                virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
                 onTactic = observations.tactic, onContext = observations.context,
                 tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)

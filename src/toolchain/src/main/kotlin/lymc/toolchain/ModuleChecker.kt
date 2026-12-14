@@ -819,16 +819,11 @@ internal class ModuleChecker(
         val generics = java.util.Map.copyOf(implicitParameters)
         val primary = java.util.Set.copyOf(primaryConstructors)
         val outputs = java.util.Map.copyOf(dictionaryOutputs)
-        val activeReads = arrayOfNulls<ProofGroupReads>(plan.files.size)
         val elaborators = plan.files.mapIndexed { file, program ->
             SourceElaborator(
                 program, plan.imports.getValue(program), implicitParameters = generics, primaryConstructors = primary,
                 dictionaryOutputs = outputs,
-                onLookup = { spelling, span, options ->
-                    activeReads[file]?.lookup(spelling, options)
-                    observations?.lookup(spelling, span, options)
-                },
-                onVisibility = if (groups == null) null else { name -> activeReads[file]?.visibility(name) },
+                onLookup = { spelling, span, options -> observations?.lookup(spelling, span, options) },
                 onGoal = observations?.takeIf { it.observesGoals }?.let { it::goal },
                 onTactic = if (bundled) null else observations?.onTactic,
                 onContext = if (bundled) null else observations?.onContext,
@@ -923,24 +918,19 @@ internal class ModuleChecker(
                         }
                         val onEquationRead = read?.let { it::equation }
                             ?: current?.let { observations?.equationObserver(declaration.span, it) }
-                        activeReads[file] = read
                         var group: ProofGroupReplay? = null
-                        try {
-                            scopes[file].declaration(onEquationRead, includeLocalEquations = read != null) {
-                                if (freshEffect == null) work.attempt(current)
-                                val checked = checkDeclaration(elab, declaration, file, index, file == quotientFile, freshEffect) {
-                                    proposition, nominals, span -> decisions(current, read, proposition, nominals, span)
-                                }
-                                group = when {
-                                    proofSource == null -> null
-                                    (checked.effectProofs?.conditionCount() ?: 0) > 0 -> ProofGroupReplay(proofSource, checked)
-                                    else -> read?.finish(this, checked)
-                                }
-                                checked
-                            }.also { group?.let { groups?.checked?.add(it) } }
-                        } finally {
-                            activeReads[file] = null
-                        }
+                        scopes[file].declaration(onEquationRead, includeLocalEquations = read != null) {
+                            if (freshEffect == null) work.attempt(current)
+                            val checked = checkDeclaration(elab, declaration, file, index, file == quotientFile, freshEffect, read) {
+                                proposition, nominals, span -> decisions(current, read, proposition, nominals, span)
+                            }
+                            group = when {
+                                proofSource == null -> null
+                                (checked.effectProofs?.conditionCount() ?: 0) > 0 -> ProofGroupReplay(proofSource, checked)
+                                else -> read?.finish(this, checked)
+                            }
+                            checked
+                        }.also { group?.let { groups?.checked?.add(it) } }
                     }
                     pendingDecisions.remove(step.candidate.replayName)
                     if (recovered == null) work.recordConditions(step)
@@ -1271,11 +1261,11 @@ private fun InstallationTransaction.checkRecursiveGroup(
 
 private fun InstallationTransaction.checkDeclaration(
     elab: SourceElaborator, decl: Decl, file: Int, index: Int, quotientDeclaredHere: Boolean,
-    freshEffect: DeclarationCandidate.EffectProgram?,
+    freshEffect: DeclarationCandidate.EffectProgram?, reads: DeclarationReads?,
     defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
 ): ModuleReplayStep =
     try {
-        val candidate = freshEffect ?: elaborateSource(elab, decl, defaultDecisions)
+        val candidate = freshEffect ?: elaborateSource(elab, decl, defaultDecisions, reads = reads)
         if (decl is ClassDecl && candidate is DeclarationCandidate.NominalClass && decl.methods.isNotEmpty()) {
             val functions = decl.methods.associate {
                 candidate.name.child(it.name) to (it.nominalKind() to elab.nominalMethod(decl, it, candidate.recipe.universeParameters))
@@ -1324,7 +1314,7 @@ private fun InstallationTransaction.checkDeclaration(
 private fun InstallationTransaction.elaborateSource(
     elab: SourceElaborator, decl: Decl,
     defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
-    member: NominalMemberScope? = null,
+    member: NominalMemberScope? = null, reads: DeclarationReads? = null,
 ): DeclarationCandidate = elab.elaborate(decl, queryKernel(), ::queryCallable, ::queryRecordBinding, ::queryGhostParameters,
     isNominalClass = { queryNominalClass(it) != null },
     nominalField = member?.let { it::queryField } ?: ::queryNominalField,
@@ -1347,7 +1337,8 @@ private fun InstallationTransaction.elaborateSource(
     nominalUpcast = ::queryNominalUpcast, knowsNominalClass = ::knowsNominalClass,
     referenceIdentity = ::queryReferenceIdentity, linkedEntry = ::queryLinkedEntry, nominalLayoutEvidence = ::queryNominalLayoutEvidence,
     runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition,
-    tacticImplementation = ::queryTacticImplementation, ruleGroup = ::queryRuleGroup, canUseEliminator = ::canUseEliminator)
+    tacticImplementation = ::queryTacticImplementation, ruleGroup = ::queryRuleGroup, canUseEliminator = ::canUseEliminator,
+    reads = reads)
 
 internal fun InstallationTransaction.replayMembers(
     candidate: DeclarationCandidate.NominalClass, proofs: List<EffectProofs>,

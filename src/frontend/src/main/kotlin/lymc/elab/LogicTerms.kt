@@ -300,7 +300,7 @@ internal class LogicTerms(
     private val visibleNames: LexicalVisibility,
     private val implicitParameters: Map<LName, Int>,
     private val primaryConstructors: Set<LName>,
-    private val onLookup: (String, SourceSpan, List<LName>) -> Unit,
+    private val observeLookup: (String, SourceSpan, List<LName>) -> Unit,
     private val onGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
     private val checkedCallable: (LName) -> CallableSignature?,
     private val recordBinding: (LName) -> RecordFieldBinding?,
@@ -324,6 +324,8 @@ internal class LogicTerms(
     private val parameterGroups: Map<LName, ApplicationGroups>,
     private val sourceBindings: Map<LName, LogicNameBinding>,
     private val dictionaryOutputs: Map<LName, Set<Int>> = emptyMap(),
+    private val visibleParents: (LRecordClass) -> List<LName>,
+    private val reads: DeclarationReads? = null,
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
     onTactic: ((TacticTrace) -> Unit)? = null,
@@ -334,6 +336,17 @@ internal class LogicTerms(
     private val exceptionClass: (LName) -> ExceptionAncestry? = { null },
     private val exceptionLineage: (LName) -> List<LName> = { emptyList() },
 ) {
+    private val onLookup: (String, SourceSpan, List<LName>) -> Unit = if (reads == null) observeLookup
+        else { spelling, span, options ->
+            reads.lookup(spelling, options)
+            observeLookup(spelling, span, options)
+        }
+
+    private fun observeProjection(field: String, span: SourceSpan, projection: ResolvedProjection?) {
+        if (projection != null) reads?.projection(projection.field.projection) else reads?.unsupported()
+        observeLookup(field, span, listOfNotNull(projection?.field?.projection))
+    }
+
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
     private data class ElaborationUsage(val parameters: Set<Int>, val recursiveCalls: Set<RecursiveUniverses>, val implicitConversions: Int)
     private data class OverloadMatch<T>(val finish: () -> T, val usage: ElaborationUsage, val commit: (() -> Unit)?)
@@ -528,7 +541,7 @@ internal class LogicTerms(
     private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, ::namedRuleGroup, visibleNames, onGoal,
         ::proofCheckpoint, ::sourceTacticPlan, tacticLimits, onTactic, ::visibleProofName) { type, field, span ->
             val projection = findProjection(type, field, span)
-            onLookup(field, span, listOfNotNull(projection?.field?.projection))
+            observeProjection(field, span, projection)
             projection
         }
 
@@ -857,8 +870,13 @@ internal class LogicTerms(
         return overload(spelling, span, candidates, evaluation = evaluation, elaborate = elaborate)
     }
 
-    private fun qualifiedField(spelling: String?, scope: LogicScope, where: SourceSpan): Boolean =
-        spelling != null && scope.local(spelling.substringBefore('.')) == null && lexicalCandidates(spelling, where).isNotEmpty()
+    private fun qualifiedField(spelling: String?, scope: LogicScope, where: SourceSpan): Boolean {
+        if (spelling == null || scope.local(spelling.substringBefore('.')) != null) return false
+        val qualified = lexicalCandidates(spelling, where)
+        // A later import can turn a projection of a global into a qualified name.
+        if (qualified.isEmpty()) reads?.lookup(spelling, emptyList())
+        return qualified.isNotEmpty()
+    }
 
     fun isQualifiedValue(field: Expr.Field, scope: LogicScope): Boolean = qualifiedField(logicName(field), scope, field.span)
 
@@ -1000,13 +1018,13 @@ internal class LogicTerms(
     fun contextLookup(span: SourceSpan, ghost: Boolean = false) = ContextLookup(kernel, dictionaryOutputs, span) { scope ->
         LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
             ghost, scope.instanceRules, dictionaryOutputs, onContext) { record ->
-            val parents = record.projectionNames.mapNotNull { name ->
-                if (name !in visibleNames || sourceBindings[name]?.sourceShape != DeclarationShape.Parent) null
-                else checkedAccessor(name)?.takeUnless { it.isGhost }
+            reads?.parents(record.name)
+            val parents = visibleParents(record).map { name ->
+                checkedAccessor(name)?.takeUnless { it.isGhost }
                     ?: throw LogicDiagnostic(span, "parent '$name' has no checked value accessor")
             }
             // Both the empty and non-empty lookup depend on this record's visible parent roles.
-            onLookup("parents of ${record.name}", span, listOf(record.name) + parents.map { it.projection })
+            observeLookup("parents of ${record.name}", span, listOf(record.name) + parents.map { it.projection })
             parents
         }
     }
@@ -1582,7 +1600,7 @@ internal class LogicTerms(
             }
             val projection = findProjection(receiverType, field, span)
             if (projection != null) {
-                onLookup(field, span, listOf(projection.field.projection))
+                observeProjection(field, span, projection)
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(span, "record field '$field' has no explicit universe parameters")
                 return applyChecked(kernel, scope.context, projection.apply(value), generics)
             }
@@ -1593,6 +1611,7 @@ internal class LogicTerms(
             }
             nominalTypeHead(receiverType)?.let { checkNominalCall(it.name, field, span) }
         }
+        reads?.unsupported()
         val candidates = receiverCandidates(field, 0, property = true)
         onLookup(field, span, candidates)
         return overload(field, span, candidates) {
@@ -1611,6 +1630,8 @@ internal class LogicTerms(
         args: List<LogicArgument>, scope: LogicScope, span: SourceSpan, expected: LymTerm?,
         using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(),
     ): LymTerm {
+        // The extension lookup runs before the fallback to a function-valued field.
+        reads?.unsupported()
         nominalReceiver(scope, member, span, { receiver.build?.invoke(null) }, { it })?.let { (value, method) ->
             rejectNamedArguments(labels, span)
             onLookup(member, span, listOf(method.name))

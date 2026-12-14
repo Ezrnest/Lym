@@ -37,7 +37,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 [环客户](../../../tests/installed-toolchain/polynomial/client/Ring.lymx)只写 `withContext(r) { withUnit(x) }` 即可取得 `r.semiring.parent`。实际应用与从加法群显式取得的应用由 `refl` 闭合。安装版移走两端源码和完整库后，`client.inheritedParent` 单凭 81,094 字节的附件通过完整复核，无待证定理和公理。这次代数项目的八份附件及策略检查共用时 44.61 秒。
 
-[父投影回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)核对逐段导入、别名、依赖于首个父值的第二个角色、不同长度的等优路径以及查找的深度限制。把父角色改写成同名同型的普通字段后，恢复旧缓存也会报告缺少字典。重算摘要不能让普通函数、未确定类型的字段或不连续的父字段通过接口检查。
+[父投影回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)核对逐段导入、别名、依赖于首个父值的第二个角色、不同长度的等优路径以及查找的深度限制。把父角色改写成同名同型的普通字段后，恢复旧缓存也会报告缺少字典。重算摘要不能让普通函数、未确定类型的字段或不连续的父字段通过接口检查。[字典查找的声明依赖](acceptance.md#字典查找的声明依赖)比较自动选择和显式选择在换库后的定型与回放。
 
 [JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)让取字典的表达式从计数器读 `n` 并递增一次。纯函数、带状态的调用和构造函数的前提都沿同一条两级父路径使用原值。输入 7 和 0 时，返回值与最后的计数分别为 `(7, 22)` 和 `(0, 1)`。
 

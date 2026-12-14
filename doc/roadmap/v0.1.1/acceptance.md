@@ -882,9 +882,27 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 | [闭包证据](../../../tests/installed-toolchain/library-changes/evidence/Closed.lymx)由父角色降为普通字段，[自动查找](../../../tests/installed-toolchain/library-changes/client/Restricted.lymx) | 缺少 `groupAddition → subgroupGroup → Subgroup<A, g, H>` 的最后一项 | 1190 | 2 | 19 | 1167 | 1154 |
 | 同一改动，[给出实际字段](../../../tests/installed-toolchain/library-changes/client/Stated.lymx) | 通过，使用原群和闭包证据 | 1213 | 2 | 22 | 1165 | 1247 |
 
-五次换库都重新定型目标定理，第一行还回放了无关的 `untouched`。三次失败在换库、原缓存重开、空缓存检查时的消息和位置逐一相同。重新选用原库都能直接恢复。两次成功在新进程中从缓存恢复时没有重新定型。
+当时五次换库都重新定型目标定理，第一行还回放了无关的 `untouched`。三次失败在换库、原缓存重开、空缓存检查时的消息和位置逐一相同。重新选用原库都能直接恢复。两次成功在新进程中从缓存恢复时没有重新定型。
 
 移走所有源码和库后，`client.choose` 只依赖 `algebra.unitLaw`。原版 `client.restricted` 还经 `subgroupGroup` 依赖 `subgroup.memberExt`。只补前者时保留后者的完整路径，补齐两份附件后没有待核定理或公理。
+
+### 字典查找的声明依赖
+
+[声明组](../../implementation/module-artifacts.md)分别记录显式字段读取和实际搜索过的父角色。仍用上节的客户，再分别向代数包和闭包证据包增加一个无关声明。安装版 `--case parents --case premises --case contexts --profile --jobs 3` 一次运行共 37.80 秒。下表的定型列含失败的尝试，时间列只含同一会话的换库请求。
+
+| 改动 | 定型 | 回放 | 毫秒 |
+| --- | --- | --- | ---: |
+| 增添独立记录 | 无 | `untouched`、`choose` | 29 |
+| 乘法成为父角色，自动查找 | `choose` 歧义 | `untouched` | 26 |
+| 同一改动，显式选择加法 | 无 | `explicit` | 25 |
+| 改变逆元律依赖的运算 | `rebuild` 共享字段冲突 | 无 | 36 |
+| 增添无关定理 | 无 | `restricted` | 21 |
+| 闭包证据成为普通字段，自动查找 | `restricted` 缺前提 | 无 | 21 |
+| 同一改动，显式传入字段 | 无 | `stated` | 21 |
+
+三条拒绝诊断与原缓存重开和空缓存检查一致。成功项目仍逐项核对定理类型摘要、已选证明和信任报告。原客户附件在移走源码和库后仍能独立补齐。
+
+两个回归还检查容易漏掉的输入。[原先没有父角色](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)时，客户用构造函数选择第二个字典。将第一个字段改为父角色后，它获得更高优先级，原来自反性可证的等式被拒绝，显式选择第二个字段的定理能回放。[客户没有导入记录名](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OutputParameterTest.kt)时，将 `Reader<C, A>` 的 `A` 改为输出仍会触发重查。输入相同的两个字典变成等优候选，原先用结果类型区分它们的调用被拒绝。
 
 ## 安装版复核的资源记录
 

@@ -14,6 +14,8 @@
 
 定理用到用户定义的归纳族时，按[完整声明组](../roadmap/v0.1.1/acceptance.md#互归纳声明的替换)核对。构造器、消去器和投影的类型会指回所属族。记录同组成员的次序、全部签名、隐式参数、幽灵字段、可见性和实际消去权限。即使证明只选中了第一个构造器，也要核对同组其他构造器。值和类型别名涉及这些族时仍按源码检查。
 
+在定理的直接调用中，可用 `context` 参数或只含绑定和 `instance` 的 `withContext`。提供方可见的父角色与普通字段可能具有相同的签名。每次实际搜索都重取所访问记录的有序父角色，包含原先没有路径的记录。直接读取字段则只核对投影及对应的受检访问器。即使没有导入记录名，也会跟随候选类型核对输出参数位置。接收者重载、名义类布局和额外转换等查询仍保留源码检查。[换库对照](../roadmap/v0.1.1/acceptance.md#字典查找的声明依赖)
+
 检查策略和 Prelude 由外层身份固定。无法复现查询或涉及尚未记录的上下文时，按源码重查。恢复成功仍须把原证明交给当前环境重新核验。[依赖记录](../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofGroupReplay.kt) · [有序搜索与方程变化](../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)
 
 `@rewrite`、`@rewriteBack`、`@simpOnly` 及 `@simp` 还可能按完整身份查询可见性。例如 `@simp()` 要求当前文件能看到 `lym.logic.iffRefl` 才能闭合自反的 `Iff`。这些查询按实际询问的名字记录可见与不可见两种结果，保留别名下的同一声明可以重放，撤掉唯一的重导出会触发重查。[简化和重导出](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedSimplificationTest.kt)

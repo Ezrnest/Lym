@@ -141,6 +141,37 @@ internal class ContextParentTest : ReplayCacheFixture() {
         compileBoth().selectExport("client.law").owner.replay(LName("client.law"))
     }
 
+    @Test fun aNewParentOutranksTheOldBuilderEvenWhenThePreviousRoleLookupWasEmpty() {
+        val both = base + "\npublic fun second(context w: Wrapper<Nat>): Tag<Nat> #transparent = w.other"
+        val fields = both.replace(": Tag<A> {", " { context val parent: Tag<A>")
+        val declarations = source("api/Tags.lymx", fields)
+        val customer = source("client/Read.lymx", """
+            package client
+            import api.*
+            public theorem explicit(w: Wrapper<Nat>): read(w.other) == w.other.key by proof { @exact(refl) }
+            public theorem law(w: Wrapper<Nat>): withContext(w, instance second) { read() } == w.other.key
+                by proof { @exact(refl) }
+        """)
+        val files = listOf(declarations, customer)
+        val events = mutableListOf<DeclarationWork>()
+        fun check(text: String): CheckedCompilation {
+            declarations.writeText(text)
+            events.clear()
+            return clientSession().use { it.checkForReport(files, roots, null, events) }
+        }
+        fun reused() = events.filter { it.module == "client" && it.replayed }.map { it.name!!.value }
+        check(fields)
+        check(fields + "\npublic fun spare(): Nat = 1")
+        assertEquals(listOf("client.explicit", "client.law"), reused())
+        val changed = assertFailsWith<LogicDiagnostic> { check(both) }
+        assertEquals(listOf("client.explicit"), reused())
+        val clean = assertFailsWith<LogicDiagnostic> { CompilationSession().use { it.check(files, roots) } }
+        assertEquals(clean.message, changed.message)
+        assertEquals(clean.span, changed.span)
+        assertEquals(4, changed.span.start.line)
+        check(fields).selectExport("client.law").owner.replay(LName("client.law"))
+    }
+
     @Test fun aLongerPathCannotBeSilentlyDroppedInFavorOfAnOuterBinding() {
         val file = source("chain/Test.lymx", "")
         val prefix = buildString {

@@ -239,6 +239,33 @@ internal class OutputParameterTest : ReplayCacheFixture() {
         compileBoth().selectExport("client.law").owner.replay(LName("client.law"))
     }
 
+    @Test fun replayTracksOutputsOfARecordThatTheCustomerNeverNames() {
+        val fixed = base.replace("out A:", "A:")
+        val declarations = source("api/Readers.lymx", fixed)
+        val customer = source("client/Read.lymx", """
+            $imports
+            public theorem picked(x: Nat):
+                withContext(num = counts(), flag = flags()) { fetch<Nat, Nat>(x) } == fetch(x, counts())
+                by proof { @exact(refl) }
+        """)
+        val files = listOf(declarations, customer)
+        val events = mutableListOf<DeclarationWork>()
+        fun check(text: String) {
+            declarations.writeText(text)
+            events.clear()
+            clientSession().use { it.checkForReport(files, roots, null, events) }
+        }
+        check(fixed)
+        check(fixed + "\npublic fun spare(): Nat = 1")
+        assertEquals(true, events.single { it.module == "client" }.replayed)
+        val failure = assertFailsWith<LogicDiagnostic> { check(base) }
+        assertContains(failure.message.orEmpty(), "ambiguous lexical context")
+        assertEquals(false, events.single { it.module == "client" }.replayed)
+        val clean = assertFailsWith<LogicDiagnostic> { CompilationSession().use { it.check(files, roots) } }
+        assertEquals(clean.message, failure.message)
+        assertEquals(clean.span, failure.span)
+    }
+
     @Test fun aRehashedInterfaceCannotMarkAnAbsentParameterOrAFunction() {
         val contents = PublishedLogicLibrary.read(publish()).contents
         val api = contents.modules.getValue("api")
