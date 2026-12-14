@@ -22,7 +22,7 @@
 
 ## 层级比较与源码推断
 
-**已有实现。** [内核比较](../../../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt)处理已定型的 `succ`、`max`、`imax`。只有界不足以决定比较时，才区分相关变量为零和为正的情形。`imax(u,v+1) = max(u,v+1)` 对所有赋值成立，`imax(u,v) = max(u,v)` 在 `u=1,v=0` 时不成立。有限赋值用于[交叉回归](../../../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)，判定依据见[内核规范](../../kernel-rule-spec.md)。[前端推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)目前主要匹配表达式形状，支持显式层级实参。
+**已有实现。** [内核比较](../../../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt)处理已定型的 `succ`、`max`、`imax`。只有界不足以决定比较时，才区分相关变量为零和为正的情形。`imax(u,v+1) = max(u,v+1)` 对所有赋值成立，`imax(u,v) = max(u,v)` 在 `u=1,v=0` 时不成立。有限赋值用于[交叉回归](../../../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)，判定依据见[内核规范](../../kernel-rule-spec.md)。[前端推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)对刚性族实例保留等式，对允许累积的排序保留上下界，用户也可以显式传入层级。
 
 **四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布[范畴、函子与自然变换](../../../tests/installed-toolchain/structures/category/Category.lymx)。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。
 
@@ -30,9 +30,13 @@
 
 **符号约束。** [前端求解](../../../src/frontend/src/main/kotlin/lymc/elab/UniverseConstraints.kt)区分同一归纳族的层级相等与允许累积的 `Sort` 上下界。调用方的层级始终是固定参数。若 `max(?u,?v) = w + 1` 且 `?u = w`，两种顺序都可推出 `?v = w + 1`。若第一项已经达到上界，不能任意指定另一项。`imax` 在右侧为零时只约束右侧，已知右侧为正时按最大值推断。对未决条件保留必要的界，避免把只在某个实例下成立的等式当作通用结论。
 
+**分情况传播。** 对 `max(x,y) ≥ a`，当 `a = 0` 时 `y ≥ a` 自动成立。若内核判定 `imax(x + 1,a) ≤ a`，则在 `a > 0` 的每个实例上 `x < a`，可推出 `y ≥ a`。已知 `x` 的上界也能用于这一步。对 `imax(x,y) ≥ a`，还要检查 `a` 为正时右侧能否为正。若 `y ≤ w` 而 `a = max(w,z)`，取 `w = 0, z = 1` 就有矛盾。对 `imax(x,y) ≤ a`，可用两个操作数的下界拒绝矛盾，只有在右侧恒正时才直接给左侧添加上界。
+
+[范畴客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)用不公开计算方程的 `guardedTarget` 核对显式与推断实参。令 `t = imax(w + 1,w)`，`imax(w,?v) = t` 唯一确定 `?v = t`。反过来 `imax(?v,w) = t` 既能取 `?v = t` 又能取 `?v = w + 1`。结果中的投影或可展开别名不能再按操作数的位置猜出后一个实例。[回调凭据](../../../prelude/lym/program/semantics/callable/ScopedClosure.lymx)中仅凭 `max(h,u)` 和 `u` 也不能还原 `h`，两个凭据定义的调用均显式传入 `.{h,u}`。
+
 **后继层级。** 对 `?v + 1 = max(1, u + 1)`，[前端回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)从实际层级取得候选前驱 `u`，再核对加一后在所有赋值下都与原式相等。同一核对用于归纳族匹配、上下界传播和实参的最小层级推断。`max(1, u)` 虽然恒正，却不能直接取 `u` 为前驱。
 
-[推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。仍需改进多处约束的来源诊断，处理需要分情况推导的层级条件。无法确定实参时要求显式层级。内核始终接收完整层级实参。
+[推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。仍需改进多处约束的来源诊断，处理需要联合多个未定条件的层级约束。无法确定实参时要求显式层级。内核始终接收完整层级实参。
 
 验收比较显式调用和可推断调用所得的核心实例。覆盖零层级、端点异层、参数次序变化、跨包别名、下行累积和超出族层级的字段。检查资源耗尽须单独诊断。
 

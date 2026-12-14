@@ -6,6 +6,9 @@ import lym.logic.extensionality.function.funExt
 
 universe uC, vC, uD, vD, uE, vE, uB, vB
 
+public theorem conditionalGuard(C: Category.{uC, imax(uC + 1, uC)}, x: C.obj):
+    guardedTarget(C, x) == guardedTarget.{uC, imax(uC + 1, uC)}(C, x) by proof { @exact(refl) }
+
 public theorem compositeLevels<C: Category.{0, 3}, D: Category.{2, 1}, E: Category.{1, 0}>(
     G: Functor<D, E>, F: Functor<C, D>):
     composeFunctor(G, F) == composeFunctor.{0, 3, 2, 1, 1, 0}<C, D, E>(G, F) by proof { @exact(refl) }

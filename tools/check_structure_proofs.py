@@ -71,7 +71,14 @@ def category_case(checker, record, *, profile=False):
                 issuer.export(name, inputs, pin)
             shutil.rmtree(issuer.directory / "provider")
             client = issuer.sources(STRUCTURES, "client", ["client/FunctorCategory.lymx"], issuer.libraries)
+            guard = "public theorem conditionalGuard"
             check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("impossibleGuard", guard, """public ghost fun bad(C: Category.{uC, max(uC, vC)}, x: C.obj):
+    C.hom(x, x) = guardedArrows(C, x)
+""" + guard, ["incompatible universe arguments"]),
+                ("unresolvedGuard", guard, """public ghost fun bad(C: Category.{uC, imax(uC + 1, uC)}, x: C.obj):
+    C.hom(x, x) = guardedArrows(C, x)
+""" + guard, ["missing positions 2"]),
                 ("wrongUniverse", "composeFunctor.{0, 3, 2, 1, 1, 0}", "composeFunctor.{0, 3, 2, 0, 1, 0}",
                  ["type mismatch"]),
                 ("wrongEndpoints", "componentAt(composeTrans(b, a), x)",

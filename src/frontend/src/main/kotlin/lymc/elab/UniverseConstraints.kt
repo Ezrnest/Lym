@@ -92,20 +92,31 @@ internal class UniversePropagation(
         return true
     }
 
-    private fun positive(pattern: CoreLevel): Boolean {
-        val minimum = pattern.substituteParams(parameters.associateWith { levels[it] ?: lower[it] ?: PROP_SORT_LEVEL })
-        return level(1).leq(minimum)
-    }
+    private fun minimum(pattern: CoreLevel): CoreLevel = known(pattern) ?:
+        pattern.substituteParams(parameters.associateWith { levels[it] ?: lower[it] ?: PROP_SORT_LEVEL })
 
-    // max(x, y) >= a forces y >= a if x cannot reach a. At zero, y >= a holds
-    // unconditionally, so an identically zero x can also be dropped.
+    // max(x, y) >= a forces y >= a if x < a everywhere a is positive.
+    // imax(x + 1, a) <= a tests exactly that implication, including a = 0.
     private fun below(pattern: CoreLevel, actual: CoreLevel): Boolean {
-        fun sufficient(limit: CoreLevel) = limit.leq(PROP_SORT_LEVEL) || CoreLevel.Succ(limit).leq(actual)
+        fun sufficient(limit: CoreLevel) = limit.isAlwaysZero || CoreLevel.IMax(CoreLevel.Succ(limit), actual).leq(actual)
         known(pattern)?.let { return sufficient(it) }
         return when (pattern) {
             is CoreLevel.Param -> upper[pattern.id]?.any(::sufficient) == true
             is CoreLevel.Max -> below(pattern.left, actual) && below(pattern.right, actual)
+            is CoreLevel.IMax -> below(pattern.left, actual) && below(pattern.right, actual)
             else -> false
+        }
+    }
+
+    // imax(x, y) >= a requires y > 0 whenever a > 0. An upper bound on y
+    // already rules this out if it can vanish while a is positive.
+    private fun canGuard(pattern: CoreLevel, actual: CoreLevel): Boolean {
+        fun possible(limit: CoreLevel) = actual.leq(CoreLevel.IMax(actual, limit))
+        known(pattern)?.let { return possible(it) }
+        return when (pattern) {
+            is CoreLevel.Param -> upper[pattern.id]?.all(::possible) != false
+            is CoreLevel.IMax -> canGuard(pattern.right, actual)
+            else -> true
         }
     }
 
@@ -126,7 +137,9 @@ internal class UniversePropagation(
                 // contribute an unconditional bound only when y is always positive.
                 when {
                     known(pattern.right)?.leq(PROP_SORT_LEVEL) == true -> relation.holds(PROP_SORT_LEVEL, actual)
-                    atMost && !positive(pattern.right) -> constrain(pattern.right, relation, actual)
+                    atMost && !level(1).leq(minimum(pattern.right)) ->
+                        minimum(pattern).leq(actual) && constrain(pattern.right, relation, actual)
+                    !atMost && !canGuard(pattern.right, actual) -> false
                     !atMost && level(1).leq(actual) -> constrain(pattern.right, relation, level(1)) &&
                         maximum(pattern.left, pattern.right, relation, actual)
                     else -> maximum(pattern.left, pattern.right, relation, actual)

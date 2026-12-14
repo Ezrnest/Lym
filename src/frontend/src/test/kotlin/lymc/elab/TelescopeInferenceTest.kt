@@ -121,6 +121,72 @@ class TelescopeInferenceTest {
         assertFalse(impossible.match(witness(v), witness(w), 0))
     }
 
+    @Test fun aMaximumCanForceItsOtherOperandOnlyWhereTheTargetIsPositive() {
+        val target = w.succ().imax(w)
+        for (pattern in listOf(u.max(v), v.max(u), u.imax(v))) {
+            for (knownFirst in listOf(true, false)) {
+                val solver = inference()
+                if (knownFirst) assertTrue(solver.match(witness(u), witness(w), 0))
+                assertTrue(solver.match(witness(pattern), witness(target), 0))
+                if (!knownFirst) assertTrue(solver.match(witness(u), witness(w), 0))
+                assertEquals(mapOf(0 to w, 1 to target), solver.levels)
+            }
+        }
+
+        // An upper bound alone suffices. Do not equate ids across the two scopes.
+        val bounded = inference()
+        assertTrue(bounded.match(witness(u.max(v)), witness(target), 0))
+        assertTrue(bounded.match(LymTerm.Sort(u), LymTerm.Sort(w), 0, sort = LevelRelation.AT_MOST))
+        assertEquals(mapOf(1 to target), bounded.levels)
+
+        // The left side of imax is unconstrained at w = 0. Both solutions work.
+        for (candidate in listOf(target, w.succ())) {
+            val loose = inference()
+            assertTrue(loose.match(witness(v.imax(u)), witness(target), 0))
+            assertTrue(loose.match(witness(u), witness(w), 0))
+            assertNull(loose.levels[1])
+            assertTrue(loose.match(witness(v), witness(candidate), 0))
+        }
+    }
+
+    @Test fun aNonRigidHeadCannotPickOneOfSeveralValidLevelAssignmentsByShape() {
+        val projection = LName("Witness.field")
+        val pattern = v.imax(u)
+        val actual = w.succ().imax(w)
+        val solver = inference()
+        assertTrue(solver.match(witness(u), witness(w), 0))
+        assertTrue(solver.match(witness(pattern), witness(actual), 0))
+        assertFalse(solver.matchLevel(pattern, actual, projection))
+        assertNull(solver.levels[1])
+        assertTrue(solver.matchLevel(v, actual))
+        assertTrue(solver.matchLevel(pattern, actual, projection))
+
+        val invariant = inference()
+        assertTrue(invariant.match(LymTerm.Sort(pattern), LymTerm.Sort(actual), 0))
+        assertTrue(invariant.levels.isEmpty())
+        val occurrence = TelescopeInference(0, listOf(0, 1))
+        assertTrue(occurrence.matchLevel(pattern, actual, projection))
+        assertEquals(mapOf(0 to w, 1 to w.succ()), occurrence.levels)
+    }
+
+    @Test fun imaxRejectsIncompatibleConditionalUpperAndLowerBoundsInEitherOrder() {
+        val z = universeParam(3)
+        for (boundFirst in listOf(true, false)) {
+            val guard = inference()
+            fun limit() = guard.match(LymTerm.Sort(v), LymTerm.Sort(w), 0, sort = LevelRelation.AT_MOST)
+            fun demand() = guard.match(witness(u.imax(v)), witness(w.max(z)), 0)
+            assertTrue(if (boundFirst) limit() else demand())
+            assertFalse(if (boundFirst) demand() else limit())
+
+            val minimum = inference()
+            fun large() = minimum.match(LymTerm.Sort(u), LymTerm.Sort(w.succ()), 0, sort = LevelRelation.AT_LEAST)
+            fun small() = minimum.match(witness(u.imax(v)), witness(w), 0)
+            assertTrue(minimum.match(witness(v), witness(w), 0))
+            assertTrue(if (boundFirst) large() else small())
+            assertFalse(if (boundFirst) small() else large())
+        }
+    }
+
     @Test fun aSortUpperBoundOnlyDeterminesALevelWhenTheLowerBoundMeetsIt() {
         val solver = inference()
         val maximum = LymTerm.Sort(u.max(v))

@@ -168,10 +168,14 @@ internal class TelescopeInference(
     }
 
     fun matchLevel(pattern: CoreLevel, actual: CoreLevel, head: LName? = null): Boolean {
-        // Only rigid families guarantee invariant levels. A transparent definition may
-        // discard its level arguments. Proof occurrence matching remains structural.
-        if ((pattern is CoreLevel.Max || pattern is CoreLevel.IMax) &&
-            head != null && environment?.lookupInductive(head) != null) {
+        // A rigid family or an invariant sort gives an equality, never a pairing
+        // of max operands. A definition (including a projection) may discard its
+        // levels. Let the caller try unfolding it instead of guessing from its shape.
+        // Proof occurrence matching without an environment remains structural.
+        if (environment != null && (pattern is CoreLevel.Max || pattern is CoreLevel.IMax)) {
+            if (head != null && environment.lookupInductive(head) == null) {
+                return knownLevel(pattern)?.equivalentTo(actual) == true
+            }
             return constrain(pattern, LevelRelation.EQUAL, actual, head)
         }
         return when (pattern) {

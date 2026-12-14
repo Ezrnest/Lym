@@ -68,6 +68,10 @@ class FunctorUniverseInterfaceTest {
             public theorem symbolicReached(C: Category.{w + 1, w + 1}, x: C.obj):
                 objectIdentity.{w + 1, w}(C, x) == C.id(x) by proof { @exact(refl) }
 
+            public theorem conditionalFirst(C: Category.{imax(w + 1, w), w}, x: C.obj):
+                objectIdentity(C, x) == objectIdentity.{w, imax(w + 1, w)}(C, x) by proof { @exact(refl) }
+            public ghost fun conditionalLeft(C: Category.{w, imax(w + 1, w)}, x: C.obj): C.hom(x, x) =
+                guardedArrows.{w, w + 1}(C, x)
             public theorem positiveGuard(C: Category.{w + 1, w + 1 + 1}, x: C.obj):
                 guardedArrows(C, x) == guardedArrows.{w + 1, w + 1 + 1}(C, x) by proof { @exact(refl) }
             public ghost fun possibleZero(C: Category.{w, w}, x: C.obj): C.hom(x, x) = guardedArrows.{w, 0}(C, x)
@@ -77,7 +81,7 @@ class FunctorUniverseInterfaceTest {
             val checked = session.check(listOf(client), listOf(clientRoot)).modules.single()
             val theorems = listOf(
                 "small", "differentEnds", "mixed", "merged", "maximumFirst", "maximumLast", "maximumReached",
-                "symbolicFirst", "symbolicLast", "independentBound", "symbolicReached", "positiveGuard",
+                "symbolicFirst", "symbolicLast", "independentBound", "symbolicReached", "conditionalFirst", "positiveGuard",
             )
             for (name in theorems) {
                 val theorem = LName("client.$name")
@@ -98,6 +102,7 @@ class FunctorUniverseInterfaceTest {
             reject("objectIdentity.{2, 1}", "objectIdentity", "unresolved universe")
             reject("objectIdentity.{w + 1, w}", "objectIdentity", "missing positions 2")
             reject("guardedArrows.{w, 0}", "guardedArrows", "missing positions 2")
+            reject("guardedArrows.{w, w + 1}", "guardedArrows", "missing positions 2")
             reject("atPoint.{0, 3, 2, 1}", "atPoint.{0, 3, 2, 0}", "type mismatch")
             reject("Type 3 = Functor", "Type 2 = Functor", "type mismatch")
             reject("Type 1 = NatTrans", "Type 0 = NatTrans", "type mismatch")
@@ -112,6 +117,7 @@ class FunctorUniverseInterfaceTest {
             conflict("w + 1 + 1, w + 1", "wideArrows")
             // With w = 0, imax(v, w) is zero even when v is positive.
             conflict("w, w + 1", "guardedArrows")
+            conflict("w, max(w, z)", "guardedArrows")
 
             fun rejectCall(declaration: String) {
                 val invalid = "package client\nimport category.*\npublic ghost fun $declaration"
@@ -133,7 +139,7 @@ class FunctorUniverseInterfaceTest {
             val laws = session.check(listOf(client), listOf(clientRoot)).modules.single()
             val constructive = listOf(
                 "compositeLevels", "preservesIdentity", "preservesComposition", "functorLeftId", "functorRightId",
-                "functorAssoc", "identityComponent", "compositeComponent", "componentExt",
+                "functorAssoc", "identityComponent", "compositeComponent", "componentExt", "conditionalGuard",
             )
             val extensional = listOf("transExt", "transLeftId", "transRightId", "transAssoc")
             val funExt = LName("lym.logic.extensionality.function.funExt")
