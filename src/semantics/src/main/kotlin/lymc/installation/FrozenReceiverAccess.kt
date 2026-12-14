@@ -19,6 +19,14 @@ internal val frozenReceiverAccessReferences = setOf(includeFrozenReceiver, exten
 internal fun insideFrozenReceiverType(system: LymTerm, receiver: LymTerm, address: LymTerm): LymTerm =
     applyConstant(insideFrozenReceiver, emptyList(), listOf(system, receiver, address))
 
+/** The two inner binders of a whole-object inclusion are an arbitrary
+ * address and its membership in the receiver's frozen footprint. */
+internal fun CoreContext.frozenReceiverMember(): List<LymTerm>? {
+    val (head, terms) = lookup(0)?.type?.constantApplication() ?: return null
+    if (head.name != insideFrozenReceiver || terms.size != 3 || terms.last() != bound(0)) return null
+    return terms.map { it.weaken(1) }
+}
+
 /** Prove that the requested projection belongs to this allocation's address. */
 internal fun proveInsideFrozenReceiver(kernel: LymKernel, scope: CoreContext, condition: LymTerm): LymTerm? {
     val (head, arguments) = condition.constantApplication() ?: return null

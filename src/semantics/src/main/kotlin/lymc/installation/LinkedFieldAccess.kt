@@ -47,8 +47,6 @@ internal class RecursiveAccessHypothesis(
     val target: LName, val policy: CheckedAccessPolicy, val slot: Int, val typeSlots: List<Int>,
 )
 
-private class CallbackAccess(val invocation: CallbackInvocation, val policy: CheckedAccessPolicy)
-
 internal class LinkedFieldAccess private constructor(
     val calls: LinkedWorkerCalls,
     val requirements: LinkedWorkerRequirements,
@@ -279,17 +277,10 @@ internal class LinkedFieldAccess private constructor(
             }
             var scope = calls.context
             val callbacks = callbackPolicies.mapValues { (parameter, policy) ->
-                val invocation = CallbackInvocation(scope, linkedWorkers, parameter)
-                val at = invocation.entered
-                val signature = listOf(invocation.system, invocation.error, invocation.reply, calls.tableAt(at), calls.baseAt(at))
-                val types = invocation.decoded.generics
-                val data = invocation.decoded.values
-                val boundary = policy.boundary
-                val law = boundary.invocationLaw(body.workUniverse, signature, invocation.program, data, types,
-                    boundary.selectorTypesAt(types, data))
-                scope = scope.extend("callbackAccess", invocation.quantify(law))
+                val access = CallbackAccess(scope, linkedWorkers, calls, parameter, policy)
+                scope = scope.extend("callbackAccess", access.law)
                 policy.prefixes.mapTo(qualifierKeys) { it.path.field.key }
-                CallbackAccess(invocation, policy)
+                access
             }
             return LinkedFieldAccess(calls, requirements, calls.registry(), accessor, qualifierKeys, scope, callbacks)
         }

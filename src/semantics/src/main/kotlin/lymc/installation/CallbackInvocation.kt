@@ -10,7 +10,7 @@ import lymc.sir.SirDeclaredAccess
 
 internal fun CheckedEffectInterface.callbackAccessPolicies(
     resolve: (List<LymTerm>, SirDeclaredAccess) -> CheckedAccessPolicy,
-): Map<Int, CheckedAccessPolicy> = if (access?.reads == null && access?.modifies == null) emptyMap() else buildMap {
+): Map<Int, CheckedAccessPolicy> = buildMap {
     for ((parameter, shape) in arguments.callbackParameters.toSortedMap()) {
         val contract = shape.bounds?.access((0 until parameter).reversed().map(::bound)) ?: continue
         if (contract.reads == null && contract.modifies == null) continue
@@ -72,4 +72,24 @@ internal class CallbackInvocation(
 
     fun apply(scope: CoreContext, actual: EffectCallPacketArguments): LymTerm =
         applyTo(scope, actual.workerOperands.drop(parameter))
+}
+
+/** The address predicates in a callback receipt and in a caller's frame
+ * argument must describe precisely the same invocation, including captures. */
+internal class CallbackAccess(
+    scope: CoreContext, workers: CheckedLinkedWorkers, calls: LinkedWorkerCalls, parameter: Int,
+    val policy: CheckedAccessPolicy,
+) {
+    val invocation = CallbackInvocation(scope, workers, parameter)
+    val law: LymTerm
+
+    init {
+        val at = invocation.entered
+        val signature = listOf(invocation.system, invocation.error, invocation.reply, calls.tableAt(at), calls.baseAt(at))
+        val types = invocation.decoded.generics
+        val data = invocation.decoded.values
+        val boundary = policy.boundary
+        law = invocation.quantify(boundary.invocationLaw(workers.body.workUniverse, signature, invocation.program,
+            data, types, boundary.selectorTypesAt(types, data)))
+    }
 }

@@ -1530,7 +1530,7 @@ class InstallationTransaction internal constructor(
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
                 virtualAccessAdmissions = signature.virtualAccessAdmissions,
-                callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor))
+                callbackPolicies = if (accessPolicy == null) emptyMap() else source.callbackAccessPolicies(::accessPolicyFor))
             localNames.add(name)
         }
         if (constructors.isNotEmpty()) throw CoreKernelException("public interface omits a nominal constructor signature")
@@ -3967,12 +3967,15 @@ class InstallationTransaction internal constructor(
         val jointValueClaims = if (terminating && observationName == null) postconditions.mapIndexedNotNull { index, claim ->
             (claim as? SirValuePost)?.let { IndexedValue(index, it) }
         } else emptyList()
+        val callbackPolicies = if (accessPolicy != null || postconditions.any { it is SirHeapPost }) {
+            source.callbackAccessPolicies(::accessPolicyFor)
+        } else emptyMap()
         val completion = if (needsCompletion) certifyCompletion(kernel, linkedWorkers, certificateReferences,
-            supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, boundedAccess, jointValueClaims) else null
+            supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, boundedAccess,
+            jointValueClaims, callbackPolicies) else null
         val termination = completion?.termination
         val dataAccess = accessPolicy?.let {
             val invoked = body.calls.callbackInvocations.values.mapNotNullTo(sortedSetOf()) { site -> site.parameter }
-            val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
             for (parameter in invoked) if (parameter !in callbackPolicies) {
                 throw CoreKernelException("program '${sir.name}' needs a #reads/#modifies bound for callback argument ${parameter + 1}")
             }
@@ -4043,7 +4046,7 @@ class InstallationTransaction internal constructor(
                         val certificate = if (completion != null) {
                             projectHeapPost(sir, index, checkNotNull(completion))
                         } else {
-                            certifyHeapPost(kernel, linkedWorkers, index, claim, certificateReferences, saved)
+                            certifyHeapPost(kernel, linkedWorkers, index, claim, certificateReferences, saved, callbackPolicies)
                         }
                         heapPosts.add(certificate.name)
                         certificate.proof
@@ -4238,7 +4241,7 @@ class InstallationTransaction internal constructor(
 
     private fun certifyHeapPost(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, index: Int, claim: SirHeapPost,
-        compilerReferences: Set<LName>, supplied: LymTerm?,
+        compilerReferences: Set<LName>, supplied: LymTerm?, callbackPolicies: Map<Int, CheckedAccessPolicy>,
     ): EffectCertificate {
         val sir = linkedWorkers.sir
         checkReferences(claim.proposition)
@@ -4252,7 +4255,7 @@ class InstallationTransaction internal constructor(
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
             recordCalledPost = heapPostReferenceRecorder(references),
             heapPosts = listOf(IndexedValue(index, claim)) to layouts, includeReturnedPosition = claim.observesResult,
-            runProof = RunProof.Exit)
+            runProof = RunProof.Exit, callbackPolicies = callbackPolicies)
         return installEffectCertificate(name, goal.context, goal.proposition, references, supplied,
             sir.universeParameters, goal.prove)
     }
@@ -4265,7 +4268,7 @@ class InstallationTransaction internal constructor(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers,
         compilerReferences: Set<LName>, supplied: EffectProofs?, heapClaims: List<IndexedValue<SirHeapPost>>,
         virtualAdmissions: List<CheckedNominalAdmission>, publishesTermination: Boolean, access: SirDeclaredAccess?,
-        valueClaims: List<IndexedValue<SirValuePost>>,
+        valueClaims: List<IndexedValue<SirValuePost>>, callbackPolicies: Map<Int, CheckedAccessPolicy>,
     ): EffectCompletionCertificates = try {
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
@@ -4314,7 +4317,7 @@ class InstallationTransaction internal constructor(
             recordCalledPost = heapPostReferenceRecorder(references),
             heapPosts = heapClaims.takeIf { it.isNotEmpty() }?.let { it to checkNotNull(layouts) },
             heapLayouts = layouts, savePoint = savePoint, includeReturnedPosition = heapClaims.isNotEmpty(),
-            virtualAdmissions = virtualAdmissions, access = access, valuePosts = valueClaims)
+            virtualAdmissions = virtualAdmissions, access = access, valuePosts = valueClaims, callbackPolicies = callbackPolicies)
         if (saved != null && hasHeapProof) {
             val root = closeEffectCertificate(goal.context, goal.prove(), LymTerm::Lam)
             if (!kernel.typeQueries().hasSameStructure(root, saved)) {

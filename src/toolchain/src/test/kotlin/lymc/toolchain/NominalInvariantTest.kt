@@ -103,6 +103,40 @@ class NominalInvariantTest {
         }
     }
 
+    @Test fun aReadOnlyCallbackStillNeedsBothLinksRestoredBeforeReentry() {
+        val file = root.resolve("views").createDirectories().resolve("View.lym")
+        val provider = """
+            package views
+            import lym.core.*
+            public class PairCell(private var left: Nat, private var right: Nat) {
+                public #invariant aligned { this.left == this.right }
+                public fun current(): Nat #terminating #nothrow #reads {this} #modifies {} = this.left
+                public fun put(n: Nat, f: fun(): Nat #nothrow #terminating #reads {this} #modifies {}): Nat #nothrow {
+                    this.left = n
+                    this.right = n
+                    val r = f()
+                    return r
+                }
+            }
+            public fun run(): Nat #nothrow {
+                val c = PairCell(0,0)
+                return c.put(7, { -> c.current() })
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(provider)
+            compiler.check(listOf(file), listOf(root))
+            for (bad in listOf(
+                provider.replace("this.right = n\n        val r = f()", "val r = f()\n        this.right = n"),
+                provider.replace("#modifies {}): Nat", "#modifies {this}): Nat"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "class invariant")
+            }
+        }
+    }
+
     @Test fun genericStorageCanBeRestoredWithoutKnowingItsElementType() {
         val file = root.resolve("cells").createDirectories().resolve("Duo.lym")
         file.writeText("""

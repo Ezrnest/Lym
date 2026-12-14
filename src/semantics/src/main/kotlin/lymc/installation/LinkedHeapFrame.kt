@@ -15,6 +15,7 @@ import lymc.sir.EffectCore
 
 private val frameModule = LName("lym.program.semantics.callable")
 private val outsideAddress = frameModule.child("outsideAddress")
+private val outsideReceiver = frameModule.child("outsideReceiver")
 private val addressObject = frameModule.child("addressObject")
 private val observedFieldAtExit = frameModule.child("linkedWorkerObservedFieldAtExit")
 private val trivialAtExit = frameModule.child("linkedWorkerTrivialAtExit")
@@ -35,7 +36,7 @@ private val readNominalField = LName("lym.program.semantics.readNominalField")
 internal val linkedHeapFrameReferences = setOf(outsideAddress, observedFieldAtExit, trivialAtExit, conjoinAtExit,
     exitType, exitType.child("ok"), exitType.child("failed"))
 
-internal val completionFrameReferences = setOf(outsideAddress, addressObject, frameExitPost, frameCompletion, frameExit, openNominalFrame,
+internal val completionFrameReferences = setOf(outsideAddress, outsideReceiver, addressObject, frameExitPost, frameCompletion, frameExit, openNominalFrame,
     nominalFieldHoldsAt, readNominalField, nominalFieldPlace, placeAddress.child("whole"), placeAddress.child("slot")) +
     callSiteAccessReferences + addressSeparationReferences
 
@@ -77,8 +78,16 @@ internal fun frameNominalRead(
         val written = terms[2]
         if (kernel.isDefEq(inner, LymTerm.Const(CorePrelude.NAT), observed, written)) return@proveFrozenInclusion null
         val added = inner.size - scope.size
-        ExitObservationProofs(kernel, inner, facts.map { it.weaken(added) }, includeLocalProofs = true)
-            .distinctAddresses(observed, written)
+        val known = ExitObservationProofs(kernel, inner, facts.map { it.weaken(added) }, includeLocalProofs = true)
+        val member = if (added == 2) inner.frozenReceiverMember() else null
+        if (member == null) known.distinctAddresses(observed, written)
+        else {
+            // An arbitrary member of the other receiver is not definitionally
+            // a concrete place. Eliminate its checked membership proof.
+            val (system, other, address) = member
+            val distinct = known.distinctAddresses(observed, other) ?: return@proveFrozenInclusion null
+            applyConstant(outsideReceiver, emptyList(), listOf(system, observed, other, distinct, address, bound(0)))
+        }
     } ?: return null
     val rank = listOf(universe)
     val operands = listOf(world, before, field.address, field.view, field.key)

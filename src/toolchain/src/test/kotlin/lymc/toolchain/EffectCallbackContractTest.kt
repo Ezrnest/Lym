@@ -300,6 +300,58 @@ class EffectCallbackContractTest {
         }
     }
 
+    @Test fun callbackFramesNeedTheActualReadOnlyOrSeparatedWriteBoundAtEachApplication() {
+        val file = root.resolve("kept").createDirectories().resolve("Proof.lym")
+        val source = """
+            package kept
+            import lym.core.*
+            public class Counter(var calls: Nat) {
+                public ghost val count: Nat = this.calls
+            }
+            public fun keep(c: Counter, f: fun(x: Nat): Nat #nothrow #reads {c} #modifies {}): Nat
+                #nothrow #ensures { c.count == old(c.count) } = f(f(6))
+            public fun completed(c: Counter, f: fun(x: Nat): Nat #nothrow #terminating
+                    #modifies {} #ensures {result == x}): Nat #nothrow #terminating
+                #ensures {c.count == old(c.count)} #ensures {result == 6} = f(f(6))
+            public fun apart(c: Counter, other: Counter, f: fun(x: Counter): Nat #nothrow #reads {x} #modifies {x}): Nat
+                #nothrow #ensures { c.count == old(c.count) } {
+                if (sameRef(c,other)) { return 0 }
+                return f(other)
+            }
+            public fun distinct(c: Counter, other: Counter, f: fun(x: Counter): Nat #nothrow #reads {x} #modifies {x}): Nat
+                #nothrow #requires static { apart: sameRef(c,other) == false } #ensures { c.count == old(c.count) } {
+                return f(other)
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("kept.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            file.writeText(source)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                source.replace("#modifies {}", "#modifies {c}"),
+                source.replace("#reads {c} #modifies {}", "#reads {c}"),
+                source.replace("if (sameRef(c,other)) { return 0 }", ""),
+                source.replace("return f(other)", "return f(c)"),
+                source.replace("sameRef(c,other) == false", "sameRef(c,other) == true"),
+                source.replace("result == 6", "result == 5"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            digest
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            for (entry in listOf("kept.keep", "kept.completed", "kept.apart", "kept.distinct")) {
+                val checked = compiler.checkLibraryFor(entry).selectExport(entry)
+                val replay = checked.owner.replayDependencies(checked.name)
+                assertEquals(emptySet(), replay.axioms)
+                assertContains(replay.certificates.keys, checked.name.child("\$heapPost\$0"))
+            }
+        }
+    }
+
     @Test fun repeatedCompletionUsesEachSelectedHandleAndTheReachedHeap() {
         val file = root.resolve("finish").createDirectories().resolve("Library.lym")
         val source = """
