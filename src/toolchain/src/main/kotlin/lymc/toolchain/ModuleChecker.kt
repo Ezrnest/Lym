@@ -184,9 +184,19 @@ internal class ModuleChecker(
     private val onPreludeInstalled: ((CheckedModuleSnapshot) -> Unit)? = null,
     private val timings: CompilationTimings? = null,
     private val workTrace: MutableList<DeclarationWork>? = null,
+    private val workers: Map<LName, WorkerAttachment> = emptyMap(),
 ) {
-    private val installation = ModuleInstallation()
     private val complete = linkedMapOf<String, CheckedModuleSnapshot>()
+    private fun installedLibraries(): Map<CheckedModule, LibraryOrigin> =
+        complete.values.mapNotNull { snapshot -> snapshot.library?.let { snapshot.module to it } }.toMap()
+    private val usedWorkers = hashSetOf<LName>()
+    private val installation = if (libraries.isEmpty()) ModuleInstallation() else {
+        val verifier = WorkerVerification({ installedLibraries().workerPublication(it) }, libraries.values.distinct()) { name ->
+            usedWorkers.add(name)
+            workers[name]
+        }
+        ModuleInstallation(verifier::verify)
+    }
     private val reused = linkedSetOf<String>()
     private val restored = linkedSetOf<String>()
     private val imported = linkedSetOf<String>()
@@ -212,8 +222,11 @@ internal class ModuleChecker(
     private val nativeScopes = mutableMapOf<String, LogicModuleScope>()
     private var sourceMatch: CheckedDeclaration? = null
 
-    fun checkRequested(packages: List<String> = emptyList()): List<LogicPackage> =
-        (sources.requested.map { it.packageName.orEmpty() } + packages).distinct().map { check(it) }
+    fun checkRequested(packages: List<String> = emptyList()): List<LogicPackage> {
+        val checked = (sources.requested.map { it.packageName.orEmpty() } + packages).distinct().map { check(it) }
+        workers.keys.firstOrNull { it !in usedWorkers }?.let { throw LogicInputError("unrelated worker for '$it'") }
+        return checked
+    }
 
     fun snapshot(): Map<String, CheckedModuleSnapshot> = complete.toMap()
 
@@ -321,7 +334,7 @@ internal class ModuleChecker(
             complete.keys.filter { it in sourceWork },
             reused.toList(), restored.toList(),
             imported.toList(),
-            complete.values.mapNotNull { snapshot -> snapshot.library?.let { snapshot.module to it } }.toMap(),
+            installedLibraries(),
             complete.keys.associateWith { name ->
                 val work = sourceWork[name]
                 ModuleCheckWork(work?.elaborationAttempts ?: 0, work?.generatedContractConditions ?: 0,

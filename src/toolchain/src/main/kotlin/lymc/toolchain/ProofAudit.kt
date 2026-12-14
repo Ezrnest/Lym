@@ -21,10 +21,17 @@ internal data class ProofAuditReport(
     val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
 }
 
+/** Use the original library publication, not the digest of the installed module. */
+internal fun Map<CheckedModule, LibraryOrigin>.workerPublication(name: LName): Pair<CheckedModule, String> {
+    val owner = keys.singleOrNull { it.effectInterfaceOf(name) != null && it.ownsDeclaration(name.child("\$linkedEntry")) }
+        ?: throw LogicInputError("missing or ambiguous linked computation for '$name'")
+    return owner to getValue(owner).publication.hex
+}
+
 /** A checked call needs its actual deployment before we can compare the enclosing entry.
  * The logical dependency traversal still visits each verified worker in its original scope. */
 internal class WorkerVerification(
-    private val checked: CheckedCompilation,
+    private val publicationOf: (LName) -> Pair<CheckedModule, String>,
     records: List<PublishedLogicLibrary>,
     private val attachment: (LName) -> WorkerAttachment?,
 ) {
@@ -34,20 +41,19 @@ internal class WorkerVerification(
 
     fun verify(target: LName): VerifiedWorkerEvidence {
         completed[target]?.let { return it }
-        val owner = checked.workerOwner(target)
-        val publication = checked.libraryPublicationOf(owner)
-            ?: throw LogicInputError("missing worker publication for '$target'")
+        val (owner, publication) = publicationOf(target)
         val worker = attachment(target)
             ?: throw LogicInputError("missing implementation of '$target' from publication $publication" +
                 active.lastOrNull()?.let { " required by '$it'" }.orEmpty())
         if (worker.target != target || worker.publication.hex != publication) {
             throw LogicInputError("wrong worker publication for '$target'")
         }
-        val surface = publications[publication]?.contents?.modules?.get(owner.name)?.surface
+        val modules = publications[publication]?.contents?.modules.orEmpty()
+        val surface = modules[owner.name]?.surface
             ?: throw LogicInputError("missing worker interface for '$target'")
         if (!active.add(target)) throw LogicInputError("circular worker deployment at '$target'")
         return try {
-            worker.verify(owner, surface, ::verify).also { completed[target] = it }
+            worker.verify(owner, surface, modules.keys, ::verify).also { completed[target] = it }
         } finally {
             active.remove(target)
         }
@@ -60,8 +66,7 @@ internal fun verifyProof(
     timings: CompilationTimings?, workerInputs: List<ProofInput> = emptyList(),
 ): ProofAuditReport {
     val attachments = linkedMapOf<LName, ProofAttachment>()
-    val workers = linkedMapOf<LName, WorkerAttachment>()
-    val root = timings.measurePhase("proof-read") {
+    val (root, workers) = timings.measurePhase("proof-read") {
         val main = ProofAttachment.read(input)
         if (main.target.value != target) throw LogicInputError("proof is for '${main.target}', expected '$target'")
         attachments[main.target] = main
@@ -69,11 +74,7 @@ internal fun verifyProof(
             val proof = ProofAttachment.read(extra, main)
             if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
         }
-        for (extra in workerInputs) {
-            val worker = WorkerAttachment.read(extra)
-            if (workers.put(worker.target, worker) != null) throw LogicInputError("duplicate worker for '${worker.target}'")
-        }
-        main
+        main to WorkerAttachment.readAll(workerInputs)
     }
     val records = timings.measurePhase("proof-interfaces") {
         root.interfaces.auditLibraries(input.file)
@@ -92,7 +93,7 @@ internal fun verifyProof(
         val linked = linkedMapOf<LName, LName>()
         val pendingWorkers = linkedMapOf<LName, String>()
         val verifiedWorkers = linkedMapOf<LName, String>()
-        val deployment = WorkerVerification(checked, records, workers::get)
+        val deployment = WorkerVerification(checked::workerPublication, records, workers::get)
         val queue = ArrayDeque<LName>()
         queue.add(root.target)
         while (queue.isNotEmpty()) {
@@ -139,7 +140,7 @@ internal fun verifyProof(
             }
             for ((worker, symbol) in result.linkedEntries) {
                 if (symbol !in required) {
-                    required[symbol] = checked.workerOwner(worker)
+                    required[symbol] = checked.workerPublication(worker).first
                     linked[symbol] = worker
                     queue.add(symbol)
                 }

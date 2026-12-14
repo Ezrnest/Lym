@@ -111,6 +111,17 @@ provider=examples/program-contracts/user-proofs/provider
 
 `linkedWorker` 的外层实现只在静态证据中引用另一份库的计算入口，可先复核外层，再补内层。`deployment` 将[三个模块一同发布](../doc/roadmap/v0.1.1/acceptance.md#同一发布内的跨模块调用)。运行时直接调用需要同一张代码表，每次 `export-worker` 只交付一个模块的选择。提交调用者时须同时给出被调模块的实现附件。缺失时，诊断列出被调声明、发布摘要和请求它的调用者。
 
+`separateDeployment` 用[相同程序分三次发布](../doc/roadmap/v0.1.1/acceptance.md#分别发布的直接调用)。在源码中构造调用外部程序的计算入口时，给 `lymc check`、`lymc publish`、`lym-maintenance export-worker` 和 `lym-maintenance export-proof` 同时传入依赖库和它们实际用到的实现。每份附件用一次 `--with-worker FILE SHA256`。例如，已有 `origin.lymlib` 及其 `origin.advance` 实现时，下面的命令发布中间层。两个摘要取自相应文件的 `sha256` 回执。
+
+```sh
+src=tests/installed-toolchain/worker-evidence/deployment
+lymc publish --module middle --source-root "$src" --output middle.lymlib \
+  --library origin.lymlib "$origin_sha" --with-worker advance.lymworker "$advance_sha" \
+  "$src/middle/Repeat.lym"
+```
+
+导出中间层的实现时沿用以上选择，并用 `--publication` 指定中间层的发布摘要。外层源码需要同时选择底层和中间层的库与实现。只引用公开入口的客户证明照常选择库，不传实现。重复、无关或发布身份不符的实现会被拒绝。带实现的源码检查不复用或写出普通源码模块缓存。
+
 `polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents`、`inheritedParent` 和 `roundTrip` 单独核对共享父路径、自动取得加法字典和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
 
 `nestedTree` 还分别发布多动机策略和两种索引的互归纳族。`byChildren` 直接从子树列表的归纳假设证明节点数不变，`fromLeft` 与 `fromRight` 分别从两个族开始归纳。三份附件都须在无策略实现时独立完整复核。错误的伴随动机须指出对应的族。

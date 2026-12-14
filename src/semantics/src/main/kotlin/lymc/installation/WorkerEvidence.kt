@@ -27,6 +27,23 @@ class VerifiedWorkerEvidence internal constructor(
     internal val deployment: Set<CheckedModule>,
 )
 
+/** A registered group includes all its peers. An imported call is a boundary: its
+ * own (separately verified) implementation supplies the rest of that deployment. */
+internal fun deploymentClosure(
+    entry: EffectCallBinding, find: (LName) -> EffectCallBinding?,
+): Set<EffectCallBinding> = buildSet {
+    val pending = ArrayDeque(listOf(entry))
+    val groups = hashSetOf<CheckedEffectGroup>()
+    while (pending.isNotEmpty()) {
+        val program = pending.removeFirst()
+        if (!add(program) || program !is CheckedEffectProgram) continue
+        val batch = program.recursiveGroup?.takeIf(groups::add)?.members.orEmpty()
+        for (target in program.executionTargets + batch + program.virtualNormalTargets) {
+            find(target)?.let(pending::addLast)
+        }
+    }
+}
+
 /** Recovered only from the rechecked execution graph. In particular a code reference
  * in a static proof is a logical dependency, not an instruction to install a code row. */
 internal class WorkerLinks(
@@ -60,6 +77,8 @@ internal class WorkerLinks(
 class WorkerSelection(
     val regenerate: Set<LName>, val declaredLayouts: Set<LName>, val families: Set<LName>,
     val staticParameters: Map<LName, Int>, val definitions: Set<LName>, val theorems: Set<LName>,
+    /** Obtained from the publication, never from a submitted worker. */
+    val publishedTogether: Set<String>,
 )
 
 /** Constructor order, visibility and erasure are observable even when the worker only

@@ -118,9 +118,7 @@ class CheckedCompilation internal constructor(
     internal fun proofOwner(name: LName): CheckedModule =
         libraries.keys.singleOrNull { it.ownsPublishedTheorem(name) }
             ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
-    internal fun workerOwner(name: LName): CheckedModule =
-        libraries.keys.singleOrNull { it.effectInterfaceOf(name) != null && it.ownsDeclaration(name.child("\$linkedEntry")) }
-            ?: throw LogicInputError("missing or ambiguous linked computation for '$name'")
+    internal fun workerPublication(name: LName): Pair<CheckedModule, String> = libraries.workerPublication(name)
 
     internal fun sourceWorkerOwner(name: LName): CheckedModule? =
         reached.values.map { it.module }.distinct().singleOrNull { it !in libraries && name in it.exports }
@@ -247,6 +245,7 @@ class CompilationSession internal constructor(
     private val bundledPrelude: PreludeOrigin? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val sharedSourcePrelude: AtomicReference<CheckedModuleSnapshot>? = null,
+    workerInputs: List<ProofInput> = emptyList(),
 ) : AutoCloseable {
     constructor() : this(null, sharedSourcePrelude = checkedSourcePrelude)
     constructor(libraries: List<LogicLibraryInput>) : this(libraries, emptyList())
@@ -282,13 +281,19 @@ class CompilationSession internal constructor(
             libraries: List<LogicLibraryInput>, standardLibrary: InstalledStandardLibrary?, persist: Boolean = true,
             timings: CompilationTimings? = null, tacticLimits: TacticLimits = TacticLimits(),
             verifyPrelude: Boolean = false,
+        ): CompilationSession = forSources(libraries, standardLibrary, emptyList(), persist, timings, tacticLimits, verifyPrelude)
+
+        internal fun forSources(
+            libraries: List<LogicLibraryInput>, standardLibrary: InstalledStandardLibrary?, workers: List<ProofInput>,
+            persist: Boolean = true, timings: CompilationTimings? = null, tacticLimits: TacticLimits = TacticLimits(),
+            verifyPrelude: Boolean = false,
         ): CompilationSession = CompilationSession(
             if (persist) ModuleReplayCache.forInstallation() else null, libraries, standardLibrary = standardLibrary, timings = timings,
             bundledPrelude = when {
                 !persist -> null
                 verifyPrelude -> PreludeOrigin.SOURCE
                 else -> PreludeOrigin.PUBLICATION
-            }, tacticLimits = tacticLimits,
+            }, tacticLimits = tacticLimits, workerInputs = workers,
             sharedSourcePrelude = checkedSourcePrelude.takeIf { persist && expandedToolchain },
         )
     }
@@ -298,6 +303,8 @@ class CompilationSession internal constructor(
         val byPackage: Map<String, PublishedLogicLibrary>,
     )
 
+    private val workers = WorkerAttachment.readAll(workerInputs)
+    private val workerPaths = workerInputs.map { it.file.toRealPath() }
     private var selectedLibraries = readLibraries(libraryInputs)
     private val libraryInputPaths get() = selectedLibraries.inputPaths
     private val libraries get() = selectedLibraries.byPackage
@@ -478,11 +485,11 @@ class CompilationSession internal constructor(
         // Commit the output only if the serialized selection is sufficient on the public interface.
         val records = published.interfaces.auditLibraries(destination)
         val imported = forProofAudit(records, null).use { it.checkLibraryFor(selected.name.value) }
-        WorkerVerification(imported, records) { name ->
+        WorkerVerification(imported::workerPublication, records) { name ->
             if (name == selected.name) WorkerAttachment.decode(bytes, destination)
             else {
                 val owner = checked.sourceWorkerOwner(name)
-                if (owner == null || owner.name !in capture.workers) null
+                if (owner == null || owner.name !in capture.workers) workers[name]
                 else WorkerAttachment.decode(encode(name, owner), destination)
             }
         }.verify(selected.name)
@@ -571,7 +578,7 @@ class CompilationSession internal constructor(
             }
         }
         val sources = project?.sources ?: files
-        val inputs = (project?.packages?.values?.flatten() ?: files).map { it.toRealPath() } + libraryInputPaths +
+        val inputs = (project?.packages?.values?.flatten() ?: files).map { it.toRealPath() } + libraryInputPaths + workerPaths +
             project?.projectDependencies?.keys.orEmpty() + listOfNotNull(standardLibrary?.jvmFile)
         val capture = LogicLibraryCapture(inputs, publicOnly = true, project = projectPublication, collectWorkers = collectWorkers)
         capture.checkOutput(destination)
@@ -626,7 +633,9 @@ class CompilationSession internal constructor(
         checking = true
         // A worker audit and a private build archive both need the original declaration submissions.
         val requiresSteps = publication?.requiresSteps == true
-        val reuse = observations == null && !requiresSteps
+        // A deployment is a request-local input. Never restore or publish a module
+        // under a source-only key when its linked entry uses a worker attachment.
+        val reuse = observations == null && !requiresSteps && workers.isEmpty()
         val artifacts = if (reuse) replayCache?.Request() else null
         // Workspace goals and execution traces need no observations inside the bundled Prelude.
         // Observations never publish a snapshot, even after successfully checking the goal.
@@ -678,7 +687,7 @@ class CompilationSession internal constructor(
                 }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
                     bundledPrelude = bootstrapOrigin, tacticLimits = tacticLimits,
-                    onPreludeInstalled = publishPrelude, timings = timings, workTrace = workTrace)
+                    onPreludeInstalled = publishPrelude, timings = timings, workTrace = workTrace, workers = workers)
                 val requested = driver.checkRequested(if (prelude) sources.preludeModule.packages else packages)
                 val nativeTargets = project?.let(driver::checkNativeTargets).orEmpty()
                 checkpoint()

@@ -195,15 +195,43 @@ def deployment_case(checker, record, *, profile=False):
             client = issuer.sources(linked, "customer", ["used/Prepared.lymx"], issuer.libraries)
             issuer.export(target, client)
 
-        entry = f"dependency {target} -> outer.entry -> {outer}.$linkedEntry"
-        paths = [f"{entry} -> {outer} -> {name}.$linkedEntry" for name in (middle, leaf)] + [entry]
-        audit.verify("clientOnly", target, required_workers=[outer], definitions=[outer + ".$linkedEntry"], paths=[entry])
-        audit.reject("missingMiddle", target, [], f"missing implementation of '{middle}' from publication {pin}",
-                     workers=[outer, leaf])
-        audit.reject("missingLeaf", target, [], f"missing implementation of '{leaf}' from publication {pin}",
-                     workers=[outer, middle])
-        for stage, workers in [("completeEvidence", [outer, middle, leaf]), ("reversed", [leaf, middle, outer])]:
-            audit.verify(stage, target, required_workers=workers, workers=workers, paths=paths)
+        verify_deployment(audit, target, outer, middle, leaf)
+
+
+def separate_deployment_case(checker, record, *, profile=False):
+    """Each issuer sees only the preceding public files and explicitly pinned code."""
+    target = "used.prepared"
+    linked = IMPLEMENTATIONS / "linked"
+    deployment = IMPLEMENTATIONS / "deployment"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            def publish(name, fixtures, source, implementations=()):
+                module = name.split(".")[0]
+                code = [arg for symbol in implementations for arg in ("--with-worker", *audit.workers[symbol])]
+                inputs, pin = issuer.publish(module, fixtures, [source], module, dependencies=[*issuer.libraries, *code])
+                worker = issuer.export_worker(name, inputs, pin)
+                shutil.rmtree(issuer.directory / "provider")
+                return worker
+
+            leaf = publish("origin.advance", linked, "origin/Advance.lym")
+            middle = publish("middle.twice", deployment, "middle/Repeat.lym", [leaf])
+            outer = publish("outer.caller", deployment, "outer/Direct.lym", [middle, leaf])
+            client = issuer.sources(linked, "customer", ["used/Prepared.lymx"], issuer.libraries)
+            issuer.export(target, client)
+
+        verify_deployment(audit, target, outer, middle, leaf)
+
+
+def verify_deployment(audit, target, outer, middle, leaf):
+    entry = f"dependency {target} -> outer.entry -> {outer}.$linkedEntry"
+    paths = [f"{entry} -> {outer} -> {name}.$linkedEntry" for name in (middle, leaf)] + [entry]
+    audit.verify("clientOnly", target, required_workers=[outer], definitions=[outer + ".$linkedEntry"], paths=[entry])
+    for stage, missing, supplied in [("missingMiddle", middle, leaf), ("missingLeaf", leaf, middle)]:
+        pin = audit.worker_files[missing]["publication"]
+        audit.reject(stage, target, [], f"missing implementation of '{missing}' from publication {pin}", workers=[outer, supplied])
+    for stage, workers in [("completeEvidence", [outer, middle, leaf]), ("reversed", [leaf, middle, outer])]:
+        audit.verify(stage, target, required_workers=workers, workers=workers, paths=paths)
 
 
 def external_worker_case(checker, record, *, profile=False):
@@ -385,6 +413,7 @@ CASES = {
     "externalWorker": external_worker_case,
     "linkedWorker": linked_worker_case,
     "deployment": deployment_case,
+    "separateDeployment": separate_deployment_case,
     "layouts": implementation_case("layouts", "nested/Workers.lym", "used/Client.lymx", "used.retained", [
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),

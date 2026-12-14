@@ -20,6 +20,7 @@ import lymc.toolchain.InstalledStandardLibrary
 import lymc.toolchain.LogicInputError
 import lymc.toolchain.LogicLibraryInput
 import lymc.toolchain.LogicObservations
+import lymc.toolchain.ProofInput
 import lymc.toolchain.ProjectConfigurationException
 import lymc.toolchain.discoverProject
 import lymc.toolchain.measurePhase
@@ -30,6 +31,7 @@ val logicUsage: String = """
     lymc lookup NAME [--project DIR | SOURCE]
     lymc goal LINE COLUMN SOURCE [--project DIR]
       Use --source-root DIR for source inputs and --library FILE SHA256 to select a library.
+      For check and publish, --with-worker FILE SHA256 supplies code for linked computations.
       Use --tactic-budget GENERATION,OUTPUT,EXECUTION to set source tactic limits.
       --module NAME groups source packages. Querying a goal in a source module uses the first file.
 """.trimIndent()
@@ -60,6 +62,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     val roots = mutableListOf<Path>()
     val files = mutableListOf<Path>()
     val libraries = mutableListOf<LogicLibraryInput>()
+    val workers = mutableListOf<ProofInput>()
     val nextLibraries = mutableListOf<LogicLibraryInput>()
     var sessionProof: String? = null
     var reportWork = false
@@ -91,6 +94,11 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val arg = tail.next()
             when {
                 arg == "--source-root" && tail.hasNext() -> roots.add(Path.of(tail.next()))
+                arg == "--with-worker" && (action == "check" || action == "publish" || export) && tail.hasNext() -> {
+                    val location = Path.of(tail.next())
+                    if (!tail.hasNext()) { err.println(usage); return 2 }
+                    workers.add(ProofInput(location, tail.next()))
+                }
                 (arg == "--library" || sessionReport && arg == "--next-library") && tail.hasNext() -> {
                     val location = Path.of(tail.next())
                     if (!tail.hasNext()) { err.println(usage); return 2 }
@@ -158,7 +166,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
         if (export) {
             val destination = output ?: run { err.println(usage); return 2 }
             if (files.isEmpty()) throw LogicInputError("$action requires local source declarations")
-            val receipt = CompilationSession.forProject(libraries, null, timings = timings, tacticLimits = limits).use { session ->
+            val receipt = CompilationSession.forSources(libraries, null, workers, timings = timings, tacticLimits = limits).use { session ->
                 if (exportWorker) session.exportWorker(checkNotNull(symbol), files, roots, destination, module,
                     expectedPublication ?: throw LogicInputError("export-worker requires --publication SHA256"))
                 else session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication, support)
@@ -170,7 +178,8 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
         }
         if (action == "publish") {
             val destination = output ?: run { err.println(usage); return 2 }
-            val publication = CompilationSession.forProject(libraries, extension, persist = !cold, timings = timings, tacticLimits = limits).use { session ->
+            val publication = CompilationSession.forSources(libraries, extension, workers, persist = !cold,
+                timings = timings, tacticLimits = limits).use { session ->
                 if (projectPlan == null) session.publishInterface(files, roots, destination, module = module)
                 else session.publishProjectInterface(projectPlan, destination, module = module)
             }
@@ -195,7 +204,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             else -> null
         }
         val result = try {
-            val check = CompilationSession.forProject(libraries, extension, persist = observations == null && !cold, timings = timings,
+            val check = CompilationSession.forSources(libraries, extension, workers, persist = observations == null && !cold, timings = timings,
                 tacticLimits = limits, verifyPrelude = replay)
             check.use { session ->
                 if (sessionReport) {

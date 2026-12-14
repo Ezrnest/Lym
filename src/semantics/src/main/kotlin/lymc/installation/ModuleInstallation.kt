@@ -789,13 +789,8 @@ class CheckedModule private constructor(
     private fun effectDispatchImage(name: LName, deployed: Set<CheckedModule> = emptySet()): EffectDispatchImage {
         val entry = (effectPrograms[name] as? CheckedEffectProgram)?.takeIf { name in exports && it.virtualMethod == null }
             ?: throw CoreKernelException("no exported effectful program '$name'")
-        // Never install an implementation into the source or proof environment. Only
-        // the private code table is allowed to see the bodies of its selected providers.
-        val modules = executionModules().let { if (deployed.isEmpty()) it else it + deployed }
-        val code = if (deployed.isEmpty()) implementation else checked.copy().also { view ->
-            for (provider in deployed) view.importFrom(provider.checked)
-        }.implementationKernel()
-        return EffectDispatchImage(entry, checked, code,
+        val modules = executionModules()
+        return dispatchImage(entry, checked, deployed, { implementation },
             { target -> modules.firstNotNullOfOrNull { it.effectPrograms[target] as? CheckedEffectProgram } },
             { projection -> modules.firstNotNullOfOrNull { it.recordAccessors[projection]?.accessor } })
     }
@@ -842,18 +837,7 @@ class CheckedModule private constructor(
 
     private fun deployedEffectPrograms(name: LName, modules: Collection<CheckedModule>): Set<EffectCallBinding> {
         val entry = effectPrograms[name] ?: return emptySet()
-        return buildSet {
-            val pending = ArrayDeque(listOf(entry))
-            val groups = hashSetOf<CheckedEffectGroup>()
-            while (pending.isNotEmpty()) {
-                val program = pending.removeFirst()
-                if (!add(program) || program !is CheckedEffectProgram) continue
-                val batch = program.recursiveGroup?.takeIf(groups::add)?.members.orEmpty()
-                for (target in program.executionTargets + batch + program.virtualNormalTargets) {
-                    modules.firstNotNullOfOrNull { it.effectPrograms[target] }?.let(pending::addLast)
-                }
-            }
-        }
+        return deploymentClosure(entry) { target -> modules.firstNotNullOfOrNull { it.effectPrograms[target] } }
     }
 
     /** Replay the original proof at its recorded publication scope. */
@@ -954,8 +938,12 @@ class CheckedModule private constructor(
             ?: throw CoreKernelException("unsupported linked computation for '$target'")
         val links = WorkerLinks(replay.effectPrograms, closure, imports, resolve)
         val image = replay.effectDispatchImage(target, links.modules)
-        val rebuilt = image.logicalEntry(symbol, type)
-        if (links.modules.isNotEmpty()) image.kernel.checkDeclaration(rebuilt.declaration)
+        val external = links.modules.filterNot { it.name in selection.publishedTogether }
+        val rebuilt = image.logicalEntry(symbol, type, external)
+        if (links.modules.isNotEmpty()) {
+            val checker = if (external.size == links.modules.size) replay.checked.copy() else image.kernel
+            checker.checkDeclaration(rebuilt.declaration)
+        }
         val body = entry.value
         if (!type.sameStructure(entry.type) || rebuilt.exposesRequest != (body != null) ||
             body != null && !body.sameStructure(checkNotNull(rebuilt.declaration.value))) {
@@ -1088,6 +1076,33 @@ class CheckedModule private constructor(
     }.toList()
 
     internal companion object {
+        /** The public environment keeps exactly its original imports. Only this
+         * private dispatch image may consult rechecked implementation bodies. */
+        fun dispatchImage(
+            entry: CheckedEffectProgram, publication: LymKernel, deployed: Collection<CheckedModule>,
+            local: () -> LymKernel, program: (LName) -> CheckedEffectProgram?, accessor: (LName) -> LName?,
+        ): EffectDispatchImage {
+            if (deployed.isEmpty()) return EffectDispatchImage(entry, publication, local(), program, accessor)
+            val view = publication.copy()
+            for (provider in deployed) view.importFrom(provider.checked)
+            return EffectDispatchImage(entry, publication, view.implementationKernel(),
+                { name -> program(name) ?: deployed.firstNotNullOfOrNull { it.effectPrograms[name] as? CheckedEffectProgram } },
+                { name -> accessor(name) ?: deployed.firstNotNullOfOrNull { it.recordAccessors[name]?.accessor } })
+        }
+
+        fun sourceDeployment(
+            entry: CheckedEffectProgram, find: (LName) -> EffectCallBinding?,
+            resolve: (LName) -> VerifiedWorkerEvidence,
+        ): Set<CheckedModule> = buildSet {
+            for (call in deploymentClosure(entry, find)) if (call is ImportedEffectCall) {
+                val supplied = resolve(call.name)
+                if (supplied.signature.name != call.name || supplied.publisher.effectPrograms[call.name] !== call) {
+                    throw CoreKernelException("wrong deployment for '${call.name}' in '${entry.name}'")
+                }
+                addAll(supplied.deployment)
+            }
+        }
+
         fun check(
             name: String,
             imports: List<CheckedModule>,
@@ -1095,6 +1110,7 @@ class CheckedModule private constructor(
             checkpoint: () -> Unit,
             visibleImports: Set<LName>?,
             prelude: PreludeOrigin?,
+            resolveWorker: ((LName) -> VerifiedWorkerEvidence)? = null,
             build: InstallationTransaction.() -> Unit,
         ): CheckedModule {
             val kernel = LymKernel.create()
@@ -1172,7 +1188,8 @@ class CheckedModule private constructor(
                 explicitAxioms, checkpoint, importedPrograms = importedPrograms, importedAccessors = importedAccessors,
                 importedLogicalSignatures = importedLogicalSignatures, importedGhosts = importedGhosts, importedClasses = importedClasses,
                 importedEffects = importedEffects, importedDecisions = importedDecisions, importedPureCalls = importedPureCalls,
-                prelude = prelude, importedTacticImplementations = importedTacticImplementations, importedRuleGroups = importedGroups)
+                prelude = prelude, importedTacticImplementations = importedTacticImplementations, importedRuleGroups = importedGroups,
+                resolveWorker = resolveWorker)
             try {
                 tx.build()
                 val publication = tx.seal()
@@ -1204,7 +1221,7 @@ class CheckedModule private constructor(
 enum class PreludeOrigin { SOURCE, PUBLICATION }
 
 /** Successful snapshots remain usable after a later check replaces the current module. */
-class ModuleInstallation {
+class ModuleInstallation(private val resolveWorker: ((LName) -> VerifiedWorkerEvidence)? = null) {
     private val modules = mutableMapOf<String, CheckedModule>()
 
     @Synchronized fun lookup(name: String): CheckedModule? = modules[name]
@@ -1269,7 +1286,7 @@ class ModuleInstallation {
             modules[name]
         }
         val next = CheckedModule.check(name, dependencies, java.util.Set.copyOf(explicitAxioms), checkpoint, visibleImports,
-            prelude, build)
+            prelude, resolveWorker.takeIf { visibleImports == null && prelude == null }, build)
         synchronized(this) {
             checkImports(name, closure)
             if (modules[name] !== previous) throw CoreKernelException("concurrent publication of '$name'")
@@ -1403,6 +1420,7 @@ class InstallationTransaction internal constructor(
     private val prelude: PreludeOrigin? = outer?.prelude,
     private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
     private val importedRuleGroups: Map<LName, List<LName>> = emptyMap(),
+    private val resolveWorker: ((LName) -> VerifiedWorkerEvidence)? = outer?.resolveWorker,
 ) {
     private val bundledPrelude get() = prelude != null
     private val priorEnvironment = kernel.environment
@@ -1461,9 +1479,10 @@ class InstallationTransaction internal constructor(
         val program = findEffectProgram(name) as? CheckedEffectProgram ?: return null
         val type = logicalEntryType(program.sourceInterface) ?: return null
         if (program.virtualMethod != null) return null
-        val image = EffectDispatchImage(program, kernel, kernel.implementationKernel(),
+        val deployed = resolveWorker?.let { CheckedModule.sourceDeployment(program, ::findEffectProgram, it) }.orEmpty()
+        val image = CheckedModule.dispatchImage(program, kernel, deployed, kernel::implementationKernel,
             { findEffectProgram(it) as? CheckedEffectProgram }, { findRecordAccessor(it)?.accessor })
-        return image.logicalEntry(symbol, type)
+        return image.logicalEntry(symbol, type, deployed)
     }
 
     /** A descriptor and its layout theorem are checked together and share their actual arguments. */

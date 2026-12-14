@@ -6,6 +6,7 @@ import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
+import lymc.core.LDeclarationKind
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -253,15 +254,52 @@ internal class EffectDispatchImage(
         return body((context.size - 1 downTo 0).map(::bound), context)
     }
 
-    fun logicalEntry(name: LName, type: LymTerm): LogicalEffectEntry {
+    fun logicalEntry(name: LName, type: LymTerm, external: Collection<CheckedModule> = emptyList()): LogicalEffectEntry {
         val body = openBody()
         val domains = entry.sir.arguments.workerDomains
-        val request = initialRequest(body)?.let { linked(body.result, it) }?.takeUnless { reflected ->
+        // A separately pinned worker supplies code, never a new public computation equation.
+        val request = if (external.isNotEmpty()) null else initialRequest(body)?.let { linked(body.result, it) }?.takeUnless { reflected ->
             termDependencies(reflected, null).any { it == entry.sir.name || findProgram(it) != null }
         }
         val value = request ?: linked(body.result, body.program)
-        val declaration = UncheckedDeclaration(name, type, domains.foldRight(value, LymTerm::Lam))
+        val raw = domains.foldRight(value, LymTerm::Lam)
+        val closed = if (external.isEmpty()) raw else closeDeployment(type, raw, external)
+        val declaration = UncheckedDeclaration(name, type, closed)
         return LogicalEffectEntry(declaration, exposesRequest = request != null)
+    }
+
+    /** Inline only the checked code missing from the author's public imports. The
+     * resulting entry must still typecheck there, without installing any private names. */
+    private fun closeDeployment(type: LymTerm, raw: LymTerm, external: Collection<CheckedModule>): LymTerm {
+        val definitions = linkedMapOf<LName, LymTerm>()
+        val pending = ArrayDeque(termDependencies(raw, null))
+        while (pending.isNotEmpty()) {
+            val name = pending.removeFirst()
+            if (name in definitions || publication.environment.lookup(name) != null || external.none { it.ownsDeclaration(name) }) continue
+            val declaration = kernel.environment.lookup(name)
+            if (declaration?.kind != LDeclarationKind.CHECKED_DEFINITION || declaration.universeParameters.isNotEmpty()) {
+                reject("cannot close private deployment reference '$name'")
+            }
+            val body = declaration.value ?: reject("missing deployment equation '$name'")
+            definitions[name] = body
+            pending.addAll(termDependencies(body, null))
+        }
+        val closed = mutableMapOf<LName, LymTerm>()
+        fun substitute(term: LymTerm, dependencies: Collection<LName>): LymTerm {
+            if (dependencies.isEmpty()) return term
+            return CoreOccurrenceSpecialization(dependencies.map { LymTerm.Const(it) to closed.getValue(it) }, 0)(term)
+        }
+        val dependencies = definitions.mapValues { (_, body) -> termDependencies(body, null).intersect(definitions.keys) }
+        while (closed.size < definitions.size) {
+            val before = closed.size
+            for ((name, required) in dependencies) if (name !in closed && required.all(closed::containsKey)) {
+                closed[name] = substitute(definitions.getValue(name), required)
+            }
+            if (closed.size == before) reject("cyclic private deployment equations")
+        }
+        val result = substitute(raw, termDependencies(raw, null).intersect(closed.keys))
+        if (!kernel.isDefEq(CoreContext.empty, type, raw, result)) reject("closing a deployment changes the checked computation")
+        return result
     }
 
     // Keep the observable request and any immediate return under its actual reply binder.

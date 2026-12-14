@@ -14,6 +14,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import lymc.artifact.ArtifactIdentity
+import lymc.cli.check.runLogic
 import lymc.cli.check.runMaintenance
 import lymc.core.LName
 import lymc.core.LymTerm
@@ -108,6 +109,92 @@ class ProofAuditTest {
         assertReport(verify(client), provider.target, client.target)
         assertContains(verify(client, complete = true, expected = 1), provider.target)
         assertReport(verify(client, provider, complete = true), "", client.target, provider.target)
+    }
+
+    @Test fun workerEvidenceLinksSeparateReleasesOnlyWithTheirExplicitImplementations() {
+        val fixtures = tests.resolve("installed-toolchain/worker-evidence")
+        val libraries = mutableListOf<String>()
+        val selected = mutableMapOf<String, WorkerAttachment>()
+        fun command(args: List<String>, expected: Int = 0): String {
+            val buffer = ByteArrayOutputStream()
+            PrintStream(buffer).use { output ->
+                val status = runLogic(args, output, output)
+                assertEquals(expected, status, "$args\n$buffer")
+            }
+            return buffer.toString()
+        }
+        fun deploy(symbol: String, path: String, workers: List<String>): List<String> {
+            val module = symbol.substringBefore('.')
+            val input = source("provider/${path.substringAfter('/')}", fixtures.resolve(path))
+            if (module == "origin") {
+                Files.writeString(input, Files.readString(input)
+                    .replace("Nat.Succ(n)", "up(n)")
+                    .replace("public fun advance", """
+                        private fun shift(n: Nat): Nat #total = Nat.Succ(n)
+                        private fun up(n: Nat): Nat #nothrow = shift(n)
+                        public fun advance
+                    """.trimIndent()))
+            }
+            if (module == "outer") {
+                Files.writeString(input, Files.readString(input) + """
+
+                    public theorem issued(n: Nat): entry(n) == entry(n) by proof { @exact(refl) }
+                """.trimIndent())
+            }
+            val source = providerInputs(module, listOf(input)) + libraries
+            val library = root.resolve("$module.lymlib")
+            val file = root.resolve("$symbol.lymworker")
+            val publish = listOf("publish", "--output", library.toString()) + source
+            command(publish + workers)
+            val pin = ArtifactIdentity.file(library).hex
+            maintain(listOf("export-worker", symbol, "--output", file.toString(), "--publication", pin) + source + workers)
+            selected[symbol] = WorkerAttachment.read(ProofInput(file, ArtifactIdentity.file(file).hex))
+            if (module == "outer") export("outer.issued", source + workers)
+            if (workers.isNotEmpty()) {
+                command(listOf("check") + source + workers)
+                // Successful linking must not make a subsequent interface-only check succeed.
+                val absent = command(listOf("check") + source, 1)
+                val missing = selected.getValue(if (module == "middle") "origin.advance" else "middle.twice")
+                assertContains(absent, "missing implementation of '${missing.target}' from publication ${missing.publication.hex}")
+                val altered = Files.write(root.resolve("wrong.lymworker"),
+                    missing.copy(publication = ArtifactIdentity.file(library)).encode())
+                val wrong = listOf("--with-worker", altered.toString(), ArtifactIdentity.file(altered).hex)
+                assertContains(command(publish + wrong + workers.drop(3), 1), "wrong worker publication for '${missing.target}'")
+                assertContains(command(publish + workers.dropLast(1) + "0".repeat(64), 1), "worker SHA-256 mismatch")
+                assertContains(command(publish + workers + workers, 1), "duplicate worker")
+                val first = Path.of(workers[1])
+                command(listOf("publish", "--output", first.toString()) + source + workers, 1)
+                assertEquals(workers[2], ArtifactIdentity.file(first).hex)
+                assertEquals(pin, ArtifactIdentity.file(library).hex)
+            }
+            Files.delete(input)
+            libraries.addAll(listOf("--library", library.toString(), pin))
+            return listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
+        }
+        val advance = deploy("origin.advance", "linked/origin/Advance.lym", emptyList())
+        val twice = deploy("middle.twice", "deployment/middle/Repeat.lym", advance)
+        val caller = deploy("outer.caller", "deployment/outer/Direct.lym", twice + advance)
+        assertEquals(3, selected.getValue("origin.advance").steps.size)
+        assertEquals(1, selected.getValue("middle.twice").steps.size)
+        assertEquals(1, selected.getValue("outer.caller").steps.size)
+        val client = source("client/used/Prepared.lymx", fixtures.resolve("linked/used/Prepared.lymx"))
+        val source = listOf("--source-root", root.resolve("client").toString(), client.toString()) + libraries
+        val proof = export("used.prepared", source)
+        val leaf = selected.getValue("origin.advance").target
+        val intermediate = selected.getValue("middle.twice").target
+        assertContains(command(listOf("check") + source + advance, 1), "unrelated worker for '$leaf'")
+        Files.delete(client)
+        libraries.chunked(3).forEach { Files.delete(Path.of(it[1])) }
+        val verify = listOf("verify-proof", proof.target, proof.file.toString(), proof.digest, "--complete")
+        val report = maintain(verify + caller + twice + advance)
+        assertEquals(report, maintain(verify + advance + caller + twice))
+        assertReport(report, "", proof.target)
+        for (worker in selected.values) assertContains(report, "verifiedWorker ${worker.target} publication=${worker.publication.hex}")
+        assertContains(maintain(verify + caller + advance, 1), "missing implementation of '$intermediate'")
+        assertContains(maintain(verify + caller + twice, 1), "missing implementation of '$leaf'")
+        val issued = root.resolve("outer.issued.lymproof")
+        val own = listOf("verify-proof", "outer.issued", issued.toString(), ArtifactIdentity.file(issued).hex, "--complete")
+        assertReport(maintain(own + caller + twice + advance), "", "outer.issued")
     }
 
     @Test fun workerEvidenceRebuildsDirectCallsAcrossPublishedModulesInOneCodeTable() {

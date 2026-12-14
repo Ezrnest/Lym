@@ -204,7 +204,8 @@ internal data class WorkerAttachment(
     }
 
     fun verify(
-        owner: CheckedModule, surface: PublishedModuleInterface, resolve: (LName) -> VerifiedWorkerEvidence,
+        owner: CheckedModule, surface: PublishedModuleInterface, publishedTogether: Set<String>,
+        resolve: (LName) -> VerifiedWorkerEvidence,
     ): VerifiedWorkerEvidence {
         val identity = surface.workerIdentities[target] ?: throw LogicInputError("missing worker identity for '$target'")
         val issued = surface.effects.single { it.name == target }
@@ -220,7 +221,8 @@ internal data class WorkerAttachment(
             is DeclarationCandidate.Theorem -> theorems.add(input.replayName)
             else -> Unit
         }
-        val selection = WorkerSelection(publicLayouts.keys, declared, families, constructorParameters, definitions, theorems)
+        val selection = WorkerSelection(publicLayouts.keys, declared, families, constructorParameters, definitions, theorems,
+            publishedTogether)
         val layouts = publicLayouts.entries.groupBy({ it.value }, { it.key })
         val checked = try {
             owner.verifyWorkerEvidence(target, selection, resolve) { regenerate ->
@@ -264,6 +266,13 @@ internal data class WorkerAttachment(
         private const val FORMAT = 0x4C595703
 
         fun read(input: ProofInput): WorkerAttachment = decode(input.readBytes("worker"), input.file)
+
+        fun readAll(inputs: List<ProofInput>): Map<LName, WorkerAttachment> = buildMap {
+            for (input in inputs) {
+                val worker = read(input)
+                if (put(worker.target, worker) != null) throw LogicInputError("duplicate worker for '${worker.target}'")
+            }
+        }
 
         fun decode(bytes: ByteArray, file: Path): WorkerAttachment {
             try {
