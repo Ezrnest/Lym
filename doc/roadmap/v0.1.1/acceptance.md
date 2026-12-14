@@ -374,6 +374,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--profile --case externalWorker --case helpers --case worker --jobs 3` 一次运行用时 31.52 秒，三项均通过。安装目录摘要与[共用证据记录](#定理与实现共用的证据)相同。`externalWorker` 的客户证明、实现与外部定理分别为 13,351、10,998、5,976 字节。客户首次检查、原会话复查、新进程恢复各用 1,332、4、1,290 毫秒。首次检查对客户和外延性包各定型一条声明，其余两次均无重新定型。完整复核为 2.10 秒，峰值 RSS 466 MiB。
 
+### 静态前提中的外部计算入口
+
+[外层程序](../../../tests/installed-toolchain/worker-evidence/linked/outer/Claim.lym)调用本地的 `accept`，传入静态证明，证明中引用[另一发布的计算入口](../../../tests/installed-toolchain/worker-evidence/linked/origin/Advance.lym)。该证据编译后擦除。把证明里的 `begin(n)` 换为 `begin(0)` 会在源码处失败。
+
+`--case linkedWorker --profile --jobs 1` 使用检查器 `2fa2895f0`。移走三方源码、两份库和缓存后，[客户证明](../../../tests/installed-toolchain/worker-evidence/linked/used/Prepared.lymx)起初只要求 `outer.caller` 的实现，单交内层实现会被判为无关。核对外层实现后，报告沿 `used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller → origin.begin → origin.advance.$linkedEntry` 要求另一份实现及其发布身份。此时 `--complete` 拒绝。补齐两层实现后，两种提交顺序都保留两条路径，待核清单和公理依赖均为空。完整复核的独立进程分别耗时 1764 和 1811 毫秒。
+
+此处的第二个入口出现在静态前提中。运行时直接调用外部程序还要在同一张代码表中核对被调工作体和登记参数。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

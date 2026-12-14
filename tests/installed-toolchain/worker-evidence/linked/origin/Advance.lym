@@ -1,0 +1,7 @@
+package origin
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+public fun advance(n: Nat): Nat #nothrow = Nat.Succ(n)
+public ghost fun begin(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = advance(n)

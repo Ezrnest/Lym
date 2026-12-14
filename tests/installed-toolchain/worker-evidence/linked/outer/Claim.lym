@@ -1,0 +1,12 @@
+package outer
+
+import lym.core.*
+import lym.program.linking.*
+import origin.begin
+
+private fun accept(n: Nat): Nat #nothrow
+    #requires static (same: (begin(n).prepare)(0) == (begin(n).prepare)(0)) = n
+
+public fun caller(n: Nat): Nat #nothrow = accept(n) using (same = eqRefl((begin(n).prepare)(0)))
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(n)

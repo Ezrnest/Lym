@@ -147,6 +147,36 @@ def implementation_case(folder, provider_path, client_path, target, rejections, 
     return verify
 
 
+def linked_worker_case(checker, record, *, profile=False):
+    """The inner computation occurs only in a checked, erased argument of the outer worker."""
+    project = IMPLEMENTATIONS / "linked"
+    target = "used.prepared"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            origin, signature = issuer.publish("origin", project, ["origin/Advance.lym"], "origin")
+            inner = issuer.export_worker("origin.advance", origin, signature)
+            shutil.rmtree(issuer.directory / "provider")
+            source, owner = issuer.publish("outer", project, ["outer/Claim.lym"], "outer", dependencies=issuer.libraries)
+            check_rejections(checker, source, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongArgument", "eqRefl((begin(n)", "eqRefl((begin(0)", ["type mismatch"]),
+            ])
+            outer = issuer.export_worker("outer.caller", source, owner)
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(project, "customer", ["used/Prepared.lymx"], issuer.libraries)
+            issuer.export(target, client)
+
+        entry = f"dependency {target} -> outer.entry -> {outer}.$linkedEntry"
+        nested = f"{entry} -> {outer} -> origin.begin -> {inner}.$linkedEntry"
+        audit.verify("clientOnly", target, required_workers=[outer], definitions=[outer + ".$linkedEntry"], paths=[entry])
+        audit.reject("unreachable", target, [], f"unrelated worker for '{inner}'", workers=[inner])
+        audit.verify("outerOnly", target, required_workers=[inner, outer], workers=[outer],
+                     definitions=[inner + ".$linkedEntry"], paths=[nested, entry])
+        audit.reject("missingInner", target, [], f"unverified worker implementations: [{inner}]", workers=[outer])
+        for stage, workers in [("completeEvidence", [outer, inner]), ("reversed", [inner, outer])]:
+            audit.verify(stage, target, required_workers=workers, workers=workers, paths=[nested, entry])
+
+
 def external_worker_case(checker, record, *, profile=False):
     """Only the worker body knows which third-party theorem justifies the static argument."""
     project = IMPLEMENTATIONS / "external"
@@ -324,6 +354,7 @@ CASES = {
     "polynomial": polynomial_case,
     "worker": worker_case,
     "externalWorker": external_worker_case,
+    "linkedWorker": linked_worker_case,
     "layouts": implementation_case("layouts", "nested/Workers.lym", "used/Client.lymx", "used.retained", [
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
