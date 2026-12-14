@@ -94,9 +94,14 @@ internal class InvocationNominalFrame(
     ): LymTerm = applyConstant(proof.rule(frameCompletion, frameExit), rank, parameters + listOf(read.whole, read.type,
         program, before, terms.reads, terms.writes, checked, read.reference, read.path, saved, held, away, post, finished))
 
-    fun open(rank: CoreLevel, heap: LymTerm, actual: CompletionObject, evidence: LymTerm): ObservedHeapEquality =
-        ObservedHeapEquality(read.type, read.read(rank, heap, actual.position), saved,
-            read.heldRead(rank, heap, actual.position, saved, evidence))
+    fun open(rank: CoreLevel, heap: LymTerm, actual: CompletionObject, evidence: LymTerm): ObservedHeapEquality {
+        val value = read.read(rank, heap, actual.position)
+        val same = CorePrelude.eqType(read.type, value, saved, rank.succ())
+        val proof = read.heldRead(rank, heap, actual.position, saved, evidence)
+        // The frame and the proof context must share the very same term:
+        // both are replaced by the corresponding binder on a branch.
+        return ObservedHeapEquality(read.type, value, saved, LymTerm.Let(same, proof, bound(0)))
+    }
 }
 
 internal fun frameNominalRead(

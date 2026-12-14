@@ -1849,7 +1849,13 @@ private class EffectCompletionProof(
         fun take(inner: CoreContext, current: CompletionState, slot: Int, fact: LymTerm, statement: LymTerm): LymTerm {
             val extra = inner.size - scope.size
             val actual = machine.map { it.weaken(extra) }
-            if (slot == places.size) return resume(inner, actual, current, fact)
+            if (slot == places.size) {
+                // The binder telescope already gave the type of this fact.
+                // Keep it on the proof so each subsequent search can inspect
+                // the type without inferring the whole chain of eliminators.
+                val typed = if (fact is LymTerm.BVar) fact else LymTerm.Let(statement, fact, bound(0))
+                return resume(inner, actual, current, typed)
+            }
             val world = actual.parameters.first()
             val rank = actual.levels.first()
             val heap = heapAt(actual, current)
@@ -3297,7 +3303,10 @@ private class EffectCompletionProof(
         fun resumeWithClaims(at: CoreContext, reached: CompletionState, index: Int = 0): LymTerm {
             val depth = at.size - scope.size
             if (index == claims.size) {
-                val facts = if (claims.isEmpty() && !observation.measuredReentry) reached.facts else reached.facts + evidence.weaken(depth)
+                val facts = if (claims.isEmpty() && !observation.measuredReentry) reached.facts else {
+                    val packageProof = if (evidence is LymTerm.BVar) evidence else LymTerm.Let(proposition, evidence, bound(0))
+                    reached.facts + packageProof.weaken(depth)
+                }
                 return resume(at, reached.copy(facts = facts))
             }
             val (places, proof, claim) = claims[index]
