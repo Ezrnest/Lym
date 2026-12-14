@@ -68,6 +68,8 @@
 
 已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
+当多字段记录的保留字段直接使用抽象数据参数时，布局从声明取得共享存储模板。例如库返回 `List<Row<K,V>>`，其中 `Row<K: Type,V: Type>` 存储一个键和一个值，客户按同一组槽位读取实际键和值。单载荷记录仍可按载荷本身布局。可同时表示证明与数据的任意 `Sort` 参数不自动视为固定数据槽。
+
 记录的实例字段与共享存储模板分开解析。例如 `Box<A>` 的字段是 `Cell<A>` 时，即使记录不需要共享模板，解析字段仍要保留当前作用域内的类型实参。JVM 可用统一的引用槽，构造、投影和写入仍按对应的 `Cell<A>` 实例核对。[嵌套引用的类型与别名回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)
 
 ## 效果程序的受检事实

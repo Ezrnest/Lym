@@ -22,6 +22,43 @@ import org.junit.jupiter.api.io.TempDir
 class PartialIndexedStateJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aPublishedListOfGenericProductsUsesTheSameFieldLayoutInTheConsumer() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("entries").createDirectories().resolve("Rows.lym")
+        provider.writeText("""
+            package entries
+            import lym.core.*
+            public inductive class Row<K: Type,V: Type>(key: K, value: V): Type
+            public fun rows<K: Type,V: Type>(key: K, item: V): List<Row<K,V>> #nothrow =
+                [Row<K,V>(key,item)]
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("rows.jar"), listOf("entries.rows"))
+        java.nio.file.Files.delete(provider)
+        val clientRoot = root.resolve("consumer")
+        val file = clientRoot.resolve("client").createDirectories().resolve("Read.lym")
+        file.writeText("""
+            package client
+            import entries.*
+            import lym.core.*
+            private class Cell(var n: Nat)
+            public fun read(n: Nat): Pair<Nat,Bool> #nothrow {
+                val cell = Cell(0)
+                val items = rows<Bool,Cell>(true,cell)
+                cell.n = n
+                return when (items) {
+                    case List.cons(row,tail) => (row.value.n,row.key)
+                    case List.nil => (0,false)
+                }
+            }
+        """.trimIndent())
+        val compiled = CompilationSession(listOf(logic)).use { it.check(listOf(file), listOf(clientRoot)) }
+        val entry = assertNotNull(compiled.effectExecutionEntry("client.read"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("read.jar")
+        generateJvmFixture(checked, listOf(library), compiled.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(17, true)", runtime.display(17)) }
+    }
+
     @Test fun aGenericRecordKeepsTheExactTypeAndIdentityOfANestedReference() {
         val file = root.resolve("nested").createDirectories().resolve("Entry.lym")
         val source = """

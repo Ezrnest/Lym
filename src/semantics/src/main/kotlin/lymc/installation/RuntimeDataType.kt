@@ -528,7 +528,11 @@ private fun LymKernel.recordStorageTemplate(family: LRecordClass, bindings: Runt
     val fields = runtimeFields(scope, telescope, bindings, emptySet(), bindings.ghostsOf(constructor.name), family.parameterCount,
         typeParameters, admitsNominalEndpoints = true) ?: return null
     if (fields.any { it.type is RuntimeNominalType }) return null
-    if (fields.none { field -> (hasValueIndex || field.type is RuntimeCallable) &&
+    // A product with abstract data fields needs one representation shared by
+    // the producer and its concrete consumers, including inside containers.
+    // Single-field wrappers can still use their payload layout directly.
+    if (fields.none { field -> (hasValueIndex || field.type is RuntimeCallable ||
+            fields.size > 1 && field.type is RuntimeTypeParameter) &&
             runtimeTypeParametersOf(listOf(field.type)).isNotEmpty() }) return null
     return java.util.List.copyOf(fields)
 }
