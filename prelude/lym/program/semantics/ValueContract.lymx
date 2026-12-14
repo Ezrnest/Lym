@@ -4,7 +4,12 @@ import lym.core.*
 import lym.logic.And
 import lym.program.computation.Signature
 
-universe h
+universe h, k
+
+// A group (x, y, z) is observed as (x, (y, z)) only in logic. The
+// signature supplies the family of the tail, including dependencies on x.
+public ghost fun contractArgument<A: Type h,B: A -> Type k>(first: A,rest: B(first)):
+    Sigma<A,B> #transparent = Sigma.intro(first,rest)
 
 // The argument is one checked argument group. Its result need not have a
 // constant type. These clauses describe logical applications of total functions.

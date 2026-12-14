@@ -268,6 +268,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.member,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
+    preludeName("lym.program.semantics.contractArgument"),
     preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
     preludeName("lym.program.semantics.fragmentResult"), preludeName("lym.core.eqTrans"),
     LName("lym.logic.And"), LName("lym.logic.And.intro"), LName("lym.logic.And.left"), LName("lym.logic.And.right"),
@@ -3528,6 +3529,14 @@ internal class LogicTerms(
             remainingPostGroups = (function.remainingPostGroups - 1).coerceAtLeast(0))
     }
 
+    /** A partial application still owes the later inputs of its theorem. */
+    private inline fun PureValue.forEachArgumentFact(scope: LogicScope, added: Int, emit: (LymTerm) -> Unit) {
+        argumentFacts.forEach { emit(it.weaken(added)) }
+        if (remainingPostGroups == 0 && postconditionProof != null) {
+            kernel.resultFacts(scope, postconditionProof.weaken(added)).forEach(emit)
+        }
+    }
+
     /** Facts are scoped to this application. Each operand is evaluated once, before
      * the erased proof slots; its term also instantiates the selected function's law. */
     private inner class CallbackEvidence(
@@ -3535,10 +3544,7 @@ internal class LogicTerms(
     ) {
         private val facts = mutableListOf<Pair<Int, LymTerm>>()
         fun accept(argument: PureValue, added: Int, depth: Int) {
-            argument.argumentFacts.forEach { facts.add(depth to it) }
-            argument.postconditionProof?.let { proof ->
-                kernel.resultFacts(current?.invoke() ?: initial, proof).forEach { facts.add(depth to it) }
-            }
+            argument.forEachArgumentFact(current?.invoke() ?: initial, 0) { facts.add(depth to it) }
             postcondition = postcondition?.let { LymTerm.App(it.weaken(added), argument.term) }
         }
 
@@ -3921,9 +3927,22 @@ internal class LogicTerms(
                 declaredRequirements.indices.any { index -> declaredRequirements[index].runtime != null && index !in proofs }
             }
         } else null
+        val values = arrayOfNulls<PureValue>(callOperands.size)
+        val valueDepths = orderedCall?.let { IntArray(callOperands.size) }
+        fun argumentFacts(entry: LogicScope): List<LymTerm> = buildList {
+            for (index in 0 until directCount) {
+                val value = values[index] ?: continue
+                val added = valueDepths?.let { entry.bindings.size - it[index] } ?: 0
+                value.forEachArgumentFact(entry, added) { add(it) }
+            }
+        }
+        fun callEntry(): LogicScope {
+            val entry = currentScope()
+            return argumentFacts(entry).fold(entry) { local, fact -> local.withFact(fact) }
+        }
         val requirements = if (runtimeProofs != null || deferContracts || observedFields.isNotEmpty()) emptyList() else
             requirementArguments(spelling, declaredRequirements, using, scope, span,
-                permitsRuntimeGuard = !logicalCall && span.permitsLanguageExceptions, scopeOf = ::currentScope)
+                permitsRuntimeGuard = !logicalCall && span.permitsLanguageExceptions, scopeOf = ::callEntry)
         var inputGroups: FunctionGrouping.Inputs? = null
         fun resolveGroups(operands: () -> List<Expr?>) {
             inputGroups = resolvedInputs(target, signature?.contextParameters.orEmpty(),
@@ -3961,8 +3980,6 @@ internal class LogicTerms(
         }
         resolveGroups { callOperands.map { it?.source } }
         val callArgumentCount = arity + declaredRequirements.size
-        val values = arrayOfNulls<SirValue>(callOperands.size)
-        val valueDepths = orderedCall?.let { IntArray(callOperands.size) }
         val typeBindings by lazy {
             typeBindings(declaration.type, minOf(telescopeSize, callArgumentCount + callOperands.size - directCount))
         }
@@ -3995,7 +4012,7 @@ internal class LogicTerms(
                     type == null && typeBindings[binder] -> input.typeValue(null)
                     else -> input.build(type)
                 }
-                values[i] = value.sir
+                values[i] = value
                 valueDepths?.set(i, currentScope().bindings.size)
                 value.term
             }
@@ -4027,7 +4044,7 @@ internal class LogicTerms(
         val finalScope = currentScope()
         val inputs = values.take(directCount).mapIndexed { i, operand ->
             val added = valueDepths?.let { finalScope.bindings.size - it[i] } ?: 0
-            weakenStaticOperand(checkNotNull(operand), added)
+            weakenStaticOperand(checkNotNull(operand).sir, added)
         }
         if (guarded != null) {
             val worker = checkNotNull(signature)
@@ -4080,10 +4097,11 @@ internal class LogicTerms(
                 inputs + checked.arguments.subList(arity, callArgumentCount).map { SirValue.Proof(it) })
         }
         val checkedResultCount = checked.arguments.size - callArgumentCount
-        val checkedResultArguments = values.slice(directCount until directCount + checkedResultCount).map(::checkNotNull)
+        val checkedResultArguments = values.slice(directCount until directCount + checkedResultCount).map { checkNotNull(it).sir }
         val remaining = arguments.drop(directCount + checkedResultCount)
         if (value is SirValue.Call && checkedResultArguments.isEmpty() && remaining.isEmpty()) {
-            return checkedPureCall(value, checked.arguments)
+            val result = checkedPureCall(value, checked.arguments)
+            return if (result.postconditionProof == null) result else result.copy(argumentFacts = argumentFacts(finalScope))
         }
         return applyProgram(checked.term(), remaining, finalScope) { additionalArguments ->
             val resultArguments = checkedResultArguments + additionalArguments

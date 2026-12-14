@@ -13,6 +13,52 @@ import org.junit.jupiter.api.io.TempDir
 class CustomContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aGroupRetainsItsIndicesIncludingAnEmptyOrDependentTail() {
+        val file = root.resolve("groups").createDirectories().resolve("Contracts.lym")
+        val source = """
+            package groups
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+            public ghost fun empty(): Signature.{0} #transparent = Signature.{0}(Unit,{ _ -> Nat })
+            public ghost fun fixed(): Contract<empty()> #transparent =
+                ValueContract<empty()>({ _ -> True }, { _,r -> r == 1 })
+            public fun one(): Nat #satisfies(fixed()) = 1
+            public ghost fun ternary(): Signature.{0} #transparent = Signature.{0}(
+                Sigma<Nat,{ _: Nat -> Sigma<Bool,{ _: Bool -> Nat }> }>,{ _ -> Nat })
+            public ghost fun first(): Contract<ternary()> #transparent =
+                ValueContract<ternary()>({ v -> v.first == v.second.second }, { v,r -> r == v.first })
+            public fun left(x: Nat,y: Bool,z: Nat): Nat #satisfies(first()) = x
+            public type Select = fun(i: Nat,flag: Bool,j: Nat): Nat #satisfies(first())
+            public fun apply(f: Select,n: Nat): Nat #total #ensures { result == n } = f(n,true,n)
+            public inductive class Tag<n: Nat>(value: Nat)
+            public ghost fun dependent(): Signature.{0} #transparent = Signature.{0}(
+                Sigma<Nat,{ k: Nat -> Tag<k> }>,{ a -> Tag<a.first> })
+            public ghost fun keepTag(): ContractFragment<dependent()> #transparent =
+                onReturn<dependent()>({ a,y -> y == a.second })
+            public fun checkTag(n: Nat,t: Tag<n>): Tag<n> #total #keepTag() = t
+            public fun direct(n: Nat): Nat #total #ensures { result == n } = left(apply(left,n),true,n)
+            public fun run(): Nat #total #ensures { result == 1 } = apply(left,one())
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val program = session.check(listOf(file), listOf(root)).selectExport("groups.run")
+            assertEquals(emptySet(), program.owner.replayDependencies(program.name).axioms)
+            for (bad in listOf(
+                source.replace("fixed()) = 1", "fixed()) = 2"),
+                source.replace("apply(left,n),true,n", "apply(left,0),true,n"),
+                source.replace("f(n,true,n)", "f(n,true,0)"),
+                source.replace("first()) = x", "first()) = 0"),
+                source.replace("t: Tag<n>", "t: Tag<0>").replace("Tag<n> #total", "Tag<0> #total"),
+                source.replace("keepTag() = t", "keepTag() = Tag<n>(0)"),
+                source.replace("y: Bool,z: Nat", "y: Nat,z: Bool"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun aPublishedFragmentAndProtocolApplyToTheLastGroupAndAliases() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("definitions").createDirectories().resolve("Keep.lymx")

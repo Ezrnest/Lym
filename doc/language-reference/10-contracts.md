@@ -161,7 +161,18 @@ public fun run(x: Nat): Nat #total #ensures { result == x } = twice(same,x)
 
 `#keeps()` 约束本次调用的输入与结果。把 `preserve` 改成返回常数就无法通过。若只希望组合两个返回关系，可调用 `bothFragments<sig>(first,second)`，合成后的片段需要同时证明两项。上述 `twice` 用两条等式的传递性得到总后件。证明不会重新求值。
 
-这一接口适用于最后一组有一个具名普通参数的调用。片段名可以是导入别名或限定名。每组至多一份完整协议，不能再加前提。完整协议的静态条件可由上下文提供，也可以用 `using (proof)` 显式传证。分组调用保留先前已求值的实参与其证书，改变捕获的值需要重新证明。契约表达式只在逻辑中使用。涉及读写、异常或动态判定的整份协议暂不属于这一接口。
+最后一组的普通参数按下表组成 `sig.Arg`。这些组合只出现在规格中，运行时不需要为契约另建参数包。
+
+| 参数组 | 规格中的参数类型 |
+| --- | --- |
+| `()` | `Unit` |
+| `(x: A)` | `A` |
+| `(n: Nat, t: Tag<n>)` | `Sigma<Nat,{ k: Nat -> Tag<k> }>` |
+| `(x: A, y: B, z: C)` | `Sigma<A,{ _: A -> Sigma<B,{ _: B -> C }> }>` |
+
+例如第三行可用 `{ a -> Tag<a.first> }` 作为结果族，用 `{ a,y -> y == a.second }` 约束结果。多参数从右向左组合，后面的类型可以依赖前面的参数。每个参数都要具名，不含隐式上下文参数和 `ghost` 参数。零参数和单个 `Unit` 参数可以使用同一个值关系，调用时仍须按原签名提供实参。
+
+片段名可以是导入别名或限定名。每组至多一份完整协议，不能再加前提。完整协议的静态条件可由上下文提供，也可以用 `using (proof)` 显式传证。分组调用保留先前已求值的实参与其证书，改变捕获的值需要重新证明。契约表达式只在逻辑中使用。涉及读写、异常或动态判定的整份协议暂不属于这一接口。
 
 [泛型、协议冲突与部分应用](../../src/toolchain/src/test/kotlin/lymc/toolchain/CustomContractTest.kt) · [独立客户和擦除](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)
 

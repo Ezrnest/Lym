@@ -35,12 +35,13 @@ internal class ContractProtocol(private val diagnostics: DiagnosticBag) {
             if (hasRequirement) diagnostics.error("cannot add a precondition to a complete contract", span)
             complete = true
         }
-        val parameter = parameters.singleOrNull()
-        if (parameter == null || parameter.isContext || parameter.isGhost || parameter.name == "_") {
-            diagnostics.error("a value contract needs one named ordinary parameter in its application group", span)
+        if (parameters.any { it.isContext || it.isGhost || it.name == "_" }) {
+            diagnostics.error("a value contract requires named ordinary parameters in its application group", span)
             return emptyList()
         }
-        val input = Expr.Name(parameter.name, span)
+        val input = parameters.map<Param, Expr> { Expr.Name(it.name, span) }.reduceRightOrNull { first, rest ->
+            Expr.Call(imports.projection("contractArgument", span), listOf(first, rest), span)
+        } ?: Expr.UnitLiteral(span)
         fun projection(name: String, vararg actuals: Expr): Expr =
             Expr.Call(imports.projection(name, span), listOf(value, *actuals), span)
         val predicate = projection(if (protocol) "contractResult" else "fragmentResult", input, Expr.Name("result", span))

@@ -18,6 +18,49 @@ import org.junit.jupiter.api.io.TempDir
 class TotalCallbackContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun checkedGroupPacketsDoNotReachThePublishedRuntimeSignature() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("groups").createDirectories().resolve("Library.lymx")
+        provider.writeText("""
+            package groups
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+            public ghost fun empty(): Signature.{0} #transparent = Signature.{0}(Unit,{ _ -> Nat })
+            public ghost fun fixed(): Contract<empty()> #transparent =
+                ValueContract<empty()>({ _ -> True }, { _,r -> r == 1 })
+            public fun one(): Nat #satisfies(fixed()) = 1
+            public ghost fun ternary(): Signature.{0} #transparent = Signature.{0}(
+                Sigma<Nat,{ _: Nat -> Sigma<Bool,{ _: Bool -> Nat }> }>,{ _ -> Nat })
+            public ghost fun first(): Contract<ternary()> #transparent =
+                ValueContract<ternary()>({ v -> v.first == v.second.second }, { v,r -> r == v.first })
+            public fun left(x: Nat,y: Bool,z: Nat): Nat #satisfies(first()) = x
+            public type Select = fun(i: Nat,flag: Bool,j: Nat): Nat #satisfies(first())
+            public fun apply(f: Select,n: Nat): Nat #total #ensures { result == n } = f(n,true,n)
+        """.trimIndent())
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("groups.jar"),
+            listOf("groups.left", "groups.one", "groups.apply"))
+        Files.delete(provider)
+        val exports = LibrarySnapshot.read(library).exports
+        fun arity(name: String) = Type.getArgumentTypes(exports.getValue(functions[name]).getValue("descriptor")).size
+        assertEquals(0, arity("groups.one"))
+        assertEquals(3, arity("groups.left"))
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Run.lym")
+        client.writeText("""
+            package use
+            import groups.*
+            public fun local(i: Nat,b: Bool,j: Nat): Nat #satisfies(first()) = i
+            public fun entry(n: Nat): Nat #total #ensures { result == n } = apply(local,apply(left,n))
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val program = compilation.program("use.entry").prepare()
+        val checked = CheckedMir.verifyErasure(program, lowerToMir(program))
+        val output = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(output)
+        withJvmFixture(output) { runtime -> assertEquals("23", runtime.display(23)) }
+    }
+
     @Test fun publishedValueLawCertifiesTheFunctionPassedToTwice() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("steps").createDirectories().resolve("Positive.lymx")
