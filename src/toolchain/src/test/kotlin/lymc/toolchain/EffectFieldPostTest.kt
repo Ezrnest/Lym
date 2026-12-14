@@ -28,6 +28,36 @@ import org.junit.jupiter.api.io.TempDir
 class EffectFieldPostTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anExitCanUseTheSamePremiseAtSeveralApplicationSteps() {
+        val path = root.resolve("conditions").createDirectories().resolve("Nested.lym")
+        val program = """
+            package conditions
+            import lym.core.*
+
+            public class Cell(var n: Nat)
+
+            public fun infer(x: Cell,y: Cell,z: Cell): Unit #nothrow #terminating
+                #ensures { (x.n == 1 -> y.n == 2 -> x.n == 1 -> z.n == 3) -> y.n == 2 -> x.n == 1 -> z.n == 3 } {
+                Unit.unit
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            path.writeText(program)
+            val checked = session.check(listOf(path), listOf(root)).selectExport("conditions.infer")
+            checked.owner.replay(checked.name)
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            for (bad in listOf(
+                program.replace(" -> y.n == 2 -> x.n == 1 -> z.n == 3 }", " -> x.n == 1 -> z.n == 3 }"),
+                program.replace("x.n == 1 -> z.n == 3)", "x.n == 2 -> z.n == 3)"),
+                program.replace("x.n == 1 -> z.n == 3 }", "x.n == 1 -> y.n == 3 }"),
+            )) {
+                path.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(path), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+        }
+    }
+
     @Test fun anEntryAndExitCanSelectDifferentCellsButCannotAssumeTheyAreApart() {
         val source = """
             package api

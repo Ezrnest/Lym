@@ -225,6 +225,11 @@ internal class ExitObservationProofs(
                     true
                 }
                 if (ordered.size == count) break
+                // A partially applied rule (or one of its conjuncts) may
+                // itself require premises. Queue each new fact only once.
+                for (i in count until ordered.size) {
+                    if (ordered[i].type is LymTerm.Pi) remaining.add(ordered[i])
+                }
             }
         }
     }

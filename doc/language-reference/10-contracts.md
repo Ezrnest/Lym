@@ -600,6 +600,8 @@ public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
 
 返回新对象时，后置条件可读取 `result` 的可变字段，包括继承的字段。检查器按实际分配位置、字段注册和退出堆核验所声明的值。例如工厂可用 `#ensures { Valid(result.count) }` 检查发布时的状态。独立调用方以本次实际返回的引用取得签发的字段事实。 [薄接口重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
+程序后件可以包含连续的条件，例如 `P -> Q -> R`。当调用方已在当前证明中建立 `P` 和 `Q`，就能逐个应用并得到 `R`。若两个形参实际引用同一个对象，经实例化的两个前提完全相同，可以复用同一份证据。缺任意一项都不能直接取得结论。[连续应用与反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectFieldPostTest.kt)
+
 共享对象也可用同一个谓词声明调用前提和两类后置条件。经别名恢复 `Valid(cell.count)` 后，如果实际选中的虚方法只获准写 `cell.visits`，调用方可用公开写范围和实际字段保持证据证明 `Valid(cell.count)` 在正常和异常退出时都成立。方法的公开写范围扩大到包含 `count` 时，调用方须重新证明该条件。
 
 ## 10.3 局部证明与控制流
