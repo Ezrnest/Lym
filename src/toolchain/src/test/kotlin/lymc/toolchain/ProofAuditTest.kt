@@ -315,13 +315,25 @@ class ProofAuditTest {
             """)
         }
         Files.delete(client)
+        val strategy = mathSource("provider", "strategy/Ring")
+        val archive = root.resolve("strategy.lymlib")
+        val identity = publish("strategy", listOf(strategy), archive)
+        Files.delete(strategy)
+        val basic = mathSource("client", "client/Basic")
+        val automated = export("client.automatedSquare",
+            clientInputs(basic, library, digest) + listOf("--library", archive.toString(), identity))
+        Files.delete(basic)
+        Files.delete(archive)
         Files.delete(library)
-        assertReport(verify(square), "algebra.agree, algebra.normalizedAdd, algebra.normalizedMul", square.target)
-        verify(square, agree, add, complete = true, expected = 1)
-        val report = verify(square, multiply, agree, add, complete = true)
-        assertReport(report, "", square.target, agree.target, add.target, multiply.target,
-            "algebra.evaluateExpansion", "algebra.evaluateSum", "algebra.orderedSumSound")
-        assertContains(report, "opaqueDefinitions=[]")
+        for (proof in listOf(square, automated)) {
+            assertNoTacticImplementations(proof)
+            assertReport(verify(proof), "algebra.agree, algebra.normalizedAdd, algebra.normalizedMul", proof.target)
+            assertContains(verify(proof, agree, add, complete = true, expected = 1), multiply.target)
+            val report = verify(proof, multiply, agree, add, complete = true)
+            assertReport(report, "", proof.target, agree.target, add.target, multiply.target,
+                "algebra.evaluateExpansion", "algebra.evaluateSum", "algebra.orderedSumSound")
+            assertContains(report, "opaqueDefinitions=[]")
+        }
     }
 
     @Test fun abstractRingLawsSurviveRemovalOfThePublishedInterfaceAndSources() {

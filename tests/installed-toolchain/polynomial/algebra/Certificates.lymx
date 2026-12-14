@@ -61,6 +61,7 @@ public inductive class RingProofs<A: Type u>(
     atom: (Nat, A) -> Normal<A, semiring>,
     add: (Normal<A, semiring>, Normal<A, semiring>) -> Normal<A, semiring>,
     mul: (Normal<A, semiring>, Normal<A, semiring>) -> Normal<A, semiring>,
+    reflexive: (x: Normal<A, semiring>) -> x.form == x.form,
     conclude: (x: Normal<A, semiring>, y: Normal<A, semiring>, x.form == y.form) -> x.original == y.original
 ): Type u
 
@@ -69,4 +70,5 @@ public ghost fun certificates<A: Type u>(s: CommSemiring<A>): RingProofs<A> #tra
         { rank, x -> normalFactor(s, rank, x) },
         { x, y -> normalAdd(s, x, y) },
         { x, y -> normalMul(s, x, y) },
+        { x -> eqRefl(x.form) },
         { x, y, same -> agree(s, x, y, same) })

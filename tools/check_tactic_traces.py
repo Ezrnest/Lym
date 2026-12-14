@@ -195,6 +195,24 @@ def check_grouped(checker, inputs, issuer, environment, record):
     record("grouped", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_polynomial(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 12 or any(t["tactic"] != "ring" or t["result"] != "closed"
+                                or [e["operation"] for e in t["events"]] != ["exact"] for t in traces):
+        raise RuntimeError(f"unexpected polynomial certificates: {traces}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("wrongTerm", "op(x, y), s.parent.multiplication.op(y, y)",
+         "op(y, y), s.parent.multiplication.op(y, y)", ["@ring failed", "type mismatch"]),
+        ("wrongStructure", "s: CommSemiring<A>, x: A):\n    s.parent.parent.op(x, s.parent.parent.identity)",
+         "s: CommSemiring<A>, t: CommSemiring<A>, x: A):\n    t.parent.parent.op(x, t.parent.parent.identity)",
+         ["@ring failed", "type mismatch"]),
+        ("semiringOnly", "s: CommSemiring<A>, x: A, y: A):\n    s.parent.multiplication.op(x, y) == s.parent.multiplication.op(y, x)",
+         "s: Semiring<A>, x: A, y: A):\n    s.multiplication.op(x, y) == s.multiplication.op(y, x)",
+         ["unresolved argument", "algebra.certificates"]),
+    ])
+    record("polynomial", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_rejections(checker, inputs, issuer, environment, elapsed, changes):
     client = Path(inputs[-1])
     original = client.read_text()

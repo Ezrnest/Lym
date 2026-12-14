@@ -1,0 +1,140 @@
+package strategy
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.collections.listSize
+import lym.proof.plan.*
+
+private type Step = ProofStep<Unit, ProofPlan>
+private type Table = List<ProofRef>
+private type Continue = (ProofRef, Table) -> Step
+
+private fun reason(query: ProofTermQuery): String = when (query) {
+    case ProofTermQuery.project(_, _) => "ring: missing field on the selected commutative semiring or its certificates"
+    case ProofTermQuery.functionOf(_) => "ring: expected a visible application"
+    case ProofTermQuery.argumentOf(_) => "ring: expected a visible argument"
+    case ProofTermQuery.apply(_, _) => "ring: invalid certificate application"
+    case ProofTermQuery.natural(_) => "ring: failed to compute the variable index"
+    case _ => "ring: missing goal"
+}
+
+private fun need(query: ProofTermQuery, next: ProofRef -> Step): Step =
+    ProofStep.queryTerm<Unit, ProofPlan>(query, { result -> when (result) {
+        case Option.some(term) => next(term)
+        case Option.none => ProofStep.fail<Unit, ProofPlan>(reason(query))
+    } })
+
+private fun field(receiver: ProofRef, name: String, next: ProofRef -> Step): Step =
+    need(ProofTermQuery.project(receiver, name), next)
+
+private fun matches(x: ProofRef, y: ProofRef, next: Bool -> Step): Step =
+    ProofStep.sameHeadForm<Unit, ProofPlan>(x, y, next)
+
+private fun same(x: ProofRef, y: ProofRef, next: Bool -> Step): Step =
+    ProofStep.sameTerm<Unit, ProofPlan>(x, y, next)
+
+private inductive class Operations(kit: ProofRef, zero: ProofRef, one: ProofRef, plus: ProofRef, times: ProofRef): Type
+
+private fun operations(kit: ProofRef, next: Operations -> Step): Step =
+    field(kit, "semiring", { s -> field(s, "parent", { parent ->
+        field(parent, "parent", { add -> field(parent, "multiplication", { mul ->
+            field(add, "identity", { zero -> field(mul, "identity", { one ->
+                field(add, "op", { plus -> field(mul, "op", { times ->
+                    next(Operations(kit, zero, one, plus, times))
+                }) })
+            }) })
+        }) })
+    }) })
+
+// Arguments always refer to the caller's terms, including any implicit parameters on the head.
+private inductive class Expression: Type {
+    case constant(value: ProofRef): Expression
+    case atom(value: ProofRef): Expression
+    case binary(combine: ProofRef, left: ProofRef, right: ProofRef): Expression
+}
+
+private fun operands(combine: ProofRef, partial: ProofRef, whole: ProofRef, next: Expression -> Step): Step =
+    need(ProofTermQuery.argumentOf(partial), { x -> need(ProofTermQuery.argumentOf(whole), { y ->
+        next(Expression.binary(combine, x, y))
+    }) })
+
+// Compact literals need full conversion. A projected unit can instead be selected by
+// its head form, without comparing every field of two unrelated record receivers.
+private fun leaf(ops: Operations, term: ProofRef, compare: (ProofRef, ProofRef, Bool -> Step) -> Step,
+    next: Expression -> Step): Step =
+    compare(term, ops.zero, { zero ->
+        if (zero) field(ops.kit, "zero", { value -> next(Expression.constant(value)) })
+        else compare(term, ops.one, { one ->
+            if (one) field(ops.kit, "one", { value -> next(Expression.constant(value)) })
+            else next(Expression.atom(term))
+        })
+    })
+
+private fun read(ops: Operations, term: ProofRef, next: Expression -> Step): Step =
+    ProofStep.queryTerm<Unit, ProofPlan>(ProofTermQuery.functionOf(term), { outer -> when (outer) {
+        case Option.none => leaf(ops, term, same, next)
+        case Option.some(partial) => ProofStep.queryTerm<Unit, ProofPlan>(ProofTermQuery.functionOf(partial), { inner ->
+            when (inner) {
+                case Option.none => leaf(ops, term, same, next)
+                case Option.some(head) => matches(head, ops.plus, { add ->
+                    if (add) field(ops.kit, "add", { combine -> operands(combine, partial, term, next) })
+                    else matches(head, ops.times, { mul ->
+                        if (mul) field(ops.kit, "mul", { combine -> operands(combine, partial, term, next) })
+                        else leaf(ops, term, matches, next)
+                    })
+                })
+            }
+        })
+    } })
+
+private fun ranked(kit: ProofRef, term: ProofRef, rank: Nat, table: Table, next: Continue): Step =
+    field(kit, "atom", { atom -> need(ProofTermQuery.natural(rank), { index ->
+        need(ProofTermQuery.apply(atom, [index, term]), { value -> next(value, table) })
+    }) })
+
+// Newest first. The number of older entries is the stable rank of a matching entry.
+private fun lookup(kit: ProofRef, term: ProofRef, table: Table, rest: Table, next: Continue): Step = when (rest) {
+    case List.nil => ranked(kit, term, listSize(table), List.cons(term, table), next)
+    case List.cons(x, xs) => same(term, x, { found ->
+        if (found) ranked(kit, term, listSize(xs), table, next)
+        else lookup(kit, term, table, xs, next)
+    })
+}
+
+private fun normalize(depth: Nat, ops: Operations, term: ProofRef, table: Table, next: Continue): Step = when (depth) {
+    case Zero => ProofStep.fail<Unit, ProofPlan>("ring: expression depth exceeded")
+    case Succ(rest) => read(ops, term, { expr -> when (expr) {
+        case Expression.constant(value) => next(value, table)
+        case Expression.atom(x) => lookup(ops.kit, x, table, table, next)
+        case Expression.binary(combine, x, y) => normalize(rest, ops, x, table, { a, first ->
+            normalize(rest, ops, y, first, { b, second ->
+                need(ProofTermQuery.apply(combine, [a, b]), { value -> next(value, second) })
+            })
+        })
+    } })
+}
+
+private fun conclude(kit: ProofRef, a: ProofRef, b: ProofRef): Step =
+    field(kit, "conclude", { law -> field(kit, "reflexive", { reflexive ->
+        need(ProofTermQuery.apply(reflexive, [a]), { witness ->
+            ProofStep.perform<Unit, ProofPlan>(ProofAction.exactWith(law, [a, b, witness]), unit)
+        })
+    }) })
+
+private fun prove(ops: Operations, lhs: ProofRef, rhs: ProofRef): Step =
+    normalize(16, ops, lhs, [], { a, table ->
+        normalize(16, ops, rhs, table, { b, _ -> conclude(ops.kit, a, b) })
+    })
+
+@tactic
+public fun ring(kit: ProofRef): ProofPlan = proofStepping(unit, { _: Unit -> { current: ProofGoal -> when (current.target()) {
+    case ProofTerm.equality(_, _) => need(ProofTermQuery.target, { goal ->
+        need(ProofTermQuery.functionOf(goal), { partial ->
+            need(ProofTermQuery.argumentOf(partial), { lhs -> need(ProofTermQuery.argumentOf(goal), { rhs ->
+                operations(kit, { ops -> prove(ops, lhs, rhs) })
+            }) })
+        })
+    })
+    case _ => ProofStep.fail<Unit, ProofPlan>("ring: expected an equality")
+} } })

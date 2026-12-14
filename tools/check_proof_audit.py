@@ -11,7 +11,8 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
-from check_tactic_traces import check_grouped, check_indexed, check_retry, check_schedule, check_search, check_simplification
+from check_tactic_traces import (check_grouped, check_indexed, check_polynomial, check_retry, check_schedule,
+                                 check_search, check_simplification)
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -19,6 +20,7 @@ FORMALIZATION = TESTS / "installed-toolchain/formalization"
 HEURISTIC = TESTS / "installed-toolchain/heuristic"
 SIMPLIFICATION = TESTS / "installed-toolchain/simplification"
 INDEXED = TESTS / "installed-toolchain/indexed"
+POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
 PACKAGES = TESTS / "fixtures/language/packages"
 
 
@@ -31,7 +33,8 @@ def isolated_environment(directory):
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
-               provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None):
+               provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None,
+               additional_proofs=()):
     maintenance = maintenance_tool(checker)
     elapsed = {}
     files = {}
@@ -91,6 +94,9 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             provider, publication = publish(module, sources, "publish")
             supplement = export(theorem, provider, publication)
             supplements[theorem] = supplement
+            included = dict(additional_proofs)
+            for name in included:
+                supplements[name] = export(name, provider, publication)
             if provider_control:
                 provider_computation = export(provider_control, provider, publication)
             if check_mismatch:
@@ -151,6 +157,7 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             for dependency, evidence in supplements.items():
                 arguments.extend(["--with-proof", *evidence])
                 required.add(dependency)
+                required.update(included.get(dependency, ()))
                 pending = supplements.keys() - required
                 if pending:
                     verify(f"{stage}After_{dependency}", name, arguments, pending, required)
@@ -158,6 +165,20 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                    [*arguments, "--complete"], (), required, actual=theorem_axiom)
         for stage, name, proof in computations:
             verify(stage, name, [*proof, "--complete"], (), {name})
+
+
+def polynomial_case(checker, record):
+    # Each arithmetic step includes the same-publication lemmas used in its proof.
+    shared = ("algebra.orderedSumSound", "algebra.evaluateSum")
+    check_case(checker, record, "algebra",
+               ["algebra/Ring.lymx", "algebra/SortedFold.lymx", "algebra/Polynomial.lymx", "algebra/Certificates.lymx"],
+               ["client/Ring.lymx", "client/Natural.lymx", "client/Basic.lymx"],
+               "algebra.agree", "client.automatedSquare",
+               variants=(("natural", "client.naturalSquare"),),
+               independent=(("strategy", "strategy/Ring.lymx"),),
+               additional_proofs=(("algebra.normalizedAdd", shared),
+                                  ("algebra.normalizedMul", (*shared, "algebra.evaluateExpansion"))),
+               provider_root=POLYNOMIAL, client_root=POLYNOMIAL, inspect_client=check_polynomial)
 
 
 def main():
@@ -188,6 +209,7 @@ def main():
     save()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         tasks = [
+            pool.submit(polynomial_case, checker, reporter("polynomial")),
             pool.submit(check_case, checker, reporter("indexed"), "balanced", ["balanced/Tree.lymx"],
                         "client/Mirror.lymx", "balanced.join", "client.generated",
                         controls=(("fixed", "client.fixed"),),

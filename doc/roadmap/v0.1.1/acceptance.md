@@ -243,6 +243,15 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 第三方库用纯 Lym 编写 `@ring`，只公开策略入口，内部正规化器和表达式类型保持私有。客户在 `A : Type u` 的抽象交换半环及具体实例上，用它证明 `x + 0 = x`、`x * 1 = x`、`x * 0 = 0`、`x * y = y * x`，并验证 `(x + y) * (x + y)` 的展开式。只给一般半环时，任意 `x,y` 的乘法交换律必须留下未解目标或报告失败。在客户源码中直接引用策略的私有表达式类型或正规化器应被拒绝。 [策略发布边界](proof-automation.md#跨包策略的公开边界) · [mathlib 的环正规化](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/Ring/RingNF.html)
 
+[安装版回归](../../../tools/check_tactic_traces.py)分别发布[策略](../../../tests/installed-toolchain/polynomial/strategy/Ring.lymx)和[代数库](../../../tests/installed-toolchain/polynomial/algebra/Certificates.lymx)，移走两边的源码后再检查[抽象客户](../../../tests/installed-toolchain/polynomial/client/Basic.lymx)和[自然数客户](../../../tests/installed-toolchain/polynomial/client/Natural.lymx)。两组都覆盖上述五个目标，另有 `Type 1` 上的三变量分配律和含重复函数应用的四项重排。两次检查的十二个调用各只发出一个 `exact` 动作。一般半环不能给出所需结构，换用另一份字典或改错平方交叉项都会在核对证明时失败。
+
+| 平方展开 | 生成 | 输出 | 执行 | 客户附件字节数 |
+| --- | ---: | ---: | ---: | ---: |
+| `client.automatedSquare` | 24683 | 1093 | 4 | 119070 |
+| `client.naturalSquare` | 11942 | 1093 | 4 | 117228 |
+
+多项式组单独用时 31.05 秒。两份客户附件各补入同一组代数证明，待补定理数都从三依次降到零。最终各复核七条公开定理，无公理及不透明定义。[增量回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PolynomialTacticTest.kt)先确认客户可从缓存恢复，再只改私有正规化器，让它用加法证明处理乘法。未改动的客户重新检查并拒绝证书，恢复原策略后通过。客户直接引用 `Expression` 或 `normalize` 均失败。
+
 ### 多重集与有限集
 
 用相邻交换生成列表的排列关系，再按排列取商。用 `refl` 检查 `card(ofList(xs)) = length(xs)`，用普通定理证明置换代表元所得的商值相等，并检查二元提升。提升依赖顺序的取首函数、直接匹配商值以读回有顺序的代表元及缺少所需导入时引用 `quotSound` 均应被拒绝。 [现有多重集夹具](../../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)
