@@ -29,10 +29,10 @@ WORKERS = TESTS.parent / "examples/program-contracts/user-proofs"
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
                provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None,
-               additional_proofs=()):
+               additional_proofs=(), profile=False):
     package = {theorem_axiom} if theorem_axiom else set()
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        audit = ProofAudit(checker, record, Path(temporary))
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         supplements = {}
         with audit.issue() as issuer:
             # Independent packages cannot import each other, even implicitly through a shared source root.
@@ -80,9 +80,9 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             audit.verify(stage, name, package=package)
 
 
-def worker_case(checker, record):
+def worker_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        audit = ProofAudit(checker, record, Path(temporary))
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         target = "thirdparty.sameEntryAndGrowth"
         first, second = "laws.sameReceiver", "laws.issuedRowsSurviveUpdate"
         with audit.issue() as issuer:
@@ -112,7 +112,7 @@ def worker_case(checker, record):
                      workers=[worker], paths=[entry])
 
 
-def polynomial_case(checker, record):
+def polynomial_case(checker, record, *, profile=False):
     # Each arithmetic step includes the same-publication lemmas used in its proof.
     shared = ("algebra.orderedSumSound", "algebra.evaluateSum")
     check_case(checker, record, "algebra",
@@ -125,10 +125,10 @@ def polynomial_case(checker, record):
                independent=(("strategy", "strategy/Ring.lymx"),),
                additional_proofs=(("algebra.normalizedAdd", shared),
                                   ("algebra.normalizedMul", (*shared, "algebra.evaluateExpansion"))),
-               provider_root=POLYNOMIAL, client_root=POLYNOMIAL, inspect_client=check_polynomial)
+               provider_root=POLYNOMIAL, client_root=POLYNOMIAL, inspect_client=check_polynomial, profile=profile)
 
 
-def finite_case(checker, record):
+def finite_case(checker, record, *, profile=False):
     base = "fixture.quotient"
     prop, sound = "lym.logic.extensionality.propExt", "lym.quotient.quotSound"
     package = {prop, sound}
@@ -136,7 +136,7 @@ def finite_case(checker, record):
     growth, repeat, swap = "finite.sizeInsertFresh", "finite.sizeInsertPresent", f"{base}.swapAdjacent"
     equality, commute, observed = "client.equalByMembers", "client.insertCommutes", "client.observed"
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        audit = ProofAudit(checker, record, Path(temporary))
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         with audit.issue() as issuer:
             multiset, lower = issuer.publish(base, PACKAGES, ["fixture/quotient/Multiset.lymx"],
                                               "publishMultiset", side="base")
@@ -204,7 +204,7 @@ def finite_case(checker, record):
 
 
 def example(*args, **kwargs):
-    return lambda checker, record: check_case(checker, record, *args, **kwargs)
+    return lambda checker, record, profile=False: check_case(checker, record, *args, profile=profile, **kwargs)
 
 
 CASES = {
@@ -264,11 +264,15 @@ def main():
     parser.add_argument("report", type=Path, help="output JSON")
     parser.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1, help="independent fixture processes to run at once")
     parser.add_argument("--case", dest="cases", choices=CASES, action="append", help="limit to a named case (repeatable)")
+    parser.add_argument("--profile", action="store_true", help="measure JVM stages and compare cold, repeated and restored work")
     args = parser.parse_args()
     selected = set(args.cases or CASES)
     checker = args.checker.resolve(strict=True)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     results = {"complete": False, "scope": {"cases": sorted(selected), "jobs": args.jobs}}
+    if args.profile:
+        from proof_resources import toolchain
+        results["scope"]["profile"] = toolchain(checker)
     lock = Lock()
 
     def save():
@@ -287,7 +291,7 @@ def main():
 
     save()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        tasks = [pool.submit(check, checker, reporter(key)) for key, check in CASES.items() if key in selected]
+        tasks = [pool.submit(check, checker, reporter(key), profile=args.profile) for key, check in CASES.items() if key in selected]
         for task in as_completed(tasks):
             task.result()
     results["complete"] = True

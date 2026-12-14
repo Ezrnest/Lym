@@ -93,12 +93,14 @@ RETIRED_PACKAGES = (
 )
 
 
-def run(tool, arguments, directory, environment, rejection=None):
+def run(tool, arguments, directory, environment, rejection=None, *, metrics=None):
     start = time.monotonic()
-    result = subprocess.run(
-        [str(Path(tool).resolve()), *arguments], cwd=directory, env=environment,
-        text=True, capture_output=True, timeout=30,
-    )
+    command = [str(Path(tool).resolve()), *arguments]
+    if metrics is None:
+        result = subprocess.run(command, cwd=directory, env=environment, text=True, capture_output=True, timeout=30)
+    else:
+        from proof_resources import measure
+        result = measure(command, directory, environment, 30, metrics)
     if rejection is not None:
         if result.returncode <= 0 or any(part not in result.stdout + result.stderr for part in rejection):
             raise RuntimeError(f"{Path(tool).name} did not reject {rejection} as expected\n"

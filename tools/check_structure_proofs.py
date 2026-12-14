@@ -13,9 +13,9 @@ ALGEBRA = FIXTURES / "polynomial"
 STRUCTURES = FIXTURES / "structures"
 
 
-def subgroup_case(checker, record):
+def subgroup_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        audit = ProofAudit(checker, record, Path(temporary))
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         ext, mapped = "subgroup.memberExt", "hom.mapSubAdd"
         cancel, image = "client.cancelInside", "client.imageAdd"
         with audit.issue() as issuer:
@@ -59,9 +59,9 @@ public fun bad<A: Type u, H: A -> Prop>(
         audit.verify("reversed", image, [ext, mapped], verified=[mapped, ext])
 
 
-def category_case(checker, record):
+def category_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        audit = ProofAudit(checker, record, Path(temporary))
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         identity, composition, paste = "category.compositeId", "category.compositeCompose", "category.pasteSquares"
         functor, trans = "client.functorAssoc", "client.transAssoc"
         axiom = "lym.logic.extensionality.function.funExt"

@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from check_installed_toolchain import maintenance_tool, receipt, run
+from proof_resources import check_client
 
 
 def isolated_environment(directory):
@@ -28,6 +29,7 @@ class Issuer:
         self.directory = directory
         self.environment = isolated_environment(directory)
         self.libraries = []
+        self.client_inputs = None
 
     def sources(self, root, side, names, libraries=()):
         source_root = self.directory / side
@@ -41,7 +43,7 @@ class Issuer:
     def publish(self, owner, root, paths, stage="publish", *, side="provider", dependencies=()):
         library = self.directory / f"{owner}.lymlib"
         inputs = ["--module", owner, *self.sources(root, side, paths, dependencies)]
-        lines, self.audit.elapsed[stage] = run(self.audit.checker, [
+        lines = self.audit.run(stage, self.audit.checker, [
             "publish", "--output", str(library), *inputs,
         ], self.directory, self.environment)
         digest, identity = receipt(lines, "sha256"), receipt(lines, "publication")
@@ -55,12 +57,20 @@ class Issuer:
     def export(self, name, inputs, publication=None, *, support=False):
         if name in self.audit.files or support and not publication:
             raise ValueError(f"duplicate or unpinned support export for {name}")
+        if self.audit.profile and not publication:
+            if self.client_inputs is None:
+                # The profile must neither consume nor prime the issuer's cache.
+                with tempfile.TemporaryDirectory(prefix="lym-session-") as directory:
+                    check_client(self.audit, inputs, self.directory, isolated_environment(Path(directory)))
+                self.client_inputs = list(inputs)
+            elif inputs != self.client_inputs:
+                raise ValueError(f"unmeasured customer inputs for {name}")
         # Canonical private names may contain an entire encoded source path.
         path = self.audit.receiver / f"{len(self.audit.files)}.lymproof"
         pin = ["--publication", publication] if publication else []
         if support:
             pin.append("--support")
-        lines, self.audit.elapsed[name] = run(self.audit.maintenance, [
+        lines = self.audit.run(name, self.audit.maintenance, [
             "export-proof", name if support else name.split(".")[-1], "--output", str(path), *pin, *inputs,
         ], self.directory, self.environment)
         digest, owner = receipt(lines, "sha256"), receipt(lines, "publication")
@@ -76,7 +86,7 @@ class Issuer:
         path, digest = self.audit.proofs[name]
         publication = self.audit.files[name]["publication"]
         wrong = ("1" if publication[0] == "0" else "0") + publication[1:]
-        _, self.audit.elapsed["wrongPublication"] = run(self.audit.maintenance, [
+        self.audit.run("wrongPublication", self.audit.maintenance, [
             "export-proof", name, "--output", path, "--publication", wrong, *inputs,
         ], self.directory, self.environment, rejection=[f"publication mismatch for '{name}'", publication, wrong])
         if digest_of(Path(path)) != digest:
@@ -85,7 +95,7 @@ class Issuer:
 
     def export_worker(self, name, inputs, publication):
         path = self.audit.receiver / f"{len(self.audit.workers)}.lymworker"
-        lines, self.audit.elapsed[name] = run(self.audit.maintenance, [
+        lines = self.audit.run(name, self.audit.maintenance, [
             "export-worker", name, "--output", str(path), "--publication", publication, *inputs,
         ], self.directory, self.environment)
         digest, owner = receipt(lines, "sha256"), receipt(lines, "publication")
@@ -100,7 +110,7 @@ class Issuer:
 
     def dependencies(self, name):
         """Learn the exact support names requested by the customer before the issuer goes away."""
-        output, self.audit.elapsed["requests"] = run(self.audit.maintenance, [
+        output = self.audit.run("requests", self.audit.maintenance, [
             "verify-proof", name, *self.audit.proofs[name],
         ], self.directory, self.environment)
         return {line.split()[1]: receipt(line.split(), "publication") for line in output if line.startswith("opaque ")}
@@ -111,16 +121,26 @@ def names(values):
 
 
 class ProofAudit:
-    def __init__(self, checker, record, receiver):
+    def __init__(self, checker, record, receiver, *, profile=False):
         self.checker, self.maintenance = checker, maintenance_tool(checker)
         self.report, self.receiver = record, receiver
         self.files, self.proofs, self.elapsed = {}, {}, {}
         self.worker_files, self.workers = {}, {}
+        self.profile, self.processes = profile, {}
         self.rules = None
         self.environment = isolated_environment(receiver)
 
     def record(self, stage, **fields):
+        if self.profile:
+            fields["processes"] = self.processes.copy()
         self.report(stage, seconds=self.elapsed.copy(), **fields)
+
+    def run(self, stage, tool, arguments, directory, environment, rejection=None):
+        metrics = {} if self.profile else None
+        lines, self.elapsed[stage] = run(tool, arguments, directory, environment, rejection, metrics=metrics)
+        if self.profile:
+            self.processes[stage] = metrics
+        return lines
 
     @contextmanager
     def issue(self):
@@ -138,8 +158,8 @@ class ProofAudit:
         return args
 
     def reject(self, stage, name, additions, diagnostic, *, workers=()):
-        _, self.elapsed[stage] = run(self.maintenance, self.command(name, additions, True, workers), self.receiver,
-                                     self.environment, rejection=[diagnostic])
+        self.run(stage, self.maintenance, self.command(name, additions, True, workers), self.receiver,
+                 self.environment, rejection=[diagnostic])
         self.record(stage, **{stage: diagnostic})
 
     def verify(self, stage, name, additions=(), *, pending=None, verified=(), package=(), actual=(), claims=None,
@@ -150,7 +170,7 @@ class ProofAudit:
             raise ValueError(f"unexpected worker submission for {name}")
         missing = set(required_workers).difference(workers)
         command = self.command(name, additions, not (pending or missing), workers)
-        lines, self.elapsed[stage] = run(self.maintenance, command, self.receiver, self.environment)
+        lines = self.run(stage, self.maintenance, command, self.receiver, self.environment)
         rules = [line for line in lines if line.startswith("kernelRules=[")]
         if len(rules) != 1 or rules == ["kernelRules=[]"] or self.rules is not None and rules != self.rules:
             raise RuntimeError(f"inconsistent kernel rules for {name}")

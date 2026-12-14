@@ -125,3 +125,18 @@ Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典�
 ./gradlew :toolchain:installDist
 python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/lymc build/reports/installed-toolchain/proof-audit.json
 ```
+
+### 复核阶段的资源与会话
+
+在 macOS 或 Linux 上，给同一验收脚本添加 `--profile`。正常验收不启用阶段计时。先保留普通运行用于端到端比较，再用相同输入和并发设置记录各个阶段。下面的命令选择两个项目。
+
+```sh
+python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/lymc \
+  build/reports/installed-toolchain/profile.json --jobs 2 --profile --case category --case heuristic
+```
+
+[资源记录](proof_resources.py)在临时用户目录中运行 `lym-maintenance check-session --timings`，一次进程内对同一客户请求两次检查。随包的 Prelude 保持可用，客户缓存初始为空。随后在同一临时目录启动另一进程运行 `lymc check --timings --work --json`。脚本要求首次重建并发布客户，第二次复用，另一进程恢复。三次核对导出、规则、所用接口和信任汇总。发布和补证另用独立的用户目录。
+
+- `scope.profile` 包含平台、Java 版本和按相对路径与文件内容计算的安装目录摘要。
+- `clientWork` 保留客户源码总字节数、各文件摘要和三次完整的检查报告。用 `moduleChecks` 区分本次重建、复用和恢复的模块。
+- `processes` 记录客户会话、跨进程恢复、发布、导出和独立复核各次执行的退出码、墙钟、用户及系统 CPU、峰值 RSS 字节数和分层计时。峰值按具体子进程读取。`session-first` 与 `session-repeat` 共用一个进程，只能报告两次合计的进程峰值。父阶段包含子阶段，不可相加。策略轨迹和源码拒绝例另用各自的计时。
