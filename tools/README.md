@@ -101,6 +101,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case privateProofs` 核对使用[私有归纳类型](../tests/installed-toolchain/private-proofs)的定理。提供方的记录、别名、递归函数和互归纳证明只在复核该定理时安装。两个客户目标先各自报告待补定理，再用同一份补证通过完整检查。
 
+通过 `--case importedFamily` 核对[导入的归纳族](../tests/installed-toolchain/proof-materials/laws/Ticket.lymx)。普通证明和工作体都只构造 `standard`，两者都须核对 `custom` 参数类型依赖的定理。未引用该族的同包证明作为对照。
+
 通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改未调用的策略入口、改变私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 
 通过 `--case ringReads` 在[六条半环等式](../tests/installed-toolchain/polynomial/client/Basic.lymx)和[手写证明](../tests/installed-toolchain/polynomial/client/Checked.lymx)所在的同一模块中替换纯 Lym 策略包，连续检查未调用入口、较小深度、零深度和恢复原库。移走生成材料后，给平方展开式补齐三份证明。[回放范围与拒绝位置](../doc/roadmap/v0.1.1/acceptance.md#多项式策略的替换)

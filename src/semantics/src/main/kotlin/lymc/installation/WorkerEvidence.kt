@@ -147,9 +147,7 @@ internal class WorkerTypes(
 
     fun references(symbol: LName): Set<LName> {
         val layout = owners[symbol]
-        if (layout == null) {
-            return environment.lookupInductive(symbol)?.takeIf { owns(symbol) }?.evidenceReferences().orEmpty()
-        }
+        if (layout == null) return environment.inductiveEvidenceReferences(symbol)
         if (symbol != layout.name) return setOf(layout.name)
         // Even unused fields must be well typed when the layout is regenerated.
         return buildSet {

@@ -156,6 +156,34 @@ def materials_case(checker, record, *, profile=False):
         audit.verify("completeEvidence", goal, [early, leaf, late], verified=[late, early, leaf])
 
 
+def imported_family_case(checker, record, *, profile=False):
+    """Reaching a public family needs every constructor type, even inside a worker."""
+    project = TESTS / "installed-toolchain/proof-materials"
+    axiom, law = "lym.logic.extensionality.propExt", "laws.exchange"
+    chosen, prepared, plain = "gate.chosen", "gate.prepared", "gate.plain"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            inputs, pin = issuer.publish("laws", project, ["laws/Ticket.lymx"], "laws", side="lemmas")
+            issuer.export(law, inputs, pin)
+            shutil.rmtree(issuer.directory / "lemmas")
+            gate, owner = issuer.publish("gate", project, ["gate/Check.lym"], dependencies=issuer.libraries)
+            for name in (chosen, prepared, plain):
+                issuer.export(name, gate, owner)
+            worker = issuer.export_worker("gate.inspect", gate, owner)
+        audit.verify("unrelated", plain, package=[axiom])
+        audit.reject("unrelatedLaw", plain, [law], "unrelated proof")
+        audit.reject("premature", prepared, [law], "unrelated proof")
+        for stage, name, workers in [("direct", chosen, []), ("body", prepared, [worker])]:
+            common = dict(workers=workers, required_workers=workers, package=[axiom])
+            audit.verify(stage, name, pending={law: pin}, claims={law: [axiom]}, **common)
+            audit.reject(stage + "Missing", name, [], f"unverified external theorems: [{law}]", workers=workers)
+            paths = audit.verify(stage + "Complete", name, [law], verified=[law], actual=[axiom], **common)
+            path, = [line for line in paths if line.endswith(f" -> {law} -> {axiom}")]
+            if " -> laws.Ticket.custom -> " not in path:
+                raise RuntimeError(f"missing constructor type dependency: {path}")
+
+
 def worker_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
@@ -698,6 +726,7 @@ def example(*args, **kwargs):
 
 CASES = {
     "materials": materials_case,
+    "importedFamily": imported_family_case,
     "finiteSets": finite_case,
     "polynomial": polynomial_case,
     "worker": worker_case,

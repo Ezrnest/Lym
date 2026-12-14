@@ -206,6 +206,19 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 与 `deployment`、`privateProofs` 合跑 `--profile --jobs 3` 共 31.76 秒。客户附件 9,748 字节，按乱序补齐三份证明后用时 2.04 秒，核对四条定理，无待补依赖和公理。进程内读入及核对三份补证的接口占 1 毫秒，证据核验占 21 毫秒。
 
+### 导入归纳族中的未选构造器
+
+`--case importedFamily` 的[提供方](../../../tests/installed-toolchain/proof-materials/laws/Ticket.lymx)为 `Ticket` 定义两种构造器。`standard` 没有参数，`custom` 的参数类型通过 `Message` 使用了 `laws.exchange`。[客户](../../../tests/installed-toolchain/proof-materials/gate/Check.lym)只导入 `Ticket`，只构造 `standard`。
+
+| 所交材料 | 接收方观察 |
+| --- | --- |
+| `gate.plain` | 包汇总含 `propExt`，证明没有实际公理或待补定理。交入 `laws.exchange` 会因无关而拒绝 |
+| `gate.chosen` | 直接从所用类型追到 `Ticket.custom` 和 `laws.exchange`。后者报告了 `propExt`，核对前仍是待补定理 |
+| `gate.prepared` | 先要求 `gate.inspect` 的实现，单交 `laws.exchange` 无法核验这层依赖 |
+| `gate.prepared` 加实现 | 从实际调用 `stamp(Ticket.standard, n)` 追到同一构造器类型，要求同一份外部定理证明 |
+
+与 `externalWorker`、`privateProofs` 合跑 `--profile --jobs 3` 共 30.54 秒。`laws.exchange` 附件 6,830 字节，工作体 8,176 字节。两种目标缺少该定理时均拒绝完整复核，补齐后分别用时 1.85 和 1.66 秒。报告均沿 `laws.Ticket → laws.Ticket.custom → laws.exchange` 到达实际公理 `propExt`，仅由签发方报告的公理清单为空。
+
 ### 私有归纳类型与普通证明
 
 `--case privateProofs` 将[提供方](../../../tests/installed-toolchain/private-proofs/laws/Seal.lymx)和[客户](../../../tests/installed-toolchain/private-proofs/client/Seal.lymx)分别检查。客户 `used` 对自然数后继应用 `returned`，`higher` 对类型构造器 `List` 应用同一定理。原始接口只提供定理签名。移走源码和接口后，两个目标各自仅待补 `laws.returned`。加入同一份补证，检查器重新建立记录、类型别名、递归类型与互归纳关系，再检查引理和原公开定理。两个目标均通过 `--complete`，没有公理依赖。

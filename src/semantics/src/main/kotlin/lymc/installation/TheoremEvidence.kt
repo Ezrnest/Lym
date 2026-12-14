@@ -4,7 +4,6 @@ import lymc.core.CoreInterfaceEntry
 import lymc.core.CoreKernelException
 import lymc.core.CoreTransparency
 import lymc.core.LDeclarationKind
-import lymc.core.LInductiveClass
 import lymc.core.LName
 import lymc.core.LymEnvironment
 import lymc.core.LymKernel
@@ -26,10 +25,15 @@ data class EvidenceDeclaration(
 )
 
 /** Reaching one family requires its entire mutual block, including unused constructor types. */
-internal fun LInductiveClass.evidenceReferences(): Set<LName> = buildSet {
-    val block = recursor.blockInductiveNames
-    if (name == block.first()) addAll(block) else add(block.first())
-    constructors.mapTo(this) { it.name }
+internal fun LymEnvironment.inductiveEvidenceReferences(name: LName): Set<LName> {
+    val family = lookupInductive(name) ?: return emptySet()
+    // Both local and imported constructor types are premises of the checked family.
+    // Ownership restricts who can supply a block, not which premises a client uses.
+    return buildSet {
+        val block = family.recursor.blockInductiveNames
+        if (name == block.first()) addAll(block) else add(block.first())
+        family.constructors.mapTo(this) { it.name }
+    }
 }
 
 internal fun UncheckedInductiveBlock.externalTypes(): Set<LName> = buildSet {
@@ -131,7 +135,7 @@ internal fun LymKernel.theoremSupport(
 /** Only freshly checked terms and the pinned import scope contribute to this traversal. */
 internal fun LymEnvironment.evidenceReport(
     target: LName, supplied: Set<LName>, additionalRoots: Set<LName> = emptySet(),
-    typeReferences: (LName) -> Set<LName>, deployments: Map<LName, Set<LName>> = emptyMap(),
+    typeReferences: (LName) -> Set<LName> = ::inductiveEvidenceReferences, deployments: Map<LName, Set<LName>> = emptyMap(),
 ): VerifiedTheoremEvidence {
     val verified = linkedSetOf<LName>()
     val previous = hashMapOf<LName, LName>()

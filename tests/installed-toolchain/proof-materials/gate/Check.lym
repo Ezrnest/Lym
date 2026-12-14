@@ -1,0 +1,16 @@
+package gate
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+import laws.Ticket
+
+public theorem chosen(): Ticket.standard == Ticket.standard by proof { @exact(refl) }
+
+private fun stamp(ticket: Ticket, n: Nat): Nat #total = Nat.Succ(n)
+
+public fun inspect(n: Nat): Nat #nothrow = stamp(Ticket.standard, n)
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = inspect(n)
+public theorem prepared(n: Nat): entry(n) == entry(n) by proof { @exact(refl) }
+
+public theorem plain(n: Nat): n == n by proof { @exact(refl) }

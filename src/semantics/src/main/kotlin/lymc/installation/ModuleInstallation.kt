@@ -1072,10 +1072,7 @@ class CheckedModule private constructor(
         val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
             installTheoremEvidence(checked, evidence, supplied, ::requirePrivate)
         }
-        val environment = verified.checked.environment
-        return environment.evidenceReport(target, supplied, typeReferences = { symbol ->
-            environment.lookupInductive(symbol)?.takeIf { verified.ownsDeclaration(symbol) }?.evidenceReferences().orEmpty()
-        })
+        return verified.checked.environment.evidenceReport(target, supplied)
     }
 
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {

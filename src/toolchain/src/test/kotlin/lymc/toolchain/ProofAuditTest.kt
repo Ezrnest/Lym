@@ -1510,6 +1510,45 @@ class ProofAuditTest {
         assertContains(verify(missing, expected = 1), "missing dependency")
     }
 
+    @Test fun importedConstructorTelescopesRemainDependenciesOfProofsAndWorkers() {
+        val project = tests.resolve("installed-toolchain/proof-materials")
+        val provider = source("provider/laws/Ticket.lymx", project.resolve("laws/Ticket.lymx"))
+        val client = source("client/gate/Check.lym", project.resolve("gate/Check.lym"))
+        val library = root.resolve("laws.lymlib")
+        val release = publish("laws", listOf(provider), library)
+        val law = export("laws.exchange", providerInputs("laws", listOf(provider)))
+        Files.delete(provider)
+        val inputs = clientInputs(client, library, release)
+        val direct = export("gate.chosen", inputs)
+        val prepared = export("gate.prepared", inputs)
+        val plain = export("gate.plain", inputs)
+        val pin = ProofAttachment.read(ProofInput(prepared.file, prepared.digest)).publication.hex
+        val file = root.resolve("inspect.lymworker")
+        maintain(listOf("export-worker", "gate.inspect", "--output", file.toString(), "--publication", pin) + inputs)
+        val worker = listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
+        Files.delete(client)
+        Files.delete(library)
+        val axiom = "lym.logic.extensionality.propExt"
+        val other = verify(plain, complete = true)
+        assertContains(other, "packageAxioms=[$axiom]")
+        assertContains(other, "axioms=[]")
+        assertContains(verify(plain, law, expected = 1), "unrelated proof")
+        assertContains(verify(prepared, law, expected = 1), "unrelated proof")
+        for ((target, extra) in listOf(direct to emptyList(), prepared to worker)) {
+            val check = listOf("verify-proof", target.target, target.file.toString(), target.digest) + extra
+            val partial = maintain(check)
+            assertContains(partial, "opaque ${law.target} publication=$release")
+            assertContains(partial, "reportedAxioms=[$axiom]")
+            assertContains(partial, "axioms=[]")
+            assertContains(maintain(check + "--complete", 1), "unverified external theorems")
+            val complete = maintain(check + listOf("--complete", "--with-proof", law.file.toString(), law.digest))
+            assertContains(complete, "axioms=[$axiom]")
+            assertContains(complete, "reportedAxioms=[]")
+            assertContains(complete, "laws.Ticket.custom ->")
+            assertContains(complete, "laws.exchange -> $axiom")
+        }
+    }
+
     @Test fun exportRechecksTheEncodedProofWithoutPrivateAccessToOpaquePublicEquations() {
         val provider = source("provider/laws/Keep.lymx", tests.resolve("installed-toolchain/library-changes/laws/Keep.lymx"))
         val text = Files.readString(provider) + """
