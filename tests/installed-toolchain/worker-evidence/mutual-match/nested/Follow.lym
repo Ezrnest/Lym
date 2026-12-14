@@ -1,0 +1,61 @@
+package nested
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+universe u
+
+mutual {
+    public inductive class Route<A: Type u>: Type u {
+        case stop(label: A): Route<A>
+        case via(link: Link<A>, rest: Route<A>, fallback: A): Route<A>
+    }
+    public inductive class Link<A: Type u>: Type u {
+        case back(to: Route<A>, label: A): Link<A>
+        case closed: Link<A>
+    }
+}
+
+public class Meter(var calls: Nat, var last: Nat)
+
+private fun inspect(m: Meter, r: Route<Nat>): Route<Nat> #terminating #nothrow
+    #reads { m.calls } #modifies { m.calls } {
+    m.calls = Nat.Succ(m.calls)
+    return r
+}
+
+public fun follow(m: Meter, r: Route<Nat>): Nat #terminating #nothrow
+    #reads { m.calls } #modifies { m.calls, m.last }
+    #ensures { m.last == result }
+= when (inspect(m, r)) {
+    case Route.stop(value) => {
+        m.last = value
+        value
+    }
+    case Route.via(Link.closed(), _, fallback) => {
+        m.last = fallback
+        fallback
+    }
+    case Route.via(Link.back(Route.stop(value), _), _, _) => {
+        m.last = Nat.Succ(value)
+        Nat.Succ(value)
+    }
+    case Route.via(Link.back(Route.via(_, _, _), label), _, _) => {
+        m.last = label
+        label
+    }
+}
+
+public fun caller(n: Nat, enter: Bool, loop: Bool): Pair<Nat, Pair<Nat, Nat>> #terminating #nothrow {
+    val meter = Meter(0, 0)
+    val end = Route.stop<Nat>(n)
+    val blocked = Route.via<Nat>(Link.closed<Nat>, end, 17)
+    val next = if (loop) blocked else end
+    val branch = Route.via<Nat>(Link.back<Nat>(next, 29), end, 37)
+    val start = if (enter) branch else next
+    val answer = follow(meter, start)
+    return (meter.calls, (answer, meter.last))
+}
+
+public ghost fun entry(n: Nat, enter: Bool, loop: Bool):
+    LinkedComputation<Unit, Nothing, Pair<Nat, Pair<Nat, Nat>>> #transparent = caller(n, enter, loop)

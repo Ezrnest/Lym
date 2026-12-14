@@ -425,11 +425,11 @@ JVM 将受检的自然数后继构造降低为 `BigInteger` 上的后继运算�
 
 ### 结构递归的运行调用
 
-前端标出被匹配的普通参数。它的类型可收回到静态参数作用域时，消去器的返回族先绑定该参数，再按声明顺序绑定其余普通参数及其依赖类型。结构参数可以位于声明中间，函数签名与调用顺序保持源码次序。安装器核对匹配对象及转发的实参。申请运行时重入还须满足受检消去器的参数、返回族与分支都独立于本次普通实参，递归字段属于同一个无索引归纳族，并且递归调用传齐其余参数。若分支捕获了本次调用的原参数，原 Core 消去仍可在逻辑中计算，运行入口拒绝将它接成直接自调用。[依赖形参定型](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt) · [安装检查](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
+前端标出被匹配的普通参数。它的类型可收回到静态参数作用域时，消去器的返回族先绑定该参数，再按声明顺序绑定其余普通参数及其依赖类型。结构参数可以位于声明中间，函数签名与调用顺序保持源码次序。安装器核对匹配对象及转发的实参。申请运行时重入还须满足受检消去器的参数、返回族与分支都独立于本次普通实参，递归字段属于同一族，并且递归调用传齐其余参数。可变化的索引须对应彼此不同的可擦除数据参数，不能出现在其他静态参数的类型中，也不能由统一参数、返回族或分支直接捕获。若分支捕获了本次调用的原参数，原 Core 消去仍可在逻辑中计算，运行入口拒绝将它接成直接自调用。[依赖形参定型](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt) · [安装检查](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
 
 MIR 直接进入所选分支，从本次传入的值读取其参数。核验通过的递归调用把较小字段放回结构参数的位置，将其余新实参按声明顺序传给同一特化。运行时需要的静态捕获保留自己的值槽。使用同类型的原主体代替较小字段，或删除本应求值的一次递归调用，都会被独立转换核验拒绝。[擦除核验](../../src/compiler/src/test/kotlin/lymc/translation/validation/CheckedMirTest.kt)
 
-当前 JVM 路径覆盖自然数上的纯结构递归。所有自调用都处于尾位置时，Kotlin/JVM 将它们编译成循环，递归实参在更新入口参数前求值。存在非尾自调用时保留普通 JVM 调用及其栈开销。定向运行检查了尾调用中的两个参数互换、闭包对调用前值的捕获，以及同一分支两次调用。带索引归纳族的递归仍可经受检 Core 计算，通用 JVM 重入路径待接入。[JVM 运行测试](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmReturnTest.kt)
+当前 JVM 路径覆盖自然数上的纯结构递归。所有自调用都处于尾位置时，Kotlin/JVM 将它们编译成循环，递归实参在更新入口参数前求值。存在非尾自调用时保留普通 JVM 调用及其栈开销。定向运行检查了尾调用中的两个参数互换、闭包对调用前值的捕获，以及同一分支两次调用。满足上述条件且擦除后布局不变的索引族也可直接重入。[JVM 运行测试](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmReturnTest.kt)
 
 Prelude 原样的 `minus` 在第二个参数上递归，定向验证了正常差值、截零、五万步以上的循环及无公理依赖的结果认证。把原输入或内层匹配的同类型字段传到结构参数位置时，前端在下降检查处拒绝。对分列在结构参数两侧的超容量 `Size` 实参，JVM 先报告源码左侧的失败。[Prelude 算术](../../prelude/lym/math/nat/Arithmetic.lymx)
 
@@ -555,7 +555,7 @@ src/runtime-jvm/build/install/lym/bin/lym seven.jar
 
 JAR 复用运行器的入口格式。导出的 Kotlin、类目录和 JAR 随附许可证。对列表入口，`lym app.jar -- 12 "" --flag` 传入 `["12", "", "--flag"]`，省略实参时传入 `[]`。无参入口会拒绝多余实参。进程内调用通过 `publish-jvm` 发布的类型化库入口传入实际 JVM 值并接收结果。上述编译器和运行器各有独立的安装目录。只做逻辑检查时可使用 `:toolchain:installDist`。 [应用导出](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/GeneratedJvmApplication.kt) · [运行器](../../src/runtime-jvm/src/main/kotlin/lymc/launcher/LymRuntime.kt)
 
-有限多字段记录和闭合、无索引的直接自递归归纳值在同一个生成方内部使用保留类型和字段次序的不可变载体。递归字段引用当前类型的有限描述。构造按源码顺序求值，匹配只计算一次主体。结果适配器核对构造器、字段位置和自引用，再使用运行器的结构化协议编码。Prelude `Pair<Nat, Pair<Nat, Nat>>` 的测试入口在安装版重放后件，公理摘要为空，独立 JAR 返回 `(73, (73, 17))`。另一个 JAR 返回 `List<Nat>` 的 `[9, 5]`，同一入口在 256 KiB JVM 线程栈下按序输出了 100,002 个元素。跨库聚合值布局仍待接入。[结果核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmCommandLine.kt) · [结果编码](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinResultEncoding.kt)
+有限多字段记录和闭合、无索引的直接自递归归纳值在同一个生成方内部使用保留类型和字段次序的不可变载体。递归字段引用当前类型的有限描述。构造按源码顺序求值，匹配只计算一次主体。结果适配器核对构造器、字段位置和自引用，再使用运行器的结构化协议编码。Prelude `Pair<Nat, Pair<Nat, Nat>>` 的测试入口在安装版重放后件，公理摘要为空，独立 JAR 返回 `(73, (73, 17))`。另一个 JAR 返回 `List<Nat>` 的 `[9, 5]`，同一入口在 256 KiB JVM 线程栈下按序输出了 100,002 个元素。[跨库泛型记录](../roadmap/v0.1.1/acceptance.md#泛型折叠的-jvm-入口)和下面的互归纳组另有独立客户回归。[结果核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmCommandLine.kt) · [结果编码](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinResultEncoding.kt)
 
 互归纳组的[JVM 布局](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValue.kt)由[受检构造器表](../../src/compiler/src/main/kotlin/lymc/mir/VariantCases.kt)按族取得。[安装器](../../src/semantics/src/main/kotlin/lymc/installation/RuntimeDataType.kt)先根据静态参数前缀确定保留字段。表内记录实际字段次序和递归目标。递归字段只记录指向本族或另一族的边。访问另一族保留同一组类型实参，再以目标族的构造器顺序检查分支。泛型参数即使只出现在其他族中，其实际类型也须一并实例化。各成员使用自己的类名，存储和返回适配都按组核对。[跨包及三族回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)覆盖不同索引、类型参数擦除、直接递归和命令行结果。把跨族边换成本族边会在[布局及结果核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmVariantLayoutTest.kt)中失败。
 
@@ -719,7 +719,9 @@ Prelude 引导资源包含 `RecursiveGroup`。一次原子请求登记两个异�
 
 条件分支的 MIR 显式记录守卫、两条入口边和会合块。分支路径通过跳转传递实际退出值，`Unit` 会合不携带运行值。结构核验按路径检查值的定义范围，转换核验进一步核对实际守卫、两臂和进入会合块的参数。生成的 Kotlin 用普通 `if` 表达式承接有值会合，用 `if` 语句承接 `Unit` 会合，后续代码在会合后继续执行。 [MIR 控制流](../../src/compiler/src/main/kotlin/lymc/mir/MirEffectProgram.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
 
-效果 `when` 在判别值求值完成后按受检构造器选择分支。当前支持无索引的类型，包括 `Nat` 和 `List` 这类通过普通字段直接自递归的类型。构造器的普通数据字段按声明顺序进入分支和证明。对于递归字段，Core 消去器附带的递归结果由对应核验确认未被分支引用。参考执行沿用 Core 的弱头归约，一次匹配只观察一层。各分支沿用同一套结果、局部状态和清理规则。MIR 和 JVM 分别核对判别值、构造器与分支的对应及其入口参数。 [Core 对应](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
+效果 `when` 在判别值求值完成后按受检构造器选择分支。当前支持无索引的主体，包括 `Nat` 和 `List` 这类直接自递归的类型，以及互归纳组中的成员。构造器的普通数据字段按声明顺序进入分支和证明。对于递归字段，Core 消去器附带的递归结果由对应核验确认未被分支引用。参考执行沿用 Core 的弱头归约，一次匹配只观察一层。各分支沿用同一套结果、局部状态和清理规则。MIR 和 JVM 分别核对判别值、构造器与分支的对应及其入口参数。 [Core 对应](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
+
+[构造分支](../../src/semantics/src/main/kotlin/lymc/sir/FieldMatch.kt)按整组消去器的签名插入伴随动机和未使用的递归结果。工作体和[效果证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectConditionProof.kt)各自在原构造器字段的作用域生成分支，再按各自动机补齐核心绑定器。公开计算和它的对应证明可复用同一次分支分析。独立检查时读取原消去器应用，按声明位置核对伴随动机、恒等证明及主体的计算动机。只给实际选中的族建立效果分支，检查所有隐式递归结果均未被引用。[对应检查回归](../../src/semantics/src/test/kotlin/lymc/installation/EffectBranchCorrespondenceTest.kt)
 
 效果条件可以使用布尔字面量、字段读取、具名调用或嵌套条件的实际回复。`&&` 与 `||` 沿用纯程序的条件求值规则。右操作数的读写和调用只出现在需要求值的分支，先取得该分支的布尔回复，再据此继续。Core 对应核验及 MIR 转换核验都检查实际守卫，无源码重放也会拒绝同类型替换。 [效果定型](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt) · [JVM 短路](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)
 

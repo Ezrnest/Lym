@@ -18,8 +18,10 @@ import lymc.core.level
 import lymc.core.sameStructure
 import lymc.core.type
 import lymc.core.weaken
-import lymc.sir.EffectRegionResult
 import lymc.sir.EffectCore
+import lymc.sir.EffectRegionResult
+import lymc.sir.applyFieldMatch
+import lymc.sir.matchCases
 
 private val normalExitCondition = LName("lym.program.semantics.normalExitCondition")
 internal val normalExitConditionWithCalls = LName("lym.program.semantics.normalExitConditionWithCalls")
@@ -289,7 +291,7 @@ internal fun proveCheckedEffectSelection(
             CoreOccurrenceSpecialization(listOf(bound(0) to calculation, result.weaken(1) to atSubject), 1)(selectedGoal)
         }
         val motive = LymTerm.Lam(domain, LymTerm.Pi(equality, family))
-        val cases = elimination.cases(kernel, scope, motiveForRecursion = motive, checked = true) ?: return null
+        val cases = elimination.cases(kernel, scope, checked = true) ?: return null
         val proofs = cases.map { case ->
             val depth = case.scope.size - scope.size
             val equality = CorePrelude.eqType(domain.weaken(depth), source.subject.weaken(depth), case.specialize(source.subject), observedSort)
@@ -320,14 +322,13 @@ internal fun projectCheckedEffectSelection(
     val elimination = effectCaseElimination(kernel, scope, step.application, step) ?: return null
     val recursor = elimination.recursor
     val argumentCount = recursor.fixedArgumentCount + if (step.observesSubject) 1 else 0
-    if (recursor.motiveLevelParameter == null || step.application.second.size != argumentCount ||
-        recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }) return null
+    if (recursor.motiveLevelParameter == null || step.application.second.size != argumentCount) return null
     step.knownConstructor(kernel, scope)?.let { (case, fields) ->
         return project(scope, { it }, code.selectUnder(case, 0, fields))
     }
     val resultSort = kernel.whnf(scope, kernel.infer(scope, resultType)) as? LymTerm.Sort ?: return null
     val resultMotive = elimination.motive(resultType)
-    val cases = elimination.cases(kernel, scope, motiveForRecursion = null, checked = true) ?: return null
+    val cases = elimination.cases(kernel, scope, checked = true) ?: return null
     val projected = cases.map { case -> project(case.scope, case.specialize, code.select(case.name, case.specialize, case.fields)) }
     val computation = elimination.apply(resultSort.level, resultMotive,
         cases.zip(projected) { case, (term, _) -> case.close(term) })
@@ -348,7 +349,7 @@ private fun proveEffectSelectionCases(
         val argumentType = instantiateCleanupFamily(applied.family, elimination.guard)
         val property = goal.abstractOccurrences(applied.value) ?: goal.weaken(1)
         val motive = elimination.motive(LymTerm.Pi(argumentType, property))
-        val cases = elimination.cases(kernel, scope, motive, checked = true) ?: return null
+        val cases = elimination.cases(kernel, scope, checked = true) ?: return null
         val proof = elimination.apply(level(0), motive, cases.map { case ->
             val argument = case.specialize(argumentType)
             val inner = case.scope.extend("completed", argument)
@@ -363,7 +364,7 @@ private fun proveEffectSelectionCases(
     }
     val family = goal.abstractOccurrences(elimination.guard) ?: return null
     val motive = LymTerm.Lam(elimination.domain, family)
-    val cases = elimination.cases(kernel, scope, motive, checked != null) ?: return null
+    val cases = elimination.cases(kernel, scope, checked != null) ?: return null
     return elimination.apply(level(0), motive, cases.map { case ->
         case.close(prove(case.scope, case.name, case.fields, case.specialize))
     })
@@ -381,11 +382,11 @@ private fun effectCaseElimination(
         else -> return null
     }
     // Eliminating the guard in the whole goal also specializes applications of a function-valued case result.
-    if (recursor.indexCount != 0 || recursor.blockInductiveNames.size != 1 ||
+    if (recursor.indexCount != 0 || recursor.caseArgumentOffset != recursor.parameterCount + recursor.blockInductiveNames.size ||
         arguments.size < recursor.fixedArgumentCount || head.levels.size != recursor.universeParameters.size) return null
     val guard = arguments[recursor.targetArgumentOffset]
     if (checked != null && (checked.subject != guard ||
-        recursor.constructorCases.any { checked.arms[it.constructorName]?.fieldCount != it.fieldCount })) return null
+        recursor.matchCases.any { checked.arms[it.constructorName]?.fieldCount != it.fieldCount })) return null
     val domain = kernel.whnf(scope, kernel.infer(scope, guard))
     val parameters = arguments.take(recursor.motiveArgumentOffset)
     return EffectCaseElimination(recursor, head.levels, parameters, guard, domain)
@@ -411,41 +412,32 @@ private class EffectCaseElimination(
         val selectedLevels = levels.mapIndexed { index, actual ->
             if (recursor.universeParameters[index] == recursor.motiveLevelParameter) motiveLevel else actual
         }
-        return applyConstant(recursor.recursorName, selectedLevels, parameters + motive + cases + guard)
+        return recursor.applyFieldMatch(selectedLevels, parameters, motive, cases, guard)
     }
 
-    fun cases(kernel: LymKernel, scope: CoreContext, motiveForRecursion: LymTerm?, checked: Boolean): List<EffectEliminationCase>? {
+    fun cases(kernel: LymKernel, scope: CoreContext, checked: Boolean): List<EffectEliminationCase>? {
         val constructorLevels = levels.filterIndexed { index, _ ->
             recursor.universeParameters[index] != recursor.motiveLevelParameter
         }
-        return recursor.constructorCases.map { case ->
+        return recursor.matchCases.map { case ->
             if (!checked && (case.recursiveFields.isNotEmpty() || case.fieldCount > 1)) return null
-            if (case.recursiveFields.any {
-                it.inductiveName != recursor.inductiveName || it.indexTerms.isNotEmpty() || it.higherOrderBinders.isNotEmpty()
-            }) return null
+            if (case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() }) return null
             val constructor = applyConstant(case.constructorName, constructorLevels, parameters)
             if (case.fieldCount == 0) {
                 return@map EffectEliminationCase(scope, case.constructorName, emptyList(), CoreOccurrenceSpecialization(guard, constructor, 0), emptyList())
             }
-            val recursive = case.recursiveFields.mapTo(hashSetOf()) { it.fieldOffset }
-            val binders = ArrayList<CoreBinding>(case.fieldCount + recursive.size)
-            val fieldPositions = ArrayList<Int>(case.fieldCount)
+            // A checked arm cannot observe a recursive result. Build its proof
+            // in the actual field context, independent of the enclosing motive.
+            val binders = ArrayList<CoreBinding>(case.fieldCount)
             var inner = scope
             var telescope = kernel.infer(scope, constructor)
-            repeat(case.fieldCount) { offset ->
+            repeat(case.fieldCount) {
                 val field = kernel.whnf(inner, telescope) as? LymTerm.Pi ?: return null
-                fieldPositions.add(binders.size)
                 binders.add(CoreBinding(field.nameHint, field.domain))
                 inner = inner.extend(field.nameHint, field.domain)
                 telescope = field.codomain
-                if (offset in recursive) {
-                    val hypothesis = LymTerm.App((motiveForRecursion ?: return null).weaken(binders.size), bound(0))
-                    binders.add(CoreBinding(hypothesis))
-                    inner = inner.extend(null, hypothesis)
-                    telescope = telescope.weaken(1)
-                }
             }
-            val fields = fieldPositions.map { bound(binders.lastIndex - it) }
+            val fields = binders.indices.map { bound(binders.lastIndex - it) }
             val instance = fields.fold(constructor.weaken(binders.size), LymTerm::App)
             EffectEliminationCase(inner, case.constructorName, fields, CoreOccurrenceSpecialization(guard, instance, binders.size), binders)
         }

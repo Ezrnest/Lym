@@ -206,6 +206,67 @@ class MutualInductiveTest {
         }
     }
 
+    @Test fun anEffectArmBindsTheActualFieldsAfterAnIndexedPeerAndRespectsEliminatorVisibility() {
+        val providerRoot = root.resolve("provider")
+        val provider = source("provider/paths/Mixed.lymx", """
+            package paths
+            import lym.core.*
+            mutual {
+                public inductive class Step<n: Nat>: Type {
+                    case go(tail: Branch): Step<1>
+                }
+                public inductive class Branch: Type {
+                    case end: Branch
+                    case back(step: Step<1>, number: Nat, h: number == number): Branch
+                }
+            }
+            mutual {
+                public inductive class Plain: Type { case visible: Plain }
+                public inductive class Locked: Type { private case secret: Locked }
+            }
+        """)
+        val archive = root.resolve("paths.lymlib")
+        val digest = CompilationSession().use { it.publish(listOf(provider), listOf(providerRoot), archive) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val header = """
+            package use
+            import lym.core.*
+            import paths.*
+            public class Cell(var value: Nat)
+        """.trimIndent()
+        val client = source("client/use/Mixed.lym", header + "\n" + """
+            public fun pick(x: Branch, c: Cell): Nat #terminating #nothrow
+                #modifies { c.value } #ensures { c.value == result }
+            = when (x) {
+                case Branch.end => {
+                    c.value = 0
+                    0
+                }
+                case Branch.back(step, number, h) => {
+                    check { number == number } by proof { @exact(h) }
+                    c.value = number
+                    number
+                }
+            }
+        """.trimIndent())
+        CompilationSession(listOf(LogicLibraryInput(archive, digest))).use { session ->
+            val selected = session.check(listOf(client), listOf(clientRoot)).selectExport("use.pick")
+            selected.owner.replay(selected.name)
+            assertEquals(emptySet(), selected.owner.axiomsOf(selected.name))
+            client.writeText(header + "\n" + """
+                public fun pick(x: Plain, c: Cell): Nat #nothrow = when (x) {
+                    case Plain.visible => {
+                        c.value = 0
+                        0
+                    }
+                }
+            """.trimIndent())
+            val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            assertContains(error.message.orEmpty(), "inaccessible eliminator")
+        }
+    }
+
     @Test fun mutualFamiliesMustAgreeOnTheirSharedParameterTelescope() {
         val invalid = source("bad/Types.lymx", """
             package bad

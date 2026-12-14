@@ -66,6 +66,7 @@ import lymc.sir.PartialLoopWorkerCandidate
 import lymc.sir.ProgramLocalDefinition
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.IndexedObjectOperand
+import lymc.sir.matchCases
 import lymc.sir.RecordFieldBinding
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.RegisteredEffectCallback
@@ -2380,13 +2381,11 @@ internal fun checkEffectProgramCorrespondence(
                         ?: reject("match needs a checked inductive subject")
                     val family = kernel.environment.lookupInductive(head.name) ?: reject("missing checked '${head.name}' elimination")
                     val recursor = family.recursor
-                    if (recursor.blockInductiveNames != listOf(head.name) || recursor.indexCount != 0 ||
-                        recursor.motiveLevelParameter == null || recursor.parameterCount != parameters.size ||
-                        recursor.constructorCases.isEmpty() || recursor.constructorCases.any { case ->
-                            case.recursiveFields.any { it.inductiveName != head.name || it.indexTerms.isNotEmpty() ||
-                                it.higherOrderBinders.isNotEmpty() }
-                        } ||
-                        end.cases.map { it.constructor } != recursor.constructorCases.map { it.constructorName }) {
+                    val layouts = recursor.matchCases
+                    if (recursor.indexCount != 0 || recursor.motiveLevelParameter == null ||
+                        recursor.parameterCount != parameters.size || layouts.isEmpty() ||
+                        layouts.any { case -> case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() } } ||
+                        end.cases.map { it.constructor } != layouts.map { it.constructorName }) {
                         reject("match must follow the checked unindexed constructor cases")
                     }
                     val levels = family.universeParameters.zip(head.levels).toMap()
@@ -2419,13 +2418,12 @@ internal fun checkEffectProgramCorrespondence(
                         LymTerm.Pi(equality, atSubject.weaken(1))
                     } else atSubject
                     val motive = LymTerm.Lam(domain, result)
-                    if (selection.take(parameters.size) != parameters || selection[recursor.motiveArgumentOffset] != motive) {
-                        reject("match changes constructor parameters or the computation motive")
-                    }
+                    if (selection.take(parameters.size) != parameters) reject("match changes constructor parameters")
+                    val selected = recursor.checkedMatchArguments(selection.subList(parameters.size, selection.size), motive, kernel, ::reject)
                     val arms = linkedMapOf<LName, EffectProofArm>()
                     for ((caseIndex, case) in end.cases.withIndex()) {
-                        val arm = selection[recursor.caseArgumentOffset + caseIndex]
-                        val constructor = recursor.constructorCases[caseIndex]
+                        val arm = selected[caseIndex]
+                        val constructor = layouts[caseIndex]
                         if (case.binders.size != constructor.fieldCount) {
                             reject("match changes the constructor field count")
                         }

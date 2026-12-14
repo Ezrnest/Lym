@@ -10,15 +10,36 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lymc.erasure.lowerToMir
+import lymc.erasure.lowerEffectToMir
 import lymc.mir.MirDataType
 import lymc.mir.MirTypeParameter
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedMir
+import lymc.translation.validation.CheckedEffectMir
 import org.junit.jupiter.api.io.TempDir
 
 class JvmMutualMatchTest {
     @TempDir lateinit var root: Path
+
+    @Test fun effectfulMatchEvaluatesTheSubjectOnceAcrossNestedPeerFields() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        val entry = assertNotNull(checked.effectExecutionEntry("nested.caller"))
+        val verified = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("follow.jar")
+        generateJvmFixture(verified).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            for (n in listOf(0, 5, 47)) {
+                assertEquals("(1, ($n, $n))", runtime.display(n, false, false))
+                assertEquals("(1, (17, 17))", runtime.display(n, false, true))
+                assertEquals("(1, (${n + 1}, ${n + 1}))", runtime.display(n, true, false))
+                assertEquals("(1, (29, 29))", runtime.display(n, true, true))
+            }
+        }
+    }
 
     @Test fun anIndexedMatchInspectsTheOtherFamilyAndDisplaysBothRecursiveDirections() {
         val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }

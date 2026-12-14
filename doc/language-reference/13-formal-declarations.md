@@ -100,7 +100,9 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 值和证明中的 `when` 以及归纳证明中的 `@induct` 共用消去和转换规则。固定、复合或依赖索引需要实际等式，必要时通过 `eqElim` 生成依赖转换。无法解出约束不构成删除分支的理由。
 
-在互归纳组中，纯值和证明的 `when` 只覆盖当前族。匹配前须能使用该族的消去器。匹配跨族字段时，再根据字段所属的族检查内层分支。[路径示例](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Right.back(k, Left.zero())` 先选择右族的构造器，再检查左族字段。证明 `Left<0>` 的对象等于 `Left.zero` 只需这一支，`Right<false>` 可以空匹配。
+在互归纳组中，`when` 只覆盖当前族。匹配前须能使用该族的消去器。匹配跨族字段时，再根据字段所属的族检查内层分支。[路径示例](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Right.back(k, Left.zero())` 先选择右族的构造器，再检查左族字段。证明 `Left<0>` 的对象等于 `Left.zero` 只需这一支，`Right<false>` 可以空匹配。
+
+效果分支可匹配无索引且允许大消去的数据族，包括带直接自递归和跨族字段的类型。[有状态路径](../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym)先求值一次 `inspect(m, r)`，再依次按 `Route`、`Link` 和内层 `Route` 选择分支。字段中的另一族可以带索引。效果匹配当前不能直接拆解带索引的主体、带高阶递归字段的构造器，也不接收显式 `motive`。纯值与证明的索引匹配见[返回族](07-expressions-statements.md#74-when-表达式)。
 
 生成的核心项仍调用整组消去器。其他族采用常值命题 `(P: Prop) -> P -> P` 和它的恒等证明，相应的递归结果不进入用户分支。整组的消去层级限制仍然有效。需要跨族归纳假设时使用 [`@induct`](11-proof-language.md#归纳分支的视图)。
 

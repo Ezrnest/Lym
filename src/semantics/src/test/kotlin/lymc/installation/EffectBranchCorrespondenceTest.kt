@@ -6,8 +6,10 @@ import lymc.core.CoreKernelException
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
+import lymc.core.UncheckedConstructor
 import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedInductive
+import lymc.core.UncheckedInductiveBlock
 import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
@@ -186,6 +188,86 @@ class EffectBranchCorrespondenceTest {
         assertNull(proveEffectBindSelection(kernel, scope, code, EffectProofCode.structural(bind.first), { goal }) { _, _, _ ->
             error("a recursive selection needs checked branch evidence")
         })
+    }
+
+    @Test fun mutualEffectArmsCannotConsumeRecursiveResultsOrChangeHiddenBranches() {
+        val source = LymTerm.Const(LName("fixture.Source"))
+        val packet = LymTerm.Const(LName("fixture.Packet"))
+        val ready = source.name.child("ready")
+        val emit = packet.name.child("emit")
+        val name = LName("fixture.receive")
+        val kernel = computationKernel()
+        kernel.checkInductiveBlock(UncheckedInductiveBlock(listOf(
+            UncheckedInductive(source.name, type(0), listOf(UncheckedConstructor(ready, source))),
+            UncheckedInductive(packet.name, type(0), listOf(UncheckedConstructor(emit, LymTerm.Pi(source, packet)))),
+        )))
+        val yes = CorePrelude.BOOL.child("true")
+        val boolType = CorePrelude.boolType()
+        val proposition = LymTerm.Pi(prop(), LymTerm.Pi(bound(0), bound(1)))
+        val identity = LymTerm.Lam(prop(), LymTerm.Lam(bound(0), bound(0)))
+        val signature = lccTerm { pi("S", type(0)) { pi("E", type(0)) { pi("input", packet) {
+            const(EffectCore.computation, level(0))("S".v, "E".v, bool)
+        } } } }
+        val returned = SirEffectRegion(listOf(SirEffectBlock(null,
+            SirEffectTerminator.Return(SirValue.Constructor(CorePrelude.BOOL, yes)))))
+        val case = SirEffectCase(emit, listOf(source), returned)
+        val parameter = EffectCore.ambientBinders
+        fun verify(
+            companion: LymTerm = proposition, evidence: LymTerm = identity, consume: Boolean = false,
+            arms: List<SirEffectCase> = listOf(case),
+        ) {
+            val checked = kernel.copy()
+            val body = lccTerm { lam("S", type(0)) { lam("E", type(0)) { lam("input", packet) {
+                val motive = lam("x", packet) { const(EffectCore.computation, level(0))("S".v, "E".v, bool) }
+                val done = const(EffectCore.done, level(0))
+                val branch = lam("value", source) { lam("hidden", proposition) {
+                    val result = done("S".v, "E".v, bool, const(yes))
+                    if (consume) LymTerm.Let(proposition, "hidden".v, result.weaken(1)) else result
+                } }
+                val chosen = const(packet.name.child("rec"), level(2))(
+                    LymTerm.Lam(source, companion), motive, evidence, branch, "input".v)
+                val join = lam("result", bool) { done("S".v, "E".v, bool, "result".v) }
+                const(EffectCore.bind, level(0))("S".v, "E".v, bool, bool, chosen, join)
+            } } } }
+            // All variants, including the ones below, are ordinary well-typed Core.
+            checked.checkDeclaration(UncheckedDeclaration(name, signature, body))
+            val selection = SirEffectTerminator.Match(SirValue.Local(parameter), packet, arms,
+                SirEffectJoin(boolType, SirNormalEdge(1)))
+            val sir = SirEffectFunction(name, listOf(packet), boolType, listOf(SirEffectBlock(null, selection),
+                SirEffectBlock(boolType, SirEffectTerminator.Return(SirValue.Local(parameter + 1)))))
+            val issued = checkEffectProgramCorrespondence(sir, checkNotNull(checked.environment.lookup(name)), checked,
+                { _, _, _ -> null }, emptyMap(), emptyMap(), { error("unexpected argument projection '$it'") },
+                ghostParametersOf = { emptySet() })
+
+            val scope = issued.context
+            val code = issued.proofPoints.entry(0)
+            val bind = assertIs<EffectProofStep.Bind>(code.step(checked, scope))
+            val first = code.first(bind.first)
+            val actual = assertNotNull(first.checkedSelection())
+            val result = applyConstant(EffectCore.computation, listOf(level(0)), listOf(bound(2), bound(1), boolType))
+            val predicate = LymTerm.Pi(result, prop())
+            fun related(left: LymTerm, right: LymTerm) = LymTerm.Pi(predicate, LymTerm.Pi(
+                LymTerm.App(bound(0), left.weaken(1)), LymTerm.App(bound(1), right.weaken(2))))
+            val (exposed, proof) = assertNotNull(projectCheckedEffectSelection(checked, scope, first, actual, result, ::related) {
+                inner, specialize, arm ->
+                assertEquals(scope.size + 1, inner.size)
+                val value = arm.computation
+                value to LymTerm.Lam(specialize(predicate), LymTerm.Lam(LymTerm.App(bound(0), value.weaken(1)), bound(0)))
+            })
+            checked.checkTerm(scope, exposed, result)
+            checked.checkTerm(scope, proof, related(exposed, first.computation))
+        }
+
+        verify()
+        fun reject(reason: String, run: () -> Unit) {
+            val error = assertFailsWith<CoreKernelException>(block = run)
+            assertContains(error.message.orEmpty(), "program correspondence")
+            assertContains(error.message.orEmpty(), reason)
+        }
+        reject("companion motive") { verify(companion = LymTerm.Let(prop(), proposition, bound(0))) }
+        reject("companion case") { verify(evidence = LymTerm.Let(proposition, identity, bound(0))) }
+        reject("implicit recursive result") { verify(consume = true) }
+        reject("constructor cases") { verify(arms = listOf(SirEffectCase(ready, emptyList(), returned), case)) }
     }
 
     @Test fun pureCallRequiresTheExactEvaluatedLocalDefinition() {

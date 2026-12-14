@@ -113,6 +113,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 `layouts` 用 `nested.caller` 调用 `nested.leaf`，实际构造两个嵌套的私有对象。公开类 `Cell` 从固定的接口重建。客户不能显式导入私有类，将接收者改成未证明相等的对象也会失败。
 
+`mutualMatch` 检查[效果匹配](../tests/installed-toolchain/worker-evidence/mutual-match)，独立核验跨族嵌套分支、读写范围和写回后件。漏掉构造器、改动写回值或客户调换两个条件都应失败。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态的互归纳匹配)
+
 `relations` 检查[游标](../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)的关系递归。客户证明只涉及准备步骤，另交实现后独立核验调用前提、下降、可达性、读写范围和退出后件。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态游标的关系递归)
 
 `exceptions` 检查[递归的异常出口和处理器](../doc/roadmap/v0.1.1/acceptance.md#递归的异常出口和处理器)。客户直接使用已发布的计算入口。把计算入口的异常类型与公开契约混用、改变调用实参或写错任一出口的字段都必须失败。

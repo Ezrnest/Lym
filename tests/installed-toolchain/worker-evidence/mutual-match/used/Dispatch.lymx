@@ -1,0 +1,13 @@
+package used
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+import nested.*
+
+public ghost fun observe(n: Nat, enter: Bool, loop: Bool):
+    LinkedComputation<Unit, Nothing, Pair<Nat, Pair<Nat, Nat>>> #transparent = caller(n, enter, loop)
+
+public theorem dispatch(n: Nat, enter: Bool, loop: Bool):
+    observe(n, enter, loop) == entry(n, enter, loop) by proof {
+    @exact(refl)
+}

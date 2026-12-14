@@ -36,6 +36,7 @@ import lymc.frontend.ast.WhenMotive
 import lymc.sir.MatchCompanion
 import lymc.sir.SirCase
 import lymc.sir.SirValue
+import lymc.sir.applyFieldMatch
 import lymc.sir.matchCases
 
 internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm>> {
@@ -802,14 +803,12 @@ internal class LogicElimination(
     ): EffectMatchPlan {
         val (head, family, parameters, indices) = target
         val recursor = family.recursor
-        if (subjectSort.normalize() == level(0) || recursor.blockInductiveNames != listOf(family.name) ||
-            indices.isNotEmpty() || recursor.motiveLevelParameter == null ||
-            recursor.constructorCases.isEmpty() || recursor.constructorCases.any { case ->
-                case.recursiveFields.any { it.inductiveName != family.name || it.higherOrderBinders.isNotEmpty() }
-            }) {
+        val layouts = recursor.matchCases
+        if (subjectSort.normalize() == level(0) || indices.isNotEmpty() || recursor.motiveLevelParameter == null ||
+            layouts.isEmpty() || layouts.any { case -> case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() } }) {
             unsupportedEffectMatch(span)
         }
-        val cases = recursor.constructorCases.map { constructor ->
+        val cases = layouts.map { constructor ->
             val arm = describe(constructor)
             var scope = outer.enterMatch(constructor.constructorName)
             if (constructor.fieldCount != 0) {
@@ -846,21 +845,8 @@ internal class LogicElimination(
                 instance.weaken(if (observesSubject) 1 else 0))
         }
         val domain = parameters.fold(head as LymTerm, LymTerm::App)
-        val canRecur = recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }
         return EffectMatchPlan(domain, cases, observesSubject, emit = { motive, arms, resultLevel ->
-            val elimination = recursorHead(target, resultLevel)
-            if (!canRecur) {
-                (parameters + motive + arms + subject).fold(elimination as LymTerm, LymTerm::App)
-            } else {
-                val prefix = (parameters + motive).fold(elimination as LymTerm, LymTerm::App)
-                val selection = RecursorApplication(outer, span, prefix)
-                for ((constructor, arm) in recursor.constructorCases.zip(arms)) {
-                    val binder = selection.binder()
-                    val emitted = withRecursiveCaseBinders(outer.context, constructor, binder.domain, arm, span)
-                    selection.apply(emitted, binder, checkArgument = false)
-                }
-                LymTerm.App(selection.term, subject)
-            }
+            recursor.applyFieldMatch(recursorHead(target, resultLevel).levels, parameters, motive, arms, subject)
         })
     }
 
@@ -907,35 +893,6 @@ internal class LogicElimination(
                     EffectRegionBody.Rows(effectPatternRows(pending, scope.bindings.size, span))
                 }
             }
-        }
-    }
-
-    private fun withRecursiveCaseBinders(
-        outer: CoreContext, constructor: CoreRecursorCase, type: LymTerm, arm: LymTerm, span: SourceSpan,
-    ): LymTerm {
-        if (constructor.recursiveFields.isEmpty()) return arm
-        val recursive = constructor.recursiveFields.mapTo(hashSetOf()) { it.fieldOffset }
-        val fields = ArrayList<Int>(constructor.fieldCount)
-        val binders = ArrayList<CoreBinding>(constructor.fieldCount + recursive.size)
-        var scope = outer
-        var telescope = type
-        fun bind() {
-            val binder = pi(scope, telescope, span)
-            binders += CoreBinding(binder.nameHint, binder.domain)
-            scope = scope.extend(binder.nameHint, binder.domain)
-            telescope = binder.codomain
-        }
-        repeat(constructor.fieldCount) { offset ->
-            fields += binders.size
-            bind()
-            if (offset in recursive) bind()
-        }
-        // The source arm has only field binders. Apply it under the recursor's full telescope.
-        var body = arm.weaken(binders.size)
-        repeat(fields.size) { body = (body as LymTerm.Lam).body }
-        val arguments = fields.map { bound(binders.lastIndex - it) }
-        return binders.foldRight(body.instantiateArguments(arguments)) { binder, next ->
-            LymTerm.Lam(binder.nameHint, binder.type, next)
         }
     }
 

@@ -680,6 +680,13 @@ CASES = {
     ], provider_rejections=[
         ("secondEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
     ]),
+    "mutualMatch": implementation_case("mutual-match", "nested/Follow.lym", "used/Dispatch.lymx", "used.dispatch", [
+        ("wrongBranch", "entry(n, enter, loop)", "entry(n, loop, enter)", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongLabel", "m.last = label", "m.last = 0", ["#ensures"]),
+        ("missingWrite", "#modifies { m.calls, m.last }", "#modifies { m.calls }", ["#reads/#modifies"]),
+        ("missingStop", "case Route.stop(value)", "case Route.via(_, _, value)", ["missing constructor case"]),
+    ]),
     "relations": implementation_case("relations", "nested/Route.lym", "used/Prepared.lymx", "used.prepared", [
         ("wrongPreparation", "prepare)(alternate)", "prepare)(Nat.Succ(alternate))", ["type mismatch"]),
     ], provider_rejections=[

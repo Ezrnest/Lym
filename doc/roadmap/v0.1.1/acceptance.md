@@ -456,6 +456,21 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | `peers` | 10,963 与 24,179 | 1,530、2、1,427 | 2.31 秒 | 451 MiB |
 | `phases` | 10,499 与 25,946 | 1,520、2、1,468 | 2.00 秒 | 463 MiB |
 
+### 有状态的互归纳匹配
+
+[提供方](../../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym)在同一组里声明 `Route<A>` 和 `Link<A>`。`Route.via` 依次存放跨族字段、本族递归字段和备用值。`follow` 先调用一次 `inspect`，再拆解至多三层构造器。检查器核对终止、不抛异常、对 `calls` 与 `last` 的访问范围和退出时 `last == result`。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)对 `n = 0, 5, 47` 各运行下表四条路径。
+
+| 进入外层分支 | 选用较长路径 | 命中的模式 | 调用次数 | 返回值与写回值 |
+| --- | --- | --- | ---: | --- |
+| 否 | 否 | `Route.stop` | 1 | `n` |
+| 否 | 是 | `Route.via(Link.closed(), _, fallback)` | 1 | 17 |
+| 是 | 否 | `Route.via(Link.back(Route.stop(value), _), _, _)` | 1 | `n + 1` |
+| 是 | 是 | `Route.via(Link.back(Route.via(_, _, _), label), _, _)` | 1 | 29 |
+
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)还检查无索引主体中位于索引字段之后的数据和证据。同组含私有构造器时，外部客户无法使用该消去器。[核心对应回归](../../../src/semantics/src/test/kotlin/lymc/installation/EffectBranchCorrespondenceTest.kt)拒绝改写伴随动机、换用另一条定义相等的证明、引用隐式递归结果或把另一族的构造器加入效果分支。
+
+`--case mutualMatch` 的[客户](../../../tests/installed-toolchain/worker-evidence/mutual-match/used/Dispatch.lymx)证明给定相同实参时直接引用程序与公开入口得到同一个计算。交换两个布尔实参、漏掉构造器、删去写权限或改动写回值均被拒绝。移走源码和库后，12,758 字节的客户附件还缺 `nested.caller` 的实现。加入 99,994 字节的工作体附件后，完整复核用时 2.14 秒，无公理和待补依赖。与 `relations`、`exceptions` 合跑 `--profile --jobs 3` 共 29.77 秒。上表的具体执行另由 JVM 回归检查。
+
 ### 有状态游标的关系递归
 
 [提供方](../../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)用 `#decreases (c, Nearer, access(c))` 指定下降关系。每一步从 `(Succ(k), light)` 进入 `(k, !light)` 并把计数加一。到达零时写入并返回标志。源码同时声明静态调用前提、允许读写的字段及退出时字段与结果相等。调用者分配新对象，从真值开始，返回计数、调用结果和读回的标志。[客户定理](../../../tests/installed-toolchain/worker-evidence/relations/used/Prepared.lymx)证明两个相等的起点得到相同的准备结果。工作体的完成和访问范围由实现附件分别复核。

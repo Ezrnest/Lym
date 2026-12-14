@@ -249,6 +249,17 @@ private fun CoreRecursor.matchOperands(
         return checkApplication(term, head, parameters + motive, constructorCases.size + indexCount + 1, reject)
     }
     val operands = checkApplication(term, head, parameters, fixedArgumentCount - parameterCount, reject)
+    return checkedMatchArguments(operands, motive, kernel, reject)
+}
+
+/** From the operands after the uniform parameters, retain only the selected arms, indices and target. */
+internal fun CoreRecursor.checkedMatchArguments(
+    operands: List<LymTerm>, motive: LymTerm, kernel: LymKernel, reject: (String) -> Nothing,
+): List<LymTerm> {
+    if (blockInductiveNames.size == 1) {
+        if (operands.first() != motive) reject("match changes constructor parameters or the computation motive")
+        return operands.subList(1, operands.size)
+    }
     for ((index, name) in blockInductiveNames.withIndex()) {
         if (name == inductiveName) {
             if (operands[index] != motive) reject("checked mutual match changes the selected motive")
