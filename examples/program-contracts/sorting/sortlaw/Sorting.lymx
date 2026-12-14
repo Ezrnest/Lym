@@ -1,73 +1,9 @@
 package sortlaw
 
 import lym.core.*
-import lym.logic.And
-import lym.collections.listSize
+import lym.collections.sorting.*
 import lym.program.computation.Signature
 import lym.program.semantics.*
-
-// Non-strict total preorder. The two laws refer to this comparison function.
-public inductive class Order<A: Type>(
-    le: (A,A) -> Bool,
-    reverse: (x: A, y: A) -> le(x,y) == false -> le(y,x) == true,
-    trans: (x: A, y: A, z: A) -> le(x,y) == true -> le(y,z) == true -> le(x,z) == true)
-
-public inductive class Perm<A: Type, xs: List<A>, ys: List<A>>: Prop {
-    case same(xs: List<A>): Perm<A,xs,xs>
-    case keep<xs: List<A>,ys: List<A>>(x: A,tail: Perm<A,xs,ys>):
-        Perm<A,List.cons(x,xs),List.cons(x,ys)>
-    case swap(x: A,y: A,xs: List<A>):
-        Perm<A,List.cons(x,List.cons(y,xs)),List.cons(y,List.cons(x,xs))>
-    case compose<xs: List<A>,ys: List<A>,zs: List<A>>(ab: Perm<A,xs,ys>,bc: Perm<A,ys,zs>):
-        Perm<A,xs,zs>
-}
-
-public ghost fun below<A>(o: Order<A>,x: A,xs: List<A>): Prop #transparent = when (xs) {
-    case List.nil => True
-    case List.cons(y,ys) => And<o.le(x,y) == true,below(o,x,ys)>
-}
-
-public ghost fun sorted<A>(o: Order<A>,xs: List<A>): Prop #transparent = when (xs) {
-    case List.nil => True
-    case List.cons(x,tail) => And<below(o,x,tail),sorted(o,tail)>
-}
-
-public theorem sameSize<A,xs: List<A>,ys: List<A>>(p: Perm<A,xs,ys>):
-    listSize(ys) == listSize(xs) by proof {
-    @induct(p) {
-        case Perm.same(zs) => @exact(refl)
-        case Perm.keep(left,right,x,tail) with ih => { @rewrite(ih) @exact(refl) }
-        case Perm.swap(x,y,zs) => @exact(refl)
-        case Perm.compose(a,b,c,ab,bc) with f,g => { @rewrite(g) @exact(f) }
-    }
-}
-
-public theorem transportBound<A,xs: List<A>,ys: List<A>>(o: Order<A>,x: A,p: Perm<A,xs,ys>):
-    below(o,x,xs) -> below(o,x,ys) by proof {
-    @induct(p) {
-        case Perm.same(zs) => { @intro(bound) @exact(bound) }
-        case Perm.keep(left,right,y,tail) with ih => {
-            @intro(bound) @exact(And(bound.left,ih(bound.right)))
-        }
-        case Perm.swap(y,z,zs) => {
-            @intro(bound) @exact(And(bound.right.left,And(bound.left,bound.right.right)))
-        }
-        case Perm.compose(a,b,c,ab,bc) with f,g => { @intro(bound) @exact(g(f(bound))) }
-    }
-}
-
-public theorem lowerBound<A>(o: Order<A>,x: A,y: A,xs: List<A>,xy: o.le(x,y) == true):
-    below(o,y,xs) -> below(o,x,xs) by proof {
-    @induct(xs) {
-        case List.nil => { @intro(empty) @exact(True.intro) }
-        case List.cons(z,tail) with ih => {
-            @intro(bound) @exact(And(o.trans(x,y,z,xy,bound.left),ih(bound.right)))
-        }
-    }
-}
-
-public type SortedAs(A: Type,o: Order<A>,xs: List<A>,ys: List<A>) =
-    And<Perm<A,xs,ys>,sorted(o,ys)>
 
 public ghost fun onLists<A>(): Signature.{0} #transparent =
     Signature.{0}(List<A>,{ _ -> List<A> })

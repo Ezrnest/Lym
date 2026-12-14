@@ -6,7 +6,7 @@ Run from the repository root using the `$lymc` and `$lym` variables from the ins
 
 ## One sorting contract, two algorithms
 
-The [sorting contract](sorting/sortlaw/Sorting.lymx) ties sortedness to the supplied comparison and its total preorder laws. A permutation proof accounts for every element. [Insertion sort](sorting/insertion/Insertion.lymx) inserts each element into a sorted suffix. [Selection sort](sorting/selection/Selection.lymx) scans for a minimum and uses length preservation to show that the next round has exactly one fewer element. Each proves `#satisfies(sorting(o))`.
+The [sorting contract](sorting/sortlaw/Sorting.lymx) uses the [total preorder and permutation definitions](../../prelude/lym/collections/sorting/Order.lymx) from Prelude. The supplied comparison determines sortedness. A permutation proof accounts for every element. [Insertion sort](sorting/insertion/Insertion.lymx) inserts each element into a sorted suffix. [Selection sort](sorting/selection/Selection.lymx) scans for a minimum and uses length preservation to show that the next round has exactly one fewer element. Each proves `#satisfies(sorting(o))`.
 
 A [third party](sorting/analysis/Counts.lymx) imports only the specification and Prelude. The number of matches for any Boolean test is invariant under a permutation, so membership is preserved. An equality test counts repeated elements. The [client](sorting/sortdemo/Main.lym) exercises ascending and descending orders, an empty list and a singleton. Both algorithms return `[1, 1, 1, 2, 3, 3]` for the first input.
 

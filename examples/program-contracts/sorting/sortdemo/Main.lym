@@ -3,6 +3,7 @@ package sortdemo
 import lym.core.*
 import lym.math.nat.order.*
 import analysis.*
+import lym.collections.sorting.*
 import sortlaw.*
 import insertion.insertionSort
 import selection.selectionSort

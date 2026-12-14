@@ -3,6 +3,7 @@ package sortdemo
 import lym.core.*
 import lym.logic.And
 import lym.collections.listSize
+import lym.collections.sorting.*
 import sortlaw.*
 
 // All keys are equal. Both size and order are correct even if the input

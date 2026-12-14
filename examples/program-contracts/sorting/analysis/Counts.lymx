@@ -3,6 +3,7 @@ package analysis
 import lym.core.*
 import lym.logic.*
 import lym.collections.listSize
+import lym.collections.sorting.*
 import sortlaw.*
 
 // No algorithm is imported. A predicate can test equality to a fixed value,

@@ -94,6 +94,7 @@ lym/collections/ListEquality.lymx
 lym/collections/ListTransforms.lymx
 lym/collections/ListOperationLaws.lymx
 lym/collections/ListTraversalLaws.lymx
+lym/collections/sorting/Order.lymx
 lym/collections/array/Index.lymx
 lym/collections/array/Basic.lymx
 lym/collections/array/Mutable.lym

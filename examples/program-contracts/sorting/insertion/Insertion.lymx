@@ -2,6 +2,7 @@ package insertion
 
 import lym.core.*
 import lym.logic.And
+import lym.collections.sorting.*
 import sortlaw.*
 
 // Keep an already sorted suffix, stopping at its first upper bound.

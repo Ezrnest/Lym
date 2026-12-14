@@ -16,6 +16,8 @@ prelude 的纯模块使用 `.lymx`，其中的 `fun` 按 `total` 检查。带 `#
 
 定宽数值运算随 `lym.core` 提供。`UInt8` 通过显式导入用于原始字节检查。任意精度整数与 UTF-16 运算的参考函数按用途分布在 `lym.math.nat`、`lym.math.int` 和 `lym.text`。除法和取余通过 `lym.math.nat.divrem.natDivRemValues` 和 `lym.math.int.intDivRem` 同时返回商余，调用时须证明除数非零。集合操作使用 `lym.collections` 下的包，逻辑联结词和判定工具使用 `lym.logic` 下的包。文本长度、空值、切片及相等复用 `lym.collections` 的泛型列表实现和定理。积和精化类型的等式定理由 LymStdlib 的 `lym.core.pair` 和 `lym.core.subtype` 提供。循环和异常的语言支撑位于 `lym.program` 下，证明计划的语言支撑位于 `lym.proof.plan` 下。
 
+[排序证明](../../prelude/lym/collections/sorting/Order.lymx)从 `lym.collections.sorting` 导入。`Order<A>` 携带非严格比较函数及其全预序证明。`Perm<A,xs,ys>` 允许保持原序列、保留相同表头、相邻交换或复合已有排列。`SortedAs<A,o,xs,ys>` 还要求 `ys` 中每个元素按 `o` 的比较都排在其后续元素之前或与之等价。[用户编写的排序契约](../../examples/program-contracts/README.md#一份排序协议两种算法)使用这两项条件。
+
 选择、排中律、命题外延、函数外延和商等式的源码各自随工具链发行。每个 `trusted package` 是独立的逻辑模块，由同一检查器逐包签发。源码显式导入时装入该包及其依赖。例如 `import lym.quotient.quotSound` 引入商等式公理并记入项目的信任摘要。普通构造性 Prelude 仍为空公理，受信模块沿普通类型及可执行性规则检查。 [公理与信任](logic-axioms.md)
 
 ## 普通库

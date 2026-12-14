@@ -4,6 +4,7 @@ import lym.core.*
 import lym.logic.And
 import lym.collections.listSize
 import lym.math.nat.compare.natPredecessor
+import lym.collections.sorting.*
 import sortlaw.*
 
 // Each scan produces a minimum and all remaining elements, in no prescribed order.
