@@ -24,6 +24,13 @@ class JvmAbiNamesTest {
         assertEquals("when/容器.class", providerNominalClassEntry("when.容器"))
         val source = HexFormat.of().formatHex("/project/model/File.lym".toByteArray())
         assertEquals("model/Cell\$pFile.class", providerNominalClassEntry("model.\$private$source.Cell"))
+        fun privateCell(file: String): String {
+            val id = HexFormat.of().formatHex("model/$file".toByteArray())
+            return providerNominalClassEntry("model.\$private$id.Cell")
+        }
+        val files = listOf("File.lym", "File.lymx", "File.lymx.lym", "File.LYM", "File.LYMX")
+        assertEquals(files.size, files.map(::privateCell).distinct().size)
+        assertTrue(files.all { sharedLibraryClass.matches(privateCell(it)) })
         assertTrue(sharedLibraryClass.matches(providerNominalClassEntry("model.容器'")))
         for (invalid in listOf("api/\$Fns.class", "api/../Cell.class", "/Cell.class", "java/lang/Object.class")) {
             assertFalse(sharedLibraryClass.matches(invalid))

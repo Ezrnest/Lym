@@ -585,6 +585,45 @@ class LogicCheckTest {
         assertContains(missing, "hidden")
     }
 
+    @Test fun privateFilesWithTheSameNameRemainDistinctRegardlessOfTheEntryFile() {
+        fun files(base: String): Pair<Path, Path> {
+            fun file(folder: String, entry: String, value: Boolean) = Path.of(source("$base/$folder/shared/Same.lymx", """
+                package shared
+                private fun hidden(): Bool #total #transparent = $value
+                public fun $entry(): Bool #total #transparent = hidden()
+                public theorem ${entry}Works(): $entry() == $value by proof { @exact(refl) }
+            """))
+            return file("first", "positive", true) to file("second", "negative", false)
+        }
+        fun identities(base: String): List<LName> {
+            val (first, second) = files(base)
+            val roots = listOf(first.parent.parent, second.parent.parent)
+            return CompilationSession().use { session ->
+                val checked = session.check(listOf(second, first), roots)
+                fun hidden(file: Path) = checkNotNull(session.lookupSource(file, roots, "hidden", null).sourceLookup).name
+                val left = hidden(first)
+                val right = hidden(second)
+                assertNotEquals(left, right)
+                assertEquals(first.toRealPath().toString(), checked.origin(left))
+                assertEquals(second.toRealPath().toString(), checked.origin(right))
+                assertFailsWith<LogicInputError> { session.lookupSource(second, roots, left.value, null) }
+                assertFailsWith<LogicInputError> { session.lookupSource(first, roots, right.value, null) }
+                val output = root.resolve("$base.lymlib")
+                val digest = session.writeLocalBuildSnapshot(listOf(first), roots, output)
+                val input = lymc.toolchain.LogicLibraryInput.localSnapshot(output, digest)
+                val client = Path.of(source("$base/client/Observe.lymx", """
+                    package client
+                    import shared.*
+                    public theorem independently(): positive() == true by proof { @exact(positiveWorks()) }
+                    public theorem distinct(): negative() == false by proof { @exact(negativeWorks()) }
+                """))
+                CompilationSession(listOf(input)).use { it.check(listOf(client), listOf(root.resolve(base))) }
+                listOf(left, right)
+            }
+        }
+        assertEquals(identities("one"), identities("elsewhere/copied"))
+    }
+
     @Test fun observesAnUnfinishedProofWithinTheProjectCheckScope() {
         source("helper/lym.project", "source \"src\"")
         source("helper/src/helper/Keep.lymx", """

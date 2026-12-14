@@ -5,10 +5,10 @@ import lymc.core.LName
 import lymc.core.UncheckedRecordClass
 import lymc.elab.DeclarationCandidate
 import lymc.elab.DeclarationShape
+import lymc.elab.LogicDeclarationNames
 import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
-import lymc.elab.logicDeclarationName
 import lymc.frontend.ast.Visibility
 import lymc.installation.CheckedModule
 import lymc.sir.NominalMemberKind
@@ -19,8 +19,9 @@ internal fun PublishedLogicModule.validateInterfaceSymbols() {
     val virtualKinds = surface?.effects.orEmpty().mapNotNull { effect -> effect.virtualMethod?.let { effect.name to it.kind } }.toMap()
     for (pkg in packages.values) {
         format(pkg.files.size == 1 && pkg.files.single().origin == pkg.name, "invalid interface scope in '${pkg.name}'")
+        val owner = LogicDeclarationNames(pkg.name, emptyList())
         for (symbol in pkg.files.single().declarations.flatten()) {
-            val expected = logicDeclarationName(pkg.name, null, symbol.spelling, Visibility.PUBLIC)
+            val expected = owner.name(null, symbol.spelling, Visibility.PUBLIC)
             format(symbol.name == expected && validDeclarationSpelling(symbol.spelling) && names.add(symbol.name),
                 "inconsistent public declaration '${symbol.name}' in '${pkg.name}'")
             format((symbol.member?.nominalKind ?: NominalMemberKind.FINAL) == (virtualKinds[symbol.name] ?: NominalMemberKind.FINAL),
@@ -32,7 +33,10 @@ internal fun PublishedLogicModule.validateInterfaceSymbols() {
 /** Reconstruct source binding permissions before asking the installer to check archived terms. */
 internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScopes>, externalExports: Set<LName>) {
     val files = files
-    val ownerByFile = packages.values.flatMap { pkg -> pkg.files.map { pkg.name } }
+    val ownerByFile = packages.values.flatMap { pkg ->
+        val owner = LogicDeclarationNames(pkg.name, pkg.files.map { it.origin })
+        pkg.files.map { owner }
+    }
     val visibleImports = scopes.values.flatMapTo(externalExports.toMutableSet()) { it.publicNames }
     for (pkg in packages.values) {
         format(pkg.files.isNotEmpty(), "missing file scopes in '${pkg.name}'")
@@ -54,7 +58,7 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         val candidate = step.candidate
         val declaration = slot.first()
         val origin = checkNotNull(file).origin
-        val expected = logicDeclarationName(ownerByFile[step.file], origin, declaration.spelling, declaration.visibility)
+        val expected = ownerByFile[step.file].name(origin, declaration.spelling, declaration.visibility)
         format(
             candidate.replayName == expected && declaration.name == expected &&
                 candidate.exported == (declaration.visibility == Visibility.PUBLIC) &&
@@ -74,7 +78,7 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         }
         for (part in partitions) {
             val owner = part.first()
-            val ownerName = logicDeclarationName(ownerByFile[step.file], origin, owner.spelling, owner.visibility)
+            val ownerName = ownerByFile[step.file].name(origin, owner.spelling, owner.visibility)
             format(owner.name == ownerName && validDeclarationSpelling(owner.spelling),
                 "inconsistent declaration identity of '$ownerName'")
             for (symbol in part.drop(1)) {

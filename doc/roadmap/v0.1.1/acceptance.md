@@ -97,7 +97,7 @@
 
 两条完整流程各测一轮，改后 CPU 用时增加。另在同一路径按旧、新、新、旧交错运行，提供方导出平均 CPU 为 15.8 → 14.8 秒，峰值 RSS 均值为 295 → 253 MiB。对完全相同的两份附件执行 `verify-proof NAME FILE SHA256 --with-proof FILE SHA256 --complete`，平均 CPU 为 30.4 → 25.0 秒，峰值 RSS 均值为 388 → 393 MiB。结果随批次波动，尚无稳定的全流程提速证据。
 
-在同一源码路径下，基线和 `b87ba95` 各运行两次 `export-proof` 都遇到两种附件摘要。私有引理的依赖集合没有确定的迭代顺序。`ac801ef` 对并列依赖按名称遍历，依赖的证据仍先于使用它的证据。三个新进程导出的 `trees.mapSize` 附件摘要一致。私有声明名包含源码路径，跨目录导出仍可能得到不同附件摘要。该例的逻辑发布摘要保持相同。
+在同一源码路径下，基线和 `b87ba95` 各运行两次 `export-proof` 都遇到两种附件摘要。私有引理的依赖集合没有确定的迭代顺序。`ac801ef` 对并列依赖按名称遍历，依赖的证据仍先于使用它的证据。三个新进程导出的 `trees.mapSize` 附件摘要一致。当时私有声明名包含源码路径，跨目录导出仍可能得到不同附件摘要。该例的逻辑发布摘要保持相同。后续见[跨目录重新签发](#跨目录重新签发)。
 
 在 `424e9b8` 上另做一轮临时实验。仅对编译器和维护命令追加 `-XX:TieredStopAtLevel=1`，应用仍使用默认 JVM。JVM 六条命令共用 57.1 秒 CPU、40.4 秒墙钟，峰值 RSS 为 473 MiB。Tree 七条命令另开启 `--timings` 后共用 58.4 秒 CPU、44.8 秒墙钟，峰值 RSS 为 342 MiB。完整补证时，独立环境的 `prelude-install` 消耗 6.76 秒主线程 CPU，两次 `proof-evidence` 合计 0.054 秒。该实验未覆盖长时间运行的编译会话，保留默认分层编译。
 
@@ -196,6 +196,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 一轮 `--profile --jobs 3` 同跑 `privateProofs`、`privateDeployment` 和 `publishedFoldProof`，共 34.35 秒。使用普通证明格式 `0x4C595003`，提供方附件 19,203 字节，两个客户附件分别为 7,705 和 7,739 字节。两个目标补证后各自完整复核用时 2.16 和 2.05 秒。客户两条声明首次定型 2 次，同会话重复和新进程恢复均为 0 次。
 
 [内容回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)重新计算附件摘要后，分别检查缺少互归纳成员、先于别名安装递归族、重复组、空组、不满足严格正性的组、复用已发布或导入的名字、无关类型。另一个对照只构造 `Ticket.standard`，同组 `Ticket.custom` 的参数类型引用 `exchange`。检查器沿构造器类型追踪到 `propExt`，省略 `exchange` 将被拒绝。同包的 `plain` 未用这个类型，包公理仍含 `propExt`，实际使用的公理为空。
+
+### 跨目录重新签发
+
+`--case relocation` 在两个临时目录、两个独立的工具链用户目录下，分别从[同一文件](../../../tests/installed-toolchain/worker-evidence/helpers/nested/Proofs.lym)发布逻辑接口和两份附件。定理用到私有定义和引理，工作体还调用私有全函数 `next`。工作体附件保留行列和偏移，省去签发方的本机路径。第二次签发要求匹配首次发布身份。脚本逐一比较逻辑接口、`nested.removeZero` 证明和 `nested.caller` 工作体的摘要。移走两套源码、库和缓存，删除第一次签发的两份补证，用第二次的附件完整复核原客户。
+
+安装版同时运行 `--case relocation --case recursion --case nestedTree --profile --jobs 3`，共 47.27 秒。三份摘要逐一相同。定理附件 8,017 字节，工作体 10,793 字节，客户 11,427 字节。使用另一目录的补证完整复核用时 2.37 秒，未报告额外公理或不透明前提。另一次用 `--case privateProofs` 核对上述私有归纳类型，提供方附件为 11,291 字节，两个客户附件仍为 7,705 和 7,739 字节。
+
+[文件作用域回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)从两个同名文件分别起查，反向指定入口文件，验证两个 `hidden` 的定义、来源和可见性，恢复本机快照后分别调用。另有 [JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmPrivateFileTest.kt)在两个源码根使用同名私有类，分别存放自然数和布尔值，输入 0、7 得到 `(1, true)`、`(8, true)`。文件身份的稳定范围见[声明查询](../../implementation/declaration-lookup.md#私有声明的文件身份)。
 
 ### 开放项策略的安装版记录
 

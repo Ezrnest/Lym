@@ -74,6 +74,7 @@ import lymc.sir.SirLoopRefinement
 import lymc.sir.SirNormalEdge
 import lymc.sir.SirPartialLoopSignature
 import lymc.sir.SirPreservedLocal
+import lymc.sir.SirSourcePoint
 import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
 import org.junit.jupiter.api.io.TempDir
@@ -365,6 +366,27 @@ class ModuleReplayCodecTest {
             assertTrue(telescope.observationPositionsForRequirement(0).isEmpty())
             assertEquals(setOf(0, 1, 2), telescope.observationPositionsForRequirement(1))
         }
+    }
+
+    @Test fun onlyLocalReplayRetainsSourcePathsOfProgramSpansAndIndexUses() {
+        val name = LName("fixture.select")
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val location = "sources/fixture/Select.lym"
+        val span = spanOf("index", 1, 4, location)
+        val point = SirSourcePoint(location, 1, 2)
+        val sir = SirFunction(name, emptyList(), listOf(nat), nat, SirValue.IndexUse(0, "index", point), 0)
+        val declaration = UncheckedDeclaration(name, LymTerm.Pi(nat, nat), LymTerm.Lam(nat, bound(0)))
+        val candidate = DeclarationCandidate.Program(declaration, sir, null, span, false, false, null, null)
+        val steps = listOf(ModuleReplayStep(0, 0, candidate))
+        fun restored(bytes: ByteArray) = assertIs<DeclarationCandidate.Program>(
+            DataInputStream(bytes.inputStream()).use(ModuleReplayCodec::decode).single().candidate)
+        val local = restored(ModuleReplayCodec.encodeLocal(steps))
+        assertEquals(span, local.postconditionSpan)
+        assertEquals(point, assertIs<SirValue.IndexUse>(local.sir.returned).point)
+        val worker = restored(ModuleReplayCodec.encodeWorker(steps))
+        assertNull(worker.postconditionSpan.sourcePath)
+        assertEquals(span.start.offset, worker.postconditionSpan.start.offset)
+        assertEquals(point.copy(path = null), assertIs<SirValue.IndexUse>(worker.sir.returned).point)
     }
 
     @Test fun preservesPureGhostSlotsInReplayAndThePublicSignature() {

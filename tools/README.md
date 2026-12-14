@@ -91,6 +91,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[符号层级与声明身份](../tests/installed-toolchain/levels)、[树高与行列索引归纳](../tests/installed-toolchain/indexed)、[良基递归](../tests/installed-toolchain/recursion)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类、方法、递归组与归纳族](../tests/installed-toolchain/worker-evidence)和[子群与函子范畴](../tests/installed-toolchain/structures)等项目。项目及附件清单以本次报告为准。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
 
+通过 `--case relocation` 在两个目录独立签发同一份逻辑接口、普通定理附件和工作体附件，逐项核对摘要，再用第二次的附件复核第一次的客户。[文件身份与迁移范围](../doc/implementation/declaration-lookup.md#私有声明的文件身份)
+
 通过 `--case privateProofs` 核对使用[私有归纳类型](../tests/installed-toolchain/private-proofs)的定理。提供方的记录、别名、递归函数和互归纳证明只在复核该定理时安装。两个客户目标先各自报告待补定理，再用同一份补证通过完整检查。
 
 通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)

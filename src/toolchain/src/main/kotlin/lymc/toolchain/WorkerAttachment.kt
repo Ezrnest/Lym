@@ -98,7 +98,7 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
         }
         if (layouts.isNotEmpty()) {
             text("private layouts")
-            hash(ArtifactIdentity.content(ModuleReplayCodec.encode(layouts.mapIndexed { index, layout ->
+            hash(ArtifactIdentity.content(ModuleReplayCodec.encodeWorker(layouts.mapIndexed { index, layout ->
                 ModuleReplayStep(0, index, layout)
             })))
         }
@@ -198,7 +198,7 @@ internal data class WorkerAttachment(
             writeString(publication.hex)
             values(publicLayouts.entries) { (layout, offset) -> name(layout); writeInt(offset) }
             values(constructorParameters.toSortedMap().entries) { (case, count) -> name(case); writeInt(count) }
-            write(ModuleReplayCodec.encode(steps))
+            write(ModuleReplayCodec.encodeWorker(steps))
         }
         return bytes.toByteArray()
     }

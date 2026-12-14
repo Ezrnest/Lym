@@ -149,6 +149,46 @@ def implementation_case(folder, provider_path, client_path, target, rejections, 
     return verify
 
 
+def relocation_case(checker, record, *, profile=False):
+    """Reissue the provider under another root and use its evidence for the original customer."""
+    project = IMPLEMENTATIONS / "helpers"
+    law, target = "nested.removeZero", "used.prepared"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        receiver = Path(directory)
+        audit = ProofAudit(checker, record, receiver, profile=profile)
+        with audit.issue() as issuer:
+            provider, owner = issuer.publish("nested", project, ["nested/Proofs.lym"])
+            worker = issuer.export_worker("nested.caller", provider, owner)
+            issuer.export(law, provider, owner)
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(project, "client", ["used/Proofs.lymx"], issuer.libraries)
+            issuer.export(target, client)
+
+        # The second issuer gets only the sources. Pin it to the first publication.
+        relocated = {}
+
+        def reissued(stage, **fields):
+            relocated.update(fields)
+            record(f"relocated.{stage}", relocated=relocated.copy())
+
+        other = receiver / "new"
+        other.mkdir()
+        moved = ProofAudit(checker, reissued, other, profile=profile)
+        with moved.issue() as issuer:
+            provider, pin = issuer.publish("nested", project, ["nested/Proofs.lym"], side="elsewhere/sources")
+            if owner != pin:
+                raise RuntimeError(f"relocated publication differs: {owner} vs {pin}")
+            symbol = issuer.export_worker("nested.caller", provider, owner)
+            issuer.export(law, provider, owner)
+        if (worker != symbol or audit.worker_files != moved.worker_files or audit.files[law] != moved.files[law]):
+            raise RuntimeError("relocated attachment identity changed")
+        # Verify the original customer against only the reissued attachments.
+        for name, old, new in [(law, audit.proofs, moved.proofs), (worker, audit.workers, moved.workers)]:
+            Path(old[name][0]).unlink()
+            old[name] = new[name]
+        audit.verify("completeEvidence", target, [law], verified=[law], required_workers=[worker], workers=[worker])
+
+
 def linked_worker_case(checker, record, *, profile=False):
     """The inner computation occurs only in a checked, erased argument of the outer worker."""
     project = IMPLEMENTATIONS / "linked"
@@ -610,6 +650,7 @@ CASES = {
     ], provider_rejections=[
         ("wrongIndex", "left(k, allowed)", "left(n, allowed)", ["does not return (nested.Vec k"]),
     ]),
+    "relocation": relocation_case,
     "helpers": implementation_case("helpers", "nested/Proofs.lym", "used/Proofs.lymx", "used.prepared", [
         ("wrongPreparation", "plus(base, 0)", "plus(base, 1)", ["rewrite"]),
     ], provider_rejections=[

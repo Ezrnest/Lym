@@ -170,6 +170,11 @@ internal object ModuleReplayCodec {
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
 
+    /** A deployment carries the checked declaration identity and diagnostic
+     * positions. Local source paths belong only to source-backed replay. */
+    fun encodeWorker(steps: List<ModuleReplayStep>): ByteArray =
+        encode(steps, includeSourcePaths = false, encodeCore = terms::encode)
+
     // The publication keeps a single declaration schedule. Only audits need its theorem bodies.
     fun encodeBundled(steps: List<ModuleReplayStep>): ByteArray =
         encode(steps, proofs = mutableListOf(), encodeCore = ::encodeModuleTerms)
@@ -185,10 +190,11 @@ internal object ModuleReplayCodec {
         }
 
     private fun encode(
-        steps: List<ModuleReplayStep>, proofs: MutableList<LymTerm>? = null, encodeCore: (List<LymTerm>) -> ByteArray,
+        steps: List<ModuleReplayStep>, proofs: MutableList<LymTerm>? = null, includeSourcePaths: Boolean = true,
+        encodeCore: (List<LymTerm>) -> ByteArray,
     ): ByteArray {
         val metadata = BoundedBytes(maxBytes)
-        val writer = ReplayWriter(metadata)
+        val writer = ReplayWriter(metadata, includeSourcePaths)
         writer.values(steps) { step ->
             writer.writeInt(step.file)
             writer.writeInt(step.declaration)
@@ -759,7 +765,7 @@ internal fun ReplayReader.inductive(): UncheckedInductive {
 }
 
 private fun ReplayWriter.span(span: SourceSpan) {
-    writeString(span.sourcePath)
+    sourcePath(span.sourcePath)
     for (point in listOf(span.start, span.end)) {
         writeInt(point.offset)
         writeInt(point.line)
@@ -782,10 +788,12 @@ private enum class CallableTag(val phase: CallPhase) {
     LOGIC_ONLY(CallPhase.LOGIC_ONLY), PROGRAM(CallPhase.PROGRAM), EFFECTFUL(CallPhase.EFFECTFUL), PROGRAM_VALUE(CallPhase.PROGRAM),
 }
 
-internal class ReplayWriter(metadata: BoundedBytes) : DataOutputStream(metadata) {
+internal class ReplayWriter(metadata: BoundedBytes, private val includeSourcePaths: Boolean = true) : DataOutputStream(metadata) {
     val roots = ArrayList<LymTerm>()
 
     fun name(value: LName) = writeString(value.value)
+
+    fun sourcePath(path: String?) = writeString(if (includeSourcePaths) path else null)
 
     // Number occurrences in metadata order. CoreTermCodec shares the nodes themselves.
     // Sharing roots here by object identity would change indices on re-encoding.

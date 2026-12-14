@@ -74,7 +74,7 @@ class Issuer:
                 self.client_inputs = list(inputs)
             elif inputs != self.client_inputs:
                 raise ValueError(f"unmeasured customer inputs for {name}")
-        # Canonical private names may contain an entire encoded source path.
+        # Encoded file identities and overloads need not fit in one filesystem component.
         path = self.audit.receiver / f"{len(self.audit.files)}.lymproof"
         pin = ["--publication", publication] if publication else []
         if support:

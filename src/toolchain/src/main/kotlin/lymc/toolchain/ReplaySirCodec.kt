@@ -960,7 +960,7 @@ private fun ReplayWriter.sir(value: SirValue, depth: Int) {
             writeInt(value.index)
             writeString(value.spelling)
             optional(value.point) { point ->
-                writeString(point.path)
+                sourcePath(point.path)
                 writeInt(point.line)
                 writeInt(point.column)
             }

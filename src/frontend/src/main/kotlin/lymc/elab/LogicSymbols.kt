@@ -129,17 +129,34 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     return bindings.mapValues { it.value.distinct() }
 }
 
-/** Source spellings are independent of file-private kernel identities. */
-fun logicDeclarationName(packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility): LName {
-    val owner = buildList {
-        packageName?.let(::add)
-        if (visibility == Visibility.PRIVATE) {
-            add("\$private" + HexFormat.of().formatHex(requireNotNull(sourcePath).toByteArray(Charsets.UTF_8)))
+/** Files from different roots may share a package and a filename. Only those
+ * collisions need a discriminator. Never use discovery order: a lookup can
+ * start the very same package at a different file. */
+class LogicDeclarationNames(private val packageName: String?, origins: Collection<String>) {
+    private val privatePrefixes = buildMap {
+        val directory = packageName?.let { it.replace('.', '/') + "/" }.orEmpty()
+        val files = origins.distinct().associateWith { it.substringAfterLast('/').substringAfterLast('\\') }
+        for (group in files.entries.groupBy { it.value }.values) {
+            for ((index, entry) in group.sortedBy { it.key }.withIndex()) {
+                // A zero byte cannot occur in a filename. The delimiter is encoded
+                // along with the rest of the logical file identity, never as a path.
+                val slot = if (group.size == 1) "" else "$index\u0000"
+                val file = directory + slot + entry.value
+                put(entry.key, "\$private" + HexFormat.of().formatHex(file.toByteArray(Charsets.UTF_8)))
+            }
         }
-        add(spelling)
     }
-    return LName(owner.joinToString("."))
+
+    fun name(sourcePath: String?, spelling: String, visibility: Visibility): LName = LName(buildList {
+        packageName?.let(::add)
+        if (visibility == Visibility.PRIVATE) add(privatePrefixes.getValue(requireNotNull(sourcePath)))
+        add(spelling)
+    }.joinToString("."))
 }
+
+/** Single-file binding, including the compiler's references to Prelude sources. */
+fun logicDeclarationName(packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility): LName =
+    LogicDeclarationNames(packageName, listOfNotNull(sourcePath)).name(sourcePath, spelling, visibility)
 
 internal fun nominalMethodDeclaration(owner: ClassDecl, method: ClassMethod, universes: List<LevelAst>? = null): FunDecl {
     val function = method.declaration
@@ -166,16 +183,20 @@ fun logicSymbolsByDeclaration(
 ): Map<Program, List<List<LogicSymbol>>> {
     val first = mutableMapOf<LName, LogicSymbol>()
     val assigned = mutableSetOf<LName>()
+    val owners = programs.groupBy { it.packageName }.mapValues { (pkg, files) ->
+        LogicDeclarationNames(pkg, files.mapNotNull { it.sourcePath })
+    }
     return programs.associateWith { program ->
+        val names = owners.getValue(program.packageName)
         program.declarations.map { declaration ->
-            declarationSymbols(program, declaration, scope) { root, symbol ->
+            declarationSymbols(program, declaration, scope, names) { root, symbol ->
                 // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
                 val direct = when {
                     root !is FunDecl -> null
                     symbol.member?.kind == ReceiverMemberKind.EXTENSION_FUNCTION -> {
                         val signature = sourceCallableSignature(root.typeParams, root.params,
                             owner = program.packageName, references = scope.references(program))
-                        logicDeclarationName(program.packageName, program.sourcePath,
+                        names.name(program.sourcePath,
                             "${root.extensionMemberName}\$overload$signature", root.visibility)
                     }
                     root.name != symbol.spelling -> symbol.name
@@ -199,28 +220,30 @@ private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Pro
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
-): List<LogicSymbol> = declarationSymbols(program, decl, scope) { _, _ -> }
+): List<LogicSymbol> = declarationSymbols(program, decl, scope,
+    LogicDeclarationNames(program.packageName, listOfNotNull(program.sourcePath))) { _, _ -> }
 
 private inline fun declarationSymbols(
-    program: Program, decl: Decl, scope: CallableSignatureScope, register: (Decl, LogicSymbol) -> Unit,
+    program: Program, decl: Decl, scope: CallableSignatureScope, names: LogicDeclarationNames,
+    register: (Decl, LogicSymbol) -> Unit,
 ): List<LogicSymbol> {
     if (decl is MutualInductiveDecl) {
         val recursorVisibility = decl.families.minOf { family ->
             family.constructors.minOfOrNull { it.visibilityIn(family) } ?: family.visibility
         }
         return decl.families.flatMap { family ->
-            val symbols = logicSymbols(program, family, scope, recursorVisibility)
+            val symbols = logicSymbols(program, family, scope, names, recursorVisibility)
             register(family, symbols.first())
             symbols
         }
     }
-    val symbols = logicSymbols(program, decl, scope, null)
+    val symbols = logicSymbols(program, decl, scope, names, null)
     symbols.firstOrNull()?.let { register(decl, it) }
     return symbols
 }
 
 private fun logicSymbols(
-    program: Program, decl: Decl, scope: CallableSignatureScope, groupVisibility: Visibility?,
+    program: Program, decl: Decl, scope: CallableSignatureScope, names: LogicDeclarationNames, groupVisibility: Visibility?,
 ): List<LogicSymbol> {
     val spelling = when (decl) {
         is ProofDecl -> decl.name
@@ -240,7 +263,7 @@ private fun logicSymbols(
     if (visibility == Visibility.PRIVATE && program.sourcePath == null) {
         throw LogicDiagnostic(decl.span, "private declaration requires a source file identity")
     }
-    val name = logicDeclarationName(program.packageName, program.sourcePath, spelling, visibility)
+    val name = names.name(program.sourcePath, spelling, visibility)
     return buildList {
         val implicits = when (decl) {
             is ProofDecl -> decl.typeParams.size

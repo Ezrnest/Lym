@@ -488,6 +488,21 @@ class ProofAuditTest {
         maintain(export + publication + inputs)
         val hash = ArtifactIdentity.file(worker).hex
         val selected = WorkerAttachment.read(ProofInput(worker, hash))
+        val moved = source("copy/other/nested/Workers.lym", source)
+        val movedRoot = moved.parent.parent
+        val relocated = root.resolve("copy/nested.lymlib")
+        val pin = CompilationSession().use {
+            it.publishInterface(listOf(moved), listOf(movedRoot), relocated, "nested").sha256
+        }
+        assertEquals(publication, pin)
+        val copy = root.resolve("copy/caller.lymworker")
+        maintain(listOf("export-worker", "nested.caller", "--output", copy.toString(), "--publication", pin,
+            "--module", "nested", "--source-root", movedRoot.toString(), moved.toString()))
+        assertEquals(hash, ArtifactIdentity.file(copy).hex)
+        assertFalse(Files.readAllBytes(copy).decodeToString().contains(movedRoot.toString()))
+        Files.delete(moved)
+        Files.delete(copy)
+        Files.delete(relocated)
         assertEquals(listOf("helper", "leaf", "caller"),
             selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
         val client = root.resolve("client/used/Client.lymx")
@@ -1333,6 +1348,12 @@ class ProofAuditTest {
         val library = root.resolve("laws.lymlib")
         val publication = publish("laws", listOf(provider), library)
         val local = export("laws.returned", providerInputs("laws", listOf(provider)) + listOf("--publication", publication))
+        val moved = source("copy/other/laws/Seal.lymx", provider)
+        val same = export("laws.returned", listOf("--module", "laws", "--publication", publication,
+            "--source-root", moved.parent.parent.toString(), moved.toString()), "moved")
+        assertEquals(local.digest, same.digest)
+        Files.delete(moved)
+        Files.delete(same.file)
         Files.delete(provider)
         val client = source("client/client/Seal.lymx", fixtures.resolve("client/Seal.lymx"))
         val use = export("client.used", clientInputs(client, library, publication))
