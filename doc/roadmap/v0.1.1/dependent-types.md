@@ -103,7 +103,7 @@
 | 更换同一位置的可达性树 | `wellFoundedRecIndependent` 对第一棵树归纳，在每个子位置比较两棵树的结果。步骤函数须满足 `RespectsCalls`，即调用结果逐点相等时步骤结果相等 |
 | 各递归调用都使用同一个见证生成器 | `wellFoundedRecEquation` 先沿真实子树展开，再用前一条定理比较它和生成器在子位置给出的树。[自然数强递归](../../../prelude/lym/math/nat/recursion/Basic.lymx)的 `natStrongRecUnfold` 取严格小于关系。[游标](acceptance.md#按距离递归的游标)在给定度量上使用 `measureRecUnfold`，新旧游标的其余字段可以不同 |
 
-可达性树在 `Type` 中。以上结论不假设所有树相等，也不要求导入函数外延性。[倒数序列](acceptance.md#良基递归的展开方程)按每次下降二步生成带长度的链，客户证明每次只取一步的方程。
+可达性树在 `Type` 中。以上结论不假设所有树相等，也不要求导入函数外延性。[倒数序列](acceptance.md#良基递归的展开方程)按每次下降二步生成带长度的链，客户证明每次只取一步的方程。对生成的链做结构递归时，[递归调用的显式索引](acceptance.md#递归调用的显式索引)和推断结果须与实际尾部相符。
 
 扩展依赖递归时，逐条递归边核对实际实参、返回族的实例、调用前提和下降证据。正例在独立客户中使用公开展开定理。反例只改一条边的实参或下降关系，必须在该调用处失败。 [纯性与终止性](../../language-reference/08-effects-purity-termination.md)
 

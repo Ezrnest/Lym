@@ -340,6 +340,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)逐项核对长度 0、1、2、5、10 的生成结果。客户对尾部作[结构递归](../../language-reference/18-erasure-semantics.md#类型索引的默认擦除)，分别读出逐项加一的变长链和固定长度为 3 的链。独立核验拒绝把尾部换回原序列。[安装层反例](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)的终点分支直接读取初始索引。在不同索引处重新进入函数会改变结果，因此拒绝这种执行。
 
+### 递归调用的显式索引
+
+[同一客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)用 `explicitMap<k>(f, rest)` 显式指定尾部长度，并对任意长度和映射函数用 `refl` 证明结果等于省略索引的 `mapChain(f, chain)`。把 `k` 改回外层长度 `n` 会在调用处被拒绝。[前端回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)还让两个索引在形参表和递归字段中分别换位，检查部分省略、固定参数依赖旧索引，以及仅接收非空链的函数对任意尾部的调用。
+
+扩充后的 `--case recursion --profile` 共 46.03 秒。客户 12 条声明，首次检查 944 毫秒，同会话复查与独立恢复分别 3 和 960 毫秒，均未重新定型客户。`client.explicitSame` 附件 22,372 字节，移走源码、库和缓存后用时 1.77 秒独立复核，无外部补证或公理。JVM 上两种调用都按长度 0、1、2、5、10 逐项核对，输入 5 时得到 `[5, 4, 3, 2, 1]`。
+
 ### 自定义关系与直接递归
 
 [单步前驱](../../../tests/fixtures/language/checked-well-founded-recursion.lym)定义自己的关系和可达性见证。手写库调用及源码 `#decreases` 都以反身性核对具体值。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还使用任意层级的载体、关系和见证检查程序里的自调用，以及局部证明里的同一调用。更换入口见证、用原参数递归、传入不满足前提的值和让同名形参遮蔽全局关系都被拒绝。

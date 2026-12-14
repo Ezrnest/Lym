@@ -237,6 +237,7 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
             assertEquals(setOf("unfold", "decrease"), pending("next"))
             assertEquals(setOf("decrease"), pending("four"))
             assertEquals(emptySet(), pending("readMap"))
+            assertEquals(emptySet(), pending("explicitSame"))
             assertEquals(setOf("decrease"), pending("observed"))
             assertEquals(emptySet(), pending("actualEdge"))
             assertEquals(emptySet(), pending("anyWitness"))

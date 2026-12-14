@@ -479,6 +479,61 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun recursiveInstancesFollowTheFieldIndicesInTheDeclaredOrder() {
+        val source = """
+            public inductive class Length: Type {
+                case zero: Length
+                case next(k: Length): Length
+            }
+            public inductive class Grid<A: Type, x: Length, y: Length>: Type {
+                case end: Grid<A, Length.zero, Length.zero>
+                case step<i: Length, j: Length>(value: A, rest: Grid<A, j, i>): Grid<A, Length.next(i), Length.next(j)>
+            }
+            public fun copy<A: Type, y: Length, x: Length>(g: Grid<A, x, y>): Grid<A, x, y> = when (g) {
+                case Grid.end => Grid.end<A>
+                case Grid.step(i, j, value, rest) => Grid.step<A, i, j>(value, copy<A, i, j>(rest))
+            }
+        """
+        for (text in listOf(source, source.replace("fun copy", "ghost fun copy"))) {
+            for (call in listOf("copy<A, i, j>", "copy<A, _, j>", "copy<A>", "copy")) {
+                installMatches("Copy.lymx", text.replace("copy<A, i, j>", call))
+            }
+            val wrong = assertFailsWith<LogicDiagnostic> { check(text.replace("copy<A, i, j>", "copy<A, j, i>")) }
+            assertContains(wrong.message.orEmpty(), "index does not match the smaller field")
+            val changed = assertFailsWith<LogicDiagnostic> { check(text.replace("copy<A, i, j>", "copy<Length, i, j>")) }
+            assertContains(changed.message.orEmpty(), "must keep its type arguments")
+        }
+    }
+
+    @Test
+    fun aRecursiveHypothesisDoesNotBroadenTheDeclaredSubject() {
+        val source = """
+            public inductive class Length: Type {
+                case zero: Length
+                case next(k: Length): Length
+            }
+            public inductive class Chain<n: Length>: Type {
+                case empty: Chain<Length.zero>
+                case push<k: Length>(tail: Chain<k>): Chain<Length.next(k)>
+            }
+            public fun count<n: Length>(xs: Chain<Length.next(n)>): Length = when (xs) {
+                case Chain.empty => Length.zero
+                case Chain.push(k, tail) => Length.next(count<n>(tail))
+            }
+        """
+        for (text in listOf(source, source.replace("fun count", "ghost fun count"))) {
+            for (call in listOf("count<n>", "count")) {
+                val wrong = assertFailsWith<LogicDiagnostic> { check(text.replace("count<n>", call)) }
+                assertContains(wrong.message.orEmpty(), "does not match the declared subject indices")
+            }
+            check(text.replace("Chain<Length.next(n)>", "Chain<Length.zero>").replace("Chain<k>", "Chain<Length.zero>"))
+            val follower = text.replace("count<n: Length>(xs: Chain<Length.next(n)>)", "count<n: Length, prior: Chain<n>>(xs: Chain<n>)")
+            val dependent = assertFailsWith<LogicDiagnostic> { check(follower.replace("count<n>", "count")) }
+            assertContains(dependent.message.orEmpty(), "do not fit parameter 'prior'")
+        }
+    }
+
+    @Test
     fun destructuringRestoresDependentFieldsAndRefinesTheWholeAlias() {
         val source = """
             public inductive class Tag: Type {

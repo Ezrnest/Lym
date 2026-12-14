@@ -1725,18 +1725,10 @@ internal class LogicTerms(
     ): RecursiveTarget {
         val recursion = self.wellFounded ?: scope.recursion?.takeIf { it.target == self.name }
             ?: throw LogicDiagnostic(where, "total function '${self.name}' requires a termination proof for its recursive reference")
-        val kind = if (recursion is StructuralCall) "structural" else "well-founded"
         if (generics.size > recursion.genericParameterCount || arity != recursion.arity) {
-            throw LogicDiagnostic(where, "$kind recursive call requires the same type arguments and all value arguments")
+            throw LogicDiagnostic(where, "${recursion.kind} recursive call requires the same type arguments and all value arguments")
         }
-        for ((position, supplied) in generics.withIndex()) {
-            val build = supplied.build ?: continue
-            val fixed = bound(scope.bindings.lastIndex - position)
-            val type = kernel.infer(scope.context, fixed)
-            if (!kernel.isDefEq(scope.context, type, fixed, build(type))) {
-                throw LogicDiagnostic(supplied.span, "$kind recursive call must keep its type arguments")
-            }
-        }
+        if (recursion is WellFoundedCall && generics.isNotEmpty()) recursion.staticArguments(kernel, scope, generics, where)
         // The body and postcondition may still contribute declaration universes.
         if (levels != null) recursiveUniverses.add(RecursiveUniverses(levels.map { levelTerm(it, recordUse = false) }, where))
         return recursion
@@ -1803,7 +1795,7 @@ internal class LogicTerms(
                 throw LogicDiagnostic(where, "structural recursion requires a smaller value argument")
             }
             val smaller = operands[recursion.subjectOperand]
-            val field = recursion.smallerField(scope, smaller.build?.invoke(null), smaller.span)
+            val field = recursion.smallerField(kernel, scope, smaller.build?.invoke(null), generics, smaller.span)
             val others = operands.filterIndexed { index, _ -> index != recursion.subjectOperand }
             return applyChecked(kernel, scope.context, recursion.hypothesis(scope, field), others + requirements)
         }
@@ -3710,7 +3702,7 @@ internal class LogicTerms(
                 throw LogicDiagnostic(span, "structural recursion requires a smaller value argument")
             }
             val smaller = arguments[recursion.subjectOperand]
-            val field = recursion.smallerField(scope, smaller.build(null).term, smaller.span)
+            val field = recursion.smallerField(kernel, scope, smaller.build(null).term, generics, smaller.span)
             val others = arguments.filterIndexed { index, _ -> index != recursion.subjectOperand }
             return applyProgram(recursion.hypothesis(scope, field), others + requirements, scope) { appliedArguments ->
                 SirValue.RecursiveCall(recursion.match, field, appliedArguments)

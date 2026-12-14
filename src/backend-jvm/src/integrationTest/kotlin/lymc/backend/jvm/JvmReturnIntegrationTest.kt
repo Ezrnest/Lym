@@ -277,6 +277,20 @@ class JvmReturnIntegrationTest {
         }
     }
 
+    @Test fun explicitlyNamedIndicesAreErasedAtTheSameRecursiveCall() {
+        val provider = recursionSource("stride")
+        val client = recursionSource("client")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider, client), listOf(output)).program("client.runExplicit").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("explicit.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) assertEquals((n downTo 1).toList().toString(), executable.display(n))
+        }
+    }
+
     @Test fun anErasedRecursiveCallbackWaitsForProofAndUsesTheSuppliedIndex() {
         val source = Files.writeString(output.resolve("Entry.lymx"), """
             package recursion

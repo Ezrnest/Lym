@@ -62,3 +62,14 @@ public fun run(n: Nat): Pair<List<Nat>, List<Nat>> #transparent =
     Pair(values(mapChain({ x: Nat -> Succ(x) }, countdown(n))), values(countdown(3)))
 
 public theorem observed(): run(2) == Pair([2, 1], [2, 1, 0]) by proof { @exact(refl) }
+
+public fun explicitMap<n: Nat>(f: Nat -> Nat, chain: Chain<n>): Chain<n> #transparent = when (chain) {
+    case Chain.empty => Chain.empty
+    case Chain.push(k, item, rest) => Chain.push<k>(f(item), explicitMap<k>(f, rest))
+}
+
+public theorem explicitSame<n: Nat>(f: Nat -> Nat, chain: Chain<n>):
+    explicitMap(f, chain) == mapChain(f, chain) by proof { @exact(refl) }
+
+public fun runExplicit(n: Nat): List<Nat> #transparent =
+    values(explicitMap({ x: Nat -> Succ(x) }, countdown(n)))

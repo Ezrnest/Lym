@@ -37,6 +37,8 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 结构递归只接受能追溯到更小构造器字段的实参。给原实参、外来的同类型值或任意计算结果取别名都不能建立下降。参数、索引、层级和统一参数约束仍须满足。变化的非结构参数与 `#requires` 的证据按每次调用检查。
 
+对带索引的族，可由递归字段的实际类型确定本次调用的索引。例如[变长链的映射](../../tests/installed-toolchain/recursion/client/Countdown.lymx)接收 `chain: Chain<n>`。在 `Chain.push(k, item, rest)` 分支中，`rest` 的类型是 `Chain<k>`，递归调用可显式传 `<k>` 或省略。写 `<n>` 指的是当前链的长度，不能代替尾部长度。检查器按形参顺序代入新索引，固定参数仍须符合代入后的类型。若函数只接受 `Chain<Succ(n)>`，仅知道 `rest: Chain<k>` 无法满足该声明，即使省略索引也不能直接递归。
+
 普通非虚实例方法可以用 `this.method(smaller)` 表达自身的结构递归。调用按普通成员规则选择重载，使用实际求值的接收者，并核对参数的下降证据。只声明 `#nothrow` 时，递归仍可经运行续体执行，该声明没有提供终止保证。
 
 消去器的递归假设表达核心递归。两次源码调用各自求值。把一次调用的结果绑定为 `val` 后，对绑定的读取复用该结果。 [共享求值](../implementation/checked-source-sharing.md)

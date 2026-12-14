@@ -479,9 +479,11 @@ def recursion_case(checker, record, *, profile=False):
                 ("wrongHead", "Chain.push<k>(k, countdown(k))", "Chain.push<k>(Succ(k), countdown(k))", ["type mismatch"]),
                 ("noAgreement", "step, respects, left, right", "step, left, right", ["type mismatch"]),
                 ("wrongMap", "f(item), mapChain(f, rest)", "item, mapChain(f, rest)", ["type mismatch"]),
+                ("outerIndex", "explicitMap<k>(f, rest)", "explicitMap<n>(f, rest)", ["index does not match the smaller field"]),
                 ("wrongOutput", "[2, 1], [2, 1, 0]", "[2, 1], [2, 1]", ["type mismatch"]),
             ])
-            for name in (target, concrete, "client.actualEdge", "client.anyWitness", "client.readMap", "client.observed"):
+            for name in (target, concrete, "client.actualEdge", "client.anyWitness", "client.readMap",
+                         "client.explicitSame", "client.observed"):
                 issuer.export(name, client)
             requests = issuer.dependencies(concrete)
             decrease, = requests
@@ -495,6 +497,7 @@ def recursion_case(checker, record, *, profile=False):
         audit.verify("concreteOnly", concrete, pending={decrease: owner})
         audit.verify("computation", concrete, [decrease])
         audit.verify("preserveValues", "client.readMap")
+        audit.verify("explicitIndex", "client.explicitSame")
         audit.verify("readCountdown", "client.observed", [decrease])
         audit.verify("clientOnly", target, pending={decrease: owner, unfold: owner})
         audit.verify("afterDecrease", target, [decrease], pending={unfold: owner})

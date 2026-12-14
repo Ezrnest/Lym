@@ -52,25 +52,6 @@ internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm
     return (head as? LymTerm.Const) to arguments.asReversed()
 }
 
-internal class StructuralCall(
-    val target: LName,
-    override val arity: Int,
-    override val genericParameterCount: Int,
-    val subjectOperand: Int,
-    val match: Int,
-    private val hypotheses: Map<Int, Int>,
-) : RecursiveTarget {
-    fun smallerField(scope: LogicScope, operand: LymTerm?, where: SourceSpan): Int {
-        val local = operand as? LymTerm.BVar
-            ?: throw LogicDiagnostic(where, "recursive call needs a direct smaller constructor field")
-        val field = scope.bindings.lastIndex - local.index
-        if (field !in hypotheses) throw LogicDiagnostic(where, "recursive call needs a direct smaller constructor field")
-        return field
-    }
-
-    fun hypothesis(scope: LogicScope, field: Int): LymTerm = bound(scope.bindings.lastIndex - hypotheses.getValue(field))
-}
-
 internal class StructuralMatch(val syntax: Expr.When, val subjectPosition: Int, val parameters: RecursiveParameters)
 
 internal sealed interface EffectRegionBody {
@@ -156,8 +137,6 @@ internal class LogicElimination(
             }
         }
     }
-
-    private data class StructuralDefinition(val function: LName, val subjectOperand: Int, val genericParameterCount: Int)
 
     private data class CaseParameter(val position: Int, val name: String?, val contextDepth: Int?)
 
@@ -1296,7 +1275,8 @@ internal class LogicElimination(
             indices = family.indices.map { it.weaken(added) },
         )
         val motive = structuralMotive(match, family).let { it.copy(term = it.term.weaken(added)) }
-        val definition = StructuralDefinition(function, match.subjectPosition - prefix.bindings.size, prefix.bindings.size)
+        val definition = StructuralSignature(function, prefix.bindings.size, match.subjectPosition - prefix.bindings.size,
+            root.subject.type, motive.refinedIndices.mapValues { (_, offset) -> family.family.parameterCount + offset })
         val selection = expressionSelection(match.syntax, outer, elaborateGuard, elaborateCase)
         val coverage = constructorBranches(selection, family.family)
         return cases(selection, outer, liftedFamily, motive, definition, emitter, coverage)
@@ -1523,7 +1503,7 @@ internal class LogicElimination(
         outer: LogicScope,
         target: MatchedFamily,
         motive: Motive,
-        structural: StructuralDefinition?,
+        structural: StructuralSignature?,
         emitter: MatchEmitter<T>,
         coverage: ConstructorCoverage<T>,
         chargeCase: () -> Unit = {},
@@ -1664,8 +1644,8 @@ internal class LogicElimination(
                 scope = scope.hideBindings(caseMotive.caseParameters.map { it.position })
             }
             if (structural != null) {
-                scope = scope.copy(recursion = StructuralCall(structural.function, motive.caseParameters.size + 1,
-                    structural.genericParameterCount, structural.subjectOperand, outer.matchDepth, hypotheses))
+                scope = scope.copy(recursion = StructuralCall(structural, motive.caseParameters.size + 1,
+                    outer.matchDepth, hypotheses))
             }
             val replacements = mutableMapOf<Int, LymTerm>()
             var constructed: LymTerm? = null
