@@ -10,7 +10,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 | --- | --- | --- |
 | [源码策略](../../language-reference/11-proof-language.md#115-自定义-tactic) | `@tactic` 把返回 `ProofPlan` 的顶层全函数注册为策略。分步计划可查询目标、局部证据和归纳假设，预览规则，执行子计划并回溯。[列表归纳](../../../examples/proof-tactics/listindex/Main.lym) · [前缀访问](../../../examples/proof-tactics/prefix/Main.lym) | 更一般的依赖约束传播和跨步骤状态复用 |
 | [项视图](../../../src/frontend/src/main/kotlin/lymc/elab/SourceProofGoal.kt)与[策略调用](../../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) | `ProofTerm` 是有界只读视图，绑定器只显示定义域，`sort` 未携带层级，部分子项可显示为 `opaque`。[查询](../../language-reference/11-proof-language.md#当前目标中的项)能在抽象类型和实际字典下构造投影、拆分与构造应用、打开与关闭绑定器、查类型并比较定义相等。[头部查询](../../language-reference/11-proof-language.md#符号层级与声明身份)可区分不可见、其他项和不同声明，能检查符号层级 | 把查询到的层级实参用于更多依赖约束的传播 |
-| [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | 已接通生成的 `cases` 与 `induction`，使用单族普通消去器。[索引归纳](acceptance.md#索引归纳与多条递归假设)已核对实际字段、外层归纳和依赖后续参数。[行列实例](acceptance.md#多索引与重复变量)核对多个复合索引及重复变量。手写 `@induct` 和 `inductionWith` 共享[互归纳与一层列表嵌套归纳](acceptance.md#多动机归纳)的分支构造 | 相互依赖的索引和更一般的嵌套容器 |
+| [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | `cases` 已覆盖独立族和互归纳组中的单个族。`induction` 使用单族普通消去器。[索引归纳](acceptance.md#索引归纳与多条递归假设)已核对实际字段、外层归纳和依赖后续参数。[行列实例](acceptance.md#多索引与重复变量)核对多个复合索引及重复变量。手写 `@induct` 和 `inductionWith` 共享[互归纳与一层列表嵌套归纳](acceptance.md#多动机归纳)的分支构造 | 相互依赖的索引和更一般的嵌套容器 |
 | [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 支持单条定理和[显式规则组](../../language-reference/13-formal-declarations.md#规则组)。策略可生成 `ProofAction.solve` 或[按目标查询](../../language-reference/11-proof-language.md#按目标查询规则组)显式传入的组，自行选择候选。`@simpOnly` 和 `ProofAction.simpGroups` 在本次选择的规则与局部证据中查找前提，生成[可复核的条件改写](acceptance.md#局部规则组与条件简化) | 模块范围启用、按读取内容精细复用 |
 
 ## 跨包策略的公开边界

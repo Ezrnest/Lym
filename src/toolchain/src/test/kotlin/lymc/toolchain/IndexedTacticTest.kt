@@ -208,14 +208,21 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             val log = LogicObservations(recordTactics = true)
             val checked = session.inspect(files, roots, log)
             for (name in listOf("client.fromLeft", "client.fromRight", "client.byChildren", "client.atZero",
-                "client.atOne", "client.zeroByPlan", "client.unmarkedByPlan")) {
+                "client.atOne", "client.zeroByPlan", "client.unmarkedByPlan", "client.reversed", "client.onlyZero",
+                "client.noReturn", "client.onlyZeroByPlan")) {
                 val report = checked.selectExport(name).owner.replayDependencies(LName(name))
                 assertEquals(emptySet(), report.axioms)
                 assertEquals(emptySet(), report.opaqueTheorems)
             }
             val traces = checkNotNull(log.tacticTrace)
-            assertEquals(5, traces.size)
-            for (trace in traces) assertEquals("inductWith", trace.events.first().operation)
+            assertEquals(7, traces.size)
+            for (trace in traces) {
+                assertEquals(if (trace.tactic == "selectCases") "cases" else "inductWith", trace.events.first().operation)
+            }
+            assertEquals(listOf(listOf("paths.Left.zero", "paths.Left.next"), listOf("paths.Left.zero")),
+                traces.filter { it.tactic == "selectCases" }.map { trace ->
+                    trace.events.filter { it.operation == "refl" }.map { it.branch }
+                })
             assertEquals(listOf(listOf("paths.Left.zero", "paths.Right.back"), listOf("paths.Left.zero", "paths.Left.next")),
                 traces.filter { it.tactic == "commonGoal" }.map { trace ->
                     trace.events.filter { it.operation == "assumption" }.map { it.branch }
@@ -241,6 +248,11 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             reject(pathFile, paths, "@paired(start, L, next, back)", "@paired(start, L, next, next)", "does not match")
             reject(pathFile, paths, "case Right.back(k, tail) with ih => @exact(ok)",
                 "case Right.back(k, tail) with ih => @exact(ih)", "type mismatch")
+            reject(pathFile, paths, "when (x) { case Left.zero => @exact(refl) }",
+                "when (x) { case Right.back(k, t) => @exact(refl) }", "not a constructor")
+            reject(pathFile, paths, "when (x) { case Left.zero => @exact(refl) }", "when (x) {}",
+                "missing constructor case 'paths.Left.zero'")
+            reject(pathFile, paths, "when (x) {}", "when (x) { case Right.back(k, t) => @exact(t) }", "type mismatch")
             val fixed = "@induct(value) {\n        case Left.zero => @exact(ok)"
             reject(pathFile, paths, "$fixed\n        case Right.back(k, tail) with ih => @exact(ok)", fixed,
                 "missing constructor case 'paths.Right.back'")
@@ -289,6 +301,17 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
                 public inductive class Middle: Type { case base(x: First): Middle }
                 public inductive class Last: Type { case end(x: Middle): Last }
             }
+            mutual {
+                public inductive class PublicPart: Type { case exposed: PublicPart }
+                public inductive class PrivateChoice: Type { private case secret: PrivateChoice }
+            }
+            mutual {
+                public inductive class Split: Prop {
+                    case left: Split
+                    case right: Split
+                }
+                public inductive class Concrete: Type { case value: Concrete }
+            }
             public inductive class Hidden: Type {
                 private case node(children: List<Hidden>): Hidden
             }
@@ -311,6 +334,12 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
                 @both(x, { a: First -> Eq<First>(a, a) }, { b: Last -> Eq<Last>(b, b) })
             }
             public theorem automatic(x: Middle, P: Prop, p: P): P by proof { @auto(x) }
+            public theorem onlyMiddle(x: Middle): x == x by proof {
+                when (x) { case Middle.base(first) => @exact(refl) }
+            }
+            public theorem onlyConcrete(x: Concrete): x == Concrete.value by proof {
+                when (x) { case Concrete.value => @exact(refl) }
+            }
         """.trimIndent()
         val client = source("client/Ordered.lymx", "$header\n$text")
         CompilationSession(listOf(input)).use { session ->
@@ -327,6 +356,11 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             reject("expected 2 companion motives", header.replace("[a, b]", "[a]"))
             reject("cannot infer induction motive", header.replace("[a, b]", "[]"))
             reject("inaccessible", body = "public theorem hide(x: Hidden, p: True): True by proof { @auto(x) }")
+            reject("inaccessible", body =
+                "public theorem hide(x: PublicPart): x == x by proof { when (x) { case PublicPart.exposed => @exact(refl) } }")
+            reject("type mismatch", body =
+                "public ghost fun reveal(x: Concrete): Bool = when (x) { case Concrete.value => true }")
+            reject("mutual induction requires all motives", header.replace("inductionWith(x, [])", "induction(x)"))
             reject("no companion motive", body = "public theorem box(x: Box, p: True): True by proof { @auto(x) }")
             check()
         }

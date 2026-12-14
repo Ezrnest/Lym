@@ -11,6 +11,7 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
 import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedInductive
+import lymc.core.UncheckedInductiveBlock
 import lymc.core.UncheckedRecordClass
 import lymc.core.bound
 import lymc.core.lccInductive
@@ -575,6 +576,49 @@ class ProgramInstallationTest {
         assertContains(assertFailsWith<CoreKernelException> {
             install(cases, wrongHypothesis)
         }.message.orEmpty(), "changes the induction hypothesis")
+    }
+
+    @Test fun mutualMatchMustUseTheSelectedMotiveAndOnlyTheErasedIdentityCompanions() {
+        val source = LymTerm.Const(LName("m.Source"))
+        val packet = LymTerm.Const(LName("m.Packet"))
+        val emit = packet.name.child("emit")
+        val ready = source.name.child("ready")
+        val types = UncheckedInductiveBlock(listOf(
+            UncheckedInductive(source.name, type(0), listOf(UncheckedConstructor(ready, source))),
+            UncheckedInductive(packet.name, type(0), listOf(UncheckedConstructor(emit, LymTerm.Pi(source, packet)))),
+        ))
+        val pick = LName("m.pick")
+        val levels = listOf(level(1))
+        val proposition = LymTerm.Pi(prop(), LymTerm.Pi(bound(0), bound(1)))
+        val identity = LymTerm.Lam(prop(), LymTerm.Lam(bound(0), bound(0)))
+        val motive = LymTerm.Lam(packet, source)
+        val fields = listOf(source, proposition)
+        val branch = SirCase(emit, fields, SirValue.Local(1))
+        fun definition(primary: LymTerm = source, other: LymTerm = proposition, evidence: LymTerm = identity): UncheckedDeclaration {
+            val recursor: LymTerm = LymTerm.Const(packet.name.child("rec"), levels)
+            val body = listOf(LymTerm.Lam(source, other), LymTerm.Lam(packet, primary), evidence,
+                fields.foldRight(bound(1), LymTerm::Lam), bound(0)).fold(recursor, LymTerm::App)
+            return UncheckedDeclaration(pick, LymTerm.Pi(packet, source), LymTerm.Lam(packet, body))
+        }
+        fun install(candidate: UncheckedDeclaration, cases: List<SirCase> = listOf(branch)) = ModuleInstallation().install("m") {
+            inductives(types, setOf(source.name, packet.name), emptySet(), emptyMap())
+            val match = SirValue.Match(packet.name, levels, emptyList(), emptyList(), motive, SirValue.Local(0), cases)
+            program(SirFunction(pick, emptyList(), listOf(packet), source, match, 0), candidate)
+        }
+        assertNotNull(install(definition()).programOf(pick))
+        fun reject(candidate: UncheckedDeclaration, reason: String) {
+            LymKernel.create().apply {
+                checkInductiveBlock(types)
+                checkDeclaration(candidate)
+            }
+            assertContains(assertFailsWith<CoreKernelException> { install(candidate) }.message.orEmpty(), reason)
+        }
+        reject(definition(primary = LymTerm.Let(type(0), source, bound(0))), "selected motive")
+        reject(definition(other = LymTerm.Let(prop(), proposition, bound(0))), "companion motive")
+        reject(definition(evidence = LymTerm.Let(proposition, identity, bound(0))), "companion case")
+        assertContains(assertFailsWith<CoreKernelException> {
+            install(definition(), listOf(SirCase(ready, emptyList(), SirValue.Proof(identity)), branch))
+        }.message.orEmpty(), "checked recursor signature")
     }
 
     @Test fun recordCorrespondenceChecksMemberIdentityAndProofClassification() {

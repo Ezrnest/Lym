@@ -33,8 +33,10 @@ import lymc.frontend.ast.ProofCaseBranch
 import lymc.frontend.ast.ProofStmt
 import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.WhenMotive
+import lymc.sir.MatchCompanion
 import lymc.sir.SirCase
 import lymc.sir.SirValue
+import lymc.sir.matchCases
 
 internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm>> {
     val arguments = ArrayList<LymTerm>()
@@ -426,7 +428,7 @@ internal class LogicElimination(
         prove: (ProofBlock, LogicScope, LymTerm) -> LymTerm,
     ): LymTerm {
         val value = elaborate(subject, scope, null)
-        val target = matchedFamily(scope, kernel.infer(scope.context, value), subject.span, allowMutual = true)
+        val target = matchedFamily(scope, kernel.infer(scope.context, value), subject.span)
         val selection = proofSelection(subject, branches, where, CaseMode.INDUCTION, prove)
         val nested = target.family.nestedRecursor
         val recursor = if (nested != null && needsNestedInduction(target, selection, nested)) nested else target.family.recursor
@@ -629,7 +631,10 @@ internal class LogicElimination(
         subject: LymTerm, scope: LogicScope, target: LymTerm, where: SourceSpan, induct: Boolean,
         companions: List<LymTerm>?, charge: () -> Unit,
     ): Pair<List<ScopedProofGoal<LogicScope>>, (List<LymTerm>) -> LymTerm> {
-        val family = matchedFamily(scope, kernel.infer(scope.context, subject), where, allowMutual = companions != null)
+        val family = matchedFamily(scope, kernel.infer(scope.context, subject), where)
+        if (induct && companions == null && family.family.recursor.blockInductiveNames.size != 1) {
+            throw LogicDiagnostic(where, "mutual induction requires all motives; use inductionWith")
+        }
         val mode = if (induct) CaseMode.TACTIC_INDUCTION else CaseMode.TACTIC_CASES
         val branches = if (companions == null && family.family.constructors.isEmpty()) emptyList() else listOf(
             Branch(null, where) { local, goal, _ -> ScopedProofGoal(local, ProofGoal(local.context, goal)) },
@@ -1072,7 +1077,7 @@ internal class LogicElimination(
         if (selection.condition is Condition.Decision && family.family.name != decisionFamily) {
             throw LogicDiagnostic(selection.subjectSpan, "proposition condition needs an executable Decidable value")
         }
-        if (selection.mode == CaseMode.DESTRUCTURE && family.family.recursor.constructorCases.size != 1) {
+        if (selection.mode == CaseMode.DESTRUCTURE && family.family.constructors.size != 1) {
             throw LogicDiagnostic(selection.span, "destructuring requires a single-constructor inductive subject")
         }
         val coverage = split ?: constructorBranches(selection, family.family)
@@ -1092,7 +1097,7 @@ internal class LogicElimination(
             ?: List(family.indices.size + 1) { null }
         val motiveScope = bindMotive(scope, family, names, annotation?.span ?: selection.span)
         val restrictIndex = family.hasFixedIndex() &&
-            (coverage.hasWildcard || coverage.constructorCount < family.family.recursor.constructorCases.size)
+            (coverage.hasWildcard || coverage.constructorCount < family.family.constructors.size)
         val restrictMotive = selection.mode != CaseMode.DESTRUCTURE
         if (annotation == null && expected != null && restrictMotive && restrictIndex) {
             fixedIndexMotive(scope, motiveScope, family, subject, expected, selection.span, split?.neededPositions.orEmpty())?.let {
@@ -1245,8 +1250,11 @@ internal class LogicElimination(
 
         val parameters = recursiveParameters(scope, result, staticCount, position) ?: return null
         val target = matchedFamily(parameters.prefix, parameters.subject.type, syntax.subject.span)
-        val recursive = target.family.recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }
-        if (target.hasFixedIndex() && (!recursive || syntax.cases.size < target.family.recursor.constructorCases.size &&
+        val recursive = target.family.recursor.matchCases.any { case ->
+            case.recursiveFields.any { it.inductiveName == target.family.name }
+        }
+        if (target.family.recursor.blockInductiveNames.size != 1 && !recursive) return null
+        if (target.hasFixedIndex() && (!recursive || syntax.cases.size < target.family.constructors.size &&
                 syntax.cases.all { it.pattern.withoutAlias() is Pattern.Constructor })) return null
         return StructuralMatch(syntax, position, parameters)
     }
@@ -1345,15 +1353,15 @@ internal class LogicElimination(
         )
     }
 
-    private fun matchedFamily(scope: LogicScope, domain: LymTerm, where: SourceSpan, allowMutual: Boolean = false): MatchedFamily {
+    private fun matchedFamily(scope: LogicScope, domain: LymTerm, where: SourceSpan): MatchedFamily {
         val (head, arguments) = familyApplication(kernel.whnf(scope.context, domain))
         val family = head?.let { kernel.environment.lookupInductive(it.name) }
         if (head == null || family == null) throw LogicDiagnostic(where, "when needs a checked inductive type")
         if (isNominalClass(head.name)) {
             throw LogicDiagnostic(where, "matching a nominal class requires checked object lowering")
         }
-        if (!allowMutual && family.recursor.blockInductiveNames.size != 1) {
-            throw LogicDiagnostic(where, "mutual inductive elimination requires all motives")
+        if (family.recursor.blockInductiveNames.size != 1 && !canUseEliminator(family.recursor.recursorName)) {
+            throw LogicDiagnostic(where, "inaccessible eliminator '${family.recursor.recursorName}'")
         }
         if (arguments.size != family.familyArity) throw LogicDiagnostic(where, "when subject type must supply all family arguments")
         return MatchedFamily(head, family, arguments.take(family.parameterCount), arguments.drop(family.parameterCount))
@@ -1537,7 +1545,16 @@ internal class LogicElimination(
         val recursorHead = recursorHead(target, motive.level, recursor)
         val application = RecursorApplication(outer, selection.span, recursorHead)
         for (parameter in parameters) application.apply(parameter)
-        if (group == null) application.apply(motive.term) else {
+        if (group == null) {
+            for (name in recursor.blockInductiveNames) {
+                if (name == family.name) application.apply(motive.term)
+                else {
+                    chargeCase()
+                    val binder = application.binder()
+                    application.apply(MatchCompanion.motive(binder.domain), binder)
+                }
+            }
+        } else {
             for ((name, predicate) in group.motives) {
                 try {
                     application.apply(predicate)
@@ -1550,6 +1567,7 @@ internal class LogicElimination(
         val elaboratedCases = ArrayList<ElaboratedCase<T>>(constructors.size)
         val domains = application.caseDomains(constructors.size, chargeCase)
         for ((caseIndex, constructor) in constructors.withIndex()) {
+            if (group == null && constructor.inductiveName != family.name) continue
             val owner = group?.families?.getValue(constructor.inductiveName) ?: target
             val primary = owner.family.name == target.family.name
             val caseMotive = if (primary) motive else motive.copy(refinedIndices = emptyMap(),
@@ -1621,13 +1639,14 @@ internal class LogicElimination(
                 if (hypothesisName != null) fieldNames.add(hypothesisName)
                 val inductionPosition = scope.bindings.size
                 hypothesisPositions += inductionPosition
-                if (selection.mode != CaseMode.TACTIC_CASES) {
+                val hidden = selection.mode == CaseMode.TACTIC_CASES || group == null && recursive.inductiveName != family.name
+                if (!hidden) {
                     scope = scope.withInductionOrigin(inductionPosition, constructor.constructorName, offset, fieldPosition)
                 }
                 bind(hypothesisName)
-                scope = when (selection.mode) {
-                    CaseMode.TACTIC_CASES -> scope.hideBindings(listOf(inductionPosition))
-                    CaseMode.TACTIC_INDUCTION -> scope.withAnonymousProofBinding(inductionPosition)
+                scope = when {
+                    hidden -> scope.hideBindings(listOf(inductionPosition))
+                    selection.mode == CaseMode.TACTIC_INDUCTION -> scope.withAnonymousProofBinding(inductionPosition)
                     else -> scope
                 }
             }
@@ -1751,7 +1770,13 @@ internal class LogicElimination(
         if (split == null && !selection.mode.generated) completePatternCoverage(fallback, selection.branches)
         val assemble: ((T) -> LymTerm) -> LymTerm = { materialize ->
             val applied = application.copy()
-            for (case in elaboratedCases) {
+            val branches = elaboratedCases.iterator()
+            for ((index, constructor) in constructors.withIndex()) {
+                if (group == null && constructor.inductiveName != family.name) {
+                    applied.apply(MatchCompanion.branch(domains[index]))
+                    continue
+                }
+                val case = branches.next()
                 val evidence = when (val body = case.body) {
                     is CaseBody.Impossible -> body.value.term
                     is CaseBody.Source -> materialize(body.value)
@@ -1891,7 +1916,7 @@ internal class LogicElimination(
                 continue
             }
             val name = resolve(family, pattern.name, pattern.span)
-            val constructor = family.recursor.constructorCases.firstOrNull { it.constructorName == name }
+            val constructor = family.recursor.matchCases.firstOrNull { it.constructorName == name }
                 ?: throw LogicDiagnostic(pattern.span, "'${pattern.name}' is not a constructor of '${family.name}'")
             if (pattern.args.size != constructor.fieldCount) throw LogicDiagnostic(pattern.span, "wrong number of constructor fields")
             byConstructor.getOrPut(name, ::mutableListOf).add(row)

@@ -38,3 +38,8 @@ public fun paired(subject: ProofRef, companion: ProofRef, left: ProofRef, right:
 public fun commonGoal(subject: ProofRef): ProofPlan =
     ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(subject, [])]),
         ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
+
+@tactic
+public fun selectCases(subject: ProofRef): ProofPlan =
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.cases(subject)]),
+        ProofPlan.allGoals(ProofPlan.sequence([ProofAction.refl]))])

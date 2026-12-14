@@ -346,7 +346,7 @@ public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related
 
 [索引归纳策略](../../tests/installed-toolchain/indexed/induction/Index.lymx)用 `typeOf(field)` 取得递归字段的实际类型，再用 `argumentOf` 读取末尾索引。它约定各递归字段有共同的末尾索引，步骤定理先接收这个索引，再按构造器顺序接收各字段与相应的归纳假设。[等高树客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)中的 `@byIndex(tree, join<A>) { @exact(refl) }` 使用叶子证明和两份子树假设证明镜像的对合律。
 
-这两个生成动作使用单族普通消去器。多动机归纳可用手写 `@induct` 的假设标注，也可用 `ProofAction.inductionWith(subject, companions)`。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
+`cases` 也能对[互归纳组里的单个族](13-formal-declarations.md#136-匹配与结构递归)分类，只显示该族的可达构造器，不引入归纳假设。`induction` 使用单族普通消去器。多动机归纳可用手写 `@induct` 的假设标注，也可用 `ProofAction.inductionWith(subject, companions)`。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
 
 主族的动机从当前目标取得。`companions` 是一列当前作用域中的项引用，按消去器的动机顺序排列并跳过主族。每个动机都要按实际索引、族参数和层级检查。给出非空列表时必须一次给齐。列表为空时，仅在主目标独立于所选对象和被泛化的索引时，才可推导常值伴随动机。主族因固定索引引入的前提不会成为伴随族的目标，但在递归回主族时仍须满足。单族没有受检嵌套消去器时，使用 `induction`。
 

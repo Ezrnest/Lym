@@ -287,11 +287,18 @@ def check_grid(checker, inputs, issuer, environment, record):
 
 def check_grouped(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
-    if sorted(t["tactic"] for t in traces) != ["commonGoal", "commonGoal", "paired", "paired", "simplifyInduction"]:
+    if sorted(t["tactic"] for t in traces) != [
+            "commonGoal", "commonGoal", "paired", "paired", "selectCases", "selectCases", "simplifyInduction"]:
         raise RuntimeError(f"unexpected grouped induction traces: {traces}")
     fixed = []
+    selected = []
     for trace in traces:
         events = trace["events"]
+        if trace["tactic"] == "selectCases":
+            if trace["result"] != "closed" or events[0]["operation"] != "cases":
+                raise RuntimeError("expected a complete match on the selected family")
+            selected.append([e["branch"] for e in events if e["operation"] == "refl"])
+            continue
         if trace["result"] != "closed" or events[0]["operation"] != "inductWith":
             raise RuntimeError("expected a complete multi-motive induction")
         if trace["tactic"] == "paired":
@@ -308,6 +315,8 @@ def check_grouped(checker, inputs, issuer, environment, record):
                 raise RuntimeError(f"incorrect nested induction branches: {events}")
     if fixed != [["paths.Left.zero", "paths.Right.back"], ["paths.Left.zero", "paths.Left.next"]]:
         raise RuntimeError(f"incorrect fixed indices in mutual induction: {fixed}")
+    if selected != [["paths.Left.zero", "paths.Left.next"], ["paths.Left.zero"]]:
+        raise RuntimeError(f"incorrect ordinary cases in mutual block: {selected}")
     check_rejections(checker, inputs, issuer, environment, elapsed, [
         ("wrongRight", "@paired(start, R", "@paired(start, L", ["invalid companion motive for 'paths.Right'"]),
         ("wrongLeft", "@paired(start, L", "@paired(start, R", ["invalid companion motive for 'paths.Left'"]),
@@ -315,6 +324,8 @@ def check_grouped(checker, inputs, issuer, environment, record):
         ("otherIndex", "Eq<Nat, k, 1> -> L(k, tail)", "Eq<Nat, k, 0> -> L(k, tail)", ["type mismatch"]),
         ("missingCompanion", "case Right.back(k, tail) with ih => @exact(ok)", "",
          ["missing constructor case 'paths.Right.back'"]),
+        ("dropReachable", "when (x) { case Left.zero => @exact(refl) }", "when (x) {}",
+         ["missing constructor case 'paths.Left.zero'"]),
     ])
     record("grouped", searchSeconds=elapsed, tacticTrace=traces)
 

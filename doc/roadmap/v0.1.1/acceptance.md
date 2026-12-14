@@ -361,6 +361,10 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 加入这四个目标后，安装版 `--profile --case nestedTree --jobs 1` 用时 39.49 秒。两个客户包的 11 条声明首次定型用 1,001 毫秒，原会话复查和新进程恢复分别为 4 和 897 毫秒，均未再次定型客户。移走源码、发布库和缓存后，共核对九份附件。新增四份附件各为 25,789 至 26,627 字节，单份复核用时 1.61 至 1.65 秒，没有待补定理、定义或公理。
 
+在同一组路径上，[普通分类](../../../tests/installed-toolchain/formalization/client/client/Paths.lymx)用 `when` 匹配右族中的左族字段。`reversed` 证明这种写法和直接匹配左族结果一致，生成策略 `selectCases` 仅打开 `Left.zero`、`Left.next`。对于 `Left<0>`，手写和生成分类都只需 `Left.zero`。对于 `Right<false>`，手写分类用空分支证明矛盾。删除可达分支、通过公开类型调用带私有构造器的整组消去器、绕过整组消去层级限制都会失败。[程序核验回归](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)还检查替换主族动机、伴随动机或证明后，核心项即使仍然定型也不能冒充对应程序。
+
+加入普通分类后，安装版 `--profile --case nestedTree --jobs 1` 用时 53.44 秒。两个客户包的 17 条声明首次定型用 1,006 毫秒，同会话复查和新进程恢复分别 4 和 914 毫秒，没有重新定型。共核对十三份附件。新增四份附件各为 29,428 至 30,154 字节，单份复核用时 1.63 至 1.73 秒，无待补项或公理依赖。
+
 ### 局部规则组与条件简化
 
 [客户](../../../tests/installed-toolchain/simplification/client/Simplify.lymx)分别导入三个独立发布的包。[策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)在调用时选择规则组。[第一组](../../../tests/installed-toolchain/simplification/guard/Fixed.lymx)把 `apply(f,x)` 化为 `x`，前提为 `f(x) == x`。当 `f = box<A>(flag)` 时，[第二组](../../../tests/installed-toolchain/simplification/boxes/Rules.lymx)用对布尔参数的分类证明这个前提。两条计算方程已发布，但未知的 `flag` 阻止直接归约。外层任意函数 `g` 下的改写还需要等式消去。

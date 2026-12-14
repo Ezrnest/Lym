@@ -18,6 +18,7 @@ import lymc.core.outerBinders
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.sir.ErasedIndexRecursion
+import lymc.sir.MatchCompanion
 import lymc.sir.ProgramLocalDefinition
 import lymc.sir.RecordFieldBinding
 import lymc.sir.SirCase
@@ -26,6 +27,7 @@ import lymc.sir.SirScope
 import lymc.sir.SirValue
 import lymc.sir.matchesLiteral
 import lymc.sir.erasedIndexRecursion
+import lymc.sir.matchCases
 import lymc.sir.purePostconditionName
 
 /** Actual motive terms from the checked application, scoped by its index and witness binders. */
@@ -236,6 +238,37 @@ private fun checkApplication(
     }
     if (call != head) reject("checked body uses a different SIR target than '${head.name}'")
     return operands
+}
+
+/** Recover the selected cases and trailing indices from the checked recursor, in declaration order. */
+private fun CoreRecursor.matchOperands(
+    term: LymTerm, head: LymTerm.Const, parameters: List<LymTerm>, motive: LymTerm, kernel: LymKernel,
+    reject: (String) -> Nothing,
+): List<LymTerm> {
+    if (blockInductiveNames.size == 1) {
+        return checkApplication(term, head, parameters + motive, constructorCases.size + indexCount + 1, reject)
+    }
+    val operands = checkApplication(term, head, parameters, fixedArgumentCount - parameterCount, reject)
+    for ((index, name) in blockInductiveNames.withIndex()) {
+        if (name == inductiveName) {
+            if (operands[index] != motive) reject("checked mutual match changes the selected motive")
+        } else {
+            val companion = kernel.environment.lookupInductive(name) ?: reject("missing match companion '$name'")
+            if (!MatchCompanion.isMotive(operands[index], companion.indexCount)) {
+                reject("checked mutual match changes the companion motive for '$name'")
+            }
+        }
+    }
+    return buildList {
+        for ((index, layout) in constructorCases.withIndex()) {
+            val branch = operands[caseArgumentOffset - parameterCount + index]
+            if (layout.inductiveName == inductiveName) add(branch)
+            else if (!MatchCompanion.isBranch(branch, layout)) {
+                reject("checked mutual match changes the companion case for '${layout.constructorName}'")
+            }
+        }
+        addAll(operands.subList(indexArgumentOffset - parameterCount, operands.size))
+    }
 }
 
 internal fun checkedRecordProjectionReceiver(
@@ -779,14 +812,14 @@ private fun checkProgramValueBody(
                 }
                 val family = kernel.environment.lookupInductive(value.family) ?: reject("unknown SIR match family '${value.family}'")
                 val recursor = family.recursor
-                val layouts = recursor.constructorCases
-                if (recursor.blockInductiveNames.size != 1 || value.parameters.size != recursor.parameterCount ||
+                val layouts = recursor.matchCases
+                if (value.parameters.size != recursor.parameterCount ||
                     value.indices.size != recursor.indexCount || value.cases.size != layouts.size) {
                     reject("SIR match does not match the checked recursor signature")
                 }
                 val actualParameters = value.parameters.map { scope.sourceTerm(it) }
-                val arguments = checkApplication(term, LymTerm.Const(recursor.recursorName, value.universes),
-                    actualParameters + scope.sourceTerm(value.motive), layouts.size + recursor.indexCount + 1, ::reject)
+                val arguments = recursor.matchOperands(term, LymTerm.Const(recursor.recursorName, value.universes),
+                    actualParameters, scope.sourceTerm(value.motive), kernel, ::reject)
                 if (arguments.subList(layouts.size, arguments.lastIndex) != value.indices.map { scope.sourceTerm(it) }) {
                     reject("checked match changes an index argument")
                 }
