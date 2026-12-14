@@ -102,6 +102,45 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun checkingAnEntryBoundBetweenCallsPreservesTheCurrentObservation() {
+        val file = root.resolve("steps").createDirectories().resolve("Box.lym")
+        val source = """
+            package steps
+            import lym.core.*
+            import lym.math.nat.order.*
+            public class Box(private var count: Size) {
+                public ghost val length: Size = this.count
+                public fun step(): Unit #nothrow #ensures { this.length == old(this.length) + 1 } {
+                    this.count = this.count + 1
+                }
+                public fun insert(i: Size): Unit
+                    #requires { valid: natLe(i.toNat,this.length.toNat) }
+                    #ensures { this.length == old(this.length) + 1 } {
+                    this.count = this.count + 1
+                }
+                public fun reset(): Unit #nothrow #ensures { this.length == 0 } { this.count = 0 }
+            }
+            public fun grow(xs: Box): Unit #ensures { xs.length == (old(xs.length) + 1) + 1 } {
+                val alias = xs
+                xs.step()
+                alias.insert(0)
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            val entry = compiler.check(listOf(file), listOf(root)).selectExport("steps.grow")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            for (bad in listOf(
+                source.replace("xs.step()", "xs.step(); alias.reset()"),
+                source.replace("(old(xs.length) + 1) + 1", "old(xs.length) + 1"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            }
+        }
+    }
+
     @Test fun aPublishedValueGuaranteeCanDetermineTheInitialFieldOfANewObject() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")

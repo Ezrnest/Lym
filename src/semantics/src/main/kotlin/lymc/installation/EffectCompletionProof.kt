@@ -3,6 +3,7 @@ package lymc.installation
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
+import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymKernel
@@ -2868,7 +2869,16 @@ private class EffectCompletionProof(
             val raised = continueAtExit(scope, machine, machine.errorType, target.demand, raised = true, before.frozen)
             return machine.applyLinked(linkedPost, result, arguments + raised)
         }
-        val knownPost = framed?.post ?: observation?.predicate ?: CompletionDemand.Finish.post(machine, result)
+        val signed = framed?.post ?: observation?.predicate
+        // A heap request installs its reached heap in a new entry state.
+        // Reuse the same term for the next call's entry observations. This
+        // keeps a read between two calls from hiding a previous equality
+        // under a projection of withEntryHeap. Kernel conversion checks it.
+        val knownPost = when {
+            signed == null -> CompletionDemand.Finish.post(machine, result)
+            before.reachedHeap == null -> signed
+            else -> CoreOccurrenceSpecialization(heapAt(machine, before.value), before.reachedHeap, 0)(signed)
+        }
         val exit = RetainedCallExit(before, result, capturesFailure, knownPost, observation, returnsOutcome, framed?.fields.orEmpty())
         val normal = continueRetainingObjects(scope, machine, exit, target, raised = false)
         val raised = continueRetainingObjects(scope, machine, exit, target, raised = true)
