@@ -4036,17 +4036,34 @@ class InstallationTransaction internal constructor(
         // Validate the declared bounds even when this body only passes the callback through.
         for (path in source.callbackPaths()) path.recordProjections.forEach(::checkReference)
         val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
-        val completion = if (needsCompletion) certifyCompletion(kernel, linkedWorkers, certificateReferences,
-            supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, source.contract,
-            jointValueClaims, callbackPolicies) else null
-        val termination = completion?.termination
-        val dataAccess = accessPolicy?.let {
+        fun proveAccess() = accessPolicy?.let {
             val invoked = body.calls.callbackInvocations.values.mapNotNullTo(sortedSetOf()) { site -> site.parameter }
             for (parameter in invoked) if (parameter !in callbackPolicies) {
                 throw CoreKernelException("program '${sir.name}' needs a #reads/#modifies bound for callback argument ${parameter + 1}")
             }
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess, callbackPolicies)
         }
+        val completion = if (!needsCompletion) null else try {
+            certifyCompletion(kernel, linkedWorkers, certificateReferences, supplied, jointHeapClaims,
+                parameterAdmissions.completionAdmissions(), provesTermination, source.contract, jointValueClaims, callbackPolicies)
+        } catch (failure: CoreKernelException) {
+            // A forbidden access may also hide a callee's entry observation.
+            // Keep the original error and report an independent bound failure
+            // alongside it. Replay stops at the first invalid certificate.
+            if (supplied == null && accessPolicy != null) {
+                try {
+                    proveAccess()
+                } catch (accessFailure: CoreKernelException) {
+                    throw CoreKernelException("${failure.message}\n${accessFailure.message}", failure.missingDeclaration).also {
+                        it.initCause(failure)
+                        it.addSuppressed(accessFailure)
+                    }
+                }
+            }
+            throw failure
+        }
+        val termination = completion?.termination
+        val dataAccess = proveAccess()
         // A straight-line implementation may need a local receipt even when its
         // public #throws admits more exits. Keep the public signature unchanged.
         val localCandidate = !exported && terminating ||

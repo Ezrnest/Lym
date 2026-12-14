@@ -129,7 +129,9 @@ class EffectAccessTest {
             val entry = checkSource().selectExport("api.relay")
             assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
             provider.writeText(source.replace("#reads {p.ref,p.ref.n} #modifies {p.ref.n}", "#modifies {p.other.n}"))
-            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "no witnessed allocation")
+            val unavailable = assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty()
+            assertContains(unavailable, "no witnessed allocation")
+            assertContains(unavailable, "could not establish #reads/#modifies")
             provider.writeText(source.replace("#reads {p.ref,p.ref.n} #modifies {p.ref.n}", "#reads {p.ref,p.ref.n} #modifies {p.other.n}"))
             assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#modifies")
             provider.writeText(source + """
