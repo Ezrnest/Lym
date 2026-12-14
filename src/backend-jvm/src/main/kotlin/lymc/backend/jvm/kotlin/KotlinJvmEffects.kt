@@ -77,10 +77,11 @@ private fun KotlinValues.nominalConstructor(
             else -> "" to "p$argument"
         }
     }
-    val parameters = layout.constructorParameters.mapIndexed { index, type ->
+    val parameters = layout.constructorParameters.indices.map { index ->
         val binding = constructorNames[index]
         val storage = if (publicFields && binding.first.isNotEmpty()) "@kotlin.jvm.JvmField " else ""
-        val fieldType = layout.erasedArguments[index]?.takeIf { layout.hasGenericSignature && publicFields }?.let { "P$it" } ?: typeName(type)
+        val fieldType = layout.erasedArguments[index]?.takeIf { layout.hasGenericSignature && publicFields }?.let { "P$it" }
+            ?: typeName(layout.storageType(index))
         "$storage${binding.first}${binding.second}: $fieldType"
     }.joinToString()
     val parentMessage = when (message) {
@@ -508,7 +509,7 @@ internal fun StringBuilder.writeRegionBody(
             val layout = layouts[slot.layout]
             if (layout.placement != JvmNominalPlacement.PROVIDER_STORAGE || nominalAbi?.className(slot.layout) == null ||
                 layout.argumentSlotForField(slot.field) !in layout.erasedArguments) return access
-            val type = layout.fields[slot.field].type.resultType()
+            val type = layout.storageType(layout.argumentSlotForField(slot.field)).resultType()
             return if (type == JvmValueType.Erased) access else values.fromErased(access, type)
         }
         when (instruction) {
@@ -516,16 +517,24 @@ internal fun StringBuilder.writeRegionBody(
                 appendLine("${indent}val v${instruction.target} = ${values.render(instruction.value)}")
             is JvmEffectInstruction.Evaluate -> appendLine("$indent${values.render(instruction.value)}")
             is JvmEffectInstruction.Allocate -> {
-                val arguments = instruction.arguments.joinToString { values.render(it) }
+                val layout = layouts[instruction.layout]
+                val arguments = instruction.arguments.mapIndexed { slot, value ->
+                    values.storeField(layout, slot, values.render(value))
+                }.joinToString()
                 val type = typeName(JvmEffectType.Nominal(instruction.layout))
                 appendLine("${indent}val v${instruction.target} = $type($arguments)")
             }
             is JvmEffectInstruction.Read -> {
+                val layout = layouts[instruction.field.layout]
                 val read = readField(instruction.field, field(instruction.field, instruction.receiver))
-                appendLine("${indent}val v${instruction.target} = $read")
+                val value = values.loadField(layout, layout.argumentSlotForField(instruction.field.field), read)
+                appendLine("${indent}val v${instruction.target} = $value")
             }
-            is JvmEffectInstruction.Write ->
-                appendLine("$indent${field(instruction.field, instruction.receiver)} = ${values.render(instruction.value)}")
+            is JvmEffectInstruction.Write -> {
+                val layout = layouts[instruction.field.layout]
+                val value = values.storeField(layout, layout.argumentSlotForField(instruction.field.field), values.render(instruction.value))
+                appendLine("$indent${field(instruction.field, instruction.receiver)} = $value")
+            }
             is JvmEffectInstruction.ReadArrayField -> {
                 val field = readField(instruction.field, field(instruction.field, instruction.receiver))
                 val read = values.arrayRead(field, values.render(instruction.index), instruction.erasedLayout)

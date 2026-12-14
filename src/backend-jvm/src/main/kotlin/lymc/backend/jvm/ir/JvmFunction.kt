@@ -162,7 +162,9 @@ internal class JvmNominalLayout(
     val placement: JvmNominalPlacement = JvmNominalPlacement.STRUCTURAL,
     val virtualDeclaration: Int? = null,
     val referenceProtocol: Boolean = false,
+    callableStorage: Map<Int, JvmValueType.Callable> = emptyMap(),
 ) {
+    val callableStorage: Map<Int, JvmValueType.Callable> = java.util.Map.copyOf(callableStorage)
     val fields: List<Field> = java.util.List.copyOf(fields)
     val stableFields: List<StableField> = java.util.List.copyOf(stableFields)
     val virtualSlots: List<JvmVirtualSlot> = java.util.List.copyOf(virtualSlots)
@@ -190,11 +192,18 @@ internal class JvmNominalLayout(
 
     fun argumentSlotForField(fieldSlot: Int): Int = mutableArguments[fieldSlot]
 
+    fun storageType(slot: Int): JvmEffectType =
+        callableStorage[slot]?.let { JvmEffectType.Data(it) } ?: constructorParameters[slot]
+
+    fun storageAdapter(slot: Int): JvmValueAdaptation? = callableStorage[slot]?.let {
+        JvmValueAdaptation.between(constructorParameters[slot].resultType(), it)
+    }
+
     val hasGenericSignature: Boolean get() = placement == JvmNominalPlacement.STRUCTURAL && erasedArguments.isNotEmpty()
 
     fun typeArguments(): List<JvmEffectType> = if (!hasGenericSignature) emptyList() else
         erasedArguments.entries.groupBy { it.value }.toSortedMap().values.map {
-            constructorParameters[it.first().key]
+            storageType(it.first().key)
         }
 
     data class Field(val name: String, val type: JvmEffectType)
@@ -510,7 +519,9 @@ internal fun JvmTargetConfig.nominalLayouts(
                 open = member.kind != MirVirtualMemberKind.OVERRIDE,
                 worker = member.worker)
         }, layout.importedGenericClass, layout.origin.jvmPlacement(), layout.virtualDeclaration?.let(classSlots::getValue),
-        layout.referenceProtocol)
+        layout.referenceProtocol, layout.callableStorage.mapValues { (_, type) ->
+            canonicalValueLayout(type, classSlots).type as JvmValueType.Callable
+        })
 }
 
 /** The JVM descriptor of an inherited slot is fixed by the class that first declared it. */

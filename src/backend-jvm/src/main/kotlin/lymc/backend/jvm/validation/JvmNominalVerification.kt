@@ -35,6 +35,7 @@ internal fun checkJvmNominalLayouts(
     for ((source, layout) in program.layouts.zip(target.layouts)) {
         require(source.nominal.owner == layout.owner && source.nominal.instance == layout.instance &&
             source.erasedStorage == layout.erasedStorage &&
+            source.callableStorage.mapValues { config.canonicalValueLayout(it.value, classSlots).type } == layout.callableStorage &&
             source.importedGenericClass == layout.importedGenericClass && source.origin.jvmPlacement() == layout.placement &&
             source.fields.size == layout.fields.size) {
             "JVM lowering changes the class layout for '${source.nominal.owner}'"

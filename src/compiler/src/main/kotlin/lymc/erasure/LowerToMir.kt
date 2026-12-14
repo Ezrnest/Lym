@@ -135,7 +135,8 @@ internal fun installRuntimeLayout(
             source.parent?.mirIdentity(), declaration.constructor.open, stable, parentConstructor, constructor,
             declaration.mutableArguments, virtualMembers, importedGenericClass = source.importedGenericClass,
             origin = source.mirOrigin(), isException = source.isException, virtualDeclaration = source.genericVirtualDeclaration?.mirIdentity(),
-            referenceProtocol = declaration.referenceProtocol != null))
+            referenceProtocol = declaration.referenceProtocol != null,
+            callableStorage = source.callableStorage.mapValues { it.value.toMirType() }))
         pending.addAll(source.referencedNominalTypes())
     }
 }

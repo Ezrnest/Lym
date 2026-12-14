@@ -110,6 +110,7 @@ internal class JvmNominalAbi(
             if (!includeProviderStorage && layout.placement == JvmNominalPlacement.PROVIDER_STORAGE) continue
             // Host type arguments still need the exact carrier for values in erased storage.
             layout.constructorParameters.forEach(::retain)
+            addAll(layout.callableStorage.values)
             for (member in layout.virtualSlots) {
                 member.parameters.forEach(::retain)
                 (member.result as? JvmValueType)?.let(::add)

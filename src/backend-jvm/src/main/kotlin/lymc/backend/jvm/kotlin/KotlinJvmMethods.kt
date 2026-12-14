@@ -395,7 +395,11 @@ internal class KotlinValues(
             }
             is JvmValue.ConstructRecord -> "${typeName(type)}(${fields.joinToString { render(it, depth) }})"
             is JvmValue.ReadRecordField -> "(${render(receiver, depth)}).f$slot"
-            is JvmValue.ReadStableField -> "(${render(receiver, depth)}).${nominalLayouts.nominalPropertyName(layout, slot, stable = true)}"
+            is JvmValue.ReadStableField -> {
+                val owner = nominalLayouts[layout]
+                val field = "(${render(receiver, depth)}).${nominalLayouts.nominalPropertyName(layout, slot, stable = true)}"
+                loadField(owner, owner.stableFields[slot].argumentSlot, field, depth)
+            }
             // The checked JVM hierarchy admits the receiver at every use of its parent view.
             is JvmValue.NominalUpcast -> return@with render(receiver, depth, returning)
             is JvmValue.ToErased -> "(${render(this.value, depth)} as kotlin.Any)"
@@ -566,6 +570,12 @@ internal class KotlinValues(
         val field = "$receiver.f${projection.index}"
         return projection.fromErased?.let { fromErased(field, it) } ?: field
     }
+
+    fun storeField(layout: JvmNominalLayout, slot: Int, value: String): String =
+        layout.storageAdapter(slot)?.let { adapt(value, it) } ?: value
+
+    fun loadField(layout: JvmNominalLayout, slot: Int, value: String, depth: Int = 0): String =
+        layout.storageAdapter(slot)?.let { adapt(value, it.reverse(), depth) } ?: value
 
     fun adapt(value: String, adaptation: JvmValueAdaptation, depth: Int = 0): String = when (adaptation) {
         is JvmValueAdaptation.ThroughObject ->

@@ -23,6 +23,48 @@ import org.junit.jupiter.api.io.TempDir
 class PartialIndexedStateJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun storedCallbacksUseTheSameCarrierThroughGenericAndConcreteAliases() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("strategies").createDirectories().resolve("Strategy.lym")
+        provider.writeText("""
+            package strategies
+            public class Strategy<A: Type>(val pick: (A,A) -> A, var step: A -> A)
+            public fun apply<A: Type>(s: Strategy<A>, x: A, y: A): A #nothrow {
+                val select = s.pick
+                val advance = s.step
+                return advance(select(x,y))
+            }
+            public fun replace<A: Type>(s: Strategy<A>, f: A -> A): Unit #nothrow { s.step = f }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("strategy.jar"),
+            listOf("strategies.apply","strategies.replace"))
+        java.nio.file.Files.delete(provider)
+        val clientRoot = root.resolve("consumer")
+        val file = clientRoot.resolve("client").createDirectories().resolve("Use.lym")
+        file.writeText("""
+            package client
+            import strategies.*
+            import lym.core.*
+            public fun run(n: Nat): List<Nat> #nothrow {
+                val s = Strategy<Nat>({ x,y -> y }, { x -> Nat.Succ(x) })
+                val a = apply<Nat>(s,0,n)
+                val alias = s
+                replace<Nat>(alias,{ x -> Nat.Succ(Nat.Succ(x)) })
+                val current = s.step
+                val b = current(n)
+                s.step = { x -> x }
+                val c = apply<Nat>(alias,1,n)
+                return [a,b,c,current(0)]
+            }
+        """.trimIndent())
+        val compiled = CompilationSession(listOf(logic)).use { it.check(listOf(file), listOf(clientRoot)) }
+        val entry = assertNotNull(compiled.effectExecutionEntry("client.run"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("use.jar")
+        generateJvmFixture(checked, listOf(library), compiled.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[18, 19, 17, 2]", runtime.display(17)) }
+    }
+
     @Test fun nestedNominalInstancesAreCheckedOnBothSidesOfAnEffectCall() {
         val file = root.resolve("nested").createDirectories().resolve("Calls.lym")
         file.writeText("""

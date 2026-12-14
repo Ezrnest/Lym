@@ -19,6 +19,7 @@ import lymc.translation.mirIdentity
 import lymc.translation.mirOrigin
 import lymc.translation.mirParameters
 import lymc.translation.mirPrimaryFields
+import lymc.translation.toMirType
 import lymc.translation.mirStableFields
 import lymc.translation.mirVirtualKind
 import lymc.translation.referencedNominalTypes
@@ -49,6 +50,9 @@ internal fun checkNominalLayout(
         if (candidate.parent != source.parent?.mirIdentity() || candidate.open != declaration.constructor.open ||
             candidate.referenceProtocol != (declaration.referenceProtocol != null)) {
             reject("changed class ancestry of '${source.name}'")
+        }
+        if (candidate.callableStorage != source.callableStorage.mapValues { it.value.toMirType() }) {
+            reject("changed generic function storage of '${source.name}'")
         }
         if (candidate.erasedStorage != source.erasedStorage) {
             reject("changed erased constructor storage of '${source.name}'")

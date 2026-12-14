@@ -188,7 +188,9 @@ class MirNominalLayout(
     val isException: Boolean = exceptionMessage != null,
     val virtualDeclaration: MirNominalType? = null,
     val referenceProtocol: Boolean = false,
+    callableStorage: Map<Int, MirCallable> = emptyMap(),
 ) {
+    val callableStorage: Map<Int, MirCallable> = java.util.Map.copyOf(callableStorage)
     val fields: List<MirEffectField> = java.util.List.copyOf(fields)
     val stableFields: List<MirStableField> = java.util.List.copyOf(stableFields)
     /** A present plan covers all shared constructor slots. */
@@ -285,6 +287,9 @@ class MirNominalLayout(
             require(erasedArguments.entries.groupBy { it.value }.values.all { entries ->
                 entries.map { parameters[it.key] }.distinct().size == 1
             }) { "effect MIR constructor arguments for one storage slot have different instantiated types" }
+        }
+        require(this.callableStorage.keys.all { it in erasedArguments && parameters.getOrNull(it) is MirEffectType.Callable }) {
+            "MIR generic function storage needs a retained callable constructor argument"
         }
         this.constructorParameters = java.util.List.copyOf(parameters)
         this.mutableArguments = java.util.List.copyOf(mutableSlots)

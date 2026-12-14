@@ -34,6 +34,8 @@ JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总�
 
 泛型运行类和函数值使用已检查的参数、结果和运行载荷。证明、`ghost` 实参及纯逻辑数据按阶段规则擦除。泛型数组按当前发布约定保持对象身份与别名。[阶段与擦除](../language-reference/18-erasure-semantics.md) · [运行布局](architecture.md#数据与运行布局)
 
+泛型类直接保存形如 `(A,A) -> A` 的函数字段时，构造者可能已经知道 `A = Nat`，另一库中的访问者仍只知道 `A`。对可由类声明确定调用表示的字段，安装时从类的开放参数环境取得共享函数接口。JVM 在构造和写入时适配到该接口，读取时按本次实例适配回来。稳定字段和可变字段使用同一规则。仅把函数存成对象再转换到另一接口会导致运行时类型错误。[跨库写回、别名与保存旧函数](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)
+
 ### 连续应用的直接调用
 
 源码的每组括号各自完成一次应用。对 `f(a)(b, c)(d)`，若受检 JVM 目标中可见的中间步骤只创建下一层函数，生成器可把参数依次交给同一个静态方法。全函数的直接入口沿用原参数和保留的局部槽位，跳过已擦除的证明参数。即使后续实参包含条件分支，生成器也可以在分支汇合后直接调用。各实参仍在原指令处求值，抛出异常时会跳过后续实参和函数体。带运行前提的分组全函数在最后一组完成时检查前提。 [全函数入口](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/DirectApplications.kt) · [程序函数转发](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)

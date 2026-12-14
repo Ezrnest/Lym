@@ -80,6 +80,10 @@ class RuntimeNominalType internal constructor(
         val storage = layouts.sharedStorage(declaration) ?: return@lazy null
         storage.erasedArguments.takeIf { storage.fixedArguments.all { (slot, type) -> runtimeArguments[slot] == type } }
     }
+    /** Calling conventions for functions stored through both generic and specialized views. */
+    val callableStorage: Map<Int, RuntimeCallable> by lazy {
+        if (erasedStorage == null) emptyMap() else layouts.sharedStorage(declaration)?.callables.orEmpty()
+    }
     val isException: Boolean by lazy { generateSequence(declaration) { it.parent }.last().name == exceptionRoot }
 
     val parent: RuntimeNominalType? by lazy {
@@ -354,6 +358,8 @@ internal class RuntimeNominalLayouts(
         val bindings = typeBindings()
         val fixed = linkedMapOf<Int, RuntimeValueType>()
         val erased = linkedMapOf<Int, Int>()
+        val callables = linkedMapOf<Int, RuntimeCallable>()
+        val typeSlots = telescope.indices.filter { isEffectTypeParameter(telescope[it].type) }.associateWith { it }
         for ((slot, type) in declaration.constructor.argumentTypes.withIndex()) {
             val known = publicKernel.runtimeType(context, type, bindings)
             if (known != null) {
@@ -363,9 +369,15 @@ internal class RuntimeNominalLayouts(
             val normalized = publicKernel.whnf(context, type)
             if (normalized.maxLooseBVarIndex < 0 && normalized.maxUniverseParameterId < 0) return null
             if (publicKernel.isErasedRuntimeBinding(context, normalized)) return null
+            // The object slot alone cannot adapt a concrete function interface
+            // to a generic one. Fix the callable carrier in the owner's scope.
+            if (normalized is LymTerm.Pi || nominalTypeHead(normalized)?.name == lymc.sir.EffectCallbackType.handle) {
+                val callable = publicKernel.runtimeType(context, normalized, bindings, typeSlots, emptyMap()) as? RuntimeCallable
+                if (callable != null && callable.nominalReferences().none()) callables[slot] = callable
+            }
             erased[slot] = if (normalized is LymTerm.BVar) telescope.lastIndex - normalized.index else telescope.size + slot
         }
-        return SharedNominalStorage(java.util.Map.copyOf(fixed), java.util.Map.copyOf(erased))
+        return SharedNominalStorage(java.util.Map.copyOf(fixed), java.util.Map.copyOf(erased), java.util.Map.copyOf(callables))
     }
 
     fun constructorConstant(type: LymTerm, term: LymTerm): RuntimeConstant? {
@@ -377,4 +389,7 @@ internal class RuntimeNominalLayouts(
     }
 }
 
-internal class SharedNominalStorage(val fixedArguments: Map<Int, RuntimeValueType>, val erasedArguments: Map<Int, Int>)
+internal class SharedNominalStorage(
+    val fixedArguments: Map<Int, RuntimeValueType>, val erasedArguments: Map<Int, Int>,
+    val callables: Map<Int, RuntimeCallable> = emptyMap(),
+)
