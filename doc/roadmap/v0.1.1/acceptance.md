@@ -198,6 +198,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 本次 [独立复核](../../../tools/check_proof_audit.py) 用 `--jobs 3` 导出十份附件，整组墙钟 18.84 秒。移走源码、库和策略实现后，先只复核 28,296 字节的 `customer.groupedAppend` 附件，用时 1.61 秒，唯一未复核依赖为 `algebra.monoidFoldAppend`。补入匹配附件后两条定理通过 `--complete`，用时 1.66 秒。两次的不透明定义、包公理、实际公理和申报公理清单均为空。计时来自单次运行。
 
+### 局部规则组与条件简化
+
+[客户](../../../tests/installed-toolchain/simplification/client/Simplify.lymx)分别导入三个独立发布的包。[策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)在调用时选择规则组。[第一组](../../../tests/installed-toolchain/simplification/guard/Fixed.lymx)把 `apply(f,x)` 化为 `x`，前提为 `f(x) == x`。当 `f = box<A>(flag)` 时，[第二组](../../../tests/installed-toolchain/simplification/boxes/Rules.lymx)用对布尔参数的分类证明这个前提。两条计算方程已发布，但未知的 `flag` 阻止直接归约。外层任意函数 `g` 下的改写还需要等式消去。
+
+安装版单独运行这一组用时 15.07 秒。删除源码、库及生成缓存后，19,496 字节的 `client.useBoth` 附件先列出 `boxes.remove` 与 `guard.fixed`。补入 7,403 字节的前者后只缺后者，再补入 7,601 字节的后者即通过完整复核，额外公理为空。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还核对相反补入顺序和手写 `@simpOnly` 的结果。以局部假设证明前提时仅需 `guard.fixed`。关闭第二组且没有局部证据、换成不相关假设、提交无关证明都被拒绝。
+
 ### 多重集的商归约与公理依赖
 
 [多重集](../../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)的同一份发布包含 `cardOfList` 和 `swapAdjacent`。移走生成目录后，安装版单独复核 `cardOfList`，先检查 `sizeStable` 再恢复 `card` 方程。代表元上的基数等式通过 `refl` 和 `--complete` 检查。包公理列有 `lym.quotient.quotSound`，实际公理、申报公理和不透明前提均为空。

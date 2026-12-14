@@ -21,16 +21,24 @@ internal fun simplifyByRules(
     rules: List<RewriteRule>,
     visibleNames: Set<LName> = emptySet(),
     execution: ProofExecution = ProofExecution(),
+    prove: ((LymTerm) -> LymTerm?)? = null,
+    onRewrite: ((LymTerm, RewriteRule) -> Unit)? = null,
 ): RewrittenGoal {
+    val selected = rules.withIndex().distinctBy { it.value.identity() }
     var target = goal
     val visited = hashSetOf(target)
     val transports = mutableListOf<LymTerm>()
     while (true) {
         val before = transports.size
-        for ((index, rule) in rules.withIndex()) {
+        var blocked: SimplificationFailure? = null
+        for ((index, rule) in selected) {
             val rewritten = try {
-                rewriteByRule(queries, context, target, rule, RewriteDirection.FORWARD, visibleNames, execution)
+                rewriteByRule(queries, context, target, rule, RewriteDirection.FORWARD, visibleNames, execution, prove)
             } catch (_: RewriteRuleMismatch) {
+                continue
+            } catch (missing: MissingRewritePremise) {
+                // Another supplied rule may remove the occurrence which needs this condition.
+                blocked = blocked ?: SimplificationFailure(index, missing.message.orEmpty(), missing)
                 continue
             } catch (failure: RewriteRuleFailure) {
                 throw SimplificationFailure(index, failure.message.orEmpty(), failure)
@@ -44,9 +52,13 @@ internal fun simplifyByRules(
                 throw SimplificationFailure(index, "exceeded $maxRewriteSteps checked rewrite steps")
             }
             transports.add(rewritten.transport)
+            onRewrite?.invoke(target, rule)
             target = rewritten.goal
         }
-        if (transports.size == before) break
+        if (transports.size == before) {
+            blocked?.let { throw it }
+            break
+        }
     }
     val proof = transports.foldRight<LymTerm, LymTerm>(bound(0)) { transport, evidence ->
         LymTerm.App(transport.weaken(1), evidence)

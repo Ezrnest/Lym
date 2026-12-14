@@ -132,3 +132,27 @@ def check_retry(checker, inputs, issuer, environment, record):
                                           f"in restored branch #{branch}", "Nat(1)"])
         message = json.loads("\n".join(failure))["diagnostics"][0]["message"]
     record("retry", searchSeconds=elapsed, tacticTrace=traces, parentFailure=message)
+
+
+def check_simplification(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 4 or any(t["result"] != "closed" for t in traces):
+        raise RuntimeError(f"unexpected simplification traces: {traces}")
+    if [group["name"] for group in traces[0]["events"][0]["groups"]] != ["guard.atFixedPoints"]:
+        raise RuntimeError("an unselected simplification group entered the search")
+    rewrites = [[r for e in t["events"] if e["operation"] == "rewrite" for r in e["rules"]] for t in traces]
+    if rewrites[:3] != [["guard.fixed"], ["guard.fixed"], ["boxes.remove", "guard.fixed"]]:
+        raise RuntimeError(f"incorrect simplification order: {rewrites}")
+    client = Path(inputs[-1])
+    original = client.read_text()
+    try:
+        for label, good, bad in [
+            ("disabled", "@simplify(fixed, unpack, true)", "@simplify(fixed, unpack, false)"),
+            ("unrelated", "point: f(x) == x", "point: f(x) == f(x)"),
+        ]:
+            client.write_text(original.replace(good, bad, 1))
+            _, elapsed[label] = run(checker, ["check", *inputs], issuer, environment,
+                                    rejection=["guard.fixed", "no evidence for"])
+    finally:
+        client.write_text(original)
+    record("simplification", searchSeconds=elapsed, tacticTrace=traces)

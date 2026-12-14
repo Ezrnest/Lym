@@ -11,12 +11,13 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
-from check_heuristic_search import check_retry, check_schedule, check_search
+from check_heuristic_search import check_retry, check_schedule, check_search, check_simplification
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
 FORMALIZATION = TESTS / "installed-toolchain/formalization"
 HEURISTIC = TESTS / "installed-toolchain/heuristic"
+SIMPLIFICATION = TESTS / "installed-toolchain/simplification"
 PACKAGES = TESTS / "fixtures/language/packages"
 
 
@@ -80,11 +81,15 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                 return inputs, identity
 
             # Each package is published independently, without any of the other libraries on its search path.
-            for other, source in independent:
-                publish(other, [source], f"publish_{other}")
+            supplements = {}
+            for other, source, *proofs in independent:
+                other_inputs, identity = publish(other, [source], f"publish_{other}")
+                for name in proofs:
+                    supplements[name] = export(name, other_inputs, identity)
                 shutil.rmtree(issuer / "provider")
             provider, publication = publish(module, sources, "publish")
             supplement = export(theorem, provider, publication)
+            supplements[theorem] = supplement
             if provider_control:
                 provider_computation = export(provider_control, provider, publication)
             if check_mismatch:
@@ -117,8 +122,9 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             if not current or current == "kernelRules=[]" or rules is not None and current != rules:
                 raise RuntimeError(f"inconsistent kernel rules for {name}")
             rules = current
-            claims = [f"issuer {dependencies} axioms=[{reported}]"] if reported else []
-            if (header not in lines or verified not in lines or f"opaque=[{dependencies}]" not in lines
+            claims = [f"issuer {theorem} axioms=[{reported}]"] if reported else []
+            opaque = f"opaque=[{', '.join(sorted(dependencies))}]"
+            if (header not in lines or verified not in lines or opaque not in lines
                     or "opaqueDefinitions=[]" not in lines or f"axioms=[{actual}]" not in lines
                     or f"reportedAxioms=[{reported}]" not in lines or f"packageAxioms=[{theorem_axiom}]" not in lines
                     or [line for line in lines if line.startswith("issuer ")] != claims):
@@ -128,18 +134,28 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                     [f"dependency {name} -> {theorem} -> {actual}"] if actual else [])
                 if [line for line in lines if line.startswith("dependency ")] != path:
                     raise RuntimeError(f"unexpected {stage} dependency path: {lines}")
-            if dependencies and f"opaque {dependencies} publication={publication}" not in lines:
-                raise RuntimeError(f"unmatched imported publication for {dependencies}")
+            pending = [f"opaque {dependency} publication={files[dependency]['publication']}"
+                       for dependency in sorted(dependencies)]
+            if [line for line in lines if line.startswith("opaque ")] != pending:
+                raise RuntimeError(f"unmatched imported publications for {name}: {pending}")
             record(stage, seconds=elapsed.copy(), **{stage: lines})
 
         if provider_control:
-            verify("computation", provider_control, [*provider_computation, "--complete"], "", {provider_control})
+            verify("computation", provider_control, [*provider_computation, "--complete"], (), {provider_control})
         for stage, name, proof in [("", target, customer), *customers]:
-            verify(f"{stage}Only" if stage else "clientOnly", name, proof, theorem, {name}, reported=theorem_axiom)
+            verify(f"{stage}Only" if stage else "clientOnly", name, proof, supplements, {name}, reported=theorem_axiom)
+            arguments = list(proof)
+            required = {name}
+            for dependency, evidence in supplements.items():
+                arguments.extend(["--with-proof", *evidence])
+                required.add(dependency)
+                pending = supplements.keys() - required
+                if pending:
+                    verify(f"{stage}After_{dependency}", name, arguments, pending, required)
             verify(f"{stage}WithProvider" if stage else "withProvider", name,
-                   [*proof, "--with-proof", *supplement, "--complete"], "", {name, theorem}, actual=theorem_axiom)
+                   [*arguments, "--complete"], (), required, actual=theorem_axiom)
         for stage, name, proof in computations:
-            verify(stage, name, [*proof, "--complete"], "", {name})
+            verify(stage, name, [*proof, "--complete"], (), {name})
 
 
 def main():
@@ -196,6 +212,10 @@ def main():
                         "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",
                         provider_root=PACKAGES, client_root=PACKAGES, provider_control="fixture.quotient.cardOfList",
                         theorem_axiom="lym.quotient.quotSound"),
+            pool.submit(check_case, checker, reporter("simplification"), "guard", ["guard/Fixed.lymx"],
+                        "client/Simplify.lymx", "guard.fixed", "client.useBoth",
+                        provider_root=SIMPLIFICATION, client_root=SIMPLIFICATION, inspect_client=check_simplification,
+                        independent=(("strategy", "strategy/Simplify.lymx"), ("boxes", "boxes/Rules.lymx", "boxes.remove"))),
         ]
         for task in as_completed(tasks):
             task.result()

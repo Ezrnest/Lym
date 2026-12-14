@@ -339,7 +339,7 @@ internal class RuleApplicationMatcher(
         }
     }
 
-    private fun constrainKnownArguments(parameters: List<CoreBinding>, count: Int, inference: TelescopeInference) {
+    fun constrainKnownArguments(parameters: List<CoreBinding>, count: Int, inference: TelescopeInference) {
         for (index in count - 1 downTo 0) {
             val known = inference.arguments[index] ?: continue
             val actual = queries.infer(context, known)

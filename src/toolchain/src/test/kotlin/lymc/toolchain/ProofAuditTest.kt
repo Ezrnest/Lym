@@ -157,11 +157,12 @@ class ProofAuditTest {
         }
     }
 
-    @Test fun queriedRuleEvidenceRetainsOnlyTheSelectedWitnessAfterRemovingTheSolver() {
-        val libraries = mutableListOf<LogicLibraryInput>()
+    private inner class IndependentLibraries(private val fixtures: Path) {
+        private val libraries = mutableListOf<LogicLibraryInput>()
+
         fun issue(relative: String, target: String? = null): Proof? {
             val module = relative.substringBefore('/')
-            val file = source("provider/$relative", heuristicFixtures.resolve(relative))
+            val file = source("provider/$relative", fixtures.resolve(relative))
             val library = root.resolve("$module.lymlib")
             val digest = publish(module, listOf(file), library)
             libraries += LogicLibraryInput(library, digest)
@@ -169,30 +170,53 @@ class ProofAuditTest {
             Files.delete(file)
             return proof
         }
-        issue("search/Select.lymx")
-        val zero = checkNotNull(issue("zero/Choose.lymx", "zero.atZero"))
-        val one = checkNotNull(issue("one/Choose.lymx", "one.atOne"))
-        fun customerInputs(client: Path) = listOf("--source-root", root.resolve("client").toString(), client.toString()) +
-            libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }
-        val client = source("client/client/Select.lymx", heuristicFixtures.resolve("client/Select.lymx"))
-        val inputs = customerInputs(client)
-        val tied = export("client.tied", inputs)
-        val fallback = export("client.reconsider", inputs)
-        Files.delete(client)
-        issue("planner/Schedule.lymx")
-        issue("strategies/Retry.lymx")
-        val budget = source("client/client/Budget.lymx", heuristicFixtures.resolve("client/Budget.lymx"))
-        val retries = listOf("limitGeneration", "limitOutput", "limitExecution").map {
-            export("client.$it", customerInputs(budget))
+
+        fun customers(relative: String, vararg names: String): List<Proof> {
+            val client = source("client/$relative", fixtures.resolve(relative))
+            val inputs = listOf("--source-root", root.resolve("client").toString(), client.toString()) +
+                libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }
+            return names.map { export("client.$it", inputs) }.also { Files.delete(client) }
         }
-        Files.delete(budget)
-        libraries.forEach { Files.delete(it.file) }
+
+        fun remove() = libraries.forEach { Files.delete(it.file) }
+    }
+
+    @Test fun queriedRuleEvidenceRetainsOnlyTheSelectedWitnessAfterRemovingTheSolver() {
+        val issuer = IndependentLibraries(heuristicFixtures)
+        issuer.issue("search/Select.lymx")
+        val zero = checkNotNull(issuer.issue("zero/Choose.lymx", "zero.atZero"))
+        val one = checkNotNull(issuer.issue("one/Choose.lymx", "one.atOne"))
+        val (tied, fallback) = issuer.customers("client/Select.lymx", "tied", "reconsider")
+        issuer.issue("planner/Schedule.lymx")
+        issuer.issue("strategies/Retry.lymx")
+        val retries = issuer.customers("client/Budget.lymx", "limitGeneration", "limitOutput", "limitExecution")
+        issuer.remove()
         checkDependency(tied, zero)
         assertNoTacticImplementations(tied)
         for (proof in listOf(fallback) + retries) {
             checkDependency(proof, one)
             assertContains(verify(proof, zero, expected = 1), "unrelated proof")
             assertNoTacticImplementations(proof)
+        }
+    }
+
+    @Test fun conditionalSimplificationReplaysBothTheRewriteAndItsPremise() {
+        val issuer = IndependentLibraries(tests.resolve("installed-toolchain/simplification"))
+        issuer.issue("strategy/Simplify.lymx")
+        val fixed = checkNotNull(issuer.issue("guard/Fixed.lymx", "guard.fixed"))
+        val box = checkNotNull(issuer.issue("boxes/Rules.lymx", "boxes.remove"))
+        val (local, both, manual) = issuer.customers("client/Simplify.lymx", "localFact", "useBoth", "byHand")
+        issuer.remove()
+        checkDependency(local, fixed)
+        assertContains(verify(local, box, expected = 1), "unrelated proof")
+        for (proof in listOf(both, manual)) {
+            assertNoTacticImplementations(proof)
+            assertReport(verify(proof), "boxes.remove, guard.fixed", proof.target)
+            for ((first, second) in listOf(box to fixed, fixed to box)) {
+                assertReport(verify(proof, first), second.target, proof.target, first.target)
+                assertContains(verify(proof, first, complete = true, expected = 1), second.target)
+                assertReport(verify(proof, first, second, complete = true), "", proof.target, first.target, second.target)
+            }
         }
     }
 

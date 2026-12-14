@@ -11,7 +11,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 | [源码策略](../../language-reference/11-proof-language.md#115-自定义-tactic) | `@tactic` 把返回 `ProofPlan` 的顶层全函数注册为策略。分步计划可查询目标、局部证据和归纳假设，预览规则，执行子计划并回溯。[列表归纳](../../../examples/proof-tactics/listindex/Main.lym) · [前缀访问](../../../examples/proof-tactics/prefix/Main.lym) | 带作用域的项构造，依赖目标间的约束传播，以及可恢复的分支 |
 | [项视图](../../../src/frontend/src/main/kotlin/lymc/elab/SourceProofGoal.kt)与[策略调用](../../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) | `ProofTerm` 是有界只读视图，绑定器只显示定义域，`sort` 未携带层级，部分子项可显示为 `opaque`。[查询](../../language-reference/11-proof-language.md#当前目标中的项)能在抽象类型和实际字典下构造投影和应用、查类型并比较定义相等 | 打开绑定器并抽象返回，读取符号层级的结构，区分看不到的结构和确定不匹配的结构 |
 | [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | 已接通生成的 `cases` 与 `induction`，使用单族普通消去器。手写 `@induct` 另支持互归纳和一层列表形嵌套归纳 | 生成多个动机和内层假设，保留依赖索引及后继目标的精化 |
-| [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 支持单条定理和[显式规则组](../../language-reference/13-formal-declarations.md#规则组)。策略可生成 `ProofAction.solve` 或[按目标查询](../../language-reference/11-proof-language.md#按目标查询规则组)显式传入的组，自行选择候选。`@simpOnly` 按所给 Eq 或 Iff 规则改写 | 模块和局部启用范围、带条件简化、按读取内容精细复用 |
+| [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 支持单条定理和[显式规则组](../../language-reference/13-formal-declarations.md#规则组)。策略可生成 `ProofAction.solve` 或[按目标查询](../../language-reference/11-proof-language.md#按目标查询规则组)显式传入的组，自行选择候选。`@simpOnly` 和 `ProofAction.simpGroups` 在本次选择的规则与局部证据中查找前提，生成[可复核的条件改写](acceptance.md#局部规则组与条件简化) | 模块范围启用、按读取内容精细复用 |
 
 ## 跨包策略的公开边界
 
@@ -81,7 +81,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 ### 5. 用源码策略验证通用接口
 
-先用 Lym 实现一个依据实际索引和分支假设的归纳策略，以及一个使用可局部启用规则集合的简化策略。
+[简化策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)已用 Lym 按调用参数选择一组或两组规则，并可追加局部证据。还要用 Lym 实现一个依据实际索引和分支假设的归纳策略。
 然后由第三方库用 Lym 实现小型 `@ring`，对 `A : Type u` 上的交换半环工作。策略从目标及其实际结构中读取算式，用私有表示正规化。库先独立证明正规化保持求值，再用实际结构的规律、正确性定理和正规形相等的证据回到原目标。最终证书只使用客户可核验的逻辑依赖。私有语法树的相同编码本身不能证明目标。
 
 `ring` 示例同时覆盖通用实例、表达式反射、证书构造与客户独立发布。另外交付一个纯 Lym 启发式求解器，候选来自两个独立规则包，评分函数和分支调度均由库作者编写。编译器提供通用的项、证明和环境操作。两种策略都经正常入口生成可独立复核的证明。 [启发式求解器发布用例](acceptance.md#用户自定义启发式求解器)

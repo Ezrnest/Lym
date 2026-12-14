@@ -245,10 +245,7 @@ internal class LogicProofScripts(
                     finish(evidence, check = false)
                 }
                 "solve" -> {
-                    val rules = action.args.flatMap { argument ->
-                        val group = ruleGroup(argument, scope)
-                        if (group == null) listOf(rule(argument, scope)) else groupRules(group.members, execution)
-                    }
+                    val rules = action.args.flatMap { argument -> selectedRules(argument, scope, execution) }
                     solve(state, rules, execution, action.span)
                 }
                 "rewrite", "rewriteBack" -> {
@@ -259,14 +256,16 @@ internal class LogicProofScripts(
                 "calc" -> calc(action, state, execution)
                 "simp", "simpOnly" -> {
                     if (action.name == "simpOnly" && action.args.isNotEmpty()) {
-                        val rules = action.args.map { argument ->
-                            rule(argument, scope).also { selected ->
+                        val spans = mutableListOf<SourceSpan>()
+                        val rules = action.args.flatMap { argument ->
+                            selectedRules(argument, scope, execution).onEach { selected ->
                                 if (selected.sourceName == null) {
                                     throw LogicDiagnostic(argument.span, "@simpOnly expects a named rule or local fact")
                                 }
+                                spans += argument.span
                             }
                         }
-                        simplify(state, rules, execution) { action.args[it].span }
+                        simplify(state, rules, execution, evaluator) { spans[it] }
                     } else {
                         if (action.args.isNotEmpty()) {
                             throw LogicDiagnostic(action.span, "@${action.name} expects no arguments")
@@ -697,19 +696,28 @@ internal class LogicProofScripts(
         return matcher.match(rule, target, arguments, (source as? SourceRuleEvidence.Term)?.proposition)
     }
 
+    private fun selectedRules(argument: Expr, scope: LogicScope, execution: ProofExecution): List<RewriteRule> =
+        ruleGroup(argument, scope)?.let { groupRules(it.members, execution) } ?: listOf(rule(argument, scope))
+
     private fun groupRules(members: List<LName>, execution: ProofExecution): List<RewriteRule> =
         members.map { name ->
             execution.spend()
             queries.theoremRule(name)
         }
 
+    private fun search(
+        open: ProofProgress.Open<LogicScope>, rules: List<RewriteRule>, execution: ProofExecution,
+    ): RuleSearch {
+        val context = open.goal.context
+        return RuleSearch(queries, execution, context, rules) { wanted ->
+            open.scope.localEvidence { queries.whnf(context, queries.infer(context, wanted)) != prop() }
+        }
+    }
+
     private fun solve(
         open: ProofProgress.Open<LogicScope>, rules: List<RewriteRule>, execution: ProofExecution, span: SourceSpan,
     ): ProofProgress<LogicScope> = try {
-        val (context, target) = open.goal
-        val evidence = RuleSearch(queries, execution, context, rules) { wanted ->
-            open.scope.localEvidence { queries.whnf(context, queries.infer(context, wanted)) != prop() }
-        }.solve(target)
+        val evidence = search(open, rules, execution).solve(open.goal.proposition)
         open.close(evidence, execution)
     } catch (error: RuleSearchFailure) {
         throw LogicDiagnostic(span, "@solve failed: ${error.message}")
@@ -739,7 +747,6 @@ internal class LogicProofScripts(
                 is SourcePlanAction.Exact -> trace.record(evaluator.focus, "exact")
                 is SourcePlanAction.Rewrite -> trace.record(evaluator.focus, "rewrite")
                 is SourcePlanAction.Solve -> trace.record(evaluator.focus, "solve", listOf(run.group(action.group)))
-                is SourcePlanAction.Simplify -> trace.record(evaluator.focus, "simp")
                 is SourcePlanAction.Eliminate -> trace.record(evaluator.focus, if (action.induction) "induct" else "cases")
                 else -> Unit // Apply needs the resolved rule. Combinators record their leaf actions.
             }
@@ -765,8 +772,11 @@ internal class LogicProofScripts(
             is SourcePlanAction.Rewrite -> rewrite(open, checkedRule(action.reference), action.direction, execution, span)
             is SourcePlanAction.Solve -> solve(open, groupRules(run.group(action.group).members, execution), execution, span)
             is SourcePlanAction.Simplify -> {
-                if (action.references.isEmpty()) checkTacticEvidence(open, execution, reflexiveGoal(open.scope, target, span))
-                else simplify(open, action.references.map(::checkedRule), execution) { span }
+                val groups = action.groups.map(run::group)
+                evaluator.trace?.record(evaluator.focus, "simp", groups)
+                val selected = groups.flatMap { groupRules(it.members, execution) } + action.references.map(::checkedRule)
+                if (selected.isEmpty()) checkTacticEvidence(open, execution, reflexiveGoal(open.scope, target, span))
+                else simplify(open, selected, execution, evaluator) { span }
             }
             is SourcePlanAction.Eliminate -> {
                 val (goals, assemble) = elimination.tacticCases(evidence(action.subject), open.scope, target, span,
@@ -943,9 +953,16 @@ internal class LogicProofScripts(
     }
 
     private fun simplify(
-        open: ProofProgress.Open<LogicScope>, rules: List<RewriteRule>, execution: ProofExecution, ruleSpan: (Int) -> SourceSpan,
+        open: ProofProgress.Open<LogicScope>, rules: List<RewriteRule>, execution: ProofExecution, evaluator: SourceProofPlan?,
+        ruleSpan: (Int) -> SourceSpan,
     ): ProofProgress.Open<LogicScope> = try {
-        val simplified = simplifyByRules(queries, open.goal.context, open.goal.proposition, rules, visibleNames, execution)
+        val simplified = simplifyByRules(queries, open.goal.context, open.goal.proposition, rules, visibleNames, execution,
+            prove = search(open, rules, execution)::find, onRewrite = evaluator?.trace?.let { trace ->
+                { before, rule ->
+                    val focus = SourceProofPlan.Focus(open.position, open.count, open.scope.proofBranch, before)
+                    trace.record(focus, "rewrite", rules = listOf(rule.sourceName ?: rule.identity().renderDiagnostic()))
+                }
+            })
         if (simplified.goal == open.goal.proposition) open else open.transport(simplified)
     } catch (error: SimplificationFailure) {
         val name = rules[error.ruleIndex].sourceName?.let { "'$it'" } ?: "${error.ruleIndex + 1}"

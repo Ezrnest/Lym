@@ -68,7 +68,9 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度和预算重试](../tests/installed-toolchain/heuristic)共六个项目，导出十九份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)和[局部规则组与条件简化](../tests/installed-toolchain/simplification)共七个项目，导出二十二份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+
+`simplification` 记录两组规则在客户中的实际顺序。禁用前提所需的组或更换局部假设时检查相应失败。`clientOnly`、`After_boxes.remove`、`withProvider` 分别核对补入零份、一份和两份证据时的待证定理和发布摘要。
 
 Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。`abstraction` 记录用 `@abstractLaw` 证明任意输入的右单位律。这两份证明移走策略实现后均须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。
 

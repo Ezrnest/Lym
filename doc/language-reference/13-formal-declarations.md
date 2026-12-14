@@ -44,7 +44,7 @@ public rulegroup generic { same }
 public theorem use(n: Nat): n == n by proof { @solve(generic) }
 ```
 
-导入 `laws.generic as chosen` 后可以写 `@solve(chosen)`。组保留成员的原声明身份，别名和公开重导出不会重新绑定成员。只导入组时，调用者无法直接通过 `same` 引用成员。规则组没有逻辑类型或展开方程。用法见[应用规则与搜索](11-proof-language.md#应用规则与搜索)及[策略参数](11-proof-language.md#115-自定义-tactic)。
+导入 `laws.generic as chosen` 后可以写 `@solve(chosen)`。如果各成员都是等式或逻辑等价规则，也可用 `@simpOnly(chosen)`。组保留成员的原声明身份，别名和公开重导出不会重新绑定成员。只导入组时，调用者无法直接通过 `same` 引用成员。规则组没有逻辑类型或展开方程。用法见[应用规则与搜索](11-proof-language.md#应用规则与搜索)及[策略参数](11-proof-language.md#115-自定义-tactic)。
 
 ### 策略声明
 

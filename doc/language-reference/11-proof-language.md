@@ -50,7 +50,7 @@ theorem keep<A: Type>(x: A): x == x by proof {
 | `@rewrite(h)` | 若 `h: x == y`，将目标中匹配的 `x` 改写为 `y`。 |
 | `@rewriteBack(h)` | 沿同一证据反向改写，将 `y` 换为 `x`。 |
 | `@calc(A, x, y, z)` | 将 `x == z` 拆成 `x == y` 和 `y == z`，两项都完成后组合证书。 |
-| `@simpOnly(r1, r2)` | 只按所列的具名定理或局部证据化简，保留化简后的目标。没有匹配时保留原目标。 |
+| `@simpOnly(r1, group, r2)` | 只按所列的具名定理、[规则组](13-formal-declarations.md#规则组)或局部证据化简，保留化简后的目标。没有匹配时保留原目标。 |
 | `@simp()`、`@simpOnly()` | 当 `Eq` 或 `Iff` 的两端定义相等时关闭目标。`Iff` 还需要可见的 [`lym.logic.iffRefl`](../../prelude/lym/logic/Basic.lymx) 定理。 |
 
 `@calc` 至少需要两个端点。所有端点按载体类型 `A` 定型，首尾构成的等式必须与当前目标定义相等。
@@ -58,6 +58,8 @@ theorem keep<A: Type>(x: A): x == x by proof {
 重写须满足方向、载体层级和依赖类型的约束。若有 `e: x == y`、`hx: P(x)`，要证明 `P(y)`，可用 `@rewriteBack(e)` 将目标改为 `P(x)`，再用 `@exact(hx)`。也可直接写 `@exact(subst(P, x, y, e, hx))`。[`subst` 的定义](../../prelude/lym/core/EqTools.lymx) · [等式类型](06-types-and-propositions.md#66-等式类型)
 
 `@rewrite`、`@rewriteBack` 和 `@simpOnly` 也接受逻辑等价 `Iff<P, Q>`。在支持的逻辑位置，重写通过两个方向的蕴含构造证据。仅有逻辑等价无法推出命题等式 `P == Q`。 [重写与化简规则](../implementation/checked-rewrite-simp.md)
+
+`@simpOnly` 在参数所在位置展开组，按首次出现的位置去重。改写规则中尚未确定的命题前提可以用当前局部证据和本次列出的规则证明。普通值、类型和层级仍要从匹配中确定。若前提没有证据，先尝试其他规则，整轮无进展且仍缺证据时报告失败。单步 `@rewrite` 和 `@rewriteBack` 仍要求显式补足这类前提。[条件化简用例](../../tests/installed-toolchain/simplification/client/Simplify.lymx)
 
 ## 11.3 归纳与分情况
 
@@ -232,6 +234,8 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 从视图或查询取得的引用在本步续体和本步调度的子计划中有效。下一步须从新视图重新取得引用，即使目标和绑定未变。
 
 分步计划可使用 `intro`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查。`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。构造器分支可在证明块中用 `when` 和 `@induct` 展开，再在分支中调用策略。 [分步策略示例](../../examples/proof-tactics/lym.project)
+
+`ProofAction.simpGroups(groups, extra)` 按所给组的顺序展开成员，再追加 `extra` 中的本地引用。两项均为空时，与 `@simpOnly()` 一样尝试直接闭合。非空时使用与 `@simpOnly` 相同的条件检查、循环检测和证据构造。[独立策略](../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)通过布尔配置决定是否启用第二组。
 
 ### 当前目标中的项
 

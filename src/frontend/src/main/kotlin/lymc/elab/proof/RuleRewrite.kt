@@ -1,7 +1,6 @@
 package lymc.elab.proof
 
 import java.util.IdentityHashMap
-import lymc.core.CoreBinding
 import lymc.core.CoreContext
 import lymc.core.CoreLevel
 import lymc.core.CoreTypeQueries
@@ -9,6 +8,9 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
+import lymc.core.prop
+import lymc.core.renderDiagnostic
+import lymc.core.universeParam
 import lymc.core.withoutInnerBinders
 import lymc.elab.TelescopeInference
 import lymc.elab.bindersInChild
@@ -18,11 +20,15 @@ internal class RewriteRule(
     val universeParameters: List<Int>,
     val sourceName: String? = null,
     val reference: (List<CoreLevel>) -> LymTerm,
-)
+) {
+    fun identity(): LymTerm = reference(universeParameters.map(::universeParam))
+}
 
 internal open class RewriteRuleFailure(message: String) : RuntimeException(message)
 
 internal class RewriteRuleMismatch(message: String) : RewriteRuleFailure(message)
+
+internal class MissingRewritePremise(message: String) : RewriteRuleFailure(message)
 
 internal sealed interface RewriteRelation {
     val carrier: LymTerm
@@ -41,17 +47,13 @@ internal fun rewriteByRule(
     direction: RewriteDirection,
     visibleNames: Set<LName>,
     execution: ProofExecution,
+    prove: ((LymTerm) -> LymTerm?)? = null,
 ): RewrittenGoal {
-    execution.spend()
-    val parameters = mutableListOf<CoreBinding>()
-    var local = context
-    var result = rule.type
-    while (true) {
-        val head = result as? LymTerm.Pi ?: queries.whnf(local, result) as? LymTerm.Pi ?: break
-        parameters.add(CoreBinding(head.nameHint, head.domain))
-        local = local.extend(head.nameHint, head.domain)
-        result = head.codomain
-    }
+    val matcher = RuleApplicationMatcher(queries, context, execution::spend)
+    val opened = matcher.open(rule)
+    val parameters = opened.parameters
+    val local = opened.prefixes.last().context
+    val result = opened.prefixes.last().conclusion
     val relation = relationIn(result) ?: relationIn(queries.whnf(local, result))
         ?: throw RewriteRuleFailure("requires an equality or Iff proof or a rule that concludes one")
     fun rewrite(view: RewriteRelation, evidence: LymTerm): RewrittenGoal? = when (view) {
@@ -67,12 +69,39 @@ internal fun rewriteByRule(
     }
 
     val arity = parameters.size
-    var unresolved: String? = null
+    var unresolved: RewriteRuleFailure? = null
+    fun instantiate(inference: TelescopeInference): List<LymTerm>? {
+        val arguments = ArrayList<LymTerm>(arity)
+        for ((index, parameter) in parameters.withIndex()) {
+            val known = inference.arguments[index]
+            if (known != null) {
+                arguments.add(known)
+                continue
+            }
+            val name = parameter.nameHint ?: "#${index + 1}"
+            val message = "left parameter '$name' unsolved"
+            val domain = parameter.type.instantiateLevels(inference.levels).instantiateArguments(arguments)
+            // The chosen side must determine all data. Only a genuine proof premise
+            // can be obtained by search, in the scope of this particular occurrence.
+            if (prove == null || queries.whnf(context, queries.infer(context, domain)) != prop()) {
+                unresolved = RewriteRuleFailure("$message; provide the argument explicitly")
+                return null
+            }
+            val evidence = prove(domain)
+            if (evidence == null) {
+                unresolved = unresolved ?: MissingRewritePremise("$message: no evidence for ${domain.renderDiagnostic()}")
+                return null
+            }
+            arguments.add(evidence)
+        }
+        return arguments
+    }
+
     fun attempt(view: RewriteRelation, target: LymTerm): RewrittenGoal? {
         val pattern = if (direction == RewriteDirection.FORWARD) view.left else view.right
         for (occurrence in target.outerOccurrences()) {
             execution.spend()
-            val inference = TelescopeInference(arity, rule.universeParameters)
+            val inference = TelescopeInference(arity, rule.universeParameters, execution::spend)
             if (!inference.match(pattern, occurrence, arity)) continue
             val type = queries.infer(context, occurrence)
             inference.match(view.carrier, type, arity)
@@ -81,24 +110,13 @@ internal fun rewriteByRule(
                 val sort = queries.whnf(context, queries.infer(context, type)) as LymTerm.Sort
                 inference.matchLevel(view.level, sort.level)
             }
-            for (i in parameters.indices.reversed()) {
-                val value = inference.arguments[i] ?: continue
-                val actual = queries.infer(context, value)
-                inference.match(parameters[i].type, actual, i)
-                inference.match(parameters[i].type, queries.whnf(context, actual), i)
-            }
-            val missing = inference.arguments.indexOfFirst { it == null }
-            if (missing >= 0) {
-                val name = parameters[missing].nameHint ?: "#${missing + 1}"
-                unresolved = unresolved ?: "left parameter '$name' unsolved; provide the argument explicitly"
-                continue
-            }
+            matcher.constrainKnownArguments(parameters, arity, inference)
             val universes = rule.universeParameters.mapNotNull(inference.levels::get)
             if (universes.size != rule.universeParameters.size) {
-                unresolved = unresolved ?: "left a universe argument unsolved"
+                unresolved = unresolved ?: RewriteRuleFailure("left a universe argument unsolved")
                 continue
             }
-            val arguments = inference.arguments.filterNotNull()
+            val arguments = instantiate(inference) ?: continue
             val carrier = view.carrier.instantiateLevels(inference.levels).instantiateArguments(arguments)
             if (!queries.isTypeDefEq(context, carrier, type)) continue
             val evidence = arguments.fold(rule.reference(universes), LymTerm::App)
@@ -117,7 +135,7 @@ internal fun rewriteByRule(
         attempt(normalRule, goal)?.let { return it }
         if (normalGoal != goal) attempt(normalRule, normalGoal)?.let { return it }
     }
-    unresolved?.let { throw RewriteRuleFailure(it) }
+    unresolved?.let { throw it }
     noMatch()
 }
 

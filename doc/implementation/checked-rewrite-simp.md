@@ -30,6 +30,14 @@
 
 简化检测重复目标，并限制一次调用最多 128 个实际改变目标的步骤。循环或超限是带规则名字的失败，不是成功停止。`@rewrite` 仍可用于有意执行一次的对称规则。裸 `@simp()` 关闭两边 definitionally equal 的 Eq 或 Iff；它不是一般命题判定器，也不会导入排中律、命题外延性或 choice。
 
+## 显式组和条件前提
+
+手写 `@simpOnly` 和生成的 `ProofAction.simpGroups` 使用同一个[简化器](../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleSimplification.kt)。成员按定义方绑定的定理身份展开。合并多个来源时保留首次位置。只导入某个组不会使其参与当前化简。
+
+例如规则 `guard.fixed` 把 `apply(f,x)` 化为 `x`，前提是 `f(x) == x`。先从出现位置确定 `f` 和 `x`，再实例化前提。只有类型为 `Prop` 的待证命题才能交给[规则搜索](../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleSearch.kt)。它可用局部证据，也可使用当前简化列表里的定理。取 `f = box<A>(flag)` 时，给出 `boxes.unpack` 可使用 `boxes.remove` 证明前提。缺失前提时继续尝试同一规则的其他出现位置以及后续规则。整轮停下后仍被该前提阻塞，才报告对应规则和待证命题。
+
+匹配、搜索前提和改写共用执行额度。前提证明作为实际参数进入改写证书。在 `g(apply(box<A>(flag),x))` 下的等式替换仍通过等式消去构造。[独立复核](../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)分别补入两条定理，并对照直接给出局部前提时的证书。
+
 ## Eq 与 Iff 的不同证书
 
 Eq 重写沿现有 `Eq.J` transport 证书路径。Iff 在当前源码中是 `And<P -> Q, Q -> P>` 的透明别名；逻辑重写使用这两个方向的函数，构造原目标和新目标之间的逻辑映射。它没有把 Iff 当成 Prop 的等式。

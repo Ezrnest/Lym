@@ -710,7 +710,7 @@ internal class LogicTerms(
         if (spelling != null && scope.local(spelling.substringBefore('.')) == null &&
             (argument is Expr.Name || qualifiedField(spelling, scope, argument.span))) {
             val target = resolve(spelling, argument.span)
-            if (ruleGroup(target) != null) throw LogicDiagnostic(argument.span, "rule group '$spelling' requires @solve")
+            if (ruleGroup(target) != null) throw LogicDiagnostic(argument.span, "rule group '$spelling' requires @solve or @simpOnly")
             val global = checkedAccessor(target)?.accessor ?: target
             if (global != totalDefinition?.name && global !in provisional) {
                 val declaration = kernel.environment.lookup(global) ?: throw LogicPendingDeclaration(global, argument.span)

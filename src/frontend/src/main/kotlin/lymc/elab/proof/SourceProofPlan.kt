@@ -74,7 +74,7 @@ internal sealed interface SourcePlanAction {
     data class Exact(val reference: Int, val arguments: List<Int> = emptyList()) : SourcePlanAction
     data class Apply(val rule: SourceRuleEvidence, val arguments: List<Int>) : SourcePlanAction
     data class Rewrite(val reference: Int, val direction: RewriteDirection) : SourcePlanAction
-    data class Simplify(val references: List<Int>) : SourcePlanAction
+    data class Simplify(val references: List<Int>, val groups: List<Int> = emptyList()) : SourcePlanAction
     data class Solve(val group: Int) : SourcePlanAction
     data class Eliminate(val subject: Int, val induction: Boolean) : SourcePlanAction
     data class Sequence(val actions: List<SourcePlanAction>) : SourcePlanAction
@@ -474,6 +474,8 @@ internal class SourceProofPlan(
             proofActionName.child("rewrite") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.FORWARD)
             proofActionName.child("rewriteBack") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.BACKWARD)
             proofActionName.child("simpOnly") -> SourcePlanAction.Simplify(references(action.fields.single()))
+            proofActionName.child("simpGroups") -> SourcePlanAction.Simplify(
+                references(action.fields[1]), list(action.fields[0], ::groupIndex))
             proofActionName.child("solve") -> SourcePlanAction.Solve(groupIndex(action.fields.single()))
             proofActionName.child("cases") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = false)
             proofActionName.child("induction") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = true)

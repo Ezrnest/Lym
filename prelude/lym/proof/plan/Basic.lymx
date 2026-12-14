@@ -122,6 +122,7 @@ public inductive class ProofAction: Type {
     case rewrite(reference: ProofRef): ProofAction
     case rewriteBack(reference: ProofRef): ProofAction
     case simpOnly(rules: List<ProofRef>): ProofAction
+    case simpGroups(groups: List<ProofRuleGroup>, extra: List<ProofRef>): ProofAction
     case cases(subject: ProofRef): ProofAction
     case induction(subject: ProofRef): ProofAction
     case solve(group: ProofRuleGroup): ProofAction

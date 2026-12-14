@@ -1,0 +1,15 @@
+package strategy
+
+import lym.core.*
+import lym.proof.plan.*
+
+// The caller chooses which groups are available. Nothing is enabled globally.
+@tactic
+public fun simplify(first: ProofRuleGroup, second: ProofRuleGroup, both: Bool): ProofPlan = {
+    val groups: List<ProofRuleGroup> = if (both) [first, second] else [first]
+    ProofPlan.sequence([ProofAction.simpGroups(groups, []), ProofAction.refl])
+}
+
+@tactic
+public fun simplifyWith(group: ProofRuleGroup, local: ProofRef): ProofPlan =
+    ProofPlan.sequence([ProofAction.simpGroups([group], [local]), ProofAction.refl])
