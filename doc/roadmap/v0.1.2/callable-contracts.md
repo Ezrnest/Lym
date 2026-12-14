@@ -62,6 +62,8 @@ fun twice(f: PositiveTransform, x: Nat): Nat
 
 入口的 `x > 0` 允许第一次调用。第一次实际返回的后件允许第二次调用，第二次的后件给出最终结论。接受对所有自然数有定义且保证正结果的实现。拒绝只允许 `x > 10` 的实现，也拒绝只保证结果非负的接口。
 
+### 精化与显式包装
+
 实际函数用于公开签名时，先核对分组、参数和依赖结果类型，再在相同接收者、实参与合法入口上证明以下条件。
 
 - 公开前提蕴含实现前提。
@@ -69,6 +71,19 @@ fun twice(f: PositiveTransform, x: Nat): Nat
 - 实际读取、写入、逸出异常和发布行为落在公开上界内，并兑现所需的纯性、终止和非逃逸保证。
 
 函数赋值、覆写、回调传参、返回闭包和跨模块替换共用这些条件。经父视图调用时执行父视图的公开判定，以精化证据建立实现前提，实际工作体只调用一次。动态派发须覆盖允许的实现，不能循环借用尚未建立的终止承诺。用[绑定虚方法](../../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)和[两个回调实例](../../../tests/fixtures/program-contracts/surface/TwoCallbackEntries.lym)检查接收者与捕获。同签名闭包之间不得互借证据。
+
+直接绑定采用严格精化。即使目标允许抛出异常，也不能靠临时增加实现方的动态判定来补足入口证明。需要保留判定失败行为时，显式写出调用它的普通函数或 lambda。以下目标写法假定 `cell.inspect(n)` 要求 `cell.value == n`，缺证时可运行判定。
+
+```text
+type Action = fun(Nat): Nat #throws Exception
+val bad: Action = cell.inspect                 // 拒绝，目标允许任意 n
+val saved = cell                              // 接收者只求值一次
+val checked: Action = { n -> saved.inspect(n) }
+```
+
+包装函数自身接受任意 `n`。每次调用时，读取、判定和失败都要符合包装函数的契约。若中间通过别名修改了字段，下一次按新值检查。判定失败时包装函数可以抛出，但不能使用 `inspect` 的出口保证。若公开前提已经足以建立实现前提，允许直接绑定，禁止重复判定。未改变调用视图的部分应用仍保留原来的调用义务。
+
+### 具名契约的来源
 
 本版选用 `ghost fun` 构造具名规格，沿用普通名字解析、导入、泛型和可见性规则。用 `#name(args)` 加入片段，用 `#satisfies(C)` 采用一份完整公开契约。两种写法都需要核验实际实现。构造器的类型、前提绑定、证明接口和发布规则见[自定义契约与程序证明](custom-contracts.md)。本版不增设 `contract` 声明或用户语法宏。
 
@@ -86,7 +101,7 @@ fun twice(f: PositiveTransform, x: Nat): Nat
 
 推断可以沿签名和实际调用取得分组、参数、捕获、读写范围和泛型效果实参。任意关系的蕴含和复杂契约变换由显式定理或受检组合器承担。不隐式拆合参数组，不把带前提的函数当作无前提函数，也不从空写范围提升到 `#total`。适配必须保留原定的求值次数和顺序。
 
-以下目标写法用 [`Unary<A,B>`](custom-contracts.md#片段和协议) 表示一组单参数、固定返回类型的签名。`F` 和 `G` 是静态契约参数。外层构造闭包，内层每次调用才执行 `f` 与 `g`。
+以下目标写法用 [`Unary<A,B>`](custom-contracts.md#片段和协议) 表示一组单参数、固定返回类型的签名。`F` 和 `G` 是静态契约参数。示例省略了[调用结构约束](custom-contracts.md#抽象契约的调用条件)和组合证明。仅凭两项参数的类型，不能假定任意两份协议可以顺序调用。外层构造闭包，内层每次调用才执行 `f` 与 `g`。
 
 ```text
 fun compose<A, B, D, F: Contract<Unary<A, B>>, G: Contract<Unary<B, D>>>(
