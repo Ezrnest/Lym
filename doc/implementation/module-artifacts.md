@@ -6,6 +6,12 @@
 
 模块身份绑定源码修订、提供方、工具链和检查策略。逐声明证明组另外核对本次查询的名字、候选集、已展开方程和证据的信任依赖。恢复时的证据仍须在当前提供方环境中安装。损坏、来源不匹配或不兼容的本地记录只会使当前请求从源码重新检查。[跨进程模块恢复](logical-bootstrap.md#跨进程模块恢复) · [恢复回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
+## 证明搜索的声明依赖
+
+直接逻辑类型和项组成的定理可以逐条恢复。显式 `@solve` 和 `@apply` 读取当前词法层的有序候选，局部假设由原文确定。读到规则组还需记录组身份、成员顺序和每个成员的签名，连同失败的尝试展开过的方程一起核对。只看成品证书中的定理会漏掉原先未匹配、换库后能更早命中的候选。未启用的另一个组不会单独使该记录失效。
+
+检查策略和 Prelude 由外层身份固定。无法复现查询、涉及尚未记录的上下文或依赖未覆盖的归纳声明时，按源码重查。恢复成功仍须把原证明交给当前环境重新核验。[依赖记录](../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofGroupReplay.kt) · [有序搜索与方程变化](../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)
+
 ## 普通函数身份迁移
 
 普通顶层函数从首个声明起使用包含规范化参数签名摘要的身份。相同包与源码名下，增加另一个重载不会重命名原函数。导入和重导出按源码名保留候选，选中后的调用、派生证书和 JVM 链接都绑定完整身份。候选集合或契约变化仍会影响客户检查与接口摘要。[签名编码](../../src/frontend/src/main/kotlin/lymc/frontend/SourceCallableSignature.kt) · [公开名称解析](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt)

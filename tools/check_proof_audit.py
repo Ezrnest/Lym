@@ -12,7 +12,7 @@ from threading import Lock
 
 from proof_attachments import ProofAudit
 from check_installed_toolchain import check_rejections
-from check_library_changes import equation_case, parent_case, premise_case, replacement_case
+from check_library_changes import equation_case, parent_case, premise_case, replacement_case, solve_case
 from check_structure_proofs import category_case, context_case, subgroup_case, unit_rules_case
 from check_tactic_traces import (check_dependent, check_frames, check_grid, check_grouped, check_images, check_indexed, check_levels,
                                  check_polynomial, check_repeated, check_retry,
@@ -732,6 +732,7 @@ CASES = {
     "subgroup": subgroup_case,
     "contexts": context_case,
     "changes": replacement_case,
+    "solve": solve_case,
     "equations": equation_case,
     "parents": parent_case,
     "premises": premise_case,

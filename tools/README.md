@@ -101,6 +101,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 
+通过 `--case solve` 固定[显式搜索客户](../tests/installed-toolchain/heuristic/client/Solve.lymx)，只替换两个规则包之一。检查未启用组、失配候选签名、成员顺序、撤去和补回唯一匹配项对三条证明的影响。[搜索与重查](../doc/roadmap/v0.1.1/acceptance.md#显式搜索的候选依赖)
+
 通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/installed-toolchain/library-changes/client)固定源码和其余依赖，对照省略与显式传参，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)
 
 通过 `--case equations` 区分[不涉及名字、仅用签名和实际展开方程](../tests/installed-toolchain/library-changes/client/Image.lymx)的三条证明。替换提供方，比较两版间的重检次数、所选重载和错误位置，再用同一外部定理的两版证明分别补证。[检查结果](../doc/roadmap/v0.1.1/acceptance.md#透明方程和普通函数重载)

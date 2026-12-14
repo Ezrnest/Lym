@@ -780,6 +780,20 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 最后一组的三次检查均在同一源码范围拒绝，均未报告可回放的目标。恢复原库后可直接从原缓存取回定理。删除源码、库和缓存后，原证明仍可由 `zero.atZero` 补齐，单独提供 `one.atOne` 被拒绝。
 
+### 显式搜索的候选依赖
+
+[显式客户](../../../tests/installed-toolchain/heuristic/client/Solve.lymx)从两个独立发布的包选用规则。客户原文保持不变，`second` 只查第二组，`pick` 按顺序查两组，还有一条自反性证明。`--case solve --profile --jobs 1` 在安装版检查器上用时 33.52 秒，含签发、五次换库、新进程从原缓存恢复和空缓存重建以及删除源码后的证明复核。
+
+| 第一包的变更 | `pick` 选中的定理 | 客户重新定型 / 回放 |
+| --- | --- | --- |
+| 通配导入中新增未启用的组 | 仍为 `zero.atZero` | 0 / 3 |
+| 原先不匹配的首项改为接受 `P(1)` | `zero.atZero` → `zero.reflexive` | 1 / 2 |
+| 两个都匹配时交换顺序 | `zero.reflexive` → `zero.atZero` | 1 / 2 |
+| 撤去唯一匹配项 | `zero.atZero` → `one.atOne` | 1 / 2 |
+| 补回首个匹配项 | `one.atOne` → `zero.atZero` | 1 / 2 |
+
+四次重新定型都只涉及 `pick`。每次换库的类型摘要、实际引用、信任报告均与对应的空缓存检查一致。原客户只需 `zero.atZero` 的附件，完整复核 1.71 秒，无公理依赖。另用[声明回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)检验只有失配分支展开过的透明方程发生改变时，搜索能转向更早的候选，直接指定另一条规则的 `@apply` 保持可回放。
+
 ### 透明方程和普通函数重载
 
 [提供方](../../../tests/installed-toolchain/library-changes/operators/Image.lymx)公开透明的 `image(n: Nat) = n` 和定理 `self(n): n == n`。[客户](../../../tests/installed-toolchain/library-changes/client/Image.lymx)的 `untouched` 没有提及 `image`，`sameCall` 只需两边是同一个调用，`evaluates` 需展开方程才能用 `self(n)` 证明 `image(n) == n`。

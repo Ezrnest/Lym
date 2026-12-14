@@ -184,6 +184,40 @@ def replacement_case(checker, record, *, profile=False):
         audit.verify("completeEvidence", TARGET, ["zero.atZero"], verified=["zero.atZero"])
 
 
+def solve_case(checker, record, *, profile=False):
+    zero, one = "zero/Choose.lymx", "one/Choose.lymx"
+    text = (HEURISTIC / zero).read_text()
+    old = "public theorem reflexive<A: Type u>(x: A): x == x by proof { @exact(refl) }"
+    new = """public theorem reflexive(P: Nat -> Prop, given: P(1)): Exists<Nat, P> by proof {
+    @exact(Exists(1, given))
+}"""
+    earlier = text.replace(old, new)
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            a, pin = publish_version(issuer, "initial", zero, text, "zero.atZero")
+            b, _ = publish_version(issuer, "successor", one, (HEURISTIC / one).read_text(), "one.atOne")
+            unused, _ = publish_version(issuer, "reserve", zero, text + "\npublic rulegroup idle { atZero }\n")
+            first, _ = publish_version(issuer, "earlier", zero, earlier)
+            reverse, _ = publish_version(issuer, "reverse", zero, earlier.replace("reflexive, atZero", "atZero, reflexive"))
+            empty, _ = publish_version(issuer, "noMatch", zero, text.replace("reflexive, atZero", "reflexive"))
+            client = issuer.sources(HEURISTIC, "client", ["client/Solve.lymx"])
+            customer = Customer(issuer, client, TARGET, ["unchanged", "second", "pick"])
+            issuer.export(TARGET, [*selection([a, b]), *client])
+            customer.exercise("inactive", [a, b], [unused, b], initial=["zero.atZero"], replayed=customer.names)
+            for stage, before, after, original, changed in [
+                ("signature", a, first, "zero.atZero", "zero.reflexive"),
+                ("order", first, reverse, "zero.reflexive", "zero.atZero"),
+                ("leave", a, empty, "zero.atZero", "one.atOne"),
+                ("grow", empty, a, "one.atOne", "zero.atZero"),
+            ]:
+                customer.exercise(stage, [before, b], [after, b], initial=[original], changed=[changed],
+                                  replayed=["client.unchanged", "client.second"])
+        audit.verify("clientOnly", TARGET, pending={"zero.atZero": pin})
+        audit.reject("unselected", TARGET, ["one.atOne"], "unrelated proof for 'one.atOne'")
+        audit.verify("completeEvidence", TARGET, ["zero.atZero"], verified=["zero.atZero"])
+
+
 def equation_case(checker, record, *, profile=False):
     root, source = CASES_ROOT, "operators/Image.lymx"
     name, target = "operators.self", "client.evaluates"

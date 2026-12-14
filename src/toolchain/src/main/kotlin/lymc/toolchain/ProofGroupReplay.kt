@@ -74,7 +74,7 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
     }
 }
 
-/** Start with direct logical terms, whose contextual searches are covered by these reads. */
+/** Restrict reuse to scripts whose searches use direct lexical reads and local evidence. */
 private fun Decl.supportsProofGroupReplay(): Boolean {
     when (this) {
         is FunDecl -> return usesEffectWorker && mutualGroup == null
@@ -84,11 +84,18 @@ private fun Decl.supportsProofGroupReplay(): Boolean {
         else -> Unit
     }
     val theorem = this as? ProofDecl ?: return false
-    val action = theorem.proof.statements.singleOrNull() as? ProofStmt.Action ?: return false
-    return action.name == "exact" && action.body == null && action.caseBlock == null &&
-        action.args.singleOrNull()?.directLogicalTerm() == true && theorem.proposition.directLogicalTerm() &&
+    return theorem.proof.statements.all { it.directLogicalStep() } && theorem.proposition.directLogicalTerm() &&
         theorem.typeParams.all { it.bound.directLogicalType() } &&
         theorem.params.all { it.type.directLogicalType() && !it.isContext && it.coercionRoles.isEmpty() }
+}
+
+private fun ProofStmt.directLogicalStep(): Boolean {
+    if (this !is ProofStmt.Action || body != null || caseBlock != null) return false
+    return when (name) {
+        "exact" -> args.singleOrNull()?.directLogicalTerm() == true
+        "solve", "apply", "assumption" -> args.all { it is Expr.Name && it.directLogicalTerm() }
+        else -> false
+    }
 }
 
 private fun Expr.directLogicalTerm(): Boolean = when (this) {
@@ -171,6 +178,18 @@ private fun proofGroupReadIdentity(
         val name = pending.removeFirst()
         // The group key already fixes the complete checked Prelude, including its generated declarations.
         if (!dependencies.add(name) || inPrelude(name)) continue
+        val members = transaction.queryRuleGroup(name)
+        if (members != null) {
+            // The final proof omits failed candidates. A change to one of their signatures or
+            // the order in which the rules were tried can change the next successful proof.
+            signatures.add(ArtifactIdentity.build("ordered source rule group") {
+                text(name.value)
+                count(members.size)
+                members.forEach { text(it.value) }
+            })
+            pending.addAll(members)
+            continue
+        }
         val checked = environment.lookup(name) ?: return null
         if (checked.origin == LDeclarationOrigin.KERNEL_GENERATED || environment.lookupInductive(name) != null) return null
         val visibleEquation = kernel.hasVisibleEquation(name)

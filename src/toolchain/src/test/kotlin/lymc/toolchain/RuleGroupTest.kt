@@ -184,6 +184,49 @@ internal class RuleGroupTest : ReplayCacheFixture() {
         assertEquals(setOf(LName("laws.same")), compileBoth().used("client.use"))
     }
 
+    @Test fun replayReadsOrderedCandidatesAndEquationsEvenOnUnsuccessfulSearchBranches() {
+        val original = """
+            package laws
+            import lym.logic.Exists
+            public fun position(): Nat #transparent = 1
+            public theorem earlier(P: Nat -> Prop, p: P(position())): Exists<Nat, P> by proof {
+                @exact(Exists(position(), p))
+            }
+            public theorem later(P: Nat -> Prop, p: P(0)): Exists<Nat, P> by proof {
+                @exact(Exists(0, p))
+            }
+            public rulegroup active { earlier, later }
+        """.trimIndent()
+        val provider = source("laws/Proofs.lymx", original)
+        val client = source("client/Use.lymx", """
+            package client
+            import lym.logic.Exists
+            import laws.*
+            public theorem group(P: Nat -> Prop, p: P(0)): Exists<Nat, P> by proof { @solve(active) }
+            public theorem direct(P: Nat -> Prop, p: P(0)): Exists<Nat, P> by proof { @solve(earlier, later) }
+            public theorem applied(P: Nat -> Prop, p: P(0)): Exists<Nat, P> by proof { @apply(later) @assumption() }
+        """)
+        fun check(text: String, replayed: Int, group: String, direct: String = group) {
+            provider.writeText(text)
+            val checked = compileClient(client, provider)
+            val work = checked.moduleWork.getValue("client")
+            assertEquals(replayed, work.replayedProofGroups, text)
+            assertEquals(3 - replayed, work.elaborationAttempts)
+            assertEquals(setOf(LName("laws.$group")), checked.used("client.group"))
+            assertEquals(setOf(LName("laws.$direct")), checked.used("client.direct"))
+            assertEquals(setOf(LName("laws.later")), checked.used("client.applied"))
+        }
+        check(original, 0, "later")
+        check(original + "\npublic rulegroup idle { earlier }", 3, "later")
+        val applicable = original.replace("= 1", "= 0")
+        check(applicable, 1, "earlier")
+        val reversed = applicable.replace("earlier, later", "later, earlier")
+        check(reversed, 2, "later", "earlier")
+        check(reversed.replace("P(position())", "P(1)").replace("Exists(position(), p)", "Exists(1, p)"), 1, "later")
+        provider.writeText(original.replace("earlier, later", "earlier"))
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(client, provider) }.message.orEmpty(), "premise")
+    }
+
     @Test fun aRehashedInterfaceCannotSubstituteFunctionsOrDuplicatesForCheckedTheorems() {
         val input = publish(source("laws/Proofs.lymx", laws + "\npublic rulegroup enabled { same }"))
         val contents = PublishedLogicLibrary.read(input).contents
