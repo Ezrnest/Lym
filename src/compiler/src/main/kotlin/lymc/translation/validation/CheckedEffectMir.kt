@@ -56,8 +56,8 @@ import lymc.translation.EffectMirEntryKind
 import lymc.translation.applicationEntryProblem
 import lymc.translation.effectDecisionTrueConstructor
 import lymc.translation.effectParameterType
-import lymc.translation.mirArgumentType
-import lymc.translation.mirResultType
+import lymc.mir.instantiateTypeParameters
+import lymc.translation.toMirNominalInstantiations
 import lymc.translation.effectResultType
 import lymc.translation.hasRuntimeStorage
 import lymc.translation.mirIdentity
@@ -529,6 +529,7 @@ class CheckedEffectMir private constructor(
                     val callee = invocation.target
                     val receiverOffset = invocation.receiverOffset
                     val typeArguments = invocation.typeArguments.toMirTypeArguments(::verifyLayout)
+                    val instances = invocation.nominalInstantiations.toMirNominalInstantiations(::verifyLayout)
 
                     fun checkOperands(
                         function: Int, arguments: List<MirValue>, exceptional: MirEffectEdge?, reply: MirEffectBinding?,
@@ -559,7 +560,7 @@ class CheckedEffectMir private constructor(
                             val parameter = callee.effectParameterType(position + receiverOffset, ::verifyLayout)
                                 ?: reject("unsupported parameter of '${end.target}'")
                             if (parameter == MirEffectType.Erased) continue
-                            val type = invocation.mirArgumentType(position, parameter, typeArguments, ::verifyLayout)
+                            val type = parameter.instantiateTypeParameters(typeArguments, instances)
                                 ?: reject("unsupported parameter of '${end.target}'")
                             if (!actualArguments.hasNext()) reject("changed $role argument count at block $index")
                             val actual = actualArguments.next()
@@ -569,9 +570,7 @@ class CheckedEffectMir private constructor(
                             }
                         }
                         if (actualArguments.hasNext()) reject("changed $role argument count at block $index")
-                        val result = callee.effectResultType(::verifyLayout)?.let {
-                            invocation.mirResultType(it, typeArguments, ::verifyLayout)
-                        }
+                        val result = callee.effectResultType(::verifyLayout)?.instantiateTypeParameters(typeArguments, instances)
                             ?: reject("unsupported result of '${end.target}'")
                         if (reply?.type != result.effectReply()) reject("changed $role reply type at block $index")
                         sourceLocals[sourceSlot++] = reply?.slot
@@ -580,7 +579,9 @@ class CheckedEffectMir private constructor(
                     val instruction = instructions.next()
                     if (boundSite == null) {
                         val call = instruction as? MirEffectInstruction.Call ?: reject("changed call at block $index")
-                        if (call.typeArguments != typeArguments) reject("changed checked type arguments at block $index")
+                        if (call.typeArguments != typeArguments || call.nominalInstantiations != instances) {
+                            reject("changed checked type arguments at block $index")
+                        }
                         checkOperands(call.function, call.arguments, call.exceptional, call.target, call.publicException)
                         followCall(callee)
                     } else {

@@ -57,8 +57,8 @@ import lymc.translation.EffectMirEntryKind
 import lymc.translation.applicationEntryProblem
 import lymc.translation.effectDecisionTrueConstructor
 import lymc.translation.effectParameterType
-import lymc.translation.mirArgumentType
-import lymc.translation.mirResultType
+import lymc.mir.instantiateTypeParameters
+import lymc.translation.toMirNominalInstantiations
 import lymc.translation.effectResultType
 import lymc.translation.hasRuntimeStorage
 import lymc.translation.mirIdentity
@@ -598,16 +598,16 @@ private fun lowerEffectFunction(
                     bound
                 }
                 val typeArguments = invocation.typeArguments.toMirTypeArguments { layout(it) }
+                val instances = invocation.nominalInstantiations.toMirNominalInstantiations { layout(it) }
                 val parameters = callee.sourceParameters.drop(invocation.receiverOffset)
                 if (end.arguments.size != parameters.size) reject("call to '${end.target}' differs from the installed signature")
-                val arguments = end.arguments.zip(parameters).mapIndexedNotNull { position, (value, parameter) ->
-                    if (parameter == MirEffectType.Erased) return@mapIndexedNotNull null
-                    val type = invocation.mirArgumentType(position, parameter, typeArguments) { layout(it) }
+                val arguments = end.arguments.zip(parameters).mapNotNull { (value, parameter) ->
+                    if (parameter == MirEffectType.Erased) return@mapNotNull null
+                    val type = parameter.instantiateTypeParameters(typeArguments, instances)
                         ?: reject("unsupported instantiated parameter of '${end.target}'")
                     operand(end, value, slots, type)
                 }
-                val result = invocation.mirResultType(callee.result, typeArguments) { layout(it) }
-                    ?: reject("unsupported instantiated result of '${end.target}'")
+                val result = callee.result.instantiateTypeParameters(typeArguments, instances)
                 val target = result.effectReply()?.let(::newBinding)
                 val declared = invocation.exception?.let { layout(it).nominal }
                 val actual = (if (callee.source is CheckedExternalEffectTarget) callee.publicExceptionType else callee.exceptionType)
@@ -615,7 +615,7 @@ private fun lowerEffectFunction(
                 val publicException = declared.takeUnless { it == actual }
                 val exceptional = declared?.let { exceptionalEdge(it, end.failureState) }
                 instructions += if (handle == null) MirEffectInstruction.Call(target, callee.index, arguments, exceptional, publicException,
-                    typeArguments)
+                    typeArguments, instances)
                 else MirEffectInstruction.InvokeBound(target, handle.type, MirValue.BlockLocal(handle.slot), arguments,
                     exceptional, publicException)
                 slots += target?.let { SourceSlot.Retained(it) } ?: SourceSlot.UnitValue

@@ -163,7 +163,7 @@ private class EffectStateProjection(private val function: MirFunction) {
             val exceptional = instruction.exceptional?.let { projectEdge(it, exceptional = true) }
             if (exceptional === instruction.exceptional) instruction
             else MirEffectInstruction.Call(instruction.target, instruction.function, instruction.arguments, exceptional,
-                instruction.publicException, instruction.typeArguments)
+                instruction.publicException, instruction.typeArguments, instruction.nominalInstantiations)
         }
         is MirEffectInstruction.InvokeBound -> {
             val exceptional = instruction.exceptional?.let { projectEdge(it, exceptional = true) }

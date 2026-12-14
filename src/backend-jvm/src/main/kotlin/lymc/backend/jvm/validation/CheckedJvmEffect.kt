@@ -202,14 +202,14 @@ internal class CheckedJvmEffect private constructor(
                 emitted: JvmEffectInstruction, functionIndex: Int, resultSlot: Int?, arguments: List<MirValue>,
                 exceptional: MirEffectEdge?, operation: String, handle: MirValue.BlockLocal? = null,
                 typeArguments: Map<Int, MirResultType> = emptyMap(),
-                nominalResult: MirNominalType? = null,
+                nominalInstantiations: Map<MirNominalType, MirNominalType>? = null,
             ) {
                 require(emitted is JvmEffectInstruction.Call && emitted.method == methodAt(functionIndex) &&
                     emitted.target == resultSlot) {
                     "JVM lowering changes the method or normal result slot of $operation"
                 }
                 checkExceptionalEdge(exceptional, emitted.exceptional, "exceptional edge of $operation")
-                val resultAdapter = resultSlot?.let { values.callResultAdapter(functionIndex, typeArguments, nominalResult) }
+                val resultAdapter = resultSlot?.let { values.callResultAdapter(functionIndex, typeArguments, nominalInstantiations = nominalInstantiations) }
                 require(emitted.resultAdapter == resultAdapter) { "JVM lowering changes the normal result adapter of $operation" }
                 val positionalArguments = if (handle == null) emitted.arguments else {
                     require(emitted.arguments.isNotEmpty()) { "JVM lowering removes the bound handle of $operation" }
@@ -217,7 +217,7 @@ internal class CheckedJvmEffect private constructor(
                     emitted.arguments.subList(1, emitted.arguments.size)
                 }
                 values.checkCallArguments(functionIndex, arguments, positionalArguments, typeArguments,
-                    "JVM lowering changes an operand of $operation")
+                    "JVM lowering changes an operand of $operation", nominalInstantiations)
             }
 
             fun checkField(field: MirEffectField, receiver: MirValue.BlockLocal, emitted: JvmFieldSlot, actualReceiver: JvmValue) {
@@ -360,7 +360,7 @@ internal class CheckedJvmEffect private constructor(
                     }
                     is MirEffectInstruction.Call -> checkCall(emitted, source.function, source.target?.slot,
                         source.arguments, source.exceptional, "call $position", typeArguments = source.typeArguments,
-                        nominalResult = (source.target?.type as? MirEffectType.Nominal)?.nominal)
+                        nominalInstantiations = source.nominalInstantiations)
                 }
             }
 

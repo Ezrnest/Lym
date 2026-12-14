@@ -561,7 +561,6 @@ internal fun checkEffectProgramCorrespondence(
     recordAccessor: (LName) -> RecordFieldBinding? = { null },
     directCalls: Map<EffectCallInstance, EffectCallSignature> = emptyMap(),
     staticWorkers: Map<LName, CheckedStaticEffectWorker> = emptyMap(),
-    isNominalClass: (LName) -> Boolean = { false },
     allocationAt: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },
     lambdaPureCall: (LName) -> PureCallBinding? = purePrograms::get,
     admittedCallees: Map<LName, List<CheckedNominalAdmission>> = emptyMap(),
@@ -2756,20 +2755,14 @@ internal fun checkEffectProgramCorrespondence(
                             } else positions.associateWith(instance.typeArguments::get)
                         }
                         val instantiated = instance != null && (instance.typeArguments.isNotEmpty() || instance.packsValueIndices)
-                        fun nominalOperandType(type: LymTerm): CheckedEffectValueType? {
-                            val actual = kernel.whnf(scope, type)
-                            return actual.takeIf { nominalTypeHead(it)?.name?.let(isNominalClass) == true }
-                                ?.let { CheckedEffectValueType(scope, it) }
+                        // An open receiver can also occur under a record, a variant or a function.
+                        // Retain the checked packet's actual types, including caller-local indices.
+                        val instantiatedArguments = if (!instantiated) emptyList() else decoded.values.indices.map { position ->
+                            val slot = decoded.valueIndices.size + position
+                            val type = telescope.parameterTypes[slot].instantiateArguments(decoded.workerValues.take(slot))
+                            CheckedEffectValueType(scope, type)
                         }
-                        val nominalArguments = if (!instantiated) emptyMap() else buildMap {
-                            // The exact packet already fixes these instantiated types in the call's scope.
-                            for (position in decoded.values.indices) {
-                                val slot = decoded.valueIndices.size + position
-                                val type = telescope.parameterTypes[slot].instantiateArguments(decoded.workerValues.take(slot))
-                                nominalOperandType(type)?.let { put(position, it) }
-                            }
-                        }
-                        val nominalResult = if (instantiated) nominalOperandType(reply) else null
+                        val instantiatedResult = if (instantiated) CheckedEffectValueType(scope, reply) else null
                         val callbackArguments = if (site !is EffectProofInvocation.Named && site !is EffectProofInvocation.Recursive) emptyMap()
                         else buildMap {
                             val authored = peerArguments[end.target] ?: callees.getValue(end.target).arguments
@@ -2792,7 +2785,7 @@ internal fun checkEffectProgramCorrespondence(
                             }
                         }
                         val invocation = CheckedEffectInvocationSite(boundCapture?.origin, escapingType, typeArguments,
-                            nominalArguments, nominalResult, callbackArguments, nominalParameterOrigins, fieldCallbacks)
+                            instantiatedArguments, instantiatedResult, callbackArguments, nominalParameterOrigins, fieldCallbacks)
                         calls.record(end, invocation)
                     } else {
                         val admission = if (boundCapture == null) nominalAdmission(virtual, checkNotNull(receiver))

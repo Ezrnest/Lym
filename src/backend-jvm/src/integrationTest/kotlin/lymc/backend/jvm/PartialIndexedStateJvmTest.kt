@@ -12,6 +12,7 @@ import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.mir.MirEffectBlock
 import lymc.mir.MirEffectEdge
+import lymc.mir.MirEffectInstruction
 import lymc.mir.MirEffectTerminator
 import lymc.mir.MirFunction
 import lymc.mir.MirProgram
@@ -21,6 +22,54 @@ import org.junit.jupiter.api.io.TempDir
 
 class PartialIndexedStateJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun nestedNominalInstancesAreCheckedOnBothSidesOfAnEffectCall() {
+        val file = root.resolve("nested").createDirectories().resolve("Calls.lym")
+        file.writeText("""
+            package nested
+            import lym.core.*
+            private class Cell<A: Type>(var value: A)
+            private fun box<A: Type>(x: Cell<A>): Option<Cell<A>> #nothrow = Option.some<Cell<A>>(x)
+            private fun put<A: Type>(xs: Option<Cell<A>>, value: A): Unit #nothrow {
+                when (xs) {
+                    case Option.some(x) => { x.value = value }
+                    case Option.none => {}
+                }
+            }
+            public fun entry(n: Nat): Pair<Nat,Bool> #nothrow {
+                val nums = Cell<Nat>(0)
+                val flags = Cell<Bool>(true)
+                put<Nat>(box<Nat>(nums),n)
+                put<Bool>(box<Bool>(flags),false)
+                return (nums.value,flags.value)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("nested.entry"))
+        val mir = lowerEffectToMir(entry)
+        val checked = CheckedEffectMir.verifyErasure(entry, mir)
+        val main = mir.functions.first()
+        val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<MirEffectInstruction.Call>()
+            .filter { it.nominalInstantiations.isNotEmpty() }
+        assertEquals(4, calls.size)
+        val first = calls.first()
+        val other = calls.last { it.function == first.function }
+        val altered = main.blocks.map { block ->
+            MirEffectBlock(block.id, block.parameters, block.instructions.map { op ->
+                if (op !== first) op else MirEffectInstruction.Call(first.target, first.function, first.arguments,
+                    first.exceptional, first.publicException, first.typeArguments, other.nominalInstantiations)
+            }, block.terminator)
+        }
+        val bad = MirFunction(main.name, main.parameterTypes, main.returnType, altered,
+            main.exceptionType, main.convention, main.mayEscape, main.publicExceptionType)
+        val failure = assertFailsWith<IllegalArgumentException> {
+            MirProgram(listOf(bad) + mir.functions.drop(1), mir.layouts, mir.roots, mir.nominalTemplates)
+        }
+        assertContains(failure.message.orEmpty(), "invalid nominal instantiation")
+        val jar = root.resolve("nested.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(17, false)", runtime.display(17)) }
+    }
 
     @Test fun aPublishedListOfGenericProductsUsesTheSameFieldLayoutInTheConsumer() {
         val providerRoot = root.resolve("provider")

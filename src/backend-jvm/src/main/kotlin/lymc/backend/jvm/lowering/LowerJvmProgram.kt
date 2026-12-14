@@ -157,11 +157,12 @@ internal fun lowerJvmProgram(
                     )
                     is MirEffectInstruction.Call -> JvmEffectInstruction.Call(
                         instruction.target?.slot, plan.method(instruction.function),
-                        values.callArguments(instruction.function, instruction.arguments, instruction.typeArguments),
+                        values.callArguments(instruction.function, instruction.arguments, instruction.typeArguments,
+                            instruction.nominalInstantiations),
                         instruction.exceptional?.let(::edge),
                         instruction.target?.let {
                             values.callResultAdapter(instruction.function, instruction.typeArguments,
-                                (it.type as? MirEffectType.Nominal)?.nominal)
+                                nominalInstantiations = instruction.nominalInstantiations)
                         },
                     )
                     is MirEffectInstruction.InvokeVirtual -> JvmEffectInstruction.InvokeVirtual(

@@ -2,7 +2,6 @@ package lymc.translation
 
 import lymc.installation.CheckedEffectTarget
 import lymc.installation.CheckedEffectExecutionEntry
-import lymc.installation.CheckedEffectInvocation
 import lymc.installation.CheckedRuntimeVirtualMember
 import lymc.installation.RuntimeDataType
 import lymc.installation.RuntimeNominalType
@@ -11,11 +10,9 @@ import lymc.installation.RuntimeVirtualSignature
 import lymc.installation.nominalReferences
 import lymc.mir.MirDataType
 import lymc.mir.MirEffectType
-import lymc.mir.MirNominalType
 import lymc.mir.MirResultType
 import lymc.mir.MirVirtualMemberKind
 import lymc.mir.effectOperandType
-import lymc.mir.instantiateTypeParameters
 import lymc.mir.isEffectData
 
 internal enum class EffectMirEntryKind { APPLICATION, LIBRARY }
@@ -58,23 +55,6 @@ internal fun CheckedEffectTarget.effectParameterType(index: Int, useNominal: (Ru
     }
     return runtimeParameterTypeOf(index).toEffectResult(useNominal)?.effectOperandType()
 }
-
-internal fun CheckedEffectInvocation.mirArgumentType(
-    position: Int, parameter: MirEffectType, typeArguments: Map<Int, MirResultType>, useNominal: (RuntimeNominalType) -> Unit,
-): MirEffectType? {
-    if (parameter !is MirEffectType.Nominal || !parameter.nominal.hasOpenArguments) {
-        return parameter.instantiateTypeParameters(typeArguments)
-    }
-    val actual = nominalArguments[position] ?: return null
-    useNominal(actual)
-    return MirEffectType.Nominal(actual.mirIdentity())
-}
-
-internal fun CheckedEffectInvocation.mirResultType(
-    result: MirResultType, typeArguments: Map<Int, MirResultType>, useNominal: (RuntimeNominalType) -> Unit,
-): MirResultType? =
-    if (result is MirNominalType && result.hasOpenArguments) nominalResult.toEffectResult(useNominal)
-    else result.instantiateTypeParameters(typeArguments)
 
 internal fun RuntimeVirtualSignature.mirParameters(
     useNominal: (RuntimeNominalType) -> Unit, reject: (String) -> Nothing,

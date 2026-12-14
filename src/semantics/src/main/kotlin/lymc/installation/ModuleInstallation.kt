@@ -3664,7 +3664,7 @@ class InstallationTransaction internal constructor(
             nominalUpcast = { context, source, target -> findNominalUpcast(context, source, target) }, virtualCalls = virtualCalls,
             referenceIdentity = ::findReferenceIdentity,
             virtualBindings = virtualBindings, virtualBySlot = virtualBySlot, callbacks = callbackBindings, recordAccessor = ::findRecordAccessor,
-            directCalls = directCalls, staticWorkers = staticWorkers, isNominalClass = { findNominalClass(it) != null },
+            directCalls = directCalls, staticWorkers = staticWorkers,
             allocationAt = { scope, type -> findNominalAllocation(type, context = scope) },
             lambdaPureCall = ::executablePureCall, admittedCallees = admittedCallees,
             checkStaticFactReferences = { proposition, proof ->

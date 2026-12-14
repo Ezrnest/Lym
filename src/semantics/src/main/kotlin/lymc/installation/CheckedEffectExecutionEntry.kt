@@ -18,7 +18,6 @@ import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
 import lymc.sir.VirtualEffectCall
 import lymc.sir.effectTerminators
-import lymc.sir.nominalTypeHead
 
 /** An actual field used by the installed worker, in the order of its nominal storage. */
 class CheckedEffectField internal constructor(val owner: RuntimeNominalType, val slot: Int)
@@ -56,12 +55,11 @@ class CheckedEffectInvocation internal constructor(
     val target: CheckedEffectTarget, val binding: SirEffectTerminator.BindMethod?,
     val exception: RuntimeNominalType?,
     typeArguments: Map<Int, RuntimeValueType> = emptyMap(),
-    nominalArguments: Map<Int, RuntimeNominalType> = emptyMap(),
-    val nominalResult: RuntimeNominalType? = null,
+    nominalInstantiations: Map<RuntimeNominalType, RuntimeNominalType> = emptyMap(),
 ) {
     val receiverOffset: Int get() = if (binding == null) 0 else 1
     val typeArguments: Map<Int, RuntimeValueType> = java.util.Map.copyOf(typeArguments)
-    val nominalArguments: Map<Int, RuntimeNominalType> = java.util.Map.copyOf(nominalArguments)
+    val nominalInstantiations: Map<RuntimeNominalType, RuntimeNominalType> = java.util.Map.copyOf(nominalInstantiations)
 }
 
 /** A checked virtual call and the source view used to select the slot on its actual receiver. */
@@ -484,25 +482,31 @@ class CheckedEffectExecutionEntry private constructor(
         val checked = installed.calls.direct(site) ?: return null
         val target = graph.memberAt(callEdges.getValue(site.target))
         val exception = checked.escapingType?.let { exceptionLayouts.getValue(it.name) }
-        if (checked.typeArguments.isEmpty() && checked.nominalArguments.isEmpty() && checked.nominalResult == null) {
-            return CheckedEffectInvocation(target, checked.binding, exception)
-        }
+        if (checked.instantiatedResult == null) return CheckedEffectInvocation(target, checked.binding, exception)
         return genericInvocations.computeIfAbsent(site) {
-            val nominalArguments = checked.nominalArguments.filterValues { !it.isIndexedArray() }.mapValues { (_, operand) ->
-                runtimeTypes.nominalLayouts.resolveScoped(operand.context, operand.type, staticSlots)
-                    ?: throw CoreKernelException("call to '${target.name}' needs a supported instantiated nominal argument '${operand.type.render()}'")
+            val arguments = runtimeTypeArguments(target, checked.typeArguments)
+            val checker by lazy(LazyThreadSafetyMode.NONE) { implementation.copy() }
+            val instances = buildMap {
+                fun record(authored: RuntimeValueType?, operand: CheckedEffectValueType) {
+                    if (authored == null || authored.nominalReferences().none { it.hasOpenArguments }) return
+                    val actual = checker.runtimeTypeArgument(operand.context, operand.type, runtimeTypes, runtimeTypeSlots, staticSlots)
+                        ?: throw CoreKernelException("call to '${target.name}' cannot represent '${operand.type.render()}'")
+                    authored.visitNominalInstantiations(actual, arguments) { template, instance ->
+                        val previous = putIfAbsent(template, instance)
+                        if (previous != null && previous != instance) {
+                            throw CoreKernelException("call to '${target.name}' has inconsistent nominal instantiations")
+                        }
+                    }
+                }
+                checked.instantiatedArguments.forEachIndexed { index, operand ->
+                    val slot = if (checked.binding == null) index else index + 1
+                    record(target.nominalParameterOf(slot) ?: target.runtimeParameterTypeOf(slot), operand)
+                }
+                record(target.nominalReturnType ?: target.runtimeReturnType(), checked.instantiatedResult)
             }
-            val nominalResult = checked.nominalResult?.takeUnless { it.isIndexedArray() }?.let { reply ->
-                runtimeTypes.nominalLayouts.resolveScoped(reply.context, reply.type, staticSlots)
-                    ?: throw CoreKernelException("call to '${target.name}' needs a supported instantiated nominal result '${reply.type.render()}'")
-            }
-            CheckedEffectInvocation(target, checked.binding, exception, runtimeTypeArguments(target, checked.typeArguments), nominalArguments,
-                nominalResult)
+            CheckedEffectInvocation(target, checked.binding, exception, arguments, instances)
         }
     }
-
-    private fun CheckedEffectValueType.isIndexedArray(): Boolean =
-        runtimeTypes.indexedArray != null && nominalTypeHead(type)?.name == runtimeTypes.indexedArray
 
     private fun runtimeTypeArguments(target: CheckedEffectTarget, arguments: Map<Int, LymTerm>): Map<Int, RuntimeValueType> {
         if (arguments.isEmpty()) return emptyMap()

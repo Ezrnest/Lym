@@ -510,12 +510,24 @@ class MirFunction(
 
     internal fun checkTypeArguments(
         caller: MirFunction, arguments: Map<Int, MirResultType>, layouts: Map<MirNominalType, MirNominalLayout>,
+        nominalInstantiations: Map<MirNominalType, MirNominalType>? = null,
     ) {
         require(arguments.keys == retainedTypeBinders) { "MIR call to '$name' has the wrong type argument binders" }
         for (argument in arguments.values) {
             require(argument.nominalReferences().all { it in layouts }) { "MIR call to '$name' needs its nominal type argument layouts" }
             require(argument.typeParameterIndices().all { it in caller.typeBinders }) {
                 "MIR call to '$name' uses an undeclared type binder in '${caller.name}'"
+            }
+        }
+        if (nominalInstantiations == null || arguments.isEmpty() && nominalInstantiations.isEmpty()) return
+        val open = (parameterTypes.asSequence().mapNotNull { it.valueType() } + returnType)
+            .flatMap(MirResultType::nominalReferences).filter { it.hasOpenArguments }.toSet()
+        require(open.containsAll(nominalInstantiations.keys)) { "MIR call to '$name' has an unrelated nominal instantiation" }
+        for (authored in open) {
+            val actual = nominalInstantiations[authored] ?: authored
+            require(actual in layouts && authored.matchesInstantiation(actual, arguments, nominalInstantiations) &&
+                actual.typeParameterIndices().all { it in caller.typeBinders }) {
+                "MIR call to '$name' has an invalid nominal instantiation"
             }
         }
     }
@@ -658,17 +670,7 @@ internal fun MirValue.Call.typeFrom(
     }
     val parameters = callee.ordinaryParameterTypes
     val result = callee.ordinaryReturnType
-    callee.checkTypeArguments(caller, typeArguments, layouts)
-    if (nominalInstantiations.isNotEmpty()) {
-        val authoredNominals = (parameters + result).asSequence().flatMap(MirResultType::nominalReferences).toSet()
-        for ((authored, actual) in nominalInstantiations) {
-            require(authored in authoredNominals && authored.hasOpenArguments && actual in layouts &&
-                authored.matchesInstantiation(actual, typeArguments, nominalInstantiations) &&
-                actual.typeParameterIndices().all { it in caller.typeBinders }) {
-                "MIR call to '${callee.name}' has an invalid nominal instantiation"
-            }
-        }
-    }
+    callee.checkTypeArguments(caller, typeArguments, layouts, nominalInstantiations)
     require(arguments.size == parameters.size) { "MIR call to '${callee.name}' has the wrong arity" }
     for (index in arguments.indices) {
         require(typeOf(arguments[index]) == parameters[index].instantiateTypeParameters(typeArguments, nominalInstantiations)) {

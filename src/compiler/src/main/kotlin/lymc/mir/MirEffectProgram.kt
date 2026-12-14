@@ -94,14 +94,12 @@ internal fun MirResultType.effectOperandType(): MirEffectType? = when (this) {
     is MirValueType -> toEffectValue()
 }
 
-internal fun MirEffectType.instantiateTypeParameters(arguments: Map<Int, MirResultType>): MirEffectType? = when (this) {
-    is MirEffectType.TypeParameter -> type.instantiateTypeParameters(arguments).effectOperandType()
-    is MirEffectType.Callable -> type.instantiateTypeParameters(arguments).effectOperandType()
-    is MirEffectType.Data -> {
-        val instantiated = type.instantiateTypeParameters(arguments)
-        if (instantiated === type) this else instantiated.effectOperandType()
-    }
-    else -> this
+internal fun MirEffectType.instantiateTypeParameters(
+    arguments: Map<Int, MirResultType>, nominals: Map<MirNominalType, MirNominalType> = emptyMap(),
+): MirEffectType? {
+    val type = valueType() ?: return this
+    val instantiated = type.instantiateTypeParameters(arguments, nominals)
+    return if (instantiated === type) this else instantiated.effectOperandType()
 }
 
 internal fun MirResultType.hasEffectReply(): Boolean = this != effectUnitType && this != MirErasedType
@@ -411,9 +409,11 @@ sealed interface MirEffectInstruction {
         val target: MirEffectBinding?, val function: Int, arguments: List<MirValue>, val exceptional: MirEffectEdge? = null,
         val publicException: MirNominalType? = null,
         typeArguments: Map<Int, MirResultType> = emptyMap(),
+        nominalInstantiations: Map<MirNominalType, MirNominalType> = emptyMap(),
     ) : MirEffectInstruction {
         val arguments: List<MirValue> = java.util.List.copyOf(arguments)
         val typeArguments: Map<Int, MirResultType> = java.util.Map.copyOf(typeArguments)
+        val nominalInstantiations: Map<MirNominalType, MirNominalType> = java.util.Map.copyOf(nominalInstantiations)
     }
 }
 
@@ -815,7 +815,7 @@ internal class MirEffectFunctionTypes(
             fun bind(target: MirEffectBinding, type: MirEffectType = target.type) {
                 require(target.type == type) { "effect MIR result has the wrong type" }
                 require(type.valueType()?.typeParameterIndices().orEmpty().all { it in function.typeBinders }) {
-                    "effect MIR result uses an undeclared type binder"
+                    "effect MIR result uses an undeclared type binder in '${function.name}' at slot ${target.slot}"
                 }
                 require(type.valueType()?.nominalReferences().orEmpty().all { it in byNominal }) {
                     "effect MIR result needs its nominal layouts"
@@ -1040,26 +1040,15 @@ internal class MirEffectFunctionTypes(
                         val callee = requireNotNull(functions.getOrNull(instruction.function)?.takeIf { it.convention == MirCallConvention.EFFECTFUL }) {
                             "effect MIR call target '${instruction.function}' is unavailable"
                         }
-                        callee.checkTypeArguments(function, instruction.typeArguments, byNominal)
+                        val instances = instruction.nominalInstantiations
+                        callee.checkTypeArguments(function, instruction.typeArguments, byNominal, instances)
                         require(instruction.arguments.size == callee.parameterTypes.size &&
                             instruction.arguments.zip(callee.parameterTypes).all { (operand, parameter) ->
-                                val actual = typeOf(operand)
-                                if (parameter is MirEffectType.Nominal && parameter.nominal.hasOpenArguments) {
-                                    val receiver = (actual as? MirEffectType.Nominal)?.nominal
-                                    receiver != null && parameter.nominal.matchesInstantiation(receiver, instruction.typeArguments)
-                                } else actual == parameter.instantiateTypeParameters(instruction.typeArguments)
+                                typeOf(operand) == parameter.instantiateTypeParameters(instruction.typeArguments, instances)
                             }) {
                             "effect MIR call arguments do not match the target signature"
                         }
-                        val authoredResult = callee.returnType
-                        val result = if (authoredResult is MirNominalType && authoredResult.hasOpenArguments) {
-                            val actual = (instruction.target?.type as? MirEffectType.Nominal)?.nominal
-                            require(actual != null && actual in byNominal &&
-                                authoredResult.matchesInstantiation(actual, instruction.typeArguments)) {
-                                "effect MIR normal reply does not match the instantiated nominal type"
-                            }
-                            actual
-                        } else authoredResult.instantiateTypeParameters(instruction.typeArguments)
+                        val result = callee.returnType.instantiateTypeParameters(instruction.typeArguments, instances)
                         require(result == effectUnitType || result.effectOperandType() != null) {
                             "effect MIR call needs a supported instantiated result type"
                         }

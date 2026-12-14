@@ -44,8 +44,8 @@ internal data class CheckedEffectInvocationSite(
     val binding: SirEffectTerminator.BindMethod?,
     val escapingType: LymTerm.Const?,
     val typeArguments: Map<Int, LymTerm> = emptyMap(),
-    val nominalArguments: Map<Int, CheckedEffectValueType> = emptyMap(),
-    val nominalResult: CheckedEffectValueType? = null,
+    val instantiatedArguments: List<CheckedEffectValueType> = emptyList(),
+    val instantiatedResult: CheckedEffectValueType? = null,
     val callbackArguments: Map<Int, CheckedCallbackSource> = emptyMap(),
     val nominalParameterOrigins: Map<Int, Int> = emptyMap(),
     val fieldCallbacks: Set<CheckedCallbackSource> = emptySet(),
@@ -113,12 +113,12 @@ internal class CheckedEffectCalls private constructor(
                 previous.fieldCallbacks != call.fieldCallbacks) {
                 reject("reused call changes its installed binding or exception edge")
             }
-            if (previous.typeArguments != call.typeArguments || previous.nominalArguments.keys != call.nominalArguments.keys ||
-                call.nominalArguments.any { (slot, actual) -> !previous.nominalArguments.getValue(slot).sameOperand(actual) }) {
-                reject("reused call changes its checked nominal argument types")
+            if (previous.typeArguments != call.typeArguments || previous.instantiatedArguments.size != call.instantiatedArguments.size ||
+                call.instantiatedArguments.indices.any { !previous.instantiatedArguments[it].sameOperand(call.instantiatedArguments[it]) }) {
+                reject("reused call changes its checked instantiated argument types")
             }
-            if (call.nominalResult?.let { previous.nominalResult?.sameOperand(it) != true } ?: (previous.nominalResult != null)) {
-                reject("reused call changes its checked nominal result type")
+            if (call.instantiatedResult?.let { previous.instantiatedResult?.sameOperand(it) != true } ?: (previous.instantiatedResult != null)) {
+                reject("reused call changes its checked instantiated result type")
             }
             // Only a parameter origin present on every incoming path can discharge a receiver obligation.
             if (previous.nominalParameterOrigins != call.nominalParameterOrigins) {
