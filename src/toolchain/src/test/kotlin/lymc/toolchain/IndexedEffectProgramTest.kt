@@ -29,6 +29,54 @@ import org.junit.jupiter.api.io.TempDir
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anExitUsesOnlyTheIndependentFrameWhenNestedStorageLacksAnEntryPosition() {
+        val file = root.resolve("moved/Transfer.lym")
+        file.parent.createDirectories()
+        val source = """
+            package moved
+            import lym.core.*
+            import lym.collections.array.*
+            public class Tag(private var value: Nat) { public ghost val live: Nat = this.value }
+
+            public fun transfer<A: Type,n: Size,m: Size>(src: MutableArray<A,n>,dst: MutableArray<A,m>,i: Size): Nat
+                #terminating #reads {src} #modifies {dst} #ensures {result == 7} {
+                lym.collections.array.set(dst,i,lym.collections.array.get(src,i))
+                return 7
+            }
+
+            public inductive class Box<A: Type>(n: Size,input: MutableArray<A,n>): Type
+
+            public fun keep<A: Type>(tag: Tag,input: Box<A>,item: A): Nat
+                #ensures { tag.live == old(tag.live) } {
+                val dst = makeMutableArray<A>(3,item)
+                return transfer(input.input,dst,0)
+            }
+        """.trimIndent()
+        val archive = root.resolve("transfer.lymlib")
+        Files.writeString(file, source)
+        val digest = CompilationSession().use { compiler ->
+            val snapshot = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), archive)
+            for ((bad, reason) in listOf(
+                source.replace("#modifies {dst}", "") to "#ensures",
+                source.replace("#ensures { tag.live", "#terminating #ensures { tag.live") to "current heap position",
+                source.replace("#ensures { tag.live", "#ensures { result == 7 } #ensures { tag.live") to "#ensures",
+            )) {
+                Files.writeString(file, bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+            snapshot
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(archive, digest))).use { compiler ->
+            val keep = compiler.checkLibraryFor("moved.keep").selectExport("moved.keep")
+            keep.owner.replay(keep.name)
+            val claims = keep.owner.replayDependencies(keep.name)
+            assertTrue(claims.axioms.isEmpty())
+            assertTrue(claims.certificates.keys.any { it.value.endsWith(".addReachedNominalFrame") })
+        }
+    }
+
     @Test fun anIndexedReceiverCoversItsBodyAndSlotsButNoOtherArray() {
         val source = root.resolve("indexed/Range.lym")
         source.parent.createDirectories()

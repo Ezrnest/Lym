@@ -2764,12 +2764,20 @@ private class EffectCompletionProof(
             return composeInvocationAtExit(scope, machine, result, program, before, targetPost, completed, observation,
                 capturesFailure, returnsOutcome = outcomeCarrier != null)
         }
+        fun compose(completed: LymTerm, observation: ObservedCallExit?): LymTerm {
+            val framed = registry.registeredAccessLaw(scope, target)?.let { access ->
+                frameInvocation(scope, machine, result, program, before, targetPost, call, checked, growth, access, completed, observation)
+            }
+            return composeInvocationAtExit(scope, machine, result, program, before, targetPost, completed, observation,
+                capturesFailure, returnsOutcome = outcomeCarrier != null, framed = framed)
+        }
         val known = callPositions(scope, machine, before, target.target.value, invocation.actualArguments,
             callObjects[target.target]?.entries.orEmpty()) {
-            // A signed law needs admission evidence even if it is available in
-            // the registry. An exit proof can instead forget the entire law.
+            // Missing admission prevents using the completion and result law.
+            // The independently checked prefix access law still applies at
+            // every reached exit, without assuming that any exit is reached.
             if (machine.runProof == RunProof.Completion) reject(it)
-            return proveUnconstrainedExit(scope, machine, result, program, before, targetPost, capturesFailure)
+            return compose(machine.apply(unconstrainedExitPost, listOf(result, program, before.value)), null)
         }
         val post = callPosts[target]
         val lawArguments = if (post == null) listOf(call.argument) else {
@@ -2781,12 +2789,7 @@ private class EffectCompletionProof(
             virtualCallAdmissions(scope, machine, before, call.reference, invocation.actualArguments)
         } else emptyList()
         val completed = (lawArguments + listOf(before.value, growth) + virtual + readiness + fields).fold(call.law, LymTerm::App)
-        val observation = callObservation(scope, machine, target.target, checked, completed, post, known)
-        val framed = registry.registeredAccessLaw(scope, target)?.let { access ->
-            frameInvocation(scope, machine, result, program, before, targetPost, call, checked, growth, access, completed, observation)
-        }
-        return composeInvocationAtExit(scope, machine, result, program, before, targetPost, completed, observation,
-            capturesFailure, returnsOutcome = outcomeCarrier != null, framed = framed)
+        return compose(completed, callObservation(scope, machine, target.target, checked, completed, post, known))
     }
 
     private data class FramedCallCompletion(
