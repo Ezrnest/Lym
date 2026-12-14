@@ -21,6 +21,7 @@ internal val proofGoalName = LName("lym.proof.plan.ProofGoal")
 internal val proofLocalMatchName = LName("lym.proof.plan.ProofLocalMatch")
 internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
+private val proofPlanResultName = LName("lym.proof.plan.ProofPlanResult")
 private val proofStepName = LName("lym.proof.plan.ProofStep")
 private val proofTypePatternName = LName("lym.proof.plan.ProofTypePattern")
 private val deferredPlanName = proofPlanName.child("deferred")
@@ -74,21 +75,35 @@ internal sealed interface SourcePlan {
     data class Deferred(val identity: Int) : SourcePlan
 }
 
+internal enum class SourcePlanResult(val constructor: String) {
+    SUCCEEDED("succeeded"), FAILED("failed"),
+    GENERATION_EXHAUSTED("generationExhausted"), OUTPUT_EXHAUSTED("outputExhausted"), EXECUTION_EXHAUSTED("executionExhausted"),
+}
+
+internal sealed interface SourcePlanContinuation {
+    data class Branch(val onSuccess: LymTerm, val onFailure: LymTerm) : SourcePlanContinuation
+    data class Resume(val function: LymTerm) : SourcePlanContinuation
+}
+
 internal sealed interface SourceTacticStep {
     data class Perform(val action: SourcePlanAction, val state: LymTerm) : SourceTacticStep
     data class Focus(val position: Int, val state: LymTerm) : SourceTacticStep
-    data class RunPlan(val plan: LymTerm, val onSuccess: LymTerm, val onFailure: LymTerm) : SourceTacticStep
+    data class RunPlan(val plan: LymTerm, val continuation: SourcePlanContinuation) : SourceTacticStep
     data object Finish : SourceTacticStep
     data class Fail(val message: String) : SourceTacticStep
 }
 
 /** A source tactic computes ordinary Prelude data. Only the supported actions enter proof execution. */
-internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: TacticLimits) {
+internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: TacticLimits, var focus: Focus) {
     private class Quota(
         val generation: CoreNormalizationBudget, val generationLimit: Int, val output: ProofWorkBudget, val parent: Quota? = null,
     ) {
         fun exhaustedGeneration(): Quota? = parent?.exhaustedGeneration() ?: takeIf { generation.exhausted }
     }
+
+    // Keep only the diagnostic view of the current goal. Holding a proof tree here
+    // would retain speculative branches after they have been abandoned.
+    class Focus(val position: Int, val count: Int, val branch: LName?, val target: LymTerm)
 
     private var active = Quota(queries.normalizationBudget(limits.generation, limits.generation), limits.generation,
         ProofWorkBudget(limits.output, "source tactic output"))
@@ -97,7 +112,11 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     var nextReference = 0
         private set
     private var nextDeferred = 0
-    val exhausted: Boolean get() = active.exhaustedGeneration() != null || active.output.exhausted
+    val exhaustion: SourcePlanResult? get() = when {
+        active.exhaustedGeneration() != null -> SourcePlanResult.GENERATION_EXHAUSTED
+        active.output.exhausted -> SourcePlanResult.OUTPUT_EXHAUSTED
+        else -> null
+    }
 
     fun <T> withBudget(limits: TacticLimits, execute: () -> T): T {
         val outer = active
@@ -233,7 +252,11 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
             }
             proofStepName.child("runPlan") -> {
                 val (body, onSuccess, onFailure) = decision.fields.takeLast(3)
-                SourceTacticStep.RunPlan(body, onSuccess, onFailure)
+                SourceTacticStep.RunPlan(body, SourcePlanContinuation.Branch(onSuccess, onFailure))
+            }
+            proofStepName.child("runPlanWithResult") -> {
+                val (body, resume) = decision.fields.takeLast(2)
+                SourceTacticStep.RunPlan(body, SourcePlanContinuation.Resume(resume))
             }
             proofStepName.child("finish") -> SourceTacticStep.Finish
             proofStepName.child("fail") -> {
@@ -241,6 +264,16 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
                 SourceTacticStep.Fail((message?.value as? CoreLiteral.TextValue)?.value ?: "source tactic reported failure")
             }
             else -> throw CoreKernelException("source tactic step '${decision.name}' needs its proof execution rule")
+        }
+    }
+
+    fun resume(continuation: SourcePlanContinuation, result: SourcePlanResult): LymTerm = when (continuation) {
+        is SourcePlanContinuation.Branch ->
+            if (result == SourcePlanResult.SUCCEEDED) continuation.onSuccess else continuation.onFailure
+        is SourcePlanContinuation.Resume -> generate(null) {
+            val answer = LymTerm.Const(proofPlanResultName.child(result.constructor))
+            queries.checkTerm(CoreContext.empty, answer, LymTerm.Const(proofPlanResultName))
+            LymTerm.App(continuation.function, answer)
         }
     }
 

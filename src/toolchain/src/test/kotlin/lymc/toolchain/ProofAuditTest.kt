@@ -134,6 +134,25 @@ class ProofAuditTest {
         return Files.writeString(file, checkNotNull(javaClass.getResource("/$name.lymx")).readText())
     }
 
+    @Test fun proofAfterBudgetedRetryNeedsNoStrategyImplementation() {
+        val strategy = mathSource("provider", "strategies/Retry")
+        val library = root.resolve("strategies.lymlib")
+        val digest = publish("strategies", listOf(strategy), library)
+        Files.delete(strategy)
+        val client = mathSource("client", "client/Retry")
+        val proof = export("client.restored", clientInputs(client, library, digest))
+        Files.delete(client)
+        Files.delete(library)
+        assertReport(verify(proof, complete = true), "", proof.target)
+        val materials = ProofAttachment.read(ProofInput(proof.file, proof.digest))
+        for ((publication, bytes) in materials.interfaces) {
+            val imported = PublishedLogicLibrary.forProofAudit(proof.file, publication, bytes)
+            for (module in imported.contents.modules.values) {
+                assertEquals(emptySet(), checkNotNull(module.surface).tacticImplementations.keys)
+            }
+        }
+    }
+
     @Test fun derivedSubgroupEvidenceFollowsTheMembershipProofs() {
         val libraries = mutableListOf<LogicLibraryInput>()
         fun imports() = libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }

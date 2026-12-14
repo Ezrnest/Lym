@@ -12,6 +12,7 @@ import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.prop
+import lymc.core.renderDiagnostic
 import lymc.core.weaken
 import lymc.elab.proof.Equality
 import lymc.elab.proof.InteractiveRuleApplication
@@ -33,6 +34,8 @@ import lymc.elab.proof.RuleSearchFailure
 import lymc.elab.proof.SimplificationFailure
 import lymc.elab.proof.SourcePlan
 import lymc.elab.proof.SourcePlanAction
+import lymc.elab.proof.SourcePlanContinuation
+import lymc.elab.proof.SourcePlanResult
 import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.SourceRuleEvidence
 import lymc.elab.proof.SourceStepInput
@@ -88,6 +91,7 @@ internal class LogicProofScripts(
         var state = initial
         for ((index, statement) in statements.withIndex()) {
             if (evaluator != null) {
+                evaluator.focus = state.diagnosticFocus()
                 evaluator.chargeGeneration(1)
                 execution.spend()
             }
@@ -356,40 +360,91 @@ internal class LogicProofScripts(
         return if (reached is ProofProgress.Open) reached.restoreSelection(open) else reached
     }
 
+    private fun ProofProgress.Open<LogicScope>.diagnosticFocus() =
+        SourceProofPlan.Focus(position, count, scope.proofBranch, goal.proposition)
+
     private fun executeSourceTactic(
         action: ProofStmt.Action, start: ProofProgress.Open<LogicScope>, execution: ProofExecution, activeEvaluator: SourceProofPlan?,
         depth: Int,
-    ): ProofProgress<LogicScope> = try {
-        val evaluator = activeEvaluator ?: SourceProofPlan(queries, tacticLimits)
+    ): ProofProgress<LogicScope> {
+        val evaluator = activeEvaluator ?: SourceProofPlan(queries, tacticLimits, start.diagnosticFocus())
         val tacticExecution = if (activeEvaluator == null) ProofExecution(tacticLimits.execution) else execution
-        val tactic = sourceTactic(action, start.scope, evaluator)
-        val deferred = tactic.deferred?.let { DeferredProof(it, checkNotNull(action.body), start.scope) }
-        val run = TacticRun(evaluator, tacticExecution, action.span, deferred, tactic.implementation)
-        executeSourcePlan(start, tactic.plan, run, depth) { index, context ->
-            if (context.extends(start.goal.context)) {
-                tactic.references[index]?.weaken(context.size - start.goal.context.size)
-            } else null
+        fun report(error: RuntimeException): Nothing {
+            if (activeEvaluator == null && (tacticExecution.exhausted || evaluator.exhaustion != null)) {
+                val focus = evaluator.focus
+                val branch = focus.branch?.takeIf { it in visibleNames }?.let { " in branch $it" }.orEmpty()
+                throw InvocationExhausted(action.span, "@${action.name} failed: ${error.message} " +
+                    "at goal ${focus.position}/${focus.count}$branch: ${focus.target.renderDiagnostic()}")
+            }
+            if (error is LogicDiagnostic) throw error
+            throw LogicDiagnostic(action.span, "@${action.name} failed: ${error.message}")
         }
-    } catch (error: CoreKernelException) {
-        error.missingDeclaration?.let { throw LogicPendingDeclaration(it, action.span) }
-        throw LogicDiagnostic(action.span, "@${action.name} failed: ${error.message}")
+        try {
+            val tactic = sourceTactic(action, start.scope, evaluator)
+            val deferred = tactic.deferred?.let { DeferredProof(it, checkNotNull(action.body), start.scope) }
+            val run = TacticRun(evaluator, tacticExecution, action.span, deferred, tactic.implementation)
+            return executeSourcePlan(start, tactic.plan, run, depth) { index, context ->
+                if (context.extends(start.goal.context)) {
+                    tactic.references[index]?.weaken(context.size - start.goal.context.size)
+                } else null
+            }
+        } catch (error: CoreKernelException) {
+            error.missingDeclaration?.let { throw LogicPendingDeclaration(it, action.span) }
+            report(error)
+        } catch (error: LogicDiagnostic) {
+            if (error is LogicPendingDeclaration) throw error
+            report(error)
+        }
     }
 
+    private class InvocationExhausted(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
     private data class DeferredProof(val identity: Int, val body: ProofBlock, val scope: LogicScope)
+
+    private class InvalidTacticReference(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
+    private class ChildBudgetExhausted(
+        span: SourceSpan, val result: SourcePlanResult, error: RuntimeException,
+    ) : LogicDiagnostic(span, error.message.orEmpty()) {
+        init { initCause(error) }
+    }
 
     private data class TacticRun(
         val evaluator: SourceProofPlan, val execution: ProofExecution, val span: SourceSpan, val deferred: DeferredProof?,
         val implementation: CheckedCoreImplementation?,
-    )
+    ) {
+        fun <T> withBudget(limits: TacticLimits, execute: (TacticRun) -> T): T = evaluator.withBudget(limits) {
+            val child = copy(execution = execution.withLimit(limits.execution))
+            // Capture the counter before leaving its scope. A parent which also exhausted
+            // its allowance will still reject recovery after this scope has been popped.
+            fun propagate(error: RuntimeException): Nothing {
+                val outcome = evaluator.exhaustion ?: if (child.execution.exhausted) SourcePlanResult.EXECUTION_EXHAUSTED
+                    else throw error
+                throw ChildBudgetExhausted((error as? LogicDiagnostic)?.span ?: span, outcome, error)
+            }
+            try {
+                execute(child)
+            } catch (error: CoreKernelException) {
+                if (error.missingDeclaration != null) throw error
+                propagate(error)
+            } catch (error: LogicDiagnostic) {
+                if (error is LogicPendingDeclaration || error is ChildBudgetExhausted) throw error
+                propagate(error)
+            }
+        }
+    }
 
     private fun executeSourcePlan(
         start: ProofProgress.Open<LogicScope>, plan: SourcePlan, run: TacticRun, depth: Int, reference: TacticReference,
     ): ProofProgress<LogicScope> {
         if (depth > 64) throw CoreKernelException("proof block nesting limit exceeded")
-        fun executeChild(open: ProofProgress.Open<LogicScope>, body: LymTerm): ProofProgress<LogicScope> =
-            executeSourcePlan(open, run.evaluator.subplan(body, run.implementation), run, depth + 1, reference)
+        run.evaluator.focus = start.diagnosticFocus()
+        fun executeChild(open: ProofProgress.Open<LogicScope>, body: LymTerm): ProofProgress<LogicScope> {
+            run.evaluator.focus = open.diagnosticFocus()
+            return executeSourcePlan(open, run.evaluator.subplan(body, run.implementation), run, depth + 1, reference)
+        }
         return when (plan) {
-            is SourcePlan.Fixed -> executePlanAction(start, plan.action, run.execution, run.span, reference)
+            is SourcePlan.Fixed -> executePlanAction(start, plan.action, run, reference)
             is SourcePlan.Stepping -> executeStepping(start, plan, run, depth, reference)
             is SourcePlan.Sequence -> {
                 run.execution.spend()
@@ -427,8 +482,7 @@ internal class LogicProofScripts(
             }
             is SourcePlan.WithBudget -> {
                 run.execution.spend()
-                run.evaluator.withBudget(plan.limits) {
-                    val child = run.copy(execution = run.execution.withLimit(plan.limits.execution))
+                run.withBudget(plan.limits) { child ->
                     executeSourcePlan(start, child.evaluator.subplan(plan.plan, run.implementation), child, depth + 1, reference)
                 }
             }
@@ -457,7 +511,7 @@ internal class LogicProofScripts(
         start: ProofProgress.Open<LogicScope>, identity: Int, run: TacticRun, depth: Int,
     ): ProofProgress<LogicScope> = withinGoal(start, run.execution) { selected ->
         val deferred = run.deferred?.takeIf { it.identity == identity }
-            ?: throw LogicDiagnostic(run.span, "deferred proof block is outside its tactic invocation")
+            ?: throw InvalidTacticReference(run.span, "deferred proof block is outside its tactic invocation")
         val entered = selected.withScope(selected.scope.enterProofBlock(deferred.scope, deferred.body.span))
         val reached = advance(deferred.body, entered, run.execution, depth + 1, speculative = true, evaluator = run.evaluator)
         when {
@@ -474,6 +528,7 @@ internal class LogicProofScripts(
         var open = start
         val view = SourceProofGoal(queries, visibleNames, run.evaluator::chargeGeneration)
         while (true) {
+            run.evaluator.focus = open.diagnosticFocus()
             run.execution.spend()
             val position = open.position
             val selectedId = open.selected
@@ -512,7 +567,7 @@ internal class LogicProofScripts(
             when (step) {
                 is SourceTacticStep.Perform -> {
                     val current = withinGoal(open, run.execution) { selected ->
-                        executePlanAction(selected, step.action, run.execution, run.span, visible)
+                        executePlanAction(selected, step.action, run, visible)
                     }
                     when (current) {
                         is ProofProgress.Open -> open = retainFocus(current)
@@ -525,7 +580,11 @@ internal class LogicProofScripts(
                     plan = plan.copy(state = step.state)
                 }
                 is SourceTacticStep.RunPlan -> {
-                    val current = attemptProgress(run.execution, run.span, run.evaluator) {
+                    var result = SourcePlanResult.SUCCEEDED
+                    val current = attemptProgress(run.execution, run.span, run.evaluator,
+                        continuation = step.continuation,
+                        rejected = { result = (it as? ChildBudgetExhausted)?.result ?: SourcePlanResult.FAILED },
+                    ) {
                         withinGoal(open, run.execution) { selected ->
                             executeSourcePlan(selected, run.evaluator.subplan(step.plan, run.implementation), run, depth + 1, visible)
                         }
@@ -535,7 +594,8 @@ internal class LogicProofScripts(
                         is ProofProgress.Closed -> return current
                         null -> Unit
                     }
-                    plan = plan.copy(state = if (current == null) step.onFailure else step.onSuccess)
+                    run.evaluator.focus = open.diagnosticFocus()
+                    plan = plan.copy(state = run.evaluator.resume(step.continuation, result))
                 }
                 SourceTacticStep.Finish -> return open.restoreSelection(start)
                 is SourceTacticStep.Fail -> throw LogicDiagnostic(run.span, step.message)
@@ -544,7 +604,7 @@ internal class LogicProofScripts(
     }
 
     private fun tacticEvidence(reference: TacticReference, index: Int, context: CoreContext, span: SourceSpan): LymTerm =
-        reference(index, context) ?: throw LogicDiagnostic(span, "source tactic reference is outside the current tactic step")
+        reference(index, context) ?: throw InvalidTacticReference(span, "source tactic reference is outside the current tactic step")
 
     private fun matchApplication(
         matcher: RuleApplicationMatcher, target: LymTerm, action: SourcePlanAction.Apply, evidence: (Int) -> LymTerm,
@@ -557,9 +617,10 @@ internal class LogicProofScripts(
     }
 
     private fun executePlanAction(
-        open: ProofProgress.Open<LogicScope>, action: SourcePlanAction, execution: ProofExecution, span: SourceSpan,
-        reference: TacticReference,
+        open: ProofProgress.Open<LogicScope>, action: SourcePlanAction, run: TacticRun, reference: TacticReference,
     ): ProofProgress<LogicScope> {
+        val (evaluator, execution, span) = run
+        evaluator.focus = open.diagnosticFocus()
         execution.spend()
         val (context, target) = open.goal
         fun evidence(index: Int): LymTerm = tacticEvidence(reference, index, context, span)
@@ -597,32 +658,31 @@ internal class LogicProofScripts(
                     assemble(proofs).also { queries.checkTerm(context, it, target) }
                 }
             }
-            is SourcePlanAction.Sequence -> executePlanSequence(open, action.actions, execution, span, reference)
+            is SourcePlanAction.Sequence -> executePlanSequence(open, action.actions, run, reference)
             is SourcePlanAction.First -> firstProgress(action.alternatives, open, execution, span, { span }) { steps ->
-                executePlanSequence(open, steps, execution, span, reference)
+                executePlanSequence(open, steps, run, reference)
             }
             is SourcePlanAction.OnGoal -> onGoal(open, goalAt(open, action.position, span), execution, span) { selected ->
-                executePlanSequence(selected, action.actions, execution, span, reference)
+                executePlanSequence(selected, action.actions, run, reference)
             }
             is SourcePlanAction.Complete -> withinGoal(open, execution) { selected ->
-                executePlanSequence(selected, action.actions, execution, span, reference) as? ProofProgress.Closed
+                executePlanSequence(selected, action.actions, run, reference) as? ProofProgress.Closed
                     ?: throw LogicDiagnostic(span, "source tactic plan did not close the goal")
             }
             is SourcePlanAction.Repeat -> repeatOnGoal(open, action.count, execution, span) { selected ->
-                executePlanSequence(selected, action.actions, execution, span, reference)
+                executePlanSequence(selected, action.actions, run, reference)
             }
         }
     }
 
     private fun executePlanSequence(
-        start: ProofProgress.Open<LogicScope>, actions: List<SourcePlanAction>, execution: ProofExecution, span: SourceSpan,
-        reference: TacticReference,
+        start: ProofProgress.Open<LogicScope>, actions: List<SourcePlanAction>, run: TacticRun, reference: TacticReference,
     ): ProofProgress<LogicScope> {
         var current: ProofProgress<LogicScope> = start
         for (action in actions) {
             val open = current as? ProofProgress.Open
-                ?: throw LogicDiagnostic(span, "source tactic has no open goal for its next action")
-            current = executePlanAction(open, action, execution, span, reference)
+                ?: throw LogicDiagnostic(run.span, "source tactic has no open goal for its next action")
+            current = executePlanAction(open, action, run, reference)
         }
         return current
     }
@@ -667,7 +727,10 @@ internal class LogicProofScripts(
     ): ProofProgress<LogicScope> {
         var failure: LogicDiagnostic? = null
         return execution.first(alternatives) { alternative ->
-            attemptProgress(execution, alternativeSpan(alternative), evaluator, rejected = { failure = it }) {
+            attemptProgress(execution, alternativeSpan(alternative), evaluator, rejected = {
+                // A later mismatch does not make an earlier unfinished search conclusive.
+                if (failure !is ChildBudgetExhausted) failure = it
+            }) {
                 advance(alternative).takeUnless { it === start }
             }
         } ?: throw (failure ?: LogicDiagnostic(span, "no proof alternative made progress"))
@@ -675,16 +738,19 @@ internal class LogicProofScripts(
 
     private fun attemptProgress(
         execution: ProofExecution, span: SourceSpan, evaluator: SourceProofPlan? = null,
-        rejected: (LogicDiagnostic) -> Unit = {}, advance: () -> ProofProgress<LogicScope>?,
+        continuation: SourcePlanContinuation? = null, rejected: (LogicDiagnostic) -> Unit = {}, advance: () -> ProofProgress<LogicScope>?,
     ): ProofProgress<LogicScope>? = tryAlternative {
         try {
             advance()
         } catch (error: LogicDiagnostic) {
-            if (error is LogicPendingDeclaration || execution.exhausted || evaluator?.exhausted == true) throw error
+            // The original two-way runPlan exposes expired references to its failure branch.
+            if (error is InvalidTacticReference && continuation !is SourcePlanContinuation.Branch) throw error
+            if (error is InvocationExhausted) throw error
+            if (error is LogicPendingDeclaration || execution.exhausted || evaluator?.exhaustion != null) throw error
             rejected(error)
             null
         } catch (error: CoreKernelException) {
-            if (execution.exhausted || evaluator?.exhausted == true) throw error
+            if (execution.exhausted || evaluator?.exhaustion != null) throw error
             error.missingDeclaration?.let { throw LogicPendingDeclaration(it, span) }
             rejected(LogicDiagnostic(span, error.message ?: "proof candidate did not check"))
             null

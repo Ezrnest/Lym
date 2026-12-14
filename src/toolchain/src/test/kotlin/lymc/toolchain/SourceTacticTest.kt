@@ -13,6 +13,7 @@ import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreInterfaceEntry
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.frontend.TacticLimits
 import lymc.installation.PublishedModuleInterface
 import org.junit.jupiter.api.io.TempDir
 
@@ -721,6 +722,14 @@ class SourceTacticTest {
         }
         assertContains(expired.message.orEmpty(), "sibling rejected the expired reference")
 
+        source.writeText(Files.readString(source).replace(
+            "ProofStep.runPlan<ScopeStage, ProofPlan>(close(saved), ScopeStage.unexpected, ScopeStage.expired)",
+            "ProofStep.runPlanWithResult<ScopeStage, ProofPlan>(close(saved), { _ -> ScopeStage.expired })"))
+        val invalid = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        }
+        assertContains(invalid.message.orEmpty(), "outside the current tactic step")
+
         val message = "x".repeat(17_000)
         source.writeText(authored + "\n" + """
             private fun large(_: Unit)(_: ProofGoal): ProofStep<Unit, ProofPlan> = ProofStep.fail<Unit, ProofPlan>("$message")
@@ -848,6 +857,68 @@ class SourceTacticTest {
                 assertContains(unavailable.message.orEmpty(), "captured binding 'inside' is unavailable")
             }
         }
+    }
+
+    @Test fun publishedStrategyRetriesOnlyTheExhaustedChildAllowance() {
+        val producer = root.resolve("producer")
+        val provider = producer.resolve("strategies").createDirectories().resolve("Retry.lymx")
+        provider.writeText(checkNotNull(javaClass.getResource("/strategies/Retry.lymx")).readText())
+        val archive = root.resolve("strategies.lymlib")
+        val input = CompilationSession().use { session ->
+            val published = session.publishInterface(listOf(provider), listOf(producer), archive, "strategies")
+            LogicLibraryInput(archive, published.sha256)
+        }
+        Files.delete(provider)
+
+        val consumer = root.resolve("consumer")
+        val client = consumer.resolve("client").createDirectories().resolve("Retry.lymx")
+        val source = checkNotNull(javaClass.getResource("/client/Retry.lymx")).readText()
+        client.writeText(source)
+        CompilationSession(listOf(input)).use { session ->
+            val module = session.check(listOf(client), listOf(consumer)).modules.single()
+            for (name in listOf("generated", "decoded", "restored", "progressed")) {
+                val theorem = LName("client.$name")
+                module.replay(theorem)
+                assertEquals(emptySet(), module.axiomsOf(theorem))
+            }
+        }
+
+        fun rejection(body: String, limits: TacticLimits = TacticLimits()): LogicDiagnostic {
+            client.writeText(source.substringBefore("public theorem") +
+                "public theorem rejected(): (p: True) -> True by proof {\n    $body\n}")
+            return assertFailsWith<LogicDiagnostic> {
+                CompilationSession(limits, listOf(input)).use { it.check(listOf(client), listOf(consumer)) }
+            }
+        }
+        val mismatch = rejection("@retry(32000, 3000, 8000) { @intro(p) @intro(q) }")
+        assertContains(mismatch.message.orEmpty(), "child rejected the goal")
+        val both = rejection("@retry(1, 1, 8000) { @enter() } @assumption()")
+        assertContains(both.message.orEmpty(), "retry failed")
+        val retry = "@retry(32000, 3000, 2) { @intro(p) @assumption() }"
+        // Two scheduling steps and two steps in the child. Both limits are reached on the same operation.
+        for (limit in listOf(4, 7)) {
+            val exhausted = rejection(retry, TacticLimits(execution = limit))
+            assertContains(exhausted.message.orEmpty(), "@retry failed")
+            assertContains(exhausted.message.orEmpty(), "execution budget exhausted (limit $limit")
+            assertContains(exhausted.message.orEmpty(), "at goal 1/1")
+            if (limit == 4) assertContains(exhausted.message.orEmpty(), "at goal 1/1: lym.core.True")
+            assertEquals(Files.readAllLines(client).indexOfFirst { "@retry" in it } + 1, exhausted.span.start.line)
+        }
+        val limits = TacticLimits(execution = 4)
+        val outer = rejection("@first() { @try() { $retry } @try() { @intro(p) @assumption() } }", limits)
+        assertContains(outer.message.orEmpty(), "execution budget exhausted (limit 4")
+        client.writeText(source.substringBefore("public theorem") + """
+            public theorem branch(b: Bool): (p: True) -> True by proof {
+                when (b) {
+                    case Bool.true => { $retry }
+                    case Bool.false => { @intro(p) @assumption() }
+                }
+            }
+        """.trimIndent())
+        val branch = assertFailsWith<LogicDiagnostic> {
+            CompilationSession(limits, listOf(input)).use { it.check(listOf(client), listOf(consumer)) }
+        }
+        assertContains(branch.message.orEmpty(), "in branch lym.core.Bool.true: lym.core.True")
     }
 
     @Test fun scopedTacticBudgetsRecoverAndChargeTheirParent() {

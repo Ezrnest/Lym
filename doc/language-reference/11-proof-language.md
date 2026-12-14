@@ -212,6 +212,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `finish`、`fail(message)` | 前者把剩余目标交还外层证明，后者使当前尝试失败。 |
 | [`matchLocals`、`preview`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，把结果交给 `resume`。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
+| [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
 
 从视图或查询取得的引用在本步续体和本步调度的子计划中有效。下一步须从新视图重新取得引用，即使目标和绑定未变。
 
@@ -238,6 +239,16 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 - `ProofPlan.repeat` 在指定次数内重复，遇到普通失败或无进展时交还此前成功更新的状态。
 
 `ProofStep.runPlan(plan, onSuccess, onFailure)` 在焦点及其后继上运行一个 `ProofPlan`。成功时，下一步接收 `onSuccess` 和实际后继目标。普通失败恢复入口状态，下一步接收 `onFailure` 和恢复后的目标。子计划可以是固定计划、分步计划或调用方传入的尾随证明块，也可以由这些计划组合而成。执行使用当前活动预算，子预算耗尽由其所有者处理，外层额度耗尽继续传播到相应边界。
+
+`ProofStep.runPlanWithResult(plan, resume)` 在相同的焦点和预算下运行子计划。`resume` 的类型是 `ProofPlanResult -> State`。如果全部目标已经关闭，证明直接结束。仍有目标时，下一步接收 `resume(result)` 和相应的目标。旧的 `runPlan` 调用保持原写法。逐项匹配 `ProofStep` 的代码需要覆盖新增的构造器。
+
+| `ProofPlanResult` | 下一步可见的目标 |
+| --- | --- |
+| `succeeded` | 成功运行后的目标。要保证闭合指定目标，用 `complete` 包住子计划 |
+| `failed` | 普通失败后恢复的入口目标，例如没有匹配的前提 |
+| `generationExhausted`、`outputExhausted`、`executionExhausted` | 子额度耗尽后恢复的入口目标。已使用的各项额度不退还 |
+
+[重试策略](../../src/toolchain/src/test/resources/strategies/Retry.lymx)读取结果后只调整耗尽的一项，最多再尝试一次。[客户](../../src/toolchain/src/test/resources/client/Retry.lymx)用尾随证明块提供行动。过期的局部引用不能作为 `runPlanWithResult` 的普通失败恢复。直接使用两路 `runPlan` 时，原有的过期引用拒绝仍可进入其失败分支。
 
 `ProofPlan.allGoals(body)` 按进入时的顺序逐个处理入口目标。每次运行隔离该目标及其后继，所以位置变化会保留原来的遍历对象。成功时可交还新产生的子目标，普通失败时恢复整个组合的入口状态。要逐个闭合，可用 `ProofPlan.allGoals(ProofPlan.complete(body))`。下面的片段假定已导入 `lym.proof.plan.*`。
 
@@ -282,6 +293,6 @@ theorem closeIntroduced(flag: Bool): (given: flag == true) -> flag == true by pr
 
 `ProofPlan.withBudget(generation, output, execution, body)` 在开始运行 `body` 时设置子额度，三个 `Nat` 实参均须在 `1..2147483647`。包装节点的生成由外层计量。子计划执行中的嵌套调用、重复和备选累计使用已生效的各层额度，回滚时保留已发生的开销。把 `withBudget` 放在 `repeat` 内会在每次重复时建立新子额度，放在 `repeat` 外则所有重复共享同一子额度。
 
-达到子额度时，从该子计划入口回滚，边界外的备选或 `runPlan` 失败续体可使用外层剩余额度。同一次工作触及多层上限时，以最外层不足的额度为准。它的内部组合继续传递耗尽，直至该层退出。诊断给出耗尽阶段、额度及策略调用位置。`lymc goal` 可查询检查时已到达的位置及实际形成的证明目标。 [目标查询](../implementation/project-cli.md#查询当前位置的证明目标)
+达到子额度时，从该子计划入口回滚，边界外的备选、`runPlan` 失败分支或 `runPlanWithResult` 续体可使用外层剩余额度。同一次工作触及多层上限时，以最外层不足的额度为准。它的内部组合继续传递耗尽，直至该层退出。最外层额度耗尽会中止调用。诊断给出耗尽阶段、额度、策略调用位置和当前目标，分支构造器可见时也列出该分支。`lymc goal` 可查询检查时已到达的位置及实际形成的证明目标。 [目标查询](../implementation/project-cli.md#查询当前位置的证明目标)
 
 生成动作失败时，诊断保留调用位置及当时的目标，并报告该动作的构造位置。直接构造 `ProofAction` 或调用 `proofRule`、`proofRuleAt` 时记录构造位置。间接应用产生动作时，可使用该应用的位置补全缺少的构造位置。通过容器、分支和递归传递动作时，调用使用实际执行的那个动作的位置。

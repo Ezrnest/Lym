@@ -1,0 +1,34 @@
+package strategies
+
+import lym.core.*
+import lym.proof.plan.*
+
+private inductive class Stage: Type {
+    case start: Stage
+    case observed(result: ProofPlanResult): Stage
+    case done: Stage
+    case giveUp: Stage
+}
+
+private fun again(generation: Nat, output: Nat, execution: Nat, body: ProofPlan): ProofStep<Stage, ProofPlan> =
+    ProofStep.runPlan<Stage, ProofPlan>(ProofPlan.withBudget(generation, output, execution, body), Stage.done, Stage.giveUp)
+
+private fun decide(generation: Nat, output: Nat, execution: Nat, body: ProofPlan, stage: Stage): ProofStep<Stage, ProofPlan> =
+    when (stage) {
+        case Stage.start => ProofStep.runPlanWithResult<Stage, ProofPlan>(
+            ProofPlan.withBudget(generation, output, execution, body), { result -> Stage.observed(result) })
+        case Stage.observed(result) => when (result) {
+            case ProofPlanResult.succeeded => ProofStep.finish<Stage, ProofPlan>
+            case ProofPlanResult.failed => ProofStep.fail<Stage, ProofPlan>("child rejected the goal")
+            case ProofPlanResult.generationExhausted => again(32000, output, execution, body)
+            case ProofPlanResult.outputExhausted => again(generation, 3000, execution, body)
+            case ProofPlanResult.executionExhausted => again(generation, output, 8000, body)
+        }
+        case Stage.done => ProofStep.finish<Stage, ProofPlan>
+        case Stage.giveUp => ProofStep.fail<Stage, ProofPlan>("retry failed")
+    }
+
+// Retry once, changing only the allowance that prevented the first attempt from finishing.
+@tactic
+public fun retry(generation: Nat, output: Nat, execution: Nat, body: ProofPlan): ProofPlan =
+    proofStepping(Stage.start, { stage: Stage -> { _: ProofGoal -> decide(generation, output, execution, body, stage) } })

@@ -67,7 +67,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 每次最外层源码策略调用已有三项工作额度。策略求值、目标查询和规则预览计入生成额度。生成的计划、分步决定及其载荷按大小计入输出额度。调度、规则匹配、搜索和试验证据计入执行额度。`--tactic-budget GENERATION,OUTPUT,EXECUTION` 的现行默认值为 `65536,4096,16384`。`ProofPlan.withBudget` 可对一次子搜索另设三项上限，回溯保留已花的额度。分支切换、恢复、重放和重试也应按实际工作计入当次外层调用及所在分支仍有效的子额度。整条定理或项目的墙钟超时、任务取消和进程内存上限需要检查任务层另行控制。 [预算和诊断](../../language-reference/11-proof-language.md#预算和诊断) · [检查器选项](../../implementation/project-cli.md#策略检查预算)
 
-现行 `runPlan` 给策略成功和失败两个去向。v0.1.1 要让 Lym 程序从结构化结果区分普通失败（如规则不匹配或前提未能闭合）与子搜索因某项额度耗尽而未完成。子额度耗尽时恢复该次尝试的入口，外层仍有余量时，策略可选择换规则，或调高该项子额度后重试。最外层额度耗尽则终止此次调用，诊断保留调用位置、耗尽的计量项和未解目标。父子额度同时用尽时，外层终止优先。任务取消、核验错误和无效引用须直接报告。重试不得取回已花额度。 [现行子计划接口](../../language-reference/11-proof-language.md#子计划和多目标组合)
+**已有跨包回归。** `runPlan` 仍给出成功和失败两个去向。`runPlanWithResult` 把 `ProofPlanResult` 交给策略。[提供方](../../../src/toolchain/src/test/resources/strategies/Retry.lymx)根据计量项只提高一项子额度，[客户](../../../src/toolchain/src/test/resources/client/Retry.lymx)分别压低三项并复用原证明块。执行额度用尽前已引入参数，重试须从原绑定器重新开始。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)还覆盖普通失败、只提高一项仍然不足、父子同时耗尽、父额度累计耗尽以及过期引用。[独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)在移走源码、库及策略实现后检查重试成功的证书。以上只覆盖一次重试，多分支评分与恢复仍待验收。 [子计划接口](../../language-reference/11-proof-language.md#子计划和多目标组合)
 
 ### 5. 用源码策略验证通用接口
 

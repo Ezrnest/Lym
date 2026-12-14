@@ -98,6 +98,15 @@ public inductive class ProofAction: Type {
     case repeat(limit: Nat, actions: List.{0}<ProofAction>): ProofAction
 }
 
+// A child which runs out of its own allowance can be retried under the parent's remaining budget.
+public inductive class ProofPlanResult: Type {
+    case succeeded: ProofPlanResult
+    case failed: ProofPlanResult
+    case generationExhausted: ProofPlanResult
+    case outputExhausted: ProofPlanResult
+    case executionExhausted: ProofPlanResult
+}
+
 public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case perform(action: ProofAction, next: State): ProofStep<State, Plan>
     case focus(position: Nat, next: State): ProofStep<State, Plan>
@@ -106,6 +115,7 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case runPlan(plan: Plan, onSuccess: State, onFailure: State): ProofStep<State, Plan>
     case matchLocals(pattern: ProofTypePattern, resume: List<ProofLocalMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case preview(rule: ProofAction, resume: Option<ProofApplication> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case runPlanWithResult(plan: Plan, resume: ProofPlanResult -> State): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {
