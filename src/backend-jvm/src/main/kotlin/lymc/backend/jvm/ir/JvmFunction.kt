@@ -59,7 +59,7 @@ internal fun JvmResultType.visitNominalSlots(use: (Int) -> Unit) {
         }
         is JvmValueType.Array -> element.visitNominalSlots(use)
         is JvmValueType.Product -> fields.forEach { it.visitNominalSlots(use) }
-        is JvmValueType.Variant -> constructors.forEach { constructor ->
+        is JvmValueType.Variant -> cases.allConstructors.forEach { constructor ->
             constructor.fields.forEach { field -> (field as? JvmVariantField.Stored)?.type?.visitNominalSlots(use) }
         }
         is JvmValueType.Scalar, JvmValueType.Erased, JvmValueType.Unit -> Unit

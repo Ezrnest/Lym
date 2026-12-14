@@ -25,6 +25,7 @@ import lymc.intrinsic.FixedWidthInteger
 import lymc.sir.EffectCallbackType
 import lymc.sir.RecordFieldBinding
 import lymc.sir.SirValue
+import lymc.sir.matchCases
 
 sealed interface RuntimeValueType
 
@@ -334,14 +335,22 @@ class RuntimeVariant internal constructor(
     val opaque: Boolean = false,
     /** A parameterized family whose storage was determined from this instance rather than a shared template. */
     val specialized: Boolean = false,
+    companions: Map<LName, List<RuntimeVariantConstructor>> = emptyMap(),
 ) : RuntimeDataShape {
     val constructors: List<RuntimeVariantConstructor> = java.util.List.copyOf(constructors)
+    val companions: Map<LName, List<RuntimeVariantConstructor>> = if (companions.isEmpty()) emptyMap() else
+        java.util.Collections.unmodifiableMap(companions.toSortedMap(compareBy { it.value }).mapValues { java.util.List.copyOf(it.value) })
+
+    internal fun peer(owner: LName, target: LName): RuntimeDataType =
+        RuntimeDataType(target, RuntimeVariant(parameterCount, companions.getValue(target),
+            companions = companions - target + (owner to constructors)))
 
     override fun equals(other: Any?): Boolean =
         other is RuntimeVariant && parameterCount == other.parameterCount && constructors == other.constructors &&
-            opaque == other.opaque && specialized == other.specialized
+            opaque == other.opaque && specialized == other.specialized && companions == other.companions
 
-    override fun hashCode(): Int = 31 * (31 * (31 * parameterCount + constructors.hashCode()) + opaque.hashCode()) + specialized.hashCode()
+    override fun hashCode(): Int =
+        31 * (31 * (31 * (31 * parameterCount + constructors.hashCode()) + opaque.hashCode()) + specialized.hashCode()) + companions.hashCode()
 }
 
 class RuntimeVariantConstructor internal constructor(
@@ -356,19 +365,22 @@ class RuntimeVariantConstructor internal constructor(
 }
 
 private fun RuntimeVariant.storedFields(): Sequence<RuntimeVariantField.Stored> =
-    constructors.asSequence().flatMap { it.fields.asSequence() }.filterIsInstance<RuntimeVariantField.Stored>()
+    (constructors.asSequence() + companions.values.asSequence().flatten())
+        .flatMap { it.fields.asSequence() }.filterIsInstance<RuntimeVariantField.Stored>()
 
 private fun RuntimeVariant.instantiateTypes(
     arguments: Map<Int, RuntimeValueType>, nominals: Map<RuntimeNominalType, RuntimeNominalType> = emptyMap(),
-): RuntimeVariant =
-    RuntimeVariant(parameterCount, constructors.map { constructor ->
+): RuntimeVariant {
+    fun instantiate(constructor: RuntimeVariantConstructor) =
         RuntimeVariantConstructor(constructor.name, constructor.fields.map { field ->
             when (field) {
                 is RuntimeVariantField.Stored -> field.copy(type = field.type.instantiateRuntimeTypeParameters(arguments, nominals))
-                is RuntimeVariantField.Self -> field
+                is RuntimeVariantField.Self, is RuntimeVariantField.Peer -> field
             }
         }, constructor.staticFieldCount)
-    }, opaque, specialized)
+    return RuntimeVariant(parameterCount, constructors.map(::instantiate), opaque, specialized,
+        companions.mapValues { (_, cases) -> cases.map(::instantiate) })
+}
 
 sealed interface RuntimeVariantField {
     val sourceIndex: Int
@@ -382,6 +394,9 @@ sealed interface RuntimeVariantField {
 
     /** Refers to the enclosing variant instance without expanding its constructors. */
     data class Self(override val sourceIndex: Int) : RuntimeVariantField
+
+    /** Shares the uniform parameter telescope, with its own constructor tags and erased indices. */
+    data class Peer(override val sourceIndex: Int, val family: LName) : RuntimeVariantField
 }
 
 internal fun LymKernel.isProposition(context: CoreContext, type: LymTerm): Boolean =
@@ -490,7 +505,9 @@ private fun LymKernel.runtimeType(
         val shape = runtimeVariant(
             context, family, familySort, normalized, arguments, levels, bindings, nestedTypes, typeParameters, nominalSlots,
         )
-        if (shape == null && !closedFamily) return null
+        // A scalar adapter describes just one closed family. It cannot certify
+        // recursive edges into a block whose other members have no layout.
+        if (shape == null && (!closedFamily || family.recursor.blockInductiveNames.size != 1)) return null
         return RuntimeDataType(family.name, shape)
     }
 
@@ -551,10 +568,10 @@ private fun LymKernel.runtimeVariant(
     nominalSlots: Map<Int, Int>,
 ): RuntimeVariant? {
     val recursor = family.recursor
-    if (recursor.blockInductiveNames != listOf(family.name) ||
-        recursor.constructorCases.isEmpty()) return null
+    if (family.constructors.isEmpty()) return null
+    val mutual = recursor.blockInductiveNames.size != 1
     val closedInstance = instance.maxLooseBVarIndex < 0 && instance.maxUniverseParameterId < 0
-    if ((family.parameterCount > 0 || family.indexCount > 0) && familySort.normalize().dataUniverse() != null) {
+    if ((mutual || family.parameterCount > 0 || family.indexCount > 0) && familySort.normalize().dataUniverse() != null) {
         val template = runtimeVariantTemplate(family, bindings, enclosingTypes)
         if (template != null) {
             val retainedParameters = runtimeTypeParametersOf(template.storedFields().map { it.type }.asIterable())
@@ -574,11 +591,11 @@ private fun LymKernel.runtimeVariant(
         }
     }
     // A single representation for every index must follow from the declaration's retained fields.
-    if (family.indexCount != 0) return null
+    if (mutual || family.indexCount != 0) return null
     val recursiveFamily = recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }
     if (levels.values.any { it.maxParameterId >= 0 } || recursiveFamily && !closedInstance) return null
 
-    return family.variantConstructors(bindings, specialized = family.parameterCount > 0) { declaration, recursive, _ ->
+    val cases = family.variantConstructors(bindings) { declaration, recursive, _ ->
         val telescope = declaration.type.instantiateLevels(levels).applyRuntimeParameters(arguments)
             ?: return@variantConstructors null
         retainedFields(context, telescope, bindings.ghostsOf(declaration.name), family.parameterCount) { scope, index, domain ->
@@ -587,7 +604,8 @@ private fun LymKernel.runtimeVariant(
                 else -> runtimeType(scope, domain, bindings, enclosingTypes)?.let { RuntimeVariantField.Stored(index, it) }
             }
         }
-    }
+    } ?: return null
+    return RuntimeVariant(family.parameterCount, cases, specialized = family.parameterCount > 0)
 }
 
 /** Inspect authored domains so fixed slots and parameter slots agree for every admissible instance. */
@@ -601,6 +619,26 @@ private fun LymKernel.runtimeVariantTemplate(
         if (!isAbstractRuntimeTypeBinder(parameters, binding.type)) return null
         parameters = parameters.extend(binding.nameHint, binding.type)
     }
+    val names = family.recursor.blockInductiveNames
+    if (names.size == 1) {
+        val cases = variantMemberTemplate(family, parameters, bindings, enclosingTypes, mapOf(family.name to family)) ?: return null
+        return RuntimeVariant(family.parameterCount, cases)
+    }
+    val members = names.associateWith { name ->
+        val member = environment.lookupInductive(name) ?: return null
+        if (member.constructors.isEmpty() || member.info().familySort.level.normalize().dataUniverse() == null) return null
+        member
+    }
+    val layouts = members.mapValues { (_, member) ->
+        variantMemberTemplate(member, parameters, bindings, enclosingTypes, members) ?: return null
+    }
+    return RuntimeVariant(family.parameterCount, layouts.getValue(family.name), companions = layouts - family.name)
+}
+
+private fun LymKernel.variantMemberTemplate(
+    family: LInductiveClass, parameters: CoreContext, bindings: RuntimeTypeBindings,
+    enclosingTypes: Set<LymTerm>, members: Map<LName, LInductiveClass>,
+): List<RuntimeVariantConstructor>? {
     val typeSlots = (0 until parameters.size).associateWith { it }
     // An indexed constructor can carry a second family at one of its local
     // indices. Only the outer family's uniform type parameters may escape
@@ -609,7 +647,7 @@ private fun LymKernel.runtimeVariantTemplate(
         if (family.indexCount == 0) return null
         val (head, arguments) = domain.constantApplication() ?: return null
         val nested = environment.lookupInductive(head.name) ?: return null
-        if (nested is LRecordClass || nested.name == family.name) return null
+        if (nested is LRecordClass || nested.name in members) return null
         for (argument in arguments.take(nested.parameterCount)) {
             if (argument.maxLooseBVarIndex < 0 && argument.maxUniverseParameterId < 0) continue
             if (argument !is LymTerm.BVar || scope.size - 1 - argument.index !in typeSlots) return null
@@ -619,12 +657,13 @@ private fun LymKernel.runtimeVariantTemplate(
         val layout = data.variant ?: return null
         return data.takeUnless { layout.specialized || layout.opaque }
     }
-    return family.variantConstructors(bindings) { declaration, recursive, prefix ->
+    return family.variantConstructors(bindings, members) { declaration, recursive, prefix ->
         var telescope = declaration.type
         repeat(parameters.size) { telescope = (telescope as LymTerm.Pi).codomain }
         retainedFields(parameters, telescope, bindings.ghostsOf(declaration.name), parameters.size, prefix) { scope, index, domain ->
-            if (index in recursive) {
-                RuntimeVariantField.Self(index)
+            val target = recursive[index]
+            if (target != null) {
+                if (target == family.name) RuntimeVariantField.Self(index) else RuntimeVariantField.Peer(index, target)
             } else {
                 val authored = whnf(scope, domain)
                 val parameter = (authored as? LymTerm.BVar)?.let { scope.size - 1 - it.index }
@@ -643,21 +682,20 @@ private fun LymKernel.runtimeVariantTemplate(
 
 private inline fun LInductiveClass.variantConstructors(
     bindings: RuntimeTypeBindings,
-    specialized: Boolean = false,
-    fieldsOf: (LConstructor, Set<Int>, Int) -> List<RuntimeVariantField>?,
-): RuntimeVariant? {
+    members: Map<LName, LInductiveClass> = mapOf(name to this),
+    fieldsOf: (LConstructor, Map<Int, LName>, Int) -> List<RuntimeVariantField>?,
+): List<RuntimeVariantConstructor>? {
     val declarations = constructors.associateBy { it.name }
-    val constructors = recursor.constructorCases.map { case ->
+    return recursor.matchCases.map { case ->
         if (case.recursiveFields.any {
-            it.inductiveName != name || it.higherOrderBinders.isNotEmpty() || it.indexTerms.size != indexCount
+            it.higherOrderBinders.isNotEmpty() || it.indexTerms.size != members[it.inductiveName]?.indexCount
         }) return null
         val declaration = declarations.getValue(case.constructorName)
-        val recursive = case.recursiveFields.mapTo(hashSetOf()) { it.fieldOffset }
+        val recursive = case.recursiveFields.associate { it.fieldOffset to it.inductiveName }
         val prefix = bindings.constructorPrefix(this, declaration.name)
         val fields = fieldsOf(declaration, recursive, prefix) ?: return null
         RuntimeVariantConstructor(declaration.name, fields, prefix)
     }
-    return RuntimeVariant(parameterCount, constructors, specialized = specialized)
 }
 
 private fun LymTerm.applyRuntimeParameters(arguments: List<LymTerm>): LymTerm? {
@@ -681,6 +719,7 @@ internal fun LymKernel.runtimeConstructorFields(
             when (field) {
                 is RuntimeVariantField.Stored -> RuntimeField(field.sourceIndex, field.type)
                 is RuntimeVariantField.Self -> RuntimeField(field.sourceIndex, type)
+                is RuntimeVariantField.Peer -> RuntimeField(field.sourceIndex, shape.peer(type.name, field.family))
             }
         }
         is RuntimeArray -> when (name) {

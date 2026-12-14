@@ -107,16 +107,17 @@ internal fun JvmTargetConfig.checkLayout(
             throw IllegalArgumentException("JVM array layout needs a checked array type for '${type.classifier}'")
         is JvmDataLayout.Variant -> {
             val variant = requireNotNull(type.variant) { "JVM variant layout needs a checked variant type" }
-            val constructors = variant.constructors.map { constructor ->
+            val constructors = variant.cases.map { constructor ->
                 JvmVariantConstructor(constructor.name, constructor.fields.map { field ->
                     when (field) {
                         is MirVariantField.Stored -> JvmVariantField.Stored(
                             field.type.jvmType(classSlots, checkChild), erasedByFamily = field.familyParameter != null)
                         MirVariantField.Self -> JvmVariantField.Self
+                        is MirVariantField.Peer -> JvmVariantField.Peer(field.classifier)
                     }
                 })
             }
-            require(layout.type.classifier == type.classifier && layout.type.constructors == constructors &&
+            require(layout.type.classifier == type.classifier && layout.type.cases == constructors &&
                 layout.type.specialized == variant.specialized) {
                 "JVM variant layout changes a constructor or field of '${type.classifier}'"
             }

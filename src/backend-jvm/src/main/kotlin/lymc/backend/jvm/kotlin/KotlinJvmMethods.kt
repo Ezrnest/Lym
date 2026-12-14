@@ -893,14 +893,19 @@ internal class KotlinValues(
             type.fields.forEach(::typeName)
             "${privateTypePrefix}Record${records.size}"
         }.let(::localType)
-        is JvmValueType.Variant -> valueAbi?.className(type)?.let(::classReference) ?: variants.getOrPut(type.carrierLayout) {
-            for (constructor in type.carrierLayout.constructors) {
-                for (field in constructor.fields) {
-                    if (field is JvmVariantField.Stored) typeName(field.type)
-                }
-            }
-            "${privateTypePrefix}Variant${variants.size}"
-        }.let(::localType)
+        is JvmValueType.Variant -> valueAbi?.className(type)?.let(::classReference) ?: privateVariantName(type.carrierLayout)
+    }
+
+    private fun privateVariantName(type: JvmValueType.Variant): String {
+        variants[type]?.let { return localType(it) }
+        for (constructor in type.cases.allConstructors) for (field in constructor.fields) {
+            if (field is JvmVariantField.Stored) typeName(field.type)
+        }
+        // Reserve every class before emitting any fields that refer to its peers.
+        fun register(member: JvmValueType.Variant) = variants.getOrPut(member) { "${privateTypePrefix}Variant${variants.size}" }
+        val name = register(type)
+        for (target in type.companions) register(type.peer(target))
+        return localType(name)
     }
 
     private fun variantCaseName(type: JvmValueType.Variant, tag: Int): String {

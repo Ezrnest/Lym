@@ -16,6 +16,7 @@ import lymc.mir.MirValueType
 import lymc.mir.MirVariant
 import lymc.mir.MirVariantConstructor
 import lymc.mir.MirVariantField
+import lymc.mir.VariantCases
 
 sealed interface JvmResultType
 
@@ -46,26 +47,33 @@ sealed interface JvmValueType : JvmResultType {
 
     /** A carrier whose fields can refer back to this instance without expanding it. */
     class Variant(
-        val classifier: String, constructors: List<JvmVariantConstructor>, val specialized: Boolean = false,
+        val classifier: String, val cases: VariantCases<JvmVariantConstructor>, val specialized: Boolean = false,
     ) : JvmValueType {
-        val constructors: List<JvmVariantConstructor> = java.util.List.copyOf(constructors)
+        constructor(classifier: String, constructors: List<JvmVariantConstructor>, specialized: Boolean = false) :
+            this(classifier, VariantCases(constructors), specialized)
+        val constructors: List<JvmVariantConstructor> get() = cases.selected
+        val companions: Set<String> get() = cases.companions.keys
+
+        fun peer(target: String) = Variant(target, cases.peer(classifier, target))
 
         internal val carrierLayout: Variant by lazy {
-            if (this.constructors.none { it.fields.any { field -> field is JvmVariantField.Stored && field.needsErasure } }) {
+            if (cases.allConstructors.none { it.fields.any { field -> field is JvmVariantField.Stored && field.needsErasure } }) {
                 this
-            } else Variant(classifier, this.constructors.map { constructor ->
+            } else Variant(classifier, cases.map { constructor ->
                 JvmVariantConstructor(constructor.name, constructor.fields.map { field ->
                     when (field) {
                         is JvmVariantField.Stored -> JvmVariantField.Stored(field.storageType)
-                        JvmVariantField.Self -> field
+                        JvmVariantField.Self, is JvmVariantField.Peer -> field
                     }
                 })
             }, specialized)
         }
 
         init {
-            require(this.constructors.isNotEmpty()) { "a JVM variant needs a constructor" }
-            require(this.constructors.distinctBy { it.name }.size == this.constructors.size) { "duplicate JVM variant constructor" }
+            require(!specialized || cases.companions.isEmpty()) { "mutual JVM variants need uniform layouts" }
+            cases.validate(classifier, JvmVariantConstructor::name) { constructor ->
+                constructor.fields.mapNotNull { (it as? JvmVariantField.Peer)?.classifier }
+            }
         }
 
         fun fieldTypes(tag: Int): List<JvmResultType> {
@@ -74,14 +82,15 @@ sealed interface JvmValueType : JvmResultType {
                 when (field) {
                     is JvmVariantField.Stored -> field.type
                     JvmVariantField.Self -> this
+                    is JvmVariantField.Peer -> peer(field.classifier)
                 }
             }
         }
 
         override fun equals(other: Any?): Boolean =
-            other is Variant && classifier == other.classifier && constructors == other.constructors && specialized == other.specialized
+            other is Variant && classifier == other.classifier && cases == other.cases && specialized == other.specialized
 
-        override fun hashCode(): Int = 31 * (31 * classifier.hashCode() + constructors.hashCode()) + specialized.hashCode()
+        override fun hashCode(): Int = 31 * (31 * classifier.hashCode() + cases.hashCode()) + specialized.hashCode()
     }
 }
 
@@ -207,6 +216,7 @@ sealed interface JvmVariantField {
         internal val fromErased: JvmResultType? get() = type.takeIf { erasedByFamily && it != JvmValueType.Erased }
     }
     data object Self : JvmVariantField
+    data class Peer(val classifier: String) : JvmVariantField
 }
 
 class JvmVariantConstructor(val name: String, fields: List<JvmVariantField>) {
@@ -367,11 +377,12 @@ internal val canonicalJvmScalarLayouts: Map<MirDataType, JvmDataLayout> = mapOf(
 
 private fun MirDataType.nativeVariantLayout(fieldType: (MirResultType) -> JvmResultType): JvmDataLayout.Variant {
     val shape = checkNotNull(variant)
-    val constructors = shape.constructors.map { constructor ->
+    val constructors = shape.cases.map { constructor ->
         JvmVariantConstructor(constructor.name, constructor.fields.map { field ->
             when (field) {
                 is MirVariantField.Stored -> JvmVariantField.Stored(fieldType(field.type), field.familyParameter != null)
                 MirVariantField.Self -> JvmVariantField.Self
+                is MirVariantField.Peer -> JvmVariantField.Peer(field.classifier)
             }
         })
     }

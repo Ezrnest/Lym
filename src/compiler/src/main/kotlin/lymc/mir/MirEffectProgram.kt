@@ -16,13 +16,13 @@ internal fun MirDataType.isEffectData(): Boolean {
             is MirTypeParameter, is MirNominalType -> true
             is MirCallable, MirErasedType -> false
         }
-        is MirVariant -> layout.constructors.all { constructor ->
+        is MirVariant -> layout.cases.allConstructors.all { constructor ->
             constructor.fields.all { field ->
                 when (field) {
                     is MirVariantField.Stored -> if (field.familyParameter == null) {
                         field.type is MirDataType && field.type.isEffectData()
                     } else field.type.effectOperandType() != null
-                    MirVariantField.Self -> true
+                    MirVariantField.Self, is MirVariantField.Peer -> true
                 }
             }
         }

@@ -2,8 +2,16 @@ package lymc.backend.jvm
 
 import java.math.BigInteger
 import java.nio.file.Path
+import lymc.backend.jvm.application.defaultJvmTarget
+import lymc.backend.jvm.ir.JvmDataLayout
 import lymc.backend.jvm.ir.JvmProgram
+import lymc.backend.jvm.ir.JvmStaticMethod
+import lymc.backend.jvm.ir.JvmTargetConfig
 import lymc.backend.jvm.ir.JvmValue
+import lymc.backend.jvm.ir.JvmValueType
+import lymc.backend.jvm.ir.JvmVariantConstructor
+import lymc.backend.jvm.ir.JvmVariantField
+import lymc.backend.jvm.ir.canonicalValueLayout
 import lymc.backend.jvm.ir.JvmCommandResult
 import lymc.backend.jvm.ir.JvmCommandScalar
 import lymc.backend.jvm.lowering.lowerJvmCommandResult
@@ -23,6 +31,12 @@ import lymc.core.universeParam
 import lymc.erasure.lowerToMir
 import lymc.installation.ModuleInstallation
 import lymc.installation.InstallationTransaction
+import lymc.launcher.JVM_ENTRY_CLASS
+import lymc.mir.MirDataType
+import lymc.mir.MirVariant
+import lymc.mir.MirVariantConstructor
+import lymc.mir.MirVariantField
+import lymc.mir.VariantCases
 import lymc.sir.SirCase
 import lymc.sir.SirFunction
 import lymc.sir.SirValue
@@ -92,6 +106,35 @@ class JvmVariantLayoutTest {
         withJvmFixture(jar) { loaded ->
             assertEquals("Sequence.first(7, 9, Sequence.empty)", loaded.display(7, 9))
         }
+    }
+
+    @Test fun changingACompanionEdgeIsDetectedEvenWhenTheSelectedConstructorIsUnchanged() {
+        val left = "test.Left"
+        val right = "test.Right"
+        val selected = listOf(MirVariantConstructor("$left.step", listOf(MirVariantField.Peer(right))))
+        val peer = listOf(MirVariantConstructor("$right.back", listOf(MirVariantField.Peer(left))))
+        val type = MirDataType(left, MirVariant(VariantCases(selected, mapOf(right to peer))))
+        assertEquals(type, type.peer(right).peer(left))
+        assertFailsWith<IllegalArgumentException> { MirDataType(left, MirVariant(selected)) }
+        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
+        val actual = assertIs<JvmDataLayout.Variant>(config.canonicalValueLayout(type))
+        val wrongField = JvmVariantConstructor("$right.back", listOf(JvmVariantField.Self))
+        val wrong = JvmValueType.Variant(left, VariantCases(actual.type.constructors, mapOf(right to listOf(wrongField))))
+        val changed = JvmTargetConfig(config.method, config.layouts + (type to JvmDataLayout.Variant(wrong)))
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            changed.canonicalValueLayout(type)
+        }.message.orEmpty(), "changes a constructor or field")
+
+        val plan = assertIs<JvmCommandResult.Variant>(lowerJvmCommandResult(type, config))
+        checkJvmResultEncoding(type, config, plan)
+        val remote = plan.block.companions.getValue(right).single()
+        val reentered = JvmCommandResult.Case(remote.constructor, remote.displayName,
+            listOf(JvmCommandResult.Field(0, JvmCommandResult.Self)))
+        val forged = plan.copy(block = VariantCases(plan.cases, mapOf(right to listOf(reentered))))
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            checkJvmResultEncoding(type, config, forged)
+        }.message.orEmpty(), "changes a mutual family")
+        assertFailsWith<IllegalArgumentException> { checkJvmResultEncoding(type, config, plan.copy(block = VariantCases(plan.cases))) }
     }
 
     private fun variantProgram(): CheckedMir {

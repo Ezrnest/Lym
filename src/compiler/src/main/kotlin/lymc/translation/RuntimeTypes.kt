@@ -34,6 +34,7 @@ import lymc.mir.MirValueType
 import lymc.mir.MirVariant
 import lymc.mir.MirVariantConstructor
 import lymc.mir.MirVariantField
+import lymc.mir.VariantCases
 import lymc.mir.builtinExceptionOf
 import lymc.mir.toEffectValue
 
@@ -86,11 +87,12 @@ internal fun RuntimeDataType.toMirType(): MirDataType = MirDataType(
         )
         is RuntimeArray -> MirArray(shape.element.toMirResultType())
         is RuntimeIndexedArray -> MirArray(shape.element.toMirResultType(), mutable = true)
-        is RuntimeVariant -> MirVariant(shape.constructors.map { constructor ->
+        is RuntimeVariant -> MirVariant(VariantCases(shape.constructors, shape.companions.mapKeys { it.key.value }).map { constructor ->
             MirVariantConstructor(constructor.name.value, constructor.fields.map { field ->
                 when (field) {
                     is RuntimeVariantField.Stored -> MirVariantField.Stored(field.type.toMirResultType(), field.familyParameter)
                     is RuntimeVariantField.Self -> MirVariantField.Self
+                    is RuntimeVariantField.Peer -> MirVariantField.Peer(field.family.value)
                 }
             })
         }, opaque = shape.opaque, specialized = shape.specialized)

@@ -365,6 +365,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 加入普通分类后，安装版 `--profile --case nestedTree --jobs 1` 用时 53.44 秒。两个客户包的 17 条声明首次定型用 1,006 毫秒，同会话复查和新进程恢复分别 4 和 914 毫秒，没有重新定型。共核对十三份附件。新增四份附件各为 29,428 至 30,154 字节，单份复核用时 1.63 至 1.73 秒，无待补项或公理依赖。
 
+[互归纳值的 JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)复用上述路径源码。短路径输出 `(Right.back(Left.zero), true)`，长路径输出 `(Right.back(Left.next(Right.back(Left.zero))), false)`。另一个三族循环在同一构造器中携带跨族边和直接递归字段，沿本族字段递归得到 1，取出另一族保存的路径再递归得到 2。单独发布的泛型 `nodes.read` 入口只接收 `Edge<A>` 和缺省值，实际数据字段在 `Node<A>` 上。移走提供方源码后客户仍能对 `Nat` 和 `Bool` 应用同一入口，链接时再移走客户源码及逻辑库，实际得到 `(7, (true, 9))` 和 `(0, (false, 9))`。改写另一族的递归目标、漏掉伴随族或把高阶递归字段当成直接边均被拒绝。
+
 ### 局部规则组与条件简化
 
 [客户](../../../tests/installed-toolchain/simplification/client/Simplify.lymx)分别导入三个独立发布的包。[策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)在调用时选择规则组。[第一组](../../../tests/installed-toolchain/simplification/guard/Fixed.lymx)把 `apply(f,x)` 化为 `x`，前提为 `f(x) == x`。当 `f = box<A>(flag)` 时，[第二组](../../../tests/installed-toolchain/simplification/boxes/Rules.lymx)用对布尔参数的分类证明这个前提。两条计算方程已发布，但未知的 `flag` 阻止直接归约。外层任意函数 `g` 下的改写还需要等式消去。

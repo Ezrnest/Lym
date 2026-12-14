@@ -8,6 +8,7 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
 import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedInductive
+import lymc.core.UncheckedInductiveBlock
 import lymc.core.bound
 import lymc.core.lccTerm
 import lymc.core.level
@@ -181,6 +182,27 @@ class RuntimeVariantTest {
             inductive(UncheckedInductive(name, sort, listOf(UncheckedConstructor(name.child("later"), later)),
                 parameterCount = 1, universeParameters = listOf(0)))
             publish(SirFunction(remaining, emptyList(), listOf(delayed), delayed, SirValue.Local(0), 0), bound(0))
+        }
+        val entry = checkNotNull(module.programOf(remaining)).prepare()
+        assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "has no supported runtime data type")
+    }
+
+    @Test fun aHigherOrderRecursiveFieldInTheOtherFamilyCannotBecomeADirectRuntimeEdge() {
+        val value = LymTerm.Const(LName("fixture.Value"))
+        val thunk = LymTerm.Const(LName("fixture.Thunk"))
+        val module = ModuleInstallation().install("fixture") {
+            basis()
+            val block = UncheckedInductiveBlock(listOf(
+                UncheckedInductive(value.name, type(0), listOf(
+                    UncheckedConstructor(value.name.child("empty"), value),
+                    UncheckedConstructor(value.name.child("delay"), LymTerm.Pi(thunk, value)),
+                )),
+                UncheckedInductive(thunk.name, type(0), listOf(
+                    UncheckedConstructor(thunk.name.child("later"), LymTerm.Pi(LymTerm.Pi(nat, value), thunk)),
+                )),
+            ))
+            inductives(block, setOf(value.name, thunk.name), emptySet(), emptyMap())
+            publish(SirFunction(remaining, emptyList(), listOf(value), value, SirValue.Local(0), 0), bound(0))
         }
         val entry = checkNotNull(module.programOf(remaining)).prepare()
         assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "has no supported runtime data type")

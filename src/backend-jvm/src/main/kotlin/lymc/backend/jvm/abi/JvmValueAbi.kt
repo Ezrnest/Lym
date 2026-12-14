@@ -91,11 +91,11 @@ internal class JvmValueAbi private constructor(
             val carriers = linkedMapOf<JvmValueType, Carrier>()
             val describing = hashSetOf<JvmValueType>()
             val describedInstances = hashSetOf<JvmValueType.Variant>()
-            fun add(logicalType: JvmValueType): String {
+            fun add(logicalType: JvmValueType, includeCompanions: Boolean = true): String {
                 fun dataDescriptor(data: JvmValueType) = valueDescriptor(data, nominalDescriptor, ::add)
-                if (logicalType is JvmValueType.Variant && describedInstances.add(logicalType)) {
+                if (includeCompanions && logicalType is JvmValueType.Variant && describedInstances.add(logicalType)) {
                     // Closed payloads can cross an exported boundary inside an Object field.
-                    for (constructor in logicalType.constructors) for (field in constructor.fields) {
+                    for (constructor in logicalType.cases.allConstructors) for (field in constructor.fields) {
                         if (field is JvmVariantField.Stored && field.erasedByFamily && field.type is JvmValueType) {
                             dataDescriptor(field.type)
                         }
@@ -129,6 +129,9 @@ internal class JvmValueAbi private constructor(
                             when (field) {
                                 is JvmVariantField.Stored -> dataDescriptor(field.storageType)
                                 JvmVariantField.Self -> null
+                                // All members have declaration-owned class names. Resolve the edge
+                                // without traversing it before the enclosing carrier is registered.
+                                is JvmVariantField.Peer -> "L${variantClassName(field.classifier, null)};"
                             }
                         } }
                         val digest = ArtifactIdentity.build("JVM variant ABI v2") {
@@ -148,6 +151,9 @@ internal class JvmValueAbi private constructor(
                 }
                 describing.remove(type)
                 carriers[type] = carrier
+                if (includeCompanions && type is JvmValueType.Variant) {
+                    for (name in type.companions) add(type.peer(name), includeCompanions = false)
+                }
                 return carrier.name
             }
 

@@ -79,7 +79,7 @@ internal fun StringBuilder.writeJvmResultFormatter(
             writeResultDisplay(encoding.emitsText)
             "displayResult(encodeResult(value))"
         }
-        JvmCommandResult.Self -> error("the checked entry result cannot be a recursive field")
+        JvmCommandResult.Self, is JvmCommandResult.Peer -> error("the checked entry result cannot be a recursive field")
     }
     appendLine("    private fun displayReturnValue(value: $kotlinType): String = $display")
 }

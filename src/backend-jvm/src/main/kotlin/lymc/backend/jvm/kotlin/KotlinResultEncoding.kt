@@ -61,7 +61,7 @@ internal class KotlinResultEncoding(
         "writeVariant${variants.size}"
     }
 
-    private fun tokens(result: JvmCommandResult, value: String, indent: String, self: String? = null) {
+    private fun tokens(result: JvmCommandResult, value: String, indent: String, self: JvmCommandResult.Variant? = null) {
         when (result) {
             is JvmCommandResult.Scalar -> {
                 if (result.kind == JvmCommandScalar.TEXT) emitsText = true
@@ -90,12 +90,13 @@ internal class KotlinResultEncoding(
             }
             is JvmCommandResult.Variant -> line(indent, "${encoder(result)}($value)")
             JvmCommandResult.UnitResult -> line(indent, "emit(\"${JvmCommandLineAbi.UNIT}\")")
-            JvmCommandResult.Self -> line(indent, "${checkNotNull(self)}($value)")
+            JvmCommandResult.Self -> line(indent, "${encoder(checkNotNull(self))}($value)")
+            is JvmCommandResult.Peer -> line(indent, "${encoder(checkNotNull(self).peer(result.classifier))}($value)")
         }
     }
 
     private fun children(
-        fields: List<JvmCommandResult.Field>, value: String, indent: String, self: String? = null,
+        fields: List<JvmCommandResult.Field>, value: String, indent: String, self: JvmCommandResult.Variant? = null,
         readField: (Int) -> String = { "$value.f$it" },
     ) {
         for (field in fields.asReversed()) {
@@ -118,7 +119,7 @@ internal class KotlinResultEncoding(
         for ((tag, case) in result.cases.withIndex()) {
             line("            ", "${casePattern(result.type, tag)} -> {")
             constructor("                ", case.displayName)
-            children(case.fields, "value", "                ", name) { slot ->
+            children(case.fields, "value", "                ", result) { slot ->
                 variantField("value", result.type.fieldProjection(tag, slot))
             }
             line("            ", "}")

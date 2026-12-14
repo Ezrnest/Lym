@@ -557,6 +557,8 @@ JAR 复用运行器的入口格式。导出的 Kotlin、类目录和 JAR 随附�
 
 有限多字段记录和闭合、无索引的直接自递归归纳值在同一个生成方内部使用保留类型和字段次序的不可变载体。递归字段引用当前类型的有限描述。构造按源码顺序求值，匹配只计算一次主体。结果适配器核对构造器、字段位置和自引用，再使用运行器的结构化协议编码。Prelude `Pair<Nat, Pair<Nat, Nat>>` 的测试入口在安装版重放后件，公理摘要为空，独立 JAR 返回 `(73, (73, 17))`。另一个 JAR 返回 `List<Nat>` 的 `[9, 5]`，同一入口在 256 KiB JVM 线程栈下按序输出了 100,002 个元素。跨库聚合值布局仍待接入。[结果核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmCommandLine.kt) · [结果编码](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinResultEncoding.kt)
 
+互归纳组的[JVM 布局](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValue.kt)由[受检构造器表](../../src/compiler/src/main/kotlin/lymc/mir/VariantCases.kt)按族取得。[安装器](../../src/semantics/src/main/kotlin/lymc/installation/RuntimeDataType.kt)先根据静态参数前缀确定保留字段。表内记录实际字段次序和递归目标。递归字段只记录指向本族或另一族的边。访问另一族保留同一组类型实参，再以目标族的构造器顺序检查分支。泛型参数即使只出现在其他族中，其实际类型也须一并实例化。各成员使用自己的类名，存储和返回适配都按组核对。[跨包及三族回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)覆盖不同索引、类型参数擦除、直接递归和命令行结果。把跨族边换成本族边会在[布局及结果核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmVariantLayoutTest.kt)中失败。
+
 ### 导出含可变对象的应用
 
 应用导出入口也可选取普通效果函数。安装器向中端提供同一工作体的受检 SIR、构造器参数与字段对应、名义字段身份。中端将分配、读写和返回按序降低为带类型的 MIR，再独立核对接收者、字段、初始化实参和返回操作数。JVM 将名义分配落实为普通对象，按已核验的布局访问可变字段。生成源码、类目录和 JAR 共用应用导出路径。当前覆盖分配、字段读写、嵌套条件分支、直接调用和精确类型的异常处理。应用与库工作体复用受检参数签名。纯函数和效果程序使用同一命令行适配器。可变字段可以保存受检对象的引用，效果入口可返回 `Unit`。独立库入口在核验时允许受支持的名义参数。 [受检入口](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectExecutionEntry.kt) · [JVM 应用导出](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/GeneratedJvmApplication.kt)
