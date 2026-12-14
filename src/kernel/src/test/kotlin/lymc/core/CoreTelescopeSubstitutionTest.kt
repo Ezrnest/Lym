@@ -53,6 +53,20 @@ class CoreTelescopeSubstitutionTest {
     }
 
     @Test
+    fun simultaneousSpecializationPrefersTheEnclosingTermAndNeverRewritesReplacements() {
+        val head = LymTerm.Const(LName("P"))
+        val pattern = LymTerm.App(head, bound(0))
+        val source = LymTerm.Pi(bound(1), LymTerm.App(pattern.weaken(1), LymTerm.App(bound(1), pattern)))
+        val expected = LymTerm.Pi(bound(3), LymTerm.App(bound(1), LymTerm.App(bound(2), pattern)))
+        val occurrences = listOf(bound(0) to bound(1), pattern to bound(0))
+        assertEquals(expected, CoreOccurrenceSpecialization(occurrences, 2)(source))
+        assertEquals(expected, CoreOccurrenceSpecialization(occurrences.reversed(), 2)(source))
+        assertEquals(source.weaken(2), CoreOccurrenceSpecialization(emptyList(), 2)(source))
+        assertEquals(bound(1), CoreOccurrenceSpecialization(occurrences + (pattern to bound(3)), 2)(bound(0)))
+        assertEquals(bound(0), CoreOccurrenceSpecialization(occurrences + (pattern to bound(3)), 2)(pattern))
+    }
+
+    @Test
     fun liftsFollowBinderDepthAndBudgetAcrossApplicationDomains() {
         val constant = LymTerm.Const(LName("Indexed"), listOf(universeParam(7)))
         val actual = LymTerm.App(bound(1), constant)

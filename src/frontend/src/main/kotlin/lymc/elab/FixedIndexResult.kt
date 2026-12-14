@@ -3,11 +3,13 @@ package lymc.elab
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
+import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.sameStructure
 import lymc.core.weaken
 
 internal data class FixedIndexResult(val carrier: LymTerm, val level: CoreLevel, val family: LymTerm)
@@ -29,10 +31,8 @@ internal fun fixedIndexResult(
     val recursor = data.recursor
     val motiveParameter = recursor.motiveLevelParameter ?: return null
     if (recursor.indexCount != 0 || recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) return null
-    val (constructor, arguments) = familyApplication(kernel.whnf(outer, index))
-    val layout = recursor.constructorCases.singleOrNull { it.constructorName == constructor?.name } ?: return null
-    val fields = arguments.drop(recursor.parameterCount).map { it as? LymTerm.BVar ?: return null }
-    if (fields.size != layout.fieldCount || fields.distinct().size != fields.size) return null
+    val constructor = kernel.constructorView(outer, recursor, index) ?: return null
+    val fields = constructor.fields
 
     val resultSort = kernel.whnf(outer, kernel.infer(outer, expected)) as LymTerm.Sort
     val resultAtIndex = LymTerm.Pi("subject", subjectTypeAtIndex, resultSort)
@@ -64,14 +64,22 @@ internal fun fixedIndexResult(
             }
             val subjectBinder = kernel.whnf(scope, type) as LymTerm.Pi
             val depth = binders.size
-            val body = if (case.constructorName == layout.constructorName) {
-                val substitutions = MutableList<LymTerm>(outer.size) { position -> bound(outer.size + depth - position) }
-                for ((offset, field) in fields.withIndex()) {
-                    val position = offset + case.recursiveFields.count { it.fieldOffset < offset }
-                    substitutions[outer.size - 1 - field.index] = bound(depth - position)
+            val body = if (case.constructorName == constructor.name) {
+                val (_, arguments) = familyApplication(kernel.whnf(scope, subjectBinder.domain))
+                val atConstructor = arguments.lastOrNull() ?: return null
+                val replacements = buildList {
+                    val written = subjectPosition?.let { bound(outer.size - 1 - it) } ?: subject
+                    add(written to bound(0))
+                    add(index to atConstructor.weaken(1))
+                    // A repeated field cannot be assigned to either branch binder
+                    // without an additional proof. The entire index remains available.
+                    for ((offset, field) in fields.withIndex()) {
+                        if (fields.indices.any { it != offset && fields[it].sameStructure(field) }) continue
+                        val position = offset + case.recursiveFields.count { it.fieldOffset < offset }
+                        add(field to bound(depth - position))
+                    }
                 }
-                if (subjectPosition != null) substitutions[subjectPosition] = bound(0)
-                expected.instantiateArguments(substitutions)
+                CoreOccurrenceSpecialization(replacements, depth + 1)(expected)
             } else {
                 // The index equation rules out these cases. Keep a well-typed constant result there.
                 expected.weaken(depth + 1)

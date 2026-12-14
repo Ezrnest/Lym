@@ -1,39 +1,27 @@
-# 依赖构造器字段的索引细化
+# 固定索引的返回族与分支可达性
 
-固定索引匹配现在可以处理构造器内部相互依赖的字段。例如，`Meaning.value<A: Sort u>(value: A)` 把类型和值装在同一个索引中；匹配 `Expression<Meaning.value<A>(value)>` 的字面量分支时，先证明并细化载体类型，再证明并细化对应值。这条路径同时用于值 `when`、证明 `when` 和 `@induct`。
+[等高二叉树](../../tests/installed-toolchain/indexed/balanced/Tree.lymx)的叶子高度为 `Zero`。两棵高度同为 `k` 的树合成一个高度为 `Succ(k)` 的分叉。[客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)的 `innerLeft` 接收高度为 `Succ(Succ(n))` 的树，只写分叉分支，取出高度为 `Succ(n)` 的左子树。前端需要同时解释返回类型为何随分支变化，以及为何可以省去叶子。
 
-这里的 injectivity（单射性）是从同一构造器的两个构造值相等，推出对应字段相等。后一个字段的类型可以依赖前面的字段，因此不能直接套用普通的非依赖投影。
+## 从预期类型得到返回族
 
-## 证书构造
+没有显式 `motive`、已有预期类型并且需要排除分支时，[匹配消去](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt)可以给返回族加上索引等式。以固定高度 `h` 为例，先构造下面的类型，再把原树与高度的自反证据交给消去器。
 
-实现位于 `EIndexEqualityCertificates` 和 `EIndexedElimination`，使用已有归纳消去器与 `eqElim`：
+```text
+(i : Nat) -> (t : Tree<A, i>) -> (e : i == h) -> R(i, t)
+```
 
-1. 从实际 constructor telescope 实例化左、右字段的类型。先前字段每完成一次细化，就重建剩余依赖上下文，再处理下一个字段。
-2. 独立字段继续使用普通投影。依赖字段使用该数据类型的已检查 recursor 构造命题 `P`：对于选定构造器，要求任意 `p: leftType == fieldType` 都满足 `cast(p, leftField) == field`；其它构造器返回 `False`。这个 motive 的结果始终是 `Prop`，递归字段的 IH 也保持命题类型。
-3. 在左端构造值上，`fieldType` 就是 `leftType`。利用已有 proof irrelevance 证明任意这样的类型等式证据等于自反证据，再用 `eqElim` 从字段自反等式构造 `P(left)`。
-4. 沿整个构造值的等式，用 `eqElim` 得到 `P(right)`。前面的细化已使字段端点类型可转换相等，故可向它传入自反类型等式；转换随之归约，得到普通字段等式。
-5. 所有生成项随完整函数或定理交由 kernel 复核。不是先相信字段相等再修改其类型，也不新增 HEq 公理或 kernel 转换规则。
+[返回族构造](../../src/frontend/src/main/kotlin/lymc/elab/FixedIndexResult.kt)用索引载体的消去器定义 `R`。当 `h = Succ(Succ(n))` 时，后继分支把原树、完整的 `h`、外层构造器字段 `Succ(n)` 分别替换为 `t`、`Succ(k)`、`k`。于是 `innerLeft` 的返回类型在这个分支为 `Tree<A, k>`。在零分支保留原预期类型。内核分别检查各分支，还检查用原高度和原树实例化的结果能否与预期类型转换。
 
-可转换相等的判断复用 kernel 的 typed conversion，包括证明无关性。若前面两个字段都是同一命题的证明，后面的数据字段仍可继续细化；这不允许区分两个证明来排除本来可达的数据分支。
+[结构替换](../../src/kernel/src/main/kotlin/lymc/core/CoreOps.kt)在一次遍历中先匹配外层项。若字段同时包含 `n` 与 `Succ(n)`，独立出现的 `n` 和整个 `Succ(n)` 可各自对应一个字段。新增绑定下按深度提升，不进入已插入的项。若两个字段在原索引中写成同一个项，不任选一个字段替换，仍可使用完整索引。匹配 `pair(n,n)` 没有赋予一般分支的两个变量定义相等的性质。
 
-## 程序验收
+## 判断分支可达性
 
-[verified-expression-wrappers.lym](../../tests/fixtures/language/verified-expression-wrappers.lym) 定义一个小型表达式语言：任意 `Sort u` 上的字面量，以及带源码行号的透明注释节点。索引记录字面量的类型和值。
+构造器分支先取得实际字段和递归假设，再绑定索引等式。叶子分支有 `Zero == Succ(Succ(n))`。[构造器互斥证明](../../src/frontend/src/main/kotlin/lymc/elab/proof/ConstructorDisjointness.kt)利用已检查的消去器沿等式搬运证据，得到 `False`，再消去到该分支的目标。只有构造出这样的证明才能省略分支。递归字段的归纳假设也要满足相应的索引等式，通常不能直接应用于任意子树。
 
-- `evaluate` 对表达式结构递归求值；`evaluateSpec` 对任意表达式证明结果等于索引中的值。
-- `stripAnnotations` 递归删除注释；`stripAnnotationsSpec` 证明求值结果不变。
-- `annotationCount` 计数；`strippedCount` 证明删除后注释数为零。
-- `mainSpec` 检查具体入口，`main` 在同一 checked core 定义上计算得到 `true`。
+值 `when`、证明 `when`、手写 `@induct` 和生成的消去动作共用分支检查。运行时只消费有计算内容的字段。检查程序与核心项的对应关系时保留索引等式及其证明。[源码规则](../language-reference/07-expressions-statements.md) · [归纳](../language-reference/11-proof-language.md)
 
-这是语法树简化的起步示例，语法只有字面量与透明注释；它尚未接入 Lym 编译器，也不代表已验证解析器、完整优化器或 Kotlin 内核。把删除函数改成保留原注释时，语义保持定理仍通过，但注释数为零的通用定理失败，阻止执行。这区分了两项独立规格。
+## 范围与核对
 
-固定索引归纳的 IH 可能保留索引等式前提。示例显式调用 `ih(eqRefl(Meaning.value<A>(value)))`；当前 `@apply` 的匹配器未必能自动处理这类含转换的复杂目标，可用带实参的 `@exact` 让 kernel 检查。
-
-## 范围与限制
-
-- 索引载体须是非 indexed、非 mutual 且允许 large elimination 的归纳类型；可以有多个构造器、递归字段、universe 多态字段和依赖字段。字段本身可以是 `Vec<A, n>` 等 indexed 类型。
-- 这里只解构造器等式和分支变量约束。先前字段尚不能细化、端点类型尚不相等或遇到一般函数等式时，保留约束；没有矛盾证书不能省略分支。
-- indexed / mutual 的索引载体、任意定理驱动的索引求解和嵌套 value pattern 仍待扩展。普通源码 `HEq` 及其 8 个基础定理已经可用，见 [等式与依赖值转换](../stdlib/equality-and-transport.md)；这不等于已完成 HEq 驱动的一般索引求解。
-- 仍使用 checked core 求值；尚未完成类型、索引和证明的 erasure 或优化后端。
-
-定向回归入口为 `DependentConstructorIndexTest` 和 `CheckedCoreExecutionTest`，覆盖一般 Sort、连续依赖字段、依赖外层假设、不同构造器的矛盾、证明字段转换及错误分支省略。
+- 按字段计算返回族时，索引载体须是可见、无索引、单族且允许向相应层级消去的归纳类型。通过内核的构造器视图读取紧凑字面量。若不能建立返回族，回到普通匹配的检查要求。
+- [前端测试](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)覆盖后继、相互包含的字段、重复字段、局部遮蔽、显式不可达分支和仍然缺失的可达分支。
+- [跨包测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedTacticTest.kt)核对实际生成的目标。把复合高度改为独立局部变量，叶子目标必须重新出现。左子树方程和依赖于树的归纳命题另有[安装版独立复核](../roadmap/v0.1.1/acceptance.md#索引归纳与多条递归假设)。

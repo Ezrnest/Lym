@@ -554,6 +554,53 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun compoundFieldsAndRepeatedFieldsNeverCreateAnEqualityBetweenDistinctBinders() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Length: Type {
+                case zero: Length
+                case next(prior: Length): Length
+            }
+            public inductive class Key: Type {
+                case none: Key
+                case pair(x: Length, y: Length): Key
+            }
+            public inductive class Tag<key: Key>: Type {
+                case empty: Tag<Key.none>
+                case both(a: Length, b: Length): Tag<Key.pair(a,b)>
+            }
+            public inductive class Entry<k: Length>: Type { case make(n: Length): Entry<n> }
+            public fun second<n: Length>(s: Tag<Key.pair(n,Length.next(n))>): Entry<Length.next(n)> =
+                when (s) { case Tag.both(a,b) => Entry.make(b) }
+            public theorem shadow<n: Length>(P: (k: Key, t: Tag<k>) -> Prop, s: Tag<Key.pair(n,n)>):
+                (n: Length) -> P(Key.pair(n,n),Tag.both(n,n)) -> P(Key.pair(n,n),Tag.both(n,n)) by proof {
+                when (s) {
+                    case Tag.both(a,b) => {
+                        @intro(j)
+                        @intro(h)
+                        @exact(h)
+                    }
+                }
+            }
+            public theorem diagonal<n: Length>(P: (k: Key, t: Tag<k>) -> Prop,
+                step: (a: Length,b: Length) -> P(Key.pair(a,b),Tag.both(a,b)), s: Tag<Key.pair(n,n)>):
+                P(Key.pair(n,n),s) by proof {
+                when (s) { case Tag.both(a,b) => @exact(step(a,b)) }
+            }
+        """
+        check(source)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("Entry.make(b)", "Entry.make(a)")) }
+        assertFailsWith<LogicDiagnostic> { check(source.replace("step(a,b)", "step(a,a)")) }
+        assertFailsWith<LogicDiagnostic> { check(source.replace("Key.pair(n,Length.next(n))", "Key.none")) }
+    }
+
+    @Test
     fun fixedIndexDefaultsCoverOnlyReachableConstructors() {
         fun install(rows: String) {
             installMatches("IndexedDefault.lymx", """

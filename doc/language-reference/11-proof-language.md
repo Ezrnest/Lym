@@ -83,6 +83,8 @@ public theorem plusZeroRight(value: Nat): plus(value, Zero) == value by proof {
 
 归纳中需要随递归调用变化的参数应在目标中显式量化。固定索引或依赖计算的证明项可能需要显式等式、投影和上下文转换。分支字段保留原依赖类型，索引等式、沿等式的转换和归纳假设都须形成合法核心项。
 
+当 `@induct` 省略与固定索引冲突的分支时，返回族可以多一个索引等式前提。此时子对象的归纳假设也带有这个前提。只知道整棵树的高度是 `Succ(Succ(n))`，无法断言其子树也具有相同高度。[示例中的 `atFork`](../../tests/installed-toolchain/indexed/client/Mirror.lymx)直接使用任意高度的分叉步骤。若要对子树递归使用命题，通常应对所有高度先证明它，再取特例。
+
 ### 分支与不可达性
 
 证明分支的模式须互斥。最后可用一个 `_` 覆盖剩余输入，该分支不能绑定字段或 `with` 假设。模式守卫和 `|` 备选只用于值 `when`。证明模式和 `@intro(Pattern)` 都支持嵌套构造器和整体别名 `name : Pattern`。

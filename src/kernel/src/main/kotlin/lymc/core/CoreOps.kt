@@ -150,29 +150,34 @@ fun LymTerm.outerBinders(): Set<Int> = buildSet {
 internal fun LymTerm.rewriteScoped(replace: (LymTerm, Int) -> LymTerm?): LymTerm =
     transformScoped(0) { term, depth -> replace(term, depth) ?: term.takeIf { it.childCount == 0 } }
 
-/** Replace an occurrence from the source scope with a term in the extended target scope.
- * Both the pattern and the replacement are lifted under local binders. */
+/** Simultaneously replace outermost occurrences from the source scope in an extended
+ * target scope. A replacement is never itself traversed. First match wins on ties. */
 class CoreOccurrenceSpecialization(
-    private val occurrence: LymTerm, private val replacement: LymTerm, private val addedBinders: Int,
+    occurrences: List<Pair<LymTerm, LymTerm>>, private val addedBinders: Int,
 ) : (LymTerm) -> LymTerm {
     init { require(addedBinders >= 0) }
 
-    private val patterns = TelescopeArgumentShifts()
+    constructor(occurrence: LymTerm, replacement: LymTerm, addedBinders: Int) :
+        this(listOf(occurrence to replacement), addedBinders)
+
+    private val patterns = occurrences.toTypedArray()
+    private val openOnly = patterns.all { it.first.maxLooseBVarIndex >= 0 }
     private val replacements = TelescopeArgumentShifts()
 
     override fun invoke(term: LymTerm): LymTerm = applyTo(term) {}
 
-    private val highest = occurrence.maxLooseBVarIndex
-
     internal fun applyTo(term: LymTerm, onMatch: () -> Unit): LymTerm = term.transformScoped(0) { part, depth ->
-        when {
-            highest >= 0 && part.maxLooseBVarIndex < depth -> part
-            part.javaClass == occurrence.javaClass &&
+        if (openOnly && part.maxLooseBVarIndex < depth) return@transformScoped part
+        for ((occurrence, replacement) in patterns) {
+            val highest = occurrence.maxLooseBVarIndex
+            if (part.javaClass == occurrence.javaClass &&
                 part.maxLooseBVarIndex == (if (highest < 0) -1 else highest + depth) &&
-                part.sameStructure(patterns.shift(occurrence, depth) { occurrence.weaken(depth) }) -> {
+                occurrence.sameStructureAfterWeakening(part, depth)) {
                 onMatch()
-                replacements.shift(replacement, depth) { replacement.weaken(depth) }
+                return@transformScoped replacements.shift(replacement, depth) { replacement.weaken(depth) }
             }
+        }
+        when {
             part is LymTerm.BVar && part.index >= depth && addedBinders != 0 -> LymTerm.BVar(part.index + addedBinders, part.nameHint)
             part.childCount == 0 -> part
             else -> null

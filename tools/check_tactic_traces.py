@@ -164,6 +164,8 @@ def check_indexed(checker, inputs, issuer, environment, record):
             raise RuntimeError(f"incorrect induction branches: {events}")
     check_rejections(checker, inputs, issuer, environment, elapsed, [
         ("swapped", "k, left, first, right, second", "k, left, second, right, first", ["type mismatch"]),
+        ("wrong-child", "l, r)) == l", "l, r)) == r", ["type mismatch"]),
+        ("wrong-fork", "step(k, l, r)", "step(k, r, l)", ["type mismatch"]),
         ("generalized", "tree, dependentJoin<A>", "tree, join<A>", ["type mismatch"]),
         ("base", "{ @exact(refl) }", "{ @assumption() }", ["base plan did not close"]),
     ])

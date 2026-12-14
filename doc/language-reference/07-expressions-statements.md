@@ -236,15 +236,18 @@ fun readNested(box: Option<Option<Bool>>): Bool = {
 固定索引仍沿用通用消去与转换证书。以下片段使用[依赖生成器中的 `Vec` 定义](../../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym)。索引 `Nat.Succ(n)` 排除了空向量，因此只需写非空分支。省略空分支的理由须由内核检查。
 
 ```lym
+import lym.core.*
 import dependentgenerator.Vec
 universe u
 
 fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
-    case Vec.cons(head, tail) => head
+    case Vec.cons(k, head, tail) => head
 }
 ```
 
-判定分支不可达须提供内核可核验的证据。未解约束不构成这种证据。`@arithmetic` 和 `@smt` 不提供可用于此处的证明证书。 [证明语言](11-proof-language.md)
+构造器的索引参数也占一个模式位置，以上 `k` 是尾部长度。相同规则适用于复合字段。[等高二叉树的客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)从高度为 `Succ(Succ(n))` 的树取出高度为 `Succ(n)` 的左子树，分支中的左子树高度是模式绑定的 `k`。
+
+判定分支不可达须提供内核可核验的证据。未解约束不构成这种证据。`@arithmetic` 和 `@smt` 不提供可用于此处的证明证书。 [证明语言](11-proof-language.md) · [固定索引的返回族](../implementation/dependent-constructor-indices.md)
 
 ### 显式返回族
 

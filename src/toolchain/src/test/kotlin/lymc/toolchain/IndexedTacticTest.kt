@@ -43,7 +43,9 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             for (name in listOf("generated", "handwritten", "explicit", "generalized", "nested")) {
                 assertEquals(setOf(LName("balanced.join")), dependencies(name), name)
             }
-            assertEquals(emptySet(), dependencies("fixed"))
+            for (name in listOf("fixed", "innerEquation", "atFork")) {
+                assertEquals(emptySet(), dependencies(name), name)
+            }
             val traces = checkNotNull(log.tacticTrace)
             assertEquals(5, traces.size)
             for (trace in traces.dropLast(1)) {
@@ -51,20 +53,60 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
                 assertEquals("balanced.Tree.fork", trace.events.last().branch)
             }
             assertEquals(listOf("induct"), traces.last().events.map { it.operation })
-            fun reject(before: String, after: String, message: String) {
+            fun reject(before: String, after: String, message: String, location: String = before) {
                 val changed = text.replaceFirst(before, after)
                 file.writeText(changed)
                 val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
                 assertContains(failure.message.orEmpty(), message)
-                assertEquals(text.lines().indexOfFirst { before in it } + 1, failure.span.start.line)
+                assertEquals(text.lines().indexOfFirst { location in it } + 1, failure.span.start.line)
             }
             reject("tree, dependentJoin<A>", "tree, join<A>", "type mismatch")
             reject("tree, join<A>", "tree, dependentJoin<A>", "type mismatch")
             reject("@byIndex(tree, join<A>) { @exact(refl) }",
                 "@byIndex(tree, join<A>) { @assumption() }", "base plan did not close")
             reject("k, left, first, right, second", "k, left, second, right, first", "type mismatch")
+            reject("l, r)) == l", "l, r)) == r", "type mismatch", "theorem innerEquation")
+            reject("step(k, l, r)", "step(k, r, l)", "invalid branch 'balanced.Tree.fork': type mismatch")
             file.writeText(text)
             session.check(listOf(file), roots)
+        }
+    }
+
+    @Test fun generatedInductionSkipsOnlyProvablyDisjointConstructorsAtNestedOrLiteralIndices() {
+        val tactic = publish("induction/Fixed.lymx", """
+            package induction
+            import lym.core.*
+            import lym.proof.plan.*
+            @tactic
+            public fun byBranch(subject: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.induction(subject)]),
+                    ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
+        """.trimIndent())
+        val text = """
+            package client
+            import lym.core.*
+            import lym.core.Nat.Succ
+            import balanced.*
+            import induction.byBranch
+            public theorem deep<A: Type 1, n: Nat>(p: Prop, h: p, tree: Tree<A, Succ(Succ(n))>): p by proof {
+                @byBranch(tree)
+            }
+            public theorem literal<A: Type 1>(p: Prop, h: p, tree: Tree<A, 4>): p by proof {
+                @byBranch(tree)
+            }
+        """.trimIndent()
+        val file = source("client/Fixed.lymx", text)
+        CompilationSession(listOf(tactic, publish("balanced/Tree.lymx"))).use { session ->
+            fun branches() = LogicObservations(recordTactics = true).let { log ->
+                session.inspect(listOf(file), roots, log)
+                checkNotNull(log.tacticTrace).map { trace ->
+                    trace.events.filter { it.operation == "assumption" }.map { it.branch }
+                }
+            }
+            val fork = listOf("balanced.Tree.fork")
+            assertEquals(listOf(fork, fork), branches())
+            file.writeText(text.replace("Succ(Succ(n))", "n"))
+            assertEquals(listOf(listOf("balanced.Tree.leaf") + fork, fork), branches())
         }
     }
 

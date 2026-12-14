@@ -237,7 +237,7 @@ CASES = {
     "category": category_case,
     "indexed": example("balanced", ["balanced/Tree.lymx"],
         "client/Mirror.lymx", "balanced.join", "client.generated",
-        controls=(("fixed", "client.fixed"),),
+        controls=(("fixed", "client.fixed"), ("left", "client.innerEquation"), ("fork", "client.atFork")),
         variants=(("manual", "client.handwritten"), ("explicit", "client.explicit"),
                   ("nested", "client.nested"), ("generalized", "client.generalized")),
         provider_root=INDEXED, client_root=INDEXED, inspect_client=check_indexed,

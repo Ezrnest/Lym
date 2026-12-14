@@ -368,7 +368,9 @@ internal class LogicElimination(
         data class Impossible(val value: PureValue) : CaseBody<Nothing>
     }
 
-    private data class ElaboratedCase<T>(val constructor: LName, val scope: LogicScope, val body: CaseBody<T>)
+    private data class ElaboratedCase<T>(
+        val constructor: LName, val scope: LogicScope, val body: CaseBody<T>, val span: SourceSpan,
+    )
 
     private data class Elimination<T>(
         val assemble: ((T) -> LymTerm) -> LymTerm,
@@ -1078,7 +1080,7 @@ internal class LogicElimination(
         val motiveScope = bindMotive(scope, family, names, annotation?.span ?: selection.span)
         val restrictIndex = family.hasFixedIndex() &&
             (coverage.hasWildcard || coverage.constructorCount < family.family.recursor.constructorCases.size)
-        val restrictMotive = selection.mode == CaseMode.VALUE || selection.mode == CaseMode.PROOF || selection.mode.generated
+        val restrictMotive = selection.mode != CaseMode.DESTRUCTURE
         if (annotation == null && expected != null && restrictMotive && restrictIndex) {
             fixedIndexMotive(scope, motiveScope, family, subject, expected, selection.span)?.let {
                 return cases(selection, scope, family, it, null, emitter, coverage, chargeCase)
@@ -1712,7 +1714,7 @@ internal class LogicElimination(
                     CaseBody.Source(checkNotNull(branch).elaborate(scope, expected, nested))
                 }
             }
-            elaboratedCases += ElaboratedCase(constructor.constructorName, scope, body)
+            elaboratedCases += ElaboratedCase(constructor.constructorName, scope, body, span)
         }
         if (split == null && !selection.mode.generated) completePatternCoverage(fallback, selection.branches)
         val assemble: ((T) -> LymTerm) -> LymTerm = { materialize ->
@@ -1722,7 +1724,12 @@ internal class LogicElimination(
                     is CaseBody.Impossible -> body.value.term
                     is CaseBody.Source -> materialize(body.value)
                 }
-                applied.apply(case.scope.lambda(evidence, outer.bindings.size))
+                try {
+                    applied.apply(case.scope.lambda(evidence, outer.bindings.size))
+                } catch (error: CoreKernelException) {
+                    if (error.missingDeclaration != null || selection.mode.generated || case.body is CaseBody.Impossible) throw error
+                    throw LogicDiagnostic(case.span, "invalid branch '${case.constructor}': ${error.message}")
+                }
             }
             for (index in indices) applied.apply(index)
             applied.term

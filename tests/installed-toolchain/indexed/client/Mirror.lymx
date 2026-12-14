@@ -54,3 +54,21 @@ public theorem generalized<A: Type u, n: Nat>(tree: Tree<A, n>, h: tree == tree)
 public theorem fixed<A: Type 1>(tree: Tree<A, Zero>): mirror(mirror(tree)) == tree by proof {
     @byIndex(tree, join<A>) { @exact(refl) }
 }
+
+public fun innerLeft<A: Type u, n: Nat>(tree: Tree<A, Succ(Succ(n))>): Tree<A, Succ(n)> #transparent =
+    when (tree) {
+        case Tree.fork(k, left, right) => left
+    }
+
+public theorem innerEquation<A: Type u, n: Nat>(l: Tree<A, Succ(n)>, r: Tree<A, Succ(n)>):
+    innerLeft<A, n>(Tree.fork<A, Succ(n)>(l, r)) == l by proof {
+    @exact(refl)
+}
+
+public theorem atFork<A: Type u, n: Nat>(P: (k: Nat, t: Tree<A, k>) -> Prop,
+    step: (k: Nat, l: Tree<A, k>, r: Tree<A, k>) -> P(Succ(k), Tree.fork<A, k>(l, r)),
+    tree: Tree<A, Succ(Succ(n))>): P(Succ(Succ(n)), tree) by proof {
+    @induct(tree) {
+        case Tree.fork(k, l, r) with first, second => @exact(step(k, l, r))
+    }
+}
