@@ -447,7 +447,8 @@ private fun linkedCompletionGoal(
         claim.observations.any { it.phase == SirHeapPhase.EXIT && it.projection is SirHeapProjection.Field }
     } == true
     val frameAccess = if (!needsFrames) emptySet() else targets.filterTo(linkedSetOf()) { target ->
-        linkedWorkers.callee(target.target).accessPolicy?.let { it.contract.modifies != null && it.prefixes.isEmpty() } == true
+        val callee = linkedWorkers.callee(target.target)
+        callee.callbackPolicies.isEmpty() && callee.accessPolicy?.let { it.contract.modifies != null && it.prefixes.isEmpty() } == true
     }
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
         directAccess = frameAccess) { scope, reference, _ ->

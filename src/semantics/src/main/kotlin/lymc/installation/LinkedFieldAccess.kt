@@ -7,6 +7,8 @@ import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.weaken
+import lymc.sir.EffectCallPacketArguments
+import lymc.sir.EffectCallbackType
 import lymc.sir.EffectCore
 import lymc.sir.SirEffectTerminator
 
@@ -17,7 +19,7 @@ internal val linkedWorkerRequestReplyAccess = LName("lym.program.semantics.calla
 private val linkedWorkerBindAccess = LName("lym.program.semantics.callable.linkedWorkerBindAccess")
 private val linkedWorkerBindAccessWithPost = LName("lym.program.semantics.callable.linkedWorkerBindAccessWithPost")
 private val linkedWorkerBindFactoryAccess = LName("lym.program.semantics.callable.linkedWorkerBindFactoryAccess")
-private val linkedWorkerAccessAfterGrowth = LName("lym.program.semantics.callable.linkedWorkerAccessAfterGrowth")
+internal val linkedWorkerAccessAfterGrowth = LName("lym.program.semantics.callable.linkedWorkerAccessAfterGrowth")
 private val linkedWorkerInvokeAccess = LName("lym.program.semantics.callable.linkedWorkerInvokeAccess")
 private val linkedWorkerCallAccess = LName("lym.program.semantics.callable.linkedWorkerCallAccess")
 
@@ -25,6 +27,7 @@ private val bindCallbackAccess = LName("lym.program.semantics.callable.linkedNat
 private val selectedClosureAccess = LName("lym.program.semantics.callable.selectedClosureAccess")
 internal val callbackFieldAccessReferences = linkedFactoryReferences + setOf(
     bindCallbackAccess, selectedClosureAccess, linkedWorkerAccessAfterGrowth, EffectCore.invoke, EffectCore.function,
+    sameNormalRegistry, concatenateNormalRegistryGrowth, EffectCallbackType.callClosure,
 )
 
 internal val linkedCallAccessReferences = setOf(
@@ -72,6 +75,46 @@ internal class LinkedFieldAccess private constructor(
     fun existingAccess(scope: CoreContext, operands: List<LymTerm>, program: LymTerm, pre: LymTerm, law: LymTerm): LymTerm =
         applyConstant(linkedWorkerExistingAccess, rank, parametersAt(scope, operands) + operands.drop(3) + listOf(program, pre, law))
 
+    private fun advanceAccess(
+        scope: CoreContext, system: LymTerm, error: LymTerm, reply: LymTerm, program: LymTerm,
+        terms: AccessBoundaryTerms, law: LymTerm,
+    ): LymTerm = registry.advanceFromEntry(scope, law) { before, after, growth, prior ->
+        applyConstant(linkedWorkerAccessAfterGrowth, rank, listOf(system, error, reply, registry.tableAt(scope), before, after,
+            terms.reads, terms.writes, program, terms.pre, prior, growth))
+    }
+
+    private fun registeredAccess(
+        kernel: LymKernel, scope: CoreContext, call: RegisteredProofCall, actuals: EffectCallPacketArguments,
+        frozen: List<LymTerm>, reply: LymTerm, terms: AccessBoundaryTerms,
+    ): LymTerm {
+        val reference = call.reference
+        val law = (actuals.workerOperands + frozen).fold(call.law, LymTerm::App)
+        if (call.callee.callbackPolicies.isEmpty()) {
+            return advanceAccess(scope, reference.system, reference.error, reply, reference.invoke(call.argument), terms, law)
+        }
+        val here = registry.baseAt(scope)
+        val growth = registry.growthToCurrentBase(scope, reference.system, reference.error, reference.base)
+        val receipts = callbackAccessRequests(reference.copy(base = here), actuals, call.callee).map { request ->
+            val inner = request.context(scope)
+            val site = request.site
+            val parameter = callbacks.values.firstOrNull { it.invocation.matches(inner, site.handle) }
+            val proof = if (parameter != null) {
+                val premise = parameter.invocation.applyTo(inner, request.supplied + request.frozen)
+                advanceAccess(inner, request.call.system, request.call.error, request.reply, request.program, request.terms, premise)
+            } else {
+                val selected = registry.selectedCallback(inner, site)
+                    ?: throw CoreKernelException("call to '${call.callee.name}' needs the actual callback's #reads/#modifies proof")
+                val child = registry.registered(inner, selected.call)
+                val decoded = child.reference.arguments.decode(child.argument, accessor).map { kernel.whnf(inner, it) }
+                val accessed = registeredAccess(kernel, inner, child, decoded, request.frozen, request.reply, request.terms)
+                val (reads, writes, pre) = request.terms
+                selected.lift(selectedClosureAccess, listOf(reads, writes, pre, accessed))
+            }
+            request.close(proof)
+        }
+        return (listOf(here, growth) + receipts).fold(law, LymTerm::App)
+    }
+
     fun proveCallOrCreation(
         kernel: LymKernel, scope: CoreContext, operands: List<LymTerm>, bind: EffectProofStep.Bind,
         code: EffectProofCode, heapFacts: HeapFacts, facts: List<CheckedEffectStaticFact>,
@@ -101,10 +144,7 @@ internal class LinkedFieldAccess private constructor(
         val computation = bind.first
         val callParameters = listOf(system, error, reply, table, base)
         fun accessAtCall(program: LymTerm, terms: AccessBoundaryTerms, law: LymTerm): LymTerm =
-            registry.advanceFromEntry(scope, law) { before, after, growth, prior ->
-                applyConstant(linkedWorkerAccessAfterGrowth, rank, listOf(system, error, reply, table, before, after,
-                    terms.reads, terms.writes, program, terms.pre, prior, growth))
-            }
+            advanceAccess(scope, system, error, reply, program, terms, law)
         val method = bind.invocation as? EffectProofInvocation.Bound
         val selected = method?.let { registry.invocation(scope, system, error, it, FactoryWorkerGuarantee.ACCESS) }
         val invocation = bind.invocation
@@ -115,8 +155,7 @@ internal class LinkedFieldAccess private constructor(
             val actuals = call.reference.arguments.decode(call.argument, accessor).map { kernel.whnf(scope, it) }
             instantiateCallAccess(kernel, scope, system, call.callee, actuals.values, actuals.generics,
                 call.reference.instance.universeArguments, registry.universe, heapFacts, reads, writes, facts) { frozen, terms ->
-                val law = (actuals.workerOperands + frozen).fold(call.law, LymTerm::App)
-                val advanced = accessAtCall(call.reference.invoke(call.argument), terms, law)
+                val advanced = registeredAccess(kernel, scope, call, actuals, frozen, reply, terms)
                 receipt.lift(selectedClosureAccess, listOf(terms.reads, terms.writes, terms.pre, advanced))
             }
         } else if (invocation is EffectProofInvocation.Callback) {
@@ -163,8 +202,7 @@ internal class LinkedFieldAccess private constructor(
             }
             instantiateCallAccess(kernel, scope, system, call.callee, actuals.values, actuals.generics,
                 call.reference.instance.universeArguments, registry.universe, heapFacts, reads, writes, facts) { frozen, terms ->
-                val law = (actuals.workerOperands + frozen).fold(call.law, LymTerm::App)
-                accessAtCall(computation, terms, law)
+                registeredAccess(kernel, scope, call, actuals, frozen, reply, terms)
             }
         }
         val callerPre = heapFacts.required

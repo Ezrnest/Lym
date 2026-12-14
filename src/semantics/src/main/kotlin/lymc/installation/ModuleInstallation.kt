@@ -203,6 +203,7 @@ internal data class CheckedEffectAccess(
     val policy: CheckedAccessPolicy,
     val linked: LinkedWorkerRequirements?,
     val virtualAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
+    val callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
 )
 
 internal sealed interface CheckedEffectNormal {
@@ -257,6 +258,7 @@ internal sealed interface EffectCallBinding {
     val virtualMethod: PublishedVirtualMethod?
     val mayEscape: Boolean
     val accessPolicy: CheckedAccessPolicy?
+    val callbackPolicies: Map<Int, CheckedAccessPolicy>
     val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission>
     val fieldPostconditions: List<CheckedFieldPostcondition>
     val publicNominalAdmissions: List<CheckedNominalAdmission>
@@ -280,6 +282,7 @@ internal class ImportedEffectCall(
     override val returnedClosureDepth: Int = 0,
     val callbackFieldAdmissions: List<CheckedFieldCallbackAdmission> = emptyList(),
     override val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
+    override val callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
 ) : EffectCallBinding {
     override val mayEscape: Boolean get() = sourceInterface.errorBound != null
     override val fieldPostconditions = java.util.List.copyOf(fieldPostconditions)
@@ -287,7 +290,7 @@ internal class ImportedEffectCall(
 
     fun withPublicNominalAdmissions(admissions: List<CheckedNominalAdmission>): ImportedEffectCall =
         ImportedEffectCall(name, sourceInterface, nominalOwner, virtualMethod, accessPolicy, fieldPostconditions,
-            axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions)
+            axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions, callbackPolicies)
 }
 
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
@@ -326,6 +329,7 @@ internal class CheckedEffectProgram(
     val returnedClosureCompletion: CheckedReturnedClosureCompletion? = null,
 ) : EffectCallBinding {
     override val accessPolicy get() = dataAccess?.policy
+    override val callbackPolicies get() = dataAccess?.callbackPolicies.orEmpty()
     override val virtualAccessAdmissions = dataAccess?.virtualAdmissions.orEmpty()
     override val fieldPostconditions = postconditions.map(CheckedEffectFieldPost::condition)
     override val returnedClosureDepth get() = returnedClosure?.takeIf { it.measuredField == null }?.depth ?: 0
@@ -1476,13 +1480,13 @@ class InstallationTransaction internal constructor(
                     CheckedFieldCallbackAdmission(path.parameter, path.field, checkNotNull(findNominalClass(path.field.owner)))
                 }
             }
-            val accessPolicy = source.access?.takeIf { it.reads != null || it.modifies != null }?.let { access ->
-                checkedAccessPolicy(kernel, parameterTypes, access,
+            fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess) =
+                checkedAccessPolicy(kernel, parameters, access,
                     typeParameters = source.arguments.typeParameters,
                     indexedAt = ::findIndexedObject,
                     receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = false) },
                     resolve = ::publicField)
-            }
+            val accessPolicy = source.access?.takeIf { it.reads != null || it.modifies != null }?.let { accessPolicyFor(parameterTypes, it) }
             val fieldPostconditions = source.postconditions.filterIsInstance<SirFieldPost>().map { claim ->
                 checkedFieldPostcondition(source.arguments, source.returnType, claim, ::publicField)
             }
@@ -1507,7 +1511,8 @@ class InstallationTransaction internal constructor(
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
-                virtualAccessAdmissions = signature.virtualAccessAdmissions)
+                virtualAccessAdmissions = signature.virtualAccessAdmissions,
+                callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor))
             localNames.add(name)
         }
         if (constructors.isNotEmpty()) throw CoreKernelException("public interface omits a nominal constructor signature")
@@ -3846,11 +3851,9 @@ class InstallationTransaction internal constructor(
         val termination = completion?.termination
         val dataAccess = accessPolicy?.let {
             val invoked = body.calls.callbackInvocations.values.mapNotNullTo(sortedSetOf()) { site -> site.parameter }
-            val callbackPolicies = invoked.associateWith { parameter ->
-                val shape = body.arguments.callbackParameters.getValue(parameter)
-                val contract = shape.bounds?.access((0 until parameter).reversed().map(::bound))
-                    ?: throw CoreKernelException("program '${sir.name}' needs a #reads/#modifies bound for callback argument ${parameter + 1}")
-                accessPolicyFor(sir.parameterTypes.take(parameter) + shape.parameterTypes, contract)
+            val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
+            for (parameter in invoked) if (parameter !in callbackPolicies) {
+                throw CoreKernelException("program '${sir.name}' needs a #reads/#modifies bound for callback argument ${parameter + 1}")
             }
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess, callbackPolicies)
         }
@@ -4487,7 +4490,8 @@ class InstallationTransaction internal constructor(
                 forwarded.values.flatMap { it.admissions }.map { it.call }).distinct()
                 .associateWith(::checkedVirtualAccess)
             val policies = listOf(policy) + callbackPolicies.values +
-                linkedWorkers.callees.values.mapNotNull { it.accessPolicy } + virtual.values.map { it.policy }
+                linkedWorkers.callees.values.flatMap { listOfNotNull(it.accessPolicy) + it.callbackPolicies.values } +
+                virtual.values.map { it.policy }
             for (known in policies) {
                 for (address in known.rootAddresses) references.addAll(termDependencies(address, null))
                 for (field in known.fields.values) {
@@ -4499,14 +4503,20 @@ class InstallationTransaction internal constructor(
                 }
             }
             val accessor = effectArgumentAccessor(references)
-            val goal = if (virtual.isEmpty()) fieldAccessGoal(proofKernel, linkedWorkers, policy, accessor, callbackPolicies) else {
+            val forwardedCallbacks = linkedWorkers.body.registeredCalls.keys.any { linkedWorkers.callee(it.target).callbackPolicies.isNotEmpty() }
+            val invoked = linkedWorkers.body.calls.callbackInvocations.values.mapNotNull { it.parameter }.toSet()
+            val active = if (forwardedCallbacks) callbackPolicies else callbackPolicies.filterKeys { it in invoked }
+            val goal = if (virtual.isEmpty()) fieldAccessGoal(proofKernel, linkedWorkers, policy, accessor, active) else {
                 references.addAll(virtualFieldAccessReferences)
                 if (forwarded.isNotEmpty()) references.addAll(linkedCallReferences)
                 virtual.values.forEach { it.view?.references?.let(references::addAll) }
                 virtualFieldAccessGoal(proofKernel, linkedWorkers, policy, accessor, forwarded, virtual::getValue)
             }
             val linked = goal.linked
-            if (linked != null && (linked.requirements.callbacks.isNotEmpty() || linked.requirements.callbackAdapters.isNotEmpty())) {
+            if (linked != null && (linked.requirements.callbacks.isNotEmpty() || linked.requirements.callbackAdapters.isNotEmpty() ||
+                    linked.requirements.callbackAccess.isNotEmpty() || linked.requirements.calls.any {
+                        linkedWorkers.callee(it.target).callbackPolicies.isNotEmpty()
+                    })) {
                 references.addAll(callbackFieldAccessReferences)
             }
             if (linked != null && linked.requirements.factories.isNotEmpty()) {
@@ -4535,7 +4545,8 @@ class InstallationTransaction internal constructor(
                 ranged
             }
             val linkedAccess = linked?.let { CertifiedLinkedAccess(name, it.calls, goal.context, goal.proposition, references) }
-            EffectAccessCertificate(certificate, CheckedEffectAccess(name, policy, linked?.requirements, goal.virtualAdmissions), linkedAccess)
+            EffectAccessCertificate(certificate, CheckedEffectAccess(name, policy, linked?.requirements, goal.virtualAdmissions,
+                callbackPolicies), linkedAccess)
         } catch (failure: CoreKernelException) {
             throw CoreKernelException("program '${sir.name}' could not establish #reads/#modifies: ${failure.message}").also {
                 it.initCause(failure)

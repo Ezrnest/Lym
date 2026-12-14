@@ -45,8 +45,14 @@ internal fun linkedInvocationAccessType(
 internal class LinkedInvocationAccess(
     private val domains: List<LymTerm>, val call: LinkedCallReference, val arguments: EffectCallPacketArguments,
     val packet: LymTerm, val frozen: List<LymTerm>, val result: LymTerm, val terms: AccessBoundaryTerms,
+    private val receiptParameters: List<Int>,
 ) {
     val depth: Int get() = domains.size
+    val growth: LymTerm? get() = if (receiptParameters.isEmpty()) null else bound(receiptParameters.size)
+    val receipts = receiptParameters.withIndex().associate { (index, parameter) ->
+        parameter to bound(receiptParameters.lastIndex - index)
+    }
+    fun context(scope: CoreContext): CoreContext = domains.fold(scope) { at, type -> at.extend(null, type) }
     val parameters: List<LymTerm> get() = listOf(call.system, call.error, result, call.table, call.base)
 
     fun proposition(): LymTerm {
@@ -68,15 +74,67 @@ internal fun linkedInvocationAccess(
     val withWorkers = reference.weaken(workers.size)
     val actuals = withWorkers.arguments.decodeOperands(workers.indices.reversed().map(::bound))
     val selectorTypes = boundary.selectorTypesAt(actuals.generics, actuals.values, levels)
-    val call = withWorkers.weaken(selectorTypes.size)
-    val arguments = actuals.map { it.weaken(selectorTypes.size) }
+    val initial = withWorkers.weaken(selectorTypes.size)
+    val entered = actuals.map { it.weaken(selectorTypes.size) }
+    val demands = callee.callbackPolicies.keys.toList()
+    // A caller may have obtained the actual handle after the callee was
+    // registered. Quantify only over extensions of that original registry.
+    val extra = if (demands.isEmpty()) emptyList() else {
+        val registry = linkedNormalRegistryType(initial.system, initial.error, initial.table, initial.universe)
+        val inner = initial.weaken(1)
+        val growth = linkedNormalRegistryGrowth(inner.system, inner.error, inner.table, inner.base, bound(0), inner.universe)
+        val active = initial.weaken(2).copy(base = bound(1))
+        val requests = callbackAccessRequests(active, entered.map { it.weaken(2) }, callee)
+        listOf(registry, growth) + requests.mapIndexed { index, request -> request.proposition().weaken(index) }
+    }
+    val call = if (extra.isEmpty()) initial else initial.weaken(extra.size).copy(base = bound(demands.size + 1))
+    val arguments = entered.map { it.weaken(extra.size) }
     val packet = call.arguments.pack(arguments.workerOperands, accessor)
-    val frozen = selectorTypes.indices.reversed().map(::bound)
+    val frozen = selectorTypes.indices.reversed().map { bound(it + extra.size) }
     val result = if (call.outcomeCarrier == null) call.authoredResult(arguments.workerOperands)
         else call.resultFamily.applyKnownLambdas(listOf(packet))
     val terms = boundary.at(call.universe, call.system, arguments.values, frozen, arguments.generics, levels)
     val domains = workers + selectorTypes.mapIndexed { index, type -> type.weaken(index) }
-    return LinkedInvocationAccess(domains, call, arguments, packet, frozen, result, terms)
+    return LinkedInvocationAccess(domains + extra, call, arguments, packet, frozen, result, terms, demands)
+}
+
+/** A per-application access premise attached to the handle in this packet. */
+internal class CallbackAccessRequest(
+    private val domains: List<LymTerm>, val site: EffectProofInvocation.Callback,
+    val supplied: List<LymTerm>, val frozen: List<LymTerm>, val terms: AccessBoundaryTerms,
+    val call: LinkedCallReference, val program: LymTerm, val reply: LymTerm,
+) {
+    fun context(scope: CoreContext): CoreContext = domains.fold(scope) { at, type -> at.extend(null, type) }
+    fun close(proof: LymTerm): LymTerm = domains.foldRight(proof, LymTerm::Lam)
+    fun proposition(): LymTerm {
+        val law = applyConstant(linkedWorkerDataAccessFrom, call.rank, listOf(call.system, call.error, reply,
+            call.table, call.base, terms.reads, terms.writes, program, terms.pre))
+        return domains.foldRight(law, LymTerm::Pi)
+    }
+}
+
+internal fun callbackAccessRequests(
+    reference: LinkedCallReference, arguments: EffectCallPacketArguments, callee: EffectCallBinding,
+): List<CallbackAccessRequest> = callee.callbackPolicies.map { (parameter, policy) ->
+    val shape = checkNotNull(reference.arguments.callbackShapeForPacket(parameter, arguments))
+    val domains = shape.parameterTypes + shape.requirements.map { it.proposition }
+    val generic = arguments.generics.map { it.weaken(domains.size) }
+    val values = arguments.values.take(parameter).map { it.weaken(domains.size) } +
+        domains.indices.reversed().take(shape.parameterTypes.size).map(::bound)
+    val levels = callee.accessLevels(reference.instance.universeArguments)
+    val selectors = policy.boundary.selectorTypesAt(generic, values, levels)
+    val frozen = selectors.indices.reversed().map(::bound)
+    val depth = domains.size + selectors.size
+    val call = reference.weaken(depth)
+    val inputs = domains.indices.reversed().map { bound(it + selectors.size) }
+    val opened = shape.weaken(depth)
+    val packet = opened.pack(inputs)
+    val handle = arguments.values[parameter].weaken(depth)
+    val program = opened.invoke(call.universe, call.system, call.error, handle, packet)
+    val terms = policy.boundary.at(call.universe, call.system, values.map { it.weaken(selectors.size) },
+        frozen, generic.map { it.weaken(selectors.size) }, levels)
+    CallbackAccessRequest(domains + selectors.mapIndexed { index, type -> type.weaken(index) },
+        EffectProofInvocation.Callback(handle, packet), inputs, frozen, terms, call, program, opened.resultAt(packet))
 }
 
 internal fun linkedFactoryWorkerAccessType(

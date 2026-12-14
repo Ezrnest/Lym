@@ -34,15 +34,24 @@ class EffectCallbackContractTest {
                 val later: fun(n: Nat): Nat #nothrow = { n -> { c.value = n; c.value } }
                 return 0
             }
+            public fun ignore(c: Cell, op: fun(n: Nat): Nat #nothrow #reads {c.value} #modifies {c.value}): Nat
+                #nothrow #reads {} #modifies {} = 0
             public fun use(c: Cell, op: fun(n: Nat): Nat #nothrow #reads {c.value} #modifies {c.value}): Nat
                 #nothrow #reads {c.value} #modifies {c.value} = op(7)
             public fun send(c: Cell): Nat #nothrow #reads {c.value} #modifies {c.value} =
                 use(c, { n -> { c.value = n; c.value } })
+            public fun relay(c: Cell, op: fun(n: Nat): Nat #nothrow #reads {c.value} #modifies {c.value}): Nat
+                #nothrow #reads {c.value} #modifies {c.value} = use(c, op)
+            public fun again(c: Cell, d: Cell): Nat #nothrow #reads {c.value} #modifies {c.value} {
+                val first: fun(n: Nat): Nat #nothrow #reads {c.value} #modifies {c.value} = { n -> { c.value = n; c.value } }
+                val second: fun(n: Nat): Nat #nothrow #reads {d.value} #modifies {d.value} = { n -> { d.value = n; d.value } }
+                return relay(c, first)
+            }
         """.trimIndent()
         CompilationSession().use { session ->
             file.writeText(source)
             val checked = session.check(listOf(file), listOf(root))
-            for (name in listOf("frames.local", "frames.create")) {
+            for (name in listOf("frames.local", "frames.create", "frames.ignore", "frames.send", "frames.again")) {
                 val selected = checked.selectExport(name)
                 assertEquals(emptySet(), selected.owner.linkedEffectAccessOf(selected.name).axioms)
             }

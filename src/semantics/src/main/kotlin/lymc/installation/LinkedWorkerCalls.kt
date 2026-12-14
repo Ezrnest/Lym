@@ -920,7 +920,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         return (listOf(current, growthToCurrentBase(scope, system, error, calls.baseAt(scope))) + receipts).fold(law, LymTerm::App)
     }
 
-    private fun growthToCurrentBase(scope: CoreContext, system: LymTerm, error: LymTerm, from: LymTerm): LymTerm {
+    fun growthToCurrentBase(scope: CoreContext, system: LymTerm, error: LymTerm, from: LymTerm): LymTerm {
         val later = if (from == calls.baseAt(scope)) issued else {
             val index = issued.indexOfLast { it.registry(scope) == from }
             if (index < 0) throw CoreKernelException("registry growth needs an actual earlier selection")

@@ -301,16 +301,48 @@ internal class EffectRegisteredContracts(
         val limits = listOf(terms.reads, terms.writes)
         val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, access.arguments, depth) + frozen)
         val requirements = checked.linked
-        val selected = select(index).weaken(depth)
+        val growth = access.growth
+        val context = access.context(scope)
+        val selected = if (growth == null) select(index).weaken(depth) else selectionAfterGrowth(index, context, call.base, growth)
         val child = if (requirements == null) {
             linkPortableWorkerAccess(call.rank, access.parameters, program, terms, certificate, frozen.isNotEmpty())
         } else {
-            val specialized = applyPremises(certificate, call, row, requirements, depth, ::access)
+            val specialized = if (growth == null) {
+                applyPremises(certificate, call, row, requirements, depth, ::access)
+            } else {
+                val premises = workerPremises(row, requirements, call.base,
+                    dependencyLaw = { accessAfterGrowth(it, context, call.base, growth) },
+                    returnedClosure = { returnedClosureAfterGrowth(it, context, call.base, growth) },
+                    loopLaw = { selectionAfterGrowth(it, context, call.base, growth) })
+                (premises + requirements.callbackAccess.map(access.receipts::getValue)).fold(certificate, LymTerm::App)
+            }
             if (requirements.requiresWorkerSelection) LymTerm.App(specialized, selected) else specialized
         }
         val proof = applyConstant(linkedWorkerInvokeAccess, rank, invokeArguments(call, worker, packed) + limits +
             listOf(terms.pre, selected, child))
         access.close(proof)
+    }
+
+    private fun accessAfterGrowth(index: Int, context: CoreContext, registry: LymTerm, growth: LymTerm): LymTerm {
+        val depth = context.size - scope.size
+        val previous = reference(index).weaken(depth)
+        val request = linkedInvocationAccess(previous.copy(base = registry), named(index).program, image::accessor)
+        val call = request.call
+        val prior = previous.base.weaken(request.depth)
+        val law = (request.arguments.workerOperands + request.frozen)
+            .fold(access(index).weaken(depth + request.depth), LymTerm::App)
+        val later = request.growth
+        val transported = if (later == null) {
+            val (reads, writes, pre) = request.terms
+            applyConstant(linkedWorkerAccessAfterGrowth, call.rank, listOf(call.system, call.error, request.result, call.table,
+                prior, call.base, reads, writes, call.invoke(request.packet), pre, law, growth.weaken(request.depth)))
+        } else {
+            val joined = applyConstant(concatenateNormalRegistryGrowth, call.rank,
+                linkedNormalRegistryIndices(call.system, call.error, call.table, call.universe) +
+                    listOf(prior, registry.weaken(request.depth), call.base, growth.weaken(request.depth), later))
+            (listOf(call.base, joined) + request.receipts.values).fold(law, LymTerm::App)
+        }
+        return request.close(transported)
     }
 
     fun checkAccess(index: Int) {

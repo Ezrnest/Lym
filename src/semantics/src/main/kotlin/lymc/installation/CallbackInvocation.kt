@@ -6,6 +6,16 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.sir.EffectCallPacketArguments
+import lymc.sir.SirDeclaredAccess
+
+internal fun CheckedEffectInterface.callbackAccessPolicies(
+    resolve: (List<LymTerm>, SirDeclaredAccess) -> CheckedAccessPolicy,
+): Map<Int, CheckedAccessPolicy> = if (access == null) emptyMap() else buildMap {
+    for ((parameter, shape) in arguments.callbackParameters.toSortedMap()) {
+        val contract = shape.bounds?.access((0 until parameter).reversed().map(::bound)) ?: continue
+        put(parameter, resolve(arguments.parameterTypes.take(parameter) + shape.parameterTypes, contract))
+    }
+}
 
 /**
  * One conditional law for an actual function parameter. The surrounding
@@ -54,6 +64,11 @@ internal class CallbackInvocation(
         return arguments(scope, supplied)
     }
 
+    fun matches(scope: CoreContext, value: LymTerm) = value == scope.termAt(handle)
+
+    fun applyTo(scope: CoreContext, operands: List<LymTerm>): LymTerm =
+        operands.fold(scope.termAt(slot), LymTerm::App)
+
     fun apply(scope: CoreContext, actual: EffectCallPacketArguments): LymTerm =
-        actual.workerOperands.drop(parameter).fold(scope.termAt(slot), LymTerm::App)
+        applyTo(scope, actual.workerOperands.drop(parameter))
 }
