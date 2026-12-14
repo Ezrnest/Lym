@@ -1,5 +1,6 @@
 package lymc.installation
 
+import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
@@ -44,9 +45,10 @@ internal data class CheckedProofHeapObservation(val receiver: LymTerm, val proje
 internal sealed interface CheckedProofHeapInput {
     data class Frozen(val id: Int) : CheckedProofHeapInput
     data class Reached(val observation: CheckedProofHeapObservation) : CheckedProofHeapInput
+    data class Selected(val source: Int, val projections: List<LName>) : CheckedProofHeapInput
 
     fun map(transform: (LymTerm) -> LymTerm): CheckedProofHeapInput = when (this) {
-        is Frozen -> this
+        is Frozen, is Selected -> this
         is Reached -> copy(observation = observation.map(transform))
     }
 }
@@ -72,7 +74,7 @@ internal fun List<CheckedEffectStaticFact>.underBinders(count: Int): List<Checke
     if (count == 0 || isEmpty()) this else map { fact -> fact.map { it.weaken(count) } }
 
 internal sealed interface CheckedEffectProofDirective {
-    data class Freeze(val id: Int, val observation: CheckedProofHeapObservation) : CheckedEffectProofDirective
+    data class Freeze(val id: Int, val observation: CheckedProofHeapObservation, val images: List<List<LName>>) : CheckedEffectProofDirective
     data class Assert(
         val predicate: CheckedProofHeapPredicate, val proof: SirHeapAssertionProof, val invariant: String? = null,
     ) : CheckedEffectProofDirective

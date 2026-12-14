@@ -133,7 +133,9 @@ class NominalObservationJvmTest {
                 public fun put(i: Index<3>,v: A): Unit #nothrow #terminating
                     #reads {this.contents} #modifies {this.contents}
                     #ensures { this.contents == old(this.contents).updatedIndexed(i,v) } {
+                    ghost val initial = this.contents
                     this.data.setIndexed(i,v)
+                    check { this.contents == initial.updatedIndexed(i,v) } by proof { @assumption() }
                 }
             }
             public fun pack<A: Type>(src: MutableArray<A,3>,spare: MutableArray<A,3>): Box<A> #nothrow #terminating

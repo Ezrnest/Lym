@@ -60,6 +60,7 @@ import lymc.sir.NominalFieldOperand
 import lymc.sir.ReachedFieldValue
 import lymc.sir.ReachedFieldLookup
 import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirHeapReceiver
 import lymc.sir.entryFields
 import lymc.sir.preludeText
 import lymc.sir.reachingFieldValue
@@ -356,6 +357,8 @@ private val wellFounded = LName("lym.logic.wellfounded")
 private val accessibilityTree = wellFounded.child("AccessibilityTree")
 private val accessibilityPullback = wellFounded.preludeMember("accessibilityPullback")
 
+private data class FrozenHeapType(val depth: Int, val type: LymTerm, val images: List<List<LName>>)
+
 private data class RegionBindings(
     val context: CoreContext,
     val hidden: Set<Int>,
@@ -363,7 +366,7 @@ private data class RegionBindings(
     val coreOnly: List<Int> = emptyList(),
     val evaluated: Map<Int, ProgramLocalDefinition> = emptyMap(),
     val observations: Map<Int, SirEffectTerminator.Evaluate> = emptyMap(),
-    val frozenHeapTypes: Map<Int, Pair<Int, LymTerm>> = emptyMap(),
+    val frozenHeapTypes: Map<Int, FrozenHeapType> = emptyMap(),
     val exceptionOrigins: List<HandlerExceptionOrigin> = emptyList(),
     val reachedFields: ReachedFieldLookup = { _, _ -> null },
     val initializedCallbacks: Map<Int, Map<String, CheckedCallbackSource>> = emptyMap(),
@@ -580,7 +583,7 @@ internal fun checkEffectProgramCorrespondence(
     fun reject(reason: String): Nothing =
         throw CoreKernelException("program correspondence for '${sir.name}': $reason")
 
-    val observationLayouts = HeapObservationLayouts(proofObservationFieldAt, indexedAt)
+    val observationLayouts = HeapObservationLayouts(proofObservationFieldAt, indexedAt, recordAccessor = recordAccessor)
     val needsEntryFields = purePrograms.values.any { it.signature.observedFields.isNotEmpty() } ||
         callees.values.any { it.arguments.entryObservations.isNotEmpty() } ||
         directCalls.values.any { it.arguments.entryObservations.isNotEmpty() } ||
@@ -1119,24 +1122,42 @@ internal fun checkEffectProgramCorrespondence(
             val observed = observationLayouts.type(at, observation.projection, kernel.infer(at, receiver))
             return CheckedProofHeapObservation(receiver, observation.projection) to observed
         }
+        fun imageType(at: CoreContext, field: LymTerm, projections: List<LName>): LymTerm {
+            val value = observationLayouts.select(kernel, at, SirHeapReceiver.Parameter(0, projections), field)
+            return observationLayouts.type(at, SirHeapProjection.IndexedContents, kernel.infer(at, value))
+        }
         fun checkHeapPredicate(
             at: CoreContext, predicate: SirHeapPredicate, proof: SirHeapAssertionProof = SirHeapAssertionProof.Search,
             separation: LymTerm? = null,
         ): CheckedEffectProofDirective.Assert {
-            val inputs = predicate.inputs.map { source ->
-                when (source) {
+            val domains = mutableListOf<LymTerm>()
+            var observed = at
+            val inputs = predicate.inputs.mapIndexed { index, source ->
+                val (input, domain) = when (source) {
                     is SirProofHeapInput.Frozen -> {
                         val (depth, type) = frozenHeapTypes[source.id] ?: reject("heap proof refers to an unavailable frozen observation")
-                        CheckedProofHeapInput.Frozen(source.id) to type.weaken(at.size - depth)
+                        CheckedProofHeapInput.Frozen(source.id) to type.weaken(observed.size - depth)
                     }
                     is SirProofHeapInput.Reached -> {
                         val (selected, type) = checkHeapObservation(at, source.observation)
-                        CheckedProofHeapInput.Reached(selected) to type
+                        CheckedProofHeapInput.Reached(selected) to type.weaken(index)
+                    }
+                    is SirProofHeapInput.Selected -> {
+                        val slot = predicate.inputs.indexOf(source.field)
+                        if (slot !in 0 until index) reject("heap proof needs its earlier selection field")
+                        val allowed = when (val field = source.field) {
+                            is SirProofHeapInput.Frozen -> source.projections in frozenHeapTypes.getValue(field.id).images
+                            is SirProofHeapInput.Reached -> field.observation.projection is SirHeapProjection.Field
+                        }
+                        if (!allowed) reject("heap proof changes its selected image")
+                        CheckedProofHeapInput.Selected(slot, source.projections) to
+                            imageType(observed, bound(index - 1 - slot), source.projections)
                     }
                 }
+                domains.add(domain)
+                observed = observed.extend(null, domain)
+                input
             }
-            val domains = inputs.mapIndexed { index, (_, type) -> type.weaken(index) }
-            val observed = domains.fold(at) { context, type -> context.extend(null, type) }
             val added = domains.size
             val source = sourceArguments(at.size).map { it.weaken(added) } + domains.indices.reversed().map(::bound)
             fun translate(term: LymTerm): LymTerm {
@@ -1156,7 +1177,7 @@ internal fun checkEffectProgramCorrespondence(
                 kernel.checkTerm(observed, term, type)
                 SirHeapAssertionProof.Explicit(abstract(term), required.map(::abstract))
             } else proof
-            val claim = CheckedProofHeapPredicate(inputs.map { it.first }, abstract(proposition))
+            val claim = CheckedProofHeapPredicate(inputs, abstract(proposition))
             return CheckedEffectProofDirective.Assert(claim, checked)
         }
         fun checkStaticFact(at: CoreContext, fact: SirEffectProofDirective.StaticFact): CheckedEffectStaticFact {
@@ -1211,8 +1232,15 @@ internal fun checkEffectProgramCorrespondence(
                     is SirEffectProofDirective.Freeze -> {
                         if (directive.id < 0 || !freezeIds.add(directive.id)) reject("heap proof changes a frozen observation's identity")
                         val (observation, type) = checkHeapObservation(scope, directive.observation)
-                        frozenHeapTypes[directive.id] = scope.size to type
-                        CheckedEffectProofDirective.Freeze(directive.id, observation)
+                        if (directive.images.isNotEmpty()) {
+                            if (observation.projection !is SirHeapProjection.Field || directive.images.distinct().size != directive.images.size) {
+                                reject("a frozen array selection needs a direct field and distinct paths")
+                            }
+                            val inner = scope.extend(null, type)
+                            directive.images.forEach { imageType(inner, bound(0), it) }
+                        }
+                        frozenHeapTypes[directive.id] = FrozenHeapType(scope.size, type, directive.images)
+                        CheckedEffectProofDirective.Freeze(directive.id, observation, directive.images)
                     }
                     is SirEffectProofDirective.Assert -> checkHeapPredicate(scope, directive.predicate, directive.proof)
                     is SirEffectProofDirective.StaticFact -> {

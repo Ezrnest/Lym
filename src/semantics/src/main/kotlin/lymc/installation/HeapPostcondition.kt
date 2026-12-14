@@ -466,7 +466,9 @@ internal class HeapStatePredicate(
     private val proposition: LymTerm, private val inputs: List<LymTerm>, private val observations: List<HeapObservationValue>,
 ) {
     private val telescopeSize = inputs.size + observations.size
-    val observedPlaces: List<CompletionObjectPlace> get() = observations.filterIsInstance<HeapObservationValue.Reached>().map { it.reader.place }
+    /** Saved inputs have no binder. A selected binder supplies the allocation when opened. */
+    val observedPlaces: List<CompletionObjectPlace?> get() = observations.filterNot { it is HeapObservationValue.Saved }
+        .map { (it as? HeapObservationValue.Reached)?.reader?.place }
 
     fun atHeap(world: LymTerm, universe: CoreLevel, state: LymTerm): LymTerm =
         bind(world, universe, state, 0, emptyList())

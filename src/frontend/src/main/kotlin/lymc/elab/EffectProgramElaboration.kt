@@ -1251,16 +1251,22 @@ internal fun elaborateEffectBody(
                 noteProofDirective(SirEffectProofDirective.StaticFact(goal, evidence))
             }
         }
-        fun freezeAtPoint(types: Map<SirProofHeapInput, LymTerm>): Map<SirProofHeapInput, LymTerm> = types.mapKeys { (input, _) ->
-            when (input) {
+        fun freezeAtPoint(types: Map<SirProofHeapInput, LymTerm>): Map<SirProofHeapInput, LymTerm> {
+            val captures = mutableMapOf<SirProofHeapInput.Reached, SirProofHeapInput.Frozen>()
+            val selected = types.keys.filterIsInstance<SirProofHeapInput.Selected>().groupBy({ it.field }, { it.projections })
+            fun freeze(input: SirProofHeapInput.Direct): SirProofHeapInput.Frozen = when (input) {
                 is SirProofHeapInput.Frozen -> input
-                is SirProofHeapInput.Reached -> {
+                is SirProofHeapInput.Reached -> captures.getOrPut(input) {
                     val id = bodyEmission.nextHeapSnapshot
                     bodyEmission = bodyEmission.copy(nextHeapSnapshot = id + 1)
-                    noteProofDirective(SirEffectProofDirective.Freeze(id, input.observation))
+                    noteProofDirective(SirEffectProofDirective.Freeze(id, input.observation, selected[input].orEmpty()))
                     SirProofHeapInput.Frozen(id)
                 }
             }
+            return types.mapKeys { (input, _) -> when (input) {
+                is SirProofHeapInput.Direct -> freeze(input)
+                is SirProofHeapInput.Selected -> input.copy(field = freeze(input.field))
+            } }
         }
         fun reachedRead(input: SirProofHeapInput): LymTerm? {
             val observation = (input as? SirProofHeapInput.Reached)?.observation ?: return null

@@ -130,8 +130,13 @@ data class SirHeapPost(
 data class SirProofHeapObservation(val receiver: SirValue.Local, val projection: SirHeapProjection)
 
 sealed interface SirProofHeapInput {
-    data class Frozen(val id: Int) : SirProofHeapInput
-    data class Reached(val observation: SirProofHeapObservation) : SirProofHeapInput
+    sealed interface Direct : SirProofHeapInput
+    data class Frozen(val id: Int) : Direct
+    data class Reached(val observation: SirProofHeapObservation) : Direct
+
+    /** The array type and identity are indexed by the preceding field.
+     * A frozen field selects an image from that same freeze operation. */
+    data class Selected(val field: Direct, val projections: List<LName>) : SirProofHeapInput
 }
 
 /** The proposition extends the program point's lexical scope with the ordered observation types. */
@@ -144,7 +149,9 @@ sealed interface SirHeapAssertionProof {
 }
 
 sealed interface SirEffectProofDirective {
-    data class Freeze(val id: Int, val observation: SirProofHeapObservation) : SirEffectProofDirective
+    data class Freeze(
+        val id: Int, val observation: SirProofHeapObservation, val images: List<List<LName>> = emptyList(),
+    ) : SirEffectProofDirective
     data class Assert(val predicate: SirHeapPredicate, val proof: SirHeapAssertionProof = SirHeapAssertionProof.Search) : SirEffectProofDirective
 
     /** A proposition and proof in the program point's lexical scope. */

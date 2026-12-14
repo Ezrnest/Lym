@@ -131,7 +131,7 @@ public class Box<A: Type>(private var data: MutableArray<A,3>) {
 
 含这种快照的属性可用于参数的出口契约和读写范围，也可用于正常返回对象的后件。例如 `#ensures { result.contents == old(src.snapshot()) }` 同时要求返回对象的字段选中了一个确实存在的数组，并保证其出口内容与输入数组的入口快照相同。客户接着更新这个对象时，可用选中的数组位置证明更新后的内容。不能写 `old(result.contents)`。见[依赖存储的跨库检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)和[更新后返回对象的执行测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)。
 
-入口判定与类不变式仍需直接字段输入。方法体内的局部证明可先取得实际数组，再显式绑定该数组的快照。
+方法体内可用 `ghost val initial = this.contents` 保存当时的内容。字段和它选中的数组快照一起冻结。后续的 `check` 或循环不变式中，`initial` 保持原值，`this.contents` 则使用当前字段和当前堆。字段改指另一块存储时，不会把原数组的内容当作新数组的内容。程序仍须能定位实际选中的数组。入口判定与类不变式仍需直接字段输入。见[局部快照、循环和重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)。
 
 ### 私有存储的公开观察
 

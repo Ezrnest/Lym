@@ -100,7 +100,7 @@ internal fun ReplayWriter.nominalField(field: NominalFieldName) {
 
 internal fun ReplayReader.nominalField() = NominalFieldName(name(), readRequiredString())
 
-private enum class HeapProofInputTag { FROZEN, REACHED }
+private enum class HeapProofInputTag { FROZEN, REACHED, SELECTED }
 private enum class ProofDirectiveTag { FREEZE, ASSERT, STATIC_FACT }
 private enum class HeapAssertionProofTag { SEARCH, REFLEXIVITY, EXPLICIT }
 
@@ -112,16 +112,33 @@ private fun ReplayWriter.proofHeapObservation(observation: SirProofHeapObservati
 private fun ReplayReader.proofHeapObservation(): SirProofHeapObservation =
     SirProofHeapObservation(SirValue.Local(index()), heapProjection())
 
+private fun ReplayWriter.directInput(input: SirProofHeapInput.Direct) {
+    when (input) {
+        is SirProofHeapInput.Frozen -> {
+            writeByte(HeapProofInputTag.FROZEN.ordinal)
+            writeInt(input.id)
+        }
+        is SirProofHeapInput.Reached -> {
+            writeByte(HeapProofInputTag.REACHED.ordinal)
+            proofHeapObservation(input.observation)
+        }
+    }
+}
+
+private fun ReplayReader.directInput(tag: HeapProofInputTag): SirProofHeapInput.Direct = when (tag) {
+    HeapProofInputTag.FROZEN -> SirProofHeapInput.Frozen(index())
+    HeapProofInputTag.REACHED -> SirProofHeapInput.Reached(proofHeapObservation())
+    HeapProofInputTag.SELECTED -> throw IOException("a selected proof input needs a direct field")
+}
+
 private fun ReplayWriter.heapPredicate(predicate: SirHeapPredicate) {
     values(predicate.inputs) { input ->
         when (input) {
-            is SirProofHeapInput.Frozen -> {
-                writeByte(HeapProofInputTag.FROZEN.ordinal)
-                writeInt(input.id)
-            }
-            is SirProofHeapInput.Reached -> {
-                writeByte(HeapProofInputTag.REACHED.ordinal)
-                proofHeapObservation(input.observation)
+            is SirProofHeapInput.Direct -> directInput(input)
+            is SirProofHeapInput.Selected -> {
+                writeByte(HeapProofInputTag.SELECTED.ordinal)
+                directInput(input.field)
+                values(input.projections, ::name)
             }
         }
     }
@@ -129,9 +146,9 @@ private fun ReplayWriter.heapPredicate(predicate: SirHeapPredicate) {
 }
 
 private fun ReplayReader.heapPredicate(): SirHeapPredicate = SirHeapPredicate(values {
-    when (readTag(HeapProofInputTag.entries)) {
-        HeapProofInputTag.FROZEN -> SirProofHeapInput.Frozen(index())
-        HeapProofInputTag.REACHED -> SirProofHeapInput.Reached(proofHeapObservation())
+    when (val tag = readTag(HeapProofInputTag.entries)) {
+        HeapProofInputTag.SELECTED -> SirProofHeapInput.Selected(directInput(readTag(HeapProofInputTag.entries)), values(::name))
+        else -> directInput(tag)
     }
 }, term())
 
@@ -141,6 +158,7 @@ private fun ReplayWriter.proofDirective(directive: SirEffectProofDirective) {
             writeByte(ProofDirectiveTag.FREEZE.ordinal)
             writeInt(directive.id)
             proofHeapObservation(directive.observation)
+            values(directive.images) { values(it, ::name) }
         }
         is SirEffectProofDirective.Assert -> {
             writeByte(ProofDirectiveTag.ASSERT.ordinal)
@@ -164,7 +182,7 @@ private fun ReplayWriter.proofDirective(directive: SirEffectProofDirective) {
 }
 
 private fun ReplayReader.proofDirective(): SirEffectProofDirective = when (readTag(ProofDirectiveTag.entries)) {
-    ProofDirectiveTag.FREEZE -> SirEffectProofDirective.Freeze(index(), proofHeapObservation())
+    ProofDirectiveTag.FREEZE -> SirEffectProofDirective.Freeze(index(), proofHeapObservation(), values { values(::name) })
     ProofDirectiveTag.ASSERT -> {
         val predicate = heapPredicate()
         val proof = when (readTag(HeapAssertionProofTag.entries)) {

@@ -1230,8 +1230,11 @@ private fun openCompletionSlots(
     return CompletionSlotScope(context, slots)
 }
 
-private data class ProofHeapValue(val value: LymTerm, val rewrite: ObservedHeapEquality? = null) {
-    fun map(transform: (LymTerm) -> LymTerm) = ProofHeapValue(transform(value), rewrite?.map(transform))
+private data class ProofHeapValue(
+    val value: LymTerm, val rewrite: ObservedHeapEquality? = null, val images: Map<List<LName>, ProofHeapValue> = emptyMap(),
+) {
+    fun map(transform: (LymTerm) -> LymTerm): ProofHeapValue =
+        ProofHeapValue(transform(value), rewrite?.map(transform), images.mapValues { it.value.map(transform) })
 }
 
 private data class LoopHeapInvariant(val predicate: CheckedProofHeapPredicate, val frozen: Map<Int, ProofHeapValue>) {
@@ -1546,7 +1549,7 @@ private data class IterationAdmission(val packet: PacketCompletionReadiness, val
 
     fun predicate(state: LymTerm, live: LymTerm): LymTerm = LymTerm.Lam(state, LymTerm.Lam(live.weaken(1), proposition))
 }
-private data class IterationHeapAdmission(val proposition: LymTerm, val observed: List<CompletionObjectPlace>)
+private data class IterationHeapAdmission(val proposition: LymTerm, val observed: List<CompletionObjectPlace?>)
 
 private data class RequiredLoopSlot(val spec: VirtualCompletionSpec, val address: LymTerm)
 
@@ -1746,6 +1749,16 @@ private class EffectCompletionProof(
         return heapObservationReader(kernel, scope, world, rank, observation.receiver, place, observation.projection, checkNotNull(heapLayouts))
     }
 
+    private fun selectProofHeapReader(
+        scope: CoreContext, machine: CompletionMachine, field: LymTerm, projections: List<LName>,
+    ): HeapObservationReader {
+        val layouts = checkNotNull(heapLayouts)
+        val rank = machine.levels.first()
+        val selected = layouts.select(kernel, scope, SirHeapReceiver.Parameter(0, projections), field)
+        val place = layouts.place(kernel, scope, rank, selected)
+        return heapObservationReader(kernel, scope, machine.parameters.first(), rank, selected, place, SirHeapProjection.IndexedContents, layouts)
+    }
+
     private fun proofHeapValue(scope: CoreContext, machine: CompletionMachine, state: CompletionState, reader: HeapObservationReader): ProofHeapValue {
         val actual = knownPosition(scope, state, reader.place) ?: reject("heap proof needs its actual receiver in the reached heap")
         val heap = heapAt(machine, state)
@@ -1755,22 +1768,58 @@ private class EffectCompletionProof(
             reader.afterWrites(kernel, scope, rank, heap, actual, state.projectionChanges) { facts })
     }
 
+    /** Establish the field equality independently, before choosing a dependent
+     * type, address and value. Substituting only the field in an already
+     * instantiated assertion would leave its array in the wrong fibre. */
+    private fun selectingField(scope: CoreContext, machine: CompletionMachine, field: ProofHeapValue): ProofHeapValue {
+        val update = field.rewrite ?: return field
+        kernel.checkTerm(scope, update.proof, CorePrelude.eqType(update.type, field.value, update.value, machine.levels.first().succ()))
+        return ProofHeapValue(update.value)
+    }
+
     private fun proofHeapValues(
         scope: CoreContext, machine: CompletionMachine, state: CompletionState, inputs: List<CheckedProofHeapInput>,
-    ): List<ProofHeapValue> = inputs.map { input -> when (input) {
-        is CheckedProofHeapInput.Frozen -> state.frozen[input.id] ?: reject("heap proof needs the executed frozen observation")
-        is CheckedProofHeapInput.Reached -> proofHeapValue(scope, machine, state, proofHeapReader(scope, machine, input.observation))
-    } }
+    ): List<ProofHeapValue> = buildList {
+        val selectors = inputs.filterIsInstance<CheckedProofHeapInput.Selected>().map { it.source }.toSet()
+        for ((slot, input) in inputs.withIndex()) add(when (input) {
+            is CheckedProofHeapInput.Frozen -> state.frozen[input.id] ?: reject("heap proof needs the executed frozen observation")
+            is CheckedProofHeapInput.Reached -> {
+                val field = proofHeapValue(scope, machine, state, proofHeapReader(scope, machine, input.observation))
+                if (slot in selectors) selectingField(scope, machine, field) else field
+            }
+            is CheckedProofHeapInput.Selected -> {
+                val field = get(input.source)
+                when (inputs[input.source]) {
+                    is CheckedProofHeapInput.Frozen -> field.images[input.projections] ?: reject("heap proof needs the frozen array observation")
+                    is CheckedProofHeapInput.Reached -> proofHeapValue(scope, machine, state,
+                        selectProofHeapReader(scope, machine, field.value, input.projections))
+                    is CheckedProofHeapInput.Selected -> reject("heap proof needs the selecting field")
+                }
+            }
+        })
+    }
 
     private fun loopHeapContract(
         scope: CoreContext, machine: CompletionMachine, invariant: LoopHeapInvariant, packet: LymTerm,
     ): HeapStatePredicate {
         val applied = invariant.predicate.at(packet)
-        val values = applied.inputs.map { input -> when (input) {
-            is CheckedProofHeapInput.Frozen -> HeapObservationValue.Saved(
-                invariant.frozen[input.id]?.value ?: reject("loop invariant needs the executed frozen observation"))
-            is CheckedProofHeapInput.Reached -> HeapObservationValue.Reached(proofHeapReader(scope, machine, input.observation))
-        } }
+        val values = buildList<HeapObservationValue> {
+            for (input in applied.inputs) add(when (input) {
+                is CheckedProofHeapInput.Frozen -> HeapObservationValue.Saved(
+                    invariant.frozen[input.id]?.value ?: reject("loop invariant needs the executed frozen observation"))
+                is CheckedProofHeapInput.Reached -> HeapObservationValue.Reached(proofHeapReader(scope, machine, input.observation))
+                is CheckedProofHeapInput.Selected -> when (val field = applied.inputs[input.source]) {
+                    is CheckedProofHeapInput.Frozen -> HeapObservationValue.Saved(
+                        invariant.frozen[field.id]?.images?.get(input.projections)?.value ?: reject("loop invariant needs the frozen array observation"))
+                    is CheckedProofHeapInput.Reached -> {
+                        val domain = (get(input.source) as HeapObservationValue.Reached).reader.type
+                        HeapObservationValue.Selected(input.source, domain, selectProofHeapReader(
+                            scope.extend("observed", domain), machine.map { it.weaken(1) }, bound(0), input.projections))
+                    }
+                    is CheckedProofHeapInput.Selected -> reject("loop invariant needs the selecting field")
+                }
+            })
+        }
         val proposition = applied.predicate.weaken(values.size).applyKnownLambdas(values.indices.reversed().map(::bound))
         return HeapStatePredicate(proposition, emptyList(), values)
     }
@@ -1785,21 +1834,30 @@ private class EffectCompletionProof(
         })
     }
 
+    /** Opening a dependent array brings its allocation into scope for the entire continuation. */
     private fun openHeapObservations(
-        scope: CoreContext, machine: CompletionMachine, state: CompletionState, places: List<CompletionObjectPlace>, evidence: LymTerm,
-        proposition: LymTerm,
+        scope: CoreContext, machine: CompletionMachine, state: CompletionState, places: List<CompletionObjectPlace?>, evidence: LymTerm,
+        proposition: LymTerm, goal: LymTerm, resume: (CoreContext, CompletionMachine, CompletionState, LymTerm) -> LymTerm,
     ): LymTerm {
-        var proof = evidence
-        var claim = proposition
-        val rank = machine.levels.first()
-        val heap = heapAt(machine, state)
-        for (place in places) {
-            val known = knownPosition(scope, state, place) ?: reject("heap observation needs its actual current receiver")
-            val observation = HeapObservationBinders.of(claim)
-            proof = observation.open(machine.parameters.first(), rank, heap, known, proof)
-            claim = observation.at(known)
+        fun take(inner: CoreContext, current: CompletionState, slot: Int, fact: LymTerm, statement: LymTerm): LymTerm {
+            val extra = inner.size - scope.size
+            val actual = machine.map { it.weaken(extra) }
+            if (slot == places.size) return resume(inner, actual, current, fact)
+            val world = actual.parameters.first()
+            val rank = actual.levels.first()
+            val heap = heapAt(actual, current)
+            val binders = HeapObservationBinders.of(statement)
+            val place = places[slot]?.map { it.weaken(extra) }
+            if (place != null) {
+                val known = knownPosition(inner, current, place) ?: reject("heap observation needs its actual current receiver")
+                return take(inner, current, slot + 1, binders.open(world, rank, heap, known, fact), binders.at(known))
+            }
+            return binders.useSelected(inner, world, rank, heap, fact, goal.weaken(extra)) { entered, position, proofAt, claimAt ->
+                val next = current.map { it.weaken(entered.size - inner.size) }
+                take(entered, next.copy(objects = next.objects + position), slot + 1, proofAt, claimAt)
+            }
         }
-        return proof
+        return take(scope, state, 0, evidence, proposition)
     }
 
     private fun proveHeapAssertion(
@@ -1857,7 +1915,11 @@ private class EffectCompletionProof(
             when (directive) {
                 is CheckedEffectProofDirective.Freeze -> {
                     val reader = proofHeapReader(scope, machine, directive.observation)
-                    val value = proofHeapValue(scope, machine, state, reader)
+                    val reached = proofHeapValue(scope, machine, state, reader)
+                    val field = if (directive.images.isEmpty()) reached else selectingField(scope, machine, reached)
+                    val value = if (directive.images.isEmpty()) field else field.copy(images = directive.images.associateWith { projections ->
+                        proofHeapValue(scope, machine, state, selectProofHeapReader(scope, machine, field.value, projections))
+                    })
                     state = state.copy(frozen = state.frozen + (directive.id to value))
                 }
                 is CheckedEffectProofDirective.Assert -> {
@@ -2213,15 +2275,16 @@ private class EffectCompletionProof(
                 CompletionVirtualSlot(slot.spec.map { it.weaken(added) }, slot.address.weaken(added), evidence[index + 1].weaken(added))
             }
             val before = openedState.copy(virtual = openedState.virtual.copy(slots = openedState.virtual.slots + slots))
-            val admitted = if (heapAdmission == null) before else {
+            if (heapAdmission == null) proveIterationAt(opened, reached, round.weaken(added), before) else {
                 val observed = before.copy(reachedHeap = heapAt(actual, state).weaken(added))
-                val term = heapProofPhase("open the heap invariant") {
-                    val places = heapAdmission.observed.map { it.map { term -> term.weaken(1 + added) } }
-                    openHeapObservations(opened, reached, observed, places, pieces.last().weaken(added), checkNotNull(claim).weaken(added))
+                heapProofPhase("open the heap invariant") {
+                    val places = heapAdmission.observed.map { it?.map { term -> term.weaken(1 + added) } }
+                    openHeapObservations(opened, reached, observed, places, pieces.last().weaken(added), checkNotNull(claim).weaken(added),
+                        conclusion.weaken(added)) { inner, current, at, fact ->
+                        proveIterationAt(inner, current, round.weaken(inner.size - entry.size), at.copy(facts = listOf(fact)))
+                    }
                 }
-                observed.copy(facts = listOf(term))
             }
-            proveIterationAt(opened, reached, round.weaken(added), admitted)
         }
         val checkedStep = if (selected === code) proof else
             completionForActualStep(actual, round, state, code.computation.weaken(2), proof)
@@ -3226,27 +3289,10 @@ private class EffectCompletionProof(
                 return resume(at, reached.copy(facts = facts))
             }
             val (places, proof, claim) = claims[index]
-            fun take(inner: CoreContext, current: CompletionState, slot: Int, fact: LymTerm, statement: LymTerm): LymTerm {
-                if (slot == places.size) {
-                    return resumeWithClaims(inner, current.copy(facts = current.facts + fact), index + 1)
-                }
-                val extra = inner.size - scope.size
-                val actual = machine.map { it.weaken(extra) }
-                val world = actual.parameters.first()
-                val rank = actual.levels.first()
-                val heap = heapAt(actual, current)
-                val binders = HeapObservationBinders.of(statement)
-                val place = places[slot]?.map { it.weaken(extra) }
-                if (place != null) {
-                    val known = knownPosition(inner, current, place) ?: reject("heap observation needs its actual current receiver")
-                    return take(inner, current, slot + 1, binders.open(world, rank, heap, known, fact), binders.at(known))
-                }
-                return binders.useSelected(inner, world, rank, heap, fact, goal.weaken(extra)) { entered, position, proofAt, claimAt ->
-                    val next = current.map { it.weaken(entered.size - inner.size) }
-                    take(entered, next.copy(objects = next.objects + position), slot + 1, proofAt, claimAt)
-                }
+            return openHeapObservations(at, machine.map { it.weaken(depth) }, reached, places.map { it?.map { term -> term.weaken(depth) } },
+                proof.weaken(depth), claim.weaken(depth), goal.weaken(depth)) { inner, _, current, fact ->
+                resumeWithClaims(inner, current.copy(facts = current.facts + fact), index + 1)
             }
-            return take(at, reached, 0, proof.weaken(depth), claim.weaken(depth))
         }
         if (returned == null) return resumeWithClaims(scope, state)
         val place = returned.shape.at(exit.value)

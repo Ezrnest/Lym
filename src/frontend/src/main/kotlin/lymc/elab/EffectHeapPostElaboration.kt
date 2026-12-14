@@ -387,7 +387,13 @@ internal class EffectHeapProofElaborator(
         val observation: SirProofHeapObservation, val type: LymTerm, val receiver: String, val index: HeapObservationSyntax? = null,
     )
 
-    private data class Property(val receiver: String, val slot: SirValue.Local, val operand: NominalObservationOperand)
+    private data class Property(val receiver: String, val slot: SirValue.Local, val operand: NominalObservationOperand) {
+        fun field(name: NominalFieldName) =
+            SirProofHeapInput.Reached(SirProofHeapObservation(slot, SirHeapProjection.Field(name)))
+
+        fun image(snapshot: NominalSnapshotOperand): SirProofHeapInput.Selected =
+            SirProofHeapInput.Selected(field(operand.inputs[snapshot.path.index].field), snapshot.path.projections)
+    }
 
     private fun property(expression: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String>): Property? {
         val member = expression.member() ?: return null
@@ -396,8 +402,6 @@ internal class EffectHeapProofElaborator(
         val slot = SirValue.Local(scope.localPosition(actual) ?: return null)
         val type = kernel.whnf(scope.context, kernel.infer(scope.context, actual))
         val property = terms.nominalObservation(scope.context, type, member.name) ?: return null
-        if (property.snapshots.isNotEmpty()) throw LogicDiagnostic(member.span,
-            "a local proof needs an explicit snapshot of the selected array")
         return Property(receiver, slot, property)
     }
 
@@ -445,8 +449,13 @@ internal class EffectHeapProofElaborator(
                 property(candidate, source, shadowed)?.let { property ->
                     properties[candidate.source] = property
                     for (input in property.operand.inputs) if (input.getter == null) {
-                        val point = SirProofHeapObservation(property.slot, SirHeapProjection.Field(input.field))
-                        observed.putIfAbsent(SirProofHeapInput.Reached(point), input.type)
+                        observed.putIfAbsent(property.field(input.field), input.type)
+                    }
+                    // Store the family, not a type in this particular ordering of the inputs.
+                    // A later reference can merge this snapshot with other frozen observations.
+                    for (snapshot in property.operand.snapshots) {
+                        val input = property.operand.inputs[snapshot.path.index]
+                        observed.putIfAbsent(property.image(snapshot), LymTerm.Lam(input.type, snapshot.type))
                     }
                     return@scan
                 }
@@ -462,8 +471,13 @@ internal class EffectHeapProofElaborator(
         observed.forEach(types::putIfAbsent)
         val inputs = types.keys.toList()
         val slots = inputs.withIndex().associate { it.value to source.bindings.size + it.index }
-        val boundScope = types.values.fold(source) { current, type ->
-            current.extend(null, type.weaken(current.bindings.size - source.bindings.size), isGhost = true)
+        val boundScope = types.entries.fold(source) { current, (input, type) ->
+            val lifted = type.weaken(current.bindings.size - source.bindings.size)
+            val domain = if (input is SirProofHeapInput.Selected) {
+                val field = current.valueAt(slots.getValue(input.field))
+                (lifted as LymTerm.Lam).body.instantiateArguments(listOf(field))
+            } else lifted
+            current.extend(null, domain, isGhost = true)
         }
         val observations = LogicalHeapObservationScope(SirHeapPhase.EXIT) { ast, at, _, _ ->
             val frozen = ast.name()?.let { at.heapValue(it.value) }
@@ -475,10 +489,9 @@ internal class EffectHeapProofElaborator(
             properties[ast.source]?.let { property ->
                 val receiver = at.local(property.receiver) ?: return@LogicalHeapObservationScope null
                 if (at.localPosition(receiver) != property.slot.index) return@LogicalHeapObservationScope null
-                return@LogicalHeapObservationScope property.operand.at(receiver, at.bindings.size - source.bindings.size) { field ->
-                    val observation = SirProofHeapObservation(property.slot, SirHeapProjection.Field(field))
-                    at.valueAt(slots.getValue(SirProofHeapInput.Reached(observation)))
-                }
+                return@LogicalHeapObservationScope property.operand.at(receiver, at.bindings.size - source.bindings.size,
+                    snapshot = { image -> at.valueAt(slots.getValue(property.image(image))) },
+                    observe = { field -> at.valueAt(slots.getValue(property.field(field))) })
             }
             val planned = direct[ast.source] ?: return@LogicalHeapObservationScope null
             val resolved = at.local(planned.receiver)?.let(at::localPosition)
@@ -525,17 +538,26 @@ internal class PlannedHeapProof(
 
     internal data class ClosedValue(val term: LymTerm, val type: LymTerm, val observations: Map<SirProofHeapInput, LymTerm>)
 
+    private fun compact(terms: List<LymTerm>): Pair<List<SirProofHeapInput>, List<LymTerm>> {
+        val fields = inputs.mapIndexedNotNull { index, input ->
+            if (input is SirProofHeapInput.Selected && terms.any { it.usesOuterBinder(inputs.lastIndex - index) }) {
+                bound(inputs.lastIndex - inputs.indexOf(input.field))
+            } else null
+        }
+        return compactHeapObservations(lexicalDepth, inputs, fields + terms)
+    }
+
     fun closeValue(value: LymTerm, type: LymTerm): ClosedValue {
         if (inputs.isEmpty()) return ClosedValue(value, type, emptyMap())
         // Retain observations used only by the checked type as well as those used by the value.
         val typed = if (usesHeap(type)) LymTerm.Let(type, value, bound(0)) else value
-        val (kept, actual) = compactHeapObservations(lexicalDepth, inputs, listOf(typed))
+        val (kept, actual) = compact(listOf(typed))
         return ClosedValue(typed.instantiateArguments(actual), type.instantiateArguments(actual), kept.associateWith(types::getValue))
     }
 
     fun close(proposition: LymTerm, proof: LymTerm? = null, premises: List<LymTerm> = emptyList()): Closed {
         if (inputs.isEmpty()) return Closed(SirHeapPredicate(emptyList(), proposition), proof, premises)
-        val (kept, actual) = compactHeapObservations(lexicalDepth, inputs, listOfNotNull(proposition, proof) + premises)
+        val (kept, actual) = compact(listOfNotNull(proposition, proof) + premises)
         return Closed(SirHeapPredicate(kept, proposition.instantiateArguments(actual)),
             proof?.instantiateArguments(actual), premises.map { it.instantiateArguments(actual) })
     }

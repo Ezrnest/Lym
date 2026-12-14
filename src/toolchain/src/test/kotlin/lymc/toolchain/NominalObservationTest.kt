@@ -17,6 +17,8 @@ import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalObservation
+import lymc.sir.SirEffectFunction
+import lymc.sir.SirEffectProofDirective
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirHeapReceiver
 import lymc.sir.effectTerminators
@@ -158,6 +160,102 @@ class NominalObservationTest {
             val proof = hold.owner.replayDependencies(hold.name)
             assertEquals(emptySet(), proof.axioms)
             assertTrue(proof.certificates.keys.any { it.value.endsWith(".returnedPart") })
+        }
+    }
+
+    @Test fun selectedSnapshotsFollowTheCapturedFieldAcrossWritesAndLoopRounds() {
+        val file = root.resolve("images").createDirectories().resolve("Images.lym")
+        val program = """
+            package images
+            import lym.core.*
+            import lym.math.nat.order.*
+            import lym.program.loop.*
+            import lym.collections.array.*
+            public inductive class Storage<A: Type>: Type {
+                private case store(n: Size,data: MutableArray<A,n>,spare: MutableArray<A,n>): Storage<A>
+            }
+            public ghost fun capacityOf<A: Type>(s: Storage<A>): Size = s.n
+            public ghost fun items<A: Type>(s: Storage<A>): MutableArray<A,capacityOf<A>(s)> = s.data
+            public ghost fun other<A: Type>(s: Storage<A>): MutableArray<A,capacityOf<A>(s)> = s.spare
+            public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+            public class Container<A: Type>(private var backing: Storage<A>) {
+                public ghost val store: Storage<A> = this.backing
+                public ghost val contents: Image<A> = Image<A>(capacityOf<A>(this.store),items<A>(this.store).snapshot())
+                public fun touch(n: Nat): Unit #nothrow #terminating
+                    #reads {this.contents} #modifies {}
+                    #ensures { this.contents == old(this.contents) } {
+                    ghost val initial = this.contents
+                    check { this.contents == initial } by proof { @assumption() }
+                    var k = n
+                    while (true)
+                        #invariant { this.contents == initial }
+                        #decreases { k } {
+                        ghost val before = k
+                        when (k) {
+                            case Zero => { break }
+                            case Succ(previous) => {
+                                check { this.contents == initial } by proof { @assumption() }
+                                k = previous
+                                check { Lt<k,before> } by proof { @exact(ltSucc(previous)) }
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+
+            public class Box(var data: MutableArray<Nat,3>) {
+                public ghost val contents: Array<Nat,3> = this.data.snapshot()
+            }
+            public fun update(b: Box,i: Index<3>,v: Nat): Unit #nothrow #terminating
+                #ensures { b.contents == old(b.contents).updatedIndexed(i,v) } {
+                ghost val initial = b.contents
+                b.data.setIndexed(i,v)
+                ghost val current = b.contents
+                check { current == initial.updatedIndexed(i,v) } by proof { @assumption() }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("images.snapshot")
+        val original = CompilationSession().use { compiler ->
+            file.writeText(program)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            file.writeText(program.replace("current == initial.updatedIndexed(i,v)", "current == initial"))
+            assertContains(assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }.message.orEmpty(),
+                "prove the heap assertion")
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(original)).use { compiler ->
+            for (name in listOf("images.update", "images.Container.touch")) {
+                val entry = compiler.checkLibraryFor(name).selectExport(name)
+                assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+            }
+        }
+        val library = PublishedLogicLibrary.read(original).contents
+        val module = library.modules.getValue("images")
+        val name = module.functionName("images.update")
+        val step = module.steps.single { (it.candidate as? DeclarationCandidate.EffectProgram)?.sir?.name == name }
+        val worker = step.candidate as DeclarationCandidate.EffectProgram
+        val sir = worker.sir
+        val freezes = sir.blocks.flatMap { it.proofDirectives }.filterIsInstance<SirEffectProofDirective.Freeze>()
+        assertEquals(2, freezes.size)
+        val first = freezes.first()
+        for ((tamper, reason) in listOf(
+            first.copy(images = emptyList()) to "changes its selected image",
+            first.copy(images = first.images + first.images) to "distinct paths",
+            first.copy(id = freezes.last().id) to "frozen observation",
+        )) {
+            val blocks = sir.blocks.map { block ->
+                block.copy(proofDirectives = block.proofDirectives.map { if (it === first) tamper else it })
+            }
+            val altered = SirEffectFunction(sir.name, sir.parameterTypes, sir.returnType, blocks, sir.errorType,
+                sir.arguments.requirements, sir.pure, sir.coreErrorType, entryObservations = sir.arguments.entryObservations)
+            val steps = module.steps.map { if (it === step) step.copy(candidate = worker.copy(sir = altered)) else it }
+            val bytes = LogicLibraryCodec.encode(library.copy(modules = mapOf("images" to module.copy(steps = steps))))
+            val forged = LogicLibraryInput.localSnapshot(Files.write(root.resolve("wrong.snapshot"), bytes), ArtifactIdentity.content(bytes).hex)
+            assertContains(assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(forged)).use { it.checkLibraryFor("images.update") }
+            }.message.orEmpty(), reason)
         }
     }
 
