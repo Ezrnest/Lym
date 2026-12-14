@@ -71,6 +71,29 @@ class LymKernelNbeConversionTest {
     }
 
     @Test
+    fun proofArgumentsFollowTheZeroConditionsOfSparseUniverseParameters() {
+        val kernel = kernelWithPoint()
+        val name = LName("KernelNbe.observeGuarded")
+        val sort = CoreLevel.IMax(universeParam(7), CoreLevel.Max(universeParam(9), universeParam(3)))
+        val signature = LymTerm.Pi(LymTerm.Sort(sort), LymTerm.Pi(bound(0), pointType))
+        kernel.checkDeclaration(lccTrustedAxiom(name.value, signature, universeParameters = listOf(7, 3, 9)))
+
+        val proofs = lccContext {
+            bind("P", prop)
+            bind("first", "P".v)
+            bind("second", "P".v)
+        }
+        val other = LymTerm.Const(pointType.name.child("other"))
+        // imax ignores its left operand exactly when both right-hand levels are zero.
+        val proofCall = LymTerm.Const(name, listOf(level(1), level(0), level(0))).app(bound(2))
+        assertTrue(kernel.isDefEq(proofs, pointType, proofCall.app(bound(1)), proofCall.app(bound(0))))
+        for (levels in listOf(listOf(0, 1, 0), listOf(0, 0, 1))) {
+            val dataCall = LymTerm.Const(name, levels.map(::level)).app(pointType)
+            assertFalse(kernel.isDefEq(CoreContext.empty, pointType, dataCall.app(point), dataCall.app(other)))
+        }
+    }
+
+    @Test
     fun typedNormalizeProducesEtaLongFunctions() {
         val kernel = kernelWithPoint()
         val function = LName("KernelNbe.etaLongFunction")
