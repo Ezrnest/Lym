@@ -1,0 +1,34 @@
+package frame
+
+import lym.core.*
+
+universe u
+
+public inductive class Stage: Type {
+    case waiting: Stage
+    case active: Stage
+}
+
+public inductive class Header<s: Stage>: Type {
+    case idle: Header<Stage.waiting>
+    case done: Header<Stage.active>
+    case pair(left: Nat, right: Nat): Header<Stage.active>
+}
+
+public inductive class Piece<A: Type u, n: Nat>: Type u {
+    case at(index: Nat, value: A): Piece<A, index>
+}
+
+public inductive class Frame<A: Type u, s: Stage, h: Header<s>>: Type u {
+    case empty: Frame<A, Stage.waiting, Header.idle>
+    case end: Frame<A, Stage.active, Header.done>
+    case data<i: Nat, j: Nat>(first: Piece<A, i>, second: Piece<A, j>): Frame<A, Stage.active, Header.pair(i, j)>
+}
+
+public fun indexOf<A: Type u, n: Nat>(p: Piece<A, n>): Nat #transparent = when (p) {
+    case Piece.at(i, x) => i
+}
+
+public theorem pieceIndex<A: Type u, n: Nat>(p: Piece<A, n>): indexOf<A, n>(p) == n by proof {
+    when (p) { case Piece.at(i, x) => @exact(refl) }
+}

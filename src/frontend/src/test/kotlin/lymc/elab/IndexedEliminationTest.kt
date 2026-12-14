@@ -642,6 +642,48 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun indexedConstructorFieldsSpecializeTheReturnTelescopeAndFixedEndpoints() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Tag: Type { case idle: Tag; case active: Tag }
+            public inductive class Code<t: Tag>: Type {
+                case skip: Code<Tag.idle>
+                case done: Code<Tag.active>
+                case pair(left: Tag, right: Tag): Code<Tag.active>
+            }
+            public inductive class Part<t: Tag>: Type { case item(value: Tag): Part<value> }
+            public inductive class Frame<t: Tag, c: Code<t>>: Type {
+                case empty: Frame<Tag.idle, Code.skip>
+                case end: Frame<Tag.active, Code.done>
+                case both<a: Tag, b: Tag>(left: Part<a>, right: Part<b>): Frame<Tag.active, Code.pair(a,b)>
+            }
+            public fun second<a: Tag, b: Tag>(p: Frame<Tag.active, Code.pair(a,b)>): Part<b> #transparent =
+                when (p) { case Frame.both(i, j, x, y) => y }
+            public theorem read<a: Tag, b: Tag>(x: Part<a>, y: Part<b>):
+                second<a,b>(Frame.both<a,b>(x,y)) == y by proof { @exact(refl) }
+            public theorem finished(p: Frame<Tag.active, Code.done>): p == Frame.end by proof {
+                when (p) { case Frame.end => @exact(refl) }
+            }
+        """
+        check(source)
+        val function = source.substringBefore("public theorem read")
+        assertFailsWith<LogicDiagnostic> { check(function.replace("x, y) => y", "x, y) => x")) }
+        val absent = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case end:", "case alternate: Frame<Tag.active, Code.done>\n                case end:"))
+        }
+        assertContains(absent.message.orEmpty(), "missing constructor case 'lym.core.Frame.alternate'")
+        assertFailsWith<LogicDiagnostic> {
+            check(function.replace("Frame<Tag.active, Code.pair(a,b)>): Part<b>", "Frame<Tag.active, Code.pair(a,a)>): Part<a>"))
+        }
+    }
+
+    @Test
     fun anExplicitDependentParameterCanBeRebasedWithoutAnEqualityForAnOpenIndex() {
         val source = """
             package lym.core

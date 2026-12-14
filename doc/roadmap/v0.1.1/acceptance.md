@@ -227,6 +227,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 加入后续依赖参数后，`--case grid --profile` 在 37.53 秒内核对九份附件。新增的计算方程 `carryInterior`、手写证明 `specialize` 和生成证明 `specializeByPlan` 可分别独立复核，附件为 28,198、31,277 和 31,352 字节。前者转交依赖于两个先前参数的值，后两者在格点具体化后使用对应于第一个值的证据。把目标换成第二个值都失败。JVM 核对中，两个标签依赖于同一个格点，交换标签次序后输入 7 和 0 分别得到 `(8, 7)` 和 `(1, 0)`。
 
+### 阶段帧头与返回字段
+
+[帧库](../../../tests/installed-toolchain/indexed/frame/Frame.lymx)中，`Header<s>` 的类型依赖于阶段 `s`。帧头 `Header.pair(left, right)` 对应两个有效载荷，索引分别是 `left` 和 `right`。[客户](../../../tests/installed-toolchain/indexed/client/Frame.lymx)取第二项并证明其索引等于 `right`。改取第一项、用第一项的定理证明第二项的性质、放宽帧头后仍省略结束分支，均被拒绝。
+
+安装版 `--case frames --case grid --profile --jobs 2` 共用 40.69 秒。单独发布的 [byBranch](../../../tests/installed-toolchain/indexed/induction/Fixed.lymx) 在两次检查中产生相同的分支。指定双载荷帧头后只剩数据分支。只固定活动阶段时还保留结束分支。阶段和帧头都任意时三个分支全部保留。
+
+移走签发目录后复核七份附件。客户定理 `secondIndex` 为 23977 字节，只缺帧库的 `pieceIndex`。补入 9787 字节的证明后完整复核用时约 1.85 秒。其余五份客户证明分别覆盖公开计算方程、固定端点、从属参数和两种开放程度的归纳，均可单独完整复核。七份证明均无公理依赖。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

@@ -102,6 +102,34 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun dependentHeaderConstrainsThePayloadAndTheGeneratedProofBranches() {
+        val inputs = listOf(publish("induction/Fixed.lymx"), publish("frame/Frame.lymx"))
+        val text = indexed.resolve("client/Frame.lymx").readText()
+        val file = source("client/Frame.lymx", text)
+        CompilationSession(inputs).use { session ->
+            val log = LogicObservations(recordTactics = true)
+            val checked = session.inspect(listOf(file), roots, log)
+            val name = LName("client.secondIndex")
+            val dependencies = checked.selectExport(name.value).owner.replayDependencies(name)
+            assertEquals(emptySet(), dependencies.axioms)
+            assertEquals(setOf(LName("frame.pieceIndex")), dependencies.opaqueTheorems)
+            assertEquals(listOf(listOf("data"), listOf("end", "data"), listOf("empty", "end", "data")),
+                checkNotNull(log.tacticTrace).map { trace ->
+                    trace.events.filter { it.operation == "assumption" }.map { it.branch?.substringAfterLast('.') }
+                })
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("x, y) => y", "x, y) => x", "type mismatch")
+            reject("pieceIndex<A, j>(y)", "pieceIndex<A, i>(x)", "type mismatch")
+            reject("p: Frame<A, Stage.active, Header.done>", "p: Frame<A, Stage.waiting, Header.idle>", "type mismatch")
+            file.writeText(text)
+            session.check(listOf(file), roots)
+        }
+    }
+
     @Test fun bothDimensionsControlReachabilityAndTheResultFamily() {
         val inputs = listOf(publish("induction/Fixed.lymx"), publish("grid/Mark.lymx"))
         val text = indexed.resolve("client/Grid.lymx").readText()

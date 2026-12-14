@@ -117,6 +117,7 @@ internal class FixedIndexMotive(
         val sort = kernel.whnf(outer, kernel.infer(outer, expected)) as LymTerm.Sort
         val constructors = constructorIndices(direct)
         val projections = constructors.filterValues { it.offsets.isNotEmpty() }
+        val indexed = constructors.filterValues { it.recursor.indexCount != 0 || it.offsets.isNotEmpty() }
 
         fun checked(candidate: () -> LymTerm): LymTerm? = try {
             val result = candidate()
@@ -135,8 +136,11 @@ internal class FixedIndexMotive(
         }
         // Even a nullary constructor can be essential. In x == Token.on the right
         // endpoint has type Token<high>, not Token<i> for an arbitrary fresh i.
+        // An indexed constructor can already determine earlier slots. Give its
+        // eliminator the distinct fresh indices before trying to fix them too.
         val result = specialize(projections) ?: checked { direct }
-            ?: (if (constructors.size > projections.size) specialize(constructors) else null)
+            ?: (if (indexed.size > projections.size) specialize(indexed) else null)
+            ?: (if (constructors.size > indexed.size) specialize(constructors) else null)
             ?: return null
         val guarded = equations.foldRight(result.weaken(equations.size)) { equation, body ->
             LymTerm.Pi(equation.type, body)
@@ -147,7 +151,6 @@ internal class FixedIndexMotive(
     private data class Projection(
         val recursor: CoreRecursor,
         val levels: Map<Int, CoreLevel>,
-        val parameters: List<LymTerm>,
         val constructor: CoreConstructorView,
         val offsets: List<Int>,
     )
@@ -159,13 +162,13 @@ internal class FixedIndexMotive(
             for (i in written.indices) {
                 if (written[i] is LymTerm.BVar) continue
                 val carrier = kernel.whnf(outer, kernel.infer(outer, written[i]))
-                val (head, parameters) = familyApplication(carrier)
+                val (head, _) = familyApplication(carrier)
                 val data = head?.let { kernel.environment.lookupInductive(it.name) } ?: continue
                 val recursor = data.recursor
-                if (recursor.motiveLevelParameter == null || recursor.indexCount != 0 ||
+                if (recursor.motiveLevelParameter == null ||
                     recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) continue
                 val constructor = kernel.constructorView(outer, recursor, written[i]) ?: continue
-                put(i, Projection(recursor, data.universeParameters.zip(head.levels).toMap(), parameters, constructor, emptyList()))
+                put(i, Projection(recursor, data.universeParameters.zip(head.levels).toMap(), constructor, emptyList()))
             }
         }
         val all = candidates.values.flatMap { it.constructor.fields }
@@ -183,6 +186,30 @@ internal class FixedIndexMotive(
         }
     }
 
+    /** For c : Code<t> abstract t and c together in the rest of the telescope.
+     * The fresh domains come from Code.rec after its parameters have been applied. */
+    private fun projectionMotive(
+        context: CoreContext, binder: LymTerm.Pi, indices: List<LymTerm>, motiveType: LymTerm,
+    ): LymTerm {
+        if (indices.isEmpty()) return LymTerm.Lam(binder.nameHint, binder.domain, binder.codomain)
+        var local = context
+        var type = motiveType
+        val domains = List(indices.size + 1) {
+            val parameter = kernel.whnf(local, type) as LymTerm.Pi
+            type = parameter.codomain
+            local = local.extend(parameter.nameHint, parameter.domain)
+            parameter
+        }
+        val occurrences = buildList {
+            add(bound(0) to bound(0))
+            for ((i, index) in indices.withIndex()) {
+                if (indices.count { it.sameStructure(index) } == 1) add(index.weaken(1) to bound(indices.size - i))
+            }
+        }
+        val rest = CoreOccurrenceSpecialization(occurrences, indices.size)(binder.codomain)
+        return domains.foldRight(rest) { domain, body -> LymTerm.Lam(domain.nameHint, domain.domain, body) }
+    }
+
     /** Each selected recursor returns the entire remaining index telescope.
      * Only the matching branch needs to inspect the next constructor. */
     private fun resultFamily(
@@ -196,8 +223,9 @@ internal class FixedIndexMotive(
                 add(subject to bound(0))
                 for (i in unique) add(written[i] to actuals[i].weaken(1))
                 for ((i, projection) in projections) {
-                    val form = checkNotNull(kernel.constructorView(context, projection.recursor, actuals[i]))
-                    check(form.name == projection.constructor.name)
+                    val form = kernel.constructorView(context, projection.recursor, actuals[i])
+                        ?.takeIf { it.name == projection.constructor.name }
+                        ?: throw CoreKernelException("incompatible constructor at index ${i + 1}")
                     for (field in projection.offsets) {
                         add(projection.constructor.fields[field] to form.fields[field].weaken(1))
                     }
@@ -222,8 +250,14 @@ internal class FixedIndexMotive(
             term = LymTerm.App(term, argument)
             signature = input.codomain.instantiateArguments(listOf(argument))
         }
-        for (parameter in projection.parameters) apply(parameter.weaken(context.size - outer.size))
-        apply(LymTerm.Lam(binder.nameHint, binder.domain, binder.codomain))
+        val (head, arguments) = familyApplication(kernel.whnf(context, binder.domain))
+        if (head?.name != recursor.inductiveName || arguments.size != recursor.parameterCount + recursor.indexCount) {
+            throw CoreKernelException("incompatible index carrier at position ${position + 1}")
+        }
+        for (parameter in arguments.take(recursor.parameterCount)) apply(parameter)
+        val indices = arguments.drop(recursor.parameterCount)
+        val motiveType = (kernel.whnf(context, signature) as LymTerm.Pi).domain
+        apply(projectionMotive(context, binder, indices, motiveType))
         for (case in recursor.constructorCases) {
             val selected = case.constructorName == projection.constructor.name
             var branchType = (kernel.whnf(context, signature) as LymTerm.Pi).domain
@@ -239,6 +273,7 @@ internal class FixedIndexMotive(
                 else expected.weaken(local.size - outer.size)
             apply(fields.foldRight(body) { field, rest -> LymTerm.Lam(field.nameHint, field.domain, rest) })
         }
+        for (index in indices) apply(index)
         return LymTerm.Lam(binder.nameHint, binder.domain, LymTerm.App(term.weaken(1), bound(0)))
     }
 }

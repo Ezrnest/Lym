@@ -186,17 +186,34 @@ def check_indexed(checker, inputs, issuer, environment, record):
     record("indexed", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_branches(traces, family, expected):
+    if len(traces) != len(expected):
+        raise RuntimeError(f"unexpected {family} traces: {traces}")
+    for trace, cases in zip(traces, expected):
+        events = [(e["operation"], e["branch"]) for e in trace["events"]]
+        steps = [("induct", None)] + [("assumption", f"{family}.{case}") for case in cases]
+        if trace["tactic"] != "byBranch" or trace["result"] != "closed" or events != steps:
+            raise RuntimeError(f"incorrect reachable {family} cases: {events}, expected {steps}")
+
+
+def check_frames(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    check_branches(traces, "frame.Frame", [["data"], ["end", "data"], ["empty", "end", "data"]])
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("wrongPiece", "x, y) => y", "x, y) => x", ["type mismatch"]),
+        ("wrongIndex", "pieceIndex<A, j>(y)", "pieceIndex<A, i>(x)", ["type mismatch"]),
+        ("unknownHeader", "left: Nat, right: Nat>(p: Frame<A, Stage.active, Header.pair(left, right)>",
+         "left: Nat, right: Nat, h: Header<Stage.active>>(p: Frame<A, Stage.active, h>",
+         ["missing constructor case 'frame.Frame.end'"]),
+    ])
+    record("frames", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_grid(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     all_cases = ["origin", "vertical", "horizontal", "interior"]
     expected = [["interior"], ["vertical", "interior"], ["origin", "interior"], all_cases, ["interior"]]
-    if len(traces) != len(expected):
-        raise RuntimeError(f"unexpected grid traces: {traces}")
-    for trace, cases in zip(traces, expected):
-        events = [(e["operation"], e["branch"]) for e in trace["events"]]
-        steps = [("induct", None)] + [("assumption", f"grid.Mark.{case}") for case in cases]
-        if trace["tactic"] != "byBranch" or trace["result"] != "closed" or events != steps:
-            raise RuntimeError(f"incorrect reachable grid cases: {events}, expected {steps}")
+    check_branches(traces, "grid.Mark", expected)
     check_rejections(checker, inputs, issuer, environment, elapsed, [
         ("axes", "readInterior<A, i, j>", "readInterior<A, j, i>", ["type mismatch"]),
         ("coordinate", "i, Succ(j), x", "i, j, x", ["type mismatch"]),

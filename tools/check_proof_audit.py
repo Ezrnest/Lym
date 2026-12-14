@@ -14,7 +14,7 @@ from proof_attachments import ProofAudit
 from check_installed_toolchain import check_rejections
 from check_library_changes import equation_case, parent_case, premise_case, replacement_case
 from check_structure_proofs import category_case, context_case, subgroup_case
-from check_tactic_traces import (check_grid, check_grouped, check_indexed, check_levels, check_polynomial, check_retry,
+from check_tactic_traces import (check_frames, check_grid, check_grouped, check_indexed, check_levels, check_polynomial, check_retry,
                                  check_schedule, check_search, check_simplification)
 
 
@@ -511,6 +511,12 @@ CASES = {
         variants=(("symbolic", "client.symbolic"), ("guarded", "client.guarded"), ("concrete", "client.concrete")),
         provider_root=LEVELS, client_root=LEVELS, inspect_client=check_levels,
         independent=(("inspect", "inspect/Reverse.lymx"),)),
+    "frames": example("frame", ["frame/Frame.lymx"],
+        "client/Frame.lymx", "frame.pieceIndex", "client.secondIndex",
+        controls=(("second", "client.readSecond"), ("end", "client.finished"), ("carry", "client.carried"),
+                  ("partial", "client.active"), ("all", "client.general")),
+        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_frames,
+        independent=(("induction", "induction/Fixed.lymx"),)),
     "grid": example("grid", ["grid/Mark.lymx"],
         "client/Grid.lymx", "grid.readInterior", "client.inside",
         controls=(("up", "client.upInterior"), ("value", "client.diagonalValue"),
