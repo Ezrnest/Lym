@@ -32,9 +32,11 @@ python3 tools/check_collections.py array-list
 
 [扩容与计费定理](array-list/stdlib/lym/collections/arraylist/Growth.lymx)和 `reserve` 使用同一个 `expandedCapacity`。它选取请求值与原容量两倍中的较大值。对从空表开始的任意 `n` 次成功尾插，`appendCosts` 证明按每次扩容搬移全部已有元素、初始化新容量个槽计费时，累计搬移量至多为尾插次数的两倍，初始化总量至多为四倍。该定理不计显式预留，也未证明堆上每个循环执行的读写次数。把策略改成只增加一格会使增长规律证明失败。
 
-`reserve(m)` 正常返回时保持长度和元素序列，容量不小于原容量和 `m`。抛出程序异常时，长度、容量、`allocation` 所观察的存储记录及元素序列全部保持。客户中的 `reserveAlias` 通过别名证明了两组后件。客户只需写 `xs.contents == old(xs.contents)`，无需导入数组模块。
+`reserve(m)` 与 `add(x)` 均已证明终止。`reserve(m)` 正常返回时保持长度和元素序列，容量不小于原容量和 `m`。抛出程序异常时，长度、容量、`allocation` 所观察的存储记录及元素序列全部保持。客户中的 `reserveAlias` 通过别名证明了两组后件。客户只需写 `xs.contents == old(xs.contents)`，无需导入数组模块。
 
 [序列模型](array-list/stdlib/lym/collections/arraylist/Contents.lymx)从本次观察的实际存储读取前 `length` 个槽位，按顺序收集每个 `some` 的载荷。嵌套选项中的 `some(none)` 会贡献一个元素。模型对含空槽的中间状态也有定义。序列相等本身不能证明前缀无空槽，或计数等于序列长度。
+
+`add(x)` 正常返回时长度加一，内容等于入口序列在尾部追加 `x`。抛出时保持长度和内容。证明先在扩容前后对齐两份逻辑快照，再用 `getUpdatedOther` 证明前面的槽位都不变，用 `getUpdatedSame` 证明新增的最后一个槽位就是 `some(x)`。客户 `appendTwice` 连续通过两个别名调用，正常返回时追加顺序为 `x`、`y`，抛出时保留零次或一次追加。交换两个元素的[错误后件](../../tests/installed-toolchain/collections/array-list/RejectedAppend.lym)无法成立。客户 `grow` 还使用入口序列长度不超过入口计数的保证。尾插仍检查实际容量，证明用的逻辑快照不复制数组。
 
 扩容先检查两处存储分离、长度不超过旧容量，再由新容量不减推出目标界限。`copyPrefix` 在这三个静态前提下证明终止、无异常、只读源数组和只写目标数组。它把两份入口快照、剩余区间和每一轮的真实写后快照联系起来。退出时源数组不变，[区间定理](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)保证目标前缀逐项等于入口的源值，尾段仍为目标入口值。前缀可以为空，源和目标的容量可以不同。更换为[正向复制](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)也须满足同一后件。把赋值改成写入空槽即使保留所有证明语句，仍会在回边失败。
 

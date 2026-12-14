@@ -4,8 +4,13 @@ import lym.core.*
 import lym.logic.*
 import lym.logic.decidable.*
 import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
 import lym.collections.array.*
 import lym.collections.listAppend
+import lym.collections.listSize
+import lym.collections.listSizeAppend
 
 // The model is total, including on unused or partly initialized storage.
 // Occupation of the live prefix is a separate property.
@@ -63,3 +68,85 @@ internal theorem copiedValues<A: Type,n: Size,m: Size,xs: Array<Option<A>,n>,ys:
 
 internal theorem emptyValues<A: Type,n: Size>(xs: Array<Option<A>,n>):
     prefixValues(xs,Nat.Zero) == List.nil<A> by proof { @exact(refl) }
+
+internal theorem earlierSlots<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,valid: Lt<k,n.toNat>,entry: Option<A>):
+    prefixValues(xs.updatedIndexed(Index<n>(Size(k),valid),entry),k) == prefixValues(xs,k) by proof {
+    @apply(sameValues(xs,xs.updatedIndexed(Index<n>(Size(k),valid),entry),k))
+    @intro(i) @intro(below)
+    @have(inside, Lt<i,n.toNat>) { @exact(ltTrans(i,k,n.toNat,below,valid)) }
+    @have(different, Not<k == i>) {
+        @intro(same)
+        @have(absurd, Lt<i,i>) { @exact(transport({ j: Nat -> Lt<i,j> },k,i,same,below)) }
+        @exact(natLeSuccIrreflexive(i,absurd))
+    }
+    @rewrite(slotRead(xs,i,inside))
+    @rewrite(slotRead(xs.updatedIndexed(Index<n>(Size(k),valid),entry),i,inside))
+    @exact(getUpdatedOther(xs,Index<n>(Size(k),valid),Index<n>(Size(i),inside),entry,different))
+}
+
+internal theorem appendedValues<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,valid: Lt<k,n.toNat>,item: A):
+    prefixValues(xs.updatedIndexed(Index<n>(Size(k),valid),Option.some<A>(item)),Nat.Succ(k)) ==
+        listAppend(prefixValues(xs,k),List.cons<A>(item,List.nil<A>)) by proof {
+    @have(last, slot(xs.updatedIndexed(Index<n>(Size(k),valid),Option.some<A>(item)),k) == Option.some<A>(item)) {
+        @rewrite(slotRead(xs.updatedIndexed(Index<n>(Size(k),valid),Option.some<A>(item)),k,valid))
+        @exact(getUpdatedSame(xs,Index<n>(Size(k),valid),Option.some<A>(item)))
+    }
+    @have(next, includeSlot(prefixValues(xs.updatedIndexed(Index<n>(Size(k),valid),Option.some<A>(item)),k),
+        slot(xs.updatedIndexed(Index<n>(Size(k),valid),Option.some<A>(item)),k)) ==
+        listAppend(prefixValues(xs,k),List.cons<A>(item,List.nil<A>))) {
+        @rewrite(earlierSlots(xs,k,valid,Option.some<A>(item)))
+        @rewrite(last)
+        @exact(refl)
+    }
+    @exact(next)
+}
+
+internal theorem sizeNext(i: Size): Size(Nat.Succ(i.toNat)) == i + 1 by proof {
+    @have(equal, plus(i.toNat,Nat.Succ(Nat.Zero)) == Nat.Succ(i.toNat)) {
+        @rewrite(plusSuccRight(i.toNat,Nat.Zero))
+        @rewrite(plusZeroRight(i.toNat))
+        @exact(refl)
+    }
+    @exact(congrArg({ k: Nat -> Size(k) },Nat.Succ(i.toNat),plus(i.toNat,Nat.Succ(Nat.Zero)),
+        eqSym(plus(i.toNat,Nat.Succ(Nat.Zero)),Nat.Succ(i.toNat),equal)))
+}
+
+internal theorem singletonGrowth<A: Type>(xs: List<A>,item: A):
+    listSize(listAppend(xs,List.cons<A>(item,List.nil<A>))) == Nat.Succ(listSize(xs)) by proof {
+    @rewrite(listSizeAppend(xs,List.cons<A>(item,List.nil<A>)))
+    @exact(eqTrans(plus(listSize(xs),Nat.Succ(Nat.Zero)),Nat.Succ(plus(listSize(xs),Nat.Zero)),Nat.Succ(listSize(xs)),
+        plusSuccRight(listSize(xs),Nat.Zero),
+        congrArg({ n: Nat -> Nat.Succ(n) },plus(listSize(xs),Nat.Zero),listSize(xs),plusZeroRight(listSize(xs)))))
+}
+
+internal theorem includeBound<A: Type>(ys: List<A>,entry: Option<A>,k: Nat,bound: natLe(listSize(ys),k)):
+    natLe(listSize(includeSlot(ys,entry)),Nat.Succ(k)) by proof {
+    when (entry) {
+        case Option.none => @exact(natLeStep(listSize(ys),k,bound))
+        case Option.some(x) => {
+            @have(step, natLe(listSize(listAppend(ys,List.cons<A>(x,List.nil<A>))),Nat.Succ(k))) {
+                @rewrite(singletonGrowth(ys,x))
+                @exact(leSuccMono(listSize(ys),k,bound))
+            }
+            @exact(step)
+        }
+    }
+}
+
+internal theorem prefixBound<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Nat):
+    natLe(listSize(prefixValues(xs,length)),length) by proof {
+    @induct(length) {
+        case Nat.Zero => @exact(natLeReflexive(Nat.Zero))
+        case Nat.Succ(k) with ih => @exact(includeBound(prefixValues(xs,k),slot(xs,k),k,ih))
+    }
+}
+
+internal theorem appendedAtSize<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Size,item: A):
+    (valid: Lt<count.toNat,n.toNat>) ->
+    prefixValues(xs.updatedIndexed(Index<n>(count,valid),Option.some<A>(item)),(count + 1).toNat) ==
+        listAppend(prefixValues(xs,count.toNat),List.cons<A>(item,List.nil<A>)) by proof {
+    @rewriteBack(sizeNext(count))
+    when (count) {
+        case Size(k) => { @intro(valid) @exact(appendedValues(xs,k,valid,item)) }
+    }
+}

@@ -1,0 +1,13 @@
+package app
+import lym.collections.arraylist.*
+import lym.collections.listAppend
+import lym.core.*
+
+public fun wrongOrder<A: Type>(xs: ArrayList<A>,x: A,y: A): Unit
+    #ensures { xs.contents == listAppend(listAppend(old(xs.contents),List.cons<A>(y,List.nil<A>)),List.cons<A>(x,List.nil<A>)) } {
+    val alias = xs
+    xs.add(x)
+    alias.add(y)
+}
+
+public fun main(): Unit = Unit.unit

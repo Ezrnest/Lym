@@ -1,13 +1,15 @@
 package app
 import lym.collections.arraylist.*
 import lym.core.*
+import lym.collections.listAppend
+import lym.collections.listSize
 import lym.math.nat.*
 import lym.math.nat.compare.*
 import lym.math.nat.order.*
 
 private class Counter(var value: Nat)
 
-private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit
+private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit #terminating
     #ensures { xs.contents == old(xs.contents) }
     #ensures { xs.length == old(xs.length) }
     #ensures { natLe(minimum.toNat,xs.limit.toNat) }
@@ -20,7 +22,18 @@ private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit
     alias.reserve(minimum)
 }
 
+private fun appendTwice<A: Type>(xs: ArrayList<A>,x: A,y: A): Unit #terminating
+    #ensures { xs.contents == listAppend(listAppend(old(xs.contents),List.cons<A>(x,List.nil<A>)),List.cons<A>(y,List.nil<A>)) }
+    #ensures { xs.length == (old(xs.length) + 1) + 1 }
+    #ensures throws { (xs.contents == old(xs.contents)) ∨
+        (xs.contents == listAppend(old(xs.contents),List.cons<A>(x,List.nil<A>))) } {
+    val alias = xs
+    xs.add(x)
+    alias.add(y)
+}
+
 private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
+    #ensures { natLe(listSize(old(xs.contents)),old(xs.length).toNat) }
     #ensures { xs.length == (old(xs.length) + 1) + 1 }
     #ensures { result == xs.length } {
     val alias = xs
@@ -104,10 +117,8 @@ private fun base(): List<List<Nat>> #nothrow = try {
 
 private fun transform(stop: Nat): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
-    xs.add(10)
-    xs.add(20)
-    xs.add(30)
-    xs.add(40)
+    appendTwice(xs,10,20)
+    appendTwice(xs,30,40)
     val visits = empty<Nat>()
     val counter = Counter(0)
     val issue = RuntimeException("stop")

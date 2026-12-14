@@ -18,13 +18,13 @@ check { ys.size == xs.size }
 check { sum == 63 }
 ```
 
-**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。十二组客户结果覆盖四种回调出口、比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明初始容量、两次增长、自身追加长度翻倍与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。当前用运行时重入保护、盒装槽位和相邻交换，仍需下面的静态保证、一般证明与成本验收。
+**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。十二组客户结果覆盖四种回调出口、比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加长度翻倍与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。当前用运行时重入保护、盒装槽位和相邻交换，仍需下面的静态保证、一般证明与成本验收。
 
 ## 从定长到扩容
 
 **扩容后件**　[实际扩容方法](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym)在已有容量足够和更换存储两条正常路径上都证明长度保持、容量不减并满足请求值。异常出口保留旧长度、旧容量和原存储记录。[分库客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)用别名转发两组保证。
 
-`copyPrefix` 已在两个不同长度的数组上证明终止、无异常、读写上界、源快照保持及[前缀复制](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)。反向与正向循环在回边上都须证明实际堆满足区间命题。[序列模型](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Contents.lymx)已将逐槽复制证明转为前缀序列相等。`reserve` 在正常与异常出口均证明 `this.contents == old(this.contents)`，独立客户通过别名转发该保证。有效前缀无空槽、计数与序列长度相等以及每个下标的读写次数仍需单独证明。
+`copyPrefix` 已在两个不同长度的数组上证明终止、无异常、读写上界、源快照保持及[前缀复制](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)。反向与正向循环在回边上都须证明实际堆满足区间命题。[序列模型](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Contents.lymx)已将逐槽复制证明转为前缀序列相等。`reserve` 在正常与异常出口均证明 `this.contents == old(this.contents)`，独立客户通过别名转发该保证。`reserve` 和 `add` 已证明终止。`add` 的正常后件将实际写后的序列与入口序列追加一个元素联系起来，异常后件保持内容和长度。客户 `appendTwice` 经过别名验证两次尾插的顺序，第二次失败时第一次的结果仍可见。当前已证所有前缀的逻辑序列长度不超过计数。有效前缀无空槽、计数与序列长度相等以及每个下标的读写次数仍需单独证明。
 
 [定长缓冲区示例](../../../examples/program-contracts/buffer/buffers/Buffer.lym)已用私有数组字段验证了槽位写入、整个数组的更新等式和计数器更新。[独立客户](../../../examples/program-contracts/buffer/bufferclient/Main.lym)能够为任意元素类型和长度证明同下标写后读，回调只能访问公开观察选定的范围。[双数组用例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核验同一对象上两个数组字段与计数器交错更新时彼此保持。
 

@@ -4,6 +4,8 @@ import lym.core.*
 import lym.logic.*
 import lym.math.nat.order.*
 import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listSize
 
 // Only the owner can build or replace a backing store. The array length
 // is indexed by the capacity in this same immutable record.
@@ -91,7 +93,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range") =
         readSlot<A>(this.backing,i)
 
-    public fun reserve(minimum: Size): Unit
+    public fun reserve(minimum: Size): Unit #terminating
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
         #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
@@ -150,12 +152,36 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         lym.collections.array.set(this.backing.slots,i,Option.some<A>(element))
     }
 
-    public fun add(element: A): Unit
-        #ensures { this.length == old(this.length) + 1 } {
+    public fun add(element: A): Unit #terminating
+        #ensures { this.length == old(this.length) + 1 }
+        #ensures { natLe(listSize(old(this.contents)),old(this.length).toNat) }
+        #ensures { this.contents == listAppend(old(this.contents),List.cons<A>(element,List.nil<A>)) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures throws { this.contents == old(this.contents) } {
         val i = this.count
-        this.reserve(i + 1)
-        lym.collections.array.set(this.backing.slots,i,Option.some<A>(element))
-        this.count = i + 1
+        val original = this.backing.slots
+        ghost val initial = original.snapshot()
+        check { natLe(listSize(prefixValues(initial,i.toNat)),i.toNat) } by proof { @exact(prefixBound(initial,i.toNat)) }
+        val next = i + 1
+        this.reserve(next)
+        val store = this.backing
+        val slots = store.slots
+        if (i < store.capacity) {
+            val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
+            val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
+                @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
+            }
+            val j = Index<store.capacity>(i,inside)
+            ghost val before = slots.snapshot()
+            val preserved = check { prefixValues(before,i.toNat) == prefixValues(initial,i.toNat) } by proof { @assumption() }
+            slots.setIndexed(j,Option.some<A>(element))
+            check { prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat) ==
+                listAppend(prefixValues(initial,i.toNat),List.cons<A>(element,List.nil<A>)) } by proof {
+                @rewriteBack(preserved)
+                @exact(appendedAtSize(before,i,element)(inside))
+            }
+            this.count = next
+        } else { throw RuntimeException("inconsistent capacity") }
     }
 
     public fun insert(i: Size, element: A): Unit
