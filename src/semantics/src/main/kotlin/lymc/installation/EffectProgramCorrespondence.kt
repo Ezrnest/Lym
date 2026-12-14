@@ -2024,10 +2024,15 @@ internal fun checkEffectProgramCorrespondence(
                             if (slots != slots.distinct().sorted()) reject("measured loop needs distinct ordered invariant captures")
                             val captured = mutableListOf<LymTerm>()
                             for (frozen in authored.frozen) {
-                                val value = lexicalOperand(frozen.local) ?: reject("measured loop invariant captures an unknown local")
+                                val slot = frozen.local.index
+                                if (slot !in EffectCore.ambientBinders until lexicalSize(scopeSize)) {
+                                    reject("measured loop invariant captures an unknown local")
+                                }
+                                val value = bound(scopeSize - 1 - coreSlot(slot))
+                                if (frozen.type.maxLooseBVarIndex >= captured.size) reject("loop capture depends on a later binder")
                                 val type = frozen.type.instantiateArguments(captured)
                                 kernel.checkTerm(scope, value, type)
-                                if (scopeSize - 1 - value.index in hiddenSlots && !kernel.isProposition(scope, type)) {
+                                if (slot >= firstLexicalValue && coreSlot(slot) in hiddenSlots && !kernel.isProposition(scope, type)) {
                                     reject("measured loop invariant captures a hidden data value")
                                 }
                                 captured.add(value)
@@ -2037,8 +2042,16 @@ internal fun checkEffectProgramCorrespondence(
                             if ((0 until at).any { slot ->
                                     slot !in fixed && end.carriedTypes.any { it.usesOuterBinder(at - 1 - slot) }
                                 }) reject("measured loop omits a fixed state type index")
-                            val parameters = authored.arguments(end.carriedTypes, at)
-                            kernel.checkTerm(scope, parameters.bind(authored.proposition, argumentAccessor), LymTerm.Pi(parameters.type, prop()))
+                            // Check the predicate over arbitrary fixed inputs, then specialize
+                            // them to the actual lexical slots. Only carried data is packed.
+                            var telescope = closed
+                            for (domain in authored.domains(end.carriedTypes, at)) {
+                                if (kernel.whnf(telescope, kernel.infer(telescope, domain)) !is LymTerm.Sort) {
+                                    reject("invariant captures a non-type domain")
+                                }
+                                telescope = telescope.extend(null, domain)
+                            }
+                            kernel.checkTerm(telescope, authored.proposition, prop())
                             authored.lexicalState(types, captured, argumentAccessor)
                         }
                         val measuredState = invariant?.type ?: state

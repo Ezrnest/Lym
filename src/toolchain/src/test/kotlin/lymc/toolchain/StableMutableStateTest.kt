@@ -194,6 +194,62 @@ class StableMutableStateTest {
         }
     }
 
+    @Test fun measuredPredicatesSpecializeTypesAndIndicesWithoutPackingThemAsRuntimeValues() {
+        val file = root.resolve("fixed").createDirectories().resolve("Repeat.lym")
+        val source = """
+            package fixed
+            import lym.core.*
+            import lym.math.nat.order.*
+            public fun repeat<A: Type,n: Size>(x: A,other: A,r: Size): A #terminating #nothrow
+                #requires static { start: natLe(r.toNat,n.toNat) } {
+                var y: A = x
+                var i: Nat = r.toNat
+                check { natLe(i,n.toNat) } by proof { @exact(start) }
+                while (true)
+                    #invariant { y == x }
+                    #invariant { natLe(i,n.toNat) }
+                    #exits { y == x }
+                    #decreases { i } {
+                    ghost val prior = i
+                    when (i) {
+                        case Zero => { break }
+                        case Succ(k) => {
+                            val inside = check { Lt<k,n.toNat> } by proof { @assumption() }
+                            y = x
+                            i = k
+                            check { natLe(i,n.toNat) } by proof { @exact(natLeOfSucc(k,n.toNat,inside)) }
+                            check { Lt<i,prior> } by proof { @exact(ltSucc(k)) }
+                            continue
+                        }
+                    }
+                }
+                check { y == x } by proof { @assumption() }
+                return y
+            }
+            public fun run(): Nat #nothrow = repeat<Nat,3>(42,3,3) using (True.intro)
+        """.trimIndent()
+        file.writeText(source)
+        val name = file.functionName("fixed.repeat")
+        val snapshot = root.resolve("fixed.lymlib")
+        val digest = CompilationSession().use { compiler ->
+            val digest = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            file.writeText(source.replace("y = x", "y = other"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "satisfies the invariant")
+            digest
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val checked = compiler.checkLibraryFor("fixed.run")
+            val caller = assertNotNull(checked.effectExecutionEntry("fixed.run"))
+            val worker = assertNotNull(caller.calleeOf(name))
+            val loop = effectTerminators(worker.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
+            assertTrue(loop.carriedTypes.size == 2)
+            val refinement = assertNotNull(loop.control.refinement)
+            assertTrue(EffectLoopArguments.sigma !in termDependencies(refinement.initial.term, null))
+        }
+    }
+
     @Test fun functionValuedInitializersRetainTheActualCapturedVersion() {
         val file = root.resolve("closures").createDirectories().resolve("Apply.lym")
         val source = """

@@ -3419,12 +3419,8 @@ class InstallationTransaction internal constructor(
         if (ownPartialLoops) compilerReferences.addAll(listOf(EffectCore.invoke, EffectCore.function))
         if (sir.partialLoopSignatures.values.any { signature -> signature.captureTypes.any { it.maxLooseBVarIndex >= 0 } } ||
             loops.any { loop ->
-                val frozen = loop.control.refinement?.frozen.orEmpty()
-                val indexed = loop.carriedTypes.any { it.maxLooseBVarIndex >= 0 }
-                frozen.any { it.type.maxLooseBVarIndex >= 0 } || when (loop.control) {
-                    is SirLoopControl.Partial -> frozen.isNotEmpty() || indexed
-                    is SirLoopControl.Measured -> frozen.isNotEmpty() && indexed
-                }
+                loop.control is SirLoopControl.Partial && (!loop.control.refinement?.frozen.isNullOrEmpty() ||
+                    loop.carriedTypes.any { it.maxLooseBVarIndex >= 0 })
             }) {
             val sigma = EffectLoopArguments.sigma
             compilerReferences.addAll(listOf(sigma, sigma.child("intro"), effectArgumentProjection(sigma.child("first")),
@@ -3513,7 +3509,7 @@ class InstallationTransaction internal constructor(
                 effectArgumentProjection(subtype.child("value")), effectArgumentProjection(subtype.child("property"))))
         }
         if (ownPartialLoops || loops.any { loop ->
-                loop.carriedTypes.size + loop.control.refinement?.frozen.orEmpty().size > 1
+                loop.carriedTypes.size > 1
             } ||
             terminators.any { (it is SirEffectTerminator.Conditional && it.state != null) ||
                 (it is SirEffectTerminator.Cleanup && it.state != null) || (it is SirEffectTerminator.Handling && it.state != null) }) {

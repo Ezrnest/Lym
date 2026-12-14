@@ -534,6 +534,8 @@ fun keep(flag: Bool): Bool
 
 `while` 参与终止保证时必须有下降量。`break` 穿过 `finally` 时，出口命题使用清理后交给循环出口的状态。若清理改变了控制流，按新的转移检查契约。 [while](../implementation/checked-while.md) · [for](../stdlib/checked-for.md)
 
+有下降量的循环可以在不变式中引用函数的固定类型参数和值索引。例如对 `<A: Type,n: Size>`，可以同时维护 `#invariant { y == x }` 和 `#invariant { natLe(i,n.toNat) }`。前者比较类型为 `A` 的当前值与初值，后者将变化的计数与固定界限联系起来。两者都要在实际回边重新建立。 [泛型不变式与独立重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/StableMutableStateTest.kt)
+
 `#invariant { counter.count == current }` 可以把实际堆中的字段与局部变量关联。进入循环时须由该次读取或已有事实建立等式。每条 `continue` 或自然回边须在本轮全部写入后重新建立等式。
 
 在 [`sumMapped`](../../tests/fixtures/program-contracts/surface/SumMapped.lym) 中，循环同时维护输入数组的快照、累计值和已处理的项数。匹配到 `Zero` 时，可以把关于剩余项数的不变式用于零值分支。此时证明的 `subtotal.processed == n.toNat` 与 `acc.count == plus(initialCount,subtotal.processed)` 一起推出最终计数。函数返回时还要证明累计结果正确，且未修改的 `acc.spare` 等于入口值。三个条件针对同一次执行的退出状态。

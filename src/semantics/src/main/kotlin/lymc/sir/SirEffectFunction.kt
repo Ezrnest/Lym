@@ -366,24 +366,19 @@ data class SirLoopCapture(val local: SirValue.Local, val type: LymTerm)
 
 /** The invariant body sees the frozen capture telescope, then the carried values. */
 data class SirLoopRefinement(val proposition: LymTerm, val initial: SirValue.Proof, val frozen: List<SirLoopCapture> = emptyList()) {
-    fun arguments(carried: List<LymTerm>, depth: Int): EffectLoopArguments = arguments(frozen, carried, depth)
-
-    companion object {
-        /** An indexed slot depends on the fixed inputs, never on a preceding mutable value. */
-        fun arguments(frozen: List<SirLoopCapture>, carried: List<LymTerm>, depth: Int): EffectLoopArguments {
-            val prefix = frozen.map(SirLoopCapture::type)
-            if (carried.all { it.maxLooseBVarIndex < 0 }) return EffectLoopArguments(prefix + carried)
-            val indices = frozen.mapIndexed { i, capture -> capture.local.index to bound(frozen.lastIndex - i) }.toMap()
-            val arguments = List(depth) { slot ->
-                indices[slot] ?: run {
-                    require(carried.none { it.usesOuterBinder(depth - 1 - slot) }) { "missing fixed loop type argument" }
-                    LymTerm.Const(CorePrelude.UNIT.child("unit"))
-                }
+    /** The lexical telescope of the predicate. Erased types and proofs
+     * need no runtime packet. A mutable slot only depends on fixed inputs. */
+    fun domains(carried: List<LymTerm>, depth: Int): List<LymTerm> {
+        val prefix = frozen.map(SirLoopCapture::type)
+        if (carried.all { it.maxLooseBVarIndex < 0 }) return prefix + carried
+        val indices = frozen.mapIndexed { i, capture -> capture.local.index to bound(frozen.lastIndex - i) }.toMap()
+        val arguments = List(depth) { slot ->
+            indices[slot] ?: run {
+                require(carried.none { it.usesOuterBinder(depth - 1 - slot) }) { "missing fixed loop type argument" }
+                LymTerm.Const(CorePrelude.UNIT.child("unit"))
             }
-            return EffectLoopArguments(prefix + carried.mapIndexed { index, type ->
-                type.instantiateArguments(arguments).weaken(index)
-            })
         }
+        return prefix + carried.mapIndexed { index, type -> type.instantiateArguments(arguments).weaken(index) }
     }
 }
 

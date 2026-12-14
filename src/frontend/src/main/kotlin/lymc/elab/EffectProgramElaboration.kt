@@ -4346,7 +4346,8 @@ internal fun elaborateEffectBody(
                 // Only its proof, never the fixed inputs, travels with the loop state.
                 val measured = target == CaptureScope.MEASURED_INVARIANT
                 val sort = if (domain.maxUniverseParameterId < 0) fixedSort(domain, captureScope) else null
-                if (!(sort == 1 || measured && sort == 0) || kernel.whnf(captureScope, domain) is LymTerm.Sort) {
+                val fixedParameter = measured && slot in sourceTypeSlots
+                if (!fixedParameter && (!(sort == 1 || measured && sort == 0) || kernel.whnf(captureScope, domain) is LymTerm.Sort)) {
                     return reject?.invoke(if (measured) "a measured invariant needs a Type 0 value or proof"
                         else "a loop capture needs a Type 0 data value")
                 }

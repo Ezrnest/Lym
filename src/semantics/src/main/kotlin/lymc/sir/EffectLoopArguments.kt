@@ -3,7 +3,6 @@ package lymc.sir
 import lymc.core.CoreLevel
 import lymc.core.LName
 import lymc.core.LymTerm
-import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.level
 import lymc.core.max
@@ -12,7 +11,7 @@ import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 
 /** An outlined iteration's ordered arguments in its enclosing Core scope. */
-class EffectLoopArguments(private val domains: List<LymTerm>, outerScopeSize: Int = 0) {
+class EffectLoopArguments(domains: List<LymTerm>, outerScopeSize: Int = 0) {
     init {
         require(domains.withIndex().all { (slot, domain) -> domain.maxLooseBVarIndex < outerScopeSize + slot }) {
             "a loop argument domain can read only its scope and preceding slots"
@@ -25,11 +24,6 @@ class EffectLoopArguments(private val domains: List<LymTerm>, outerScopeSize: In
     fun pack(values: List<LymTerm>): LymTerm = packet.pack(values)
     fun unpack(value: LymTerm, accessor: (LName) -> LName, addedBinders: Int = 0): List<LymTerm> =
         packet.unpack(value, accessor, addedBinders)
-
-    fun bind(body: LymTerm, accessor: (LName) -> LName): LymTerm.Lam {
-        val telescope = domains.foldRight(body) { domain, tail -> LymTerm.Lam(domain, tail) }
-        return LymTerm.Lam(type, packet.unpack(bound(0), accessor, addedBinders = 1).fold(telescope.weaken(1), LymTerm::App))
-    }
 
     internal fun constructorArguments(
         value: LymTerm, operands: (LymTerm, LymTerm, Int) -> List<LymTerm>, reject: (String) -> Nothing,
