@@ -6,7 +6,6 @@ import lymc.core.CoreTransparency
 import lymc.core.LDeclarationKind
 import lymc.core.LInductiveClass
 import lymc.core.LName
-import lymc.core.LRecordClass
 import lymc.core.LymEnvironment
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -25,14 +24,6 @@ data class EvidenceDeclaration(
     /** Unpublished blocks to recheck before this step, in dependency order. */
     val inductives: List<UncheckedInductiveBlock> = emptyList(),
 )
-
-internal fun LInductiveClass.generatedMembers(): List<LName> = buildList {
-    add(name)
-    constructors.mapTo(this) { it.name }
-    if (this@generatedMembers is LRecordClass) addAll(projectionNames)
-    add(recursor.recursorName)
-    nestedRecursor?.let { add(it.recursorName) }
-}
 
 /** Reaching one family requires its entire mutual block, including unused constructor types. */
 internal fun LInductiveClass.evidenceReferences(): Set<LName> = buildSet {

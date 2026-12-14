@@ -1,0 +1,11 @@
+package client
+
+import lym.core.*
+import paths.*
+import companions.selectCases
+
+public theorem unchanged(n: Nat): n == n by proof { @exact(refl) }
+
+public theorem same<flag: Bool>(x: Right<flag>): x == x by proof { @exact(refl) }
+
+public theorem atZero(x: Left<0>): x == origin() by proof { @selectCases(x) }

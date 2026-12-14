@@ -103,6 +103,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改未调用的策略入口、改变私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 
+通过 `--case familyReads` 在[同一客户](../tests/installed-toolchain/library-changes/client/Paths.lymx)上替换互归纳库，分别增加独立记录、修改另一族的构造器和撤销消去权限，核对[三条证明及失败位置](../doc/roadmap/v0.1.1/acceptance.md#互归纳声明的替换)。
+
 通过 `--case solve` 固定[显式搜索客户](../tests/installed-toolchain/heuristic/client/Solve.lymx)，只替换两个规则包之一。检查未启用组、失配候选签名、成员顺序、撤去和补回唯一匹配项对三条证明的影响。[搜索与重查](../doc/roadmap/v0.1.1/acceptance.md#显式搜索的候选依赖)
 
 通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/installed-toolchain/library-changes/client)固定源码和其余依赖，对照省略与显式传参，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)

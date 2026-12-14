@@ -172,6 +172,14 @@ open class LInductiveClass internal constructor(
     final override val constructors: List<LConstructor> = java.util.List.copyOf(constructors)
     internal val recursors: List<CoreRecursor> get() = listOfNotNull(recursor, nestedRecursor)
 
+    /** Stable order for the complete set of declarations regenerated from this family. */
+    fun generatedMembers(): List<LName> = buildList {
+        add(name)
+        constructors.mapTo(this) { it.name }
+        if (this@LInductiveClass is LRecordClass) addAll(projectionNames)
+        recursors.mapTo(this) { it.recursorName }
+    }
+
     final override val name: LName
         get() = declaration.name
 

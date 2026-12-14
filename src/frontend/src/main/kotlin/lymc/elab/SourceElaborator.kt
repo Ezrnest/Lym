@@ -285,8 +285,10 @@ class SourceElaborator(
 
     /** The ordered lexical bucket used to resolve a direct spelling in this file. */
     fun lexicalBindings(spelling: String): List<LexicalBindingRead> = visibleBindings(spelling).map {
-        LexicalBindingRead(it, generics[it.name] ?: 0, it.name in primary)
+        LexicalBindingRead(it, implicitParameterCount(it.name), it.name in primary)
     }
+
+    fun implicitParameterCount(name: LName): Int = generics[name] ?: 0
 
     fun lexicallyVisible(name: LName): Boolean = name in accessible
 

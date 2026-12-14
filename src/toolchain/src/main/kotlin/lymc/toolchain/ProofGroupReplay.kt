@@ -13,7 +13,9 @@ import lymc.artifact.readCount
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LDeclarationOrigin
+import lymc.core.LInductiveClass
 import lymc.core.LName
+import lymc.core.LRecordClass
 import lymc.core.UncheckedDeclaration
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
@@ -188,6 +190,39 @@ private fun DeclarationCandidate.groupDeclaration(): UncheckedDeclaration? = whe
     else -> null
 }
 
+/** Every generated member's type will be read by the caller. Also pin the ordering,
+ * source-level field metadata and elimination permissions lost in a set of types. */
+private fun InstallationTransaction.readFamily(
+    family: LInductiveClass, elaborator: SourceElaborator, pending: ArrayDeque<LName>,
+): ArtifactIdentity {
+    val block = family.recursor.blockInductiveNames
+    val members = family.generatedMembers()
+    val first = block.first()
+    if (family.name == first) pending.addAll(block) else pending.addLast(first)
+    pending.addAll(members)
+    return ArtifactIdentity.build("checked induction dependency") {
+        text(family.name.value)
+        count(family.parameterCount)
+        flag(family is LRecordClass)
+        text(first.value)
+        if (family.name == first) {
+            count(block.size)
+            block.forEach { text(it.value) }
+        }
+        count(members.size)
+        for (member in members) {
+            text(member.value)
+            flag(elaborator.lexicallyVisible(member))
+            count(elaborator.implicitParameterCount(member))
+            val ghosts = queryGhostParameters(member)
+            count(ghosts.size)
+            ghosts.sorted().forEach(::count)
+        }
+        flag(canUseEliminator(family.recursor.recursorName))
+        family.nestedRecursor?.let { flag(canUseEliminator(it.recursorName)) }
+    }
+}
+
 private fun ProofGroupQueries.readIdentity(
     transaction: InstallationTransaction, elaborator: SourceElaborator, step: ModuleReplayStep,
     inputs: ProofGroupInputs,
@@ -218,7 +253,13 @@ private fun ProofGroupQueries.readIdentity(
             pending.addAll(members)
             continue
         }
-        if (checked.origin == LDeclarationOrigin.KERNEL_GENERATED || environment.lookupInductive(name) != null) return null
+        // A constructor, projection or recursor mentions its owner in its type. Follow that
+        // edge below even if the client did not import the family's name. A single case can
+        // depend on another case's type, their order, and the rest of the mutual block.
+        if (checked.origin == LDeclarationOrigin.KERNEL_GENERATED) {
+            if (step.candidate !is DeclarationCandidate.Theorem) return null
+            environment.lookupInductive(name)?.let { signatures.add(transaction.readFamily(it, elaborator, pending)) }
+        }
         val visibleEquation = kernel.hasVisibleEquation(name)
         if (name in unfolded && !visibleEquation) return null
         val body = checked.value.takeIf { visibleEquation && name in unfolded }

@@ -794,6 +794,20 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 同会话结果与独立进程恢复、空缓存检查逐项一致，拒绝位置也相同。[另一组客户](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedTacticReplayTest.kt)分别用外部配置、策略自己的默认值和局部证据。改动前两项各只重查一条定理。改两者共用的私有选择函数则重查两条，局部证据证明仍能回放。两次更换选择条件都改变了实际使用的定理，公理列表始终为空。
 
+### 互归纳声明的替换
+
+[客户](../../../tests/installed-toolchain/library-changes/client/Paths.lymx)从[路径库](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)导入互归纳的 `Left<n>` 和 `Right<flag>`。[发布脚本](../../../tools/check_library_changes.py)在该库内增加透明的 `origin() = Left.zero`。另一份独立发布的[策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)按实际构造器分类，再用自反性解决所有分支。客户证明任意 `x: Left<0>` 都等于 `origin()`，并分别为自然数和右侧族保留一条自反性证明。
+
+| 仅改变路径库 | 回放 | 重新定型 | 同会话换库毫秒 |
+| --- | --- | --- | ---: |
+| 增加一个独立记录 | 全部三条 | 无 | 24 |
+| 给 `Right.back` 增加自然数字段 | `unchanged` | `same`、`atZero` | 28 |
+| 将 `Left.next` 改为私有 | `unchanged` | `same` 通过，`atZero` 在 `@selectCases` 处失败 | 18 |
+
+最后一行中，`next` 的结果索引为一，不能构造 `Left<0>`。但它的可见性决定能否使用这组消去器。换库后、从原缓存恢复和空缓存重查三个入口均报告消去器不可用。恢复原库可重新取得原证明。[定向回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedTacticReplayTest.kt)还核对记录投影改名与同族构造器换序。
+
+安装版 `--case familyReads --case unitRules --profile --jobs 2` 共 46.76 秒。移走源码、策略和逻辑库后，`client.atZero` 的 14,008 字节附件独立复核用时 1.79 秒，无待补证明和公理。
+
 ### 显式搜索的候选依赖
 
 [显式客户](../../../tests/installed-toolchain/heuristic/client/Solve.lymx)从两个独立发布的包选用规则。客户原文保持不变，`second` 只查第二组，`pick` 按顺序查两组，还有一条自反性证明。`--case solve --profile --jobs 1` 在安装版检查器上用时 33.52 秒，含签发、五次换库、新进程从原缓存恢复和空缓存重建以及删除源码后的证明复核。

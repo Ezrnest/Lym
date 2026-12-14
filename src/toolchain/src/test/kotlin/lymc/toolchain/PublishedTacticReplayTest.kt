@@ -48,6 +48,69 @@ internal class PublishedTacticReplayTest : ReplayCacheFixture() {
     private fun flag(value: Boolean) = publish("options", "flag-$value",
         "package options\npublic fun toggle(): Bool #transparent = $value")
 
+    @Test fun casePlansDependOnTheWholeSelectedFamilyAndItsEliminationPermission() {
+        val split = publish("plans", "split", """
+            package plans
+            import lym.core.*
+            import lym.proof.plan.*
+            @tactic public fun split(x: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.cases(x)]),
+                    ProofPlan.allGoals(ProofPlan.sequence([ProofAction.refl]))])
+        """.trimIndent())
+        val shapes = """
+            package shapes
+            import lym.core.*
+            universe u
+            mutual {
+                public inductive class Left<n: Nat>: Type {
+                    case zero: Left<0>
+                    case next<flag: Bool>(tail: Right<flag>): Left<1>
+                }
+                public inductive class Right<flag: Bool>: Type {
+                    case back<k: Nat>(tail: Left<k>): Right<true>
+                }
+            }
+            public inductive class Box<A: Type u>(value: A): Type u
+        """.trimIndent()
+        val client = source("client/Split.lymx", """
+            package client
+            import lym.core.*
+            import shapes.*
+            import plans.split
+            public theorem keep(x: Nat): x == x by proof { @exact(refl) }
+            public theorem item(x: Box<Type>): x == x by proof { @split(x) }
+            public theorem path(x: Left<0>): x == x by proof { @split(x) }
+        """)
+        fun check(version: String, data: String, vararg rebuilt: String) {
+            val types = publish("shapes", version, data)
+            clientSession(listOf(split, types)).use { session ->
+                val work = mutableListOf<DeclarationWork>()
+                val checked = session.checkForReport(listOf(client), roots, null, work)
+                val events = work.filter { it.module == "client" }
+                assertEquals(3, events.size)
+                assertEquals(rebuilt.toSet(), events.filterNot { it.replayed }.map { it.name!!.value.substringAfter('.') }.toSet())
+                for (symbol in listOf("item", "path")) {
+                    val target = LName("client.$symbol")
+                    val proof = checked.selectExport(target.value).owner.replayDependencies(target)
+                    assertEquals(emptySet(), proof.opaqueTheorems)
+                    assertEquals(emptySet(), proof.axioms)
+                }
+            }
+        }
+        check("both", shapes, "keep", "item", "path")
+        check("other", shapes + "\npublic inductive class Spare(flag: Bool): Type")
+        val field = shapes.replace("value: A", "entry: A")
+        check("field", field, "item")
+        val peer = field.replace("tail: Left<k>", "tail: Left<k>, mark: Nat")
+        check("peer", peer, "path")
+        val order = peer.replace("case zero: Left<0>", "").replace(": Left<1>", ": Left<1>\n        case zero: Left<0>")
+        check("order", order, "path")
+        val hidden = order.replace("case next", "private case next")
+        val failure = assertFailsWith<LogicDiagnostic> { check("hidden", hidden) }
+        assertContains(failure.message.orEmpty(), "inaccessible eliminator")
+        assertEquals(7, failure.span.start.line)
+    }
+
     @Test fun onlyTheSelectedImplementationAndActualConfigurationReadsInvalidateTheCustomer() {
         val yes = flag(true)
         val no = flag(false)

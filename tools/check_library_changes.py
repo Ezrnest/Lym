@@ -189,6 +189,29 @@ def replacement_case(checker, record, *, profile=False):
         audit.verify("completeEvidence", TARGET, ["zero.atZero"], verified=["zero.atZero"])
 
 
+def family_case(checker, record, *, profile=False):
+    """Keep the selected family and its companion in one checked mutual block."""
+    root = FIXTURES / "formalization/provider"
+    source, tactic = "paths/Types.lymx", "companions/Induct.lymx"
+    shapes = (root / source).read_text() + "\npublic fun origin(): Left<0> #transparent = Left.zero\n"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            plans, _ = publish_version(issuer, "strategy", tactic, (root / tactic).read_text())
+            types, _ = publish_version(issuer, "initial", source, shapes)
+            extra, _ = publish_version(issuer, "extra", source, shapes + "\npublic inductive class Other(value: Nat): Type")
+            peer, _ = publish_version(issuer, "peer", source, shapes.replace("tail: Left<k>", "tail: Left<k>, mark: Nat"))
+            closed, _ = publish_version(issuer, "private", source, shapes.replace("case next", "private case next"))
+            client = issuer.sources(CASES_ROOT, "client", ["client/Paths.lymx"])
+            customer = Customer(issuer, client, "client.atZero", ["unchanged", "same", "atZero"])
+            issuer.export(customer.target, [*selection([types, plans]), *client])
+            customer.exercise("unrelated", [types, plans], [extra, plans], replayed=customer.names)
+            customer.exercise("companion", [types, plans], [peer, plans], replayed=["client.unchanged"])
+            customer.exercise("hidden", [types, plans], [closed, plans], replayed=["client.unchanged"],
+                              rejection=(["inaccessible eliminator"], "@selectCases"))
+        audit.verify("completeEvidence", customer.target)
+
+
 def solve_case(checker, record, *, profile=False):
     zero, one = "zero/Choose.lymx", "one/Choose.lymx"
     text = (HEURISTIC / zero).read_text()

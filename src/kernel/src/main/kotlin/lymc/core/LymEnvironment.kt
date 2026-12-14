@@ -292,7 +292,7 @@ class LymEnvironment private constructor(
                 if (name in targetDeclarations) {
                     throw CoreKernelException("checked inductive '$name' conflicts with an existing declaration")
                 }
-                for (bundleName in inductiveBundleNames(inductive)) {
+                for (bundleName in inductive.generatedMembers()) {
                     if (bundleName in targetDeclarations) {
                         throw CoreKernelException(
                             "checked inductive '$name' bundle member '$bundleName' conflicts with an existing declaration",
@@ -354,16 +354,6 @@ class LymEnvironment private constructor(
             ?: throw CoreKernelException("imported native rules refer to different checked declarations")
         return Import(installed, onlyAddsCheckedTheorems && sameRules)
     }
-
-    private fun inductiveBundleNames(inductive: LInductiveClass): Set<LName> =
-        buildSet {
-            add(inductive.name)
-            inductive.constructors.forEach { add(it.name) }
-            inductive.recursors.forEach { add(it.recursorName) }
-            if (inductive is LRecordClass) {
-                addAll(inductive.projectionNames)
-            }
-        }
 
     private fun validateInductiveClosure(names: Iterable<LName>) {
         for (name in names) {

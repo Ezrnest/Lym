@@ -83,10 +83,7 @@ private fun LymKernel.projectCore(
     for (family in projected.inductives.values) {
         val group = family.recursor.blockInductiveNames
         val first = group.first()
-        owner[family.name] = first
-        family.recursors.forEach { owner[it.recursorName] = first }
-        family.constructors.forEach { owner[it.name] = first }
-        if (family is LRecordClass) family.projectionNames.forEach { owner[it] = first }
+        family.generatedMembers().forEach { owner[it] = first }
         if (family.name == first) {
             val block = UncheckedInductiveBlock(group.map { member -> projected.inductives.getValue(member).interfaceRecipe() })
             val references = block.inductives.flatMapTo(mutableSetOf()) { member ->
