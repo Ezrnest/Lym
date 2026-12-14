@@ -181,6 +181,21 @@ public fun apply(f: Wrap, x: Nat, y: Nat): Box<x> #nothrow
 
 回调的后续前提可以引用先前绑定的证据，例如在 `Wrap` 的前提后再写 `#requires static { stable: valid == valid }`。返回类型只能引用声明返回类型时已在作用域内的名字，不能依赖后面绑定的证明。证据在运行时擦除。[跨模块传证与依赖结果](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectGroupContractTest.kt) · [运行时示例](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
+### 程序回调的正常后件
+
+在 `#nothrow` 程序回调类型中，可以写入逐次调用的值后件。下面的 `twice` 允许 `f` 写入计数器，只对正常返回的值作出承诺。
+
+```lym
+public type Keep = fun(x: Nat): Nat #nothrow #ensures { result == x }
+
+public fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } =
+    f(f(n))
+```
+
+两次应用各自使用实际输入和实际返回值。把内层改成 `f(0)`，就无法证明任意 `n` 都满足最后的后件。传入具名函数或 lambda 时，绑定处必须证明回调的后件。客户可以把 `f` 存入局部 `val` 或继续转发。放弃后件的类型转换不能反向用于恢复后件。
+
+调用方的证明以传入句柄的契约为条件。建立绑定时，检查器核对实际函数、捕获、前提和结果保证。重放时，即使同时移除私有函数的后件和对应证明，也无法保留原回调保证。运行时只执行实际的回调和副作用。[绑定、跨库调用与证书重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [JVM 计数器](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
 ### 部分应用作为程序回调
 
 当带契约的分组程序函数已经接收了前几组实参，可以用程序回调类型标注局部 `val`，也可以把部分应用传给接受回调的函数，或从函数返回。检查器按目标回调类型核验所有后续调用。创建回调时保留已求值的实参，调用时不会重算它们。

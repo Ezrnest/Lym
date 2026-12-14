@@ -9,7 +9,9 @@ import lymc.core.UncheckedDeclaration
 class EffectLiteralWorkerCandidate(
     val sir: SirEffectFunction, val definition: UncheckedDeclaration,
     loopWorkers: List<PartialLoopWorkerCandidate> = emptyList(),
+    postconditions: List<SirEffectPost> = emptyList(),
 ) {
+    val postconditions: List<SirEffectPost> = java.util.List.copyOf(postconditions)
     val loopWorkers: List<PartialLoopWorkerCandidate> = java.util.List.copyOf(loopWorkers)
 
     fun callSignature(ownerAccessor: LName): EffectCallSignature =

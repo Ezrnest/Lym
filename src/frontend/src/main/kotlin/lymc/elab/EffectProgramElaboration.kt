@@ -3264,7 +3264,8 @@ internal fun elaborateEffectBody(
                     }
                 }
             }
-            val needsEvidence = target.noThrow && (target.arguments.requirements.isNotEmpty() || view.requirements.isNotEmpty())
+            val needsEvidence = target.noThrow && (target.arguments.requirements.isNotEmpty() ||
+                view.requirements.isNotEmpty() || EffectCallbackType.hasPosts(view.errorType))
             if (groups != null || target.nominalOwner == null && (outcome != null || needsEvidence)) {
                 return bindLiteral(callbackForwarder(reference, view.parameterTypes.size), expected, binding)
             }
@@ -3381,7 +3382,8 @@ internal fun elaborateEffectBody(
                 throw LogicDiagnostic(expression.span, "effect literal needs a checked nonthrowing worker even under a wider exception bound")
             }
             val definition = region.close(null)
-            val candidate = EffectLiteralWorkerCandidate(definition.sir, definition.definition, definition.loopWorkers)
+            val candidate = EffectLiteralWorkerCandidate(definition.sir, definition.definition, definition.loopWorkers,
+                shape.valuePosts())
             val signature = candidate.callSignature(accessor(EffectCore.publishedCode.child("owner")))
                 .instantiate(callerTypesAt(typePrefix), candidate.sir.universeParameters.map(::universeParam))
             val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context, captures.size)

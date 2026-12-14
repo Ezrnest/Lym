@@ -2866,7 +2866,7 @@ class InstallationTransaction internal constructor(
                 throw CoreKernelException("program '${owner.name}' changes its checked private literal worker '$name'")
             }
             installEffectProgram(signature, worker.definition, exported = false, noThrow = true, access = null,
-                postconditions = emptyList(), supplied = proof, loopWorkers = worker.loopWorkers)
+                postconditions = worker.postconditions, supplied = proof, loopWorkers = worker.loopWorkers)
         }
     }
 
@@ -3424,8 +3424,7 @@ class InstallationTransaction internal constructor(
             compilerReferences.add(AdaptedEffectCallback.bindNativeClosureFactory)
         }
         if (callbackBindings.isNotEmpty() || invokesCallback || adaptsCallback) {
-            val observesInvocationResult = postconditions.all { it is SirValuePost } &&
-                (terminating || callbackBindings.isEmpty() && !adaptsCallback)
+            val observesInvocationResult = postconditions.all { it is SirValuePost } && (terminating || !adaptsCallback)
             if (sir.pure || boundedAccess != null || postconditions.isNotEmpty() && !observesInvocationResult) {
                 throw CoreKernelException("program '${sir.name}' needs checked contract composition for callback bindings and calls")
             }
@@ -4638,7 +4637,12 @@ class InstallationTransaction internal constructor(
         val targets = body.registeredCalls.keys.filter { hasValuePost(it.target) }
         val bound = body.calls.directSites.filterIsInstance<SirEffectTerminator.InvokeBound>().map { it.target }.toSet()
         val boundPosts = bound.filterTo(linkedSetOf(), ::hasValuePost)
-        if (targets.isEmpty() && boundPosts.isEmpty()) return null
+        val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
+        val parameters = body.arguments.callbackParameters.filter { (index, shape) ->
+            index in invoked && EffectCallbackType.hasPosts(shape.errorType)
+        }.keys.toList()
+        val callbacks = body.calls.callbackBindings.keys.toList()
+        if (targets.isEmpty() && boundPosts.isEmpty() && parameters.isEmpty() && callbacks.isEmpty()) return null
         val references = (compilerReferences + normalExitReferences + normalValuePostReferences +
             linkedNormalValuePostReferences + linkedCallReferences + registeredValuePostReferences).toMutableSet()
         val factories = body.factorySlots.keys.toList()
@@ -4649,7 +4653,10 @@ class InstallationTransaction internal constructor(
                 termDependencies(postcondition.proposition, null).filterTo(references, ::publicName)
             }
         }
-        val requirements = LinkedWorkerRequirements(targets, factories, factoryValuePosts = boundPosts)
+        if (parameters.isNotEmpty() || callbacks.isNotEmpty()) references.addAll(callbackNormalExitReferences)
+        if (callbacks.isNotEmpty()) references.add(selectedClosureObservedExit)
+        val requirements = LinkedWorkerRequirements(targets, factories, callbacks = callbacks,
+            callbackParameters = parameters, factoryValuePosts = boundPosts)
         val calls = LinkedWorkerCalls.prepareValuePosts(body.context, linkedWorkers, requirements, effectArgumentAccessor(references))
         return PreparedValuePostLink(calls, references)
     }

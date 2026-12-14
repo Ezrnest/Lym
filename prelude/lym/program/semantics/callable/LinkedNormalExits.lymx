@@ -1370,6 +1370,30 @@ public theorem linkedClosureReceiptNormal<S: Type,E: Type,F: Type,A: Type a,B: A
     @exact(actual.right.right(packet))
 }
 
+// Keep the observation on the actual issued handle, even after further
+// factories have extended the registry. The selected worker supplies the law.
+public theorem selectedClosureObservedExit<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,
+    worker: (packet: A) -> Computation.{max(max(a,b),h)}<S,E,B(packet)>>(
+    wrapped: ClosureHandle.{a,b}<A,B,F>,raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+    invokes: (packet: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,packet) ==
+        Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,packet),
+    selected: SelectedWorkerFrom<S,E,table,A,B,raw,worker,base>,packet: A,
+    observed: Exit.{max(max(a,b),h)}<E,B(packet)> -> Prop,
+    checked: LinkedWorkerObservedExit<S,E,B(packet),table,base,worker(packet),observed>):
+    LinkedWorkerObservedExit<S,E,B(packet),table,base,callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,packet),observed> by proof {
+    @exact({
+        val source = callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,packet)
+        val linked = Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,packet)
+        val property = { p: Computation.{max(max(a,b),h)}<S,E,B(packet)> ->
+            LinkedWorkerObservedExit<S,E,B(packet),table,base,p,observed> }
+        val law = linkedWorkerInvokeExit.{max(max(a,b),h)}<S,E,table,base,A,B>(raw,worker,packet,
+            { _: Heap.{max(max(a,b),h)}<S> -> True },
+            { ex: Exit.{max(max(a,b),h)}<E,B(packet)>,_: Heap.{max(max(a,b),h)}<S> -> observed(ex) },selected,checked)
+        transport(property,linked,source,eqSym(source,linked,invokes(packet)),law)
+    })
+}
+
 public theorem selectedClosureNormalConditionAt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedNormalCallPolicy.{max(max(a,b),h)}<S,E,table>,
     worker: (packet: A) -> Computation.{max(max(a,b),h)}<S,E,B(packet)>>(

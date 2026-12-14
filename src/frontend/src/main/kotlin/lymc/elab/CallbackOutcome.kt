@@ -107,7 +107,8 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
     }
 
     companion object {
-        fun forBound(bound: LymTerm): CallbackOutcome? {
+        fun forBound(index: LymTerm): CallbackOutcome? {
+            val bound = EffectCallbackType.exceptionBound(index)
             if (bound !is LymTerm.App) return null
             val names = mutableListOf<LName>()
             var current: LymTerm = bound

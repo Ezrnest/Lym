@@ -23,6 +23,21 @@ import lymc.core.withoutInnerBinders
 /** Source callback signatures are independent of the ambient machine and code registry. */
 object EffectCallbackType {
     val handle = LName("lym.program.computation.ClosureHandle")
+    val ensures = LName("lym.program.computation.CallbackEnsures")
+
+    /** A contract is part of the checked handle type, independent of the runtime registry. */
+    fun withPost(bound: LymTerm, clause: LymTerm): LymTerm = apply(ensures, emptyList(), listOf(bound, clause))
+
+    private fun LymTerm.contractLayer(): List<LymTerm>? =
+        callbackApplication(ensures, 2)?.takeIf { it.first.isEmpty() }?.second
+
+    fun exceptionBound(index: LymTerm): LymTerm {
+        var current = index
+        while (true) current = current.contractLayer()?.first() ?: return current
+    }
+
+    fun hasPosts(index: LymTerm): Boolean = index.contractLayer() != null
+
     val packet = LName("lym.core.Sigma")
     internal val publicError = LymTerm.Const(CorePrelude.NOTHING)
     val runtimeError = LymTerm.Const(LName("lym.core.RuntimeException"))
@@ -35,8 +50,8 @@ object EffectCallbackType {
     // A public bound alone never establishes a normal exit. The registry must supply a receipt
     // for the actual binding, even when its checked worker has a stronger guarantee.
     fun supportsBound(error: LymTerm): Boolean {
-        if (error == publicError) return true
-        var root = error
+        var root = exceptionBound(error)
+        if (root == publicError) return true
         while (root != runtimeError) {
             val (levels, pair) = root.callbackApplication(CorePrelude.RESULT, 2) ?: return false
             if (levels != listOf(level(0), level(0)) || (pair[1] as? LymTerm.Const)?.levels?.isEmpty() != true) return false
@@ -260,6 +275,21 @@ object EffectCallbackType {
         private val dataResult: LymTerm?,
     ) {
         val hasSupportedBound: Boolean get() = supportsBound(errorType)
+        /** Open each proposition over the same telescope as this packet and the actual reply. */
+        fun valuePosts(): List<SirValuePost> = buildList {
+            var current = errorType
+            while (true) {
+                val (rest, clause) = current.contractLayer() ?: break
+                var goal = clause
+                repeat(parameterTypes.size + requirements.size + 1) {
+                    goal = (goal as? LymTerm.Pi)?.codomain
+                        ?: throw lymc.core.CoreKernelException("a callback postcondition needs its full invocation telescope")
+                }
+                add(SirValuePost(goal))
+                current = rest
+            }
+        }
+
         val argumentType: LymTerm get() = layout.type
         val argumentUniverse: CoreLevel get() = layout.rank
         val payloadUniverse: CoreLevel get() = argumentUniverse.max(resultUniverse)
@@ -303,8 +333,9 @@ object EffectCallbackType {
         fun repackFrom(
             source: Shape, types: CoreTypeQueries, scope: CoreContext, accessor: (LName) -> LName,
         ): LymTerm.Lam? {
-            if (source.parameterTypes.size != parameterTypes.size ||
-                source.errorType != publicError && !types.isTypeDefEq(scope, source.errorType, errorType)) return null
+            if (source.parameterTypes.size != parameterTypes.size) return null
+            val actualBound = exceptionBound(source.errorType)
+            if (actualBound != publicError && !types.isTypeDefEq(scope, actualBound, exceptionBound(errorType))) return null
             val local = scope.extend("arguments", argumentType)
             val target = weaken(1)
             val actual = source.weaken(1)
@@ -327,7 +358,18 @@ object EffectCallbackType {
                 fields.add(publicFields[parameterTypes.size + evidence])
             }
             val packed = actual.pack(fields)
-            if (!types.isTypeDefEq(local, actual.resultAt(packed), target.resultAt(bound(0)))) return null
+            val result = target.resultAt(bound(0))
+            if (!types.isTypeDefEq(local, actual.resultAt(packed), result)) return null
+            if (hasPosts(target.errorType)) {
+                // Relate predicates after reordering the evidence, including dependencies on
+                // preceding proofs. A view can forget clauses, but cannot create new ones.
+                val exit = local.extend("result", result)
+                val offered = actual.valuePosts().map { it.proposition.instantiateArgumentsUnder(fields, 1) }
+                for (post in target.valuePosts()) {
+                    val needed = post.proposition.instantiateArgumentsUnder(publicFields, 1)
+                    if (offered.none { types.isTypeDefEq(exit, it, needed) }) return null
+                }
+            }
             return LymTerm.Lam("arguments", argumentType, packed)
         }
 

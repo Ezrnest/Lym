@@ -2849,8 +2849,13 @@ internal fun checkEffectProgramCorrespondence(
                     val captures = end.captures.map { localOperand(it) ?: reject("callback captures a value outside its scope") }
                     // The factory is checked independently of its public exception bound. Validate the
                     // complete reply and the binding against the very same bound at this creation site.
-                    val boundType = EffectCallbackType.shape(candidate[2])?.takeIf { it.hasSupportedBound }?.errorType
+                    val view = EffectCallbackType.shape(candidate[2])?.takeIf { it.hasSupportedBound }
                         ?: reject("callback binding needs a supported public exception bound")
+                    val boundType = view.errorType
+                    if (EffectCallbackType.hasPosts(boundType)) {
+                        checkCallbackContract(kernel, scope, view, callees.getValue(end.target), end.instance,
+                            scopeSize - typeScope, captures)
+                    }
                     if (creation != callback.bind(world, failure, code, ready, factory, argumentAccessor, captures, boundType)) {
                         if (captures.isEmpty()) reject("callback binding changes the registered function or its factory")
                         reject("callback binding changes the registered function, factory or actual captures")

@@ -780,7 +780,7 @@ internal class NormalExitProof(
 
         fun closedInvocation(site: EffectProofInvocation?, first: LymTerm, reply: LymTerm): LymTerm? {
             if (registry == null) return null
-            if (signedValuePosts && site is EffectProofInvocation.Named) return null
+            if (signedValuePosts && (site is EffectProofInvocation.Named || site is EffectProofInvocation.Callback)) return null
             return closedInvocation(scope, system, error, reply, site, first, registry, policy) ?: assumedCall(first, site)
         }
 
@@ -791,6 +791,7 @@ internal class NormalExitProof(
             if (!signedValuePosts || registry == null) return null
             val signed = when (site) {
                 is EffectProofInvocation.Named -> registry.valuePostAt(scope, site)
+                is EffectProofInvocation.Callback -> registry.callbackValuePostAt(scope, system, error, reply, program, site)
                 is EffectProofInvocation.Bound -> registry.boundValuePostAt(scope, system, error, reply, site)
                 else -> null
             } ?: return null

@@ -1,0 +1,38 @@
+package lymc.installation
+
+import lymc.core.CoreContext
+import lymc.core.CoreKernelException
+import lymc.core.LymKernel
+import lymc.core.LymTerm
+import lymc.core.instantiateArgumentsUnder
+import lymc.core.instantiateLevels
+import lymc.core.weaken
+import lymc.sir.EffectCallInstance
+import lymc.sir.EffectCallSignature
+import lymc.sir.EffectCallbackType
+import lymc.sir.SirValuePost
+
+/** Reopen the installed worker's laws at this exact specialization and capture.
+ * A handle's public index is a request, never evidence for its own statements. */
+internal fun checkCallbackContract(
+    kernel: LymKernel, scope: CoreContext, view: EffectCallbackType.Shape, worker: EffectCallSignature,
+    instance: EffectCallInstance, added: Int, captures: List<LymTerm>,
+) {
+    val levels = worker.universeParameters.zip(instance.universeArguments).toMap()
+    val fixed = instance.typeArguments.map { it.weaken(added) } + captures
+    val n = view.parameterTypes.size + view.requirements.size + 1
+    val installed = worker.contract?.postconditions.orEmpty().filterIsInstance<SirValuePost>().map { post ->
+        post.proposition.instantiateLevels(levels).instantiateArgumentsUnder(fixed, n)
+    }
+    var inner = scope
+    for (domain in view.parameterTypes) inner = inner.extend(null, domain)
+    for (requirement in view.requirements) inner = inner.extend(null, requirement.proposition)
+    val actuals = view.parameterTypes.indices.reversed().map { lymc.core.bound(it + view.requirements.size) }
+    inner = inner.extend("result", view.weaken(n - 1).resultFor(actuals))
+    for (clause in view.valuePosts()) {
+        kernel.checkTerm(inner, clause.proposition, lymc.core.prop())
+        if (installed.none { kernel.isTypeDefEq(inner, it, clause.proposition) }) {
+            throw CoreKernelException("callback binding of '${worker.name}' lacks the requested #ensures for the actual capture")
+        }
+    }
+}

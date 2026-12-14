@@ -9,6 +9,7 @@ import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
 import lymc.core.weaken
 import lymc.sir.EffectBoundMethod
+import lymc.sir.EffectCallbackType
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCore
 import lymc.sir.SirValuePost
@@ -19,6 +20,7 @@ private val callable = semantics.child("callable")
 private val linkedWorkerObservedExit = callable.child("LinkedWorkerObservedExit")
 private val linkedWorkerConjoinNormalValuePosts = callable.child("linkedWorkerConjoinNormalValuePosts")
 private val linkedWorkerExitAfterGrowth = callable.child("linkedWorkerExitAfterGrowth")
+internal val selectedClosureObservedExit = callable.child("selectedClosureObservedExit")
 private val linkedWorkerInvokeExit = callable.child("linkedWorkerInvokeExit")
 private val and = LName("lym.logic.And")
 
@@ -57,6 +59,30 @@ private fun onSuccessfulOutcome(
 ): LymTerm.Lam {
     val observed = ExitObservation(predicate, anyValue(outcomeCarrier)).predicate(outcomeCarrier, predicate.domain, universe)
     return LymTerm.Lam("outcome", result, LymTerm.App(observed.weaken(1), bound(0)))
+}
+
+/** An incoming contract is a condition on calls to this exact handle, including
+ * its data and entry witnesses. The assumption is closed over the installed registry. */
+internal class CallbackValuePostLaw(
+    shape: EffectCallbackType.Shape, system: LymTerm, error: LymTerm, table: LymTerm, base: LymTerm,
+    handle: LymTerm, universe: CoreLevel, accessor: (LName) -> LName,
+) {
+    private val opened = shape.weaken(1)
+    private val result = opened.resultAt(bound(0))
+    private val program = opened.invoke(universe, system.weaken(1), error.weaken(1), handle.weaken(1), bound(0))
+    private val predicate = run {
+        val operands = opened.unpack(bound(0), accessor).map { it.weaken(1) } + bound(0)
+        opened.valuePosts().map { post ->
+            LymTerm.Lam("result", result, post.proposition.instantiateArguments(operands))
+        }.reduceRight(::conjoinValuePredicates)
+    }
+    val type = LymTerm.Pi("argument", shape.argumentType, linkedNormalValuePostType(system.weaken(1),
+        error.weaken(1), result, table.weaken(1), base.weaken(1), program, predicate, universe))
+
+    fun at(added: Int, packet: LymTerm, law: LymTerm): LinkedValuePost {
+        val actual = predicate.weaken(added, 1).instantiateArguments(listOf(packet)) as LymTerm.Lam
+        return LinkedValuePost(actual, LymTerm.App(law, packet))
+    }
 }
 
 /** Prepare one law packet per selected call instance, retaining only the signed normal predicates. */

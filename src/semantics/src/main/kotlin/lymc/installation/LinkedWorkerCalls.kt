@@ -256,6 +256,7 @@ internal class LinkedWorkerCalls private constructor(
     }
 
     fun hasRegisteredLaw(target: EffectCallInstance): Boolean = target in laws
+    fun hasValueLaw(target: EffectCallInstance): Boolean = laws[target]?.valuePosts != null
 
     fun registeredAccessLaw(scope: CoreContext, target: EffectCallInstance): LymTerm? =
         laws[target]?.accessSlot?.let(scope::termAt)
@@ -311,8 +312,15 @@ internal class LinkedWorkerCalls private constructor(
         val premise = if (parameter == null) {
             callbackParameters.values.firstOrNull { scope.termAt(it.handleSlot) == handle }
         } else callbackParameters[parameter]
-        if (premise == null) return null
+        if (premise == null || premise.post != null) return null
         return premise.signature.weaken(scope.size - premise.receiptSlot) to scope.termAt(premise.receiptSlot)
+    }
+
+    fun callbackValuePost(scope: CoreContext, site: EffectProofInvocation.Callback): LinkedValuePost? {
+        val entry = callbackParameters[site.parameter] ?: return null
+        if (scope.termAt(entry.handleSlot) != site.handle) return null
+        val slot = entry.receiptSlot
+        return entry.post?.at(scope.size - slot, site.argument, scope.termAt(slot))
     }
 
     fun loop(scope: CoreContext, ordinal: Int): Pair<LinkedRecursiveLoop, LymTerm> {
@@ -486,9 +494,14 @@ internal class LinkedWorkerCalls private constructor(
                     ?: throw CoreKernelException("#nothrow proof needs a checked type for callback parameter $parameter")
                 val signature = linkedCallbackNormalSignature(system(scope), error(scope), scope.termAt(tableSlot), shape, universe)
                 val slot = scope.size
-                scope = scope.extend("callbackNormal", applyConstant(linkedClosureNormalReceipt, signature.levels,
-                    signature.indices + listOf(scope.termAt(baseSlot), scope.termAt(handleSlot))))
-                ParameterCallbackPremise(handleSlot, slot, signature)
+                val post = if (premise == null) {
+                    CallbackValuePostLaw(shape, system(scope), error(scope), scope.termAt(tableSlot),
+                        scope.termAt(baseSlot), scope.termAt(handleSlot), universe, accessor)
+                } else null
+                scope = if (post != null) scope.extend("callbackPost", post.type) else
+                    scope.extend("callbackNormal", applyConstant(linkedClosureNormalReceipt, signature.levels,
+                        signature.indices + listOf(scope.termAt(baseSlot), scope.termAt(handleSlot))))
+                ParameterCallbackPremise(handleSlot, slot, signature, post)
             }
             return LinkedWorkerCalls(scope, universe, tableSlot, baseSlot, slots, laws, callees, factories, callbacks, callbackAdapters,
                 callbackParameters, accessor, loops)
@@ -500,6 +513,7 @@ private class CallbackFactoryPremise(val selectionSlot: Int, val completionSlot:
 
 private class ParameterCallbackPremise(
     val handleSlot: Int, val receiptSlot: Int, val signature: LinkedCallbackReceiptSignature,
+    val post: CallbackValuePostLaw?,
 )
 
 private class RegisteredCallPremise(
@@ -658,6 +672,31 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
     fun hasNominalLaw(target: EffectCallInstance): Boolean = calls.hasNominalLaw(target)
     fun nominalCallsOn(receiverType: LymTerm): Map<EffectCallInstance, List<CheckedNominalAdmission>> = calls.nominalCallsOn(receiverType)
 
+    fun callbackValuePostAt(
+        scope: CoreContext, system: LymTerm, error: LymTerm, reply: LymTerm, program: LymTerm, site: EffectProofInvocation.Callback,
+    ): LinkedValuePost? {
+        calls.callbackValuePost(scope, site)?.let { return advanceValuePost(scope, system, error, reply, program, it) }
+        val index = issued.indexOfLast { it is IssuedCallback && it.wrapped(scope) == site.handle }
+        val created = issued.getOrNull(index) as? IssuedCallback ?: return null
+        val origin = created.creationAt(scope) ?: return null
+        if (!EffectCallbackType.hasPosts(origin.adapter.shape.errorType)) return null
+        val target = origin.origin.instance
+        if (!calls.hasValueLaw(target)) return null
+        val (reference, _) = calls.registeredLaw(scope, target)
+        val packet = LymTerm.App(origin.adapter.unpack, site.argument)
+        val call = EffectProofInvocation.Named(target, reference.code, reference.name, packet)
+        val reached = valuePostAt(scope, call) ?: return null
+        val raw = created.handle(scope)
+        val worker = LymTerm.App(origin.adapter.worker, origin.capture)
+        val selected = issuedSelection(scope, index, listOf(system, error, tableAt(scope)) +
+            origin.adapter.signature + listOf(raw, worker))
+        val signature = created.signature(scope)
+        val observed = ExitObservation(reached.predicate, anyValue(error)).predicate(error, reply, universe)
+        val law = applyConstant(selectedClosureObservedExit, signature.levels, signature.indices +
+            listOf(baseAt(scope), worker, site.handle, raw, created.invokes(scope), selected, site.argument, observed, reached.law))
+        return reached.copy(law = law)
+    }
+
     fun valuePostAt(scope: CoreContext, site: EffectProofInvocation.Named): LinkedValuePost? {
         val (call, post) = calls.matchValuePosts(scope, site) ?: return null
         val reference = call.reference
@@ -734,7 +773,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
     ): LymTerm {
         val factory = callbackFactory(scope, system, error, site)
         val admitted = site.takeIf { calls.hasNominalLaw(it.origin.instance) }
-        val receipt = if (admitted == null && calls.hasRegisteredLaw(site.origin.instance)) {
+        val receipt = if (admitted == null && calls.hasRegisteredLaw(site.origin.instance) && !calls.hasValueLaw(site.origin.instance)) {
             { inner: CoreContext, created: IssuedCallback, registry: LinkedProofRegistry ->
                 val added = inner.size - scope.size
                 val shifted = site.map { it.weaken(added) }

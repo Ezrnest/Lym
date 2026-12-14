@@ -23,6 +23,11 @@ private inductive class EmptyCallbackArguments: Type {
     case empty: EmptyCallbackArguments
 }
 
+// A type index on the public bound. The proposition is quantified over
+// the authored values, their entry evidence and this invocation's result.
+// No proof is manufactured here. Binding checks the actual worker's law.
+public inductive class CallbackEnsures<E: Type, P: Prop>: Type {}
+
 // An ordinary source function value carries the handle of this execution. The
 // numeric observations of the explicit registry model are private at this boundary.
 // E is the public error carrier. Execution uses the carrier of the actual registry.

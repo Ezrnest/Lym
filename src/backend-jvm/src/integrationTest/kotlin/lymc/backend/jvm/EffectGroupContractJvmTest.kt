@@ -14,6 +14,28 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun checkedCallbackPostsDoNotReplayCapturedEffects() {
+        val file = root.resolve("post").createDirectories().resolve("Entry.lym")
+        file.writeText("""
+            package post
+            import lym.core.*
+            public class Count(var value: Nat)
+            private type Keep = fun(x: Nat): Nat #nothrow #ensures { result == x }
+            private fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } = f(f(n))
+            public fun entry(n: Nat): List<Nat> #nothrow {
+                val count = Count(0)
+                val f: Keep = { x -> { count.value = Nat.Succ(count.value); x } }
+                return [twice(f, n), count.value]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("post.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("post.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[17, 2]", runtime.display(17)) }
+    }
+
     @Test fun staticCallbackEvidencePreservesTheResultIndexAndRuntimePayload() {
         val file = root.resolve("indexedcallback").createDirectories().resolve("Entry.lym")
         file.writeText("""

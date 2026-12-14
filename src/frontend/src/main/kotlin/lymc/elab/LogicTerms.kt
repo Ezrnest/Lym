@@ -253,7 +253,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     CorePrelude.EQ, CorePrelude.EQ_REFL, CorePrelude.EQ_REC,
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
-    sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, CorePrelude.NOTHING,
+    sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     EffectValueRefinement.family, EffectValueRefinement.intro.name,
     EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
@@ -2224,7 +2224,7 @@ internal class LogicTerms(
 
     private fun effectCallableType(ast: TypeAst.Callable, scope: LogicScope): LymTerm {
         if (ast.modifiers.isNotEmpty() ||
-            ast.reads != null || ast.modifies != null || ast.ensures.isNotEmpty() || ast.exceptional != null ||
+            ast.reads != null || ast.modifies != null || ast.exceptional != null ||
             ast.noEscape.isNotEmpty() || ast.params.any { it.isGhost || it.isContext }) {
             throw LogicDiagnostic(ast.span, "this effect callable type needs ordinary data parameters and no additional guarantees")
         }
@@ -2256,8 +2256,8 @@ internal class LogicTerms(
         ast.requirements.firstOrNull { !it.isStatic }?.let {
             throw LogicDiagnostic(it.span, "a callback type needs a static precondition (#requires static)")
         }
-        val requirements = bindRequirements(ast.requirements, authored, parameters.size, ghost = false)
-            .clauses.map { EffectRequirement(it.declaration, it.proposition) }
+        val entry = bindRequirements(ast.requirements, authored, parameters.size, ghost = false)
+        val requirements = entry.clauses.map { EffectRequirement(it.declaration, it.proposition) }
 
         val bound = if (ast.noThrow) LymTerm.Const(CorePrelude.NOTHING) else {
             val errors = declaredExceptions(ast.throwsTypes, authored, exceptionClass).filter {
@@ -2266,7 +2266,16 @@ internal class LogicTerms(
             EffectCallbackType.errorBound(errors.filter { name -> exceptionLineage(name).drop(1).none { it in errors } })
         }
         val reply = CallbackOutcome.forBound(bound)?.packet(result, resultRank) ?: result
-        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, bound, requirements) {
+        val exit = entry.scope.extend("result", result.weaken(requirements.size))
+        val contract = ast.ensures.foldRight(bound) { clause, rest ->
+            if (!ast.noThrow || clause.proof != null) {
+                throw LogicDiagnostic(clause.span, "a callback value postcondition needs a #nothrow type and no proof body")
+            }
+            val goal = proposition(clause.expr, exit)
+            kernel.checkTerm(exit.context, goal, prop())
+            EffectCallbackType.withPost(rest, exit.pi(goal, scope.bindings.size))
+        }
+        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, contract, requirements) {
             effectArgumentAccessor(it, ast.span)
         }
     }
