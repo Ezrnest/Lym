@@ -1,6 +1,7 @@
 package lym.collections.arraylist
 
 import lym.core.*
+import lym.math.nat.order.*
 import lym.collections.array.*
 
 // Only the owner can build or replace a backing store. The array length
@@ -14,6 +15,12 @@ public ghost fun capacityOf<A: Type>(storage: Storage<A>): Size = storage.capaci
 private fun allocate<A: Type>(capacity: Size): Storage<A>
     #ensures { capacityOf(result) == capacity } =
     Storage.store<A>(capacity,makeMutableArray<Option<A>>(capacity,Option.none<A>))
+
+private fun readSlot<A: Type>(storage: Storage<A>, i: Size): A =
+    when (lym.collections.array.get(storage.slots,i)) {
+        case Option.some(element) => element
+        case Option.none => throw RuntimeException("empty slot")
+    }
 
 private fun checkWritable(busy: Bool): Unit {
     if (busy) { throw RuntimeException("cannot modify a list during traversal") }
@@ -29,13 +36,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { result == old(this.limit) }
         #ensures { this.limit == old(this.limit) } = this.backing.capacity
 
-    public fun get(i: Size): A {
-        if (i >= this.count) { throw RuntimeException("index out of range") }
-        return when (lym.collections.array.get(this.backing.slots,i)) {
-            case Option.some(element) => element
-            case Option.none => throw RuntimeException("empty slot")
-        }
-    }
+    public fun get(i: Size): A
+        #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range") =
+        readSlot<A>(this.backing,i)
 
     public fun reserve(minimum: Size): Unit {
         checkWritable(this.busy)
@@ -52,9 +55,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         this.backing = next
     }
 
-    public fun set(i: Size, element: A): Unit {
+    public fun set(i: Size, element: A): Unit
+        #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range") {
         checkWritable(this.busy)
-        if (i >= this.count) { throw RuntimeException("index out of range") }
         lym.collections.array.set(this.backing.slots,i,Option.some<A>(element))
     }
 
@@ -67,9 +70,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun insert(i: Size, element: A): Unit
+        #requires { valid: natLe(i.toNat,this.length.toNat) } else throw RuntimeException("insertion point out of range")
         #ensures { this.length == old(this.length) + 1 } {
         val n = this.count
-        if (i > n) { throw RuntimeException("insertion point out of range") }
         this.reserve(n + 1)
         val data = this.backing.slots
         var k: Size = n
@@ -82,10 +85,11 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun removeAt(i: Size): A
+        #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range")
         #ensures { this.length == old(this.length) - 1 } {
         val n = this.count
         checkWritable(this.busy)
-        val removed = this.get(i)
+        val removed = readSlot<A>(this.backing,i)
         val last = n - 1
         val data = this.backing.slots
         var k: Size = i

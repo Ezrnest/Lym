@@ -41,6 +41,23 @@ private fun lengths(): List<List<Nat>> #nothrow = try {
     [[n.toNat,m.toNat,k.toNat,capacity.toNat]]
 } catch { case caught: Exception => [[99]] }
 
+private fun bounds(): List<List<Nat>> #nothrow = try {
+    val vacant = withCapacity<Nothing>(3)
+    val xs = withCapacity<Nat>(6)
+    xs.insert(0,10)
+    xs.insert(1,20)
+    val out = try { xs.get(2) } catch { case caught: Exception => 71 }
+    val write: Nat = try { xs.set(2,30); 0 } catch { case caught: Exception => 72 }
+    val gap: Nat = try { xs.insert(3,40); 0 } catch { case caught: Exception => 73 }
+    val remove = try { xs.removeAt(2) } catch { case caught: Exception => 74 }
+    val before = xs.snapshot()
+    val alias = xs
+    val wasValid = alias.get(1)
+    val gone = xs.removeAt(1)
+    val stale = try { alias.get(1) } catch { case caught: Exception => 75 };
+    [[vacant.size().toNat,vacant.capacity().toNat],[out,write,gap,remove,stale],before,[wasValid,gone],xs.snapshot()]
+} catch { case caught: Exception => [[99]] }
+
 private fun base(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     val ys = xs
@@ -230,4 +247,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      windows(),
      objects(),
      guards(),
-     lengths()]
+     lengths(),
+     bounds()]
