@@ -1,0 +1,12 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun wrongPosition<A: Type>(xs: ArrayList<A>,i: Size,j: Size,x: A): Unit #terminating
+    #reads {xs,xs.contents} #modifies {xs.contents}
+    #ensures { xs.at(j) == Option.some<A>(x) } {
+    val alias = xs
+    alias.set(i,x)
+}
+
+public fun main(): Unit = Unit.unit

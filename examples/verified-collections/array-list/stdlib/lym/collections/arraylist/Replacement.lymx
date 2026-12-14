@@ -1,0 +1,202 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listAtValue
+import lym.collections.listSize
+
+// Updating an existing position never extends the logical sequence.
+public ghost fun replaced<A: Type>(items: List<A>,i: Nat,x: A): List<A> = when (items) {
+    case List.nil => List.nil<A>
+    case List.cons(y,rest) => when (i) {
+        case Nat.Zero => List.cons<A>(x,rest)
+        case Nat.Succ(j) => List.cons<A>(y,replaced(rest,j,x))
+    }
+}
+
+public theorem replacedSize<A: Type>(items: List<A>,x: A): (i: Nat) ->
+    listSize(replaced(items,i,x)) == listSize(items) by proof {
+    @induct(items) {
+        case List.nil => { @intro(i) @exact(refl) }
+        case List.cons(_,rest) with ih => {
+            @intro(i)
+            when (i) {
+                case Nat.Zero => @exact(refl)
+                case Nat.Succ(j) => @exact(congrArg({ k: Nat -> Nat.Succ(k) },listSize(replaced(rest,j,x)),listSize(rest),ih(j)))
+            }
+        }
+    }
+}
+
+public theorem replacedAt<A: Type>(items: List<A>,x: A): (i: Nat) ->
+    Lt<i,listSize(items)> -> listAtValue(replaced(items,i,x),i,x) by proof {
+    @induct(items) {
+        case List.nil => { @intro(i) @intro(missing) when (missing) {} }
+        case List.cons(_,rest) with ih => {
+            @intro(i)
+            when (i) {
+                case Nat.Zero => { @intro(valid) @exact(refl) }
+                case Nat.Succ(j) => @exact(ih(j))
+            }
+        }
+    }
+}
+
+internal theorem replaceLast<A: Type>(ys: List<A>,y: A,x: A):
+    replaced(listAppend(ys,List.cons<A>(y,List.nil<A>)),listSize(ys),x) == listAppend(ys,List.cons<A>(x,List.nil<A>)) by proof {
+    @induct(ys) {
+        case List.nil => @exact(refl)
+        case List.cons(head,rest) with ih => {
+            @exact(congrArg({ tail: List<A> -> List.cons<A>(head,tail) },
+                replaced(listAppend(rest,List.cons<A>(y,List.nil<A>)),listSize(rest),x),
+                listAppend(rest,List.cons<A>(x,List.nil<A>)),ih))
+        }
+    }
+}
+
+internal theorem replaceBefore<A: Type>(ys: List<A>,tail: List<A>,x: A):
+    (i: Nat) -> Lt<i,listSize(ys)> ->
+    replaced(listAppend(ys,tail),i,x) == listAppend(replaced(ys,i,x),tail) by proof {
+    @induct(ys) {
+        case List.nil => { @intro(i) @intro(missing) when (missing) {} }
+        case List.cons(head,rest) with ih => {
+            @intro(i)
+            when (i) {
+                case Nat.Zero => { @intro(valid) @exact(refl) }
+                case Nat.Succ(j) => {
+                    @intro(valid)
+                    @exact(congrArg({ zs: List<A> -> List.cons<A>(head,zs) },
+                        replaced(listAppend(rest,tail),j,x),listAppend(replaced(rest,j,x),tail),ih(j,valid)))
+                }
+            }
+        }
+    }
+}
+
+internal theorem changedEarlier<A: Type>(ys: List<A>,entry: Option<A>,i: Nat,x: A,earlier: Lt<i,listSize(ys)>):
+    includeSlot(replaced(ys,i,x),entry) == replaced(includeSlot(ys,entry),i,x) by proof {
+    when (entry) {
+        case Option.none => @exact(refl)
+        case Option.some(last) => {
+            @rewrite(replaceBefore(ys,List.cons<A>(last,List.nil<A>),x,i,earlier))
+            @exact(refl)
+        }
+    }
+}
+
+internal theorem changedLast<A: Type>(ys: List<A>,entry: Option<A>,x: A):
+    listSize(includeSlot(ys,entry)) == Nat.Succ(listSize(ys)) ->
+    listAppend(ys,List.cons<A>(x,List.nil<A>)) == replaced(includeSlot(ys,entry),listSize(ys),x) by proof {
+    when (entry) {
+        case Option.none => {
+            @intro(longer)
+            @have(impossible, natLe(Nat.Succ(listSize(ys)),listSize(ys))) {
+                @exact(transport({ size: Nat -> natLe(size,listSize(ys)) },listSize(ys),Nat.Succ(listSize(ys)),longer,natLeReflexive(listSize(ys))))
+            }
+            @have(absurd, False) { @exact(natLeSuccIrreflexive(listSize(ys),impossible)) }
+            when (absurd) {}
+        }
+        case Option.some(y) => {
+            @intro(longer)
+            @rewrite(replaceLast(ys,y,x))
+            @exact(refl)
+        }
+    }
+}
+
+internal theorem absentSlot<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Nat,missing: Not<Lt<i,n.toNat>>):
+    slot(xs,i) == Option.none<A> by proof {
+    @exact(dif_neg<Option<A>>(Lt<i,n.toNat>,ltDecision(i,n.toNat),
+        { h -> xs.getIndexed(Index<n>(Size(i),h)) },{ _ -> Option.none<A> },missing))
+}
+
+internal theorem otherSlot<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Nat,valid: Lt<i,n.toNat>,x: Option<A>,k: Nat,different: Not<i == k>):
+    slot(xs.updatedIndexed(Index<n>(Size(i),valid),x),k) == slot(xs,k) by proof {
+    when (ltDecision(k,n.toNat)) {
+        case Decidable.isTrue(inside) => {
+            @rewrite(slotRead(xs,k,inside))
+            @rewrite(slotRead(xs.updatedIndexed(Index<n>(Size(i),valid),x),k,inside))
+            @exact(getUpdatedOther(xs,Index<n>(Size(i),valid),Index<n>(Size(k),inside),x,different))
+        }
+        case Decidable.isFalse(missing) => {
+            @rewrite(absentSlot(xs,k,missing))
+            @exact(absentSlot(xs.updatedIndexed(Index<n>(Size(i),valid),x),k,missing))
+        }
+    }
+}
+
+internal theorem changeAtEnd<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,x: A,prior: listSize(prefixValues(xs,k)) == k,
+        full: listSize(includeSlot(prefixValues(xs,k),slot(xs,k))) == Nat.Succ(k)):
+    (valid: Lt<k,n.toNat>) -> prefixValues(xs.updatedIndexed(Index<n>(Size(k),valid),Option.some<A>(x)),Nat.Succ(k)) ==
+        replaced(includeSlot(prefixValues(xs,k),slot(xs,k)),k,x) by proof {
+    @intro(valid)
+    @rewrite(appendedValues(xs,k,valid,x))
+    @have(longer, listSize(includeSlot(prefixValues(xs,k),slot(xs,k))) == Nat.Succ(listSize(prefixValues(xs,k)))) {
+        @rewrite(prior)
+        @exact(full)
+    }
+    @have(last, listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>)) ==
+        replaced(includeSlot(prefixValues(xs,k),slot(xs,k)),listSize(prefixValues(xs,k)),x)) {
+        @exact(changedLast(prefixValues(xs,k),slot(xs,k),x,longer))
+    }
+    @exact(eqTrans(listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>)),
+        replaced(includeSlot(prefixValues(xs,k),slot(xs,k)),listSize(prefixValues(xs,k)),x),
+        replaced(includeSlot(prefixValues(xs,k),slot(xs,k)),k,x),last,
+        congrArg({ j: Nat -> replaced(includeSlot(prefixValues(xs,k),slot(xs,k)),j,x) },listSize(prefixValues(xs,k)),k,prior)))
+}
+
+internal theorem changePosition<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Nat,x: A):
+    (i: Nat) -> (valid: Lt<i,n.toNat>) -> Lt<i,length> -> listSize(prefixValues(xs,length)) == length ->
+    prefixValues(xs.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),length) ==
+        replaced(prefixValues(xs,length),i,x) by proof {
+    @induct(length) {
+        case Nat.Zero => { @intro(i) @intro(valid) @intro(below) when (below) {} }
+        case Nat.Succ(k) with ih => {
+            @rewrite(prefixStep(xs,k))
+            @intro(i)
+            when (natDecidableEq(i,k)) {
+                case Decidable.isTrue(same) => {
+                    @rewrite(same)
+                    @intro(valid) @intro(below) @intro(full)
+                    @exact(changeAtEnd(xs,k,x,densePrevious(prefixValues(xs,k),slot(xs,k),k,prefixBound(xs,k),full),full,valid))
+                }
+                case Decidable.isFalse(different) => {
+                    @intro(valid) @intro(below) @intro(full)
+                    @have(earlier, Lt<i,k>) {
+                        @exact(natLeBeforeSuccessor(Nat.Succ(i),k,below,{ eq -> different(natSuccInjective(i,k,eq)) }))
+                    }
+                    @have(prior, listSize(prefixValues(xs,k)) == k) {
+                        @exact(densePrevious(prefixValues(xs,k),slot(xs,k),k,prefixBound(xs,k),full))
+                    }
+                    @have(inside, Lt<i,listSize(prefixValues(xs,k))>) { @rewrite(prior) @exact(earlier) }
+                    @have(step, includeSlot(prefixValues(xs.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),k),
+                        slot(xs.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),k)) ==
+                        replaced(includeSlot(prefixValues(xs,k),slot(xs,k)),i,x)) {
+                        @rewrite(ih(i,valid,earlier,prior))
+                        @rewrite(otherSlot(xs,i,valid,Option.some<A>(x),k,different))
+                        @exact(changedEarlier(prefixValues(xs,k),slot(xs,k),i,x,inside))
+                    }
+                    @rewrite(prefixStep(xs.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),k))
+                    @exact(step)
+                }
+            }
+        }
+    }
+}
+
+public ghost fun writesElement<A: Type>(items: List<A>,length: Size,i: Size,x: A,out: List<A>): Prop #transparent =
+    listSize(items) == length.toNat -> out == replaced(items,i.toNat,x)
+
+internal theorem writePosition<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,length.toNat> ->
+    writesElement(prefixValues(xs,length.toNat),length,i,x,
+        prefixValues(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),length.toNat)) by proof {
+    when (i) {
+        case Size(j) => @exact(changePosition(xs,length.toNat,x,j))
+    }
+}

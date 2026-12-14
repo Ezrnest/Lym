@@ -40,6 +40,10 @@ python3 tools/check_collections.py array-list
 
 扩容先检查两处存储分离、长度不超过旧容量，再由新容量不减推出目标界限。`copyPrefix` 在这三个静态前提下证明终止、无异常、只读源数组和只写目标数组。它把两份入口快照、剩余区间和每一轮的真实写后快照联系起来。退出时源数组不变，[区间定理](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)保证目标前缀逐项等于入口的源值，尾段仍为目标入口值。前缀可以为空，源和目标的容量可以不同。更换为[正向复制](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)也须满足同一后件。把赋值改成写入空槽即使保留所有证明语句，仍会在回边失败。
 
+[按位置读取](array-list/stdlib/lym/collections/arraylist/Positions.lymx)的公开观察 `xs.at(i)` 只看逻辑区间。越界时为 `none`，有效的嵌套空值为 `some(none)`。`get(i)` 正常返回时，入口和出口的 `at(i)` 都等于 `some(result)`，且不写入。[`set(i,x)`](array-list/stdlib/lym/collections/arraylist/Replacement.lymx) 只允许写入口存储选中的数组，正常返回时有 `at(i) == some(x)`。两者都证明终止并在程序异常时保持序列。写入还在两种出口保持长度。客户 `setAndRead` 不导入数组模块，通过别名读回刚写的值。将后件换到[任意另一位置](../../tests/installed-toolchain/collections/array-list/RejectedPosition.lym)会被拒绝。
+
+整表规律显式使用 `listSize(contents) == length.toNat`。在此入口条件下，`readsElement` 给出序列下标处的元素，`writesElement` 给出 `replaced` 对整条序列的单点替换。`replacedSize` 和 `replacedAt` 分别说明长度和目标位置。一般下标规律通过对前缀长度归纳证明。上述别名读回的等式不需要这个附加条件。
+
 `snapshot()` 复制槽位，保留引用元素的身份。`view(xs,start,end)` 建立半开区间，每次使用都核对整个区间是否仍有效。扩容后视图读取当前数组，缩短可能使它失效，插入可能改变同一下标对应的元素。
 
 `get`、`set`、`removeAt` 的入口前提要求 `i < length`，`insert` 允许 `i == length`。判定使用已求值的接收者和当前逻辑长度，先于方法体中的重入检查。客户用有预留空间的空类型列表、未占用槽位和别名缩短后的过期下标检验这些界限。

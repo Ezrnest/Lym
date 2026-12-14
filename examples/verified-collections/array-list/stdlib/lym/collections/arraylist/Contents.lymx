@@ -34,6 +34,9 @@ public ghost fun prefixValues<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Na
     case Nat.Succ(i) => includeSlot(prefixValues(xs,i),slot(xs,i))
 }
 
+internal theorem prefixStep<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat):
+    prefixValues(xs,Nat.Succ(k)) == includeSlot(prefixValues(xs,k),slot(xs,k)) by proof { @exact(refl) }
+
 internal theorem sameValues<A: Type,n: Size,m: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,m>,length: Nat):
     ((i: Nat) -> Lt<i,length> -> slot(ys,i) == slot(xs,i)) -> prefixValues(ys,length) == prefixValues(xs,length) by proof {
     @induct(length) {

@@ -1,0 +1,145 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listAtValue
+import lym.collections.listSize
+
+// Exactly one element must have been contributed by every live slot.
+internal theorem densePrevious<A: Type>(ys: List<A>,entry: Option<A>,k: Nat,bound: natLe(listSize(ys),k)):
+    listSize(includeSlot(ys,entry)) == Nat.Succ(k) -> listSize(ys) == k by proof {
+    when (entry) {
+        case Option.none => {
+            @intro(full)
+            @have(impossible, natLe(Nat.Succ(k),k)) {
+                @exact(transport({ size: Nat -> natLe(size,k) },listSize(ys),Nat.Succ(k),full,bound))
+            }
+            @exact(falseElimProp(listSize(ys) == k,natLeSuccIrreflexive(k,impossible)))
+        }
+        case Option.some(x) => {
+            @intro(full)
+            @exact(natSuccInjective(listSize(ys),k,
+                eqTrans(Nat.Succ(listSize(ys)),listSize(listAppend(ys,List.cons<A>(x,List.nil<A>))),Nat.Succ(k),
+                    eqSym(listSize(listAppend(ys,List.cons<A>(x,List.nil<A>))),Nat.Succ(listSize(ys)),singletonGrowth(ys,x)),full)))
+        }
+    }
+}
+
+internal theorem lastPosition<A: Type>(ys: List<A>,x: A):
+    listAtValue(listAppend(ys,List.cons<A>(x,List.nil<A>)),listSize(ys),x) by proof {
+    @induct(ys) {
+        case List.nil => @exact(refl)
+        case List.cons(_,tail) with ih => @exact(ih)
+    }
+}
+
+internal theorem keepPosition<A: Type>(ys: List<A>,tail: List<A>,x: A):
+    (i: Nat) -> listAtValue(ys,i,x) -> listAtValue(listAppend(ys,tail),i,x) by proof {
+    @induct(ys) {
+        case List.nil => { @intro(i) @intro(missing) when (missing) {} }
+        case List.cons(_,rest) with ih => {
+            @intro(i)
+            when (i) {
+                case Nat.Zero => { @intro(first) @exact(first) }
+                case Nat.Succ(j) => @exact(ih(j))
+            }
+        }
+    }
+}
+
+internal theorem includePosition<A: Type>(ys: List<A>,entry: Option<A>,i: Nat,x: A,seen: listAtValue(ys,i,x)):
+    listAtValue(includeSlot(ys,entry),i,x) by proof {
+    when (entry) {
+        case Option.none => @exact(seen)
+        case Option.some(last) => @exact(keepPosition(ys,List.cons<A>(last,List.nil<A>),x,i,seen))
+    }
+}
+
+internal theorem prefixPosition<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Nat):
+    (i: Nat) -> (x: A) -> Lt<i,length> -> slot(xs,i) == Option.some<A>(x) ->
+    listSize(prefixValues(xs,length)) == length -> listAtValue(prefixValues(xs,length),i,x) by proof {
+    @induct(length) {
+        case Nat.Zero => { @intro(i) @intro(x) @intro(below) when (below) {} }
+        case Nat.Succ(k) with ih => {
+            @rewrite(prefixStep(xs,k))
+            @intro(i) @intro(x) @intro(below) @intro(seen) @intro(full)
+            @have(prior, listSize(prefixValues(xs,k)) == k) {
+                @exact(densePrevious(prefixValues(xs,k),slot(xs,k),k,prefixBound(xs,k),full))
+            }
+            @have(step, listAtValue(includeSlot(prefixValues(xs,k),slot(xs,k)),i,x)) {
+                when (natDecidableEq(i,k)) {
+                    case Decidable.isTrue(same) => {
+                        @have(last, slot(xs,k) == Option.some<A>(x)) { @rewriteBack(same) @exact(seen) }
+                        @rewrite(last)
+                        @rewrite(same)
+                        @have(found, listAtValue(listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>)),k,x)) {
+                            @exact(transport({ j: Nat -> listAtValue(listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>)),j,x) },
+                                listSize(prefixValues(xs,k)),k,prior,lastPosition(prefixValues(xs,k),x)))
+                        }
+                        @exact(found)
+                    }
+                    case Decidable.isFalse(different) => {
+                        @have(earlier, Lt<i,k>) {
+                            @exact(natLeBeforeSuccessor(Nat.Succ(i),k,below,{ eq -> different(natSuccInjective(i,k,eq)) }))
+                        }
+                        @exact(includePosition(prefixValues(xs,k),slot(xs,k),i,x,ih(i,x,earlier,seen,prior)))
+                    }
+                }
+            }
+            @exact(step)
+        }
+    }
+}
+
+public ghost fun readsElement<A: Type>(items: List<A>,length: Size,i: Size,x: A): Prop #transparent =
+    listSize(items) == length.toNat -> listAtValue(items,i.toNat,x)
+
+internal theorem readPosition<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,length.toNat> -> xs.getIndexed(Index<n>(i,inside)) == Option.some<A>(x) ->
+    readsElement(prefixValues(xs,length.toNat),length,i,x) by proof {
+    when (i) {
+        case Size(j) => {
+            @intro(inside) @intro(below) @intro(seen)
+            @have(actual, slot(xs,j) == Option.some<A>(x)) { @rewrite(slotRead(xs,j,inside)) @exact(seen) }
+            @exact(prefixPosition(xs,length.toNat,j,x,below,actual))
+        }
+    }
+}
+
+internal theorem slotCell<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> xs.getIndexed(Index<n>(i,inside)) == Option.some<A>(x) ->
+    slot(xs,i.toNat) == Option.some<A>(x) by proof {
+    when (i) {
+        case Size(j) => { @intro(inside) @intro(seen) @rewrite(slotRead(xs,j,inside)) @exact(seen) }
+    }
+}
+
+// Preserve none as a valid nested payload and hide storage beyond the logical end.
+public ghost fun liveElement<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size): Option<A> =
+    dite<Option<A>>(Lt<i.toNat,length.toNat>,ltDecision(i.toNat,length.toNat),
+        { _ -> slot(xs,i.toNat) },{ _ -> Option.none<A> })
+
+internal theorem readCell<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,length.toNat> -> xs.getIndexed(Index<n>(i,inside)) == Option.some<A>(x) ->
+    liveElement(xs,length,i) == Option.some<A>(x) by proof {
+    @intro(inside) @intro(live) @intro(seen)
+    @have(equal, liveElement(xs,length,i) == slot(xs,i.toNat)) {
+        @exact(dif_pos<Option<A>>(Lt<i.toNat,length.toNat>,ltDecision(i.toNat,length.toNat),
+            { _ -> slot(xs,i.toNat) },{ _ -> Option.none<A> },live))
+    }
+    @rewrite(equal)
+    @exact(slotCell(xs,i,x,inside,seen))
+}
+
+internal theorem wroteCell<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,length.toNat> ->
+    liveElement(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),length,i) == Option.some<A>(x) by proof {
+    @intro(inside) @intro(live)
+    @exact(readCell(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),length,i,x,inside,live,
+        getUpdatedSame(xs,Index<n>(i,inside),Option.some<A>(x))))
+}

@@ -3,6 +3,7 @@ import lym.collections.arraylist.*
 import lym.core.*
 import lym.collections.listAppend
 import lym.collections.listSize
+import lym.collections.optionSomeInjective
 import lym.math.nat.*
 import lym.math.nat.compare.*
 import lym.math.nat.order.*
@@ -30,6 +31,23 @@ private fun appendTwice<A: Type>(xs: ArrayList<A>,x: A,y: A): Unit #terminating
     val alias = xs
     xs.add(x)
     alias.add(y)
+}
+
+private fun setAndRead<A: Type>(xs: ArrayList<A>,i: Size,x: A): A #terminating
+    #ensures { result == x }
+    #ensures { xs.length == old(xs.length) }
+    #ensures { writesElement(old(xs.contents),old(xs.length),i,x,xs.contents) } {
+    val alias = xs
+    xs.set(i,x)
+    ghost val before = alias.at
+    val written = check { before(i) == Option.some<A>(x) } by proof { @assumption() }
+    val actual = alias.get(i)
+    val saw = check { before(i) == Option.some<A>(actual) } by proof { @assumption() }
+    check { actual == x } by proof {
+        @exact(optionSomeInjective(actual,x,eqTrans(Option.some<A>(actual),before(i),Option.some<A>(x),
+            eqSym(before(i),Option.some<A>(actual),saw),written)))
+    }
+    return actual
 }
 
 private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
@@ -104,7 +122,7 @@ private fun base(): List<List<Nat>> #nothrow = try {
     xs.insert(2,30)
     val first = ys.snapshot()
     val gone = xs.removeAt(1)
-    xs.set(1,21)
+    val written = setAndRead(xs,1,21)
     reserveAlias(xs,9)
     xs.addAll(xs)
     val second = xs.snapshot()
@@ -112,7 +130,7 @@ private fun base(): List<List<Nat>> #nothrow = try {
     xs.clear()
     val zero = xs.snapshot()
     xs.add(9);
-    [first,second,zero,xs.snapshot(),[gone,bad,xs.size().toNat,xs.capacity().toNat]]
+    [first,second,zero,xs.snapshot(),[gone,written,bad,xs.size().toNat,xs.capacity().toNat]]
 } catch { case caught: Exception => [[99]] }
 
 private fun transform(stop: Nat): List<List<Nat>> #nothrow = try {
