@@ -497,9 +497,10 @@ private fun LymKernel.runtimeType(
     val constructor = family.constructors.single()
     val telescope = constructor.type.instantiateLevels(levels).applyRuntimeParameters(arguments) ?: return null
     val storage = bindings.recordStorageOf(family)
+    // A reference has a uniform storage carrier even without a record template.
+    // Keep its scoped arguments for checking the actual field and constructor.
     val fields = runtimeFields(context, telescope, bindings, nestedTypes, bindings.ghostsOf(constructor.name), family.parameterCount,
-        typeParameters = typeParameters, admitsNominalEndpoints = true,
-        nominalSlots = if (storage == null) emptyMap() else nominalSlots)
+        typeParameters = typeParameters, admitsNominalEndpoints = true, nominalSlots = nominalSlots)
         ?: return null
     if (storage == null && fields.any { it.type is RuntimeTypeParameter }) return null
     if (storage != null && (storage.size != fields.size || storage.indices.any { storage[it].sourceIndex != fields[it].sourceIndex })) {

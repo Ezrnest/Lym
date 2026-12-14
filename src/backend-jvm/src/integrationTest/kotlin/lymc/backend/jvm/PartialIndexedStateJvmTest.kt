@@ -22,6 +22,43 @@ import org.junit.jupiter.api.io.TempDir
 class PartialIndexedStateJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aGenericRecordKeepsTheExactTypeAndIdentityOfANestedReference() {
+        val file = root.resolve("nested").createDirectories().resolve("Entry.lym")
+        val source = """
+            package nested
+            import lym.core.*
+            private class Cell<A: Type>(var value: A)
+            private inductive class Box<A: Type>(cell: Cell<A>): Type
+            private class Owner<A: Type>(private var data: Box<A>) {
+                public fun put(next: A): Unit #nothrow {
+                    val cell = this.data.cell
+                    cell.value = next
+                }
+            }
+            public fun entry(n: Nat): Pair<Nat,Bool> #nothrow {
+                val nums = Cell<Nat>(0)
+                val flags = Cell<Bool>(true)
+                val a = Owner<Nat>(Box<Nat>(nums))
+                val b = Owner<Bool>(Box<Bool>(flags))
+                a.put(n)
+                b.put(false)
+                return (nums.value,flags.value)
+            }
+        """.trimIndent()
+        file.writeText(source)
+        val compilation = CompilationSession().use { compiler ->
+            val checked = compiler.check(listOf(file), listOf(root))
+            file.writeText(source.replace("Box<Nat>(nums)", "Box<Nat>(flags)"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("nested.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("nested.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(17, false)", runtime.display(17)) }
+    }
+
     @Test fun typeArgumentsOfAFinalMethodFollowTheReceiversParameters() {
         val file = root.resolve("methods").createDirectories().resolve("Entry.lym")
         val source = """

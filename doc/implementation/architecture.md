@@ -68,6 +68,8 @@
 
 已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
+记录的实例字段与共享存储模板分开解析。例如 `Box<A>` 的字段是 `Cell<A>` 时，即使记录不需要共享模板，解析字段仍要保留当前作用域内的类型实参。JVM 可用统一的引用槽，构造、投影和写入仍按对应的 `Cell<A>` 实例核对。[嵌套引用的类型与别名回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)
+
 ## 效果程序的受检事实
 
 [程序对应检查](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt)逐点比对 SIR 与 Core 工作体，核对操作数、求值顺序及后继。安装事务在整项检查成功后提交。[受检程序点](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectSites.kt)随工作体传给证明组合、链接和执行入口。构造证明时用到的临时上下文和回调适配器登记表由对应的检查阶段管理。
