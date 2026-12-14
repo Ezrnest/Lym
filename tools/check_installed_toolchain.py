@@ -110,6 +110,19 @@ def run(tool, arguments, directory, environment, rejection=None):
     return result.stdout.splitlines(), time.monotonic() - start
 
 
+def check_rejections(checker, inputs, issuer, environment, elapsed, changes):
+    client = Path(inputs[-1])
+    original = client.read_text()
+    try:
+        for label, good, bad, reasons in changes:
+            if good not in original:
+                raise RuntimeError(f"missing rejection case {label} in {client.name}")
+            client.write_text(original.replace(good, bad, 1))
+            _, elapsed[label] = run(checker, ["check", *inputs], issuer, environment, rejection=reasons)
+    finally:
+        client.write_text(original)
+
+
 def maintenance_tool(checker):
     checker = Path(checker).resolve()
     return checker.parent.parent / "libexec" / f"lym-maintenance{checker.suffix}"

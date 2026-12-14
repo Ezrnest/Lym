@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Lock
 
 from proof_attachments import ProofAudit
+from check_structure_proofs import category_case, subgroup_case
 from check_tactic_traces import (check_grouped, check_indexed, check_polynomial, check_retry, check_schedule,
                                  check_search, check_simplification)
 
@@ -202,15 +203,72 @@ def finite_case(checker, record):
                          verified={*insert_proofs, theorem, helper})
 
 
+def example(*args, **kwargs):
+    return lambda checker, record: check_case(checker, record, *args, **kwargs)
+
+
+CASES = {
+    "finiteSets": finite_case,
+    "polynomial": polynomial_case,
+    "worker": worker_case,
+    "subgroup": subgroup_case,
+    "category": category_case,
+    "indexed": example("balanced", ["balanced/Tree.lymx"],
+        "client/Mirror.lymx", "balanced.join", "client.generated",
+        controls=(("fixed", "client.fixed"),),
+        variants=(("manual", "client.handwritten"), ("explicit", "client.explicit"),
+                  ("nested", "client.nested"), ("generalized", "client.generalized")),
+        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_indexed,
+        independent=(("induction", "induction/Index.lymx"),)),
+    "publishedFoldProof": example("formalization",
+        ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
+        "customer.explicitUniverse", variants=(("group", "customer.groupedAppend"),),
+        controls=(("computation", "customer.selectedFoldResults"), ("dictionary", "customer.abstractRightUnit"),
+                  ("abstraction", "customer.everyRightUnit"))),
+    "nestedTree": example("trees", ["trees/Tree.lymx"],
+        ["customer/TreeProofs.lymx", "client/Children.lymx", "client/Paths.lymx"],
+        "trees.mapSize", "customer.preservedSize", check_mismatch=True,
+        controls=(("byChildren", "client.byChildren"), ("fromLeft", "client.fromLeft"),
+                  ("fromRight", "client.fromRight")),
+        independent=(("companions", "companions/Induct.lymx"), ("paths", "paths/Types.lymx")),
+        inspect_client=check_grouped),
+    "heuristic": example("one", ["one/Choose.lymx"],
+        "client/Select.lymx", "one.atOne", "client.reconsider",
+        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_search,
+        independent=(("search", "search/Select.lymx"), ("zero", "zero/Choose.lymx"))),
+    "schedule": example("zero", ["zero/Choose.lymx"],
+        "client/Schedule.lymx", "zero.atZero", "client.replayFirst",
+        variants=(("saved", "client.savedFirst"), ("long", "client.longSaved")),
+        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_schedule,
+        independent=(("planner", "planner/Schedule.lymx"), ("one", "one/Choose.lymx"))),
+    "retry": example("one", ["one/Choose.lymx"],
+        "client/Budget.lymx", "one.atOne", "client.limitExecution",
+        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_retry,
+        independent=(("planner", "planner/Schedule.lymx"), ("zero", "zero/Choose.lymx"),
+                     ("strategies", "strategies/Retry.lymx"))),
+    "multiset": example("fixture.quotient",
+        ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
+        "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",
+        provider_root=PACKAGES, client_root=PACKAGES, provider_control="fixture.quotient.cardOfList",
+        theorem_axiom="lym.quotient.quotSound"),
+    "simplification": example("guard", ["guard/Fixed.lymx"],
+        "client/Simplify.lymx", "guard.fixed", "client.useBoth",
+        provider_root=SIMPLIFICATION, client_root=SIMPLIFICATION, inspect_client=check_simplification,
+        independent=(("strategy", "strategy/Simplify.lymx"), ("boxes", "boxes/Rules.lymx", "boxes.remove"))),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checker", type=Path, help="installed lymc-checker/bin/lymc")
     parser.add_argument("report", type=Path, help="output JSON")
     parser.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1, help="independent fixture processes to run at once")
+    parser.add_argument("--case", dest="cases", choices=CASES, action="append", help="limit to a named case (repeatable)")
     args = parser.parse_args()
+    selected = set(args.cases or CASES)
     checker = args.checker.resolve(strict=True)
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    results = {"complete": False}
+    results = {"complete": False, "scope": {"cases": sorted(selected), "jobs": args.jobs}}
     lock = Lock()
 
     def save():
@@ -229,53 +287,7 @@ def main():
 
     save()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        tasks = [
-            pool.submit(finite_case, checker, reporter("finiteSets")),
-            pool.submit(polynomial_case, checker, reporter("polynomial")),
-            pool.submit(worker_case, checker, reporter("worker")),
-            pool.submit(check_case, checker, reporter("indexed"), "balanced", ["balanced/Tree.lymx"],
-                        "client/Mirror.lymx", "balanced.join", "client.generated",
-                        controls=(("fixed", "client.fixed"),),
-                        variants=(("manual", "client.handwritten"), ("explicit", "client.explicit"),
-                                  ("nested", "client.nested"), ("generalized", "client.generalized")),
-                        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_indexed,
-                        independent=(("induction", "induction/Index.lymx"),)),
-            pool.submit(check_case, checker, reporter("publishedFoldProof"), "formalization",
-                        ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
-                        "customer.explicitUniverse", variants=(("group", "customer.groupedAppend"),),
-                        controls=(("computation", "customer.selectedFoldResults"), ("dictionary", "customer.abstractRightUnit"),
-                                  ("abstraction", "customer.everyRightUnit"))),
-            pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
-                        ["customer/TreeProofs.lymx", "client/Children.lymx", "client/Paths.lymx"],
-                        "trees.mapSize", "customer.preservedSize", check_mismatch=True,
-                        controls=(("byChildren", "client.byChildren"), ("fromLeft", "client.fromLeft"),
-                                  ("fromRight", "client.fromRight")),
-                        independent=(("companions", "companions/Induct.lymx"), ("paths", "paths/Types.lymx")),
-                        inspect_client=check_grouped),
-            pool.submit(check_case, checker, reporter("heuristic"), "one", ["one/Choose.lymx"],
-                        "client/Select.lymx", "one.atOne", "client.reconsider",
-                        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_search,
-                        independent=(("search", "search/Select.lymx"), ("zero", "zero/Choose.lymx"))),
-            pool.submit(check_case, checker, reporter("schedule"), "zero", ["zero/Choose.lymx"],
-                        "client/Schedule.lymx", "zero.atZero", "client.replayFirst",
-                        variants=(("saved", "client.savedFirst"), ("long", "client.longSaved")),
-                        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_schedule,
-                        independent=(("planner", "planner/Schedule.lymx"), ("one", "one/Choose.lymx"))),
-            pool.submit(check_case, checker, reporter("retry"), "one", ["one/Choose.lymx"],
-                        "client/Budget.lymx", "one.atOne", "client.limitExecution",
-                        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_retry,
-                        independent=(("planner", "planner/Schedule.lymx"), ("zero", "zero/Choose.lymx"),
-                                     ("strategies", "strategies/Retry.lymx"))),
-            pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
-                        ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
-                        "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",
-                        provider_root=PACKAGES, client_root=PACKAGES, provider_control="fixture.quotient.cardOfList",
-                        theorem_axiom="lym.quotient.quotSound"),
-            pool.submit(check_case, checker, reporter("simplification"), "guard", ["guard/Fixed.lymx"],
-                        "client/Simplify.lymx", "guard.fixed", "client.useBoth",
-                        provider_root=SIMPLIFICATION, client_root=SIMPLIFICATION, inspect_client=check_simplification,
-                        independent=(("strategy", "strategy/Simplify.lymx"), ("boxes", "boxes/Rules.lymx", "boxes.remove"))),
-        ]
+        tasks = [pool.submit(check, checker, reporter(key)) for key, check in CASES.items() if key in selected]
         for task in as_completed(tasks):
             task.result()
     results["complete"] = True

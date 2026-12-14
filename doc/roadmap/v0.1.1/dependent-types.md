@@ -24,7 +24,7 @@
 
 **已有实现。** [内核比较](../../../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt)处理已定型的 `succ`、`max`、`imax`。只有界不足以决定比较时，才区分相关变量为零和为正的情形。`imax(u,v+1) = max(u,v+1)` 对所有赋值成立，`imax(u,v) = max(u,v)` 在 `u=1,v=0` 时不成立。有限赋值用于[交叉回归](../../../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)，判定依据见[内核规范](../../kernel-rule-spec.md)。[前端推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)目前主要匹配表达式形状，支持显式层级实参。
 
-**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布[范畴、函子与自然变换](../../../src/toolchain/src/test/resources/category/Category.lymx)。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。
+**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布[范畴、函子与自然变换](../../../tests/installed-toolchain/structures/category/Category.lymx)。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。
 
 **最大值已知时的推断。** 同一归纳族的层级实参要求相等。`identityAt` 只给出 `max(?u,?v) = 2`，显式写 `.{1, 2}` 可以核验，省略时须拒绝猜测。`wideObjects` 用范畴的对象层级给出该等式、用态射层级给出 `?u = 1`，`wideArrows` 交换两个约束的位置。两种顺序都应推出 `?v = 2`。如果已知的 `?u` 本身为二，`?v` 仍不唯一。
 
@@ -38,9 +38,9 @@
 
 ## 函子复合与函子范畴
 
-[提供方](../../../src/toolchain/src/test/resources/category/Category.lymx)把左右单位律和结合律放在 `Category` 的证明字段中。`composeFunctor(G, F)` 依次用 `F` 和 `G` 各自的规律证明保持恒等与复合。自然变换的恒等分量取目标范畴的恒等态射。复合的自然性由 `pasteSquares` 沿公共边拼接两个交换方块得到。
+[提供方](../../../tests/installed-toolchain/structures/category/Category.lymx)把左右单位律和结合律放在 `Category` 的证明字段中。`composeFunctor(G, F)` 依次用 `F` 和 `G` 各自的规律证明保持恒等与复合。自然变换的恒等分量取目标范畴的恒等态射。复合的自然性由 `pasteSquares` 沿公共边拼接两个交换方块得到。
 
-[客户](../../../src/toolchain/src/test/resources/client/FunctorCategory.lymx)只导入发布接口，检查以下等式并重放证明。
+[客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)只导入发布接口，检查以下等式并重放证明。
 
 | 目标 | 证明和显式公理依赖 |
 | --- | --- |

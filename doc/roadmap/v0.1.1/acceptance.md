@@ -255,6 +255,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [环的定义](../../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)把第二个父记录的逆元律索引固定为第一个父记录的加法幺半群。安装版移走库、源码和缓存后，[客户](../../../tests/installed-toolchain/polynomial/client/Ring.lymx)的 `shared` 和 `roundTrip` 分别凭 79,641 和 80,774 字节的附件通过完整复核，无待补定理和额外公理。前者直接用 `refl`，后者先对记录及其逆元律分情况。把同载体的独立加法群传给第二个父位置，即使另有父记录相等的证明，诊断也指向传入的逆元律，列出两条路径的 `op`。此轮九组安装版审计共三十九份附件，`--jobs 3` 一次运行用时 88.75 秒。
 
+[安装版子群回归](../../../tools/check_structure_proofs.py)每次签发后移走对应源码，依次发布环、子群与同态。移走三份库和缓存后，客户的 `cancelInside` 附件为 72,189 字节，补入 `subgroup.memberExt` 后用时 2.03 秒。另一份 `imageAdd` 为 72,067 字节，须先沿 `hom.mapSubAdd` 才能到达 `subgroup.memberExt`。两份补证一同提供时两种顺序都通过，正序用时 1.79 秒。两条链均无公理依赖。去掉类型、函数、值三种转换之一，省略原群或封闭性，换成另一个群或同时给出两个等优候选，七项均被拒绝。
+
 先在代数库内独立证明正规化保持求值，对抽象交换半环验证该定理。把证据换成同类型而运算不同的字典所给的规律，须在回填时失败。
 
 [手写客户](../../../tests/installed-toolchain/polynomial/client/Checked.lymx)已在 `A : Type u` 上组合[求值等式](../../../tests/installed-toolchain/polynomial/algebra/Certificates.lymx)验证平方展开式。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)拒绝同编号的两个抽象变量冒充同一因子，也拒绝把另一份结构的证据用在本次乘法中。移走库与源码后，客户附件要求 `algebra.agree`、`algebra.normalizedAdd` 和 `algebra.normalizedMul`。补齐后三份证明共同引用的引理按声明身份核验，共复核七条公开定理，不透明前提及实际公理均为空。
@@ -323,7 +325,7 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 定义恒等函子、函子复合并证明相应规律。以函子为对象、自然变换为态射构造函子范畴。客户依据公开方程核对恒等和逐分量复合，证明范畴律。若从逐点等式得到函数等式时使用 [`funExt`](../../stdlib/logic-axioms.md)，须显式导入并计入该证明的依赖。端点不匹配、缺失自然性证明、层级被强行固定或未经证明的搬运都应拒绝。 [函子范畴参照](https://leanprover-community.github.io/mathlib4_docs/Mathlib/CategoryTheory/Functor/Category.html)
 
-**安装版独立复核记录。** 用 `0f124ea` 的检查器发布[提供方](../../../src/toolchain/src/test/resources/category/Category.lymx)，导出三条提供方证明，移走源码。用同一发布物检查[客户](../../../src/toolchain/src/test/resources/client/FunctorCategory.lymx)并导出两条结合律。移走生成目录及完整库后，按[独立复核流程](../../../tools/README.md#独立复核普通定理)在新进程中先检查客户证明，再用 `--with-proof` 逐一指定表中相应的提供方附件并要求 `--complete`。
+**安装版独立复核记录。** 用 `0f124ea` 的检查器发布[提供方](../../../tests/installed-toolchain/structures/category/Category.lymx)，导出三条提供方证明，移走源码。用同一发布物检查[客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)并导出两条结合律。移走生成目录及完整库后，按[独立复核流程](../../../tools/README.md#独立复核普通定理)在新进程中先检查客户证明，再用 `--with-proof` 逐一指定表中相应的提供方附件并要求 `--complete`。
 
 | 客户目标 | 只给客户附件时的未复核定理 | 补齐后的实际公理 |
 | --- | --- | --- |
@@ -331,6 +333,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | `client.transAssoc` | 经 `category.composeTrans` 引用 `category.pasteSquares` | 经 `client.transExt` 引用 `lym.logic.extensionality.function.funExt` |
 
 两条证明补齐后均通过，`opaque` 和 `opaqueDefinitions` 均为空。两者的包公理都含 `funExt`，只有后者的实际公理含这一项。复核 `client.transAssoc` 时还检查了同模块的 `componentExt`、`transExt` 及所需的私有引理。层级推断、单位律、分量方程和拒绝例见[函子复合与函子范畴](dependent-types.md#函子复合与函子范畴)。
+
+[现行复核脚本](../../../tools/check_structure_proofs.py)在安装版中逐条断言上表的依赖路径、发布摘要和实际公理。用 `--jobs 3 --case subgroup --case category --case simplification` 运行这三组用例，墙钟 37.27 秒。两份结合律附件分别为 46,255 和 52,675 字节，补齐后复核分别用时 2.10 和 2.08 秒。把同层级的两个中间范畴混用、更改显式层级、调换自然变换首尾、省略自然性证明或撤去 `funExt` 导入都会失败。把 `pasteSquares` 附在函子结合律上也会被拒为无关证明。
 
 ## 用户自定义启发式求解器
 

@@ -4,7 +4,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
-from check_installed_toolchain import run
+from check_installed_toolchain import check_rejections, run
 
 
 @contextmanager
@@ -215,16 +215,3 @@ def check_polynomial(checker, inputs, issuer, environment, record):
          ["Ring.semiring.parent.op", "Ring.additive.base.op"]),
     ])
     record("polynomial", searchSeconds=elapsed, tacticTrace=traces)
-
-
-def check_rejections(checker, inputs, issuer, environment, elapsed, changes):
-    client = Path(inputs[-1])
-    original = client.read_text()
-    try:
-        for label, good, bad, reasons in changes:
-            if good not in original:
-                raise RuntimeError(f"missing rejection case {label} in {client.name}")
-            client.write_text(original.replace(good, bad, 1))
-            _, elapsed[label] = run(checker, ["check", *inputs], issuer, environment, rejection=reasons)
-    finally:
-        client.write_text(original)

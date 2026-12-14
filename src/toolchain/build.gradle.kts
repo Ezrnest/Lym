@@ -11,9 +11,10 @@ val distributionLicense = rootProject.file("LICENSE")
 val previewJvmOptions = listOf("--enable-preview")
 val compilerCommand = "lymc"
 
-// The same algebra sources exercise the in-process checker and the installed distributions.
+// The same mathematical libraries exercise the in-process checker and the installed distributions.
 sourceSets.test {
     resources.srcDir(rootProject.file("tests/installed-toolchain/polynomial"))
+    resources.srcDir(rootProject.file("tests/installed-toolchain/structures"))
 }
 
 // Most cross-package tests copy fixture sources into fresh, isolated roots.
@@ -24,7 +25,7 @@ tasks.test {
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree("tests") {
         include("installed-toolchain/**/*.lymx", "fixtures/language/packages/**/*.lymx")
-        exclude("installed-toolchain/polynomial/**")
+        exclude("installed-toolchain/polynomial/**", "installed-toolchain/structures/**")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 

@@ -72,13 +72,13 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 子群、同态与转换
 
-[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SubgroupInterfaceTest.kt)依次发布代数、[子群](../../../src/toolchain/src/test/resources/subgroup/Subgroup.lymx)和[同态](../../../src/toolchain/src/test/resources/hom/Hom.lymx)，每次发布后都移走该包源码。`Subgroup<A, g, H>` 保存零元归属、加法封闭和取负封闭三条证明。派生加法群的元素是 `Subtype<A, H>`。其规律通过 `memberExt` 从底层等式得到。
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SubgroupInterfaceTest.kt)依次发布代数、[子群](../../../tests/installed-toolchain/structures/subgroup/Subgroup.lymx)和[同态](../../../tests/installed-toolchain/structures/hom/Hom.lymx)，每次发布后都移走该包源码。`Subgroup<A, g, H>` 保存零元归属、加法封闭和取负封闭三条证明。派生加法群的元素是 `Subtype<A, H>`。其规律通过 `memberExt` 从底层等式得到。
 
-[客户](../../../src/toolchain/src/test/resources/client/Subgroup.lymx)在 `withContext(g, c, instance subgroupGroup)` 内调用 `cancel(x)`。第一个前提选择原群 `g`，第二个前提须提供这个群、这个谓词的封闭性。只有别的群或谓词时报告缺少前提。原群歧义时，即使只有一个候选有相应的封闭性证明，也要在调用处列出两个候选。交换声明顺序或添加外层字典均不消除歧义。
+[客户](../../../tests/installed-toolchain/structures/client/Subgroup.lymx)在 `withContext(g, c, instance subgroupGroup)` 内调用 `cancel(x)`。第一个前提选择原群 `g`，第二个前提须提供这个群、这个谓词的封闭性。只有别的群或谓词时报告缺少前提。原群歧义时，即使只有一个候选有相应的封闭性证明，也要在调用处列出两个候选。交换声明顺序或添加外层字典均不消除歧义。
 
 同态的定义域和值域可以处在不同层级。客户在局部启用三项单步转换，先写 `val member: c = x`，再写 `f(member)`。前者使用子群的载体，后者分别把同态视为函数、把成员投影到底层元素。删除任一转换均在相应位置拒绝。客户用包含同态和限制同态证明加法与零元规律。
 
-[独立审计](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)移走两端源码和三个库后，`client.cancelInside` 需要 `subgroup.memberExt`。`client.imageAdd` 先报告缺 `hom.mapSubAdd`，补入后才出现 `subgroup.memberExt`。只提交第二份附件会被拒为无关证明。两份一起提交时，任一顺序均通过完整复核，无额外公理。
+[独立审计](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)移走两端源码和三个库后，`client.cancelInside` 需要 `subgroup.memberExt`。`client.imageAdd` 先报告缺 `hom.mapSubAdd`，补入后才出现 `subgroup.memberExt`。只提交第二份附件会被拒为无关证明。两份一起提交时，任一顺序均通过完整复核，无额外公理。[安装版复核](acceptance.md#代数层级子群与多项式策略)另在独立进程中核对两条链。
 
 ## 有限集与判定
 

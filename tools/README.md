@@ -87,7 +87,9 @@ provider=examples/program-contracts/user-proofs/provider
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)和[第三方工作体](../examples/program-contracts/user-proofs)共十一个项目，导出五十八份证明附件和两份实现附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)和[子群与函子范畴](../tests/installed-toolchain/structures)共十三个项目，导出六十七份证明附件和两份实现附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
+
+`subgroup` 依次发布环、子群与同态，核对错误群、缺少封闭性、候选冲突和三类转换的失败，再按客户的实际依赖逐层补证。`category` 分开核对两条结合律。`functorComplete` 的包公理包含 `funExt`，实际使用的公理为空。`transComplete` 的实际依赖通过 `client.transExt` 到达 `funExt`。[用例和检查](check_structure_proofs.py)
 
 `worker` 用同一份客户证明检查两种补证顺序。先交两条作者定理时仍须补入 `act.record`，先交工作体时两条定理均待核。用 `--complete` 验收全部证据时，漏交 `record` 或额外交付同类型的 `clear` 都须失败。报告中的 `workers` 分别记录两份实现附件的发布身份、摘要与大小。
 
