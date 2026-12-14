@@ -155,7 +155,10 @@ internal class PublishedLogicLibrary private constructor(
 internal class LogicLibraryCapture(
     private val inputs: List<Path>, val publicOnly: Boolean = false, val project: ProjectPublication? = null,
 ) {
-    val bootstrap = linkedMapOf<String, ArtifactIdentity>()
+    // Only public interfaces use dependency sets. Preserve the order of local
+    // snapshots and never reinterpret a dependency's already signed bytes.
+    private val packageOrder = compareBy<String>({ it != "lym.core" }, { it })
+    val bootstrap: MutableMap<String, ArtifactIdentity> = if (publicOnly) sortedMapOf(packageOrder) else linkedMapOf()
     private val modules = linkedMapOf<String, PublishedLogicModule>()
     private val dependencySources = linkedSetOf<Path>()
     private lateinit var commitOutput: (() -> Unit) -> Unit
@@ -172,7 +175,7 @@ internal class LogicLibraryCapture(
     }
 
     fun recordSource(claim: PublishedLogicModule, sources: List<Path> = claim.files.map { Path.of(it.origin) }) {
-        record(claim)
+        record(if (publicOnly) claim.copy(imports = claim.imports.sortedWith(packageOrder)) else claim)
         dependencySources.addAll(sources)
     }
 

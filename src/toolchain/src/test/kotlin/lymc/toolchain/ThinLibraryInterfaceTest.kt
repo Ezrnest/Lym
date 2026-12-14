@@ -61,6 +61,38 @@ import org.junit.jupiter.api.io.TempDir
 class ThinLibraryInterfaceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun interfaceDependenciesDoNotDependOnWhichPrivateBodyImportsAPackageFirst() {
+        val dir = root.resolve("ordered").createDirectories()
+        val entry = dir.resolve("Api.lym")
+        val helper = dir.resolve("Math.lym")
+        helper.writeText("""
+            package ordered
+            import lym.math.nat.*
+            private fun twice(n: Nat): Nat #total = plus(n,n)
+        """.trimIndent())
+        fun publish(name: String, extra: String, claim: String = "result == n"): LogicLibraryInput {
+            entry.writeText("""
+                package ordered
+                $extra
+                import lym.collections.array.*
+                public fun id(n: Nat): Nat #total #ensures { $claim } = n
+            """.trimIndent())
+            val archive = root.resolve("$name.lymlib")
+            return CompilationSession().use { publisher ->
+                LogicLibraryInput(archive, publisher.publishInterface(listOf(entry, helper), listOf(root), archive).sha256)
+            }
+        }
+        val original = publish("original", "")
+        val moved = publish("moved", "import lym.math.nat.*")
+        val weaker = publish("weaker", "", "result == result")
+        assertEquals(original.sha256, moved.sha256)
+        assertContentEquals(Files.readAllBytes(original.file), Files.readAllBytes(moved.file))
+        assertFalse(Files.readAllBytes(original.file).contentEquals(Files.readAllBytes(weaker.file)))
+        Files.delete(entry)
+        Files.delete(helper)
+        CompilationSession(listOf(moved)).use { it.checkLibraryFor("ordered.id") }
+    }
+
     @Test fun publishingAnOpaqueRepresentationDoesNotDependOnTheBuildDirectory() {
         fun publish(dir: String, kind: String): ByteArray {
             val provider = root.resolve(dir)
