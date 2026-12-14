@@ -1,0 +1,11 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.collections.listAppend
+
+private fun idle<A: Type>(xs: ArrayList<A>,item: A): Unit #terminating
+    #ensures { xs.contents == listAppend(old(xs.contents),List.cons<A>(item,List.nil<A>)) }
+    #ensures { Reserved<old(xs.limit),old(xs.length),xs.limit> } =
+    xs.add(item)
+
+public fun main(): Unit #nothrow = Unit.unit

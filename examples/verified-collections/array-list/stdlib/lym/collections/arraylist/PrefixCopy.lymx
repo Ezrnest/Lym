@@ -2,30 +2,31 @@ package lym.collections.arraylist
 
 import lym.core.*
 import lym.logic.*
+import lym.math.nat.*
 import lym.math.nat.order.*
 import lym.math.nat.compare.*
 import lym.collections.array.*
 
 // [first,end) is the interval copied so far. The public behavior of a
 // completed copy does not depend on which direction an implementation uses.
-internal inductive class Copied<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>: Prop {
-    case empty<k: Nat>: Copied<A,n,m,xs,ys,k,k,ys>
-    case prepend<k: Nat,stop: Nat,prior: Array<A,m>>(inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,
+internal inductive class Copied<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>,moves: Nat>: Prop {
+    case empty<k: Nat>: Copied<A,n,m,xs,ys,k,k,ys,0>
+    case prepend<k: Nat,stop: Nat,prior: Array<A,m>,done: Nat>(inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,
         saw: x == xs.getIndexed(Index<n>(Size(k),inside)),
-        seen: Copied<A,n,m,xs,ys,Nat.Succ(k),stop,prior>):
-        Copied<A,n,m,xs,ys,k,stop,prior.updatedIndexed(Index<m>(Size(k),outside),x)>
-    case append<start: Nat,k: Nat,prior: Array<A,m>>(inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,
+        seen: Copied<A,n,m,xs,ys,Nat.Succ(k),stop,prior,done>):
+        Copied<A,n,m,xs,ys,k,stop,prior.updatedIndexed(Index<m>(Size(k),outside),x),Nat.Succ(done)>
+    case append<start: Nat,k: Nat,prior: Array<A,m>,done: Nat>(inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,
         saw: x == xs.getIndexed(Index<n>(Size(k),inside)),
-        seen: Copied<A,n,m,xs,ys,start,k,prior>):
-        Copied<A,n,m,xs,ys,start,Nat.Succ(k),prior.updatedIndexed(Index<m>(Size(k),outside),x)>
+        seen: Copied<A,n,m,xs,ys,start,k,prior,done>):
+        Copied<A,n,m,xs,ys,start,Nat.Succ(k),prior.updatedIndexed(Index<m>(Size(k),outside),x),Nat.Succ(done)>
 }
 
-private theorem ordered<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
-    steps: Copied<A,n,m,xs,ys,first,end,out>): natLe(first,end) by proof {
+private theorem ordered<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>,moves: Nat>(
+    steps: Copied<A,n,m,xs,ys,first,end,out,moves>): natLe(first,end) by proof {
     @induct(steps) {
         case Copied.empty(k) => { @exact(natLeReflexive(k)) }
-        case Copied.prepend(k,stop,prior,inside,outside,x,saw,seen) with ih => { @exact(natLeOfSucc(k,stop,ih)) }
-        case Copied.append(start,k,prior,inside,outside,x,saw,seen) with ih => { @exact(natLeStep(start,k,ih)) }
+        case Copied.prepend(k,stop,prior,done,inside,outside,x,saw,seen) with ih => { @exact(natLeOfSucc(k,stop,ih)) }
+        case Copied.append(start,k,prior,done,inside,outside,x,saw,seen) with ih => { @exact(natLeStep(start,k,ih)) }
     }
 }
 
@@ -64,8 +65,8 @@ private theorem updated<A: Type,n: Size,m: Size>(xs: Array<A,n>,prior: Array<A,m
     }
 }
 
-internal theorem copiedSlot<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
-    steps: Copied<A,n,m,xs,ys,first,end,out>,i: Nat):
+internal theorem copiedSlot<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>,moves: Nat>(
+    steps: Copied<A,n,m,xs,ys,first,end,out,moves>,i: Nat):
     natLe(first,i) -> Lt<i,end> -> EqualAt(xs,out,i) by proof {
     @induct(steps) {
         case Copied.empty(k) => {
@@ -73,11 +74,11 @@ internal theorem copiedSlot<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m
             @have(impossible, False) { @exact(natLeSuccIrreflexive(i,natLeTransitive(Nat.Succ(i),k,i,high,low))) }
             when (impossible) {}
         }
-        case Copied.prepend(k,stop,prior,inside,outside,x,saw,seen) with ih => {
+        case Copied.prepend(k,stop,prior,done,inside,outside,x,saw,seen) with ih => {
             @intro(low) @intro(high)
             @exact(updated(xs,prior,k,i,inside,outside,x,saw,{ diff -> ih(strictlyBefore(k,i,low,diff))(high) }))
         }
-        case Copied.append(start,k,prior,inside,outside,x,saw,seen) with ih => {
+        case Copied.append(start,k,prior,done,inside,outside,x,saw,seen) with ih => {
             @intro(low) @intro(high)
             @exact(updated(xs,prior,k,i,inside,outside,x,saw,
                 { diff -> ih(low)(strictlyBefore(i,k,high,{ same -> diff(eqSym(i,k,same)) })) }))
@@ -97,19 +98,42 @@ private theorem keepAfter<A: Type,m: Size>(prior: Array<A,m>,ys: Array<A,m>,j: I
         getUpdatedOther(prior,j,i,x,different),same))
 }
 
-internal theorem untouchedTail<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
-    steps: Copied<A,n,m,xs,ys,first,end,out>,i: Index<m>):
+internal theorem untouchedTail<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>,moves: Nat>(
+    steps: Copied<A,n,m,xs,ys,first,end,out,moves>,i: Index<m>):
     natLe(end,i.value.toNat) -> out.getIndexed(i) == ys.getIndexed(i) by proof {
     @induct(steps) {
         case Copied.empty(k) => { @intro(after) @exact(refl) }
-        case Copied.prepend(k,stop,prior,inside,outside,x,saw,seen) with ih => {
+        case Copied.prepend(k,stop,prior,done,inside,outside,x,saw,seen) with ih => {
             @intro(after)
             @exact(keepAfter(prior,ys,Index<m>(Size(k),outside),x,i,
                 natLeTransitive(Nat.Succ(k),stop,i.value.toNat,ordered(seen),after),ih(after)))
         }
-        case Copied.append(start,k,prior,inside,outside,x,saw,seen) with ih => {
+        case Copied.append(start,k,prior,done,inside,outside,x,saw,seen) with ih => {
             @intro(after)
             @exact(keepAfter(prior,ys,Index<m>(Size(k),outside),x,i,after,ih(natLeOfSucc(k,i.value.toNat,after))))
         }
     }
+}
+
+internal theorem copyLength<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>,moves: Nat>(
+    steps: Copied<A,n,m,xs,ys,first,end,out,moves>): plus(first,moves) == end by proof {
+    @induct(steps) {
+        case Copied.empty(k) => @exact(plusZeroRight(k))
+        case Copied.prepend(k,stop,prior,done,inside,outside,x,saw,seen) with ih => {
+            @rewrite(plusSuccRight(k,done)) @exact(ih)
+        }
+        case Copied.append(start,k,prior,done,inside,outside,x,saw,seen) with ih => {
+            @rewrite(plusSuccRight(start,done)) @rewrite(ih) @exact(refl)
+        }
+    }
+}
+
+internal theorem moveStep(k: Nat,end: Nat,done: Nat,recorded: plus(Nat.Succ(k),done) == end):
+    minus(end,k) == Nat.Succ(done) by proof {
+    @have(got,plus(k,Nat.Succ(done)) == end) {
+        @rewrite(plusSuccRight(k,done)) @exact(recorded)
+    }
+    @exact(eqTrans(minus(end,k),minus(plus(k,Nat.Succ(done)),k),Nat.Succ(done),
+        congrArg({ n: Nat -> minus(n,k) },end,plus(k,Nat.Succ(done)),eqSym(plus(k,Nat.Succ(done)),end,got)),
+        natAddMinusPrefix(k,Nat.Succ(done))))
 }

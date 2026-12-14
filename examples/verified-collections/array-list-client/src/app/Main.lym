@@ -18,6 +18,71 @@ import lym.math.nat.order.*
 
 private class Counter(var value: Nat)
 
+// Start from any previously established prefix, including AppendTrace.start.
+private fun appendOne<A: Type,moved: Nat,slots: Nat>(xs: ArrayList<A>,item: A): Unit #terminating
+    #requires static { prior: AppendTrace<xs.length,xs.limit,moved,slots> }
+    #ensures { xs.contents == listAppend(old(xs.contents),List.cons<A>(item,List.nil<A>)) }
+    #ensures { AppendTrace<xs.length,xs.limit,plus(moved,moveCharge(old(xs.length),old(xs.limit))),
+        plus(slots,slotCharge(old(xs.length),old(xs.limit),xs.limit))> }
+    #ensures { natLe(plus(moved,moveCharge(old(xs.length),old(xs.limit))),plus(xs.length.toNat,xs.length.toNat)) }
+    #ensures { natLe(plus(slots,slotCharge(old(xs.length),old(xs.limit),xs.limit)),
+        plus(plus(xs.length.toNat,xs.length.toNat),plus(xs.length.toNat,xs.length.toNat))) } {
+    ghost val before = xs.length
+    ghost val limit = xs.limit
+    val start = check { AppendTrace<before,limit,moved,slots> } by proof { @assumption() }
+    val alias = xs
+    alias.add(item)
+    ghost val installed = xs.limit
+    val edge = check { Reserved<limit,before + 1,installed> } by proof { @assumption() }
+    ghost val m = plus(moved,moveCharge(before,limit))
+    ghost val s = plus(slots,slotCharge(before,limit,installed))
+    ghost val after = xs.length
+    val advanced = check { after == before + 1 } by proof { @assumption() }
+    val events = check { AppendTrace<after,installed,m,s> } by proof {
+        @rewrite(advanced)
+        @exact(AppendTrace.push<before,limit,moved,slots,installed>(start,edge))
+    }
+    check { And<natLe(m,plus(after.toNat,after.toNat)),
+        natLe(s,plus(plus(after.toNat,after.toNat),
+            plus(after.toNat,after.toNat)))> } by proof {
+        @exact(appendCosts(after,installed,m,s,events))
+    }
+}
+
+private fun measuredAdds(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    ghost val n = xs.length
+    ghost val c = xs.limit
+    val zero = check { n == 0 } by proof { @assumption() }
+    val none = check { c == 0 } by proof { @assumption() }
+    val initial = check { AppendTrace<n,c,0,0> } by proof {
+        @rewrite(zero) @rewrite(none) @exact(AppendTrace.start)
+    }
+    xs.add(10)
+    ghost val m = plus(0,moveCharge(n,c))
+    ghost val now = xs.length
+    ghost val next = xs.limit
+    ghost val s = plus(0,slotCharge(n,c,next))
+    val one = check { now == n + 1 } by proof { @assumption() }
+    val growth = check { Reserved<c,n + 1,next> } by proof { @assumption() }
+    val first = check { AppendTrace<now,next,m,s> } by proof {
+        @rewrite(one) @exact(AppendTrace.push<n,c,0,0,next>(initial,growth))
+    }
+    xs.add(20)
+    ghost val cap = xs.limit
+    val change = check { Reserved<next,now + 1,cap> } by proof { @assumption() }
+    ghost val charged = plus(m,moveCharge(now,next))
+    ghost val paid = plus(s,slotCharge(now,next,cap))
+    ghost val length = (now + 1).toNat
+    val both = check { AppendTrace<now + 1,cap,charged,paid> } by proof {
+        @exact(AppendTrace.push<now,next,m,s,cap>(first,change))
+    }
+    check { And<natLe(charged,plus(length,length)),natLe(paid,plus(plus(length,length),plus(length,length)))> } by proof {
+        @exact(appendCosts(now + 1,cap,charged,paid,both))
+    };
+    [[xs.size().toNat,xs.capacity().toNat]]
+} catch { case err: Exception => [[99]] }
+
 private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit #terminating
     #ensures { xs.contents == old(xs.contents) }
     #ensures { xs.length == old(xs.length) }
@@ -957,4 +1022,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      searches(5,4),
      searches(8,4),
      transformations(),
-     checkedSort()]
+     checkedSort(),
+     measuredAdds()]

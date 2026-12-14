@@ -6,6 +6,7 @@ import lym.program.semantics.StateContract
 import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.minus
+import lym.math.nat.natMinusSelf
 import lym.math.nat.plus
 import lym.math.nat.plusZeroRight
 import lym.collections.array.*
@@ -42,15 +43,16 @@ private fun copyPrefix<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,d
     #requires static { holds: natLe(count.toNat,m.toNat) }
     #reads {src} #modifies {dst}
     #ensures { src.snapshot() == old(src.snapshot()) }
-    #ensures { Copied<Option<A>,n,m,old(src.snapshot()),old(dst.snapshot()),Nat.Zero,count.toNat,dst.snapshot()> } {
+    #ensures { Copied<Option<A>,n,m,old(src.snapshot()),old(dst.snapshot()),Nat.Zero,count.toNat,dst.snapshot(),count.toNat> } {
     ghost val before = src.snapshot()
     ghost val initial = dst.snapshot()
     var remaining: Nat = count.toNat
-    check { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,initial> } by proof {
+    check { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,initial,minus(count.toNat,remaining)> } by proof {
+        @rewrite(natMinusSelf(count.toNat))
         @exact(Copied.empty<Option<A>,n,m,before,initial,count.toNat>)
     }
     while (true)
-        #invariant { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,dst.snapshot()> }
+        #invariant { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,dst.snapshot(),minus(count.toNat,remaining)> }
         #invariant { src.snapshot() == before }
         #invariant { natLe(remaining,n.toNat) }
         #invariant { natLe(remaining,m.toNat) }
@@ -66,10 +68,13 @@ private fun copyPrefix<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,d
                 val v = src.getIndexed(i)
                 val saw = check { v == before.getIndexed(i) } by proof { @assumption() }
                 ghost val target = dst.snapshot()
-                val seen = check { Copied<Option<A>,n,m,before,initial,Nat.Succ(previous),count.toNat,target> } by proof { @assumption() }
+                ghost val done = minus(count.toNat,Nat.Succ(previous))
+                val seen = check { Copied<Option<A>,n,m,before,initial,Nat.Succ(previous),count.toNat,target,done> } by proof { @assumption() }
                 dst.setIndexed(j,v)
-                check { Copied<Option<A>,n,m,before,initial,previous,count.toNat,target.updatedIndexed(j,v)> } by proof {
-                    @exact(Copied.prepend<Option<A>,n,m,before,initial,previous,count.toNat,target>(inside,outside,v,saw,seen))
+                check { Copied<Option<A>,n,m,before,initial,previous,count.toNat,target.updatedIndexed(j,v),
+                    minus(count.toNat,previous)> } by proof {
+                    @rewrite(moveStep(previous,count.toNat,done,copyLength(seen)))
+                    @exact(Copied.prepend<Option<A>,n,m,before,initial,previous,count.toNat,target,done>(inside,outside,v,saw,seen))
                 }
                 remaining = previous
                 check { natLe(remaining,n.toNat) } by proof { @exact(natLeOfSucc(previous,n.toNat,inside)) }
@@ -863,6 +868,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { storageData<A>(old(other.allocation)).snapshot() == old(storageData<A>(other.allocation).snapshot()) }
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
+        #ensures { Reserved<old(this.limit),minimum,this.limit> }
         #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
             ∧ natLe(old(this.limit).toNat,this.limit.toNat) }
         #ensures throws { (this.length == old(this.length)) ∧ (this.limit == old(this.limit))
@@ -871,6 +877,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val oldStore = this.backing
         if (minimum <= oldStore.capacity) {
             val fit = check { sizeLessEqual(minimum,oldStore.capacity) == true } by proof { @assumption() }
+            check { Reserved<oldStore.capacity,minimum,oldStore.capacity> } by proof {
+                @exact(keepCapacity(oldStore.capacity,minimum,fit))
+            }
             check { natLe(minimum.toNat,oldStore.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(minimum.toNat,oldStore.capacity.toNat,fit))
             }
@@ -884,7 +893,11 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             oldStore
         } else { other.backing }
         check { other.allocation == watched } by proof { @assumption() }
+        val full = check { sizeLessEqual(minimum,oldStore.capacity) == false } by proof { @assumption() }
         val capacity = expandedCapacity(oldStore.capacity,minimum)
+        check { Reserved<oldStore.capacity,minimum,capacity> } by proof {
+            @exact(reserveMore(oldStore.capacity,minimum,full))
+        }
         check { natLe(minimum.toNat,capacity.toNat) } by proof {
             @exact(expandedCapacity.ensures(oldStore.capacity,minimum))
         }
@@ -910,7 +923,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             ghost val initial = slots.snapshot()
             copyPrefix(source,slots,count) using (apart = apart, fits = fits, holds = holds)
             ghost val copied = slots.snapshot()
-            val steps = check { Copied<Option<A>,oldStore.capacity,capacity,before,initial,Nat.Zero,count.toNat,copied> } by proof {
+            val steps = check { Copied<Option<A>,oldStore.capacity,capacity,before,initial,Nat.Zero,count.toNat,copied,count.toNat> } by proof {
                 @assumption()
             }
             check { prefixValues(copied,count.toNat) == prefixValues(before,count.toNat) } by proof {
@@ -924,6 +937,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.unlocked }
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
+        #ensures { Reserved<old(this.limit),minimum,this.limit> }
         #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
             ∧ natLe(old(this.limit).toNat,this.limit.toNat) }
         #ensures throws { (this.length == old(this.length)) ∧ (this.limit == old(this.limit))
@@ -975,6 +989,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
 
     public fun add(element: A): Unit #terminating
         #ensures { this.unlocked }
+        #ensures { Reserved<old(this.limit),old(this.length) + 1,this.limit> }
         #ensures { this.length == old(this.length) + 1 }
         #ensures { old(this.dense) -> this.dense }
         #ensures { natLe(listSize(old(this.contents)),old(this.length).toNat) }

@@ -67,6 +67,32 @@ private theorem doubleLe(n: Nat, m: Nat, ordered: natLe(n,m)): natLe(plus(n,n),p
         natLeAddRight(n,m,n,ordered),natLeAddLeft(m,n,m,ordered)))
 }
 
+// The abstract postcondition hides the choice of growth factor. Only a
+// successful reserve (or an explicitly proved fact) supplies an edge.
+public inductive class Reserved<capacity: Size,minimum: Size,after: Size>: Prop {
+    private case keep(fits: sizeLessEqual(minimum,capacity) == true): Reserved<capacity,minimum,capacity>
+    private case extend(full: sizeLessEqual(minimum,capacity) == false):
+        Reserved<capacity,minimum,expandedCapacity(capacity,minimum)>
+}
+
+internal theorem keepCapacity(capacity: Size,minimum: Size,fits: sizeLessEqual(minimum,capacity) == true):
+    Reserved<capacity,minimum,capacity> by proof { @exact(Reserved.keep<capacity,minimum>(fits)) }
+
+internal theorem reserveMore(capacity: Size,minimum: Size,full: sizeLessEqual(minimum,capacity) == false):
+    Reserved<capacity,minimum,expandedCapacity(capacity,minimum)> by proof {
+    @exact(Reserved.extend<capacity,minimum>(full))
+}
+
+public ghost fun moveCharge(n: Size,c: Size): Nat #transparent = if (n + 1 <= c) 0 else n.toNat
+public ghost fun slotCharge(n: Size,c: Size,d: Size): Nat #transparent = if (n + 1 <= c) 0 else d.toNat
+
+public inductive class AppendTrace<n: Size,capacity: Size,moves: Nat,slots: Nat>: Prop {
+    case start: AppendTrace<Size(0),Size(0),0,0>
+    case push<k: Size,c: Size,m: Nat,s: Nat,d: Size>(
+        previous: AppendTrace<k,c,m,s>,performed: Reserved<c,k + 1,d>
+    ): AppendTrace<k + 1,d,plus(m,moveCharge(k,c)),plus(s,slotCharge(k,c,d))>
+}
+
 // The trace starts with an empty store and counts successful single appends.
 // Moves count previously live items. Slots count new entries initialized on growth.
 private inductive class Work(capacity: Nat, moves: Nat, slots: Nat): Type
@@ -76,14 +102,6 @@ private ghost fun append(n: Nat, w: Work, fits: Bool): Work #transparent = when 
     case false => {
         val next = expandedCapacity(Size(w.capacity),Size(Succ(n))).toNat
         Work(next,plus(w.moves,n),plus(w.slots,next))
-    }
-}
-
-private ghost fun work(n: Nat): Work #transparent = when (n) {
-    case Zero => Work(0,0,0)
-    case Succ(k) => {
-        val w = work(k)
-        append(k,w,natLeBool(Succ(k),w.capacity))
     }
 }
 
@@ -123,23 +141,59 @@ private theorem accountStep(n: Nat, w: Work, prior: Account(n,w), room: Bool):
     }
 }
 
-private theorem accounted(n: Nat): Account(n,work(n)) by proof {
-    @induct(n) {
-        case Zero => @exact(And(leZero(0),And(leZero(0),And(leZero(0),leZero(0)))))
-        case Succ(k) with ih =>
-            @exact(accountStep(k,work(k),ih,natLeBool(Succ(k),work(k).capacity),eqRefl(natLeBool(Succ(k),work(k).capacity))))
+private theorem chargedStep(k: Size,c: Size,m: Nat,s: Nat,d: Size,prior: Account(k.toNat,Work(c.toNat,m,s)),
+    step: Reserved<c,k + 1,d>):
+    Account((k + 1).toNat,Work(d.toNat,plus(m,moveCharge(k,c)),plus(s,slotCharge(k,c,d)))) by proof {
+    @have(next, k + 1 == Size(Succ(k.toNat))) {
+        @have(one, plus(k.toNat,1) == Succ(k.toNat)) {
+            @rewrite(plusSuccRight(k.toNat,0)) @rewrite(plusZeroRight(k.toNat)) @exact(refl)
+        }
+        @exact(congrArg({ t: Nat -> Size(t) },plus(k.toNat,1),Succ(k.toNat),one))
+    }
+    @have(room, sizeLessEqual(k + 1,c) == natLeBool(Succ(k.toNat),c.toNat)) {
+        @rewrite(next) @exact(refl)
+    }
+    @have(pay, moveCharge(k,c) == (if (sizeLessEqual(k + 1,c)) 0 else k.toNat)) { @exact(refl) }
+    @have(create, (after: Size) -> slotCharge(k,c,after) == (if (sizeLessEqual(k + 1,c)) 0 else after.toNat)) {
+        @intro(after) @exact(refl)
+    }
+    when (step) {
+        case Reserved.keep(fits) => {
+            @have(ok, natLeBool(Succ(k.toNat),c.toNat) == true) {
+                @rewriteBack(room) @exact(fits)
+            }
+            @rewrite(pay) @rewrite(create(c)) @rewrite(fits)
+            @rewrite(plusZeroRight(m)) @rewrite(plusZeroRight(s)) @rewrite(next)
+            @exact(accountStep(k.toNat,Work(c.toNat,m,s),prior,true,ok))
+        }
+        case Reserved.extend(full) => {
+            @have(no, natLeBool(Succ(k.toNat),c.toNat) == false) {
+                @rewriteBack(room) @exact(full)
+            }
+            @rewrite(pay) @rewrite(create(expandedCapacity(c,k + 1))) @rewrite(full)
+            @rewrite(next)
+            @exact(accountStep(k.toNat,Work(c.toNat,m,s),prior,false,no))
+        }
     }
 }
 
-private theorem appendCosts(n: Nat):
-    And<natLe(work(n).moves,plus(n,n)), natLe(work(n).slots,plus(plus(n,n),plus(n,n)))> by proof {
+private theorem accounted(n: Size,c: Size,m: Nat,s: Nat,events: AppendTrace<n,c,m,s>):
+    Account(n.toNat,Work(c.toNat,m,s)) by proof {
+    @induct(events) {
+        case AppendTrace.start => @exact(And(leZero(0),And(leZero(0),And(leZero(0),leZero(0)))))
+        case AppendTrace.push(k,p,a,b,d,previous,edge) with ih =>
+            @exact(chargedStep(k,p,a,b,d,ih,edge))
+    }
+}
+
+public theorem appendCosts(n: Size,c: Size,m: Nat,s: Nat,events: AppendTrace<n,c,m,s>):
+    And<natLe(m,plus(n.toNat,n.toNat)), natLe(s,plus(plus(n.toNat,n.toNat),plus(n.toNat,n.toNat)))> by proof {
     @exact({
-        val w = work(n)
-        val facts = accounted(n)
+        val facts = accounted(n,c,m,s,events)
         val bounded = facts.right.left
-        val twice = plus(n,n)
-        And(natLeTransitive(w.moves,w.capacity,twice,facts.right.right.left,bounded),
-            natLeTransitive(w.slots,plus(w.capacity,w.capacity),plus(twice,twice),
-                facts.right.right.right,doubleLe(w.capacity,twice,bounded)))
+        val twice = plus(n.toNat,n.toNat)
+        And(natLeTransitive(m,c.toNat,twice,facts.right.right.left,bounded),
+            natLeTransitive(s,plus(c.toNat,c.toNat),plus(twice,twice),
+                facts.right.right.right,doubleLe(c.toNat,twice,bounded)))
     })
 }

@@ -57,7 +57,7 @@ internal theorem sameValues<A: Type,n: Size,m: Size>(xs: Array<Option<A>,n>,ys: 
 }
 
 internal theorem copiedValues<A: Type,n: Size,m: Size,xs: Array<Option<A>,n>,ys: Array<Option<A>,m>,length: Nat,out: Array<Option<A>,m>>(
-    steps: Copied<Option<A>,n,m,xs,ys,Nat.Zero,length,out>,fits: natLe(length,n.toNat),holds: natLe(length,m.toNat)):
+    steps: Copied<Option<A>,n,m,xs,ys,Nat.Zero,length,out,length>,fits: natLe(length,n.toNat),holds: natLe(length,m.toNat)):
     prefixValues(out,length) == prefixValues(xs,length) by proof {
     @apply(sameValues(xs,out,length))
     @intro(i)

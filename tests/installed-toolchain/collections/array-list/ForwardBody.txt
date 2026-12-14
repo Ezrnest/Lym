@@ -4,11 +4,11 @@
     var remaining: Nat = count.toNat
     var done: Nat = Nat.Zero
     check { plus(remaining,done) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
-    check { Copied<Option<A>,n,m,before,initial,Nat.Zero,done,initial> } by proof {
+    check { Copied<Option<A>,n,m,before,initial,Nat.Zero,done,initial,done> } by proof {
         @exact(Copied.empty<Option<A>,n,m,before,initial,Nat.Zero>)
     }
     while (true)
-        #invariant { Copied<Option<A>,n,m,before,initial,Nat.Zero,done,dst.snapshot()> }
+        #invariant { Copied<Option<A>,n,m,before,initial,Nat.Zero,done,dst.snapshot(),done> }
         #invariant { src.snapshot() == before }
         #invariant { plus(remaining,done) == count.toNat }
         #decreases { remaining } {
@@ -37,12 +37,12 @@
                 val v = src.getIndexed(i)
                 val saw = check { v == before.getIndexed(i) } by proof { @assumption() }
                 ghost val target = dst.snapshot()
-                val seen = check { Copied<Option<A>,n,m,before,initial,Nat.Zero,k,target> } by proof { @assumption() }
+                val seen = check { Copied<Option<A>,n,m,before,initial,Nat.Zero,k,target,k> } by proof { @assumption() }
                 dst.setIndexed(j,v)
                 done = Nat.Succ(done)
                 remaining = previous
-                check { Copied<Option<A>,n,m,before,initial,Nat.Zero,done,target.updatedIndexed(j,v)> } by proof {
-                    @exact(Copied.append<Option<A>,n,m,before,initial,Nat.Zero,k,target>(inside,outside,v,saw,seen))
+                check { Copied<Option<A>,n,m,before,initial,Nat.Zero,done,target.updatedIndexed(j,v),done> } by proof {
+                    @exact(Copied.append<Option<A>,n,m,before,initial,Nat.Zero,k,target,k>(inside,outside,v,saw,seen))
                 }
                 check { plus(remaining,done) == count.toNat } by proof {
                     @exact(eqTrans(plus(previous,Nat.Succ(k)),plus(Nat.Succ(previous),k),

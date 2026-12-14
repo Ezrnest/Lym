@@ -30,7 +30,9 @@ python3 tools/check_collections.py array-list
 
 `empty<A>()` 和 `withCapacity<A>(n)` 都承诺终止、无异常且不读写已有存储。两者都保证长度为零、逻辑内容为 `List.nil<A>`，容量分别为零和 `n`。独立客户的 `fresh` 仅用接口重建这些保证。底层记录把容量和等长可变数组存放在一起。扩容先复制有效前缀，再一次替换记录。每个有效槽都保存 `some`，因此合法的 `none` 元素与空槽有别。删除和清空释放空闲槽的引用。自身追加只读入口时的前缀。
 
-[扩容与计费定理](array-list/stdlib/lym/collections/arraylist/Growth.lymx)和 `reserve` 使用同一个 `expandedCapacity`。它选取请求值与原容量两倍中的较大值。对从空表开始的任意 `n` 次成功尾插，`appendCosts` 证明按每次扩容搬移全部已有元素、初始化新容量个槽计费时，累计搬移量至多为尾插次数的两倍，初始化总量至多为四倍。该定理不计显式预留，也未证明堆上每个循环执行的读写次数。把策略改成只增加一格会使增长规律证明失败。
+[扩容与计费定理](array-list/stdlib/lym/collections/arraylist/Growth.lymx)和 `reserve` 使用同一个 `expandedCapacity`。它选取请求值与原容量两倍中的较大值。正常返回的 `reserve`、`add` 给出入口容量、请求值和实际出口容量间的 `Reserved` 证据，构造器私有。客户的 `appendOne` 在任意已证前缀上经别名尾插，凭此证据延长 `AppendTrace`，并用 `appendCosts` 证明从空表成功尾插 `n` 项的累计搬移量至多为 `2n`，初始化量至多为 `4n`。显式预留另计。`measuredAdds` 从空表验证两次连续尾插。将请求值[错写成原长度](../../tests/installed-toolchain/collections/array-list/RejectedGrowthTrace.lym)会在客户的后件处失败。把策略改成只增加一格会使增长规律证明失败。
+
+[前缀复制](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)的 `Copied` 同时记录复制区间、实际读值、写后数组及已计搬移步数。每步从一端扩大区间一项，`copyLength` 证明步数等于区间长度。倒序和[正序](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)的循环后件都要求步数等于入口有效长度。每次扩容按新容量计初始化量。证明中的计数和历史全部擦除。JVM 探针另行核对真实指令次数，捕获实现中可能多出的读写。
 
 `reserve(m)` 与 `add(x)` 均已证明终止。`reserve(m)` 正常返回时保持长度和元素序列，容量不小于原容量和 `m`。抛出程序异常时，长度、容量、`allocation` 所观察的存储记录及元素序列全部保持。客户中的 `reserveAlias` 通过别名证明了两组后件。客户只需写 `xs.contents == old(xs.contents)`，无需导入数组模块。
 
