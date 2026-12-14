@@ -24,6 +24,64 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun forwardedAndLocallyIssuedClosuresFrameOnlyIndependentReceivers() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Relay.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            public class Owner(var count: Nat) { public ghost val length: Nat = this.count }
+            public class State(var value: Nat)
+            public fun call(s: State,f: fun(x: Nat): Unit #nothrow #terminating #reads {s.value} #modifies {s.value}): Unit
+                #nothrow #terminating #reads {s.value} #modifies {s.value} = f(5)
+            public fun via(o: Owner,s: State,user: fun(x: Nat): Unit #nothrow #terminating #reads {s.value} #modifies {s.value}): Unit
+                #nothrow #terminating #reads {s.value} #modifies {s.value}
+                #ensures { o.length == old(o.length) } = call(s,user)
+        """.trimIndent()
+        provider.writeText(source)
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("relay.jar"),
+            listOf("cells.call", "cells.via")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        // A second argument of the writer's own type could denote the very same object.
+        val aliases = source.replace("o: Owner", "o: State").replace("o.length", "o.logical")
+            .replace("class State(var value: Nat)", "class State(var value: Nat) { public ghost val logical: Nat = this.value }")
+        CompilationSession().use { verifier ->
+            provider.writeText(aliases)
+            val bad = assertFailsWith<LogicDiagnostic> { verifier.check(listOf(provider), listOf(providerRoot)) }
+            assertTrue(bad.message.orEmpty().contains("could not establish #ensures"), bad.message)
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val program = """
+            package use
+            import lym.core.*
+            import cells.*
+            public fun update(o: Owner,s: State): Unit #nothrow #terminating
+                #reads {s.value} #modifies {s.value}
+                #ensures { o.length == old(o.length) } =
+                via(o,s,{ k -> { s.value = k } })
+            public fun entry(): List<Nat> #nothrow {
+                val o = Owner(17)
+                val s = State(42)
+                update(o,s)
+                return [o.count,s.value]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(program)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(program.replace("s.value = k", "o.count = k"))
+            val bad = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertTrue(bad.message.orEmpty().contains("#reads/#modifies"), bad.message)
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[17, 5]", it.display()) }
+    }
+
     @Test fun nonWritingArrayVisitsPreserveContentsThroughTheSecondException() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")

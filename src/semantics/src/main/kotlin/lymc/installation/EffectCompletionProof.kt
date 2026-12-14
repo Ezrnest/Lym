@@ -494,8 +494,9 @@ private fun linkedCompletionGoal(
     val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
         if (!needsFrames && posts[target]?.claims?.any { it.readsExit() } != true) return@filterTo false
-        callee.callbackPolicies.isEmpty() && callee.accessPolicy?.contract?.modifies != null
+        callee.accessPolicy?.contract?.modifies != null
     }
+    val forwardsAccess = frameAccess.any { linkedWorkers.callee(it.target).callbackPolicies.isNotEmpty() }
     for (target in frameAccess) recordFrame(checkNotNull(linkedWorkers.callee(target.target).accessPolicy))
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
         directAccess = frameAccess, observeNormal = observeNormal) { scope, reference, _ ->
@@ -512,17 +513,17 @@ private fun linkedCompletionGoal(
     val callbackLaws = mutableMapOf<Int, CallbackRunLaws>()
     if (heapLayouts != null) {
         for ((index, shape) in body.arguments.callbackParameters) {
-            if (index !in invoked) continue
-            if (runProof == RunProof.Completion && shape.bounds?.terminating != true) continue
+            val callsDirectly = index in invoked && (runProof != RunProof.Completion || shape.bounds?.terminating == true)
+            if (!callsDirectly && !forwardsAccess) continue
             val frame = callbackPolicies[index]?.takeIf {
-                (needsFrames || observingCalls && shape.observesHeap) && it.contract.modifies != null
+                (forwardsAccess || needsFrames || observingCalls && shape.observesHeap) && it.contract.modifies != null
             }?.let { policy ->
                 recordFrame(policy)
                 CallbackAccess(prepared, linkedWorkers, calls, index, policy).also {
                     prepared = prepared.extend("callbackAccess", it.law)
                 }
             }
-            val exit = if (runProof == RunProof.Completion || EffectCallbackType.hasPosts(shape.errorType)) {
+            val exit = if (callsDirectly && (runProof == RunProof.Completion || EffectCallbackType.hasPosts(shape.errorType))) {
                 callbackHeapLaw(kernel, prepared, linkedWorkers, calls, index, shape,
                     admissions, accessor, heapLayouts, recordCalledPost, runProof).also {
                     prepared = prepared.extend("callbackExit", it.type)
@@ -2968,14 +2969,25 @@ private class EffectCompletionProof(
         val arguments = checked.arguments
         val policy = checkNotNull(call.callee.accessPolicy)
         val levels = call.callee.sourceInterface.universeParameters.zip(reference.instance.universeArguments).toMap()
-        return addInvocationFrames(scope, machine, result, program, before, target, growth,
-            arguments.workerOperands.fold(access, LymTerm::App), policy, levels, completed, observation, arguments, callPosts[reference.instance])
+        val receipts = if (call.callee.callbackPolicies.isEmpty()) emptyList() else {
+            val registry = checkNotNull(machine.linked?.registry)
+            val applications = LinkedAccessApplications(registry, checkNotNull(argumentAccessor),
+                callbackLaws.values.mapNotNull { it.frame }) { inner, child ->
+                registry.registeredAccessLaw(inner, child.reference.instance)
+            }
+            applications.callbackEvidence(kernel, scope, call, arguments) ?: return null
+        }
+        val fromBase = if (receipts.isEmpty()) growth else checkNotNull(before.growth)
+        return addInvocationFrames(scope, machine, result, program, before, target, fromBase,
+            arguments.workerOperands.fold(access, LymTerm::App), policy, levels, completed, observation, arguments,
+            callPosts[reference.instance], receipts)
     }
 
     private fun addInvocationFrames(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, before: CompletionState,
         target: RequiredCompletion, growth: LymTerm, access: LymTerm, policy: CheckedAccessPolicy, levels: Map<Int, CoreLevel>,
         completed: LymTerm, observation: ObservedCallExit?, arguments: EffectCallPacketArguments, posts: CompletionCallPosts?,
+        receipts: List<LymTerm> = emptyList(),
     ): FramedCallCompletion? {
         val universe = machine.levels.first()
         val rank = listOf(universe)
@@ -2999,7 +3011,7 @@ private class EffectCompletionProof(
         }
         if (readers.isEmpty() && policy.prefixes.isEmpty()) return null
         val frame = policy.frameAt(kernel, scope, system, universe, entryHeap, before.value, arguments, levels, before.objects,
-            before.projectionChanges, { known }, access, growth) ?: return null
+            before.projectionChanges, { known }, access, growth, receipts) ?: return null
         // A later call can need the same qualifier even when the current
         // result claim mentions only the separately updated object.
         readers.addAll(frame.selectors)
