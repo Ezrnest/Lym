@@ -25,6 +25,7 @@ import lymc.sir.IndexedOperation
 import lymc.sir.NominalArraySlotOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.NominalObservationOperand
+import lymc.sir.NominalSnapshotOperand
 import lymc.sir.SirHeapObservation
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapPost
@@ -124,9 +125,7 @@ internal fun planDeclarationHeapObservations(
             if (field != null) return origin.project(field.field.projection, field.apply(value))
             if (parent !is SirHeapReceiver.Parameter) return null
             val key = parent to member.name
-            val identity = potentials[key]?.field ?: properties[key]?.let { property ->
-                property.inputs.singleOrNull()?.takeIf { it.getter == null && property.body == bound(0) }?.field
-            } ?: return null
+            val identity = potentials[key]?.field ?: properties[key]?.direct?.field ?: return null
             val slot = slots[SirHeapObservation(time, parent, SirHeapProjection.Field(identity))] ?: return null
             val path = SirHeapReceiver.Parameter(slot - source.bindings.size)
             return Subject(SirHeapReceiver.Observed(path), scope.valueAt(slot))
@@ -158,6 +157,10 @@ internal fun planDeclarationHeapObservations(
             if (key !in potentials && key !in properties) {
                 val property = terms.nominalObservation(direct.context, receiverType(reference, direct), member.name)
                 if (property != null) {
+                    if (property.snapshots.isNotEmpty() &&
+                        (declaration == null || exitBinding == null || receiver !is SirHeapReceiver.Parameter)) {
+                        throw LogicDiagnostic(member.span, "snapshot property '${member.name}' needs a parameter in an exit contract")
+                    }
                     properties[key] = property
                     for (input in property.inputs) if (input.getter == null) inputs[receiver to input.field] = input.type
                 } else checkedField(direct, reference, member.name)?.let {
@@ -185,6 +188,13 @@ internal fun planDeclarationHeapObservations(
             }
         }
     }
+    fun selected(
+        receiver: SirHeapReceiver, property: NominalObservationOperand, image: NominalSnapshotOperand, phase: SirHeapPhase,
+    ): SirHeapReceiver.Observed {
+        val root = property.inputs[image.path.index].field
+        val slot = slots.getValue(SirHeapObservation(phase, receiver, SirHeapProjection.Field(root)))
+        return SirHeapReceiver.Observed(SirHeapReceiver.Parameter(slot - source.bindings.size, image.path.projections))
+    }
     fun plan() {
         expressions.forEach { expression ->
             expression.visitHeapObservationSyntax { candidate, shadowed ->
@@ -194,6 +204,14 @@ internal fun planDeclarationHeapObservations(
         }
         for ((key, type) in inputs) observe(key.first, SirHeapProjection.Field(key.second), type)
         for ((receiver, array) in arrays) observe(receiver, SirHeapProjection.IndexedContents, array.arrayType)
+        if (direct !== source) for ((key, property) in properties) {
+            for (image in property.snapshots) for (phase in phases) {
+                val path = selected(key.first, property, image, phase)
+                val root = direct.valueAt(source.bindings.size + path.path.index)
+                val type = image.type.weaken(direct.bindings.size - source.bindings.size, 1).instantiateArguments(listOf(root))
+                observe(path, SirHeapProjection.IndexedContents, type)
+            }
+        }
     }
     plan()
     if (declaration != null && exitBinding != null && inputs.isNotEmpty()) {
@@ -213,8 +231,10 @@ internal fun planDeclarationHeapObservations(
         }
         ast.member()?.let { member ->
             return@LogicalHeapObservationScope receiver(member.receiver, at, phase)?.let { (receiver, reference) ->
-                properties[receiver to member.name]?.at(reference, at.bindings.size - base(receiver).bindings.size) {
-                    value(receiver, SirHeapProjection.Field(it))
+                properties[receiver to member.name]?.let { property ->
+                    property.at(reference, at.bindings.size - base(receiver).bindings.size, snapshot = { image ->
+                        value(selected(receiver, property, image, phase), SirHeapProjection.IndexedContents)
+                    }) { value(receiver, SirHeapProjection.Field(it)) }
                 } ?: potentials[receiver to member.name]?.let { value(receiver, SirHeapProjection.Field(it.field)) }
             }
         }
@@ -374,7 +394,10 @@ internal class EffectHeapProofElaborator(
         val actual = scope.local(receiver) ?: return null
         val slot = SirValue.Local(scope.localPosition(actual) ?: return null)
         val type = kernel.whnf(scope.context, kernel.infer(scope.context, actual))
-        return Property(receiver, slot, terms.nominalObservation(scope.context, type, member.name) ?: return null)
+        val property = terms.nominalObservation(scope.context, type, member.name) ?: return null
+        if (property.snapshots.isNotEmpty()) throw LogicDiagnostic(member.span,
+            "a local proof needs an explicit snapshot of the selected array")
+        return Property(receiver, slot, property)
     }
 
     private fun projection(expression: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): Projection? {
@@ -525,11 +548,11 @@ internal fun <T> compactHeapObservations(sourceDepth: Int, inputs: List<T>, term
     return indices.map(inputs::get) to actual
 }
 
-private data class IndexedHeapRead(val member: HeapObservationSyntax.Member, val index: HeapObservationSyntax?) {
+internal data class IndexedHeapRead(val member: HeapObservationSyntax.Member, val index: HeapObservationSyntax?) {
     val operation: IndexedOperation get() = if (index == null) IndexedOperation.SNAPSHOT else IndexedOperation.READ
 }
 
-private fun HeapObservationSyntax.indexedHeapRead(): IndexedHeapRead? {
+internal fun HeapObservationSyntax.indexedHeapRead(): IndexedHeapRead? {
     val call = call() ?: return null
     val member = call.target.member() ?: return null
     return IndexedHeapRead(member, call.argument)

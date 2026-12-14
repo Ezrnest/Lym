@@ -44,6 +44,7 @@ public inductive class CallbackScope<reads: Bool, writes: Bool, terminating: Boo
 public inductive class CallbackLocation<R: Type u, receiver: R, write: Bool, path: Prop, rest: Prop>: Prop {}
 public inductive class CallbackProtected<R: Type u, receiver: R, rest: Prop>: Prop {}
 public inductive class CallbackProjection<name: String, rest: Prop>: Prop {}
+public inductive class CallbackDereference<rest: Prop>: Prop {}
 public inductive class CallbackMember<owner: String, key: String, rest: Prop>: Prop {}
 public inductive class CallbackOffset<I: Type, value: I>: Prop {}
 public inductive class CallbackLiteral<value: Nat>: Prop {}

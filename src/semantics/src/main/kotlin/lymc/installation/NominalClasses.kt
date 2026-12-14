@@ -43,8 +43,10 @@ import lymc.sir.NominalParameter
 import lymc.sir.NominalStableFieldOperand
 import lymc.sir.NominalStorage
 import lymc.sir.RecordFieldBinding
+import lymc.sir.SirHeapReceiver
 import lymc.sir.SirValue
 import lymc.sir.isEffectCallableStaticDomain
+import lymc.sir.nominalTypeHead
 import lymc.sir.preludeText
 
 internal typealias StableFieldResolver = (CoreContext, LymTerm, String) -> NominalStableFieldOperand?
@@ -219,7 +221,7 @@ class CheckedNominalClass internal constructor(
     val guardSlots: Map<NominalFieldName, Int> = java.util.Map.copyOf(buildMap {
         for (property in observations) {
             val index = property.inputs.singleOrNull() ?: continue
-            if (property.privateToOwner || property.body != bound(0)) continue
+            if (property.privateToOwner || property.snapshots.isNotEmpty() || property.body != bound(0)) continue
             val key = observationName(index)
             val field = projectionFields[key] ?: continue
             if (field.type.maxLooseBVarIndex < 0 && field.type.maxUniverseParameterId < 0) put(key, index)
@@ -434,13 +436,29 @@ private class NominalTelescope(private val binders: List<CoreBinding>, val unive
     fun lambda(term: LymTerm): LymTerm = binders.foldRight(term) { binder, body -> LymTerm.Lam(binder.nameHint, binder.type, body) }
 }
 
+/** Reconstruct an image from the registered array layout, never from a
+ * type supplied by the producer. This runs for source, replay and imports. */
+internal class NominalSnapshotLayouts(
+    private val kernel: LymKernel, private val lookup: (LName) -> CheckedNominalClass?,
+    private val accessor: (LName) -> RecordFieldBinding?,
+) {
+    fun image(scope: CoreContext, value: LymTerm, path: SirHeapReceiver.Parameter): LymTerm {
+        val subject = path.select(kernel, scope, value, accessor)
+        val type = kernel.whnf(scope, kernel.infer(scope, subject))
+        val owner = nominalTypeHead(type)?.name?.let(lookup)
+        val actual = owner?.takeIf { it.indexed }?.let { CheckedNominalInstance.instantiate(kernel, scope, it, type) }
+            ?: throw CoreKernelException("a snapshot property needs a checked indexed object")
+        return indexedObject(scope, actual).arrayType
+    }
+}
+
 internal fun installNominalClass(
     name: LName,
     recipe: NominalClassRecipe,
     parent: CheckedNominalClass?,
     parentType: LymTerm?,
     kernel: LymKernel,
-    checkLayoutTheorem: (UncheckedDeclaration) -> Unit,
+    checkLayoutTheorem: (UncheckedDeclaration) -> Unit, snapshots: NominalSnapshotLayouts,
     declaresVirtualSlots: Boolean = false,
     opaqueConstructor: LName? = null,
     indexed: Boolean = false,
@@ -448,25 +466,25 @@ internal fun installNominalClass(
 ): CheckedNominalClass = installNominalLayout(name, recipe.parameters, recipe.open, recipe.typeParameters,
     recipe.universeParameters, parent, parentType, recipe.parent?.arguments, kernel, checkLayoutTheorem, declaresVirtualSlots = declaresVirtualSlots,
     opaqueConstructor = opaqueConstructor, indexed = indexed, bundledPrelude = bundledPrelude, referenceProtocol = recipe.referenceProtocol,
-    observations = recipe.observations)
+    observations = recipe.observations, snapshots = snapshots)
 
 internal fun restoreNominalClass(
     specification: PublishedNominalClass, parent: CheckedNominalClass?, kernel: LymKernel,
-    checkLayoutTheorem: (UncheckedDeclaration) -> Unit, declaresVirtualSlots: Boolean,
+    checkLayoutTheorem: (UncheckedDeclaration) -> Unit, declaresVirtualSlots: Boolean, snapshots: NominalSnapshotLayouts,
 ): CheckedNominalClass {
     if (specification.parent != parent?.name) {
         throw CoreKernelException("class '${specification.name}' needs its declared parent layout")
     }
     return installNominalLayout(specification.name, specification.fields, specification.open, specification.typeParameters,
         specification.universeParameters, parent, specification.parentType, null, kernel, checkLayoutTheorem, importedInterface = true,
-        declaresVirtualSlots = declaresVirtualSlots,
+        declaresVirtualSlots = declaresVirtualSlots, snapshots = snapshots,
         opaqueConstructor = specification.opaqueConstructor, referenceProtocol = specification.referenceProtocol, observations = specification.observations)
 }
 
 private fun installNominalLayout(
     name: LName, parameters: List<NominalParameter>, open: Boolean, generics: List<CoreBinding>, universes: List<Int>,
     parent: CheckedNominalClass?, parentType: LymTerm?, parentInputs: List<LymTerm>?, kernel: LymKernel,
-    checkLayoutTheorem: (UncheckedDeclaration) -> Unit,
+    checkLayoutTheorem: (UncheckedDeclaration) -> Unit, snapshots: NominalSnapshotLayouts,
     importedInterface: Boolean = false,
     declaresVirtualSlots: Boolean = false,
     opaqueConstructor: LName? = null,
@@ -589,7 +607,17 @@ private fun installNominalLayout(
                 if (field.storage == NominalStorage.ARGUMENT && !referenceOnly) reject("logical property '$label' needs stored fields")
                 fields = fields.extend(field.spelling, field.type.weaken(depth))
             }
-            kernel.checkTerm(fields, observation.body, observation.type.weaken(observation.inputs.size))
+            if (observation.snapshots.isNotEmpty()) {
+                if (observation.invariant) reject("class invariant '$label' needs direct field inputs")
+                if (observation.snapshots.distinct().size != observation.snapshots.size) reject("duplicate snapshot input for '$label'")
+                for (selection in observation.snapshots) {
+                    val index = observation.inputs.getOrNull(selection.index) ?: reject("unknown snapshot input for '$label'")
+                    if (parameters[index].storage == NominalStorage.STABLE) reject("a snapshot needs a mutable reference field")
+                    val value = fields.termAt(context.size + selection.index)
+                    fields = fields.extend("snapshot", snapshots.image(fields, value, selection))
+                }
+            }
+            kernel.checkTerm(fields, observation.body, observation.type.weaken(fields.size - context.size))
         }
     }
     val immutable = parameters.filter { it.storage == NominalStorage.STABLE }

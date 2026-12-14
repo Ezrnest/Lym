@@ -145,7 +145,7 @@ internal fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 67
+    internal const val formatVersion = 68
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
@@ -335,6 +335,10 @@ internal fun ReplayWriter.observations(properties: List<NominalObservation>) = v
     // The two original flag bytes continue to encode ordinary logical properties.
     writeByte((if (it.privateToOwner) 1 else 0) + (if (it.invariant) 2 else 0))
     values(it.inputs, ::writeInt)
+    values(it.snapshots) { path ->
+        writeInt(path.index)
+        values(path.projections, ::name)
+    }
     term(it.type)
     term(it.body)
 }
@@ -342,7 +346,9 @@ internal fun ReplayWriter.observations(properties: List<NominalObservation>) = v
 internal fun ReplayReader.observations(): List<NominalObservation> = values {
     val name = readRequiredString()
     val flags = readUnsignedByte().also { require(it in 0..3) }
-    NominalObservation(name, flags and 1 != 0, values(::index), term(), term(), invariant = flags and 2 != 0)
+    val inputs = values(::index)
+    val snapshots = values { SirHeapReceiver.Parameter(index(), values(::name)) }
+    NominalObservation(name, flags and 1 != 0, inputs, term(), term(), invariant = flags and 2 != 0, snapshots = snapshots)
 }
 
 private fun ReplayReader.nominalRecipe(tag: CandidateTag): NominalClassRecipe {
@@ -595,7 +601,7 @@ private fun ReplayWriter.declaredAccess(access: SirDeclaredAccess, tag: Candidat
         writeInt(path.parameter)
         values(path.root.projections, ::name)
         values(path.fields, ::nominalField)
-        values(path.selection, ::name)
+        optional(path.selection) { values(it, ::name) }
         if (tag == CandidateTag.INDEXED_EFFECT_ACCESS) {
             optional((path.selector as? SirAccessSelector.Index)?.parameter, ::writeInt)
         }
@@ -625,8 +631,8 @@ private fun ReplayReader.declaredAccess(tag: CandidateTag): SirDeclaredAccess {
         val parameter = index()
         val projections = values(::name)
         val fields = values(::nominalField)
-        val selected = values(::name)
-        format(fields.isNotEmpty() || selected.isEmpty(), "a frozen record selection needs a field")
+        val selected = optional { values(::name) }
+        format(fields.isNotEmpty() || selected == null, "a frozen record selection needs a field")
         val selector = when (tag) {
             CandidateTag.INDEXED_EFFECT_ACCESS -> optional { SirAccessSelector.Index(index()) }
             CandidateTag.RANGED_EFFECT_ACCESS -> optional {

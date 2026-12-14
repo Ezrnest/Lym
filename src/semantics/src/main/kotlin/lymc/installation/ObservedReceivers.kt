@@ -106,7 +106,7 @@ internal fun List<SirHeapPost>.entryReceivers(): List<ObservedReceiver> =
 internal fun SirDeclaredAccess?.entryReceivers(): List<ObservedReceiver> =
     (this?.reads.orEmpty() + this?.modifies.orEmpty()).mapNotNull { path ->
         when {
-            path.fields.size == 1 && path.selection.isNotEmpty() ->
+            path.fields.size == 1 && path.selection != null ->
                 ObservedReceiver(path.root, SirHeapProjection.Field(path.fields.single()), path.selection)
             path.fields.size > 1 ->
                 ObservedReceiver(path.root, SirHeapProjection.Field(path.fields.first()), emptyList())

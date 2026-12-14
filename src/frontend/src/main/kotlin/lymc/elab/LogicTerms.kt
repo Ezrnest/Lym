@@ -267,7 +267,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     EffectCallbackType.certified, CallbackGuards.input, CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
     CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.protection,
-    CallbackBounds.projection, CallbackBounds.member,
+    CallbackBounds.projection, CallbackBounds.member, CallbackBounds.dereference,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractArgument"),

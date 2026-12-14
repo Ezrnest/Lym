@@ -17,6 +17,7 @@ import lymc.elab.LogicDiagnostic
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalObservation
 import lymc.sir.SirEffectTerminator
+import lymc.sir.SirHeapReceiver
 import lymc.sir.effectTerminators
 import org.junit.jupiter.api.io.TempDir
 
@@ -64,6 +65,97 @@ class NominalObservationTest {
         public fun tag(c: Counter): Nat #nothrow #ensures { result == c.mark } = c.tag
         public fun stored(c: Box<Nat>,value: Nat): Unit #nothrow #ensures { c.current == value } = put(c,value)
     """.trimIndent()
+
+    @Test fun anImageOfAnOpaqueRecordUsesTheSelectedArrayAtEachHeap() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val program = """
+            package cells
+            import lym.core.*
+            import lym.collections.array.*
+            public inductive class Storage<A: Type>: Type {
+                private case store(n: Size,data: MutableArray<A,n>,spare: MutableArray<A,n>): Storage<A>
+            }
+            public ghost fun capacityOf<A: Type>(s: Storage<A>): Size = s.n
+            public ghost fun items<A: Type>(s: Storage<A>): MutableArray<A,capacityOf<A>(s)> = s.data
+            public ghost fun other<A: Type>(s: Storage<A>): MutableArray<A,capacityOf<A>(s)> = s.spare
+            public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+            public class Container<A: Type>(private var backing: Storage<A>) {
+                public ghost val store: Storage<A> = this.backing
+                public ghost val contents: Image<A> = Image<A>(capacityOf<A>(this.store),items<A>(this.store).snapshot())
+                public fun touch(): Unit #nothrow #terminating
+                    #reads {this.contents} #modifies {}
+                    #ensures { this.contents == old(this.contents) } {
+                    val oldStore = this.backing
+                    val xs = oldStore.data.snapshot()
+                }
+                public fun switchTo(next: Storage<A>): Unit #nothrow #terminating
+                    #reads {} #modifies {this.store}
+                    #ensures { this.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } {
+                    this.backing = next
+                }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("implementation.snapshot")
+        val header = root.resolve("image.lymi")
+        val (implementation, surface) = CompilationSession().use { session ->
+            provider.writeText(program)
+            val replay = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot)
+            val abi = session.publishInterface(listOf(provider), listOf(providerRoot), header)
+            provider.writeText(program.replace("Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot()))",
+                "old(this.contents)").replace("#reads {}", "#reads {items<A>(next)}"))
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                session.check(listOf(provider), listOf(providerRoot))
+            }.message.orEmpty(), "#ensures")
+            LogicLibraryInput.localSnapshot(snapshot, replay) to LogicLibraryInput(header, abi.sha256)
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        val use = """
+            package use
+            import cells.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun independent<A: Type>(c: Container<A>): Unit #nothrow #terminating
+                #reads {c.contents} #modifies {}
+                #ensures { c.contents == old(c.contents) } = c.touch()
+            public fun install<A: Type>(c: Container<A>, next: Storage<A>): Unit #nothrow #terminating
+                #ensures { c.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } = c.switchTo(next)
+        """.trimIndent()
+        for (input in listOf(implementation, surface)) CompilationSession(listOf(input)).use { compiler ->
+            client.writeText(use)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            val install = checked.selectExport("use.install")
+            assertEquals(emptySet(), install.owner.replayDependencies(install.name).axioms)
+            for (bad in listOf(use.replace("items<A>(next)", "other<A>(next)"),
+                use.replace("#reads {c.contents}", "#reads {c.store}"))) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+        }
+        val contents = PublishedLogicLibrary.read(implementation).contents
+        val module = contents.modules.getValue("cells")
+        val step = module.steps.single { it.candidate is DeclarationCandidate.NominalClass }
+        val box = step.candidate as DeclarationCandidate.NominalClass
+        val model = box.recipe.observations.last()
+        val path = model.snapshots.single()
+        for (wrong in listOf(SirHeapReceiver.Parameter(1, path.projections), SirHeapReceiver.Parameter(0))) {
+            val altered = NominalObservation(model.spelling, false, model.inputs, model.type, model.body, snapshots = listOf(wrong))
+            val recipe = NominalClassRecipe(box.recipe.parameters, typeParameters = box.recipe.typeParameters,
+                universeParameters = box.recipe.universeParameters, observations = box.recipe.observations.dropLast(1) + altered)
+            val replacement = step.copy(candidate = DeclarationCandidate.NominalClass(box.name, recipe, true, box.members))
+            val steps = module.steps.map { if (it === step) replacement else it }
+            val bytes = LogicLibraryCodec.encode(contents.copy(modules = mapOf("cells" to module.copy(steps = steps))))
+            val file = Files.write(root.resolve("wrong-image-${wrong.index}.snapshot"), bytes)
+            val forged = LogicLibraryInput.localSnapshot(file, ArtifactIdentity.content(bytes).hex)
+            val failure = assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(forged)).use { it.checkLibraryFor("cells.Container") }
+            }
+            val reason = if (wrong.index == 1) "unknown snapshot input" else "a snapshot property needs a checked indexed object"
+            assertContains(failure.message.orEmpty(), reason)
+        }
+    }
 
     @Test fun anOpaqueSelectorCanDescribeAnArrayWithoutExportingRuntimeAccess() {
         val providerRoot = root.resolve("provider")

@@ -136,8 +136,14 @@ internal fun declaredAccessPaths(
         val indexType = if (observation != null) {
             val inputs = observation.inputs.filter { it.getter == null }
             if (inputs.isEmpty()) throw LogicDiagnostic(segment.span, "logical property '${segment.name}' has no mutable locations")
-            if (last && indexed == null && selection == null) return inputs.map { path(fields + it.field) }
-            val direct = inputs.singleOrNull()?.takeIf { observation.inputs.size == 1 && observation.body == bound(0) }
+            if (last && indexed == null && selection == null) {
+                val images = observation.snapshots.map { image ->
+                    val owner = observation.inputs[image.path.index].field
+                    SirAccessPath(parameter, fields + owner, null, projections, image.path.projections)
+                }
+                return inputs.map { path(fields + it.field) } + images
+            }
+            val direct = observation.direct
                 ?: throw LogicDiagnostic(segment.span, "#$keyword needs a direct mutable projection to select a nested location")
             fields += direct.field
             receiverType = direct.type

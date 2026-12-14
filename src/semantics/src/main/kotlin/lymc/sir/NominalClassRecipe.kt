@@ -43,8 +43,12 @@ data class NominalParameter(
 class NominalObservation(
     val spelling: String, val privateToOwner: Boolean, inputs: List<Int>,
     val type: LymTerm, val body: LymTerm, val invariant: Boolean = false,
+    snapshots: List<SirHeapReceiver.Parameter> = emptyList(),
 ) {
     val inputs: List<Int> = java.util.List.copyOf(inputs)
+    /** Additional dependent argument slots in the body. The root is a
+     * position within inputs; projections select the actual array. */
+    val snapshots: List<SirHeapReceiver.Parameter> = java.util.List.copyOf(snapshots)
 }
 
 /** A stable input is selected from the receiver. A mutable one needs an
@@ -53,8 +57,16 @@ class NominalObservationInput internal constructor(
     val field: NominalFieldName, val type: LymTerm, val getter: LymTerm?, val arrayIndexType: LymTerm?,
 )
 
-class NominalObservationOperand internal constructor(inputs: List<NominalObservationInput>, val body: LymTerm) {
+/** Type of the immutable image, under one binder for its root field. */
+class NominalSnapshotOperand internal constructor(val path: SirHeapReceiver.Parameter, val type: LymTerm)
+
+class NominalObservationOperand internal constructor(
+    inputs: List<NominalObservationInput>, val body: LymTerm, snapshots: List<NominalSnapshotOperand>,
+) {
     val inputs: List<NominalObservationInput> = java.util.List.copyOf(inputs)
+    val snapshots: List<NominalSnapshotOperand> = java.util.List.copyOf(snapshots)
+    val direct: NominalObservationInput? get() =
+        inputs.singleOrNull()?.takeIf { snapshots.isEmpty() && body == lymc.core.bound(0) && it.getter == null }
 }
 
 /** Preserve the authored type so installation can check its public dependencies before reduction. */

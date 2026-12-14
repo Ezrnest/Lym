@@ -250,9 +250,12 @@ class ModuleReplayCodecTest {
         val caller = effectModule("caller", listOf(need))
         fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.readContents(it) }
         val individual = effectArchive(plain)
-        assertEquals(0x4C594D34, ByteBuffer.wrap(individual).int)
+        assertEquals(0x4C594D35, ByteBuffer.wrap(individual).int)
+        val oldFormat = individual.copyOf()
+        ByteBuffer.wrap(oldFormat).putInt(0x4C594D34)
+        assertContains(assertFailsWith<IOException> { read(oldFormat) }.message.orEmpty(), "republish")
         val combined = effectArchive(plain, caller)
-        assertEquals(0x4C594D34, ByteBuffer.wrap(combined).int)
+        assertEquals(0x4C594D35, ByteBuffer.wrap(combined).int)
         val restored = read(combined).modules
         assertEquals(listOf(need), restored.getValue(caller.name).surface!!.effects.single().virtualAccessAdmissions)
         assertEquals(LogicLibraryCodec.interfaceIdentity(read(individual).modules.getValue(plain.name)),

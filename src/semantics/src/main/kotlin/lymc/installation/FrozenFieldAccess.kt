@@ -278,7 +278,7 @@ internal fun checkedAccessPolicy(
             return AccessPlace(path.parameter, address, AccessProjection.Receiver, projected)
         }
         val checked = paths.resolve(path.root, path.fields, projected)
-        if (path.selection.isNotEmpty()) {
+        if (path.selection != null) {
             val slot = paths.freeze(path.root, path.fields, checked).valueSlot
             val captured = scope.extend("entryField", checked.field.type)
             val selected = SirHeapReceiver.Parameter(0, path.selection).select(kernel, captured, bound(0), recordAccessor)

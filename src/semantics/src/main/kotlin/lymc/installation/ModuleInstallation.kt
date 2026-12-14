@@ -50,6 +50,7 @@ import lymc.signature.preludeName
 import lymc.sir.CallableContract
 import lymc.sir.NominalObservationInput
 import lymc.sir.NominalObservationOperand
+import lymc.sir.NominalSnapshotOperand
 import lymc.sir.NominalStorage
 import lymc.sir.RuntimeDecisionProjection
 import lymc.sir.SirHeapReceiver
@@ -615,6 +616,9 @@ class CheckedModule private constructor(
         val regenerateClasses = publishedClasses.map { (layout, published) ->
             val references = published.declaredTypes.flatMapTo(mutableSetOf()) { type -> termDependencies(type, null) }
             published.parent?.let(references::add)
+            for (snapshot in published.observations.flatMap { it.snapshots }) {
+                for (step in snapshot.projections) references.add(recordAccessors[step]?.accessor ?: step)
+            }
             CoreInterfaceRegeneration(published.name, layout.generatedNames - privateStorage, references)
         }
         val effectAxioms = effects.flatMapTo(mutableSetOf()) { it.axioms }.intersect(owned)
@@ -1329,6 +1333,7 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("invalid published nominal class declarations")
         }
         val restoredClasses = mutableMapOf<LName, CheckedNominalClass>()
+        val accessors = surface.accessors.associateBy { it.accessor }
         val imported = kernel.installPinnedCoreInterface(surface.core) { name, staged ->
             val specification = pendingClasses.remove(name) ?: throw CoreKernelException("unexpected published nominal class '$name'")
             val parent = specification.parent?.let { ancestor ->
@@ -1339,9 +1344,15 @@ class InstallationTransaction internal constructor(
                 }
                 layout ?: throw CoreKernelException("public class '$name' has unavailable parent '$ancestor'")
             }
+            for (snapshot in specification.observations.flatMap { it.snapshots }) {
+                for (step in snapshot.projections) if (step !in publicNames && !publicName(step)) {
+                    throw CoreKernelException("public property of '$name' exposes private declaration '$step'")
+                }
+            }
             val layout = restoreNominalClass(specification, parent, staged,
                 checkLayoutTheorem = { admitTheorem(it, staged) },
-                declaresVirtualSlots = name in virtualOwners)
+                declaresVirtualSlots = name in virtualOwners,
+                snapshots = NominalSnapshotLayouts(staged, ::findNominalClass) { accessors[it] ?: findRecordAccessor(it) })
             if (layout.generatedNames.any { it != name && it in publicNames }) {
                 throw CoreKernelException("public interface exposes generated class members of '$name'")
             }
@@ -2192,9 +2203,14 @@ class InstallationTransaction internal constructor(
             val type = instance.specialize(parameter.type)
             NominalObservationInput(field, type, getter, if (getter == null) nominalArrayIndexType(kernel, scope, type) else null)
         }
+        val snapshots = observation.snapshots.map { selection ->
+            val inner = scope.extend("entryField", inputs[selection.index].type)
+            val layout = NominalSnapshotLayouts(kernel, ::findNominalClass, ::findRecordAccessor)
+            NominalSnapshotOperand(selection, layout.image(inner, bound(0), selection))
+        }
         val body = observation.body.instantiateLevels(instance.levels)
-            .instantiateArgumentsUnder(instance.arguments, inputs.size)
-        return NominalObservationOperand(inputs, body)
+            .instantiateArgumentsUnder(instance.arguments, inputs.size + snapshots.size)
+        return NominalObservationOperand(inputs, body, snapshots)
     }
 
     /** Specialize the checked getter at the receiver type already reduced by source lookup. */
@@ -4974,7 +4990,7 @@ class InstallationTransaction internal constructor(
         val access = policy?.contract
         val places = (access?.reads.orEmpty() + access?.modifies.orEmpty()).distinct()
         val parameter = places.firstOrNull()?.parameter
-        if (!normal || places.any { it.parameter != parameter || it.recordProjections.isNotEmpty() || it.selector != null || it.fields.size != 1 }) {
+        if (!normal || places.any { it.parameter != parameter || it.root.projections.isNotEmpty() || it.selection != null || it.selector != null || it.fields.size != 1 }) {
             throw CoreKernelException("public higher-universe worker '${sir.name}' needs a checked nonthrowing observation with no requests or direct fields on one receiver")
         }
         val operands = places.map { place ->
@@ -5207,6 +5223,10 @@ class InstallationTransaction internal constructor(
         for (property in recipe.observations) {
             checkReferences(property.type)
             checkReferences(property.body)
+            for (snapshot in property.snapshots) for (step in snapshot.projections) {
+                checkReference(step)
+                if (exported && !property.privateToOwner) checkPublicReferences(name, LymTerm.Const(step), component = "logical property")
+            }
             if (exported && !property.privateToOwner) {
                 checkPublicReferences(name, property.type, component = "logical property")
                 checkPublicReferences(name, property.body, component = "logical property")
@@ -5233,6 +5253,7 @@ class InstallationTransaction internal constructor(
         }
         val installed = installNominalClass(name, recipe, parent?.first, parent?.second, kernel,
             checkLayoutTheorem = { admitTheorem(it) },
+            snapshots = NominalSnapshotLayouts(kernel, ::findNominalClass, ::findRecordAccessor),
             declaresVirtualSlots = declaresVirtualSlots, opaqueConstructor = constructor, indexed = indexed,
             bundledPrelude = bundledPrelude)
         registerNominalLayout(installed)

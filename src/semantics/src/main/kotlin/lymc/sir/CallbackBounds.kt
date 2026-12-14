@@ -20,7 +20,7 @@ class CallbackBounds private constructor(
 ) {
     private data class Location(
         val receiver: LymTerm, val projections: List<LName>, val fields: List<NominalFieldName>,
-        val selected: List<LName>, val selection: Selection?,
+        val selected: List<LName>?, val selection: Selection?,
     )
 
     private sealed interface Selection {
@@ -75,6 +75,7 @@ class CallbackBounds private constructor(
         val location = LName("lym.program.computation.CallbackLocation")
         val protection = LName("lym.program.computation.CallbackProtected")
         val projection = LName("lym.program.computation.CallbackProjection")
+        val dereference = LName("lym.program.computation.CallbackDereference")
         val member = LName("lym.program.computation.CallbackMember")
         val offset = LName("lym.program.computation.CallbackOffset")
         val literal = LName("lym.program.computation.CallbackLiteral")
@@ -105,7 +106,8 @@ class CallbackBounds private constructor(
             fun project(names: List<LName>, body: LymTerm) = names.foldRight(body) { field, rest ->
                 LymTerm.App(LymTerm.App(LymTerm.Const(projection), CorePrelude.textLiteral(field.value)), rest)
             }
-            val fields = access.fields.foldRight(project(access.selection, selection)) { field, rest ->
+            val target = access.selection?.let { LymTerm.App(LymTerm.Const(dereference), project(it, selection)) } ?: selection
+            val fields = access.fields.foldRight(target) { field, rest ->
                 listOf(CorePrelude.textLiteral(field.owner.value), CorePrelude.textLiteral(field.spelling), rest)
                     .fold(LymTerm.Const(member) as LymTerm, LymTerm::App)
             }
@@ -189,7 +191,11 @@ class CallbackBounds private constructor(
                     keys.add(NominalFieldName(LName(text(owner)), text(key)))
                     cursor = next
                 }
-                val selected = projections()
+                val selected = if (head(cursor) == dereference) {
+                    if (keys.isEmpty()) reject()
+                    cursor = unpack(cursor, dereference, 1).single()
+                    projections()
+                } else null
                 val selection = when (head(cursor)) {
                     offset -> Selection.Index(unpack(cursor, offset, 2).last())
                     range -> {

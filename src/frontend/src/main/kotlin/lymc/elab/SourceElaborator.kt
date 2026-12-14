@@ -702,7 +702,8 @@ class SourceElaborator(
                         }
                         NominalParent(type, emptyList())
                     }
-                    val observations = elaborateNominalObservations(declaration, parameters, classScope, parameterTerms, kernel)
+                    val observations = elaborateNominalObservations(declaration, parameters, classScope, parameterTerms, kernel,
+                        indexedObject, pendingEffectTargets)
                     DeclarationCandidate.NominalClass(name,
                         NominalClassRecipe(parameters, declaration.modality == ClassModality.OPEN, parent,
                             typeParameters = classScope.bindings,

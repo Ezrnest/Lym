@@ -24,6 +24,84 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun publicSnapshotsConsumeNoStorageAndStillSelectTheRightArrayAtInvocation() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            import lym.collections.array.*
+            public class Box<A: Type>(private var data: MutableArray<A,3>,private var spare: MutableArray<A,3>) {
+                public ghost val contents: Array<A,3> = this.data.snapshot()
+                public ghost val other: Array<A,3> = this.spare.snapshot()
+                public fun put(i: Index<3>,v: A): Unit #nothrow #terminating
+                    #reads {this.contents} #modifies {this.contents}
+                    #ensures { this.contents == old(this.contents).updatedIndexed(i,v) } {
+                    this.data.setIndexed(i,v)
+                }
+            }
+        """.trimIndent())
+        val jar = root.resolve("box.jar")
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, jar, listOf("cells.Box.put")) {
+            assertTrue(it.trustedAxioms.isEmpty())
+        }
+        Files.delete(provider)
+        JarFile(jar.toFile()).use { archive ->
+            val counter = assertNotNull(archive.getJarEntry(providerNominalClassEntry("cells.Box")))
+            val bytes = archive.getInputStream(counter).use { it.readBytes() }
+            val shape = ClassNode()
+            ClassReader(bytes).accept(shape, ClassReader.SKIP_CODE)
+            assertEquals(2, shape.fields.count { it.access and Opcodes.ACC_STATIC == 0 })
+            assertTrue(shape.methods.none { it.name == "contents" || it.name == "other" })
+        }
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        val source = """
+            package use
+            import cells.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun relay<A: Type>(p: Box<A>,i: Index<3>,v: A): Unit #nothrow #terminating
+                #reads {p.contents} #modifies {p.contents}
+                #ensures { p.contents == old(p.contents).updatedIndexed(i,v) } = p.put(i,v)
+            public fun invoke(p: Box<Nat>, i: Index<3>,v: Nat,
+                f: (fun(b: Box<Nat>,j: Index<3>,x: Nat): Unit #nothrow #terminating
+                      #reads {b.contents} #modifies {b.contents})): Unit
+                #nothrow #terminating #reads {p.contents} #modifies {p.contents} { f(p,i,v) }
+            public fun write(p: Box<Nat>,i: Index<3>,v: Nat): Unit #nothrow #terminating
+                #reads {p.contents} #modifies {p.contents} { p.put(i,v) }
+            public fun indirect(p: Box<Nat>,i: Index<3>,v: Nat): Unit #nothrow #terminating
+                #reads {p.contents} #modifies {p.contents} { invoke(p,i,v,write) }
+            public fun entry(): List<Nat> #nothrow {
+                val a = makeMutableArray<Nat>(3,2)
+                val b = makeMutableArray<Nat>(3,7)
+                val i = Index<3>(1,True.intro)
+                val c = Box<Nat>(a,b)
+                relay<Nat>(c,i,9)
+                val before = a.getIndexed(i)
+                indirect(c,i,11)
+                val oldSpare = b.getIndexed(i)
+                indirect(Box<Nat>(b,b),i,13)
+                return [before,a.getIndexed(i),oldSpare,b.getIndexed(i)]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(source.replace("p.contents == old(p.contents)", "p.other == old(p.other)"),
+                source.replace("#modifies {b.contents}", "#modifies {b.other}"))) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[9, 11, 7, 13]", it.display()) }
+    }
+
     @Test fun anAccessQualifierRequiresTheSelectedAllocationOnEveryCall() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Container.lym")

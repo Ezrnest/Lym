@@ -24,7 +24,7 @@ import lymc.sir.NominalMemberKind
 internal object LogicLibraryCodec {
     const val maxBytes = 64 * 1024 * 1024
     // 30 and 32 each described incompatible public interfaces on different branches.
-    private const val interfaceVersion = 0x4C594D34
+    private const val interfaceVersion = 0x4C594D35
     private const val snapshotVersion = 0x4C594D33
     private const val jvmNamesVersion = 0x4A564D01
     private val methodName = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")

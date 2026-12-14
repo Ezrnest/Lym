@@ -106,6 +106,27 @@ public class Box<A: Type>(private var stored: A) {
 
 当前支持无继承的封闭类，定义须在给定字段值时独立成立。引用不保存为字段的构造实参、递归引用属性本身、执行带效果的程序或在定义中使用 `old` 都会被拒绝。私有属性仅在所属类内可见。[堆版本、可见性与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt) · [独立客户和 JVM 布局](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 
+### 数组内容的逻辑属性
+
+当字段保存可变数组引用时，引用本身和当前数组内容是两项不同的观察。程序可以在后件里使用一个逻辑属性，给从该字段取到的数组快照命名。
+
+```lym
+public class Box<A: Type>(private var data: MutableArray<A,3>) {
+    public ghost val contents: Array<A,3> = this.data.snapshot()
+    public fun put(i: Index<3>,v: A): Unit #nothrow #terminating
+        #reads {this.contents} #modifies {this.contents}
+        #ensures { this.contents == old(this.contents).updatedIndexed(i,v) } {
+        this.data.setIndexed(i,v)
+    }
+}
+```
+
+`#reads {this.contents}` 包含确定数组所需的字段和入口时选中的数组。写范围同样按入口确定。这里的范围覆盖整个数组，单槽更新的精确效果由后件给出。属性没有运行字段或读取方法，后件中的快照也不要求复制数组。[别名、回调与字节码](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
+
+若存储记录同时保存长度和数组，可以通过[逻辑选择函数](10-contracts.md#程序回调的读写和终止保证)取得数组，在属性里把长度和快照装入同一个依赖记录。每次观察都在同一个堆上确定长度和数组。替换存储后，出口观察会读新数组，只有独立的复制或保持证明才能说明内容相同。公开接口保留选取方式和类型依赖，客户不能执行私有字段访问。[依赖记录、替换与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+
+目前含这种快照的属性可用于参数的出口契约和读写范围。入口判定与类不变式仍需直接字段输入。方法体内的局部证明可先取得实际数组，再显式绑定该数组的快照。
+
 ### 私有存储的公开观察
 
 具有私有可变字段的封闭类可以把观察写入公开后件。下面的 `Box` 允许客户证明先写入再读取会得到刚写入的值。
