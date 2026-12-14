@@ -30,7 +30,7 @@ private #invariant balance { redBlack(root) }
 
 ## 键与比较器
 
-**已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。实际堆上等价键的查找定理、可抛错比较器的协议仍待核验。
+**已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。[分库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TreeOrderJvmTest.kt)分别发布树和比较器，移走两份源码，再由第三方把比较器保存到局部值、传入工厂并执行两种方向的遍历。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。实际堆上等价键的查找定理、可抛错比较器的协议仍待核验。
 
 映射按实际比较器定义的键等价关系解释。比较为相等的两个键查询同一绑定。比较器须给出等价类上的全序规律，查找和更新使用同一份顺序证据。若遍历暴露具体的代表键，公开契约还要说明等价键覆盖时保留哪个代表，不能仅凭比较相等推出对象身份相同。
 

@@ -194,6 +194,39 @@ class StableMutableStateTest {
         }
     }
 
+    @Test fun functionValuedInitializersRetainTheActualCapturedVersion() {
+        val file = root.resolve("closures").createDirectories().resolve("Apply.lym")
+        val source = """
+            package closures
+            import lym.core.*
+
+            private fun apply(f: Nat -> Nat,n: Nat,expected: Nat): Nat #nothrow
+                #requires static { same: f(n) == expected } = f(n)
+            public fun example(factory: Nat -> (Nat -> Nat),first: Nat,second: Nat): Nat #nothrow {
+                var current: Nat = first
+                val saved = current
+                val fixed: Nat -> Nat = { ignored -> saved }
+                val choose = factory(first)
+                current = second
+                val a = apply(fixed,0,first) using (eqRefl(first))
+                return apply(choose,a,factory(first)(a)) using (eqRefl(factory(first)(a)))
+            }
+        """.trimIndent()
+        file.writeText(source)
+        CompilationSession().use { compiler ->
+            val checked = compiler.check(listOf(file), listOf(root))
+            assertNotNull(checked.effectExecutionEntry("closures.example"))
+            for (bad in listOf(
+                source.replace("apply(fixed,0,first)", "apply(fixed,0,current)"),
+                source.replace("val choose = factory(first)", "val choose = factory(second)"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "invalid using proof")
+            }
+        }
+    }
+
     @Test fun anInitializerEquationDescribesOnlyItsOwnVersion() {
         val file = root.resolve("versions").createDirectories().resolve("Versions.lym")
         val source = """

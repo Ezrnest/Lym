@@ -4367,10 +4367,8 @@ internal fun elaborateEffectBody(
                 val evaluation = steps.lastOrNull()?.end as? SirEffectTerminator.Evaluate ?: return
                 if (slot != scope.bindings.lastIndex) return
                 when (evaluation.value) {
-                    is SirValue.Projection, is SirValue.StableField, is SirValue.Constructor -> Unit
-                    is SirValue.Apply, is SirValue.Call -> {
-                        if (kernel.whnf(scope.context, evaluation.result.weaken(1)) is LymTerm.Pi) return
-                    }
+                    is SirValue.Projection, is SirValue.StableField, is SirValue.Constructor,
+                    is SirValue.Apply, is SirValue.Call, is SirValue.Lambda -> Unit
                     else -> return
                 }
                 val dependencies = listOf(definition.initializer, evaluation.result)

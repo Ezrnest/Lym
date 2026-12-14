@@ -13,8 +13,10 @@ import lymc.frontend.SourceFile
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ordinaryCallableSpelling
 import lymc.toolchain.CompilationSession
+import lymc.toolchain.InstalledStandardLibrary
 import lymc.toolchain.LibraryTargets
 import lymc.toolchain.LogicLibraryInput
+import lymc.toolchain.StandardLibrarySources
 import lymc.translation.validation.CheckedExecutableMir
 
 /** Capture full checked identities before erasure, including types resolved through wildcard imports. */
@@ -44,10 +46,22 @@ internal fun publishJvmFixtureLibrary(
     source: Path, sourceRoot: Path, jar: Path, entries: List<String>,
     dependencies: List<LogicLibraryInput> = emptyList(),
     checkTargets: (LibraryTargets) -> Unit = {},
+): PublishedJvmFixture = publishJvmFixtureLibrary(
+    listOf(source), listOf(sourceRoot), jar, entries, dependencies, checkTargets = checkTargets,
+)
+
+internal fun publishJvmFixtureLibrary(
+    sources: List<Path>, roots: List<Path>, jar: Path, entries: List<String> = emptyList(),
+    dependencies: List<LogicLibraryInput> = emptyList(),
+    standardLibrary: StandardLibrarySources? = null,
+    installed: InstalledStandardLibrary? = null,
+    checkTargets: (LibraryTargets) -> Unit = {},
 ): PublishedJvmFixture {
     val surface = jar.resolveSibling(jar.fileName.toString().removeSuffix(".jar") + ".lymlib")
-    val (logic, publication) = CompilationSession(dependencies).use { session ->
-        session.publishExecutables(listOf(source), listOf(sourceRoot), surface, entries) { selected ->
+    val compilation = if (installed == null) CompilationSession(dependencies)
+        else CompilationSession.forProject(dependencies, installed, persist = false)
+    val (logic, publication) = compilation.use { session ->
+        session.publishExecutables(sources, roots, surface, entries, standardLibrarySources = standardLibrary) { selected ->
             checkTargets(selected)
             val programs = selected.programs.values.toList()
             val mir = lowerLibraryToMir(programs, selected.publicClasses, nominalTemplates = selected.nominalTemplates)
