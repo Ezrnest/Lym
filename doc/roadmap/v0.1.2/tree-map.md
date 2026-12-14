@@ -83,6 +83,8 @@ private #invariant balance { redBlack(root) }
 
 在改写链接前完成查找、比较与必要分配，随后接入或移除节点，优先使用 `#nothrow` 函数修复，恢复后再通知观察者。比较器即使声明 `#modifies {}`，仍可能捕获树并调用 `contains`。缺少隔离依据时拒绝从修复过程中重入，包括由比较运算符或动态前提间接触发的查询。对允许抛错的比较器和遍历回调，核验原异常、已发生的外部写入和停止位置。所有公开正常及异常出口都须恢复适用的不变式，内容是否回滚由相应后件决定。
 
+**有序遍历和异常出口**　[实际游标](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Ranked.lymx)以剩余条目为索引。两种遍历都用其长度证明终止。`forEachWith` 用 `walkContract` 限制回调读写指定状态。循环证明在任一调用前，基于当前状态和剩余条目的遍历结果等于入口结果。失败时交还该次写入、首个中断点和原异常。[独立客户](../../../examples/verified-collections/tree-map-client/src/app/Main.lym)已证明两项输入的日志、异常和映射后件。[经别名删除](../../../tests/installed-toolchain/collections/tree-map/RejectedTraversalWrite.lym)和[日志误记值](../../../tests/installed-toolchain/collections/tree-map/RejectedVisitValue.lym)分别因访问范围和异常后件被拒绝。
+
 沿用前例中剩下的两个绑定。让回调按访问顺序把键写入外部日志，在记录键 `1` 后立即抛出指定异常。处理器看到的日志应只有 `1`，映射仍含两个绑定。把回调改为经别名删除下一项，若现场遍历依赖原拓扑且无法证明保持，须在调用处拒绝。
 
 分别发布树、比较器与客户，在没有实现源码的条件下核验客户并链接执行。变更私有旋转实现后重验公开承诺，拒绝错换比较器证据。

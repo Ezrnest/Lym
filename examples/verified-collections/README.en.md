@@ -120,6 +120,14 @@ Updates rebuild the search path and share unaffected subtrees. Insertion can pas
 
 The black height, sequence indices and proofs erase. Only explicit snapshots allocate result lists. For 16,384 keys in ascending and seeded shuffled order, the maximum numbers of distinct pages visited per lookup were 14 and 11. Updates allocated at most 27 and 21 new pages including repairs. These counts exclude other objects.
 
+### Ordered visits and interruption
+
+`TreeMap.forEach` passes the key and value separately. Its callback has no access to mutable storage. `forEachWith<S,plan>(state,issue,visit)` passes the whole entry and permits access to `state.value`. Each call satisfies `walkContract` for its own incoming state and entry. The specification `walk` accumulates state in order, committing the first failing transition before stopping. The postconditions connect this result to the actual state, exit and original exception. Both methods preserve the entries.
+
+Each cursor frame stores one pending binding and its right subtree. The stack is indexed by the remaining sequence. `advance` takes its head and pushes the left spine of that subtree. The sequence length strictly decreases, without a runtime counter. Full traversal pushes and consumes each binding exactly once. At every visit the probe checks that the outstanding frame count stays within the height bound. It also checks first, middle and last failure. Neither loop allocates lists or new tree nodes.
+
+The client proves in `stopFirst` that a two-entry input yields the original exception, one new log key 1 and the same map. `loggedFirst` constructs that input and proves the result `[1]` from an initially empty map and log. Recording the value instead of the key and deleting the next entry through an alias are both rejected at binding.
+
 ### Linked nodes with in-place updates
 
 The [second representation](tree-map/stdlib/lym/collections/treemap/Linked.lym) uses `linked<K,V>(before) using (laws)` to create a `LinkedTreeMap`. It keeps mutable node identities and tests in-place writes and intermediate states separately.
@@ -130,4 +138,4 @@ Both rotation directions use one local helper. Deleting a node with two children
 
 A temporary module runs the internal checks in the same file as the implementation. All insertion and deletion orders on five keys give 14,400 combinations. A separate walk checks root color, key bounds, parent links, red nodes, black height, values and counts after each update. Further checks cover two all-black tree deletions, four monotone 63-key sequences and a mixed sequence. The checker must detect a missing parent link, a red root and a missing black level. The standalone client uses an independently published library without test code.
 
-Whole-tree checks on the linked representation cover these finite inputs. Throwing comparators and static isolation of reentrant callbacks remain open.
+Whole-tree checks on the linked representation cover these finite inputs. Throwing comparators remain open.

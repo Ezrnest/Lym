@@ -5,10 +5,13 @@ import java.util.Collections;
 import java.util.Random;
 import lym.abi.Pair$OO;
 import lym.collections.treemap.$Fns;
+import lym.collections.treemap.TreeMap;
+import lym.collections.treemap.WalkState;
 import lym.core.List$cons;
 import lym.core.List$nil;
 import lym.core.Option$none;
 import lym.core.Option$some;
+import lym.core.Result$err;
 import lym.core.Result$ok;
 import static audit.Meter.*;
 
@@ -129,6 +132,45 @@ public final class Costs {
         require(listCells == 0 && arrays == 0 && bulkCopies == 0, "materialized model");
     }
 
+    private static void cursor(int size, int count) {
+        // Every pushed binding is either consumed or still on the
+        // root-to-leaf trail. Nothing beyond that trail is materialized.
+        require(frames >= count && frames - count <= heightLimit(size), "pending traversal entries");
+        require(comparisons == 0 && nodeWrites == 0 && cells == 0 && listCells == 0 &&
+                arrays == 0 && bulkCopies == 0, "visitor allocated a collection");
+    }
+
+    private static void visits(TreeMap tree, int n) {
+        start();
+        int[] index = {0};
+        $Fns.forEach(tree, k -> v -> {
+            require((int) k == index[0] && (int) v == ~index[0], "walk order");
+            cursor(n, ++index[0]);
+            return new Result$ok(kotlin.Unit.INSTANCE);
+        });
+        require(index[0] == n && frames == n && nodeReads <= 3 * n, "full cursor traversal");
+        var issue = new RuntimeException("stop");
+        for (int stop : n == 0 ? new int[]{0} : new int[]{0, n / 2, n - 1, n}) {
+            start();
+            var state = new WalkState<Object>(0);
+            try {
+                $Fns.forEachWith(tree, state, issue, x -> {
+                    int i = (int) state.f0;
+                    require((int) x.f0 == i && (int) x.f1 == ~i, "stateful walk order");
+                    cursor(n, i + 1);
+                    state.f0 = i + 1;
+                    return i == stop ? new Result$err(issue) : new Result$ok(kotlin.Unit.INSTANCE);
+                });
+                require(stop == n, "missed interruption");
+            } catch (RuntimeException raised) {
+                require(raised == issue && stop < n, "wrong interruption");
+            }
+            int seen = Math.min(stop + 1, n);
+            cursor(n, seen);
+            require((int) state.f0 == seen && $Fns.size$(tree) == n && nodeReads <= 3 * frames, "walk prefix");
+        }
+    }
+
     private static void ranked(int n, boolean shuffled) {
         var keys = new ArrayList<Integer>();
         for (int i = 0; i < n; i++) keys.add(i);
@@ -167,6 +209,7 @@ public final class Costs {
                 maxPages = Math.max(maxPages, cells);
             }
         }
+        visits(tree, n);
         start();
         var rows = $Fns.snapshot(tree);
         require(visited.size() <= n && 2 * visited.size() >= n && nodeReads <= 3 * n, "page walk");

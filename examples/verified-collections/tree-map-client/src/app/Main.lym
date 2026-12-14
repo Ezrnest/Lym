@@ -240,5 +240,107 @@ private fun certified(): List<List<Nat>> #nothrow #terminating {
     [reached,[fromOption(v),if (hit) 1 else 0,fromOption(removed),fromOption(missing),measured(tree).toNat]]
 }
 
+private ghost fun record(stop: Bool): WalkPlan<Nat,Nat,List<Nat>> #transparent =
+    WalkPlan<Nat,Nat,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> stop })
+
+private fun abort(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
+    Unit #throws RuntimeException #terminating #reads {tree,log.value} #modifies {log.value}
+    #ensures { tree.entries == old(tree.entries) }
+    #ensures throws { tree.entries == old(tree.entries) }
+    #ensures { walk(old(tree.entries),old(log.value),record(true)) == (log.value,false) }
+    #ensures throws { walk(old(tree.entries),old(log.value),record(true)) == (log.value,true) }
+    #ensures throws { error == issue } =
+    tree.forEachWith<List<Nat>,record(true)>(log,issue,{ x -> {
+        log.value = List.cons<Nat>(x.key,log.value)
+        throw issue
+    } })
+
+private fun traceAll(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
+    Unit #throws RuntimeException #terminating #reads {tree,log.value} #modifies {log.value}
+    #ensures { tree.entries == old(tree.entries) }
+    #ensures { walk(old(tree.entries),old(log.value),record(false)) == (log.value,false) } =
+    tree.forEachWith<List<Nat>,record(false)>(log,issue,{ x -> {
+        log.value = List.cons<Nat>(x.key,log.value)
+    } })
+
+private ghost fun two(): List<Entry<Nat,Nat>> #transparent =
+    [Entry<Nat,Nat>(1,10),Entry<Nat,Nat>(2,22)]
+
+private theorem mustStop(xs: List<Entry<Nat,Nat>>,start: List<Nat>,last: List<Nat>,
+    bad: walk(xs,start,record(true)) == Pair<List<Nat>,Bool>(last,false)): xs == two() -> False by proof {
+    @intro(same)
+    @have(clash, true == false) {
+        @have(flag, walk(xs,start,record(true)).second == false) { @rewrite(bad) @exact(refl) }
+        @rewriteBack(flag)
+        @rewrite(same)
+        @exact(refl)
+    }
+    when (clash) {}
+}
+
+private theorem firstLog(xs: List<Entry<Nat,Nat>>,start: List<Nat>,last: List<Nat>,
+    saw: walk(xs,start,record(true)) == Pair<List<Nat>,Bool>(last,true)): xs == two() -> last == List.cons<Nat>(1,start) by proof {
+    @intro(same)
+    @have(log, last == walk(xs,start,record(true)).first) { @rewrite(saw) @exact(refl) }
+    @rewrite(log)
+    @rewrite(same)
+    @exact(refl)
+}
+
+private fun stopFirst(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
+    RuntimeException #nothrow #terminating #reads {tree,log.value} #modifies {log.value}
+    #ensures { tree.entries == old(tree.entries) }
+    #ensures { old(tree.entries) == two() -> result == issue }
+    #ensures { old(tree.entries) == two() -> log.value == List.cons<Nat>(1,old(log.value)) } {
+    ghost val before = tree.entries
+    ghost val initial = log.value
+    return try {
+        abort(tree,log,issue)
+        ghost val now = log.value
+        val success = check { walk(before,initial,record(true)) == (now,false) } by proof { @assumption() }
+        check { before == two() -> False } by proof { @exact(mustStop(before,initial,now,success)) }
+        RuntimeException("unexpected success")
+    } catch { case caught: RuntimeException => {
+        ghost val now = log.value
+        val failed = check { walk(before,initial,record(true)) == (now,true) } by proof { @assumption() }
+        check { before == two() -> now == List.cons<Nat>(1,initial) } by proof { @exact(firstLog(before,initial,now,failed)) }
+        caught
+    } }
+}
+
+private fun loggedFirst(): List<Nat> #nothrow #terminating
+    #ensures { result == [1] } {
+    val tree = empty<Nat,Nat>(natLess) using (naturalOrder())
+    tree.put(2,22)
+    tree.put(1,10)
+    val issue = RuntimeException("first")
+    val log = WalkState<List<Nat>>(List.nil<Nat>)
+    check { tree.entries == two() } by proof { @assumption() }
+    stopFirst(tree,log,issue)
+    return log.value
+}
+
+private fun journal(): List<List<Nat>> #nothrow = try {
+    val tree = empty<Nat,Nat>(natLess) using (naturalOrder())
+    val log = WalkState<List<Nat>>(List.nil<Nat>)
+    val issue = RuntimeException("first")
+    abort(tree,log,issue)
+    val noKeys = log.value
+    tree.put(2,22)
+    tree.put(1,10)
+    val alias = tree
+    val caught: Nat = if (sameRef(stopFirst(alias,log,issue),issue)) 1 else 0
+    val first = log.value
+    log.value = List.nil<Nat>
+    traceAll(tree,log,issue)
+    val keys = log.value
+    tree.remove(1)
+    tree.put(0,0)
+    tree.put(3,30)
+    log.value = List.nil<Nat>
+    traceAll(alias,log,issue);
+    [noKeys,[caught],first,keys,loggedFirst(),log.value]
+} catch { case err: RuntimeException => [[99]] }
+
 public fun main(): List<List<List<Nat>>> #nothrow =
-    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths(),certified()]
+    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths(),certified(),journal()]

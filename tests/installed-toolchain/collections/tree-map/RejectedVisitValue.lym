@@ -1,0 +1,15 @@
+package app
+import lym.collections.treemap.*
+import lym.core.*
+
+private ghost fun keys(): WalkPlan<Nat,Nat,List<Nat>> #transparent =
+    WalkPlan<Nat,Nat,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> true })
+
+public fun wrong(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
+    Unit #throws RuntimeException =
+    tree.forEachWith<List<Nat>,keys()>(log,issue,{ x -> {
+        log.value = List.cons<Nat>(x.value,log.value)
+        throw issue
+    } })
+
+public fun main(): Unit #nothrow = Unit.unit

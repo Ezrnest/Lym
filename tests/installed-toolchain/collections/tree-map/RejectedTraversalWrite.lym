@@ -1,0 +1,10 @@
+package app
+import lym.collections.treemap.*
+import lym.core.*
+
+public fun wrong(tree: TreeMap<Nat,Nat>): Unit #throws Exception {
+    val alias = tree
+    tree.forEach({ k,v -> { alias.remove(2); Unit.unit } })
+}
+
+public fun main(): Unit #nothrow = Unit.unit

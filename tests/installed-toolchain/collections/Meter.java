@@ -22,16 +22,16 @@ import static java.lang.constant.ConstantDescs.*;
  * instructions, including those in local workers and generated field accessors. */
 public final class Meter {
     public static int arrays, slots, initialized, reads, writes, bulkCopies, wrappers, cells, rotations;
-    public static int nodeReads, nodeWrites, listCells, backingReads;
+    public static int nodeReads, nodeWrites, listCells, backingReads, frames;
     static final IdentityHashMap<Object, Boolean> visited = new IdentityHashMap<>();
     private static final IdentityHashMap<Object, BitSet> filled = new IdentityHashMap<>();
     private static final ClassDesc SELF = ClassDesc.of("audit.Meter");
-    private static String node;
+    private static String node, frame;
     private static final String PAGE = "lym/collections/treemap/Page$pRanked$";
 
     public static void reset() {
         arrays = slots = initialized = reads = writes = bulkCopies = wrappers = cells = rotations = 0;
-        nodeReads = nodeWrites = listCells = backingReads = 0;
+        nodeReads = nodeWrites = listCells = backingReads = frames = 0;
         visited.clear();
         filled.clear();
     }
@@ -70,6 +70,7 @@ public final class Meter {
     public static void box() { wrappers++; }
     public static void newNode() { cells++; }
     public static void cons() { listCells++; }
+    public static void push() { frames++; }
     public static void rotate() { rotations++; }
     public static void readNode(Object target) { nodeReads++; visited.put(target, true); }
     public static void writeNode() { nodeWrites++; }
@@ -78,7 +79,8 @@ public final class Meter {
         if (!valid) throw new AssertionError(operation + " arrays=" + arrays + " slots=" + slots +
             " init=" + initialized + " reads=" + reads + " writes=" + writes + " copies=" + bulkCopies +
             " wrappers=" + wrappers + " nodes=" + cells + " rotations=" + rotations +
-            " visited=" + visited.size() + " loads=" + nodeReads + " stores=" + nodeWrites + " cons=" + listCells);
+            " visited=" + visited.size() + " loads=" + nodeReads + " stores=" + nodeWrites + " cons=" + listCells +
+            " frames=" + frames);
     }
 
     private static void count(CodeBuilder code, String what) {
@@ -118,6 +120,7 @@ public final class Meter {
             String type = allocation.className().asInternalName();
             if (type.equals(node) || type.startsWith(PAGE)) count(code, "newNode");
             if (type.equals("lym/core/Option$some")) count(code, "box");
+            if (type.equals(frame)) count(code, "push");
             if (type.equals("lym/core/List$cons")) count(code, "cons");
         }
         if (element instanceof FieldInstruction access && access.opcode() == Opcode.GETFIELD &&
@@ -148,6 +151,14 @@ public final class Meter {
                 }
                 var fields = model.fields().stream().filter(f -> !f.flags().has(java.lang.reflect.AccessFlag.STATIC))
                     .map(f -> f.fieldType().stringValue()).toList();
+                // The walker's pending case stores one entry, the right
+                // subtree, and another trail. Its generated number is private.
+                if (fields.size() == 3 && fields.get(0).equals("Ljava/lang/Object;") &&
+                        fields.get(1).equals("Llym/collections/treemap/Page$pRanked;") &&
+                        model.interfaces().stream().anyMatch(i -> fields.get(2).equals("L" + i.asInternalName() + ";"))) {
+                    require(frame == null, "ambiguous traversal frame");
+                    frame = model.thisClass().asInternalName();
+                }
                 if (fields.equals(java.util.List.of("Ljava/lang/Object;", "Ljava/lang/Object;", "Z",
                         "Llym/core/Option;", "Llym/core/Option;", "Llym/core/Option;"))) {
                     require(node == null, "ambiguous node layout");

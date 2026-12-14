@@ -1,8 +1,66 @@
 package lym.collections.treemap
 
 import lym.core.*
+import lym.math.nat.order.*
+import lym.logic.*
+import lym.program.computation.Signature
+import lym.program.semantics.StateContract
 import lym.collections.listSize
 import lym.collections.Option.isSome
+
+public inductive class WalkPlan<K: Type,V: Type,S: Type>(
+    step: (S,Entry<K,V>) -> S,stops: (S,Entry<K,V>) -> Bool
+): Type
+
+public ghost fun walkSig<K: Type,V: Type>(): Signature.{0} #transparent =
+    Signature.{0}(Entry<K,V>,{ _: Entry<K,V> -> Unit })
+
+public ghost fun walkContract<K: Type,V: Type,S: Type>(plan: WalkPlan<K,V,S>,issue: RuntimeException):
+    StateContract<walkSig<K,V>(),S,RuntimeException> #transparent =
+    StateContract<walkSig<K,V>(),S,RuntimeException>(
+        { _ -> True },
+        { x,s,_,next -> next == plan.step(s,x) ∧ plan.stops(s,x) == false },
+        { x,s,err,next -> next == plan.step(s,x) ∧ err == issue ∧ plan.stops(s,x) == true })
+
+// The failing call also commits its state transition.
+public ghost fun walk<K,V,S>(xs: List<Entry<K,V>>,initial: S,plan: WalkPlan<K,V,S>): Pair<S,Bool>
+    #transparent = when (xs) {
+    case List.nil => (initial,false)
+    case List.cons(x,rest) => {
+        val next = plan.step(initial,x)
+        if (plan.stops(initial,x)) (next,true) else walk(rest,next,plan)
+    }
+}
+
+public class WalkState<S: Type>(var value: S)
+
+private theorem walkStopped<K,V,S>(xs: List<Entry<K,V>>,prev: S,plan: WalkPlan<K,V,S>,all: Pair<S,Bool>,
+    x: Entry<K,V>,tail: List<Entry<K,V>>,progress: all == walk(xs,prev,plan),
+    edge: List.cons(x,tail) == xs,stop: plan.stops(prev,x) == true):
+    all == (plan.step(prev,x),true) by proof {
+    @have(value,walk(xs,prev,plan) ==
+        (if (plan.stops(prev,x)) (plan.step(prev,x),true) else walk(tail,plan.step(prev,x),plan))) {
+        @rewriteBack(edge) @exact(refl)
+    }
+    @rewrite(progress)
+    @rewrite(value)
+    @rewrite(stop)
+    @exact(refl)
+}
+
+private theorem walkNext<K,V,S>(xs: List<Entry<K,V>>,prev: S,plan: WalkPlan<K,V,S>,all: Pair<S,Bool>,
+    x: Entry<K,V>,tail: List<Entry<K,V>>,progress: all == walk(xs,prev,plan),
+    edge: List.cons(x,tail) == xs,stop: plan.stops(prev,x) == false):
+    all == walk(tail,plan.step(prev,x),plan) by proof {
+    @have(value,walk(xs,prev,plan) ==
+        (if (plan.stops(prev,x)) (plan.step(prev,x),true) else walk(tail,plan.step(prev,x),plan))) {
+        @rewriteBack(edge) @exact(refl)
+    }
+    @rewrite(progress)
+    @rewrite(value)
+    @rewrite(stop)
+    @exact(refl)
+}
 
 public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
     public ghost val order: Order<K> = indexOrder(this.state)
@@ -63,6 +121,99 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
 
     public fun snapshot(): List<Entry<K,V>> #nothrow #terminating #reads {this} #modifies {}
         #ensures { result == old(this.entries) } = readIndex(this.state)
+
+    public fun forEach(visit: fun(k: K,v: V): Unit #throws Exception #terminating #reads {} #modifies {}):
+        Unit #throws Exception #terminating #reads {this} #modifies {}
+        #ensures { this.entries == old(this.entries) }
+        #ensures throws { this.entries == old(this.entries) } {
+        val s = this.state
+        var p = agenda(s)
+        while (true)
+            #invariant { this.entries == indexRows(s) }
+            #decreases { listSize(pendingRows(p)) } {
+            ghost val before = pendingRows(p)
+            when (advance(p)) {
+                case Option.none => { return Unit.unit }
+                case hit: Option.some(pair) => {
+                    val x = pair.first
+                    val got = check { advance(p) == hit } by proof { @assumption() }
+                    val has = check { hit == Option.some(pair) } by proof { @assumption() }
+                    val edge = check { List.cons(pair.first,pendingRows(pair.second)) == before } by proof {
+                        @exact(nextEntry(p,hit,pair,got,has))
+                    }
+                    visit(x.key,x.value)
+                    p = pair.second
+                    check { Lt<listSize(pendingRows(pair.second)),listSize(before)> } by proof {
+                        @rewriteBack(edge)
+                        @exact(ltSucc(listSize(pendingRows(pair.second))))
+                    }
+                    continue
+                }
+            }
+        }
+    }
+
+
+    public fun forEachWith<S: Type,plan: WalkPlan<K,V,S>>(state: WalkState<S>,issue: RuntimeException,
+        visit: fun(x: Entry<K,V>): Unit #terminating #throws RuntimeException
+            #reads {state.value} #modifies {state.value}
+            #satisfies(walkContract<K,V,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
+        #reads {this,state.value} #modifies {state.value}
+        #ensures { this.entries == old(this.entries) }
+        #ensures throws { this.entries == old(this.entries) }
+        #ensures { walk(old(this.entries),old(state.value),plan) == (state.value,false) }
+        #ensures throws { walk(old(this.entries),old(state.value),plan) == (state.value,true) }
+        #ensures throws { error == issue } {
+        val s = this.state
+        ghost val initial = state.value
+        ghost val all = walk(indexRows(s),initial,plan)
+        var p = agenda(s)
+        while (true)
+            #invariant { this.entries == indexRows(s) }
+            #invariant { all == walk(pendingRows(p),state.value,plan) }
+            #decreases { listSize(pendingRows(p)) } {
+            ghost val before = pendingRows(p)
+            ghost val prev = state.value
+            val progress = check { all == walk(before,prev,plan) } by proof { @assumption() }
+            when (advance(p)) {
+                case end: Option.none => {
+                    val got = check { advance(p) == end } by proof { @assumption() }
+                    val finished = check { end == Option.none<Pair<Entry<K,V>,Agenda<Entry<K,V>>>> } by proof { @assumption() }
+                    val done = check { List.nil<Entry<K,V>> == before } by proof { @exact(noMore(p,end,got,finished)) }
+                    check { all == (prev,false) } by proof {
+                        @rewrite(progress) @rewriteBack(done) @exact(refl)
+                    }
+                    return Unit.unit
+                }
+                case hit: Option.some(pair) => {
+                    val got = check { advance(p) == hit } by proof { @assumption() }
+                    val has = check { hit == Option.some(pair) } by proof { @assumption() }
+                    val edge = check { List.cons(pair.first,pendingRows(pair.second)) == before } by proof {
+                        @exact(nextEntry(p,hit,pair,got,has))
+                    }
+                    try { visit(pair.first) } catch {
+                        case raised: RuntimeException => {
+                            val stop = check { plan.stops(prev,pair.first) == true } by proof { @assumption() }
+                            check { all == (plan.step(prev,pair.first),true) } by proof {
+                                @exact(walkStopped(before,prev,plan,all,pair.first,pendingRows(pair.second),progress,edge,stop))
+                            }
+                            throw raised
+                        }
+                    }
+                    val more = check { plan.stops(prev,pair.first) == false } by proof { @assumption() }
+                    check { all == walk(pendingRows(pair.second),plan.step(prev,pair.first),plan) } by proof {
+                        @exact(walkNext(before,prev,plan,all,pair.first,pendingRows(pair.second),progress,edge,more))
+                    }
+                    p = pair.second
+                    check { Lt<listSize(pendingRows(pair.second)),listSize(before)> } by proof {
+                        @rewriteBack(edge)
+                        @exact(ltSucc(listSize(pendingRows(pair.second))))
+                    }
+                    continue
+                }
+            }
+        }
+    }
 }
 
 public fun empty<K: Type,V: Type>(o: Order<K>): TreeMap<K,V> #nothrow #terminating #modifies {}

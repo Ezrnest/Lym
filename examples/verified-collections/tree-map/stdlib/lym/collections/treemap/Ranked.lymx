@@ -649,3 +649,76 @@ private theorem installedPath<K,V>(s: IndexState<K,V>,visits: Nat,
     @rewrite(eqSym(count(unpack(s.data.page)),listSize(indexRows(s)),installedCount(s)))
     @exact(searchCost(unpack(s.data.page),s.data.h,visits,balancedPage(s.data.page),path))
 }
+
+// A frame stores a binding still to be visited and its untouched right
+// subtree. The index is the remaining traversal in exact visit order.
+private inductive class Trail<A: Type,xs: List<A>>: Type {
+    case empty: Trail<A,List.nil<A>>
+    case pending<h: Nat,f: Rows<A>,ys: List<A>>(
+        x: A, right: Page<A,h,f>, rest: Trail<A,ys>
+    ): Trail<A,List.cons<A>(x,f(ys))>
+}
+
+internal inductive class Agenda<A: Type>: Type {
+    private case carry(ghost rows: List<A>,data: Trail<A,rows>): Agenda<A>
+}
+
+internal ghost fun pendingRows<A>(p: Agenda<A>): List<A> #transparent = p.rows
+
+private fun descend<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>,rest: Agenda<A>):
+    Trail<A,f(rest.rows)> #transparent = when (t) {
+    case Page.leaf => rest.data
+    case Page.two(n,a,b,l,x,r) => descend(l,Agenda.carry<A>(List.cons(x,b(rest.rows)),Trail.pending(x,r,rest.data)))
+    case Page.three(n,a,b,c,l,x,m,y,r) =>
+        descend(l,Agenda.carry<A>(List.cons(x,b(List.cons(y,c(rest.rows)))),
+            Trail.pending(x,m,Trail.pending(y,r,rest.data))))
+}
+
+private fun pop<A: Type,xs: List<A>>(t: Trail<A,xs>): Option<Pair<A,Agenda<A>>> #transparent = when (t) {
+    case Trail.empty => Option.none<Pair<A,Agenda<A>>>
+    case Trail.pending(n,f,ys,x,r,rest) =>
+        Option.some<Pair<A,Agenda<A>>>((x,Agenda.carry<A>(f(ys),descend(r,Agenda.carry<A>(ys,rest)))))
+}
+
+internal ghost fun withHead<A>(item: Option<Pair<A,Agenda<A>>>): List<A> #transparent = when (item) {
+    case Option.none => List.nil<A>
+    case Option.some(p) => List.cons(p.first,pendingRows(p.second))
+}
+
+private theorem popCorrect<A: Type,xs: List<A>>(t: Trail<A,xs>): withHead(pop(t)) == xs by proof {
+    @induct(t) {
+        case Trail.empty => @exact(refl)
+        case Trail.pending(n,f,ys,x,r,rest) with ih => @exact(refl)
+    }
+}
+
+internal fun advance<A>(p: Agenda<A>): Option<Pair<A,Agenda<A>>>
+    #ensures { withHead(result) == pendingRows(p) } by proof { @exact(popCorrect(p.data)) }
+= pop(p.data)
+
+internal theorem nextEntry<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,pair: Pair<A,Agenda<A>>,
+    evaluated: advance(p) == seen, hit: seen == Option.some(pair)):
+    List.cons(pair.first,pendingRows(pair.second)) == pendingRows(p) by proof {
+    @have(all,withHead(Option.some(pair)) == pendingRows(p)) {
+        @rewriteBack(hit)
+        @rewriteBack(evaluated)
+        @exact(popCorrect(p.data))
+    }
+    @exact(all)
+}
+
+internal theorem noMore<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,
+    evaluated: advance(p) == seen, ended: seen == Option.none<Pair<A,Agenda<A>>>):
+    List.nil<A> == pendingRows(p) by proof {
+    @have(all,withHead(Option.none<Pair<A,Agenda<A>>>) == pendingRows(p)) {
+        @rewriteBack(ended)
+        @rewriteBack(evaluated)
+        @exact(popCorrect(p.data))
+    }
+    @exact(all)
+}
+
+internal fun agenda<K,V>(s: IndexState<K,V>): Agenda<Entry<K,V>>
+    #ensures { pendingRows(result) == indexRows(s) } by proof { @exact(refl) } =
+    Agenda.carry<Entry<K,V>>(indexRows(s),
+        descend(s.data.page,Agenda.carry<Entry<K,V>>(List.nil<Entry<K,V>>,Trail.empty<Entry<K,V>>)))
