@@ -57,7 +57,12 @@ class SirAccessPath(val parameter: Int, fields: List<NominalFieldName>, val sele
     override fun hashCode(): Int = 31 * (31 * parameter + fields.hashCode()) + (selector?.hashCode() ?: 0)
 }
 
-class SirDeclaredAccess(reads: List<SirAccessPath>?, modifies: List<SirAccessPath>?) {
+class SirDeclaredAccess(reads: List<SirAccessPath>?, modifies: List<SirAccessPath>?, noEscape: List<Int> = emptyList()) {
+    /** Object positions in the authored parameter telescope, independent of the read and write bounds. */
+    val noEscape: List<Int> = java.util.List.copyOf(noEscape)
+    init {
+        require(noEscape.all { it >= 0 } && noEscape == noEscape.distinct().sorted()) { "invalid #noescape positions" }
+    }
     val reads: List<SirAccessPath>? = reads?.let { java.util.List.copyOf(it) }
     val modifies: List<SirAccessPath>? = modifies?.let { java.util.List.copyOf(it) }
 }

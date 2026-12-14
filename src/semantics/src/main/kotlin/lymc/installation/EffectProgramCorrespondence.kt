@@ -543,6 +543,7 @@ internal fun checkEffectProgramCorrespondence(
     indexedSlotAt: (CoreContext, LymTerm) -> NominalArraySlotOperand? = { _, _ -> null },
     indexedAt: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
     guardProjectionAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
+    publication: ReferencePublication? = null,
     proofObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     entryObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     ghostParametersOf: (LName) -> Set<Int>,
@@ -918,6 +919,7 @@ internal fun checkEffectProgramCorrespondence(
     val authoredResult = authoredInCore(sir.returnType, authoredValueCount)
     val functionResultSort = payloadSort(context, authoredResult)
         ?: reject("effect result does not fit the computation universe")
+    publication?.expose(context, authoredResult, "the return type")
     val entryObservations = sir.arguments.entryObservations
     val entryObservationLayouts = HeapObservationLayouts(entryObservationFieldAt, indexedAt)
     for ((index, observation) in entryObservations.withIndex()) {
@@ -1872,6 +1874,7 @@ internal fun checkEffectProgramCorrespondence(
                         ?: reject("throw needs its checked nominal payload type")
                     val signedOwner = guardFailure?.takeIf { it.site === end }?.owner ?: signedExceptionOwner(scope, payload)
                     if (signedOwner != null && signedOwner != raised) reject("runtime guard changes its raised exception type")
+                    publication?.expose(scope, actualType, "a raised exception")
                     val checked = checkFailure(body, output, scopeSize, payload, payloadType, locals, signedOwner)
                     transfers.failureOrigins?.include(signedOwner.takeIf { nominalTypeHead(destination)?.name == it })
                     raisedTypes.getOrPut(end) { linkedSetOf() }.add(raised)
@@ -2680,6 +2683,10 @@ internal fun checkEffectProgramCorrespondence(
                         val detail = "$role changes authored argument ${position + 1}"
                         checkReturnValue(operand, decoded.values[position], detail)
                     }
+                    if (publication != null) {
+                        val operands = if (receiver == null) decoded.values else listOf(receiver) + decoded.values
+                        publication.invoke(scope, end.target, operands, callee?.contract?.access?.noEscape.orEmpty(), ::authoredParameter)
+                    }
                     val callInstance = (end as? SirEffectTerminator.Invoke)?.instance ?: EffectCallInstance(virtual?.slot ?: end.target)
                     val target = RuntimeGuardCallee.Effect(callInstance)
                     val authoredArguments = when {
@@ -2953,6 +2960,7 @@ internal fun checkEffectProgramCorrespondence(
                     val packetArguments = shape.checkedInvocationArguments(invocation, system(scopeSize), error(scopeSize), handle,
                         ::operands, ::reject)
                     val arguments = packetArguments.take(shape.parameterTypes.size)
+                    if (publication != null) reject("#noescape needs a matching callback guarantee for this invocation")
                     if (guardEntrance != null) {
                         noteGuardedCall(end, RuntimeGuardCallee.Callback(end.handle), packetArguments, end.arguments)
                         if (guardEntrance.matchedCall?.site !== end) reject("runtime guard needs its checked callback invocation")
@@ -4073,6 +4081,10 @@ internal fun checkEffectProgramCorrespondence(
                         reject("request changes the computation's system, error, reply or result type")
                     }
                     val next = perform[5] as? LymTerm.Lam ?: reject("request has no checked reply continuation")
+                    if (publication != null) {
+                        requestedField?.written?.let { publication.expose(scope, kernel.infer(scope, it), "a field write") }
+                        requestedProjection?.written?.let { publication.expose(scope, kernel.infer(scope, it), "an indexed write") }
+                    }
                     if (next.domain != nextReply) reject("request continuation changes the reply type")
                     body = next.body
                     // The SIR exposes the source reference, while the actual Core reply stays local to the allocation.

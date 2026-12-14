@@ -766,7 +766,7 @@ internal fun elaborateEffectBody(
         declaration.params.any { it.isGhost || it.coercionRoles.isNotEmpty() } ||
         declaration.wellFoundedDecrease != null ||
         declaration.decreases != null && prepared.signature.measure == null ||
-        declaration.noEscape.isNotEmpty() || declaration.transparent ||
+        declaration.transparent ||
         (declaration.intrinsic != null && indexedOperation == null) ||
         declaration.decisionFor != null || declaration.tacticAnnotation != null ||
         declaration.coercionRoles.isNotEmpty() || declaration.mutualGroup != null && prepared.signature.name !in peers) {
@@ -848,7 +848,14 @@ internal fun elaborateEffectBody(
 
     val reads = declaredPlaces(declaration.reads, "reads")
     val modifies = declaredPlaces(declaration.modifies, "modifies")
-    val access = if (reads == null && modifies == null) null else SirDeclaredAccess(reads, modifies)
+    val protected = declaration.noEscape.map { clause ->
+        val position = declaration.params.indexOfFirst { it.name == clause.parameter }
+        if (position !in parameterTypes.indices) {
+            throw LogicDiagnostic(clause.span, "#noescape needs an object parameter of this application")
+        }
+        position
+    }.sorted()
+    val access = if (reads == null && modifies == null && protected.isEmpty()) null else SirDeclaredAccess(reads, modifies, protected)
     val heapProof = EffectHeapProofElaborator(terms, kernel, ::checkedField, indexedObject,
         { context, type -> nominalArraySlot(context, null, type) }, pendingCalls)
     val exceptional = declaration.contracts.filterIsInstance<ExceptionalEnsures>()

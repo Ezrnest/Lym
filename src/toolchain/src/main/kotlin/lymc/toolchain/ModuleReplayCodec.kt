@@ -605,6 +605,12 @@ private fun ReplayWriter.declaredAccess(access: SirDeclaredAccess, tag: Candidat
             }
         }
     }
+    // Tags 0 and 1 retain the original optional read bound. The extended
+    // form adds protected positions before the two independent bounds.
+    if (access.noEscape.isNotEmpty()) {
+        writeByte(2)
+        values(access.noEscape, ::writeInt)
+    }
     optional(access.reads) { values(it, ::path) }
     optional(access.modifies) { values(it, ::path) }
 }
@@ -622,7 +628,17 @@ private fun ReplayReader.declaredAccess(tag: CandidateTag): SirDeclaredAccess {
         }
         return SirAccessPath(parameter, fields, selector)
     }
-    return SirDeclaredAccess(optional { values(::path) }, optional { values(::path) })
+    val prefix = readUnsignedByte()
+    val protected = if (prefix == 2) values(::index).also {
+        format(it.isNotEmpty() && it == it.distinct().sorted(), "invalid #noescape parameter list")
+    } else emptyList()
+    val reads = when (prefix) {
+        0 -> null
+        1 -> values(::path)
+        2 -> optional { values(::path) }
+        else -> throw IOException("invalid access declaration")
+    }
+    return SirDeclaredAccess(reads, optional { values(::path) }, protected)
 }
 
 private fun ReplayWriter.accessBound(bound: SirAccessBound) {

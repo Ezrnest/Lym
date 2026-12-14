@@ -1460,6 +1460,9 @@ class InstallationTransaction internal constructor(
                 findObservedField(context, field, type, checkVisibility = false)
             }, ::findIndexedObject)
             val source = CheckedEffectInterface.imported(signature, kernel, errorBound, observationLayouts)
+            if (ReferencePublication.check(kernel, source.access, source.arguments, ::findNominalClass) != null && virtual != null) {
+                throw CoreKernelException("#noescape is unavailable on a virtual slot")
+            }
             if (constructorOwner != null) {
                 if (signature.nominalOwner != null || virtual != null) {
                     throw CoreKernelException("public constructor '$name' changes the class call convention")
@@ -3746,13 +3749,15 @@ class InstallationTransaction internal constructor(
             }
         }
         val escapingPeers = group?.let { it.escaping - it.normalClaims }.orEmpty()
+        val publication = ReferencePublication.check(kernel, access, sir.arguments, ::findNominalClass)
+        if (publication != null && virtualMember != null) throw CoreKernelException("#noescape is unavailable on a virtual slot")
         fun checkBody(): CheckedEffectBody = checkEffectProgramCorrespondence(
             sir, checkNotNull(kernel.environment.lookup(definition.name)), kernel,
             { context, field, type -> findNominalField(field, type, memberOwner, context = context) }, allocations, callees,
             argumentAccessor, purePrograms,
             slotAt = { context, field, type -> findNominalArraySlot(context, field, type, memberOwner) },
             indexedSlotAt = { context, type -> findNominalArraySlot(context, null, type) }, indexedAt = ::findIndexedObject,
-            guardProjectionAt = ::findGuardProjection,
+            guardProjectionAt = ::findGuardProjection, publication = publication,
             proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
             entryObservationFieldAt = { context, field, type ->
                 findObservedField(context, field, type, memberOwner.takeUnless { exported })
@@ -3920,7 +3925,7 @@ class InstallationTransaction internal constructor(
         // independently of what the callback will do when invoked.
         val localFactoryCompletion = !exported && group == null && linkedWorkers.directlyReturnedCallback() != null
         val provesTermination = terminating || localFactoryCompletion
-        val source = CheckedEffectInterface(kernel, sir, body, noThrow, boundedAccess, postconditions,
+        val source = CheckedEffectInterface(kernel, sir, body, noThrow, access, postconditions,
             terminating = provesTermination, exceptions = declaredErrors, errorBound = publicErrorBound)
         fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess): CheckedAccessPolicy {
             val owner = memberOwner.takeUnless { exported }
