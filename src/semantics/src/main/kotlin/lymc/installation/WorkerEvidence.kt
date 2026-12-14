@@ -23,7 +23,37 @@ class VerifiedWorkerEvidence internal constructor(
     val declaredLayouts: List<PublishedNominalClass>,
     val dependencies: VerifiedTheoremEvidence,
     val implementation: List<WorkerDeclaration>,
+    internal val publisher: CheckedModule,
+    internal val deployment: Set<CheckedModule>,
 )
+
+/** Recovered only from the rechecked execution graph. In particular a code reference
+ * in a static proof is a logical dependency, not an instruction to install a code row. */
+internal class WorkerLinks(
+    programs: Map<LName, EffectCallBinding>, closure: Set<LName>, imports: List<CheckedModule>,
+    resolve: (LName) -> VerifiedWorkerEvidence,
+) {
+    val modules = linkedSetOf<CheckedModule>()
+    val entries = linkedMapOf<LName, Set<LName>>()
+
+    init {
+        for (caller in closure) {
+            val program = programs.getValue(caller) as CheckedEffectProgram
+            val edges = (program.executionTargets + program.virtualNormalTargets).filterNot(closure::contains)
+            if (edges.isEmpty()) continue
+            entries[caller] = edges.mapTo(linkedSetOf()) { target ->
+                val owner = imports.singleOrNull { target in it.exports && it.effectInterfaceOf(target) != null }
+                    ?: throw CoreKernelException("no unique provider of '$target' called by '$caller'")
+                val supplied = resolve(target)
+                if (supplied.signature.name != target || supplied.publisher !== owner) {
+                    throw CoreKernelException("wrong deployment for '$target' called by '$caller'")
+                }
+                modules.addAll(supplied.deployment)
+                target.child("\$linkedEntry")
+            }
+        }
+    }
+}
 
 /** Classified at the boundary of the untrusted submission. The installed declaration
  * kind and the actual reachable set are checked separately before any proof counts. */

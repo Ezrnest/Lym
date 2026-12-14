@@ -2,6 +2,7 @@ package lymc.toolchain
 
 import lymc.core.LName
 import lymc.installation.CheckedModule
+import lymc.installation.VerifiedWorkerEvidence
 
 internal data class ProofAuditReport(
     val publication: String,
@@ -18,6 +19,39 @@ internal data class ProofAuditReport(
 ) {
     val opaque: Set<LName> get() = pending.keys
     val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
+}
+
+/** A checked call needs its actual deployment before we can compare the enclosing entry.
+ * The logical dependency traversal still visits each verified worker in its original scope. */
+internal class WorkerVerification(
+    private val checked: CheckedCompilation,
+    records: List<PublishedLogicLibrary>,
+    private val attachment: (LName) -> WorkerAttachment?,
+) {
+    private val publications = records.associateBy { it.publication.hex }
+    private val active = linkedSetOf<LName>()
+    private val completed = mutableMapOf<LName, VerifiedWorkerEvidence>()
+
+    fun verify(target: LName): VerifiedWorkerEvidence {
+        completed[target]?.let { return it }
+        val owner = checked.workerOwner(target)
+        val publication = checked.libraryPublicationOf(owner)
+            ?: throw LogicInputError("missing worker publication for '$target'")
+        val worker = attachment(target)
+            ?: throw LogicInputError("missing implementation of '$target' from publication $publication" +
+                active.lastOrNull()?.let { " required by '$it'" }.orEmpty())
+        if (worker.target != target || worker.publication.hex != publication) {
+            throw LogicInputError("wrong worker publication for '$target'")
+        }
+        val surface = publications[publication]?.contents?.modules?.get(owner.name)?.surface
+            ?: throw LogicInputError("missing worker interface for '$target'")
+        if (!active.add(target)) throw LogicInputError("circular worker deployment at '$target'")
+        return try {
+            worker.verify(owner, surface, ::verify).also { completed[target] = it }
+        } finally {
+            active.remove(target)
+        }
+    }
 }
 
 /** Additional proofs may discharge assumptions but never supply or replace the customer's logical environment. */
@@ -58,6 +92,7 @@ internal fun verifyProof(
         val linked = linkedMapOf<LName, LName>()
         val pendingWorkers = linkedMapOf<LName, String>()
         val verifiedWorkers = linkedMapOf<LName, String>()
+        val deployment = WorkerVerification(checked, records, workers::get)
         val queue = ArrayDeque<LName>()
         queue.add(root.target)
         while (queue.isNotEmpty()) {
@@ -82,10 +117,7 @@ internal fun verifyProof(
                     pendingWorkers[program] = publication
                     continue
                 }
-                if (worker.publication.hex != publication) throw LogicInputError("wrong worker publication for '$program'")
-                val surface = records.single { it.publication == worker.publication }.contents.modules[owner.name]?.surface
-                    ?: throw LogicInputError("missing worker interface for '$program'")
-                worker.verify(owner, surface).also { verifiedWorkers[program] = publication }
+                deployment.verify(program).dependencies.also { verifiedWorkers[program] = publication }
             }
             // A private helper counts outside this check only if the same installed
             // interface pins its theorem signature. A fresh local name never suffices.

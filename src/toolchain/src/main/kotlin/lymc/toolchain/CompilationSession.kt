@@ -122,6 +122,9 @@ class CheckedCompilation internal constructor(
         libraries.keys.singleOrNull { it.effectInterfaceOf(name) != null && it.ownsDeclaration(name.child("\$linkedEntry")) }
             ?: throw LogicInputError("missing or ambiguous linked computation for '$name'")
 
+    internal fun sourceWorkerOwner(name: LName): CheckedModule? =
+        reached.values.map { it.module }.distinct().singleOrNull { it !in libraries && name in it.exports }
+
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
         libraries.mapNotNull { (module, origin) ->
             val identity = origin.moduleInterface ?: return@mapNotNull null
@@ -468,15 +471,21 @@ class CompilationSession internal constructor(
         if (expectedPublication != publication.hex) {
             throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")
         }
-        val declarations = selected.owner.workerEvidenceDeclarations(selected.name)
-        val bytes = selectWorker(selected.name, publication, capture.workers.getValue(selected.owner.name), declarations).encode()
+        fun encode(name: LName, owner: CheckedModule): ByteArray =
+            selectWorker(name, publication, capture.workers.getValue(owner.name), owner.workerEvidenceDeclarations(name)).encode()
+        val bytes = encode(selected.name, selected.owner)
         // A local helper or hidden layout may be available only in the issuer's source environment.
         // Commit the output only if the serialized selection is sufficient on the public interface.
         val records = published.interfaces.auditLibraries(destination)
         val imported = forProofAudit(records, null).use { it.checkLibraryFor(selected.name.value) }
-        val owner = imported.workerOwner(selected.name)
-        val pinned = records.single { it.publication == publication }.contents.modules.getValue(owner.name)
-        WorkerAttachment.decode(bytes, destination).verify(owner, checkNotNull(pinned.surface))
+        WorkerVerification(imported, records) { name ->
+            if (name == selected.name) WorkerAttachment.decode(bytes, destination)
+            else {
+                val owner = checked.sourceWorkerOwner(name)
+                if (owner == null || owner.name !in capture.workers) null
+                else WorkerAttachment.decode(encode(name, owner), destination)
+            }
+        }.verify(selected.name)
         val digest = capture.writeBytes(destination, bytes)
         ProofExportReceipt(selected.name, publication.hex, digest)
     }

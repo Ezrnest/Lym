@@ -786,11 +786,16 @@ class CheckedModule private constructor(
         return image.entry.postconditions.map { checkLinkedFieldPostcondition(image, body, it) }
     }
 
-    private fun effectDispatchImage(name: LName): EffectDispatchImage {
+    private fun effectDispatchImage(name: LName, deployed: Set<CheckedModule> = emptySet()): EffectDispatchImage {
         val entry = (effectPrograms[name] as? CheckedEffectProgram)?.takeIf { name in exports && it.virtualMethod == null }
             ?: throw CoreKernelException("no exported effectful program '$name'")
-        val modules = executionModules()
-        return EffectDispatchImage(entry, checked, implementation,
+        // Never install an implementation into the source or proof environment. Only
+        // the private code table is allowed to see the bodies of its selected providers.
+        val modules = executionModules().let { if (deployed.isEmpty()) it else it + deployed }
+        val code = if (deployed.isEmpty()) implementation else checked.copy().also { view ->
+            for (provider in deployed) view.importFrom(provider.checked)
+        }.implementationKernel()
+        return EffectDispatchImage(entry, checked, code,
             { target -> modules.firstNotNullOfOrNull { it.effectPrograms[target] as? CheckedEffectProgram } },
             { projection -> modules.firstNotNullOfOrNull { it.recordAccessors[projection]?.accessor } })
     }
@@ -892,10 +897,12 @@ class CheckedModule private constructor(
         WorkerTypes(checked.environment, nominalClasses.values, exports, ghostParameters, constructorParameters, ::ownsDeclaration)
     }
 
-    private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
+    private fun workerDeclarations(
+        target: LName, entry: lymc.core.DeclarationShape, deployed: Set<CheckedModule> = emptySet(),
+    ): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
         return checked.environment.workerDeclarations(entry, roots, certificates, workerTypes, programs, effectPrograms, exports) { name ->
-            imports.any { it.checked.environment.lookup(name) != null }
+            imports.any { it.checked.environment.lookup(name) != null } || deployed.any { it.ownsDeclaration(name) }
         }
     }
 
@@ -903,7 +910,8 @@ class CheckedModule private constructor(
      * selected public layouts and declared imports are available before checking the private inputs.
      * Build the computation from the new dispatch image, never from the imported observation. */
     fun verifyWorkerEvidence(
-        target: LName, selection: WorkerSelection, install: InstallationTransaction.((LName) -> Unit) -> Unit,
+        target: LName, selection: WorkerSelection, resolve: (LName) -> VerifiedWorkerEvidence,
+        install: InstallationTransaction.((LName) -> Unit) -> Unit,
     ): VerifiedWorkerEvidence {
         val symbol = target.child("\$linkedEntry")
         val entry = checked.environment.lookup(symbol)
@@ -944,13 +952,16 @@ class CheckedModule private constructor(
         }
         val type = logicalEntryType(program.sourceInterface)
             ?: throw CoreKernelException("unsupported linked computation for '$target'")
-        val rebuilt = replay.effectDispatchImage(target).logicalEntry(symbol, type)
+        val links = WorkerLinks(replay.effectPrograms, closure, imports, resolve)
+        val image = replay.effectDispatchImage(target, links.modules)
+        val rebuilt = image.logicalEntry(symbol, type)
+        if (links.modules.isNotEmpty()) image.kernel.checkDeclaration(rebuilt.declaration)
         val body = entry.value
         if (!type.sameStructure(entry.type) || rebuilt.exposesRequest != (body != null) ||
             body != null && !body.sameStructure(checkNotNull(rebuilt.declaration.value))) {
             throw CoreKernelException("worker implementation differs from the publication for '$target'")
         }
-        val implementation = replay.workerDeclarations(target, rebuilt.declaration)
+        val implementation = replay.workerDeclarations(target, rebuilt.declaration, links.modules)
         val included = implementation.mapTo(hashSetOf()) { it.name }
         val required = implementation.mapNotNull { it.family }
         if (required.mapTo(hashSetOf()) { it.family.name } != selection.families) {
@@ -979,9 +990,10 @@ class CheckedModule private constructor(
         val surface = replay.publicationInterface()
         val signature = surface.effects.single { it.name == target }
         val obligations = replay.certificates.keys.intersect(included) - selection.theorems
-        val dependencies = replay.checked.environment.evidenceReport(target, selection.theorems, closure + obligations, replay.workerTypes)
+        val dependencies = replay.checked.environment.evidenceReport(
+            target, selection.theorems, closure + obligations, replay.workerTypes, links.entries)
         return VerifiedWorkerEvidence(signature, surface.nominalClasses.filter { it.name in declaredLayouts },
-            dependencies, implementation)
+            dependencies, implementation, this, links.modules + replay)
     }
 
     /** Export only the local proofs and private equations needed beyond the pinned interface. */

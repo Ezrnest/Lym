@@ -382,6 +382,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 此处的第二个入口出现在静态前提中。运行时直接调用外部程序还要在同一张代码表中核对被调工作体和登记参数。
 
+### 同一发布内的跨模块调用
+
+`--case deployment` 将[底层](../../../tests/installed-toolchain/worker-evidence/linked/origin/Advance.lym)、[中间层](../../../tests/installed-toolchain/worker-evidence/deployment/middle/Repeat.lym)和[外层](../../../tests/installed-toolchain/worker-evidence/deployment/outer/Direct.lym)作为三个独立源码模块一同发布。`origin.advance` 取后继，`middle.twice` 调用它两次，`outer.caller` 再对结果调用一次。三个程序各自公开受检计算入口，各自导出实现。每份附件只含一个模块的一项程序声明。
+
+安装版 `--case deployment --case linkedWorker --case externalWorker --profile --jobs 3` 通过。三份实现依次为 4810、5952、6610 字节。移走源码、库和缓存后，只交[客户证明](../../../tests/installed-toolchain/worker-evidence/linked/used/Prepared.lymx)时只有外层实现待补。提交该实现后，漏交中间层或底层都会导致登记所需的代码不全。补齐后三个入口分别核对，底层只需一份实现，两种提交顺序得到同一组路径。报告为每项依赖保留一条路径。这里的底层路径来自外层的直接调用。
+
+[重新签发的反例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)把底层实现换为直接返回参数。即使各层签名不变，另一发布的实现也无法替代原附件。改写该附件的发布身份并重算文件摘要后仍会在实现摘要处拒绝。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

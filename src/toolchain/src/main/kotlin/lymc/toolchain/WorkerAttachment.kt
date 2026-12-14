@@ -20,7 +20,7 @@ import lymc.installation.ProgramPostconditionException
 import lymc.installation.PublishedEffectSignature
 import lymc.installation.PublishedModuleInterface
 import lymc.installation.PublishedNominalClass
-import lymc.installation.VerifiedTheoremEvidence
+import lymc.installation.VerifiedWorkerEvidence
 import lymc.installation.WorkerDeclaration
 import lymc.installation.WorkerSelection
 
@@ -203,7 +203,9 @@ internal data class WorkerAttachment(
         return bytes.toByteArray()
     }
 
-    fun verify(owner: CheckedModule, surface: PublishedModuleInterface): VerifiedTheoremEvidence {
+    fun verify(
+        owner: CheckedModule, surface: PublishedModuleInterface, resolve: (LName) -> VerifiedWorkerEvidence,
+    ): VerifiedWorkerEvidence {
         val identity = surface.workerIdentities[target] ?: throw LogicInputError("missing worker identity for '$target'")
         val issued = surface.effects.single { it.name == target }
         val declared = hashSetOf<LName>()
@@ -221,7 +223,7 @@ internal data class WorkerAttachment(
         val selection = WorkerSelection(publicLayouts.keys, declared, families, constructorParameters, definitions, theorems)
         val layouts = publicLayouts.entries.groupBy({ it.value }, { it.key })
         val checked = try {
-            owner.verifyWorkerEvidence(target, selection) { regenerate ->
+            owner.verifyWorkerEvidence(target, selection, resolve) { regenerate ->
                 steps.forEachSubmission { step, group ->
                     layouts[step.declaration]?.forEach(regenerate)
                     if (group != null) replayRecursiveGroup(group)
@@ -255,7 +257,7 @@ internal data class WorkerAttachment(
         if (workerIdentity(checked.implementation) != identity) {
             throw LogicInputError("worker implementation differs from the publication for '$target'")
         }
-        return checked.dependencies
+        return checked
     }
 
     companion object {

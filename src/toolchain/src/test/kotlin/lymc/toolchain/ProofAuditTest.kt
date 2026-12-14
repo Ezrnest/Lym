@@ -110,6 +110,66 @@ class ProofAuditTest {
         assertReport(verify(client, provider, complete = true), "", client.target, provider.target)
     }
 
+    @Test fun workerEvidenceRebuildsDirectCallsAcrossPublishedModulesInOneCodeTable() {
+        val fixtures = tests.resolve("installed-toolchain/worker-evidence")
+        val origin = source("provider/origin/Advance.lym", fixtures.resolve("linked/origin/Advance.lym"))
+        val middle = source("provider/middle/Repeat.lym", fixtures.resolve("deployment/middle/Repeat.lym"))
+        val outer = source("provider/outer/Direct.lym", fixtures.resolve("deployment/outer/Direct.lym"))
+        val sources = listOf(outer, middle, origin)
+        val inputs = listOf("--source-root", root.resolve("provider").toString()) + sources.map(Path::toString)
+        fun publish(name: String): Pair<Path, String> {
+            val file = root.resolve("$name.lymlib")
+            val pin = CompilationSession().use { it.publish(sources, listOf(root.resolve("provider")), file) }
+            return file to pin
+        }
+        fun issue(name: String, pin: String): WorkerAttachment {
+            val file = root.resolve("$name.lymworker")
+            maintain(listOf("export-worker", name, "--output", file.toString(), "--publication", pin) + inputs)
+            return WorkerAttachment.read(ProofInput(file, ArtifactIdentity.file(file).hex))
+        }
+        val (library, pin) = publish("together")
+        val advance = issue("origin.advance", pin)
+        val twice = issue("middle.twice", pin)
+        val caller = issue("outer.caller", pin)
+        for (worker in listOf(advance, twice, caller)) {
+            assertEquals(worker.target, worker.steps.single().candidate.replayName)
+        }
+
+        // All signatures are unchanged. Re-pin an otherwise well-formed submission from another publication.
+        val original = Files.readString(origin)
+        Files.writeString(origin, original.replace("Nat.Succ(n)", "n"))
+        val (replacement, newPin) = publish("other")
+        assertNotEquals(pin, newPin)
+        val another = issue("origin.advance", newPin)
+        val client = source("client/used/Prepared.lymx", fixtures.resolve("linked/used/Prepared.lymx"))
+        val proof = export("used.prepared", clientInputs(client, library, pin))
+        (sources + listOf(replacement, client, library)).forEach(Files::delete)
+        fun check(vararg workers: WorkerAttachment, expected: Int = 0): String {
+            val args = mutableListOf("verify-proof", proof.target, proof.file.toString(), proof.digest, "--complete")
+            workers.forEachIndexed { index, worker ->
+                val path = Files.write(root.resolve("item$index.lymworker"), worker.encode())
+                args.addAll(listOf("--with-worker", path.toString(), ArtifactIdentity.file(path).hex))
+            }
+            return maintain(args, expected)
+        }
+        val report = check(caller, advance, twice)
+        assertEquals(report, check(twice, advance, caller))
+        assertReport(report, "", proof.target)
+        for (worker in listOf(advance, twice, caller)) {
+            assertContains(report, "verifiedWorker ${worker.target} publication=$pin")
+        }
+        val prefix = "dependency used.prepared -> outer.entry -> ${caller.target}.\$linkedEntry -> ${caller.target}"
+        assertContains(report, "$prefix -> ${twice.target}.\$linkedEntry")
+        assertContains(report, "$prefix -> ${advance.target}.\$linkedEntry")
+        assertEquals(3, report.lines().count { it.startsWith("dependency ") })
+        assertContains(check(caller, advance, expected = 1), "missing implementation of '${twice.target}'")
+        assertContains(check(caller, twice, expected = 1), "missing implementation of '${advance.target}'")
+        assertContains(check(caller, twice, another, expected = 1), "wrong worker publication")
+        assertContains(check(caller, twice, another.copy(publication = advance.publication), expected = 1),
+            "worker implementation differs from the publication")
+        assertContains(check(caller, advance, twice, advance, expected = 1), "duplicate worker")
+    }
+
     @Test fun workerEvidenceBindsTheActualEntryItsAccessLawAndThePinnedPublication() {
         fun fixture(relative: String) = source(relative, tests.parent.resolve("examples/program-contracts/user-proofs/$relative"))
         val meter = fixture("provider/act/Meter.lym")

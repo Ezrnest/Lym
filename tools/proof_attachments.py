@@ -41,18 +41,21 @@ class Issuer:
         return ["--source-root", str(source_root), *libraries, *files]
 
     def publish(self, owner, root, paths, stage="publish", *, side="provider", dependencies=(), archive=None):
-        library = self.directory / f"{archive or owner}.lymlib"
         inputs = ["--module", owner, *self.sources(root, side, paths, dependencies)]
+        return inputs, self.publish_inputs(archive or owner, inputs, stage)
+
+    def publish_inputs(self, archive, inputs, stage="publish"):
+        library = self.directory / f"{archive}.lymlib"
         lines = self.audit.run(stage, self.audit.checker, [
             "publish", "--output", str(library), *inputs,
         ], self.directory, self.environment)
         digest, identity = receipt(lines, "sha256"), receipt(lines, "publication")
         if digest != digest_of(library):
-            raise RuntimeError(f"incorrect published file digest for {owner}")
+            raise RuntimeError(f"incorrect published file digest for {archive}")
         self.libraries.extend(["--library", str(library), digest])
         fields = {"publication": identity, "sha256": digest}
         self.audit.record(stage, **(fields if stage == "publish" else {stage: fields}))
-        return inputs, identity
+        return identity
 
     def profile_client(self, inputs, prefix=""):
         # A profile must neither consume nor prime the issuer's cache or another variant.
