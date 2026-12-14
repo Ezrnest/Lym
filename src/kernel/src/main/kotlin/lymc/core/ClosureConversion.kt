@@ -151,11 +151,24 @@ internal class ClosureConversion(
         return null
     }
 
-    private fun compare(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?, depth: Int): Boolean {
+    private fun sameClosure(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?): Boolean {
+        if (leftEnv !== rightEnv && left.maxLooseBVarIndex >= 0) {
+            // A subterm may use just the current binder even when its siblings read
+            // outer actuals. Only unassigned binders at the same level denote the same variable.
+            if (left.maxLooseBVarIndex != 0 || leftEnv !is Binding || rightEnv !is Binding ||
+                leftEnv.value != null || rightEnv.value != null || leftEnv.level != rightEnv.level) return false
+        }
+        return left.sameStructure(right)
+    }
+
+    private fun compare(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?, depth: Int): Boolean =
+        sameClosure(left, leftEnv, right, rightEnv) || compareByReduction(left, leftEnv, right, rightEnv, depth)
+
+    private fun compareByReduction(
+        left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?, depth: Int,
+    ): Boolean {
         val start = remaining
         if (depth >= 128 || !step()) return false
-        if ((leftEnv === rightEnv || left.maxLooseBVarIndex < 0 && right.maxLooseBVarIndex < 0) &&
-            left.sameStructure(right)) return true
         // The root cannot recur at the same depth.
         val slot = if (depth == 0) 0 else {
             val hash = (31 * System.identityHashCode(left) + System.identityHashCode(leftEnv)) * 31 +
@@ -229,11 +242,11 @@ internal class ClosureConversion(
             val second = checkNotNull(rightArgs)
             leftArgs = first.next
             rightArgs = second.next
-            if (first.env === second.env && first.term.sameStructure(second.term)) continue
+            if (sameClosure(first.term, first.env, second.term, second.env)) continue
             // Previous operands agree and both applications were checked. Only
             // an instantiated proof parameter can discharge the comparison here.
             if (x is LymTerm.Const && proofParameter(x, i)) continue
-            if (!compare(first.term, first.env, second.term, second.env, depth + 1)) return false
+            if (!compareByReduction(first.term, first.env, second.term, second.env, depth + 1)) return false
         }
         return true
     }

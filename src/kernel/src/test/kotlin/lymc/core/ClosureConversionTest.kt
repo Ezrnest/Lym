@@ -93,6 +93,23 @@ class ClosureConversionTest {
     }
 
     @Test
+    fun aSharedSubtermNeedsOnlyItsOwnBindings() {
+        val head = LymTerm.Const(LName("F"))
+        var shared: LymTerm = bound(0)
+        repeat(1000) { shared = head.app(shared) }
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 24, { error("unexpected projection") }) {}
+        // A sibling reads the outer actual, but the shared subtree only reads the Pi binder.
+        val left = LymTerm.Pi(domain, head.app(domain).app(shared))
+        val right = LymTerm.Pi(domain, head.app(bound(1)).app(shared))
+        assertTrue(conversion.equal(left, right, listOf(domain), 0, 1))
+        assertFalse(conversion.equal(left, right, listOf(head), 0, 1))
+        // Let and beta bindings at the same level can hold distinct values.
+        val body = head.app(bound(0))
+        assertFalse(equal(LymTerm.Let(domain, head, body), LymTerm.Lam(domain, body).app(domain)))
+        assertFalse(equal(LymTerm.Lam(domain, body), LymTerm.Lam(domain, LymTerm.Let(domain, head, body))))
+    }
+
+    @Test
     fun aSharedReductionIsReusedEvenWhenItsResultIsAtomic() {
         val pair = LymTerm.Const(LName("pair"))
         val value = LymTerm.Const(LName("value"))
