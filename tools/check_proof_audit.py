@@ -22,6 +22,7 @@ INDEXED = TESTS / "installed-toolchain/indexed"
 POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
 FINITE = TESTS / "installed-toolchain/finite"
 PACKAGES = TESTS / "fixtures/language/packages"
+WORKERS = TESTS.parent / "examples/program-contracts/user-proofs"
 
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
@@ -76,6 +77,38 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                          paths=[f"dependency {name} -> {theorem} -> {theorem_axiom}"] if package else None)
         for stage, name in controls:
             audit.verify(stage, name, package=package)
+
+
+def worker_case(checker, record):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary))
+        target = "thirdparty.sameEntryAndGrowth"
+        first, second = "laws.sameReceiver", "laws.issuedRowsSurviveUpdate"
+        with audit.issue() as issuer:
+            provider, owner = issuer.publish("act", WORKERS / "provider", ["act/Meter.lym", "act/Entries.lymx"])
+            worker = issuer.export_worker("act.record", provider, owner)
+            unrelated = issuer.export_worker("act.clear", provider, owner)
+            shutil.rmtree(issuer.directory / "provider")
+            author, signature = issuer.publish("laws", WORKERS / "proof-author", ["laws/Updates.lymx"],
+                                               "author", side="author", dependencies=issuer.libraries)
+            for name in (first, second):
+                issuer.export(name, author, signature)
+            shutil.rmtree(issuer.directory / "author")
+            client = issuer.sources(WORKERS / "client", "client", ["thirdparty/Use.lymx"], issuer.libraries)
+            issuer.export(target, client)
+
+        authors = (first, second)
+        pending = dict.fromkeys(authors, signature)
+        entry = f"dependency {target} -> act.recordEntry -> {worker}.$linkedEntry"
+        audit.verify("clientOnly", target, pending=pending, required_workers=[worker],
+                     paths=[entry, *(f"dependency {target} -> {t}" for t in sorted(authors))])
+        audit.verify("authorOnly", target, authors, verified=authors, required_workers=[worker], paths=[entry])
+        audit.reject("missingImplementation", target, authors, f"unverified worker implementations: [{worker}]")
+        audit.reject("unrelatedImplementation", target, authors, f"unrelated worker for '{unrelated}'",
+                     workers=[worker, unrelated])
+        audit.verify("implementationFirst", target, workers=[worker], required_workers=[worker], pending=pending)
+        audit.verify("completeEvidence", target, authors, verified=authors, required_workers=[worker],
+                     workers=[worker], paths=[entry])
 
 
 def polynomial_case(checker, record):
@@ -199,6 +232,7 @@ def main():
         tasks = [
             pool.submit(finite_case, checker, reporter("finiteSets")),
             pool.submit(polynomial_case, checker, reporter("polynomial")),
+            pool.submit(worker_case, checker, reporter("worker")),
             pool.submit(check_case, checker, reporter("indexed"), "balanced", ["balanced/Tree.lymx"],
                         "client/Mirror.lymx", "balanced.join", "client.generated",
                         controls=(("fixed", "client.fixed"),),

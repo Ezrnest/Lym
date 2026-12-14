@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 from contextlib import contextmanager
@@ -82,6 +83,21 @@ class Issuer:
             raise RuntimeError("rejected export replaced the existing proof")
         self.audit.record("wrongPublication", rejectedMismatchedPublication=True)
 
+    def export_worker(self, name, inputs, publication):
+        path = self.audit.receiver / f"{len(self.audit.workers)}.lymworker"
+        lines, self.audit.elapsed[name] = run(self.audit.maintenance, [
+            "export-worker", name, "--output", str(path), "--publication", publication, *inputs,
+        ], self.directory, self.environment)
+        digest, owner = receipt(lines, "sha256"), receipt(lines, "publication")
+        symbol, = [line.removeprefix("exported worker ") for line in lines if line.startswith("exported worker ")]
+        if (not re.fullmatch(re.escape(name) + r"\$overload[0-9a-f]{64}", symbol) or owner != publication
+                or symbol in self.audit.workers or digest != digest_of(path)):
+            raise RuntimeError(f"incorrect worker receipt for {name}: {lines}")
+        self.audit.workers[symbol] = [str(path), digest]
+        self.audit.worker_files[symbol] = {"publication": owner, "sha256": digest, "bytes": path.stat().st_size}
+        self.audit.record(name, workers=self.audit.worker_files.copy())
+        return symbol
+
     def dependencies(self, name):
         """Learn the exact support names requested by the customer before the issuer goes away."""
         output, self.audit.elapsed["requests"] = run(self.audit.maintenance, [
@@ -99,6 +115,7 @@ class ProofAudit:
         self.checker, self.maintenance = checker, maintenance_tool(checker)
         self.report, self.receiver = record, receiver
         self.files, self.proofs, self.elapsed = {}, {}, {}
+        self.worker_files, self.workers = {}, {}
         self.rules = None
         self.environment = isolated_environment(receiver)
 
@@ -110,25 +127,30 @@ class ProofAudit:
         with tempfile.TemporaryDirectory(prefix="lym-issuer-") as staging:
             yield Issuer(self, Path(staging))
 
-    def command(self, name, additions, complete):
+    def command(self, name, additions, complete, workers=()):
         args = ["verify-proof", name, *self.proofs[name]]
         for dependency in additions:
             args.extend(["--with-proof", *self.proofs[dependency]])
+        for worker in workers:
+            args.extend(["--with-worker", *self.workers[worker]])
         if complete:
             args.append("--complete")
         return args
 
-    def reject(self, stage, name, additions, diagnostic):
-        _, self.elapsed[stage] = run(self.maintenance, self.command(name, additions, True), self.receiver,
+    def reject(self, stage, name, additions, diagnostic, *, workers=()):
+        _, self.elapsed[stage] = run(self.maintenance, self.command(name, additions, True, workers), self.receiver,
                                      self.environment, rejection=[diagnostic])
         self.record(stage, **{stage: diagnostic})
 
     def verify(self, stage, name, additions=(), *, pending=None, verified=(), package=(), actual=(), claims=None,
-               paths=None):
+               paths=None, required_workers=(), workers=()):
         # The issuer's source, libraries and cache must already have been deleted. Each run gets a new JVM.
         pending, claims = pending or {}, claims or {}
-        lines, self.elapsed[stage] = run(self.maintenance, self.command(name, additions, not pending),
-                                         self.receiver, self.environment)
+        if not set(workers).issubset(required_workers):
+            raise ValueError(f"unexpected worker submission for {name}")
+        missing = set(required_workers).difference(workers)
+        command = self.command(name, additions, not (pending or missing), workers)
+        lines, self.elapsed[stage] = run(self.maintenance, command, self.receiver, self.environment)
         rules = [line for line in lines if line.startswith("kernelRules=[")]
         if len(rules) != 1 or rules == ["kernelRules=[]"] or self.rules is not None and rules != self.rules:
             raise RuntimeError(f"inconsistent kernel rules for {name}")
@@ -138,14 +160,17 @@ class ProofAudit:
             f"verified proof {name} publication={self.files[name]['publication']}",
             f"verified={names({name, *verified})}", f"opaque={names(pending)}",
             *(f"opaque {entry} publication={pending[entry]}" for entry in sorted(pending)),
-            "opaqueDefinitions=[]", f"packageAxioms={names(package)}", f"axioms={names(actual)}",
+            "opaqueDefinitions=[]",
+            *(f"pendingWorker {entry} publication={self.worker_files[entry]['publication']}" for entry in sorted(missing)),
+            *(f"verifiedWorker {entry} publication={self.worker_files[entry]['publication']}" for entry in sorted(workers)),
+            f"packageAxioms={names(package)}", f"axioms={names(actual)}",
             f"reportedAxioms={names(reported)}",
             *(f"issuer {entry} axioms={names(claims[entry])}" for entry in sorted(claims)),
         ]
         dependency_lines = [line for line in lines if line.startswith("dependency ")]
         endpoints = [line.split(" -> ")[-1] for line in dependency_lines]
         if (lines != [*expected, *dependency_lines, *rules]
-                or sorted(endpoints) != sorted([*pending, *actual])
+                or sorted(endpoints) != sorted([*pending, *actual, *(f"{w}.$linkedEntry" for w in required_workers)])
                 or any(not line.startswith(f"dependency {name} -> ") for line in dependency_lines)
                 or paths is not None and dependency_lines != paths):
             raise RuntimeError(f"unexpected {stage} proof audit: {lines}")

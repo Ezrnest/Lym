@@ -234,6 +234,19 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [基数加法律客户](../../../tests/fixtures/language/packages/fixture/quotient/client/Card.lymx)另外检查 `card(s + t) == card(s) + card(t)`。安装版先据报告取回公开的 `lengthAppend` 和三份[私有定理补证](proof-audit.md#公开方程用到的私有定理)，再移走源码、完整库和发布缓存。在独立目录只给客户证书时仍列出原四项。补齐后 `verified` 列出客户和长度加法律，唯一实际公理路径为 `cardAdd → multisetAdd → quotSound`。本次五份附件合计 106,678 字节，含生成和独立复核共用时 11.29 秒。
 
+### 第三方证明与实现附件
+
+[三方示例](../../../examples/program-contracts/user-proofs)分别签发 `act` 和 `laws`。每次签发后移走该方源码，导出客户证明后移走所有库和签发缓存。安装版用同一根证明的摘要，在独立进程中检查以下组合。具体命令见[复核公开计算入口](../../../tools/README.md#复核公开计算入口)。
+
+| 给 `thirdparty.sameEntryAndGrowth` 的附件 | 仍缺的作者定理 | 仍缺的工作体 |
+| --- | --- | --- |
+| 只给客户证明 | `laws.sameReceiver`、`laws.issuedRowsSurviveUpdate` | `act.record` |
+| 另给两条作者定理 | 无 | `act.record` |
+| 另给实现 | 两条均待核 | 无 |
+| 同时给作者定理和实现 | 无 | 无 |
+
+用 `bfc88a1aa` 的检查器和三个并行任务实测，三份证明分别为 20,966、18,477、18,801 字节，所需实现为 4,457 字节。最后一项用时 2.30 秒，实际公理与申报公理均为空。四次报告都保留从客户经 `act.recordEntry` 到规范计算入口的路径。要求完整复核时，漏交实现和额外交付 `act.clear` 都被拒绝。这组结果只核对[受检实现](proof-audit.md#工作体与使用条件)，不涉及 JVM 链接。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略
