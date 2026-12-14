@@ -965,7 +965,8 @@ internal fun checkEffectProgramCorrespondence(
         }
         kernel.checkTerm(context, measureAtEntry(measure, context.size), LymTerm.Const(CorePrelude.NAT))
     }
-    val erasedEntrySlots = typeSlots.toSet() + (firstErasedValueSlot until context.size)
+    val erasedEntrySlots = typeSlots.toSet() + (firstErasedValueSlot until context.size) +
+        sir.parameterTypes.indices.filter(checkedArguments::isGhostArgument).map { firstAuthoredValueSlot + it }
     val scopeSize = context.size
     val (systemType, errorType, workerResult) = operands(signature, coreHead(EffectCore.computation), 3)
     if (systemType != system(scopeSize) || errorType != error(scopeSize) ||
@@ -2805,7 +2806,11 @@ internal fun checkEffectProgramCorrespondence(
                     }
                     for ((position, operand) in end.arguments.withIndex()) {
                         val detail = "$role changes authored argument ${position + 1}"
-                        checkReturnValue(operand, decoded.values[position], detail)
+                        if (telescope.isGhostArgument(decoded.valueIndices.size + position)) {
+                            if (operand !is SirValue.Ghost || specializeReply(operand.term, scopeSize) != decoded.values[position]) {
+                                reject("$role changes ghost argument ${position + 1}")
+                            }
+                        } else checkReturnValue(operand, decoded.values[position], detail)
                     }
                     if (publication != null) {
                         val operands = if (receiver == null) decoded.values else listOf(receiver) + decoded.values

@@ -137,9 +137,11 @@ class CheckedEffectInterface private constructor(
             val parameters = List(convention.explicitParameterCount - convention.genericParameterCount) { takeBinder() }
             val callbacks = linkedMapOf<Int, EffectCallbackType.Shape>()
             val parameterSorts = parameters.mapIndexed { position, binder ->
-                checkedCallbackShape(kernel, prefix, binder.domain)?.let { shape ->
-                    shape.checkEntryProjections(kernel, prefix, observationLayouts)
-                    callbacks[position] = shape
+                if (typeParameters.size + position !in convention.ghostParameters) {
+                    checkedCallbackShape(kernel, prefix, binder.domain)?.let { shape ->
+                        shape.checkEntryProjections(kernel, prefix, observationLayouts)
+                        callbacks[position] = shape
+                    }
                 }
                 val sort = kernel.whnf(prefix, kernel.infer(prefix, binder.domain)) as? LymTerm.Sort
                     ?: throw CoreKernelException("invalid parameter type in public effect signature '${signature.name}'")
@@ -182,7 +184,7 @@ class CheckedEffectInterface private constructor(
             }
             val arguments = try {
                 EffectArgumentTelescope(parameters.map { it.domain }, requirements, convention.contextParameters, typeParameters,
-                    parameterSorts = parameterSorts, entryObservations = observations)
+                    parameterSorts = parameterSorts, entryObservations = observations, ghostParameters = convention.ghostParameters)
                     .withValueIndexSorts(valueIndexSorts).withCallbackParameters(callbacks)
             } catch (failure: IllegalArgumentException) {
                 throw CoreKernelException("invalid public effect signature '${signature.name}': ${failure.message}")
@@ -223,7 +225,7 @@ internal fun checkedCallbackArguments(kernel: LymKernel, arguments: EffectArgume
     var scope = arguments.typeParameters.fold(CoreContext.empty) { prefix, binder -> prefix.extend(binder.nameHint, binder.type) }
     val callbacks = buildMap {
         for ((position, type) in arguments.parameterTypes.withIndex()) {
-            checkedCallbackShape(kernel, scope, type)?.let { put(position, it) }
+            if (!arguments.isGhostArgument(position)) checkedCallbackShape(kernel, scope, type)?.let { put(position, it) }
             scope = scope.extend(null, type)
         }
     }

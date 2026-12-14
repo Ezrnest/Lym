@@ -40,6 +40,49 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallReplayTest {
     @TempDir lateinit var root: Path
 
+    @Test fun replayBindsEachLogicalArgumentToItsOwnSignedPosition() {
+        val providerRoot = root.resolve("producer")
+        val provider = source("producer/ranks/Args.lym", """
+            package ranks
+            import lym.core.*
+            public fun keep(ghost before: Nat,n: Nat,ghost after: Nat): Nat #nothrow #terminating = n
+            public fun entry(): Nat #nothrow #terminating = keep(3,3,4)
+        """)
+        val name = provider.functionName("ranks.entry")
+        val archive = root.resolve("ranks.snapshot")
+        CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
+            val valid = LogicLibraryInput.localSnapshot(archive, digest)
+            Files.delete(provider)
+            session.replaceLibraries(listOf(valid))
+            assertNotNull(session.checkLibraryFor(name.value).effectExecutionEntry("ranks.entry"))
+            val contents = PublishedLogicLibrary.read(valid).contents
+            val module = contents.modules.getValue("ranks")
+            val step = module.steps.single { it.candidate.replayName == name }
+            val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+            val sir = candidate.sir
+            val call = sir.blocks.map { it.end }.filterIsInstance<SirEffectTerminator.Invoke>().single()
+            val (before, live, after) = call.arguments
+            assertIs<SirValue.Ghost>(before)
+            assertIs<SirValue.Ghost>(after)
+            for ((index, changed) in listOf(
+                listOf(after, live, before),
+                listOf(live, live, after),
+                listOf(before, before, after),
+            ).withIndex()) {
+                val wrong = SirEffectTerminator.Invoke(call.target, changed, call.next)
+                val blocks = sir.blocks.map { if (it.end === call) it.copy(end = wrong) else it }
+                val altered = module.copy(steps = module.steps.map {
+                    if (it === step) it.copy(candidate = candidate.copy(sir = sir.replacingBlocks(blocks))) else it
+                })
+                val bytes = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("ranks" to altered)))
+                val file = Files.write(root.resolve("wrong-$index.snapshot"), bytes)
+                session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(file, ArtifactIdentity.content(bytes).hex)))
+                assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
+            }
+        }
+    }
+
     @Test fun replayGrantsAHiddenFieldReadOnlyAtItsExactSignedEntry() {
         val providerRoot = root.resolve("producer")
         val provider = source("producer/ranges/Bounds.lym", """
@@ -1170,7 +1213,7 @@ class EffectCallReplayTest {
         SirEffectFunction(name, parameterTypes, returnType, blocks, errorType, arguments.requirements, pure, coreErrorType,
             partialLoopSignatures, arguments.callSignature.contextParameters, arguments.typeParameters, universeParameters,
             arguments.parameterSorts, measure, declaredExceptions, arguments.entryObservations, staticCalls,
-            virtualEntryRequirements, certify)
+            virtualEntryRequirements, certify, arguments.callSignature.ghostParameters)
 
     private fun provider(name: String, written: String) = source("producer/$name/Measure.lym", """
         package $name

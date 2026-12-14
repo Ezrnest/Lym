@@ -845,6 +845,12 @@ internal class ReplayWriter(metadata: BoundedBytes) : DataOutputStream(metadata)
 
     fun requirements(values: List<CallRequirement>) = values(values, ::requirement)
 
+    /** Keep the existing 0/1 encoding when there are no explicit ghost operands. */
+    fun effectParameterFlags(certifiedResult: Boolean, ghosts: List<Int>) {
+        writeByte((if (certifiedResult) 1 else 0) + (if (ghosts.isEmpty()) 0 else 2))
+        if (ghosts.isNotEmpty()) values(ghosts, ::writeInt)
+    }
+
     fun callableSignature(signature: CallableSignature) {
         val tag = if (signature.isValue) CallableTag.PROGRAM_VALUE else when (signature.phase) {
             CallPhase.LOGIC_ONLY -> CallableTag.LOGIC_ONLY
@@ -939,6 +945,15 @@ internal class ReplayReader(metadata: DataInputStream, private val roots: List<L
     }
 
     fun requirements(): List<CallRequirement> = values(::requirement)
+
+    fun effectParameterFlags(): Pair<Boolean, List<Int>> {
+        val flags = readUnsignedByte()
+        format(flags in 0..3, "invalid effect signature flags")
+        val ghosts = if (flags and 2 == 0) emptyList() else values(::index).also {
+            format(it.isNotEmpty(), "empty effect ghost parameter list")
+        }
+        return (flags and 1 != 0) to ghosts
+    }
 
     fun callableSignature(): CallableSignature {
         val tag = readTag(CallableTag.entries)

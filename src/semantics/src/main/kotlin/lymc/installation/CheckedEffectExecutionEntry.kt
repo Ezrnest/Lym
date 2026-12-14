@@ -160,7 +160,9 @@ class CheckedExternalEffectTarget private constructor(
             val signature = program.sourceInterface
             val publicException = signature.errorBound?.let { nominalType(LymTerm.Const(it)) }
                 ?.takeIf(RuntimeNominalType::isException)
-            return CheckedExternalEffectTarget(program, signature.arguments.parameterTypes.map(nominalType),
+            return CheckedExternalEffectTarget(program, signature.arguments.parameterTypes.mapIndexed { slot, type ->
+                if (signature.arguments.isGhostArgument(slot)) null else nominalType(type)
+            },
                 nominalType(signature.returnType), publicException, worker.implementation, worker.runtimeTypes)
         }
     }
@@ -186,7 +188,9 @@ private fun CheckedEffectInterface.runtimeSignature(
     val typeBinders = arguments.executableTypeBinders(implementation)
     fun closed(type: LymTerm) = type.maxLooseBVarIndex < 0 && type.maxUniverseParameterId < 0
     if (arguments.callbackParameters.isEmpty() && closed(returnType) && parameters.all(::closed)) {
-        return RuntimeEffectSignature(parameters.map(closedType), closedType(returnType), typeBinders)
+        return RuntimeEffectSignature(parameters.mapIndexed { index, type ->
+            if (arguments.isGhostArgument(index)) RuntimeErasedType else closedType(type)
+        }, closedType(returnType), typeBinders)
     }
     val checker by lazy(LazyThreadSafetyMode.NONE, implementation::copy)
     val staticSlots = arguments.typeParameters.indices.associateWith { it }
@@ -197,7 +201,7 @@ private fun CheckedEffectInterface.runtimeSignature(
             ?: checker.runtimeTypeArgument(context, type, runtimeTypes, typeSlots, staticSlots)
     val runtimeParameters = parameters.mapIndexed { position, type ->
         val signature = arguments.callbackParameters[position]
-        val runtime = if (signature == null) layout(type) else {
+        val runtime = if (arguments.isGhostArgument(position)) RuntimeErasedType else if (signature == null) layout(type) else {
             checker.runtimeCallbackLayout(context, signature) { scope, payload ->
                 checker.runtimeType(scope, payload, runtimeTypes, typeSlots, staticSlots)
             }
@@ -737,7 +741,9 @@ class CheckedEffectExecutionEntry private constructor(
                 nominalUpcasts[site] = CheckedNominalConversion(value.receiver,
                     checkNotNull(nominalType(view.sourceType)), checkNotNull(nominalType(view.targetType)))
             }
-            val nominalParameters = program.sir.parameterTypes.map(nominalType)
+            val nominalParameters = program.sir.parameterTypes.mapIndexed { slot, type ->
+                if (program.sir.arguments.isGhostArgument(slot)) null else nominalType(type)
+            }
             val nominalReturnType = nominalType(program.sir.returnType)
             fun runtimeVirtualCall(
                 call: VirtualEffectCall, operand: SirValue.Local, binding: SirEffectTerminator.BindMethod?,

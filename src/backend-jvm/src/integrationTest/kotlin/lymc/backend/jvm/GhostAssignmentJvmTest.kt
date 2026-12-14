@@ -73,6 +73,88 @@ class GhostAssignmentJvmTest {
         reject(file, source.replace("c.value = n", "c.value = version.value"), "ghost binding")
     }
 
+    @Test fun nonuniqueLoopBudgetsAreCheckedButAbsentFromJvmParameters() {
+        val file = fixture("gproofrank", "LoopWitness")
+        val source = file.readText()
+        file.writeText(source + "\npublic fun both(): Pair<Nat,Nat> #nothrow = (run(),other())\n")
+        val checked = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("gproofrank.both"))
+        val jar = root.resolve("budget.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("(0, 0)", it.display()) }
+        JarFile(jar.toFile()).use { archive ->
+            val owner = ClassNode()
+            archive.getInputStream(archive.getJarEntry("lym/generated/LymEntry.class")).use {
+                ClassReader(it.readBytes()).accept(owner, ClassReader.SKIP_CODE)
+            }
+            val worker = owner.methods.single { it.desc.startsWith("(Llym/generated/LymEntry\$Nominal") }
+            assertEquals("(Llym/generated/LymEntry\$Nominal0;Ljava/math/BigInteger;Z)Ljava/math/BigInteger;", worker.desc)
+        }
+        reject(file, source.replace("true,4", "true,3"), "missing static evidence")
+        reject(file, source.replace("cell.value = rest", "cell.value = first"), "ghost binding")
+        reject(file, source.replace("true,4", "true,other()"), "effectful function")
+    }
+
+    @Test fun publishedWorkerErasesMiddleAndLeadingGhostArgumentsAndKeepsLaterEffects() {
+        val folder = root.resolve("provider")
+        val file = folder.resolve("models").createDirectories().resolve("Library.lym")
+        file.writeText("""
+            package models
+            import lym.core.*
+            public inductive class Model<A:Type>(v:A):Type 3
+            public ghost fun record<A:Type>(x:A): Model<A> #transparent = Model<A>(x)
+            public class Cell(var value: Nat)
+            public fun set(ghost model:Model<Nat>, c: Cell, v:Nat): Nat #nothrow #terminating
+                #requires static { model.v == v }
+                #ensures { c.value == v } {
+                c.value = v
+                return v
+            }
+            public fun pick<A:Type>(x:A, ghost model:Model<A>, y:A): A #nothrow #terminating
+                #requires static { model.v == x } = y
+        """.trimIndent())
+        val (logic, jvm) = publishJvmFixtureLibrary(file, folder, root.resolve("models.jar"),
+            listOf("models.set", "models.pick"))
+        Files.delete(file)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        val source = """
+            package use
+            import lym.core.*
+            import models.*
+            private fun bump(c: Cell): Nat #nothrow #terminating {
+                c.value = Nat.Succ(c.value)
+                return c.value
+            }
+            public fun apply(c: Cell, v: Nat): Pair<Nat,Nat> #nothrow #terminating {
+                ghost val saved = record(v)
+                val first = set(saved,c,v)
+                val second = pick(first,record(first),bump(c))
+                return (second,c.value)
+            }
+            public fun run(): Pair<Nat,Nat> #nothrow = apply(Cell(1),5)
+        """.trimIndent()
+        val compiled = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(source)
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("set(saved,c,v)", "set(record(0),c,v)"),
+                source.replace("record(first)", "saved"),
+                source.replace("record(first)", "record(bump(c))"),
+                source.replace("bump(c))", "saved.v)"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compiled.effectExecutionEntry("use.run"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(jvm), compiled.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("(6, 6)", it.display()) }
+    }
+
     @Test fun aHighUniverseRankFollowsActualHeapWritesAndIsErased() {
         val file = fixture("gmeasure", "LoopMeasure")
         val source = file.readText()

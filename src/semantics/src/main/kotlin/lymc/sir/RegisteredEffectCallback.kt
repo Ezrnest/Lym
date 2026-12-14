@@ -164,7 +164,8 @@ class RegisteredEffectCallback private constructor(
         fun resolve(signature: EffectCallSignature, types: CoreTypeQueries, ambient: CoreContext, captureCount: Int = 0): RegisteredEffectCallback? {
             if (!signature.noThrow || signature.nominalOwner != null || signature.arguments.typeParameters.isNotEmpty() ||
                 signature.arguments.requirements.any { it.runtime != null } ||
-                signature.arguments.callSignature.contextParameters.isNotEmpty()) return null
+                signature.arguments.callSignature.contextParameters.isNotEmpty() ||
+                signature.arguments.callSignature.ghostParameters.isNotEmpty()) return null
             if (captureCount !in 0..signature.parameterTypes.size) return null
             return try {
                 RegisteredEffectCallback(signature, captureCount, level(0), resultUniverse(signature, types, ambient))

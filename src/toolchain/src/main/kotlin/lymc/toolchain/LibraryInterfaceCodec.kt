@@ -69,7 +69,7 @@ internal object LibraryInterfaceCodec {
                     optional(method.predecessor, ::name)
                 }
                 writeBoolean(contract.guarantees.terminating)
-                writeBoolean(contract.guarantees.certifiedResult)
+                effectParameterFlags(contract.guarantees.certifiedResult, signature.ghostParameters)
                 values(effect.universeParameters, ::writeInt)
                 values(contract.exceptions, ::name)
                 values(contract.entryObservations) { observation -> entryPath(observation.parameter, observation.projection) }
@@ -191,12 +191,15 @@ internal object LibraryInterfaceCodec {
                 val axioms = values(::name).toSet()
                 val contextParameters = values(::index)
                 val virtualMethod = optional { PublishedVirtualMethod(readTag(NominalMemberKind.entries), name(), optional(::name)) }
-                val guarantees = CallableGuarantees(pure, noThrow, terminating = flag(), certifiedResult = flag())
+                val terminating = flag()
+                val (certifiedResult, ghostParameters) = effectParameterFlags()
+                val guarantees = CallableGuarantees(pure, noThrow, terminating = terminating, certifiedResult = certifiedResult)
                 val universes = values(::index)
                 val exceptions = values(::name)
                 val entryObservations = values(::entryPath)
                 val virtualAccess = values { PublishedVirtualAccessAdmission(index(), name()) }
-                val signature = CallableSignature(CallPhase.EFFECTFUL, typeCount, typeCount + count, requirements, contextParameters)
+                val signature = CallableSignature(CallPhase.EFFECTFUL, typeCount, typeCount + count, requirements,
+                    contextParameters, ghostParameters)
                 val contract = CallableContract.effect(type, signature, guarantees, access, postconditions,
                     exceptions = exceptions, entryObservations = entryObservations)
                 PublishedEffectSignature(name, contract, owner, axioms, virtualMethod, universeParameters = universes,

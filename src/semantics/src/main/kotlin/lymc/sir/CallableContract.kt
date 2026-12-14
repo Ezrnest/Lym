@@ -47,7 +47,7 @@ class CallableContract private constructor(
             exceptions: List<LName> = if (guarantees.noThrow) emptyList() else listOf(defaultExceptionClass),
             entryObservations: List<EffectEntryPath> = emptyList(),
         ): CallableContract {
-            require(signature.phase == CallPhase.EFFECTFUL && signature.ghostParameters.isEmpty())
+            require(signature.phase == CallPhase.EFFECTFUL)
             require(guarantees.noThrow == exceptions.isEmpty()) { "exception roots disagree with #nothrow" }
             return CallableContract(type, signature, guarantees, access, postconditions,
                 ordinaryPostcondition = null, exceptions = exceptions, entryObservations = entryObservations)

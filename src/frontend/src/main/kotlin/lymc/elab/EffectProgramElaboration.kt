@@ -745,9 +745,13 @@ internal fun prepareEffectSource(
         prefix = prefix.extend(binder.nameHint, binder.type)
         sort.level.normalize()
     }
+    val ghosts = parameters.bindings.indices.filter { it >= typeParameters.size && parameters.isGhostBinding(it) }
+    if (entryObservations.any { typeParameters.size + it.parameter in ghosts }) {
+        throw LogicDiagnostic(declaration.span, "an entry observation needs an executable receiver")
+    }
     fun telescope(premises: List<EffectRequirement>) = EffectArgumentTelescope(valueParameters.map { it.type }, premises,
         contextParameters = parameters.bindings.indices.filter { parameters.contextDepthOf(it) != null },
-        typeParameters = typeParameters, parameterSorts = parameterSorts, entryObservations = entryObservations)
+        typeParameters = typeParameters, parameterSorts = parameterSorts, entryObservations = entryObservations, ghostParameters = ghosts)
     val authored = telescope(requirements)
     val checkAtEntry = virtual && (checksInheritedVirtualEntry || authored.requiresVirtualReceiver())
     if (checkAtEntry && (entryObservations.isNotEmpty() || requirements.any { it.runtime != null })) {
@@ -798,7 +802,7 @@ internal fun elaborateEffectBody(
         throw LogicDiagnostic(it.span, "an explicit #nothrow proof requires checked effect contract elaboration")
     }
     if ((declaration.modifiers - setOf(FunModifier.PURE, FunModifier.TERMINATING, FunModifier.EXTENSION)).isNotEmpty() ||
-        declaration.params.any { it.isGhost || it.coercionRoles.isNotEmpty() } ||
+        declaration.params.any { it.isGhost && it.isContext || it.coercionRoles.isNotEmpty() } ||
         declaration.wellFoundedDecrease != null ||
         declaration.decreases != null && prepared.signature.measure == null ||
         declaration.transparent ||
@@ -1045,7 +1049,7 @@ internal fun elaborateEffectBody(
             val domain = binding.type.weaken(extra, under = index)
             val sourceSlot = typeCount + index
             scope.extend(binding.nameHint, domain, sourceParameters.contextDepthOf(sourceSlot) != null,
-                parameterGroups = sourceParameters.groupedParameters[sourceSlot])
+                isGhost = telescope.isGhostArgument(index), parameterGroups = sourceParameters.groupedParameters[sourceSlot])
         }
         val observed = telescope.entryObservations.foldIndexed(values) { index, scope, observation ->
             val domain = observation.type.weaken(extra, under = parameterTypes.size + index)
@@ -2895,11 +2899,16 @@ internal fun elaborateEffectBody(
             val operands = writtenArgumentOperands(invocation.arguments, count, slots, prefix.orEmpty()) { expression, slot, prior ->
                 val usedInSignature = invocation.usesLogicalArgument(slot)
                 val retained = if (usedInSignature) CheckedLocal::pureArgument else CheckedLocal::value
-                fun evaluate(domain: LymTerm?) = terms.programArgument(expression, scope, domain) {
-                    valueOperand(expression, domain, retained)
-                }.also { value ->
+                fun evaluate(domain: LymTerm?): PureValue {
+                    val value = if (telescope.isGhostArgument(slot)) {
+                        val (term, _) = terms.checkedGhostInitializer(expression, scope, domain)
+                        PureValue(SirValue.Ghost(term), term)
+                    } else terms.programArgument(expression, scope, domain) {
+                        valueOperand(expression, domain, retained)
+                    }
                     // A later operand can be indexed by this actual reply, including in a polymorphic call.
                     if (usedInSignature) inference?.at(scope)?.arguments?.set(typeCount + slot, value.term)
+                    return value
                 }
                 if (inference == null) {
                     val domain = ordinaryDomain(slot, prior)
@@ -3351,6 +3360,9 @@ internal fun elaborateEffectBody(
                 if (target in peers) throw LogicDiagnostic(reference.span, "a recursive group member must be called directly within its group")
                 lookupCall(target)
             } ?: return null
+            if (target.arguments.callSignature.ghostParameters.isNotEmpty()) {
+                throw LogicDiagnostic(reference.span, "a program with ghost parameters needs a direct call or a lambda supplying its ghost arguments")
+            }
             val groups = terms.effectWorkerGroups(target.name)
             val view = EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }
                 ?: throw LogicDiagnostic(reference.span, "function reference needs a supported callback signature")
@@ -5820,7 +5832,8 @@ internal fun elaborateEffectBody(
             contextParameters = telescope.callSignature.contextParameters, typeParameters = telescope.typeParameters,
             parameterSorts = telescope.parameterSorts, universeParameters = universeParameters, measure = prepared.signature.measure,
             declaredExceptions = prepared.declaredExceptions, entryObservations = telescope.entryObservations, staticCalls = staticCalls,
-            virtualEntryRequirements = prepared.virtualEntryRequirements, certifiedResult = carried != null)
+            virtualEntryRequirements = prepared.virtualEntryRequirements, certifiedResult = carried != null,
+            ghostParameters = telescope.callSignature.ghostParameters)
         DeclarationCandidate.EffectProgram(sir, definition, declaration.visibility == Visibility.PUBLIC, noThrow = declaration.noThrow,
             access = access, postconditions = postconditions, loopWorkers = loopWorkers,
             terminating = declaration.requiresTermination, literalWorkers = bodyEmission.literalWorkers)

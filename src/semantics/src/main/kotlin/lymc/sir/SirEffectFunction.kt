@@ -998,6 +998,7 @@ class SirEffectFunction(
     /** Signed premises checked at virtual entries whose worker independently checks without those premises. */
     virtualEntryRequirements: List<EffectRequirement> = emptyList(),
     val certifiedResult: Boolean = false,
+    ghostParameters: List<Int> = emptyList(),
 ) {
     /** Local leaves invoked through their checked worker without a registered capability. */
     val staticCalls: Set<LName> = java.util.Set.copyOf(staticCalls)
@@ -1005,7 +1006,7 @@ class SirEffectFunction(
     val universeParameters: List<Int> = java.util.List.copyOf(universeParameters)
     internal val workerUniverses: List<CoreLevel> = this.universeParameters.map(::universeParam)
     val arguments = EffectArgumentTelescope(parameterTypes, requirements, contextParameters, typeParameters,
-        parameterSorts = parameterSorts, entryObservations = entryObservations)
+        parameterSorts = parameterSorts, entryObservations = entryObservations, ghostParameters = ghostParameters)
     /** Authored value parameters, following S, E and the erased authored type parameters in SIR. */
     val parameterTypes: List<LymTerm> get() = arguments.parameterTypes
     val firstValueSlot: Int get() = EffectCore.ambientBinders + arguments.typeParameters.size

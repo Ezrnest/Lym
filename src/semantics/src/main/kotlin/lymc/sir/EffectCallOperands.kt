@@ -295,13 +295,14 @@ class EffectArgumentTelescope private constructor(
         typeParameters: List<CoreBinding> = emptyList(),
         parameterSorts: List<CoreLevel> = List(parameterTypes.size) { level(1) },
         entryObservations: List<EffectEntryObservation> = emptyList(),
+        ghostParameters: List<Int> = emptyList(),
     ) : this(
         java.util.List.copyOf(parameterTypes), java.util.List.copyOf(requirements.map { requirement ->
             val runtime = requirement.runtime ?: return@map requirement
             requirement.copy(runtime = runtime.frozen())
         }), null,
         CallableSignature(CallPhase.EFFECTFUL, typeParameters.size, typeParameters.size + parameterTypes.size,
-            requirements.map(EffectRequirement::callRequirement), contextParameters),
+            requirements.map(EffectRequirement::callRequirement), contextParameters, ghostParameters),
         java.util.List.copyOf(typeParameters),
         java.util.List.copyOf(parameterSorts),
         sourceObservations = java.util.List.copyOf(entryObservations),
@@ -309,7 +310,14 @@ class EffectArgumentTelescope private constructor(
 
     init {
         require(parameterSorts.size == sourceParameters.size)
+        require(sourceObservations.none { typeParameters.size + it.parameter in callSignature.ghostParameters }) {
+            "an entry observation needs an executable receiver"
+        }
     }
+
+    /** Value-slot index in this telescope, after specialization and optional receiver capture. */
+    fun isGhostArgument(position: Int): Boolean =
+        typeParameters.size + position + (if (capture == null) 0 else 1) in callSignature.ghostParameters
 
     private class Capture(val type: LymTerm, val value: LymTerm) {
         fun specialize(term: LymTerm, preceding: Int): LymTerm =
@@ -352,7 +360,7 @@ class EffectArgumentTelescope private constructor(
 
     internal fun withRequirements(requirements: List<EffectRequirement>): EffectArgumentTelescope =
         EffectArgumentTelescope(parameterTypes, requirements, callSignature.contextParameters, typeParameters,
-            parameterSorts, entryObservations).withValueIndexSorts(valueIndexSorts).withCallbackParameters(callbackParameters)
+            parameterSorts, entryObservations, callSignature.ghostParameters).withValueIndexSorts(valueIndexSorts).withCallbackParameters(callbackParameters)
 
     /** Whether a static premise is indexed by the authored receiver as well as by data operands. */
     fun requiresVirtualReceiver(): Boolean = requirements.withIndex().any { (index, premise) ->
@@ -384,7 +392,7 @@ class EffectArgumentTelescope private constructor(
         }
         return EffectArgumentTelescope(parameters, requirements, callSignature.contextParameters, prefix,
             parameterSorts = parameterSorts.map { it.substituteParams(substitution).normalize() },
-            entryObservations = observations).withValueIndexSorts(
+            entryObservations = observations, ghostParameters = callSignature.ghostParameters).withValueIndexSorts(
             valueIndexSorts.map { it.substituteParams(substitution).normalize() }).withCallbackParameters(
             callbackParameters.mapValues { (_, shape) -> shape.atUniverses(substitution) })
     }
@@ -424,7 +432,8 @@ class EffectArgumentTelescope private constructor(
         observations: List<EffectEntryObservation>,
     ): EffectArgumentTelescope {
         val ordinary = EffectArgumentTelescope(parameters, requirements, callSignature.contextParameters.map { it - types.size },
-            parameterSorts = parameterSorts, entryObservations = observations)
+            parameterSorts = parameterSorts, entryObservations = observations,
+            ghostParameters = callSignature.ghostParameters.map { it - types.size })
         return EffectArgumentTelescope(ordinary.sourceParameters, ordinary.sourceRequirements, null, ordinary.callSignature,
             emptyList(), ordinary.parameterSorts, TypeApplication(this, types), sourceObservations = ordinary.sourceObservations).withCallbackParameters(
             callbackParameters.mapValues { (position, shape) -> shape.instantiate(types, under = position) })
@@ -456,7 +465,7 @@ class EffectArgumentTelescope private constructor(
             requirement.copy(proposition = substitute(requirement.proposition, values.size + observations.size + index), runtime = null)
         }
         val packet = EffectArgumentTelescope(domains + values, proofDomains, parameterSorts = valueIndexSorts + parameterSorts,
-            entryObservations = observations)
+            entryObservations = observations, ghostParameters = callSignature.ghostParameters.map { it - fixed.size })
         return EffectArgumentTelescope(packet.sourceParameters, packet.sourceRequirements, null, packet.callSignature,
             emptyList(), packet.parameterSorts, packedTypes = layout, sourceObservations = packet.sourceObservations) to substitute(result, values.size)
     }
@@ -547,7 +556,8 @@ class EffectArgumentTelescope private constructor(
 
     /** A slot packet has its address outside the authored argument data and cannot depend on the receiver. */
     internal fun virtualArguments(): EffectArgumentTelescope? {
-        if (typeParameters.isNotEmpty() || parameterTypes.isEmpty() || callSignature.contextParameters.isNotEmpty()) return null
+        if (typeParameters.isNotEmpty() || parameterTypes.isEmpty() || callSignature.contextParameters.isNotEmpty() ||
+            callSignature.ghostParameters.isNotEmpty()) return null
         val operands = parameterTypes.drop(1).mapIndexed { index, type -> type.withoutVirtualReceiver(index) ?: return null }
         // Observation paths keep their authored receiver position. Only their domains enter the slot packet.
         val observations = entryObservations.mapIndexed { index, observation ->
