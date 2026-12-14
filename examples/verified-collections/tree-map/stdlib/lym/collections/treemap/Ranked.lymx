@@ -6,6 +6,9 @@ import lym.core.Nat.Succ
 import lym.logic.And
 import lym.math.nat.*
 import lym.math.nat.order.*
+import lym.collections.listAppend
+import lym.collections.listAppendAssoc
+import lym.collections.listAppendNilRight
 import lym.collections.listSize
 
 // The second index is the in-order sequence as a function adding it to
@@ -471,22 +474,22 @@ public ghost fun indexOrder<K,V>(s: IndexState<K,V>): Order<K> #transparent = s.
 
 public fun indexSize<K,V>(s: IndexState<K,V>): Size #transparent = s.count
 
-public theorem indexLaws<K,V>(s: IndexState<K,V>): lawful(indexOrder(s)) by proof { @exact(s.laws) }
+internal theorem indexLaws<K,V>(s: IndexState<K,V>): lawful(indexOrder(s)) by proof { @exact(s.laws) }
 
-public theorem indexSorted<K,V>(s: IndexState<K,V>): increasing(indexOrder(s),indexRows(s)) by proof {
+internal theorem indexSorted<K,V>(s: IndexState<K,V>): increasing(indexOrder(s),indexRows(s)) by proof {
     @exact(s.sorted)
 }
 
-public theorem indexMeasured<K,V>(s: IndexState<K,V>): indexSize(s) == Size(listSize(indexRows(s))) by proof {
+internal theorem indexMeasured<K,V>(s: IndexState<K,V>): indexSize(s) == Size(listSize(indexRows(s))) by proof {
     @exact(s.measured)
 }
 
-public fun newIndex<K: Type,V: Type>(o: Order<K>): IndexState<K,V> #transparent
+internal fun newIndex<K: Type,V: Type>(o: Order<K>): IndexState<K,V> #transparent
     #requires static { evidence: lawful(o) } =
     IndexState.store<K,V>(o,0,blank<Entry<K,V>>(),Root<Entry<K,V>,blank<Entry<K,V>>()>(0,Page.leaf<Entry<K,V>>),
         evidence,True.intro,eqRefl<Size>(0))
 
-public fun queryIndex<K,V>(s: IndexState<K,V>,k: K): Option<V> #transparent
+internal fun queryIndex<K,V>(s: IndexState<K,V>,k: K): Option<V> #transparent
     #ensures { result == binding(indexOrder(s),k,indexRows(s)) } by proof {
         @exact(seek(s.order,k,s.data.page).correct(s.laws,List.nil<Entry<K,V>>,True.intro,s.sorted).left)
     }
@@ -508,7 +511,7 @@ private theorem sortedChange<K,V>(s: IndexState<K,V>,k: K,w: Option<V>,v: Option
     @exact(revisedOrder(s.order,s.laws,k,w,indexRows(s),s.sorted))
 }
 
-public fun updateIndex<K,V>(s: IndexState<K,V>,k: K,w: Option<V>): Pair<IndexState<K,V>,Option<V>>
+internal fun updateIndex<K,V>(s: IndexState<K,V>,k: K,w: Option<V>): Pair<IndexState<K,V>,Option<V>>
     #transparent
     #ensures { increasing(indexOrder(s),indexRows(s)) } by proof { @exact(indexSorted(s)) }
     #ensures { lawful(indexOrder(s)) } by proof { @exact(indexLaws(s)) }
@@ -559,8 +562,90 @@ private theorem gathered<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>):
     }
 }
 
-public fun readIndex<K,V>(s: IndexState<K,V>): List<Entry<K,V>>
+internal fun readIndex<K,V>(s: IndexState<K,V>): List<Entry<K,V>>
     #ensures { result == indexRows(s) } by proof {
         @exact(gathered(s.data.page,List.nil<Entry<K,V>>))
     }
 = gather(s.data.page,List.nil<Entry<K,V>>)
+
+// Interpret the actual pages as a red-black tree for the shape theorems.
+// There is no second runtime representation.
+private ghost fun unpack<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>): Shape<A> #transparent = when (t) {
+    case Page.leaf => Shape.leaf<A>
+    case Page.two(n,a,b,l,x,r) => Shape.branch(false,unpack(l),x,unpack(r))
+    case Page.three(n,a,b,c,l,x,m,y,r) =>
+        Shape.branch(false,Shape.branch(true,unpack(l),x,unpack(m)),y,unpack(r))
+}
+
+private theorem balancedPage<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>):
+    Balanced<A,unpack(t),h,false> by proof {
+    @induct(t) {
+        case Page.leaf => @exact(Balanced.leaf<A>)
+        case Page.two(n,a,b,l,x,r) with il,ir =>
+            @exact(Balanced.black<A,unpack(l),x,unpack(r),n,false,false>(il,ir))
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir =>
+            @exact(Balanced.black<A,Shape.branch(true,unpack(l),x,unpack(m)),y,unpack(r),n,true,false>(
+                Balanced.red<A,unpack(l),x,unpack(m),n>(il,im),ir))
+    }
+}
+
+private type Represents<A: Type>(t: Shape<A>,f: Rows<A>) =
+    (tail: List<A>) -> listAppend(items(t),tail) == f(tail)
+
+private theorem unpackBranch<A: Type,a: Rows<A>,b: Rows<A>>(
+    red: Bool,l: Shape<A>,x: A,r: Shape<A>,left: Represents<A>(l,a),right: Represents<A>(r,b)):
+    Represents<A>(Shape.branch(red,l,x,r),around(a,x,b)) by proof {
+    @intro(tail)
+    @have(assoc,listAppend(items(Shape.branch(red,l,x,r)),tail) ==
+        listAppend(items(l),List.cons(x,listAppend(items(r),tail)))) {
+        @exact(listAppendAssoc(items(l),List.cons(x,items(r)),tail))
+    }
+    @rewrite(assoc)
+    @rewrite(right(tail))
+    @exact(left(List.cons(x,b(tail))))
+}
+
+private theorem unpacked<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>): Represents<A>(unpack(t),f) by proof {
+    @induct(t) {
+        case Page.leaf => { @intro(tail) @exact(refl) }
+        case Page.two(n,a,b,l,x,r) with il,ir =>
+            @exact(unpackBranch<A,a,b>(false,unpack(l),x,unpack(r),il,ir))
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir =>
+            @exact(unpackBranch<A,around(a,x,b),c>(false,Shape.branch(true,unpack(l),x,unpack(m)),y,unpack(r),
+                unpackBranch<A,a,b>(true,unpack(l),x,unpack(m),il,im),ir))
+    }
+}
+
+private theorem installedCount<K,V>(s: IndexState<K,V>):
+    count(unpack(s.data.page)) == listSize(indexRows(s)) by proof {
+    @exact({
+        val page = s.data.page
+        val rows = items(unpack(page))
+        val joined = listAppend(rows,List.nil<Entry<K,V>>)
+        val same = eqTrans(rows,joined,indexRows(s),eqSym(joined,rows,listAppendNilRight(rows)),
+            unpacked(page,List.nil<Entry<K,V>>))
+        eqTrans(count(unpack(page)),listSize(rows),listSize(indexRows(s)),
+            eqSym(listSize(rows),count(unpack(page)),traversalSize(unpack(page))),
+            congrArg({ ys: List<Entry<K,V>> -> listSize(ys) },rows,indexRows(s),same))
+    })
+}
+
+// Every key comparison path, including an early hit, is bounded for
+// the very same sequence that clients observe on this receiver.
+private theorem installedHeight<K,V>(s: IndexState<K,V>):
+    And<natLe(powerOfTwo(s.data.h),Succ(listSize(indexRows(s)))),
+        natLe(height(unpack(s.data.page)),plus(s.data.h,s.data.h))> by proof {
+    @have(bound,And<natLe(powerOfTwo(s.data.h),Succ(count(unpack(s.data.page)))),
+        natLe(height(unpack(s.data.page)),plus(s.data.h,s.data.h))>) {
+        @exact(logarithmicHeight(unpack(s.data.page),s.data.h,balancedPage(s.data.page)))
+    }
+    @rewrite(eqSym(count(unpack(s.data.page)),listSize(indexRows(s)),installedCount(s)))
+    @exact(bound)
+}
+
+private theorem installedPath<K,V>(s: IndexState<K,V>,visits: Nat,
+    path: Search<Entry<K,V>,unpack(s.data.page),visits>):
+    And<natLe(powerOfTwo(s.data.h),Succ(listSize(indexRows(s)))),natLe(visits,plus(s.data.h,s.data.h))> by proof {
+    @rewrite(eqSym(count(unpack(s.data.page)),listSize(indexRows(s)),installedCount(s)))
+    @exact(searchCost(unpack(s.data.page),s.data.h,visits,balancedPage(s.data.page),path))
+}

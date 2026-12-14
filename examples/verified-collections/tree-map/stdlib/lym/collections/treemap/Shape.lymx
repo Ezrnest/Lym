@@ -12,22 +12,22 @@ import lym.collections.listSize
 import lym.collections.listSizeAppend
 
 // The payload can include both key and value. Rotations do not inspect it.
-private inductive class Shape<A: Type>: Type {
+internal inductive class Shape<A: Type>: Type {
     case leaf: Shape<A>
     case branch(red: Bool, left: Shape<A>, value: A, right: Shape<A>): Shape<A>
 }
 
-private ghost fun items<A: Type>(t: Shape<A>): List<A> #transparent = when (t) {
+internal ghost fun items<A: Type>(t: Shape<A>): List<A> #transparent = when (t) {
     case Shape.leaf => List.nil<A>
     case Shape.branch(red,left,x,right) => listAppend(items(left),List.cons<A>(x,items(right)))
 }
 
-private ghost fun count<A: Type>(t: Shape<A>): Nat #transparent = when (t) {
+internal ghost fun count<A: Type>(t: Shape<A>): Nat #transparent = when (t) {
     case Shape.leaf => 0
     case Shape.branch(red,left,x,right) => plus(count(left),Succ(count(right)))
 }
 
-private theorem traversalSize<A: Type>(t: Shape<A>): listSize(items(t)) == count(t) by proof {
+internal theorem traversalSize<A: Type>(t: Shape<A>): listSize(items(t)) == count(t) by proof {
     @induct(t) {
         case Shape.leaf => @exact(refl)
         case Shape.branch(red,left,x,right) with l,r => {
@@ -53,7 +53,7 @@ private theorem rotateItems<A: Type>(a: Shape<A>, x: A, b: Shape<A>, y: A, c: Sh
 
 // Only a black root consumes a unit of black height. A red root requires two
 // black children. Every pair of children has the same black height.
-private inductive class Balanced<A: Type, tree: Shape<A>, black: Nat, red: Bool>: Prop {
+internal inductive class Balanced<A: Type, tree: Shape<A>, black: Nat, red: Bool>: Prop {
     case leaf: Balanced<A,Shape.leaf<A>,0,false>
     case black<l: Shape<A>, x: A, r: Shape<A>, b: Nat, u: Bool, v: Bool>(
         left: Balanced<A,l,b,u>, right: Balanced<A,r,b,v>
@@ -68,7 +68,7 @@ private ghost fun taller(l: Nat, r: Nat, flag: Bool): Nat #transparent = when (f
     case false => l
 }
 
-private ghost fun height<A: Type>(tree: Shape<A>): Nat #transparent = when (tree) {
+internal ghost fun height<A: Type>(tree: Shape<A>): Nat #transparent = when (tree) {
     case Shape.leaf => 0
     case Shape.branch(red,left,value,right) => {
         val l = height(left)
@@ -85,7 +85,7 @@ private theorem upper(l: Nat, r: Nat, flag: Bool, n: Nat, first: natLe(l,n), sec
     }
 }
 
-private ghost fun powerOfTwo(n: Nat): Nat #transparent = when (n) {
+internal ghost fun powerOfTwo(n: Nat): Nat #transparent = when (n) {
     case Zero => 1
     case Succ(k) => plus(powerOfTwo(k),powerOfTwo(k))
 }
@@ -136,14 +136,14 @@ private theorem bounds<A: Type>(tree: Shape<A>, b: Nat, red: Bool, valid: Balanc
     }
 }
 
-private theorem logarithmicHeight<A: Type>(t: Shape<A>, b: Nat, root: Balanced<A,t,b,false>):
+internal theorem logarithmicHeight<A: Type>(t: Shape<A>, b: Nat, root: Balanced<A,t,b,false>):
     And<natLe(powerOfTwo(b),Succ(count(t))),natLe(height(t),plus(b,b))> by proof {
     @exact(bounds(t,b,false,root))
 }
 
 // Includes early success and descent in either direction, without assuming
 // anything about the result of an individual key comparison.
-private inductive class Search<A: Type, tree: Shape<A>, visits: Nat>: Prop {
+internal inductive class Search<A: Type, tree: Shape<A>, visits: Nat>: Prop {
     case empty: Search<A,Shape.leaf<A>,0>
     case hit<c: Bool, l: Shape<A>, x: A, r: Shape<A>>: Search<A,Shape.branch<A>(c,l,x,r),1>
     case left<c: Bool, l: Shape<A>, x: A, r: Shape<A>, k: Nat>(
@@ -191,7 +191,7 @@ private theorem pathHeight<A: Type>(t: Shape<A>, n: Nat, path: Search<A,t,n>): n
     }
 }
 
-private theorem searchCost<A: Type>(t: Shape<A>, b: Nat, n: Nat,
+internal theorem searchCost<A: Type>(t: Shape<A>, b: Nat, n: Nat,
     valid: Balanced<A,t,b,false>, path: Search<A,t,n>):
     And<natLe(powerOfTwo(b),Succ(count(t))),natLe(n,plus(b,b))> by proof {
     @exact({

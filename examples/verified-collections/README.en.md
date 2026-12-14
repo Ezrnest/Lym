@@ -116,6 +116,8 @@ Updates rebuild the search path and share unaffected subtrees. Insertion can pas
 
 `get`, `contains` and `snapshot` are read-only. Each write returns the entry binding and specifies the entire new sequence using `revised`. The client proves a read after an aliased write for arbitrary keys and values in `storeAndRead`. After inserting 3, 2 and 1, replacing 2 and removing 3, `staged` proves that the snapshot is exactly `[(1,10),(2,22)]`. Removing 4 instead, duplicating a pivot in a merge, losing a deficit or failing to install the new root all fail verification.
 
+`unpack` interprets the actual root as a binary tree. For every `Page`, `balancedPage` proves the red-black properties and `unpacked` proves that appending any tail to the in-order sequence gives exactly its index applied to that tail. `installedHeight` and `installedPath` express the height and path bounds using the receiver's entry count. Search, update and successor extraction recurse on one child one level lower. Repair can inspect one adjacent sibling per level on the way back. The bytecode counts below check executed accesses separately.
+
 The black height, sequence indices and proofs erase. Only explicit snapshots allocate result lists. For 16,384 keys in ascending and seeded shuffled order, the maximum numbers of distinct pages visited per lookup were 14 and 11. Updates allocated at most 27 and 21 new pages including repairs. These counts exclude other objects.
 
 ### Linked nodes with in-place updates

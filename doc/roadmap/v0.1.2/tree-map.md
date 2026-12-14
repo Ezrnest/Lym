@@ -8,7 +8,7 @@
 
 **原地更新的对照实现**　[独立发布示例](../../../examples/verified-collections/README.md#treemap)实现了双向链接、两向旋转、插入与删除修复、等价键覆盖、有序快照和遍历。工厂初值、读取大小以及插入和删除正常返回时计数与旧值选项的关系已有受检后件。独立客户用别名调用并按旧值选项分支证明大小变化。内部结构检查经过公开写方法，逐次比较计数和实际节点数。五键交叉穷举和故障变体提供有限执行证据。[旋转与修复的实际写入](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Linked.lym)已有局部后件。双向链接表示的整树恢复仍由有限执行检验。
 
-**结构证明进度**　[树形定理](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Shape.lymx)已证明局部旋转保持完整的中序序列，遍历长度等于节点数，合法黑根树的高度及查找访问量均不超过两倍黑高，且黑高为 `b` 时 `2^b ≤ n+1`。三节点全黑树两侧删除黑叶后省略修复的反例及重新着色后的正例均有证明。[字节码计数](../../../examples/verified-collections/README.md#运行成本)按真实节点身份记录有限输入的访问。仍要把可变节点链接及每一次修复与有限树模型联系起来。
+**结构证明进度**　[树形定理](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Shape.lymx)已证明局部旋转保持完整的中序序列，遍历长度等于节点数，合法黑根树的高度及查找访问量均不超过两倍黑高，且黑高为 `b` 时 `2^b ≤ n+1`。三节点全黑树两侧删除黑叶后省略修复的反例及重新着色后的正例均有证明。[字节码计数](../../../examples/verified-collections/README.md#运行成本)按真实节点身份记录有限输入的访问。`TreeMap` 已通过 `balancedPage` 和 `unpacked` 证明实际安装的根满足该模型，任意尾部的序列观察相同。`installedCount`、`installedHeight` 和 `installedPath` 按接收者的条目数给出精确节点数、对数高度和路径上界。改错红孩子颜色会在该证明处被拒绝。双向链接表示的局部写入证明另计。
 
 ## 公开映射与私有表示
 
