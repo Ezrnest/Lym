@@ -102,6 +102,45 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun aPublishedValueGuaranteeCanDetermineTheInitialFieldOfANewObject() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        for (total in listOf("", "#terminating")) {
+            val source = """
+                package cells
+                public class Box<A: Type>(private var stored: A) {
+                    public ghost val current: A = this.stored
+                }
+                public fun keep<A: Type>(value: A): A #nothrow $total #ensures { result == value } = value
+                public fun put<A: Type>(value: A): Box<A> #nothrow $total
+                    #ensures { result.current == value } = Box<A>(keep(value))
+            """.trimIndent()
+            val library = root.resolve("cells.lymlib")
+            val digest = CompilationSession().use { compiler ->
+                provider.writeText(source.replace("#ensures { result == value }", ""))
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(providerRoot)) }
+                provider.writeText(source)
+                compiler.publishInterface(listOf(provider), listOf(providerRoot), library)
+            }
+            Files.delete(provider)
+            val actual = """
+                package use
+                import cells.*
+                public fun fresh<A: Type>(value: A): Box<A> #nothrow $total
+                    #ensures { result.current == value } = put(keep(value))
+            """.trimIndent()
+            CompilationSession(listOf(LogicLibraryInput(library, digest.sha256))).use { compiler ->
+                client.writeText(actual)
+                val entry = compiler.check(listOf(client), listOf(clientRoot)).selectExport("use.fresh")
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+                client.writeText(actual.replace("value: A", "value: A,other: A").replace("put(keep(value))", "put(keep(other))"))
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+        }
+    }
+
     @Test fun unconstrainedLoopExitPreservesThePositionButNotItsContents() {
         val file = root.resolve("steps").createDirectories().resolve("Step.lym")
         val program = """

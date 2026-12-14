@@ -33,6 +33,7 @@ import lymc.sir.SirEffectTerminator
 import lymc.sir.SirHeapAssertionProof
 import lymc.sir.SirHeapObservation
 import lymc.sir.SirHeapPhase
+import lymc.sir.SirEffectPost
 import lymc.sir.SirHeapPost
 import lymc.sir.SirHeapProjection
 import lymc.sir.SirHeapReceiver
@@ -163,8 +164,17 @@ internal enum class RunProof(val proposition: LName) {
     fun rule(completed: LName, onExit: LName): LName = if (this == Completion) completed else onExit
 }
 
+// Both kinds of guarantee concern the same normal payload. A value
+// guarantee has no heap operands and does not imply a position for a
+// returned object. Admission of the latter is independent (see admit).
+private fun SirEffectPost.observedExit(): SirHeapPost? = when (this) {
+    is SirHeapPost -> this
+    is SirValuePost -> SirHeapPost(emptyList(), proposition)
+    else -> null
+}
+
 private fun CallableContract.hasRunLaw(proof: RunProof): Boolean =
-    guarantees.terminating || proof == RunProof.Exit && postconditions.any { it is SirHeapPost }
+    guarantees.terminating || proof == RunProof.Exit && postconditions.any { it.observedExit() != null }
 
 private fun EffectCallBinding.returnedCompletion(proof: RunProof): CheckedReturnedClosureCompletion? =
     (this as? CheckedEffectProgram)?.returnedClosureCompletion?.takeIf { proof == RunProof.Completion }
@@ -415,19 +425,11 @@ private fun linkedCompletionGoal(
             method.signature.instance.takeIf { callee.virtualMethod == null && callee.sourceInterface.contract.hasRunLaw(runProof) }
         }.toSet()
     val posts = if (heapLayouts == null) emptyMap() else buildMap {
-        val localCallbacks = body.callbackSlots.keys.mapTo(hashSetOf()) { it.target }
         val sourceClaims = mutableMapOf<LName, List<SirHeapPost>>()
         for (target in (targets + boundTargets).distinct()) {
             val source = linkedWorkers.callee(target.target).sourceInterface
             val claims = sourceClaims.getOrPut(target.target) {
-                source.postconditions.mapNotNull { claim ->
-                    when {
-                        claim is SirHeapPost -> claim
-                        claim is SirValuePost && runProof == RunProof.Completion && target.target in localCallbacks ->
-                            SirHeapPost(emptyList(), claim.proposition)
-                        else -> null
-                    }
-                }.onEach(recordCalledPost)
+                source.postconditions.mapNotNull(SirEffectPost::observedExit).onEach(recordCalledPost)
             }
             if (claims.isEmpty()) continue
             val universes = source.universeParameters.zip(target.universeArguments).toMap()
@@ -887,11 +889,7 @@ private fun callbackHeapLaw(
     val body = workers.body
     val callback = CallbackInvocation(scope, workers, parameter)
     val clauses = declaration.contractPosts((0 until parameter).reversed().map(::bound)).map {
-        when (it) {
-            is SirValuePost -> SirHeapPost(emptyList(), it.proposition)
-            is SirHeapPost -> it
-            else -> throw CoreKernelException("a callback needs a checked exit observation")
-        }.also(record)
+        it.observedExit()?.also(record) ?: throw CoreKernelException("a callback needs a checked exit observation")
     }
     val posts = CompletionCallPosts(clauses, layouts)
     val inputs = body.arguments.parameterTypes.take(parameter) + declaration.parameterTypes
