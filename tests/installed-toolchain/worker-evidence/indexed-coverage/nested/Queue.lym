@@ -1,0 +1,49 @@
+package nested
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+universe u
+
+public inductive class State<active: Bool>: Type {
+    case closed: State<false>
+    case finished: State<true>
+    case pending(limit: Nat): State<true>
+}
+
+public inductive class Queue<A: Type u, active: Bool, state: State<active>>: Type u {
+    case idle: Queue<A, false, State.closed>
+    case paused(previous: Queue<A, false, State.closed>, count: Nat): Queue<A, false, State.closed>
+    case end(last: A): Queue<A, true, State.finished>
+    case next(limit: Nat, value: A): Queue<A, true, State.pending(limit)>
+    case retry(limit: Nat, value: A): Queue<A, true, State.pending(limit)>
+}
+
+public class Cursor(var last: Nat)
+
+public fun take(c: Cursor, limit: Nat, q: Queue<Nat, true, State.pending(limit)>): Nat #terminating #nothrow
+    #modifies { c.last } #ensures { c.last == result }
+= when (q) {
+    case Queue.next(n, x) => {
+        c.last = x
+        x
+    }
+    case Queue.retry(n, x) => {
+        c.last = Nat.Succ(x)
+        Nat.Succ(x)
+    }
+}
+
+public fun caller(n: Nat, x: Nat, retry: Bool): Pair<Nat, Pair<Nat, Nat>> #terminating #nothrow {
+    val c = Cursor(0)
+    val queue = if (retry) Queue.retry<Nat>(n, x) else Queue.next<Nat>(n, x)
+    val answer = take(c, n, queue)
+    val limit = when (queue) {
+        case Queue.next(current, _) => current
+        case Queue.retry(current, _) => Nat.Succ(current)
+    }
+    return (limit, (answer, c.last))
+}
+
+public ghost fun entry(n: Nat, x: Nat, retry: Bool):
+    LinkedComputation<Unit, Nothing, Pair<Nat, Pair<Nat, Nat>>> #transparent = caller(n, x, retry)

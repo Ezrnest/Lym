@@ -21,6 +21,7 @@ import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
 import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirEffectCase
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
@@ -84,6 +85,64 @@ class IndexedEffectProgramTest {
         }
         mismatch(observes = false, dependent = true)
         mismatch(observes = true, dependent = false)
+    }
+
+    @Test fun anOmittedEmptyArmNeedsTheFirstIndexToBeDisjoint() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym")
+        val source = root.resolve("nested").createDirectories().resolve(fixture.fileName)
+        val complete = Files.readString(fixture)
+        val omitted = complete.replace("case Message.empty => 0", "")
+        assertNotEquals(complete, omitted)
+        Files.writeString(source, omitted)
+        CompilationSession().use { session ->
+            val selected = session.check(listOf(source), listOf(root)).selectExport("nested.caller")
+            selected.owner.replay(selected.name)
+            Files.writeString(source, omitted.replace("case empty: Message<A, false, Label.absent>",
+                "case empty: Message<A, true, Label.at(0)>"))
+            val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+            assertContains(error.message.orEmpty(), "missing constructor case 'nested.Message.empty'")
+        }
+    }
+
+    @Test fun aRehashedWorkerCannotMoveAnotherConstructorIntoTheExcludedCases() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val archive = root.resolve("queue.lymlib")
+        val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), archive) }
+        Files.delete(source)
+        val input = LogicLibraryInput.localSnapshot(archive, identity)
+        val image = PublishedLogicLibrary.read(input).contents
+        val publication = image.modules.getValue("nested")
+        val name = publication.functionName("nested.take")
+        CompilationSession(listOf(input)).use { compiler ->
+            val selected = compiler.checkLibraryFor("nested.take").selectExport("nested.take")
+            selected.owner.replay(name)
+            assertEquals(emptySet(), selected.owner.axiomsOf(name))
+        }
+        fun corrupt(reason: String, edit: (List<SirEffectCase>) -> List<SirEffectCase>) {
+            val steps = publication.steps.map { step ->
+                val candidate = step.candidate
+                if (candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != name) return@map step
+                val sir = candidate.sir
+                val blocks = sir.blocks.map blocks@ { block ->
+                    val match = block.end as? SirEffectTerminator.Match ?: return@blocks block
+                    assertEquals(listOf("nested.Queue.next", "nested.Queue.retry"), match.cases.map { it.constructor.value })
+                    block.copy(end = SirEffectTerminator.Match(match.subject, match.subjectType, edit(match.cases), match.join))
+                }
+                val altered = SirEffectFunction(name, sir.parameterTypes, sir.returnType, blocks,
+                    coreErrorType = sir.coreErrorType, staticCalls = sir.staticCalls)
+                step.copy(candidate = candidate.copy(sir = altered))
+            }
+            val bytes = LogicLibraryCodec.encode(image.copy(modules = mapOf("nested" to publication.copy(steps = steps))))
+            val forged = LogicLibraryInput.localSnapshot(Files.write(root.resolve("wrong.lymlib"), bytes), ArtifactIdentity.content(bytes).hex)
+            val error = assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(forged)).use { it.checkLibraryFor("nested.take") }
+            }
+            assertContains(error.message.orEmpty(), "program correspondence")
+            assertContains(error.message.orEmpty(), reason)
+        }
+        corrupt("excluded case must eliminate False") { it.dropLast(1) }
+        corrupt("constructor cases") { it.reversed() }
     }
 
     @Test fun namedEffectArgumentsKeepTheirDeclaredUniverseConstraintPositions() {

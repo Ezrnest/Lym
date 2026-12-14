@@ -787,6 +787,9 @@ internal fun StringBuilder.writeRegionBody(
                                 writeArm(arm, "$indent        ")
                                 appendLine("$indent    }")
                             }
+                            if (end.excluded.isNotEmpty()) {
+                                appendLine("$indent    else -> kotlin.error(\"unreachable indexed constructor\")")
+                            }
                             appendLine("$indent}")
                         }
                     }

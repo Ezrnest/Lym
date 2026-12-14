@@ -47,8 +47,9 @@ class CheckedCallbackBinding internal constructor(
     internal val retainedParameters: List<Int> = java.util.List.copyOf(retainedParameters)
 }
 
-class CheckedEffectMatch internal constructor(val type: RuntimeDataType, cases: List<RuntimeConstructorShape>) {
+class CheckedEffectMatch internal constructor(val type: RuntimeDataType, cases: List<RuntimeConstructorShape>, excluded: List<LName>) {
     val cases: List<RuntimeConstructorShape> = java.util.List.copyOf(cases)
+    val excluded: List<LName> = java.util.List.copyOf(excluded)
 }
 
 /** The selected executable and, for an indirect call, its checked capture site. */
@@ -587,13 +588,14 @@ class CheckedEffectExecutionEntry private constructor(
         val checker = implementation.copy()
         fun layout(occurrence: CheckedEffectValueType) =
             checker.runtimeType(occurrence.context, occurrence.type, runtimeTypes, runtimeTypeSlots) as? RuntimeDataType
-        val type = layout(occurrences.first()) ?: return null
-        if (occurrences.drop(1).any { layout(it) != type }) return null
+        val excluded = occurrences.first().excluded
+        val type = layout(occurrences.first().subject) ?: return null
+        if (occurrences.drop(1).any { layout(it.subject) != type || it.excluded != excluded }) return null
         val cases = site.cases.map { case ->
             val fields = checker.runtimeConstructorFields(type, case.constructor, runtimeTypes) ?: return null
             RuntimeConstructorShape(case.constructor, fields)
         }
-        val checked = CheckedEffectMatch(type, cases)
+        val checked = CheckedEffectMatch(type, cases, excluded)
         return runtimeMatches.putIfAbsent(site, checked) ?: checked
     }
 

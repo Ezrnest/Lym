@@ -824,6 +824,7 @@ class CheckedEffectMir private constructor(
                         val installed = source.matchOf(end) ?: reject("no installed match at block $index")
                         val type = resultOf(installed.type) as? MirDataType ?: reject("unsupported installed match at block $index")
                         if (match.subjectType != type || !sameValue(end, end.subject, match.subject) ||
+                            match.excluded != installed.excluded.map { it.value } ||
                             match.cases.map { it.constructor } != installed.cases.map { it.name.value } || instructions.hasNext()) {
                             reject("changed constructor match operand, cases or operation sequence at block $index")
                         }

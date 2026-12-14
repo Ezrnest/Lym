@@ -358,8 +358,12 @@ internal sealed interface JvmEffectTerminator {
 
     data class Branch(val guard: JvmValue, val whenTrue: Int, val whenFalse: Int, val join: Int?) : JvmEffectTerminator
 
-    class Match(val layout: JvmDataLayout, val subject: JvmValue, cases: List<JvmEffectCase>, val join: Int?) : JvmEffectTerminator {
+    class Match(
+        val layout: JvmDataLayout, val subject: JvmValue, cases: List<JvmEffectCase>, val join: Int?,
+        excluded: List<String> = emptyList(),
+    ) : JvmEffectTerminator {
         val cases: List<JvmEffectCase> = java.util.List.copyOf(cases)
+        val excluded: List<String> = java.util.List.copyOf(excluded)
     }
 
     data class Handle(val protected: Int, val handler: Int, val join: Int?, val exceptionLayout: Int) : JvmEffectTerminator

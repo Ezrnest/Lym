@@ -95,6 +95,8 @@ internal sealed interface EffectProofStep {
         val observedResultType: LymTerm? = null,
         val appliedArgument: EffectSelectionArgument? = null,
         val runtimeGuard: RuntimeGuardSite? = null,
+        /** Rechecked functions from the omitted constructors' fields and index premises to False. */
+        val indexExclusions: Map<LName, LymTerm> = emptyMap(),
     ) : Elimination {
         val observesSubject: Boolean get() = observedSubjectSort != null
     }
@@ -120,7 +122,7 @@ internal sealed interface EffectProofArm {
 
     sealed interface Binder {
         data object Field : Binder
-        data object UnusedRecursiveResult : Binder
+        data object UnusedCoreBinder : Binder
         data class ObservedSubject(val witness: LymTerm) : Binder
     }
 }
@@ -699,7 +701,7 @@ internal class CheckedEffectPoints(
                             val domain = checkNotNull(arm.context.lookup(arm.binders.lastIndex - position)).type
                             inner.append(domain, fields[field++])
                         }
-                        EffectProofArm.Binder.UnusedRecursiveResult -> inner.omit()
+                        EffectProofArm.Binder.UnusedCoreBinder -> inner.omit()
                         is EffectProofArm.Binder.ObservedSubject -> {
                             val domain = checkNotNull(arm.context.lookup(arm.binders.lastIndex - position)).type
                             inner.append(domain, observation ?: inner.term(binder.witness))
@@ -1391,6 +1393,7 @@ private fun EffectProofStep.map(transform: (LymTerm) -> LymTerm): EffectProofSte
         first = transform(first), cleanup = transform(cleanup) as LymTerm.Lam, resume = transform(resume) as LymTerm.Lam,
         cleanupFamily = transform(cleanupFamily) as LymTerm.Lam)
     is EffectProofStep.Selection -> copy(application = application.first to application.second.map(transform), subject = transform(subject),
+        indexExclusions = if (indexExclusions.isEmpty()) indexExclusions else indexExclusions.mapValues { transform(it.value) },
         observedResultType = observedResultType?.let(transform),
         appliedArgument = appliedArgument?.let { EffectSelectionArgument(transform(it.value), transform(it.family) as LymTerm.Lam) })
     is EffectProofStep.Other -> copy(application = application.first to application.second.map(transform))

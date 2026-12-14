@@ -721,7 +721,11 @@ Prelude 引导资源包含 `RecursiveGroup`。一次原子请求登记两个异�
 
 效果 `when` 在判别值求值完成后按受检构造器选择分支。主体可为 `Nat` 和 `List` 这类直接自递归的类型、互归纳组中的成员或带索引的数据。构造器的普通数据字段按声明顺序进入分支和证明。对于递归字段，Core 消去器附带的递归结果由对应核验确认未被分支引用。参考执行沿用 Core 的弱头归约，一次匹配只观察一层。各分支沿用同一套结果、局部状态和清理规则。MIR 和 JVM 分别核对判别值、构造器与分支的对应及其入口参数。 [Core 对应](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
 
-主体带索引时，消去动机依次绑定索引和主体，各分支返回类型固定。对应检查核对主体的全部实际索引、每个字段和动机。证明层在目标中找出整次选择，成组抽象其末尾的索引和主体，保留其余计算对原值的引用。这样，同一个 `n` 可作为消息的槽号，也可独立用于另一次写入。投影出公开计算时，投影前后的选择一起变化。此路径要求完整分支，不能假设索引不同的原主体和构造器有同型等式。[消息接收](../roadmap/v0.1.1/acceptance.md#带索引消息的有状态匹配)
+主体带索引时，消去动机依次绑定索引和主体，各分支返回类型固定。对应检查核对主体的全部实际索引、每个字段和动机。证明层在目标中找出整次选择，成组抽象其末尾的索引和主体，保留其余计算对原值的引用。这样，同一个 `n` 可作为消息的槽号，也可独立用于另一次写入。投影出公开计算时，投影前后的选择一起变化。不能假设索引不同的原主体和构造器有同型等式。[消息接收](../roadmap/v0.1.1/acceptance.md#带索引消息的有状态匹配)
+
+省略分支时，前端与纯匹配共用[固定索引前提](../../src/frontend/src/main/kotlin/lymc/elab/FixedIndexGuards.kt)。消去动机在索引和主体之后要求这些前提，实际应用时逐项给出证明。[分支构造](../../src/semantics/src/main/kotlin/lymc/sir/IndexedFieldMatch.kt)在未写出的构造器下消去 `False`。[对应检查](../../src/semantics/src/main/kotlin/lymc/installation/IndexedMatchCoverage.kt)确认附加前提都是命题，核对每个省略分支消去矛盾的目标类型，移去隐含递归结果，在实际字段和前提下重新检查矛盾。前提之间可以依赖，实际执行的分支不读取这些证明。核验访问权限和退出时，在各自的结果类型上再次使用这些矛盾。
+
+检查成功的构造器清单与仍有程序的分支一起覆盖原类型。MIR 和 JVM 各自核对前一步的清单以及每条保留分支的跳转、字段和标签。实际运行不检查索引，若收到被排除的构造器则报错。[核验样例](../roadmap/v0.1.1/acceptance.md#带索引队列的分支覆盖)
 
 [构造分支](../../src/semantics/src/main/kotlin/lymc/sir/FieldMatch.kt)按整组消去器的签名插入伴随动机和未使用的递归结果。工作体和[效果证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectConditionProof.kt)各自在原构造器字段的作用域生成分支，再按各自动机补齐核心绑定器。公开计算和它的对应证明可复用同一次分支分析。独立检查时读取原消去器应用，按声明位置核对伴随动机、恒等证明及主体的计算动机。只给实际选中的族建立效果分支，检查所有隐式递归结果均未被引用。[对应检查回归](../../src/semantics/src/test/kotlin/lymc/installation/EffectBranchCorrespondenceTest.kt)
 

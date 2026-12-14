@@ -970,6 +970,16 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 [执行回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)删除源码，核对 MIR 并运行 JVM。三组槽号和值分别取 `(0, 17)`、`(3, 0)` 和 `(29, 41)`。最后一组的普通回复返回 `((1, 29), (41, 41))`，重试返回 `((1, 41), (30, 30))`。同一组里的两个 `Nat` 字段需要各取各的值。
 
-`--case indexedMatch` 的[独立客户](../../../tests/installed-toolchain/worker-evidence/indexed-match/used/Receive.lymx)引用公开计算入口。与 `mutualMatch`、`families` 并行核验时，客户定理 `used.receipt` 占 13,224 字节，实现附件占 69,268 字节。仅交客户证书不能完成复核，两者一起核验耗时 1.93 秒，峰值约 460 MiB，无剩余前提或额外公理。交换客户实参、用另一个值作为槽号、改写字段或删除 `Message.empty` 分支均被拒绝。这条路径没有用索引等式消去分支。
+`--case indexedMatch` 的[独立客户](../../../tests/installed-toolchain/worker-evidence/indexed-match/used/Receive.lymx)引用公开计算入口。与 `mutualMatch`、`families` 并行核验时，客户定理 `used.receipt` 占 13,224 字节，实现附件占 69,268 字节。仅交客户证书不能完成复核，两者一起核验耗时 1.93 秒，峰值约 460 MiB，无剩余前提或额外公理。交换客户实参、用另一个值作为槽号、改写字段或删除 `Message.retry` 分支均被拒绝。这条路径写出了全部分支。
 
 [互归纳回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)还从已发布的 `Step<1>` 进入另一族并核对证明字段。原主体与所选构造器的类型可能不同，需要同型等式的整体别名在此拒绝。[对应回归](../../../src/semantics/src/test/kotlin/lymc/installation/EffectBranchCorrespondenceTest.kt)检查计算投影的证明，并分别换掉选择的索引项和计算动机。两种变体都可按原类型检查，仍不符合所提交的程序。
+
+## 带索引队列的分支覆盖
+
+[队列](../../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym)有五个构造器。对 `Queue<Nat, true, State.pending(limit)>`，第一项索引排除 `idle` 和带递归字段的 `paused`。第二项索引的类型随第一项变化，`State.finished` 与 `State.pending(limit)` 的互斥性排除 `end`。只保留 `next` 和 `retry`。把 `end` 的结果改为 `State.pending(0)`，当 `limit` 未知时必须重新覆盖它。
+
+`take` 按分支写入并证明 `c.last == result`，调用者合并另一次匹配的结果，再读取同一个对象。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedCoverageTest.kt)使用三对输入和两种选择。给定 `(29, 41)`，输出为 `(29, (41, 41))` 和 `(30, (42, 42))`。删除一个排除项不再覆盖全部构造器。只改排除清单的顺序，MIR 和 JVM 的对应检查也都能发现。
+
+[快照回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)删除提供方源码后重放 `take`，另将程序中可达的 `retry` 删除并重新计算摘要。原核心项在该分支实际写入，不能作为排除证明。对前例的 `Message.empty`，索引冲突时允许省略，改成可能到达的结果时仍拒绝遗漏。
+
+`--case indexCoverage` 与 `indexedMatch`、`transfers` 并行核验，三组耗时 41.30 秒。[客户](../../../tests/installed-toolchain/worker-evidence/indexed-coverage/used/Queue.lymx)的 `used.consumed` 附件 22,657 字节，工作体 83,759 字节。首次定型两个声明，同会话再查和新进程恢复都没有重新定型。缺失实现时不能完成复核，补齐后复核耗时 2.05 秒，峰值约 440 MiB，无剩余前提或额外公理。

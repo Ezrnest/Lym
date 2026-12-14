@@ -20,6 +20,7 @@ import lymc.core.type
 import lymc.core.weaken
 import lymc.sir.EffectCore
 import lymc.sir.EffectRegionResult
+import lymc.sir.FieldMatchCoverage
 import lymc.sir.FieldMatchTelescope
 import lymc.sir.applyFieldMatch
 import lymc.sir.matchCases
@@ -293,7 +294,7 @@ internal fun proveCheckedEffectSelection(
             CoreOccurrenceSpecialization(listOf(bound(0) to calculation, result.weaken(1) to atSubject), 1)(selectedGoal)
         }
         val motive = LymTerm.Lam(domain, LymTerm.Pi(equality, family))
-        val cases = elimination.cases(kernel, scope, checked = true) ?: return null
+        val cases = elimination.cases(checked = true) ?: return null
         val proofs = cases.map { case ->
             val depth = case.scope.size - scope.size
             val equality = CorePrelude.eqType(domain.weaken(depth), source.subject.weaken(depth), case.specialize(source.subject), observedSort)
@@ -323,14 +324,14 @@ internal fun projectCheckedEffectSelection(
 ): Pair<LymTerm, LymTerm>? {
     val elimination = effectCaseElimination(kernel, scope, step.application, step) ?: return null
     val recursor = elimination.recursor
-    val argumentCount = recursor.fixedArgumentCount + if (step.observesSubject) 1 else 0
+    val argumentCount = recursor.fixedArgumentCount + if (step.observesSubject) 1 else elimination.witnesses.size
     if (recursor.motiveLevelParameter == null || step.application.second.size != argumentCount) return null
     step.knownConstructor(kernel, scope)?.let { (case, fields) ->
         return project(scope, { it }, code.selectUnder(case, 0, fields))
     }
     val resultSort = kernel.whnf(scope, kernel.infer(scope, resultType)) as? LymTerm.Sort ?: return null
     val resultMotive = elimination.motive(resultType)
-    val cases = elimination.cases(kernel, scope, checked = true) ?: return null
+    val cases = elimination.cases(checked = true) ?: return null
     val projected = cases.map { case -> project(case.scope, case.specialize, code.select(case.name, case.specialize, case.fields)) }
     val computation = elimination.apply(resultSort.level, resultMotive,
         cases.zip(projected) { case, (term, _) -> case.close(term) })
@@ -352,7 +353,7 @@ private fun proveEffectSelectionCases(
         val argumentType = instantiateCleanupFamily(applied.family, elimination.guard)
         val property = goal.abstractOccurrences(applied.value) ?: goal.weaken(1)
         val motive = elimination.motive(LymTerm.Pi(argumentType, property))
-        val cases = elimination.cases(kernel, scope, checked = true) ?: return null
+        val cases = elimination.cases(checked = true) ?: return null
         val proof = elimination.apply(level(0), motive, cases.map { case ->
             val argument = case.specialize(argumentType)
             val inner = case.scope.extend("completed", argument)
@@ -372,7 +373,7 @@ private fun proveEffectSelectionCases(
         val selected = applyConstant(selection.first.name, selection.first.levels, selection.second)
         elimination.selectionMotive(goal, selected) ?: return null
     }
-    val cases = elimination.cases(kernel, scope, checked != null) ?: return null
+    val cases = elimination.cases(checked != null) ?: return null
     return elimination.apply(level(0), motive, cases.map { case ->
         case.close(prove(case.scope, case.name, case.fields, case.specialize))
     })
@@ -392,11 +393,15 @@ private fun effectCaseElimination(
     // Eliminating the guard in the whole goal also specializes applications of a function-valued case result.
     if (recursor.caseArgumentOffset != recursor.parameterCount + recursor.blockInductiveNames.size ||
         arguments.size < recursor.fixedArgumentCount || head.levels.size != recursor.universeParameters.size) return null
+    val excluded = checked?.indexExclusions.orEmpty()
     if (recursor.indexCount > 0 && (checked == null || checked.appliedArgument != null ||
-            checked.observesSubject || arguments.size != recursor.fixedArgumentCount)) return null
+            checked.observesSubject || excluded.isEmpty() && arguments.size != recursor.fixedArgumentCount)) return null
+    val coverage = if (excluded.isEmpty()) null else FieldMatchCoverage(recursor.indexConditions(arguments) ?: return null,
+        arguments.drop(recursor.fixedArgumentCount), excluded)
     val guard = arguments[recursor.targetArgumentOffset]
     if (checked != null && (checked.subject != guard ||
-        recursor.matchCases.any { checked.arms[it.constructorName]?.fieldCount != it.fieldCount })) return null
+        recursor.matchCases.any { it.constructorName !in excluded &&
+            checked.arms[it.constructorName]?.fieldCount != it.fieldCount })) return null
     val domain = kernel.whnf(scope, kernel.infer(scope, guard))
     val parameters = arguments.take(recursor.motiveArgumentOffset)
     val indices = arguments.subList(recursor.indexArgumentOffset, recursor.targetArgumentOffset)
@@ -405,7 +410,7 @@ private fun effectCaseElimination(
         val familyHead = domain.constantApplication()?.first ?: return null
         FieldMatchTelescope(family, familyHead, parameters)
     }
-    return EffectCaseElimination(recursor, head.levels, parameters, guard, domain, indices, telescope)
+    return EffectCaseElimination(kernel, scope, recursor, head.levels, parameters, guard, domain, indices, telescope, coverage)
 }
 
 private class EffectEliminationCase(
@@ -419,19 +424,32 @@ private class EffectEliminationCase(
 }
 
 private class EffectCaseElimination(
+    private val kernel: LymKernel, private val scope: CoreContext,
     val recursor: CoreRecursor, private val levels: List<CoreLevel>, private val parameters: List<LymTerm>,
     val guard: LymTerm, val domain: LymTerm, private val indices: List<LymTerm>, private val telescope: FieldMatchTelescope?,
+    private val coverage: FieldMatchCoverage?,
 ) {
-    fun motive(term: LymTerm): LymTerm = telescope?.motive(term.weaken(indices.size + 1))
-        ?: LymTerm.Lam(domain, term.abstractOccurrences(guard) ?: term.weaken(1))
+    val witnesses = coverage?.witnesses.orEmpty()
+    private val added = indices.size + 1 + witnesses.size
+
+    fun motive(term: LymTerm): LymTerm {
+        if (telescope == null) return LymTerm.Lam(domain, term.abstractOccurrences(guard) ?: term.weaken(1))
+        val body = term.weaken(added)
+        return telescope.motive(coverage?.requireConditions(body) ?: body)
+    }
 
     fun selectionMotive(term: LymTerm, vararg selections: LymTerm): LymTerm? {
         if (telescope == null) return motive(term)
         // Vary the trailing indices and target of each selection as one unit.
         // Even a literal index can occur independently in a permission or another call.
-        val added = indices.size + 1
         val replacements = selections.map { selected ->
-            val target = selected as? LymTerm.App ?: return null
+            var appliedSelection = selected
+            for (witness in witnesses.asReversed()) {
+                val applied = appliedSelection as? LymTerm.App ?: return null
+                if (applied.argument != witness) return null
+                appliedSelection = applied.function
+            }
+            val target = appliedSelection as? LymTerm.App ?: return null
             if (target.argument != guard) return null
             var prefix = target.function
             for (index in indices.asReversed()) {
@@ -439,24 +457,27 @@ private class EffectCaseElimination(
                 if (applied.argument != index) return null
                 prefix = applied.function
             }
-            val fresh = (indices.size downTo 0).fold(prefix.weaken(added)) { fn, slot -> LymTerm.App(fn, bound(slot)) }
+            val fresh = (added - 1 downTo 0).fold(prefix.weaken(added)) { fn, slot -> LymTerm.App(fn, bound(slot)) }
             selected to fresh
         }
-        return telescope.motive(CoreOccurrenceSpecialization(replacements, added)(term))
+        val body = CoreOccurrenceSpecialization(replacements, added)(term)
+        return telescope.motive(coverage?.requireConditions(body) ?: body)
     }
 
     fun apply(motiveLevel: CoreLevel, motive: LymTerm, cases: List<LymTerm>): LymTerm {
         val selectedLevels = levels.mapIndexed { index, actual ->
             if (recursor.universeParameters[index] == recursor.motiveLevelParameter) motiveLevel else actual
         }
-        return recursor.applyFieldMatch(selectedLevels, parameters, motive, cases, indices, guard)
+        return coverage?.apply(kernel.typeQueries(), scope, recursor, selectedLevels, parameters, motive, cases, indices, guard)
+            ?: recursor.applyFieldMatch(selectedLevels, parameters, motive, cases, indices, guard)
     }
 
-    fun cases(kernel: LymKernel, scope: CoreContext, checked: Boolean): List<EffectEliminationCase>? {
+    fun cases(checked: Boolean): List<EffectEliminationCase>? {
         val constructorLevels = levels.filterIndexed { index, _ ->
             recursor.universeParameters[index] != recursor.motiveLevelParameter
         }
-        return recursor.matchCases.map { case ->
+        return recursor.matchCases.mapNotNull { case ->
+            if (coverage != null && case.constructorName in coverage.exclusions) return@mapNotNull null
             if (!checked && (case.recursiveFields.isNotEmpty() || case.fieldCount > 1)) return null
             if (case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() }) return null
             val constructor = applyConstant(case.constructorName, constructorLevels, parameters)

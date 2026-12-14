@@ -402,12 +402,15 @@ internal class CheckedJvmEffect private constructor(
                     is MirEffectTerminator.Match -> {
                         val layout = checkLayout(end.subjectType)
                         require(terminator is JvmEffectTerminator.Match && terminator.layout == layout &&
+                            terminator.excluded == end.excluded &&
                             terminator.join == end.join && terminator.cases.size == end.cases.size) {
                             "JVM lowering changes the match layout, cases or join in block ${block.id}"
                         }
                         checkValue(end.subject, terminator.subject, "JVM lowering changes the match subject in block ${block.id}")
                         val layouts = layout.matchCaseLayouts(end.subjectType.record?.constructor?.name)
-                        require(end.cases.size == layouts.size && end.cases.map { it.constructor }.toSet() == layouts.keys) {
+                        val coverage = end.cases.map { it.constructor } + end.excluded
+                        require((end.excluded.isEmpty() || layout is JvmDataLayout.Variant) &&
+                            coverage.size == layouts.size && coverage.toSet() == layouts.keys) {
                             "JVM match requires the constructors of '${end.subjectType.classifier}'"
                         }
                         for ((case, actual) in end.cases.zip(terminator.cases)) {

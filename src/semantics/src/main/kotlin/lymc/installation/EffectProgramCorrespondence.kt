@@ -951,7 +951,7 @@ internal fun checkEffectProgramCorrespondence(
     val openReplies = IdentityHashMap<SirEffectTerminator, MutableList<CheckedEffectValueType>>()
     val openFinalizerReplies = IdentityHashMap<SirEffectTerminator.Cleanup, MutableList<CheckedEffectValueType>>()
     val openStates = IdentityHashMap<SirEffectTerminator, MutableList<List<CheckedEffectValueType>>>()
-    val matches = IdentityHashMap<SirEffectTerminator.Match, MutableList<CheckedEffectValueType>>()
+    val matches = IdentityHashMap<SirEffectTerminator.Match, MutableList<CheckedMatchOccurrence>>()
     val runtimeGuardEliminations = IdentityHashMap<LymTerm, CheckedRuntimeGuardReferences>()
     val staticCallApplications = IdentityHashMap<LymTerm, List<LymTerm>>()
     val failureViewReferences = linkedSetOf<LName>()
@@ -2383,10 +2383,13 @@ internal fun checkEffectProgramCorrespondence(
                     val family = kernel.environment.lookupInductive(head.name) ?: reject("missing checked '${head.name}' elimination")
                     val recursor = family.recursor
                     val layouts = recursor.matchCases
+                    val retained = end.cases.map { it.constructor }
+                    val selectedNames = retained.toSet()
+                    val restricted = retained.size < layouts.size
                     if (recursor.motiveLevelParameter == null ||
-                        family.familyArity != arguments.size || layouts.isEmpty() ||
+                        family.familyArity != arguments.size || retained.isEmpty() || restricted && recursor.indexCount == 0 ||
                         layouts.any { case -> case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() } } ||
-                        end.cases.map { it.constructor } != layouts.map { it.constructorName }) {
+                        retained != layouts.map { it.constructorName }.filter { it in selectedNames }) {
                         reject("match must follow the checked constructor cases")
                     }
                     val parameters = arguments.take(recursor.parameterCount)
@@ -2401,10 +2404,15 @@ internal fun checkEffectProgramCorrespondence(
                     val selectionTerm = bind?.get(4) ?: body
                     val observation = if (end.observesSubject) selectionTerm as? LymTerm.App
                         ?: reject("match lacks its checked subject observation") else null
-                    val selection = operands(observation?.function ?: selectionTerm, elimination, recursor.fixedArgumentCount)
+                    val selection = if (restricted) {
+                        val applied = selectionTerm.constantApplication() ?: reject("missing indexed match application")
+                        if (applied.first != elimination) reject("indexed match changes its recursor")
+                        applied.second
+                    } else operands(observation?.function ?: selectionTerm, elimination, recursor.fixedArgumentCount)
+                    val conditions = if (restricted) recursor.indexConditions(selection)
+                        ?: reject("missing index coverage for omitted constructor cases") else emptyList()
                     val subject = selection[recursor.targetArgumentOffset]
                     checkLocal(end.subject, subject)
-                    matches.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, subjectType))
                     val target = apply(coreHead(EffectCore.computation), staticTypes(scopeSize) + armResult.type)
                     val telescope = FieldMatchTelescope(family, head, parameters)
                     val domain = telescope.domain
@@ -2424,16 +2432,25 @@ internal fun checkEffectProgramCorrespondence(
                         val equality = CorePrelude.eqType(domain.weaken(1), subject.weaken(1), bound(0), subjectSort)
                         LymTerm.Pi(equality, atSubject.weaken(1))
                     } else atSubject
-                    val motive = telescope.motive(result)
+                    val motive = telescope.motive(if (restricted)
+                        recursor.checkedIndexMotive(kernel, scope, selection, result, conditions, ::reject) else result)
                     if (selection.take(parameters.size) != parameters) reject("match changes constructor parameters")
                     if (selection.subList(recursor.indexArgumentOffset, recursor.targetArgumentOffset) != indices) {
                         reject("match changes the indices of its evaluated subject")
                     }
-                    val selected = recursor.checkedMatchArguments(selection.subList(parameters.size, selection.size), motive, kernel, ::reject)
+                    val selected = recursor.checkedMatchArguments(selection.subList(parameters.size, recursor.fixedArgumentCount),
+                        motive, kernel, ::reject)
                     val arms = linkedMapOf<LName, EffectProofArm>()
-                    for ((caseIndex, case) in end.cases.withIndex()) {
+                    val exclusions = linkedMapOf<LName, LymTerm>()
+                    val live = end.cases.iterator()
+                    for ((caseIndex, constructor) in layouts.withIndex()) {
                         val arm = selected[caseIndex]
-                        val constructor = layouts[caseIndex]
+                        if (constructor.constructorName !in selectedNames) {
+                            exclusions[constructor.constructorName] = recursor.excludedFieldCase(kernel, scope, constructor,
+                                arm, head.levels, parameters, conditions, target, workUniverse.succ().succ(), ::reject)
+                            continue
+                        }
+                        val case = live.next()
                         if (case.binders.size != constructor.fieldCount) {
                             reject("match changes the constructor field count")
                         }
@@ -2466,8 +2483,20 @@ internal fun checkEffectProgramCorrespondence(
                                 ignoredSlots += armScope.size
                                 armScope = armScope.extend(recursive.nameHint, recursive.domain)
                                 armBody = recursive.body
-                                binders += EffectProofArm.Binder.UnusedRecursiveResult
+                                binders += EffectProofArm.Binder.UnusedCoreBinder
                             }
+                        }
+                        repeat(conditions.size) {
+                            val proof = armBody as? LymTerm.Lam ?: reject("missing index premise binder")
+                            ignoredSlots += armScope.size
+                            armScope = armScope.extend(proof.nameHint, proof.domain)
+                            armBody = proof.body
+                            binders += EffectProofArm.Binder.UnusedCoreBinder
+                        }
+                        // Later premises can use earlier transports. Only the live
+                        // computation must be independent of the entire telescope.
+                        if (conditions.indices.any { armBody.usesOuterBinder(it) }) {
+                            reject("live match arm consumes an index coverage premise")
                         }
                         val instance = fieldPositions?.let { slots ->
                             val depth = armScope.size - scopeSize
@@ -2498,8 +2527,11 @@ internal fun checkEffectProgramCorrespondence(
                             completion, transfers)
                         arms[case.constructor] = EffectProofArm.Checked(armScope, armBody, binders)
                     }
+                    matches.getOrPut(end, ::mutableListOf).add(CheckedMatchOccurrence(CheckedEffectValueType(scope, subjectType),
+                        exclusions.keys.toList()))
                     val application = if (observation == null) selection else selection + observation.argument
                     val checkedSelection = EffectProofStep.Selection(elimination to application, subject, arms,
+                        indexExclusions = exclusions,
                         observedSubjectSort = subjectSort.takeIf { observation != null },
                         observedResultType = armResult.type.takeIf { observation != null && dependent != null })
                     if (bind == null) checkedSelection else {

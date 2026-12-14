@@ -123,7 +123,9 @@ provider=examples/program-contracts/user-proofs/provider
 
 `layouts` 用 `nested.caller` 调用 `nested.leaf`，实际构造两个嵌套的私有对象。公开类 `Cell` 从固定的接口重建。客户不能显式导入私有类，将接收者改成未证明相等的对象也会失败。
 
-`indexedMatch` 检查[带索引的消息](../tests/installed-toolchain/worker-evidence/indexed-match)在工作体中的完整匹配。更改主体索引、写回另一个字段、删去看似不可达的分支或交换客户实参都会失败。
+`indexedMatch` 检查[带索引的消息](../tests/installed-toolchain/worker-evidence/indexed-match)在工作体中的完整匹配。更改主体索引、写回另一个字段、删去仍可到达的分支或交换客户实参都会失败。
+
+`indexCoverage` 核对[队列](../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym)省略的三个构造器。另有修改构造器结果索引、删除可达分支、改写字段和调换客户实参的反例。[独立复核与执行结果](../doc/roadmap/v0.1.1/acceptance.md#带索引队列的分支覆盖)
 
 `mutualMatch` 检查[效果匹配](../tests/installed-toolchain/worker-evidence/mutual-match)，独立核验跨族嵌套分支、读写范围和写回后件。漏掉构造器、改动写回值或客户调换两个条件都应失败。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态的互归纳匹配)
 

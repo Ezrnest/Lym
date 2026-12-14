@@ -36,7 +36,9 @@ import lymc.frontend.ast.WhenMotive
 import lymc.sir.MatchCompanion
 import lymc.sir.SirCase
 import lymc.sir.SirValue
+import lymc.sir.FieldMatchCoverage
 import lymc.sir.FieldMatchTelescope
+import lymc.sir.IndexedFieldCase
 import lymc.sir.applyFieldMatch
 import lymc.sir.matchCases
 
@@ -749,7 +751,7 @@ internal class LogicElimination(
         }
         val plan = effectConstructorMatch(ast.span, outer, subject, subjectType, subjectSort, target, observesSubject) { constructor ->
             val rows = coverage.rows(constructor.constructorName)
-            if (rows.isEmpty()) throw LogicDiagnostic(ast.span, "missing constructor case '${constructor.constructorName}'")
+            if (rows.isEmpty()) return@effectConstructorMatch null
             for (row in rows) constructorPattern(row, constructor, row.span)
             if (usesRows) {
                 EffectConstructorArm(rows.first().span) { scope ->
@@ -800,7 +802,7 @@ internal class LogicElimination(
 
     private fun effectConstructorMatch(
         span: SourceSpan, outer: LogicScope, subject: LymTerm, subjectType: LymTerm, subjectSort: CoreLevel,
-        target: MatchedFamily, observesSubject: Boolean, describe: (CoreRecursorCase) -> EffectConstructorArm,
+        target: MatchedFamily, observesSubject: Boolean, describe: (CoreRecursorCase) -> EffectConstructorArm?,
     ): EffectMatchPlan {
         val (head, family, parameters, indices) = target
         val recursor = family.recursor
@@ -812,8 +814,14 @@ internal class LogicElimination(
         if (indices.isNotEmpty() && observesSubject) {
             throw LogicDiagnostic(span, "an indexed effectful when cannot bind an equality with the original subject")
         }
-        val cases = layouts.map { constructor ->
-            val arm = describe(constructor)
+        val descriptions = layouts.map(describe)
+        val missing = layouts.filterIndexed { i, _ -> descriptions[i] == null }
+        val coverage = if (missing.isEmpty()) null else {
+            if (missing.size == layouts.size || !target.hasFixedIndex()) missingEffectCase(span, missing.first())
+            effectIndexCoverage(span, outer, subject, target, missing)
+        }
+        val cases = layouts.mapIndexedNotNull { index, constructor ->
+            val arm = descriptions[index] ?: return@mapIndexedNotNull null
             var scope = outer.enterMatch(constructor.constructorName)
             if (constructor.fieldCount != 0) {
                 val applied = parameters.fold(LymTerm.Const(constructor.constructorName, head.levels) as LymTerm, LymTerm::App)
@@ -849,8 +857,34 @@ internal class LogicElimination(
                 instance.weaken(if (observesSubject) 1 else 0))
         }
         return EffectMatchPlan(FieldMatchTelescope(family, head, parameters), cases, observesSubject, emit = { motive, arms, resultLevel ->
-            recursor.applyFieldMatch(recursorHead(target, resultLevel).levels, parameters, motive, arms, indices, subject)
+            val levels = recursorHead(target, resultLevel).levels
+            if (coverage == null) recursor.applyFieldMatch(levels, parameters, motive, arms, indices, subject)
+            else coverage.apply(kernel, outer.context, recursor, levels, parameters,
+                coverage.liftMotive(indices.size + 1, motive), arms, indices, subject)
         })
+    }
+
+    private fun missingEffectCase(span: SourceSpan, case: CoreRecursorCase): Nothing =
+        throw LogicDiagnostic(span, "missing constructor case '${case.constructorName}'")
+
+    private fun effectIndexCoverage(
+        span: SourceSpan, outer: LogicScope, subject: LymTerm, target: MatchedFamily, missing: List<CoreRecursorCase>,
+    ): FieldMatchCoverage {
+        val fresh = bindMotive(outer, target, List(target.indices.size + 1) { null }, span)
+        val guards = FixedIndexGuards(kernel, outer.context, target.indices, subject, canAccessConstructor).build(fresh.context)
+        val conditions = guards.map { it.type }
+        val exclusions = missing.associate { case ->
+            val branch = IndexedFieldCase(kernel, outer.context, case, target.head.levels, target.parameters, target.indices.size, conditions)
+            val scope = branch.binders.fold(outer) { current, field -> current.extend(null, field.type) }
+            val contradiction = guards.indices.firstNotNullOfOrNull { offset ->
+                val witness = bound(guards.lastIndex - offset)
+                val type = kernel.whnf(scope.context, kernel.infer(scope.context, witness))
+                if (type == CorePrelude.falseType()) witness else contradictEquality(scope, type, witness)
+            } ?: missingEffectCase(span, case)
+            kernel.checkTerm(scope.context, contradiction, CorePrelude.falseType())
+            case.constructorName to branch.close(contradiction)
+        }
+        return FieldMatchCoverage(conditions, guards.map { it.proof }, exclusions)
     }
 
     private fun unsupportedEffectMatch(span: SourceSpan): Nothing =
@@ -888,7 +922,7 @@ internal class LogicElimination(
             val target = matchedFamily(outer, type, span)
             effectConstructorMatch(span, outer, subject, type, sort, target, observesSubject) { constructor ->
                 val rows = split.rows(constructor.constructorName)
-                if (rows.isEmpty()) throw LogicDiagnostic(span, "missing constructor case '${constructor.constructorName}'")
+                if (rows.isEmpty()) return@effectConstructorMatch null
                 EffectConstructorArm(rows.first().branch.span) { scope ->
                     val fields = List(constructor.fieldCount) { outer.bindings.size + it }
                     val actual = subject.weaken(scope.bindings.size - outer.bindings.size)

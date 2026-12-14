@@ -694,7 +694,15 @@ CASES = {
     ], provider_rejections=[
         ("wrongLabel", "receive(meter, n, message)", "receive(meter, v, message)", ["type mismatch"]),
         ("wrongField", "m.last = Nat.Succ(slot)", "m.last = Nat.Succ(value)", ["#ensures"]),
-        ("missingCase", "case Message.empty => 0", "", ["missing constructor case"]),
+        ("missingCase", "case Message.retry(slot, value) => value", "", ["missing constructor case"]),
+    ]),
+    "indexCoverage": implementation_case("indexed-coverage", "nested/Queue.lym", "used/Queue.lymx", "used.consumed", [
+        ("wrongPreparation", "entry(n, x, retry)", "entry(x, n, retry)", ["type mismatch"]),
+    ], provider_rejections=[
+        ("reachableEnd", "case end(last: A): Queue<A, true, State.finished>",
+         "case end(last: A): Queue<A, true, State.pending(0)>", ["missing constructor case", "Queue.end"]),
+        ("missingRetry", "case Queue.retry(current, _) => Nat.Succ(current)", "", ["missing constructor case", "Queue.retry"]),
+        ("wrongAssignment", "c.last = Nat.Succ(x)", "c.last = Nat.Succ(n)", ["#ensures"]),
     ]),
     "relations": implementation_case("relations", "nested/Route.lym", "used/Prepared.lymx", "used.prepared", [
         ("wrongPreparation", "prepare)(alternate)", "prepare)(Nat.Succ(alternate))", ["type mismatch"]),

@@ -467,8 +467,10 @@ sealed interface MirEffectTerminator {
     data class Branch(val guard: MirValue, val whenTrue: Int, val whenFalse: Int, val join: Int?) : MirEffectTerminator
     class Match(
         val subjectType: MirDataType, val subject: MirValue.BlockLocal, cases: List<MirEffectCase>, val join: Int?,
+        excluded: List<String> = emptyList(),
     ) : MirEffectTerminator {
         val cases: List<MirEffectCase> = java.util.List.copyOf(cases)
+        val excluded: List<String> = java.util.List.copyOf(excluded)
     }
     data class Handle(val protected: Int, val handler: Int, val join: Int?, val exceptionType: MirNominalType) : MirEffectTerminator
 
@@ -1126,7 +1128,9 @@ internal class MirEffectFunctionTypes(
                             ?: end.subjectType.record?.let { listOf(it.constructor) }
                             ?: MirBuiltinScalars.constructors[end.subjectType]) { "effect MIR match needs a constructor layout" }
                             .associateBy(MirConstructor::name)
-                        require(end.cases.size == constructors.size && end.cases.map { it.constructor }.toSet() == constructors.keys &&
+                        val coverage = end.cases.map { it.constructor } + end.excluded
+                        require(end.cases.isNotEmpty() && (end.excluded.isEmpty() || end.subjectType.variant != null) &&
+                            coverage.size == constructors.size && coverage.toSet() == constructors.keys &&
                             end.cases.map { it.target }.toSet().size == end.cases.size && end.cases.none { it.target == end.join }) {
                             "effect MIR match changes the constructor cases or shares an arm destination"
                         }

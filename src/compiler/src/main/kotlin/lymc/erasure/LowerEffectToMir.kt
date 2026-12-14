@@ -741,7 +741,7 @@ private fun lowerEffectFunction(
                     join(result, stateTypes(end, it.state?.types.orEmpty().size))
                 }
                 val cases = checked.cases.zip(entries).map { (case, entry) -> MirEffectCase(case.name.value, entry.block) }
-                finish(MirEffectTerminator.Match(type, local(end.subject, slots), cases, merge?.block))
+                finish(MirEffectTerminator.Match(type, local(end.subject, slots), cases, merge?.block, checked.excluded.map { it.value }))
                 for ((index, case) in end.cases.withIndex()) {
                     val entry = entries[index]
                     val retained = checked.cases[index].fields.map { it.sourceIndex }.zip(sourceSlots(entry.replies)).toMap()
