@@ -107,26 +107,29 @@ def sources(root):
     return sorted(p for p in (root / "stdlib").rglob("*") if p.suffix in {".lym", ".lymx"})
 
 
-def reject_linear_growth(compiler, directory, environment):
-    # The change still meets the minimum capacity. It breaks the arithmetic
-    # law used to bound the number of moves over all appends.
+def reject_invalid_law(name, compiler, directory, environment):
+    # The linear variant still meets the minimum capacity. The tree with
+    # a missing black leaf is still ordered. Each must fail its stronger law.
+    if name == "array-list":
+        file, old, new, matches = "Growth.lymx", "val doubled = capacity + capacity", "val doubled = capacity + 1", 2
+    else:
+        file, old, new, matches = "Shape.lymx", "2,recolored(3)),1,false> by proof", "2,single(3)),1,false> by proof", 1
     with tempfile.TemporaryDirectory(dir=directory) as work:
         publisher = Path(work)
-        source = shutil.copytree(EXAMPLES / "array-list", publisher / "source")
-        growth, = source.glob("stdlib/**/Growth.lymx")
-        body = growth.read_text(encoding="utf-8")
-        if body.count("val doubled = capacity + capacity") != 2:
-            raise RuntimeError("growth rule and its local proof changed")
-        growth.write_text(body.replace("val doubled = capacity + capacity", "val doubled = capacity + 1"),
-                          encoding="utf-8")
+        source = shutil.copytree(EXAMPLES / name, publisher / "source")
+        law, = source.glob(f"stdlib/**/{file}")
+        body = law.read_text(encoding="utf-8")
+        if body.count(old) != matches:
+            raise RuntimeError(f"proof fixture {file} changed")
+        law.write_text(body.replace(old, new), encoding="utf-8")
         interface, jar = publisher / "bad.lymlib", publisher / "bad.jar"
         _, elapsed = run(compiler, [
             "publish-jvm", "--stdlib-source", str(source), "--interface", str(interface), "--jar", str(jar),
             *map(str, sources(source)),
-        ], publisher, isolated_home(environment, publisher / "state"), rejection=["Growth.lymx", "type mismatch"])
+        ], publisher, isolated_home(environment, publisher / "state"), rejection=[file, "type mismatch"])
         if interface.exists() or jar.exists():
-            raise RuntimeError("invalid growth rule left a public artifact")
-        print(f"array-list rejected linear growth in {elapsed:.2f}s", flush=True)
+            raise RuntimeError(f"invalid {file} left a public artifact")
+        print(f"{name} rejected the altered law in {file} in {elapsed:.2f}s", flush=True)
 
 
 def publish(name, compiler, directory, environment, release, version, variant):
@@ -266,8 +269,7 @@ def check_collection(name, compiler, launcher, directory):
     releases = home / "extensions/LymStdlib"
     releases.mkdir(parents=True)
     check_representation(name, compiler, launcher, next((EXAMPLES / name).glob("stdlib/**/*.lym")), directory, env)
-    if name == "array-list":
-        reject_linear_growth(compiler, directory, env)
+    reject_invalid_law(name, compiler, directory, env)
     release = releases / version
     descriptor, identity = publish(name, compiler, directory, env, release, version, "original")
     client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")

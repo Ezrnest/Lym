@@ -46,6 +46,8 @@ Both implementations of `size()` and the list's `capacity()` promise to terminat
 
 ## TreeMap
 
+The [tree and search proofs](tree-map/stdlib/lym/collections/treemap/Shape.lymx) work with an arbitrary payload. Rotations preserve the entire in-order sequence, whose length equals the node count. Counting empty leaves at black height zero, every valid black-rooted tree of black height `b` and size `n` satisfies `2^b ≤ n + 1`. Every downward search visits at most `2b` nodes. Removing either leaf from an all-black three-node tree while leaving its sibling black gives unequal black heights. Recoloring the sibling restores balance in both cases. These theorems assume a finite tree. Establishing that the mutable links represent such a tree after every operation requires a separate proof.
+
 [Implementation](tree-map/stdlib/lym/collections/treemap/TreeMap.lym) · [Client](tree-map-client/src/app/Main.lym) · [Expected results](../../tests/installed-toolchain/collections/tree-map/Expected.json) · [Internal checks](../../tests/installed-toolchain/collections/tree-map/Audit.lym)
 
 ```sh

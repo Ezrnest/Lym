@@ -46,6 +46,8 @@ python3 tools/check_collections.py array-list
 
 ## TreeMap
 
+[树形与查找定理](tree-map/stdlib/lym/collections/treemap/Shape.lymx)用任意载荷表示键值项。旋转保持整个中序序列，遍历长度等于节点数。以空叶黑高为零，合法黑根树的黑高 `b`、节点数 `n` 和任意向下查找访问量 `k` 满足 `2^b ≤ n + 1`、`k ≤ 2b`。对三个节点全黑的树，删去任一黑叶却保持另一叶为黑会使两条外侧路径的黑高不同。两种方向重新着色后的树都已证明平衡。这里的前提是有限树上的结构关系，实际可变链接是否在每次操作后满足这些关系仍需独立证明。
+
 [实现](tree-map/stdlib/lym/collections/treemap/TreeMap.lym) · [客户](tree-map-client/src/app/Main.lym) · [逐组预期](../../tests/installed-toolchain/collections/tree-map/Expected.json) · [内部检查](../../tests/installed-toolchain/collections/tree-map/Audit.lym)
 
 ```sh
