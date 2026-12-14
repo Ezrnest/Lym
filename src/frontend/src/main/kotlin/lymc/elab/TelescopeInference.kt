@@ -28,6 +28,9 @@ internal class TelescopeInference(
     val levels = mutableMapOf<Int, CoreLevel>()
 
     private var constraints = emptyList<UniverseConstraint>()
+    // Only multi-level calls can retain a direct solution alongside a missing slot.
+    // These sources explain the other side of a conflict without adding solver work.
+    private var direct: MutableMap<Int, UniverseConstraint>? = null
 
     /** Specialize a domain when every argument it reads is known. */
     fun specialize(pattern: LymTerm, arity: Int): LymTerm? = pattern.specializeTelescope(arity, arguments::get)
@@ -49,6 +52,7 @@ internal class TelescopeInference(
      */
     fun match(
         pattern: LymTerm, actual: LymTerm, arity: Int, depth: Int = 0, sort: LevelRelation = LevelRelation.EQUAL,
+        source: Int = arity,
     ): Boolean {
         charge?.invoke()
         when (pattern) {
@@ -63,13 +67,15 @@ internal class TelescopeInference(
                 arguments[slot] = value
                 return true
             }
-            is LymTerm.Sort -> return actual is LymTerm.Sort && matchSort(pattern.level, sort, actual.level)
+            is LymTerm.Sort -> return actual is LymTerm.Sort && matchSort(pattern.level, sort, actual.level, source)
             is LymTerm.Const -> {
                 if (actual !is LymTerm.Const || pattern.name != actual.name || pattern.levels.size != actual.levels.size) {
                     return false
                 }
                 var compatible = true
-                for (i in pattern.levels.indices) compatible = matchLevel(pattern.levels[i], actual.levels[i], pattern.name) && compatible
+                for (i in pattern.levels.indices) {
+                    compatible = matchLevel(pattern.levels[i], actual.levels[i], pattern.name, source, i) && compatible
+                }
                 return compatible
             }
             is LymTerm.Literal -> return pattern == actual
@@ -83,17 +89,18 @@ internal class TelescopeInference(
                 val tentativeHead = (formalHead as? LymTerm.BVar)?.takeIf { it.index >= depth }
                     ?.telescopeSlot(arity, depth)?.takeIf { it >= 0 && arguments[it] == null }
                 // Only arguments to the same head describe corresponding telescope slots.
-                if (!match(formalHead, actualHead, arity, depth)) return false
+                if (!match(formalHead, actualHead, arity, depth, source = source)) return false
                 val previousArguments = tentativeHead?.let { slot -> arguments.copyOf().also { it[slot] = null } }
                 val previousLevels = tentativeHead?.let { levels.keys.toSet() }
                 val previousConstraints = constraints
                 var compatible = true
                 for (i in formalArguments.indices) {
-                    compatible = match(formalArguments[i], actualArguments[i], arity, depth) && compatible
+                    compatible = match(formalArguments[i], actualArguments[i], arity, depth, source = source) && compatible
                 }
                 if (!compatible && previousArguments != null) {
                     previousArguments.copyInto(arguments)
                     levels.keys.retainAll(checkNotNull(previousLevels))
+                    direct?.keys?.retainAll(previousLevels)
                     constraints = previousConstraints
                 }
                 return compatible
@@ -107,7 +114,7 @@ internal class TelescopeInference(
             val innerDepth = depth + pattern.bindersInChild(position)
             // The kernel admits cumulative sorts at the result of a Pi, never in the domain.
             val childSort = if (pattern is LymTerm.Pi && position == 1) sort else LevelRelation.EQUAL
-            compatible = match(child, checkNotNull(actual.childAt(position)), arity, innerDepth, childSort) && compatible
+            compatible = match(child, checkNotNull(actual.childAt(position)), arity, innerDepth, childSort, source) && compatible
         }
         return compatible
     }
@@ -124,9 +131,9 @@ internal class TelescopeInference(
         return head to operands.asReversed()
     }
 
-    private fun matchSort(pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel): Boolean =
-        if (relation == LevelRelation.EQUAL) matchLevel(pattern, actual)
-        else constrain(pattern, relation, actual)
+    private fun matchSort(pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel, source: Int): Boolean =
+        if (relation == LevelRelation.EQUAL) matchLevel(pattern, actual, source = source)
+        else constrain(pattern, relation, actual, null, source, 0)
 
     /** Use the inferred sorts of supplied types only after rigid family equalities have had
      * a chance to select a larger instance. A compound maximum has no principal inverse. */
@@ -167,7 +174,9 @@ internal class TelescopeInference(
         return true
     }
 
-    fun matchLevel(pattern: CoreLevel, actual: CoreLevel, head: LName? = null): Boolean {
+    fun matchLevel(
+        pattern: CoreLevel, actual: CoreLevel, head: LName? = null, source: Int = arguments.size, component: Int = 0,
+    ): Boolean {
         // A rigid family or an invariant sort gives an equality, never a pairing
         // of max operands. A definition (including a projection) may discard its
         // levels. Let the caller try unfolding it instead of guessing from its shape.
@@ -176,14 +185,19 @@ internal class TelescopeInference(
             if (head != null && environment.lookupInductive(head) == null) {
                 return knownLevel(pattern)?.equivalentTo(actual) == true
             }
-            return constrain(pattern, LevelRelation.EQUAL, actual, head)
+            return constrain(pattern, LevelRelation.EQUAL, actual, head, source, component)
         }
         return when (pattern) {
             is CoreLevel.Param -> {
-                if (pattern.id !in universeParameters) pattern.equivalentTo(actual)
-                else levels.putIfAbsent(pattern.id, actual)?.equivalentTo(actual) ?: (conflict() == null)
+                if (pattern.id !in universeParameters) return pattern.equivalentTo(actual)
+                levels.putIfAbsent(pattern.id, actual)?.let { return it.equivalentTo(actual) }
+                if (environment != null && universeParameters.size > 1) {
+                    val origins = direct ?: mutableMapOf<Int, UniverseConstraint>().also { direct = it }
+                    origins[pattern.id] = UniverseConstraint(pattern, LevelRelation.EQUAL, actual, head, source, component)
+                }
+                conflict() == null
             }
-            is CoreLevel.Succ -> actual.normalize().exactPredecessor()?.let { matchLevel(pattern.level, it, head) }
+            is CoreLevel.Succ -> actual.normalize().exactPredecessor()?.let { matchLevel(pattern.level, it, head, source, component) }
                 ?: pattern.equivalentTo(actual)
             is CoreLevel.Max -> if (actual is CoreLevel.Max) {
                 val left = matchLevel(pattern.left, actual.left)
@@ -197,12 +211,14 @@ internal class TelescopeInference(
         }
     }
 
-    private fun constrain(pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel, family: LName? = null): Boolean {
+    private fun constrain(
+        pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel, family: LName?, source: Int, component: Int,
+    ): Boolean {
         if (pattern.maxParameterId < 0) return relation.holds(pattern, actual)
         if (pattern.isResolved(universeParameters, levels)) {
             return relation.holds(pattern.substituteParams(levels), actual)
         }
-        val constraint = UniverseConstraint(pattern, relation, actual, family)
+        val constraint = UniverseConstraint(pattern, relation, actual, family, source, component)
         if (constraint !in constraints) constraints += constraint
         return conflict() == null
     }
@@ -210,11 +226,11 @@ internal class TelescopeInference(
     private fun conflict(): UniverseConstraint? =
         if (constraints.isEmpty()) null else UniversePropagation(universeParameters, levels).conflict(constraints)
 
-    fun unresolvedUniverse(callee: String): String {
-        conflict()?.let { return "incompatible universe arguments for '$callee': ${it.describe()}" }
-        val slots = universeParameters.indices.filter { universeParameters[it] !in levels }.map { it + 1 }
-        return "unresolved universe for '$callee': specify explicit universe arguments (missing positions ${slots.joinToString()})"
-    }
+    fun unresolvedUniverse(
+        callee: String, callerName: (Int) -> String = { "u$it" },
+        describeArgument: (Int) -> String = { "argument ${it + 1}" },
+    ): String = describeUniverseFailure(callee, universeParameters, levels, conflict(), constraints, direct.orEmpty(),
+        arguments.size, describeArgument, callerName)
 }
 
 /** A missing binder may only be removed when the term does not read it. */

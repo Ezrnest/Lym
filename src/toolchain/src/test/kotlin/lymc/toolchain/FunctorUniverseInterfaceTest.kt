@@ -112,6 +112,14 @@ class FunctorUniverseInterfaceTest {
                 val invalid = source + "\npublic ghost fun bad(C: Category.{$levels}, x: C.obj): C.hom(x, x) = $call(C, x)"
                 val failure = rejectSource(invalid, "incompatible universe arguments")
                 assertEquals(invalid.lines().size, failure.span.start.line)
+                assertContains(failure.message.orEmpty(), "argument 1 'C' at ${invalid.lines().size}:")
+                val maximum = if (call == "objectIdentity") 1 else 2
+                assertContains(failure.message.orEmpty(), "(category.Category level $maximum)")
+                assertContains(failure.message.orEmpty(), "expected result (category.Category.hom level ${3 - maximum})")
+                if (levels == "w, max(w, z)") {
+                    assertContains(failure.message.orEmpty(), "requires imax(?2, ?1) = max(w, z)")
+                    assertContains(failure.message.orEmpty(), "requires ?1 = w")
+                }
             }
             conflict("w + 1, w + 1 + 1", "objectIdentity")
             conflict("w + 1 + 1, w + 1", "wideArrows")

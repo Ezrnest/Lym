@@ -288,7 +288,7 @@ private class LexicalCallHead(val spelling: String, val shadowed: Boolean, val c
 
 internal class LogicTerms(
     private val kernel: CoreTypeQueries,
-    universeParams: List<UniverseParam>,
+    val universeParams: List<UniverseParam>,
     private val lexicalNames: Map<String, List<List<LogicNameBinding>>>,
     private val receiverNames: Map<String, List<LogicNameBinding>>,
     private val operators: Map<String, List<LName>>,
@@ -1046,7 +1046,7 @@ internal class LogicTerms(
                     LogicArgument(span) { actual }
                 }
                 try {
-                    val call = LogicApplication(kernel, scope.context, program, null, inputs, span).solveSaturated(expected)
+                    val call = LogicApplication(kernel, universeParams, scope.context, program, null, inputs, span).solveSaturated(expected)
                     val term = call.term()
                     val (_, decided) = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, term)))
                     val checkedProposition = decided.singleOrNull() ?: return@mapNotNull null
@@ -1118,7 +1118,7 @@ internal class LogicTerms(
     }
 
     private fun appliedLiteralFamily(family: LName, types: List<LymTerm>, scope: LogicScope, span: SourceSpan): LymTerm =
-        LogicApplication(kernel, scope.context, literalFamily(family, span).declaration, null,
+        LogicApplication(kernel, universeParams, scope.context, literalFamily(family, span).declaration, null,
             types.map { type -> LogicArgument(span) { type } }, span).solveSaturated(null).term()
 
     private fun <T> listLiteral(
@@ -1157,7 +1157,7 @@ internal class LogicTerms(
         val constructor = data.constructors.singleOrNull { it.name == name }
             ?: throw LogicDiagnostic(span, "literal requires the checked constructor '$name'")
         val arguments = List(data.parameterCount) { LogicArgument(span, null) } + fields
-        return LogicApplication(kernel, scope.context, constructor.declaration, null, arguments, span)
+        return LogicApplication(kernel, universeParams, scope.context, constructor.declaration, null, arguments, span)
             .solveSaturated(expected).term()
     }
 
@@ -1376,7 +1376,7 @@ internal class LogicTerms(
         val domains = List(signature.genericParameterCount) { LogicArgument(span, null) }
         val arguments = domains + LogicArgument(span) { operand ?: bound(0) }
         val resolved = try {
-            LogicApplication(kernel, context, declaration, null, arguments, span)
+            LogicApplication(kernel, universeParams, context, declaration, null, arguments, span)
                 .resolvePrefix(expected?.weaken(added), deferredBinders = signature.requirements.size)
         } catch (_: LogicDiagnostic) {
             return null // This activated declaration does not match the operand at this use.
@@ -1779,7 +1779,7 @@ internal class LogicTerms(
                 rejectUsing(using)
                 val symbol = linkedEntry(global)
                     ?: throw LogicDiagnostic(where, "no checked linked computation is published for '$name'")
-                return LogicApplication(kernel, scope.context, checkNotNull(kernel.environment.lookup(symbol)),
+                return LogicApplication(kernel, universeParams, scope.context, checkNotNull(kernel.environment.lookup(symbol)),
                     levels?.map(::levelTerm), generics + operands, where).solve(expected)
             }
             throw LogicDiagnostic(where, "effectful function '$name' needs a checked computation call")
@@ -1813,7 +1813,7 @@ internal class LogicTerms(
             fun premises() = requirementArguments(name, requirements, using, scope, where)
             val universeArguments = levels?.map(::levelTerm)
             if (signature != null && signature.observedFields.isNotEmpty()) {
-                val checked = LogicApplication(kernel, scope.context, decl, universeArguments, prefix, where)
+                val checked = LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, prefix, where)
                     .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = signature.observedFields.size + requirements.size)
                 fun finish(): LymTerm {
                     val observations = signature.observedFields.map { path ->
@@ -1830,7 +1830,7 @@ internal class LogicTerms(
                 return finish()
             }
             if (trial != null && (requirements.isNotEmpty() || using.isNotEmpty())) {
-                val checked = LogicApplication(kernel, scope.context, decl, universeArguments, prefix, where)
+                val checked = LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, prefix, where)
                     .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = requirements.size)
                 throw SelectedCallContinuation {
                     val actual = premises() + remaining
@@ -1840,7 +1840,7 @@ internal class LogicTerms(
                 }
             }
             val arguments = prefix + premises() + remaining
-            return LogicApplication(kernel, scope.context, decl, universeArguments, arguments, where, fieldConflict).solve(expected).also {
+            return LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, arguments, where, fieldConflict).solve(expected).also {
                 conditionApplications?.put(it, arguments)
             }
         }
@@ -3560,7 +3560,7 @@ internal class LogicTerms(
             }
         }
         val remaining = arguments.drop(fixed - types.size)
-        val resolved = LogicApplication(kernel, scope.context, recursor.declaration, applied?.universeArgs?.map(::levelTerm),
+        val resolved = LogicApplication(kernel, universeParams, scope.context, recursor.declaration, applied?.universeArgs?.map(::levelTerm),
             operands, span).solveSaturated(expected.takeIf { remaining.isEmpty() })
         val initial = values.map(::checkNotNull)
         val rest = remaining.map { programOperand(it, scope, genericCount) }
@@ -3767,7 +3767,7 @@ internal class LogicTerms(
                     signature?.contextParameters.orEmpty().toSet(), ::context)
             }
             resolveGroups { inputs.drop(staticCount).map { it.source } }
-            val application = LogicApplication(kernel, scope.context, declaration, levels, inputs + requirements, span)
+            val application = LogicApplication(kernel, universeParams, scope.context, declaration, levels, inputs + requirements, span)
             fun proofValue(term: LymTerm): PureValue {
                 if (!isProofType(scope, kernel.infer(scope.context, term))) {
                     throw LogicDiagnostic(span, "compile-time function '$spelling' cannot be used as a runtime value")
@@ -3826,7 +3826,7 @@ internal class LogicTerms(
         // The entire explicit telescope can constrain inference. The declared call
         // still executes before the operands applied to its returned function.
         val prefix = generics + operands.take(directCount)
-        val application = LogicApplication(kernel, scope.context, declaration, levels, if (deferContracts || observedFields.isNotEmpty()) prefix
+        val application = LogicApplication(kernel, universeParams, scope.context, declaration, levels, if (deferContracts || observedFields.isNotEmpty()) prefix
             else prefix + requirements + operands.drop(directCount), span, fieldConflict)
         val deferred = if (runtimeProofs != null || deferContracts || observedFields.isNotEmpty())
             declaredRequirements.size + observedFields.size else 0
@@ -4016,7 +4016,7 @@ internal class LogicTerms(
         }
         val generics = explicit.map { sourceType(it, scope) } +
             List(genericCount - explicit.size) { LogicArgument(span, null) }
-        val resolved = LogicApplication(kernel, scope.context, declaration, applied?.universeArgs?.map(::levelTerm),
+        val resolved = LogicApplication(kernel, universeParams, scope.context, declaration, applied?.universeArgs?.map(::levelTerm),
             generics, span).resolvePrefix(expected)
         val reference = programFunctionValue(declaration, resolved, valueCount, scope, span, field)
         if (expected != null) try {

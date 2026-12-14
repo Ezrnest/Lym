@@ -1,6 +1,7 @@
 package lymc.elab
 
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -210,6 +211,9 @@ class TelescopeInferenceTest {
         val actual = LymTerm.App(LymTerm.App(LymTerm.Const(LName("f")), witness(w)), witness(level(2)))
         assertFalse(solver.match(pattern, actual, 1))
         assertTrue(solver.levels.isEmpty())
+        val diagnostic = solver.unresolvedUniverse("choose")
+        assertContains(diagnostic, "argument 1 (Witness level 1) requires max(?1, ?2) = (u2 + 1)")
+        assertFalse("expected result" in diagnostic)
         assertTrue(solver.match(witness(v), witness(w), 0))
         assertEquals(w.succ(), solver.levels[0])
     }

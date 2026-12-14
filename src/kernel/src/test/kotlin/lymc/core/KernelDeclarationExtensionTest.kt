@@ -13,6 +13,13 @@ class KernelDeclarationExtensionTest {
         assertContains(preview, "…")
         val hugeText = LymTerm.Literal(CoreLiteral.TextValue("x".repeat(10_000)))
         assertContains(hugeText.renderDiagnostic(), "…")
+        val mixed = universeParam(0).succ().imax(universeParam(1))
+        assertEquals("imax((w + 1), z)", mixed.renderDiagnostic { listOf("w", "z")[it] })
+        var shared = mixed
+        repeat(100) { shared = CoreLevel.Max(shared, shared) }
+        val levels = shared.renderDiagnostic { "?$it" }
+        assertContains(levels, "…")
+        assertTrue(levels.length <= 1024)
         val kernel = LymKernel.create()
         kernel.checkTerm(CoreContext.empty, prop(), type(0))
         val rejected = assertFailsWith<CoreKernelException> { kernel.checkTerm(CoreContext.empty, prop(), prop()) }

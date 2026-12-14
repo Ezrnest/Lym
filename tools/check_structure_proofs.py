@@ -75,10 +75,11 @@ def category_case(checker, record, *, profile=False):
             check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
                 ("impossibleGuard", guard, """public ghost fun bad(C: Category.{uC, max(uC, vC)}, x: C.obj):
     C.hom(x, x) = guardedArrows(C, x)
-""" + guard, ["incompatible universe arguments"]),
+""" + guard, ["incompatible universe arguments", "argument 1 'C'", "category.Category level 2",
+              "requires imax(?2, ?1) = max(uC, vC)", "expected result", "requires ?1 = uC"]),
                 ("unresolvedGuard", guard, """public ghost fun bad(C: Category.{uC, imax(uC + 1, uC)}, x: C.obj):
     C.hom(x, x) = guardedArrows(C, x)
-""" + guard, ["missing positions 2"]),
+""" + guard, ["missing positions 2", "requires imax(?2, ?1) = imax((uC + 1), uC)"]),
                 ("wrongUniverse", "composeFunctor.{0, 3, 2, 1, 1, 0}", "composeFunctor.{0, 3, 2, 0, 1, 0}",
                  ["type mismatch"]),
                 ("wrongEndpoints", "componentAt(composeTrans(b, a), x)",

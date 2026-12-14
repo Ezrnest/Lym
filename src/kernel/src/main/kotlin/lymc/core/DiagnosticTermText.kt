@@ -132,12 +132,18 @@ private fun DiagnosticTermText.term(value: LymTerm): Unit = node {
     }
 }
 
-private fun DiagnosticTermText.level(value: CoreLevel): Unit = node {
+/** Level constraints display the callee's unknowns separately from the caller's parameters. */
+fun CoreLevel.renderDiagnostic(parameter: (Int) -> String): String =
+    DiagnosticTermText.render { level(this@renderDiagnostic, parameter) }
+
+private fun DiagnosticTermText.level(value: CoreLevel): Unit = level(value) { "u$it" }
+
+private fun DiagnosticTermText.level(value: CoreLevel, parameter: (Int) -> String): Unit = node {
     when (value) {
         is CoreLevel.Fixed -> text(value.value.toString())
-        is CoreLevel.Param -> text("u${value.id}")
-        is CoreLevel.Succ -> surround("(", { level(value.level) }, " + 1)")
-        is CoreLevel.Max -> pair("max(", { level(value.left) }, ", ", { level(value.right) })
-        is CoreLevel.IMax -> pair("imax(", { level(value.left) }, ", ", { level(value.right) })
+        is CoreLevel.Param -> text(parameter(value.id))
+        is CoreLevel.Succ -> surround("(", { level(value.level, parameter) }, " + 1)")
+        is CoreLevel.Max -> pair("max(", { level(value.left, parameter) }, ", ", { level(value.right, parameter) })
+        is CoreLevel.IMax -> pair("imax(", { level(value.left, parameter) }, ", ", { level(value.right, parameter) })
     }
 }

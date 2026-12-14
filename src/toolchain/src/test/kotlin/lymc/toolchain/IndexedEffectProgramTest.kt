@@ -29,6 +29,31 @@ import org.junit.jupiter.api.io.TempDir
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
+    @Test fun namedEffectArgumentsKeepTheirDeclaredUniverseConstraintPositions() {
+        val file = root.resolve("Calls.lym")
+        val prefix = """
+            import lym.core.*
+            universe u, v, w
+            public inductive class Marker: Type u { case fresh: Marker }
+            public fun pick(wide: Marker.{max(u, v)}, left: Marker.{u}): Nat #nothrow = 1
+            public fun choose(a: Marker.{w}, b: Marker.{w + 1}): Nat #nothrow =
+        """.trimIndent()
+        CompilationSession().use { session ->
+            fun check(call: String) {
+                Files.writeString(file, "$prefix\n    $call\n")
+                session.check(listOf(file))
+            }
+            check("pick(left = a, wide = b)")
+            val bad = assertFailsWith<LogicDiagnostic> { check("pick(left = b, wide = a)") }
+            assertContains(bad.message.orEmpty(), "incompatible universe arguments for 'pick'")
+            assertContains(bad.message.orEmpty(), "argument 1 (Marker level 1) requires max(?1, ?2) = w")
+            assertContains(bad.message.orEmpty(), "argument 2 (Marker level 1) requires ?1 = (w + 1)")
+            val ambiguous = assertFailsWith<LogicDiagnostic> { check("pick(left = a, wide = a)") }
+            assertContains(ambiguous.message.orEmpty(), "missing positions 2")
+            check("pick.{w, 0}(left = a, wide = a)")
+        }
+    }
+
     @Test fun polymorphicCallsKeepTheActualPrecedingValueInLaterOperandTypes() {
         val providerRoot = root.resolve("provider")
         val source = providerRoot.resolve("indexed/Captured.lym")

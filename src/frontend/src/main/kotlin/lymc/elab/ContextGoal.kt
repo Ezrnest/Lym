@@ -65,7 +65,7 @@ internal sealed class ContextGoal {
             val (head, operands) = familyApplication(pattern)
             check(head != null && head.name == family.name && arguments.size == operands.size)
             for ((slot, known) in levels.withIndex()) {
-                if (known != null) solver.matchLevel(head.levels[slot], known, family.name)
+                if (known != null) solver.matchLevel(head.levels[slot], known, family.name, arity, slot)
             }
             for ((slot, known) in arguments.withIndex()) {
                 if (known != null) solver.match(operands[slot], known, arity)

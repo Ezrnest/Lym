@@ -8,7 +8,8 @@ import lymc.core.equivalentTo
 import lymc.core.leq
 import lymc.core.level
 import lymc.core.max
-import lymc.core.render
+import lymc.core.parameterIds
+import lymc.core.renderDiagnostic
 import lymc.core.substituteParams
 
 /** dataUniverse is an upper bound. Only invert a successor when the bound is exact for every
@@ -32,8 +33,37 @@ internal enum class LevelRelation(val symbol: String) {
 
 internal data class UniverseConstraint(
     val pattern: CoreLevel, val relation: LevelRelation, val actual: CoreLevel, val family: LName?,
-) {
-    fun describe(): String = "${family ?: "Sort"} requires ${pattern.render()} ${relation.symbol} ${actual.render()}"
+    val argument: Int, val component: Int,
+)
+
+/** Source positions are declaration slots, even for named or deferred arguments. The last
+ * position belongs to the expected result. Render only constraints relevant to this failure. */
+internal fun describeUniverseFailure(
+    callee: String, parameters: List<Int>, levels: Map<Int, CoreLevel>,
+    conflict: UniverseConstraint?, constraints: List<UniverseConstraint>, direct: Map<Int, UniverseConstraint>,
+    argumentCount: Int, describeArgument: (Int) -> String, callerName: (Int) -> String,
+): String {
+    val missing = parameters.filter { it !in levels }
+    val prefix = if (conflict != null) "incompatible universe arguments for '$callee'"
+    else "unresolved universe for '$callee': specify explicit universe arguments (missing positions " +
+        missing.joinToString { (parameters.indexOf(it) + 1).toString() } + ")"
+    val primary = conflict ?: constraints.firstOrNull { it.pattern.parameterIds().any(missing::contains) }
+        ?: return prefix
+    val ids = primary.pattern.parameterIds()
+    val related = sequenceOf(primary) + ids.asSequence().mapNotNull(direct::get) +
+        constraints.asSequence().filter { it !== primary && it.pattern.parameterIds().any(ids::contains) }
+    return prefix + related.take(4).joinToString(prefix = "\n  ", separator = "\n  ") { entry ->
+        val source = if (entry.argument == argumentCount) "expected result" else describeArgument(entry.argument)
+        val subject = entry.family?.let {
+            val name = it.sourceDeclarationSpelling().removeSuffix(".\$accessor")
+            "$name level ${entry.component + 1}"
+        } ?: "Sort"
+        val formal = entry.pattern.renderDiagnostic { id ->
+            val index = parameters.indexOf(id)
+            if (index >= 0) "?${index + 1}" else callerName(id)
+        }
+        "$source ($subject) requires $formal ${entry.relation.symbol} ${entry.actual.renderDiagnostic(callerName)}"
+    }
 }
 
 /** Stop at the first unsolved parameter without collecting a set for each subexpression. */

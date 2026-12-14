@@ -235,7 +235,7 @@ internal class LexicalContextSearch(
     private fun attempt(rule: InstanceRule, goal: ContextGoal, target: LymTerm?, depth: Int): LexicalContextResolution? {
         val generic = List(rule.genericCount) { LogicArgument(span, null) }
         val prefix = try {
-            LogicApplication(kernel, scope.context, rule.declaration, null, generic, span)
+            LogicApplication(kernel, emptyList(), scope.context, rule.declaration, null, generic, span)
                 .resolvePrefix(target, deferredBinders = rule.premiseCount, resultInputs = goal as? ContextGoal.Inputs)
         } catch (_: LogicDiagnostic) {
             // Only inferred static slots are present. Their types or levels may rule out this builder.

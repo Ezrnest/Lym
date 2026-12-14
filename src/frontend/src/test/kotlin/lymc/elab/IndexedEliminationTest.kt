@@ -144,6 +144,7 @@ class IndexedEliminationTest {
             public ghost fun take(wide: Box.{max(u,v)}, left: Box.{u}): Tag = Tag.mark
             public ghost fun other(left: Box.{u}, wide: Box.{max(v,u)}): Tag = Tag.mark
             public ghost fun single(wide: Box.{max(u,v)}): Tag = Tag.mark
+            public ghost fun produce(): Box.{max(u,v)} = Box.{max(u,v)}(Tag)
         """
         val environment = check(declarations + """
             public ghost fun explicit(wide: Box.{2}, left: Box.{1}): Tag = take.{1,2}(wide, left)
@@ -162,19 +163,28 @@ class IndexedEliminationTest {
         assertEquals(listOf(level(1), level(2)), callee("swapped").levels)
         assertEquals(listOf(level(0), level(0)), callee("zero").levels)
 
-        fun reject(call: String, reason: String) {
+        fun reject(call: String, reason: String, vararg details: String) {
             val failure = assertFailsWith<LogicDiagnostic> {
                 check(declarations + """
                     public ghost fun bad(wide: Box.{2}, larger: Box.{3}): Tag = $call
                 """)
             }
             assertContains(failure.message.orEmpty(), reason)
+            for (detail in details) assertContains(failure.message.orEmpty(), detail)
         }
-        reject("single(wide)", "missing positions 1, 2")
-        reject("take(wide, wide)", "missing positions 2")
-        reject("take(wide, larger)", "incompatible universe arguments")
-        reject("other(larger, wide)", "incompatible universe arguments")
+        reject("single(wide)", "missing positions 1, 2", "argument 1 'wide' at", "(Box level 1) requires max(?1, ?2) = 2")
+        reject("take(wide, wide)", "missing positions 2", "argument 2 'left' at", "requires ?1 = 2")
+        for (call in listOf("take(wide, larger)", "take(left = larger, wide = wide)")) {
+            reject(call, "incompatible universe arguments", "argument 1 'wide' at", "argument 2 'left' at",
+                "requires max(?1, ?2) = 2", "requires ?1 = 3")
+        }
+        reject("other(larger, wide)", "incompatible universe arguments", "argument 1 'left' at",
+            "argument 2 'wide' at", "requires max(?2, ?1) = 2", "requires ?1 = 3")
         reject("take.{1,1}(wide, wide)", "type mismatch")
+        val result = assertFailsWith<LogicDiagnostic> {
+            check(declarations + "\npublic ghost fun bad(): Box.{2} = produce()")
+        }
+        assertContains(result.message.orEmpty(), "expected result (Box level 1) requires max(?1, ?2) = 2")
     }
 
     @Test

@@ -36,7 +36,7 @@
 
 **后继层级。** 对 `?v + 1 = max(1, u + 1)`，[前端回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)从实际层级取得候选前驱 `u`，再核对加一后在所有赋值下都与原式相等。同一核对用于归纳族匹配、上下界传播和实参的最小层级推断。`max(1, u)` 虽然恒正，却不能直接取 `u` 为前驱。
 
-[推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。仍需改进多处约束的来源诊断，处理需要联合多个未定条件的层级约束。无法确定实参时要求显式层级。内核始终接收完整层级实参。
+[推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。遇到缺失层级时，[调用推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)可列出主约束和至多三条相关条件。实参按声明槽位编号，预期结果另列。普通调用附参数名和位置，[效果调用](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核对调换具名实参后的槽位。试探失败后同步撤销候选绑定的来源。仍待处理需要联合多个未定条件的层级约束。无法确定实参时要求显式层级。内核始终接收完整层级实参。
 
 验收比较显式调用和可推断调用所得的核心实例。覆盖零层级、端点异层、参数次序变化、跨包别名、下行累积和超出族层级的字段。检查资源耗尽须单独诊断。
 

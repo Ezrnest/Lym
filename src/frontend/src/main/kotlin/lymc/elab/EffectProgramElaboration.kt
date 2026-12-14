@@ -2422,7 +2422,7 @@ internal fun elaborateEffectBody(
 
         fun TelescopeInference.constrainEffectType(
             formal: LymTerm, actual: LymTerm, arity: Int, callback: EffectCallbackType.Shape? = null,
-            sort: LevelRelation = LevelRelation.AT_LEAST,
+            sort: LevelRelation = LevelRelation.AT_LEAST, source: Int = arity,
         ) {
             if (callback != null) {
                 val type = kernel.whnf(scope.context, actual.withoutUnusedLets())
@@ -2431,18 +2431,19 @@ internal fun elaborateEffectBody(
                     callback.errorType != LymTerm.Const(CorePrelude.NOTHING) && callback.errorType != supplied.errorType) return
                 // Encoded packet ranks do not constrain the universe of an authored type argument.
                 for ((index, domain) in callback.parameterTypes.withIndex()) {
-                    match(domain, supplied.parameterTypes[index], arity, depth = index)
+                    match(domain, supplied.parameterTypes[index], arity, depth = index, source = source)
                 }
                 val count = callback.parameterTypes.size
                 val arguments = (count - 1 downTo 0).map(::bound)
-                match(callback.weaken(count).resultFor(arguments), supplied.weaken(count).resultFor(arguments), arity, depth = count)
+                match(callback.weaken(count).resultFor(arguments), supplied.weaken(count).resultFor(arguments), arity,
+                    depth = count, source = source)
                 return
             }
-            if (match(formal, actual, arity, sort = sort)) return
+            if (match(formal, actual, arity, sort = sort, source = source)) return
             val withoutLets = actual.withoutUnusedLets()
-            if (withoutLets !== actual && match(formal, withoutLets, arity, sort = sort)) return
+            if (withoutLets !== actual && match(formal, withoutLets, arity, sort = sort, source = source)) return
             val reduced = kernel.whnf(scope.context, withoutLets)
-            if (reduced != withoutLets && reduced != actual) match(formal, reduced, arity, sort = sort)
+            if (reduced != withoutLets && reduced != actual) match(formal, reduced, arity, sort = sort, source = source)
         }
 
         fun effectDomain(target: EffectCallSignature, solver: TelescopeInference, domain: LymTerm, arity: Int): LymTerm? {
@@ -2456,7 +2457,7 @@ internal fun elaborateEffectBody(
                 val actual = solver.arguments[index] ?: continue
                 if (parameter.type is LymTerm.Sort) {
                     solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0,
-                        sort = LevelRelation.AT_LEAST)
+                        sort = LevelRelation.AT_LEAST, source = index)
                 }
             }
         }
@@ -2475,7 +2476,7 @@ internal fun elaborateEffectBody(
                 val actual = terms.typeTerm(syntax, written, writtenHint).weaken(added)
                 if (hinted == null) {
                     solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0,
-                        sort = LevelRelation.AT_LEAST)
+                        sort = LevelRelation.AT_LEAST, source = index)
                 }
                 val domain = effectDomain(target, solver, parameter.type, index)
                 if (domain == null) {
@@ -2513,18 +2514,20 @@ internal fun elaborateEffectBody(
             resolveWrittenEffectArguments(target, inference)
             val solver = inference.at(scope)
             if (solver.inferArgumentSorts()) resolveWrittenEffectArguments(target, inference)
+            fun unresolved() = LogicUnsolved(span, solver.unresolvedUniverse(target.name.sourceDeclarationSpelling(),
+                { id -> terms.universeParams.getOrNull(id)?.name ?: "u$id" }))
             val arguments = target.arguments.typeParameters.mapIndexed { index, parameter ->
                 val actual = solver.arguments[index] ?: throw LogicUnsolved(span,
                     "unresolved erased argument ${index + 1} of '${target.name}'")
                 if (!inference.checkedWritten.getOrElse(index) { false }) {
                     val domain = effectDomain(target, solver, parameter.type, index)
-                        ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
+                        ?: throw unresolved()
                     kernel.checkTerm(scope.context, actual, domain)
                 }
                 actual
             }
             val universes = target.universeParameters.map {
-                solver.levels[it] ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
+                solver.levels[it] ?: throw unresolved()
             }
             return arguments to universes
         }
@@ -3210,7 +3213,8 @@ internal fun elaborateEffectBody(
                 if (solver.arguments.take(typeCount).any { it == null } ||
                     target.universeParameters.any { it !in solver.levels }) {
                     val template = RegisteredEffectCallback.signatureTemplate(target, kernel.typeQueries(), ::accessor)
-                    solver.constrainEffectType(template, expected, typeCount, EffectCallbackType.shape(template))
+                    solver.constrainEffectType(template, expected, typeCount, EffectCallbackType.shape(template),
+                        source = solver.arguments.size)
                 }
                 val (arguments, universes) = effectArguments(target, inference, reference.span)
                 target.instantiate(arguments.map { registrationArgument(target.name, it, reference.span) }, universes)

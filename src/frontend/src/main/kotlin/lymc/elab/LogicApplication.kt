@@ -3,6 +3,7 @@ package lymc.elab
 import lymc.core.*
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.Expr
+import lymc.frontend.ast.UniverseParam
 
 internal class LogicUnsolved(span: SourceSpan, detail: String) : LogicDiagnostic(span, detail)
 
@@ -100,6 +101,7 @@ internal fun bindNamedArguments(
 
 internal class LogicApplication(
     private val kernel: CoreTypeQueries,
+    private val callerUniverses: List<UniverseParam>,
     context: CoreContext,
     private val declaration: LDeclaration,
     explicitLevels: List<CoreLevel>?,
@@ -218,7 +220,8 @@ internal class LogicApplication(
         }
         inference.inferArgumentSorts()
         val universes = declaration.universeParameters.map {
-            levels[it] ?: throw LogicUnsolved(where, inference.unresolvedUniverse(declaration.name.sourceDeclarationSpelling()))
+            levels[it] ?: throw LogicUnsolved(where, inference.unresolvedUniverse(declaration.name.sourceDeclarationSpelling(),
+                { id -> callerUniverses.getOrNull(id)?.name ?: "u$id" }, ::describeArgument))
         }
         val supplied = domains.indices.map { i ->
             val value = checkNotNull(terms[i])
@@ -229,6 +232,14 @@ internal class LogicApplication(
             value
         }
         return ResolvedApplication(LymTerm.Const(declaration.name, universes), supplied)
+    }
+
+    private fun describeArgument(position: Int): String {
+        var type = declaration.type
+        repeat(position) { type = (type as LymTerm.Pi).codomain }
+        val name = (type as LymTerm.Pi).nameHint?.takeIf { it != "_" }?.let { " '$it'" }.orEmpty()
+        val start = arguments[position].span.start
+        return "argument ${position + 1}$name at ${start.line}:${start.column}"
     }
 
     private fun checkOperand(position: Int, term: LymTerm, type: LymTerm) =
