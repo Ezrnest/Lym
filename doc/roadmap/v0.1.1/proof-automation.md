@@ -9,7 +9,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 | 已有入口 | 已覆盖的行为 | 仍需交付 |
 | --- | --- | --- |
 | [源码策略](../../language-reference/11-proof-language.md#115-自定义-tactic) | `@tactic` 把返回 `ProofPlan` 的顶层全函数注册为策略。分步计划可查询目标、局部证据和归纳假设，预览规则，执行子计划并回溯。[列表归纳](../../../examples/proof-tactics/listindex/Main.lym) · [前缀访问](../../../examples/proof-tactics/prefix/Main.lym) | 带作用域的项构造，依赖目标间的约束传播，以及可恢复的分支 |
-| [项视图](../../../src/frontend/src/main/kotlin/lymc/elab/SourceProofGoal.kt)与[策略调用](../../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) | `ProofTerm` 是有界只读视图，绑定器只显示定义域，`sort` 未携带层级，部分子项可显示为 `opaque`。可传 `ProofRef` 及闭合类型、层级和配置 | 在抽象类型、符号层级和实际字典上检查开放项。区分看不到的结构和确定不匹配的结构 |
+| [项视图](../../../src/frontend/src/main/kotlin/lymc/elab/SourceProofGoal.kt)与[策略调用](../../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) | `ProofTerm` 是有界只读视图，绑定器只显示定义域，`sort` 未携带层级，部分子项可显示为 `opaque`。[查询](../../language-reference/11-proof-language.md#当前目标中的项)能在抽象类型和实际字典下构造投影和应用、查类型并比较定义相等 | 打开绑定器并抽象返回，读取符号层级的结构，区分看不到的结构和确定不匹配的结构 |
 | [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | 已接通生成的 `cases` 与 `induction`，使用单族普通消去器。手写 `@induct` 另支持互归纳和一层列表形嵌套归纳 | 生成多个动机和内层假设，保留依赖索引及后继目标的精化 |
 | [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 可显式列出定理，`@simp()` 按定义相等收尾，`@simpOnly` 以给定的 Eq 或 Iff 规则改写 | `rulegroup` 可解析。[计划类型](../../../prelude/lym/proof/plan/Basic.lymx)已有 `ProofAction.solve` 构造器，[执行器](../../../src/frontend/src/main/kotlin/lymc/elab/proof/SourceProofPlan.kt)尚未接通这类动作和受检规则组 |
 
@@ -17,7 +17,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 同文件可以使用私有辅助函数。跨源码文件直接求值仍需可见的透明方程。已发布的 `.lymlib` 可以为公开入口携带独立检查的编译期实现，客户调用时按定义方绑定的声明身份求值。客户的查名和逻辑归约仍遵守公开接口。私有函数和数据类型不会自动变成客户可引用的名字。 [发布与作用域测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
 
-[安装版策略](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)已把 `planFor` 和 `Application` 留在实现内。`applyTo<A>` 的函数体只把两个 `ProofRef` 交给 `exactWith`，没有依据 `A` 选择运算或构造证据。现有[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)验证了两种泛型写法和引用传递。下一例必须用到实参的类型和字典。
+[安装版策略](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)把 `planFor` 和 `Application` 留在实现内。`applyTo<A>` 检验闭合泛型调用与引用传递。`applyLaw` 使用当前上下文中的类型、字典和参数。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用同一个策略证明抽象右单位律及自然数加法、乘法的右单位律。
 
 发布物当前把执行材料计入摘要。生成阶段要绑定实际运行的策略版本。复核阶段要求证明只依赖原目标和可核对的逻辑材料。如果最终证明要用某个引理，应通过普通逻辑环境提供该引理。独立审计所需的私有支持须随证明可得并保持隔离。 [独立复核](proof-audit.md)
 
@@ -44,7 +44,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 开放的类型、层级、项和证据使用受当前上下文约束的引用。普通可直接求值的配置保持闭合。分支退出、预览结束或回滚后，失效的局部引用必须拒绝。恢复分支时从恢复后的目标重新取得有效引用，同名绑定不能替代先前的身份。
 
-**泛型验收。** 让客户在任意 `A : Type u`、`m : Monoid<A>`、`x : A` 下调用策略。策略检查目标中实际 `m` 的运算，实例化该字典的右单位律，构造 `m.parent.op(x, m.identity) == x` 的证明。再用 `Nat` 的加法和乘法两次实例化。把证据换为不同运算的字典、把层级固定为零、让打开的变量逃出绑定器，分别检查报错。提供方需先把现有 `Type 0` 幺半群示例推广到符号层级。
+**泛型回归。** [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已推广到 `A : Type u`。[分库测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OpenTermTacticTest.kt)先独立发布策略，再发布幺半群。客户在抽象类型、`Type 1`、自然数的两种运算及本地新定义的 `Retraction` 上调用它。换错字典、载体、参数类型或字段名均失败。隐藏记录类型的方程后，策略不能投影该记录。仅切换一次焦点，即使新目标与原目标相同，也不能继续使用旧步骤生成的引用。绑定器内部的项构造和抽象返回仍待实现。
 
 ### 3. 让规则与策略可在库中扩展
 

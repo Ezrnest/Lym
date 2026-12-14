@@ -188,12 +188,14 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 普通接口可在冒号后指定一个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
 
 ```lym source=../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx
-public interface Semigroup<A: Type> {
+universe u
+
+public interface Semigroup<A: Type u> {
     fun op(left: A, right: A): A
     theorem associativity(a: A, b: A, c: A): op(op(a, b), c) == op(a, op(b, c))
 }
 
-public interface Monoid<A: Type>: Semigroup<A> {
+public interface Monoid<A: Type u>: Semigroup<A> {
     context val identity: A
     theorem leftUnit(value: A): parent.op(identity, value) == value
     theorem rightUnit(value: A): parent.op(value, identity) == value

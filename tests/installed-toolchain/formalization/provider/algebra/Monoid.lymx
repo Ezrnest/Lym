@@ -10,12 +10,14 @@ import lym.math.nat.times
 import lym.math.nat.timesAssoc
 import lym.math.nat.timesComm
 
-public interface Semigroup<A: Type> {
+universe u
+
+public interface Semigroup<A: Type u> {
     fun op(left: A, right: A): A
     theorem associativity(a: A, b: A, c: A): op(op(a, b), c) == op(a, op(b, c))
 }
 
-public interface Monoid<A: Type>: Semigroup<A> {
+public interface Monoid<A: Type u>: Semigroup<A> {
     context val identity: A
     theorem leftUnit(value: A): parent.op(identity, value) == value
     theorem rightUnit(value: A): parent.op(value, identity) == value
@@ -29,12 +31,12 @@ public val NatMultiplication: Monoid<Nat> #transparent =
         eqTrans(times(value, 1), times(1, value), value, timesComm(value, 1), plusZeroRight(value))
     })
 
-public fun monoidFold<A: Type>(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
+public fun monoidFold<A: Type u>(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
     case List.nil => ctx.identity
     case List.cons(head, tail) => ctx.parent.op(head, monoidFold(ctx, tail))
 }
 
-public theorem monoidFoldAppend<A: Type>(context ctx: Monoid<A>, xs: List<A>): (ys: List<A>) ->
+public theorem monoidFoldAppend<A: Type u>(context ctx: Monoid<A>, xs: List<A>): (ys: List<A>) ->
     monoidFold(ctx, listAppend(xs, ys)) == ctx.parent.op(monoidFold(ctx, xs), monoidFold(ctx, ys)) by proof {
     @induct(xs) {
         case List.nil => {

@@ -4,6 +4,9 @@ import lym.core.*
 import lym.collections.listAppend
 import algebra.*
 import strategies.applyTo
+import strategies.applyLaw
+
+universe u
 
 public val foldChoices: Pair<Nat, Nat> #transparent =
     withContext(addition = NatAddition, multiplication = NatMultiplication) {
@@ -33,4 +36,16 @@ public theorem explicitUniverse(prefix: List<Nat>, suffix: List<Nat>):
         @exact(monoidFoldAppend(NatAddition, prefix))
     }
     @applyTo.{0}<List<Nat>>(given, suffix)
+}
+
+public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
+    @applyLaw(A, m, "rightUnit", x)
+}
+
+public theorem additionRightUnit(x: Nat): NatAddition.parent.op(x, NatAddition.identity) == x by proof {
+    @applyLaw(Nat, NatAddition, "rightUnit", x)
+}
+
+public theorem multiplicationRightUnit(x: Nat): NatMultiplication.parent.op(x, NatMultiplication.identity) == x by proof {
+    @applyLaw(Nat, NatMultiplication, "rightUnit", x)
 }

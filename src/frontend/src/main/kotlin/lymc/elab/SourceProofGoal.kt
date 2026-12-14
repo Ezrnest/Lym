@@ -15,6 +15,8 @@ import lymc.elab.proof.LocalTypeCandidate
 import lymc.elab.proof.LocalTypeMatch
 import lymc.elab.proof.ProofProgress
 import lymc.elab.proof.RulePreview
+import lymc.elab.proof.SourceProofPlan
+import lymc.elab.proof.SourceTermQuery
 import lymc.elab.proof.proofApplicationName
 import lymc.elab.proof.proofGoalName
 import lymc.elab.proof.proofLocalMatchName
@@ -31,11 +33,16 @@ private val optionFamily = LName("lym.core.Option")
 internal class SourceProofGoal(
     private val queries: CoreTypeQueries,
     private val visibleNames: Set<LName>,
-    private val charge: (Int) -> Unit,
+    private val evaluator: SourceProofPlan,
+    private val recordField: (LymTerm, String) -> ResolvedProjection?,
 ) {
+    private fun charge(work: Int) = evaluator.chargeGeneration(work)
     private val constructors = mutableMapOf<Pair<LName, String>, LName>()
 
-    inner class Step(private val goal: ProofProgress.Open<LogicScope>, private val allocate: (LymTerm) -> LymTerm) {
+    inner class Step(
+        private val goal: ProofProgress.Open<LogicScope>, private val resolve: (Int) -> LymTerm,
+        private val allocate: (LymTerm) -> LymTerm,
+    ) {
         private val scope = goal.scope
         private val positions = scope.proofBindingPositions().also { charge(scope.bindings.size) }
         private val candidates = positions.map(scope::valueAt)
@@ -45,6 +52,48 @@ internal class SourceProofGoal(
                 charge(1)
                 LocalTypeCandidate(term, scope.bindings[position].type.weaken(scope.bindings.size - position))
             }
+        }
+
+        // Queries run in the caller's ordinary logical environment, even if a published tactic
+        // is evaluating private helper equations in a separate implementation environment.
+        fun queryTerm(query: SourceTermQuery): LymTerm {
+            charge(1)
+            val context = scope.context
+            val term = when (query) {
+                SourceTermQuery.Target -> goal.goal.proposition
+                is SourceTermQuery.TypeOf -> queries.infer(context, resolve(query.term))
+                is SourceTermQuery.Project -> {
+                    val receiver = resolve(query.receiver)
+                    val owner = queries.whnf(context, queries.infer(context, receiver))
+                    recordField(owner, query.field)?.apply(receiver)?.also { queries.infer(context, it) }
+                }
+                is SourceTermQuery.Apply -> {
+                    val function = resolve(query.function)
+                    charge(query.arguments.size)
+                    // Resolve every handle before trying the application. An expired handle
+                    // is an error even if an earlier argument already has the wrong type.
+                    val application = query.arguments.fold(function) { head, slot -> LymTerm.App(head, resolve(slot)) }
+                    try {
+                        queries.infer(context, application)
+                        application
+                    } catch (error: CoreKernelException) {
+                        if (error.missingDeclaration != null || evaluator.exhaustion != null) throw error
+                        null
+                    }
+                }
+            }
+            return option(proofReferenceName, term?.let(::reference))
+        }
+
+        fun sameTerm(left: Int, right: Int): LymTerm {
+            charge(1)
+            val context = scope.context
+            val a = resolve(left)
+            val b = resolve(right)
+            val type = queries.infer(context, a)
+            val same = queries.isTypeDefEq(context, type, queries.infer(context, b)) &&
+                queries.isDefEq(context, type, a, b)
+            return LymTerm.Const(if (same) trueConstructor else falseConstructor)
         }
 
         fun view(): LymTerm {

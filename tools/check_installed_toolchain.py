@@ -491,6 +491,9 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     choices, choices_time = replay_formalization_proof(
         maintenance, "customer.selectedFoldResults", inputs, project, client_state)
 
+    dictionary, dictionary_time = replay_formalization_proof(
+        maintenance, "customer.abstractRightUnit", inputs, project, client_state)
+
     original = client.read_text(encoding="utf-8")
     explicit_tactic = "@applyTo.{0}<List<Nat>>(given, suffix)"
     rejection_times = {}
@@ -498,6 +501,10 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         ("wrongUniverseArity", explicit_tactic,
          "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
         ("wrongProofArgument", explicit_tactic, "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
+        ("wrongDictionary", '@applyLaw(Nat, NatAddition, "rightUnit", x)',
+         '@applyLaw(Nat, NatMultiplication, "rightUnit", x)', "different conclusion"),
+        ("wrongCarrier", '@applyLaw(A, m, "rightUnit", x)', '@applyLaw(Nat, m, "rightUnit", x)', "different carrier"),
+        ("unknownField", '@applyLaw(A, m, "rightUnit", x)', '@applyLaw(A, m, "absent", x)', "no visible law"),
         ("ambiguousMonoid", "monoidFold(addition, values)", "monoidFold(values)", "ambiguous lexical context"),
         ("hiddenStrategyHelper", "import strategies.applyTo", "import strategies.planFor",
          "'planFor' is not exported by 'strategies'"),
@@ -511,9 +518,10 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     print(f"Installed checker verified published fold and generic tactics in "
           f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
     return {
-        "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices, **trust,
+        "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices,
+        "abstractRightUnit": dictionary, **trust,
         "seconds": {"providerReplay": proof_time, "publish": publish_time, "check": check_time, "replay": replay_time,
-                    "selectedFoldResults": choices_time, **rejection_times},
+                    "selectedFoldResults": choices_time, "abstractRightUnit": dictionary_time, **rejection_times},
     }
 
 

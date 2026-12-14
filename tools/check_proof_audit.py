@@ -25,7 +25,7 @@ def isolated_environment(directory):
     return {**os.environ, "JAVA_OPTS": f'{options} "-Duser.home={home}" "-Dlymc.home={directory / "installation"}"'}
 
 
-def check_case(checker, record, module, sources, client, theorem, target, *, control=None, check_mismatch=False,
+def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
                provider_control=None, theorem_axiom=""):
     maintenance = maintenance_tool(checker)
@@ -83,8 +83,7 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             inputs = ["--source-root", str(issuer / "client"), "--library", str(library), digest,
                       copy(client_root, "client", client)]
             customer = export(target, inputs)
-            if control:
-                computation = export(control, inputs)
+            computations = [(stage, name, export(name, inputs)) for stage, name in controls]
 
         # Only the independent digests and attachments survive. Each invocation gets a new JVM.
         environment = isolated_environment(receiver)
@@ -119,8 +118,8 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
         verify("clientOnly", target, customer, theorem, {target}, reported=theorem_axiom)
         verify("withProvider", target, [*customer, "--with-proof", *supplement, "--complete"], "",
                {target, theorem}, actual=theorem_axiom)
-        if control:
-            verify("computation", control, [*computation, "--complete"], "", {control})
+        for stage, name, proof in computations:
+            verify(stage, name, [*proof, "--complete"], "", {name})
 
 
 def main():
@@ -153,7 +152,8 @@ def main():
         tasks = [
             pool.submit(check_case, checker, reporter("publishedFoldProof"), "formalization",
                         ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
-                        "customer.explicitUniverse", control="customer.selectedFoldResults"),
+                        "customer.explicitUniverse", controls=(("computation", "customer.selectedFoldResults"),
+                                                               ("dictionary", "customer.abstractRightUnit"))),
             pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
                         "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",

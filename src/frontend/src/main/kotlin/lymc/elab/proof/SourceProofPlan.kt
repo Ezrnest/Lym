@@ -23,6 +23,7 @@ internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
 private val proofPlanResultName = LName("lym.proof.plan.ProofPlanResult")
 private val proofStepName = LName("lym.proof.plan.ProofStep")
+private val proofTermQueryName = LName("lym.proof.plan.ProofTermQuery")
 private val proofTypePatternName = LName("lym.proof.plan.ProofTypePattern")
 private val deferredPlanName = proofPlanName.child("deferred")
 private val listName = LName("lym.core.List")
@@ -35,10 +36,19 @@ internal sealed interface SourceTypePattern {
     data class Family(val templateType: LymTerm, val template: LymTerm, val arguments: List<Int>) : SourceTypePattern
 }
 
+internal sealed interface SourceTermQuery {
+    data object Target : SourceTermQuery
+    data class TypeOf(val term: Int) : SourceTermQuery
+    data class Project(val receiver: Int, val field: String) : SourceTermQuery
+    data class Apply(val function: Int, val arguments: List<Int>) : SourceTermQuery
+}
+
 internal class SourceStepInput(
     val goal: LymTerm,
     val preview: (SourcePlanAction.Apply) -> LymTerm,
     val matchLocals: (SourceTypePattern) -> LymTerm,
+    val queryTerm: (SourceTermQuery) -> LymTerm,
+    val sameTerm: (Int, Int) -> LymTerm,
 )
 
 internal sealed interface SourceRuleEvidence {
@@ -238,6 +248,14 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
                     val pattern = typePattern(decision.fields[decision.fields.lastIndex - 1])
                     input.matchLocals(pattern) to queryType(listName, proofLocalMatchName)
                 }
+                proofStepName.child("queryTerm") -> {
+                    val request = termQuery(decision.fields[decision.fields.lastIndex - 1])
+                    input.queryTerm(request) to queryType(optionName, proofReferenceName)
+                }
+                proofStepName.child("sameTerm") -> {
+                    val (left, right) = decision.fields.takeLast(3)
+                    input.sameTerm(referenceIndex(left), referenceIndex(right)) to CorePrelude.boolType()
+                }
                 else -> break
             }
             queries.checkTerm(CoreContext.empty, answer, type)
@@ -284,6 +302,25 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
 
     private fun queryType(family: LName, element: LName): LymTerm =
         LymTerm.App(LymTerm.Const(family, listOf(level(0))), LymTerm.Const(element))
+
+    private fun termQuery(term: LymTerm): SourceTermQuery {
+        val request = variant(proofTermQueryName, term)
+        return when (request.name) {
+            proofTermQueryName.child("target") -> SourceTermQuery.Target
+            proofTermQueryName.child("typeOf") -> SourceTermQuery.TypeOf(referenceIndex(request.fields.single()))
+            proofTermQueryName.child("project") -> {
+                val (receiver, field) = request.fields
+                val literal = evaluation.whnf(CoreContext.empty, field) as? LymTerm.Literal
+                val text = literal?.value as? CoreLiteral.TextValue
+                    ?: throw CoreKernelException("a tactic projection needs a computed field name")
+                chargeGeneration(text.payloadWords())
+                SourceTermQuery.Project(referenceIndex(receiver), text.value)
+            }
+            proofTermQueryName.child("apply") ->
+                SourceTermQuery.Apply(referenceIndex(request.fields[0]), references(request.fields[1]))
+            else -> throw CoreKernelException("unknown checked proof term query '${request.name}'")
+        }
+    }
 
     private fun typePattern(term: LymTerm): SourceTypePattern {
         val pattern = variant(proofTypePatternName, term)

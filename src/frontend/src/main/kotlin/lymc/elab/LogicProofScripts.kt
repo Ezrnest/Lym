@@ -70,6 +70,7 @@ internal class LogicProofScripts(
     private val tryAlternative: (() -> ProofProgress<LogicScope>?) -> ProofProgress<LogicScope>?,
     private val sourceTactic: (ProofStmt.Action, LogicScope, SourceProofPlan) -> SourceTacticCall,
     private val tacticLimits: TacticLimits,
+    private val recordField: (LymTerm, String, SourceSpan) -> ResolvedProjection?,
 ) {
     fun prove(script: ProofBlock, initialScope: LogicScope, goal: LymTerm): LymTerm =
         prove(script, initialScope, goal, ProofExecution())
@@ -526,7 +527,9 @@ internal class LogicProofScripts(
     ): ProofProgress<LogicScope> {
         var plan = initial
         var open = start
-        val view = SourceProofGoal(queries, visibleNames, run.evaluator::chargeGeneration)
+        val view = SourceProofGoal(queries, visibleNames, run.evaluator) { type, field ->
+            recordField(type, field, run.span)
+        }
         while (true) {
             run.evaluator.focus = open.diagnosticFocus()
             run.execution.spend()
@@ -545,7 +548,7 @@ internal class LogicProofScripts(
             fun evidence(index: Int): LymTerm = tacticEvidence(visible, index, enteredAt, run.span)
             fun charge() = run.evaluator.chargeGeneration(1)
             val step = run.evaluator.step(plan, run.implementation) {
-                val projection = view.Step(open) { term ->
+                val projection = view.Step(open, ::evidence) { term ->
                     locals.add(term)
                     run.evaluator.allocateReference().second
                 }
@@ -562,7 +565,7 @@ internal class LogicProofScripts(
                         is SourceTypePattern.Family -> matcher.family(pattern.template, pattern.arguments.map(::evidence), pattern.templateType)
                     }
                     projection.matches(found)
-                })
+                }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm)
             }
             when (step) {
                 is SourceTacticStep.Perform -> {

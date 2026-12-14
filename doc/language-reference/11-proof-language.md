@@ -211,12 +211,34 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `focus(position, nextState)` | 选中指定位置的目标。位置从 1 开始，`goal.position()` 和 `goal.goalCount()` 给出当前位置和总数。 |
 | `finish`、`fail(message)` | 前者把剩余目标交还外层证明，后者使当前尝试失败。 |
 | [`matchLocals`、`preview`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，把结果交给 `resume`。 |
+| [`queryTerm`、`sameTerm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 | [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
 
 从视图或查询取得的引用在本步续体和本步调度的子计划中有效。下一步须从新视图重新取得引用，即使目标和绑定未变。
 
 分步计划可使用 `intro`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查。`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。构造器分支可在证明块中用 `when` 和 `@induct` 展开，再在分支中调用策略。 [分步策略示例](../../examples/proof-tactics/lym.project)
+
+### 当前目标中的项
+
+`ProofStep.queryTerm(request, resume)` 在客户当前目标的上下文中解释 `ProofTermQuery`。结果是 `Option<ProofRef>`，`resume` 在本步内继续选择动作。引用保留原项的类型、实参和层级。策略本身仍是闭合的计算，可以通过引用操作带局部变量的项。
+
+| 请求 | 结果 |
+| --- | --- |
+| `target` | 当前目标的命题或所需类型 |
+| `typeOf(ref)` | 引用项在当前上下文中的类型 |
+| `project(receiver, field)` | 从实际记录读取客户可见的字段，保留依赖于接收者的类型。字段不存在或不可见时返回 `none` |
+| `apply(function, arguments)` | 依次显式应用各个引用的项，允许部分应用。应用不成立时返回 `none`，不自动插入转换或字典 |
+
+`ProofStep.sameTerm(left, right, resume)` 先比较两个项的类型，再按共同类型比较定义相等，把 `Bool` 交给 `resume`。此查询不产生等式证据。过期引用会报告错误。查询计入生成额度，生成的决定与载荷计入输出额度。已发布策略的私有实现只供计算策略，不能用它展开客户无权使用的方程。
+
+[幺半群客户](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用以下调用传入抽象类型、实际字典及参数。[策略](../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)核对 `x` 的类型，从 `m` 读取右单位律，构造 `m.rightUnit(x)` 并核对其结论。最后由 `ProofAction.exact` 提交该项。
+
+```lym source=../../tests/installed-toolchain/formalization/client/customer/Fold.lymx
+public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
+    @applyLaw(A, m, "rightUnit", x)
+}
+```
 
 ### 查找证据与预览规则
 

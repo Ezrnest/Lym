@@ -163,7 +163,9 @@
 | Fold | 发布 [Monoid 与折叠定理](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)和[泛型策略](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)，移走提供方源码。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)调用 `@applyTo<List<Nat>>` 和 `@applyTo.{0}<List<Nat>>` | `customer.explicitUniverse` 重放列出 `opaque=[algebra.monoidFoldAppend]`。`customer.selectedFoldResults` 通过 `refl` 核对 `(5,6)`，`opaque=[]`、`axioms=[]` |
 | Tree | 提供方先从[源码](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)重放 `trees.mapSize`，再发布并移走源码。[客户](../../../tests/installed-toolchain/formalization/client/customer/TreeProofs.lymx)核对叶节点归约、节点方程与映射保持大小 | 提供方重放的 `opaque` 和 `axioms` 都为空。`customer.preservedSize` 的 `opaque=[trees.mapSize]`、`axioms=[]` |
 
-Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入口及私有辅助函数和数据类型。四个单独改动都须拒绝，即层级实参数量错误、证明实参类型错误、同时启用加法和乘法后省略字典、客户导入私有的 `planFor`。核对调用或导入的源码位置。另有一次以 LymStdlib `a98184f` 的幺半群、列表算法、折叠与自然数实例签发临时扩展的记录，客户通过项目清单选择扩展，并从另一个库取得策略。
+Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入口及私有辅助函数和数据类型。泛型幺半群推广到 `Type u` 后，安装版还调用 `@applyLaw` 验证抽象字典、自然数加法和乘法的右单位律。[验收脚本](../../../tools/check_installed_toolchain.py)逐项核对七个拒绝例的诊断和位置，覆盖层级实参数量错误、证明实参类型错误、误用另一种运算、给错载体、字段不存在、同时启用加法和乘法后省略字典、客户导入私有的 `planFor`。
+
+另有一次以 LymStdlib `a98184f` 的幺半群、列表算法、折叠与自然数实例签发临时扩展的记录，客户通过项目清单选择扩展，并从另一个库取得策略。
 
 ### 从现有记录到独立复核
 
@@ -177,6 +179,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | `customer.preservedSize` | `trees.mapSize` | `customer.preservedSize`、`trees.mapSize` |
 
 两组补证后均通过 `--complete`。`customer.selectedFoldResults` 单独通过 `--complete`。五次复核的不透明定义、包公理、实际公理和签发方申报的公理清单均为空。
+
+### 开放项策略的安装版记录
+
+对 [Fold 客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)单独运行 `check_published_fold_proof`。提供方发布用时 1.10 秒，移走提供方源码后的客户检查用时 1.10 秒，重放 `customer.abstractRightUnit` 用时 1.68 秒。七个拒绝例均定位到调用或导入行。
+
+同一版检查器运行 [独立复核脚本](../../../tools/check_proof_audit.py) 的 `--jobs 3` 模式，Fold、Tree 和多重集三项共导出九份附件，整组墙钟 15.36 秒。其中 `dictionary` 单凭 25,960 字节的客户附件核验了 `customer.abstractRightUnit`，墙钟 1.64 秒。`verified` 仅列该定理，`opaque`、`opaqueDefinitions`、`packageAxioms`、`axioms` 和 `reportedAxioms` 均为空。上述计时来自单次运行，未覆盖全部发行用例。
 
 ### 多重集的商归约与公理依赖
 

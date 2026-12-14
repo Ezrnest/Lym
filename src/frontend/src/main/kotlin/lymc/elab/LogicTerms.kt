@@ -514,7 +514,11 @@ internal class LogicTerms(
             typeTerm(ast, scope)
         }
     private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, visibleNames, onGoal,
-        ::proofAlternative, ::sourceTacticPlan, tacticLimits)
+        ::proofAlternative, ::sourceTacticPlan, tacticLimits) { type, field, span ->
+            val projection = findProjection(type, field, span)
+            onLookup(field, span, listOfNotNull(projection?.field?.projection))
+            projection
+        }
 
     fun effectMatch(
         ast: Expr.When, scope: LogicScope, subject: LymTerm, subjectType: LymTerm, subjectSort: CoreLevel, observesSubject: Boolean,

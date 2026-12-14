@@ -27,6 +27,14 @@ public inductive class ProofTerm: Type {
     case sort: ProofTerm
 }
 
+// Terms stay in the current proof context. The strategy receives only a step-local handle.
+public inductive class ProofTermQuery: Type {
+    case target: ProofTermQuery
+    case typeOf(term: ProofRef): ProofTermQuery
+    case project(receiver: ProofRef, field: String): ProofTermQuery
+    case apply(function: ProofRef, arguments: List<ProofRef>): ProofTermQuery
+}
+
 public inductive class ProofLocalOrigin: Type {
     case ordinary: ProofLocalOrigin
     case inductionHypothesis(constructor: ProofTerm, fieldPosition: Nat, field: Option<ProofRef>): ProofLocalOrigin
@@ -116,6 +124,8 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case matchLocals(pattern: ProofTypePattern, resume: List<ProofLocalMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case preview(rule: ProofAction, resume: Option<ProofApplication> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case runPlanWithResult(plan: Plan, resume: ProofPlanResult -> State): ProofStep<State, Plan>
+    case queryTerm(query: ProofTermQuery, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case sameTerm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {

@@ -228,11 +228,13 @@ class ProofAuditTest {
         val client = clientInputs(fold, library, digest)
         val application = export("customer.explicitUniverse", client)
         val computation = export("customer.selectedFoldResults", client)
+        val dictionary = export("customer.abstractRightUnit", client)
         Files.delete(fold)
         Files.delete(library)
 
         checkDependency(application, provider)
         assertReport(verify(computation, complete = true), "", computation.target)
+        assertReport(verify(dictionary, complete = true), "", dictionary.target)
         val materials = ProofAttachment.read(ProofInput(application.file, application.digest))
         val stripped = materials.interfaces.getValue(published.publication)
         val imported = PublishedLogicLibrary.forProofAudit(application.file, published.publication, stripped)
