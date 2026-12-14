@@ -8,6 +8,45 @@ import kotlin.test.assertTrue
 
 class EverydaySyntaxParserTest {
     @Test
+    fun recordsAndAliasesEndBeforeGroupsWithoutExplicitVisibility() {
+        val (program, diagnostics) = parse("""
+            trusted package types
+            inductive class Box<A: Type>(item: A): Type
+            mutual {
+                inductive class Left: Type { case next(x: Right): Left }
+                inductive class Right: Type { case back(x: Left): Right }
+            }
+            type Bare = Nat
+            rulegroup facts { lemma }
+            type Label = Box<rulegroup>
+            native add for plus using jvm "lib.jar" "digest" "Owner.add" assumes lawOfAdd
+        """)
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        assertEquals(5, program.declarations.size)
+        assertEquals("Type", assertIs<InductiveClassDecl>(program.declarations[0]).sort?.render())
+        assertEquals(listOf("Left", "Right"), assertIs<MutualInductiveDecl>(program.declarations[1]).families.map { it.name })
+        assertEquals("Nat", assertIs<TypeAliasDecl>(program.declarations[2]).body.render())
+        assertEquals("facts", assertIs<RuleGroupDecl>(program.declarations[3]).name)
+        assertEquals("Box<rulegroup>", assertIs<TypeAliasDecl>(program.declarations[4]).body.render())
+        assertEquals("add", program.nativeBindings.single().name)
+    }
+
+    @Test
+    fun contextualDeclarationWordsStillNameTypes() {
+        for (name in listOf("rulegroup", "native", "ref")) {
+            val (program, diagnostics) = parse("""
+                type Alias = $name
+                interface Empty {}
+                type F = Nat -> $name
+                type G = labels.$name
+            """)
+            assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+            assertEquals(listOf(name, "Nat -> $name", "labels.$name"),
+                program.declarations.filterIsInstance<TypeAliasDecl>().map { it.body.render() })
+        }
+    }
+
+    @Test
     fun checkIsAnExpressionAndUsesOrdinaryValueBindings() {
         val fn = function("""
             fun test(flag: Bool): Bool {

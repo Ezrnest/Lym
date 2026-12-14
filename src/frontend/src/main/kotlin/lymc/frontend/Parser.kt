@@ -152,6 +152,13 @@ class Parser private constructor(
     private fun checkNativeBinding(): Boolean =
         current().kind == TokenKind.IDENT && current().text == "native" && peek(1).kind == TokenKind.IDENT
 
+    private fun checkRuleGroup(): Boolean = check(TokenKind.IDENT) && current().text == "rulegroup"
+
+    /** These identifiers can also finish a type. Only a declaration header ends the previous type. */
+    private fun contextualDeclarationStart(): Boolean =
+        isRefInterfaceStart() || (checkNativeBinding() && peek(2).isKeyword("for")) ||
+            (checkRuleGroup() && peek(1).kind in setOf(TokenKind.IDENT, TokenKind.KEYWORD) && peek(2).isSymbol("{"))
+
     private fun parseNativeBinding(): NativeBindingDecl {
         val start = advance().span.start
         val name = expectIdentifier("native binding name")
@@ -426,8 +433,7 @@ class Parser private constructor(
             )
             checkKeyword("val") -> parseTopVal(visibilityStart, visibility, coercionRoles.orEmpty())
             checkKeyword("theorem") -> parseProofDecl(visibilityStart, visibility ?: Visibility.PUBLIC)
-            check(TokenKind.IDENT) && current().text == "rulegroup" ->
-                parseRuleGroup(visibilityStart, visibility ?: Visibility.INTERNAL)
+            checkRuleGroup() -> parseRuleGroup(visibilityStart, visibility ?: Visibility.INTERNAL)
             checkKeyword("axiom") -> parseAxiomDecl(visibilityStart, visibility ?: Visibility.INTERNAL)
             checkKeyword("inductive") -> parseInductiveClassDecl(visibilityStart, visibility ?: Visibility.INTERNAL)
             checkKeyword("class") -> parseClassDecl(visibilityStart, visibility ?: Visibility.INTERNAL, modality)
@@ -823,7 +829,7 @@ class Parser private constructor(
         expectSymbol("=")
         val body = parseTypeAstUntil(
             stopSymbols = setOf(";"),
-            stopKeywords = topDeclKeywords,
+            stopAtDeclaration = true,
         )
         matchSymbol(";")
         return TypeAliasDecl(name, params, body, SourceSpan(start, previousOrCurrent().span.end), visibility, typeParams)
@@ -834,7 +840,7 @@ class Parser private constructor(
         val name = expectIdentifier("quotient type name")
         val params = parseParamList()
         expectSymbol(":")
-        val sort = parseTypeAstUntil(stopSymbols = setOf(";", "@"), stopKeywords = topDeclKeywords)
+        val sort = parseTypeAstUntil(stopSymbols = setOf(";", "@"), stopAtDeclaration = true)
         matchSymbol(";")
         return QuotientDecl(name, params, sort, SourceSpan(start, previousOrCurrent().span.end), visibility)
     }
@@ -849,7 +855,7 @@ class Parser private constructor(
         val parents = mutableListOf<InterfaceParent>()
         if (matchSymbol(":")) {
             do {
-                val type = parseTypeAstUntil(stopSymbols = setOf(",", "{"), stopKeywords = topDeclKeywords + "as")
+                val type = parseTypeAstUntil(stopSymbols = setOf(",", "{"), stopKeywords = setOf("as"), stopAtDeclaration = true)
                 val role = if (matchKeyword("as")) expectIdentifier("parent role") else null
                 parents += InterfaceParent(type, role, SourceSpan(type.span.start, previousOrCurrent().span.end))
             } while (matchSymbol(","))
@@ -871,7 +877,7 @@ class Parser private constructor(
         validateFormalOnlyModifiers(kind = "object", name = name, modifiers = modifiers, span = SourceSpan(start, previousOrCurrent().span.end))
         val typeParams = parseTypeParams()
         val targetType = if (matchSymbol(":")) {
-            parseTypeAstUntil(stopSymbols = setOf("{", "="), stopKeywords = topDeclKeywords)
+            parseTypeAstUntil(stopSymbols = setOf("{", "="), stopAtDeclaration = true)
         } else {
             null
         }
@@ -1169,7 +1175,7 @@ class Parser private constructor(
             parseConstructorParamList("use an explicit case for a nullary constructor")
         } else null
         val sort = if (matchSymbol(":")) {
-            parseTypeAstUntil(stopSymbols = setOf("{"), stopKeywords = topDeclKeywords)
+            parseTypeAstUntil(stopSymbols = setOf("{"), stopAtDeclaration = true)
         } else {
             null
         }
@@ -2400,6 +2406,7 @@ class Parser private constructor(
         stopKeywords: Set<String> = emptySet(),
         stopBeforeNextNamedParam: Boolean = false,
         stopAtSpecification: Boolean = false,
+        stopAtDeclaration: Boolean = false,
     ): TypeAst {
         val start = current().span.start
         val parts = mutableListOf<Token>()
@@ -2409,8 +2416,10 @@ class Parser private constructor(
         while (!check(TokenKind.EOF)) {
             val token = current()
             if (stopAtSpecification && angle == 0 && paren == 0 && brace == 0 && token.isSymbol("#")) break
-            if (angle == 0 && paren == 0 && brace == 0 && "interface" in stopKeywords && isRefInterfaceStart()) break
-            if (angle == 0 && paren == 0 && brace == 0 && token.text in stopKeywords && !startsCallableType(tokens, index)) {
+            if (angle == 0 && paren == 0 && brace == 0 && stopAtDeclaration &&
+                parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true && contextualDeclarationStart()) break
+            if (angle == 0 && paren == 0 && brace == 0 &&
+                (token.text in stopKeywords || (stopAtDeclaration && token.text in topDeclKeywords)) && !startsCallableType(tokens, index)) {
                 if (token.kind == TokenKind.KEYWORD ||
                     isClassInitializerStart() && parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             }
@@ -2671,6 +2680,7 @@ class Parser private constructor(
         private val contractSpecifications = setOf("requires", "ensures", "invariant")
         private val callEvidenceKeywords = setOf("using", "gives")
         private val topDeclKeywords = setOf(
+            "mutual",
             "public",
             "private",
             "internal",

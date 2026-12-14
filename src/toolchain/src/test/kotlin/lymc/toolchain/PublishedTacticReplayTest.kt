@@ -61,6 +61,7 @@ internal class PublishedTacticReplayTest : ReplayCacheFixture() {
             package shapes
             import lym.core.*
             universe u
+            public inductive class Box<A: Type u>(value: A): Type u
             mutual {
                 public inductive class Left<n: Nat>: Type {
                     case zero: Left<0>
@@ -70,7 +71,6 @@ internal class PublishedTacticReplayTest : ReplayCacheFixture() {
                     case back<k: Nat>(tail: Left<k>): Right<true>
                 }
             }
-            public inductive class Box<A: Type u>(value: A): Type u
         """.trimIndent()
         val client = source("client/Split.lymx", """
             package client
