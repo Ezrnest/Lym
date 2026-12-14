@@ -108,7 +108,7 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
 internal fun selectWorker(
     target: LName, publication: ArtifactIdentity, steps: List<ModuleReplayStep>, declarations: List<WorkerDeclaration>,
 ): WorkerAttachment {
-    val closure = declarations.mapTo(hashSetOf()) { it.name }
+    val closure = declarations.associateBy { it.name }
     val layouts = linkedMapOf<LName, Int>()
     val parameters = buildMap {
         for (declaration in declarations) declaration.family?.let { putAll(it.constructorParameters) }
@@ -130,8 +130,8 @@ internal fun selectWorker(
         val selected = input.membersWithProofs(step.memberProofs).filter { (member, _) ->
             member.program.replayName in closure
         }
-        // For a public class without selected methods the pinned layout is sufficient.
-        if (input.exported && selected.isEmpty()) {
+        // A pinned layout alone cannot recover a private parent initializer.
+        if (closure.getValue(input.name).sourceLayout == null) {
             layouts[input.name] = selection.size
             return@forEachSubmission
         }
@@ -174,7 +174,7 @@ internal data class WorkerAttachment(
                     candidate.families.none { it.replayName == target } &&
                     candidate.families.drop(1).all { names.add(it.replayName) }
                 is DeclarationCandidate.NominalClass -> candidate.name != target &&
-                    (!candidate.exported || candidate.members.isNotEmpty()) &&
+                    (!candidate.exported || candidate.members.isNotEmpty() || candidate.recipe.parent != null) &&
                     candidate.members.all { method ->
                         !method.kind.virtual && method.name == method.program.replayName &&
                             names.add(method.name) && programAllowed(method.program) &&
@@ -236,7 +236,7 @@ internal data class WorkerAttachment(
                         is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
                             input.exported, input.exportEquation)
                         is DeclarationCandidate.NominalClass -> if (input.members.isEmpty()) {
-                            nominalClass(input.name, input.recipe, exported = false)
+                            nominalClass(input.name, input.recipe, exported = input.exported)
                         } else replayMembers(input, step.memberProofs)
                         else -> throw LogicInputError("invalid worker declaration for '$target'")
                     }

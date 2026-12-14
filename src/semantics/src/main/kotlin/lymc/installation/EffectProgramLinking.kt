@@ -34,13 +34,32 @@ private val stringType = LymTerm.Const(LName("lym.core.String"))
 private val callable = LName("lym.program.semantics.callable")
 private val factorySelectionsAtCode = callable.child("linkedFactorySelectionsAtCode")
 
-internal fun logicalEntryType(source: CheckedEffectInterface): LymTerm? {
+// A handler may catch every raised error. The linked table still carries those
+// errors between rows, independently of the public bound on escaping errors.
+private val CheckedEffectProgram.linkedError get() = sir.coreErrorType ?: LymTerm.Const(CorePrelude.NOTHING)
+
+internal fun CheckedEffectProgram.logicalEntryType(): LymTerm? = logicalEntryType(sourceInterface, linkedError)
+
+private fun logicalEntryType(source: CheckedEffectInterface, error: LymTerm): LymTerm? {
     val arguments = source.arguments
     if (source.universeParameters.isNotEmpty() || arguments.typeParameters.isNotEmpty() ||
         arguments.requirements.isNotEmpty() || arguments.entryObservations.isNotEmpty()) return null
-    val result = applyConstant(linkedComputationFamily, rank,
-        listOf(CorePrelude.unitType(), LymTerm.Const(source.errorBound ?: CorePrelude.NOTHING), source.returnType))
+    val result = applyConstant(linkedComputationFamily, rank, listOf(CorePrelude.unitType(), error, source.returnType))
     return arguments.workerDomains.foldRight(result, LymTerm::Pi)
+}
+
+/** Only the signed computation supplies the table's error type in a thin
+ * interface. The full domain, result and ambient arguments are checked again. */
+internal fun ImportedEffectCall.logicalEntryType(declared: LymTerm, exception: (LName) -> Boolean): LymTerm? {
+    var result = declared
+    repeat(sourceInterface.arguments.workerDomains.size) {
+        result = (result as? LymTerm.Pi)?.codomain ?: return null
+    }
+    val (head, arguments) = result.constantApplication() ?: return null
+    if (head.name != linkedComputationFamily || arguments.size != 3) return null
+    val error = arguments[1] as? LymTerm.Const ?: return null
+    if (error.levels.isNotEmpty() || error.name != CorePrelude.NOTHING && !exception(error.name)) return null
+    return logicalEntryType(sourceInterface, error)
 }
 
 internal data class LogicalEffectEntry(val declaration: UncheckedDeclaration, val exposesRequest: Boolean)
@@ -55,7 +74,7 @@ internal class EffectDispatchImage(
 ) {
     val kernel = implementation.copy()
     val system = CorePrelude.unitType()
-    val error = entry.sir.coreErrorType ?: LymTerm.Const(CorePrelude.NOTHING)
+    val error = entry.linkedError
     val ambient = listOf(system, error)
     val table: LymTerm
     val key: LymTerm

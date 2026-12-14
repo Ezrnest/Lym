@@ -560,6 +560,15 @@ CASES = {
         ("wrongExit", "m.light = light", "m.light = !light", ["#ensures"]),
         ("wrongFootprint", "#modifies { m.count, m.light }", "#modifies { m.light }", ["#reads/#modifies"]),
     ]),
+    "exceptions": implementation_case("exceptions", "nested/Recover.lym", "used/Recovered.lymx", "used.recovered", [
+        ("wrongClientCarrier", "Unit, RuntimeException", "Unit, Nothing", ["type mismatch"]),
+        ("wrongInvocation", "entry(n, fail)", "entry(Nat.Succ(n), fail)", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongEntryCarrier", "Unit, RuntimeException", "Unit, Nothing", ["type mismatch"]),
+        ("wrongRaisedPost", "r.done = false", "r.done = true", ["#ensures"]),
+        ("unchanged", "run(r, k, fail", "run(r, n, fail", ["declared decrease"]),
+        ("wrongReturnedPost", "r.done = true", "r.done = false", ["#ensures"]),
+    ]),
     "peers": implementation_case("peers", "nested/Peers.lym", "used/Peers.lymx", "used.decreasing", [
         ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
     ], provider_rejections=[

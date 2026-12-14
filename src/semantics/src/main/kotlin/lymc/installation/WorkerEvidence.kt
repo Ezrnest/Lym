@@ -130,8 +130,12 @@ internal class WorkerTypes(
         for (layout in classes) for (symbol in layout.generatedNames) put(symbol, layout)
     }
 
+    // Publishing a subclass seals the equations that initialize its parent.
+    // A worker must reproduce those equations from the original arguments.
+    private fun CheckedNominalClass.needsRecipe() = name !in exports || parentInitializers.isNotEmpty()
+
     fun sourceRecipe(name: LName, memberOwners: Set<LName>): NominalClassRecipe? =
-        owners[name]?.takeIf { it.name == name && (name !in exports || name in memberOwners) }?.sourceRecipe
+        owners[name]?.takeIf { it.name == name && (it.needsRecipe() || name in memberOwners) }?.sourceRecipe
 
     fun family(name: LName): WorkerFamily? = if (name in owners) null else
         environment.lookupInductive(name)?.let { WorkerFamily(it, exports, ghosts, parameters) }
@@ -151,9 +155,10 @@ internal class WorkerTypes(
         // Even unused fields must be well typed when the layout is regenerated.
         return buildSet {
             fun requireTerm(term: LymTerm) { addAll(termDependencies(term, null)) }
-            if (symbol in exports) layout.publicLayout().declaredTypes.forEach(::requireTerm)
+            if (!layout.needsRecipe()) layout.publicLayout().declaredTypes.forEach(::requireTerm)
             else {
-                val recipe = checkNotNull(layout.sourceRecipe)
+                val recipe = layout.sourceRecipe
+                    ?: throw CoreKernelException("worker layout '$symbol' needs its parent initializer")
                 recipe.typeParameters.forEach { requireTerm(it.type) }
                 recipe.parameters.forEach { requireTerm(it.type) }
                 recipe.referenceProtocol?.members?.forEach { requireTerm(it.type) }

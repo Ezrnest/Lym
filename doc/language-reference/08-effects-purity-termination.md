@@ -57,7 +57,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 每次直接自调用都要按实参检查下降及 `#requires`。需要补充下降证据时可在调用前使用 `check { relation(smaller, current) } by proof { ... }`。 [关系与递归契约示例](../../tests/fixtures/language/checked-well-founded-recursion.lym)
 
-[有状态的直接自递归](../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)也可使用关系子句。例如 `#decreases (c, Nearer, access(c))` 指定按游标 `Pair<Nat,Bool>` 的第一分量下降。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。抛出异常时保留此前的写入。 [单工作体完成规则](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [前缀权限](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx)
+[有状态的直接自递归](../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)也可使用关系子句。例如 `#decreases (c, Nearer, access(c))` 指定按游标 `Pair<Nat,Bool>` 的第一分量下降。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。[递归调用抛出异常](../../tests/installed-toolchain/worker-evidence/exceptions/nested/Recover.lym)时保留此前的写入。外层处理器可用 `#ensures throws` 提供的异常及字段性质，内部计算入口仍使用实际传递的异常类型。 [单工作体完成规则](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [前缀权限](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx)
 
 **当前支持范围。** [全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)的单组普通形参可用关系形式，含前提和依赖返回值。下降参数须有数据类型。载体和关系可使用固定的泛型参数，不能依赖每次重新传入的值形参。见证在入口的完整上下文检查，递归调用沿实际子树继续。必要的下降证明可以是局部事实或定义相等的反身性证明。递归调用须传入全部普通实参，调用前提也须静态成立。[序列](../../tests/installed-toolchain/recursion/step/Series.lymx)把下降参数放在种子值之后，返回类型带有同一长度索引。
 

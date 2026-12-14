@@ -373,6 +373,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 错误的准备参数、入口见证、不下降的调用、假前提、错误的退出性质或少列一个写入字段均被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还检查替换下降参数、关系、见证及改为每次加二的实现。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)以距离 0、1、2、5、10、23 运行，计数等于距离，返回值与对象中的标志都只在距离为偶数时为真。针对这些输入的运行观察与一般的退出契约分别核对。
 
+### 递归的异常出口和处理器
+
+[提供方](../../../tests/installed-toolchain/worker-evidence/exceptions/nested/Recover.lym)自己定义 `Previous(y,x) = Succ(y) == x` 和入口可达性见证。每一步递归都增加同一对象的计数，在零处按参数正常返回或抛出调用者传入的对象。前者证明字段等于结果，后者证明字段为假且异常正是传入的对象。外层处理器在调用处使用这两条异常事实，另证 `#terminating #nothrow`。此时内部仍用 `RuntimeException` 传递异常。[客户](../../../tests/installed-toolchain/worker-evidence/exceptions/used/Recovered.lymx)从独立发布的签名取得程序的计算入口，证明它等于提供方所给的入口。
+
+安装版 `--profile --case exceptions --case relations --jobs 2` 用时 20.49 秒。异常用例的客户证明 11,190 字节，实现附件 96,473 字节。首次、原会话复查、新进程恢复分别用 1,051、2、981 毫秒，分别定型 2、0、0 条客户声明。移走源码、库和缓存后，完整复核用时 2.05 秒，峰值 RSS 431 MiB，两项均无公理或不透明依赖。
+
+客户或提供方擅自把异常类型改成 `Nothing`、客户更换入口实参、递归未下降、写错正常或异常字段都会失败。[附件回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)另查用公开签名代替父类初始化、把传给父类的消息改成常量再换回原发布标识。两种改动均被拒绝。
+
 ### 带度量分支的依赖返回
 
 [依赖返回](../../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym)和[共享计数器](../../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)两个原例都以 `left(n)` 同度量调用后续成员，在 `right` 的后继分支以 `k` 调回。两者都保留静态布尔前提，结果长度由输入决定。安装版分别用 2.55、4.54 秒检查源码，未使用公理。

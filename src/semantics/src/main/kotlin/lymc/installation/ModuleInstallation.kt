@@ -947,7 +947,7 @@ class CheckedModule private constructor(
         if (target !in replay.exports || replay.effectPrograms.keys.any { it !in closure && it !in constructors }) {
             throw CoreKernelException("unrelated worker implementation for '$target'")
         }
-        val type = logicalEntryType(program.sourceInterface)
+        val type = program.logicalEntryType()
             ?: throw CoreKernelException("unsupported linked computation for '$target'")
         val links = WorkerLinks(replay.effectPrograms, closure, imports, resolve)
         val image = replay.effectDispatchImage(target, links.modules)
@@ -1477,12 +1477,15 @@ class InstallationTransaction internal constructor(
         ensureOpen()
         val symbol = name.child("\$linkedEntry")
         val program = findEffectProgram(name) ?: return null
-        val expected = logicalEntryType(program.sourceInterface) ?: return null
         if (snapshot.environment.lookup(symbol) == null) {
             snapshot.checkDeclaration(linkedEntryDefinition(name, symbol)?.declaration ?: return null)
         }
         val declared = checkNotNull(snapshot.environment.lookup(symbol))
-        if (!snapshot.isTypeDefEq(CoreContext.empty, declared.type, expected)) {
+        val expected = when (program) {
+            is CheckedEffectProgram -> program.logicalEntryType()
+            is ImportedEffectCall -> program.logicalEntryType(declared.type) { hasNominalAncestor(it, exceptionRoot, checkVisibility = false) }
+        }
+        if (expected == null || !snapshot.isTypeDefEq(CoreContext.empty, declared.type, expected)) {
             throw CoreKernelException("published linked entry '$name' disagrees with its effect signature")
         }
         return symbol
@@ -1490,7 +1493,7 @@ class InstallationTransaction internal constructor(
 
     private fun linkedEntryDefinition(name: LName, symbol: LName): LogicalEffectEntry? {
         val program = findEffectProgram(name) as? CheckedEffectProgram ?: return null
-        val type = logicalEntryType(program.sourceInterface) ?: return null
+        val type = program.logicalEntryType() ?: return null
         if (program.virtualMethod != null) return null
         val deployed = resolveWorker?.let { CheckedModule.sourceDeployment(program, ::findEffectProgram, it) }.orEmpty()
         val image = CheckedModule.dispatchImage(program, kernel, deployed, kernel::implementationKernel,

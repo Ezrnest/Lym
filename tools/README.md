@@ -107,6 +107,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 `relations` 检查[游标](../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)的关系递归。客户证明只涉及准备步骤，另交实现后独立核验调用前提、下降、可达性、读写范围和退出后件。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态游标的关系递归)
 
+`exceptions` 检查[递归的异常出口和处理器](../doc/roadmap/v0.1.1/acceptance.md#递归的异常出口和处理器)。客户直接使用已发布的计算入口。把计算入口的异常类型与公开契约混用、改变调用实参或写错任一出口的字段都必须失败。
+
 `families` 检查写入 `Counter.stamp` 后返回 `Vec<n>` 的带度量程序。`Stamp` 的逻辑字段依赖一组互归纳类型。导出后移走源码、库和缓存，单独复核 `used.indexed` 与 `nested.caller`。篡改返回长度或客户准备参数必须失败。
 
 `helpers` 的工作体与客户证明共同使用 `nested.removeZero`。分开核对仅客户、另交定理、只补实现、两类材料一起补四种情况。实现附件含这条公开定理及其所需的私有定义和引理，核验通过后可同时解决待补定理与计算入口。客户附加的同名副本仍须通过独立检查。

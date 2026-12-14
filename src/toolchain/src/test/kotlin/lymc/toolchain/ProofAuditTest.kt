@@ -10,9 +10,11 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runLogic
 import lymc.cli.check.runMaintenance
@@ -612,6 +614,39 @@ class ProofAuditTest {
         val wrong = EffectProofs(proofs.normalExits, proofs.dataAccess, proofs.postconditions,
             termination = LymTerm.Const(LName("lym.core.Nat")), completionPoints = proofs.completionPoints)
         assertContains(fixture.check(selected.copy(steps = listOf(step.copy(effectProofs = wrong)))), "#terminating")
+    }
+
+    @Test fun workerEvidenceReplaysTheCaughtExceptionAndTheActualRecursiveExit() {
+        val fixture = WorkerFixture("exceptions", "Recover.lym", "Recovered.lymx", "recovered")
+        val selected = fixture.selected
+        val workers = selected.steps.mapNotNull { step ->
+            val candidate = step.candidate as? DeclarationCandidate.EffectProgram ?: return@mapNotNull null
+            candidate.sir.name to (candidate to checkNotNull(step.effectProofs))
+        }.toMap()
+        val (run, induction) = workers.values.single { (program, _) -> program.sir.measure != null }
+        val (caller, handler) = workers.getValue(selected.target)
+        assertEquals(setOf(LName("nested.Report")), selected.publicLayouts.keys)
+        val halt = selected.steps.single { it.candidate.replayName == LName("nested.Halt") }
+        assertNotNull((halt.candidate as DeclarationCandidate.NominalClass).recipe.parent)
+        assertIs<EffectMeasure.Relational>(run.sir.measure)
+        assertFalse(run.noThrow)
+        assertTrue(caller.noThrow)
+        assertEquals(LymTerm.Const(LName("lym.core.RuntimeException")), caller.sir.coreErrorType)
+        assertEquals(run.sir.coreErrorType, caller.sir.coreErrorType)
+        assertNotNull(induction.termination)
+        assertNotNull(induction.dataAccess)
+        assertEquals(2, induction.postconditions.size)
+        assertNotNull(handler.normalExits)
+        assertNotNull(handler.termination)
+        fixture.rejectSource(fixture.original.replace("Unit, RuntimeException", "Unit, Nothing"), "type mismatch")
+        fixture.rejectSource(fixture.original.replace("r.done = false", "r.done = true"), "#ensures")
+        fixture.rejectSource(fixture.original.replace("run(r, k, fail", "run(r, n, fail"), "declared decrease")
+        val different = fixture.altered(fixture.original.replace("RuntimeException(message)", "RuntimeException(\"other\")"))
+        fixture.verifyInIsolation()
+        assertContains(fixture.check(different), "worker implementation differs")
+        val missing = selected.steps.filterNot { it === halt }.mapIndexed { index, step -> step.copy(declaration = index) }
+        val layouts = selected.publicLayouts + (halt.candidate.replayName to halt.declaration)
+        assertContains(fixture.check(selected.copy(steps = missing, publicLayouts = layouts)), "parent initializer")
     }
 
     @Test fun workerEvidenceChecksTheActualRelationEntryWitnessAndAccessLaw() {
