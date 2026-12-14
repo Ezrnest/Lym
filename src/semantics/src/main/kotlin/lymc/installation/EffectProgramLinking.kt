@@ -6,6 +6,7 @@ import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CorePrelude
 import lymc.core.LName
+import lymc.core.LymEnvironment
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.UncheckedDeclaration
@@ -270,7 +271,10 @@ internal class EffectDispatchImage(
         return body((context.size - 1 downTo 0).map(::bound), context)
     }
 
-    fun logicalEntry(name: LName, type: LymTerm, external: Collection<CheckedModule> = emptyList()): LogicalEffectEntry {
+    fun logicalEntry(
+        name: LName, type: LymTerm, external: Collection<CheckedModule>,
+        imports: LymEnvironment = publication.environment,
+    ): LogicalEffectEntry {
         val body = openBody()
         val domains = entry.sir.arguments.workerDomains
         // A separately pinned worker supplies code, never a new public computation equation.
@@ -281,7 +285,7 @@ internal class EffectDispatchImage(
         val raw = domains.foldRight(value, LymTerm::Lam)
         val declaration = UncheckedDeclaration(name, type, raw)
         return if (external.isEmpty()) LogicalEffectEntry(declaration, exposesRequest = request != null)
-        else closeDeployment(kernel, publication, declaration, external)
+        else closeDeployment(kernel, imports, publication.environment, declaration, external)
     }
 
     // Keep the observable request and any immediate return under its actual reply binder.

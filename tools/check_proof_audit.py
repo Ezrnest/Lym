@@ -222,6 +222,7 @@ def deployed_callers(checker, record, origin, profile):
                 if origin == "private-types" and module == "middle":
                     check_rejections(checker, inputs, issuer.directory, issuer.environment, audit.elapsed, [
                         ("hiddenInCaller", "import origin.advance", "import origin.advance\nimport origin.Box", ["Box"]),
+                        ("aliasInCaller", "import origin.advance", "import origin.advance\nimport origin.Payload", ["Payload"]),
                     ])
                 worker = issuer.export_worker(name, inputs, pin)
                 shutil.rmtree(issuer.directory / "provider")
@@ -234,6 +235,7 @@ def deployed_callers(checker, record, origin, profile):
             if origin == "private-types":
                 check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
                     ("hiddenInClient", "import outer.entry", "import outer.entry\nimport origin.Path", ["Path"]),
+                    ("aliasInClient", "import outer.entry", "import outer.entry\nimport origin.Payload", ["Payload"]),
                     ("wrongPreparation", "prepare)(to)", "prepare)(Nat.Succ(to))", ["type mismatch"]),
                 ])
             issuer.export(target, client)

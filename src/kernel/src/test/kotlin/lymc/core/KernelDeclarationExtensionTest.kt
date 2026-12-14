@@ -159,6 +159,42 @@ class KernelDeclarationExtensionTest {
         assertFailsWith<CoreKernelException> { kernel.infer(empty, application) }
     }
 
+    @Test fun implementationOrdersPrivateAliasesBetweenFamiliesWithoutExportingThem() {
+        val kernel = LymKernel.create()
+        val leaf = LName("Impl.Leaf")
+        val wrapper = LName("Impl.Wrapper")
+        val payload = LName("Impl.payload")
+        kernel.checkInductive(lccInductive(leaf.value, type(0)) {
+            constructor(leaf.child("nil").value, LymTerm.Const(leaf))
+        })
+        kernel.checkDeclaration(UncheckedDeclaration(payload, type(0), LymTerm.Const(leaf)))
+        kernel.checkInductive(lccInductive(wrapper.value, type(0)) {
+            constructor(wrapper.child("pack").value, LymTerm.Pi(LymTerm.Const(payload), LymTerm.Const(wrapper)))
+        })
+        val unrelated = LName("Impl.unrelated")
+        kernel.checkDeclaration(UncheckedDeclaration(unrelated, type(0), prop()))
+        val assumption = LName("Impl.assumption")
+        kernel.checkDeclaration(UncheckedDeclaration(assumption, statement, transparency = CoreTransparency.OPAQUE, trusted = true))
+        val names = kernel.environment.allDeclarations().mapTo(hashSetOf()) { it.name }
+        val roots = setOf(wrapper.child("rec"), wrapper.child("pack"))
+        kernel.finishModule(listOf(payload), emptyList(), emptySequence())
+        val projection = kernel.projectCoreImplementation(names, roots)
+        assertTrue(projection.externalReferences.isEmpty())
+        assertEquals(listOf(leaf, payload, wrapper), projection.entries.map { item ->
+            when (item) {
+                is CoreInterfaceEntry.Inductives -> item.block.inductives.single().name
+                is CoreInterfaceEntry.Definition -> item.declaration.name
+                else -> fail("unexpected entry $item")
+            }
+        })
+        assertTrue(kernel.selectedInterfaceEquations(names).isEmpty())
+        assertEquals(LymTerm.Const(payload), kernel.whnfChecked(LymTerm.Const(payload)))
+        for (invalid in listOf(emptySet(), roots + assumption, roots + LName("Impl.absent"))) {
+            assertFailsWith<CoreKernelException> { kernel.projectCoreImplementation(names, invalid) }
+        }
+        assertFailsWith<CoreKernelException> { kernel.projectCoreImplementation(names - wrapper.child("pack"), roots) }
+    }
+
     @Test fun repeatedInterfaceProjectionKeepsEquationsAndTrustInTheirOwnScope() {
         val assumption = LName("Interface.assumption")
         val helper = LName("Interface.helper")

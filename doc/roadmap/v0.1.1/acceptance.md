@@ -468,11 +468,11 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 ### 跨发布调用中的私有归纳类型
 
-`--case privateDeployment` 的[底层程序](../../../tests/installed-toolchain/worker-evidence/private-types/origin/Advance.lym)用私有的 `Box<A>` 存值，构造 `Path.next(Path.start(...))`，再由递归的私有全函数解出结果。[中间层](../../../tests/installed-toolchain/worker-evidence/deployment/middle/Repeat.lym)调用两次，[外层](../../../tests/installed-toolchain/worker-evidence/deployment/outer/Direct.lym)同时调用前两层。三个发布中只有底层的实现附件携带两份类型声明。底层还定义了未使用的 `Unused`，无需交付。[客户](../../../tests/installed-toolchain/worker-evidence/linked/used/Prepared.lymx)只使用公开库。
+`--case privateDeployment` 的[底层程序](../../../tests/installed-toolchain/worker-evidence/private-types/origin/Advance.lym)用私有的 `Box<A>` 存值，`Path.start` 的字段和读取函数都通过私有别名 `Payload<A>` 指向这份记录。程序构造 `Path.next(Path.start(...))`，再由递归的私有全函数解出结果。[中间层](../../../tests/installed-toolchain/worker-evidence/deployment/middle/Repeat.lym)调用两次，[外层](../../../tests/installed-toolchain/worker-evidence/deployment/outer/Direct.lym)同时调用前两层。三个发布中只有底层的实现附件携带两份归纳声明和中间的别名。底层还定义了未使用的 `Unused`，无需交付。[客户](../../../tests/installed-toolchain/worker-evidence/linked/used/Prepared.lymx)只使用公开库。
 
-安装版 `--profile --case privateDeployment --case separateDeployment --case specializedDeployment --jobs 3` 一次运行用时 32.58 秒。私有类型用例的三份实现依次为 25,403、5,952、6,610 字节，客户证明 17,443 字节。客户首次、原会话复查、新进程恢复分别用 1,191、3、1,337 毫秒，分别定型 1、0、0 条声明。移走签发目录后完整复核用时 1.68 秒，峰值 RSS 451 MiB，反序提交也通过。没有实际公理或待核项。
+安装版 `--profile --case privateDeployment --case specializedDeployment --case heuristic --jobs 3` 一次运行用时 33.92 秒。私有类型用例的三份实现依次为 28,692、5,952、6,610 字节，客户证明 17,443 字节。客户首次、原会话复查、新进程恢复分别用 986、2、1,312 毫秒，分别定型 1、0、0 条声明。移走签发目录后完整复核用时 1.65 秒，峰值 RSS 435 MiB，反序提交也通过。没有实际公理或待核项。
 
-中间层和客户都不能导入私有类型。更改准备参数、缺任一被调实现或从附件删去 `Box` 都会失败。[补证回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)另让同一文件的两个计算入口复用这组类型，并核对三个公开接口和上层的两份实现附件中均没有这两份类型声明。
+中间层和客户都不能导入私有类型或别名。更改准备参数、缺任一被调实现或从附件删去 `Box` 或 `Payload` 都会失败。[补证回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)另让同一文件的两个计算入口复用这组类型，分别导出并单独复核实现。三个公开接口和上层的实现附件均不重复携带这些声明。
 
 ## 三组数学项目
 

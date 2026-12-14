@@ -6,14 +6,16 @@ import lym.program.linking.LinkedComputation
 universe u
 
 private inductive class Box<A: Type u>(value: A): Type u
+private type Payload(A: Type u) = Box<A>
 private inductive class Path<A: Type u>: Type u {
-    case start(seed: Box<A>): Path<A>
+    case start(seed: Payload<A>): Path<A>
     case next(prefix: Path<A>): Path<A>
 }
 private inductive class Unused(value: Nat): Type
 
+private fun read(box: Payload<Nat>): Nat #total = box.value
 private fun finish(path: Path<Nat>): Nat #total = when (path) {
-    case Path.start(box) => box.value
+    case Path.start(box) => read(box)
     case Path.next(prefix) => Nat.Succ(finish(prefix))
 }
 

@@ -140,6 +140,18 @@ internal class WorkerTypes(
     fun family(name: LName): WorkerFamily? = if (name in owners) null else
         environment.lookupInductive(name)?.let { WorkerFamily(it, exports, ghosts, parameters) }
 
+    /** A constructor telescope can use local aliases and computations, which
+     * in turn may require other inductive families. Exclude nominal layouts. */
+    fun implementationNames(): Set<LName> = buildSet {
+        for (inductive in environment.allInductives()) {
+            if (owns(inductive.name)) family(inductive.name)?.let { addAll(it.members) }
+        }
+        for (declaration in environment.allDeclarations()) {
+            if (declaration.kind == LDeclarationKind.CHECKED_DEFINITION && declaration.name !in owners &&
+                owns(declaration.name)) add(declaration.name)
+        }
+    }
+
     fun references(symbol: LName): Set<LName> {
         val layout = owners[symbol]
         if (layout == null) {

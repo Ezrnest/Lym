@@ -672,7 +672,7 @@ class CheckedModule private constructor(
         val tacticBodies = buildMap {
             for ((name, signature) in signatures) {
                 if (signature.tacticReferenceParameters == null || checked.environment.lookup(name)?.value == null) continue
-                val implementation = checked.projectCoreImplementation(publicOwned, name, regenerateClasses)
+                val implementation = checked.projectCoreImplementation(publicOwned, setOf(name), regenerateClasses)
                 val support = implementation.entries.filter { entry ->
                     val published = publicEntries[entry.providedName()]
                     published == null || entry is CoreInterfaceEntry.Definition && published is CoreInterfaceEntry.Signature
@@ -899,14 +899,7 @@ class CheckedModule private constructor(
         WorkerTypes(checked.environment, nominalClasses.values, exports, ghostParameters, constructorParameters, ::ownsDeclaration)
     }
 
-    internal val workerFamilyMembers: Set<LName> by lazy {
-        buildSet {
-            for (family in checked.environment.allInductives()) {
-                if (!ownsDeclaration(family.name)) continue
-                workerTypes.family(family.name)?.let { addAll(it.members) }
-            }
-        }
-    }
+    internal val workerTypeSupport by lazy { workerTypes.implementationNames() }
 
     private fun workerDeclarations(
         target: LName, entry: lymc.core.DeclarationShape, deployed: Set<CheckedModule> = emptySet(),
@@ -1515,7 +1508,7 @@ class InstallationTransaction internal constructor(
         val deployed = resolveWorker?.let { CheckedModule.sourceDeployment(program, ::findEffectProgram, it) }.orEmpty()
         val image = CheckedModule.dispatchImage(program, scope, deployed, scope::implementationKernel,
             { findEffectProgram(it) as? CheckedEffectProgram }, { findRecordAccessor(it)?.accessor })
-        return image.logicalEntry(symbol, type, deployed)
+        return image.logicalEntry(symbol, type, deployed, (outer ?: this).priorEnvironment)
     }
 
     /** A descriptor and its layout theorem are checked together and share their actual arguments. */

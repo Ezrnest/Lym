@@ -42,17 +42,23 @@ fun LymKernel.projectCoreInterface(
     return projectCore(ownedNames, roots, equations, regenerations)
 }
 
-/** Retain the checked computation reachable from an entry for a separate execution scope. */
+/** Retain checked computations and inductive blocks for a separate execution
+ * scope. This projection does not add equations to the logical publication. */
 fun LymKernel.projectCoreImplementation(
-    ownedNames: Set<LName>, root: LName, regenerations: List<CoreInterfaceRegeneration>,
+    ownedNames: Set<LName>, roots: Set<LName>, regenerations: List<CoreInterfaceRegeneration> = emptyList(),
 ): CoreInterfaceProjection {
+    if (roots.isEmpty() || !ownedNames.containsAll(roots) || ownedNames.any { environment.lookup(it) == null }) {
+        throw CoreKernelException("Core implementation roots must belong to the checked implementation")
+    }
     val equations = ownedNames.filterTo(linkedSetOf()) { name ->
         environment.lookup(name)?.let {
             it.kind == LDeclarationKind.CHECKED_DEFINITION && it.transparency == CoreTransparency.TRANSPARENT
         } == true
     }
-    if (root !in equations) throw CoreKernelException("'$root' has no checked executable equation")
-    return projectCore(ownedNames, setOf(root), equations, regenerations)
+    for (root in roots) if (root !in equations && environment.lookup(root)?.origin != LDeclarationOrigin.KERNEL_GENERATED) {
+        throw CoreKernelException("'$root' has no checked executable equation or inductive declaration")
+    }
+    return projectCore(ownedNames, roots, equations, regenerations)
 }
 
 private fun LymKernel.projectCore(

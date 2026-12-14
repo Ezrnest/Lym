@@ -173,10 +173,18 @@ class ProofAuditTest {
             val surface = assertNotNull(PublishedLogicLibrary.read(LogicLibraryInput(library, pin))
                 .contents.modules.getValue(module).surface)
             assertTrue(surface.core.none { it is CoreInterfaceEntry.Inductives })
+            assertTrue(surface.core.filterIsInstance<CoreInterfaceEntry.Definition>()
+                .none { it.declaration.name.value.endsWith(".Payload") })
             assertEquals(if (origin == "private-types" && module == "middle") 2 else 1,
                 surface.core.filterIsInstance<CoreInterfaceEntry.Signature>().count { it.name.value.endsWith(".\$linkedEntry") })
             maintain(listOf("export-worker", symbol, "--output", file.toString(), "--publication", pin) + source + workers)
             selected[symbol] = WorkerAttachment.read(ProofInput(file, ArtifactIdentity.file(file).hex))
+            if (module == "middle" && origin == "private-types") {
+                val second = root.resolve("once.lymworker")
+                maintain(listOf("export-worker", "middle.once", "--output", second.toString(), "--publication", pin) +
+                    source + workers)
+                assertEquals(1, WorkerAttachment.read(ProofInput(second, ArtifactIdentity.file(second).hex)).steps.size)
+            }
             if (module == "outer") export("outer.issued", source + workers)
             if (workers.isNotEmpty()) {
                 command(listOf("check") + source + workers)
@@ -208,6 +216,9 @@ class ProofAuditTest {
             val families = implementation.steps.mapNotNull { it.candidate as? DeclarationCandidate.Inductive }
             assertEquals(listOf("Box", "Path"), families.map { it.replayName.value.substringAfterLast('.') })
             assertTrue(families.none { it.exported })
+            val aliases = implementation.steps.mapNotNull { it.candidate as? DeclarationCandidate.Definition }
+            assertEquals(listOf("Payload"), aliases.map { it.replayName.value.substringAfterLast('.') })
+            assertTrue(aliases.single().typeAlias && !aliases.single().exported)
         }
         assertEquals(1, selected.getValue("middle.twice").steps.size)
         assertEquals(1, selected.getValue("outer.caller").steps.size)
@@ -227,11 +238,13 @@ class ProofAuditTest {
         assertContains(maintain(verify + caller + advance, 1), "missing implementation of '$intermediate'")
         assertContains(maintain(verify + caller + twice, 1), "missing implementation of '$leaf'")
         if (origin == "private-types") {
-            val changed = implementation.copy(steps = implementation.steps.drop(1)
-                .mapIndexed { index, step -> step.copy(declaration = index) })
-            val file = Files.write(root.resolve("missing-type.lymworker"), changed.encode())
-            val incomplete = listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
-            assertContains(maintain(verify + caller + twice + incomplete, 1), "Box")
+            for (missing in listOf("Box", "Payload")) {
+                val retained = implementation.steps.filterNot { it.candidate.replayName.value.endsWith(".$missing") }
+                val changed = implementation.copy(steps = retained.mapIndexed { index, step -> step.copy(declaration = index) })
+                val file = Files.write(root.resolve("missing-type.lymworker"), changed.encode())
+                val incomplete = listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
+                assertContains(maintain(verify + caller + twice + incomplete, 1), missing)
+            }
         }
         val issued = root.resolve("outer.issued.lymproof")
         val own = listOf("verify-proof", "outer.issued", issued.toString(), ArtifactIdentity.file(issued).hex, "--complete")
