@@ -68,9 +68,11 @@ ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," Cla
 ClassParameter ::= (Visibility? ("ghost"? "val" | "var"))? Ident ":" Type
 ClassMethod   ::= ("public" | "internal")? ("open" "override"? | "override")?
                   "fun" Ident TypeParams? Params+ (":" Type)? FunctionSpec* FunctionBody
-InterfaceDecl ::= "interface" Ident TypeParams? "{" InterfaceMember+ "}"
-                | "interface" Ident TypeParams? ":" Parents ("{" InterfaceMember* "}")?
+InterfaceDecl ::= "interface" Ident InterfaceParams? "{" InterfaceMember+ "}"
+                | "interface" Ident InterfaceParams? ":" Parents ("{" InterfaceMember* "}")?
                 | "ref" "interface" Ident "{" InterfaceMember+ "}"
+InterfaceParams ::= "<" InterfaceParam ("," InterfaceParam)* ">"
+InterfaceParam  ::= "out"? TypeParam
 Parents       ::= Type | NamedParent ("," NamedParent)*
 NamedParent   ::= Type "as" Ident
 InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type

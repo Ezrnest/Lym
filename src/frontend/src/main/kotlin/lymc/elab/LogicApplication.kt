@@ -7,7 +7,11 @@ import lymc.frontend.ast.Expr
 internal class LogicUnsolved(span: SourceSpan, detail: String) : LogicDiagnostic(span, detail)
 
 /** A missing source argument has no builder. Only solved core terms are passed to kernel queries. */
-internal data class LogicArgument(val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?) {
+internal data class LogicArgument(
+    val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?,
+    val contextHint: ((LymTerm, TelescopeInference, Int) -> LymTerm?)?,
+) {
+    constructor(span: SourceSpan, source: Expr?, build: ((LymTerm?) -> LymTerm)?) : this(span, source, build, null)
     constructor(span: SourceSpan, build: ((LymTerm?) -> LymTerm)?) : this(span, null, build)
 }
 
@@ -144,7 +148,14 @@ internal class LogicApplication(
         ordered: Map<Int, (LymTerm?) -> LymTerm?> = emptyMap(),
         deferredBinders: Int = 0,
         evaluationOrder: List<Int>? = null,
+        resultInputs: ContextGoal.Inputs? = null,
     ): ResolvedApplication {
+        if (resultInputs != null) {
+            check(expected == null && domains.size == arguments.size)
+            var returned = result
+            repeat(deferredBinders) { returned = (returned as LymTerm.Pi).codomain }
+            resultInputs.constrain(inference, checkNotNull(returned.withoutInnerBinders(deferredBinders)), domains.size)
+        }
         if (expected != null && domains.size == arguments.size) {
             var returned = result
             repeat(deferredBinders) { returned = (returned as LymTerm.Pi).codomain }
@@ -164,11 +175,17 @@ internal class LogicApplication(
                 val i = it.next()
                 val arg = arguments[i]
                 try {
+                    // A context can determine generic arguments needed by an earlier operand.
+                    // Collect only its type here. Evaluation still follows the written order.
+                    val hint = if (arg.contextHint != null && domain(i) == null) {
+                        arg.contextHint.invoke(kernel.whnf(declarationScopes[i], domains[i]), inference, i)
+                            ?.also { constrainType(domains[i], it, i) }
+                    } else null
                     if (waitingForOperand) {
                         ordered[i]?.invoke(domain(i))?.let { constrainType(domains[i], it, i) }
                         continue
                     }
-                    val term = arg.build?.invoke(domain(i, hint = true)) ?: terms[i] ?: continue
+                    val term = arg.build?.invoke(domain(i, hint = true) ?: hint) ?: terms[i] ?: continue
                     val extended = replyContext?.invoke()
                     if (extended != null && extended !== context) {
                         val added = extended.size - context.size

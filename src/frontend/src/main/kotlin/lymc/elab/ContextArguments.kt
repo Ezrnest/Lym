@@ -97,10 +97,12 @@ internal sealed interface LexicalContextResolution {
     data class Ambiguous(val names: List<String>, val representative: Selected) : LexicalContextResolution
     data class Missing(val premise: String? = null) : LexicalContextResolution
 
-    fun requireCandidate(type: LymTerm, span: SourceSpan): Selected = when (this) {
+    fun requireCandidate(type: LymTerm, span: SourceSpan): Selected = requireCandidate(span) { type.renderDiagnostic() }
+
+    fun requireCandidate(span: SourceSpan, describe: () -> String): Selected = when (this) {
         is Selected -> this
         is Ambiguous -> representative
-        is Missing -> throw LogicDiagnostic(span, "missing lexical context for ${type.renderDiagnostic()}" +
+        is Missing -> throw LogicDiagnostic(span, "missing lexical context for ${describe()}" +
             (premise?.let { " (required by $it)" } ?: ""))
     }
 

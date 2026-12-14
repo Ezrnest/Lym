@@ -205,6 +205,7 @@ internal class ModuleChecker(
     private val pendingSymbols = mutableListOf<Map<String, List<LogicSymbol>>>()
     private val implicitParameters = mutableMapOf<LName, Int>()
     private val primaryConstructors = mutableSetOf<LName>()
+    private val dictionaryOutputs = mutableMapOf<LName, Set<Int>>()
     private val jvmNames = mutableMapOf<String, Pair<String, String?>>()
     private val sourceWork = mutableMapOf<String, SourceModuleWork>()
     private val nativeScopes = mutableMapOf<String, LogicModuleScope>()
@@ -793,14 +794,17 @@ internal class ModuleChecker(
         for (files in pendingSymbols) for (declarations in files.values) for (symbol in declarations) {
             implicitParameters[symbol.name] = symbol.implicitParameters
             if (symbol.primaryConstructor) primaryConstructors.add(symbol.name)
+            (symbol.sourceShape as? DeclarationShape.Outputs)?.let { dictionaryOutputs[symbol.name] = it.positions }
         }
         pendingSymbols.clear()
         val generics = java.util.Map.copyOf(implicitParameters)
         val primary = java.util.Set.copyOf(primaryConstructors)
+        val outputs = java.util.Map.copyOf(dictionaryOutputs)
         val activeReads = arrayOfNulls<ProofGroupReads>(plan.files.size)
         val elaborators = plan.files.mapIndexed { file, program ->
             SourceElaborator(
                 program, plan.imports.getValue(program), implicitParameters = generics, primaryConstructors = primary,
+                dictionaryOutputs = outputs,
                 onLookup = { spelling, span, options ->
                     activeReads[file]?.lookup(spelling, options)
                     observations?.lookup(spelling, span, options)

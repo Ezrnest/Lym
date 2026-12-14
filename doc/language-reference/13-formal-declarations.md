@@ -175,7 +175,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
     SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat> = ops
 ```
 
-`context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。参数所需的类型先根据接收者、已写实参和适用的结果约束求解。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
+`context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。先根据接收者、已写实参和适用的结果约束求解查找输入。没有标记[输出参数](#接口的输出参数)的接口以全部参数为输入。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
 
 对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
@@ -258,7 +258,28 @@ public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
 
 接口值可以显式传给 `context` 形参，也可以从调用点的词法上下文取得。省略一组 `context` 实参时，从调用的接收者、已写实参和预期类型确定所需接口，并按[词法查找规则](#1381-context-参数)选择候选。所需类型无法推断、缺少候选或存在歧义时须显式给出相应实参。显式实参跳过查找。
 
-`withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，包含所有泛型参数。匹配时先从所需记录推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
+#### 接口的输出参数
+
+普通接口的参数可以写 `out`。以 `Reader<C, A>` 为例，给出容器类型 `C` 即可查找，选中的字典决定取值类型 `A`。
+
+```lym
+universe u, v
+public interface Reader<C: Type u, out A: Type v> { fun read(x: C): A }
+public fun fetch<C: Type u, A: Type v>(x: C, context reader: Reader<C, A>): A #transparent = reader.read(x)
+public fun counts(): Reader<Nat, Nat> #transparent = Reader.mk<Nat, Nat>({ x: Nat -> Nat.Succ(x) })
+public fun run(x: Nat): Nat #transparent {
+    val y = withContext(num = counts()) { fetch(x = x) }
+    return y
+}
+```
+
+此处 `x` 确定输入为 `Nat`。即使局部变量 `y` 没有类型标注，编译器也能从 `num` 推断出 `A = Nat`。如果同层还有一个 `Reader<Nat, Bool>`，则两个直接候选冲突。即使写成 `fetch<Nat, Nat>(x)` 或用返回类型要求 `Nat`，也须显式选择，例如 `fetch(x, num)`。内层只有 `Reader<Nat, Bool>` 时，输出与 `Nat` 冲突会在调用处报错。
+
+输出可以有多个，也可以是值索引。输入的类型不能依赖先前的输出。只用于输出参数类型的层级随输出确定。直接值、父投影和构造函数遵守同样的输入限制。确定候选后，用其完整类型推断后续实参、上下文与结果，核对已有约束。若连输入也不能确定，即使作用域内只有一个字典也须补足信息。 [跨包与索引示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/OutputParameterTest.kt)
+
+#### 实例构造函数
+
+`withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，其输入位置须包含所有泛型参数。匹配时先从所需记录的输入推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
 
 例如，下列[半环与加法群的投影函数](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。
 

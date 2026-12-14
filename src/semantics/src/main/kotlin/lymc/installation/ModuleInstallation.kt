@@ -44,6 +44,7 @@ import lymc.core.weaken
 import lymc.intrinsic.FixedWidthInteger
 import lymc.intrinsic.IntrinsicOperation
 import lymc.signature.CallPhase
+import lymc.signature.firstDependentInput
 import lymc.signature.NominalFieldName
 import lymc.signature.ParameterField
 import lymc.signature.preludeMember
@@ -512,6 +513,12 @@ class CheckedModule private constructor(
             record.projectionNames.take(fields.size).all { it in projections } &&
                 kernel.hasRecordPrefix(record, fields.size)
         }
+    }
+
+    fun supportsDictionaryOutputs(name: LName, outputs: Set<Int>): Boolean {
+        val family = checked.environment.lookupInductive(name) as? LRecordClass ?: return false
+        return outputs.isNotEmpty() && outputs.all { it in family.parameterBinders.indices } &&
+            firstDependentInput(family.parameterBinders, outputs) == null
     }
 
     fun nominalClassOf(name: LName): CheckedNominalClass? =

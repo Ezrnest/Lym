@@ -318,6 +318,7 @@ internal class LogicTerms(
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
     private val sourceBindings: Map<LName, LogicNameBinding>,
+    private val dictionaryOutputs: Map<LName, Set<Int>> = emptyMap(),
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
     onTactic: ((TacticTrace) -> Unit)? = null,
@@ -768,10 +769,11 @@ internal class LogicTerms(
         }
     }
 
-    fun bind(start: LogicScope, typeParams: List<TypeParam>, params: List<Param>, recordFields: Boolean = false): LogicScope {
+    fun bind(start: LogicScope, typeParams: List<TypeParam>, params: List<Param>, recordFields: Boolean = false,
+             interfaceParameters: Boolean = false): LogicScope {
         var scope = start
         for (p in typeParams) {
-            if (p.isOutput) throw LogicDiagnostic(p.span, "output parameters require instance elaboration")
+            if (p.isOutput && !interfaceParameters) throw LogicDiagnostic(p.span, "only an interface can declare output parameters")
             val bound = typeAnnotation(p.bound, scope)
             scope = scope.extend(p.name, bound, parameterGroups = totalParameterGroups(p.bound, bound))
         }
@@ -983,9 +985,9 @@ internal class LogicTerms(
             is LexicalContextResolution.Missing -> null
         }
 
-    fun resolveContext(scope: LogicScope, type: LymTerm, span: SourceSpan, ghost: Boolean = false): LexicalContextResolution =
+    fun contextLookup(span: SourceSpan, ghost: Boolean = false) = ContextLookup(kernel, dictionaryOutputs, span) { scope ->
         LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
-            ghost, scope.instanceRules) { record ->
+            ghost, scope.instanceRules, dictionaryOutputs) { record ->
             val parents = record.projectionNames.mapNotNull { name ->
                 if (name !in visibleNames || sourceBindings[name]?.sourceShape != DeclarationShape.Parent) null
                 else checkedAccessor(name)?.takeUnless { it.isGhost }
@@ -994,14 +996,26 @@ internal class LogicTerms(
             // Both the empty and non-empty lookup depend on this record's visible parent roles.
             onLookup("parents of ${record.name}", span, listOf(record.name) + parents.map { it.projection })
             parents
-        }.resolve(type)
+        }
+    }
+
+    private fun contextArgument(
+        scope: () -> LogicScope, span: SourceSpan, trial: CallTrial?, ghost: Boolean,
+        inputs: () -> FunctionGrouping.Inputs?, slot: Int, evaluation: ProgramCallEvaluation? = null,
+        save: (PureValue) -> Unit = {},
+    ): LogicArgument {
+        val lookup = contextLookup(span, ghost)
+        return LogicArgument(span, null, { type ->
+            contextValue(scope(), type, span, trial, ghost, inputs(), slot, evaluation, lookup).also(save).term
+        }, if (!lookup.hasOutputs) null else { formal, solver, arity -> lookup.infer(scope(), formal, solver, arity) })
+    }
 
     private fun contextValue(
         scope: LogicScope, expected: LymTerm?, span: SourceSpan, trial: CallTrial?, ghost: Boolean,
-        inputs: FunctionGrouping.Inputs?, slot: Int, evaluation: ProgramCallEvaluation? = null,
+        inputs: FunctionGrouping.Inputs?, slot: Int, evaluation: ProgramCallEvaluation?, lookup: ContextLookup,
     ): PureValue {
         val type = expected ?: throw LogicUnsolved(span, "cannot infer the type of the lexical context argument")
-        val resolved = resolveContext(scope, type, span, ghost)
+        val resolved = lookup.resolve(scope, type)
         val selected = resolved.requireCandidate(type, span)
         val ambiguity = resolved.ambiguity(type, span)
         if (trial != null) trial.context = trial.context.withContext(selected, ambiguity)
@@ -1337,7 +1351,8 @@ internal class LogicTerms(
         val role = when (rule) {
             ScopedContextRule.INSTANCE -> {
                 if (hasParameterGroups(name)) invalid()
-                return scope.activateInstance(InstanceRule(declaration, signature, sourceBindings[name]?.functionShape, kernel, entry.span))
+                return scope.activateInstance(InstanceRule(declaration, signature, sourceBindings[name]?.functionShape,
+                    kernel, entry.span, dictionaryOutputs))
             }
             ScopedContextRule.VALUE_COERCION -> CoercionRole.VALUE
             ScopedContextRule.TYPE_COERCION -> CoercionRole.TYPE
@@ -1787,9 +1802,8 @@ internal class LogicTerms(
         }
         val count = signature?.genericParameterCount ?: implicitParameters[global] ?: implicitParameters[resolved] ?: 0
         var inputGroups: FunctionGrouping.Inputs? = null
-        fun context(slot: Int) = LogicArgument(where) { type ->
-            contextValue(scope, type, where, trial, slot in signature?.ghostParameters.orEmpty(), inputGroups, slot - count).term
-        }
+        fun context(slot: Int) = contextArgument({ scope }, where, trial, slot in signature?.ghostParameters.orEmpty(),
+            { inputGroups }, slot - count)
         fun solve(prefix: List<LogicArgument>, remaining: List<LogicArgument> = emptyList()): LymTerm {
             if (valueCall && !postcondition) {
                 inputGroups = resolvedInputs(global, signature?.contextParameters.orEmpty(),
@@ -3444,6 +3458,10 @@ internal class LogicTerms(
             }
             return overload(base.name, span, candidates, evaluation = callEvaluation, fallback = { failure ->
                 if (applied != null || operands.isEmpty() || using.isNotEmpty() || labels.isNotEmpty()) throw failure
+                // A function-valued field must be evaluated before the written operands, like a local closure.
+                if (callEvaluation != null) {
+                    return@overload programApply(Expr.Call(base, arguments, span), scope, genericCount, callEvaluation)
+                }
                 val callable = try {
                     programRead(base, null, scope, null, genericCount)
                 } catch (pending: LogicPendingDeclaration) {
@@ -3737,9 +3755,8 @@ internal class LogicTerms(
                 List(inferredOwnerArguments) { null } + explicit, scope, operands)
         }
         if (logicalCall) {
-            fun context(slot: Int) = LogicArgument(span) { type ->
-                contextValue(scope, type, span, trial, slot in ghosts, inputGroups, slot - staticCount).term
-            }
+            fun context(slot: Int) = contextArgument({ scope }, span, trial, slot in ghosts,
+                { inputGroups }, slot - staticCount)
             val inputs = if (labels.isEmpty()) {
                 generics + callOperands.mapIndexed { index, input ->
                     input?.let { LogicArgument(it.span, it.source, it::logicalTerm) } ?: context(staticCount + index)
@@ -3775,11 +3792,15 @@ internal class LogicTerms(
         }
         val operands = callOperands.mapIndexed { i, input ->
             val binder = staticCount + i + if (i < directCount) 0 else declaredRequirements.size
-            LogicArgument(input?.span ?: span) { type ->
+            fun save(value: PureValue) {
+                values[i] = value.sir
+                valueDepths?.set(i, currentScope().bindings.size)
+            }
+            if (input == null) return@mapIndexed contextArgument(::currentScope, span, trial, binder in ghosts,
+                { inputGroups }, i, orderedCall?.evaluation, ::save)
+            LogicArgument(input.span) { type ->
                 val authoredIndex = if (contextPlan == null) i else contextPlan[i]
                 val value = when {
-                    input == null -> contextValue(currentScope(), type, span, trial, binder in ghosts, inputGroups, i,
-                        orderedCall?.evaluation)
                     binder in ghosts -> {
                         val authored = orderedCall?.arguments?.get(checkNotNull(authoredIndex))
                         val logical = if (authored == null) input else programOperand(authored, currentScope(), 0)
@@ -3798,8 +3819,7 @@ internal class LogicTerms(
                     type == null && typeBindings[binder] -> input.typeValue(null)
                     else -> input.build(type)
                 }
-                values[i] = value.sir
-                valueDepths?.set(i, currentScope().bindings.size)
+                save(value)
                 value.term
             }
         }

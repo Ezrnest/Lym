@@ -29,7 +29,7 @@ internal data class ScopedInstanceRule(val rule: InstanceRule, val depth: Int)
  * before we look for any of its lexical inputs. No proof obligations are discharged by search. */
 internal class InstanceRule(
     val declaration: LDeclaration, signature: CallableSignature, val shape: SourceShape.Function?,
-    kernel: CoreTypeQueries, span: SourceSpan,
+    kernel: CoreTypeQueries, span: SourceSpan, outputs: Map<LName, Set<Int>> = emptyMap(),
 ) {
     val name get() = declaration.name
     val genericCount = signature.genericParameterCount
@@ -60,8 +60,10 @@ internal class InstanceRule(
         val result = rest.withoutInnerBinders(premiseCount)
             ?: invalid("cannot use a premise in its result type")
         resultFamily = record(result)
-        if ((0 until genericCount).any { !result.usesOuterBinder(it) }) {
-            invalid("must determine its generic arguments from the result")
+        val hidden = outputs[resultFamily.name].orEmpty()
+        val inputs = familyApplication(result).second.filterIndexed { index, _ -> index !in hidden }
+        if ((0 until genericCount).any { slot -> inputs.none { it.usesOuterBinder(slot) } }) {
+            invalid("must determine its generic arguments from the result inputs")
         }
     }
 }
@@ -72,6 +74,7 @@ internal class LexicalContextSearch(
     private val scope: LogicScope, private val kernel: CoreTypeQueries, private val span: SourceSpan,
     private val grouping: FunctionGrouping, private val project: (LymTerm, LymTerm) -> NominalUpcast?,
     includeGhostValues: Boolean, rules: List<ScopedInstanceRule>,
+    private val outputs: Map<LName, Set<Int>> = emptyMap(),
     private val parents: ((LRecordClass) -> List<RecordFieldBinding>)? = null,
 ) {
     private val bindings = scope.visibleContextBindings()
@@ -79,7 +82,7 @@ internal class LexicalContextSearch(
         .groupBy { it.depth }
     private val builders = rules.groupBy { it.depth }
     private val depths = if (builders.isEmpty()) bindings.keys else (bindings.keys + builders.keys).sortedDescending()
-    private val active = mutableListOf<LymTerm>()
+    private val active = mutableListOf<ContextGoal>()
     private val path = mutableListOf<String>()
     private val visibleParents = mutableMapOf<LName, List<RecordFieldBinding>>()
     private var remaining = MAX_ATTEMPTS
@@ -89,9 +92,23 @@ internal class LexicalContextSearch(
         const val MAX_DEPTH = 32
     }
 
-    fun resolve(expected: LymTerm): LexicalContextResolution {
+    fun resolve(type: LymTerm): LexicalContextResolution {
+        val inputs = if (outputs.isEmpty()) null else
+            dictionaryInputs(kernel, outputs, kernel.whnf(scope.context, type), span)
+        val result = resolve(inputs ?: ContextGoal.Exact(type))
+        if (inputs != null && result is Selected) {
+            val supplied = kernel.infer(scope.context, result.evidence.term)
+            if (!kernel.isTypeDefEq(scope.context, type, supplied)) {
+                throw LogicDiagnostic(span, "lexical context output mismatch: '${result.name}' supplies " +
+                    "${supplied.renderDiagnostic()}, expected ${type.renderDiagnostic()}")
+            }
+        }
+        return result
+    }
+
+    fun resolve(expected: ContextGoal): LexicalContextResolution {
         if (builders.isEmpty()) return search(expected)
-        if (active.any { kernel.isTypeDefEq(scope.context, it, expected) }) fail("cycle", expected)
+        if (active.any { it.sameKey(kernel, scope.context, expected) }) fail("cycle", expected)
         if (active.size >= MAX_DEPTH) fail("budget exhausted (depth $MAX_DEPTH)", expected)
         active.add(expected)
         try {
@@ -101,13 +118,13 @@ internal class LexicalContextSearch(
         }
     }
 
-    private fun fail(reason: String, expected: LymTerm, role: String? = null): Nothing {
+    private fun fail(reason: String, expected: ContextGoal, role: String? = null): Nothing {
         val route = if (role == null) path else path + role
-        throw IncompleteInstanceSearch(span, "instance search $reason for ${expected.renderDiagnostic()}" +
+        throw IncompleteInstanceSearch(span, "instance search $reason for ${expected.describe()}" +
             if (route.isEmpty()) "" else " via ${route.joinToString(" -> ")}")
     }
 
-    private fun spend(expected: LymTerm, role: String? = null) {
+    private fun spend(expected: ContextGoal, role: String? = null) {
         if (--remaining < 0) fail("budget exhausted ($MAX_ATTEMPTS attempts)", expected, role)
     }
 
@@ -117,7 +134,7 @@ internal class LexicalContextSearch(
     /** A role is a checked field of the actual value. Keep distinct paths even when they visit the
      * same record family. Only the resulting dictionary terms determine whether paths coincide. */
     private fun collectParents(
-        receiver: Selected, type: LymTerm, expected: LymTerm, candidates: MutableList<Selected>, length: Int = 0,
+        receiver: Selected, type: LymTerm, expected: ContextGoal, candidates: MutableList<Selected>, length: Int = 0,
     ) {
         val (head, arguments) = familyApplication(type)
         val family = record(head ?: return) ?: return
@@ -130,16 +147,21 @@ internal class LexicalContextSearch(
             val value = ContextEvidence.Projected(receiver.evidence, field)
             val selected = Selected(name, receiver.depth, value)
             val result = kernel.infer(scope.context, value.term)
-            if (kernel.isTypeDefEq(scope.context, result, expected)) candidates.add(selected)
+            if (expected.matches(kernel, scope.context, result)) candidates.add(selected)
             else collectParents(selected, kernel.whnf(scope.context, result), expected, candidates, length + 1)
         }
     }
 
-    private fun search(expected: LymTerm): LexicalContextResolution {
+    private fun search(expected: ContextGoal): LexicalContextResolution {
         var missing = Missing()
-        val target by lazy(LazyThreadSafetyMode.NONE) { kernel.whnf(scope.context, expected) }
-        val targetHead by lazy(LazyThreadSafetyMode.NONE) { familyApplication(target).first }
-        val searchParents by lazy(LazyThreadSafetyMode.NONE) { parents != null && targetHead?.let(::record) != null }
+        val exactType = (expected as? ContextGoal.Exact)?.type
+        val target by lazy(LazyThreadSafetyMode.NONE) { exactType?.let { kernel.whnf(scope.context, it) } }
+        val targetRecord by lazy(LazyThreadSafetyMode.NONE) {
+            when (expected) {
+                is ContextGoal.Exact -> familyApplication(checkNotNull(target)).first?.let(::record)
+                is ContextGoal.Inputs -> expected.family
+            }
+        }
         for (depth in depths) {
             val typed = bindings[depth].orEmpty().map { binding ->
                 val slot = bound(scope.bindings.lastIndex - binding.position)
@@ -148,29 +170,29 @@ internal class LexicalContextSearch(
             fun LexicalContextBinding.local() =
                 ContextEvidence.Local(position, scope.valueAt(position), scope.groupedParameters[position]?.shape)
             val exact = typed.mapNotNull { (binding, type) ->
-                if (!kernel.isTypeDefEq(scope.context, type, expected)) null
+                if (!expected.matches(kernel, scope.context, type)) null
                 else Selected(binding.name, depth, binding.local())
             }
             choose(expected, exact)?.let { return it }
             val projected = mutableListOf<Selected>()
             for ((binding, type) in typed) {
-                project(type, expected)?.let { view ->
+                if (exactType != null) project(type, exactType)?.let { view ->
                     val local = binding.local()
                     projected += Selected(binding.name, depth, ContextEvidence.Parent(local.position,
-                        kernel.whnf(scope.context, type), expected, view.apply(local.term), local.shape))
+                        kernel.whnf(scope.context, type), exactType, view.apply(local.term), local.shape))
                 }
-                if (searchParents) collectParents(Selected(binding.name, depth, binding.local()),
+                if (parents != null && targetRecord != null) collectParents(Selected(binding.name, depth, binding.local()),
                     kernel.whnf(scope.context, type), expected, projected)
             }
             choose(expected, projected)?.let { return it }
 
             val rules = builders[depth] ?: continue
-            val head = targetHead ?: continue
+            val family = targetRecord ?: continue
             val applicable = mutableListOf<Selected>()
             for ((rule, _) in rules) {
-                if (rule.resultFamily.name != head.name) continue
+                if (rule.resultFamily.name != family.name) continue
                 spend(expected)
-                val result = attempt(rule, target, depth) ?: continue
+                val result = attempt(rule, expected, target, depth) ?: continue
                 when (result) {
                     is Selected -> applicable += result
                     is Ambiguous -> return result
@@ -182,11 +204,26 @@ internal class LexicalContextSearch(
         return missing
     }
 
-    private fun choose(expected: LymTerm, candidates: List<Selected>): LexicalContextResolution? {
+    private fun choose(expected: ContextGoal, candidates: List<Selected>): LexicalContextResolution? {
         if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates.single()
+        val type = when (expected) {
+            is ContextGoal.Exact -> expected.type
+            is ContextGoal.Inputs -> {
+                val types = candidates.map { kernel.infer(scope.context, it.evidence.term) }
+                if (types.drop(1).any { !kernel.isTypeDefEq(scope.context, it, types.first()) }) {
+                    val choices = candidates.zip(types).joinToString { (candidate, actual) ->
+                        "${candidate.name}: ${actual.renderDiagnostic()}"
+                    }
+                    throw IncompleteInstanceSearch(span,
+                        "ambiguous lexical context for ${expected.describe()} from $choices")
+                }
+                types.first()
+            }
+        }
         val distinct = ArrayList<Selected>(candidates.size)
         for (candidate in candidates) {
-            val same = distinct.indexOfFirst { kernel.isDefEq(scope.context, expected, candidate.evidence.term, it.evidence.term) }
+            val same = distinct.indexOfFirst { kernel.isDefEq(scope.context, type, candidate.evidence.term, it.evidence.term) }
             if (same < 0) distinct += candidate
             else if (distinct[same].name != candidate.name)
                 distinct[same] = distinct[same].copy(name = "${distinct[same].name} = ${candidate.name}")
@@ -195,11 +232,11 @@ internal class LexicalContextSearch(
         return if (distinct.size == 1) first else Ambiguous(distinct.map { it.name }, first)
     }
 
-    private fun attempt(rule: InstanceRule, target: LymTerm, depth: Int): LexicalContextResolution? {
+    private fun attempt(rule: InstanceRule, goal: ContextGoal, target: LymTerm?, depth: Int): LexicalContextResolution? {
         val generic = List(rule.genericCount) { LogicArgument(span, null) }
         val prefix = try {
             LogicApplication(kernel, scope.context, rule.declaration, null, generic, span)
-                .resolvePrefix(target, deferredBinders = rule.premiseCount)
+                .resolvePrefix(target, deferredBinders = rule.premiseCount, resultInputs = goal as? ContextGoal.Inputs)
         } catch (_: LogicDiagnostic) {
             // Only inferred static slots are present. Their types or levels may rule out this builder.
             return null
@@ -207,7 +244,8 @@ internal class LexicalContextSearch(
         var rest = prefix.resultType(rule.declaration)
         var result = rest
         repeat(rule.premiseCount) { result = (result as LymTerm.Pi).codomain }
-        if (!kernel.isTypeDefEq(scope.context, checkNotNull(result.withoutInnerBinders(rule.premiseCount)), target)) return null
+        val actual = checkNotNull(result.withoutInnerBinders(rule.premiseCount))
+        if (!goal.matches(kernel, scope.context, actual)) return null
 
         val name = rule.name.sourceDeclarationSpelling()
         val inputs = rule.shape?.let { grouping.Inputs(it, emptyList()) }
@@ -240,7 +278,7 @@ internal class LexicalContextSearch(
             path.removeLast()
         }
         val evidence = ContextEvidence.Instance(prefix, premises.map { it.evidence }, inputs?.result())
-        kernel.checkTerm(scope.context, evidence.term, target)
+        kernel.checkTerm(scope.context, evidence.term, actual)
         val description = if (premises.isEmpty()) name else premises.joinToString(", ", "$name(", ")") { it.name }
         val selected = Selected(description, depth, evidence)
         return ambiguity?.let { Ambiguous(it, selected) } ?: selected

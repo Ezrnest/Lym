@@ -34,6 +34,7 @@ sealed interface DeclarationShape {
     data class Alias(val type: SourceShape) : DeclarationShape
     data class Value(val type: SourceShape) : DeclarationShape
     data object Parent : DeclarationShape
+    data class Outputs(val positions: Set<Int>) : DeclarationShape
 }
 
 interface ShapedSymbol {
@@ -276,6 +277,7 @@ private fun logicSymbols(
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
             parameters, sourceShape = when (decl) {
                 is FunDecl -> decl.declarationShape(scope, program)
+                is FormalInterfaceDecl -> decl.outputPositions().takeIf { it.isNotEmpty() }?.let(DeclarationShape::Outputs)
                 is TypeAliasDecl -> scope.aliasShape(program, decl)?.let(DeclarationShape::Alias)
                 is TopValDecl -> decl.type?.let { scope.valueShape(program, it) }?.let(DeclarationShape::Value)
                 else -> null

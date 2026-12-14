@@ -500,7 +500,7 @@ private sealed interface EffectInvocation : CallCandidate {
 private data class WrittenEffectCall(
     val invocation: EffectInvocation, val error: LymTerm.Const?, val parameters: List<LymTerm>,
     val operands: List<PureValue?>, val receiver: PureValue?, val expected: LymTerm?,
-    val inputGroups: FunctionGrouping.Inputs?,
+    val inputGroups: FunctionGrouping.Inputs?, val lookups: Map<Int, ContextLookup>,
 )
 
 private data class EffectCallContexts(
@@ -2776,6 +2776,18 @@ internal fun elaborateEffectBody(
                 }
             val inference = if (typeCount == 0 && universeParameters.isEmpty()) null else
                 effectTypeInference(checkNotNull(named).target, explicitTypes, explicitLevels, call.span)
+            val lookups = if (slots == null || prefix != null) emptyMap() else
+                parameterTypes.indices.filterNot { it in slots }.associateWith { terms.contextLookup(call.span) }
+            val contextPatterns by lazy(LazyThreadSafetyMode.NONE) {
+                val prefixScopes = (telescope.typeParameters.map { it.type } + parameterTypes)
+                    .runningFold(CoreContext.empty) { prior, type -> prior.extend(null, type) }
+                lookups.keys.associateWith { kernel.whnf(prefixScopes[typeCount + it], parameterTypes[it]) }
+            }
+            val inferOutputs = inference != null && lookups.values.any { it.hasOutputs }
+            fun inferContexts(final: Boolean) {
+                if (inferOutputs) checkNotNull(inference).at(scope)
+                    .collectContextOutputs(lookups, contextPatterns, scope, typeCount, final)
+            }
             val callback = invocation as? EffectInvocation.Callback
             fun ordinaryDomain(slot: Int, prior: (Int) -> PureValue?): LymTerm? {
                 val type = callback?.shapeAt(scope)?.parameterTypes?.get(slot)
@@ -2817,6 +2829,10 @@ internal fun elaborateEffectBody(
                     return@writtenArgumentOperands value
                 }
                 argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                if (inferOutputs) {
+                    inferContexts(final = false)
+                    argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                }
                 val callInference = checkNotNull(inference)
                 val template = telescope.callbackParameter(slot)
                 if (template != null) {
@@ -2835,6 +2851,10 @@ internal fun elaborateEffectBody(
                         callInference.at(scope).constrainEffectType(parameterTypes[laterSlot], hint, typeCount + laterSlot, telescope.callbackParameter(laterSlot))
                         argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
                     }
+                    if (inferOutputs) {
+                        inferContexts(final = false)
+                        argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                    }
                     // A callback literal may need the sort of a written type argument.
                     // Give later family instances priority over this principal sort.
                     if (callInference.at(scope).inferArgumentSorts()) {
@@ -2848,6 +2868,7 @@ internal fun elaborateEffectBody(
                 value
             }
             val selected = if (inference == null) invocation else {
+                inferContexts(final = true)
                 instantiateNamedCall(checkNotNull(named), inference, call.span)
             }
             val specialized = (selected as? EffectInvocation.Named)?.takeIf { selected !== invocation }?.signatureAt(scope)
@@ -2877,7 +2898,7 @@ internal fun elaborateEffectBody(
                 value.weakenCore(scope.bindings.size - binders)
             }
             return WrittenEffectCall(selected, concreteError, selectedParameters, selectedOperands, receiver,
-                expected?.weaken(scope.bindings.size - depth), inputGroups)
+                expected?.weaken(scope.bindings.size - depth), inputGroups, lookups)
         }
 
         fun invocationContexts(written: WrittenEffectCall, span: SourceSpan): EffectCallContexts {
@@ -2886,7 +2907,7 @@ internal fun elaborateEffectBody(
                 for ((slot, actual) in written.operands.withIndex()) {
                     if (actual != null) continue
                     val type = written.parameters[slot]
-                    val context = terms.resolveContext(scope, type, span)
+                    val context = written.lookups.getValue(slot).resolve(scope, type)
                     val selected = context.requireCandidate(type, span)
                     val receiver = written.invocation is EffectInvocation.Bound || written.invocation is EffectInvocation.Virtual
                     written.inputGroups?.context(if (receiver) slot + 1 else slot, selected.evidence.shape, span)

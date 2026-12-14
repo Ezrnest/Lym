@@ -200,7 +200,7 @@ internal object LogicLibraryCodec {
     }
 }
 
-private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT }
+private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS }
 private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM }
 private const val maxShapeDepth = 256
 private const val maxShapeChildren = 1_000_000
@@ -234,6 +234,11 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
     when (this) {
         null -> tag(DeclarationTag.NONE.ordinal)
         DeclarationShape.Parent -> tag(DeclarationTag.PARENT.ordinal)
+        is DeclarationShape.Outputs -> {
+            tag(DeclarationTag.OUTPUTS.ordinal)
+            number(positions.size)
+            positions.sorted().forEach(number)
+        }
         is DeclarationShape.Function -> {
             tag(DeclarationTag.FUNCTION.ordinal)
             number(groupCount)
@@ -272,6 +277,12 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
     return when (readTag(DeclarationTag.entries)) {
         DeclarationTag.NONE -> null
         DeclarationTag.PARENT -> DeclarationShape.Parent
+        DeclarationTag.OUTPUTS -> {
+            val positions = List(readCount(minOf(maxShapeChildren, available() / Int.SIZE_BYTES))) { index() }
+            format(positions.isNotEmpty() && positions.zipWithNext().all { (a, b) -> a < b },
+                "invalid dictionary output positions for '$name'")
+            DeclarationShape.Outputs(java.util.Set.copyOf(positions))
+        }
         DeclarationTag.ALIAS -> DeclarationShape.Alias(type())
         DeclarationTag.VALUE -> DeclarationShape.Value(type())
         DeclarationTag.FUNCTION -> {

@@ -6,7 +6,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 - 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。`.parent` 读取构造时提供的实际值。[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求后者依赖前者时显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
-- 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口已支持父投影查找和显式启用的函数。输出参数仍待实现。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
+- 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口已支持父投影查找、显式启用的函数和[输出参数](#由输入选择字典)。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 代数库的下一步
 
@@ -43,13 +43,21 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 从词法上下文构造实例
 
-[实例查找](../../../src/frontend/src/main/kotlin/lymc/elab/InstanceSearch.kt)支持 `withContext(instance f)`。规则为本层显式启用的纯全函数，结果记录决定泛型和层级，前提为普通记录上下文参数。函数的前置条件、输出参数和结果对前提值的依赖都不在这一范围。[语言参考](../../language-reference/13-formal-declarations.md#1385-字典实参的解析)
+[实例查找](../../../src/frontend/src/main/kotlin/lymc/elab/InstanceSearch.kt)支持 `withContext(instance f)`。规则为本层显式启用的纯全函数，结果记录的输入决定泛型和层级，前提为普通记录上下文参数。函数的前置条件和结果对前提值的依赖都不在这一范围。[语言参考](../../language-reference/13-formal-declarations.md#1385-字典实参的解析)
 
 [跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)把抽象环存在普通字段里，从该字段沿两条规则链构造加法字典。客户只写 `withUnit(x)`，证明用另一条路径取得的单位律。换成乘法规则后，调用处列出两条冲突路径。另在同一会话中修改透明投影，把原来定义相等的两个候选改成不同值，歧义诊断与干净重建一致。取消启用或恢复原投影后重新通过。
 
 [JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)先从可变计数器读取并递增一次。两个构造前提都使用已保存的值，一个保留它，一个取其后继。纯调用与带效果调用分别使用这两部分，输入 `7` 和 `0` 时得到 `(14, 16)` 和 `(0, 2)`。临时绑定经程序对应检查和擦除核验。
 
-以下是扩展现有词法查找的目标次序。规则是调用方显式启用的受检函数或构造器，前提和结果都是普通类型。最终选中的值作为显式核心实参进入类型检查。
+## 由输入选择字典
+
+[输出参数回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OutputParameterTest.kt)单独发布 `Reader<C, out A>` 和 `fetch`，移走源码。客户只导入函数及其候选，省略局部变量的类型，按容器类型得到元素类型和层级。同层两个候选分别返回 `Nat` 与 `Bool` 时，预期结果或写全泛型都不能替调用者消歧。显式字典可选定其中一个。内层唯一候选与要求不符时，诊断同时列出提供的类型和要求的类型。
+
+输出位置还覆盖类型别名、非末尾的类型和自然数索引，索引可以决定另一个字典。输入依赖未选定的输出会使声明失败。用只改 `out` 标记的提供方检查客户缓存，失败结果与冷查相同。发布接口也拒绝越界位置和标给普通函数的输出信息。 [语言规则](../../language-reference/13-formal-declarations.md#接口的输出参数)
+
+[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)从同一个本地字典调用纯函数、带状态的函数和字典方法，三次输入都从同一个计数器读值并递增。输入 7 和 0 时，返回三个结果与最终计数 `(8, (9, (10, 10)))` 和 `(1, (2, (3, 3)))`。另有带状态的调用先写依赖字典，再写提供其输入的字典，仍可推断结果类型。
+
+词法查找按以下次序进行。构造规则由调用方显式启用，前提和结果都是普通类型。最终选中的值作为显式核心实参进入类型检查。
 
 | 步骤 | 决策 | 失败边界 |
 | --- | --- | --- |

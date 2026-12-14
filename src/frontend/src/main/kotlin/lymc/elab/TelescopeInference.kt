@@ -7,6 +7,8 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
+import lymc.core.instantiateLevels
+import lymc.core.universeParameterIds
 import lymc.core.max
 import lymc.core.normalize
 import lymc.core.parameterIds
@@ -29,6 +31,15 @@ internal class TelescopeInference(
 
     /** Specialize a domain when every argument it reads is known. */
     fun specialize(pattern: LymTerm, arity: Int): LymTerm? = pattern.specializeTelescope(arity, arguments::get)
+
+    fun knownInput(pattern: LymTerm, arity: Int): LymTerm? {
+        if (pattern.universeParameterIds().any { it in universeParameters && it !in levels }) return null
+        return specialize(pattern.instantiateLevels(levels), arity)
+    }
+
+    fun knownLevel(pattern: CoreLevel): CoreLevel? =
+        if (pattern.parameterIds().any { it in universeParameters && it !in levels }) null
+        else pattern.substituteParams(levels)
 
     /**
      * The pattern has [arity] additional telescope binders. Matching arguments at a rigid

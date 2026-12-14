@@ -116,6 +116,11 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
     val parents = mutableSetOf<LName>()
     for (file in files) for (declaration in file.declarations) for (symbol in declaration) {
         if (symbol.sourceShape == DeclarationShape.Parent) parents.add(symbol.name)
+        val outputs = symbol.sourceShape as? DeclarationShape.Outputs
+        if (outputs != null) {
+            format(module.supportsDictionaryOutputs(symbol.name, outputs.positions),
+                "invalid dictionary outputs for '${symbol.name}'")
+        }
         val signature = module.effectInterfaceOf(symbol.name)
         if (signature == null) {
             format(!symbol.effectGroupWorker, "missing checked effect worker for '${symbol.name}'")

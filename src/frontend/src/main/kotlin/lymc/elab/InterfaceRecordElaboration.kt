@@ -34,6 +34,11 @@ import lymc.sir.SirValue
 import lymc.sir.NominalClassRecipe
 import lymc.sir.ReferenceProtocol
 import lymc.sir.ReferenceProtocolMember
+import lymc.signature.firstDependentInput
+
+internal fun FormalInterfaceDecl.outputPositions(): Set<Int> = buildSet {
+    typeParams.forEachIndexed { index, parameter -> if (parameter.isOutput) add(index) }
+}
 
 internal fun elaborateReferenceProtocol(
     declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms,
@@ -66,7 +71,11 @@ internal fun elaborateInterfaceRecord(
     }
     val members = declaration.recordMembers()
     if (members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
-    val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList())
+    val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList(), interfaceParameters = true)
+    firstDependentInput(parameters.bindings, declaration.outputPositions())?.let { index ->
+        val input = declaration.typeParams[index]
+        throw LogicDiagnostic(input.span, "interface input '${input.name}' cannot depend on an output parameter")
+    }
     val queries = kernel.typeQueries()
     var scope = parameters
     var universe = level(1)

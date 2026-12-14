@@ -204,6 +204,7 @@ class SourceElaborator(
     declarationSymbols: List<List<LogicSymbol>> = logicSymbolsByDeclaration(listOf(program)).getValue(program),
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onTactic: ((TacticTrace) -> Unit)? = null,
+    dictionaryOutputs: Map<LName, Set<Int>>? = null,
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
@@ -216,6 +217,13 @@ class SourceElaborator(
         java.util.Set.copyOf(primaryConstructors)
     } else primaryConstructors + symbols.filter { it.primaryConstructor }.map { it.name }
     private val declarations = symbols.associate { it.spelling to it.name }
+    // A checked callable can require a dictionary whose type name was not imported by the caller.
+    private val outputs = dictionaryOutputs ?: buildMap {
+        for (symbol in symbols) (symbol.sourceShape as? DeclarationShape.Outputs)?.let { put(symbol.name, it.positions) }
+        for (bindings in importedNames.values) for (binding in bindings) {
+            (binding.sourceShape as? DeclarationShape.Outputs)?.let { put(binding.name, it.positions) }
+        }
+    }
     private val lexicalNames = buildMap<String, List<List<LogicNameBinding>>> {
         val layers = listOf(importedNames,
             bindLogicNames(program.packageName, symbols.filter { it.visibility != Visibility.PRIVATE }), packageNames,
@@ -390,7 +398,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-            virtualMembers = virtualMembers,
+            virtualMembers = virtualMembers, dictionaryOutputs = outputs,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
         )
@@ -508,7 +516,7 @@ class SourceElaborator(
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                virtualMembers = virtualMembers,
+                virtualMembers = virtualMembers, dictionaryOutputs = outputs,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
                 onTactic = observations.tactic,
                 tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)

@@ -14,6 +14,45 @@ import org.junit.jupiter.api.io.TempDir
 class JvmScopedInstanceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun omittedOutputsUseTheSameDictionaryWithoutEvaluatingWrittenOperandsTwice() {
+        val source = root.resolve("outputs").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package outputs
+            import lym.core.*
+            public interface Reader<C: Type, out A: Type> { fun read(x: C): A }
+            private fun fetch<C: Type, A: Type>(x: C, context reader: Reader<C, A>): A #total = reader.read(x)
+            private fun fetchEffect<C: Type, A: Type>(x: C, context reader: Reader<C, A>): A #nothrow {
+                return reader.read(x)
+            }
+            private class Counter(var n: Nat)
+            private fun next(cell: Counter): Nat #nothrow {
+                val value = cell.n
+                cell.n = Nat.Succ(value)
+                return value
+            }
+            public fun entry(n: Nat): Pair<Nat, Pair<Nat, Pair<Nat, Nat>>> #nothrow {
+                val cell = Counter(n)
+                val dict = Reader.mk<Nat, Nat>({ x: Nat -> Nat.Succ(x) })
+                return withContext(dict) {
+                    val before = fetch(next(cell))
+                    val after = fetchEffect(x = next(cell))
+                    val direct = dict.read(next(cell))
+                    Pair<Nat, Pair<Nat, Pair<Nat, Nat>>>(before, Pair<Nat, Pair<Nat, Nat>>(after,
+                        Pair<Nat, Nat>(direct, cell.n)))
+                }
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("outputs.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("outputs.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(8, (9, (10, 10)))", runtime.display(7))
+            assertEquals("(1, (2, (3, 3)))", runtime.display(0))
+        }
+    }
+
     @Test fun distinctRolesPreserveTheOrderAndIdentityOfBothValues() {
         val source = root.resolve("roles").createDirectories().resolve("Entry.lym")
         source.writeText("""
