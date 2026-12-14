@@ -53,6 +53,8 @@ check { value == value } by proof { @exact(same) }
 
 `ghost val` 的类型标注与初值使用绑定处的同一份堆观察。即使只有标注引用了堆，后续证明也使用标注当时观察到的值。内核核验标注，编译时擦除这些观察和证明。 [快照与重放复验](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
 
+在更新循环变量以前，`check` 可以同时使用当前局部值、入口快照和刚读到的堆状态。例如在[带界下标的循环](../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)中，先证明 `here.value == 0` 且数组内容不变，再执行 `index = here`。退出时的结论针对实际赋给 `index` 的值。若改为赋给它另一个下标，前面关于 `here` 的证明仍成立，但不能再保证结果为零。
+
 循环的 `#invariant` 要在初始化和每条回边上成立。带 `#decreases` 的 `while` 还须在每条回边证明下降。例如，`sumMapped` 用快照保存本轮开始时的剩余项数和累加前已处理的项数，分别证明剩余项数下降和总项数不变。有限 `for` 的完整遍历证据只在自然耗尽时可用。 [循环契约](10-contracts.md#105-循环) · [数组循环示例](../../tests/fixtures/program-contracts/surface/SumMapped.lym)
 
 ## 12.4 证明与不可达路径

@@ -11,6 +11,73 @@ import org.junit.jupiter.api.io.TempDir
 class MeasuredLoopHeapPostTest {
     @TempDir lateinit var root: Path
 
+    @Test fun observingAnAssignmentRetainsEarlierProofsAndFrozenInputsInTheirOwnScope() {
+        val file = Files.createDirectories(root.resolve("positions")).resolve("First.lym")
+        val program = """
+            package positions
+            import lym.core.*
+            import lym.logic.*
+            import lym.collections.array.*
+            import lym.math.nat.order.*
+
+            public fun first<A: Type,n: Size>(xs: MutableArray<Option<A>,n>,top: Index<n>): Index<n>
+                #nothrow #terminating #reads {xs} #modifies {}
+                #ensures { result.value == 0 }
+                #ensures { xs.snapshot() == old(xs.snapshot()) } {
+                ghost val before = xs.snapshot()
+                var index: Index<n> = top
+                var remaining: Nat = top.value.toNat
+                check { Lt<remaining,n.toNat> } by proof { @exact(top.valid) }
+                while (true)
+                    #invariant { Lt<remaining,n.toNat> }
+                    #invariant { xs.snapshot() == before }
+                    #decreases { remaining } {
+                    ghost val prior = remaining
+                    when (remaining) {
+                        case Zero => {
+                            val inside = check { Lt<Nat.Zero,n.toNat> } by proof { @assumption() }
+                            val here = Index<n>(Size(Nat.Zero),inside)
+                            ghost val now = xs.snapshot()
+                            val same = check { here.value == 0 } by proof { @exact(refl) }
+                            val held = check { now == before } by proof { @assumption() }
+                            check { And<here.value == 0,now == before> } by proof { @exact(And(same,held)) }
+                            index = here
+                            break
+                        }
+                        case Succ(previous) => {
+                            val outside = check { Lt<Nat.Succ(previous),n.toNat> } by proof { @assumption() }
+                            check { Lt<previous,n.toNat> } by proof { @exact(natLeOfSucc(Nat.Succ(previous),n.toNat,outside)) }
+                            remaining = previous
+                            check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
+                            continue
+                        }
+                    }
+                }
+                return index
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("positions.snapshot")
+        val input = CompilationSession().use { session ->
+            Files.writeString(file, program)
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                program.replace("result.value == 0", "result.value == top.value"),
+                program.replace("index = here", "index = top"),
+            )) {
+                Files.writeString(file, bad)
+                val failure = assertFailsWith<IllegalArgumentException>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { compiler ->
+            val entry = compiler.checkLibraryFor("positions.first").selectExport("positions.first")
+            entry.owner.replay(entry.name)
+            assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+        }
+    }
+
     @Test fun replaysTheSnapshotAndFieldClaimsOfTheSameMeasuredLoopExit() {
         val fixture = Path.of("../../tests/fixtures/program-contracts/surface").toAbsolutePath().normalize()
         val dir = Files.createDirectories(root.resolve("summed"))

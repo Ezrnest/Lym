@@ -7,6 +7,7 @@ import kotlinx.collections.immutable.persistentHashMapOf
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.plus
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
 import lymc.core.CoreBinding
 import lymc.core.CoreContext
@@ -193,6 +194,21 @@ private data class CheckedLocal(
     fun pureArgument(): PureValue {
         val depth = (term as? LymTerm.BVar)?.index ?: return value()
         return PureValue(operand, definition?.use(depth) ?: term, resultProof?.weaken(depth + 1))
+    }
+}
+
+/** The equality added to the continuation of an already evaluated operand precedes
+ * the directives at this point. Heap inputs are bound after the lexical context. */
+private fun SirEffectProofDirective.underEvaluationEquality(): SirEffectProofDirective = when (this) {
+    is SirEffectProofDirective.Freeze -> this // Receiver slots count from the start of the scope.
+    is SirEffectProofDirective.StaticFact -> copy(proposition = proposition.weaken(1), proof = proof.weaken(1))
+    is SirEffectProofDirective.Assert -> {
+        fun lift(term: LymTerm) = term.weaken(1, under = predicate.inputs.size)
+        val evidence = when (val script = proof) {
+            is SirHeapAssertionProof.Explicit -> script.copy(term = lift(script.term), premises = script.premises.map(::lift))
+            SirHeapAssertionProof.Search, SirHeapAssertionProof.Reflexivity -> script
+        }
+        copy(predicate = predicate.copy(proposition = lift(predicate.proposition)), proof = evidence)
     }
 }
 
@@ -1790,6 +1806,9 @@ internal fun elaborateEffectBody(
                     val continuation = LymTerm.Lam(observation.result, LymTerm.Lam(observation.equality, suffix))
                     LymTerm.Lam(observation.reply, projections.fold(continuation.weaken(1), LymTerm::App))
                 }))
+            proofDirectives[steps.size]?.let { pending ->
+                proofDirectives = proofDirectives.put(steps.size, pending.map { it.underEvaluationEquality() }.toPersistentList())
+            }
             scope = scope.extend(null, observation.equality, isGhost = true).withFact(bound(0))
                 .withEvaluationObservation(value.operand.index, observation)
             return CheckedEvaluation(value.operand, observation)
