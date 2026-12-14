@@ -263,6 +263,7 @@ private inline fun <T> checkHeapClaim(owner: LName, index: Int, build: () -> T):
 
 private data class CompletionObjectSignature(
     val entries: Map<SirHeapReceiver.Parameter, CheckedNominalClass>, val result: CheckedNominalClass?, val openEntries: Map<Int, OpenCompletionReceiver>,
+    val selectedInputs: List<ObservedReceiver> = emptyList(),
 ) {
     val hasPositions get() = entries.isNotEmpty() || result != null || openEntries.isNotEmpty()
 }
@@ -270,18 +271,18 @@ private data class CompletionObjectSignature(
 private class CompletionCallPosts(
     val claims: List<SirHeapPost>, val layouts: HeapObservationLayouts, paths: List<EffectEntryPath> = emptyList(),
 ) {
-    val entry = HeapEntryReads(paths, layouts)
+    val entry = HeapEntryReads(paths, layouts, claims.entryReceivers())
 
     fun predicateAt(
         kernel: LymKernel, scope: CoreContext, machine: CompletionMachine, beforeHeap: LymTerm, arguments: EffectCallPacketArguments,
-        objects: Map<SirHeapReceiver.Parameter, CompletionObject>, result: LymTerm, heapProjection: LName, outcomeCarrier: LymTerm?,
+        objects: HeapPostObjects, result: LymTerm, heapProjection: LName, outcomeCarrier: LymTerm?,
         returned: CompletionDemand.ReturnedPosition?,
     ): LymTerm {
         val world = machine.parameters.first()
         val rank = machine.levels.first()
         val resultObservation = returned?.let { HeapPostResult(result, it.shape) }
         val observed = claims.map {
-            reachedHeapPost(kernel, scope, world, rank, beforeHeap, arguments, objects, it, layouts, resultObservation)
+            reachedHeapPost(kernel, scope, world, rank, beforeHeap, arguments, objects.objects, it, layouts, resultObservation, objects.selected)
         }
         val normal = completionClauses(machine, heapProjection, observed.filter { it.exit == SirPostExit.RETURNED }, returned)
         val failed = observed.filter { it.exit == SirPostExit.RAISED }.takeIf { it.isNotEmpty() }?.let {
@@ -326,7 +327,7 @@ internal fun effectCompletionGoal(
     val rank = body.workUniverse
     val inputs = admissions.parameters(body.arguments, ownContract)
     val ownObjects = CompletionObjectSignature(inputs, admissions.layoutOf(sir.returnType),
-        admissions.openParameters(body.arguments, ownContract.access))
+        admissions.openParameters(body.arguments, ownContract.access), ownContract.entryReceivers())
     val callObjects = buildMap {
         fun admit(target: LName, arguments: EffectArgumentTelescope, result: LymTerm, contract: CallableContract) {
             if (contract.hasRunLaw(runProof)) {
@@ -334,7 +335,7 @@ internal fun effectCompletionGoal(
                 val observesResult = claims.any(SirHeapPost::observesResult)
                 val resultLayout = if (contract.guarantees.terminating || observesResult) admissions.layoutOf(result) else null
                 val objects = CompletionObjectSignature(admissions.parameters(arguments, contract), resultLayout,
-                    admissions.openParameters(arguments, contract.access))
+                    admissions.openParameters(arguments, contract.access), contract.entryReceivers())
                 if (objects.hasPositions) put(target, objects)
             }
         }
@@ -431,7 +432,8 @@ private fun linkedCompletionGoal(
     // Only request callee observations when this proof actually consumes
     // them. E.g. an open receiver needs field admission for termination,
     // with its value post proved separately outside this run law.
-    val observingCalls = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof
+    val observingCalls = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof ||
+        callObjects.values.any { it.selectedInputs.isNotEmpty() }
     val boundTargets = if (heapLayouts == null || !observingCalls) emptySet() else body.calls.directSites
         .filterIsInstance<SirEffectTerminator.InvokeBound>().mapNotNull { invocation ->
             val method = body.calls.boundSignatures.getValue(invocation.target)
@@ -583,17 +585,18 @@ private fun linkedCompletionGoal(
             body.typeSlots.map { bound(context.size - 1 - it) },
         )
         val paths = body.arguments.entryObservations.map { EffectEntryPath(it.parameter, it.projection) }
-        val (observed, objects, facts) = HeapEntryReads(paths, layouts).open(kernel, context, world, rank, beforeHeap, packet, places)
+        val (observed, objects, facts, selectedInputs) = HeapEntryReads(paths, layouts, ownObjects.selectedInputs)
+            .open(kernel, context, world, rank, beforeHeap, packet, places)
         val extra = observed.size - context.size
         val suppliedArguments = packet.map { it.weaken(extra) }
         val entered = current.map { it.weaken(extra) }
-        val actual = state.mapWithObjects(objects.values.toList()) { it.weaken(extra) }.copy(facts = facts)
+        val actual = state.mapWithObjects(objects.values + selectedInputs.values) { it.weaken(extra) }.copy(facts = facts)
         val reply = body.resultAt(observed)
         val position = returned?.let { it.copy(shape = it.shape.map { term -> term.weaken(extra) }) }
         val resultObservation = position?.let { HeapPostResult(reply, it.shape) }
         val contracts = claims.map { (index, claim) -> IndexedValue(index, checkHeapClaim(sir.name, index) {
             reachedHeapPost(kernel, observed, world.weaken(extra), rank, beforeHeap.weaken(extra), suppliedArguments,
-                objects, claim, layouts, resultObservation)
+                objects, claim, layouts, resultObservation, selectedInputs)
         }) }
         val reached = CompletionDemand.Observed(sir.name, contracts, heapAccessor, position.takeIf { includeReturnedPosition })
         val worker = completionWorker(sir, observed, added + extra)
@@ -998,7 +1001,7 @@ private fun linkedHeapCompletionEntryLaw(
     val returned = objects?.result?.let { layout ->
         CompletionDemand.ReturnedPosition(admissions.shape(observed.context, rank, layout, authoredReply), heapAccessor)
     }
-    val predicate = post.predicateAt(kernel, observed.context, actual, heap.weaken(added), decoded, observed.objects,
+    val predicate = post.predicateAt(kernel, observed.context, actual, heap.weaken(added), decoded, observed,
         authoredReply, heapAccessor, invocation.outcomeCarrier, returned)
     val condition = actual.apply(actual.runProof.proposition, listOf(reply, invocation.program.weaken(2 + added), bound(1 + added), predicate))
     val admitted = (0 until added).fold(condition) { tail, slot ->
@@ -2493,18 +2496,18 @@ private class EffectCompletionProof(
     }
 
     private fun callReadiness(
+        machine: CompletionMachine, before: CompletionState, known: Map<SirHeapReceiver.Parameter, CompletionObject>,
+    ): List<LymTerm> = if (known.isEmpty()) emptyList() else listOf(allocationReadinessProof(machine.parameters.first(),
+        machine.levels.first(), heapAt(machine, before), known.values.toList(), LymTerm.Const(truth), LymTerm.Const(truth.child("intro"))))
+
+    private fun enterCall(
         scope: CoreContext, machine: CompletionMachine, before: CompletionState, known: Map<SirHeapReceiver.Parameter, CompletionObject>,
-        post: CompletionCallPosts?, arguments: EffectCallPacketArguments? = null, values: List<LymTerm>? = null,
-    ): List<LymTerm> = when {
-        post != null -> {
-            val packet = checkNotNull(arguments)
-            val evidence = post.entry.evidence(kernel, scope, machine.parameters.first(), machine.levels.first(), heapAt(machine, before),
-                values ?: packet.values, packet.observations, known, before.projectionChanges, before.facts)
-            known.values.flatMap { listOf(it.position, it.declaration) } + evidence
-        }
-        known.isEmpty() -> emptyList()
-        else -> listOf(allocationReadinessProof(machine.parameters.first(), machine.levels.first(),
-            heapAt(machine, before), known.values.toList(), LymTerm.Const(truth), LymTerm.Const(truth.child("intro"))))
+        post: CompletionCallPosts?, arguments: EffectCallPacketArguments, law: LymTerm, values: List<LymTerm> = arguments.values,
+    ): LymTerm {
+        if (post == null) return callReadiness(machine, before, known).fold(law, LymTerm::App)
+        val admitted = known.values.fold(law) { current, at -> LymTerm.App(LymTerm.App(current, at.position), at.declaration) }
+        return post.entry.apply(kernel, scope, machine.parameters.first(), machine.levels.first(), heapAt(machine, before.value),
+            values, arguments.observations, known, before.projectionChanges, before.facts, before.objects, post.claims, admitted)
     }
 
     private fun callOpenFields(
@@ -2605,7 +2608,7 @@ private class EffectCompletionProof(
         val selected = if (invocation.selectedHandle == null) virtualSlotAt(scope, machine, before, call, invocation.address) else null
         val handle = invocation.selectedHandle ?: checkNotNull(selected).first.handle
         val (invoked, observation) = invokeSelectedVirtual(scope, machine, before, call, invocation.address, handle, invocation.packet) { worker ->
-            callReadiness(scope, machine, before, callPositions(scope, machine, before, worker.target, worker.dataArguments()), null)
+            callReadiness(machine, before, callPositions(scope, machine, before, worker.target, worker.dataArguments()))
         }
         val post = observation?.predicate ?: CompletionDemand.Finish.post(machine, result)
         val proof = if (selected == null) invoked else {
@@ -2696,9 +2699,9 @@ private class EffectCompletionProof(
         val post = callPosts[call.instance]
         val known = callPositions(scope, machine, before, name, call.dataArguments)
         val fields = if (post == null) callOpenFields(scope, machine, before, name, call.dataArguments) else emptyList()
-        val ready = callReadiness(scope, machine, before, known, post, invocation.checked.arguments, call.dataArguments)
-        val finished = (listOf(before.value, growthFor(scope, machine, before)) + ready + fields)
-            .fold(checkNotNull(call.lawAtEntry), LymTerm::App)
+        val law = listOf(before.value, growthFor(scope, machine, before)).fold(checkNotNull(call.lawAtEntry), LymTerm::App)
+        val finished = fields.fold(enterCall(scope, machine, before, known, post, invocation.checked.arguments, law, call.dataArguments),
+            LymTerm::App)
         val observation = callObservation(scope, machine, name, invocation.checked, finished, post, known)
         val predicate = observation?.predicate ?: CompletionDemand.Finish.post(machine, result)
         val completion = applyConstant(machine.runProof.rule(invokeCompletion, invokeExit), listOf(machine.levels.first()),
@@ -2723,10 +2726,10 @@ private class EffectCompletionProof(
         val args = reference.arguments.decode(call.argument, checkNotNull(argumentAccessor)).map { kernel.whnf(scope, it) }
         val known = callPositions(scope, machine, before, reference.instance.target, args.values)
         val growth = growthFor(scope, machine, before, reference.base)
-        val readiness = callReadiness(scope, machine, before, known, post, args)
         val operands = if (post == null) listOf(call.argument) else args.workerOperands
         val fields = if (post == null) callOpenFields(scope, machine, before, reference.instance.target, args.values) else emptyList()
-        val worker = (operands + listOf(before.value, growth) + readiness + fields).fold(call.law, LymTerm::App)
+        val law = (operands + listOf(before.value, growth)).fold(call.law, LymTerm::App)
+        val worker = fields.fold(enterCall(scope, machine, before, known, post, args, law), LymTerm::App)
         val observed = callObservation(scope, machine, reference.instance.target,
             CheckedCallOperands(args, result, null), worker, post, known)
         val predicate = observed?.predicate ?: CompletionDemand.Finish.post(machine, result)
@@ -2750,8 +2753,8 @@ private class EffectCompletionProof(
             observation = null
         } else {
             val known = callPositions(scope, machine, before, "callback", actual.values, law.objects.entries)
-            val readiness = callReadiness(scope, machine, before, known, law.posts, actual)
-            completed = (listOf(before.value, growth) + readiness).fold(law.invocation.apply(scope, actual), LymTerm::App)
+            val registered = listOf(before.value, growth).fold(law.invocation.apply(scope, actual), LymTerm::App)
+            completed = enterCall(scope, machine, before, known, law.posts, actual, registered)
             val returned = law.objects.result?.let { callResultPosition(scope, machine, it, result) }
             observation = observedExit(scope, machine, completed, law.posts, known, returned)
         }
@@ -2804,12 +2807,12 @@ private class EffectCompletionProof(
         val lawArguments = if (post == null) listOf(call.argument) else {
             checked.arguments.workerOperands
         }
-        val readiness = callReadiness(scope, machine, before, known, post, checked.arguments)
         val fields = if (post == null) callOpenFields(scope, machine, before, target.target, invocation.actualArguments) else emptyList()
         val virtual = if (machine.runProof == RunProof.Completion && post == null) {
             virtualCallAdmissions(scope, machine, before, call.reference, invocation.actualArguments)
         } else emptyList()
-        val completed = (lawArguments + listOf(before.value, growth) + virtual + readiness + fields).fold(call.law, LymTerm::App)
+        val law = (lawArguments + listOf(before.value, growth) + virtual).fold(call.law, LymTerm::App)
+        val completed = fields.fold(enterCall(scope, machine, before, known, post, checked.arguments, law), LymTerm::App)
         return compose(completed, callObservation(scope, machine, target.target, checked, completed, post, known))
     }
 

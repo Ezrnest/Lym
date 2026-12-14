@@ -141,10 +141,10 @@ internal fun planDeclarationHeapObservations(
 
     // First bind observations on arguments. A selected object may then depend
     // on one of those values, including the length of an array inside a record.
-    fun collect(candidate: HeapObservationSyntax, shadowed: Set<String>) {
+    fun collect(candidate: HeapObservationSyntax, shadowed: Set<String>, phase: SirHeapPhase) {
         val member = candidate.member()
         if (member != null) {
-            val (receiver, reference) = receiver(member.receiver, direct, livePhase, shadowed) ?: return
+            val (receiver, reference) = receiver(member.receiver, direct, phase, shadowed) ?: return
             val key = receiver to member.name
             if (key !in potentials && key !in properties) {
                 val property = terms.nominalObservation(direct.context, receiverType(reference, direct), member.name)
@@ -158,7 +158,7 @@ internal fun planDeclarationHeapObservations(
             }
         } else {
             val call = candidate.indexedHeapRead() ?: return
-            val (receiver, reference) = receiver(call.member.receiver, direct, livePhase, shadowed) ?: return
+            val (receiver, reference) = receiver(call.member.receiver, direct, phase, shadowed) ?: return
             if (receiver !in arrays) {
                 indexedObject(direct.context, receiverType(reference, direct))?.let { arrays[receiver] = it }
             }
@@ -168,7 +168,8 @@ internal fun planDeclarationHeapObservations(
     var scope = source
     fun observe(receiver: SirHeapReceiver, projection: SirHeapProjection, type: LymTerm) {
         for (phase in phases) {
-            if (phase == SirHeapPhase.ENTRY && receiver !is SirHeapReceiver.Parameter) continue
+            if (phase == SirHeapPhase.ENTRY && (receiver == SirHeapReceiver.Result ||
+                    receiver is SirHeapReceiver.Observed && slots.keys.elementAt(receiver.path.index).phase != SirHeapPhase.ENTRY)) continue
             val observation = SirHeapObservation(phase, receiver, projection)
             if (slots.putIfAbsent(observation, scope.bindings.size) == null) {
                 scope = scope.extend(null, type.weaken(scope.bindings.size - base(receiver).bindings.size), isGhost = true)
@@ -176,7 +177,12 @@ internal fun planDeclarationHeapObservations(
         }
     }
     fun plan() {
-        expressions.forEach { it.visitHeapObservationSyntax(visit = ::collect) }
+        expressions.forEach { expression ->
+            expression.visitHeapObservationSyntax { candidate, shadowed ->
+                collect(candidate, shadowed, livePhase)
+                if (direct !== source) collect(candidate, shadowed, SirHeapPhase.ENTRY)
+            }
+        }
         for ((key, type) in inputs) observe(key.first, SirHeapProjection.Field(key.second), type)
         for ((receiver, array) in arrays) observe(receiver, SirHeapProjection.IndexedContents, array.arrayType)
     }

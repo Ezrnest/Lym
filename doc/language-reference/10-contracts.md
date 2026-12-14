@@ -582,7 +582,9 @@ public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
 }
 ```
 
-`owner.ref.n` 在出口选择对象并读取其字段。`old(owner.ref).n` 选择入口的对象，再在出口读它的字段。两者都需要证明所选对象在读取时有正确的分配位置。一个后件内的后续观察可以依赖前一次读到的值，包括按 `owner.store.n` 决定 `owner.store.data.snapshot()` 的长度。容量变化时可以把长度与快照装入同一个依赖记录再比较。 [跨库重放和伪造依赖反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt) · [更换存储并核对数组身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
+`owner.ref.n` 在出口选择对象并读取其字段。`old(owner.ref).n` 选择入口的对象，再在出口读它的字段。两者都需要证明所选对象在读取时有正确的分配位置。`old(owner.ref.n)` 则在入口选择对象并读取它当时的值。调用者必须为本次入口实际选到的引用交出分配证据。先替换引用再调用时，证据和旧值跟着变化。例如 `#ensures { p.ref.n == Nat.Succ(old(p.ref.n)) }` 可在两次连续调用中推出总共增加二。这个后件允许改变 `ref`，还要限制对象身份时须另写 `#ensures { p.ref == old(p.ref) }`。若还要证明两次选到的对象分别保留互相冲突的值，需要额外的别名条件。 [新旧对象和别名反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectFieldPostTest.kt)
+
+一个后件内的后续观察可以依赖前一次读到的值，包括按 `owner.store.n` 决定 `owner.store.data.snapshot()` 的长度。容量变化时可以把长度与快照装入同一个依赖记录再比较。 [跨库重放和伪造依赖反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt) · [更换存储并核对数组身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 
 两个对象参数可以是别名。`#ensures { dst.target == old(src.source) }` 引用调用入口堆的源值。在先读源字段再写目标字段的程序中，检查器分别核对读的位置、实际回复和目标字段的类型。
 

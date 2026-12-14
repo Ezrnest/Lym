@@ -24,6 +24,80 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun eachCallUsesItsOwnEntryFieldAndSuppliesThePositionForTheNextCall() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("links").createDirectories().resolve("Link.lym")
+        provider.writeText("""
+            package links
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public class Owner(var ref: Cell)
+            public fun bump(p: Owner): Unit #nothrow #terminating
+                #ensures { p.ref.n == Nat.Succ(old(p.ref.n)) } {
+                val c = p.ref
+                c.n = Nat.Succ(c.n)
+            }
+            public fun redirect(p: Owner,next: Cell): Unit #nothrow #terminating
+                #ensures { old(p.ref).n == Nat.Succ(old(p.ref.n)) }
+                #ensures { p.ref == next } {
+                val past = p.ref
+                past.n = Nat.Succ(past.n)
+                p.ref = next
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("links.jar"),
+            listOf("links.bump", "links.redirect")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
+        val source = """
+            package use
+            import links.*
+            import lym.core.*
+            public fun twice(p: Owner): Unit #nothrow #terminating
+                #ensures { p.ref.n == Nat.Succ(Nat.Succ(old(p.ref.n))) } {
+                bump(p)
+                bump(p)
+            }
+            public fun fresh(p: Owner,c: Cell): Nat #nothrow #terminating
+                #ensures { (p.ref.n == result) ∧ (result == Nat.Succ(old(c.n))) } {
+                p.ref = c
+                bump(p)
+                return p.ref.n
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val oldCell = Cell(4)
+                val holder = Owner(oldCell)
+                val other = Cell(11)
+                val alias = holder
+                twice(holder)
+                val once = oldCell.n
+                val current = fresh(holder,other)
+                val saved = alias.ref
+                redirect(alias,oldCell)
+                return [once,current,saved.n,holder.ref.n,other.n]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("Nat.Succ(Nat.Succ(old(p.ref.n)))", "Nat.Succ(old(p.ref.n))"),
+                source.replace("p.ref = c", "c.n = Nat.Succ(c.n)\n    p.ref = c"),
+            )) {
+                client.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+                assertTrue("#ensures" in failure.message.orEmpty(), failure.message)
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[6, 12, 13, 6, 13]", it.display()) }
+    }
+
     @Test fun anExitPublishesTheActualPositionAfterChangingAReferenceOrItsStorageRecord() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Store.lym")

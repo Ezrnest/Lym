@@ -20,12 +20,15 @@ import lymc.sir.SirPostExit
 
 internal data class HeapPostObjects(
     val context: CoreContext, val objects: Map<SirHeapReceiver.Parameter, CompletionObject>, val facts: List<LymTerm> = emptyList(),
+    val selected: Map<ObservedReceiver, CompletionObject> = emptyMap(),
 )
 
 /** Every proof about a worker's entry observations is conditional on the
  * packet values being reads at that same entry. The caller must supply
  * those equalities for this invocation, including a statically proved one. */
-internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private val layouts: HeapObservationLayouts) {
+internal class HeapEntryReads(
+    private val paths: List<EffectEntryPath>, private val layouts: HeapObservationLayouts, private val receivers: List<ObservedReceiver>,
+) {
     private data class Read(
         val reader: HeapObservationReader, val receiver: CompletionObject,
         val type: LymTerm, val actual: LymTerm, val packet: LymTerm,
@@ -52,7 +55,7 @@ internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private 
         arguments: EffectCallPacketArguments, places: Map<SirHeapReceiver.Parameter, CompletionObjectPlace>,
     ): HeapPostObjects {
         val positioned = openHeapPostObjects(scope, world, rank, heap, places)
-        if (paths.isEmpty()) return positioned
+        if (paths.isEmpty() && receivers.isEmpty()) return positioned
         val extra = positioned.context.size - scope.size
         val packet = arguments.map { it.weaken(extra) }
         val equations = reads(kernel, positioned.context, world.weaken(extra), rank, heap.weaken(extra),
@@ -60,17 +63,26 @@ internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private 
         val entered = equations.foldIndexed(positioned.context) { i, at, read ->
             at.extend("entryRead", read.equality(rank).weaken(i))
         }
-        val objects = positioned.objects.mapValues { (_, value) -> value.map { it.weaken(equations.size) } }
-        return HeapPostObjects(entered, objects, equations.indices.reversed().map(::bound))
+        val selection = EntrySelections(kernel, positioned.context, world.weaken(extra), rank, heap.weaken(extra),
+            packet.values, positioned.objects, layouts)
+        val selected = receivers.associateWith { selection.read(it).place }
+        val added = entered.size - scope.size
+        val (context, children) = openPositions(entered, world.weaken(added), rank, heap.weaken(added),
+            selected.mapValues { (_, place) -> place.map { it.weaken(equations.size) } })
+        val depth = context.size - positioned.context.size
+        val objects = positioned.objects.mapValues { (_, value) -> value.map { it.weaken(depth) } }
+        val facts = equations.indices.reversed().map { bound(it + context.size - entered.size) }
+        return HeapPostObjects(context, objects, facts, children)
     }
 
-    fun evidence(
+    fun apply(
         kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
         values: List<LymTerm>, observations: List<LymTerm>, objects: Map<SirHeapReceiver.Parameter, CompletionObject>,
-        changes: List<CompletedProjectionChange>, facts: List<LymTerm>,
-    ): List<LymTerm> {
+        changes: List<CompletedProjectionChange>, facts: List<LymTerm>, available: List<CompletionObject>,
+        claims: List<SirHeapPost>, law: LymTerm,
+    ): LymTerm {
         val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, facts, includeLocalProofs = true) }
-        return reads(kernel, scope, world, rank, heap, values, observations, objects).map { read ->
+        val equations = reads(kernel, scope, world, rank, heap, values, observations, objects).map { read ->
             if (kernel.isDefEq(scope, read.type, read.actual, read.packet)) {
                 CorePrelude.eqRefl(read.type, read.actual, rank.succ())
             } else {
@@ -78,6 +90,15 @@ internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private 
                 if (prior != null && kernel.isDefEq(scope, read.type, prior.value, read.packet)) prior.proof
                 else known.prove(read.equality(rank))
             }
+        }
+        val atEntry = equations.fold(law, LymTerm::App)
+        if (receivers.isEmpty()) return atEntry
+        val selection = EntrySelections(kernel, scope, world, rank, heap, values, objects, layouts)
+        return receivers.fold(atEntry) { current, path ->
+            val reads = claims.flatMap { claim ->
+                claim.observations.filter { it.phase == SirHeapPhase.ENTRY && ObservedReceiver.from(claim, it) == path }
+            }.map { it.projection }.distinct()
+            selection.read(path).apply(available, changes, { known }, current, reads)
         }
     }
 }
@@ -125,6 +146,13 @@ internal class ReachedHeapPostcondition(
 internal fun openHeapPostObjects(
     scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, places: Map<SirHeapReceiver.Parameter, CompletionObjectPlace>,
 ): HeapPostObjects {
+    val (context, objects) = openPositions(scope, world, rank, heap, places)
+    return HeapPostObjects(context, objects)
+}
+
+private fun <K> openPositions(
+    scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, places: Map<K, CompletionObjectPlace>,
+): Pair<CoreContext, Map<K, CompletionObject>> {
     val ordered = places.entries.toList()
     var context = scope
     for ((_, place) in ordered) {
@@ -140,17 +168,18 @@ internal fun openHeapPostObjects(
         val later = (ordered.lastIndex - index) * 2
         parameter to CompletionObject(place.map { it.weaken(extra) }, bound(later + 1), bound(later))
     }.toMap()
-    return HeapPostObjects(context, objects)
+    return context to objects
 }
 
 /** Specialize an installed heap contract with the logical packet and the current object admissions. */
 internal fun reachedHeapPost(
     kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, beforeHeap: LymTerm,
     arguments: EffectCallPacketArguments, objects: Map<SirHeapReceiver.Parameter, CompletionObject>, claim: SirHeapPost, layouts: HeapObservationLayouts,
-    result: HeapPostResult?,
+    result: HeapPostResult?, selectedInputs: Map<ObservedReceiver, CompletionObject> = emptyMap(),
 ): ReachedHeapPostcondition {
     val readers = mutableMapOf<Pair<SirHeapReceiver.Parameter, SirHeapProjection>, HeapObservationReader>()
     val inputs = mutableMapOf<Int, LymTerm>()
+    val saved = mutableMapOf<Int, LymTerm>()
     val observations = claim.observations.mapIndexed { slot, observation ->
         when (val receiver = observation.receiver) {
             is SirHeapReceiver.Observed -> {
@@ -160,7 +189,17 @@ internal fun reachedHeapPost(
                 val selected = layouts.select(kernel, inner, path, bound(0))
                 val place = layouts.place(kernel, inner, rank, selected)
                 val reader = heapObservationReader(kernel, inner, world.weaken(1), rank, selected, place, observation.projection, layouts)
-                HeapPostObservation.Fixed(HeapObservationValue.Selected(path.index, domain, reader))
+                val value = when (observation.phase) {
+                    SirHeapPhase.EXIT -> HeapObservationValue.Selected(path.index, domain, reader)
+                    SirHeapPhase.ENTRY -> {
+                        val input = selectedInputs[ObservedReceiver.from(claim, observation)]
+                            ?: throw CoreKernelException("a selected entry observation needs its actual allocation")
+                        val source = saved[path.index] ?: throw CoreKernelException("a selected entry field needs its saved value")
+                        val at = reader.map { it.instantiateArguments(listOf(source)) }
+                        HeapObservationValue.Saved(at.observe(rank, beforeHeap, input.position))
+                    }
+                }
+                HeapPostObservation.Fixed(value)
             }
             is SirHeapReceiver.Parameter -> {
                 val at = objects[receiver]
@@ -173,7 +212,9 @@ internal fun reachedHeapPost(
                 }
                 inputs[slot] = reader.type
                 HeapPostObservation.Fixed(when (observation.phase) {
-                    SirHeapPhase.ENTRY -> HeapObservationValue.Saved(reader.observe(rank, beforeHeap, at.position))
+                    SirHeapPhase.ENTRY -> HeapObservationValue.Saved(reader.observe(rank, beforeHeap, at.position).also {
+                        saved[slot] = it
+                    })
                     SirHeapPhase.EXIT -> HeapObservationValue.Reached(reader)
                 })
             }

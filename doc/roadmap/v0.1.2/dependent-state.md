@@ -28,7 +28,7 @@ backing = Storage(newCapacity, newData)      // 接受，位置的类型始终�
 
 后端可将记录展开为字段，或直接从数组长度取得容量。分开写入时，中间状态不得被观察，也不能在其间插入可能失败的步骤。这里仅讨论顺序程序。
 
-**已核验的记录选择**　[程序后件](../../language-reference/10-contracts.md)可从记录形参逐层投影引用，利用同一记录里的容量检查数组下标。签发接口保留每一步的字段名，重放按实际类型复核取值和分配位置，拒绝把证据移给同类型的另一字段。[替换投影反例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)覆盖这一点。[更换存储的独立客户](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)还验证了从可变字段取得出口记录，再按新记录里的容量读取新数组快照。检查器重建该次读取的地址、描述和分配位置。客户只靠公开契约取得新位置。原数组仍保持独立身份。
+**已核验的记录选择**　[程序后件](../../language-reference/10-contracts.md)可从记录形参逐层投影引用，利用同一记录里的容量检查数组下标。签发接口保留每一步的字段名，重放按实际类型复核取值和分配位置，拒绝把证据移给同类型的另一字段。[替换投影反例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)覆盖这一点。[更换存储的独立客户](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)还验证了从可变字段取得出口记录，再按新记录里的容量读取新数组快照。检查器重建该次读取的地址、描述和分配位置。客户只靠公开契约取得新位置。原数组仍保持独立身份。对入口已有的对象，也已区别 `old(p.ref.n)`、`old(p.ref).n` 和 `p.ref.n`。连续两次调用、经别名换掉引用再调用、先改旧对象再指向新对象，均有移除提供方源码后的证明和执行检查。
 
 ### 控制流中的状态传递
 

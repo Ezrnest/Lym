@@ -28,6 +28,71 @@ import org.junit.jupiter.api.io.TempDir
 class EffectFieldPostTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anEntryAndExitCanSelectDifferentCellsButCannotAssumeTheyAreApart() {
+        val source = """
+            package api
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public class Owner(var ref: Cell)
+            public fun redirect(p: Owner,next: Cell,x: Nat): Unit #nothrow #terminating
+                #ensures { old(p.ref).n == Nat.Succ(old(p.ref.n)) }
+                #ensures { p.ref.n == x }
+                #requires static { apart: sameRef(p.ref,next) == false } {
+                val past = p.ref
+                past.n = Nat.Succ(past.n)
+                next.n = x
+                p.ref = next
+            }
+        """.trimIndent()
+        val path = file("library/api/Link.lym", source)
+        CompilationSession().use { session ->
+            fun checked() = session.check(listOf(path), listOf(root.resolve("library")))
+            val entry = checked().selectExport("api.redirect")
+            assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+            for (bad in listOf(
+                source.replace("#requires static { apart: sameRef(p.ref,next) == false }", ""),
+                source.replace("old(p.ref).n", "p.ref.n"),
+                source.replace("p.ref.n == x", "old(p.ref).n == x"),
+            )) {
+                path.writeText(bad)
+                assertContains(assertFailsWith<LogicDiagnostic> { checked() }.message.orEmpty(), "#ensures")
+            }
+        }
+    }
+
+    @Test fun theSavedArrayAndItsLengthHaveTheSameSourceBehindAPublicProperty() {
+        val source = """
+            package api
+            import lym.core.*
+            import lym.collections.array.*
+            public inductive class Storage<A: Type>(n: Size,data: MutableArray<A,n>)
+            public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+            public class Container<A: Type>(private var backing: Storage<A>) {
+                public ghost val store: Storage<A> = this.backing
+                public fun touch(): Unit #nothrow #terminating
+                    #ensures { Image<A>(this.store.n,this.store.data.snapshot()) == old(Image<A>(this.store.n,this.store.data.snapshot())) } {
+                    val oldStore = this.backing
+                    val xs = oldStore.data.snapshot()
+                }
+            }
+        """.trimIndent()
+        val path = file("library/api/Store.lym", source)
+        CompilationSession().use { session ->
+            fun checked() = session.check(listOf(path), listOf(root.resolve("library")))
+            val entry = checked().selectExport("api.Container.touch")
+            assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+            val swapped = source.replace("fun touch()", "fun touch(other: Storage<A>)")
+                .replace("val oldStore = this.backing", "this.backing = other\n        val oldStore = this.backing")
+            path.writeText(swapped)
+            assertContains(assertFailsWith<LogicDiagnostic> { checked() }.message.orEmpty(), "no witnessed allocation")
+            // Give the second array its own position. Reading it is now
+            // justified, but it need not contain the original elements.
+            path.writeText(swapped.replace("#ensures { Image",
+                "#ensures { other.data.snapshot() == old(other.data.snapshot()) }\n        #ensures { Image"))
+            assertContains(assertFailsWith<LogicDiagnostic> { checked() }.message.orEmpty(), "#ensures")
+        }
+    }
+
     @Test fun reflectsTheActualWorkerAndRetainsItsIdentityInAThinInterface() {
         val source = file("library/api/Worker.lym", """
             package api
