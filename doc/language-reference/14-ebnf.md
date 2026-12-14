@@ -14,7 +14,7 @@ QualifiedName ::= Ident ("." Ident)*
 PackageDecl   ::= "trusted"? "package" QualifiedName
 ImportDecl    ::= "public"? "import" QualifiedName ("." "*")? ("as" Ident)?
 UniverseDecl  ::= "universe" Ident ("," Ident)* ";"?
-Declaration   ::= MutualGroup | NativeBinding | QuotientPrimitive
+Declaration   ::= MutualGroup | MutualInductives | NativeBinding | QuotientPrimitive
                 | CoercionAnnotation "public" ExtensionVal
                 | FunAnnotation* Visibility? FunDecl
                 | Visibility? (TypeAlias | TopVal | ClassDecl | InductiveDecl
@@ -59,6 +59,8 @@ CoercionRole  ::= "type" | "call" | "value"
 InductiveDecl ::= "inductive" "class" Ident TypeParams?
                   (InductiveFields (":" Type)? | (":" Type)? "{" InductiveCase* "}")
 InductiveCase ::= Visibility? "case" Ident TypeParams? InductiveFields? ":" Type (";" | ",")?
+MutualInductives ::= "mutual" "{" MutualFamily MutualFamily+ "}"
+MutualFamily  ::= Visibility? "inductive" "class" Ident TypeParams? (":" Type)? "{" InductiveCase* "}" ";"?
 InductiveFields ::= "(" InductiveField ("," InductiveField)* ","? ")"
 InductiveField ::= CoercionAnnotation? Visibility? "ghost"? Ident ":" Type
 ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," ClassParameter)* ","?)? ")"
@@ -67,13 +69,15 @@ ClassParameter ::= (Visibility? ("ghost"? "val" | "var"))? Ident ":" Type
 ClassMethod   ::= ("public" | "internal")? ("open" "override"? | "override")?
                   "fun" Ident TypeParams? Params+ (":" Type)? FunctionSpec* FunctionBody
 InterfaceDecl ::= "interface" Ident TypeParams? "{" InterfaceMember+ "}"
+                | "interface" Ident TypeParams? ":" Type "{" InterfaceMember* "}"
                 | "ref" "interface" Ident "{" InterfaceMember+ "}"
 InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
-                    | "theorem" Ident TypeParams? Params ":" Expression)
-ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ProofDecl))* "}"
+                    | ContextField | "theorem" Ident TypeParams? Params ":" Expression)
+ContextField  ::= "context" "val" Ident ":" Type
+ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ContextField "=" Expression | ProofDecl))* "}"
 ```
 
-类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。引用协议不带构造实参，也不接受泛型方法和定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
+类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。普通接口至多指定一个父记录。引用协议不接受父记录、`context val`、泛型方法或定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
 
 ## 函数与规格
 
@@ -244,8 +248,9 @@ ProofActionName ::= QualifiedName UniverseArgs? TypeArgs?
 ProofCases    ::= "{" (ProofCase | CaseSeparator)* "}"
 InductionCases ::= "{" (InductionCase | CaseSeparator)* "}"
 ProofCase     ::= "case" Pattern "=>" ProofBranchBody
-InductionCase ::= "case" Pattern ("with" Ident ("," Ident)*)? "=>" ProofBranchBody
+InductionCase ::= "case" Pattern ("with" InductionHypothesis ("," InductionHypothesis)*)? "=>" ProofBranchBody
+InductionHypothesis ::= Ident (":" Expression)?
 ProofBranchBody ::= ProofStep | ProofSteps | ProofBlock
 ```
 
-语法上只有自定义策略名可带显式层级和类型实参。当前直接调用的限制见[自定义策略](11-proof-language.md#115-自定义-tactic)。内置动作的参数按动作解释，例如 `@intro` 可接收模式。`with` 在 `@induct` 的分支中引入归纳假设。 [证明动作](11-proof-language.md) · [归纳与分情况](11-proof-language.md#113-归纳与分情况)
+语法上只有自定义策略名可带显式层级和类型实参。实参的推断和使用见[自定义策略](11-proof-language.md#115-自定义-tactic)。内置动作的参数按动作解释，例如 `@intro` 可接收模式。`with` 在 `@induct` 的分支中引入归纳假设。 [证明动作](11-proof-language.md) · [归纳与分情况](11-proof-language.md#113-归纳与分情况)

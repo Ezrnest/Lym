@@ -50,6 +50,16 @@ class ClosureConversionTest {
     }
 
     @Test
+    fun aSharedReductionIsReusedEvenWhenItsResultIsAtomic() {
+        val pair = LymTerm.Const(LName("pair"))
+        val value = LymTerm.Const(LName("value"))
+        var shared: LymTerm = value
+        repeat(24) { shared = LymTerm.Let(domain, value, shared) }
+        // Enough for one traversal of the let chain, but not two.
+        assertTrue(equal(pair.app(shared).app(shared), pair.app(value).app(value), 40))
+    }
+
+    @Test
     fun anUnusedArgumentCostsNoReductionStepsRegardlessOfItsSize() {
         val value = LymTerm.Const(LName("value"))
         var argument: LymTerm = value

@@ -92,6 +92,9 @@ sealed interface DeclarationCandidate {
         val hiddenMembers: Set<LName>,
         val ghostParameters: Map<LName, Set<Int>>,
     ) : DeclarationCandidate
+    data class MutualInductives(val families: List<Inductive>) : DeclarationCandidate {
+        override val exported: Boolean get() = families.first().exported
+    }
     class NominalClass(
         val name: LName,
         val recipe: NominalClassRecipe,
@@ -162,12 +165,12 @@ internal fun logicNameCandidates(bindings: List<LogicNameBinding>?): List<LogicN
     bindings.orEmpty().distinctBy { it.name }
 
 internal fun checkedLexicalCandidates(
-    layers: List<List<LogicNameBinding>>, hasProjection: (LName, LName) -> Boolean,
+    layers: List<List<LogicNameBinding>>, hasFamilyMember: (LName, LName) -> Boolean,
 ): List<LogicNameBinding> {
     for (layer in layers) {
         val checked = layer.filter { candidate ->
-            val owner = candidate.recordProjectionOf
-            owner == null || hasProjection(owner, candidate.name)
+            val owner = candidate.checkedFamilyMemberOf
+            owner == null || hasFamilyMember(owner, candidate.name)
         }
         if (checked.isNotEmpty()) return logicNameCandidates(checked)
     }
@@ -210,37 +213,57 @@ class SourceElaborator(
             bindLogicNames(program.packageName, symbols.filter { it.visibility != Visibility.PRIVATE }), packageNames,
             bindLogicNames(program.packageName, symbols.filter { it.visibility == Visibility.PRIVATE }))
         for (layer in layers) for ((spelling, candidates) in layer) {
-            // An entire bucket of provisional projections can disappear when its records are checked.
-            val shadowed = if (candidates.isNotEmpty() && candidates.all { it.recordProjectionOf != null }) get(spelling).orEmpty()
+            // An entire bucket of provisional members can disappear when its families are checked.
+            val shadowed = if (candidates.isNotEmpty() && candidates.all { it.checkedFamilyMemberOf != null }) get(spelling).orEmpty()
             else emptyList()
-            put(spelling, listOf(candidates) + shadowed)
+            put(spelling, if (shadowed.isEmpty()) listOf(candidates) else listOf(candidates) + shadowed)
         }
     }
-    private val names = lexicalNames.mapValues { it.value.first() }
-    private val sourceBindings = lexicalNames.values.asSequence().flatten().flatten().associateBy { it.name }
     private val parameterGroups = applicationGroups(lexicalNames, generics)
-    private val receiverNames = names.entries.flatMap { (spelling, candidates) ->
-        candidates.filter { it.receiverLookup }.map { spelling.substringAfterLast('.') to it }
-    }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
-    private val operators = names.values.flatten().distinctBy { it.name }.mapNotNull { binding ->
-        binding.operatorName?.let { it to binding.name }
-    }.groupBy({ it.first }, { it.second })
-    private val accessible = names.values.flatten().mapTo(hashSetOf()) { it.name }
+    private val virtualMembers = hashSetOf<LName>()
+    private val sourceBindings = buildMap {
+        // A provisional family can reveal a hidden layer. Keep its declaration
+        // metadata, including virtual dispatch, for every term checked in this file.
+        for (layers in lexicalNames.values) for (bindings in layers) for (binding in bindings) {
+            put(binding.name, binding)
+            if (binding.member?.nominalKind?.virtual == true) virtualMembers.add(binding.name)
+        }
+    }
+
+    private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
+
+    private val accessible = hashSetOf<LName>()
+    private val operators = mutableMapOf<String, MutableList<LName>>()
+    private val receiverNames: Map<String, List<LogicNameBinding>>
+
+    init {
+        // Only the visible layer contributes to unqualified operator and receiver lookup.
+        val receivers = mutableMapOf<String, MutableSet<LogicNameBinding>>()
+        for ((spelling, layers) in lexicalNames) for (binding in layers.first()) {
+            if (accessible.add(binding.name)) {
+                binding.operatorName?.let { operators.getOrPut(it, ::mutableListOf).add(binding.name) }
+            }
+            if (binding.receiverLookup) {
+                receivers.getOrPut(spelling.substringAfterLast('.'), ::linkedSetOf).add(binding)
+            }
+        }
+        receiverNames = receivers.mapValues { it.value.toList() }
+    }
 
     /** The ordered lexical bucket used to resolve a direct spelling in this file. */
-    fun lexicalBindings(spelling: String): List<LexicalBindingRead> = names[spelling].orEmpty().map {
+    fun lexicalBindings(spelling: String): List<LexicalBindingRead> = visibleBindings(spelling).map {
         LexicalBindingRead(it, generics[it.name] ?: 0, it.name in primary)
     }
 
     /** Resolve source spellings and exact tool queries against the same installed lexical view. */
-    fun checkedLexicalNames(spelling: String, hasProjection: (LName, LName) -> Boolean): List<LName> {
+    fun checkedLexicalNames(spelling: String, hasFamilyMember: (LName, LName) -> Boolean): List<LName> {
         if ('$' !in spelling) {
-            return checkedLexicalCandidates(lexicalNames[spelling].orEmpty(), hasProjection).map(LogicNameBinding::name)
+            return checkedLexicalCandidates(lexicalNames[spelling].orEmpty(), hasFamilyMember).map(LogicNameBinding::name)
         }
         // An imported alias or a file-private declaration may have no lexical key matching its identity.
         for (layers in lexicalNames.values) {
             if (layers.none { layer -> layer.any { it.name.value == spelling } }) continue
-            val visible = checkedLexicalCandidates(layers, hasProjection).firstOrNull { it.name.value == spelling }
+            val visible = checkedLexicalCandidates(layers, hasFamilyMember).firstOrNull { it.name.value == spelling }
             if (visible != null) return listOf(visible.name)
         }
         return emptyList()
@@ -261,7 +284,7 @@ class SourceElaborator(
         declaration.decisionFor?.let { annotation ->
             val spelling = logicName(annotation.proposition)
                 ?: throw LogicDiagnostic(annotation.span, "@decisionFor expects a proposition declaration name")
-            DecisionClaim(resolveLogicName(spelling, annotation.span, logicNameCandidates(names[spelling]), observe), annotation.span)
+            DecisionClaim(resolveLogicName(spelling, annotation.span, logicNameCandidates(visibleBindings(spelling)), observe), annotation.span)
         }
 
     fun decisionProposition(declaration: FunDecl): LName? = decisionClaim(declaration) { _, _, _ -> }?.proposition
@@ -272,7 +295,7 @@ class SourceElaborator(
             val name = (type as? TypeAst.Name)?.parts ?: return null
             val first = name.first()
             if (declaration.typeParams.any { it.name == first } || declaration.params.any { it.name == first }) return null
-            return names[name.joinToString(".")].orEmpty().map { it.name }.distinct().singleOrNull()
+            return visibleBindings(name.joinToString(".")).map { it.name }.distinct().singleOrNull()
         }
         fun nominal(type: TypeAst): LName? = named((type as? TypeAst.App)?.callee ?: type)?.takeIf(isInductive)
         val result = declaration.returnType as? TypeAst.App ?: return emptyMap()
@@ -358,6 +381,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+            virtualMembers = virtualMembers,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
         )
@@ -457,10 +481,12 @@ class SourceElaborator(
         referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
         linkedEntry: (LName, LymKernel) -> LName? = { _, _ -> null },
         nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
+        tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
+        canUseEliminator: (LName) -> Boolean = { true },
     ): DeclarationCandidate {
         fun termElaborator(
             queries: CoreTypeQueries,
-            provisional: LymTerm.Const? = null,
+            provisional: Map<LName, LymTerm.Const> = emptyMap(),
             lookup: (String, SourceSpan, List<LName>) -> Unit = onLookup,
             goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)? = onGoal,
         ) =
@@ -470,14 +496,65 @@ class SourceElaborator(
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                exceptionClass = exceptionClass,
-                exceptionLineage = exceptionLineage, tacticLimits = tacticLimits)
+                virtualMembers = virtualMembers,
+                exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
+                tacticImplementation = tacticImplementation, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC
         fun candidate(name: String, binders: LogicScope, type: LymTerm, value: LymTerm?, trusted: Boolean = false) =
             UncheckedDeclaration(qualified(name), binders.pi(type), value?.let(binders::lambda),
                 trusted = trusted, universeParameters = terms.usedUniverses())
+        fun familySignature(source: InductiveClassDecl, headerTerms: LogicTerms): UncheckedInductive {
+            val parameters = headerTerms.bind(root, source.typeParams, emptyList())
+            val type = parameters.pi(source.sort?.let { headerTerms.typeTerm(it, parameters) } ?: type(0))
+            return UncheckedInductive(qualified(source.name), type, emptyList(), headerTerms.usedUniverses(),
+                source.inferredParameterCount())
+        }
+        fun constructorTerms(signatures: UncheckedInductiveBlock): LogicTerms = termElaborator(
+            kernel.constructorTypeQueries(signatures),
+            signatures.inductives.associate { it.name to LymTerm.Const(it.name, it.levelArguments) },
+        )
+        fun inductive(
+            source: InductiveClassDecl, header: UncheckedInductive, constructorTerms: LogicTerms, mutual: Boolean,
+        ): DeclarationCandidate.Inductive {
+            val count = header.parameterCount
+            val parameters = constructorTerms.bind(root, source.typeParams.take(count), emptyList())
+            val record = if (mutual) null else source.recordConstructor(program.packageName)
+            val constructors = source.constructors.map { ctor ->
+                val scope = constructorTerms.bind(parameters, ctor.typeParams, ctor.fields, recordFields = ctor === record)
+                UncheckedConstructor(qualified(ctor.name), scope.pi(constructorTerms.typeTerm(ctor.returnType, scope)))
+            }
+            if (constructorTerms.usedUniverses().any { it !in header.universeParameters }) {
+                throw LogicDiagnostic(source.span, "constructor uses a universe absent from the family signature")
+            }
+            val inductive = if (record == null) {
+                UncheckedInductive(header.name, header.type, constructors, header.universeParameters, count)
+            } else {
+                UncheckedRecordClass(header.name, header.type, constructors, record.fields.map { it.name },
+                    header.universeParameters, count)
+            }
+            val hidden = if (mutual) {
+                source.constructors.filter { it.visibilityIn(source) != Visibility.PUBLIC }
+                    .mapTo(mutableSetOf()) { qualified(it.name) }
+            } else {
+                (declarationSlots[source] ?: logicSymbols(program, source))
+                    .filter { it.visibility != Visibility.PUBLIC && it.name != inductive.name && it.spelling != "${source.name}.rec" &&
+                        !(it.checkedFamilyMemberOf == inductive.name && it.name == inductive.name.child("nestedRec") &&
+                            record?.fields.orEmpty().none { field -> field.name == "nestedRec" }) }
+                    .mapTo(mutableSetOf(), LogicSymbol::name)
+            }
+            val ghosts = buildMap {
+                for (ctor in source.constructors) {
+                    val offset = count + ctor.typeParams.size
+                    val positions = buildSet {
+                        ctor.fields.forEachIndexed { index, field -> if (field.isGhost) add(offset + index) }
+                    }
+                    if (positions.isNotEmpty()) put(qualified(ctor.name), positions)
+                }
+            }
+            return DeclarationCandidate.Inductive(inductive, source.visibility == Visibility.PUBLIC, hidden, ghosts)
+        }
         try {
             return when (declaration) {
                 is ProofDecl -> {
@@ -507,7 +584,7 @@ class SourceElaborator(
                     val name = qualified(declaration.name)
                     if (declaration.reference) return elaborateReferenceProtocol(declaration, name, terms)
                     val hidden = (declarationSlots[declaration] ?: logicSymbols(program, declaration))
-                        .filter { it.recordProjectionOf == name && it.visibility != Visibility.PUBLIC }
+                        .filter { it.checkedFamilyMemberOf == name && it.visibility != Visibility.PUBLIC }
                         .mapTo(linkedSetOf(), LogicSymbol::name)
                     elaborateInterfaceRecord(declaration, name, terms, kernel, hidden)
                 }
@@ -557,7 +634,7 @@ class SourceElaborator(
                         val universes = terms.usedUniverses()
                         // The reference contains only the address. Its type is known before checking mutable storage.
                         termElaborator(kernel.constructorTypeQueries(name, classScope.pi(type(0)), universes),
-                            LymTerm.Const(name, universes.map(::universeParam)))
+                            mapOf(name to LymTerm.Const(name, universes.map(::universeParam))))
                     } else terms
                     val parameters = declaration.constructor.map { (parameter, mutable) ->
                         if (parameter.fieldVisibility == Visibility.PROTECTED ||
@@ -609,39 +686,25 @@ class SourceElaborator(
                             universeParameters = (terms.usedUniverses() + parameterTerms.usedUniverses()).distinct()), exported)
                 }
                 is InductiveClassDecl -> {
-                    val family = terms.bind(root, declaration.typeParams, emptyList())
-                    val kind = family.pi(declaration.sort?.let { terms.typeTerm(it, family) } ?: type(0))
-                    val familyUniverses = terms.usedUniverses()
-                    val familyName = qualified(declaration.name)
-                    val constructorTerms = termElaborator(
-                        kernel.constructorTypeQueries(familyName, kind, familyUniverses),
-                        LymTerm.Const(familyName, familyUniverses.map(::universeParam)),
-                    )
-                    val count = declaration.inferredParameterCount()
-                    val params = constructorTerms.bind(root, declaration.typeParams.take(count), emptyList())
-                    val record = declaration.recordConstructor(program.packageName)
-                    val ctors = declaration.constructors.map { ctor ->
-                        val scope = constructorTerms.bind(params, ctor.typeParams, ctor.fields, recordFields = ctor === record)
-                        UncheckedConstructor(qualified(ctor.name), scope.pi(constructorTerms.typeTerm(ctor.returnType, scope)))
-                    }
-                    if (constructorTerms.usedUniverses().any { it !in familyUniverses }) {
-                        throw LogicDiagnostic(declaration.span, "constructor uses a universe absent from the family signature")
-                    }
-                    val inductive = if (record == null) UncheckedInductive(familyName, kind, ctors, familyUniverses, count)
-                    else UncheckedRecordClass(familyName, kind, ctors, record.fields.map { it.name }, familyUniverses, count)
-                    val hidden = (declarationSlots[declaration] ?: logicSymbols(program, declaration))
-                        .filter { it.visibility != Visibility.PUBLIC && it.name != inductive.name && it.spelling != "${declaration.name}.rec" }
-                        .mapTo(mutableSetOf()) { it.name }
-                    val ghosts = buildMap {
-                        for (ctor in declaration.constructors) {
-                            val offset = count + ctor.typeParams.size
-                            val positions = buildSet {
-                                ctor.fields.forEachIndexed { index, field -> if (field.isGhost) add(offset + index) }
-                            }
-                            if (positions.isNotEmpty()) put(qualified(ctor.name), positions)
+                    val header = familySignature(declaration, terms)
+                    inductive(declaration, header, constructorTerms(UncheckedInductiveBlock(listOf(header))), mutual = false)
+                }
+                is MutualInductiveDecl -> {
+                    val names = declaration.families.mapTo(hashSetOf()) { qualified(it.name) }
+                    val signatures = declaration.families.map { family ->
+                        try {
+                            familySignature(family, termElaborator(kernel.typeQueries()))
+                        } catch (pending: LogicPendingDeclaration) {
+                            if (pending.dependency !in names) throw pending
+                            throw LogicDiagnostic(pending.span, "mutual inductive headers cannot refer to their own group")
                         }
                     }
-                    DeclarationCandidate.Inductive(inductive, exported, hidden, ghosts)
+                    val universes = signatures.flatMap { it.universeParameters }.distinct().sorted()
+                    val headers = signatures.map { UncheckedInductive(it.name, it.type, emptyList(), universes, it.parameterCount) }
+                    val constructorTerms = constructorTerms(UncheckedInductiveBlock(headers))
+                    DeclarationCandidate.MutualInductives(declaration.families.zip(headers).map { (family, header) ->
+                        inductive(family, header, constructorTerms, mutual = true)
+                    })
                 }
                 is TypeAliasDecl -> {
                     val scope = terms.bind(root, declaration.typeParams, declaration.params)
@@ -862,6 +925,8 @@ internal data class LogicScope(
         copy(proofInductionOrigins = proofInductionOrigins.put(position, ProofInductionOrigin(constructor, fieldOffset, fieldPosition)))
 
     fun inductionOrigin(position: Int): ProofInductionOrigin? = proofInductionOrigins[position]
+
+    fun withAnonymousProofBinding(position: Int) = copy(anonymousProofBindings = anonymousProofBindings + position)
 
     fun proofBindingPositions(): List<Int> {
         return bindings.indices.filter { position ->

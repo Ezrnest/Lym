@@ -164,8 +164,9 @@ internal class EffectRegisteredContracts(
         val worker = capturedWorker(index).weaken(1)
         val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, arguments, 1))
         val checkedWorker = applyPremises(certificate, call, row, checked.requirements, 1, ::normal)
-        val signature = call.returnedClosureSignature(packet, image::accessor)
-        val measured = call.returnedFieldGuarantee(image.kernel, scope.extend("argument", reference.argumentType), packet, image::accessor)
+        val argumentsScope = scope.extend("argument", reference.argumentType)
+        val signature = call.returnedClosureSignature(image.kernel, argumentsScope, packet, image::accessor, checked.depth)
+        val measured = call.returnedFieldGuarantee(image.kernel, argumentsScope, packet, image::accessor)
         val post = ReturnedClosureContract(signature, checked.depth, measured?.property()).observation()
         val law = applyConstant(callable.child("linkedWorkerInvokeExitPostFrom"), call.rank,
             invokeArguments(call, worker, packet) + listOf(select(index).weaken(1), post, checkedWorker))
@@ -177,10 +178,12 @@ internal class EffectRegisteredContracts(
         val reference = reference(index).weaken(depth)
         val call = reference.weaken(1)
         val packet = bound(0)
-        val signature = call.returnedClosureSignature(packet, image::accessor)
+        val argumentsScope = context.extend("argument", reference.argumentType)
+        val layers = named(index).program.returnedClosureDepth
+        val signature = call.returnedClosureSignature(image.kernel, argumentsScope, packet, image::accessor, layers)
         val law = LymTerm.App(returnedClosure(index).weaken(depth + 1), packet)
-        val measured = call.returnedFieldGuarantee(image.kernel, context.extend("argument", reference.argumentType), packet, image::accessor)
-        val contract = ReturnedClosureContract(signature, named(index).program.returnedClosureDepth, measured?.property())
+        val measured = call.returnedFieldGuarantee(image.kernel, argumentsScope, packet, image::accessor)
+        val contract = ReturnedClosureContract(signature, layers, measured?.property())
         val carried = applyConstant(contract.growthLaw, signature.levels,
             contract.indices + listOf(call.base, registry.weaken(1), call.invoke(packet), law, growth.weaken(1)))
         return LymTerm.Lam("argument", reference.argumentType, carried)

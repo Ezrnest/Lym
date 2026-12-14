@@ -151,6 +151,26 @@ class CoreTermCodecTest {
     }
 
     @Test
+    fun universeEncodingDoesNotDependOnSharingBetweenSourceAndReplayedTerms() {
+        fun level() = CoreLevel.Succ(CoreLevel.Max(CoreLevel.Param(0), CoreLevel.Fixed(1)))
+        val shared = level()
+        fun roots(other: CoreLevel) = listOf(
+            LymTerm.Sort(shared),
+            LymTerm.Const(LName("poly"), listOf(other, CoreLevel.IMax(shared, other), CoreLevel.Max(other, shared))),
+        )
+        val codec = CoreTermCodec()
+        val bytes = codec.encode(roots(shared))
+        assertContentEquals(bytes, codec.encode(roots(level())))
+        val restored = codec.decode(bytes)
+        assertEquals(roots(shared), restored.roots)
+        assertEquals(6, restored.levelNodes)
+        // The input budget must still apply to distinct objects before interning.
+        assertFailsWith<CoreTermNodeLimitExceeded> {
+            CoreTermCodec(CoreTermLimits(nodes = 8)).encode(roots(level()))
+        }
+    }
+
+    @Test
     fun deepTermsAndRepeatedLevelNodesHaveBoundedWork() {
         val codec = CoreTermCodec()
         var level: CoreLevel = CoreLevel.Param(7)

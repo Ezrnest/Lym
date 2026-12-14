@@ -103,7 +103,9 @@ internal class LogicApplication(
     private val where: SourceSpan,
 ) {
     private var context = context
-    private val inference = TelescopeInference(arguments.size, declaration.universeParameters) { arguments[it].build == null }
+    private val inference = TelescopeInference(arguments.size, declaration.universeParameters, environment = kernel.environment) {
+        arguments[it].build == null
+    }
     private val levels = inference.levels
     private val terms = inference.arguments
     private val checked = BooleanArray(arguments.size)
@@ -146,8 +148,8 @@ internal class LogicApplication(
             var returned = result
             repeat(deferredProofs) { returned = (returned as LymTerm.Pi).codomain }
             val independent = returned.withoutInnerBinders(deferredProofs)
-            if (independent != null) constrainType(independent, expected, domains.size)
-            else inference.match(returned, expected.weaken(deferredProofs), domains.size, depth = deferredProofs)
+            if (independent != null) constrainType(independent, expected, domains.size, LevelRelation.AT_MOST)
+            else inference.match(returned, expected.weaken(deferredProofs), domains.size, depth = deferredProofs, sort = LevelRelation.AT_MOST)
         }
         // Named operands execute in source order while their terms retain declaration positions.
         val pending = evaluationOrder?.toMutableSet()?.apply { addAll(domains.indices) } ?: domains.indices.toMutableSet()
@@ -165,7 +167,7 @@ internal class LogicApplication(
                         ordered[i]?.invoke(domain(i))?.let { constrainType(domains[i], it, i) }
                         continue
                     }
-                    val term = arg.build?.invoke(domain(i)) ?: terms[i] ?: continue
+                    val term = arg.build?.invoke(domain(i, hint = true)) ?: terms[i] ?: continue
                     val extended = replyContext?.invoke()
                     if (extended != null && extended !== context) {
                         val added = extended.size - context.size
@@ -191,12 +193,14 @@ internal class LogicApplication(
             }
             if (pending.size == before) {
                 if (waitingForOperand && terms.count { it != null } + levels.size > known) continue
+                if (inference.inferArgumentSorts()) continue
                 val missing = pending.first()
                 throw delayed ?: LogicUnsolved(arguments[missing].span, "unresolved argument ${missing + 1} of '${declaration.name.sourceDeclarationSpelling()}'")
             }
         }
+        inference.inferArgumentSorts()
         val universes = declaration.universeParameters.map {
-            levels[it] ?: throw LogicUnsolved(where, "unresolved universe for '${declaration.name.sourceDeclarationSpelling()}'")
+            levels[it] ?: throw LogicUnsolved(where, inference.unresolvedUniverse(declaration.name.sourceDeclarationSpelling()))
         }
         val supplied = domains.indices.map { i ->
             val value = checkNotNull(terms[i])
@@ -213,25 +217,34 @@ internal class LogicApplication(
         return ResolvedApplication(LymTerm.Const(declaration.name, universes), supplied)
     }
 
-    private fun constrainType(formal: LymTerm, actual: LymTerm, arity: Int) {
+    private fun constrainType(
+        formal: LymTerm, actual: LymTerm, arity: Int, sort: LevelRelation = LevelRelation.AT_LEAST,
+    ) {
         // A shared alias can expose parameters that disappear when its definition is unfolded.
-        if (inference.match(formal, actual, arity)) return
+        if (inference.match(formal, actual, arity, sort = sort)) return
         val reducedActual = kernel.whnf(context, actual)
-        if (reducedActual != actual && inference.match(formal, reducedActual, arity)) return
+        if (reducedActual != actual && inference.match(formal, reducedActual, arity, sort = sort)) return
 
         var head = formal
         while (head is LymTerm.App) head = head.function
         if (head !is LymTerm.Const || kernel.environment.lookup(head.name)?.kind != LDeclarationKind.CHECKED_DEFINITION) return
         // The formal term belongs to the declaration's prefix. Its bound indices stay available to the matcher.
         val reducedFormal = kernel.whnf(declarationScopes[arity], formal)
-        if (reducedFormal == formal || inference.match(reducedFormal, actual, arity)) return
-        if (reducedActual != actual) inference.match(reducedFormal, reducedActual, arity)
+        if (reducedFormal == formal || inference.match(reducedFormal, actual, arity, sort = sort)) return
+        if (reducedActual != actual) inference.match(reducedFormal, reducedActual, arity, sort = sort)
     }
 
-    private fun domain(i: Int): LymTerm? {
+    private fun domain(i: Int, hint: Boolean = false): LymTerm? {
         val formal = domains[i]
-        if (formal.maxUniverseParameterId >= 0 && declaration.universeParameters.any { it !in levels }) return null
-        val specialized = formal.instantiateLevels(levels)
+        // A lambda may need its codomain to elaborate the body. The argument's
+        // principal sort is a hint until all family constraints have been seen.
+        val known = if (hint && formal.maxUniverseParameterId >= 0 && levels.size < declaration.universeParameters.size) {
+            val candidates = inference.argumentSorts()
+            if (candidates.isEmpty()) return null
+            if (levels.isEmpty()) candidates else levels + candidates
+        } else levels
+        if (formal.maxUniverseParameterId >= 0 && declaration.universeParameters.any { it !in known }) return null
+        val specialized = formal.instantiateLevels(known)
         if (formal.maxLooseBVarIndex < 0) return specialized
         val preceding = (0 until i).map { terms[it] ?: return null }
         return specialized.instantiateArguments(preceding)

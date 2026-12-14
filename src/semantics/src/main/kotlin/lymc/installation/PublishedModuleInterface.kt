@@ -31,11 +31,21 @@ class PublishedModuleInterface(
     pureNominalOwners: Map<LName, LName> = emptyMap(),
     purePostconditions: Map<LName, LName> = emptyMap(),
     constructorParameters: Map<LName, Int> = emptyMap(),
+    tacticImplementations: Map<LName, List<CoreInterfaceEntry>> = emptyMap(),
 ) {
     val core: List<CoreInterfaceEntry> = java.util.List.copyOf(core)
     val pureNominalOwners: Map<LName, LName> = java.util.Map.copyOf(pureNominalOwners)
     val purePostconditions: Map<LName, LName> = java.util.Map.copyOf(purePostconditions)
     val constructorParameters: Map<LName, Int> = java.util.Map.copyOf(constructorParameters)
+    val tacticImplementations: Map<LName, List<CoreInterfaceEntry>> =
+        java.util.Map.copyOf(tacticImplementations.mapValues { java.util.List.copyOf(it.value) })
+}
+
+internal fun CoreInterfaceEntry.providedName(): LName = when (this) {
+    is CoreInterfaceEntry.Signature -> name
+    is CoreInterfaceEntry.Definition -> declaration.name
+    is CoreInterfaceEntry.Inductives -> block.inductives.first().name
+    is CoreInterfaceEntry.Regenerate -> name
 }
 
 /** References from retained clauses and equations, collected as part of projecting the checked surface. */

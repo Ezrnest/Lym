@@ -205,7 +205,6 @@ internal fun interfaceParentFieldName(count: Int, index: Int): String =
     if (count == 1) interfaceParentFieldName else "\$parent$index"
 
 internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> {
-    if (!reference && parents.size != 1) return members
     return parents.mapIndexed { index, parent ->
         FormalContextValMember(interfaceParentFieldName(parents.size, index), parent, null, parent.span)
     } + members
@@ -269,6 +268,8 @@ data class InductiveClassDecl(
     override val span: SourceSpan,
     val visibility: Visibility = Visibility.INTERNAL,
 ) : Decl
+
+data class MutualInductiveDecl(val families: List<InductiveClassDecl>, override val span: SourceSpan) : Decl
 
 data class ClassDecl(
     val name: String,
@@ -398,6 +399,7 @@ fun Decl.sourceVisibility(): Visibility? = when (this) {
     is FormalInterfaceDecl -> visibility
     is FormalObjectDecl -> visibility
     is InductiveClassDecl -> visibility
+    is MutualInductiveDecl -> null
     is ClassDecl -> visibility
     is UnsupportedDecl -> null
 }
@@ -411,6 +413,7 @@ internal fun Decl.sourceDeclarationName(): String? = when (this) {
     is QuotientDecl -> name
     is RuleGroupDecl -> name
     is InductiveClassDecl -> name
+    is MutualInductiveDecl -> null
     is ClassDecl -> name
     is FormalInterfaceDecl -> name
     is FormalObjectDecl -> name
@@ -770,6 +773,7 @@ data class ProofCaseBranch(
     val proof: ProofBlock,
     val span: SourceSpan,
     val inductionHypotheses: List<String> = emptyList(),
+    val inductionHypothesisTypes: List<Expr?> = emptyList(),
 )
 
 internal val builtinProofActionNames = setOf(

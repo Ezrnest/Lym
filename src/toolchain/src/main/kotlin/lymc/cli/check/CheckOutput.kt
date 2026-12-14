@@ -55,13 +55,14 @@ internal fun renderCheckReport(
 )
 
 fun renderJvmPublication(
-    interfaceOutput: Path, interfaceDigest: String, output: Path, digest: String, trustedAxioms: List<String>,
+    interfaceOutput: Path, interfaceDigest: String, publication: String, output: Path, digest: String, trustedAxioms: List<String>,
 ): String = jsonObject(
     "schemaVersion" to "2",
     "stage" to jsonString("publish-jvm"),
     "passed" to "true",
     "interface" to jsonString(interfaceOutput.toString()),
     "interfaceSha256" to jsonString(interfaceDigest),
+    "publication" to jsonString(publication),
     "jar" to jsonString(output.toString()),
     "sha256" to jsonString(digest),
     "trustSummary" to jsonObject("entries" to trustEntries(trustedAxioms), "executionTargets" to "[]"),

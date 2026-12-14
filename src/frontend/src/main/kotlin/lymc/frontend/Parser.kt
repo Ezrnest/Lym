@@ -125,7 +125,8 @@ class Parser private constructor(
         }
         while (!check(TokenKind.EOF)) {
             when {
-                checkKeyword("mutual") -> declarations += parseMutualGroup()
+                checkKeyword("mutual") -> if (startsMutualInductives()) declarations += parseMutualInductives()
+                    else declarations += parseMutualGroup()
                 checkNativeBinding() -> {
                     val binding = parseNativeBinding()
                     if (!isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
@@ -279,6 +280,40 @@ class Parser private constructor(
         for ((modifier, span) in parsedModifiers.modifierSpans) {
             diagnostics.error("${modifier.keyword} is only supported on fun declarations, not $target", span)
         }
+    }
+
+    private fun startsMutualInductives(): Boolean {
+        if (!peek(1).isSymbol("{")) return false
+        var offset = 2
+        while (peek(offset).isSymbol(";")) offset++
+        if (peek(offset).text in setOf("public", "private", "internal", "protected")) offset++
+        return peek(offset).isKeyword("inductive")
+    }
+
+    private fun parseMutualInductives(): MutualInductiveDecl {
+        val start = expectKeyword("mutual").span.start
+        expectSymbol("{")
+        val families = mutableListOf<InductiveClassDecl>()
+        while (!check(TokenKind.EOF) && !checkSymbol("}")) {
+            if (matchSymbol(";")) continue
+            val memberStart = current().span.start
+            val visibility = parseVisibility() ?: Visibility.INTERNAL
+            if (!checkKeyword("inductive")) {
+                diagnostics.error("mutual inductive block requires an inductive class declaration", current().span)
+                while (!check(TokenKind.EOF) && !checkSymbol("}") && !checkKeyword("inductive")) {
+                    if (checkSymbol("{")) skipBalanced("{", "}") else advance()
+                }
+                continue
+            }
+            val family = parseInductiveClassDecl(memberStart, visibility)
+            if (family.constructors.any { it.isPrimary }) {
+                diagnostics.error("mutual inductive classes require explicit cases", family.span)
+            }
+            families += family
+        }
+        val span = SourceSpan(start, expectSymbol("}").span.end)
+        if (families.size < 2) diagnostics.error("mutual inductive block requires at least two families", span)
+        return MutualInductiveDecl(families, span)
     }
 
     private fun parseMutualGroup(local: Boolean = false): List<FunDecl> {
@@ -1665,9 +1700,7 @@ class Parser private constructor(
             }
 
             parseTypeApplyPostfix()?.let { args ->
-                val span = SourceSpan(expr.span.start, previousOrCurrent().span.end)
-                val levels = (expr as? Expr.TypeApply)?.takeIf { it.universeArgs != null && it.args.isEmpty() }
-                expr = levels?.copy(args = args, span = span) ?: Expr.TypeApply(expr, args, span)
+                expr = attachTypeArguments(expr, args)
                 continue
             }
 
@@ -1741,6 +1774,12 @@ class Parser private constructor(
     private fun parseUniverseApplication(callee: Expr): Expr.TypeApply {
         val levels = parseUniverseArguments()
         return Expr.TypeApply(callee, emptyList(), SourceSpan(callee.span.start, previousOrCurrent().span.end), levels)
+    }
+
+    private fun attachTypeArguments(callee: Expr, arguments: List<TypeAst>): Expr.TypeApply {
+        val span = SourceSpan(callee.span.start, previousOrCurrent().span.end)
+        val levels = (callee as? Expr.TypeApply)?.takeIf { it.universeArgs != null && it.args.isEmpty() }
+        return levels?.copy(args = arguments, span = span) ?: Expr.TypeApply(callee, arguments, span)
     }
 
     private fun parseUniverseArguments(): List<LevelAst> {
@@ -2207,7 +2246,7 @@ class Parser private constructor(
         var callee: Expr = Expr.Name(name, SourceSpan(nameStart, previousOrCurrent().span.end))
         if (matchSymbol(".")) callee = parseUniverseApplication(callee)
         parseTypeApplyPostfix()?.let { args ->
-            callee = Expr.TypeApply(callee, args, SourceSpan(nameStart, previousOrCurrent().span.end))
+            callee = attachTypeArguments(callee, args)
         }
         if (builtin && callee is Expr.TypeApply) {
             diagnostics.error("@$name does not take type or universe arguments", callee.span)
@@ -2269,14 +2308,16 @@ class Parser private constructor(
             val start = current().span.start
             expectCaseKeyword("proof case branch")
             val pattern = parsePattern()
-            val inductionHypotheses = parseProofCaseInductionHypotheses()
+            val hypotheses = parseProofCaseInductionHypotheses()
+            val annotations = hypotheses.map { it.second }
             expectCaseArrow("proof case branch")
             val proof = parseProofBranchBody()
             branches += ProofCaseBranch(
                 pattern = pattern,
                 proof = proof,
                 span = SourceSpan(start, proof.span.end),
-                inductionHypotheses = inductionHypotheses,
+                inductionHypotheses = hypotheses.map { it.first },
+                inductionHypothesisTypes = annotations.takeIf { types -> types.any { it != null } }.orEmpty(),
             )
             matchSymbol(";")
             matchSymbol(",")
@@ -2310,13 +2351,15 @@ class Parser private constructor(
             }
         }
 
-    private fun parseProofCaseInductionHypotheses(): List<String> {
+    private fun parseProofCaseInductionHypotheses(): List<Pair<String, Expr?>> {
         if (!matchKeyword("with")) return emptyList()
-        val names = mutableListOf<String>()
+        val hypotheses = mutableListOf<Pair<String, Expr?>>()
         do {
-            names += expectIdentifier("induction hypothesis binding")
+            val name = expectIdentifier("induction hypothesis binding")
+            val annotation = if (matchSymbol(":")) parseExpression() else null
+            hypotheses += name to annotation
         } while (matchSymbol(","))
-        return names
+        return hypotheses
     }
 
     private fun expectCaseKeyword(context: String) {

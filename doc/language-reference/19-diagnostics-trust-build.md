@@ -52,10 +52,10 @@ lym APP.jar [-- ARGUMENT...]
 
 公理须显式声明和导入。`trustSummary` 按公理列出模块及其导入闭包中的受信条目。公理依赖的记录独立于声明的可见性。
 
-`theorem` 须有经内核核验的证明体。自动搜索失败时，证明义务保持未完成。
+源码声明的 `theorem` 须有经内核核验的证明体。自动搜索失败时，证明义务保持未完成。Prelude 和普通库在发布时检查内部证明。客户导入已选定的发布物时，按签名使用定理，导入的定理不计为公理。
 
 模块级信任摘要是公理依赖的保守汇总。普通定义的可计算性须另行检查。不透明选择和经典决定证据本身不提供运行实现。
 
 ## 19.3 检查报告
 
-Prelude 的逐声明 Core 证据由安装版维护验证生成。普通检查报告列出本次源码的结果、信任摘要和所采信的公开接口。 [标准库证据](../implementation/stdlib-check.md) · [声明和证明目标查询](../implementation/declaration-lookup.md)
+Prelude 的逐声明 Core 证据由安装版维护验证生成。普通检查报告用 `trustSummary` 汇总显式公理及传递信任依赖，用 `trustedInterfacePublications` 按模块记录外部接口的发布身份。随附 Prelude 由工具链固定。只有独立复核才逐项报告目标证明实际用到且尚缺证据的依赖。 [标准库证据](../implementation/stdlib-check.md) · [声明和证明目标查询](../implementation/declaration-lookup.md)

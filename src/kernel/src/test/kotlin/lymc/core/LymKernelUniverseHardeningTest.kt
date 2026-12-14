@@ -16,6 +16,9 @@ class LymKernelUniverseHardeningTest {
         assertEquals(7, both.firstUniverseParameterOutside(listOf(3)))
         assertEquals(3, both.firstUniverseParameterOutside(emptyList()))
         assertEquals(null, both.firstUniverseParameterOutside(listOf(7, 3)))
+        assertEquals(null, both.firstUniverseParameterOutside((0..7).toList()))
+        // Length and maximum alone cannot establish that the used ids are bound.
+        assertEquals(3, both.firstUniverseParameterOutside(listOf(0, 1, 2, 4, 5, 6, 7, 8)))
     }
 
     @Test

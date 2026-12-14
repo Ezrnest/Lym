@@ -257,13 +257,18 @@ class LymKernel private constructor(
     fun typeQueries(): CoreTypeQueries = CoreTypeQueries(this)
 
     /** A well-formed family signature is available for queries before its constructors are checked. */
-    fun constructorTypeQueries(name: LName, type: LymTerm, universes: List<Int>): CoreTypeQueries {
-        if (environment.lookup(name) != null) throw CoreKernelException("declaration '$name' already exists")
-        val signature = checkedDeclaration(name, type, universeParameters = universes,
-            origin = LDeclarationOrigin.KERNEL_GENERATED)
-        backcheckGeneratedDeclarationType(signature)
+    fun constructorTypeQueries(name: LName, type: LymTerm, universes: List<Int>): CoreTypeQueries =
+        constructorTypeQueries(UncheckedInductiveBlock(listOf(UncheckedInductive(name, type, emptyList(), universes))))
+
+    fun constructorTypeQueries(families: UncheckedInductiveBlock): CoreTypeQueries {
+        val signatures = families.familyDeclarations(LDeclarationOrigin.KERNEL_GENERATED)
+        if (signatures.size != families.inductives.size) throw CoreKernelException("duplicate constructor family signature")
+        for ((name, signature) in signatures) {
+            if (environment.lookup(name) != null) throw CoreKernelException("declaration '$name' already exists")
+            backcheckGeneratedDeclarationType(signature)
+        }
         val queries = copy()
-        queries.provisionalDeclarations = mapOf(name to signature)
+        queries.provisionalDeclarations = signatures
         return queries.typeQueries()
     }
 
@@ -468,13 +473,23 @@ class LymKernel private constructor(
             motivePolicy,
             LDeclarationOrigin.KERNEL_GENERATED,
         )
+        val nestedRecursor = LymInductionRecursion.generatedNestedRecursor(
+            block, motivePolicy, LDeclarationOrigin.KERNEL_GENERATED, environment::lookupInductive,
+        )
         val projectionDeclarations = mutableMapOf<LName, LDeclaration>()
         val checkedInductives = block.toCheckedInductives(
             origin = LDeclarationOrigin.KERNEL_GENERATED,
             constructorDeclarations = constructorDeclarations,
             recursors = checkedRecursors,
             projectionDeclarations = projectionDeclarations,
+            nestedRecursor = nestedRecursor,
         )
+        if (nestedRecursor != null) {
+            val name = nestedRecursor.recursorName
+            if (name in constructorDeclarations || name in projectionDeclarations || environment.lookup(name) != null) {
+                throw CoreKernelException("nested recursor '$name' conflicts with another declaration")
+            }
+        }
         backcheckGeneratedInductiveDeclarations(
             checkedInductives,
             constructorDeclarations,
@@ -540,7 +555,44 @@ class LymKernel private constructor(
         return installed
     }
 
-    private fun installImportedSignature(signature: CoreInterfaceEntry.Signature) {
+    /** Validate executable support on a fork. The admitted logical interface stays opaque. */
+    fun checkCoreImplementation(entries: List<CoreInterfaceEntry>, ownedNames: Set<LName>): CheckedCoreImplementation {
+        val signatures = buildMap {
+            for (entry in entries) {
+                val declaration = (entry as? CoreInterfaceEntry.Definition)?.declaration ?: continue
+                if (declaration.trusted) throw CoreKernelException("implementation declares axiom '${declaration.name}'")
+                val signature = environment.lookup(declaration.name) ?: continue
+                if (declaration.name !in ownedNames || signature.kind != LDeclarationKind.IMPORTED_DEFINITION ||
+                    signature.universeParameters != declaration.universeParameters || !signature.type.sameStructure(declaration.type)) {
+                    throw CoreKernelException("implementation of '${declaration.name}' differs from its logical interface")
+                }
+                put(declaration.name, signature)
+            }
+        }
+        val staged = copy()
+        staged.environment = checkNotNull(environment.withoutOpaqueDefinitions(signatures))
+        staged.sealedDefinitions = signatures.keys.fold(staged.sealedDefinitions) { sealed, name -> sealed.remove(name) }
+        val installed = staged.installPinnedCoreInterface(entries)
+        val delta = CheckedEnvironmentDelta.capture(staged.environment, installed)
+            ?: throw CoreKernelException("cannot retain the checked implementation dependencies")
+        return CheckedCoreImplementation(delta, signatures)
+    }
+
+    internal fun implementationQueries(implementation: CheckedCoreImplementation): CoreTypeQueries {
+        speculativeTransforms?.active()?.chargeSteps(implementation.delta.declarations.size)
+        val staged = copy()
+        val base = environment.withoutOpaqueDefinitions(implementation.signatures)
+        staged.environment = base?.let { implementation.delta.installIn(it) }
+            ?: throw CoreKernelException("compile-time implementation does not match the selected declarations")
+        staged.sealedDefinitions = implementation.delta.declarations.keys.fold(staged.sealedDefinitions) { sealed, name ->
+            sealed.remove(name)
+        }
+        staged.unfoldingTrace = null
+        return staged.typeQueries()
+    }
+
+    /** Admit a signature from a pinned publication, checking its type and explicit axiom dependencies. */
+    fun installImportedSignature(signature: CoreInterfaceEntry.Signature) {
         val (name, type, universes, theorem, axioms) = signature
         requireDistinctUniverseParameters(universes, "imported declaration '$name'")
         validateUniverseParameterScope(type, universes, "imported declaration '$name' type")
@@ -898,7 +950,7 @@ class LymKernel private constructor(
         val result = mutableMapOf<LName, LDeclaration>()
         checkedInductives.forEach { inductive ->
             result[inductive.declaration.name] = inductive.declaration
-            result[inductive.recursor.declaration.name] = inductive.recursor.declaration
+            inductive.recursors.forEach { result[it.declaration.name] = it.declaration }
         }
         result += constructorDeclarations
         result += projectionDeclarations
@@ -939,17 +991,20 @@ class LymKernel private constructor(
         val familySort = inductive.familyTelescope.result as? LymTerm.Sort
             ?: throw CoreKernelException("inductive '${inductive.name}' family type must end in a sort")
         // The same recursor must be safe at every instantiation, including Sort 0.
-        if (familySort.level.dataUniverse() != null) return true
-        if (inductive.constructors.isEmpty()) return true
-        if (isIdentityLikePropFamily(inductive)) return true
-        if (isSingletonPropFamily(block, inductive)) return true
-        return false
+        val propParameters = familySort.level.parametersRequiredForZero() ?: return true
+        return inductive.constructors.isEmpty() ||
+            isIdentityLikeFamily(inductive) ||
+            isSingletonAtProp(block, inductive, propParameters)
     }
 
-    private fun isSingletonPropFamily(block: UncheckedInductiveBlock, inductive: UncheckedInductive): Boolean {
+    private fun isSingletonAtProp(
+        block: UncheckedInductiveBlock,
+        inductive: UncheckedInductive,
+        propParameters: Set<Int>,
+    ): Boolean {
         if (block.inductives.size != 1) return false
         if (inductive.constructors.size != 1) return false
-        val familySort = inductive.familyTelescope.result as? LymTerm.Sort ?: return false
+
         val constructor = inductive.constructors.single()
         val telescope = constructor.telescope
         if (telescope.parameters.size < inductive.parameterCount) return false
@@ -958,17 +1013,16 @@ class LymKernel private constructor(
             if (index >= inductive.parameterCount) {
                 val fieldSort = whnfCore(inferCore(context, binder.type)) as? LymTerm.Sort ?: return false
                 // Whenever the family is Prop, its non-parameter fields must also be proofs.
-                if (!fieldSort.level.leq(familySort.level)) return false
+                val fieldParameters = fieldSort.level.parametersRequiredForZero() ?: return false
+                if (!propParameters.containsAll(fieldParameters)) return false
             }
             context = context.extend(binder.safeName("field$index"), binder.type)
         }
         return true
     }
 
-    private fun isIdentityLikePropFamily(inductive: UncheckedInductive): Boolean {
+    private fun isIdentityLikeFamily(inductive: UncheckedInductive): Boolean {
         val info = inductive.familyTelescope
-        val familySort = info.result as? LymTerm.Sort ?: return false
-        if (familySort.level.normalize() != PROP_SORT_LEVEL) return false
         if (inductive.parameterCount != 1 || info.parameters.size - inductive.parameterCount != 2) return false
         if (inductive.constructors.size != 1) return false
         val firstIndexDomain = info.parameters[inductive.parameterCount].type
@@ -1002,13 +1056,15 @@ class LymKernel private constructor(
     }
 
     private inline fun inferCached(context: CoreContext, term: LymTerm, inferType: () -> LymTerm): LymTerm {
-        val cache = cacheFor(context)
-        cachedInference(cache, term)?.let { return it }
+        // Shifted bindings and instantiated constants already have their own caches.
+        val cache = if (term.childCount == 0) null else cacheFor(context)
+        if (cache != null) cachedInference(cache, term)?.let { return it }
         val result = inferType()
-        cache.putInfer(term, result)
-        // Every syntactic child was checked by inference in the same declaration environment.
-        // A subsequent structural comparison needs only the already established name check.
-        if (term.childCount != 0) checkedStructuralConstants.store(term, Unit)
+        if (cache != null) {
+            cache.putInfer(term, result)
+            // Inference already checked all child names in this declaration environment.
+            checkedStructuralConstants.store(term, Unit)
+        }
         return result
     }
 
@@ -1174,13 +1230,14 @@ class LymKernel private constructor(
             while (true) {
                 if (current.argumentIndex == current.spine.arity) {
                     val actual = current.telescope.result()
-                    cache.putInfer(current.term, actual)
-                    checkedStructuralConstants.store(current.term, Unit)
                     // Closed applications have the same type in every valid local scope.
                     if (canShareApplicationType(current.term) && actual.maxLooseBVarIndex < 0) {
                         completedClosedApplicationTypes.store(current.term, actual)
                     }
+                    // inferCached records the root. Only nested applications bypass it.
                     if (pending.isEmpty()) return actual
+                    cache.putInfer(current.term, actual)
+                    checkedStructuralConstants.store(current.term, Unit)
                     current = pending.removeLast()
                     try {
                         current.telescope.requireArgumentType(context, actual)

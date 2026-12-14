@@ -67,6 +67,50 @@ class PublishedClosureDepthTest {
         assertContains(excess.message.orEmpty(), "invalid returned callback guarantee")
     }
 
+    @Test fun nestedCallbackAliasesPreserveBothCheckedRepliesAcrossPublication() {
+        val calls = """
+            val a = plain(1)(2)(3)
+            val b = aliased(a)(4)(5)
+            return wrapped(b)(6)(7)
+        """
+        val provider = root.resolve("api").createDirectories().resolve("Aliases.lym")
+        provider.writeText("""
+            package api
+            import lym.core.*
+            public type Action = fun(Nat): Nat #nothrow
+            public type Two = fun(Nat): Action #nothrow
+            public type Wrap<A> = fun(Nat): A #nothrow
+            private fun first(a: Nat)(b: Nat)(c: Nat): Nat #nothrow #ensures { result == a } = a
+            public fun plain(a: Nat)(b: Nat)(c: Nat): Nat #nothrow = a
+            public fun aliased(x: Nat): Two #nothrow = first(x)
+            public fun wrapped(x: Nat): Wrap<Action> #nothrow = first(x)
+            private fun localCall(): Nat #nothrow { $calls }
+        """.trimIndent())
+        val archive = root.resolve("api.lymi")
+        val published = CompilationSession().use {
+            LogicLibraryInput(archive, it.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+        val surface = assertNotNull(PublishedLogicLibrary.read(published).contents.modules.getValue("api").surface)
+
+        val client = root.resolve("client").createDirectories().resolve("Call.lym")
+        client.writeText("""
+            package client
+            import lym.core.*
+            import api.*
+            public fun call(): Nat #nothrow { $calls }
+        """.trimIndent())
+        CompilationSession(listOf(published)).use {
+            val api = it.checkLibraryFor("api.plain")
+            val expected = listOf("api.plain", "api.aliased", "api.wrapped").associate { name -> api.declarationName(name) to 2 }
+            assertEquals(expected, surface.effects.associate { effect -> effect.name to effect.returnedClosureDepth })
+            val call = it.check(listOf(client), listOf(root)).selectExport("client.call")
+            val replay = call.owner.replayDependencies(call.name)
+            assertContains(replay.certificates.keys, call.name.child("\$normalExits"))
+            assertEquals(emptySet(), replay.axioms)
+        }
+    }
+
     @Test fun replayLinksReceiptsAcrossReusedAndInterleavedHandles() {
         val provider = root.resolve("api").createDirectories().resolve("Nested.lym")
         provider.writeText("""

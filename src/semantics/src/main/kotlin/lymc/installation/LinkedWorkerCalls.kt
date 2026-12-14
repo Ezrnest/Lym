@@ -268,7 +268,7 @@ internal class LinkedWorkerCalls private constructor(
     ): ReturnedClosureAt? {
         val slot = laws[site.instance]?.returnedClosureSlot ?: return null
         val call = matchInvocation(scope, site)
-        val signature = call.reference.returnedClosureSignature(call.argument, accessor)
+        val signature = call.reference.returnedClosureSignature(kernel, scope, call.argument, accessor, call.callee.returnedClosureDepth)
         val measured = call.reference.returnedFieldGuarantee(kernel, scope, call.argument, accessor)
         val post = listOf(call.argument, before, entryGrowth()).fold(scope.termAt(slot), LymTerm::App)
         return ReturnedClosureAt(signature, post, measured, call.callee.returnedClosureDepth)
@@ -364,7 +364,7 @@ internal class LinkedWorkerCalls private constructor(
                     if (!callee.returnsNormalClosure && callee.returnedMeasuredField == null) {
                         throw CoreKernelException("call to '${callee.name}' needs a checked returned callback")
                     }
-                    val type = linkedInvocationReturnedClosureType(kernel, scope, call.weaken(scope.size - slot), accessor,
+                    val type = linkedInvocationReturnedClosureType(checkNotNull(kernel), scope, call.weaken(scope.size - slot), accessor,
                         callee.returnedClosureDepth)
                     scope = scope.extend("returnedClosure", type)
                 }
@@ -622,7 +622,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         val from = issuedHandle.registry(scope)
         val actualGrowth = growthAt(scope, system, error, registry, growth, from)
         val post = listOf(site.argument, before, actualGrowth).fold(issuedHandle.post(scope), LymTerm::App)
-        val shape = EffectCallbackType.shape(kernel.whnf(scope, reply))
+        val shape = checkedCallbackShape(kernel, scope, reply, issuedHandle.layers - 1)
             ?: throw CoreKernelException("a nested callback receipt requires a callable reply")
         val signature = linkedCallbackNormalSignature(system, error, tableAt(scope), shape, universe)
         return ReturnedClosureAt(signature, post, null, issuedHandle.layers - 1)

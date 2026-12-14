@@ -1,0 +1,172 @@
+"""Check installed proof receipts and replay the evidence without any generation inputs."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from threading import Lock
+
+from check_installed_toolchain import maintenance_tool, receipt, run
+
+
+TESTS = Path(__file__).resolve().parents[1] / "tests"
+FORMALIZATION = TESTS / "installed-toolchain/formalization"
+PACKAGES = TESTS / "fixtures/language/packages"
+
+
+def isolated_environment(directory):
+    home = directory / "state"
+    home.mkdir()
+    options = os.environ.get("JAVA_OPTS", "-Xmx512m")
+    return {**os.environ, "JAVA_OPTS": f'{options} "-Duser.home={home}" "-Dlymc.home={directory / "installation"}"'}
+
+
+def check_case(checker, record, module, sources, client, theorem, target, *, control=None, check_mismatch=False,
+               provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
+               provider_control=None, theorem_axiom=""):
+    maintenance = maintenance_tool(checker)
+    elapsed = {}
+    files = {}
+
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        receiver = Path(temporary)
+        with tempfile.TemporaryDirectory(prefix="lym-issuer-") as staging:
+            issuer = Path(staging)
+            environment = isolated_environment(issuer)
+
+            def copy(root, side, relative):
+                path = issuer / side / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                return str(shutil.copy2(root / relative, path))
+
+            def export(name, inputs, publication=None):
+                path = receiver / f"{name}.lymproof"
+                pin = ["--publication", publication] if publication else []
+                output, elapsed[name] = run(maintenance, [
+                    "export-proof", name.split(".")[-1], "--output", str(path), *pin, *inputs,
+                ], issuer, environment)
+                digest = receipt(output, "sha256")
+                owner = receipt(output, "publication")
+                if f"exported proof {name}" not in output or publication and owner != publication:
+                    raise RuntimeError(f"incorrect export identity for {name}: {output}")
+                if digest != hashlib.sha256(path.read_bytes()).hexdigest():
+                    raise RuntimeError(f"incorrect proof digest for {name}")
+                files[name] = {"publication": owner, "sha256": digest, "bytes": path.stat().st_size}
+                record(name, seconds=elapsed.copy(), attachments=files.copy())
+                return [str(path), digest]
+
+            library = issuer / "published.lymlib"
+            provider = ["--module", module, "--source-root", str(issuer / "provider"),
+                        *(copy(provider_root, "provider", source) for source in sources)]
+            published, elapsed["publish"] = run(checker, [
+                "publish", "--output", str(library), *provider,
+            ], issuer, environment)
+            digest = receipt(published, "sha256")
+            publication = receipt(published, "publication")
+            record("publish", publication=publication, sha256=digest, seconds=elapsed.copy())
+            supplement = export(theorem, provider, publication)
+            if provider_control:
+                provider_computation = export(provider_control, provider, publication)
+            if check_mismatch:
+                wrong = ("1" if publication[0] == "0" else "0") + publication[1:]
+                _, elapsed["wrongPublication"] = run(maintenance, [
+                    "export-proof", theorem, "--output", supplement[0], "--publication", wrong, *provider,
+                ], issuer, environment, rejection=[f"publication mismatch for '{theorem}'", publication, wrong])
+                if hashlib.sha256(Path(supplement[0]).read_bytes()).hexdigest() != supplement[1]:
+                    raise RuntimeError("rejected export replaced the existing proof")
+                record("wrongPublication", rejectedMismatchedPublication=True, seconds=elapsed.copy())
+            shutil.rmtree(issuer / "provider")
+            inputs = ["--source-root", str(issuer / "client"), "--library", str(library), digest,
+                      copy(client_root, "client", client)]
+            customer = export(target, inputs)
+            if control:
+                computation = export(control, inputs)
+
+        # Only the independent digests and attachments survive. Each invocation gets a new JVM.
+        environment = isolated_environment(receiver)
+        rules = None
+
+        def verify(stage, name, arguments, dependencies, required, *, actual="", reported=""):
+            nonlocal rules
+            lines, elapsed[stage] = run(maintenance, ["verify-proof", name, *arguments], receiver, environment)
+            header = f"verified proof {name} publication={files[name]['publication']}"
+            verified = f"verified=[{', '.join(sorted(required))}]"
+            current = next((line for line in lines if line.startswith("kernelRules=[")), None)
+            if not current or current == "kernelRules=[]" or rules is not None and current != rules:
+                raise RuntimeError(f"inconsistent kernel rules for {name}")
+            rules = current
+            claims = [f"issuer {dependencies} axioms=[{reported}]"] if reported else []
+            if (header not in lines or verified not in lines or f"opaque=[{dependencies}]" not in lines
+                    or "opaqueDefinitions=[]" not in lines or f"axioms=[{actual}]" not in lines
+                    or f"reportedAxioms=[{reported}]" not in lines or f"packageAxioms=[{theorem_axiom}]" not in lines
+                    or [line for line in lines if line.startswith("issuer ")] != claims):
+                raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
+            if theorem_axiom:
+                path = [f"dependency {target} -> {theorem}"] if dependencies else (
+                    [f"dependency {target} -> {theorem} -> {actual}"] if actual else [])
+                if [line for line in lines if line.startswith("dependency ")] != path:
+                    raise RuntimeError(f"unexpected {stage} dependency path: {lines}")
+            if dependencies and f"opaque {dependencies} publication={publication}" not in lines:
+                raise RuntimeError(f"unmatched imported publication for {dependencies}")
+            record(stage, seconds=elapsed.copy(), **{stage: lines})
+
+        if provider_control:
+            verify("computation", provider_control, [*provider_computation, "--complete"], "", {provider_control})
+        verify("clientOnly", target, customer, theorem, {target}, reported=theorem_axiom)
+        verify("withProvider", target, [*customer, "--with-proof", *supplement, "--complete"], "",
+               {target, theorem}, actual=theorem_axiom)
+        if control:
+            verify("computation", control, [*computation, "--complete"], "", {control})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checker", type=Path, help="installed lymc-checker/bin/lymc")
+    parser.add_argument("report", type=Path, help="output JSON")
+    parser.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1, help="independent fixture processes to run at once")
+    args = parser.parse_args()
+    checker = args.checker.resolve(strict=True)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    results = {"complete": False}
+    lock = Lock()
+
+    def save():
+        with tempfile.NamedTemporaryFile(mode="w", dir=args.report.parent, encoding="utf-8", delete=False) as pending:
+            json.dump(results, pending, indent=2)
+            pending.write("\n")
+        os.replace(pending.name, args.report)
+
+    def reporter(key):
+        def record(stage, **fields):
+            with lock:
+                results.setdefault(key, {}).update(fields)
+                save()
+                print(f"{key} {stage} passed", flush=True)
+        return record
+
+    save()
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        tasks = [
+            pool.submit(check_case, checker, reporter("publishedFoldProof"), "formalization",
+                        ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
+                        "customer.explicitUniverse", control="customer.selectedFoldResults"),
+            pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
+                        "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
+            pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
+                        ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
+                        "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",
+                        provider_root=PACKAGES, client_root=PACKAGES, provider_control="fixture.quotient.cardOfList",
+                        theorem_axiom="lym.quotient.quotSound"),
+        ]
+        for task in as_completed(tasks):
+            task.result()
+    results["complete"] = True
+    save()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,7 @@
 package lymc.core
 
+import java.util.IdentityHashMap
+
 /**
  * Universe level expression used by sorts and universe-polymorphic constants.
  *
@@ -11,9 +13,13 @@ package lymc.core
 sealed interface CoreLevel {
     val maxParameterId: Int
 
+    /** True exactly when every instantiation of this level denotes Prop. */
+    val isAlwaysZero: Boolean
+
     /** Concrete non-negative universe level. */
     data class Fixed(val value: Int) : CoreLevel {
         override val maxParameterId: Int get() = -1
+        override val isAlwaysZero: Boolean get() = value == 0
         init {
             require(value >= 0) { "universe level must be non-negative" }
         }
@@ -22,6 +28,7 @@ sealed interface CoreLevel {
     /** Universe parameter bound by a declaration's `universeParameters`. */
     data class Param(val id: Int) : CoreLevel {
         override val maxParameterId: Int get() = id
+        override val isAlwaysZero: Boolean get() = false
         init {
             require(id >= 0) { "universe parameter id must be non-negative" }
         }
@@ -30,16 +37,19 @@ sealed interface CoreLevel {
     /** Successor universe level. */
     data class Succ(val level: CoreLevel) : CoreLevel {
         override val maxParameterId: Int = level.maxParameterId
+        override val isAlwaysZero: Boolean get() = false
     }
 
     /** Predicative maximum of two universe levels. */
     data class Max(val left: CoreLevel, val right: CoreLevel) : CoreLevel {
         override val maxParameterId: Int = maxOf(left.maxParameterId, right.maxParameterId)
+        override val isAlwaysZero: Boolean = left.isAlwaysZero && right.isAlwaysZero
     }
 
     /** Impredicative maximum used by dependent function sorts. */
     data class IMax(val left: CoreLevel, val right: CoreLevel) : CoreLevel {
         override val maxParameterId: Int = maxOf(left.maxParameterId, right.maxParameterId)
+        override val isAlwaysZero: Boolean = right.isAlwaysZero
     }
 }
 
@@ -59,6 +69,31 @@ fun CoreLevel.max(other: CoreLevel): CoreLevel =
 
 fun CoreLevel.imax(other: CoreLevel): CoreLevel =
     imaxNormalized(normalize(), other.normalize())
+
+/** A level is zero exactly when all these parameters are zero. Null means it is always positive. */
+internal fun CoreLevel.parametersRequiredForZero(visit: (() -> Unit)? = null): Set<Int>? {
+    val required = mutableSetOf<Int>()
+    val pending = ArrayDeque<CoreLevel>()
+    val seen = IdentityHashMap<CoreLevel, Unit>()
+    pending.addLast(this)
+    while (pending.isNotEmpty()) {
+        visit?.invoke()
+        val level = pending.removeLast()
+        if (seen.put(level, Unit) != null) continue
+        when (level) {
+            is CoreLevel.Fixed -> if (level.value != 0) return null
+            is CoreLevel.Param -> required.add(level.id)
+            is CoreLevel.Succ -> return null
+            is CoreLevel.Max -> {
+                pending.addLast(level.right)
+                pending.addLast(level.left)
+            }
+            // An impredicative maximum is zero precisely when its right operand is zero.
+            is CoreLevel.IMax -> pending.addLast(level.right)
+        }
+    }
+    return required
+}
 
 /** An upper universe for a sort known to be predicative at every instantiation. */
 fun CoreLevel.dataUniverse(): CoreLevel? = when (this) {
@@ -107,43 +142,9 @@ private fun imaxNormalized(left: CoreLevel, right: CoreLevel): CoreLevel = when 
     else -> CoreLevel.IMax(left, right)
 }
 
-fun CoreLevel.equivalentTo(other: CoreLevel): Boolean {
-    val left = normalize()
-    val right = other.normalize()
-    // Mutual bounds establish exact equality for symbolic joins.
-    return left == right || left.leqNormalized(right) && right.leqNormalized(left)
-}
+fun CoreLevel.equivalentTo(other: CoreLevel): Boolean = compareLevels(this, other, equality = true)
 
-fun CoreLevel.leq(other: CoreLevel): Boolean = normalize().leqNormalized(other.normalize())
-
-private fun CoreLevel.leqNormalized(right: CoreLevel): Boolean {
-    val left = this
-    return when {
-        left == right -> true
-        left is CoreLevel.Fixed && right is CoreLevel.Fixed -> left.value <= right.value
-        left is CoreLevel.Fixed && left.value == 0 -> true
-        left is CoreLevel.Fixed && right is CoreLevel.Succ ->
-            CoreLevel.Fixed(left.value - 1).leqNormalized(right.level)
-        left is CoreLevel.Max -> left.left.leqNormalized(right) && left.right.leqNormalized(right)
-        right is CoreLevel.Max && (left.leqNormalized(right.left) || left.leqNormalized(right.right)) -> true
-        // A successor of a maximum can be bounded by different operands of the right-hand
-        // maximum. On natural levels, succ(max(u, v)) = max(succ(u), succ(v)).
-        left is CoreLevel.Succ && right is CoreLevel.Max -> left.splitMaximum()?.let { (a, b) ->
-            a.leqNormalized(right) && b.leqNormalized(right)
-        } == true
-        // imax never exceeds the predicative maximum of its operands.
-        left is CoreLevel.IMax -> left.left.leqNormalized(right) && left.right.leqNormalized(right)
-        left is CoreLevel.Succ && right is CoreLevel.Succ -> left.level.leqNormalized(right.level)
-        right is CoreLevel.Succ -> left.leqNormalized(right.level)
-        else -> false
-    }
-}
-
-private fun CoreLevel.splitMaximum(): Pair<CoreLevel, CoreLevel>? = when (this) {
-    is CoreLevel.Max -> left to right
-    is CoreLevel.Succ -> level.splitMaximum()?.let { (a, b) -> a.succ() to b.succ() }
-    else -> null
-}
+fun CoreLevel.leq(other: CoreLevel): Boolean = compareLevels(this, other, equality = false)
 
 fun CoreLevel.substituteParams(replacements: Map<Int, CoreLevel>): CoreLevel {
     if (replacements.isEmpty()) return this

@@ -9,6 +9,7 @@ import lymc.cli.readTacticBudget
 import lymc.elab.LogicDiagnostic
 import lymc.elab.sourceDeclarationSpelling
 import lymc.core.CoreKernelException
+import lymc.core.CoreResourceException
 import lymc.core.render
 import lymc.frontend.Diagnostic
 import lymc.frontend.Severity
@@ -44,13 +45,11 @@ fun runLogic(args: List<String>, out: PrintStream, err: PrintStream): Int {
     return runSourceAction(action, args.drop(1), logicUsage, out, err)
 }
 
-internal fun replayLocalProof(args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int =
-    runSourceAction("replay", args, usage, out, err)
-
-private fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
+internal fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
     val proofGoal = action == "goal"
     val replay = action == "replay"
-    val named = action == "lookup" || replay
+    val exportProof = action == "export-proof"
+    val named = action == "lookup" || replay || exportProof
     val symbol = if (named) args.firstOrNull() else null
     if (named && (symbol == null || symbol.startsWith("-"))) { err.println(usage); return 2 }
     val line = args.getOrNull(0)?.toIntOrNull() ?: 0
@@ -64,6 +63,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
     var readObservations: LogicObservations? = null
     var reportDependencies = false
     var output: Path? = null
+    var expectedPublication: String? = null
     var module: String? = null
     var project: Path? = null
     var json = false
@@ -90,8 +90,10 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                     if (!tail.hasNext()) { err.println(usage); return 2 }
                     libraries.add(LogicLibraryInput(location, tail.next()))
                 }
-                arg == "--output" && action == "publish" && output == null && tail.hasNext() -> output = Path.of(tail.next())
-                arg == "--project" && !replay &&
+                arg == "--output" && (action == "publish" || exportProof) && output == null && tail.hasNext() -> output = Path.of(tail.next())
+                arg == "--publication" && exportProof && expectedPublication == null && tail.hasNext() ->
+                    expectedPublication = tail.next()
+                arg == "--project" && !replay && !exportProof &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
                     if (directory.startsWith('-')) { err.println(usage); return 2 }
@@ -137,6 +139,17 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
             plan to plan?.extension?.let { InstalledStandardLibrary.resolve(it) }
         }
         val limits = tacticLimits ?: TacticLimits()
+        if (exportProof) {
+            val destination = output ?: run { err.println(usage); return 2 }
+            if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
+            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
+                session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
+            }
+            out.println("exported proof ${receipt.target}")
+            out.println("publication=${receipt.publication}")
+            out.println("sha256=${receipt.sha256}")
+            return 0
+        }
         if (action == "publish") {
             val destination = output ?: run { err.println(usage); return 2 }
             val publication = CompilationSession.forProject(libraries, extension, persist = !cold, tacticLimits = limits).use { session ->
@@ -144,6 +157,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                 else session.publishProjectInterface(projectPlan, destination, module = module)
             }
             out.println("published $destination")
+            out.println("publication=${publication.sha256}")
             out.println("sha256=${publication.sha256}")
             return 0
         }
@@ -162,7 +176,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
         }
         val result = try {
             val check = CompilationSession.forProject(libraries, extension, persist = observations == null && !cold, timings = timings,
-                tacticLimits = limits)
+                tacticLimits = limits, verifyPrelude = replay)
             check.use { session ->
                 when {
                     libraryOnly -> session.checkLibraryFor(checkNotNull(symbol))
@@ -214,7 +228,7 @@ private fun runSourceAction(action: String, args: List<String>, usage: String, o
                     }
                     out.println("opaque=${audit.opaqueTheorems.sorted()}")
                     for (axiom in audit.axioms.sorted()) {
-                        val publication = result.libraryOrigins[axiom.value] ?: continue
+                        val publication = result.libraryPublicationOf(axiom) ?: continue
                         out.println("axiom $axiom publication=$publication")
                     }
                 }
@@ -249,6 +263,9 @@ internal inline fun logicDiagnostics(reject: (Diagnostic, String) -> Int, action
 } catch (failure: CoreKernelException) {
     val message = failure.message.orEmpty()
     reject(Diagnostic(Severity.ERROR, message, code = "check.kernel"), message)
+} catch (failure: CoreResourceException) {
+    val message = failure.message.orEmpty()
+    reject(Diagnostic(Severity.ERROR, message, code = "check.resource"), message)
 } catch (failure: IOException) {
     val message = failure.message.orEmpty()
     reject(Diagnostic(Severity.ERROR, message, code = "check.input"), "source input: $message")

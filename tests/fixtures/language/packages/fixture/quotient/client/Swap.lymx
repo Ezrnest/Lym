@@ -1,0 +1,12 @@
+package fixture.quotient.client
+
+import fixture.quotient.*
+import lym.core.*
+
+universe u
+
+public theorem useSwap<A: Type u>(a: A, b: A, rest: List<A>):
+    ofList(List.cons.{u}<A>(a, List.cons.{u}<A>(b, rest))) ==
+    ofList(List.cons.{u}<A>(b, List.cons.{u}<A>(a, rest))) by proof {
+    @exact(swapAdjacent(a, b, rest))
+}

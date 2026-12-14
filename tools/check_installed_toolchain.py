@@ -75,7 +75,7 @@ public theorem selected(f: Nat -> Nat, g: Nat -> Nat, pointwise: (x: Nat) -> f(x
     "lym.quotient.quotSound": """
 import lym.core.Quot
 import lym.core.quotMk
-public theorem selected(r: Nat -> Nat -> Prop, a: Nat, b: Nat, related: r(a, b)):
+public theorem selected(r: (Nat, Nat) -> Prop, a: Nat, b: Nat, related: r(a, b)):
     quotMk<Nat, r>(a) == quotMk<Nat, r>(b) by proof { @exact(quotSound<Nat, r>(a, b, related)) }
 """,
 }
@@ -436,6 +436,130 @@ def check_prelude_arithmetic(compiler, launcher, directory, environment):
     return {"result": expected, "compile": compile_time, "launch": launch_time}
 
 
+def check_fresh_client(checker, inputs, project, environment):
+    lines, elapsed = run(checker, ["check", "--work", "--json", *inputs], project, environment)
+    report = json.loads("\n".join(lines))
+    bundled = next(row for row in report["moduleChecks"] if row["module"] == "<prelude>")
+    if not bundled["restored"] or bundled["elaborationAttempts"] != 0:
+        raise RuntimeError(f"first installed check did not load the packaged Prelude: {bundled}")
+    return report, elapsed
+
+
+def check_formalization_client(checker, inputs, project, environment, module, digest):
+    report, elapsed = check_fresh_client(checker, inputs, project, environment)
+    publications = report["trustedInterfacePublications"]
+    if (report["trustSummary"] != {"entries": [], "executionTargets": []} or len(publications) != 1
+            or publications[0]["module"] != module or publications[0]["sha256"] != digest):
+        raise RuntimeError(f"unexpected trust report for {module}: {report}")
+    return {key: report[key] for key in ("trustSummary", "trustedInterfacePublications", "kernelRules")}, elapsed
+
+
+def replay_formalization_proof(maintenance, target, inputs, project, environment, opaque=""):
+    lines, elapsed = run(maintenance, ["replay", target, "--dependencies", *inputs], project, environment)
+    for expected in (f"replayed {target}", f"certificate {target}", f"opaque=[{opaque}]", "axioms=[]"):
+        if expected not in lines:
+            raise RuntimeError(f"expected {expected!r} in replay output\n" + "\n".join(lines))
+    return lines, elapsed
+
+
+def check_published_fold_proof(checker, maintenance, directory, environment):
+    fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+    project = directory / "formalization"
+    provider = project / "provider"
+    consumer = project / "client"
+    for package in ("algebra", "strategies"):
+        shutil.copytree(fixture / "provider" / package, provider / package)
+    client = consumer / "customer/Fold.lymx"
+    client.parent.mkdir(parents=True)
+    shutil.copy2(fixture / "client/customer/Fold.lymx", client)
+    library = project / "Formalization.lymlib"
+    provider_inputs = ["--module", "formalization", "--source-root", str(provider),
+                       str(provider / "algebra/Monoid.lymx"), str(provider / "strategies/Apply.lymx")]
+    proof, proof_time = replay_formalization_proof(
+        maintenance, "algebra.monoidFoldAppend", provider_inputs, project, environment)
+    published, publish_time = run(checker, [
+        "publish", "--output", str(library), *provider_inputs,
+    ], project, environment)
+    digest = receipt(published, "sha256")
+    shutil.rmtree(provider)
+
+    inputs = ["--source-root", str(consumer), "--library", str(library), digest, str(client)]
+    client_state = isolated_home(environment, project / "client-state")
+    trust, check_time = check_formalization_client(checker, inputs, project, client_state, "formalization", digest)
+    replay, replay_time = replay_formalization_proof(
+        maintenance, "customer.explicitUniverse", inputs, project, client_state, "algebra.monoidFoldAppend")
+    choices, choices_time = replay_formalization_proof(
+        maintenance, "customer.selectedFoldResults", inputs, project, client_state)
+
+    original = client.read_text(encoding="utf-8")
+    explicit_tactic = "@applyTo.{0}<List<Nat>>(given, suffix)"
+    rejection_times = {}
+    for label, valid_call, bad_call, diagnostic in (
+        ("wrongUniverseArity", explicit_tactic,
+         "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
+        ("wrongProofArgument", explicit_tactic, "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
+        ("ambiguousMonoid", "monoidFold(addition, values)", "monoidFold(values)", "ambiguous lexical context"),
+        ("hiddenStrategyHelper", "import strategies.applyTo", "import strategies.planFor",
+         "'planFor' is not exported by 'strategies'"),
+    ):
+        line = original.count("\n", 0, original.index(valid_call)) + 1
+        client.write_text(original.replace(valid_call, bad_call, 1), encoding="utf-8")
+        # Isolate each mutation without bypassing the installed Prelude with --cold.
+        state = isolated_home(environment, project / f"{label}-state")
+        _, rejection_times[label] = run(checker, ["check", *inputs], project, state,
+                                        rejection=(f"{client.name}:{line}:", diagnostic))
+    print(f"Installed checker verified published fold and generic tactics in "
+          f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
+    return {
+        "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices, **trust,
+        "seconds": {"providerReplay": proof_time, "publish": publish_time, "check": check_time, "replay": replay_time,
+                    "selectedFoldResults": choices_time, **rejection_times},
+    }
+
+
+def check_nested_tree(checker, maintenance, directory, environment):
+    fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+    project = directory / "nested-tree"
+    provider = project / "provider"
+    client = project / "client"
+    shutil.copytree(fixture / "provider/trees", provider / "trees")
+    (client / "customer").mkdir(parents=True)
+    consumer = client / "customer/TreeProofs.lymx"
+    shutil.copy2(fixture / "client/customer/TreeProofs.lymx", consumer)
+    source = provider / "trees/Tree.lymx"
+    provider_inputs = ["--source-root", str(provider), str(source)]
+    proof, proof_time = replay_formalization_proof(maintenance, "trees.mapSize", provider_inputs, project, environment)
+
+    library = project / "Trees.lymlib"
+    published, publish_time = run(checker, [
+        "publish", "--module", "trees", "--output", str(library), *provider_inputs,
+    ], project, environment)
+    digest = receipt(published, "sha256")
+    with source.open("a", encoding="utf-8") as file:
+        file.write("""
+private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<A>, child: Tree<A>,
+    otherIH: treeSize(treeMap(transform, other)) == treeSize(other)):
+    treeSize(treeMap(transform, child)) == treeSize(child) by proof { @exact(otherIH) }
+""")
+    state = isolated_home(environment, project / "wrong-child-state")
+    _, rejection_time = run(checker, ["check", *provider_inputs], project, state,
+                            rejection=(source.name, "type mismatch"))
+    shutil.rmtree(provider)
+
+    client_inputs = ["--source-root", str(client), "--library", str(library), digest, str(consumer)]
+    client_state = isolated_home(environment, project / "client-state")
+    trust, check_time = check_formalization_client(checker, client_inputs, project, client_state, "trees", digest)
+    replay, replay_time = replay_formalization_proof(
+        maintenance, "customer.preservedSize", client_inputs, project, client_state, "trees.mapSize")
+    print(f"Installed checker verified nested tree induction, map and size in "
+          f"{proof_time:.2f}s proof replay, {check_time:.2f}s client check, {replay_time:.2f}s client replay")
+    return {
+        "interfaceSha256": digest, "providerReplay": proof, "clientReplay": replay, **trust,
+        "seconds": {"providerReplay": proof_time, "publish": publish_time, "wrongChild": rejection_time,
+                    "check": check_time, "clientReplay": replay_time},
+    }
+
+
 def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
          prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
     destination = Path(destination)
@@ -472,11 +596,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         source_count, core_count = check_prelude_report(prelude, packaged)
         print(f"Installed Prelude checked {source_count} manifest sources in {prelude_time:.2f}s, "
               f"with Core evidence for all {core_count} indexed declarations")
-        first_check, _ = run(checker, ["check", "--work", "--json", provider.name], directory, environment)
-        first_report = json.loads("\n".join(first_check))
-        bundled = next(row for row in first_report["moduleChecks"] if row["module"] == "<prelude>")
-        if not bundled["restored"] or bundled["elaborationAttempts"] != 0:
-            raise RuntimeError(f"first installed check did not replay the packaged Prelude: {bundled}")
+        first_report, _ = check_fresh_client(checker, [provider.name], directory, environment)
         if first_report["trustSummary"]["entries"] or any(row["module"] in opt_in_packages for row in first_report["moduleChecks"]):
             raise RuntimeError("a client with no opt-in imports loaded trusted Prelude")
         trusted, trusted_time = check_installed_opt_in(checker, directory, environment, opt_in_packages)
@@ -528,6 +648,8 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected,
                                      "replayedIdentity": identity, "overloadedEntries": picks}
+        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, directory, environment)
+        report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

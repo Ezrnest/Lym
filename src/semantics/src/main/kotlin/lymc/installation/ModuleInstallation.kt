@@ -1,5 +1,6 @@
 package lymc.installation
 
+import lymc.core.CheckedCoreImplementation
 import lymc.core.CoreContext
 import lymc.core.CoreInterfaceEntry
 import lymc.core.CoreInterfaceRegeneration
@@ -28,6 +29,7 @@ import lymc.core.instantiateLevels
 import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
+import lymc.core.projectCoreImplementation
 import lymc.core.projectCoreInterface
 import lymc.core.replayTheoremClosure
 import lymc.core.shareSubterms
@@ -397,7 +399,9 @@ class CheckedModule private constructor(
     private val decisions: Map<LName, CheckedDecision>,
     private val ghostParameters: Map<LName, Set<Int>>,
     private val constructorParameters: Map<LName, Int>,
+    private val tacticImplementations: Map<LName, CheckedCoreImplementation>,
     internal val imports: List<CheckedModule>,
+    private val interfaceImports: Set<LName>?,
 ) {
     val kernelRules: List<String> get() = checked.environment.primitiveRuleIds
 
@@ -486,8 +490,10 @@ class CheckedModule private constructor(
     fun hasPropOnlyElimination(family: LName): Boolean =
         checked.environment.lookupInductive(family)?.recursor?.motivePolicy == CoreRecursorMotivePolicy.PROP_ONLY
 
-    fun hasRecordProjection(family: LName, projection: LName): Boolean =
-        (checked.environment.lookupInductive(family) as? LRecordClass)?.projectionNames?.contains(projection) == true
+    fun hasCheckedFamilyMember(owner: LName, member: LName): Boolean {
+        val family = checked.environment.lookupInductive(owner) ?: return false
+        return family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
+    }
 
     fun nominalClassOf(name: LName): CheckedNominalClass? =
         nominalClasses[name]?.takeIf { name in exports }
@@ -612,10 +618,26 @@ class CheckedModule private constructor(
         val publicOwned = owned - privateStorage
         val core = checked.projectCoreInterface(publicOwned,
             coreRoots + accessors.map { it.accessor }, checked.selectedInterfaceEquations(publicOwned), regenerateClasses)
+        val publicEntries = core.entries.associateBy { it.providedName() }
+        val tacticReferences = linkedSetOf<LName>()
+        val tacticBodies = buildMap {
+            for ((name, signature) in signatures) {
+                if (signature.tacticReferenceParameters == null || checked.environment.lookup(name)?.value == null) continue
+                val implementation = checked.projectCoreImplementation(publicOwned, name, regenerateClasses)
+                val support = implementation.entries.filter { entry ->
+                    val published = publicEntries[entry.providedName()]
+                    published == null || entry is CoreInterfaceEntry.Definition && published is CoreInterfaceEntry.Signature
+                }
+                if (support.isNotEmpty()) {
+                    put(name, support)
+                    tacticReferences.addAll(implementation.externalReferences)
+                }
+            }
+        }
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
-            constructorParameters = constructorParameters.filterKeys { it in exports })
-        return ModuleInterfaceProjection(surface, core.externalReferences)
+            constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies)
+        return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences)
     }
 
     private fun openEffectExecutionEntry(program: CheckedEffectProgram): CheckedEffectExecutionEntry {
@@ -808,6 +830,31 @@ class CheckedModule private constructor(
         return CheckedProofReplay(java.util.Collections.unmodifiableMap(owners), replay.opaqueTheorems, replay.axioms)
     }
 
+    /** Retain only the selected ordinary theorem and its own module's checked proof dependencies. */
+    fun exportTheoremEvidence(target: LName): List<TheoremEvidence> {
+        if (target !in exports || target !in certificates ||
+            checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
+            throw CoreKernelException("no exported theorem certificate for '$target'")
+        }
+        return replayDependencies(target).certificates.mapNotNull { (name, owner) ->
+            if (owner !== this) return@mapNotNull null
+            val declaration = checkNotNull(checked.environment.lookup(name))
+            TheoremEvidence(name, declaration.universeParameters, declaration.type, certificates.getValue(name))
+        }
+    }
+
+    /** Recheck a selected proof on a fresh transaction, never making its private helpers public. */
+    fun verifyTheoremEvidence(target: LName, evidence: List<TheoremEvidence>): VerifiedTheoremEvidence {
+        if (interfaceImports == null || target !in exports ||
+            checked.environment.lookup(target)?.kind != LDeclarationKind.IMPORTED_THEOREM) {
+            throw CoreKernelException("expected a published theorem '$target' in '$name'")
+        }
+        val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
+            installTheoremEvidence(checked, target, evidence)
+        }
+        return verified.checked.environment.evidenceReport(target, verified.certificates.keys)
+    }
+
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {
         if (name in exports) {
             val roots = certificatesOf(name, modules)
@@ -859,7 +906,7 @@ class CheckedModule private constructor(
             explicitAxioms: Set<LName>,
             checkpoint: () -> Unit,
             visibleImports: Set<LName>?,
-            bundledPrelude: Boolean,
+            prelude: PreludeOrigin?,
             build: InstallationTransaction.() -> Unit,
         ): CheckedModule {
             val kernel = LymKernel.create()
@@ -905,6 +952,9 @@ class CheckedModule private constructor(
                     if (symbol in dependency.exports) put(symbol, signature)
                 }
             }
+            val importedTacticImplementations = buildMap {
+                for (dependency in imports) putAll(dependency.tacticImplementations)
+            }
             val importedGhosts = buildMap { imports.forEach { putAll(it.ghostParameters) } }
             val importedEffects = buildMap {
                 for (dependency in callableImports) for ((symbol, program) in dependency.effectPrograms) {
@@ -926,7 +976,7 @@ class CheckedModule private constructor(
                 explicitAxioms, checkpoint, importedPrograms = importedPrograms, importedAccessors = importedAccessors,
                 importedLogicalSignatures = importedLogicalSignatures, importedGhosts = importedGhosts, importedClasses = importedClasses,
                 importedEffects = importedEffects, importedDecisions = importedDecisions, importedPureCalls = importedPureCalls,
-                bundledPrelude = bundledPrelude)
+                prelude = prelude, importedTacticImplementations = importedTacticImplementations)
             try {
                 tx.build()
                 val publication = tx.seal()
@@ -946,13 +996,16 @@ class CheckedModule private constructor(
                     buildMap {
                         for (dependency in imports) putAll(dependency.constructorParameters)
                         putAll(tx.constructorParameters)
-                    }, imports)
+                    }, java.util.Map.copyOf(tx.tacticImplementations), imports, visibleImports)
             } finally {
                 tx.close()
             }
         }
     }
 }
+
+/** Only a publication shipped by the selected toolchain can supply opaque bootstrap theorems. */
+enum class PreludeOrigin { SOURCE, PUBLICATION }
 
 /** Successful snapshots remain usable after a later check replaces the current module. */
 class ModuleInstallation {
@@ -975,16 +1028,16 @@ class ModuleInstallation {
         explicitAxioms: Set<LName> = emptySet(),
         checkpoint: () -> Unit = {},
         build: InstallationTransaction.() -> Unit,
-    ): CheckedModule = install(name, imports, explicitAxioms, checkpoint, visibleImports = null, bundledPrelude = false, build = build)
+    ): CheckedModule = install(name, imports, explicitAxioms, checkpoint, visibleImports = null, prelude = null, build = build)
 
-    /** Entry for the toolchain's checked Prelude source manifest and its local replay. */
     fun installBundledPrelude(
         name: String,
+        origin: PreludeOrigin = PreludeOrigin.SOURCE,
         checkpoint: () -> Unit = {},
         build: InstallationTransaction.() -> Unit,
     ): CheckedModule {
         require(name == "<prelude>") { "bundled Prelude installation requires the Prelude module" }
-        return install(name, emptyList(), emptySet(), checkpoint, visibleImports = null, bundledPrelude = true, build = build)
+        return install(name, emptyList(), emptySet(), checkpoint, visibleImports = null, prelude = origin, build = build)
     }
 
     /**
@@ -999,7 +1052,7 @@ class ModuleInstallation {
         surface: PublishedModuleInterface,
         checkpoint: () -> Unit = {},
         publication: String? = null,
-    ): CheckedModule = install(name, imports, emptySet(), checkpoint, java.util.Set.copyOf(visibleImports), bundledPrelude = false) {
+    ): CheckedModule = install(name, imports, emptySet(), checkpoint, java.util.Set.copyOf(visibleImports), prelude = null) {
         importPublishedInterface(publicNames, surface, publication)
     }
 
@@ -1009,7 +1062,7 @@ class ModuleInstallation {
         explicitAxioms: Set<LName>,
         checkpoint: () -> Unit,
         visibleImports: Set<LName>?,
-        bundledPrelude: Boolean,
+        prelude: PreludeOrigin?,
         build: InstallationTransaction.() -> Unit,
     ): CheckedModule {
         require(name.isNotBlank()) { "empty module name" }
@@ -1020,7 +1073,7 @@ class ModuleInstallation {
             modules[name]
         }
         val next = CheckedModule.check(name, dependencies, java.util.Set.copyOf(explicitAxioms), checkpoint, visibleImports,
-            bundledPrelude, build)
+            prelude, build)
         synchronized(this) {
             checkImports(name, closure)
             if (modules[name] !== previous) throw CoreKernelException("concurrent publication of '$name'")
@@ -1053,8 +1106,13 @@ class InstallationFileScope internal constructor(
     visibleNames: Set<LName>,
     private val packageDeclarations: Set<LName>?,
     private val decisionReexports: Map<LName, Set<LName>>,
+    sharedNames: Set<LName>,
 ) {
-    private val visible = visibleNames.toMutableSet()
+    // Successful declarations extend only this file, in addition to its imports and package scope.
+    private val visible = java.util.LinkedHashSet.newLinkedHashSet<LName>(visibleNames.size + sharedNames.size).apply {
+        addAll(visibleNames)
+        addAll(sharedNames)
+    }
     private val opaque = mutableSetOf<LName>()
 
     fun <T> declaration(build: InstallationTransaction.() -> T): T = declaration(null, build = build)
@@ -1141,8 +1199,10 @@ class InstallationTransaction internal constructor(
     private val importedPureCalls: Map<LName, ImportedPureCall> = emptyMap(),
     private val packageDeclarations: Set<LName>? = null,
     private val decisionReexports: Map<LName, Set<LName>> = emptyMap(),
-    private val bundledPrelude: Boolean = outer?.bundledPrelude == true,
+    private val prelude: PreludeOrigin? = outer?.prelude,
+    private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
 ) {
+    private val bundledPrelude get() = prelude != null
     private val priorEnvironment = kernel.environment
     private val owner = Thread.currentThread()
     private var open = true
@@ -1153,6 +1213,7 @@ class InstallationTransaction internal constructor(
     internal val publishedPureCalls = linkedMapOf<LName, ImportedPureCall>()
     internal val effectPrograms = linkedMapOf<LName, EffectCallBinding>()
     internal val logicalSignatures = linkedMapOf<LName, CallableSignature>()
+    internal val tacticImplementations = linkedMapOf<LName, CheckedCoreImplementation>()
     internal val recordAccessors = linkedMapOf<LName, RecordFieldBinding>()
     internal val nominalClasses = linkedMapOf<LName, CheckedNominalClass>()
     private val nominalProjections = mutableMapOf<LName, CheckedNominalClass>()
@@ -1252,7 +1313,7 @@ class InstallationTransaction internal constructor(
                 layout ?: throw CoreKernelException("public class '$name' has unavailable parent '$ancestor'")
             }
             val layout = restoreNominalClass(specification, parent, staged,
-                checkLayoutTheorem = { checkAndRetainTheorem(it, checkNotNull(it.value), staged) },
+                checkLayoutTheorem = { admitTheorem(it, staged) },
                 declaresVirtualSlots = name in virtualOwners)
             if (layout.generatedNames.any { it != name && it in publicNames }) {
                 throw CoreKernelException("public interface exposes generated class members of '$name'")
@@ -1274,9 +1335,16 @@ class InstallationTransaction internal constructor(
                 checkSupportType(entry.declaration.name, entry.declaration.type)
                 entry.declaration.value?.let { checkReferences(it) }
             }
-            is CoreInterfaceEntry.Inductives -> for (family in entry.block.inductives) {
-                checkSupportType(family.name, family.type)
-                for (constructor in family.constructors) checkSupportType(constructor.name, constructor.type)
+            is CoreInterfaceEntry.Inductives -> for (recipe in entry.block.inductives) {
+                checkSupportType(recipe.name, recipe.type)
+                for (constructor in recipe.constructors) checkSupportType(constructor.name, constructor.type)
+                val family = checkNotNull(kernel.environment.lookupInductive(recipe.name))
+                val nested = family.nestedRecursor?.recursorName
+                if (nested != null && nested in publicNames &&
+                    (family.recursor.recursorName !in publicNames || family.constructors.any { it.name !in publicNames } ||
+                        family is LRecordClass && !publicNames.containsAll(family.projectionNames))) {
+                    throw CoreKernelException("published nested recursor '$nested' exposes a private member")
+                }
             }
             is CoreInterfaceEntry.Regenerate -> Unit
         }
@@ -1429,14 +1497,6 @@ class InstallationTransaction internal constructor(
                     checkHeapPostcondition(kernel, postScope, prefix.size, parameterTypes.size, postcondition, observationLayouts)
                 }
             }
-            fun invalidClosureGuarantee(): Nothing =
-                throw CoreKernelException("invalid returned callback guarantee in public effect signature '$name'")
-            if (signature.returnedClosureDepth < 0 || signature.returnsNormalClosure && !source.noThrow) invalidClosureGuarantee()
-            var reply = source.returnType
-            repeat(signature.returnedClosureDepth) {
-                val shape = EffectCallbackType.shape(reply)?.takeIf { it.hasSupportedBound } ?: invalidClosureGuarantee()
-                reply = shape.resultFamily.body
-            }
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
@@ -1452,6 +1512,21 @@ class InstallationTransaction internal constructor(
             if (constructorParameters != surface.constructorParameters) throw CoreKernelException("invalid published constructor parameters")
         }
         exports.addAll(publicNames)
+        for ((name, entries) in surface.tacticImplementations) {
+            if (name !in publicNames || logicalSignatures[name]?.tacticReferenceParameters == null || entries.isEmpty()) {
+                throw CoreKernelException("invalid implementation for source tactic '$name'")
+            }
+            val implementation = kernel.checkCoreImplementation(entries, imported)
+            if (!implementation.implements(name) && !kernel.hasVisibleEquation(name)) {
+                throw CoreKernelException("compile-time implementation does not supply source tactic '$name'")
+            }
+            val references = implementation.externalReferences
+            val equationSupport by lazy { equationSupport(references) }
+            for (reference in references) {
+                if (!referenceVisible(reference) && reference !in equationSupport) rejectInvisibleReference(reference)
+            }
+            tacticImplementations[name] = implementation
+        }
         for (call in publishedPureCalls.values) {
             val postcondition = call.postcondition ?: continue
             checkPublicReferences(call.name, checkNotNull(kernel.environment.lookup(postcondition)).type)
@@ -1497,6 +1572,19 @@ class InstallationTransaction internal constructor(
         return findPureCallBinding(name)?.signature ?: findEffectProgram(name)?.sourceInterface?.callSignature
             ?: findLogicalSignature(name)
     }
+
+    fun queryTacticImplementation(name: LName): CheckedCoreImplementation? {
+        ensureOpen()
+        return findTacticImplementation(name)
+    }
+
+    fun canUseEliminator(name: LName): Boolean {
+        ensureOpen()
+        return referenceVisible(name)
+    }
+
+    private fun findTacticImplementation(name: LName): CheckedCoreImplementation? =
+        tacticImplementations[name] ?: outer?.findTacticImplementation(name) ?: importedTacticImplementations[name]
 
     fun queryPurePostcondition(name: LName): LName? {
         ensureOpen()
@@ -2545,18 +2633,46 @@ class InstallationTransaction internal constructor(
     fun theorem(declaration: UncheckedDeclaration, exported: Boolean = true): Unit =
         submit { installTheorem(declaration, exported) }
 
+    internal fun installTheoremEvidence(
+        publication: LymKernel, target: LName, evidence: List<TheoremEvidence>,
+    ): Unit = submit {
+        val supplied = publication.checkedEvidenceNames(priorEnvironment, target, evidence)
+        val remaining = publication.environment.allDeclarations().mapNotNullTo(hashSetOf()) { declaration ->
+            declaration.name.takeIf { priorEnvironment.lookup(it) == null }
+        }
+        for (item in evidence) {
+            val support = publication.theoremSupport(item, kernel.environment, remaining, supplied)
+            if (support.isNotEmpty()) {
+                val installed = kernel.installPinnedCoreInterface(support)
+                localNames.addAll(installed)
+                remaining.removeAll(installed)
+            }
+            val declaration = UncheckedDeclaration(item.name, item.proposition, item.proof, universeParameters = item.universes)
+            installTheorem(declaration, exported = false)
+            remaining.remove(item.name)
+        }
+    }
+
     private fun installTheorem(
         declaration: UncheckedDeclaration, exported: Boolean, checkedCompilerReferences: Set<LName> = emptySet(),
     ) {
         if (declaration.trusted) throw CoreKernelException("theorem '${declaration.name}' requires a checked proof")
-        val proof = declaration.value ?: throw CoreKernelException("missing proof for '${declaration.name}'")
+        val proof = if (prelude == PreludeOrigin.PUBLICATION) null else declaration.value
         checkReferences(declaration.type, proof, checkedCompilerReferences)
-        checkAndRetainTheorem(declaration, proof)
-        fileTheorems.add(declaration.name)
+        admitTheorem(declaration)
+        if (proof != null) fileTheorems.add(declaration.name)
         recordName(declaration.name, exported)
     }
 
-    private fun checkAndRetainTheorem(declaration: UncheckedDeclaration, proof: LymTerm, checker: LymKernel = kernel) {
+    private fun admitTheorem(declaration: UncheckedDeclaration, checker: LymKernel = kernel) {
+        if (prelude == PreludeOrigin.PUBLICATION) {
+            // The constructive bootstrap has no imports or axioms. Opt-in axioms are separate modules.
+            checker.installImportedSignature(CoreInterfaceEntry.Signature(
+                declaration.name, declaration.type, declaration.universeParameters, theorem = true, axioms = emptySet(),
+            ))
+            return
+        }
+        val proof = declaration.value ?: throw CoreKernelException("missing proof for '${declaration.name}'")
         checker.checkTheorem(declaration.name, declaration.type, proof, declaration.universeParameters)
         certificates[declaration.name] = proof
     }
@@ -4729,6 +4845,7 @@ class InstallationTransaction internal constructor(
     private fun checkConstructorParameters(name: LName, authored: Map<LName, Int>) {
         val family = kernel.environment.lookupInductive(name)?.takeIf { it.indexCount > 0 } ?: return
         for (case in family.recursor.constructorCases) {
+            if (case.inductiveName != family.name) continue
             val count = authored[case.constructorName] ?: continue
             if (count !in family.parameterCount..family.parameterCount + case.fieldCount ||
                 findGhostParameters(case.constructorName).any { it < count }) {
@@ -4758,12 +4875,27 @@ class InstallationTransaction internal constructor(
         exported: Boolean = true,
         hiddenMembers: Set<LName> = emptySet(),
         ghostParameters: Map<LName, Set<Int>> = emptyMap(),
+    ): Unit = inductives(UncheckedInductiveBlock(listOf(inductive)),
+        if (exported) setOf(inductive.name) else emptySet(), hiddenMembers, ghostParameters)
+
+    fun inductives(
+        block: UncheckedInductiveBlock,
+        exportedFamilies: Set<LName>,
+        hiddenMembers: Set<LName>,
+        ghostParameters: Map<LName, Set<Int>>,
     ): Unit = submit {
-        checkReferences(inductive.type)
-        for (constructor in inductive.constructors) checkReferences(constructor.type)
-        kernel.checkInductiveBlock(UncheckedInductiveBlock(listOf(inductive)), checkpoint)
-        val family = checkNotNull(kernel.environment.lookupInductive(inductive.name))
-        installGhostParameters(sequenceOf(family), ghostParameters)
+        for (inductive in block.inductives) {
+            checkReferences(inductive.type)
+            for (constructor in inductive.constructors) checkReferences(constructor.type)
+        }
+        kernel.checkInductiveBlock(block, checkpoint)
+        val families = block.inductives.map { checkNotNull(kernel.environment.lookupInductive(it.name)) }
+        installGhostParameters(families.asSequence(), ghostParameters)
+        val exportRecursors = hiddenMembers.isEmpty() && families.all { it.name in exportedFamilies }
+        for (family in families) registerInductive(family, family.name in exportedFamilies, exportRecursors, hiddenMembers)
+    }
+
+    private fun registerInductive(family: LInductiveClass, exported: Boolean, exportRecursor: Boolean, hiddenMembers: Set<LName>) {
         recordName(family.name, exported)
         for (constructor in family.constructors) recordName(constructor.name, exported && constructor.name !in hiddenMembers)
         if (family is LRecordClass) {
@@ -4774,7 +4906,8 @@ class InstallationTransaction internal constructor(
                 equations.add(accessor.accessor)
             }
         }
-        recordName(family.recursor.recursorName, exported && hiddenMembers.isEmpty())
+        recordName(family.recursor.recursorName, exportRecursor)
+        family.nestedRecursor?.let { recordName(it.recursorName, exportRecursor) }
     }
 
     /** A class owns a single source binding. The generated Core layout is part of that installation. */
@@ -4849,7 +4982,7 @@ class InstallationTransaction internal constructor(
             layout to parentType
         }
         val installed = installNominalClass(name, recipe, parent?.first, parent?.second, kernel,
-            checkLayoutTheorem = { checkAndRetainTheorem(it, checkNotNull(it.value)) },
+            checkLayoutTheorem = { admitTheorem(it) },
             declaresVirtualSlots = declaresVirtualSlots, opaqueConstructor = constructor, indexed = indexed,
             bundledPrelude = bundledPrelude)
         registerNominalLayout(installed)
@@ -4970,10 +5103,11 @@ class InstallationTransaction internal constructor(
         visibleNames: Set<LName> = emptySet(),
         packageDeclarations: Set<LName>? = null,
         decisionReexports: Map<LName, Set<LName>> = emptyMap(),
+        sharedNames: Set<LName> = emptySet(),
     ): InstallationFileScope {
         ensureOpen()
         check(outer == null) { "a source file belongs to its module transaction" }
-        return InstallationFileScope(this, visibleNames, packageDeclarations, decisionReexports)
+        return InstallationFileScope(this, visibleNames, packageDeclarations, decisionReexports, sharedNames)
     }
 
     fun <T> file(visibleNames: Set<LName> = emptySet(), build: InstallationTransaction.() -> T): T =
@@ -5044,12 +5178,11 @@ class InstallationTransaction internal constructor(
     internal fun seal() = submit {
         for (name in exports) {
             val source = effectPrograms[name]?.sourceInterface
-            if (source == null) {
-                val declaration = checkNotNull(kernel.environment.lookup(recordAccessors[name]?.accessor ?: name))
+            val accessor = recordAccessors[name]?.accessor
+            if (source != null) checkPublicEffectInterface(name, source)
+            if (source == null || accessor != null) {
+                val declaration = checkNotNull(kernel.environment.lookup(accessor ?: name))
                 checkPublicReferences(name, declaration.type)
-            } else checkPublicEffectInterface(name, source)
-            recordAccessors[name]?.let { accessor ->
-                checkPublicReferences(name, checkNotNull(kernel.environment.lookup(accessor.accessor)).type)
             }
             programs[name]?.postcondition?.let { proof ->
                 val certificate = checkNotNull(kernel.environment.lookup(proof))

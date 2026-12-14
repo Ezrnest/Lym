@@ -1,0 +1,99 @@
+package lymc.toolchain
+
+import lymc.core.LName
+
+internal data class ProofAuditReport(
+    val publication: String,
+    val verified: Set<LName>,
+    val pending: Map<LName, String>,
+    val opaqueDefinitions: Set<LName>,
+    val axioms: Set<LName>,
+    val issuerClaims: Map<LName, Set<LName>>,
+    val packageAxioms: Set<LName>,
+    val kernelRules: List<String>,
+    val dependencyPaths: Map<LName, List<LName>>,
+) {
+    val opaque: Set<LName> get() = pending.keys
+    val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
+}
+
+/** Additional proofs may discharge assumptions but never supply or replace the customer's logical environment. */
+internal fun verifyProof(
+    target: String, input: ProofInput, additions: List<ProofInput>, complete: Boolean,
+): ProofAuditReport {
+    val root = ProofAttachment.read(input)
+    if (root.target.value != target) throw LogicInputError("proof is for '${root.target}', expected '$target'")
+    val attachments = linkedMapOf(root.target to root)
+    for (extra in additions) {
+        val proof = ProofAttachment.read(extra)
+        if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
+        for ((identity, logic) in proof.interfaces) {
+            if (!logic.contentEquals(root.interfaces[identity])) {
+                throw LogicInputError("mismatched publication ${identity.hex} for '${proof.target}'")
+            }
+        }
+    }
+    val records = root.interfaces.map { (identity, logic) ->
+        PublishedLogicLibrary.forProofAudit(input.file, identity, logic)
+    }
+    return CompilationSession.forProofAudit(records).use { session ->
+        val checked = session.checkLibraryFor(target)
+        val selected = checked.selectExport(target)
+        if (selected.name != root.target) throw LogicInputError("expected the original declaration '$target'")
+        val publicProofs = linkedMapOf<LName, String>()
+        val definitions = linkedSetOf<LName>()
+        val pending = linkedMapOf<LName, String>()
+        val axioms = linkedSetOf<LName>()
+        val reported = linkedMapOf<LName, Set<LName>>()
+        val paths = linkedMapOf<LName, List<LName>>()
+        val required = linkedMapOf(root.target to selected.owner)
+        val queue = ArrayDeque<LName>()
+        queue.add(root.target)
+        while (queue.isNotEmpty()) {
+            val name = queue.removeFirst()
+            val owner = required.getValue(name)
+            val publication = checked.libraryPublicationOf(owner)
+                ?: throw LogicInputError("missing publication for '$name'")
+            val proof = attachments[name]
+            if (proof == null) {
+                pending[name] = publication
+                continue
+            }
+            if (proof.publication.hex != publication || proof.rules != owner.kernelRules.sorted()) {
+                throw LogicInputError("wrong publication or kernel rules for '$name'")
+            }
+            val result = owner.verifyTheoremEvidence(name, proof.evidence)
+            // Private lemmas have scope only inside this check. They cannot discharge
+            // another publication's obligation, even if an attachment reuses a spelling.
+            for (theorem in result.verified) {
+                if (theorem in owner.exports) publicProofs[theorem] = publication
+            }
+            definitions.addAll(result.opaqueDefinitions)
+            axioms.addAll(result.axioms)
+            reported.putAll(result.reportedAxioms)
+            val prefix = paths[name].orEmpty().dropLast(1)
+            for ((endpoint, path) in result.dependencyPaths) {
+                paths.getOrPut(endpoint) { prefix + path }
+            }
+            for (dependency in result.opaque) {
+                if (dependency !in required) {
+                    required[dependency] = checked.proofOwner(dependency)
+                    queue.add(dependency)
+                }
+            }
+        }
+        // Every external theorem is from an imported module, whose acyclic imports were
+        // checked at installation. Local proofs are ordered and checked without placeholders.
+        for (name in attachments.keys) {
+            if (name !in required) throw LogicInputError("unrelated proof for '$name'")
+        }
+        for ((name, publication) in publicProofs) {
+            if (pending[name] == publication) pending.remove(name)
+            if (name !in pending) reported.remove(name)
+        }
+        if (complete && pending.isNotEmpty()) throw LogicInputError("unverified external theorems: ${pending.keys.sorted()}")
+        if (complete && definitions.isNotEmpty()) throw LogicInputError("unverified opaque definitions: ${definitions.sorted()}")
+        ProofAuditReport(root.publication.hex, publicProofs.keys, pending, definitions, axioms, reported,
+            selected.owner.trustedAxioms, root.rules, paths.filterKeys { it in pending || it in definitions || it in axioms })
+    }
+}

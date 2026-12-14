@@ -101,7 +101,7 @@
 
 构建任务 [indexPrelude](../../build.gradle.kts) 复用不依赖语义层的解析器与签名编码器，从构造性源码生成[宿主绑定索引](../../src/preludeIndex/kotlin/lymc/indexer/PreludeIndex.kt)。安装版只读取定义[绑定代码](../../src/semantics/src/main/kotlin/lymc/signature/PreludeNames.kt)的归档内的索引。用短名指定的宿主绑定如有多个签名，会在解析绑定时报错。索引只确定宿主需要引用的名字，实际定义和证明仍由安装器与 kernel 检查。
 
-发行构建从两份清单读取 Prelude 源码。构造性 Prelude 先由工具链引导检查，随包保存源码、清单和可重新核验的声明输入。普通检查会话用同一清单安装这些输入。安装验证还关闭复用，重新通过完整源码取得逐声明 Core 证据。可选公理按用户显式导入独立安装。[逻辑引导与信任](logical-bootstrap.md#构建与信任边界) · [源码覆盖](stdlib-check.md)
+发行构建从两份清单读取 Prelude 源码。构造性 Prelude 先由工具链引导检查，随包保存源码、清单和可重新核验的声明输入。普通检查会话从随包发布物装入作用域和声明，按照普通库的签名规则导入定理。独立复核可以使用随包证明。发行验收关闭复用，从完整源码取得逐声明 Core 证据。可选公理按用户显式导入独立安装。[逻辑引导与信任](logical-bootstrap.md#构建与信任边界) · [源码覆盖](stdlib-check.md)
 
 LymStdlib 通过项目选定的发行版本与摘要进入编译。说明、类型与契约来自薄接口，链接器在构建可执行程序时检查 JVM 实现是否对应所选接口。[本机工件](module-artifacts.md) · [跨库发布](kotlin-library.md)
 

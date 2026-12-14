@@ -5,17 +5,56 @@ import java.nio.file.Path
 import kotlin.system.exitProcess
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.CompilationTimings
+import lymc.toolchain.ProofInput
+import lymc.toolchain.verifyProof
 
 private val maintenanceUsage = """
     lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold] [--timings]
     lym-maintenance replay NAME [--dependencies] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+    lym-maintenance export-proof NAME --output FILE [--publication SHA256] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--complete]
 """.trimIndent()
 
 internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
     "prelude" -> runPrelude(args.drop(1), out, err)
-    "replay" -> replayLocalProof(args.drop(1), maintenanceUsage, out, err)
+    "replay", "export-proof" -> runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
+    "verify-proof" -> runProofAudit(args.drop(1), out, err)
     else -> { err.println(maintenanceUsage); 2 }
 }
+
+private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream): Int =
+    logicDiagnostics(reject = { _, message -> err.println(message); 1 }) {
+        fun usage(): Int { err.println(maintenanceUsage); return 2 }
+        if (args.size < 3 || args.take(3).any { it.startsWith('-') }) return usage()
+        val input = ProofInput(Path.of(args[1]), args[2])
+        val additions = mutableListOf<ProofInput>()
+        var complete = false
+        var i = 3
+        while (i < args.size) {
+            when (args[i++]) {
+                "--complete" -> if (complete) return usage() else complete = true
+                "--with-proof" -> {
+                    if (i + 1 >= args.size) return usage()
+                    additions.add(ProofInput(Path.of(args[i]), args[i + 1]))
+                    i += 2
+                }
+                else -> return usage()
+            }
+        }
+        val report = verifyProof(args.first(), input, additions, complete)
+        out.println("verified proof ${args.first()} publication=${report.publication}")
+        out.println("verified=${report.verified.sorted()}")
+        out.println("opaque=${report.opaque.sorted()}")
+        for ((name, publication) in report.pending.toSortedMap()) out.println("opaque $name publication=$publication")
+        out.println("opaqueDefinitions=${report.opaqueDefinitions.sorted()}")
+        out.println("packageAxioms=${report.packageAxioms.sorted()}")
+        out.println("axioms=${report.axioms.sorted()}")
+        out.println("reportedAxioms=${report.reportedAxioms.sorted()}")
+        for ((name, axioms) in report.issuerClaims.toSortedMap()) out.println("issuer $name axioms=${axioms.sorted()}")
+        for (path in report.dependencyPaths.toSortedMap().values) out.println("dependency ${path.joinToString(" -> ")}")
+        out.println("kernelRules=${report.kernelRules}")
+        0
+    }
 
 private fun runPrelude(args: List<String>, out: PrintStream, err: PrintStream): Int =
     logicDiagnostics(reject = { _, message -> err.println(message); 1 }) {

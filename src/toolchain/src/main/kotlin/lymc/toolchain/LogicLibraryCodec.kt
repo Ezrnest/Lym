@@ -23,10 +23,10 @@ import lymc.sir.NominalMemberKind
 /** Public logical interfaces and explicitly requested source-free local snapshots. */
 internal object LogicLibraryCodec {
     const val maxBytes = 64 * 1024 * 1024
-    // The source shape is part of the call contract, even if the Core type is unchanged.
-    private const val interfaceVersion = 0x4C594D30
-    private const val snapshotVersion = 0x4C594D31
-    private const val namedInterfaceVersion = 0x4C594D32
+    // 30 and 32 each described incompatible public interfaces on different branches.
+    private const val interfaceVersion = 0x4C594D34
+    private const val snapshotVersion = 0x4C594D33
+    private const val jvmNamesVersion = 0x4A564D01
     private val methodName = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")
 
     private fun checkJvmMethod(symbol: String, method: String, direct: String?) {
@@ -36,23 +36,15 @@ internal object LogicLibraryCodec {
 
     fun interfaceIdentity(claim: PublishedLogicModule): ArtifactIdentity {
         check(claim.surface != null)
-        // The archive digest authenticates target names. Logical identity stays target independent.
-        val logical = claim.copy(jvmNames = emptyMap())
-        return ArtifactIdentity.content(encode(LogicLibraryContents(emptyMap(), mapOf(claim.name to logical))))
+        return ArtifactIdentity.content(encode(LogicLibraryContents(emptyMap(), mapOf(claim.name to claim))))
     }
 
-    fun encode(contents: LogicLibraryContents): ByteArray {
+    fun encode(contents: LogicLibraryContents, includeTactics: Boolean = true): ByteArray {
         val bytes = BoundedBytes(maxBytes)
         val isInterface = contents.modules.values.all { it.surface != null }
         require(isInterface || contents.modules.values.none { it.surface != null }) { "cannot mix replay and public interface sections" }
-        val named = contents.modules.values.any { it.jvmNames.isNotEmpty() }
-        require(!named || isInterface) { "JVM exports require a public interface" }
         ReplayWriter(bytes).apply {
-            writeInt(when {
-                named -> namedInterfaceVersion
-                isInterface -> interfaceVersion
-                else -> snapshotVersion
-            })
+            writeInt(if (isInterface) interfaceVersion else snapshotVersion)
             values(contents.bootstrap.entries) { (name, identity) ->
                 writeString(name)
                 writeString(identity.hex)
@@ -67,42 +59,93 @@ internal object LogicLibraryCodec {
                 if (isInterface) {
                     values(claim.interfaceImports.sorted(), ::writeString)
                 }
-                values(claim.packages.values) { pkg ->
-                    writeString(pkg.name)
-                    values(pkg.files) { file ->
-                        writeString(file.origin)
-                        values(file.declarations) { values(it, ::symbol) }
-                        values(file.importedNames, ::name)
-                        values(file.explicitAxioms, ::name)
-                    }
-                    values(pkg.aliases) { alias ->
-                        writeString(alias.spelling)
-                        name(alias.name)
-                        writeString(alias.owner)
-                    }
-                }
-                val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface))
+                writePackages(this, claim.packages.values)
+                val payload = if (isInterface) LibraryInterfaceCodec.encode(checkNotNull(claim.surface), includeTactics)
                     else ModuleReplayCodec.encodeLocal(claim.steps)
                 writeInt(payload.size)
                 write(payload)
-                if (named) values(claim.jvmNames.toSortedMap().entries) { (symbol, methods) ->
-                    checkJvmMethod(symbol, methods.first, methods.second)
-                    writeString(symbol)
-                    writeString(methods.first)
-                    writeString(methods.second)
-                }
             }
         }
         return bytes.toByteArray()
     }
 
-    fun decode(input: DataInputStream, allowLocalSnapshot: Boolean = false): LogicLibraryContents {
+    internal fun writePackages(
+        writer: ReplayWriter, packages: Collection<PublishedLogicPackage>, importIds: Map<LName, Int>? = null,
+    ) = with(writer) {
+        values(packages) { pkg ->
+            writeString(pkg.name)
+            values(pkg.files) { file ->
+                writeString(file.origin)
+                values(file.declarations) { values(it, ::symbol) }
+                values(file.importedNames) { if (importIds == null) name(it) else writeInt(importIds.getValue(it)) }
+                values(file.explicitAxioms, ::name)
+            }
+            values(pkg.aliases) { alias ->
+                writeString(alias.spelling)
+                name(alias.name)
+                writeString(alias.owner)
+            }
+        }
+    }
+
+    internal fun readPackages(
+        reader: ReplayReader, imports: List<LName>? = null,
+    ): Map<String, PublishedLogicPackage> = with(reader) {
+        unique(values {
+            val packageName = readRequiredString()
+            format(validLibraryPackage(packageName), "invalid published package '$packageName'")
+            val files = values {
+                ReplayFileScope(readRequiredString(), values { values(::symbol) }, names(imports), names())
+            }
+            val aliases = values { LibraryAlias(readRequiredString(), name(), readRequiredString()) }
+            packageName to PublishedLogicPackage(packageName, files, aliases)
+        })
+    }
+
+    /** A JVM publication adds names for the selected module after the exact logical publication. */
+    fun withJvmNames(publication: ByteArray, module: String, names: Map<String, Pair<String, String?>>): ByteArray {
+        if (names.isEmpty()) return publication
+        val bytes = BoundedBytes(maxBytes)
+        ReplayWriter(bytes).apply {
+            write(publication)
+            writeInt(jvmNamesVersion)
+            writeString(module)
+            values(names.toSortedMap().entries) { (symbol, methods) ->
+                checkJvmMethod(symbol, methods.first, methods.second)
+                writeString(symbol)
+                writeString(methods.first)
+                writeString(methods.second)
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    fun readJvmNames(input: DataInputStream, contents: LogicLibraryContents): JvmExports {
+        with(ReplayReader(input, emptyList())) {
+            format(readInt() == jvmNamesVersion, "unsupported JVM name table")
+            val module = readRequiredString()
+            val surface = contents.modules[module]?.surface ?: throw java.io.IOException("no public interface for '$module'")
+            val names = unique(values {
+                val symbol = readRequiredString()
+                val method = readRequiredString()
+                val direct = readString()
+                checkJvmMethod(symbol, method, direct)
+                symbol to (method to direct)
+            })
+            val owned = surface.signatures.keys.mapTo(hashSetOf()) { it.value }
+            surface.effects.mapTo(owned) { it.name.value }
+            format(names.isNotEmpty() && owned.containsAll(names.keys), "invalid JVM exports for '$module'")
+            return JvmExports(module, names)
+        }
+    }
+
+    /** Consume just the logical section so the file reader can hash it independently of target names. */
+    fun readContents(input: DataInputStream, allowLocalSnapshot: Boolean = false): LogicLibraryContents {
         format(input.available() <= maxBytes, "logic library exceeds the byte limit")
         val reader = ReplayReader(input, emptyList())
         with(reader) {
             val formatVersion = readInt()
-            val named = formatVersion == namedInterfaceVersion
-            val isInterface = named || formatVersion == interfaceVersion
+            val isInterface = formatVersion == interfaceVersion
             format(formatVersion == snapshotVersion || isInterface,
                 "unsupported logic library format; republish with this toolchain")
             format(isInterface || allowLocalSnapshot, "expected a public interface; republish with this toolchain")
@@ -123,15 +166,7 @@ internal object LogicLibraryCodec {
                         "invalid public import scope for '$moduleName'")
                     packages.toSet()
                 } else emptySet()
-                val packages = unique(values {
-                    val packageName = readRequiredString()
-                    format(validLibraryPackage(packageName), "invalid published package '$packageName'")
-                    val files = values {
-                        ReplayFileScope(readRequiredString(), values { values(::symbol) }, names(), names())
-                    }
-                    val aliases = values { LibraryAlias(readRequiredString(), name(), readRequiredString()) }
-                    packageName to PublishedLogicPackage(packageName, files, aliases)
-                })
+                val packages = readPackages(reader)
                 format(packages.isNotEmpty(), "no packages in '$moduleName'")
                 val length = readCount(available())
                 val payload = DataInputStream(ByteArrayInputStream(readNBytes(length)))
@@ -148,23 +183,8 @@ internal object LogicLibraryCodec {
                     file.declarations.flatten().all { it.visibility == Visibility.PUBLIC } &&
                         file.importedNames.isEmpty() && file.explicitAxioms.isEmpty()
                 } }, "private source metadata in a public interface")
-                val jvmNames = if (named) unique(values {
-                    val symbol = readRequiredString()
-                    val method = readRequiredString()
-                    val direct = readString()
-                    checkJvmMethod(symbol, method, direct)
-                    symbol to (method to direct)
-                }) else emptyMap()
-                if (jvmNames.isNotEmpty()) {
-                    val target = checkNotNull(surface)
-                    val owned = target.signatures.keys.mapTo(hashSetOf()) { it.value }
-                    target.effects.mapTo(owned) { it.name.value }
-                    format(owned.containsAll(jvmNames.keys), "JVM method outside the public interface of '$moduleName'")
-                }
-                moduleName to PublishedLogicModule(moduleName, imports, packages, steps, surface, externalInterfaces,
-                    interfaceImports, jvmNames)
+                moduleName to PublishedLogicModule(moduleName, imports, packages, steps, surface, externalInterfaces, interfaceImports)
             })
-            format(available() == 0, "trailing logic library data")
             format(modules.isNotEmpty(), "empty logic library")
             val packages = modules.values.flatMap { it.packages.keys }
             format(packages.distinct().size == packages.size, "package belongs to multiple published modules")
@@ -311,7 +331,9 @@ private fun ReplayReader.symbol(): LogicSymbol {
         sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker)
 }
 
-private fun ReplayReader.names() = values(::name).let { names ->
+private fun ReplayReader.names(imports: List<LName>? = null) = values {
+    if (imports == null) name() else imports[readCount(imports.lastIndex)]
+}.let { names ->
     names.toSet().also { format(it.size == names.size, "duplicate name in a library file scope") }
 }
 

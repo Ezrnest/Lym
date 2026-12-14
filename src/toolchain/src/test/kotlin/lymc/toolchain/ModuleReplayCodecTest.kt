@@ -1,14 +1,19 @@
 package lymc.toolchain
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.math.BigInteger
 import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -29,6 +34,7 @@ import lymc.frontend.ast.Visibility
 import lymc.frontend.spanOf
 import lymc.installation.EffectNormalProof
 import lymc.installation.EffectProofs
+import lymc.installation.PreludeOrigin
 import lymc.installation.PublishedEffectSignature
 import lymc.installation.PublishedModuleInterface
 import lymc.installation.PublishedVirtualAccessAdmission
@@ -69,6 +75,7 @@ import lymc.sir.SirPartialLoopSignature
 import lymc.sir.SirPreservedLocal
 import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
+import org.junit.jupiter.api.io.TempDir
 
 class ModuleReplayCodecTest {
     private fun archive(symbol: LogicSymbol): ByteArray {
@@ -82,7 +89,7 @@ class ModuleReplayCodecTest {
     }
 
     private fun roundTrip(symbol: LogicSymbol) = DataInputStream(archive(symbol).inputStream()).use {
-        LogicLibraryCodec.decode(it).modules.getValue("api").files.single().declarations.single().single()
+        LogicLibraryCodec.readContents(it).modules.getValue("api").files.single().declarations.single().single()
     }
 
     @Test fun groupedParameterMetadataDistinguishesArityFromGenericBinders() {
@@ -149,8 +156,30 @@ class ModuleReplayCodecTest {
                 LymTerm.Lam(binder, nat, LymTerm.BVar(0, binder)))
             ModuleReplayStep(0, index, DeclarationCandidate.Definition(declaration, exported = true))
         }
-        val payload = ModuleReplayCodec.encodeBundled(steps)
-        val restored = DataInputStream(payload.inputStream()).use(ModuleReplayCodec::decode)
+        val revision = LogicSourceRevision("fixture/File.lymx", ArtifactIdentity.content(byteArrayOf(1)).hex)
+        val file = ReplayFileScope(revision.path, steps.mapIndexed { index, step ->
+            listOf(LogicSymbol("id$index", step.candidate.replayName, Visibility.PUBLIC))
+        }, linkedSetOf(CorePrelude.NAT, CorePrelude.BOOL), emptySet())
+        val other = file.copy(origin = "fixture/Other.lymx", declarations = emptyList(), importedNames = setOf(CorePrelude.NAT))
+        val pkg = PublishedLogicPackage("fixture", listOf(file, other), emptyList())
+        val claim = PublishedLogicModule("<prelude>", emptyList(), mapOf(pkg.name to pkg), steps)
+        val second = revision.copy(path = other.origin)
+        val image = BundledPreludeReplay(listOf(revision, second), claim, listOf("rule"))
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use(image::write)
+        val payload = bytes.toByteArray()
+        fun read(source: LogicSourceRevision) = DataInputStream(payload.inputStream()).use {
+            BundledPreludeReplay.read(it, payload.size.toLong(), listOf(source, second), PreludeOrigin.SOURCE)
+        }
+        val decoded = read(revision)
+        assertEquals(image.kernelRules, decoded.kernelRules)
+        assertEquals(claim.packages, decoded.module.packages)
+        val files = decoded.module.files
+        assertSame(files.first().importedNames.first().value, files.last().importedNames.single().value)
+        assertFailsWith<IOException> { read(revision.copy(digest = ArtifactIdentity.content(byteArrayOf(2)).hex)) }
+        payload[payload.lastIndex] = (payload.last().toInt() xor 1).toByte()
+        assertFailsWith<IOException> { read(revision) }
+        val restored = decoded.module.steps
         assertEquals(steps, restored)
         val values = restored.map { assertIs<LymTerm.Lam>(assertIs<DeclarationCandidate.Definition>(it.candidate).declaration.value) }
         assertSame(values.first(), values[1])
@@ -158,28 +187,93 @@ class ModuleReplayCodecTest {
         assertEquals(listOf("x", "x", "y"), values.map { assertIs<LymTerm.BVar>(it.body).nameHint })
     }
 
+    @Test fun publicationSkipsTheoremBodiesButAuditRequiresEveryProofInOrder() {
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val definition = UncheckedDeclaration(LName("fixture.id"), LymTerm.Pi(nat, nat), LymTerm.Lam(nat, bound(0)))
+        val theorem = UncheckedDeclaration(LName("fixture.same"), LymTerm.Pi(nat, nat), LymTerm.Lam("x", nat, bound(0)))
+        val certificate = theorem.copy(name = LName("fixture.post"), value = LymTerm.Lam("result", nat, bound(0)))
+        val program = DeclarationCandidate.Program(definition,
+            SirFunction(definition.name, emptyList(), listOf(nat), nat, SirValue.Local(0), 0),
+            certificate, spanOf("", 0, 0, "fixture"), true, false, null, null)
+        val steps = listOf(ModuleReplayStep(0, 0, DeclarationCandidate.Theorem(theorem, true)), ModuleReplayStep(0, 1, program))
+        val bytes = ModuleReplayCodec.encodeBundled(steps)
+        fun read(bytes: ByteArray, origin: PreludeOrigin) = DataInputStream(bytes.inputStream()).use {
+            ModuleReplayCodec.decodeBundled(it, bytes, origin)
+        }
+        val published = read(bytes, PreludeOrigin.PUBLICATION)
+        assertEquals(theorem.copy(value = null), assertIs<DeclarationCandidate.Theorem>(published[0].candidate).declaration)
+        val imported = assertIs<DeclarationCandidate.Program>(published[1].candidate)
+        assertEquals(definition, imported.definition)
+        assertEquals(certificate.copy(value = null), imported.certificate)
+        val checked = read(bytes, PreludeOrigin.SOURCE)
+        assertEquals(theorem, assertIs<DeclarationCandidate.Theorem>(checked[0].candidate).declaration)
+        assertEquals(certificate, assertIs<DeclarationCandidate.Program>(checked[1].candidate).certificate)
+
+        val start = Int.SIZE_BYTES + ByteBuffer.wrap(bytes).int
+        // Neither graph can borrow bytes from the next section.
+        for (offset in listOf(0, start + Int.SIZE_BYTES)) {
+            val truncated = bytes.copyOf()
+            ByteBuffer.wrap(truncated).putInt(offset, bytes.size - offset)
+            for (origin in PreludeOrigin.entries) assertFailsWith<IOException> { read(truncated, origin) }
+        }
+
+        // Replace just the evidence section with a well-formed graph of the wrong arity.
+        for (size in listOf(1, 3)) {
+            val graph = lymc.artifact.CoreTermCodec().encode(List(size) { nat })
+            val altered = ByteBuffer.allocate(Int.SIZE_BYTES + graph.size + bytes.size - start)
+                .putInt(graph.size).put(graph).put(bytes, start, bytes.size - start).array()
+            assertFailsWith<IOException> { read(altered, PreludeOrigin.SOURCE) }
+        }
+    }
+
+    private fun effectModule(name: String, admissions: List<PublishedVirtualAccessAdmission> = emptyList()): PublishedLogicModule {
+        val contract = CallableContract.effect(LymTerm.Const(CorePrelude.NAT), CallableSignature(CallPhase.EFFECTFUL, 0, 0, emptyList()),
+            CallableGuarantees(false, true, false), access = null, postconditions = emptyList())
+        val effect = PublishedEffectSignature(LName("$name.run"), contract, null, emptySet(), virtualAccessAdmissions = admissions)
+        val surface = PublishedModuleInterface(emptyList(), listOf(effect), emptyMap(), emptyList(), emptyMap())
+        return PublishedLogicModule(name, listOf("lym.core"), mapOf(name to PublishedLogicPackage(name, emptyList(), emptyList())),
+            emptyList(), surface, interfaceImports = setOf("lym.core"))
+    }
+
+    private fun effectArchive(vararg modules: PublishedLogicModule): ByteArray = LogicLibraryCodec.encode(
+        LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), modules.associateBy { it.name }))
+
     @Test fun ordinaryInterfacesKeepTheirIdentityInAnArchiveWithVirtualAccess() {
         val need = PublishedVirtualAccessAdmission(0, LName("caller.Gate.submit"))
-        fun module(name: String, admissions: List<PublishedVirtualAccessAdmission>): PublishedLogicModule {
-            val contract = CallableContract.effect(LymTerm.Const(CorePrelude.NAT), CallableSignature(CallPhase.EFFECTFUL, 0, 0, emptyList()),
-                CallableGuarantees(false, true, false), access = null, postconditions = emptyList())
-            val effect = PublishedEffectSignature(LName("$name.run"), contract, null, emptySet(), virtualAccessAdmissions = admissions)
-            val surface = PublishedModuleInterface(emptyList(), listOf(effect), emptyMap(), emptyList(), emptyMap())
-            return PublishedLogicModule(name, listOf("lym.core"), mapOf(name to PublishedLogicPackage(name, emptyList(), emptyList())),
-                emptyList(), surface, interfaceImports = setOf("lym.core"))
-        }
-        val plain = module("ordinary", emptyList())
-        val caller = module("caller", listOf(need))
-        val contents = LogicLibraryContents(mapOf("lym.core" to ArtifactIdentity.content(byteArrayOf())), mapOf(plain.name to plain))
-        fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.decode(it) }
-        val individual = LogicLibraryCodec.encode(contents)
-        assertEquals(0x4C594D30, ByteBuffer.wrap(individual).int)
-        val combined = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + (caller.name to caller)))
-        assertEquals(0x4C594D30, ByteBuffer.wrap(combined).int)
+        val plain = effectModule("ordinary")
+        val caller = effectModule("caller", listOf(need))
+        fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.readContents(it) }
+        val individual = effectArchive(plain)
+        assertEquals(0x4C594D34, ByteBuffer.wrap(individual).int)
+        val combined = effectArchive(plain, caller)
+        assertEquals(0x4C594D34, ByteBuffer.wrap(combined).int)
         val restored = read(combined).modules
         assertEquals(listOf(need), restored.getValue(caller.name).surface!!.effects.single().virtualAccessAdmissions)
         assertEquals(LogicLibraryCodec.interfaceIdentity(read(individual).modules.getValue(plain.name)),
             LogicLibraryCodec.interfaceIdentity(restored.getValue(plain.name)))
+    }
+
+    @Test fun jvmNamesChangeOnlyTheFileDigestAndRequireAnOwnedExport(@TempDir root: Path) {
+        val plain = effectModule("ordinary")
+        val individual = effectArchive(plain)
+        val names = mapOf("ordinary.run" to ("run" to "runDirect"))
+        val named = LogicLibraryCodec.withJvmNames(individual, plain.name, names)
+        val file = root.resolve("ordinary.lymlib")
+        fun read(bytes: ByteArray) = PublishedLogicLibrary.read(
+            LogicLibraryInput(Files.write(file, bytes), ArtifactIdentity.content(bytes).hex))
+        val library = read(named)
+        assertEquals(ArtifactIdentity.content(individual), library.publication)
+        assertEquals(ArtifactIdentity.content(named), library.fileIdentity)
+        assertNotEquals(library.publication, library.fileIdentity)
+        assertEquals(names, library.jvmNames(plain.name))
+        assertFailsWith<LogicInputError> { PublishedLogicLibrary.forProofAudit(file, library.publication, named) }
+
+        // Pin each malformed file so rejection must come from the name table itself.
+        assertFailsWith<LogicInputError> { read(LogicLibraryCodec.withJvmNames(individual, "other", names)) }
+        assertFailsWith<LogicInputError> {
+            read(LogicLibraryCodec.withJvmNames(individual, plain.name, mapOf("ordinary.missing" to ("run" to null))))
+        }
+        assertFailsWith<LogicInputError> { read(named.copyOf(named.size - 1)) }
     }
 
     @Test fun preservesEffectUniverseBindersAndCallInstances() {

@@ -10,7 +10,7 @@ lymc check Client.lym --library Api.lymlib "$logicSha"
 lymc Client.lym --library Api.lymlib "$logicSha" --jvm-library api.jar "$jvmSha"
 ~~~
 
-`logicSha` 和 `jvmSha` 分别取自发布命令输出的 `interface-sha256` 和 `sha256`。以上应用编译直接生成可运行的 `Client.jar`。如需稍后选择库实现，先生成待链接工件，再传入它的 `sha256` 和选中的实现。
+`logicSha` 和 `jvmSha` 分别取自发布命令输出的 `interface-sha256` 和 `sha256`。接口文件携带编译客户所需的 JVM 入口名，编译时无需读取库 JAR。导出证明时，`--publication` 取发布命令输出的 `publication`，它只覆盖名称表之前的逻辑内容。以上应用编译直接生成可运行的 `Client.jar`。如需稍后选择库实现，先生成待链接工件，再传入它的 `sha256` 和选中的实现。
 
 ~~~sh
 lymc Client.lym --library Api.lymlib "$logicSha" --link-input Client.link

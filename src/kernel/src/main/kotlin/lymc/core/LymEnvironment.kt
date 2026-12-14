@@ -32,8 +32,9 @@ class LymEnvironment private constructor(
         // Closure checks establish the canonical name and owner of every new recursor.
         recursorsByName = if (inductivesToValidate.isEmpty()) priorRecursors else priorRecursors.mutate { next ->
             for (name in inductivesToValidate) {
-                val recursor = inductivesByName.getValue(name).recursor
-                next[recursor.recursorName.value] = recursor
+                for (recursor in inductivesByName.getValue(name).recursors) {
+                    next[recursor.recursorName.value] = recursor
+                }
             }
         }
     }
@@ -183,6 +184,17 @@ class LymEnvironment private constructor(
             intPrimitives, textPrimitives, nativeOperations, scalars, quotientPrimitives)
     }
 
+    /** A private execution fork can replace only the exact opaque signatures it was checked against. */
+    internal fun withoutOpaqueDefinitions(signatures: Map<LName, LDeclaration>): LymEnvironment? {
+        if (signatures.isEmpty()) return this
+        if (signatures.any { (name, signature) ->
+                lookup(name) !== signature || signature.kind != LDeclarationKind.IMPORTED_DEFINITION
+            }) return null
+        val remaining = declarationsByName.mutate { names -> signatures.keys.forEach(names::remove) }
+        return LymEnvironment(remaining, inductivesByName, recursorsByName, emptyList(), natPrimitives,
+            intPrimitives, textPrimitives, nativeOperations, scalars, quotientPrimitives)
+    }
+
     internal fun appendQuotient(quotient: CoreQuotientPrimitives): LymEnvironment {
         if (quotientPrimitives != null) throw CoreKernelException("a quotient is already registered")
         val next = declarationsByName.mutate { names ->
@@ -216,7 +228,7 @@ class LymEnvironment private constructor(
                     throw CoreKernelException("duplicate inductive declaration ${inductive.name}")
                 }
                 append(inductive.declaration, "inductive")
-                append(inductive.recursor.declaration, "recursor")
+                inductive.recursors.forEach { append(it.declaration, "recursor") }
             }
             for ((name, declaration) in constructorDeclarations) {
                 if (declaration.name != name) {
@@ -347,7 +359,7 @@ class LymEnvironment private constructor(
         buildSet {
             add(inductive.name)
             inductive.constructors.forEach { add(it.name) }
-            add(inductive.recursor.recursorName)
+            inductive.recursors.forEach { add(it.recursorName) }
             if (inductive is LRecordClass) {
                 addAll(inductive.projectionNames)
             }
@@ -374,27 +386,22 @@ class LymEnvironment private constructor(
                     )
                 }
             }
-            val recursorOwner = LymInductionRecursion
-                .inductiveNameForRecursorCandidate(inductive.recursor.recursorName)
-            if (recursorOwner != name) {
-                throw CoreKernelException(
-                    "checked inductive '$name' recursor name '${inductive.recursor.recursorName}' " +
-                        "does not match required '${name.child("rec")}'",
-                )
-            }
-            if (inductive.recursor.inductiveName != name) {
-                throw CoreKernelException("checked inductive '$name' recursor metadata does not match owner")
-            }
-            val recursorDeclaration = declarationsByName[inductive.recursor.declaration.name]
-                ?: throw CoreKernelException("checked inductive '$name' is missing recursor declaration")
-            if (recursorDeclaration != inductive.recursor.declaration) {
-                throw CoreKernelException("checked inductive '$name' recursor declaration does not match metadata")
-            }
-            for (blockName in inductive.recursor.blockInductiveNames) {
-                if (blockName !in inductivesByName) {
+            for (recursor in inductive.recursors) {
+                val expected = name.child(if (recursor.nestedSpines.isEmpty()) "rec" else "nestedRec")
+                if (recursor.recursorName != expected || recursor.inductiveName != name) {
                     throw CoreKernelException(
-                        "checked recursor '${inductive.recursor.recursorName}' refers to missing block inductive '$blockName'",
+                        "checked inductive '$name' recursor name '${recursor.recursorName}' does not match required '$expected'",
                     )
+                }
+                val recursorDeclaration = declarationsByName[recursor.recursorName]
+                    ?: throw CoreKernelException("checked inductive '$name' is missing recursor declaration '$expected'")
+                if (recursorDeclaration != recursor.declaration) {
+                    throw CoreKernelException("checked inductive '$name' recursor declaration does not match metadata")
+                }
+                for (blockName in recursor.blockInductiveNames) {
+                    if (blockName !in inductivesByName) {
+                        throw CoreKernelException("checked recursor '$expected' refers to missing block inductive '$blockName'")
+                    }
                 }
             }
             if (inductive is LRecordClass) {

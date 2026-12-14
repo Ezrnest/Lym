@@ -73,7 +73,7 @@ Prelude 提供带异常类别计数的 `ExceptionCallbackResult` 及其结果投
 
 逻辑、纯函数与效果程序的受检源码签名都记录 `context` 参数的位置，公开接口和本机构建快照保留这一信息。省略实参时，定型按所需类型从最近的适用词法层选择实际值。同层优先精确匹配，定义相等的值合并。LymStdlib 中 `lym.collections.list` 的 `List.contains` 以此选择比较器。具名效果调用、递归组调用和方法调用沿用同一词法选择规则。源码写出的实参按源码顺序求值，随后与已选上下文实参一同按签名顺序用于所选调用和它的前提。绑定方法沿用原接收者。 [重载定型](daily-elaboration.md#集合与接收者)
 
-`withContext` 的普通值条目从左到右在块入口各求值一次。别名及上下文候选在后续条目和块体可见，属于同一个词法层。纯函数和逻辑定义使用已有的 `Let`。效果程序通过现有的顺序求值与续体，将实际回复绑定到块的词法作用域。上下文字段投影、实例构造、用户定义的受控转换及目标类型尚未确定时的候选驱动推断仍待接入。 [列表操作](../../prelude/lym/collections/ListTransforms.lymx) · [词法选择](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt)
+`withContext` 的普通值条目从左到右在块入口各求值一次。别名及上下文候选在后续条目和块体可见，属于同一个词法层。纯函数和逻辑定义使用已有的 `Let`。效果程序通过现有的顺序求值与续体，将实际回复绑定到块的词法作用域。接口值的字段可通过显式投影加入上下文。实例构造和目标类型尚未确定时的候选驱动推断见数学库路线。 [词法选择](../../src/frontend/src/main/kotlin/lymc/elab/ContextArguments.kt) · [数学库路线](../roadmap/v0.1.1/math-library.md)
 
 独立检查器从发行清单中的源码一次构建构造性 Prelude。工具链先索引各包声明、公开重导出和文件作用域，再将已解析但尚未核验的声明推迟到其依赖就绪后检查。这个顺序允许 `lym.core` 的基础类型、`lym.math.nat` 的运算与 `lym.core` 的 `Size` 运算交错核验。`Nat` 和 `Int` 在各自的归纳族及构造器核验后登记紧凑字面量规则，重放沿用同一提交次序。所有文件通过后一次签发，包接口保留声明原来的名字、作用域和重导出目标。`--work` 用 `<prelude>` 标记这次模块构建或恢复。 [工具链设计](module-artifacts.md) · [作用域组装](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt)
 
@@ -106,7 +106,11 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 ### 跨进程模块恢复
 
-发行构建从清单源码检查 Prelude，将声明、程序和证明编码到检查器及 JVM 编译器的工具链 JAR。首次启动即能装入该重放工件。安装器核对有序源码摘要、声明位置和递归组，再逐项核验证明及程序对应关系。工作区 Prelude 与显式 `--cold` 走源码引导；同一会话后续请求可以直接复用已安装的发行版 Prelude。[发行引导](../../src/toolchain/src/main/kotlin/lymc/toolchain/BundledPreludeReplay.kt) · [安装验收](../../tools/check_installed_toolchain.py)
+发行构建从清单源码完整核验构造性 Prelude，检查声明位置及递归组，确认公理集合为空。工具链 JAR 保存包与文件作用域、重导出、计算规则、声明、程序和证明。作用域与普通库共用包编码器。随包发布物把各文件重复导入的名字写成同一张表中的索引，每个文件仍保留自己的可见范围。构建时共享重复的 Core 子项，保留绑定名和来源。
+
+普通导入只接受定义检查器的 JAR 中的 Prelude 发布物。检查器核对有序源码和载荷的摘要、文件归属、声明位置、导出与计算规则。摘要用于检测内容不一致，发布来源由所选工具链确定。安装器核对定义和程序对应关系，对定理与契约使用和公开接口相同的内核签名规则。普通导入跳过源码解析和内部定理的证明核验。随包定理和纯程序后件的证明项单独编码，与声明一起受载荷摘要保护。普通导入跳过这段证明图的解码。独立复核按声明顺序读取每份证明，缺失或多余的证明都会导致拒绝。定义体和效果程序证据仍随声明解码。发布物损坏直接报错。开发环境缺少发布物时走源码或受检的本机工件。
+
+`lym-maintenance prelude`、`replay` 和 `verify-proof` 需要本地证据，会检查随包证明。`export-proof` 只导出目标所在模块的证据，对已发布依赖沿用普通导入。核验请求不能沿用只导入签名的快照。工作区 Prelude 和显式 `--cold` 从源码引导。[发行引导](../../src/toolchain/src/main/kotlin/lymc/toolchain/BundledPreludeReplay.kt) · [安装验收](../../tools/check_installed_toolchain.py)
 
 安装版在 `~/.cache/lym/modules` 保存本地重放工件，自动使用用户目录中的签发密钥进行完整性核验。整模块缓存键包含实际安装的有序 JAR 及其内容、JVM 版本、模块的有序源码路径和内容摘要，以及实际解析到的有序依赖身份。缓存不可用时从源码检查。Prelude 仍按整个模块失效。[增量设计](module-artifacts.md)
 
@@ -126,7 +130,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 `lymc check --work` 输出本次重新检查、会话内复用、跨进程恢复和写入工件的模块（`rebuilt`、`reused`、`restored`、`published`）。恢复被拒时，报告保留首条拒绝的分类和可用的具体原因，包括格式错误、声明位置不符或安装核验诊断。只改客户源码并保持文件大小和修改时间，新进程恢复 Prelude 与提供方，只为客户重新定型及发布工件。`buildPrelude` 的维护入口也能恢复完整的受检 Prelude 快照。 [检查结果接口](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) · [恢复用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
-每个模块的 `work` 行记录源码声明定型尝试数、已生成并核验的程序契约条件数及本地缓存发布次数。因依赖尚未就绪而延后的定型会计入尝试。效果函数分别计正常退出、组合读写权限和每条后件的条件，纯程序计已签发的后件。重放用保存的证明项重新核验命题，无需再次生成源码契约条件。导入多包归档时，计数按归档模块名报告。[计数与恢复测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
+每个模块的 `work` 行记录源码声明定型尝试数、已生成并核验的程序契约条件数及本地缓存发布次数。因依赖尚未就绪而延后的定型会计入尝试。效果函数分别计正常退出、组合读写权限和每条后件的条件，纯程序计已签发的后件。本机源码工件重放用保存的证明项重新核验命题，无需再次生成源码契约条件。导入多包归档时，计数按归档模块名报告。[计数与恢复测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
 多个分支汇合时，完成证明可以在实际返回值、后堆和必要的对象存活条件上独立证明一次公共后继。各分支仍须证明到达时满足这些前提；若后件依赖分支特有的堆事实，则保留精确路径。堆断言在其到达点核验，已成功的公共后继连同必要的断言证据进入私有重放工件。权限检查单独检查执行前缀的真实读写。[完成证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCompletionProof.kt) · [分支重放与拒绝例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
 
@@ -136,7 +140,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 ### 独立发布与无源码导入
 
-`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。证明项、内部 Core 工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，然后直接采信发行方签发的契约和定理。`replay` 处理本次从源码获得的证明，依赖报告把用到的外部定理列为可信的不透明前提。v0.1.0 的外部库没有显式审计入口。
+`lymc publish` 从具名模块的源码生成 `.lymlib` 公开接口并报告 SHA-256。接口包括公开声明的类型、契约、定理命题、选定的透明方程、公开重导出及依赖接口身份。签发定理的证明项、未选入发布物的内部工作体与 SIR 留在提供方构建环境。外部导入核对摘要和公开类型的良构性，按发布签名使用契约和定理。普通信任摘要保留显式公理和传递信任依赖，外部库按模块列出发布身份。`replay --dependencies` 只沿目标证明追踪尚缺证据的依赖。独立复核提供方定理时，向 `verify-proof` 提供匹配的证明附件。
 
 ```sh
 lymc publish --output Demo.lymlib Same.lymx
@@ -144,11 +148,19 @@ lymc lookup demo.same --library Demo.lymlib "$digest"
 lymc check --work --library Demo.lymlib "$digest" Client.lymx
 ```
 
-上例的 `digest` 是发布命令报告的摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
+上例的 `digest` 是 `sha256` 报告的完整文件摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
-发布模块时，已独立发行的依赖以所导入的包和接口发行物摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。
+[核心项编码](../../src/semantics/src/main/kotlin/lymc/artifact/CoreTermCodec.kt)按层级构造子和有序子节点编号共享相同的层级表达式。首次定型和缓存恢复时，即使相同层级使用了不同数量的对象，这一差异也不会改变发布摘要。编码保留 `max`、`imax` 和原操作数顺序。解码格式不变。重新发布后若摘要变化，请同步更新所固定的接口及配套附件。见[层级编码回归](../../src/semantics/src/test/kotlin/lymc/artifact/CoreTermCodecTest.kt)。
+
+公开接口使用 `0x4C594D34`，本地快照沿用 `0x4C594D33`。两个开发分支曾用相同的格式号 `0x4C594D30` 和 `0x4C594D32` 表示不同内容，涉及调用分组、归纳族消去权限、编译期策略实现及 JVM 名称。工具链拒绝旧接口。请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256，并重新导出证明附件。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
+
+`publish` 和 `publish-jvm` 都用 `publication` 标识本次逻辑发布。摘要覆盖整个库的公开接口、引导依赖、外部逻辑发布身份及编译期策略实现。普通 `publish` 输出的文件正是这份内容，所以 `publication` 与 `sha256` 相等。`publish-jvm` 在上述逻辑内容之后按需追加所选模块的 JVM 名称表。名称表只参与完整文件的摘要。该命令用 `interface-sha256` 固定接口文件，用 `sha256` 固定 JAR。JVM 链接按每个导入模块的接口身份及实际 ABI 核对入口。独立复核所用的 [证明附件](../../tools/README.md#独立复核普通定理) 绑定原逻辑发布身份，移除策略实现后另行核对附件摘要。
+
+发布模块时，已独立发行的依赖以所导入的包和逻辑发布摘要记录。同次构建的源码模块继续进入本次发行物。客户逐一选择所需的外部接口，缺少依赖或选中同名异版接口时在安装前给出诊断。
 
 薄接口保存本模块导入的公开包。为恢复原始声明而加载的重导出提供方仍保留原声明身份。公开签名、契约与方程的直接外部引用依这些包的公开导出核验。Kernel 保留完整的依赖环境，可展开已授权方程所需的隐藏支持，并传递公理摘要。公理摘要不会赋予客户对隐藏名字的源码访问权。[跨包导入与信任回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
+
+发布物可附带分开编码的编译期策略实现。每个需要私有实现的公开策略保留其受检 Core 闭包。安装器先装入普通逻辑接口，再在独立作用域内检查实现及与原签名的一致性。签发摘要及依赖失效身份包含编译期策略实现，调用时按已安装的声明及依赖身份打开受预算限制的求值作用域。证书生成后按普通逻辑接口核验和重放。 [发布策略测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
 
 ## 构建与信任边界
 

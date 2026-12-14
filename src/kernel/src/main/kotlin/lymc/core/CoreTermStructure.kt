@@ -284,6 +284,10 @@ internal fun LymTerm.universeParameterIds(): Set<Int> =
 
 /** Identify a universe variable outside the declaration's numbered parameters. */
 fun LymTerm.firstUniverseParameterOutside(declaredParameters: List<Int>): Int? {
+    // A dense prefix covers every possible id up to the cached maximum. Sparse
+    // and reordered declarations still use the term's traversal order for diagnostics.
+    val maximum = maxUniverseParameterId
+    if (maximum < 0 || maximum < declaredParameters.size && (0..maximum).all { declaredParameters[it] == it }) return null
     forEachUniverseLevel { level -> level.firstParameterOutside(declaredParameters)?.let { return it } }
     return null
 }

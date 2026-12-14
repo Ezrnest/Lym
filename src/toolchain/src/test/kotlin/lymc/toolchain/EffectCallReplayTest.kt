@@ -262,6 +262,9 @@ class EffectCallReplayTest {
             public fun applyOpen<S: Sort u>(update: fun(input: S): S #nothrow, value: S): S #nothrow =
                 update(value)
 
+            public fun explicit(value: Bool): Bool #nothrow = applyOpen.{1}<Bool>({ input -> input }, value)
+            public fun inferred(value: Bool): Bool #nothrow = applyOpen<Bool>({ input -> input }, value)
+
             public fun runOpen(update: fun(input: Bool): Bool #nothrow, value: Bool): Bool #nothrow {
                 val reply = applyOpen(update, value)
                 return reply
@@ -294,7 +297,7 @@ class EffectCallReplayTest {
             val wide = module.functionName("callbacks.widened")
             assertEquals(1, assertNotNull(installed.effectProgramOf(wide)).universeParameters.size)
             assertNotNull(module.steps.single { it.candidate.replayName == wide }.effectProofs?.normalExits)
-            for (spelling in listOf("callbacks.runWidened", "callbacks.applyOpen")) {
+            for (spelling in listOf("callbacks.runWidened", "callbacks.applyOpen", "callbacks.explicit", "callbacks.inferred")) {
                 val target = module.functionName(spelling)
                 assertNotNull(module.steps.single { it.candidate.replayName == target }.effectProofs?.normalExits)
             }

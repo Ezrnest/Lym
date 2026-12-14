@@ -42,7 +42,7 @@ import collections.laws as laws
 public rulegroup lookupRules { laws.lookupEmpty, laws.lookupInsertOther }
 ```
 
-规则组的可见性规则允许导入、取别名或重新导出。规则组至少包含一个成员，每个成员使用组所在文件可见的定理名。同一文件的定理须先通过检查，外部定理来自实际检查过的依赖。成员的可见性必须覆盖规则组的可见性。通过不同别名重复列出同一定理会报错。规则组保存成员的声明身份，成员变化时重新检查规则组及其依赖方。
+成员的可见性、导入、重导出和失效规则见[规则组设计](../roadmap/v0.1.1/proof-automation.md#3-让规则与策略可在库中扩展)。
 
 ### 策略声明
 
@@ -87,6 +87,12 @@ inductive class Vec<A: Type, n: Nat>: Type {
 参数、索引和字段依赖由通用归纳检查处理。构造器、消去器和返回族的层级均按[归纳类型规则](15-lcc-core-calculus.md#158-归纳类型)检查。
 
 `case` 声明写短名，类型确定规范名 `Vec.nil` 和 `Vec.cons`。构造表达式使用类型限定名，也可用逐项显式导入取得短名。这条规则适用于同文件、有预期类型及只有一个显式 `case` 的情形。主构造器声明 `inductive class Point(x: Nat, y: Nat)` 提供 `Point(...)`。
+
+顶层 `mutual { ... }` 可以共同声明两个或多个带显式 `case` 的归纳族。各族共享统一参数序列和层级实参，可声明各自的索引。构造器字段可以正向引用同组的归纳族，归纳族的头部须独立定型。每个族的生成消去器接收全组的返回族和构造器分支，并对跨族递归字段提供相应的归纳假设。组内族和构造器均公开时，各族的消去器也可由独立客户导入。 [互归纳源码及跨包核验](../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)
+
+独立无索引归纳族可以通过 `Family.nestedRec` 消去形如 `List<Tree<A>>` 的递归字段。递归出现须保持原族的层级和统一参数。容器本身须是可大消去的独立无索引归纳族，只接受一个统一参数，并且恰有空构造器和由一个元素加剩余容器组成的非空构造器。内核读取实际容器的身份和构造器次序。
+
+对 `Tree<A>` 的调用依次提供树的动机、孩子列表的动机、树构造器分支、空列表分支、非空列表分支和待消去的树。树的节点分支取得整个孩子列表的归纳结果。非空列表分支依次取得当前孩子、该孩子的归纳结果、剩余列表及剩余列表的归纳结果。消去器沿用普通消去器的可见性，用于证明与 ghost 定义。证明块中的 `@induct` 可以从当前目标和带类型的假设生成这份调用。 [列表形嵌套归纳](11-proof-language.md#列表形嵌套归纳)
 
 ## 13.6 匹配与结构递归
 
@@ -173,11 +179,30 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 ### 13.8.2 Formal interface 与 formal object
 
-`interface` 声明方法和规律。规律用 `theorem` 给出命题，可以依赖已声明的方法。`object` 为同一个接口实例提供各方法的实现及相应的规律证明。
+`interface` 可以声明方法、值字段和规律。规律用 `theorem` 给出命题，可以依赖前面声明的字段和方法。`object` 为同一个接口实例提供字段值、方法实现和规律证明。
 
 接口可用显式声明的符号层级，例如 `universe u` 与 `interface KeyOrder<K: Type u>`。对象指定诸如 `KeyOrder.{0}<Nat>` 的实际接口类型。编译器按实例化后的字段与规律检查对象及成员。
 
-接口的非证明成员须为无默认体的纯全方法签名。定理字段声明命题，具体 `object` 提供证明。对象指定一个具体接口实例，不带自身的类型形参。已检查的接口也可用 `.mk` 按声明顺序构造字典。接口继承和 `context val` 接口成员不受支持。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+接口方法须为无默认体的纯全函数签名。`context val` 字段声明普通值的类型，不带默认值。后续字段和规律可通过字段名引用该值，也可在需要同类型的 `context` 实参时按词法规则选用它。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+
+普通接口可在冒号后指定一个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
+
+```lym source=../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx
+public interface Semigroup<A: Type> {
+    fun op(left: A, right: A): A
+    theorem associativity(a: A, b: A, c: A): op(op(a, b), c) == op(a, op(b, c))
+}
+
+public interface Monoid<A: Type>: Semigroup<A> {
+    context val identity: A
+    theorem leftUnit(value: A): parent.op(identity, value) == value
+    theorem rightUnit(value: A): parent.op(value, identity) == value
+}
+```
+
+父记录对应第一个字段 `context val parent`。`.parent` 读取构造时传入的记录，可以访问它的运算和规律，也可将它显式传给其他函数及 `withContext`。
+
+`object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后续成员提供词法候选。`.mk` 按同一字段顺序构造字典。
 
 ### 13.8.3 withContext scope
 
@@ -189,7 +214,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 `treeOps(false)` 的结果是该层唯一匹配的候选。调用 `selectedOrder()` 时，检查器将这个值补作 `ops` 实参。显式调用可写成 `selectedOrder(treeOps(false))`。
 
-普通值条目从左到右各求值一次。所得绑定在后续条目和块体中参与词法查找。同一个 `withContext` 的各条目在块体中属于同一词法层，书写顺序只影响求值及后续条目可见的绑定。嵌套的 `withContext` 为内层。计算得到的接口值在块内共享，其运算和规律 来自同一记录。已有的 `context` 参数也可以再次引入。选择遵守类型、依赖索引、可见性和导入约束。离开块后恢复外层可见候选。
+普通值条目从左到右各求值一次。所得绑定在后续条目和块体中参与词法查找。同一个 `withContext` 的各条目在块体中属于同一词法层，书写顺序只影响求值及后续条目可见的绑定。嵌套的 `withContext` 为内层。计算得到的接口值在块内共享，其运算和规律来自同一记录。已有的 `context` 参数也可以再次引入。选择遵守类型、依赖索引、可见性和导入约束。离开块后恢复外层可见候选。
 
 ### 13.8.4 上下文值的执行阶段
 

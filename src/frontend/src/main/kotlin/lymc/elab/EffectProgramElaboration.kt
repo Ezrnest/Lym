@@ -2445,6 +2445,7 @@ internal fun elaborateEffectBody(
 
         fun TelescopeInference.constrainEffectType(
             formal: LymTerm, actual: LymTerm, arity: Int, callback: EffectCallbackType.Shape? = null,
+            sort: LevelRelation = LevelRelation.AT_LEAST,
         ) {
             if (callback != null) {
                 val type = kernel.whnf(scope.context, actual.withoutUnusedLets())
@@ -2460,11 +2461,11 @@ internal fun elaborateEffectBody(
                 match(callback.weaken(count).resultFor(arguments), supplied.weaken(count).resultFor(arguments), arity, depth = count)
                 return
             }
-            if (match(formal, actual, arity)) return
+            if (match(formal, actual, arity, sort = sort)) return
             val withoutLets = actual.withoutUnusedLets()
-            if (withoutLets !== actual && match(formal, withoutLets, arity)) return
+            if (withoutLets !== actual && match(formal, withoutLets, arity, sort = sort)) return
             val reduced = kernel.whnf(scope.context, withoutLets)
-            if (reduced != withoutLets && reduced != actual) match(formal, reduced, arity)
+            if (reduced != withoutLets && reduced != actual) match(formal, reduced, arity, sort = sort)
         }
 
         fun effectDomain(target: EffectCallSignature, solver: TelescopeInference, domain: LymTerm, arity: Int): LymTerm? {
@@ -2477,7 +2478,8 @@ internal fun elaborateEffectBody(
             for ((index, parameter) in target.arguments.typeParameters.withIndex()) {
                 val actual = solver.arguments[index] ?: continue
                 if (parameter.type is LymTerm.Sort) {
-                    solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0)
+                    solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0,
+                        sort = LevelRelation.AT_LEAST)
                 }
             }
         }
@@ -2495,9 +2497,14 @@ internal fun elaborateEffectBody(
                 if (writtenHint == null && parameter.type !is LymTerm.Sort) continue
                 val actual = terms.typeTerm(syntax, written, writtenHint).weaken(added)
                 if (hinted == null) {
-                    solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0)
+                    solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0,
+                        sort = LevelRelation.AT_LEAST)
                 }
-                val domain = effectDomain(target, solver, parameter.type, index) ?: continue
+                val domain = effectDomain(target, solver, parameter.type, index)
+                if (domain == null) {
+                    if (solver.arguments[index] == null) solver.arguments[index] = actual
+                    continue
+                }
                 kernel.checkTerm(scope.context, actual, domain)
                 val inferred = solver.arguments[index]
                 if (inferred != null && !kernel.isDefEq(scope.context, domain, inferred, actual)) {
@@ -2512,7 +2519,8 @@ internal fun elaborateEffectBody(
             target: EffectCallSignature, written: List<TypeAst>, levels: List<CoreLevel>? = null, span: SourceSpan,
         ): EffectArgumentInference {
             val typeCount = target.arguments.typeParameters.size
-            val solver = TelescopeInference(target.arguments.callSignature.explicitParameterCount, target.universeParameters) { it < typeCount }
+            val solver = TelescopeInference(target.arguments.callSignature.explicitParameterCount, target.universeParameters,
+                environment = kernel.environment) { it < typeCount }
             if (levels != null) {
                 if (levels.size != target.universeParameters.size) {
                     throw LogicDiagnostic(span, "wrong number of universe arguments for '${target.name}'")
@@ -2527,18 +2535,19 @@ internal fun elaborateEffectBody(
         ): Pair<List<LymTerm>, List<CoreLevel>> {
             resolveWrittenEffectArguments(target, inference)
             val solver = inference.at(scope)
+            if (solver.inferArgumentSorts()) resolveWrittenEffectArguments(target, inference)
             val arguments = target.arguments.typeParameters.mapIndexed { index, parameter ->
                 val actual = solver.arguments[index] ?: throw LogicUnsolved(span,
                     "unresolved erased argument ${index + 1} of '${target.name}'")
                 if (!inference.checkedWritten.getOrElse(index) { false }) {
                     val domain = effectDomain(target, solver, parameter.type, index)
-                        ?: throw LogicUnsolved(span, "unresolved universe for '${target.name}'")
+                        ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
                     kernel.checkTerm(scope.context, actual, domain)
                 }
                 actual
             }
             val universes = target.universeParameters.map {
-                solver.levels[it] ?: throw LogicUnsolved(span, "unresolved universe for '${target.name}'")
+                solver.levels[it] ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
             }
             return arguments to universes
         }
@@ -2804,7 +2813,8 @@ internal fun elaborateEffectBody(
                 }
                 else -> ordinaryDomain(slot) { null }
             }
-            if (expected != null) inference?.at(scope)?.constrainEffectType(invocation.returnType, expected, signature.explicitParameterCount)
+            if (expected != null) inference?.at(scope)?.constrainEffectType(
+                invocation.returnType, expected, signature.explicitParameterCount, sort = LevelRelation.AT_MOST)
             val virtualReceiver = (invocation as? EffectInvocation.Virtual)?.let {
                 val receiver = valueOperand(it.receiver, it.call.receiverType)
                 receiver to scope.bindings.size
@@ -2846,6 +2856,11 @@ internal fun elaborateEffectBody(
                         val hint = declaredResult(later, ::callCandidates) ?: terms.probeProgramOperand(later, scope, null)
                         if (hint == null) continue
                         callInference.at(scope).constrainEffectType(parameterTypes[laterSlot], hint, typeCount + laterSlot, telescope.callbackParameter(laterSlot))
+                        argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                    }
+                    // A callback literal may need the sort of a written type argument.
+                    // Give later family instances priority over this principal sort.
+                    if (callInference.at(scope).inferArgumentSorts()) {
                         argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
                     }
                     throw delayed

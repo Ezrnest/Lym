@@ -20,6 +20,7 @@ import lymc.cli.check.runLogic
 import lymc.cli.readTacticBudget
 import lymc.compiler.backend.KotlinBackendException
 import lymc.core.CoreKernelException
+import lymc.core.CoreResourceException
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.erasure.lowerLibraryToMir
@@ -314,6 +315,7 @@ private fun runCompiler(args: List<String>, out: PrintStream, err: PrintStream):
                 require(request.roots.isEmpty()) { "the standard library release supplies its own source root" }
             }
             var trustedAxioms = emptyList<String>()
+            lateinit var publicationId: String
             fun publish(): Pair<String, String> {
                 var createdJar: Path? = null
                 return try {
@@ -321,6 +323,7 @@ private fun runCompiler(args: List<String>, out: PrintStream, err: PrintStream):
                         tacticLimits = request.tacticLimits).use { session ->
                         fun build(selected: LibraryTargets): String {
                             trustedAxioms = selected.trustedAxioms
+                            publicationId = selected.publicationId
                             val entries = selected.programs.values.toList()
                             val classes = selected.publicClasses
                             val templates = selected.nominalTemplates
@@ -353,9 +356,10 @@ private fun runCompiler(args: List<String>, out: PrintStream, err: PrintStream):
             val (interfaceDigest, digest) =
                 standardLibrary?.publish(publicationPath(interfaceOutput), publicationPath(output), ::publish) ?: publish()
             if (request.json) {
-                out.println(renderJvmPublication(interfaceOutput, interfaceDigest, output, digest, trustedAxioms))
+                out.println(renderJvmPublication(interfaceOutput, interfaceDigest, publicationId, output, digest, trustedAxioms))
             } else {
                 out.println("Published $interfaceOutput")
+                out.println("publication=$publicationId")
                 out.println("interface-sha256=$interfaceDigest")
                 out.println("Published $output")
                 out.println("sha256=$digest")
@@ -457,6 +461,8 @@ private inline fun compilerDiagnostics(err: PrintStream, action: () -> Int): Int
     } catch (failure: LogicInputError) {
         err.println(failure.message)
     } catch (failure: CoreKernelException) {
+        err.println(failure.message)
+    } catch (failure: CoreResourceException) {
         err.println(failure.message)
     } catch (failure: KotlinBackendException) {
         err.println("compilation error: ${failure.message}")

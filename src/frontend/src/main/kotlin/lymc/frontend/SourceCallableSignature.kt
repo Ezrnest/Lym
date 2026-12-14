@@ -4,6 +4,18 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import lymc.frontend.ast.*
 
+/** A mutual block is checked together, but each family introduces its own name and visibility. */
+private inline fun Program.forEachSignatureName(visit: (String, Visibility) -> Unit) {
+    for (decl in declarations) {
+        if (decl is MutualInductiveDecl) {
+            for (family in decl.families) visit(family.name, family.visibility)
+        } else {
+            val name = decl.sourceDeclarationName() ?: continue
+            visit(name, requireNotNull(decl.sourceVisibility()))
+        }
+    }
+}
+
 /**
  * Resolve source names before assigning declaration identities. The parser-only Prelude index uses
  * the same tables as package checking. Full import diagnostics remain with the module resolver.
@@ -71,10 +83,8 @@ class CallableSignatureScope(
         val names = mutableMapOf<String, String>()
         // Publish the package's own names before traversing its public imports, including cycles.
         providers[provider] = names
-        for (file in sources) for (decl in file.declarations) {
-            if (decl.sourceVisibility() != Visibility.PUBLIC) continue
-            val name = decl.sourceDeclarationName() ?: continue
-            names[name] = "$provider.$name"
+        for (file in sources) file.forEachSignatureName { name, visibility ->
+            if (visibility == Visibility.PUBLIC) names[name] = "$provider.$name"
         }
         for (file in sources) for (spec in file.imports) {
             if (spec.isPublic) collect(file, spec, names, qualified = false)
@@ -109,14 +119,14 @@ class CallableSignatureScope(
             val owner = program.packageName.orEmpty()
             val localNames = shared.getOrPut(owner) {
                 buildSet {
-                    for (file in packages[owner].orEmpty()) for (decl in file.declarations) {
-                        if (decl.sourceVisibility() != Visibility.PRIVATE) decl.sourceDeclarationName()?.let(::add)
+                    for (file in packages[owner].orEmpty()) file.forEachSignatureName { name, visibility ->
+                        if (visibility != Visibility.PRIVATE) add(name)
                     }
                 }
             }
             keys.removeAll(localNames)
-            for (decl in program.declarations) {
-                if (decl.sourceVisibility() == Visibility.PRIVATE) decl.sourceDeclarationName()?.let(::remove)
+            program.forEachSignatureName { name, visibility ->
+                if (visibility == Visibility.PRIVATE) remove(name)
             }
         }
     }

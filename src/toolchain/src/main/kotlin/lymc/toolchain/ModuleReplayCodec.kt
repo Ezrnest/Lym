@@ -33,6 +33,7 @@ import lymc.frontend.SourceSpan
 import lymc.installation.EffectObservationProof
 import lymc.installation.EffectNormalProof
 import lymc.installation.EffectProofs
+import lymc.installation.PreludeOrigin
 import lymc.signature.CallPhase
 import lymc.signature.CallRequirement
 import lymc.signature.CallableSignature
@@ -125,6 +126,7 @@ internal val DeclarationCandidate.replayName: LName get() = when (this) {
     is DeclarationCandidate.Theorem -> declaration.name
     is DeclarationCandidate.Quotient -> declaration.name
     is DeclarationCandidate.Inductive -> inductive.name
+    is DeclarationCandidate.MutualInductives -> families.first().inductive.name
     is DeclarationCandidate.Program -> definition.name
     is DeclarationCandidate.NominalClass -> name
     is DeclarationCandidate.EffectProgram -> definition.name
@@ -136,12 +138,11 @@ internal object ModuleReplayCodec {
     internal const val formatVersion = 60
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
-    fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, terms::encode)
+    fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
 
-    // Spend the cost of interning once at distribution build time. Every fresh checker decodes this graph.
-    fun encodeBundled(steps: List<ModuleReplayStep>): ByteArray = encode(steps) { roots ->
-        terms.encode(shareSubterms(roots))
-    }
+    // The publication keeps a single declaration schedule. Only audits need its theorem bodies.
+    fun encodeBundled(steps: List<ModuleReplayStep>): ByteArray =
+        encode(steps, proofs = mutableListOf()) { roots -> terms.encode(shareSubterms(roots)) }
 
     fun encodeLocal(steps: List<ModuleReplayStep>): ByteArray = encode(steps) { roots ->
         try {
@@ -152,14 +153,16 @@ internal object ModuleReplayCodec {
         }
     }
 
-    private fun encode(steps: List<ModuleReplayStep>, encodeCore: (List<LymTerm>) -> ByteArray): ByteArray {
+    private fun encode(
+        steps: List<ModuleReplayStep>, proofs: MutableList<LymTerm>? = null, encodeCore: (List<LymTerm>) -> ByteArray,
+    ): ByteArray {
         val metadata = BoundedBytes(maxBytes)
         val writer = ReplayWriter(metadata)
         writer.values(steps) { step ->
             writer.writeInt(step.file)
             writer.writeInt(step.declaration)
             writer.writeInt(step.recursiveMemberCount)
-            writer.candidate(step.candidate)
+            writer.candidate(step.candidate, proofs)
             when (val candidate = step.candidate) {
                 is DeclarationCandidate.EffectProgram -> writer.effectProofs(checkNotNull(step.effectProofs), candidate)
                 is DeclarationCandidate.NominalClass -> candidate.members.map { it.program }.filterIsInstance<DeclarationCandidate.EffectProgram>()
@@ -170,6 +173,11 @@ internal object ModuleReplayCodec {
         val core = encodeCore(writer.roots)
         val bytes = BoundedBytes(maxBytes)
         DataOutputStream(bytes).apply {
+            if (proofs != null) {
+                val evidence = encodeCore(proofs)
+                writeInt(evidence.size)
+                write(evidence)
+            }
             writeInt(formatVersion)
             writeInt(core.size)
             write(core)
@@ -178,18 +186,42 @@ internal object ModuleReplayCodec {
         return bytes.toByteArray()
     }
 
+    // Bound each graph independently. A bundled record already owns the complete
+    // authenticated payload, so both graphs can be read in place.
+    private fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
+        val size = readCount(available() - Int.SIZE_BYTES)
+        if (payload == null) return DataInputStream(ByteArray(size).also(::readFully).inputStream())
+        val section = payload.inputStream(payload.size - available(), size)
+        skipNBytes(size.toLong())
+        return DataInputStream(section)
+    }
+
+    fun decodeBundled(input: DataInputStream, payload: ByteArray, origin: PreludeOrigin): List<ModuleReplayStep> {
+        val evidence = input.coreSection(payload)
+        val proofs = if (origin == PreludeOrigin.SOURCE) terms.decode(evidence).roots.iterator() else null
+        val steps = decode(input, payload) { name ->
+            if (proofs == null) null else {
+                format(proofs.hasNext(), "missing theorem evidence for '$name'")
+                proofs.next()
+            }
+        }
+        format(proofs?.hasNext() != true, "unused theorem evidence in Prelude")
+        return steps
+    }
+
     /** The input is the bounded payload of a single authenticated record. */
-    fun decode(input: DataInputStream): List<ModuleReplayStep> {
+    fun decode(
+        input: DataInputStream, payload: ByteArray? = null, evidence: ((LName) -> LymTerm?)? = null,
+    ): List<ModuleReplayStep> {
         format(input.available() <= maxBytes, "module replay exceeds the byte limit")
         format(input.readInt() == formatVersion, "unknown module replay format")
-        val sectionSize = input.readCount(input.available() - Int.SIZE_BYTES)
-        val core = terms.decode(ByteArray(sectionSize).also(input::readFully))
+        val core = terms.decode(input.coreSection(payload))
         val reader = ReplayReader(input, core.roots)
         val steps = reader.values {
             val file = reader.index()
             val declaration = reader.index()
             val recursiveMemberCount = reader.index()
-            val candidate = reader.candidate()
+            val candidate = reader.candidate(evidence)
             val proofs = if (candidate is DeclarationCandidate.EffectProgram) reader.effectProofs(candidate) else null
             val memberProofs = (candidate as? DeclarationCandidate.NominalClass)?.members.orEmpty()
                 .map { it.program }.filterIsInstance<DeclarationCandidate.EffectProgram>().map(reader::effectProofs)
@@ -263,6 +295,7 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     EFFECT_REQUIREMENTS, PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
+    MUTUAL_INDUCTIVES,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
@@ -310,7 +343,7 @@ internal fun ReplayWriter.referenceProtocol(protocol: ReferenceProtocol) = value
 internal fun ReplayReader.referenceProtocol(): ReferenceProtocol =
     ReferenceProtocol(values { ReferenceProtocolMember(readRequiredString(), term()) })
 
-private fun ReplayWriter.candidate(value: DeclarationCandidate) {
+private fun ReplayWriter.candidate(value: DeclarationCandidate, proofs: MutableList<LymTerm>?) {
     writeBoolean(value.exported)
     when (value) {
         is DeclarationCandidate.Definition -> {
@@ -322,7 +355,7 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate) {
         }
         is DeclarationCandidate.Theorem -> {
             writeByte(CandidateTag.THEOREM.ordinal)
-            declaration(value.declaration)
+            declaration(value.declaration, proofs)
         }
         is DeclarationCandidate.Quotient -> {
             writeByte(CandidateTag.QUOTIENT.ordinal)
@@ -330,11 +363,13 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate) {
         }
         is DeclarationCandidate.Inductive -> {
             writeByte(CandidateTag.INDUCTIVE.ordinal)
-            inductive(value.inductive)
-            values(value.hiddenMembers, ::name)
-            values(value.ghostParameters.entries) { (constructor, positions) ->
-                name(constructor)
-                values(positions, ::writeInt)
+            inductiveCandidate(value)
+        }
+        is DeclarationCandidate.MutualInductives -> {
+            writeByte(CandidateTag.MUTUAL_INDUCTIVES.ordinal)
+            values(value.families) {
+                writeBoolean(it.exported)
+                inductiveCandidate(it)
             }
         }
         is DeclarationCandidate.NominalClass -> {
@@ -345,7 +380,7 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate) {
             values(value.members) { member ->
                 name(member.name)
                 writeByte(member.kind.ordinal)
-                candidate(member.program)
+                candidate(member.program, proofs)
             }
         }
         is DeclarationCandidate.EffectProgram -> effectCandidate(value)
@@ -354,7 +389,7 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate) {
             writeByte(tag.ordinal)
             declaration(value.definition)
             sirFunction(value.sir)
-            optional(value.certificate, ::declaration)
+            optional(value.certificate) { declaration(it, proofs) }
             span(value.postconditionSpan)
             writeBoolean(value.exportEquation)
             writeString(value.intrinsic)
@@ -400,7 +435,25 @@ private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgr
     }
 }
 
-private fun ReplayReader.candidate(): DeclarationCandidate {
+private fun ReplayWriter.inductiveCandidate(value: DeclarationCandidate.Inductive) {
+    inductive(value.inductive)
+    values(value.hiddenMembers, ::name)
+    values(value.ghostParameters.entries) { (constructor, positions) ->
+        name(constructor)
+        values(positions, ::writeInt)
+    }
+}
+
+private fun ReplayReader.inductiveCandidate(exported: Boolean): DeclarationCandidate.Inductive {
+    val family = inductive()
+    val hidden = uniqueSet(values(::name))
+    val entries = values { name() to uniqueSet(values(::index)) }
+    val ghosts = entries.toMap()
+    format(ghosts.size == entries.size, "duplicate constructor in module replay")
+    return DeclarationCandidate.Inductive(family, exported, hidden, ghosts)
+}
+
+private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationCandidate {
     val exported = flag()
     return when (val tag = readTag(CandidateTag.entries)) {
         CandidateTag.DEFINITION -> {
@@ -410,15 +463,13 @@ private fun ReplayReader.candidate(): DeclarationCandidate {
             val signature = optional(::callableSignature)
             DeclarationCandidate.Definition(declaration, exported, equation, alias, signature)
         }
-        CandidateTag.THEOREM -> DeclarationCandidate.Theorem(declaration(), exported)
+        CandidateTag.THEOREM -> DeclarationCandidate.Theorem(declaration(proofs), exported)
         CandidateTag.QUOTIENT -> DeclarationCandidate.Quotient(declaration(), exported)
-        CandidateTag.INDUCTIVE -> {
-            val family = inductive()
-            val hidden = uniqueSet(values(::name))
-            val entries = values { name() to uniqueSet(values(::index)) }
-            val ghosts = entries.toMap()
-            format(ghosts.size == entries.size, "duplicate constructor in module replay")
-            DeclarationCandidate.Inductive(family, exported, hidden, ghosts)
+        CandidateTag.INDUCTIVE -> inductiveCandidate(exported)
+        CandidateTag.MUTUAL_INDUCTIVES -> {
+            val families = values { inductiveCandidate(flag()) }
+            format(families.size > 1 && families.first().exported == exported, "invalid mutual inductive group in module replay")
+            DeclarationCandidate.MutualInductives(families)
         }
         CandidateTag.NOMINAL_CLASS, CandidateTag.NOMINAL_REFERENCE_PROTOCOL -> {
             val owner = name()
@@ -430,7 +481,7 @@ private fun ReplayReader.candidate(): DeclarationCandidate {
                 val memberTag = readTag(CandidateTag.entries)
                 val program = when {
                     memberTag in effectCandidateTags -> effectCandidate(memberExported, memberTag)
-                    memberTag == CandidateTag.PROGRAM -> programCandidate(memberExported)
+                    memberTag == CandidateTag.PROGRAM -> programCandidate(memberExported, proofs)
                     else -> throw IOException("expected a nominal member program")
                 }
                 NominalMemberCandidate(name, kind, program)
@@ -441,15 +492,17 @@ private fun ReplayReader.candidate(): DeclarationCandidate {
         CandidateTag.EFFECT_REQUIREMENTS, CandidateTag.PURE_EFFECT_PROGRAM, CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM,
         CandidateTag.TERMINATING_EFFECT_PROGRAM ->
             effectCandidate(exported, tag)
-        CandidateTag.PROGRAM -> programCandidate(exported)
-        CandidateTag.PROGRAM_VALUE -> programCandidate(exported, isValue = true)
+        CandidateTag.PROGRAM -> programCandidate(exported, proofs)
+        CandidateTag.PROGRAM_VALUE -> programCandidate(exported, proofs, isValue = true)
     }
 }
 
-private fun ReplayReader.programCandidate(exported: Boolean, isValue: Boolean = false) = DeclarationCandidate.Program(
+private fun ReplayReader.programCandidate(
+    exported: Boolean, proofs: ((LName) -> LymTerm?)?, isValue: Boolean = false,
+) = DeclarationCandidate.Program(
     definition = declaration(),
     sir = sirFunction(isValue),
-    certificate = optional(::declaration),
+    certificate = optional { declaration(proofs) },
     postconditionSpan = span(),
     exported = exported,
     exportEquation = flag(),
@@ -637,18 +690,23 @@ internal fun ReplayReader.effectPost(): SirEffectPost = when (val tag = readTag(
     }
 }
 
-private fun ReplayWriter.declaration(value: UncheckedDeclaration) {
+private fun ReplayWriter.declaration(value: UncheckedDeclaration, proofs: MutableList<LymTerm>? = null) {
     name(value.name)
     term(value.type)
-    optional(value.value, ::term)
+    if (proofs == null) optional(value.value, ::term) else {
+        proofs.add(checkNotNull(value.value) { "missing theorem evidence for '${value.name}'" })
+    }
     writeByte(value.transparency.ordinal)
     writeBoolean(value.trusted)
     values(value.universeParameters, ::writeInt)
 }
 
-private fun ReplayReader.declaration() = UncheckedDeclaration(
-    name(), term(), optional(::term), readTag(CoreTransparency.entries), flag(), values(::index),
-)
+private fun ReplayReader.declaration(proofs: ((LName) -> LymTerm?)? = null): UncheckedDeclaration {
+    val name = name()
+    val type = term()
+    val body = if (proofs == null) optional(::term) else proofs(name)
+    return UncheckedDeclaration(name, type, body, readTag(CoreTransparency.entries), flag(), values(::index))
+}
 
 private fun ReplayWriter.inductive(value: UncheckedInductive) {
     name(value.name)

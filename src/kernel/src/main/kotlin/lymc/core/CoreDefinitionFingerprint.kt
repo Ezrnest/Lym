@@ -123,7 +123,32 @@ internal class CoreDefinitionFingerprint private constructor(
     private fun DataOutputStream.familyMetadata(family: LInductiveClass) {
         writeInt(family.parameterCount)
         writeInt(family.indexCount)
-        val recursor = family.recursor
+        recursorMetadata(family.recursor)
+        writeBoolean(family is LRecordClass)
+        if (family is LRecordClass) {
+            writeInt(family.fieldCount)
+            for ((field, projection) in family.fieldNames.zip(family.projectionNames)) {
+                text(field)
+                name(projection)
+                reference(projection)
+            }
+        }
+        val nested = family.nestedRecursor ?: return
+        text("nested-spines.v1")
+        recursorMetadata(nested)
+        writeInt(nested.nestedSpines.size)
+        for (spine in nested.nestedSpines) {
+            write(termHash(spine.head, 0))
+            reference(spine.head.name.child("rec"))
+            reference(spine.empty)
+            reference(spine.cons)
+            name(spine.empty)
+            name(spine.cons)
+            writeBoolean(spine.emptyFirst)
+        }
+    }
+
+    private fun DataOutputStream.recursorMetadata(recursor: CoreRecursor) {
         reference(recursor.recursorName)
         writeByte(recursor.motivePolicy.ordinal)
         writeInt(recursor.motiveLevelParameter ?: -1)
@@ -149,15 +174,7 @@ internal class CoreDefinitionFingerprint private constructor(
                 field.indexTerms.forEach { write(termHash(it, 0)) }
                 writeInt(field.higherOrderBinders.size)
                 field.higherOrderBinders.forEach { write(termHash(it.type, 0)) }
-            }
-        }
-        writeBoolean(family is LRecordClass)
-        if (family is LRecordClass) {
-            writeInt(family.fieldCount)
-            for ((field, projection) in family.fieldNames.zip(family.projectionNames)) {
-                text(field)
-                name(projection)
-                reference(projection)
+                if (recursor.nestedSpines.isNotEmpty()) writeInt(field.nestedSpineIndex ?: -1)
             }
         }
     }

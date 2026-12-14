@@ -10,6 +10,9 @@ class CoreTypeQueries internal constructor(private val kernel: LymKernel) {
 
     fun hasVisibleEquation(name: LName): Boolean = kernel.hasVisibleEquation(name)
 
+    fun implementationQueries(implementation: CheckedCoreImplementation): CoreTypeQueries =
+        kernel.implementationQueries(implementation)
+
     fun normalizeType(context: CoreContext, type: LymTerm): LymTerm = kernel.normalizeType(context, type)
 
     /** Compare Core syntax without unfolding declarations. */

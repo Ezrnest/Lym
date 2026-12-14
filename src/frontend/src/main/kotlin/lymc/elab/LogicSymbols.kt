@@ -50,7 +50,7 @@ data class LogicNameBinding(
     val receiverLookup: Boolean = member != null,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
-    val recordProjectionOf: LName? = null,
+    val checkedFamilyMemberOf: LName? = null,
     override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
     val effectGroupWorker: Boolean = false,
@@ -65,11 +65,16 @@ data class LogicSymbol(
     val member: ReceiverMember? = null,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
-    val recordProjectionOf: LName? = null,
+    val checkedFamilyMemberOf: LName? = null,
     override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
     val effectGroupWorker: Boolean = false,
 ) : ShapedSymbol {
+    fun toNameBinding() = LogicNameBinding(name, member, operatorName = operatorName,
+        parameterNames = parameterNames, checkedFamilyMemberOf = checkedFamilyMemberOf,
+        sourceShape = sourceShape, finalRequirementNames = finalRequirementNames,
+        effectGroupWorker = effectGroupWorker)
+
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
         null -> if ('$' in spelling) spelling.replace(ordinaryOverloadSuffix, "") else spelling
@@ -111,10 +116,7 @@ internal fun List<LogicNameBinding>.isOrdinaryOverloadFamily(): Boolean {
 fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String, List<LogicNameBinding>> {
     val bindings = linkedMapOf<String, MutableList<LogicNameBinding>>()
     for (symbol in symbols) {
-        val binding = LogicNameBinding(symbol.name, symbol.member, operatorName = symbol.operatorName,
-            parameterNames = symbol.parameterNames, recordProjectionOf = symbol.recordProjectionOf,
-            sourceShape = symbol.sourceShape, finalRequirementNames = symbol.finalRequirementNames,
-            effectGroupWorker = symbol.effectGroupWorker)
+        val binding = symbol.toNameBinding()
         for (spelling in symbol.sourceSpellings) {
             bindings.getOrPut(spelling, ::mutableListOf).add(binding)
             if (packageName != null) {
@@ -164,29 +166,28 @@ fun logicSymbolsByDeclaration(
     val assigned = mutableSetOf<LName>()
     return programs.associateWith { program ->
         program.declarations.map { declaration ->
-            val symbols = logicSymbols(program, declaration, scope)
-            val symbol = symbols.firstOrNull() ?: return@map symbols
-            // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
-            val direct = when {
-                declaration !is FunDecl -> null
-                symbol.member?.kind == ReceiverMemberKind.EXTENSION_FUNCTION -> {
-                    val signature = sourceCallableSignature(declaration.typeParams, declaration.params,
-                        owner = program.packageName, references = scope.references(program))
-                    logicDeclarationName(program.packageName, program.sourcePath,
-                        "${declaration.extensionMemberName}\$overload$signature", declaration.visibility)
+            declarationSymbols(program, declaration, scope) { root, symbol ->
+                // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
+                val direct = when {
+                    root !is FunDecl -> null
+                    symbol.member?.kind == ReceiverMemberKind.EXTENSION_FUNCTION -> {
+                        val signature = sourceCallableSignature(root.typeParams, root.params,
+                            owner = program.packageName, references = scope.references(program))
+                        logicDeclarationName(program.packageName, program.sourcePath,
+                            "${root.extensionMemberName}\$overload$signature", root.visibility)
+                    }
+                    root.name != symbol.spelling -> symbol.name
+                    else -> null
                 }
-                declaration.name != symbol.spelling -> symbol.name
-                else -> null
+                val key = direct?.let { LName(it.sourceDeclarationSpelling()) } ?: symbol.name
+                val prior = first.putIfAbsent(key, symbol)
+                if (prior != null && (direct != null) != (prior.name != key)) {
+                    throw LogicDiagnostic(root.span, "ordinary function '$key' conflicts with another declaration")
+                }
+                if (direct != null && !assigned.add(direct)) {
+                    throw LogicDiagnostic(root.span, "duplicate callable signature for '${symbol.sourceSpellings.last()}'")
+                }
             }
-            val key = direct?.let { LName(it.sourceDeclarationSpelling()) } ?: symbol.name
-            val prior = first.putIfAbsent(key, symbol)
-            if (prior != null && (direct != null) != (prior.name != key)) {
-                throw LogicDiagnostic(declaration.span, "ordinary function '$key' conflicts with another declaration")
-            }
-            if (direct != null && !assigned.add(direct)) {
-                throw LogicDiagnostic(declaration.span, "duplicate callable signature for '${symbol.sourceSpellings.last()}'")
-            }
-            symbols
         }
     }
 }
@@ -196,6 +197,28 @@ private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Pro
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
+): List<LogicSymbol> = declarationSymbols(program, decl, scope) { _, _ -> }
+
+private inline fun declarationSymbols(
+    program: Program, decl: Decl, scope: CallableSignatureScope, register: (Decl, LogicSymbol) -> Unit,
+): List<LogicSymbol> {
+    if (decl is MutualInductiveDecl) {
+        val recursorVisibility = decl.families.minOf { family ->
+            family.constructors.minOfOrNull { it.visibilityIn(family) } ?: family.visibility
+        }
+        return decl.families.flatMap { family ->
+            val symbols = logicSymbols(program, family, scope, recursorVisibility)
+            register(family, symbols.first())
+            symbols
+        }
+    }
+    val symbols = logicSymbols(program, decl, scope, null)
+    symbols.firstOrNull()?.let { register(decl, it) }
+    return symbols
+}
+
+private fun logicSymbols(
+    program: Program, decl: Decl, scope: CallableSignatureScope, groupVisibility: Visibility?,
 ): List<LogicSymbol> {
     val spelling = when (decl) {
         is ProofDecl -> decl.name
@@ -262,18 +285,19 @@ fun logicSymbols(
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
             }
         }
-        if (decl is FormalInterfaceDecl && !decl.reference && decl.parents.isEmpty()) {
+        if (decl is FormalInterfaceDecl && !decl.reference) {
             val parameters = decl.typeParams.size
-            val fields = decl.members.mapNotNull { member ->
+            val fields = decl.recordMembers().mapNotNull { member ->
                 when (member) {
                     is FormalFunMember -> member.declaration.name to member.declaration.visibility
                     is FormalProofMember -> member.name to member.visibility
-                    else -> null
+                    is FormalContextValMember -> member.name to member.visibility
+                    is UnsupportedFormalMember -> null
                 }
             }
             for ((field, fieldVisibility) in fields) {
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
-                    recordProjectionOf = name))
+                    checkedFamilyMemberOf = name))
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
                 parameterNames = decl.typeParams.map { it.name } + fields.map { it.first }))
@@ -292,10 +316,10 @@ fun logicSymbols(
         }
         if (decl is InductiveClassDecl) {
             val parameters = decl.inferredParameterCount()
-            val record = decl.recordConstructor(program.packageName)
+            val record = if (groupVisibility == null) decl.recordConstructor(program.packageName) else null
             for (field in record?.fields.orEmpty()) {
                 add(LogicSymbol("$spelling.${field.name}", name.child(field.name), field.fieldVisibilityIn(decl), parameters,
-                    recordProjectionOf = name))
+                    checkedFamilyMemberOf = name))
             }
             for (ctor in decl.constructors) {
                 val suffix = ctor.name.removePrefix("$spelling.")
@@ -303,9 +327,29 @@ fun logicSymbols(
                 add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), parameters + ctor.typeParams.size,
                     parameterNames = labels))
             }
-            val recursorVisibility = minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
+            val recursorVisibility = groupVisibility ?: minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
                 record?.fields?.minOfOrNull { it.fieldVisibilityIn(decl) } ?: visibility)
             add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
+            if (groupVisibility == null && decl.typeParams.size == parameters && decl.hasPotentialNestedField() &&
+                record?.fields.orEmpty().none { it.name == "nestedRec" } &&
+                decl.constructors.none { it.name == "$spelling.nestedRec" }) {
+                add(LogicSymbol("$spelling.nestedRec", name.child("nestedRec"), recursorVisibility, parameters,
+                    checkedFamilyMemberOf = name))
+            }
         }
     }
+}
+
+/** Index only possible source spellings here. The kernel decides whether the checked field admits elimination. */
+private fun InductiveClassDecl.hasPotentialNestedField(): Boolean {
+    fun TypeAst.headName(): String? = when (this) {
+        is TypeAst.Name -> parts.last()
+        is TypeAst.App -> callee.headName()
+        is TypeAst.Field -> name
+        else -> null
+    }
+    return constructors.any { constructor -> constructor.fields.any { field ->
+        val application = field.type as? TypeAst.App
+        application != null && application.headName() != name && application.args.any { it.headName() == name }
+    } }
 }

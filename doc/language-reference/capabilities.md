@@ -11,11 +11,11 @@
 | [源文件与名字](04-source-files-packages.md) | 两种后缀均可写程序和证明。`.lymx` 中的函数须满足 `#total`，调用前提须静态建立。包支持显式源码根、导入别名、公开重导出和可见性控制。 |
 | [类型与层级](06-types-and-propositions.md) | 支持 `Type u`、`Sort u`、泛型、依赖参数及类型实参占位 `_`。不能从实参或预期类型确定的层级须显式给出。支持一般 `Sort` 上的等式和依赖转换。异类型等式 `HEq` 由扩展库定义。 |
 | [泛型与接收者](05-declarations.md#泛型与接收者) | 泛型参数紧跟声明名。[类型别名](05-declarations.md#51-类型与值)可同时带泛型参数和值参数。扩展函数以 `this: T` 为首参，可用点调用或普通调用。[扩展属性](05-declarations.md#扩展属性)只接受接收者，须显式写出结果类型。 |
-| [归纳与匹配](13-formal-declarations.md#136-匹配与结构递归) | 支持归纳定义及高阶字段消去。值和证明可使用嵌套构造器、整体别名及字段 `_`。值分支还可使用布尔守卫及绑定一致的顶层备选。固定或复合索引的分支须满足相应的转换判断。 |
+| [归纳与匹配](13-formal-declarations.md#136-匹配与结构递归) | 支持互归纳声明及高阶字段消去。手写 `@induct` 可对互归纳族和一层列表形嵌套递归字段引入相应的假设。值和证明可使用嵌套构造器、整体别名及字段 `_`。值分支还可使用布尔守卫及绑定一致的顶层备选。固定或复合索引的分支须满足相应的转换判断。 |
 | [商类型](06-types-and-propositions.md#610-通用商类型) | 可按关系取商，按相容性证明提升函数，并将商的归纳结果限制在命题中。商等式的公理依赖通过显式导入记录。 |
 | [保存判定结果](07-expressions-statements.md#保存判定结果) | 全函数的布尔分支可使用 `Iff<result == true, P>` 后件取得 `P` 或 `Not<P>`。支持直接分支和局部 `val`，包括 `decide(d)`、`==`、`!=` 和带有[反射证明](13-formal-declarations.md#比较运算符的反射证明)的顺序比较。 |
-| [证明语言](11-proof-language.md) | 支持量词、显式判定、`@rewrite` 和 `@simp`。源码 `@tactic` 可根据目标和局部证据生成分步计划。直接调用策略、规则组和个别内置动作的限制见[证明动作](11-proof-language.md#114-实现边界)和[策略入口](11-proof-language.md#115-自定义-tactic)。 |
-| [上下文与接口](13-formal-declarations.md#138-context-参数与-lexical-context) | 普通接口可声明全函数签名和规律，实例为相应的依赖记录。接口继承和 `context val` 成员不在支持范围内。调用可显式传入 `context` 实参，或由 `withContext` 中的词法候选补齐。 |
+| [证明语言](11-proof-language.md) | 支持量词、显式判定、`@rewrite` 和 `@simp`。[泛型策略](11-proof-language.md#115-自定义-tactic)可跨库执行私有实现，根据目标和局部证据生成分步计划。生成的分情况和归纳使用单族普通消去器。`@solve` 可显式列出定理，[`rulegroup` 仅可解析](11-proof-language.md#114-实现边界)。 |
+| [上下文与接口](13-formal-declarations.md#138-context-参数与-lexical-context) | 普通接口可声明全函数签名、`context val` 字段、规律和一个父记录，实例为相应的依赖记录。调用可显式传入 `context` 实参，或由词法候选补齐。 |
 | [受控转换](16-elaboration.md#1621-隐式参数与受控转换) | 源类型的公开接口可提供单步的值实参、类型或调用头投影。额外的值转换可用 `withContext` 启用。候选按源类型与所需角色解析。 |
 
 ## 函数、状态与契约
@@ -45,6 +45,8 @@
 可分别发布受支持的高层参数回调、返回高层索引值的回调，以及捕获高层值并返回低层签名回调的工厂。高层续体可以使用低层回调的本次实际回复构造依赖值。字段重入生成器可在独立客户处公开其结果的依赖长度及 `#nothrow` 保证。自动组合范围限于已签发的保证，元素内容、调用次数及备用字段的联合规格须另有证据。 [高层续体](../../tests/fixtures/program-contracts/surface/OpenRankedReturn.lym) · [字段重入生成器](../../examples/program-contracts/README.md#高阶工厂与生成器)
 
 ## 执行与库
+
+可用 `lym-maintenance export-proof` 导出公开定理及其所需的同模块证明。接收方用 `verify-proof` 指定目标定理和预期附件摘要，独立复核并检查外部依赖。 [独立复核普通定理](../../tools/README.md#独立复核普通定理)
 
 JVM 导出要求入口参数、结果及其可执行依赖都具有受支持的运行表示。入口可以无参数，也可以接收一个 `List<String>`。`lymc` 支持导出 Kotlin 源码、类目录和可执行 JAR。`lym` 装载并运行已链接的 JAR。转换在写出产物前独立核验。工具链的公开执行入口使用 JVM。 [擦除与转换](18-erasure-semantics.md) · [命令](19-diagnostics-trust-build.md)
 

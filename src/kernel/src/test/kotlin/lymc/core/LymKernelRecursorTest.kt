@@ -61,6 +61,49 @@ class LymKernelRecursorTest {
     }
 
     @Test
+    fun nestedRecursorTraversesACheckedContainerInItsActualConstructorOrder() {
+        val kernel = kernelWithTestData()
+        val sequence = LName("KernelRecursor.Spine")
+        val link = sequence.child("link")
+        val empty = sequence.child("empty")
+        kernel.checkInductive(lccInductive(sequence.value, lccTerm { type(0) to type(0) }, parameterCount = 1) {
+            constructor(link.value, lccTerm {
+                pi("A", type(0)) { "A".v to (const(sequence)("A".v) to const(sequence)("A".v)) }
+            })
+            constructor(empty.value, lccTerm { pi("A", type(0)) { const(sequence)("A".v) } })
+        })
+
+        val tree = LName("KernelRecursor.RecursiveTree")
+        val node = tree.child("node")
+        val children = lccTerm { const(sequence)(const(tree)) }
+        kernel.checkInductive(lccInductive(tree.value, lccTerm { type(0) }) {
+            constructor(node.value, lccTerm { children to const(tree) })
+        })
+        val family = assertNotNull(kernel.environment.lookupInductive(tree))
+        val nested = assertNotNull(family.nestedRecursor)
+        assertTrue(family.recursor.constructorCases.single().recursiveFields.isEmpty())
+        assertEquals(1, nested.nestedSpines.size)
+        assertEquals(6, nested.fixedArgumentCount)
+
+        val scalar = lccTerm { nat }
+        val treeMotive = lccTerm { lam("node", const(tree)) { nat } }
+        val childrenMotive = lccTerm { lam("children", children) { nat } }
+        val visitNode = lccTerm { lam("children", children) { lam("result", nat) { succ("result".v) } } }
+        val visitCons = lccTerm {
+            lam("child", const(tree)) { lam("childResult", nat) {
+                lam("rest", children) { lam("restResult", nat) { succ("childResult".v) } }
+            } }
+        }
+        val leaf = lccTerm { const(node)(const(empty)(const(tree))) }
+        val target = lccTerm { const(node)(const(link)(const(tree), leaf, const(empty)(const(tree)))) }
+        val count = lccTerm { const(nested.recursorName, level(1))(treeMotive, childrenMotive, visitNode, zero, visitCons, target) }
+        kernel.checkTerm(CoreContext.empty, count, scalar)
+        val computed = kernel.whnf(CoreContext.empty, count)
+        kernel.checkTerm(CoreContext.empty, computed, scalar)
+        assertEquals(compactNat(3), kernel.normalize(CoreContext.empty, scalar, computed))
+    }
+
+    @Test
     fun vecRecursorComputesIndexedConstructorIotaWithInductionHypothesis() {
         val kernel = kernelWithTestData()
         val vec = LName("KernelRecursor.Vec")

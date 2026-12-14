@@ -20,6 +20,8 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。
 
+其中 `publishedFoldProof` 和 `nestedTree` 分别从独立的客户源码目录检查 Fold 和 Tree，避免同包文件引入另一个项目的依赖。两项均记录提供方源码证明重放、移走提供方源码后的客户重放、客户的 `trustSummary`、选中的发布物与模块接口摘要，以及可用的内核规则。客户重放仍使用客户源码和完整库。对照 [v0.1.1 安装版验收](../doc/roadmap/v0.1.1/acceptance.md#首个跨包用例) 查看各目标预期的外部定理。
+
 ## 文档和示例
 
 在仓库内运行 `python tools/check_docs.py`，可检查 Markdown 中的本地链接、标题锚点和源码行号。逐字引用的 Lym 示例可在代码块的 `lym` 后标注 `source=相对路径`，命令会比对完整源文件中的对应行。 [快速上手](../doc/getting-started.md)
@@ -34,4 +36,51 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.same Same.lymx --dependencies
 ```
 
-依赖报告列出本次重放的本地证明及采信的公开声明。普通库客户通过公开 `check` 使用签发的接口。 [标准库证据](../doc/implementation/stdlib-check.md)
+依赖报告沿目标证明列出本次核验的声明和仍缺证据的依赖。普通 `check` 汇总显式公理和传递信任依赖，按模块记录外部接口的发布身份。 [标准库证据](../doc/implementation/stdlib-check.md)
+
+### 独立复核普通定理
+
+`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
+
+以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。首次复核时，`opaque` 指出客户证明仍缺 `trees.mapSize` 的证据。第二次提供该证明，`--complete` 要求目标所需的定理和定义都有可核验的证据。
+
+```sh
+checker=src/toolchain/build/install/lymc-checker
+maintenance="$checker/libexec/lym-maintenance"
+fixtures=tests/installed-toolchain/formalization
+provider="$fixtures/provider/trees/Tree.lymx"
+receipt=$("$checker/bin/lymc" publish --module trees --source-root "$fixtures/provider" --output Trees.lymlib "$provider")
+library_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
+publication=$(printf '%s\n' "$receipt" | sed -n 's/^publication=//p')
+receipt=$("$maintenance" export-proof trees.mapSize --publication "$publication" --module trees --source-root "$fixtures/provider" --output tree.lymproof "$provider")
+tree_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
+receipt=$("$maintenance" export-proof customer.preservedSize --library Trees.lymlib "$library_sha" --output client.lymproof "$fixtures/client/customer/TreeProofs.lymx")
+client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
+"$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha"
+"$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha" --with-proof tree.lymproof "$tree_sha" --complete
+```
+
+`verified` 仅列已核验的公开定理。私有辅助引理在独立作用域内检查。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
+
+每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
+
+当前支持能由公开逻辑方程和附件中的同模块引理核验的普通定理。需要未公开的计算定义、工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
+
+### 单独验收安装版证明附件
+
+脚本在临时目录签发 Fold、Tree 和多重集三个项目，导出八份证明附件。导出提供方证明时，固定对应的发布摘要。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+
+报告中的 `multiset` 使用同一次[多重集发布](../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)导出的 `cardOfList` 和 `swapAdjacent`。前者用商归约证明 `card(ofList(xs)) == length(xs)`，后者由[独立客户](../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)引用。三次核验的 `packageAxioms` 均只含 `lym.quotient.quotSound`。脚本分别核对以下结果。
+
+| 阶段 | 复核目标 | 缺少证明的依赖 `opaque` | `axioms` | `reportedAxioms` |
+| --- | --- | --- | --- | --- |
+| `computation` | 单独核验 `cardOfList` | 空 | 空 | 空 |
+| `clientOnly` | 只核验客户的 `useSwap` | `fixture.quotient.swapAdjacent` | 空 | `lym.quotient.quotSound` |
+| `withProvider` | 给同一客户证明补入 `swapAdjacent` 附件 | 空 | `lym.quotient.quotSound` | 空 |
+
+按仓库的构建环境安装检查器后，使用 JDK 28 运行验收脚本。每个阶段通过后更新报告，保留定理、发布物与附件摘要、字节数、补证前后的信任清单、计算对照和各阶段耗时。中途失败或超时时 `complete` 保持为 `false`。只有整组核对通过后才改为 `true`。
+
+```sh
+./gradlew :toolchain:installDist
+python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/lymc build/reports/installed-toolchain/proof-audit.json
+```

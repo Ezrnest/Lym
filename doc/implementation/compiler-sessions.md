@@ -1,6 +1,6 @@
 # 编译会话与模块复用
 
-检查器和 JVM 编译器通过 [CompilationSession](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) 取得受检程序。复用分为会话快照、随安装包提供的 Prelude 重放输入和本机模块工件。三者的有效期和核验工作不同。
+检查器和 JVM 编译器通过 [CompilationSession](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt) 取得受检程序。复用分为会话快照、随安装包提供的 Prelude 发布物和本机模块工件。三者的有效期和核验工作不同。
 
 ## 会话边界
 
@@ -10,33 +10,36 @@
 | --- | --- |
 | 工作区语法树 | [ModuleSources](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleSources.kt) 重新发现可达文件并读取正文。路径、内容摘要和原生绑定许可相容时复用之前的解析结果。 |
 | 会话内模块 | [ModuleChecker](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt) 建立本次作用域和有序依赖。源码版本及已安装的提供方一致时可以复用受检模块。类加载器中未变的随附 Prelude 可以直接复用已安装快照。 |
-| 发行版 Prelude | 构造性清单组成一个模块。构建时在整组声明之间共享相同的 Core 子项，保留绑定名和来源。新进程读取清单源码、建立作用域并核对[随包重放输入](../../src/toolchain/src/main/kotlin/lymc/toolchain/BundledPreludeReplay.kt)，逐项安装并核验。只从定义检查器的 JAR 读取重放输入。显式导入的公理模块独立处理。 |
+| 发行版 Prelude | 从定义检查器的 JAR 读取[随包发布物](../../src/toolchain/src/main/kotlin/lymc/toolchain/BundledPreludeReplay.kt)。新进程核对清单源码与载荷摘要，直接读取文件作用域和重导出。普通导入按发布签名安装定理，独立复核检查证明。显式导入的公理模块独立处理。 |
 | 本机工件 | 安装版绑定工具链、JVM、求证预算、有序源码及提供方身份。命中时重放声明、证明和程序对应关系。单个声明组还可按受支持的读取记录复用。损坏或不匹配的本机记录回退到源码检查。 |
 
-普通进程内会话可以共享一份独立安装成功的构造性 Prelude。源码检查、源码声明查询及无源码库客户都可使用它。共享结果没有用户模块依赖和受信公理，因此后续用户声明失败不会撤销这一份引导结果。库客户仍按本次选择核对并安装提供方。工作区 Prelude 审计、显式冷查和读集观察独立执行。若持久工件请求显式使用已经检查的构造性 Prelude，提供方身份仍按本次工具链、源码修订和引导检查策略计算。持久工件恢复的结果不能写入共享槽。安装后的会话快照保留资源源码的版本与符号，不再保留整套随包 Prelude 的语法树。[会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [完整引导](logical-bootstrap.md#prelude-模块)
+在同一进程内，源码检查、源码声明查询及无源码库客户可以共享一份已经完整核验的构造性 Prelude。只安装了定理签名的快照不能提供本地证明，也不能用于要求完整证据的请求。共享结果没有用户模块依赖和受信公理，因此后续用户声明失败不会撤销这一份引导结果。库客户仍按本次选择核对并安装提供方。工作区 Prelude 审计、显式冷查和读集观察独立执行。若持久工件请求显式使用已经检查的构造性 Prelude，提供方身份仍按本次工具链、源码修订和引导检查策略计算。持久工件恢复的结果不能写入共享槽。安装后的会话快照保留资源源码的版本与符号，不再保留整套随包 Prelude 的语法树。[会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [完整引导](logical-bootstrap.md#prelude-模块)
 
 普通请求在提交前重新核对项目清单、包目录、源码内容、取消和会话状态。有暂存记录时，在发布锁内核对并提交输出，再逐个发布缓存文件。成功后用本次可达的源码和模块替换会话快照。检查或输出失败时保留上一次成功快照。缓存写入失败可以单独报告。[提交与恢复](logical-bootstrap.md#跨进程模块恢复) · [工件回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
-薄接口的客户根据选定的摘要采信公开契约和定理。查询纯函数的公理依赖会计入其后件使用的公理，隐藏声明仍不可由客户直接访问。客户只能重放自己持有的证明。[独立发布](logical-bootstrap.md#独立发布与无源码导入) · [安装测试](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
+客户用可信渠道取得的摘要选择薄接口，随附 Prelude 由所选工具链固定。两者在导入时核对发布身份、依赖和类型，按签名使用定理和契约。薄接口省去定理证明项。查询纯函数的公理依赖会计入其后件使用的公理，隐藏声明仍不可由客户直接访问。需要独立复核时，另用 `lym-maintenance verify-proof` 检查与该次逻辑发布匹配的证明附件。[独立发布](logical-bootstrap.md#独立发布与无源码导入) · [证明附件示例](../../tools/README.md#独立复核普通定理) · [安装测试](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
 
 ## 冷检查与复用记录
 
-- `lymc check --cold` 从源码检查，关闭随包重放和本机持久工件读写。普通新进程仍可使用这两类重放输入。
+- `lymc check --cold` 从源码检查，关闭随包发布物和本机持久工件的复用。测量安装版首次启动时，使用新进程和空用户缓存，保留默认导入。
 - `lymc check --json --work` 的 `moduleChecks` 列出重新检查、会话内复用、重放恢复及本机发布情况，以及定型尝试、契约条件和证明组重放次数。恢复仍有安装与核验成本。
-- `lymc goal` 与 `lymc check --reads` 以独立请求收集当前位置的目标或实际读取记录，不覆盖普通请求的模块快照。工作区目标只匹配选定文件的绝对路径，可以复用已安装的随包 Prelude，仍从源码检查用户模块。读集观察需要记录 Prelude 内部的查询，须重新定型。
+- `lymc goal` 与 `lymc check --reads` 以独立请求收集当前位置的目标或实际读取记录，不覆盖普通请求的模块快照。工作区目标只匹配选定文件的绝对路径。即使没有本机缓存，安装版也可从发布物导入 Prelude，用户模块仍从源码检查。读集观察需要记录 Prelude 内部的查询，须重新定型。
 - `--timings` 向标准错误报告实际进入的阶段。源码检查、降级、宿主编译和独立运行需分别测量。[检查输出](../../src/toolchain/src/main/kotlin/lymc/cli/check/CheckOutput.kt) · [性能和资源验收](performance-validation.md#冷热会话)
 
 ## 定位启动成本
 
 在同一安装版本上比较 `lymc check --timings --json --work FILE` 与 `lymc check --cold --timings --json --work FILE`。只检查构造性 Prelude 时可用安装目录的 `libexec/lym-maintenance prelude --cold --timings --json`。将标准错误与 JSON 分开保存。
 
+检查已发布库的客户时，`lymc check --timings --work --library FILE SHA256 CLIENT` 可以同时报告 `imported=[trees]` 和 `restored=[<prelude>]`。前者表示导入了 `trees` 的公开接口，后者表示本次恢复了 Prelude。普通安装版从随包发布物导入签名，省去内部定理的证明核验。`elaborationAttempts=0` 表示没有重新定型，`replayedProofGroups` 只统计单独复用的证明组。恢复本机源码工件时这两个计数也可以为零，此时内核仍会核验证明。
+
 | 阶段 | 记录范围 |
 | --- | --- |
 | `source-inputs` | 读取清单、组织输入、解析直接请求的文件。 |
-| `prelude-read-parse` | 按包读取、计算文本摘要并解析清单源码。 |
-| `prelude-scope` | 确定声明身份、导入、重导出和文件权限。 |
-| `prelude-decode`、`prelude-cache-load` | 分别尝试读取随包重放输入和本机工件。是否成功恢复见 `moduleChecks`。 |
-| `prelude-install` | 安装器在完整源码定型或重放时核验声明、程序与证明。被拒的本机工件可能导致再次安装。 |
+| `prelude-read-parse` | 源码路径按包读取、计算文本摘要并解析清单源码。 |
+| `prelude-scope` | 源码路径确定声明身份、导入、重导出和文件权限。 |
+| `prelude-decode` | 核对清单源码及完整载荷摘要，解码随包的文件作用域和声明。只有独立复核会解码定理及纯程序后件的证明图。 |
+| `prelude-cache-load` | 尝试读取本机工件。是否成功恢复见 `moduleChecks`。 |
+| `prelude-install` | 合并每个文件的导入名与包内可见名，安装声明、程序并核对发布签名。源码检查、本机工件恢复和独立复核还会核验证明。 |
 | `prelude-reuse` | 直接复用已安装的随包模块，在当前请求登记符号。 |
 
 这些阶段包含在 `source-check` 内。若 JVM 支持并已开启线程分配统计，`threadBytes` 为本次阶段执行线程累计分配的字节数，包含嵌套阶段。进程峰值和 GC 需另行测量。

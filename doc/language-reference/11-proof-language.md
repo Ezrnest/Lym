@@ -106,6 +106,27 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 - `@contradiction()` 查找局部的 `False`，或把局部证据传给可由它推出 `False` 的反证。
 - `@unreachable() { … }` 在当前作用域打开一个 `False` 目标，由块内动作证明。
 
+### 列表形嵌套归纳
+
+`@induct(subject)` 从当前目标构造主归纳动机。互归纳和嵌套归纳的分支覆盖受检消去器中的各族及容器。目标独立于主归纳对象及其索引时，可以作为其他族的常值动机。要推导依赖型的伴随动机，在对应分支用 `with hypothesis: proposition` 标出递归字段的归纳结论。定型器从该命题抽象出实际递归字段和可泛化的索引。多个标注指定同一个动机时，它们须定义相等。
+
+[树的 `mapSize` 证明](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)要同时说明两件事。映射保持树的大小，也保持孩子列表中各棵树的大小之和。
+
+```lym source=../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx
+public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
+    treeSize(treeMap(transform, tree)) == treeSize(tree) by proof {
+    @induct(tree) {
+        case Tree.node(label, children) with childrenIH: sumSizes(mapChildren(transform, children)) == sumSizes(children) =>
+            @exact(mapSizeNodeStep(transform, label, children, childrenIH))
+        case List.nil => @exact(refl)
+        case List.cons(child, tail) with childIH, tailIH =>
+            @exact(mapSizeConsStep(transform, child, childIH, tail, tailIH))
+    }
+}
+```
+
+节点分支用 `childrenIH` 的类型指定孩子列表的动机。空列表分支直接证明该命题。非空列表分支中的 `childIH` 针对当前孩子，`tailIH` 针对剩余列表。
+
 ## 11.4 实现边界
 
 通过 `@apply`、`@rewrite`、`@rewriteBack` 或 `@simpOnly` 点名源码函数时，按其 `total` 接口检查。已检查的定理和当前作用域内的证据按各自的类型使用。 [类型与证明中的调用](08-effects-purity-termination.md#83-错误类型与调用)
@@ -124,9 +145,13 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 策略是返回 [`ProofPlan`](../../prelude/lym/proof/plan/Basic.lymx) 的函数。计划可以是固定的动作序列，也可以根据当前目标[分步决策](#分步计划)。生成器在可见计算规则和调用预算内求值，生成的动作与手写动作使用相同的匹配和证据检查规则。
 
-无参数的 `@tactic` 注解把顶层、无接收者的全函数登记为策略入口。函数须显式声明 `ProofPlan` 或与之定义相等的返回类型。`.lym` 中用 `#total` 承诺纯性、终止和无语言级异常逸出，`.lymx` 的 `fun` 已要求这些保证。当前工具链在证明块中直接调用策略时要求非泛型签名，不接受显式类型实参。
+无参数的 `@tactic` 注解把顶层、无接收者的全函数登记为策略入口。函数须显式声明 `ProofPlan` 或与之定义相等的返回类型。`.lym` 中用 `#total` 承诺纯性、终止和无语言级异常逸出，`.lymx` 的 `fun` 已要求这些保证。
 
-其他源文件通过普通导入调用标有 `#transparent` 的策略。公开策略的透明方程须使用公开声明，求值需要的辅助方程也须在调用处可见。同文件策略可以组合本文件的私有辅助函数。发布策略沿用公开接口的等式规则，静态证明仍在发布时省去。
+泛型策略按层级、类型、值实参的顺序调用。例如，[折叠定理的证明](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)中，`@applyTo<List<Nat>>(given, suffix)` 从类型实参推断层级，也可写成 `@applyTo.{0}<List<Nat>>(given, suffix)`。
+
+同文件策略可以组合私有辅助函数。直接从其他源码文件调用时，策略需要 `#transparent`，求值所需的辅助方程也须可见。公开透明方程只能引用公开声明。
+
+从 `.lymlib` 导入时，公开 `@tactic` 入口可以使用提供方随发布物附带的受检实现。策略在独立的编译期求值作用域中执行，可以使用本实现所需的私有辅助函数和数据类型。调用方的名字解析、配置实参检查和逻辑归约继续按普通公开接口处理。公开透明方程仍由 `#transparent` 声明。提交的证书须在普通逻辑作用域中通过核验，证书引用的定理和计算方程必须在那里可用。 [发布物与核验](../implementation/logical-bootstrap.md#独立发布与无源码导入)
 
 ```lym
 import lym.core.List
@@ -149,21 +174,23 @@ theorem finish(flag: Bool, given: flag == true): flag == true by proof {
 
 证明块以 `@closeWith(given)` 直接执行策略。调用也可以传普通配置，例如 `@close(true, given)`。调用支持导入别名、公共重导出以及 `@strategies.close(true, given)` 这样的限定名。`@exact` 等内置短名用于内置动作，同名策略可通过限定名或别名调用。普通代码调用带注解的函数时得到 `ProofPlan` 值，可用于组合其他计划。
 
-实参按声明顺序传入。类型与 `ProofRef` 定义相等的显式值形参可以出现在任意位置，证明器将对应的局部证据或符号项转换为受调用和作用域约束的引用。普通配置须闭合，`context` 形参沿用词法推断和显式传递规则。使用一个引用时，证明器核对所选目标中的绑定身份和类型。调用时显式传入的引用可在保留其上下文的后继目标中使用。
+实参按声明顺序传入。类型与 `ProofRef` 定义相等的显式值形参可以出现在任意位置，证明器将对应的局部证据或符号项转换为受调用和作用域约束的引用。供策略直接求值的类型、层级和普通配置须闭合，`context` 形参沿用词法推断和显式传递规则。使用一个引用时，证明器核对所选目标中的绑定身份和类型。调用时显式传入的引用可在保留其上下文的后继目标中使用。
 
 `ProofPlan.sequence` 依次执行动作。`ProofPlan.first` 按顺序尝试备选，撤销失败备选对证明状态的修改。`ProofPlan.onGoal` 在从 1 起算的指定子目标执行动作。通过同名的 `ProofAction.sequence`、`ProofAction.first` 和 `ProofAction.onGoal`，可在动作列表中嵌入这些组合。执行中的证明块最多嵌套 64 层。
 
 基本动作包括 `refl`、`assumption`，以及使用显式引用的 `exact` 和 `apply`。`proofRule(theorem)` 生成定理应用，`proofRuleAt(theorem, ref)` 先给定理传入一个调用处的参数。可用普通 `if`、`when`、循环和递归选择规则、生成动作或组合备选。
 
+Prelude 中的 `ProofRuleGroup` 和 `ProofAction.solve` 保留了数据表示，当前没有生成受检规则组并执行该动作的源码路径。
+
 ### 分步计划
 
-`proofStepping(initial, next)` 构造分步 `ProofPlan`。状态类型为 `Type` 中的普通数据类型，`next` 是从状态和 `ProofGoal` 到 `ProofStep<State, ProofPlan>` 的全函数。`ProofStep` 的第二个类型参数指定子计划类型，`proofStepping` 使用 `ProofPlan`。
+`proofStepping(initial, next)` 构造分步 `ProofPlan`。状态类型为 `Type` 中的普通数据类型，`next` 的类型是 `State -> ProofGoal -> ProofStep<State, ProofPlan>`，按 `next(state)(goal)` 分两组应用。`ProofStep` 的第二个类型参数指定子计划类型，`proofStepping` 使用 `ProofPlan`。
 
 ```lym
 import lym.core.*
 import lym.proof.plan.*
 
-private fun next(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> #total = when (goal.target()) {
+private fun next(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> #total = when (goal.target()) {
     case ProofTerm.binder(_) => ProofStep.perform<Unit, ProofPlan>(ProofAction.intro, unit)
     case _ => ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
 }
@@ -199,6 +226,10 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 `ProofStep.preview(rule, resume)` 在当前目标上预览 `apply` 或 `proofRule` 系列动作，使用执行这些动作时相同的匹配和透明展开规则。`Option.some(ProofApplication.matched(...))` 给出推断的实参、待补项目及未定宇宙参数个数。待补项目区分值实参、证明前提和暂不能判断的类型。依赖定义域中尚未补入的实参显示为 `ProofTerm.opaque`。`Option.none` 表示规则无法匹配。实际执行仍用普通动作检查。查询及其 `resume` 在同一步内运行，返回的引用可用于这一步的后续查询和决定。它们随本步结束失效，查询工作计入生成额度，返回的决定计入输出额度。
 
 `ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段在本步可引用时附有本步引用。策略可以据此选择关联的归纳假设。构造器的可见性遵循项视图规则。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
+
+`ProofAction.cases(ref)` 和 `ProofAction.induction(ref)` 用当前作用域中的受检项打开构造器目标。分支按消去器顺序排列，字段、索引细化及随后依赖参数按实际分支上下文实例化。有矛盾证书的不可达分支直接闭合。`induction` 另外使对应的归纳假设可供局部查询及 `assumption` 使用。每个分支关闭后，策略调度器把受检的证明组装到同一个消去器应用中。
+
+这两个生成动作使用单族的普通消去器。需要多个动机的互归纳，或需要容器内部子项假设的嵌套归纳，使用手写 `@induct` 和伴随动机所需的假设标注。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
 
 ### 子计划和多目标组合
 

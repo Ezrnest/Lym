@@ -9,9 +9,11 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreInterfaceEntry
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.installation.PublishedModuleInterface
 import org.junit.jupiter.api.io.TempDir
 
 class SourceTacticTest {
@@ -101,8 +103,17 @@ class SourceTacticTest {
 
             @tactic public fun closeWith(given: ProofRef): ProofPlan #transparent =
                 ProofPlan.sequence([ProofAction.exact(given)])
-            @tactic public fun opaque(given: ProofRef): ProofPlan =
+            private fun privatePlan(given: ProofRef): ProofPlan =
                 ProofPlan.sequence([ProofAction.exact(given)])
+            @tactic public fun opaque(given: ProofRef): ProofPlan = privatePlan(given)
+
+            private inductive class Stage: Type {
+                case ready(given: ProofRef): Stage
+            }
+            private fun decide(state: Stage)(_: ProofGoal): ProofStep<Stage, ProofPlan> = when (state) {
+                case Stage.ready(given) => ProofStep.runPlan<Stage, ProofPlan>(privatePlan(given), state, state)
+            }
+            @tactic public fun stepped(given: ProofRef): ProofPlan = proofStepping(Stage.ready(given), decide)
         """.trimIndent())
         useInModule.writeText("""
             package strategies
@@ -115,14 +126,19 @@ class SourceTacticTest {
             val result = session.publishInterface(listOf(provider, useInModule), listOf(producerRoot), interfaceFile)
             LogicLibraryInput(interfaceFile, result.sha256)
         }
-        val surface = checkNotNull(PublishedLogicLibrary.read(input).contents.modules.getValue("strategies").surface)
+        val contents = PublishedLogicLibrary.read(input).contents
+        val published = contents.modules.getValue("strategies")
+        val surface = checkNotNull(published.surface)
         val tactic = LName("strategies.closeWith")
         val opaque = LName("strategies.opaque")
+        val stepped = LName("strategies.stepped")
         assertEquals(listOf(0), surface.signatures.getValue(tactic).tacticReferenceParameters)
         assertEquals(tactic, surface.core.filterIsInstance<CoreInterfaceEntry.Definition>().single().declaration.name)
         val signatures = surface.core.filterIsInstance<CoreInterfaceEntry.Signature>().associateBy { it.name }
         assertEquals(false, signatures.getValue(opaque).theorem)
         assertEquals(true, signatures.getValue(LName("strategies.internalUse")).theorem)
+        assertEquals(setOf(opaque, stepped), surface.tacticImplementations.keys)
+        assertEquals(true, surface.tacticImplementations.getValue(stepped).any { it is CoreInterfaceEntry.Inductives })
         Files.delete(provider)
         Files.delete(useInModule)
 
@@ -132,18 +148,167 @@ class SourceTacticTest {
             package client
             public import strategies.closeWith as selected
             import strategies.opaque
+            import strategies.stepped
+            import lym.proof.plan.*
             public theorem externalUse(flag: Bool, given: flag == true): flag == true by proof { @selected(given) }
+            public theorem opaqueUse(flag: Bool, given: flag == true): flag == true by proof { @opaque(given) }
+            public theorem steppedUse(flag: Bool, given: flag == true): flag == true by proof { @stepped(given) }
         """.trimIndent()
         consumer.writeText(client)
         CompilationSession(listOf(input)).use { session ->
             val checked = session.check(listOf(consumer), listOf(consumerRoot))
-            checked.modules.single().replay(LName("client.externalUse"))
+            for (name in listOf("client.externalUse", "client.opaqueUse", "client.steppedUse")) {
+                checked.modules.single().replay(LName(name))
+            }
             assertNull(checked.selectExport("client.selected").owner.executableOf(tactic))
 
-            consumer.writeText(client.replace("@selected(given)", "@opaque(given)"))
+            consumer.writeText(client.replace("import strategies.opaque", "import strategies.privatePlan"))
             val hidden = assertFailsWith<IllegalArgumentException> { session.check(listOf(consumer), listOf(consumerRoot)) }
-            assertContains(hidden.message.orEmpty(), "needs a visible equation")
+            assertContains(hidden.message.orEmpty(), "privatePlan")
+
+            consumer.writeText(client + "\n" + """
+                theorem opaqueEquation(given: ProofRef): opaque(given) == ProofPlan.sequence([ProofAction.exact(given)])
+                    by proof { @exact(refl) }
+            """.trimIndent())
+            val equation = assertFailsWith<LogicDiagnostic> { session.check(listOf(consumer), listOf(consumerRoot)) }
+            assertContains(equation.message.orEmpty(), "type mismatch")
         }
+
+        val thin = PublishedModuleInterface(surface.core, surface.effects, surface.signatures, surface.accessors,
+            surface.ghostParameters, surface.nominalClasses, surface.pureNominalOwners, surface.purePostconditions,
+            surface.constructorParameters)
+        val stripped = root.resolve("without-strategies.lymlib")
+        Files.write(stripped, LogicLibraryCodec.encode(contents.copy(modules = mapOf("strategies" to published.copy(surface = thin)))))
+        consumer.writeText(client)
+        val mismatched = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(LogicLibraryInput(stripped, input.sha256))).use { it.check(listOf(consumer), listOf(consumerRoot)) }
+        }
+        assertContains(mismatched.message.orEmpty(), "SHA-256 does not match")
+        CompilationSession(listOf(LogicLibraryInput(stripped, ArtifactIdentity.file(stripped).hex))).use { session ->
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(consumer), listOf(consumerRoot)) }
+            assertContains(missing.message.orEmpty(), "needs a visible equation or a published compile-time implementation")
+        }
+    }
+
+    @Test fun publishedGenericTacticsUseCheckedTypeUniverseAndValueArguments() {
+        val producerRoot = root.resolve("producer")
+        val provider = producerRoot.resolve("strategies").createDirectories().resolve("Apply.lymx")
+        provider.writeText("""
+            package strategies
+            import lym.core.*
+            import lym.proof.plan.*
+
+            universe u
+            @tactic public fun applyTo<A: Type u>(given: ProofRef, argument: ProofRef): ProofPlan #transparent =
+                ProofPlan.sequence([ProofAction.exactWith(given, [argument])])
+
+            @tactic public fun choose<A: Type u>(sample: A, given: ProofRef, body: ProofPlan, context direct: Bool): ProofPlan #transparent =
+                if (direct) ProofPlan.sequence([ProofAction.exact(given)]) else body
+        """.trimIndent())
+        val interfaceFile = root.resolve("strategies.lymlib")
+        val input = CompilationSession().use { session ->
+            val result = session.publishInterface(listOf(provider), listOf(producerRoot), interfaceFile)
+            LogicLibraryInput(interfaceFile, result.sha256)
+        }
+        Files.delete(provider)
+
+        val consumerRoot = root.resolve("consumer")
+        val consumer = consumerRoot.resolve("client").createDirectories().resolve("Proof.lymx")
+        val client = """
+            package client
+            import lym.core.*
+            public import strategies.applyTo as selected
+            import strategies.choose
+
+            public theorem inferredLevel(prefix: List<Nat>, suffix: List<Nat>, given: (tail: List<Nat>) -> tail == prefix):
+                suffix == prefix by proof { @selected<List<Nat>>(given, suffix) }
+            public theorem explicitLevel(prefix: List<Nat>, suffix: List<Nat>, given: (tail: List<Nat>) -> tail == prefix):
+                suffix == prefix by proof { @selected.{0}<List<Nat>>(given, suffix) }
+            public theorem higherLevel(given: (X: Type) -> X == Nat): Bool == Nat by proof {
+                @selected.{1}<Type>(given, Bool)
+            }
+            public theorem explicitContext(given: True): True by proof {
+                @choose<Bool>(false, given, false) { @exact(given) }
+            }
+            public fun implicitContext(given: True): Bool = withContext(true) {
+                check { True } by proof { @choose<Bool>(false, given) { @exact(refl) } }
+                true
+            }
+        """.trimIndent()
+        consumer.writeText(client)
+        CompilationSession(listOf(input)).use { session ->
+            val module = session.check(listOf(consumer), listOf(consumerRoot)).modules.single()
+            for (name in listOf("inferredLevel", "explicitLevel", "higherLevel", "explicitContext")) {
+                module.replay(LName("client.$name"))
+            }
+
+            fun reject(original: String, replacement: String, reason: String) {
+                consumer.writeText(client.replace(original, replacement))
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(consumer), listOf(consumerRoot)) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+            reject("@selected.{0}<List<Nat>>", "@selected.{0, 0}<List<Nat>>", "wrong number of universe arguments")
+            reject("@selected.{1}<Type>", "@selected.{0}<Type>", "type mismatch")
+            reject("@choose<Bool>(false, given, false)", "@choose<Nat>(false, given, false)", "type mismatch")
+            reject("@selected<List<Nat>>(given, suffix)", "@selected<List<Nat>>(given, true)", "type mismatch")
+        }
+    }
+
+    @Test fun generatedEliminationOpensTheActualConstructorGoals() {
+        val source = root.resolve("elimination").createDirectories().resolve("Proof.lymx")
+        val authored = """
+            package elimination
+            import lym.core.*
+            import lym.proof.plan.*
+
+            @tactic private fun casesWith(subject: ProofRef, close: ProofPlan): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.cases(subject)]),
+                    ProofPlan.allGoals(ProofPlan.complete(close))])
+
+            @tactic private fun inductionWith(subject: ProofRef, step: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.induction(subject)]),
+                    ProofPlan.allGoals(ProofPlan.complete(ProofPlan.first([
+                        [ProofAction.assumption],
+                        [ProofAction.apply(step), ProofAction.assumption]
+                    ])))])
+
+            private inductive class Flag: Type {
+                case low: Flag
+                case high: Flag
+            }
+            private inductive class Token<flag: Flag>: Type {
+                case off: Token<Flag.low>
+                case on: Token<Flag.high>
+            }
+            private inductive class Payload: Type { case box(given: Nat): Payload }
+
+            public theorem split(x: Bool): x == x by proof {
+                @casesWith(x) { @exact(refl) }
+            }
+            private theorem fixedIndex(x: Token<Flag.high>): x == Token.on by proof {
+                @casesWith(x) { @exact(refl) }
+            }
+            private theorem keepOuter<P: Prop>(given: P, value: Payload): P by proof {
+                @casesWith(value) { @assumption() }
+            }
+            public theorem naturalInduction(P: Nat -> Prop, base: P(Nat.Zero),
+                step: (prior: Nat) -> P(prior) -> P(Nat.Succ(prior)), n: Nat): P(n) by proof {
+                @inductionWith(n, step)
+            }
+        """.trimIndent()
+
+        source.writeText(authored)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(source), listOf(root)).modules.single()
+            checked.replay(LName("elimination.split"))
+            checked.replay(LName("elimination.naturalInduction"))
+        }
+
+        source.writeText(authored.replace("ProofAction.induction(subject)", "ProofAction.cases(subject)"))
+        val noHypothesis = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        }
+        assertContains(noHypothesis.message.orEmpty(), "no local evidence proves the goal")
     }
 
     @Test fun steppingSeesTheReachedGoalAndExpiresReferencesBetweenDecisions() {
@@ -160,7 +325,7 @@ class SourceTacticTest {
                     case List.cons(given, _) => Option.some(given.reference())
                 }
             }
-            private fun decide(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.target()) {
+            private fun decide(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.target()) {
                 case ProofTerm.binder(_) => ProofStep.perform<Unit, ProofPlan>(ProofAction.intro, unit)
                 case _ => when (second(goal.locals())) {
                     case Option.none => ProofStep.fail<Unit, ProofPlan>("missing reached local")
@@ -169,13 +334,13 @@ class SourceTacticTest {
             }
             @tactic public fun fromReachedGoal(): ProofPlan = proofStepping(unit, decide)
 
-            private fun retain(saved: Option<ProofRef>, goal: ProofGoal): ProofStep<Option<ProofRef>, ProofPlan> = when (saved) {
+            private fun retain(saved: Option<ProofRef>)(goal: ProofGoal): ProofStep<Option<ProofRef>, ProofPlan> = when (saved) {
                 case Option.none => ProofStep.focus<Option<ProofRef>, ProofPlan>(1, second(goal.locals()))
                 case Option.some(old) => ProofStep.perform<Option<ProofRef>, ProofPlan>(ProofAction.exact(old), saved)
             }
             @tactic public fun stale(): ProofPlan = proofStepping(Option.none<ProofRef>, retain)
 
-            private fun fromInduction(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.branch()) {
+            private fun fromInduction(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (goal.branch()) {
                 case Option.none => ProofStep.fail<Unit, ProofPlan>("missing constructor branch")
                 case Option.some(_) => when (goal.locals()) {
                     case List.nil => ProofStep.fail<Unit, ProofPlan>("missing recursive field")
@@ -229,7 +394,7 @@ class SourceTacticTest {
                 case List.nil => Option.none
                 case List.cons(local, rest) => if (textEqual(local.name(), "evidence")) Option.some(local.reference()) else named(rest)
             }
-            private fun decide(state: Unit, goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (named(goal.locals())) {
+            private fun decide(state: Unit)(goal: ProofGoal): ProofStep<Unit, ProofPlan> = when (named(goal.locals())) {
                 case Option.some(found) => ProofStep.perform<Unit, ProofPlan>(ProofAction.exact(found), unit)
                 case Option.none => ProofStep.fail<Unit, ProofPlan>("missing pattern binding named evidence")
             }
@@ -436,7 +601,7 @@ class SourceTacticTest {
 
             @tactic public fun forEveryGoal(body: ProofPlan): ProofPlan = ProofPlan.allGoals(body)
             @tactic public fun expandOrClose(): ProofPlan = ProofPlan.first([[ProofAction.refl], [proofRule(double)]])
-            private fun focusStep(moved: Bool, goal: ProofGoal): ProofStep<Bool, ProofPlan> = if (moved) {
+            private fun focusStep(moved: Bool)(goal: ProofGoal): ProofStep<Bool, ProofPlan> = if (moved) {
                 if (natEqual(goal.position(),2) && natEqual(goal.goalCount(),3)) ProofStep.finish<Bool, ProofPlan>
                 else ProofStep.fail<Bool, ProofPlan>("second goal should retain its position in the three-goal list")
             } else ProofStep.focus<Bool, ProofPlan>(2, true)
@@ -558,7 +723,7 @@ class SourceTacticTest {
 
         val message = "x".repeat(17_000)
         source.writeText(authored + "\n" + """
-            private fun large(_: Unit, _: ProofGoal): ProofStep<Unit, ProofPlan> = ProofStep.fail<Unit, ProofPlan>("$message")
+            private fun large(_: Unit)(_: ProofGoal): ProofStep<Unit, ProofPlan> = ProofStep.fail<Unit, ProofPlan>("$message")
             @tactic public fun exceedsOutput(): ProofPlan = attemptPlan(proofStepping(unit, large), true)
             theorem budget(): (given: True) -> True by proof { @exceedsOutput() }
         """.trimIndent())

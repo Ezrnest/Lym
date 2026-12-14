@@ -125,6 +125,7 @@ class LogicCheckTest {
         val interfaceFile = root.resolve("api.lymlib")
         val publication = run(0, "publish", "--project", providerRoot.toString(), "--output", interfaceFile.toString())
         val digest = publication.lineSequence().single { it.startsWith("sha256=") }.removePrefix("sha256=")
+        assertContains(publication, "publication=$digest")
         val snapshot = root.resolve("api.snapshot")
         val snapshotDigest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot) }
         Files.delete(provider)
@@ -143,12 +144,65 @@ class LogicCheckTest {
         assertContains(check(1, snapshot, snapshotDigest), "expected a public interface; republish with this toolchain")
 
         val current = Files.readAllBytes(interfaceFile)
-        // This theorem-only archive has no nominal classes or effects. Only the header differs in the previous formats.
-        for (version in listOf(0x4C594D2B, 0x4C594D2C, 0x4C594D2D, 0x4C594D2E, 0x4C594D2F)) {
+        // Reject retired headers before decoding the payload, even for a theorem-only archive.
+        for (version in 0x4C594D2B..0x4C594D32) {
             val obsolete = current.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
             val path = root.resolve("obsolete-$version.lymlib")
             Files.write(path, obsolete)
             assertContains(check(1, path, ArtifactIdentity.content(obsolete).hex), "unsupported logic library format; republish with this toolchain")
+        }
+    }
+
+    @Test fun publishedPolymorphicInductivesKeepTheirEliminationPolicy() {
+        val providerRoot = root.resolve("provider")
+        val provider = source("provider/sorts/Families.lymx", """
+            package sorts
+            universe u
+
+            public inductive class Choice: Sort u {
+                case first: Choice.{u}
+                case second: Choice.{u}
+            }
+
+            public inductive class DataChoice: Sort max(1, u) {
+                case first: DataChoice.{u}
+                case second: DataChoice.{u}
+            }
+        """)
+        val library = root.resolve("sorts.lymlib")
+        val published = run(0, "publish", "--source-root", providerRoot.toString(), "--output", library.toString(), provider)
+        val digest = published.lineSequence().single { it.startsWith("sha256=") }.removePrefix("sha256=")
+        Files.delete(Path.of(provider))
+
+        val clientRoot = root.resolve("consumer")
+        val path = "consumer/client/Match.lymx"
+        val client = source(path, """
+            package client
+            import lym.core.*
+            import sorts.*
+
+            public theorem accepts(choice: Choice.{0}): True by proof {
+                when (choice) { case Choice.first => @exact(True.intro) case Choice.second => @exact(True.intro) }
+            }
+            public fun read(choice: DataChoice.{0}): Bool = when (choice) {
+                case DataChoice.first => true
+                case DataChoice.second => false
+            }
+        """)
+        val input = arrayOf("--source-root", clientRoot.toString(), "--library", library.toString(), digest, client)
+        run(0, "check", *input)
+        assertContains(maintain(0, "replay", "client.accepts", *input), "replayed client.accepts")
+
+        for (level in listOf(0, 1)) {
+            source(path, """
+                package client
+                import sorts.Choice
+                public fun read(choice: Choice.{$level}): Bool = when (choice) {
+                    case Choice.first => true
+                    case Choice.second => false
+                }
+            """)
+            assertContains(run(1, "check", *input), "expected (Pi target : sorts.Choice.{$level}. Prop)")
         }
     }
 
@@ -744,6 +798,50 @@ class LogicCheckTest {
             source("phases/Boundary.lym", text.replace(ordinary, leaked))
             assertContains(run(1, "check", file), "ghost binding 'saved' cannot be used as a runtime value")
         }
+    }
+
+    @Test fun checksInterfaceParentAndDependentFields() {
+        val text = """
+            package records
+
+            public interface Operation<A: Type> {
+                fun keep(value: A): A
+                theorem fixed(value: A): keep(value) == value
+            }
+
+            public fun keepWith<A: Type>(value: A, context op: Operation<A>): A #transparent = op.keep(value)
+
+            public interface WithDefault<A: Type>: Operation<A> {
+                context val defaultValue: A
+                theorem defaultFixed(): keepWith(defaultValue) == defaultValue
+            }
+
+            private object KeepNat: Operation<Nat> {
+                fun keep(value: Nat): Nat = value
+                theorem fixed(value: Nat): keep(value) == value by proof { @exact(refl) }
+            }
+
+            public object DefaultNat: WithDefault<Nat> {
+                context val parent: Operation<Nat> = KeepNat
+                context val defaultValue: Nat = 1
+                theorem defaultFixed(): keepWith(defaultValue) == defaultValue by proof {
+                    @exact(parent.fixed(defaultValue))
+                }
+            }
+
+            public theorem projected<A: Type>(box: WithDefault<A>):
+                box.parent.keep(box.defaultValue) == box.defaultValue by proof { @exact(box.defaultFixed) }
+        """
+        val sourcePath = "records/Defaults.lymx"
+        val file = source(sourcePath, text)
+        run(0, "check", file)
+        assertContains(maintain(0, "replay", "records.projected", file), "axioms=[]")
+
+        source(sourcePath, text.replace("WithDefault<A: Type>: Operation<A>", "WithDefault<A: Type>: Nat"))
+        assertContains(run(1, "check", file), "interface parent must be an instance of a checked record")
+
+        source(sourcePath, text.replace("context val defaultValue: A", "context val defaultValue: A = 0"))
+        assertContains(run(1, "check", file), "interface context fields require a type without a default value")
     }
 
     @Test fun defaultDecisionExportsFollowTheAuthorizingTypeAndCheckArgumentOrder() {

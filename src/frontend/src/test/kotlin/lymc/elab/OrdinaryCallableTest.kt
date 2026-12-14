@@ -79,6 +79,31 @@ class OrdinaryCallableTest {
             symbol("public fun pick(x: sample.Item): sample.Item = x").name)
     }
 
+    @Test fun signaturesAndConflictsUseEveryFamilyInAMutualBlock() {
+        val types = parseLogic(SourceFile("Types.lymx", """
+            package paths
+            mutual {
+                public inductive class Start: Type {
+                    case stop: Start
+                    case next(tail: Edge): Start
+                }
+                public inductive class Edge: Type { case next(tail: Start): Edge }
+            }
+        """.trimIndent()))
+        val wildcard = parse("A.lymx", "import paths.*\npublic fun keep(x: Edge): Edge = x")
+        val alias = parse("B.lymx", "import paths.Edge as E\npublic fun keep(x: E): E = x")
+        val scope = CallableSignatureScope(listOf(types, wildcard, alias))
+        fun identity(file: Program) = logicSymbols(file, file.declarations.single(), scope).single().name
+        assertEquals(identity(alias), identity(wildcard))
+        assertNotEquals(symbol("public fun keep(x: Edge): Edge = x").name, identity(wildcard))
+
+        val conflict = parseLogic(SourceFile("Other.lymx", "package paths\npublic fun Edge(x: Start): Start = x"))
+        for (pair in listOf(listOf(types, conflict), listOf(conflict, types))) {
+            val failure = assertFailsWith<LogicDiagnostic> { logicSymbolsByDeclaration(pair) }
+            assertContains(failure.message.orEmpty(), "ordinary function 'paths.Edge' conflicts with another declaration")
+        }
+    }
+
     @Test fun aResultTypeCannotDisambiguateTwoCopiesOfTheSameSignature() {
         val original = parse("A.lymx", "public fun pick(x: Nat): Nat = x")
         val duplicate = parse("B.lymx", "public fun pick(y: Nat): Bool = true")

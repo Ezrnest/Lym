@@ -632,6 +632,9 @@ private fun checkProgramValueBody(
             is SirValue.RecursorCall -> {
                 val recursor = kernel.environment.lookupRecursorByName(value.name)
                     ?: reject("'${value.name}' is not a checked eliminator")
+                if (kernel.environment.lookupInductive(recursor.inductiveName)?.nestedRecursor === recursor) {
+                    reject("nested elimination requires a logical position")
+                }
                 if (recursor.constructorCases.any { ghostParametersOf(it.constructorName).isNotEmpty() }) {
                     reject("explicit elimination of ghost fields requires a logical position")
                 }

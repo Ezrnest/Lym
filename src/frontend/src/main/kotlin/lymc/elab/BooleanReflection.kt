@@ -2,7 +2,6 @@ package lymc.elab
 
 import lymc.core.CorePrelude
 import lymc.core.CoreTypeQueries
-import lymc.core.LDeclarationKind
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
@@ -10,6 +9,7 @@ import lymc.core.instantiateArguments
 import lymc.core.weaken
 import lymc.elab.proof.Equality
 import lymc.elab.proof.LogicalEquivalence
+import lymc.elab.proof.hasLogicalHelper
 import lymc.signature.preludeName
 import lymc.sir.SirValue
 
@@ -62,8 +62,7 @@ internal fun LogicScope.withBooleanConsequences(kernel: CoreTypeQueries, equatio
         LymTerm.Const(falseConstructor) -> boolFalseRefutation
         else -> return this
     }
-    val declaration = kernel.environment.lookup(helper) ?: return this
-    if (declaration.kind != LDeclarationKind.CHECKED_DEFINITION && declaration.kind != LDeclarationKind.CHECKED_THEOREM) return this
+    if (!kernel.hasLogicalHelper(helper)) return this
     var scope = this
     for (proof in localFacts()) {
         val proposition = reflectedProposition(kernel, path.left, proof) ?: continue

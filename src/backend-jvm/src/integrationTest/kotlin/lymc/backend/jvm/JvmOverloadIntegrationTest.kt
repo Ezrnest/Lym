@@ -20,6 +20,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Every call site is final in the detached client, even when the provider also exports
@@ -68,9 +69,14 @@ class JvmOverloadIntegrationTest {
             }.message.orEmpty(), "ambiguous declaration 'numbers.pick'")
             candidates
         }
+        val publication = CompilationSession().use { session ->
+            session.publishInterface(listOf(provider), listOf(providerRoot), root.resolve("plain.lymlib")).sha256
+        }
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("numbers.jar"), emptyList()) {
             assertEquals(names.toSet(), it.programs.keys)
+            assertEquals(publication, it.publicationId)
         }
+        assertNotEquals(publication, logic.sha256)
         Files.delete(provider)
         val exports = LibrarySnapshot.read(library).exports
         assertEquals(names.toSet(), exports.keys)

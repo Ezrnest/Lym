@@ -1,0 +1,61 @@
+# v0.1.1 依赖类型与内核
+
+本页区分内核对显式项的判定、前端从源码推断缺失信息的能力，以及客户可以依赖的计算方程。现行规则见[类型与命题](../../language-reference/06-types-and-propositions.md)、[归纳定义](../../language-reference/13-formal-declarations.md#135-归纳定义)和[内核规范](../../kernel-rule-spec.md)。
+
+## 消去权限与严格正性
+
+**已有实现。** 归纳族可以声明为 `Sort u`。同一块的公开消去器只有一套消去权限，须在每个合法层级代入下成立。检查器计算使族层级为零所需的变量。正整数和后继不可能为零，`max` 要求两侧为零，`imax` 只要求右侧为零。
+
+- 结果保证为正的独立族可以向数据消去。例如 [Pair](../../../prelude/lym/core/Pair.lymx) 的结果层级至少为一。检查互归纳块时还要核对其余族的限制。
+- 若可能落在 `Prop`，仅空族、满足等式搬运结构条件的族，以及符合单例条件的独立族可以保留大消去。单例的每个非参数字段须在族落在 `Prop` 的所有实例上都是证明。字段的层级上界检查仍单独执行。
+- 公开记录投影需要大消去。匹配、嵌套消去、接口安装和重放均须遵守同一权限。更换实参或导入路径不能扩大权限。
+
+[内核正反例](../../../src/kernel/src/test/kotlin/lymc/core/PropEliminationTest.kt)和[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)分别覆盖生成和消费。其中 `publishedPolymorphicInductivesKeepTheirEliminationPolicy` 发布两个双构造器族，移走提供方源码后检查以下差别。
+
+| 族与实际层级 | 客户操作 | 预期 |
+| --- | --- | --- |
+| `Choice : Sort u`，`Choice.{0}` | 分情况证明 `True`，再重放证明 | 通过 |
+| 同一族，分别取 `Choice.{0}`、`Choice.{1}` | 根据构造器返回两个不同的 `Bool` | 两次均拒绝。正层级实例也只拿到允许命题动机的签名 |
+| `DataChoice : Sort max(1, u)`，取 `DataChoice.{0}` | 同样的布尔分支 | 通过 |
+
+严格正性是生成消去器的前提。内核沿已检查容器的参数位置追踪传递依赖，拒绝函数域中的出现、双重负位置、未知类型函数和未证为正的参数位置。互相依赖的容器中有一处违规，不能因遍历顺序或先前的成功路径放行。保留正例和只替换深层字段为负位置的拒绝例。 [严格正性](../../../src/kernel/src/main/kotlin/lymc/core/CorePositivity.kt) · [回归](../../../src/kernel/src/test/kotlin/lymc/core/LymKernelRecursorTest.kt)
+
+## 层级比较与源码推断
+
+**已有实现。** [内核比较](../../../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt)处理已定型的 `succ`、`max`、`imax`。只有界不足以决定比较时，才区分相关变量为零和为正的情形。`imax(u,v+1) = max(u,v+1)` 对所有赋值成立，`imax(u,v) = max(u,v)` 在 `u=1,v=0` 时不成立。有限赋值用于[交叉回归](../../../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)，判定依据见[内核规范](../../kernel-rule-spec.md)。[前端推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)目前主要匹配表达式形状，支持显式层级实参。
+
+**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布两端范畴的数据、函子的对象与态射映射及保持恒等的证明、自然变换的分量及自然性证明。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。完整的范畴律和函子复合另按[函子范畴](acceptance.md#范畴函子与自然变换)验收。
+
+**最大值已知时的推断。** 同一归纳族的层级实参要求相等。`identityAt` 只给出 `max(?u,?v) = 2`，显式写 `.{1, 2}` 可以核验，省略时须拒绝猜测。`wideObjects` 用范畴的对象层级给出该等式、用态射层级给出 `?u = 1`，`wideArrows` 交换两个约束的位置。两种顺序都应推出 `?v = 2`。如果已知的 `?u` 本身为二，`?v` 仍不唯一。
+
+**符号约束。** [前端求解](../../../src/frontend/src/main/kotlin/lymc/elab/UniverseConstraints.kt)区分同一归纳族的层级相等与允许累积的 `Sort` 上下界。调用方的层级始终是固定参数。若 `max(?u,?v) = w + 1` 且 `?u = w`，两种顺序都可推出 `?v = w + 1`。若第一项已经达到上界，不能任意指定另一项。`imax` 在右侧为零时只约束右侧，已知右侧为正时按最大值推断。对未决条件保留必要的界，避免把只在某个实例下成立的等式当作通用结论。
+
+[推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。仍需改进多处约束的来源诊断，处理需要分情况推导的层级条件。无法确定实参时要求显式层级。内核始终接收完整层级实参。
+
+验收比较显式调用和可推断调用所得的核心实例。覆盖零层级、端点异层、参数次序变化、跨包别名、下行累积和超出族层级的字段。检查资源耗尽须单独诊断。
+
+## 互归纳与嵌套归纳
+
+| 机制 | 生产入口已有的行为 | 下一步的判断依据 |
+| --- | --- | --- |
+| 互归纳 | 源码 `mutual` 中各族共享统一参数，各有索引。各自的 `rec` 共享动机和构造器分支。[跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)核对实际索引、可见性和重放 | 扩大复合索引和依赖字段匹配。泛化的后续参数须按分支实例化，删除不可达分支必须有矛盾证据 |
+| 嵌套递归字段 | 独立无索引族的字段形如 `C<I<P>>`，`P` 和层级原样传入。若 `C` 是单参数、无索引、可大消去的空与头尾两构造器容器，内核可额外生成 `I.nestedRec`。按实际形状检查，构造器次序可变。[容器规则](../../../src/kernel/src/main/kotlin/lymc/core/CoreNestedSpine.kt) | 对 `Option<Tree<A>>`、成对孩子、`List<List<Tree<A>>>` 和带索引的容器分别说明需要的动机、内部假设、归约与类型保持。能通过严格正性检查的字段仍可使用普通消去器，未建立遍历规则时不能给出内部假设 |
+| 源码归纳 | 手写 `@induct` 从目标取得主族动机，从归纳假设标注取得伴随动机。[树例](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)在节点取得整列假设，在非空列表分支分别取得孩子和尾部的假设 | 生成的 `ProofAction.induction` 当前走单族普通消去器。扩展时与手写形式对照分支、假设、实际字段和拒绝位置，拒绝借用另一棵树的假设 |
+
+新增嵌套形状时先在内核检查生成签名和每条归约前后的类型，再验证源码声明、导入、重新发布及重放。容器定义或消去权限变化后，重新检查依赖它的族。 [嵌套消去跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt) · [索引匹配](../../implementation/dependent-constructor-indices.md)
+
+## 计算方程与终止性
+
+[树的独立客户](../../../tests/installed-toolchain/formalization/client/customer/TreeProofs.lymx)区分三种证据。`treeMap` 和 `treeSize` 是透明的 `ghost fun`，下表检验逻辑计算。运行时可执行性还需独立的实现和运行记录。
+
+| 客户目标 | 核验方式 |
+| --- | --- |
+| 映射叶节点只改变标签，叶节点大小为一 | `mapLeaf`、`sizeLeaf` 各用 `refl`，要求公开计算规则足以归约 |
+| 任意孩子列表上的节点映射和大小 | `sizeMappedNode` 用公开的 `mapNode` 重写，再应用 `sizeNode`。两条方程在提供方均以 `refl` 建立 |
+| `treeSize(treeMap(f,t)) = treeSize(t)` | 提供方对树和孩子列表共同归纳得到 `mapSize`。客户引用这条定理，单独记录对签发者的依赖 |
+
+源码已有结构递归、自然数度量和基于可达性见证的良基递归。单个顶层函数可指定下降关系，终止的互递归组使用自然数度量。[wellFoundedRecStep](../../../prelude/lym/logic/wellfounded/Accessibility.lymx#L20) 的前提是构造器形状的可达性见证。任意抽象见证上的展开须另给定理及前提。
+
+扩展依赖递归时，逐条递归边核对实际实参、返回族的实例、调用前提和下降证据。正例在独立客户中使用公开展开定理。反例只改一条边的实参或下降关系，必须在该调用处失败。 [纯性与终止性](../../language-reference/08-effects-purity-termination.md)
+
+其他组合验收见[多重集与有限集](acceptance.md#多重集与有限集)及[证明复核](proof-audit.md)。商的代表元归约、商等式公理和实际可执行的判定分别记录。

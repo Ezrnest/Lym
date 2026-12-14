@@ -21,6 +21,7 @@ internal fun Decl.usesExceptionSupport(): Boolean = when (this) {
     is InductiveClassDecl -> typeParams.useSupport() || sort?.usesSupport() == true || constructors.any {
         it.typeParams.useSupport() || it.fields.useSupport() || it.returnType.usesSupport()
     }
+    is MutualInductiveDecl -> families.any { it.usesExceptionSupport() }
     is ClassDecl -> typeParams.useSupport() || constructorParams.useSupport() ||
         parent?.let { it.type.usesSupport() || it.arguments.any { arg -> arg.usesSupport() } } == true ||
         interfaces.any { it.usesSupport() } || members.any {
@@ -116,8 +117,11 @@ private fun Stmt.usesSupport(): Boolean = when (this) {
 private fun ProofBlock.usesSupport(): Boolean = statements.any {
     when (it) {
         is ProofStmt.Action -> it.call.usesSupport() ||
-            it.caseBlock?.any { branch -> branch.proof.usesSupport() } == true || it.body?.usesSupport() == true
-        is ProofStmt.When -> it.subject.usesSupport() || it.branches.any { branch -> branch.proof.usesSupport() }
+            it.caseBlock?.any(ProofCaseBranch::usesSupport) == true || it.body?.usesSupport() == true
+        is ProofStmt.When -> it.subject.usesSupport() || it.branches.any(ProofCaseBranch::usesSupport)
         is ProofStmt.Unsupported -> false
     }
 }
+
+private fun ProofCaseBranch.usesSupport(): Boolean =
+    inductionHypothesisTypes.any { it?.usesSupport() == true } || proof.usesSupport()
