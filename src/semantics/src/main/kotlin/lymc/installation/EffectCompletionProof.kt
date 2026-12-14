@@ -1612,12 +1612,19 @@ private class EffectCompletionProof(
     private val recursiveHypothesis: RecursiveCompletionHypothesis? = null,
     private val callbackLaws: Map<Int, CallbackRunLaws> = emptyMap(),
 ) {
+    // Keep an independently checked leaf. As construction unwinds, group the
+    // adjacent proof fragments to avoid abstracting the same context at every
+    // step. Explicit source assertions always have their own replay evidence.
+    private var stepsToPoint = 1
+
     private fun saveReached(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, before: CompletionState,
         predicate: LymTerm, proof: LymTerm,
     ): LymTerm {
         if (savePoint is JoinAssertions) return proof
         val save = savePoint ?: return proof
+        if (--stepsToPoint > 0) return proof
+        stepsToPoint = 8
         val actual = program.openCompletionHead()
         val proposition = machine.apply(machine.runProof.proposition, listOf(result, actual, before.value, predicate))
         return save.save(scope, proposition, true) { proof }

@@ -46,7 +46,7 @@
 
 ## 发布、重放与独立复核
 
-[程序完成证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCompletionProof.kt)在调用处保存后续计算的证明。具名调用的外层绑定和分支末尾直接使用相应证明，避免为同一段计算反复封闭局部上下文。每处显式堆断言仍保留独立证据，重放重新核对根证明和所引用的各个证明点。[证明点替换反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
+[程序完成证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCompletionProof.kt)在构造后续计算的证明时保留首个可独立封闭的片段，之后每遇到八个可分割位置再封闭一次。中间各步直接进入外层证明，避免逐层重复封闭相近的局部上下文。具名调用的外层绑定和分支末尾直接复用相应证据。每处显式堆断言仍保留独立证据，包括未被后件使用的断言。重放按相同次序重建各处目标与根证明，逐个核对。[证明点替换反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
 
 判断一次调用能否保持某个读数时，[读写范围检查](../../src/semantics/src/main/kotlin/lymc/installation/LinkedHeapFrame.kt)先从接收者范围取得实际地址。若地址相同，不能用对象分离证明保持。否则先查本次调用堆的分配描述，再按需搜索已证的不等式。各条成功路径都须交付 kernel 可复核的证据。[同址和分离用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
 
