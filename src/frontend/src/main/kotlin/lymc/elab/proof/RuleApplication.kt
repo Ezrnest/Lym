@@ -17,6 +17,7 @@ import lymc.core.instantiateLevels
 import lymc.core.normalize
 import lymc.core.outerBinders
 import lymc.core.weaken
+import lymc.elab.BoundPatternScope
 import lymc.elab.LevelRelation
 import lymc.elab.TelescopeInference
 import lymc.elab.specializeTelescope
@@ -273,6 +274,10 @@ internal class RuleApplicationMatcher(
     )
 
     private val exposed = mutableMapOf<Pair<Prefix, Shape>, LymTerm>()
+    private val boundPatterns = BoundPatternScope(charge)
+
+    fun inference(count: Int, rule: RewriteRule): TelescopeInference =
+        TelescopeInference(count, rule.universeParameters, charge, boundPatterns = boundPatterns)
 
     fun open(rule: RewriteRule): Opened {
         var local = context
@@ -342,7 +347,7 @@ internal class RuleApplicationMatcher(
                     charge()
                     val prefix = rule.prefixes[count]
                     val pattern = exposed.getOrPut(prefix to shape) { shape.expose(queries, prefix.context, prefix.conclusion) }
-                    val inference = TelescopeInference(count, rule.source.universeParameters, charge = charge)
+                    val inference = inference(count, rule.source)
                     if (!inference.match(pattern, targetShape, count)) continue
                     constrainKnownArguments(rule.parameters, count, inference)
                     val candidate = Candidate(rule, count, inference.arguments.toList(), inference.levels.toMap())

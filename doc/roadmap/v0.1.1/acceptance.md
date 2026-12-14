@@ -213,6 +213,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 和 `polynomial`、`heuristic` 一同运行，`--jobs 3` 下共 20 份附件，整组用时 46.63 秒。单位律项目占十份。移走源码、完整库和缓存后，每条客户定理只需所选的那一条单位律。例如 `client.changed` 为 43,193 字节，补入 35,080 字节的 `category.changeLeft` 后用时 1.87 秒，无公理或待补依赖。再附上同组的 `category.removeLeft` 会被判为无关。与 `schedule`、`retry` 合跑 `--profile --jobs 3` 时，客户文件首次检查、会话内复查和新进程恢复分别为 1,442、3 和 1,372 毫秒，客户声明定型次数分别为 7、0 和 0。
 
+### 依赖的两层见证
+
+安装版 `--case witnesses` 分别发布[选择规则](../../../tests/installed-toolchain/heuristic/dependent/Select.lymx)和[候选对策略](../../../tests/installed-toolchain/heuristic/decide/Pairs.lymx)，移走提供方源码。[客户](../../../tests/installed-toolchain/heuristic/client/Dependent.lymx)自行定义 `Box<A, n>`。在 `selected` 中，规则从第二层见证的类型推断 `B(i) = Box<A, Nat.Succ(i)>`，并从目标取得取值条件。策略核对两个值、一个证明及三条依赖边。它只应用一次规则，选入第一对后找不到证据，回退到三个目标，再选第二对。两次检查的轨迹一致，生成、输出和执行工作量为 1,541、207 和 92。在 `Box<Type, i>` 中首对就成功，三项为 1,237、203 和 71。
+
+提前选择第二个目标、错用下标或上一对的值以及两处反向等式均被拒绝。移走库、策略和缓存后，手写应用、自动搜索和两次策略调用各自只需补入 5,795 字节的 `dependent.choose`。以 `client.selected` 为例，客户附件 12,701 字节，补证通过后无公理或待核项。和 `simplification`、`levels` 合跑 `--jobs 3` 时共 13 份附件，34.62 秒。和 `unitRules` 合跑 `--profile --jobs 2` 时，客户源码首次检查、会话内复查和新进程恢复为 1,088、2、1,016 毫秒，客户声明定型次数为 5、0、0。
+
 ### 规则组的安装版记录
 
 加入显式组后重新运行 [Fold 验收](../../../tools/check_installed_toolchain.py)，移走提供方源码后的客户检查用时 1.09 秒，重放 `customer.groupedAppend` 用时 1.74 秒。用 `@solve()` 去掉显式选择后，检查器在原调用行报告没有可用证据。八个反例全部按预期拒绝。

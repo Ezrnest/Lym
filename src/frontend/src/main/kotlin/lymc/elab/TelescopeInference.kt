@@ -22,6 +22,7 @@ internal class TelescopeInference(
     private val universeParameters: List<Int>,
     private val charge: (() -> Unit)? = null,
     private val environment: LymEnvironment? = null,
+    private val boundPatterns: BoundPatternScope? = null,
     private val inferable: (Int) -> Boolean = { true },
 ) {
     val arguments = arrayOfNulls<LymTerm>(argumentCount)
@@ -82,8 +83,22 @@ internal class TelescopeInference(
             is LymTerm.Proj -> if (actual !is LymTerm.Proj ||
                 pattern.structureName != actual.structureName || pattern.fieldName != actual.fieldName) return false
             is LymTerm.App -> {
-                if (actual !is LymTerm.App) return false
+                if (actual !is LymTerm.App && (depth == 0 || boundPatterns == null)) return false
                 val (formalHead, formalArguments) = application(pattern)
+                if (depth > 0 && boundPatterns != null &&
+                    formalHead is LymTerm.BVar && formalHead.index >= depth) {
+                    val slot = formalHead.telescopeSlot(arity, depth)
+                    if (slot >= 0 && inferable(slot)) {
+                        val candidate = boundPatterns.candidate(depth, formalArguments, actual)
+                        if (candidate != null) {
+                            val previous = arguments[slot]
+                            if (previous != null) return previous == candidate
+                            arguments[slot] = candidate
+                            return true
+                        }
+                    }
+                }
+                if (actual !is LymTerm.App) return false
                 val (actualHead, actualArguments) = application(actual)
                 if (formalArguments.size != actualArguments.size) return false
                 val tentativeHead = (formalHead as? LymTerm.BVar)?.takeIf { it.index >= depth }
@@ -114,7 +129,13 @@ internal class TelescopeInference(
             val innerDepth = depth + pattern.bindersInChild(position)
             // The kernel admits cumulative sorts at the result of a Pi, never in the domain.
             val childSort = if (pattern is LymTerm.Pi && position == 1) sort else LevelRelation.EQUAL
-            compatible = match(child, checkNotNull(actual.childAt(position)), arity, innerDepth, childSort, source) && compatible
+            val counterpart = checkNotNull(actual.childAt(position))
+            val matched = if (boundPatterns == null || innerDepth == depth) {
+                match(child, counterpart, arity, innerDepth, childSort, source)
+            } else boundPatterns.under(actual) {
+                match(child, counterpart, arity, innerDepth, childSort, source)
+            }
+            compatible = matched && compatible
         }
         return compatible
     }

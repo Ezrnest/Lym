@@ -16,11 +16,11 @@ import lymc.frontend.TacticLimits
 internal val heuristicFixtures: Path = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
     .map { it.resolve("tests/installed-toolchain/heuristic") }.first { Files.isDirectory(it) }
 
-internal class RuleQueryTest : ReplayCacheFixture() {
-    private val roots get() = listOf(root.resolve("sources"))
-    private fun copy(path: String) = source(path, heuristicFixtures.resolve(path).readText())
+internal abstract class RuleQueryFixture : ReplayCacheFixture() {
+    protected val roots get() = listOf(root.resolve("sources"))
+    protected fun copy(path: String) = source(path, heuristicFixtures.resolve(path).readText())
 
-    private fun publish(path: String): LogicLibraryInput {
+    protected fun publish(path: String): LogicLibraryInput {
         val file = copy(path)
         val module = path.substringBefore('/')
         val output = root.resolve("$module.lymlib")
@@ -28,7 +28,9 @@ internal class RuleQueryTest : ReplayCacheFixture() {
         Files.delete(file)
         return LogicLibraryInput(output, publication.sha256)
     }
+}
 
+internal class RuleQueryTest : RuleQueryFixture() {
     @Test fun independentLibrariesSupplyOnlyTheSelectedRulesAndRestoreFailedWitnesses() {
         val inputs = listOf(publish("search/Select.lymx"), publish("one/Choose.lymx"), publish("zero/Choose.lymx"))
         val client = copy("client/Select.lymx")

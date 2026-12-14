@@ -169,6 +169,8 @@ python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/l
 
 `--case unitRules` 分别发布规则查询策略和范畴单位律。客户用同一组规则检查符号层级推断、重写、化简和前提选择。移走生成输入后逐份核对实际使用的定理，并拒绝同组无关附件。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#规则应用与层级)
 
+`--case witnesses` 独立发布选择两层存在见证的规则和[源码策略](../tests/installed-toolchain/heuristic/decide/Pairs.lymx)，检查规则预览、实参依赖与错误见证回退。四条客户证明各自只需补入 `dependent.choose`。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#依赖的两层见证)
+
 ### 复核阶段的资源与会话
 
 在 macOS 或 Linux 上，给同一验收脚本添加 `--profile`。正常验收不启用阶段计时。先保留普通运行用于端到端比较，再用相同输入和并发设置记录各个阶段。下面的命令选择两个项目。

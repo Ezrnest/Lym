@@ -60,6 +60,31 @@ def check_search(checker, inputs, issuer, environment, record):
     record("search", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_dependent(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 2 or not all(t["tactic"] == "tryPairs" and t["result"] == "closed" for t in traces):
+        raise RuntimeError(f"unexpected witness plan invocations: {traces}")
+    for trace, retry in zip(traces, [True, False]):
+        events = trace["events"]
+        attempt = ["exact", "exact", "assumption"]
+        expected = ["matchRules", "apply", *attempt] + (["rollback", *attempt] if retry else [])
+        if ([e["operation"] for e in events] != expected
+                or [e["rules"] for e in events[:2]] != [["dependent.choose"]] * 2
+                or [e["goalCount"] for e in events if e["operation"] in attempt] != [3, 2, 1] * (1 + retry)):
+            raise RuntimeError(f"unexpected dependent rule application: {events}")
+        if retry and (events[2]["target"] != events[6]["target"] or events[3]["target"] == events[7]["target"]
+                      or events[4]["target"] == events[8]["target"]):
+            raise RuntimeError(f"dependent goals did not follow the new witnesses: {events}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("premature", "    @exact(a)", "    @onGoal(2) { @exact(b) }", ["depends on an earlier unresolved premise"]),
+        ("wrongBox", "    @exact(a)", "    @exact(Nat.Succ(a))", ["type mismatch"]),
+        ("wrongEvidence", "h: lookup(a, b) == value", "h: value == lookup(a, b)", ["type mismatch"]),
+        ("stale", "a, b, c, d)", "a, b, c, b)", ["neither pair"]),
+        ("backwards", "h: lookup(c, d) == value", "h: value == lookup(c, d)", ["neither pair"]),
+    ])
+    record("witnesses", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_schedule(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     if len(traces) != 13 or not all(t["result"] == "closed" for t in traces):

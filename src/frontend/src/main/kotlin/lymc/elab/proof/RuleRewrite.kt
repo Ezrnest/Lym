@@ -12,7 +12,6 @@ import lymc.core.prop
 import lymc.core.renderDiagnostic
 import lymc.core.universeParam
 import lymc.core.withoutInnerBinders
-import lymc.elab.TelescopeInference
 import lymc.elab.bindersInChild
 
 internal class RewriteRule(
@@ -89,7 +88,7 @@ internal fun rewriteByRule(
         val pattern = if (direction == RewriteDirection.FORWARD) view.left else view.right
         for (occurrence in target.outerOccurrences()) {
             execution.spend()
-            val inference = TelescopeInference(arity, rule.universeParameters, execution::spend)
+            val inference = matcher.inference(arity, rule)
             if (!inference.match(pattern, occurrence, arity)) continue
             val type = queries.infer(context, occurrence)
             inference.match(view.carrier, type, arity)

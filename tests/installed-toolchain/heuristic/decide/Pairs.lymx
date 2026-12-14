@@ -1,0 +1,36 @@
+package decide
+
+import lym.core.*
+import lym.proof.plan.*
+import lym.math.nat.compare.natEqual
+
+private type Step = ProofStep<Bool, ProofPlan>
+
+private fun pair(a: ProofRef, b: ProofRef): ProofPlan =
+    ProofPlan.sequence([ProofAction.exact(a), ProofAction.exact(b), ProofAction.assumption])
+
+private fun expected(preview: ProofPreview): Bool = when (preview) {
+    case ProofPreview.details(ProofApplication.matched(_, List.cons(ProofRequirement.argument(_, _),
+        List.cons(ProofRequirement.argument(_, _), List.cons(ProofRequirement.premise(_, _), List.nil()))), Nat.Zero()),
+        List.cons(ProofDependency.requires(a, b), List.cons(ProofDependency.requires(c, d),
+        List.cons(ProofDependency.requires(e, f), List.nil())))) =>
+        natEqual(a, 2) && natEqual(b, 1) && natEqual(c, 3) && natEqual(d, 1) && natEqual(e, 3) && natEqual(f, 2)
+    case _ => false
+}
+
+// Apply the rule once. Each attempt starts with all three outstanding goals.
+private fun choose(matches: List<ProofRuleMatch>, first: ProofPlan, second: ProofPlan): Step = when (matches) {
+    case List.cons(ProofRuleMatch.matched(_, _, rule, preview), List.nil()) =>
+        if (expected(preview)) ProofStep.runPlan<Bool, ProofPlan>(ProofPlan.complete(ProofPlan.sequencePlans([
+            ProofPlan.sequence([ProofAction.apply(rule)]), ProofPlan.firstPlan([first, second])
+        ])), true, true)
+        else ProofStep.fail<Bool, ProofPlan>("expected two dependent witnesses and their proof")
+    case _ => ProofStep.fail<Bool, ProofPlan>("expected a single applicable rule")
+}
+
+@tactic
+public fun tryPairs(group: ProofRuleGroup, a: ProofRef, b: ProofRef, c: ProofRef, d: ProofRef): ProofPlan =
+    proofStepping(false, { tried: Bool -> { _: ProofGoal ->
+        if (tried) ProofStep.fail<Bool, ProofPlan>("neither pair has the required property")
+        else ProofStep.matchRules<Bool, ProofPlan>([group], { matches -> choose(matches, pair(a, b), pair(c, d)) })
+    } })

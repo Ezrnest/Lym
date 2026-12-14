@@ -1,0 +1,111 @@
+package lymc.toolchain
+
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import lymc.core.LName
+import lymc.elab.LogicDiagnostic
+
+internal class DependentRuleTest : RuleQueryFixture() {
+    @Test fun anIndependentPlanCanReplaceBothWitnessesWithoutReapplyingTheRule() {
+        val search = publish("decide/Pairs.lymx")
+        val rule = publish("dependent/Select.lymx")
+        val client = copy("client/Dependent.lymx")
+        val base = client.readText()
+        CompilationSession(listOf(search, rule)).use { session ->
+            fun check(text: String): CheckedCompilation {
+                client.writeText(text)
+                return session.check(listOf(client), roots)
+            }
+            val compilation = check(base)
+            for (name in listOf("pick", "selected", "automatic", "higher")) {
+                val target = LName("client.$name")
+                val replay = compilation.selectExport(target.value).owner.replayDependencies(target)
+                assertEquals(setOf(LName("dependent.choose")), replay.opaqueTheorems)
+                assertEquals(emptySet(), replay.axioms)
+            }
+            fun reject(before: String, after: String, reason: String) {
+                val failure = assertFailsWith<LogicDiagnostic> { check(base.replaceFirst(before, after)) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+            reject("    @exact(a)", "    @onGoal(2) { @exact(b) }", "depends on an earlier unresolved premise")
+            reject("    @exact(a)", "    @exact(Nat.Succ(a))", "type mismatch")
+            reject("h: lookup(a, b) == value", "h: value == lookup(a, b)", "type mismatch")
+            reject("a, b, c, d)", "a, b, c, b)", "neither pair")
+            reject("h: lookup(c, d) == value", "h: value == lookup(c, d)", "neither pair")
+            check(base)
+        }
+    }
+
+    @Test fun permutedPatternsAndRewriteRulesUseTheTargetsActualVariables() {
+        val original = """
+            package patterns
+            import lym.logic.Exists
+            import lym.math.nat.*
+            private theorem swapped(P: (Nat, Nat) -> Prop, a: Nat, b: Nat, h: P(b, a)):
+                Exists<Nat, { i: Nat -> Exists<Nat, { j: Nat -> P(j, i) }> }> by proof {
+                @exact(Exists(a, Exists<Nat, { j: Nat -> P(j, a) }>(b, h)))
+            }
+            public theorem ordered(a: Nat, b: Nat, f: (Nat, Nat) -> Nat, h: f(a, b) == a):
+                Exists<Nat, { i: Nat -> Exists<Nat, { j: Nat -> f(i, j) == i }> }> by proof {
+                @apply(swapped)
+                @exact(a)
+                @exact(b)
+                @exact(h)
+            }
+            private theorem discard(P: Nat -> Prop, rank: (Nat -> Prop) -> Nat):
+                rank({ i: Nat -> P(i) }) + 0 == rank({ i: Nat -> P(i) }) by proof {
+                @exact(plusZeroRight(rank({ i: Nat -> P(i) })))
+            }
+            public theorem transport(rank: (Nat -> Prop) -> Nat, f: Nat -> Nat, a: Nat, b: Nat,
+                h: rank({ x: Nat -> f(x) == a }) == b):
+                rank({ i: Nat -> f(i) == a }) + 0 == b by proof {
+                @rewrite(discard)
+                @exact(h)
+            }
+        """.trimIndent()
+        val path = source("patterns/Laws.lymx", original)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(path), roots)
+            for ((target, rule) in mapOf("ordered" to "swapped", "transport" to "discard")) {
+                val name = LName("patterns.$target")
+                val replay = checked.selectExport(name.value).owner.replayDependencies(name)
+                assertTrue(replay.certificates.keys.any { it.value.endsWith(".$rule") })
+            }
+            for ((term, bad) in mapOf("f(a, b) == a" to "f(b, a) == b", "f(x) == a" to "a == f(x)")) {
+                path.writeText(original.replace(term, bad))
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(path), roots) }
+                assertContains(failure.message.orEmpty(), "type mismatch")
+            }
+        }
+    }
+
+    @Test fun aRuleCannotAbstractAnUnlistedVariableEvenWhenTheTwoDomainsCoincide() {
+        val original = """
+            package local
+            import lym.logic.Exists
+            private theorem constant(P: Nat -> Prop, a: Nat, b: Nat, h: P(a)):
+                Exists<Nat, { i: Nat -> Exists<Nat, { _: Nat -> P(i) }> }> by proof {
+                @exact(Exists(a, Exists<Nat, { _: Nat -> P(a) }>(b, h)))
+            }
+            public theorem selected(a: Nat, b: Nat, f: (Nat, Nat) -> Nat, h: f(a, b) == a):
+                Exists<Nat, { i: Nat -> Exists<Nat, { j: Nat -> f(i, b) == a }> }> by proof {
+                @apply(constant)
+                @exact(a)
+                @exact(b)
+                @exact(h)
+            }
+        """.trimIndent()
+        val path = source("local/Binders.lymx", original)
+        CompilationSession().use { session ->
+            session.check(listOf(path), roots).selectExport("local.selected").owner.replay(LName("local.selected"))
+            path.writeText(original.replace("f(i, b)", "f(i, j)"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(path), roots) }
+            assertContains(failure.message.orEmpty(), "does not match")
+        }
+    }
+}

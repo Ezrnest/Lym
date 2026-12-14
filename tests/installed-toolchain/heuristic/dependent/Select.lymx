@@ -1,0 +1,13 @@
+package dependent
+
+import lym.logic.Exists
+
+universe u, v
+
+public theorem choose<A: Type u, B: A -> Type v, P: (x: A, B(x)) -> Prop>(
+    a: A, b: B(a), h: P(a, b)):
+    Exists<A, { x: A -> Exists<B(x), { y: B(x) -> P(x, y) }> }> by proof {
+    @exact(Exists(a, Exists<B(a), { y: B(a) -> P(a, y) }>(b, h)))
+}
+
+public rulegroup selections { choose }
