@@ -1,0 +1,105 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import lymc.elab.LogicDiagnostic
+import org.junit.jupiter.api.io.TempDir
+
+class CustomContractTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun aPublishedFragmentAndProtocolApplyToTheLastGroupAndAliases() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("definitions").createDirectories().resolve("Keep.lymx")
+        provider.writeText("""
+            package definitions
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+
+            public ghost fun endo<A>(): Signature.{0} #transparent = Signature.{0}(A,{ _: A -> A })
+            public ghost fun unchanged<A>(): ContractFragment<endo<A>()> #transparent =
+                onReturn<endo<A>()>({ x,y -> y == x })
+            public ghost fun holds(v: Nat): Contract<endo<Nat>()> #transparent =
+                complete<endo<Nat>()>({ x -> x == v },unchanged<Nat>())
+            public fun keep(v: Nat)(n: Nat): Nat #satisfies(holds(v)) = n
+            public fun choose(first: Nat)(second: Nat)(n: Nat): Nat #satisfies(holds(second)) = n
+            public fun twice(v: Nat, f: fun(arg: Nat): Nat #satisfies(holds(v))): Nat
+                #ensures { result == v } = f(f(v))
+        """.trimIndent())
+        val header = root.resolve("definitions.lymi")
+        val publication = CompilationSession().use { session ->
+            session.publishInterface(listOf(provider), listOf(providerRoot), header)
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val source = """
+            package use
+            import definitions.*
+            import definitions.unchanged as sameValue
+            public fun preserve<A>(a: A): A #total #sameValue<A>() = a
+            public fun run(n: Nat): Nat #total #definitions.unchanged<Nat>() = twice(n,keep(n))
+            public fun chooseLast(n: Nat): Nat #total #sameValue<Nat>() = twice(n,choose(0)(n))
+        """.trimIndent()
+        CompilationSession(listOf(LogicLibraryInput(header, publication.sha256))).use { session ->
+            client.writeText(source)
+            val program = session.check(listOf(client), listOf(clientRoot)).selectExport("use.run")
+            assertEquals(emptySet(), program.owner.replayDependencies(program.name).axioms)
+            for (bad in listOf(
+                source.replace("keep(n)", "keep(0)"),
+                source.replace("choose(0)(n)", "choose(n)(0)"),
+                source.replace("sameValue<A>", "sameValue<Nat>"),
+                source.replace("definitions.unchanged<Nat>", "definitions.unchanged<Bool>"),
+                source.replace("twice(n,keep(n))", "twice(0,keep(0))"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(client), listOf(clientRoot)) }
+            }
+        }
+    }
+
+    @Test fun applicationsShareAContractAndCannotChangeItsEntryOrResult() {
+        val file = root.resolve("steps").createDirectories().resolve("Identity.lym")
+        val source = """
+            package steps
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+
+            public ghost fun unary(): Signature.{0} #transparent = Signature.{0}(Nat,{ _: Nat -> Nat })
+            public ghost fun keeps(): ContractFragment<unary()> #transparent =
+                onReturn<unary()>({ x,y -> y == x })
+            public ghost fun identity(): Contract<unary()> #transparent =
+                complete<unary()>({ _ -> True },keeps())
+            public fun preserve(n: Nat): Nat #total #keeps() = n
+            public fun same(n: Nat): Nat #satisfies(identity()) = n
+            public type Keep = fun(item: Nat): Nat #satisfies(identity())
+            public fun twice(f: Keep, n: Nat): Nat #total #ensures { result == n } = f(f(n))
+            public fun run(x: Nat): Nat #total #ensures { result == x } = twice(same,x)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("steps.run")
+            for (bad in listOf(
+                source.replace("#keeps() = n", "#keeps() = 0"),
+                source.replace("#satisfies(identity()) = n", "#satisfies(identity()) = 0"),
+                source.replace("#keeps() = n", "#identity() = n"),
+                source.replace("#satisfies(identity()) = n", "#satisfies(keeps()) = n"),
+                source.replace("#satisfies(identity()) = n", "#satisfies(identity()) #requires static { n == 0 } = n"),
+                source.replace("#satisfies(identity()) = n", "#requires static { n == 0 } #satisfies(identity()) = n"),
+                source.replace("#satisfies(identity()) = n", "#satisfies(identity()) #satisfies(identity()) = n"),
+                source.replace("twice(same,x)", "twice({ y -> 0 },x)"),
+                source.replace("same(n: Nat): Nat", "same(n: Bool): Bool"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+}

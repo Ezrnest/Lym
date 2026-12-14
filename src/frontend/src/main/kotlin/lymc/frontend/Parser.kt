@@ -86,6 +86,7 @@ class Parser private constructor(
     private val tokens: List<Token>,
     private val diagnostics: DiagnosticBag,
     private val operatorSyntax: OperatorSyntax,
+    private val contractImports: ContractImports = ContractImports(),
 ) {
     constructor(tokens: List<Token>, diagnostics: DiagnosticBag = DiagnosticBag()) :
         this(tokens, diagnostics, OperatorSyntax(SourceOperators.parserOperatorsFrom(tokens))) {
@@ -140,7 +141,7 @@ class Parser private constructor(
         return Program(
             packageName = packageName,
             isTrusted = isTrusted,
-            imports = imports,
+            imports = imports + contractImports.declarations,
             declarations = declarations,
             span = SourceSpan(start, end),
             universeParameters = universes,
@@ -538,6 +539,7 @@ class Parser private constructor(
             }
         }
         val contracts = mutableListOf<Contract>()
+        val protocol = ContractProtocol(diagnostics)
         var decreases: DecreaseClause? = null
         var wellFoundedDecrease: WellFoundedDecreaseClause? = null
         while (true) {
@@ -552,7 +554,9 @@ class Parser private constructor(
                 continue
             }
             if (isContractStart()) {
-                contracts += parseContract(allowExceptionalEnsures)
+                val clause = parseContract(allowExceptionalEnsures)
+                if (clause is Requires) protocol.requirement(clause.span)
+                contracts += clause
                 continue
             }
             if (isFunctionDecreaseStart()) {
@@ -611,11 +615,16 @@ class Parser private constructor(
                     }
                 }
                 else -> {
+                    if (isNamedSpecification(specificationName(), peek(2))) {
+                        contracts += parseNamedSpecification(groups.lastOrNull()?.params ?: params, protocol, allowProof = true)
+                        continue
+                    }
                     if (checkSymbol("#")) rejectSpecification("function declaration")
                     break
                 }
             }
         }
+        if (protocol.complete) functionModifiers += FunModifier.TOTAL
         firstThrows?.let { clause ->
             if (totalSource) diagnostics.error("throws is unavailable in .lymx source", clause.span)
             else if (FunModifier.TOTAL in functionModifiers || FunModifier.GHOST in functionModifiers) {
@@ -2458,20 +2467,49 @@ class Parser private constructor(
             diagnostics.error("expected type", fallbackSpan)
             return TypeAst.Error(fallbackSpan)
         }
-        return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate, ::parseCallableRequirement).parse()
+        return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate, ::parseCallableClause).parse()
     }
 
     private fun embeddedParser(tokens: List<Token>): Parser {
         val end = tokens.last().span.end
-        return Parser(tokens + Token(TokenKind.EOF, "<eof>", SourceSpan(end, end)), diagnostics, operatorSyntax)
+        return Parser(tokens + Token(TokenKind.EOF, "<eof>", SourceSpan(end, end)), diagnostics, operatorSyntax, contractImports)
     }
 
     private fun parseCallablePredicate(tokens: List<Token>): Expr = embeddedParser(tokens).parseBracedExpr()
 
-    private fun parseCallableRequirement(tokens: List<Token>): Pair<Requires, Int> {
+    private fun parseCallableClause(
+        tokens: List<Token>, parameters: List<Param>, protocol: ContractProtocol,
+    ): Pair<List<Contract>, Int> {
         val parser = embeddedParser(tokens)
-        val clause = parser.parseContract() as Requires
-        return clause to parser.index
+        val clauses = if (parser.specificationName()?.text == "requires") {
+            listOf(parser.parseContract().also { protocol.requirement(it.span) })
+        } else parser.parseNamedSpecification(parameters, protocol, allowProof = false)
+        return clauses to parser.index
+    }
+
+    private fun parseNamedSpecification(
+        parameters: List<Param>, protocol: ContractProtocol, allowProof: Boolean,
+    ): List<Contract> {
+        val start = expectSymbol("#").span.start
+        val complete = current().text == "satisfies"
+        val value = if (complete) {
+            advance()
+            expectSymbol("(")
+            parseExpression().also { expectSymbol(")") }
+        } else {
+            val name = parseQualifiedName(stopAtUniverseArguments = true)
+            var callee: Expr = Expr.Name(name, SourceSpan(start, previousOrCurrent().span.end))
+            if (checkSymbol(".") && peek(1).isSymbol("{")) {
+                advance()
+                callee = parseUniverseApplication(callee)
+            }
+            parseTypeApplyPostfix()?.let { callee = attachTypeArguments(callee, it) }
+            val arguments = parseCallArguments()
+            Expr.Call(callee, arguments.values, SourceSpan(start, previousOrCurrent().span.end), argumentNames = arguments.names)
+        }
+        val span = SourceSpan(start, previousOrCurrent().span.end)
+        val proof = if (allowProof && matchKeyword("by")) parseProofBlock() else null
+        return protocol.instantiate(complete, parameters, value, span, proof, contractImports)
     }
 
     private fun parseQualifiedName(allowStar: Boolean = false, stopAtUniverseArguments: Boolean = false): String {
@@ -2722,6 +2760,14 @@ class Parser private constructor(
 private val footprintKeywords = setOf("reads", "modifies")
 private val callableTypeSpecifications = setOf("nothrow", "throws", "ensures", "noescape")
 
+private fun isNamedSpecification(name: Token?, following: Token?): Boolean {
+    if (name == null || name.kind != TokenKind.IDENT) return false
+    if (name.text == "satisfies") return true
+    if (callableModifier(name) != null || name.text in callableTypeSpecifications || name.text in footprintKeywords ||
+        name.text in setOf("requires", "invariant", "decreases", "transparent", "receiverUniverse")) return false
+    return following?.text in setOf("(", ".", "<")
+}
+
 private fun footprintClause(
     keyword: Token, diagnostics: DiagnosticBag, peek: () -> Token?, advance: () -> Token,
     parseBracedExpression: (List<Token>) -> Expr,
@@ -2822,7 +2868,7 @@ private class TypeParser(
     private val fallbackSpan: SourceSpan,
     private val operatorSyntax: OperatorSyntax,
     private val parseCallablePredicate: (List<Token>) -> Expr,
-    private val parseCallableRequirement: (List<Token>) -> Pair<Requires, Int>,
+    private val parseCallableClause: (List<Token>, List<Param>, ContractProtocol) -> Pair<List<Contract>, Int>,
 ) {
     private var index = 0
 
@@ -2979,15 +3025,17 @@ private class TypeParser(
         val errors = mutableListOf<TypeAst>()
         val footprints = linkedMapOf<String, FootprintClause>()
         val requirements = mutableListOf<Requires>()
+        val protocol = ContractProtocol(diagnostics)
         val ensures = mutableListOf<Ensures>()
         val noEscape = mutableListOf<NoEscapeClause>()
         var exceptional: ExceptionalEnsures? = null
         while (true) {
             val prefix = peek()?.takeIf { it.isSymbol("#") } ?: break
             val next = tokens.getOrNull(index + 1)?.takeIf { it.isSpecificationName() } ?: break
-            if (next.text == "requires") {
-                val (clause, consumed) = parseCallableRequirement(tokens.subList(index, tokens.size))
-                requirements += clause
+            if (next.text == "requires" || isNamedSpecification(next, tokens.getOrNull(index + 2))) {
+                val (clauses, consumed) = parseCallableClause(tokens.subList(index, tokens.size), parameters, protocol)
+                requirements += clauses.filterIsInstance<Requires>()
+                ensures += clauses.filterIsInstance<Ensures>()
                 index += consumed
                 continue
             }
@@ -3050,6 +3098,7 @@ private class TypeParser(
                 }
             }
         }
+        if (protocol.complete) modifiers += FunModifier.TOTAL
         if (nothrow || FunModifier.TOTAL in modifiers) {
             throwsSpan?.let { diagnostics.error("nothrow callable cannot declare throws", it) }
             exceptional?.let { diagnostics.error("nothrow callable cannot declare ensures throws", it.span) }
@@ -3121,7 +3170,7 @@ private class TypeParser(
                 params += Param(
                     name = param.text,
                     type = TypeParser(typeTokens, diagnostics, span, operatorSyntax,
-                        parseCallablePredicate, parseCallableRequirement).parse(),
+                        parseCallablePredicate, parseCallableClause).parse(),
                     isGhost = false,
                     span = span,
                 )

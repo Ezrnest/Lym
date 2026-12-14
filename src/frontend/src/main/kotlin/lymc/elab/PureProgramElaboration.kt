@@ -137,10 +137,7 @@ internal fun elaboratePureProgram(
                     .weaken(local.bindings.size - scope.bindings.size, under = 1)
                     .instantiateArguments(listOf(returned.term))
                 terms.observeGoal(clause.span, local, goal)
-                terms.implicitEvidence(local, goal)
-                    ?: returned.postconditionProof?.takeIf {
-                        kernel.isDefEq(local.context, kernel.infer(local.context, it), goal)
-                    }
+                terms.returnEvidence(local, returned, goal)
                     ?: equalityReflexivity(kernel.whnf(local.context, goal), clause.span)
             }
         }
@@ -190,7 +187,7 @@ internal fun elaboratePureProgram(
             val evidence = clause.proof?.let { script ->
                 val evidenceScope = scope.withAlias("result", value.term)
                 terms.prove(script, returnedFact?.let(evidenceScope::withFact) ?: evidenceScope, goal)
-            } ?: returnedFact?.takeIf { kernel.isDefEq(scope.context, kernel.infer(scope.context, it), goal) }
+            } ?: terms.returnEvidence(scope, value, goal)
                 ?: equalityReflexivity(kernel.whnf(scope.context, goal), clause.span)
             post to evidence
         } catch (e: CoreKernelException) {

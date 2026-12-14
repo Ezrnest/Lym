@@ -35,9 +35,7 @@ class TotalCallbackContractJvmTest {
             public theorem asPositive(): ValueSatisfies<unary(),advance,positive()> by proof {
                 @intro(x) @intro(h) @exact(True.intro)
             }
-            public type Positive = fun(x: Nat): Nat #total
-                #requires static { valid: positive().accepts(x) }
-                #ensures { positive().guarantees(x,result) }
+            public type Positive = fun(x: Nat): Nat #satisfies(positive())
             public fun twice(f: Positive, n: Nat): Nat #total
                 #requires static { start: Lt<0,n> } #ensures { Lt<0,result> } = f(f(n))
         """.trimIndent())

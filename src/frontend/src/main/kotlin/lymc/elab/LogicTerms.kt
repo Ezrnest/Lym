@@ -59,9 +59,12 @@ import lymc.sir.runtimeRequirementLiteral
 internal data class PureValue(
     val sir: SirValue, val term: LymTerm, val postconditionProof: LymTerm? = null,
     val dynamicGroup: DynamicGroupCall? = null,
+    val argumentFacts: List<LymTerm> = emptyList(),
+    val remainingPostGroups: Int = 0,
 ) {
     fun weakenCore(added: Int): PureValue =
-        if (added == 0) this else copy(term = term.weaken(added), postconditionProof = postconditionProof?.weaken(added))
+        if (added == 0) this else copy(term = term.weaken(added), postconditionProof = postconditionProof?.weaken(added),
+            argumentFacts = argumentFacts.map { it.weaken(added) })
 
     fun weakenOperand(added: Int): PureValue =
         if (added == 0) this else weakenCore(added).copy(sir = weakenStaticOperand(sir, added))
@@ -259,6 +262,8 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
+    preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
+    preludeName("lym.program.semantics.fragmentResult"),
     EffectValueRefinement.family, EffectValueRefinement.intro.name,
     EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
@@ -715,7 +720,8 @@ internal class LogicTerms(
         val declared = grouping.type(annotation)
         grouping.expect(value, declared)
         val inferred = expressionGroups(value, scope)
-        return if (declared != null && inferred?.finalRequirements.isNullOrEmpty()) declared.applicationGroups()
+        return if (declared != null && (declared.applicationGroups()?.totalContract != null ||
+            inferred?.finalRequirements.isNullOrEmpty())) declared.applicationGroups()
             else inferred
     }
 
@@ -2107,6 +2113,30 @@ internal class LogicTerms(
         throw LogicDiagnostic(span, message)
     }
 
+    /** Compose checked result equalities in evaluation order. No application is evaluated for proof search. */
+    fun returnEvidence(scope: LogicScope, result: PureValue, goal: LymTerm): LymTerm? {
+        implicitEvidence(scope, goal)?.let { return it }
+        var proof = result.postconditionProof ?: return null
+        val context = scope.context
+        val actual = kernel.infer(context, proof)
+        if (kernel.isTypeDefEq(context, actual, goal)) return proof
+        val target = Equality.read(kernel.whnf(context, goal)) ?: return null
+        val equality = Equality.read(kernel.whnf(context, actual)) ?: return null
+        if (!kernel.isTypeDefEq(context, target.carrier, equality.carrier) ||
+            !kernel.isDefEq(context, target.carrier, target.left, equality.left)) return null
+        var right = equality.right
+        for (fact in result.argumentFacts.asReversed().asSequence() + scope.localFacts()) {
+            val link = Equality.read(kernel.whnf(context, kernel.infer(context, fact))) ?: continue
+            if (!kernel.isTypeDefEq(context, target.carrier, link.carrier) ||
+                !kernel.isDefEq(context, target.carrier, right, link.left)) continue
+            val trans: LymTerm = LymTerm.Const(preludeName("lym.core.eqTrans"), listOf(target.level))
+            proof = listOf(target.carrier, target.left, right, link.right, proof, fact).fold(trans, LymTerm::App)
+            right = link.right
+            if (kernel.isDefEq(context, target.carrier, right, target.right)) return proof
+        }
+        return null
+    }
+
     private fun canonicalEvidence(scope: LogicScope, goal: LymTerm): LymTerm? {
         val reduced = kernel.whnf(scope.context, goal)
         val truth = LName("lym.core.True")
@@ -2588,6 +2618,28 @@ internal class LogicTerms(
                 return PureValue(SirValue.Proof(evidence), evidence)
             }
             val target = grouping.expectedFunction(ast)
+            if (target?.totalContract?.hasPostcondition == true && ast is Expr.Call && ast.gives == null) {
+                var reference: Expr = ast
+                var supplied = 0
+                while (reference is Expr.Call) {
+                    reference = reference.callee
+                    supplied++
+                }
+                val name = directCallee((reference as? Expr.TypeApply)?.callee ?: reference, scope)?.second
+                val groups = name?.let(parameterGroups::get)
+                if (groups != null && !groups.effectWorker && groups.sizes.size == supplied + 1) {
+                    // Evaluate the prefix at closure creation. Its theorem quantifies over
+                    // the remaining argument group, including the erased proof slots.
+                    val packet = checkNotNull(target.totalContract?.refinement(kernel, scope, expected, ast.span))
+                    val partial = if (ast.callee is Expr.Call) programApply(ast, scope, genericCount, callEvaluation) else
+                        programApplication(ast.callee, ast.args, ast.span, scope, packet.data, genericCount,
+                            explicitCall = true, using = ast.using, labels = ast.argumentNames, callEvaluation = callEvaluation)
+                    val law = partial.postconditionProof?.takeIf {
+                        kernel.isTypeDefEq(scope.context, kernel.infer(scope.context, it), packet.goal(partial.term))
+                    } ?: throw LogicDiagnostic(ast.span, "the partial application does not establish the callback postcondition")
+                    return packet.certified(partial, law)
+                }
+            }
             if (target?.totalContract != null && (ast is Expr.Name || ast is Expr.TypeApply || ast is Expr.Field)) {
                 val reference = (ast as? Expr.TypeApply)?.callee ?: ast
                 val declaration = directCallee(reference, scope)?.second?.let(checkedCallable)
@@ -2923,13 +2975,15 @@ internal class LogicTerms(
                 local.bindProgramLocal(name, binding.type, binding.initializer.term, parameterGroups = binding.parameterGroups)
             else -> local.extend(name, binding.type, parameterGroups = binding.parameterGroups)
         }
-        binding.initializer.postconditionProof?.let { bound.withFact(it.weaken(1)) } ?: bound
+        val known = binding.initializer.argumentFacts.fold(bound) { local, fact -> local.withFact(fact.weaken(1)) }
+        binding.initializer.postconditionProof?.let { known.withFact(it.weaken(1)) } ?: known
     }
 
     internal fun programLet(binding: BlockBinding<PureValue>, body: PureValue): PureValue =
         PureValue(SirValue.Let(binding.type, binding.initializer.sir, body.sir, binding.loop),
             LymTerm.Let(binding.name, binding.type, binding.initializer.term, body.term),
-            body.postconditionProof?.let { LymTerm.Let(binding.name, binding.type, binding.initializer.term, it) })
+            body.postconditionProof?.let { LymTerm.Let(binding.name, binding.type, binding.initializer.term, it) },
+            argumentFacts = body.argumentFacts.map { LymTerm.Let(binding.name, binding.type, binding.initializer.term, it) })
 
     internal fun bindGhostAlias(scope: LogicScope, name: String, term: LymTerm, type: LymTerm): LogicScope {
         val bound = scope.withAlias(name, term, isGhost = true)
@@ -3369,8 +3423,10 @@ internal class LogicTerms(
             val projection = checkedAccessor(field) ?: throw LogicPendingDeclaration(field, span)
             ResolvedProjection(projection, packet.constructor.levels, listOf(packet.data, packet.predicate)).programValue(function)
         }
-        val evidence = contract?.let {
-            CallbackEvidence(scope, currentScope, packet?.property(function.term) { effectArgumentAccessor(it, span) })
+        val evidence = when {
+            contract != null -> CallbackEvidence(scope, currentScope, packet?.property(function.term) { effectArgumentAccessor(it, span) })
+            function.remainingPostGroups > 0 -> CallbackEvidence(scope, currentScope, function.postconditionProof)
+            else -> null
         }
         val proofs = returnedRequirements(selected.term, scope, operands.size, span, alias, using,
             if (evidence == null) currentScope else evidence::atEntry)
@@ -3389,7 +3445,9 @@ internal class LogicTerms(
             }
         }
         val (term, arguments) = applyOperands(selected.term, inputs, scope, currentScope, evidence)
-        return PureValue(SirValue.Apply(selected.sir, arguments), term, evidence?.postcondition)
+        return PureValue(SirValue.Apply(selected.sir, arguments), term, evidence?.postcondition,
+            argumentFacts = evidence?.operandFacts().orEmpty(),
+            remainingPostGroups = (function.remainingPostGroups - 1).coerceAtLeast(0))
     }
 
     /** Facts are scoped to this application. Each operand is evaluated once, before
@@ -3399,13 +3457,17 @@ internal class LogicTerms(
     ) {
         private val facts = mutableListOf<Pair<Int, LymTerm>>()
         fun accept(argument: PureValue, added: Int, depth: Int) {
+            argument.argumentFacts.forEach { facts.add(depth to it) }
             argument.postconditionProof?.let { facts.add(depth to it) }
             postcondition = postcondition?.let { LymTerm.App(it.weaken(added), argument.term) }
         }
 
+        fun operandFacts(entry: LogicScope = current?.invoke() ?: initial): List<LymTerm> =
+            facts.map { (depth, proof) -> proof.weaken(entry.bindings.size - depth) }
+
         fun atEntry(): LogicScope {
             val entry = current?.invoke() ?: initial
-            return facts.fold(entry) { local, (depth, proof) -> local.withFact(proof.weaken(entry.bindings.size - depth)) }
+            return operandFacts(entry).fold(entry) { local, proof -> local.withFact(proof) }
         }
     }
 
@@ -3992,7 +4054,8 @@ internal class LogicTerms(
         val proof = purePostcondition(call.name)?.let { certificate ->
             arguments.fold(LymTerm.Const(certificate, call.universes) as LymTerm, LymTerm::App)
         }
-        return PureValue(call, term, proof)
+        val remaining = if (proof == null) 0 else parameterGroups[call.name]?.sizes?.lastIndex ?: 0
+        return PureValue(call, term, proof, remainingPostGroups = remaining)
     }
 
     private fun orderedArgument(

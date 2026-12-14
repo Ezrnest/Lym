@@ -71,13 +71,14 @@ internal fun LogicTerms.certifyTotalCallback(
         claim = (claim as? LymTerm.Pi)?.codomain
             ?: throw LogicDiagnostic(span, "total callback postcondition does not match the argument group")
     }
-    val proof = result.postconditionProof?.takeIf {
-        kernel.isTypeDefEq(entry.context, kernel.infer(entry.context, it), claim)
-    } ?: implicitEvidence(entry, claim)
+    val proof = returnEvidence(entry, result, claim)
         ?: throw LogicDiagnostic(span, "cannot establish the total callback postcondition for this result")
     val law = entry.lambda(proof, outer.bindings.size)
-    val constructor = refinement.constructor
+    return refinement.certified(lambda, law)
+}
+
+internal fun EffectValueRefinement.certified(lambda: PureValue, law: LymTerm): PureValue {
     val packed = SirValue.Constructor(EffectValueRefinement.family, constructor.name, constructor.levels,
-        listOf(refinement.data, refinement.predicate), listOf(lambda.sir, SirValue.Proof(law)))
-    return PureValue(packed, refinement.pack(lambda.term, law))
+        listOf(data, predicate), listOf(lambda.sir, SirValue.Proof(law)))
+    return PureValue(packed, pack(lambda.term, law))
 }
