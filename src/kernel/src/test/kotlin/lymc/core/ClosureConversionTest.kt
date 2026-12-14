@@ -50,6 +50,33 @@ class ClosureConversionTest {
     }
 
     @Test
+    fun repeatedComparisonsGetFreshFuelAndRespectChangesInVisibility() {
+        val pair = LymTerm.Const(LName("pair"))
+        val alias = LymTerm.Const(LName("alias"))
+        val value = LymTerm.Const(LName("value"))
+        val left = pair.app(alias).app(alias)
+        val right = pair.app(value).app(value)
+        var visible = true
+        val conversion = ClosureConversion(
+            { if (visible && it == alias) value else null }, { null }, { _, _ -> false }, 16,
+            { error("unexpected projection") },
+        ) {}
+        assertTrue(conversion.equal(left, right))
+        assertTrue(conversion.equal(left, right))
+        visible = false
+        assertFalse(conversion.equal(left, right))
+    }
+
+    @Test
+    fun aTelescopeCapturesOnlyReachableArguments() {
+        val actuals = List(100) { bound(it) }
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 8, { error("unexpected projection") }) {}
+        assertTrue(conversion.equal(bound(99), bound(0), actuals, 0, 100))
+        assertFalse(conversion.equal(bound(98), bound(0), actuals, 0, 100))
+        assertFalse(equal(LymTerm.Lam(domain, bound(0)), LymTerm.Lam(domain, LymTerm.Const(LName("value")))))
+    }
+
+    @Test
     fun aSharedReductionIsReusedEvenWhenItsResultIsAtomic() {
         val pair = LymTerm.Const(LName("pair"))
         val value = LymTerm.Const(LName("value"))

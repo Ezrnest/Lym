@@ -2123,9 +2123,7 @@ class LymKernel private constructor(
             leftWhnf is LymTerm.Sort && rightWhnf is LymTerm.Sort ->
                 leftWhnf.level.equivalentTo(rightWhnf.level)
             leftWhnf is LymTerm.Const && rightWhnf is LymTerm.Const ->
-                leftWhnf.name == rightWhnf.name &&
-                    leftWhnf.levels.size == rightWhnf.levels.size &&
-                    equivalentLevels(leftWhnf.levels, rightWhnf.levels)
+                leftWhnf.name == rightWhnf.name && equivalentLevels(leftWhnf.levels, rightWhnf.levels)
             leftWhnf is LymTerm.App || rightWhnf is LymTerm.App ->
                 defEqApplications(context, leftWhnf, rightWhnf, checked)
             leftWhnf is LymTerm.Pi && rightWhnf is LymTerm.Pi ->
@@ -2178,18 +2176,22 @@ class LymKernel private constructor(
             defEqSpine(context, first, second, checkedApplications = true)
     }
 
+    // Alignment is non-reentrant. Resolve declarations through the current environment
+    // even after the kernel has installed more declarations or sealed a file.
+    private val closureConversion = ClosureConversion(
+        unfold = { reduceAtomicHead(it, UnfoldingGuard.empty)?.term },
+        recursor = { environment.lookupRecursorByName(it) },
+        proofParameter = ::declaredProofParameter,
+        limit = APPLICATION_ALIGNMENT_LIMIT,
+        projection = ::projectionApplication,
+        charge = { speculativeTransforms?.active()?.visitStep() },
+    )
+
     private fun checkedClosuresEqual(
         left: LymTerm, right: LymTerm, arguments: List<LymTerm> = emptyList(), start: Int = 0, end: Int = 0,
     ): Boolean {
         val ownsBudget = speculativeTransforms?.active() == null
-        fun compare(): Boolean = ClosureConversion(
-            unfold = { reduceAtomicHead(it, UnfoldingGuard.empty)?.term },
-            recursor = environment::lookupRecursorByName,
-            proofParameter = ::declaredProofParameter,
-            remaining = APPLICATION_ALIGNMENT_LIMIT,
-            projection = ::projectionApplication,
-            charge = { speculativeTransforms?.active()?.visitStep() },
-        ).equal(left, right, arguments, start, end)
+        fun compare(): Boolean = closureConversion.equal(left, right, arguments, start, end)
 
         aligningApplications = true
         return try {
@@ -2379,13 +2381,6 @@ class LymKernel private constructor(
             ParameterSort(declaration.universeParameters, inferred.level)
         }
         return sort.isProofAt(constant.levels)
-    }
-
-    private fun equivalentLevels(left: List<CoreLevel>, right: List<CoreLevel>): Boolean {
-        for (index in left.indices) {
-            if (!left[index].equivalentTo(right[index])) return false
-        }
-        return true
     }
 
     private fun canReuseCheckedTheoremQueries(): Boolean = provisionalDeclarations.isEmpty() &&

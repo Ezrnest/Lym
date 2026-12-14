@@ -10,7 +10,7 @@ internal class ClosureConversion(
     private val unfold: (LymTerm.Const) -> LymTerm?,
     private val recursor: (LName) -> CoreRecursor?,
     private val proofParameter: (LymTerm.Const, Int) -> Boolean,
-    private var remaining: Int,
+    private val limit: Int,
     private val projection: (LymTerm.Proj) -> LymTerm,
     private val charge: () -> Unit,
 ) {
@@ -41,7 +41,7 @@ internal class ClosureConversion(
         val term: LymTerm,
         val env: Environment?,
         val arguments: Operand?,
-        val variable: Int? = null,
+        val variable: Int = 0,
     ) {
         val arity: Int get() = arguments?.size ?: 0
     }
@@ -61,6 +61,7 @@ internal class ClosureConversion(
     // A closure retains its entire lexical environment. Keep only a small
     // direct-mapped set of completed equations for diamonds in the proof DAG.
     private var completed: Array<Equation?>? = null
+    private var remaining = 0
 
     private fun scopeOf(term: LymTerm, env: Environment?): Environment? =
         if (env == null || term.maxLooseBVarIndex < 0) null else env
@@ -69,12 +70,20 @@ internal class ClosureConversion(
     fun equal(
         left: LymTerm, right: LymTerm, arguments: List<LymTerm> = emptyList(), start: Int = 0, end: Int = 0,
     ): Boolean {
+        remaining = limit
         var env: Environment? = null
-        for (i in start until end) {
+        // Only the innermost actuals can be reached by the free indices of right.
+        val first = maxOf(start, end - 1 - right.maxLooseBVarIndex)
+        for (i in first until end) {
             if (!step()) return false
             env = Environment(env, level = 0, value = arguments[i])
         }
-        return compare(left, null, right, env, 0)
+        return try {
+            compare(left, null, right, env, 0)
+        } finally {
+            // Neither captured terms nor equalities can cross a conversion scope.
+            completed?.fill(null)
+        }
     }
 
     private fun step(): Boolean {
@@ -171,8 +180,7 @@ internal class ClosureConversion(
     private fun sameConstant(left: Head, right: Head): Boolean {
         val x = left.term as? LymTerm.Const ?: return false
         val y = right.term as? LymTerm.Const ?: return false
-        return x.name == y.name && left.arity == right.arity &&
-            x.levels.size == y.levels.size && x.levels.indices.all { x.levels[it].equivalentTo(y.levels[it]) }
+        return x.name == y.name && left.arity == right.arity && equivalentLevels(x.levels, y.levels)
     }
 
     private fun congruent(a: Head, b: Head, depth: Int): Boolean {
@@ -180,7 +188,7 @@ internal class ClosureConversion(
         val x = a.term
         val y = b.term
         val same = when {
-            a.variable != null -> a.variable == b.variable
+            x is LymTerm.BVar -> y is LymTerm.BVar && a.variable == b.variable
             x is LymTerm.Const -> sameConstant(a, b)
             x is LymTerm.Sort && y is LymTerm.Sort -> x.level.equivalentTo(y.level)
             x is LymTerm.Literal && y is LymTerm.Literal -> x.value == y.value
