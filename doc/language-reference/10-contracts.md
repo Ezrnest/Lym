@@ -371,7 +371,7 @@ public fun retry(c: Count, issue: RuntimeException, f: fun(stop: Bool): Nat #thr
 
 回调可以读取一个对象的数组内容并改写另一对象的计数。若 `#reads {x.contents,h.n}`、`#modifies {h.n}` 且两者的分配可以区分，调用方可用实际读写上界证明 `x.contents` 在返回和抛出时都保持。每次调用先在当前堆确定数组，再根据该次调用的保证推导下一次的入口。允许改写数组后，先前的结论需要单独的后件。将原值写回同一槽位也需要写权限。[第二次抛出、原异常和独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt) · [带存储记录的读范围](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
 
-签名允许多种异常时，`error` 按共同异常上界使用。运行时保留实际异常对象。这里验证的是调用方就地处理异常的情形，未处理异常的传播还须符合所在程序的出口证明要求。 [错用异常和漏写反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立客户核对异常身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+调用方也可直接向外抛出，并分别写出 `#ensures throws { error == issue }` 和两次更新的后件。回调工作体以返回值区分正常结果和用户异常。验证器用实际句柄、参数和本次入口的正常退出证明排除工作体额外失败，再对返回值中的两条路径分别检查。这里无需假定调用一定终止。签名允许多种异常时，`error` 按共同异常上界使用。运行时保留实际异常对象。 [错用异常和漏写反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立客户核对异常身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 程序回调的读写和终止保证
 

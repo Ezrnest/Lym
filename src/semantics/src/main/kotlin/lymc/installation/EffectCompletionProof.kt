@@ -49,6 +49,10 @@ private val codeSpec = LName("lym.program.computation.CodeSpec")
 private val machineType = semantics.child("Machine")
 private val hasCompletion = semantics.child("HasCompletion")
 private val completionPost = semantics.child("CompletionPost")
+private val completedWithNormalExit = semantics.child("completedWithNormalExit")
+private val reachedWithNormalExit = semantics.child("reachedWithNormalExit")
+private val normalExit = semantics.child("normalExit")
+private val falseElimProp = preludeName("lym.logic.falseElimProp")
 private val mapCompletionPost = semantics.child("mapCompletionPost")
 private val exitCondition = semantics.child("exitCondition")
 private val mapExitCondition = semantics.child("mapExitCondition")
@@ -149,6 +153,7 @@ internal val effectCompletionReferences = setOf(codeSpec, machineType, hasComple
     entryHeapRequestCompletion, withEntryHeap, factoryCreationCompletes, bindFactoryCompletion, bindCallbackCompletion, bindCallbackExit,
     EffectCore.invoke, EffectCore.function, invokeCompletion, selectedClosureCompletionPostAt,
     liveState.child("intro"), sameNormalRegistry, concatenateNormalRegistryGrowth) +
+    setOf(completedWithNormalExit, reachedWithNormalExit, normalExit, falseElimProp) + callbackNormalExitReferences +
     linkedCallReferences + linkedRecursiveLoopReferences + linkedFactoryReferences + completionHeapReferences +
     CompletionEdge.entries.flatMap { listOf(it.post, it.rule) }
 
@@ -428,7 +433,9 @@ private fun linkedCompletionGoal(
     }.toMap()
     val targets = body.registeredCalls.keys.filter { it in returnedClosures || linkedWorkers.callee(it.target).sourceInterface.contract.hasRunLaw(runProof) }
     val factories = body.factorySlots.keys.toList()
+    val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
     val requirements = LinkedWorkerRequirements(targets, factories, loops = body.proofPoints.accessibleLoops,
+        callbackParameters = normalCallbackParameters(body.arguments).filter { it in invoked },
         callbacks = body.callbackSlots.keys.toList(), callbackAdapters = body.callbackAdapterSlots.keys.toList())
     // Only request callee observations when this proof actually consumes
     // them. E.g. an open receiver needs field admission for termination,
@@ -489,7 +496,6 @@ private fun linkedCompletionGoal(
     var prepared = calls.context
     val callbackLaws = mutableMapOf<Int, CallbackRunLaws>()
     if (heapLayouts != null) {
-        val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
         for ((index, shape) in body.arguments.callbackParameters) {
             if (index !in invoked) continue
             if (runProof == RunProof.Completion && shape.bounds?.terminating != true) continue
@@ -2783,7 +2789,13 @@ private class EffectCompletionProof(
             addInvocationFrames(scope, machine, result, program, before, target, growth,
                 frame.invocation.apply(scope, actual), frame.policy, emptyMap(), completed, observation, actual, law?.posts)
         }
-        return composeInvocationAtExit(scope, machine, result, program, before, target, completed, observation, framed = framed)
+        // The worker returns its tagged reply normally. A user exception is
+        // still an ordinary reply here and must pass the caller's dispatch.
+        val registry = checkNotNull(machine.linked?.registry)
+        val normal = registry.callbackNormal(scope, site)
+        val atEntry = LymTerm.App(LymTerm.App(normal, before.value), checkNotNull(before.growth))
+        return composeInvocationAtExit(scope, machine, result, program, before, target, completed, observation,
+            framed = framed, normalRun = atEntry)
     }
 
     private fun proveCall(
@@ -2988,11 +3000,11 @@ private class EffectCompletionProof(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm,
         before: CompletionState, target: RequiredCompletion, completed: LymTerm,
         observation: ObservedCallExit? = null, capturesFailure: Boolean = false, returnsOutcome: Boolean = false,
-        framed: FramedCallCompletion? = null,
+        framed: FramedCallCompletion? = null, normalRun: LymTerm? = null,
     ): LymTerm {
         val entry = listOf(program, before.value, checkNotNull(before.growth))
         val conclusion = target.predicate
-        if (machine.runProof == RunProof.Completion && observation == null && framed == null &&
+        if (normalRun == null && machine.runProof == RunProof.Completion && observation == null && framed == null &&
             before.objects.isEmpty() && !before.hasVirtualReceipts && before.issuedCallbacks.isEmpty()) {
             val reply = if (capturesFailure) machine.exitType(result) else result
             val normal = continueAtExit(scope, machine, reply, target.demand, raised = false, before.frozen)
@@ -3011,7 +3023,17 @@ private class EffectCompletionProof(
             before.reachedHeap == null -> signed
             else -> CoreOccurrenceSpecialization(heapAt(machine, before.value), before.reachedHeap, 0)(signed)
         }
-        val exit = RetainedCallExit(before, result, capturesFailure, knownPost, observation, returnsOutcome, framed?.fields.orEmpty())
+        val run = framed?.proof ?: completed
+        val (post, proof) = if (normalRun == null) knownPost to run else {
+            val normal = applyConstant(normalExit, listOf(machine.levels.first()),
+                listOf(machine.errorType.weaken(2), result.weaken(2), bound(1)))
+            val held = knownPost.weaken(2).applyKnownLambdas(listOf(bound(1), bound(0)))
+            val strengthened = machine.postBranch(machine.exitType(result), ProofConjunction(listOf(held, normal)).type)
+            val establish = machine.runProof.rule(completedWithNormalExit, reachedWithNormalExit)
+            strengthened to machine.apply(establish, listOf(result, program, before.value, knownPost, run, normalRun))
+        }
+        val exit = RetainedCallExit(before, result, capturesFailure, post, observation, returnsOutcome, framed?.fields.orEmpty(),
+            normalRun != null)
         val normal = continueRetainingObjects(scope, machine, exit, target, raised = false)
         val raised = continueRetainingObjects(scope, machine, exit, target, raised = true)
         val rule = when {
@@ -3020,7 +3042,7 @@ private class EffectCompletionProof(
             capturesFailure -> machine.runProof.rule(linkedAllocatedCapturePost, linkedAllocatedCaptureExitPost)
             else -> machine.runProof.rule(linkedAllocatedPost, linkedAllocatedExitPost)
         }
-        return machine.applyLinked(rule, result, entry + listOf(knownPost, framed?.proof ?: completed, conclusion, normal, raised))
+        return machine.applyLinked(rule, result, entry + listOf(post, proof, conclusion, normal, raised))
     }
 
     private data class ObservedCallExit(
@@ -3038,7 +3060,7 @@ private class EffectCompletionProof(
     private class RetainedCallExit(
         val before: CompletionState, val result: LymTerm, val capturesFailure: Boolean,
         val knownPost: LymTerm, val observation: ObservedCallExit?, val returnsOutcome: Boolean,
-        val frames: List<InvocationNominalFrame>,
+        val frames: List<InvocationNominalFrame>, val normalRun: Boolean,
     ) {
         // Both exit continuations capture the same call inputs. Transport to each reached heap
         // still needs that exit's own positions, directory, growth and observation.
@@ -3088,6 +3110,17 @@ private class EffectCompletionProof(
             val growth = delta?.let { inner.extend("callGrowth", it) } ?: inner
             val growthDepth = growth.size - inner.size
             val admitted = growth.extend("transport", transport.weaken(growthDepth)).extend("callPost", known.weaken(growthDepth + 1))
+            val joined = if (call.normalRun) {
+                val (head, clauses) = checkNotNull(known.constantApplication())
+                check(head.name == conjunction && clauses.size == 2)
+                if (raised) {
+                    val inconsistent = ProofConjunction(clauses).map { it.weaken(growthDepth + 2) }.project(1, bound(0))
+                    val absurd = applyConstant(falseElimProp, emptyList(), listOf(goal.weaken(growthDepth + 2), inconsistent))
+                    val continuation = LymTerm.Lam(transport.weaken(growthDepth), LymTerm.Lam(known.weaken(growthDepth + 1), absurd))
+                    return@abstractState delta?.let { LymTerm.Lam(it, continuation) } ?: continuation
+                }
+                clauses
+            } else null
             val positions = applyConstant(completionPositionType, levels, endpoints).weaken(growthDepth + 2)
             val directory = applyConstant(completionDirectoryType, levels, endpoints).weaken(growthDepth + 3)
             val reached = admitted.extend("positions", positions).extend("directory", directory)
@@ -3096,8 +3129,8 @@ private class EffectCompletionProof(
             val captured = call.capturedAt(scopedDepth)
             val restored = transportCompletionObjects(world.weaken(depth), rank, priorHeap.weaken(depth), reachedHeap.weaken(depth),
                 bound(1), bound(0), captured.objects, heapAccessors::getValue)
-            var knownProof = bound(2)
-            var knownType = known.weaken(depth)
+            var knownProof = joined?.let { ProofConjunction(it).map { term -> term.weaken(depth) }.project(0, bound(2)) } ?: bound(2)
+            var knownType = (joined?.first() ?: known).weaken(depth)
             val frameFacts = call.frames.asReversed().map { frame ->
                 val (head, conjuncts) = kernel.whnf(reached, knownType).constantApplication()
                     ?: reject("signed call frame lacks its checked conjunction")

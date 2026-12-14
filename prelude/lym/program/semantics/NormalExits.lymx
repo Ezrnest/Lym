@@ -252,6 +252,25 @@ public type NormalRunAt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     A: Type h,p: Computation<S,E,A>,before: St) =
     (outcome: Exit<E,A>) -> (after: St) -> Runs<S,K,spec,E,St,m,A,p,before,outcome,after> -> normalExit(outcome)
 
+// Both facts must describe the very same run, also when the payload
+// carries a user exception. No uniqueness or termination follows from
+// the normal-exit receipt alone.
+public theorem completedWithNormalExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    p: Computation<S,E,A>,before: St,post: (Exit<E,A>, St) -> Prop,
+    known: CompletionPost(S,K,spec,E,St,m,A,p,before,post),normal: NormalRunAt<S,K,spec,E,St,m,A,p,before>):
+    CompletionPost(S,K,spec,E,St,m,A,p,before,{ ex: Exit<E,A>,s: St -> And<post(ex,s),normalExit(ex)> }) by proof {
+    @destruct(known,Exists(actual,held))
+    @exact(Exists(actual,And(held,normal(actual.outcome)(actual.after)(actual.evidence))))
+}
+
+public theorem reachedWithNormalExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h>(
+    p: Computation<S,E,A>,before: St,post: (Exit<E,A>, St) -> Prop,
+    known: ExitPost<S,K,spec,E,St,m,A,p,before,post>,normal: NormalRunAt<S,K,spec,E,St,m,A,p,before>):
+    ExitPost<S,K,spec,E,St,m,A,p,before,{ ex: Exit<E,A>,s: St -> And<post(ex,s),normalExit(ex)> }> by proof {
+    @intro(ex) @intro(after) @intro(run)
+    @exact(And(known(ex,after,run),normal(ex)(after)(run)))
+}
+
 public type NormalRunOr(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,
     A: Type h,p: Computation<S,E,A>,before: St,structural: Prop) =
     Or<NormalRunAt<S,K,spec,E,St,m,A,p,before>,structural>

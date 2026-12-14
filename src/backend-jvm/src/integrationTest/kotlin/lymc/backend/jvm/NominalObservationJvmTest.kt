@@ -44,13 +44,29 @@ class NominalObservationJvmTest {
                 #ensures { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
                 #ensures { result == issue } =
                 try { visit(c,t,issue,false); visit(c,t,issue,true); issue } catch { case caught: RuntimeException => caught }
+            public fun propagate(c: Box,t: Counter,issue: RuntimeException,
+                visit: (fun(x: Box,h: Counter,e: RuntimeException,stop: Bool): Unit #throws RuntimeException #terminating
+                    #reads {x.contents,h.n} #modifies {h.n}
+                    #ensures { h.n == Nat.Succ(old(h.n)) }
+                    #ensures throws { if (stop) ((error == e) ∧ (h.n == Nat.Succ(old(h.n)))) else False })): Unit
+                #throws RuntimeException #terminating
+                #ensures { c.contents == old(c.contents) }
+                #ensures { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
+                #ensures throws { c.contents == old(c.contents) }
+                #ensures throws { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
+                #ensures throws { error == issue } {
+                visit(c,t,issue,false)
+                visit(c,t,issue,true)
+            }
         """.trimIndent()
         provider.writeText(source)
-        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("observe.jar"), listOf("cells.observe")) {
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("observe.jar"), listOf("cells.observe", "cells.propagate")) {
             assertTrue(it.trustedAxioms.isEmpty())
         }
         CompilationSession().use { verifier ->
             for (bad in listOf(
+                source.replace("#ensures throws { error == issue }", "#ensures throws { False }"),
+                source.replace("#ensures throws { t.n == Nat.Succ(Nat.Succ(old(t.n))) }", "#ensures throws { t.n == Nat.Succ(old(t.n)) }"),
                 source.replace("#modifies {h.n}", "#modifies {h.n,x.contents}"),
                 source.replace("visit(c,t,issue,false)", "visit(c,t,issue,true)"),
                 source.replace("Nat.Succ(Nat.Succ(old(t.n)))", "Nat.Succ(old(t.n))"),
@@ -81,7 +97,10 @@ class NominalObservationJvmTest {
                 val t = Counter(0)
                 val failure = RuntimeException("stop")
                 val caught = observe(c,t,failure,record)
-                return ([t.n,a.getIndexed(Index<3>(1,True.intro))],sameRef(caught,failure))
+                val other = Counter(10)
+                val again = try { propagate(c,other,failure,record); RuntimeException("unexpected") }
+                    catch { case raised: RuntimeException => raised }
+                return ([t.n,other.n,a.getIndexed(Index<3>(1,True.intro))],sameRef(caught,failure) && sameRef(again,failure))
             }
         """.trimIndent()
         val compilation = CompilationSession(listOf(logic)).use { compiler ->
@@ -97,7 +116,7 @@ class NominalObservationJvmTest {
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val application = root.resolve("client.jar")
         generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
-        withJvmFixture(application) { assertEquals("([2, 9], true)", it.display()) }
+        withJvmFixture(application) { assertEquals("([2, 12, 9], true)", it.display()) }
     }
 
     @Test fun publicSnapshotsConsumeNoStorageAndStillSelectTheRightArrayAtInvocation() {
