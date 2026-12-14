@@ -73,6 +73,76 @@ class GhostAssignmentJvmTest {
         reject(file, source.replace("c.value = n", "c.value = version.value"), "ghost binding")
     }
 
+    @Test fun loopHistoryIsReestablishedOnEachExitAndBackEdgeWithoutRuntimeLists() {
+        val file = fixture("ghistory", "LoopHistory")
+        val source = file.readText()
+        val checked = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("ghistory.both"))
+        val jar = root.resolve("history.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("(3, 1)", it.display()) }
+        JarFile(jar.toFile()).use { archive ->
+            val records = archive.entries().asSequence().filter { it.name.contains("\$Record") }.toList()
+            // The one executable record is the returned pair.
+            assertEquals(1, records.size)
+        }
+        reject(file, source.replace("history: List<Nat> = []", "history: List<Nat> = [size]"), "loop entry")
+        reject(file, source.replaceFirst("history = extended", "history = oldHistory"), "actual #exits")
+        reject(file, source.replace("history = extended\n                    continue",
+            "history = oldHistory\n                    continue"), "loop back edge")
+        reject(file, source.replace("return count", "return history"), "ghost binding")
+        reject(file, source.replace("check { history == recorded(count) }", "check { history == recorded(size) }"), "no local evidence")
+    }
+
+    @Test fun mixedUniverseWitnessesStayInOnePropositionAcrossSeveralAssignments() {
+        val file = root.resolve("state").createDirectories().resolve("Mixed.lym")
+        val source = """
+            package state
+            import lym.core.*
+
+            public inductive class Model(left: Nat): Type 3
+
+            public fun repeat(n: Nat): Nat #nothrow {
+                var rest = n
+                ghost var m = Model(n)
+                ghost var saved: Nat = n
+                while (true)
+                    #invariant { m.left == rest }
+                    #invariant { saved == m.left }
+                    #exits { m.left == rest }
+                    #exits { saved == m.left } {
+                    when (rest) {
+                        case Nat.Zero => {
+                            check { saved == rest } by proof {
+                                @have(h,saved == m.left) { @assumption() }
+                                @have(k,m.left == rest) { @assumption() }
+                                @exact(eqTrans(saved,m.left,rest,h,k))
+                            }
+                            check { m.left == saved } by proof {
+                                @have(h,saved == m.left) { @assumption() }
+                                @exact(eqSym(saved,m.left,h))
+                            }
+                            break
+                        }
+                        case Nat.Succ(t) => {
+                            if (true) { saved = t } else { saved = t }
+                            rest = t
+                            m = Model(saved)
+                            continue
+                        }
+                    }
+                }
+                check { m.left == rest } by proof { @assumption() }
+                check { saved == m.left } by proof { @assumption() }
+                return rest
+            }
+        """.trimIndent()
+        file.writeText(source)
+        CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        reject(file, source.replace("m = Model(saved)", "m = Model(n)"), "loop back edge")
+        reject(file, source.replace("rest = t", "val saved = n\n                rest = t"), "hidden by a local")
+    }
+
     @Test fun joiningTwoProofLocalsEvaluatesTheRuntimeGuardExactlyOnce() {
         val file = root.resolve("calls").createDirectories().resolve("Calls.lym")
         val source = """

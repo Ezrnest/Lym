@@ -28,7 +28,7 @@ internal class LoopInvariantPosition(
 )
 
 internal class CheckedLoopInvariants(
-    clauses: List<LoopInvariantClause>, private val entryDepth: Int, bind: (LymTerm) -> LymTerm.Lam,
+    clauses: List<LoopInvariantClause>, private val entryDepth: Int, val ghosts: GhostLoopClaims? = null, bind: (LymTerm) -> LymTerm.Lam,
 ) {
     private class Part(
         val source: LoopInvariantClause,
@@ -47,6 +47,13 @@ internal class CheckedLoopInvariants(
         LymTerm.App(function.weaken(scope.bindings.size - entryDepth), packet)
 
     fun prove(terms: LogicTerms, scope: LogicScope, packet: LymTerm, initial: Boolean = false): LymTerm? {
+        if (ghosts != null) {
+            val proof = ghosts.introduce(terms, scope, packet)
+            if (initial && proof == null) {
+                throw LogicDiagnostic(ghosts.span, "loop entry needs evidence that its actual state satisfies the invariant")
+            }
+            return proof
+        }
         val goals = parts.map { atPacket(scope, it.predicate, packet) }
         val proofs = parts.zip(goals).map { (part, goal) ->
             val proof = part.source.initialize?.takeIf { initial }?.invoke(scope, goal)
@@ -76,6 +83,7 @@ internal class CheckedLoopInvariants(
     }
 
     fun expose(scope: LogicScope, packet: LymTerm, proof: LymTerm): LogicScope {
+        if (ghosts != null) return ghosts.expose(scope, packet, proof)
         val goals = parts.map { atPacket(scope, it.predicate, packet) }
         return ContractConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
     }
@@ -95,10 +103,11 @@ internal class CheckedLoopInvariants(
 
 /** Source clauses share one exit proof field in the loop's state packet. */
 internal class CheckedLoopExits(
-    clauses: List<Pair<Exits, LymTerm>>, data: LymTerm, private val entryDepth: Int, bind: (LymTerm) -> LymTerm.Lam,
+    clauses: List<Pair<Exits, LymTerm>>, data: LymTerm, private val entryDepth: Int,
+    private val ghosts: GhostLoopClaims? = null, bind: (LymTerm) -> LymTerm.Lam,
 ) {
     private val parts = clauses.map { (source, proposition) -> source to bind(proposition) }
-    private val refinement = EffectValueRefinement(data, bind(ContractConjunction(clauses.map { it.second }).type))
+    private val refinement = EffectValueRefinement(data, bind(ghosts?.proposition ?: ContractConjunction(clauses.map { it.second }).type))
 
     fun refinementAt(depth: Int): EffectValueRefinement = refinement.weaken(depth - entryDepth)
 
@@ -106,6 +115,7 @@ internal class CheckedLoopExits(
         parts.map { (_, predicate) -> LymTerm.App(predicate.weaken(scope.bindings.size - entryDepth), packet) }
 
     fun prove(terms: LogicTerms, scope: LogicScope, packet: LymTerm, natural: Boolean = false): LymTerm? {
+        if (ghosts != null) return ghosts.introduce(terms, scope, packet, natural)
         val goals = goals(scope, packet)
         val proofs = parts.zip(goals).map { (part, goal) ->
             val source = part.first
@@ -118,6 +128,7 @@ internal class CheckedLoopExits(
     }
 
     fun expose(scope: LogicScope, packet: LymTerm, proof: LymTerm): LogicScope {
+        if (ghosts != null) return ghosts.expose(scope, packet, proof)
         val goals = goals(scope, packet)
         return ContractConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
     }

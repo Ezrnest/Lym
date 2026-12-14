@@ -12,8 +12,8 @@ import lymc.frontend.ast.ValStmt
 import lymc.frontend.ast.VarStmt
 
 /** Versions share a declared type, even if an enclosing runtime local is later rebound. */
-internal class GhostVariable(val name: String, private val type: LymTerm, private val depth: Int) {
-    fun typeAt(scope: LogicScope): LymTerm = type.weaken(scope.bindings.size - depth)
+internal class GhostVariable(val name: String, private val type: LymTerm, private val depth: Int, private val width: Int) {
+    fun typeAt(scope: LogicScope): LymTerm = type.weaken(scope.bindings.size - depth, under = width)
 }
 
 /**
@@ -21,15 +21,15 @@ internal class GhostVariable(val name: String, private val type: LymTerm, privat
  * runtime local, request or capture. A conditional joins each written value
  * with the same checked eliminator that interprets the user's proof.
  */
-internal class GhostAssignments(private val terms: LogicTerms) {
-    private var owned: Set<GhostVariable> = emptySet()
+internal class GhostAssignments(private val terms: LogicTerms, carried: List<GhostVariable> = emptyList()) {
+    private var owned: Set<GhostVariable> = carried.toSet()
 
     val hasVariables: Boolean get() = owned.isNotEmpty()
 
     fun statement(
-        statement: Stmt, scope: LogicScope, guard: (Expr) -> Pair<LogicScope, LymTerm>,
+        statement: Stmt, scope: LogicScope, witnessWidth: Int = 0, guard: (Expr) -> Pair<LogicScope, LymTerm>,
     ): LogicScope? = when (statement) {
-        is GhostStmt -> Local(scope).run { execute(statement.statement); current }
+        is GhostStmt -> Local(scope, witnessWidth).run { execute(statement.statement); current }
         is AssignStmt -> scope.ghostVariable(statement.name)?.let { Local(scope).run { execute(statement); current } }
         is ExprStmt -> {
             val condition = statement.expr as? Expr.If
@@ -37,7 +37,11 @@ internal class GhostAssignments(private val terms: LogicTerms) {
                 // In ordinary control flow evaluate the guard once, before
                 // either proof branch. An explicit ghost block is pure throughout.
                 val (entered, value) = guard(condition.condition)
-                Local(entered).run { merge(condition, value); current }
+                val frame = entered.ghostLoop
+                val opened = frame?.open(entered) ?: entered
+                val width = frame?.width ?: 0
+                val next = Local(opened, width).run { merge(condition, value.weaken(width)); current }
+                frame?.save(entered, opened, next) ?: next
             }
         }
         else -> null
@@ -60,7 +64,7 @@ internal class GhostAssignments(private val terms: LogicTerms) {
         return branch(condition.thenBranch) && branch(condition.elseBranch) && changed
     }
 
-    private inner class Local(var current: LogicScope) {
+    private inner class Local(var current: LogicScope, private val witnessWidth: Int = 0) {
         private val written = linkedMapOf<GhostVariable, LymTerm>()
 
         private fun assign(variable: GhostVariable, value: LymTerm) {
@@ -77,7 +81,7 @@ internal class GhostAssignments(private val terms: LogicTerms) {
                     }
                     val type = statement.type?.let { terms.typeAnnotation(it, current) }
                     val (value, actual) = terms.checkedGhostInitializer(statement.value, current, type)
-                    val variable = GhostVariable(statement.name, actual, current.bindings.size)
+                    val variable = GhostVariable(statement.name, actual, current.bindings.size, witnessWidth)
                     owned += variable
                     current = current.withGhostVariable(variable, value)
                 }

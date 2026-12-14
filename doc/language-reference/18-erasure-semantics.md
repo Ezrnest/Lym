@@ -38,7 +38,9 @@
     check { tally == (if (logical) Nat.Succ(x) else x) } by proof { @exact(refl) }
 ```
 
-循环内可以创建本轮使用的辅助量，也可以更新外层的 `ghost var`。循环入口、各回边和提前出口须分别证明联合不变量或出口条件。下一轮通过命题中的存在见证取得辅助值。运行时循环状态只保存普通局部量。 [循环的逻辑辅助量](../../tests/fixtures/program-contracts/surface/GhostLoopHistory.lym)
+在程序的 `while` 中可以创建本轮使用的辅助量，也可以更新外层的 `ghost var`。对循环体改写的辅助量，入口和每条回边须给出一组共同满足全部局部不变量的值。提前退出和条件为假时，须按同一规则交付 `#exits`。省略出口条件时，循环后不能继续假定旧的辅助值。循环见证不能被同名局部遮蔽。[历史列表和提前退出](../../tests/fixtures/program-contracts/surface/GhostLoopHistory.lym)
+
+例如，`history == recorded(count)` 在每轮开头由存在命题提供。改变 `count` 后，证明可以继续使用本轮开始时冻结的 `oldHistory`。回边必须用实际交付的 `history` 证明它与新的 `count` 一致。多个辅助量可以具有不同的宇宙层级，见证只能在证明中打开。运行时循环状态只保存普通局部量。当前跨轮更新要求局部不变量，暂不能和依赖可变堆的循环不变量放在同一组。
 
 返回闭包的函数可以在创建时冻结辅助模型，供回调体内的证明读取。回调中可以声明并更新自己的辅助变量。冻结的逻辑项所依赖的运行值须能从原闭包的参数及捕获中取得。外层模型的大小及宇宙层级均不增加实际捕获。一个只需要 `Cell` 的回调即使使用 `Type 3` 的证明模型，仍只有这一个实际捕获字段。[有状态闭包示例](../../tests/fixtures/program-contracts/surface/GhostClosure.lym)
 

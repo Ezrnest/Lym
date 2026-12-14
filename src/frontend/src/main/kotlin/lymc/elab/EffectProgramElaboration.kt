@@ -1486,7 +1486,7 @@ internal fun elaborateEffectBody(
             }
         }
 
-        var ghosts = GhostAssignments(terms)
+        var ghosts = GhostAssignments(terms, loop?.invariant?.proofs?.ghosts?.variables.orEmpty())
         fun <T> inValueScope(body: () -> T): T {
             val outer = scope
             val outerGhosts = ghosts
@@ -4328,7 +4328,12 @@ internal fun elaborateEffectBody(
         ): LymTerm? {
             val refinement = conclusion.refinementAt(at.bindings.size)
             return proveOnEdge(at, packet, observed, { refinement.weaken(1).goal(it) }) { value ->
-                conclusion.prove(terms, at, value, natural)
+                val frame = at.ghostLoop
+                if (frame == null) conclusion.prove(terms, at, value, natural) else {
+                    val opened = frame.open(at)
+                    val proof = conclusion.prove(terms, opened, value.weaken(frame.width), natural) ?: return@proveOnEdge null
+                    frame.close(opened, refinement.goal(value), proof)
+                }
             }
         }
 
@@ -4338,16 +4343,22 @@ internal fun elaborateEffectBody(
         ): LymTerm {
             var failure = LoopBackProof.INVARIANT
             // The rank can depend on the invariant witness. Prove and transport the dependent pair together.
-            return proveOnEdge(at, value, observed, { back.weaken(1).goal(it) }) { packet ->
+            val frame = at.ghostLoop
+            val opened = frame?.open(at) ?: at
+            val width = frame?.width ?: 0
+            val checked = back.weaken(width)
+            return proveOnEdge(at, value, observed, { back.weaken(1).goal(it) }) { actual ->
+                val packet = actual.weaken(width)
                 val preserved = loop.invariant?.let {
                     failure = LoopBackProof.INVARIANT
-                    it.proofs.prove(terms, at, packet) ?: return@proveOnEdge null
+                    it.proofs.prove(terms, opened, packet) ?: return@proveOnEdge null
                 }
-                val decreased = back.decrease?.let {
+                val decreased = checked.decrease?.let {
                     failure = LoopBackProof.DECREASE
-                    terms.assumption(at, back.decreaseGoal(packet, preserved)) ?: return@proveOnEdge null
+                    terms.assumption(opened, checked.decreaseGoal(packet, preserved)) ?: return@proveOnEdge null
                 }
-                back.proof(packet, preserved, decreased)
+                val proof = checked.proof(packet, preserved, decreased) ?: return@proveOnEdge null
+                frame?.close(opened, back.goal(actual), proof) ?: proof
             } ?: missing(failure)
         }
 
@@ -4498,6 +4509,7 @@ internal fun elaborateEffectBody(
                 val evaluation = steps.lastOrNull()?.end as? SirEffectTerminator.Evaluate ?: return
                 if (slot != scope.bindings.lastIndex) return
                 when (evaluation.value) {
+                    is SirValue.Natural, is SirValue.Text -> if (!observe) return
                     is SirValue.Projection, is SirValue.StableField, is SirValue.Constructor,
                     is SirValue.Apply, is SirValue.Call, is SirValue.Lambda -> Unit
                     else -> return
@@ -4527,6 +4539,7 @@ internal fun elaborateEffectBody(
             invariants: (LogicScope) -> LoopClauseSet = { LoopClauseSet(emptyList()) }, exitClauses: List<Exits> = emptyList(),
             controlled: List<MutableLocal> = emptyList(),
             accessibility: LoopAccessibility? = null,
+            witnesses: List<GhostVariable> = emptyList(),
         ): LoopExitEvidence? {
             val iterationBody = loopBody.expression
             val variables = mutable.values.filter { !it.loopControlled || it in controlled }
@@ -4542,8 +4555,18 @@ internal fun elaborateEffectBody(
             val packet = EffectCallOperands.argumentType(types)
             val initialValues = initial.map { it.term }
             val rawInitial = EffectCallOperands.pack(types, initialValues)
-            val checkedInvariants = invariants(carried)
-            val clauses = checkedInvariants.values
+            val logical = witnesses.bindWitnesses(carried)
+            val checkedInvariants = invariants(logical)
+            val authored = checkedInvariants.values
+            val ghostClaims = if (witnesses.isEmpty()) null else {
+                if (authored.isEmpty() || checkedInvariants.heap != null || scope.ghostLoop != null) {
+                    throw LogicDiagnostic(iterationBody.span, "a ghost loop update needs a local invariant over its witnesses")
+                }
+                if (decreases != null) throw LogicDiagnostic(decreases.span, "a ghost loop measure needs a checked rank")
+                GhostLoopClaims(witnesses, authored.first().span, carried, authored.map { it.proposition }, depth,
+                    { body -> packetLambda(types, body) })
+            }
+            val clauses = if (ghostClaims == null) authored else listOf(LoopInvariantClause(ghostClaims.span, ghostClaims.proposition))
             val invariant = clauses.takeIf { it.isNotEmpty() }?.let { clauses ->
                 for (clause in clauses) {
                     val proposition = clause.proposition
@@ -4566,7 +4589,7 @@ internal fun elaborateEffectBody(
                 // Fixed inputs stay in the lexical scope. Only the carried state varies
                 // between the entry, the loop header and each back edge.
                 val fields = EffectCallOperands.unpack(types.map { it.weaken(1) }, bound(0), ::accessor)
-                val invariants = CheckedLoopInvariants(clauses, depth) { body ->
+                val invariants = CheckedLoopInvariants(clauses, depth, ghostClaims) { body ->
                     LymTerm.Lam(packet, body.instantiateArguments(fields, addedBinders = 1))
                 }
                 val proof = checkNotNull(proveOnEdge(scope, rawInitial, initial,
@@ -4580,8 +4603,12 @@ internal fun elaborateEffectBody(
             val refinement = invariant?.refinement
             val lexicalRefinement = invariant?.let { EffectValueRefinement(packet, it.proofs.predicate) }
             val conclusion = exitClauses.takeIf { it.isNotEmpty() }?.let { clauses ->
-                val checked = clauses.map { clause -> clause to terms.proposition(clause.expr, carried) }
-                CheckedLoopExits(checked, packet, depth) { packetLambda(types, it) }
+                val checked = clauses.map { clause -> clause to terms.proposition(clause.expr, logical) }
+                val exitGhosts = ghostClaims?.let {
+                    GhostLoopClaims(witnesses, clauses.first().span, carried, checked.map { it.second }, depth,
+                        { body -> packetLambda(types, body) }, clauses)
+                }
+                CheckedLoopExits(checked, packet, depth, exitGhosts) { packetLambda(types, it) }
             }
             val exitRefinement = conclusion?.refinementAt(depth)
             val carriedVersions = variables.withIndex().associate { (index, variable) -> variable to depth + index }
@@ -4697,6 +4724,9 @@ internal fun elaborateEffectBody(
                 }
             })
             scope = if (domain == null) carried else carried.extend(null, domain, isGhost = true)
+            if (conclusion == null) for (variable in witnesses) {
+                scope = scope.deferWitness(variable.name, variable, iterationBody.span)
+            }
             for ((variable, slot) in carriedVersions) {
                 update(variable, CheckedLocal(SirValue.Local(slot), bound(scope.bindings.lastIndex - slot)))
             }
@@ -4730,7 +4760,7 @@ internal fun elaborateEffectBody(
                         planned.close(proposition).predicate
                     }
                     LoopClauseSet(ordinary, heap)
-                }, exits)
+                }, exits, witnesses = if (ghosts.hasVariables) ghostWrites(statement.body, scope) else emptyList())
             if (concluded != null) scope = concluded.expose(scope)
         }
 
@@ -5147,6 +5177,19 @@ internal fun elaborateEffectBody(
         }
 
         fun establishCheck(statement: Expr.Check, name: String? = null, annotation: TypeAst? = null) {
+            val frame = scope.ghostLoop
+            if (frame != null) {
+                val opened = frame.open(scope)
+                val goal = terms.checkGoal(statement, opened, annotation?.let { terms.typeAnnotation(it, opened) })
+                val proof = terms.checkLocalProof(statement, opened, goal)
+                val (claim, evidence) = frame.checkedFact(opened, goal, proof)
+                noteProofDirective(SirEffectProofDirective.StaticFact(claim, evidence))
+                val after = opened.withFact(proof)
+                if (name != null) mutable = mutable.remove(name)
+                scope = frame.save(scope, opened, if (name == null) after else after.withAlias(name, proof, isGhost = true))
+                if (goal.withoutInnerBinders(frame.width) != null) scope = scope.withFact(evidence)
+                return
+            }
             val (planned, dependencies) = heapProof.planAssertion(statement, annotation, scope)
             val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.typeAnnotation(it, planned.scope) })
             if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
@@ -5195,9 +5238,18 @@ internal fun elaborateEffectBody(
             if (statement is GhostStmt && statement.statement is VarStmt) {
                 checkShadow(statement.statement.name, statement.span)
             }
+            val frame = scope.ghostLoop
+            if (frame != null && (statement is GhostStmt || statement is AssignStmt && scope.ghostVariable(statement.name) != null ||
+                    statement is ValStmt && statement.isGhost && statement.value !is Expr.Check)) {
+                val opened = frame.open(scope)
+                val logical = if (statement is ValStmt) GhostStmt(statement, statement.span) else statement
+                val next = ghosts.statement(logical, opened, frame.width) { error("ghost statements have no runtime guard") }
+                scope = frame.save(scope, opened, checkNotNull(next))
+                return
+            }
             val updated = ghosts.statement(statement, scope) { condition ->
                 val guard = evaluatedValue(condition, CorePrelude.boolType())
-                scope to guard.term
+                scope to guard.pureArgument().term
             }
             if (updated != null) {
                 scope = updated

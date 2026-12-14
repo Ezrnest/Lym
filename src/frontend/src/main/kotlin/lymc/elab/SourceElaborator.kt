@@ -919,6 +919,7 @@ internal data class LogicScope(
     private val scopedCoercions: Map<CoercionRole, List<LName>> = emptyMap(),
     private val boundMethods: PersistentMap<Int, LocalBoundEffectMethod> = persistentHashMapOf(),
     private val ghostBindings: PersistentSet<Int> = persistentHashSetOf(),
+    val ghostLoop: GhostLoopFrame? = null,
     val heapObservation: LogicalHeapObservationScope? = null,
     val entryFieldSlots: Map<Pair<Int, NominalFieldName>, Int> = emptyMap(),
     private val heapValues: PersistentMap<String, ScopedHeapValue> = persistentHashMapOf(),
@@ -940,6 +941,7 @@ internal data class LogicScope(
         val parameterGroups: ApplicationGroups? = null,
         val effectGroup: EffectGroupPrefix? = null,
         val ghostVariable: GhostVariable? = null,
+        val deferred: SourceSpan? = null,
     )
     internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
@@ -967,7 +969,7 @@ internal data class LogicScope(
 
     fun proofBindingAliases(): Map<Int, String> = buildMap {
         for (name in aliases.keys) {
-            if (name in unavailableProofNames || effectGroup(name) != null) continue
+            if (name in unavailableProofNames || effectGroup(name) != null || hasDeferredWitness(name)) continue
             val position = local(name)?.let(::localPosition) ?: continue
             put(position, name)
         }
@@ -1044,6 +1046,21 @@ internal data class LogicScope(
     }
 
     fun ghostVariable(name: String): GhostVariable? = visibleAlias(name)?.ghostVariable
+
+    fun deferWitness(name: String, variable: GhostVariable?, span: SourceSpan): LogicScope =
+        copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null,
+            isGhost = true, ghostVariable = variable, deferred = span)), heapValues = heapValues.remove(name),
+            heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
+
+    fun hasDeferredWitness(name: String): Boolean = visibleAlias(name)?.deferred != null
+
+    fun newGhostLocals(previous: LogicScope): List<String> = aliases.keys.filter { name ->
+        val value = visibleAlias(name)
+        value != null && value.isGhost && value !== previous.visibleAlias(name)
+    }
+
+    fun newGhostFacts(previous: LogicScope): List<LymTerm> =
+        facts.drop(previous.facts.size).map { it.proof.weaken(bindings.size - it.depth) }
 
     /** An alias may present a grouped type without introducing a new runtime slot. */
     fun withLocalGroups(name: String, slot: Int, groups: ApplicationGroups?): LogicScope {
@@ -1165,6 +1182,7 @@ internal data class LogicScope(
         proofBranch = outer.proofBranch,
         proofInductionOrigins = outer.proofInductionOrigins,
         aliases = outer.aliases,
+        ghostLoop = outer.ghostLoop,
         facts = outer.facts,
         heapValues = outer.heapValues,
         heapFacts = outer.heapFacts,
@@ -1246,14 +1264,14 @@ internal data class LogicScope(
         val names = mutableSetOf<String>()
         for (position in bindings.indices.reversed()) {
             val name = bindings[position].nameHint
-            if (name != null && name !in unavailableProofNames && names.add(name) && effectGroup(name) == null) {
+            if (name != null && name !in unavailableProofNames && names.add(name) && effectGroup(name) == null && !hasDeferredWitness(name)) {
                 local(name)?.let { yield(it) }
             }
             if (name == null && position in anonymousProofBindings && position !in hiddenBindings) yield(valueAt(position))
         }
         if (includeGhostValues()) {
             for ((name, alias) in aliases) {
-                if (alias.isGhost && name !in unavailableProofNames && names.add(name)) local(name)?.let { yield(it) }
+                if (alias.isGhost && alias.deferred == null && name !in unavailableProofNames && names.add(name)) local(name)?.let { yield(it) }
             }
         }
     }
@@ -1323,6 +1341,7 @@ internal data class LogicScope(
         val alias = visibleAlias(name)
         if (alias != null) {
             if (alias.isGhost && onGhost != null) return onGhost()
+            alias.deferred?.let { throw LogicDiagnostic(it, "ghost binding '$name' needs its loop witness in a proof") }
             return alias.term?.weaken(bindings.size - alias.depth)
                 ?: throw LogicDiagnostic(checkNotNull(alias.effectGroup).span, "a contracted parameter group can only be applied or copied locally")
         }
