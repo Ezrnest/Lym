@@ -1,0 +1,99 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.math.nat.plusComm
+import lym.math.nat.compare.*
+import lym.logic.decidable.*
+import lym.collections.isSome
+
+public ghost fun advanceVisit<A: Type,S: Type>(step: (S,A) -> S,s: S,entry: Option<A>): S #transparent =
+    when (entry) {
+        case Option.some(x) => step(s,x)
+        case Option.none => s
+    }
+
+public ghost fun visits<A: Type,S: Type>(at: Size -> Option<A>,initial: S,step: (S,A) -> S,n: Nat): S #transparent =
+    when (n) {
+        case Zero => initial
+        case Succ(k) => advanceVisit<A,S>(step,visits<A,S>(at,initial,step,k),at(Size(k)))
+    }
+
+internal theorem nextVisit<A: Type,S: Type>(at: Size -> Option<A>,initial: S,step: (S,A) -> S,i: Nat,x: A,s: S,
+    seen: at(Size(i)) == Option.some<A>(x),prior: s == visits(at,initial,step,i)):
+    step(s,x) == visits(at,initial,step,Nat.Succ(i)) by proof {
+    @rewrite(prior)
+    @have(updated, step(visits<A,S>(at,initial,step,i),x) ==
+        advanceVisit<A,S>(step,visits<A,S>(at,initial,step,i),at(Size(i)))) {
+        @rewrite(seen)
+        @exact(refl)
+    }
+    @exact(updated)
+}
+
+internal theorem extendOccupied<A: Type>(at: Size -> Option<A>,i: Nat,x: A,
+    previous: occupied(Size(i),at),seen: at(Size(i)) == Option.some<A>(x)):
+    occupied(Size(Nat.Succ(i)),at) by proof {
+    @intro(j) @intro(live)
+    when (natDecidableEq(j.toNat,i)) {
+        case Decidable.isTrue(here) => {
+            @have(index, j == Size(i)) {
+                @rewriteBack(here)
+                @rewrite(sizeFromNatProjection(j))
+                @exact(refl)
+            }
+            @rewrite(index)
+            @rewrite(seen)
+            @exact(refl)
+        }
+        case Decidable.isFalse(other) => {
+            @have(earlier, Lt<j.toNat,i>) {
+                @exact(natLeBeforeSuccessor(Nat.Succ(j.toNat),i,live,{ eq -> other(natSuccInjective(j.toNat,i,eq)) }))
+            }
+            @exact(previous(j,earlier))
+        }
+    }
+}
+
+public ghost fun countVisit<A: Type>(s: Nat,item: A): Nat #transparent = Nat.Succ(s)
+
+internal theorem countOne<A: Type>(entry: Option<A>,s: Nat):
+    entry.isSome() == true -> advanceVisit<A,Nat>(countVisit<A>,s,entry) == Nat.Succ(s) by proof {
+    when (entry) {
+        case Option.some(x) => { @intro(present) @exact(refl) }
+        case Option.none => { @intro(present) when (present) {} }
+    }
+}
+
+internal theorem countPrefix<A: Type>(at: Size -> Option<A>,initial: Nat,n: Nat):
+    occupied(Size(n),at) -> visits<A,Nat>(at,initial,countVisit<A>,n) == plus(n,initial) by proof {
+    @induct(n) {
+        case Nat.Zero => { @intro(none) @exact(refl) }
+        case Nat.Succ(k) with ih => {
+            @intro(all)
+            @have(prefix, occupied(Size(k),at)) {
+                @intro(j) @intro(live)
+                @exact(all(j,natLeStep(Nat.Succ(j.toNat),k,live)))
+            }
+            @have(last, advanceVisit<A,Nat>(countVisit<A>,visits<A,Nat>(at,initial,countVisit<A>,k),at(Size(k))) ==
+                Nat.Succ(plus(k,initial))) {
+                @rewrite(countOne<A>(at(Size(k)),visits<A,Nat>(at,initial,countVisit<A>,k),all(Size(k),ltSucc(k))))
+                @rewrite(ih(prefix))
+                @exact(refl)
+            }
+            @exact(last)
+        }
+    }
+}
+
+public theorem visitCount<A: Type>(at: Size -> Option<A>,initial: Nat,length: Size,full: occupied(length,at)):
+    visits<A,Nat>(at,initial,countVisit<A>,length.toNat) == plus(initial,length.toNat) by proof {
+    @rewrite(plusComm(initial,length.toNat))
+    @have(live, occupied(Size(length.toNat),at)) {
+        @rewrite(sizeFromNatProjection(length))
+        @exact(full)
+    }
+    @exact(countPrefix<A>(at,initial,length.toNat,live))
+}

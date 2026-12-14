@@ -1,0 +1,7 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun invalid(xs: ArrayList<Nat>,own: VisitState<Nat>,other: VisitState<Nat>): Unit #throws Exception =
+    xs.forEachWith<Nat,countVisit<Nat>>(own,{ x -> { other.value = Nat.Succ(own.value) } })
+public fun main(): Nat #nothrow = 0

@@ -66,7 +66,15 @@ Both [bulk append loops](array-list/stdlib/lym/collections/arraylist/Appending.l
 
 Clients use the public logical properties `length` and `limit` to verify normal exits. Factories create an empty list with the requested capacity. Each successful `add` or `insert` adds one element, `removeAt` takes one away, `clear` sets the length to zero and `addAll` adds the two entry lengths. The client proves that two writes through aliases grow the list twice, self-append doubles its length, the capacity query returns the initial capacity and the size query after clearing returns zero. These claims apply to arbitrary inputs of the declared types, conditional on normal return.
 
-Live traversal guards against reentrant writes at runtime and releases the guard during cleanup. General content and exceptional prefix theorems and static rejection of alias conflicts remain open.
+### Live traversal
+
+`forEach` accepts a callback that may throw and has no access to mutable state. Both exits preserve the list length and contents. [Clearing the list through an alias](../../tests/installed-toolchain/collections/array-list/RejectedReentry.lym) fails at callback binding. For wider access, `forEachGuarded` explicitly chooses a runtime check against reentrant writes and releases the guard during cleanup.
+
+`forEachWith<S,step>(state,visit)` lets a closure read and write the designated `VisitState<S>.value`. It must terminate without throwing and change each incoming value `s` to `step(s,item)`. Traversal reads the live array in order. On success every position was occupied and the final state equals the [successive transitions from the initial value](array-list/stdlib/lym/collections/arraylist/Traversal.lymx). The JVM receives neither the proof parameter `step` nor the history of the slots. For 0, 1, 257 and 4097 items, [the probe](../../tests/installed-toolchain/collections/array-list/Costs.java) checks one slot read and one callback invocation per item in order, with no new array or list cells during traversal.
+
+The independent client proves that `countAll` adds the list length to any initial count. With the same traversal, `trace` prepends each item to a log, retaining duplicates. Starting at 7, the client gets 7 for an empty list and reads 11 through an alias after four visits. Neither [updating a different counter](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym) nor [incrementing twice](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym) establishes a single increment at each visit.
+
+### Query guarantees
 
 Both implementations of `size()` and the list's `capacity()` promise to terminate without throwing, keep the receiver private, read only its state and perform no writes. Each client's `count` reuses these guarantees. The list client also proves that reading the size preserves capacity without unfolding `capacityOf`.
 

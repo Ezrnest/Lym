@@ -74,7 +74,15 @@ python3 tools/check_collections.py array-list
 
 客户还通过公开逻辑属性 `length` 和 `limit` 验证正常出口。工厂创建长度为零、容量与指定值相等的列表。`add` 与 `insert` 各增长一项，`removeAt` 减少一项，`clear` 后长度为零，`addAll` 的长度等于双方入口长度之和。`grow` 通过别名连续更新，`twice` 证明自身追加使长度翻倍。`initialized` 用工厂和容量查询的保证证明初始容量。`reset` 证明清空后查询得到零。这些证明适用于任意满足签名的输入，不保证调用必然正常返回。
 
-现场遍历用运行时标记禁止重入写操作，清理路径释放标记。当前实现尚未给出任意输入的内容与异常前缀证明，也未将别名冲突全部提前到静态检查。参见[验收目标](../../doc/roadmap/v0.1.2/array-list.md)。
+### 现场遍历
+
+`forEach` 允许回调抛出异常，要求它不访问可变状态。正常和异常出口都保持原长度和内容。[通过别名清空正在遍历的列表](../../tests/installed-toolchain/collections/array-list/RejectedReentry.lym)在绑定回调时失败。需要更宽权限时，`forEachGuarded` 显式选择运行时重入检查，清理路径会释放标记。
+
+`forEachWith<S,step>(state,visit)` 允许闭包读写指定的 `VisitState<S>.value`，要求它终止、无异常并且每次把入口值 `s` 改为 `step(s,item)`。遍历从实际数组顺序读取。成功时每项都有值，出口状态等于[从入口值开始逐项计算](array-list/stdlib/lym/collections/arraylist/Traversal.lymx)的结果。证明中的 `step` 和槽位历史均不传给 JVM。[探针](../../tests/installed-toolchain/collections/array-list/Costs.java)对 0、1、257、4097 项核对每项恰好读取一次、依序调用一次，遍历过程中不构造新数组和列表。
+
+独立客户用同一遍历证明了两件事。`countAll` 的计数等于任意初值加列表长度。`trace` 每次把当前元素放到记录头部，保留重复项。运行用例从 7 开始，空表返回 7，访问四项后通过别名读到 11。[写另一个计数器](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym)和[每次加二](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym)都无法提交逐次加一的证明。
+
+### 查询保证
 
 两个容器的 `size()` 和列表的 `capacity()` 都承诺终止、无异常、不发布接收者、仅读取接收者且不写入。两个客户的 `count` 分别重用这些保证。列表客户还证明取大小前后容量相等，只需公开的只读保证，无需查看 `capacityOf` 如何解释存储。
 

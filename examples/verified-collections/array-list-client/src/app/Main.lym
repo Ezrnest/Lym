@@ -255,6 +255,47 @@ private fun base(): List<List<Nat>> #nothrow = try {
     [first,second,zero,xs.snapshot(),[gone,written,bad,xs.size().toNat,xs.capacity().toNat]]
 } catch { case caught: Exception => [[99]] }
 
+private fun countAll<A: Type>(xs: ArrayList<A>,state: VisitState<Nat>): Unit #terminating
+    #reads {xs.contents,state.value} #modifies {state.value}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { state.value == plus(old(state.value),old(xs.length).toNat) }
+    #ensures throws { xs.contents == old(xs.contents) } {
+    ghost val before = state.value
+    ghost val length = xs.length
+    ghost val at = xs.at
+    xs.forEachWith<Nat,countVisit<A>>(state,{ item -> { state.value = Nat.Succ(state.value) } })
+    val full = check { occupied(length,at) } by proof { @assumption() }
+    check { visits<A,Nat>(at,before,countVisit<A>,length.toNat) == plus(before,length.toNat) } by proof {
+        @exact(visitCount<A>(at,before,length,full))
+    }
+}
+
+private ghost fun remember(xs: List<Nat>,value: Nat): List<Nat> #transparent = List.cons<Nat>(value,xs)
+
+private fun trace(xs: ArrayList<Nat>,state: VisitState<List<Nat>>): Unit #terminating
+    #reads {xs.contents,state.value} #modifies {state.value}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { state.value == visits<Nat,List<Nat>>(old(xs.at),old(state.value),remember,old(xs.length).toNat) } =
+    xs.forEachWith<List<Nat>,remember>(state,{ x -> { state.value = List.cons<Nat>(x,state.value) } })
+
+private fun traversals(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    val count = VisitState<Nat>(7)
+    val alias = count
+    val seen = VisitState<List<Nat>>([])
+    countAll(xs,alias)
+    val start = count.value
+    appendTwice(xs,10,20)
+    appendTwice(xs,10,40)
+    countAll(xs,count)
+    trace(xs,seen)
+    val caught: Nat = try {
+        xs.forEach({ x -> { if (natEqual(x,20)) { throw RuntimeException("reached") } } })
+        0
+    } catch { case err: Exception => 1 };
+    [[start,alias.value,caught],seen.value,xs.snapshot()]
+} catch { case err: Exception => [[99]] }
+
 private fun transform(stop: Nat): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     appendTwice(xs,10,20)
@@ -283,7 +324,7 @@ private fun folds(): List<List<Nat>> #nothrow = try {
     xs.add(30)
     val ys = xs.map<Bool>({ n -> natEqual(n,20) })
     val out = empty<Nat>()
-    ys.forEach({ take -> out.add(if (take) 1 else 0) })
+    ys.forEachGuarded({ take -> out.add(if (take) 1 else 0) })
     val sum = xs.fold<Nat>(0,{ acc, x -> acc + x })
     val hits = ys.fold<Nat>(0,{ acc, found -> if (found) Nat.Succ(acc) else acc })
     out.add(sum)
@@ -429,7 +470,7 @@ private fun guards(): List<List<Nat>> #nothrow = try {
     xs.add(10)
     val alias = xs
     val blocked: Nat = try {
-        xs.forEach({ x -> alias.clear() })
+        xs.forEachGuarded({ x -> alias.clear() })
         0
     } catch { case err: Exception => 1 }
     val before = alias.snapshot()
@@ -460,4 +501,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      objects(),
      guards(),
      lengths(),
-     bounds()]
+     bounds(),
+     traversals()]

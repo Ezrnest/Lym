@@ -1,0 +1,9 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun invalid(xs: ArrayList<Nat>): Unit #throws Exception {
+    val alias = xs
+    xs.forEach({ x -> alias.clear() })
+}
+public fun main(): Nat #nothrow = 0

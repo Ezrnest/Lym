@@ -3,6 +3,7 @@ package audit;
 import lym.abi.Pair$IO;
 import lym.collections.arraylist.$Fns;
 import lym.collections.arraylist.ArrayList;
+import lym.collections.arraylist.VisitState;
 import lym.core.Option$none;
 import lym.core.Option$some;
 import lym.core.Result$ok;
@@ -87,6 +88,27 @@ public final class Costs {
         slots(ys);
     }
 
+    private static void visits(int n) {
+        var xs = $Fns.withCapacity(n);
+        for (int i = 0; i < n; i++) $Fns.add(xs, i);
+        var state = new VisitState<Object>(0);
+        reset();
+        $Fns.forEachWith(xs, state, item -> {
+            int k = (int) state.f0;
+            require(k == (int) item, "state or visit out of order");
+            state.f0 = k + 1;
+        });
+        require((int) state.f0 == n && reads == n && writes == 0 && backingReads == 1, "one read per visit");
+        require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "proof copied the live sequence");
+        reset();
+        var seen = new int[1];
+        $Fns.forEach(xs, item -> {
+            require((int) item == seen[0]++, "out of order");
+            return new Result$ok(kotlin.Unit.INSTANCE);
+        });
+        require(seen[0] == n && reads == n && writes == 0 && arrays == 0 && listCells == 0, "read-only visits");
+    }
+
     private static void windows() {
         var xs = $Fns.withCapacity(5);
         var shared = new Object();
@@ -167,6 +189,7 @@ public final class Costs {
     public static void main(String[] args) {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
+        for (int n : new int[]{0, 1, 257, 4097}) visits(n);
         windows();
         edits(257);
     }
