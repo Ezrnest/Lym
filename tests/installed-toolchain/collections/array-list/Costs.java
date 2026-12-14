@@ -147,6 +147,33 @@ public final class Costs {
         }
     }
 
+    private static void collect(int n) {
+        var xs = $Fns.withCapacity(n + 11);
+        for (int i = 0; i < n; i++) $Fns.add(xs, i);
+        Object[] original = backing(xs);
+        for (int kind = 0; kind < 3; kind++) {
+            boolean map = kind == 0;
+            boolean none = kind == 2;
+            int[] visited = {0};
+            reset();
+            var out = map ? $Fns.mapTotal(xs, x -> {
+                require((int) x == visited[0]++, "map order");
+                return (int) x + 7;
+            }) : $Fns.filterTotal(xs, x -> {
+                require((int) x == visited[0]++, "filter order");
+                return !none && (int) x % 2 == 0;
+            });
+            int kept = map ? n : none ? 0 : (n + 1) / 2;
+            require(visited[0] == n && reads == n && writes == kept, "one scan, one write per output");
+            require(arrays == 1 && slots == n && initialized == n && bulkCopies == 0, "transform storage");
+            require(wrappers == kept && listCells == 0, "extra intermediate sequence or box");
+            require(original == backing(xs) && backing(out) != original && $Fns.size$(out) == kept, "result alias or length");
+            for (int i = 0; i < n; i++) require((int) $Fns.get(xs, i) == i, "source changed");
+            for (int i = 0; i < kept; i++) require((int) $Fns.get(out, i) == (map ? i + 7 : 2 * i), "output order");
+            slots(out);
+        }
+    }
+
     private static void transform(int n, int stop) {
         var xs = $Fns.withCapacity(n);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
@@ -258,6 +285,7 @@ public final class Costs {
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
         for (int n : new int[]{0, 1, 257, 4097}) visits(n);
         for (int n : new int[]{0, 1, 257, 4097}) {
+            collect(n);
             for (int stop : new int[]{0, n / 2, Math.max(0, n - 1), n}) search(n, stop);
         }
         transform(0, 0);

@@ -2,6 +2,7 @@ package app
 import lym.collections.arraylist.*
 import lym.core.*
 import lym.logic.*
+import lym.collections.List.map
 import lym.collections.listAppend
 import lym.collections.listSize
 import lym.collections.listTake
@@ -395,6 +396,53 @@ private fun searches(needle: Nat,n: Nat): List<List<Nat>> #nothrow = try {
         if (natEqual(n,4)) { appendTwice(xs,7,5) }
         exerciseSearch(xs,needle)
     }
+} catch { case err: Exception => [[99]] }
+
+private fun isThree(x: Nat): Bool #total #transparent = natEqual(x,3)
+private fun bumped(x: Nat): Nat #total #transparent = Nat.Succ(x)
+
+private fun mapped(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #ensures { result.length == old(xs.length) }
+    #ensures { result.contents == List.map(old(xs.contents),bumped) }
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { separateStorage<Nat,Nat>(xs.allocation,result.allocation) } =
+    xs.mapTotal<Nat>(bumped)
+
+private fun threes(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #ensures { result.dense }
+    #ensures { natLe(result.length.toNat,old(xs.length).toNat) }
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { old(xs.contents) == [3,2,3,7] -> result.contents == [3,3] } {
+    ghost val before = xs.contents
+    val out = xs.filterTotal(isThree)
+    ghost val values = out.contents
+    val kept = check { values == filterValues(before,isThree) } by proof { @assumption() }
+    check { before == [3,2,3,7] -> values == [3,3] } by proof {
+        @intro(known)
+        @rewrite(kept)
+        @rewrite(known)
+        @exact(refl)
+    }
+    return out
+}
+
+private fun transformations(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    val initial = mapped(xs)
+    appendTwice(xs,3,2)
+    appendTwice(xs,3,7)
+    val ys = mapped(xs)
+    val zs = threes(xs)
+    val doubled = xs.mapTotal<List<Nat>>({ x -> [x,x] })
+    val flags = xs.mapTotal<Bool>(isThree)
+    val kept = xs.collectTotal<Nat>({ x -> if (isThree(x)) Option.none<Nat> else Option.some<Nat>(Nat.Succ(x)) })
+    val first = ys.snapshot()
+    val both = zs.snapshot()
+    ys.set(0,40)
+    zs.set(1,99)
+    xs.set(2,50);
+    [initial.snapshot(),first,both,doubled.get(2),[numeric(flags.get(0)),numeric(flags.get(1))],
+     kept.snapshot(),xs.snapshot(),ys.snapshot(),zs.snapshot()]
 } catch { case err: Exception => [[99]] }
 
 private fun comparedFolds(): List<List<Nat>> #nothrow = try {
@@ -859,4 +907,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      searches(3,2),
      searches(3,4),
      searches(5,4),
-     searches(8,4)]
+     searches(8,4),
+     transformations()]

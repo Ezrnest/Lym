@@ -88,6 +88,14 @@ python3 tools/check_collections.py array-list
 
 客户 `checkBoth` 证明了用头插法处理任意输入时，这两种调用给出相同的列表。`checkedFold` 证明初值 `[9]` 和输入 `[3,2,3,7]` 得到 `[7,3,2,3,9]`，空输入保持 `[9]`。[丢掉初值的声明](../../tests/installed-toolchain/collections/array-list/RejectedFoldInitial.lym)会被拒绝。JVM 探针对每次调用核对输入元素和累计值。遍历自身每项读一次，不写入，不复制源数组。
 
+### 映射和筛选
+
+`collectTotal` 接受全函数 `A -> Option<B>`，按下标递增处理每个输入。遇到 `none` 时保留已写前缀，遇到 `some(y)` 时在末尾写入 `y`。输出长度的上界随写入函数返回的下标传递。[前缀定理](array-list/stdlib/lym/collections/arraylist/Collecting.lymx)保证成功时结果恰为按这一规则得到的有序序列。写入函数的 `#modifies` 仅包含目标数组。
+
+`mapTotal` 对每项返回 `some(f(x))`，结果等于入口序列的 `List.map`，长度不变。`filterTotal` 只保留满足判定的项，顺序和每个保留值的出现次数不变。两种方法均保持源表的长度、内容和存储。结果的容量等于入口长度，有效区间内没有空槽，`separateStorage` 保证结果和源表使用不同的底层数组。元素本身可以是引用，不要求复制引用所指的对象。分配后做一次存储身份判定，后续写入使用已经取得的分离证据。
+
+[独立客户](array-list-client/src/app/Main.lym)验证 `[3,2,3,7]` 筛出两个 3。[仅保留一个 3](../../tests/installed-toolchain/collections/array-list/RejectedOmitDuplicate.lym)不能通过。执行检查还覆盖映射为列表或布尔值，分别修改输入和两个输出，再通过各自的引用核对内容。[JVM 探针](../../tests/installed-toolchain/collections/array-list/Costs.java)按输入长度核对回调顺序、源数组读取和目标初始化。每个结果使用一个新数组，每个保留项写入一次。探针未计入回调内部创建的数据和通用整数运算的临时分配。
+
 ### 首个决定结果的元素
 
 `findWith` 和 `anyWith` 在第一次得到 `true` 时停止，`allWith` 在第一次得到 `false` 时停止。三者使用同一段 `seekWith` 循环。回调只读写指定的 `VisitState<S>.value`，保证终止且不抛出异常。[TestPlan](array-list/stdlib/lym/collections/arraylist/Search.lymx) 描述回调如何用本次调用前的状态和当前元素计算答案与后继状态。

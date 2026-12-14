@@ -9,6 +9,7 @@ import lym.math.nat.minus
 import lym.math.nat.plus
 import lym.math.nat.plusZeroRight
 import lym.collections.array.*
+import lym.collections.List.map
 import lym.collections.listAppend
 import lym.collections.listSize
 
@@ -21,6 +22,9 @@ public inductive class Storage<A: Type>: Type {
 public ghost fun capacityOf<A: Type>(storage: Storage<A>): Size = storage.capacity
 
 public ghost fun storageData<A: Type>(storage: Storage<A>): MutableArray<Option<A>,capacityOf<A>(storage)> = storage.slots
+
+public ghost fun separateStorage<A: Type,B: Type>(a: Storage<A>,b: Storage<B>): Prop #transparent =
+    sameRef(storageData<A>(a),storageData<B>(b)) == false
 
 private fun allocate<A: Type>(capacity: Size): Storage<A> #nothrow #terminating #modifies {}
     #ensures { capacityOf(result) == capacity } =
@@ -445,6 +449,131 @@ public ghost fun updateContract<A: Type,S: Type>(plan: Update<A,S>,issue: Runtim
         { x,s,err,next -> next == plan.step(s,x) ∧ err == issue ∧ plan.stops(s,x) == true })
 
 public class VisitState<S: Type>(var value: S)
+
+// The new length is at most j + 1. Returning it as an index carries
+// that bound into the next iteration without another bounds test.
+private fun emitSlot<B: Type,m: Size>(dst: MutableArray<Option<B>,m>,j: Nat,out: Option<B>): Index<Size(Nat.Succ(Nat.Succ(j)))>
+    #nothrow #terminating
+    #requires static { space: Lt<j,m.toNat> }
+    #reads {} #modifies {dst}
+    #ensures { natLe(result.value.toNat,Nat.Succ(j)) }
+    #ensures { prefixValues(dst.snapshot(),result.value.toNat) == includeSlot(prefixValues(old(dst.snapshot()),j),out) }
+    #ensures { listSize(prefixValues(old(dst.snapshot()),j)) == j -> listSize(prefixValues(dst.snapshot(),result.value.toNat)) == result.value.toNat } {
+    ghost val before = dst.snapshot()
+    when (out) {
+        case Option.none => {
+            val held = check { natLe(j,Nat.Succ(j)) } by proof { @exact(natLeStep(j,j,natLeReflexive(j))) }
+            return Index<Size(Nat.Succ(Nat.Succ(j)))>(Size(j),held)
+        }
+        case Option.some(y) => {
+            val to = Index<m>(Size(j),space)
+            dst.setIndexed(to,out)
+            ghost val changed = prefixValues(before.updatedIndexed(to,Option.some<B>(y)),Nat.Succ(j))
+            val added = check { changed == listAppend(prefixValues(before,j),[y]) } by proof {
+                @exact(appendedValues(before,j,space,y))
+            }
+            check { listSize(prefixValues(before,j)) == j -> listSize(changed) == Nat.Succ(j) } by proof {
+                @intro(full)
+                @rewrite(added)
+                @rewrite(singletonGrowth(prefixValues(before,j),y))
+                @rewrite(full)
+                @exact(refl)
+            }
+            val grew = check { natLe(Nat.Succ(j),Nat.Succ(j)) } by proof { @exact(natLeReflexive(Nat.Succ(j))) }
+            return Index<Size(Nat.Succ(Nat.Succ(j)))>(Size(Nat.Succ(j)),grew)
+        }
+    }
+}
+
+private fun collectSlots<A: Type,B: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,dst: MutableArray<Option<B>,m>,
+    count: Size,choose: A -> Option<B>): Size #terminating
+    #requires static { apart: sameRef(src,dst) == false }
+    #requires static { fits: natLe(count.toNat,n.toNat) }
+    #requires static { room: natLe(count.toNat,m.toNat) }
+    #reads {src} #modifies {dst}
+    #ensures { src.snapshot() == old(src.snapshot()) }
+    #ensures throws { src.snapshot() == old(src.snapshot()) }
+    #ensures { complete(prefixValues(src.snapshot(),count.toNat),count) }
+    #ensures { complete(prefixValues(dst.snapshot(),result.toNat),result) }
+    #ensures { natLe(result.toNat,count.toNat) }
+    #ensures { prefixValues(dst.snapshot(),result.toNat) == collectValues(prefixValues(src.snapshot(),count.toNat),choose) } {
+    ghost val before = src.snapshot()
+    ghost val initial = dst.snapshot()
+    var i: Nat = Nat.Zero
+    var j: Nat = Nat.Zero
+    var remaining: Nat = count.toNat
+    check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
+    check { natLe(j,i) } by proof { @exact(natLeReflexive(Nat.Zero)) }
+    check { packed(prefixValues(before,i),i,prefixValues(initial,j),j,choose) } by proof {
+        @exact(nothingPacked(before,initial,choose))
+    }
+    while (true)
+        #invariant { plus(remaining,i) == count.toNat }
+        #invariant { natLe(j,i) }
+        #invariant { src.snapshot() == before }
+        #invariant { packed(prefixValues(before,i),i,prefixValues(dst.snapshot(),j),j,choose) }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        ghost val target = dst.snapshot()
+        ghost val xs = prefixValues(before,i)
+        ghost val ys = prefixValues(target,j)
+        val valid = check { packed(xs,i,ys,j,choose) } by proof { @assumption() }
+        when (remaining) {
+            case Zero => {
+                val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
+                check { packed(prefixValues(before,count.toNat),count.toNat,ys,j,choose) } by proof {
+                    @rewriteBack(end)
+                    @exact(valid)
+                }
+                break
+            }
+            case Succ(k) => {
+                val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
+                val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
+                val left = check { Lt<i,n.toNat> } by proof {
+                    @exact(natLeTransitive(Nat.Succ(i),count.toNat,n.toNat,live,fits))
+                }
+                val from = Index<n>(Size(i),left)
+                val cell = src.getIndexed(from)
+                check { before.getIndexed(from) == cell } by proof { @assumption() }
+                when (cell) {
+                    case Option.none => throw RuntimeException("empty slot")
+                    case Option.some(x) => {
+                        val read = check { before.getIndexed(from) == Option.some<A>(x) } by proof { @assumption() }
+                        ghost val more = prefixValues(before,Nat.Succ(i))
+                        val scan = check { more == listAppend(xs,[x]) } by proof {
+                            @exact(scanned(before,i,x,slotCell(before,Size(i),x)(left)(read)))
+                        }
+                        val bound = check { natLe(j,i) } by proof { @assumption() }
+                        val right = check { Lt<j,m.toNat> } by proof {
+                            @exact(natLeTransitive(Nat.Succ(j),Nat.Succ(i),m.toNat,bound,
+                                natLeTransitive(Nat.Succ(i),count.toNat,m.toNat,live,room)))
+                        }
+                        val position = emitSlot<B,m>(dst,j,choose(x)) using (space = right)
+                        val next = position.value.toNat
+                        ghost val changed = prefixValues(dst.snapshot(),next)
+                        check { natLe(next,Nat.Succ(j)) -> changed == includeSlot(ys,choose(x)) ->
+                            (listSize(ys) == j -> listSize(changed) == next) ->
+                            packed(more,Nat.Succ(i),changed,next,choose) } by proof {
+                            @exact(packedNext(xs,i,ys,j,choose,x,more,changed,next,valid,scan))
+                        }
+                        val limited = check { natLe(next,Nat.Succ(j)) } by proof { @exact(position.valid) }
+                        check { natLe(next,Nat.Succ(i)) } by proof {
+                            @exact(natLeTransitive(next,Nat.Succ(j),Nat.Succ(i),limited,bound))
+                        }
+                        j = next
+                        check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
+                        i = Nat.Succ(i)
+                        remaining = k
+                        check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                        continue
+                    }
+                }
+            }
+        }
+    }
+    return Size(j)
+}
 
 private fun updateSlots<A: Type,n: Size,S: Type,plan: Update<A,S>>(slots: MutableArray<Option<A>,n>,count: Size,
         state: VisitState<S>,issue: RuntimeException,
@@ -1478,6 +1607,82 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         }
         return verdict<A>(false,out)
     }
+
+    public fun collectTotal<B: Type>(choose: A -> Option<B>): ArrayList<B> #terminating
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.allocation == old(this.allocation) }
+        #ensures { this.dense }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { result.unlocked }
+        #ensures { result.dense }
+        #ensures { result.limit == old(this.length) }
+        #ensures { natLe(result.length.toNat,old(this.length).toNat) }
+        #ensures { separateStorage<A,B>(this.allocation,result.allocation) }
+        #ensures { result.contents == collectValues(old(this.contents),choose) } {
+        val n = this.count
+        val store = this.backing
+        val src = store.slots
+        if (n <= store.capacity) {
+            val fit = check { sizeLessEqual(n,store.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(n.toNat,store.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(n.toNat,store.capacity.toNat,fit))
+            }
+            val dst = makeMutableArray<Option<B>>(n,Option.none<B>)
+            if (sameRef(src,dst)) { throw RuntimeException("aliased backing") }
+            val apart = check { sameRef(src,dst) == false } by proof { @assumption() }
+            val room = check { natLe(n.toNat,n.toNat) } by proof { @exact(natLeReflexive(n.toNat)) }
+            val length = collectSlots<A,B,store.capacity,n>(src,dst,n,choose) using (apart = apart, fits = fits, room = room)
+            return ArrayList<B>(Storage.store<B>(n,dst),length,false)
+        } else { throw RuntimeException("inconsistent capacity") }
+    }
+
+    public fun mapTotal<B: Type>(f: A -> B): ArrayList<B> #terminating
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.allocation == old(this.allocation) }
+        #ensures { this.dense }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { result.unlocked }
+        #ensures { result.dense }
+        #ensures { result.limit == old(this.length) }
+        #ensures { result.length == old(this.length) }
+        #ensures { separateStorage<A,B>(this.allocation,result.allocation) }
+        #ensures { result.contents == List.map(old(this.contents),f) } {
+        ghost val before = this.contents
+        ghost val n = this.length
+        val out = this.collectTotal<B>({ x: A -> Option.some<B>(f(x)) })
+        ghost val values = out.contents
+        ghost val m = out.length
+        val done = check { values == collectValues<A,B>(before,{ x: A -> Option.some<B>(f(x)) }) } by proof { @assumption() }
+        val mapping = check { values == List.map(before,f) } by proof {
+            @rewrite(done)
+            @exact(mapAll(before,f))
+        }
+        val input = check { complete(before,n) } by proof { @assumption() }
+        val output = check { complete(values,m) } by proof { @assumption() }
+        check { m == n } by proof {
+            @exact(mappedSize(before,n,values,m,f)(input)(output)(mapping))
+        }
+        return out
+    }
+
+    public fun filterTotal(keep: A -> Bool): ArrayList<A> #terminating
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.allocation == old(this.allocation) }
+        #ensures { this.dense }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { result.unlocked }
+        #ensures { result.dense }
+        #ensures { result.limit == old(this.length) }
+        #ensures { natLe(result.length.toNat,old(this.length).toNat) }
+        #ensures { separateStorage<A,A>(this.allocation,result.allocation) }
+        #ensures { result.contents == filterValues(old(this.contents),keep) } =
+        this.collectTotal<A>({ x: A -> selectWhen<A>(keep,x) })
     public fun fold<B: Type>(initial: B, step: fun(acc: B, item: A): B #throws Exception): B #throws Exception {
         checkWritable(this.busy)
         val n = this.count

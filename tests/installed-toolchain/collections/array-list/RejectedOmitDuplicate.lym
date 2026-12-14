@@ -1,0 +1,27 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+
+private fun isThree(x: Nat): Bool #total #transparent = natEqual(x,3)
+
+private fun threes(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #ensures { result.dense }
+    #ensures { natLe(result.length.toNat,old(xs.length).toNat) }
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { old(xs.contents) == [3,2,3,7] -> result.contents == [3] } {
+    ghost val before = xs.contents
+    val out = xs.filterTotal(isThree)
+    ghost val values = out.contents
+    val kept = check { values == filterValues(before,isThree) } by proof { @assumption() }
+    check { before == [3,2,3,7] -> values == [3] } by proof {
+        @intro(known)
+        @rewrite(kept)
+        @rewrite(known)
+        @exact(refl)
+    }
+    return out
+}
+
+public fun main(): Unit = Unit.unit

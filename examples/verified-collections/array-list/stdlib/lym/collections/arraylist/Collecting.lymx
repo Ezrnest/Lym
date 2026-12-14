@@ -1,0 +1,124 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.collections.array.*
+import lym.collections.List.map
+import lym.collections.listAppend
+import lym.collections.listSize
+import lym.collections.listMapSize
+
+public ghost fun prependSlot<B: Type>(item: Option<B>,tail: List<B>): List<B> #transparent =
+    when (item) {
+        case Option.none => tail
+        case Option.some(y) => List.cons<B>(y,tail)
+    }
+
+public ghost fun collectValues<A: Type,B: Type>(items: List<A>,choose: A -> Option<B>): List<B> #transparent =
+    when (items) {
+        case List.nil => List.nil<B>
+        case List.cons(x,xs) => prependSlot<B>(choose(x),collectValues<A,B>(xs,choose))
+    }
+
+public fun selectWhen<A: Type>(keep: A -> Bool,x: A): Option<A> #transparent =
+    if (keep(x)) Option.some<A>(x) else Option.none<A>
+
+public ghost fun filterValues<A: Type>(items: List<A>,keep: A -> Bool): List<A> #transparent =
+    collectValues<A,A>(items,{ x: A -> selectWhen<A>(keep,x) })
+
+public theorem mapAll<A: Type,B: Type>(items: List<A>,f: A -> B):
+    collectValues<A,B>(items,{ x: A -> Option.some<B>(f(x)) }) == List.map(items,f) by proof {
+    @induct(items) {
+        case List.nil => { @exact(refl) }
+        case List.cons(x,xs) with ih => { @exact(congrArg({ ys: List<B> -> List.cons<B>(f(x),ys) },
+            collectValues<A,B>(xs,{ y: A -> Option.some<B>(f(y)) }),List.map(xs,f),ih)) }
+    }
+}
+
+internal theorem singleSlot<B: Type>(item: Option<B>):
+    prependSlot(item,List.nil<B>) == includeSlot(List.nil<B>,item) by proof {
+    when (item) {
+        case Option.none => { @exact(refl) }
+        case Option.some(y) => { @exact(refl) }
+    }
+}
+
+internal theorem insertEnds<B: Type>(first: Option<B>,xs: List<B>,last: Option<B>):
+    prependSlot(first,includeSlot(xs,last)) == includeSlot(prependSlot(first,xs),last) by proof {
+    when (first) {
+        case Option.none => { @exact(refl) }
+        case Option.some(y) => {
+            when (last) {
+                case Option.none => { @exact(refl) }
+                case Option.some(z) => { @exact(refl) }
+            }
+        }
+    }
+}
+
+internal theorem collectLast<A: Type,B: Type>(items: List<A>,choose: A -> Option<B>,x: A):
+    collectValues(listAppend(items,List.cons<A>(x,List.nil<A>)),choose) == includeSlot(collectValues(items,choose),choose(x)) by proof {
+    @induct(items) {
+        case List.nil => { @exact(singleSlot(choose(x))) }
+        case List.cons(a,xs) with ih => {
+            @have(step, prependSlot(choose(a),collectValues(listAppend(xs,List.cons<A>(x,List.nil<A>)),choose)) ==
+                includeSlot(prependSlot(choose(a),collectValues(xs,choose)),choose(x))) {
+                @rewrite(ih)
+                @exact(insertEnds(choose(a),collectValues(xs,choose),choose(x)))
+            }
+            @exact(step)
+        }
+    }
+}
+
+internal ghost fun packed<A: Type,B: Type>(xs: List<A>,i: Nat,ys: List<B>,j: Nat,choose: A -> Option<B>): Prop #transparent =
+    And<natLe(j,i),And<listSize(xs) == i,And<listSize(ys) == j,ys == collectValues(xs,choose)>>>
+
+internal theorem nothingPacked<A: Type,B: Type,n: Size,m: Size>(src: Array<Option<A>,n>,dst: Array<Option<B>,m>,choose: A -> Option<B>):
+    packed(prefixValues(src,Nat.Zero),Nat.Zero,prefixValues(dst,Nat.Zero),Nat.Zero,choose) by proof {
+    @rewrite(emptyValues(src))
+    @rewrite(emptyValues(dst))
+    @have(xs, listSize(List.nil<A>) == Nat.Zero) { @exact(refl) }
+    @have(ys, listSize(List.nil<B>) == Nat.Zero) { @exact(refl) }
+    @have(built, List.nil<B> == collectValues(List.nil<A>,choose)) { @exact(refl) }
+    @exact(And(natLeReflexive(Nat.Zero),And(xs,And(ys,built))))
+}
+
+internal theorem scanned<A: Type,n: Size>(src: Array<Option<A>,n>,i: Nat,x: A,seen: slot(src,i) == Option.some<A>(x)):
+    prefixValues(src,Nat.Succ(i)) == listAppend(prefixValues(src,i),List.cons<A>(x,List.nil<A>)) by proof {
+    @rewrite(prefixStep(src,i)) @rewrite(seen) @exact(refl)
+}
+
+internal theorem packedNext<A: Type,B: Type>(xs: List<A>,i: Nat,ys: List<B>,j: Nat,choose: A -> Option<B>,x: A,more: List<A>,
+    out: List<B>,k: Nat,valid: packed(xs,i,ys,j,choose),read: more == listAppend(xs,List.cons<A>(x,List.nil<A>))):
+    natLe(k,Nat.Succ(j)) -> out == includeSlot(ys,choose(x)) -> (listSize(ys) == j -> listSize(out) == k) ->
+    packed(more,Nat.Succ(i),out,k,choose) by proof {
+    @intro(limited) @intro(added) @intro(full)
+    @destruct(valid,And(bound,lengths))
+    @destruct(lengths,And(source,output))
+    @destruct(output,And(length,built))
+    @have(next, listSize(more) == Nat.Succ(i)) {
+        @rewrite(read) @rewrite(singletonGrowth(xs,x)) @rewrite(source) @exact(refl)
+    }
+    @have(done, out == collectValues(more,choose)) {
+        @rewrite(read) @rewrite(collectLast(xs,choose,x)) @rewriteBack(built) @exact(added)
+    }
+    @have(space, natLe(k,Nat.Succ(i))) {
+        @exact(natLeTransitive(k,Nat.Succ(j),Nat.Succ(i),limited,bound))
+    }
+    @exact(And(space,And(next,And(full(length),done))))
+}
+
+internal theorem mappedSize<A: Type,B: Type>(xs: List<A>,n: Size,ys: List<B>,m: Size,f: A -> B):
+    complete(xs,n) -> complete(ys,m) -> ys == List.map(xs,f) -> m == n by proof {
+    @intro(input) @intro(output) @intro(mapped)
+    @have(left, listSize(xs) == n.toNat) { @exact(input) }
+    @have(right, listSize(ys) == m.toNat) { @exact(output) }
+    @have(same, m.toNat == n.toNat) {
+        @rewriteBack(right) @rewrite(mapped) @rewrite(listMapSize(xs,f)) @exact(left)
+    }
+    @exact(eqTrans(m,Size(m.toNat),n,eqSym(Size(m.toNat),m,sizeFromNatProjection(m)),
+        eqTrans(Size(m.toNat),Size(n.toNat),n,
+            congrArg({ k: Nat -> Size(k) },m.toNat,n.toNat,same),sizeFromNatProjection(n))))
+}
