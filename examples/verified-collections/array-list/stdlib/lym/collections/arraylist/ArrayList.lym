@@ -29,10 +29,10 @@ private fun checkWritable(busy: Bool): Unit {
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val length: Size = this.count
     public ghost val limit: Size = capacityOf(this.backing)
-    public fun size(): Size #nothrow #terminating
+    public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
         #ensures { this.length == old(this.length) } = this.count
-    public fun capacity(): Size #nothrow #terminating
+    public fun capacity(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.limit) }
         #ensures { this.limit == old(this.limit) } = this.backing.capacity
 

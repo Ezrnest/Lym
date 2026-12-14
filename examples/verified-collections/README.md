@@ -25,6 +25,8 @@ python3 tools/check_collections.py array-list
 
 现场遍历用运行时标记禁止重入写操作，清理路径释放标记。当前实现尚未给出任意输入的内容与异常前缀证明，也未将别名冲突全部提前到静态检查。参见[验收目标](../../doc/roadmap/v0.1.2/array-list.md)。
 
+两个容器的 `size()` 和列表的 `capacity()` 都承诺终止、无异常、不发布接收者、仅读取接收者且不写入。两个客户的 `count` 分别重用这些保证。列表客户还证明取大小前后容量相等，只需公开的只读保证，无需查看 `capacityOf` 如何解释存储。
+
 ## TreeMap
 
 [实现](tree-map/stdlib/lym/collections/treemap/TreeMap.lym) · [客户](tree-map-client/src/app/Main.lym) · [逐组预期](../../tests/installed-toolchain/collections/tree-map/Expected.json) · [内部检查](../../tests/installed-toolchain/collections/tree-map/Audit.lym)

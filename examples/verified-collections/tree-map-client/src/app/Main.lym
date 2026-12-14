@@ -140,6 +140,10 @@ private fun deleted(tree: TreeMap<Nat,Nat>, k: Nat): Bool
     }
 }
 
+private fun count<K: Type,V: Type>(map: TreeMap<K,V>): Size #nothrow #terminating
+    #noescape(map) #reads {map} #modifies {}
+    #ensures { result == old(map.length) } = map.size()
+
 private fun initial(): Size #ensures { result == 0 } {
     val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
     return tree.size()
@@ -148,7 +152,7 @@ private fun initial(): Size #ensures { result == 0 } {
 private fun lengths(): List<List<Nat>> #nothrow = try {
     val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
     val put: Nat = if (changed(tree,5,10)) 1 else 0
-    val installed = tree.size()
+    val installed = count(tree)
     val overwrite: Nat = if (changed(tree,5,12)) 1 else 0
     val replaced = tree.size()
     val missing: Nat = if (deleted(tree,6)) 1 else 0

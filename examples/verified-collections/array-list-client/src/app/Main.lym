@@ -19,6 +19,11 @@ private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
 private fun twice<A: Type>(xs: ArrayList<A>): Unit
     #ensures { xs.length == old(xs.length) + old(xs.length) } = xs.addAll(xs)
 
+private fun count<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
+    #noescape(xs) #reads {xs} #modifies {}
+    #ensures { result == old(xs.length) }
+    #ensures { xs.limit == old(xs.limit) } = xs.size()
+
 private fun initialized(n: Size): Size
     #ensures { result == n } {
     val xs = withCapacity<Nat>(n)
@@ -35,7 +40,7 @@ private fun lengths(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     val n = grow(xs,1,2)
     twice(xs)
-    val m = xs.size()
+    val m = count(xs)
     val k = reset(xs)
     val capacity = initialized(7);
     [[n.toNat,m.toNat,k.toNat,capacity.toNat]]

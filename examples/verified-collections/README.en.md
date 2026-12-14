@@ -25,6 +25,8 @@ Clients use the public logical properties `length` and `limit` to verify normal 
 
 Live traversal guards against reentrant writes at runtime and releases the guard during cleanup. General content and exceptional prefix theorems and static rejection of alias conflicts remain open.
 
+Both implementations of `size()` and the list's `capacity()` promise to terminate without throwing, keep the receiver private, read only its state and perform no writes. Each client's `count` reuses these guarantees. The list client also proves that reading the size preserves capacity without unfolding `capacityOf`.
+
 ## TreeMap
 
 [Implementation](tree-map/stdlib/lym/collections/treemap/TreeMap.lym) · [Client](tree-map-client/src/app/Main.lym) · [Expected results](../../tests/installed-toolchain/collections/tree-map/Expected.json) · [Internal checks](../../tests/installed-toolchain/collections/tree-map/Audit.lym)
