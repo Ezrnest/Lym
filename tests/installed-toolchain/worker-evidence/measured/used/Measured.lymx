@@ -1,0 +1,11 @@
+package used
+
+import lym.core.*
+import lym.program.linking.*
+import nested.*
+
+public theorem measured(n: Nat, from: Nat, alternate: Nat, same: from == alternate):
+    (entry(n).prepare)(from) == (entry(n).prepare)(alternate) by proof {
+    @rewrite(same)
+    @exact(refl)
+}

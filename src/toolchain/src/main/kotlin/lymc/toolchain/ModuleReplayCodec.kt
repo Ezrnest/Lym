@@ -93,6 +93,19 @@ internal fun DeclarationCandidate.NominalClass.membersWithProofs(
     return members.map { it to if (it.program is DeclarationCandidate.EffectProgram) supplied.next() else null }
 }
 
+/** Iterate a checked replay schedule in the same atomic units used at installation. */
+internal inline fun List<ModuleReplayStep>.forEachSubmission(
+    install: (ModuleReplayStep, List<ModuleReplayStep>?) -> Unit,
+) {
+    var index = 0
+    while (index < size) {
+        val head = this[index]
+        val count = head.recursiveMemberCount
+        install(head, if (count == 0) null else subList(index, index + count))
+        index += count.coerceAtLeast(1)
+    }
+}
+
 internal fun List<ModuleReplayStep>.recursiveGroupMismatch(): String? {
     var start = 0
     while (start < size) {

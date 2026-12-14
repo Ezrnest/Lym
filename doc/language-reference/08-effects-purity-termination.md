@@ -68,7 +68,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 | 靠后 | 可相等或更小 |
 | 同一成员或靠前 | 必须严格更小 |
 
-**当前检查器的限制。** 带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。即使调用靠后的成员，检查器也要求提供自然数度量严格下降的证据。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
+**当前检查器的限制。** 带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。即使调用靠后的成员，检查器也要求提供自然数度量严格下降的证据。实际完成性证明目前还要求每个成员的递归调用都指向自己。下例的下降关系成立，跨成员调用仍会在[构造完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCompletionProof.kt)时被拒绝。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
 
 下例两个方向都从 `Succ(k)` 降到 `k`。Prelude 的 [`ltSucc`](../../prelude/lym/math/nat/order/Strict.lymx) 直接证明这一步下降。
 

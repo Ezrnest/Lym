@@ -830,10 +830,12 @@ class CheckedModule private constructor(
         val entry = effectPrograms[name] ?: return emptySet()
         return buildSet {
             val pending = ArrayDeque(listOf(entry))
+            val groups = hashSetOf<CheckedEffectGroup>()
             while (pending.isNotEmpty()) {
                 val program = pending.removeFirst()
                 if (!add(program) || program !is CheckedEffectProgram) continue
-                for (target in program.executionTargets + program.recursiveGroup?.members.orEmpty() + program.virtualNormalTargets) {
+                val batch = program.recursiveGroup?.takeIf(groups::add)?.members.orEmpty()
+                for (target in program.executionTargets + batch + program.virtualNormalTargets) {
                     modules.firstNotNullOfOrNull { it.effectPrograms[target] }?.let(pending::addLast)
                 }
             }
@@ -867,15 +869,9 @@ class CheckedModule private constructor(
         return CheckedProofReplay(java.util.Collections.unmodifiableMap(owners), replay.opaqueTheorems, replay.axioms)
     }
 
-    /** A deployment can register a local callee without a direct syntactic reference in its body. */
-    private fun workerClosure(target: LName): Set<LName> = buildSet {
-        val pending = ArrayDeque(listOf(target))
-        while (pending.isNotEmpty()) {
-            val name = pending.removeFirst()
-            val program = effectPrograms[name] as? CheckedEffectProgram ?: continue
-            if (add(name)) pending.addAll(program.executionTargets)
-        }
-    }
+    /** A deployment registers the entire recursive group, even peers without a call from this entry. */
+    private fun workerClosure(target: LName): Set<LName> =
+        deployedEffectPrograms(target, listOf(this)).filterIsInstance<CheckedEffectProgram>().mapTo(linkedSetOf()) { it.name }
 
     fun workerEvidenceNames(target: LName): Set<LName> {
         val entry = checked.environment.lookup(target.child("\$linkedEntry"))
@@ -887,10 +883,7 @@ class CheckedModule private constructor(
 
     private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
-        return checked.environment.workerDeclarations(entry, roots, certificates, workerLayouts,
-            { programs[it]?.postcondition }, { name ->
-                (programs[name]?.nominalOwner ?: effectPrograms[name]?.nominalOwner)?.let { WorkerMember(it, name in exports) }
-            }) { name ->
+        return checked.environment.workerDeclarations(entry, roots, certificates, workerLayouts, programs, effectPrograms, exports) { name ->
             imports.any { it.checked.environment.lookup(name) != null }
         }
     }
@@ -944,6 +937,9 @@ class CheckedModule private constructor(
         val included = implementation.mapTo(hashSetOf()) { it.name }
         if (replay.programs.keys.any { it !in included }) {
             throw CoreKernelException("unrelated worker helper for '$target'")
+        }
+        if ((closure + replay.programs.keys).any { (it in replay.exports) != (it in exports) }) {
+            throw CoreKernelException("worker implementation differs from the publication for '$target': declaration visibility")
         }
         for (name in replay.nominalClasses.keys) {
             if (name !in included) throw CoreKernelException("unrelated worker layout '$name' for '$target'")

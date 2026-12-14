@@ -973,22 +973,11 @@ internal class ModuleChecker(
         sessions: List<InstallationFileScope>, steps: List<ModuleReplayStep>, resourceOrigins: List<String> = emptyList(),
         quotientFile: Int = -1,
     ) {
-        var index = 0
-        while (index < steps.size) {
-            val step = steps[index]
-            val memberCount = step.recursiveMemberCount
-            if (memberCount != 0) {
-                sessions[step.file].declaration {
-                    recursiveEffectPrograms(steps.subList(index, index + memberCount).map {
-                        (it.candidate as DeclarationCandidate.EffectProgram).recursiveWorker(checkNotNull(it.effectProofs))
-                    })
-                }
-                index += memberCount
-                continue
-            }
+        steps.forEachSubmission { step, group ->
             sessions[step.file].declaration {
                 val candidate = step.candidate
                 when {
+                    group != null -> replayRecursiveGroup(group)
                     candidate is DeclarationCandidate.EffectProgram ->
                         replayEffect(candidate, checkNotNull(step.effectProofs))
                     candidate is DeclarationCandidate.NominalClass && candidate.members.isNotEmpty() ->
@@ -996,8 +985,7 @@ internal class ModuleChecker(
                     else -> installCandidate(candidate, step.file == quotientFile)
                 }
             }
-            registerPrimitives(step, resourceOrigins)
-            index++
+            if (group == null) registerPrimitives(step, resourceOrigins)
         }
     }
 
@@ -1176,6 +1164,12 @@ private fun List<ModuleReplayStep>.sourceMismatch(
         if (!matchesNominalMembers(candidate, slot)) return "step ${index + 1} changes the nominal members of '${symbol.name}'"
     }
     return null
+}
+
+internal fun InstallationTransaction.replayRecursiveGroup(group: List<ModuleReplayStep>) {
+    recursiveEffectPrograms(group.map {
+        (it.candidate as DeclarationCandidate.EffectProgram).recursiveWorker(checkNotNull(it.effectProofs))
+    })
 }
 
 private fun DeclarationCandidate.EffectProgram.recursiveWorker(proofs: EffectProofs? = null): RecursiveEffectWorker =

@@ -26,7 +26,7 @@ POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
 FINITE = TESTS / "installed-toolchain/finite"
 PACKAGES = TESTS / "fixtures/language/packages"
 WORKERS = TESTS.parent / "examples/program-contracts/user-proofs"
-LAYOUTS = TESTS / "installed-toolchain/layouts"
+IMPLEMENTATIONS = TESTS / "installed-toolchain/worker-evidence"
 
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
@@ -115,15 +115,18 @@ def worker_case(checker, record, *, profile=False):
                      workers=[worker], paths=[entry])
 
 
-def implementation_case(provider_path, client_path, target, rejections):
+def implementation_case(folder, provider_path, client_path, target, rejections, provider_rejections=()):
+    project = IMPLEMENTATIONS / folder
+
     def verify(checker, record, *, profile=False):
         with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
             audit = ProofAudit(checker, record, Path(temporary), profile=profile)
             with audit.issue() as issuer:
-                provider, owner = issuer.publish("nested", LAYOUTS, [provider_path])
+                provider, owner = issuer.publish("nested", project, [provider_path])
+                check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, provider_rejections)
                 worker = issuer.export_worker("nested.caller", provider, owner)
                 shutil.rmtree(issuer.directory / "provider")
-                client = issuer.sources(LAYOUTS, "client", [client_path], issuer.libraries)
+                client = issuer.sources(project, "client", [client_path], issuer.libraries)
                 check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, rejections)
                 issuer.export(target, client)
             entry = f"dependency {target} -> nested.entry -> {worker}.$linkedEntry"
@@ -268,13 +271,21 @@ CASES = {
     "finiteSets": finite_case,
     "polynomial": polynomial_case,
     "worker": worker_case,
-    "layouts": implementation_case("nested/Workers.lym", "used/Client.lymx", "used.retained", [
+    "layouts": implementation_case("layouts", "nested/Workers.lym", "used/Client.lymx", "used.retained", [
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
     ]),
-    "members": implementation_case("nested/Members.lym", "used/Members.lym", "used.inspect", [
+    "members": implementation_case("members", "nested/Members.lym", "used/Members.lym", "used.inspect", [
         ("privateField", "box.read()", "box.left", ["left"]),
         ("differentBase", "alias).prepare)(base)", "alias).prepare)(Nat.Succ(base))", ["type mismatch"]),
+    ]),
+    "groups": implementation_case("groups", "nested/Recursive.lym", "used/Recursive.lymx", "used.grouped", [
+        ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
+    ]),
+    "measured": implementation_case("measured", "nested/Measured.lym", "used/Measured.lymx", "used.measured", [
+        ("wrongPreparation", "prepare)(alternate)", "prepare)(Nat.Succ(alternate))", ["type mismatch"]),
+    ], provider_rejections=[
+        ("secondEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
     ]),
     "subgroup": subgroup_case,
     "category": category_case,

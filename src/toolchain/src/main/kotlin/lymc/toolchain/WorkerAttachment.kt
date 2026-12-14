@@ -35,6 +35,15 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
             declaration.value?.let(terms::add)
         }
         hash(ArtifactIdentity.content(CoreTermCodec().encode(terms)))
+        val groups = declarations.mapNotNull { it.recursiveGroup }
+        if (groups.isNotEmpty()) {
+            text("recursive deployments")
+            count(groups.size)
+            for (group in groups) {
+                count(group.size)
+                for (member in group) text(member.value)
+            }
+        }
         // A method's receiver grants access to the owner's private fields. The same
         // terms submitted as a top-level function must not bind to that method.
         val members = declarations.filter { it.member != null }
@@ -63,18 +72,24 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
 
 /** Keep members in class order, consuming the original proof slot even for omitted methods. */
 internal fun selectWorkerSteps(steps: List<ModuleReplayStep>, closure: Set<LName>): List<ModuleReplayStep> = buildList {
-    for (step in steps) {
+    steps.forEachSubmission { step, group ->
+        if (group != null) {
+            if (group.none { it.candidate.replayName in closure }) return@forEachSubmission
+            check(group.all { it.candidate.replayName in closure }) { "partial checked worker group" }
+            for (member in group) add(member.copy(file = 0, declaration = size))
+            return@forEachSubmission
+        }
         val input = step.candidate
-        if (input.replayName !in closure) continue
+        if (input.replayName !in closure) return@forEachSubmission
         if (input !is DeclarationCandidate.NominalClass) {
             add(step.copy(file = 0, declaration = size))
-            continue
+            return@forEachSubmission
         }
         val selected = input.membersWithProofs(step.memberProofs).filter { (member, _) ->
             member.program.replayName in closure
         }
         // For a public class without selected methods the pinned layout is sufficient.
-        if (input.exported && selected.isEmpty()) continue
+        if (input.exported && selected.isEmpty()) return@forEachSubmission
         val owner = DeclarationCandidate.NominalClass(input.name, input.recipe, input.exported, selected.map { it.first })
         add(ModuleReplayStep(0, size, owner, memberProofs = selected.mapNotNull { it.second }))
     }
@@ -86,6 +101,7 @@ internal data class WorkerAttachment(
     val publicLayouts: List<LName>,
 ) {
     private fun validate() {
+        steps.recursiveGroupMismatch()?.let { throw LogicInputError("invalid worker group for '$target': $it") }
         if (publicLayouts != publicLayouts.distinct().sorted()) {
             throw LogicInputError("invalid public worker layouts for '$target'")
         }
@@ -108,8 +124,7 @@ internal data class WorkerAttachment(
                     }
                 else -> false
             }
-            if (step.file != 0 || step.declaration != index || step.recursiveMemberCount != 0 ||
-                !recognized || !names.add(candidate.replayName)) {
+            if (step.file != 0 || step.declaration != index || !recognized || !names.add(candidate.replayName)) {
                 throw LogicInputError("invalid worker declaration for '$target': '${candidate.replayName}'")
             }
         }
@@ -137,14 +152,17 @@ internal data class WorkerAttachment(
         }
         val checked = try {
             owner.verifyWorkerEvidence(target, publicLayouts.toSet(), declared) {
-                for (step in steps) when (val input = step.candidate) {
-                    is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
-                    is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
-                        input.exported, input.exportEquation)
-                    is DeclarationCandidate.NominalClass -> if (input.members.isEmpty()) {
-                        nominalClass(input.name, input.recipe, exported = false)
-                    } else replayMembers(input, step.memberProofs)
-                    else -> throw LogicInputError("invalid worker declaration for '$target'")
+                steps.forEachSubmission { step, group ->
+                    if (group != null) replayRecursiveGroup(group)
+                    else when (val input = step.candidate) {
+                        is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
+                        is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
+                            input.exported, input.exportEquation)
+                        is DeclarationCandidate.NominalClass -> if (input.members.isEmpty()) {
+                            nominalClass(input.name, input.recipe, exported = false)
+                        } else replayMembers(input, step.memberProofs)
+                        else -> throw LogicInputError("invalid worker declaration for '$target'")
+                    }
                 }
             }
         } catch (failure: EffectPostconditionException) {

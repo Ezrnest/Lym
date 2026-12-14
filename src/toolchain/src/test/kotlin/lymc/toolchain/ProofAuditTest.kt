@@ -311,33 +311,65 @@ class ProofAuditTest {
         assertContains(check(1), "leaf")
     }
 
-    @Test fun workerEvidenceRebuildsOnlyTheRequiredPublicAndPrivateLayouts() {
-        val layouts = tests.resolve("installed-toolchain/layouts")
-        val source = source("provider/nested/Workers.lym", layouts.resolve("nested/Workers.lym"))
-        val library = root.resolve("nested.lymlib")
-        val publication = publish("nested", listOf(source), library)
-        val worker = root.resolve("nested.lymworker")
-        val export = listOf("export-worker", "nested.caller", "--output", worker.toString(), "--publication")
-        maintain(export + publication + providerInputs("nested", listOf(source)))
-        val selected = WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
-        assertEquals(listOf(LName("nested.Cell")), selected.publicLayouts)
-        assertEquals(listOf("Scratch", "Outer", "leaf", "caller"),
-            selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
-        val client = source("client/used/Client.lymx", layouts.resolve("used/Client.lymx"))
-        val target = export("used.retained", clientInputs(client, library, publication))
-        Files.writeString(client, Files.readString(client) + "\npublic ghost fun hidden(x: Scratch<Nat>): Nat = 1")
-        CompilationSession(listOf(LogicLibraryInput(library, publication))).use { session ->
-            val hidden = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root.resolve("client"))) }
-            assertContains(hidden.message.orEmpty(), "Scratch")
+    private inner class WorkerFixture(folder: String, provider: String, customer: String, theorem: String) {
+        private val fixtures = tests.resolve("installed-toolchain/worker-evidence/$folder")
+        private val source = source("provider/nested/$provider", fixtures.resolve("nested/$provider"))
+        val original = Files.readString(source)
+        private val library = root.resolve("nested.lymlib")
+        private val publication = publish("nested", listOf(source), library)
+        private val worker = root.resolve("nested.lymworker")
+        private val command = listOf("export-worker", "nested.caller", "--output", worker.toString(), "--publication")
+        private val inputs = providerInputs("nested", listOf(source))
+        val selected = issue(publication)
+        val client = source("client/used/$customer", fixtures.resolve("used/$customer"))
+        val dependency = LogicLibraryInput(library, publication)
+        private val target = export("used.$theorem", clientInputs(client, library, publication))
+
+        private fun issue(pin: String): WorkerAttachment {
+            maintain(command + pin + inputs)
+            return WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
         }
-        listOf(client, source, library).forEach(Files::delete)
+
+        fun rejectSource(body: String, reason: String) {
+            val hash = ArtifactIdentity.file(worker).hex
+            Files.writeString(source, body)
+            assertContains(maintain(command + publication + inputs, 1), reason)
+            assertEquals(hash, ArtifactIdentity.file(worker).hex)
+        }
+
+        fun altered(body: String): WorkerAttachment {
+            Files.writeString(source, body)
+            val pin = publish("nested", listOf(source), library)
+            assertNotEquals(publication, pin)
+            return issue(pin).copy(publication = selected.publication)
+        }
+
+        fun verifyInIsolation() {
+            listOf(client, source, library).forEach(Files::delete)
+            assertContains(check(selected, 0), "verifiedWorker ${selected.target} publication=$publication")
+        }
 
         fun check(attachment: WorkerAttachment, expected: Int = 1): String {
             Files.write(worker, attachment.encode())
             return maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
                 "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex), expected)
         }
-        assertContains(check(selected, 0), "verifiedWorker ${selected.target} publication=$publication")
+    }
+
+    @Test fun workerEvidenceRebuildsOnlyTheRequiredPublicAndPrivateLayouts() {
+        val fixture = WorkerFixture("layouts", "Workers.lym", "Client.lymx", "retained")
+        val selected = fixture.selected
+        val client = fixture.client
+        fun check(attachment: WorkerAttachment) = fixture.check(attachment)
+        assertEquals(listOf(LName("nested.Cell")), selected.publicLayouts)
+        assertEquals(listOf("Scratch", "Outer", "leaf", "caller"),
+            selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
+        Files.writeString(client, Files.readString(client) + "\npublic ghost fun hidden(x: Scratch<Nat>): Nat = 1")
+        CompilationSession(listOf(fixture.dependency)).use { session ->
+            val hidden = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root.resolve("client"))) }
+            assertContains(hidden.message.orEmpty(), "Scratch")
+        }
+        fixture.verifyInIsolation()
         val first = selected.steps.first()
         val scratch = first.candidate as DeclarationCandidate.NominalClass
         val rest = selected.steps.drop(1)
@@ -363,37 +395,15 @@ class ProofAuditTest {
     }
 
     @Test fun workerEvidenceReplaysOnlySelectedMembersUnderTheirDeclaredReceivers() {
-        val fixtures = tests.resolve("installed-toolchain/layouts")
-        val source = source("provider/nested/Members.lym", fixtures.resolve("nested/Members.lym"))
-        val library = root.resolve("nested.lymlib")
-        val publication = publish("nested", listOf(source), library)
-        val worker = root.resolve("members.lymworker")
-        val export = listOf("export-worker", "nested.caller", "--output", worker.toString(), "--publication")
-        maintain(export + publication + providerInputs("nested", listOf(source)))
-        val selected = WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
+        val fixture = WorkerFixture("members", "Members.lym", "Members.lym", "inspect")
+        val selected = fixture.selected
+        fun check(attachment: WorkerAttachment) = fixture.check(attachment)
         val classes = selected.steps.mapNotNull { it.candidate as? DeclarationCandidate.NominalClass }
         assertEquals(listOf("nested.Vault.read", "nested.Ticket.serial", "nested.Ticket.inspect"),
             classes.flatMap { it.members }.map { it.name.value })
-        val client = source("client/used/Members.lym", fixtures.resolve("used/Members.lym"))
-        val target = export("used.inspect", clientInputs(client, library, publication))
-        val original = Files.readString(source)
-        fun altered(body: String): WorkerAttachment {
-            Files.writeString(source, body)
-            val pin = publish("nested", listOf(source), library)
-            assertNotEquals(publication, pin)
-            maintain(export + pin + providerInputs("nested", listOf(source)))
-            return WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
-                .copy(publication = selected.publication)
-        }
-        val otherField = altered(original.replace("this.left", "this.right"))
-        val differentAbi = altered(original.replace("number", "renamed"))
-        listOf(client, source, library).forEach(Files::delete)
-        fun check(attachment: WorkerAttachment, expected: Int = 1): String {
-            Files.write(worker, attachment.encode())
-            return maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
-                "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex), expected)
-        }
-        assertContains(check(selected, 0), "verifiedWorker ${selected.target} publication=$publication")
+        val otherField = fixture.altered(fixture.original.replace("this.left", "this.right"))
+        val differentAbi = fixture.altered(fixture.original.replace("number", "renamed"))
+        fixture.verifyInIsolation()
         assertContains(check(otherField), "worker implementation differs")
         assertContains(check(differentAbi), "worker contract differs")
         val (vault, ticket, caller) = selected.steps
@@ -409,6 +419,41 @@ class ProofAuditTest {
         assertContains(replaceSerial(null), "serial")
         val helper = serial.program as DeclarationCandidate.Program
         assertContains(replaceSerial(helper.copy(exported = false)), "worker implementation differs")
+    }
+
+    @Test fun workerEvidencePreservesTheEntireRecursiveRegistration() {
+        val fixture = WorkerFixture("groups", "Recursive.lym", "Recursive.lymx", "grouped")
+        val selected = fixture.selected
+        assertEquals(listOf(3, 0, 0), selected.steps.map { it.recursiveMemberCount })
+        assertEquals(listOf("caller", "phase", "idle"),
+            selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
+        val changed = fixture.altered(fixture.original.replace("case Zero => seed", "case Zero => 0"))
+        fixture.verifyInIsolation()
+        assertContains(fixture.check(changed), "worker implementation differs")
+        val (caller, phase, idle) = selected.steps
+        assertContains(assertFailsWith<LogicInputError> {
+            selected.copy(steps = listOf(caller, phase)).encode()
+        }.message.orEmpty(), "incomplete recursive effect group")
+        fun group(vararg steps: ModuleReplayStep) = selected.copy(steps = steps.mapIndexed { i, step ->
+            step.copy(declaration = i, recursiveMemberCount = if (i == 0) steps.size else 0)
+        })
+        assertContains(fixture.check(group(caller, phase)), "worker implementation differs")
+        assertContains(fixture.check(group(caller, idle, phase)), "worker implementation differs")
+        val swapped = phase.copy(effectProofs = caller.effectProofs)
+        assertContains(fixture.check(group(caller, swapped, idle)), "#nothrow")
+    }
+
+    @Test fun workerEvidencePreservesTheEntireRecursiveTerminationProof() {
+        val fixture = WorkerFixture("measured", "Measured.lym", "Measured.lymx", "measured")
+        val selected = fixture.selected
+        val step = selected.steps.single()
+        assertEquals(1, step.recursiveMemberCount)
+        fixture.rejectSource(fixture.original.replace("Succ(caller(k))", "Succ(caller(n))"), "actual measure decreases")
+        fixture.verifyInIsolation()
+        val proofs = checkNotNull(step.effectProofs)
+        val wrong = EffectProofs(proofs.normalExits, proofs.dataAccess, proofs.postconditions,
+            termination = LymTerm.Const(LName("lym.core.Nat")), completionPoints = proofs.completionPoints)
+        assertContains(fixture.check(selected.copy(steps = listOf(step.copy(effectProofs = wrong)))), "#terminating")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

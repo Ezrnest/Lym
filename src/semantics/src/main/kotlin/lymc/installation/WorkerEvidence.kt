@@ -26,6 +26,8 @@ class WorkerMember internal constructor(val owner: LName, val exported: Boolean)
 class WorkerDeclaration internal constructor(
     val name: LName, val universes: List<Int>, val type: LymTerm, val value: LymTerm?, val transparency: CoreTransparency,
     val sourceLayout: NominalClassRecipe?, val member: WorkerMember?,
+    /** Ordered registration, recorded once on the first member of each checked group. */
+    val recursiveGroup: List<LName>?,
 )
 
 /** A generated descriptor or getter can be used without naming the class. Follow the
@@ -63,8 +65,8 @@ internal class WorkerLayouts(classes: Collection<CheckedNominalClass>, private v
  * or to a source file. The signed interface separately pins all external providers and the public layout. */
 internal fun LymEnvironment.workerDeclarations(
     entry: DeclarationShape, workers: Set<LName>, certificates: Map<LName, LymTerm>,
-    layouts: WorkerLayouts,
-    postcondition: (LName) -> LName?, member: (LName) -> WorkerMember?, imported: (LName) -> Boolean,
+    layouts: WorkerLayouts, programs: Map<LName, ProgramBinding>, effects: Map<LName, EffectCallBinding>,
+    exports: Set<LName>, imported: (LName) -> Boolean,
 ): List<WorkerDeclaration> {
     val pending = ArrayDeque(workers.sorted())
     val local = sortedMapOf<LName, DeclarationShape>()
@@ -76,18 +78,20 @@ internal fun LymEnvironment.workerDeclarations(
         if (name in local || imported(name)) continue
         val declaration = lookup(name) ?: throw CoreKernelException("missing worker dependency '$name'")
         local[name] = declaration
-        member(name)?.let {
-            members[name] = it
-            pending.add(it.owner)
+        val program = programs[name]
+        (program?.nominalOwner ?: effects[name]?.nominalOwner)?.let { owner ->
+            members[name] = WorkerMember(owner, name in exports)
+            pending.add(owner)
         }
         pending.addAll(layouts.references(name))
-        postcondition(name)?.let(pending::add)
+        program?.postcondition?.let(pending::add)
         if (declaration.kind == LDeclarationKind.CHECKED_THEOREM) pending.addAll(declaration.proofDependencies)
         else pending.addAll(termDependencies(declaration.type, declaration.value))
     }
     val memberOwners = members.values.mapTo(hashSetOf()) { it.owner }
     return local.map { (name, declaration) ->
+        val group = (effects[name] as? CheckedEffectProgram)?.recursiveGroup?.members
         WorkerDeclaration(name, declaration.universeParameters, declaration.type, declaration.value ?: certificates[name],
-            declaration.transparency, layouts.sourceRecipe(name, memberOwners), members[name])
+            declaration.transparency, layouts.sourceRecipe(name, memberOwners), members[name], group?.takeIf { it.first() == name })
     }
 }
