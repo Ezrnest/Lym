@@ -1,0 +1,9 @@
+package app
+import lym.collections.treemap.*
+import lym.math.nat.order.*
+
+public fun main(): Size {
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val data = tree.storage
+    return tree.size()
+}

@@ -1,0 +1,184 @@
+// This fixture runs beside the private representation in a temporary module.
+// These checks never call the balancing or traversal helpers to judge a tree.
+private type Position = Option<Node<Nat,Nat>>
+private class Path(val at: Position, val parent: Position, val lo: Nat, val hi: Nat, val black: Size)
+
+private fun matches(link: Position, parent: Position): Bool =
+    when (link) {
+        case Option.none => when (parent) {
+            case Option.none => true
+            case Option.some(p) => false
+        }
+        case Option.some(n) => when (parent) {
+            case Option.none => false
+            case Option.some(p) => sameRef(n,p)
+        }
+    }
+
+private fun valid(tree: Tree<Nat,Nat>, expected: Size): Bool {
+    if (!natEqual(tree.count.toNat,expected.toNat)) { return false }
+    var seen: Size = 0
+    var height: Size = 0
+    var stack: List<Path> = [Path(tree.root,Option.none<Node<Nat,Nat>>,0,1000,0)]
+    while (true) {
+        when (stack) {
+            case List.nil => { break }
+            case List.cons(path,rest) => {
+                stack = rest
+                when (path.at) {
+                    case Option.none => {
+                        val h = path.black + 1
+                        if (height < 1) { height = h }
+                        if (!natEqual(height.toNat,h.toNat)) { return false }
+                    }
+                    case Option.some(node) => {
+                        seen = seen + 1
+                        if (seen > expected) { return false }
+                        if (!matches(node.parent,path.parent)) { return false }
+                        if (!natLess(path.lo,node.key)) { return false }
+                        if (!natLess(node.key,path.hi)) { return false }
+                        if (!natEqual(node.item,Nat.Succ(node.key))) { return false }
+                        if (node.red) {
+                            when (path.parent) {
+                                case Option.none => { return false }
+                                case Option.some(p) => { if (p.red) { return false } }
+                            }
+                        }
+                        val depth = if (node.red) path.black else path.black + 1
+                        val leftPath = Path(node.left,path.at,path.lo,node.key,depth)
+                        val rightPath = Path(node.right,path.at,node.key,path.hi,depth)
+                        stack = List.cons<Path>(leftPath,List.cons<Path>(rightPath,stack))
+                    }
+                }
+            }
+        }
+    }
+    return natEqual(seen.toNat,expected.toNat)
+}
+
+// Mixed-radix selection without replacement enumerates exactly n! orders.
+private fun permutation(seed: Nat, n: Size): List<Nat> {
+    val pool = makeMutableArray<Nat>(n,0)
+    var i: Size = 0
+    while (i < n) {
+        lym.collections.array.set(pool,i,Nat.Succ(i.toNat))
+        i = i + 1
+    }
+    var entries: List<Nat> = List.nil<Nat>
+    var code: Nat = seed
+    while (i > 0) {
+        val pick = Size(code % i.toNat)
+        code = code / i.toNat
+        i = i - 1
+        val key = lym.collections.array.get(pool,pick)
+        entries = List.cons<Nat>(key,entries)
+        lym.collections.array.set(pool,pick,lym.collections.array.get(pool,i))
+    }
+    return entries
+}
+
+private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
+    val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,0,false,{ a,b -> natLess(a,b) })
+    var expected: Size = 0
+    var todo: List<Nat> = additions
+    while (true) {
+        when (todo) {
+            case List.nil => { break }
+            case List.cons(k,rest) => {
+                val previous = insert<Nat,Nat>(tree,k,Nat.Succ(k))
+                when (previous) {
+                    case Option.some(v) => { return false }
+                    case Option.none => {}
+                }
+                expected = expected + 1
+                if (!valid(tree,expected)) { return false }
+                todo = rest
+            }
+        }
+    }
+    todo = deletions
+    while (true) {
+        when (todo) {
+            case List.nil => { break }
+            case List.cons(k,rest) => {
+                val gone = erase<Nat,Nat>(tree,k)
+                when (gone) {
+                    case Option.none => { return false }
+                    case Option.some(v) => { if (!natEqual(v,Nat.Succ(k))) { return false } }
+                }
+                expected = expected - 1
+                if (!valid(tree,expected)) { return false }
+                if (present<Nat,Nat>(lookup<Nat,Nat>(tree,k))) { return false }
+                todo = rest
+            }
+        }
+    }
+    return natEqual(expected.toNat,0)
+}
+
+// The same keys and size can hide a missing black level.
+// Check both orientations and the ordinary erase path on an all-black tree.
+private fun detectBrokenTree(dropLeft: Bool): Bool {
+    val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,0,false,{ a,b -> natLess(a,b) })
+    insert<Nat,Nat>(tree,2,3)
+    insert<Nat,Nat>(tree,1,2)
+    insert<Nat,Nat>(tree,3,4)
+    val root = nodeAt<Nat,Nat>(tree.root)
+    val l = nodeAt<Nat,Nat>(root.left)
+    val r = nodeAt<Nat,Nat>(root.right)
+    l.red = false
+    r.red = false
+    if (!valid(tree,3)) { return false }
+    root.red = true
+    if (valid(tree,3)) { return false }
+    root.red = false
+    l.parent = Option.none<Node<Nat,Nat>>
+    if (valid(tree,3)) { return false }
+    l.parent = tree.root
+    val lost = if (dropLeft) root.left else root.right
+    if (dropLeft) { root.left = Option.none<Node<Nat,Nat>> }
+    else { root.right = Option.none<Node<Nat,Nat>> }
+    tree.count = 2
+    if (valid(tree,2)) { return false }
+    if (dropLeft) { root.left = lost } else { root.right = lost }
+    tree.count = 3
+    erase<Nat,Nat>(tree,if (dropLeft) 1 else 3)
+    return valid(tree,2)
+}
+
+private fun monotonically(n: Size, reverse: Bool): List<Nat> #nothrow {
+    var entries: List<Nat> = List.nil<Nat>
+    var i: Size = 0
+    while (i < n) {
+        val key = if (reverse) i + 1 else n - i
+        entries = List.cons<Nat>(key.toNat,entries)
+        i = i + 1
+    }
+    return entries
+}
+
+public fun audit(): List<Nat> #nothrow = try {
+    var count: Size = 0
+    var i: Size = 0
+    while (i < 120) {
+        val adds = permutation(i.toNat,5)
+        var j: Size = 0
+        while (j < 120) {
+            if (!verifyOrders(adds,permutation(j.toNat,5))) { return [1,i.toNat,j.toNat] }
+            count = count + 1
+            j = j + 1
+        }
+        i = i + 1
+    }
+    if (!detectBrokenTree(true)) { return [2] }
+    if (!detectBrokenTree(false)) { return [3] }
+    val ascending = monotonically(63,false)
+    val descending = monotonically(63,true)
+    if (!verifyOrders(ascending,ascending)) { return [4] }
+    if (!verifyOrders(ascending,descending)) { return [5] }
+    if (!verifyOrders(descending,ascending)) { return [6] }
+    if (!verifyOrders(descending,descending)) { return [7] }
+    if (!verifyOrders([7,3,12,2,5,9,16,8,10,11,6,4,1,15,14,13],
+                      [7,3,12,2,5,9,16,8,10,11,6,4,1,15,14,13])) { return [8] }
+    return [count.toNat,2,4,1]
+} catch { case err: Exception => [99] }

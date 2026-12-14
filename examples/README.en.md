@@ -40,4 +40,4 @@ The examples cover exceptional transfers, generic containers, a circular list, q
 
 ## Separately published collections
 
-[Collections and standalone clients](verified-collections/README.en.md) demonstrate a growable list, shared views, callback failures and compilation after the library sources have been removed.
+[Collections and standalone clients](verified-collections/README.en.md) demonstrate a growable list, shared views, red-black tree repair, callback failures and compilation after the library sources have been removed.

@@ -40,4 +40,4 @@ out=$(mktemp -d)
 
 ## 独立发布的集合库
 
-[集合实现与独立客户](verified-collections/README.md)演示可扩容列表、共享视图、回调中途失败及移走库源码后的编译与执行。
+[集合实现与独立客户](verified-collections/README.md)演示可扩容列表、共享视图、红黑树修复、回调中途失败及移走库源码后的编译与执行。

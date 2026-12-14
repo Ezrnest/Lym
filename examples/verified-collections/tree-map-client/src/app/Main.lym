@@ -1,0 +1,127 @@
+package app
+import lym.collections.treemap.*
+import lym.core.*
+import lym.math.nat.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+
+private fun read(tree: TreeMap<Nat,Nat>, key: Nat): Nat = when (tree.get(key)) {
+    case Option.some(n) => n
+    case Option.none => 0
+}
+
+private class Log(var keys: List<Nat>, var count: Nat)
+private inductive class Badge(id: Nat, serial: Nat): Type
+
+private fun fromOption(item: Option<Nat>): Nat #nothrow = when (item) {
+    case Option.some(n) => n
+    case Option.none => 0
+}
+
+private fun visit(tree: TreeMap<Nat,Nat>): List<Nat> #throws Exception {
+    val log = Log(List.nil<Nat>,0)
+    tree.forEach({ k,v -> { log.keys = List.cons<Nat>(k,log.keys) } })
+    var out: List<Nat> = List.nil<Nat>
+    var todo: List<Nat> = log.keys
+    while (true) {
+        when (todo) {
+            case List.nil => { break }
+            case List.cons(k,rest) => {
+                out = List.cons<Nat>(k,out)
+                todo = rest
+            }
+        }
+    }
+    return out
+}
+
+private fun updates(): List<List<Nat>> #nothrow = try {
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val emptyOrder = visit(tree)
+    val missing = read(tree,3)
+    tree.put(3,30)
+    tree.put(2,20)
+    tree.put(1,10)
+    val old = fromOption(tree.put(2,22))
+    val removed = fromOption(tree.remove(3))
+    val gone = fromOption(tree.remove(3))
+    val first = visit(tree)
+    val size = tree.size()
+    val second = read(tree,2)
+    val yes = tree.contains(1)
+    val no = tree.contains(3)
+    val snapshot = tree.snapshot()
+    tree.remove(2)
+    tree.remove(1)
+    val entries: List<Nat> = when (snapshot) {
+        case List.cons(a,tail) => when (tail) {
+            case List.cons(b,more) => [a.key,a.value,b.key,b.value]
+            case List.nil => [88]
+        }
+        case List.nil => [89]
+    };
+    [emptyOrder,[missing,old,removed,gone,size.toNat,second],first,entries,
+     [if (yes) 1 else 0,if (no) 1 else 0,tree.size().toNat]]
+} catch { case err: Exception => [[99]] }
+
+private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
+    val tree = empty<Nat,Nat>({ a,b -> if (reverse) natLess(b,a) else natLess(a,b) })
+    tree.put(7,70)
+    tree.put(3,30)
+    tree.put(9,90)
+    tree.put(2,20)
+    tree.put(4,40)
+    tree.put(8,80)
+    tree.put(1,10)
+    tree.put(5,50)
+    tree.put(6,60)
+    val before = visit(tree)
+    val removed = fromOption(tree.remove(3))
+    tree.remove(9)
+    tree.remove(7)
+    tree.remove(1)
+    tree.remove(4);
+    [before,visit(tree),[removed,tree.size().toNat,read(tree,5),read(tree,3)]]
+} catch { case err: Exception => [[99]] }
+
+private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
+    val tree = empty<Badge,Nat>({ a,b -> natLess(a.id,b.id) })
+    tree.put(Badge(4,75),10)
+    val old = fromOption(tree.put(Badge(4,76),20))
+    val live = fromOption(tree.get(Badge(4,77)))
+    val saved = tree.snapshot()
+    val count = tree.size()
+    val gone = fromOption(tree.remove(Badge(4,78)))
+    val entry: List<Nat> = when (saved) {
+        case List.cons(e,tail) => [e.key.serial,e.value]
+        case List.nil => [0]
+    };
+    [[old,live,count.toNat,gone,tree.size().toNat],entry]
+} catch { case err: Exception => [[99]] }
+
+private fun interruptions(): List<List<Nat>> #nothrow = try {
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    tree.put(2,22)
+    tree.put(1,10)
+    val log = Log(List.nil<Nat>,0)
+    val issue = RuntimeException("stop")
+    val caught: Nat = try {
+        tree.forEach({ k,v -> {
+            log.keys = List.cons<Nat>(k,log.keys)
+            log.count = Nat.Succ(log.count)
+            throw issue
+        } })
+        0
+    } catch { case err: Exception => if (sameRef(err,issue)) 1 else 2 }
+    val alias = tree
+    val blocked: Nat = try {
+        tree.forEach({ k,v -> { alias.remove(2); log.count = 0 } })
+        0
+    } catch { case err: Exception => 1 }
+    val stillThere = visit(tree)
+    val value = fromOption(alias.remove(2));
+    [[caught,log.count,blocked],log.keys,stillThere,[value,tree.size().toNat]]
+} catch { case err: Exception => [[99]] }
+
+public fun main(): List<List<List<Nat>>> #nothrow =
+    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions()]

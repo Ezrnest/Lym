@@ -20,3 +20,19 @@ Create a list with `empty<A>()` or `withCapacity<A>(n)`. A record packages the c
 The client exercises basic updates, four in-place transformations, cross-type mapping and folding, filtering and short circuits, overlapping windows, reference elements and reentrancy. A failed transformation preserves committed replacements, callback writes and exception identity. Stable insertion sort compares adjacent elements before swapping them. A failing comparison leaves no half-finished swap. The worst-case numbers of comparisons and swaps are quadratic.
 
 These checks cover specific runs. Live traversal guards against reentrant writes at runtime and releases the guard during cleanup. General content and exceptional prefix theorems and static rejection of alias conflicts remain open.
+
+## TreeMap
+
+[Implementation](tree-map/stdlib/lym/collections/treemap/TreeMap.lym) · [Client](tree-map-client/src/app/Main.lym) · [Expected results](../../tests/installed-toolchain/collections/tree-map/Expected.json) · [Internal checks](../../tests/installed-toolchain/collections/tree-map/Audit.lym)
+
+```sh
+python3 tools/check_collections.py tree-map
+```
+
+`empty<K,V>(before)` fixes a strict ordering function. Two keys identify the same binding when neither precedes the other. Replacement retains the first representative and returns the previous value. The immutable snapshot holds ordered `Entry<K,V>` values. Live traversal follows parent links with a constant number of cursors. A callback failure stops the traversal and releases the reentrancy guard.
+
+Both rotation directions use one local helper. Deleting a node with two children uses its in-order successor. Repair depends on the color at the vacated position. Empty subtrees have no parent pointer, so the repair loop carries the parent and side explicitly. Comparisons finish before link changes begin.
+
+A temporary module runs the internal checks in the same file as the implementation. All insertion and deletion orders on five keys give 14,400 combinations. A separate walk checks root color, key bounds, parent links, red nodes, black height, values and counts after each update. Further checks cover two all-black tree deletions, four monotone 63-key sequences and a mixed sequence. The checker must detect a missing parent link, a red root and a missing black level. The standalone client uses an independently published library without test code.
+
+These are finite execution checks. The comparator is a pure function. Its strict ordering laws remain a caller responsibility. General red-black proofs, throwing comparators and static isolation of reentrant callbacks remain open.
