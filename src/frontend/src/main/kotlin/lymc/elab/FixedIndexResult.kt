@@ -166,8 +166,6 @@ internal class FixedIndexMotive(
         val direct = CoreOccurrenceSpecialization(replacements, arity)(expected)
         val sort = kernel.whnf(outer, kernel.infer(outer, expected)) as LymTerm.Sort
         val constructors = constructorIndices(direct)
-        val projections = constructors.filterValues { it.offsets.isNotEmpty() }
-        val indexed = constructors.filterValues { it.recursor.indexCount != 0 || it.offsets.isNotEmpty() }
 
         fun checked(candidate: () -> LymTerm): LymTerm? = try {
             val result = candidate()
@@ -179,18 +177,39 @@ internal class FixedIndexMotive(
             null
         }
 
-        fun specialize(selected: Map<Int, Projection>) = if (selected.isEmpty()) null else checked {
+        fun specialize(selected: Map<Int, Projection>, conflict: (LymTerm) -> Unit = {}) = checked {
             val type = binders.foldRight(sort as LymTerm) { binder, rest -> LymTerm.Pi(binder.nameHint, binder.type, rest) }
-            val family = resultFamily(outer, type, 0, selected).weaken(arity)
+            val family = resultFamily(outer, type, 0, selected, conflict).weaken(arity)
             (written.size downTo 0).fold(family) { term, i -> LymTerm.App(term, bound(i)) }
+        }
+        // An eliminator that determines no field would leave even a constant
+        // result stuck at an unknown index. Remove conflicting occurrences
+        // together and recheck the smaller telescope before accepting it.
+        var candidates = constructors
+        var projections = candidates.filterValues { it.offsets.isNotEmpty() }
+        var projected: LymTerm? = null
+        while (projections.isNotEmpty()) {
+            val ambiguous = mutableListOf<LymTerm>()
+            val trial = specialize(projections, ambiguous::add)
+            if (ambiguous.isEmpty()) {
+                projected = trial
+                break
+            }
+            candidates = candidates.mapValues { (_, projection) ->
+                projection.copy(offsets = projection.offsets.filter { offset ->
+                    ambiguous.none { it.sameStructure(projection.constructor.fields[offset]) }
+                })
+            }
+            projections = candidates.filterValues { it.offsets.isNotEmpty() }
         }
         // Even a nullary constructor can be essential. In x == Token.on the right
         // endpoint has type Token<high>, not Token<i> for an arbitrary fresh i.
         // An indexed constructor can already determine earlier slots. Give its
         // eliminator the distinct fresh indices before trying to fix them too.
-        val result = specialize(projections) ?: checked { direct }
+        val indexed = candidates.filterValues { it.recursor.indexCount != 0 || it.offsets.isNotEmpty() }
+        val result = projected ?: checked { direct }
             ?: (if (indexed.size > projections.size) specialize(indexed) else null)
-            ?: (if (constructors.size > indexed.size) specialize(constructors) else null)
+            ?: (if (candidates.size > indexed.size) specialize(candidates) else null)
             ?: return null
         val guarded = guards.foldRight(result.weaken(guards.size)) { guard, body ->
             LymTerm.Pi(guard.type, body)
@@ -221,7 +240,6 @@ internal class FixedIndexMotive(
                 put(i, Projection(recursor, data.universeParameters.zip(head.levels).toMap(), constructor, emptyList()))
             }
         }
-        val all = candidates.values.flatMap { it.constructor.fields }
         return buildMap {
             for ((i, projection) in candidates) {
                 val fields = projection.constructor.fields
@@ -229,7 +247,7 @@ internal class FixedIndexMotive(
                     val field = fields[position]
                     val needed = if (field is LymTerm.BVar) direct.usesOuterBinder(field.index + arity)
                         else direct.abstractOccurrences(field.weaken(arity)) != null
-                    needed && written.none { it.sameStructure(field) } && all.count { it.sameStructure(field) } == 1
+                    needed && written.none { it.sameStructure(field) }
                 }
                 put(i, projection.copy(offsets = requested))
             }
@@ -260,10 +278,44 @@ internal class FixedIndexMotive(
         return domains.foldRight(rest) { domain, body -> LymTerm.Lam(domain.nameHint, domain.domain, body) }
     }
 
+    /** A later constructor can fix an earlier field: Slot.right(i) has
+     * index Code.go(i). Only specialize a repeated written field when every
+     * occurrence has the same value in the final branch telescope. */
+    private fun projectedFields(
+        context: CoreContext, actuals: List<LymTerm>, projections: Map<Int, Projection>, conflict: (LymTerm) -> Unit,
+    ): List<Pair<LymTerm, LymTerm>> {
+        val groups = mutableListOf<Pair<LymTerm, MutableList<LymTerm>>>()
+        for ((i, projection) in projections) {
+            val form = kernel.constructorView(context, projection.recursor, actuals[i])
+                ?.takeIf { it.name == projection.constructor.name }
+                ?: throw CoreKernelException("incompatible constructor at index ${i + 1}")
+            for (field in projection.offsets) {
+                val writtenField = projection.constructor.fields[field]
+                val group = groups.firstOrNull { it.first.sameStructure(writtenField) }
+                if (group == null) groups.add(writtenField to mutableListOf(form.fields[field]))
+                else group.second.add(form.fields[field])
+            }
+        }
+        return groups.mapNotNull { (original, values) ->
+            val first = values.first()
+            for (other in values.drop(1)) {
+                if (first.sameStructure(other)) continue
+                val type = kernel.infer(context, first)
+                if (!kernel.isTypeDefEq(context, type, kernel.infer(context, other)) ||
+                    !kernel.isDefEq(context, type, first, other)) {
+                    conflict(original)
+                    return@mapNotNull null
+                }
+            }
+            original to first.weaken(1)
+        }
+    }
+
     /** Each selected recursor returns the entire remaining index telescope.
      * Only the matching branch needs to inspect the next constructor. */
     private fun resultFamily(
         context: CoreContext, type: LymTerm, position: Int, projections: Map<Int, Projection>,
+        conflict: (LymTerm) -> Unit,
     ): LymTerm {
         val binder = kernel.whnf(context, type) as LymTerm.Pi
         if (position == written.size) {
@@ -272,21 +324,14 @@ internal class FixedIndexMotive(
             val replacements = buildList {
                 add(subject to bound(0))
                 for (i in unique) add(written[i] to actuals[i].weaken(1))
-                for ((i, projection) in projections) {
-                    val form = kernel.constructorView(context, projection.recursor, actuals[i])
-                        ?.takeIf { it.name == projection.constructor.name }
-                        ?: throw CoreKernelException("incompatible constructor at index ${i + 1}")
-                    for (field in projection.offsets) {
-                        add(projection.constructor.fields[field] to form.fields[field].weaken(1))
-                    }
-                }
+                addAll(projectedFields(context, actuals, projections, conflict))
             }
             val result = CoreOccurrenceSpecialization(replacements, context.size + 1 - outer.size)(expected)
             return LymTerm.Lam(binder.nameHint, binder.domain, result)
         }
         val indexed = context.extend(binder.nameHint, binder.domain)
         val projection = projections[position] ?: return LymTerm.Lam(binder.nameHint, binder.domain,
-            resultFamily(indexed, binder.codomain, position + 1, projections))
+            resultFamily(indexed, binder.codomain, position + 1, projections, conflict))
         val sort = kernel.whnf(indexed, kernel.infer(indexed, binder.codomain)) as LymTerm.Sort
         val recursor = projection.recursor
         val levels = recursor.universeParameters.map {
@@ -319,7 +364,7 @@ internal class FixedIndexMotive(
                 branchType = field.codomain
                 field
             }
-            val body = if (selected) resultFamily(local, branchType, position + 1, projections)
+            val body = if (selected) resultFamily(local, branchType, position + 1, projections, conflict)
                 else expected.weaken(local.size - outer.size)
             apply(fields.foldRight(body) { field, rest -> LymTerm.Lam(field.nameHint, field.domain, rest) })
         }

@@ -15,7 +15,7 @@ from check_installed_toolchain import check_rejections
 from check_library_changes import equation_case, parent_case, premise_case, replacement_case
 from check_structure_proofs import category_case, context_case, subgroup_case
 from check_tactic_traces import (check_frames, check_grid, check_grouped, check_indexed, check_levels, check_polynomial, check_retry,
-                                 check_schedule, check_search, check_simplification)
+                                 check_schedule, check_search, check_simplification, check_transfers)
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -634,6 +634,12 @@ CASES = {
         controls=(("second", "client.readSecond"), ("end", "client.finished"), ("carry", "client.carried"),
                   ("partial", "client.active"), ("all", "client.general")),
         provider_root=INDEXED, client_root=INDEXED, inspect_client=check_frames,
+        independent=(("induction", "induction/Fixed.lymx"),)),
+    "transfers": example("frame", ["frame/Frame.lymx", "frame/Transfer.lymx"],
+        "client/Transfer.lymx", "frame.pieceIndex", "client.receivedIndex",
+        controls=(("read", "client.readReceived"), ("retained", "client.retained"), ("both", "client.eitherDirection"),
+                  ("active", "client.inProgress"), ("any", "client.anyTransfer")),
+        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_transfers,
         independent=(("induction", "induction/Fixed.lymx"),)),
     "grid": example("grid", ["grid/Mark.lymx"],
         "client/Grid.lymx", "grid.readInterior", "client.inside",

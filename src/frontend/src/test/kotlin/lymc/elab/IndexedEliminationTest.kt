@@ -731,6 +731,38 @@ class IndexedEliminationTest {
                 .replace("go(n), Slot.right(n)>", "go(n), s>"))
         }
         assertContains(partial.message.orEmpty(), "missing constructor case 'lym.core.Packet.l'")
+
+        val indexed = source.substringBefore("public inductive class Packet")
+            .replace("public inductive class Slot", """
+                public fun same(n: Stage): Stage #transparent = n
+                public inductive class Slot
+            """.trimIndent())
+            .replace("case right(i: Stage): Slot<Stage.on, Code.go(i)>",
+                "case right(i: Stage): Slot<Stage.on, Code.go(same(i))>") + """
+            public inductive class Piece<n: Stage>: Type { case at(index: Stage): Piece<index> }
+            public inductive class Delivery<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case left<i: Stage>(x: Piece<i>): Delivery<Stage.on, Code.go(i), Slot.left(i)>
+                case right<i: Stage>(x: Piece<i>): Delivery<Stage.on, Code.go(i), Slot.right(i)>
+            }
+            public fun keep<n: Stage>(p: Delivery<Stage.on, Code.go(n), Slot.right(n)>): Piece<n> #transparent =
+                when (p) { case Delivery.right(i,x) => x }
+            public theorem keeps<n: Stage>(x: Piece<n>): keep<n>(Delivery.right<n>(x)) == x by proof { @exact(refl) }
+        """
+        check(indexed)
+        // The same spelling in two independent positions fixes neither
+        // binder. Returning either field against the outer n is unsound.
+        val separate = indexed + """
+            public inductive class Pairing<a: Code<Stage.on>, b: Code<Stage.on>>: Type {
+                case empty: Pairing<Code.stop, Code.stop>
+                case both<i: Stage,j: Stage>(x: Piece<i>,y: Piece<j>): Pairing<Code.go(i),Code.go(j)>
+            }
+            public fun choose<n: Stage>(p: Pairing<Code.go(n),Code.go(n)>, original: Piece<n>): Piece<n> =
+                when (p) { case Pairing.both(i,j,x,y) => original }
+        """
+        check(separate)
+        for (field in listOf("x", "y")) {
+            assertFailsWith<LogicDiagnostic> { check(separate.replace("=> original", "=> $field")) }
+        }
     }
 
     @Test
@@ -937,6 +969,14 @@ class IndexedEliminationTest {
                 case both(a: Length, b: Length): Tag<Key.pair(a,b)>
             }
             public inductive class Entry<k: Length>: Type { case make(n: Length): Entry<n> }
+            public inductive class Token<key: Key>: Type {
+                case none: Token<Key.none>
+                case unknown(k: Key): Token<k>
+            }
+            public fun retain<n: Length>(p: Token<Key.pair(n,n)>, fixed: Entry<n>): Entry<n> #transparent =
+                when (p) { case Token.unknown(k) => fixed }
+            public theorem keeps<n: Length>(fixed: Entry<n>):
+                retain<n>(Token.unknown(Key.pair(n,n)),fixed) == fixed by proof { @exact(refl) }
             public fun second<n: Length>(s: Tag<Key.pair(n,Length.next(n))>): Entry<Length.next(n)> =
                 when (s) { case Tag.both(a,b) => Entry.make(b) }
             public theorem shadow<n: Length>(P: (k: Key, t: Tag<k>) -> Prop, s: Tag<Key.pair(n,n)>):

@@ -209,6 +209,21 @@ def check_frames(checker, inputs, issuer, environment, record):
     record("frames", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_transfers(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    both = ["outgoing", "incoming"]
+    check_branches(traces, "frame.Transfer", [["incoming"], both, ["stopped", *both], ["queued", "stopped", *both]])
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("wrongPiece", "x, y) => y", "x, y) => x", ["type mismatch"]),
+        ("wrongIndex", "pieceIndex<A, j>(y)", "pieceIndex<A, i>(x)", ["type mismatch"]),
+        ("wrongDirection", "Direction.receive(left, right)", "Direction.send(left, right)",
+         ["missing constructor case 'frame.Transfer.outgoing'"]),
+        ("duplicate", "pair(left, right), Direction.receive(left, right)>): Piece<A, right>",
+         "pair(left, left), Direction.receive(left, left)>): Piece<A, left>", ["type mismatch"]),
+    ])
+    record("transfers", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_grid(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     all_cases = ["origin", "vertical", "horizontal", "interior"]

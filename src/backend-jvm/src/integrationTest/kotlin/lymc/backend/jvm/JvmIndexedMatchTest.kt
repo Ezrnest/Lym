@@ -16,18 +16,23 @@ import org.junit.jupiter.api.io.TempDir
 class JvmIndexedMatchTest {
     @TempDir lateinit var root: Path
 
-    @Test fun transportedHeadersSelectTheSecondPieceAfterOneEffectfulEvaluation() {
+    private fun frameProject(vararg files: String): LogicLibraryInput {
         val indexed = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .map { it.resolve("tests/installed-toolchain/indexed") }.first { Files.isDirectory(it) }
         val library = root.resolve("induction.lymlib")
         val publication = CompilationSession().use {
             it.publishInterface(listOf(indexed.resolve("induction/Fixed.lymx")), listOf(indexed), library, "induction")
         }
-        for (name in listOf("frame/Frame.lymx", "client/Frame.lymx")) {
+        for (name in listOf("frame/Frame.lymx") + files) {
             val destination = root.resolve(name)
             destination.parent.createDirectories()
             Files.copy(indexed.resolve(name), destination)
         }
+        return LogicLibraryInput(library, publication.sha256)
+    }
+
+    @Test fun transportedHeadersSelectTheSecondPieceAfterOneEffectfulEvaluation() {
+        val induction = frameProject("client/Frame.lymx")
         val source = root.resolve("stream").createDirectories().resolve("Entry.lym")
         source.writeText("""
             package stream
@@ -50,7 +55,7 @@ class JvmIndexedMatchTest {
                     Pair<Nat, Nat>(indexOf<Nat, 7>(p), read<Nat>(p)), Pair<Bool, Nat>(read<Bool>(q), c.n))
             }
         """.trimIndent())
-        val checked = CompilationSession(listOf(LogicLibraryInput(library, publication.sha256))).use {
+        val checked = CompilationSession(listOf(induction)).use {
             it.check(listOf(source), listOf(root))
         }
         val entry = assertNotNull(checked.effectExecutionEntry("stream.entry"))
@@ -60,6 +65,40 @@ class JvmIndexedMatchTest {
         withJvmFixture(jar) { runtime ->
             assertEquals("((7, 1), (true, 1))", runtime.display(0, true))
             assertEquals("((7, 12), (false, 12))", runtime.display(11, false))
+        }
+    }
+
+    @Test fun directionAndHeaderShareTwoPositionsWithoutRetainingAnyProofInTheValue() {
+        val induction = frameProject("frame/Transfer.lymx", "client/Transfer.lymx")
+        val source = root.resolve("stream").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package stream
+            import lym.core.*
+            import frame.*
+            import client.received
+
+            private class Counter(var n: Nat)
+            private fun next(c: Counter):
+                Transfer<Nat, Stage.active, Header.pair(4, 9), Direction.receive(4, 9)> #nothrow {
+                val old = c.n
+                c.n = Nat.Succ(old)
+                return Transfer.incoming<Nat, 4, 9>(Piece.at<Nat>(4, old), Piece.at<Nat>(9, c.n))
+            }
+            private fun read<n: Nat>(p: Piece<Nat, n>): Nat #total = when (p) { case Piece.at(i, x) => x }
+            public fun entry(n: Nat): Pair<Nat, Pair<Nat, Nat>> #nothrow {
+                val c = Counter(n)
+                val p = received<Nat, 4, 9>(next(c))
+                return Pair<Nat, Pair<Nat, Nat>>(indexOf<Nat, 9>(p), Pair<Nat, Nat>(read<9>(p), c.n))
+            }
+        """.trimIndent())
+        val checked = CompilationSession(listOf(induction)).use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("stream.entry"))
+        val mir = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("transfer.jar")
+        generateJvmFixture(mir).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(9, (1, 1))", runtime.display(0))
+            assertEquals("(9, (103, 103))", runtime.display(102))
         }
     }
 

@@ -249,7 +249,7 @@ fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
 
 多个索引可以共同限制分支。例如 [`Mark<A, n, n>`](../../tests/installed-toolchain/indexed/client/Grid.lymx) 的行和列相等。可以省去一维为零、另一维为后继的两个构造器。改为独立的 `Mark<A, r, c>` 时，这两个分支都要覆盖。即使知道行列相等，也不能直接把分支中的两个前驱当成同一个局部变量。
 
-后一索引的类型可以依赖前一索引。例如 `p : Packed<Tag.on, Code.hot>` 中，若第二个索引属于 `Code<Tag.on>`，则同一标签下只接收 `Code.cold` 的构造器也可排除。检查器先[沿标签等式转换索引](../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)，再核对第二个等式。只知道标签而不知道具体代码时，这两个分支都要检查。返回类型也能引用后一索引中的字段。[双载荷帧](../../tests/installed-toolchain/indexed/client/Frame.lymx)的帧头记录两个长度，取第二项时返回类型保留第二个长度。
+后一索引的类型可以依赖前一索引。例如 `p : Packed<Tag.on, Code.hot>` 中，若第二个索引属于 `Code<Tag.on>`，则同一标签下只接收 `Code.cold` 的构造器也可排除。检查器先[沿标签等式转换索引](../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)，再核对第二个等式。只知道标签而不知道具体代码时，这两个分支都要检查。返回类型也能引用后一索引中的字段。[双载荷帧](../../tests/installed-toolchain/indexed/client/Frame.lymx)的帧头记录两个长度，取第二项时返回类型保留第二个长度。若帧头和[传输方向](../../tests/installed-toolchain/indexed/frame/Transfer.lymx)重复出现这个长度，只有各处在分支中定义相等时，才能用它确定[返回值的长度](../implementation/dependent-constructor-indices.md#多个位置共同确定的字段)。
 
 一个索引还可同时依赖前面多个索引。检查器可以同时要求[索引类型和索引值的等式](../implementation/dependent-constructor-indices.md#多层依赖)，两者在原输入处都须能用自反性证明。若分支里的编号与外部编号不同，仍可使用[同一索引族的构造器互斥性](../implementation/dependent-constructor-indices.md#分支中的编号)排除冲突的分支。
 

@@ -138,6 +138,8 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 `indexed` 对照显式消去器、手写归纳、生成计划、外层归纳中的调用和依赖参数泛化后的分支。五个目标都须只补入 `balanced.join`，固定高度为零的对照 `fixed` 单独通过。脚本还核对两次运行中实际进入的构造器及三处错误证明。
 
+`grid` 和 `frames` 分别检查行列、阶段与帧头。通过 `--case transfers` 复核[传输方向与帧头](../tests/installed-toolchain/indexed/client/Transfer.lymx)共同确定的长度。逐项放开方向、帧头、阶段后，检查实际的归纳分支和独立证明依赖。
+
 `simplification` 记录两组规则在客户中的实际顺序。禁用前提所需的组或更换局部假设时检查相应失败。`clientOnly`、`After_boxes.remove`、`withProvider` 分别核对补入零份、一份和两份证据时的待证定理和发布摘要。
 
 Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。`abstraction` 记录用 `@abstractLaw` 证明任意输入的右单位律。这两份证明移走策略实现后均须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。

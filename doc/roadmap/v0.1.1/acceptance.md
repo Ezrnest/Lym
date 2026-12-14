@@ -237,6 +237,21 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)直接复用这两份帧源码和独立发布的归纳策略。构造自然数帧时，先读取计数器，再把它加一。左项保留旧值，右项保留新值。布尔帧采用同一个泛型取值函数。输入 `(0, true)`、`(11, false)` 分别得到 `((7, 1), (true, 1))`、`((7, 12), (false, 12))`。输出依次记录右项的索引、自然数值、布尔值和最终计数器。这项检查覆盖擦除核验和实际执行。
 
+### 传输方向与共享长度
+
+[传输库](../../../tests/installed-toolchain/indexed/frame/Transfer.lymx)用阶段、帧头和方向共同标记一次传输。帧头和方向各自记录两个长度。[客户](../../../tests/installed-toolchain/indexed/client/Transfer.lymx)只从接收方向取第二项，结果为 `Piece<A,right>`。在分支中，帧头和方向的第二个长度都由同一字段确定。若只把左右两处都写成同一个名字，检查器仍不允许任选一项。换成第一项、错用第一项的定理、指定发送方向却只写接收分支也会失败。
+
+| 已给出的索引 | 两次策略执行中都进入的分支 |
+| --- | --- |
+| 活动阶段、双载荷帧头、接收方向 | 接收 |
+| 活动阶段、双载荷帧头 | 发送、接收 |
+| 活动阶段 | 停止、发送、接收 |
+| 全部为独立参数 | 排队、停止、发送、接收 |
+
+安装版 `--case transfers --case grid --profile --jobs 2` 共用 40.01 秒。传输客户首次定型七项，用时 1,104 毫秒，原会话复查和新进程恢复分别为 2 和 1,038 毫秒，均未再次定型客户。移走签发目录后，36,816 字节的 `receivedIndex` 仅缺 `frame.pieceIndex`。补入这份 12,479 字节的证明后，完整复核用时 1.89 秒，峰值 RSS 460 MiB。其余五份客户证明各自独立复核。七份证明均无公理依赖。
+
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)复用传输库和客户源码。计数器初值为 0 和 102 时，返回的第二项索引、值和最终计数器分别为 `(9, (1, 1))`、`(9, (103, 103))`。这也检查了生成输入的带状态调用只执行一次。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

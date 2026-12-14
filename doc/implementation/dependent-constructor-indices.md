@@ -51,6 +51,12 @@
 
 [构造器判别](../../src/frontend/src/main/kotlin/lymc/elab/proof/ConstructorDisjointness.kt)用该族可见的消去器构造一个命题。它在 `right` 上给出可自反证明的命题，在其他构造器上给出 `False`。这个前提只依赖新索引。检查器将原索引代回，核验自反证明，再把前提放在等式之后。进入 `left` 分支时，前提本身就给出了所需的矛盾。另一个同样使用 `right` 的分支仍须覆盖，不能据此把两个编号视为相等。
 
+### 多个位置共同确定的字段
+
+[传输方向](../../tests/installed-toolchain/indexed/frame/Transfer.lymx)的构造器 `Direction.receive(i,j)` 属于 `Direction<Stage.active, Header.pair(i,j)>`。在[接收函数](../../tests/installed-toolchain/indexed/client/Transfer.lymx)中，`right` 同时出现在帧头和方向。把这些位置按原来的项分组，等消去器引入分支的全部字段后，再从被匹配值的实际类型读取每处的值。只有同组各值的类型和值分别定义相等，才能同时用它们确定返回长度。数据分支的帧头和方向给出的第二个长度均为 `j`，返回类型因此为 `Piece<A,j>`。
+
+若把左右两个长度都写成 `n`，同组中的 `i,j` 仍是独立参数。检查器撤去整组替换，并重新检查剩下的字段。若没有其他位置需要分析该构造器，就不再引入对应的消去器。这样即使分支中的索引仍是任意键，返回外部给定的 `Piece<A,n>` 也能成立。[前端回归](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)分别覆盖可展开的恒等函数、两个独立位置和仍然未知的键。
+
 ## 索引本身也有索引
 
 [帧](../../tests/installed-toolchain/indexed/frame/Frame.lymx)的阶段 `s` 决定帧头类型 `Header<s>`。在 [second](../../tests/installed-toolchain/indexed/client/Frame.lymx) 中，具体帧头为 `Header.pair(left, right)`，返回类型是 `Piece<A, right>`。帧头的消去器需要同时绑定阶段和帧头。先传入统一参数，按消去器的实际签名引入新索引和新帧头，再把剩余的参数及返回类型一起抽象。消去器应用于原阶段和帧头后，数据分支可以在自己的两个字段 `i,j` 上计算返回类型 `Piece<A, j>`。
