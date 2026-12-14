@@ -45,6 +45,16 @@ class CoreContext private constructor(
         return bindings[bindings.lastIndex - index]
     }
 
+    /** Visit each binder from the inside out with its original typing scope.
+     * The index is relative to this context, the domain to the supplied prefix. */
+    fun forEachBinding(visit: (index: Int, prefix: CoreContext, binding: CoreBinding) -> Unit) {
+        var scope = this
+        for (index in 0 until size) {
+            scope = checkNotNull(scope.parent)
+            visit(index, scope, bindings[bindings.lastIndex - index])
+        }
+    }
+
     /** A capture can be weakened through the binders added to its actual typing context. */
     fun extends(outer: CoreContext): Boolean {
         var current = this

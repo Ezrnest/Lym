@@ -107,6 +107,15 @@ private fun packedExitObservation(flow: EffectRegionOutput, normal: LymTerm?, ou
 internal fun solveExitObservation(kernel: LymKernel, scope: CoreContext, proposition: LymTerm, facts: List<LymTerm>): LymTerm =
     ExitObservationProofs(kernel, scope, facts).prove(proposition)
 
+/** Read the declared proposition of a local or an ascribed static proof.
+ * Search only uses this as an index. The checked proof term itself, including
+ * its ascription, is still supplied to the kernel in every derivation. */
+internal fun LymKernel.observationFactType(scope: CoreContext, proof: LymTerm): LymTerm {
+    if (proof is LymTerm.Let && proof.body == bound(0)) return proof.type
+    if (proof is LymTerm.BVar) scope.lookup(proof.index)?.let { return it.type.weaken(proof.index + 1) }
+    return infer(scope, proof)
+}
+
 /** Index available facts and reuse comparisons across goals in the same scope. */
 internal class ExitObservationProofs(
     private val kernel: LymKernel, private val scope: CoreContext, facts: List<LymTerm>,
@@ -152,8 +161,7 @@ internal class ExitObservationProofs(
 
     private val evidence = facts
     private val assumptions = facts.asReversed().map { proof -> proof to lazy(LazyThreadSafetyMode.NONE) {
-        val localType = (proof as? LymTerm.BVar)?.let { scope.lookup(it.index)?.type?.weaken(it.index + 1) }
-        localType ?: kernel.infer(scope, proof)
+        kernel.observationFactType(scope, proof)
     } }
 
     private val reached by lazy(LazyThreadSafetyMode.NONE) {
@@ -184,12 +192,14 @@ internal class ExitObservationProofs(
 
     private val local by lazy(LazyThreadSafetyMode.NONE) {
         Candidates().apply {
-            for (index in 0 until scope.size) {
-                val type = checkNotNull(scope.lookup(index)).type.weaken(index + 1)
-                val reduced = reduce(type)
-                val shape = shape(reduced)
-                if (reached.byShape[shape].orEmpty().any { it.type == reduced }) continue
-                if (kernel.isProposition(scope, reduced)) add(bound(index), reduced)?.let(::split)
+            scope.forEachBinding { index, prefix, binding ->
+                // Context validation already inferred this domain at its prefix.
+                // Only move proofs into the goal scope, never heap terms just to
+                // determine whether they might be proofs.
+                if (!kernel.isProposition(prefix, binding.type)) return@forEachBinding
+                val reduced = reduce(binding.type.weaken(index + 1))
+                if (reached.byShape[shape(reduced)].orEmpty().any { it.type == reduced }) return@forEachBinding
+                add(bound(index), reduced)?.let(::split)
             }
         }
     }
@@ -565,7 +575,7 @@ internal fun proveObservedSelection(
     goal: (LymTerm) -> LymTerm, facts: List<LymTerm>,
     prove: (CoreContext, (LymTerm) -> LymTerm, EffectProofCode, List<LymTerm>) -> LymTerm,
 ): LymTerm? {
-    val types = facts.map { kernel.infer(scope, it) }
+    val types = facts.map { kernel.observationFactType(scope, it) }
     val depth = types.size
     val proof = proveCheckedEffectSelection(kernel, scope, code, step, { selected ->
         types.indices.reversed().fold(goal(selected).weaken(depth)) { tail, index ->

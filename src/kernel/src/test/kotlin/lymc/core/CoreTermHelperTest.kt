@@ -9,6 +9,25 @@ import kotlin.test.assertTrue
 
 class CoreTermHelperTest {
     @Test
+    fun dependentBindingVisitsReuseTheExactPrefixAndReportIndicesInTheFinalScope() {
+        val outer = CoreContext.empty.extend("P", prop())
+        val inner = outer.extend("h", bound(0))
+        val scope = inner.extend("x", bound(1))
+        val expected = listOf(inner, outer, CoreContext.empty)
+        val kernel = LymKernel.create()
+        val indices = mutableListOf<Int>()
+        scope.forEachBinding { index, prefix, binding ->
+            indices.add(index)
+            assertTrue(prefix === expected[index])
+            assertTrue(scope.lookup(index) === binding)
+            assertEquals(kernel.infer(scope, bound(index)), binding.type.weaken(index + 1))
+            assertTrue(kernel.infer(prefix, binding.type) is LymTerm.Sort)
+        }
+        assertEquals(listOf(0, 1, 2), indices)
+        CoreContext.empty.forEachBinding { _, _, _ -> error("empty context has no binders") }
+    }
+
+    @Test
     fun scopedTransformsReuseStorageAfterFailureAndNestedShift() {
         val open = LymTerm.App(LymTerm.BVar(0), LymTerm.BVar(1))
         assertFailsWith<CoreKernelException> { open.shift(-1) }

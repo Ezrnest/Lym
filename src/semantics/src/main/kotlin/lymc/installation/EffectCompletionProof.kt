@@ -1673,7 +1673,7 @@ private class EffectCompletionProof(
                 }
                 val affected = if (subject == null) emptyList() else before.facts.indices.filter { index ->
                     val fact = before.facts[index]
-                    mentions(fact) || mentions(kernel.infer(scope, fact))
+                    mentions(fact) || mentions(kernel.observationFactType(scope, fact))
                 }
                 val available = held + affected.map(before.facts::get)
                 proveObservedSelection(kernel, scope, code, step, { selected ->
