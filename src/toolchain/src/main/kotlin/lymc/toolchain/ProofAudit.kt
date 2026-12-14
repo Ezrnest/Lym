@@ -42,7 +42,7 @@ internal fun verifyProof(
         main
     }
     val records = timings.measurePhase("proof-interfaces") {
-        root.interfaces.map { (identity, logic) -> PublishedLogicLibrary.forProofAudit(input.file, identity, logic) }
+        root.interfaces.auditLibraries(input.file)
     }
     val checked = CompilationSession.forProofAudit(records, timings).use { it.checkLibraryFor(target) }
     return timings.measurePhase("proof-evidence") {

@@ -418,6 +418,11 @@ class CompilationSession internal constructor(
         checkpoint: () -> Unit = {},
     ): LibraryInterfacePublication = publishSurface(files, roots, output, module, checkpoint, project = null)
 
+    private fun auditPublication(checked: CheckedCompilation, contents: LogicLibraryContents): AuditPublication {
+        val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
+        return AuditPublication(contents, libraries.values.distinct().filter { it.fileIdentity.hex in used })
+    }
+
     @Synchronized internal fun exportProof(
         target: String, files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
         expectedPublication: String? = null, support: Boolean = false,
@@ -432,9 +437,7 @@ class CompilationSession internal constructor(
                 ?: throw LogicInputError("expected the exact identity of a local non-exported theorem for --support: '$target'")
             CheckedDeclaration(name, owner)
         } else checked.selectExport(target)
-        val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
-        val dependencies = libraries.values.distinct().filter { it.fileIdentity.hex in used }
-        val attachment = ProofAttachment.create(selected, capture.contents(), dependencies)
+        val attachment = ProofAttachment.create(selected, auditPublication(checked, capture.contents()))
         val publication = attachment.publication.hex
         if (expectedPublication != null && expectedPublication != publication) {
             throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
@@ -452,15 +455,23 @@ class CompilationSession internal constructor(
         if (surface == null || selected.name !in surface.workerIdentities) {
             throw LogicInputError("no published linked computation for '${selected.name}'")
         }
-        val publication = ArtifactIdentity.content(LogicLibraryCodec.encode(contents))
+        val published = auditPublication(checked, contents)
+        val publication = published.publication
         if (expectedPublication != publication.hex) {
             throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")
         }
-        val closure = selected.owner.workerClosure(selected.name)
+        val closure = selected.owner.workerEvidenceNames(selected.name)
         val steps = capture.workers.getValue(selected.owner.name).filter { it.candidate.replayName in closure }
             .mapIndexed { index, step -> step.copy(file = 0, declaration = index) }
-        val attachment = WorkerAttachment(selected.name, publication, steps)
-        val digest = capture.writeBytes(destination, attachment.encode())
+        val bytes = WorkerAttachment(selected.name, publication, steps).encode()
+        // A local helper or hidden layout may be available only in the issuer's source environment.
+        // Commit the output only if the serialized selection is sufficient on the public interface.
+        val records = published.interfaces.auditLibraries(destination)
+        val imported = forProofAudit(records, null).use { it.checkLibraryFor(selected.name.value) }
+        val owner = imported.workerOwner(selected.name)
+        val pinned = records.single { it.publication == publication }.contents.modules.getValue(owner.name)
+        WorkerAttachment.decode(bytes, destination).verify(owner, checkNotNull(pinned.surface))
+        val digest = capture.writeBytes(destination, bytes)
         ProofExportReceipt(selected.name, publication.hex, digest)
     }
 

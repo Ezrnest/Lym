@@ -1,6 +1,7 @@
 package lymc.installation
 
 import lymc.core.CoreKernelException
+import lymc.core.CoreTransparency
 import lymc.core.DeclarationShape
 import lymc.core.LDeclarationKind
 import lymc.core.LName
@@ -19,13 +20,14 @@ class VerifiedWorkerEvidence internal constructor(
 )
 
 class WorkerDeclaration internal constructor(
-    val name: LName, val universes: List<Int>, val type: LymTerm, val value: LymTerm?,
+    val name: LName, val universes: List<Int>, val type: LymTerm, val value: LymTerm?, val transparency: CoreTransparency,
 )
 
 /** Commit to the installed computation and its local implementation closure, not to the result type
  * or to a source file. The signed interface separately pins all external providers and the public layout. */
 internal fun LymEnvironment.workerDeclarations(
-    entry: DeclarationShape, workers: Set<LName>, certificates: Map<LName, LymTerm>, imported: (LName) -> Boolean,
+    entry: DeclarationShape, workers: Set<LName>, certificates: Map<LName, LymTerm>,
+    postcondition: (LName) -> LName?, imported: (LName) -> Boolean,
 ): List<WorkerDeclaration> {
     val pending = ArrayDeque(workers.sorted())
     val local = sortedMapOf<LName, DeclarationShape>()
@@ -36,10 +38,12 @@ internal fun LymEnvironment.workerDeclarations(
         if (name in local || imported(name)) continue
         val declaration = lookup(name) ?: throw CoreKernelException("missing worker dependency '$name'")
         local[name] = declaration
+        postcondition(name)?.let(pending::add)
         if (declaration.kind == LDeclarationKind.CHECKED_THEOREM) pending.addAll(declaration.proofDependencies)
         else pending.addAll(termDependencies(declaration.type, declaration.value))
     }
     return local.map { (name, declaration) ->
-        WorkerDeclaration(name, declaration.universeParameters, declaration.type, declaration.value ?: certificates[name])
+        WorkerDeclaration(name, declaration.universeParameters, declaration.type, declaration.value ?: certificates[name],
+            declaration.transparency)
     }
 }

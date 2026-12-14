@@ -27,6 +27,27 @@ internal data class ProofInput(val file: Path, val sha256: String) {
 
 internal data class ProofExportReceipt(val target: LName, val publication: String, val sha256: String)
 
+/** Both exporters must see exactly the logic the independent receiver will install. */
+internal class AuditPublication(val contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>) {
+    val publication: ArtifactIdentity
+    val interfaces: Map<ArtifactIdentity, ByteArray>
+
+    init {
+        val archive = LogicLibraryCodec.encode(contents)
+        publication = ArtifactIdentity.content(archive)
+        interfaces = buildMap {
+            val hasTactics = contents.modules.values.any { it.surface?.tacticImplementations?.isNotEmpty() == true }
+            put(publication, if (hasTactics) LogicLibraryCodec.encode(contents, includeTactics = false) else archive)
+            for (library in imports) {
+                put(library.publication, LogicLibraryCodec.encode(library.contents, includeTactics = false))
+            }
+        }
+    }
+}
+
+internal fun Map<ArtifactIdentity, ByteArray>.auditLibraries(origin: Path): List<PublishedLogicLibrary> =
+    map { (identity, bytes) -> PublishedLogicLibrary.forProofAudit(origin, identity, bytes) }
+
 /**
  * The receiver pins the entire record, including the original publication identities and
  * the corresponding logic-only archives. A hash of an unabridged archive alone cannot
@@ -73,22 +94,11 @@ internal data class ProofAttachment(
     companion object {
         private const val FORMAT = 0x4C595002
 
-        fun create(
-            selected: CheckedDeclaration, contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>,
-        ): ProofAttachment {
-            val surface = contents.modules[selected.owner.name]?.surface
+        fun create(selected: CheckedDeclaration, published: AuditPublication): ProofAttachment {
+            val surface = published.contents.modules[selected.owner.name]?.surface
                 ?: throw LogicInputError("export the proof from the defining module of '${selected.name}'")
             val evidence = selected.owner.exportTheoremEvidence(selected.name, surface)
-            val archive = LogicLibraryCodec.encode(contents)
-            val publication = ArtifactIdentity.content(archive)
-            val interfaces = buildMap {
-                val hasTactics = contents.modules.values.any { it.surface?.tacticImplementations?.isNotEmpty() == true }
-                put(publication, if (hasTactics) LogicLibraryCodec.encode(contents, includeTactics = false) else archive)
-                for (library in imports) {
-                    put(library.publication, LogicLibraryCodec.encode(library.contents, includeTactics = false))
-                }
-            }
-            return ProofAttachment(selected.name, publication, interfaces, selected.owner.kernelRules.sorted(), evidence)
+            return ProofAttachment(selected.name, published.publication, published.interfaces, selected.owner.kernelRules.sorted(), evidence)
         }
 
         fun read(input: ProofInput, root: ProofAttachment? = null): ProofAttachment {

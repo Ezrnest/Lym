@@ -128,7 +128,8 @@ class ProofAuditTest {
         assertContains(name, "act.record\$overload")
         val command = listOf("export-worker", "act.record", "--output", record.file.toString())
         assertContains(maintain(command + inputs, 1), "requires --publication")
-        Files.writeString(meter, Files.readString(meter).replace("m.value = n", "m.value = 0"))
+        val originalCode = Files.readString(meter)
+        Files.writeString(meter, originalCode.replace("m.value = n", "m.value = 0"))
         val changed = root.resolve("changed.lymlib")
         val changedPin = publish("act", sources, changed)
         assertNotEquals(publication, changedPin)
@@ -136,6 +137,9 @@ class ProofAuditTest {
         assertEquals(record.sha256, ArtifactIdentity.file(record.file).hex)
         val other = worker("act.record", "changed", changedPin)
         assertEquals(actual.target, WorkerAttachment.read(other).target)
+        Files.writeString(meter, originalCode.replaceFirst("#reads {}", "#reads {m.value}"))
+        val wider = worker("act.record", "wider", publish("act", sources, changed))
+        assertEquals(actual.target, WorkerAttachment.read(wider).target)
         sources.forEach(Files::delete)
         Files.delete(changed)
 
@@ -179,6 +183,8 @@ class ProofAuditTest {
         }
         assertContains(corrupt(WorkerAttachment.read(other).copy(publication = actual.publication)),
             "worker implementation differs")
+        assertContains(corrupt(WorkerAttachment.read(wider).copy(publication = actual.publication)),
+            "worker contract differs")
         val unrelated = WorkerAttachment.read(clear).steps.single().copy(declaration = 1)
         assertContains(corrupt(actual.copy(steps = listOf(step, unrelated))), "unrelated worker implementation")
         val proofs = checkNotNull(step.effectProofs)
@@ -186,6 +192,121 @@ class ProofAuditTest {
             proofs.postconditions, proofs.purity, proofs.publicObservation, proofs.termination,
             proofs.completionPoints, proofs.literalWorkers)
         assertContains(corrupt(actual.copy(steps = listOf(step.copy(effectProofs = badAccess)))), "#reads/#modifies")
+    }
+
+    @Test fun workerEvidenceReplaysTheActualCaptureBehindAnOpaqueEntry() {
+        val source = root.resolve("provider/pick/Worker.lym")
+        Files.createDirectories(source.parent)
+        val declaration = """
+            package pick
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            public fun choose(first: Nat, second: Nat): Nat #nothrow {
+                val f: fun(Nat): Nat #nothrow = { v -> first }
+                return f(0)
+            }
+            public ghost fun entry(a: Nat, b: Nat): LinkedComputation<Unit,Nothing,Nat> #transparent = choose(a,b)
+        """.trimIndent()
+        val program = root.resolve("pick.lymlib")
+        val inputs = providerInputs("pick", listOf(source))
+        fun issue(code: String, prefix: String): Pair<String, WorkerAttachment> {
+            Files.writeString(source, code)
+            val publication = publish("pick", listOf(source), program)
+            val output = root.resolve("$prefix.lymworker")
+            maintain(listOf("export-worker", "pick.choose", "--publication", publication, "--output", output.toString()) + inputs)
+            return publication to WorkerAttachment.read(ProofInput(output, ArtifactIdentity.file(output).hex))
+        }
+        val (pin, original) = issue(declaration, "first")
+        val symbol = original.target.child("\$linkedEntry")
+        val client = root.resolve("client/used/Client.lymx")
+        Files.createDirectories(client.parent)
+        Files.writeString(client, """
+            package used
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            import pick.*
+            public theorem retained(a: Nat,b: Nat): entry(a,b) == entry(a,b) by proof { @exact(refl) }
+        """.trimIndent())
+        val proof = export("used.retained", clientInputs(client, program, pin))
+        val (otherPin, changed) = issue(declaration.replace("v -> first", "v -> second"), "second")
+        assertEquals(original.target, changed.target)
+        assertNotEquals(pin, otherPin)
+        listOf(source, client, program).forEach(Files::delete)
+
+        val partial = verify(proof)
+        assertContains(partial, "opaqueDefinitions=[$symbol]")
+        assertContains(partial, "pendingWorker ${original.target} publication=$pin")
+        fun audit(submitted: WorkerAttachment, expected: Int = 0): String {
+            val copy = submitted.copy(publication = original.publication)
+            val file = Files.write(root.resolve("sent.lymworker"), copy.encode())
+            return maintain(listOf("verify-proof", proof.target, proof.file.toString(), proof.digest, "--complete",
+                "--with-worker", file.toString(), ArtifactIdentity.file(file).hex), expected)
+        }
+        val complete = audit(original)
+        assertContains(complete, "opaqueDefinitions=[]")
+        assertContains(complete, "verifiedWorker ${original.target} publication=$pin")
+        assertContains(audit(changed, 1), "worker implementation differs")
+        val step = original.steps.single()
+        val receipts = checkNotNull(step.effectProofs)
+        assertEquals(1, receipts.literalWorkers.size)
+        val missing = EffectProofs(receipts.normalExits, receipts.dataAccess, receipts.postconditions,
+            receipts.purity, receipts.publicObservation, receipts.termination, receipts.completionPoints,
+            listOf(EffectProofs(null, null, emptyList())))
+        assertContains(audit(original.copy(steps = listOf(step.copy(effectProofs = missing))), 1),
+            "mismatched #nothrow evidence")
+    }
+
+    @Test fun workerEvidenceRequiresTheExactLocalCalleeAndAnIndependentlyReplayableSelection() {
+        val source = root.resolve("provider/nested/Workers.lym")
+        Files.createDirectories(source.parent)
+        val declaration = """
+            package nested
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            public class Cell(var value: Nat)
+            private fun helper(x: Nat): Nat #total = x
+            private fun unused(x: Nat): Nat #total = Nat.Succ(x)
+            public fun leaf(c: Cell): Nat #nothrow = helper(c.value)
+            public fun other(c: Cell): Nat #nothrow = 0
+            public fun caller(a: Cell,b: Cell): Nat #nothrow = leaf(a)
+            public ghost fun entry(a: Cell,b: Cell): LinkedComputation<Unit,Nothing,Nat> #transparent = caller(a,b)
+        """.trimIndent()
+        Files.writeString(source, declaration)
+        val library = root.resolve("nested.lymlib")
+        val publication = publish("nested", listOf(source), library)
+        val inputs = providerInputs("nested", listOf(source))
+        val worker = root.resolve("nested.lymworker")
+        val export = listOf("export-worker", "nested.caller", "--output", worker.toString(), "--publication")
+        maintain(export + publication + inputs)
+        val hash = ArtifactIdentity.file(worker).hex
+        val selected = WorkerAttachment.read(ProofInput(worker, hash))
+        assertEquals(listOf("helper", "leaf", "caller"),
+            selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
+        val client = root.resolve("client/used/Client.lymx")
+        Files.createDirectories(client.parent)
+        Files.writeString(client, """
+            package used
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            import nested.*
+            public theorem retained(a: Cell,b: Cell): entry(a,b) == entry(a,b) by proof { @exact(refl) }
+        """.trimIndent())
+        val target = export("used.retained", clientInputs(client, library, publication))
+        Files.writeString(source, declaration.replace("public fun leaf", "private class Scratch(var stored: Nat)\npublic fun leaf")
+            .replace("= helper(c.value)", "= Scratch(c.value).stored"))
+        val changed = publish("nested", listOf(source), library)
+        assertContains(maintain(export + changed + inputs, 1), "Scratch")
+        assertEquals(hash, ArtifactIdentity.file(worker).hex)
+        listOf(client, source, library).forEach(Files::delete)
+        fun check(expected: Int) = maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
+            "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex), expected)
+        assertContains(check(0), "verifiedWorker ${selected.target} publication=$publication")
+        val effectsOnly = selected.steps.drop(1).mapIndexed { index, step -> step.copy(declaration = index) }
+        Files.write(worker, selected.copy(steps = effectsOnly).encode())
+        assertContains(check(1), "helper")
+        val caller = selected.steps.last().copy(declaration = 0)
+        Files.write(worker, selected.copy(steps = listOf(caller)).encode())
+        assertContains(check(1), "leaf")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

@@ -868,7 +868,7 @@ class CheckedModule private constructor(
     }
 
     /** A deployment can register a local callee without a direct syntactic reference in its body. */
-    fun workerClosure(target: LName): Set<LName> = buildSet {
+    private fun workerClosure(target: LName): Set<LName> = buildSet {
         val pending = ArrayDeque(listOf(target))
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
@@ -877,9 +877,15 @@ class CheckedModule private constructor(
         }
     }
 
+    fun workerEvidenceNames(target: LName): Set<LName> {
+        val entry = checked.environment.lookup(target.child("\$linkedEntry"))
+            ?: throw CoreKernelException("no checked linked entry for '$target'")
+        return workerDeclarations(target, entry).mapTo(hashSetOf()) { it.name }
+    }
+
     private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
-        return checked.environment.workerDeclarations(entry, roots, certificates) { name ->
+        return checked.environment.workerDeclarations(entry, roots, certificates, { programs[it]?.postcondition }) { name ->
             imports.any { it.checked.environment.lookup(name) != null }
         }
     }
@@ -922,9 +928,15 @@ class CheckedModule private constructor(
             body != null && !body.sameStructure(checkNotNull(rebuilt.declaration.value))) {
             throw CoreKernelException("worker implementation differs from the publication for '$target'")
         }
+        val implementation = replay.workerDeclarations(target, rebuilt.declaration)
+        val included = implementation.mapTo(hashSetOf()) { it.name }
+        if (replay.programs.keys.any { it !in included }) {
+            throw CoreKernelException("unrelated worker helper for '$target'")
+        }
         val signature = replay.publicationInterface().effects.single { it.name == target }
-        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + replay.certificates.keys)
-        return VerifiedWorkerEvidence(signature, dependencies, replay.workerDeclarations(target, rebuilt.declaration))
+        val proofs = replay.certificates.keys.intersect(included)
+        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs)
+        return VerifiedWorkerEvidence(signature, dependencies, implementation)
     }
 
     /** Export only the local proofs and private equations needed beyond the pinned interface. */

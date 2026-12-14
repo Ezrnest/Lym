@@ -555,7 +555,9 @@ internal class ModuleChecker(
             claim.validateSourceBindings(module)
         }
         if (capture.collectWorkers) {
-            capture.workers[source.name] = steps.filter { it.candidate is DeclarationCandidate.EffectProgram }
+            capture.workers[source.name] = steps.filter {
+                it.candidate is DeclarationCandidate.EffectProgram || it.candidate is DeclarationCandidate.Program
+            }
         }
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
     }

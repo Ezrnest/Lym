@@ -2,6 +2,7 @@ package lymc.toolchain
 
 import java.io.DataInputStream
 import java.io.IOException
+import java.nio.file.Path
 import lymc.artifact.ArtifactIdentity
 import lymc.artifact.BoundedBytes
 import lymc.artifact.CoreTermCodec
@@ -13,6 +14,7 @@ import lymc.core.LymTerm
 import lymc.elab.DeclarationCandidate
 import lymc.installation.CheckedModule
 import lymc.installation.EffectPostconditionException
+import lymc.installation.ProgramPostconditionException
 import lymc.installation.PublishedEffectSignature
 import lymc.installation.PublishedModuleInterface
 import lymc.installation.VerifiedTheoremEvidence
@@ -24,6 +26,7 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
         count(declarations.size)
         for (declaration in declarations) {
             text(declaration.name.value)
+            text(declaration.transparency.name)
             count(declaration.universes.size)
             declaration.universes.forEach(::count)
             terms.add(declaration.type)
@@ -41,9 +44,14 @@ internal data class WorkerAttachment(
         val names = mutableSetOf<LName>()
         for ((index, step) in steps.withIndex()) {
             val candidate = step.candidate
+            val recognized = when (candidate) {
+                is DeclarationCandidate.EffectProgram -> candidate.sir.name == candidate.replayName
+                is DeclarationCandidate.Program -> candidate.sir.name == candidate.replayName && candidate.sir.name != target &&
+                    candidate.intrinsic == null && candidate.decision == null
+                else -> false
+            }
             if (step.file != 0 || step.declaration != index || step.recursiveMemberCount != 0 ||
-                candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != candidate.replayName ||
-                !names.add(candidate.sir.name)) {
+                !recognized || !names.add(candidate.replayName)) {
                 throw LogicInputError("invalid worker declaration for '$target'")
             }
         }
@@ -67,10 +75,17 @@ internal data class WorkerAttachment(
         val issued = surface.effects.single { it.name == target }
         val checked = try {
             owner.verifyWorkerEvidence(target) {
-                for (step in steps) replayEffect(step.candidate as DeclarationCandidate.EffectProgram, checkNotNull(step.effectProofs))
+                for (step in steps) when (val input = step.candidate) {
+                    is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
+                    is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
+                        input.exported, input.exportEquation)
+                    else -> throw LogicInputError("invalid worker declaration for '$target'")
+                }
             }
         } catch (failure: EffectPostconditionException) {
             throw LogicInputError("invalid worker evidence for '$target': ${failure.message}")
+        } catch (failure: ProgramPostconditionException) {
+            throw LogicInputError("invalid helper evidence for '$target': ${failure.message}")
         }
         // Include all authored use conditions, paths, observations and captured callback admissions.
         fun contract(signature: PublishedEffectSignature) = LibraryInterfaceCodec.encode(
@@ -87,8 +102,9 @@ internal data class WorkerAttachment(
     companion object {
         private const val FORMAT = 0x4C595701
 
-        fun read(input: ProofInput): WorkerAttachment {
-            val bytes = input.readBytes("worker")
+        fun read(input: ProofInput): WorkerAttachment = decode(input.readBytes("worker"), input.file)
+
+        fun decode(bytes: ByteArray, file: Path): WorkerAttachment {
             try {
                 val reader = ReplayReader(DataInputStream(bytes.inputStream()), emptyList())
                 with(reader) {
@@ -100,9 +116,9 @@ internal data class WorkerAttachment(
                     return attachment
                 }
             } catch (problem: IOException) {
-                throw LogicInputError("invalid worker attachment '${input.file}': ${problem.message}")
+                throw LogicInputError("invalid worker attachment '$file': ${problem.message}")
             } catch (problem: IllegalArgumentException) {
-                throw LogicInputError("invalid worker attachment '${input.file}': ${problem.message}")
+                throw LogicInputError("invalid worker attachment '$file': ${problem.message}")
             }
         }
     }
