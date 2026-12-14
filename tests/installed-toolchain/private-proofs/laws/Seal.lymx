@@ -1,0 +1,44 @@
+package laws
+
+import lym.core.*
+
+universe u, v
+
+private inductive class Box<A: Type u>(value: A): Type u
+private type Payload(A: Type u) = Box<A>
+private inductive class Trail<A: Type u>: Type u {
+    case start(seed: Payload<A>): Trail<A>
+    case next(prefix: Trail<A>): Trail<A>
+}
+private inductive class Unused(value: Nat): Type
+
+private fun read<A: Type u>(trail: Trail<A>): A = when (trail) {
+    case Trail.start(box) => box.value
+    case Trail.next(prefix) => read(prefix)
+}
+
+mutual {
+    private inductive class Forward<A: Type u, x: A, y: A>: Prop {
+        case direct(h: x == y): Forward<A, x, y>
+        case reverse(tail: Backward<A, x, y>): Forward<A, x, y>
+    }
+    private inductive class Backward<A: Type u, x: A, y: A>: Prop {
+        case direct(h: y == x): Backward<A, x, y>
+        case reverse(tail: Forward<A, x, y>): Backward<A, x, y>
+    }
+}
+
+private theorem loaded<A: Type u>(box: Box<A>, y: A,
+    path: Forward<A, read(Trail.next<A>(Trail.start<A>(box))), y>): box.value == y by proof {
+    @induct(path) {
+        case Forward.direct(h) => @exact(h)
+        case Forward.reverse(tail) with ih: y == box.value => @exact(eqSym(y, box.value, ih))
+        case Backward.direct(h) => @exact(h)
+        case Backward.reverse(tail) with ih => @exact(eqSym(box.value, y, ih))
+    }
+}
+
+public theorem returned<A: Type u, B: Type v>(f: A -> B, x: A, y: A, back: y == x): f(x) == f(y) by proof {
+    @exact(congrArg(f, x, y, loaded<A>(Box<A>(x), y,
+        Forward.reverse<A, x, y>(Backward.direct<A, x, y>(back)))))
+}

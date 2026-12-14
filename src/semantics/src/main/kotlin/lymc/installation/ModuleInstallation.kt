@@ -999,7 +999,7 @@ class CheckedModule private constructor(
         val signature = surface.effects.single { it.name == target }
         val obligations = replay.certificates.keys.intersect(included) - selection.theorems
         val dependencies = replay.checked.environment.evidenceReport(
-            target, selection.theorems, closure + obligations, replay.workerTypes, links.entries)
+            target, selection.theorems, closure + obligations, replay.workerTypes::references, links.entries)
         return VerifiedWorkerEvidence(signature, surface.nominalClasses.filter { it.name in declaredLayouts },
             dependencies, implementation, this, links.modules + replay)
     }
@@ -1029,13 +1029,29 @@ class CheckedModule private constructor(
         if (!ownsPublishedTheorem(target)) {
             throw CoreKernelException("expected a published theorem '$target' in '$name'")
         }
-        val supplied = hashSetOf<LName>()
-        for (item in evidence) {
-            val symbol = item.name
-            if (!supplied.add(symbol)) throw CoreKernelException("duplicate evidence for '$symbol'")
+        fun requireLocal(symbol: LName) {
             if (imports.any { it.checked.environment.lookup(symbol) != null || symbol in it.exports }) {
                 throw CoreKernelException("cannot replace imported declaration '$symbol'")
             }
+        }
+        fun requirePrivate(symbol: LName) {
+            requireLocal(symbol)
+            if (checked.environment.lookup(symbol) != null || symbol in exports) {
+                throw CoreKernelException("cannot replace published declaration '$symbol'")
+            }
+        }
+        val supplied = hashSetOf<LName>()
+        for (item in evidence) {
+            for (block in item.inductives) {
+                if (block.inductives.isEmpty()) throw CoreKernelException("empty inductive evidence for '${item.name}'")
+                for (member in block.inductives) {
+                    requirePrivate(member.name)
+                    if (!supplied.add(member.name)) throw CoreKernelException("duplicate evidence for '${member.name}'")
+                }
+            }
+            val symbol = item.name
+            if (!supplied.add(symbol)) throw CoreKernelException("duplicate evidence for '$symbol'")
+            requireLocal(symbol)
             val signature = checked.environment.lookup(symbol)
             if (signature == null && symbol !in exports) continue // Fresh private helper on the isolated fork.
             if (!item.theorem) throw CoreKernelException("cannot replace published declaration '$symbol'")
@@ -1046,9 +1062,12 @@ class CheckedModule private constructor(
         }
         if (target !in supplied) throw CoreKernelException("missing certificate for '$target'")
         val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
-            installTheoremEvidence(checked, evidence, supplied)
+            installTheoremEvidence(checked, evidence, supplied, ::requirePrivate)
         }
-        return verified.checked.environment.evidenceReport(target, supplied)
+        val environment = verified.checked.environment
+        return environment.evidenceReport(target, supplied, typeReferences = { symbol ->
+            environment.lookupInductive(symbol)?.takeIf { verified.ownsDeclaration(symbol) }?.evidenceReferences().orEmpty()
+        })
     }
 
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {
@@ -2954,17 +2973,30 @@ class InstallationTransaction internal constructor(
 
     internal fun installTheoremEvidence(
         publication: LymKernel, evidence: List<EvidenceDeclaration>, supplied: Set<LName>,
+        requirePrivate: (LName) -> Unit,
     ): Unit = submit {
         val remaining = publication.environment.allDeclarations().mapNotNullTo(hashSetOf()) { declaration ->
             declaration.name.takeIf { priorEnvironment.lookup(it) == null }
         }
-        for (item in evidence) {
-            val support = publication.theoremSupport(item, kernel.environment, remaining, supplied)
+        fun requireSupport(owner: LName, references: Set<LName>) {
+            val support = publication.theoremSupport(owner, references, kernel.environment, remaining, supplied)
             if (support.isNotEmpty()) {
                 val installed = kernel.installPinnedCoreInterface(support)
                 localNames.addAll(installed)
                 remaining.removeAll(installed)
             }
+        }
+        for (item in evidence) {
+            for (block in item.inductives) {
+                requireSupport(block.inductives.first().name, block.externalTypes())
+                // Only kernel-generated members enter this proof scope. Source accessors
+                // are ordinary private definitions and must arrive as separate evidence.
+                for (family in checkInductiveFamilies(block)) for (symbol in family.generatedMembers()) {
+                    if (symbol != family.name) requirePrivate(symbol)
+                    recordName(symbol, exported = false)
+                }
+            }
+            requireSupport(item.name, termDependencies(item.type, item.value))
             val declaration = UncheckedDeclaration(item.name, item.type, item.value, universeParameters = item.universes)
             if (item.theorem) installTheorem(declaration, exported = false)
             else installDefinition(declaration, exported = false, exportEquation = false)
@@ -5249,18 +5281,22 @@ class InstallationTransaction internal constructor(
     ): Unit = inductives(UncheckedInductiveBlock(listOf(inductive)),
         if (exported) setOf(inductive.name) else emptySet(), hiddenMembers, ghostParameters)
 
+    private fun checkInductiveFamilies(block: UncheckedInductiveBlock): List<LInductiveClass> {
+        for (inductive in block.inductives) {
+            checkReferences(inductive.type)
+            for (constructor in inductive.constructors) checkReferences(constructor.type)
+        }
+        kernel.checkInductiveBlock(block, checkpoint)
+        return block.inductives.map { checkNotNull(kernel.environment.lookupInductive(it.name)) }
+    }
+
     fun inductives(
         block: UncheckedInductiveBlock,
         exportedFamilies: Set<LName>,
         hiddenMembers: Set<LName>,
         ghostParameters: Map<LName, Set<Int>>,
     ): Unit = submit {
-        for (inductive in block.inductives) {
-            checkReferences(inductive.type)
-            for (constructor in inductive.constructors) checkReferences(constructor.type)
-        }
-        kernel.checkInductiveBlock(block, checkpoint)
-        val families = block.inductives.map { checkNotNull(kernel.environment.lookupInductive(it.name)) }
+        val families = checkInductiveFamilies(block)
         installGhostParameters(families.asSequence(), ghostParameters)
         val exportRecursors = hiddenMembers.isEmpty() && families.all { it.name in exportedFamilies }
         for (family in families) registerInductive(family, family.name in exportedFamilies, exportRecursors, hiddenMembers)

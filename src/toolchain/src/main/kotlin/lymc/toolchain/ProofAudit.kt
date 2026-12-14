@@ -1,5 +1,6 @@
 package lymc.toolchain
 
+import lymc.core.CorePositivityException
 import lymc.core.LName
 import lymc.installation.CheckedModule
 import lymc.installation.VerifiedWorkerEvidence
@@ -111,7 +112,11 @@ internal fun verifyProof(
                 if (proof.publication.hex != publication || proof.rules != owner.kernelRules.sorted()) {
                     throw LogicInputError("wrong publication or kernel rules for '$name'")
                 }
-                owner.verifyTheoremEvidence(name, proof.evidence)
+                try {
+                    owner.verifyTheoremEvidence(name, proof.evidence)
+                } catch (failure: CorePositivityException) {
+                    throw LogicInputError("invalid proof inductive for '$name': ${failure.message}")
+                }
             } else {
                 val worker = workers[program]
                 if (worker == null) {

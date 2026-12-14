@@ -7,7 +7,6 @@ import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
 import lymc.core.LInductiveClass
 import lymc.core.LName
-import lymc.core.LRecordClass
 import lymc.core.LymEnvironment
 import lymc.core.LymTerm
 import lymc.core.sameStructure
@@ -86,13 +85,7 @@ class WorkerSelection(
 class WorkerFamily internal constructor(
     val family: LInductiveClass, exports: Set<LName>, ghosts: Map<LName, Set<Int>>, parameters: Map<LName, Int>,
 ) {
-    val members = buildList {
-        add(family.name)
-        family.constructors.mapTo(this) { it.name }
-        if (family is LRecordClass) addAll(family.projectionNames)
-        add(family.recursor.recursorName)
-        family.nestedRecursor?.let { add(it.recursorName) }
-    }
+    val members = family.generatedMembers()
     val publicNames = members.filterTo(hashSetOf()) { it in exports }
     val ghostParameters = family.constructors.mapNotNull { case -> ghosts[case.name]?.let { case.name to it } }.toMap()
     val constructorParameters = family.constructors.mapNotNull { case -> parameters[case.name]?.let { case.name to it } }.toMap()
@@ -155,13 +148,7 @@ internal class WorkerTypes(
     fun references(symbol: LName): Set<LName> {
         val layout = owners[symbol]
         if (layout == null) {
-            val family = environment.lookupInductive(symbol) ?: return emptySet()
-            if (!owns(symbol)) return emptySet()
-            return buildSet {
-                val block = family.recursor.blockInductiveNames
-                if (symbol == block.first()) addAll(block) else add(block.first())
-                family.constructors.mapTo(this) { it.name }
-            }
+            return environment.lookupInductive(symbol)?.takeIf { owns(symbol) }?.evidenceReferences().orEmpty()
         }
         if (symbol != layout.name) return setOf(layout.name)
         // Even unused fields must be well typed when the layout is regenerated.

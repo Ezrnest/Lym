@@ -189,6 +189,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 两组补证后均通过 `--complete`。`customer.selectedFoldResults` 单独通过 `--complete`。五次复核的不透明定义、包公理、实际公理和签发方申报的公理清单均为空。
 
+### 私有归纳类型与普通证明
+
+`--case privateProofs` 将[提供方](../../../tests/installed-toolchain/private-proofs/laws/Seal.lymx)和[客户](../../../tests/installed-toolchain/private-proofs/client/Seal.lymx)分别检查。客户 `used` 对自然数后继应用 `returned`，`higher` 对类型构造器 `List` 应用同一定理。原始接口只提供定理签名。移走源码和接口后，两个目标各自仅待补 `laws.returned`。加入同一份补证，检查器重新建立记录、类型别名、递归类型与互归纳关系，再检查引理和原公开定理。两个目标均通过 `--complete`，没有公理依赖。
+
+一轮 `--profile --jobs 3` 同跑 `privateProofs`、`privateDeployment` 和 `publishedFoldProof`，共 34.35 秒。使用普通证明格式 `0x4C595003`，提供方附件 19,203 字节，两个客户附件分别为 7,705 和 7,739 字节。两个目标补证后各自完整复核用时 2.16 和 2.05 秒。客户两条声明首次定型 2 次，同会话重复和新进程恢复均为 0 次。
+
+[内容回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)重新计算附件摘要后，分别检查缺少互归纳成员、先于别名安装递归族、重复组、空组、不满足严格正性的组、复用已发布或导入的名字、无关类型。另一个对照只构造 `Ticket.standard`，同组 `Ticket.custom` 的参数类型引用 `exchange`。检查器沿构造器类型追踪到 `propExt`，省略 `exchange` 将被拒绝。同包的 `plain` 未用这个类型，包公理仍含 `propExt`，实际使用的公理为空。
+
 ### 开放项策略的安装版记录
 
 对 [Fold 客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)单独运行 `check_published_fold_proof`。提供方发布用时 1.10 秒，移走提供方源码后的客户检查用时 1.10 秒，重放 `customer.abstractRightUnit` 用时 1.68 秒。七个拒绝例均定位到调用或导入行。

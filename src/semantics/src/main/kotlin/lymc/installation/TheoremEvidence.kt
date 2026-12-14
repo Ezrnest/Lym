@@ -4,10 +4,14 @@ import lymc.core.CoreInterfaceEntry
 import lymc.core.CoreKernelException
 import lymc.core.CoreTransparency
 import lymc.core.LDeclarationKind
+import lymc.core.LInductiveClass
 import lymc.core.LName
+import lymc.core.LRecordClass
 import lymc.core.LymEnvironment
 import lymc.core.LymKernel
 import lymc.core.LymTerm
+import lymc.core.UncheckedInductiveBlock
+import lymc.core.interfaceRecipe
 import lymc.core.projectCoreInterface
 import lymc.core.termDependencies
 
@@ -18,7 +22,32 @@ data class EvidenceDeclaration(
     val type: LymTerm,
     val value: LymTerm,
     val theorem: Boolean,
+    /** Unpublished blocks to recheck before this step, in dependency order. */
+    val inductives: List<UncheckedInductiveBlock> = emptyList(),
 )
+
+internal fun LInductiveClass.generatedMembers(): List<LName> = buildList {
+    add(name)
+    constructors.mapTo(this) { it.name }
+    if (this@generatedMembers is LRecordClass) addAll(projectionNames)
+    add(recursor.recursorName)
+    nestedRecursor?.let { add(it.recursorName) }
+}
+
+/** Reaching one family requires its entire mutual block, including unused constructor types. */
+internal fun LInductiveClass.evidenceReferences(): Set<LName> = buildSet {
+    val block = recursor.blockInductiveNames
+    if (name == block.first()) addAll(block) else add(block.first())
+    constructors.mapTo(this) { it.name }
+}
+
+internal fun UncheckedInductiveBlock.externalTypes(): Set<LName> = buildSet {
+    for (family in inductives) {
+        addAll(termDependencies(family.type, null))
+        for (case in family.constructors) addAll(termDependencies(case.type, null))
+    }
+    for (family in inductives) remove(family.name)
+}
 
 /** Keep issuer-reported assumptions separate from axioms reached by checking the supplied proofs. */
 class VerifiedTheoremEvidence internal constructor(
@@ -43,10 +72,21 @@ internal fun LymKernel.collectEvidence(
     val verifier = copy()
     val seen = hashSetOf<LName>()
     val evidence = mutableListOf<EvidenceDeclaration>()
+    val pending = mutableListOf<UncheckedInductiveBlock>()
     fun visit(name: LName) {
         if (!seen.add(name) || providedElsewhere(name)) return
         val declaration = checkNotNull(environment.lookup(name))
         val entry = published[name]
+        val family = environment.lookupInductive(name)
+        if (family != null) {
+            val group = family.recursor.blockInductiveNames
+            if (name != group.first()) return visit(group.first())
+            seen.addAll(group)
+            val block = UncheckedInductiveBlock(group.map { checkNotNull(environment.lookupInductive(it)).interfaceRecipe() })
+            for (dependency in block.externalTypes().sorted()) visit(dependency)
+            if (entry == null) pending.add(block)
+            return
+        }
         val theorem = declaration.kind == LDeclarationKind.CHECKED_THEOREM
         val value = when {
             theorem -> certificates[name] ?: throw CoreKernelException("missing certificate for '$name'")
@@ -63,7 +103,9 @@ internal fun LymKernel.collectEvidence(
                 throw CoreKernelException("cannot export opaque private definition '$name'")
             }
         }
-        evidence.add(EvidenceDeclaration(name, declaration.universeParameters, declaration.type, checkNotNull(value), theorem))
+        evidence.add(EvidenceDeclaration(name, declaration.universeParameters, declaration.type, checkNotNull(value), theorem,
+            pending.toList()))
+        pending.clear()
     }
     visit(target)
     return evidence
@@ -75,19 +117,19 @@ internal fun LymKernel.collectEvidence(
  * including one reached only through the body of a transparent definition.
  */
 internal fun LymKernel.theoremSupport(
-    item: EvidenceDeclaration, installed: LymEnvironment, remaining: Set<LName>, supplied: Set<LName>,
+    owner: LName, references: Set<LName>, installed: LymEnvironment, remaining: Set<LName>, supplied: Set<LName>,
 ): List<CoreInterfaceEntry> {
-    val roots = termDependencies(item.type, item.value).filterTo(linkedSetOf()) { installed.lookup(it) == null }
+    val roots = references.filterTo(linkedSetOf()) { installed.lookup(it) == null }
     if (roots.isEmpty()) return emptyList()
     fun missing(name: LName): Nothing {
-        if (name in supplied) throw CoreKernelException("circular or forward theorem dependency '$name' of '${item.name}'")
-        throw CoreKernelException("missing dependency '$name' of '${item.name}'", name)
+        if (name in supplied) throw CoreKernelException("circular or forward theorem dependency '$name' of '$owner'")
+        throw CoreKernelException("missing dependency '$name' of '$owner'", name)
     }
     for (name in roots) if (name !in remaining || name in supplied) missing(name)
     val projection = try {
         projectCoreInterface(remaining, roots, selectedInterfaceEquations(remaining))
     } catch (failure: CoreKernelException) {
-        throw CoreKernelException("cannot recover logical support for '${item.name}': ${failure.message}", failure.missingDeclaration)
+        throw CoreKernelException("cannot recover logical support for '$owner': ${failure.message}", failure.missingDeclaration)
     }
     for (entry in projection.entries) {
         if (entry is CoreInterfaceEntry.Signature && entry.theorem) missing(entry.name)
@@ -98,7 +140,7 @@ internal fun LymKernel.theoremSupport(
 /** Only freshly checked terms and the pinned import scope contribute to this traversal. */
 internal fun LymEnvironment.evidenceReport(
     target: LName, supplied: Set<LName>, additionalRoots: Set<LName> = emptySet(),
-    types: WorkerTypes? = null, deployments: Map<LName, Set<LName>> = emptyMap(),
+    typeReferences: (LName) -> Set<LName>, deployments: Map<LName, Set<LName>> = emptyMap(),
 ): VerifiedTheoremEvidence {
     val verified = linkedSetOf<LName>()
     val previous = hashMapOf<LName, LName>()
@@ -120,7 +162,7 @@ internal fun LymEnvironment.evidenceReport(
         val declaration = checkNotNull(lookup(name))
         linkedEntryOwner(name)?.let { linkedEntries[it] = name }
         deployments[name]?.let { enqueue(name, it) }
-        if (types != null) enqueue(name, types.references(name))
+        enqueue(name, typeReferences(name))
         when (declaration.kind) {
             LDeclarationKind.CHECKED_THEOREM -> {
                 // checkTheorem collected references from both the proposition and the actual proof.

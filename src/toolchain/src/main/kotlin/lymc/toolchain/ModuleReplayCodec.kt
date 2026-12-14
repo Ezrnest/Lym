@@ -735,7 +735,7 @@ private fun ReplayReader.declaration(proofs: ((LName) -> LymTerm?)? = null): Unc
     return UncheckedDeclaration(name, type, body, readTag(CoreTransparency.entries), flag(), values(::index))
 }
 
-private fun ReplayWriter.inductive(value: UncheckedInductive) {
+internal fun ReplayWriter.inductive(value: UncheckedInductive) {
     name(value.name)
     term(value.type)
     values(value.constructors) { constructor ->
@@ -747,7 +747,7 @@ private fun ReplayWriter.inductive(value: UncheckedInductive) {
     optional(value as? UncheckedRecordClass) { record -> values(record.fieldNames, ::writeString) }
 }
 
-private fun ReplayReader.inductive(): UncheckedInductive {
+internal fun ReplayReader.inductive(): UncheckedInductive {
     val name = name()
     val type = term()
     val constructors = values { UncheckedConstructor(name(), term()) }

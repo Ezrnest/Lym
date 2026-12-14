@@ -27,6 +27,7 @@ INDEXED = TESTS / "installed-toolchain/indexed"
 LEVELS = TESTS / "installed-toolchain/levels"
 RECURSION = TESTS / "installed-toolchain/recursion"
 POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
+PRIVATE_PROOFS = TESTS / "installed-toolchain/private-proofs"
 FINITE = TESTS / "installed-toolchain/finite"
 PACKAGES = TESTS / "fixtures/language/packages"
 WORKERS = TESTS.parent / "examples/program-contracts/user-proofs"
@@ -622,6 +623,8 @@ CASES = {
     "premises": premise_case,
     "category": category_case,
     "unitRules": unit_rules_case,
+    "privateProofs": example("laws", ["laws/Seal.lymx"], "client/Seal.lymx", "laws.returned", "client.used",
+        variants=(("higher", "client.higher"),), provider_root=PRIVATE_PROOFS, client_root=PRIVATE_PROOFS),
     "witnesses": example("dependent", ["dependent/Select.lymx"],
         "client/Dependent.lymx", "dependent.choose", "client.selected",
         variants=(("manual", "client.pick"), ("auto", "client.automatic"), ("higher", "client.higher")),

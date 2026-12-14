@@ -13,6 +13,7 @@ import lymc.artifact.readCount
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LName
+import lymc.core.UncheckedInductiveBlock
 import lymc.installation.EvidenceDeclaration
 
 internal data class ProofInput(val file: Path, val sha256: String) {
@@ -73,6 +74,7 @@ internal data class ProofAttachment(
             }
             values(rules, ::writeString)
             values(evidence) { item ->
+                values(item.inductives) { block -> values(block.inductives, ::inductive) }
                 name(item.name)
                 values(item.universes, ::writeInt)
                 term(item.type)
@@ -92,7 +94,7 @@ internal data class ProofAttachment(
     }
 
     companion object {
-        private const val FORMAT = 0x4C595002
+        private const val FORMAT = 0x4C595003
 
         fun create(selected: CheckedDeclaration, published: AuditPublication): ProofAttachment {
             val surface = published.contents.modules[selected.owner.name]?.surface
@@ -129,7 +131,10 @@ internal data class ProofAttachment(
                     val interfaces = materials.toMap()
                     format(materials.size == interfaces.size && publication in interfaces, "invalid proof publication records")
                     val rules = values(::readRequiredString)
-                    val evidence = values { EvidenceDeclaration(name(), values(::index), term(), term(), flag()) }
+                    val evidence = values {
+                        val blocks = values { UncheckedInductiveBlock(values(::inductive)) }
+                        EvidenceDeclaration(name(), values(::index), term(), term(), flag(), blocks)
+                    }
                     format(available() == 0, "trailing proof metadata")
                     return ProofAttachment(target, publication, interfaces, rules, evidence)
                 }

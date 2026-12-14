@@ -23,7 +23,9 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
 import lymc.core.UncheckedInductive
+import lymc.core.UncheckedInductiveBlock
 import lymc.core.bound
+import lymc.core.type
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
@@ -863,8 +865,10 @@ class ProofAuditTest {
         }
         val encoded = attachment.encode()
         val pinned = read(encoded)
-        val oldFormat = encoded.copyOf().also { ByteBuffer.wrap(it).putInt(0x4C595001) }
-        assertContains(assertFailsWith<LogicInputError> { read(oldFormat) }.message.orEmpty(), "unsupported proof format")
+        for (version in listOf(0x4C595001, 0x4C595002)) {
+            val oldFormat = encoded.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
+            assertContains(assertFailsWith<LogicInputError> { read(oldFormat) }.message.orEmpty(), "unsupported proof format")
+        }
         val supplement = attachment.copy(target = LName("laws.second"))
         assertSame(pinned.interfaces.getValue(publication), read(supplement.encode(), pinned).interfaces.getValue(publication))
         val changed = supplement.copy(interfaces = mapOf(publication to byteArrayOf(1, 2, 4)))
@@ -1321,6 +1325,106 @@ class ProofAuditTest {
         }
         assertContains(verify(total, forged, expected = 1), "certificate does not match published theorem")
         assertContains(verify(usesCard, card, forged, expected = 1), "certificate does not match published theorem")
+    }
+
+    @Test fun privateRecursorsAndMutualFamiliesAreRebuiltFromTheSelectedProofOnly() {
+        val fixtures = tests.resolve("installed-toolchain/private-proofs")
+        val provider = source("provider/laws/Seal.lymx", fixtures.resolve("laws/Seal.lymx"))
+        val library = root.resolve("laws.lymlib")
+        val publication = publish("laws", listOf(provider), library)
+        val local = export("laws.returned", providerInputs("laws", listOf(provider)) + listOf("--publication", publication))
+        Files.delete(provider)
+        val client = source("client/client/Seal.lymx", fixtures.resolve("client/Seal.lymx"))
+        val use = export("client.used", clientInputs(client, library, publication))
+        Files.delete(client)
+        Files.delete(library)
+        checkDependency(use, local)
+
+        val evidence = ProofAttachment.read(ProofInput(local.file, local.digest)).evidence
+        val blocks = evidence.flatMap { it.inductives }
+        val names = blocks.map { block -> block.inductives.map { it.name.value.substringAfterLast('.') } }
+        assertEquals(3, blocks.size)
+        assertEquals(setOf(listOf("Box"), listOf("Forward", "Backward"), listOf("Trail")), names.toSet())
+        val box = blocks[names.indexOf(listOf("Box"))]
+        val trail = blocks[names.indexOf(listOf("Trail"))]
+        val mutual = blocks.single { it.inductives.size == 2 }
+        val payload = evidence.single { it.name.value.endsWith(".Payload") }
+        assertTrue(evidence.indexOfFirst { box in it.inductives } <= evidence.indexOf(payload))
+        assertTrue(evidence.indexOf(payload) < evidence.indexOfFirst { trail in it.inductives })
+        assertTrue(evidence.any { it.theorem && it.name.value.endsWith(".loaded") })
+
+        fun reject(reason: String, replace: UncheckedInductiveBlock, vararg with: UncheckedInductiveBlock) {
+            val altered = tamper(local) { attachment ->
+                attachment.copy(evidence = evidence.map { item ->
+                    item.copy(inductives = item.inductives.flatMap { if (it === replace) with.toList() else listOf(it) })
+                })
+            }
+            assertContains(verify(use, altered, expected = 1), reason)
+        }
+        fun extra(name: String) = UncheckedInductiveBlock(listOf(UncheckedInductive(LName(name), type(0), emptyList())))
+        reject("missing dependency", box)
+        reject("missing dependency", mutual, UncheckedInductiveBlock(mutual.inductives.take(1)))
+        reject("duplicate evidence", trail, trail, trail)
+        reject("empty inductive evidence", trail, trail, UncheckedInductiveBlock(emptyList()))
+        reject("unrelated evidence", box, box, extra("laws.Unrelated"))
+        reject("cannot replace imported", box, box, extra("lym.core.Nat"))
+        reject("cannot replace published", box, box, extra("laws.returned"))
+        val early = tamper(local) { attachment ->
+            attachment.copy(evidence = evidence.map {
+                if (it === payload) it.copy(inductives = it.inductives + trail)
+                else it.copy(inductives = it.inductives - trail)
+            })
+        }
+        assertContains(verify(use, early, expected = 1), "circular or forward")
+        val name = LName("laws.Cycle")
+        val negative = LymTerm.Pi(LymTerm.Const(name), LymTerm.Const(LName("lym.core.Nat")))
+        val bad = UncheckedConstructor(name.child("bad"), LymTerm.Pi(negative, LymTerm.Const(name)))
+        val cycle = UncheckedInductiveBlock(listOf(UncheckedInductive(name, type(0), listOf(bad))))
+        reject("negative position", box, box, cycle)
+    }
+
+    @Test fun privateConstructorTypesContributeTheirOwnAssumptionsEvenWhenOnlyASiblingIsBuilt() {
+        val provider = Files.createDirectories(root.resolve("provider/laws")).resolve("Ticket.lymx")
+        Files.writeString(provider, """
+            package laws
+
+            import lym.core.*
+            import lym.logic.*
+            import lym.logic.extensionality.propExt
+
+            private theorem exchange(P: Prop, Q: Prop): Or<P, Q> == Or<Q, P> by proof {
+                @exact(propExt(Or<P, Q>, Or<Q, P>, And(orComm(P, Q), orComm(Q, P))))
+            }
+
+            private type Message(h: Or<True, False> == Or<False, True>) = Nat
+
+            private inductive class Ticket: Type {
+                case standard: Ticket
+                case custom(data: Message(exchange(True, False))): Ticket
+            }
+
+            private theorem issued(ticket: Ticket, x: Nat): x == x by proof { @exact(refl) }
+
+            public theorem ordinary(x: Nat): x == x by proof { @exact(issued(Ticket.standard, x)) }
+            public theorem plain(x: Nat): x == x by proof { @exact(refl) }
+        """.trimIndent())
+        val inputs = providerInputs("laws", listOf(provider))
+        val ordinary = export("laws.ordinary", inputs)
+        val plain = export("laws.plain", inputs)
+        Files.delete(provider)
+        val axiom = "lym.logic.extensionality.propExt"
+        val report = verify(ordinary, complete = true)
+        assertContains(report, "axioms=[$axiom]")
+        val path = report.lineSequence().single { it.startsWith("dependency laws.ordinary ->") }
+        assertContains(path, ".Ticket.custom ->")
+        assertContains(path, ".exchange -> $axiom")
+        val other = verify(plain, complete = true)
+        assertContains(other, "packageAxioms=[$axiom]")
+        assertContains(other, "axioms=[]")
+        val missing = tamper(ordinary) { proof ->
+            proof.copy(evidence = proof.evidence.filterNot { it.name.value.endsWith(".exchange") })
+        }
+        assertContains(verify(missing, expected = 1), "missing dependency")
     }
 
     @Test fun privateEquationsAndLemmasAreCheckedInDependencyOrderOnlyWithinTheAttachment() {

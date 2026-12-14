@@ -42,7 +42,7 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.sam
 
 ### 独立复核普通定理
 
-`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明和私有计算定义。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
+`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明、私有计算定义和归纳声明组。旧格式的 `.lymproof` 需要重新导出并更新摘要。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
 
 以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。首次复核时，`opaque` 指出客户证明仍缺 `trees.mapSize` 的证据。第二次提供该证明，`--complete` 要求目标所需的定理和定义都有可核验的证据。
 
@@ -90,6 +90,8 @@ provider=examples/program-contracts/user-proofs/provider
 通过 `--case recursion --case series` 分别检查[库递归的展开方程](../tests/installed-toolchain/recursion/stride/Countdown.lymx)和[带依赖返回的关系递归](../tests/installed-toolchain/recursion/step/Series.lymx)。客户独立核对结果，另需提供方补交被透明计算引用的私有下降证明。`--case trail` 对[按距离更新的游标](../tests/installed-toolchain/recursion/route/Trail.lymx)验证全函数度量、一般展开方程、单步递归及具体结果，核对客户证明内含的同包定理。`--case blocks` 分别发布索引序列和[按两段长度之和递归的函数](../tests/installed-toolchain/recursion/fill/Blocks.lymx)，移走提供方源码再核对两段的长度、次序和空段。
 
 脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[符号层级与声明身份](../tests/installed-toolchain/levels)、[树高与行列索引归纳](../tests/installed-toolchain/indexed)、[良基递归](../tests/installed-toolchain/recursion)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类、方法、递归组与归纳族](../tests/installed-toolchain/worker-evidence)和[子群与函子范畴](../tests/installed-toolchain/structures)等项目。项目及附件清单以本次报告为准。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
+
+通过 `--case privateProofs` 核对使用[私有归纳类型](../tests/installed-toolchain/private-proofs)的定理。提供方的记录、别名、递归函数和互归纳证明只在复核该定理时安装。两个客户目标先各自报告待补定理，再用同一份补证通过完整检查。
 
 通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 

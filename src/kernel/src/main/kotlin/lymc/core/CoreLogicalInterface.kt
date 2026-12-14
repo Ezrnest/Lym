@@ -141,7 +141,8 @@ private fun LymKernel.projectCore(
     return CoreInterfaceProjection(entries, java.util.Set.copyOf(external))
 }
 
-private fun LInductiveClass.interfaceRecipe(): UncheckedInductive {
+/** Source types only. Rechecking this input regenerates all elimination and projection rules. */
+fun LInductiveClass.interfaceRecipe(): UncheckedInductive {
     val members = constructors.map { UncheckedConstructor(it.name, it.type) }
     return if (this is LRecordClass) UncheckedRecordClass(name, type, members, fieldNames, universeParameters, parameterCount)
     else UncheckedInductive(name, type, members, universeParameters, parameterCount)
