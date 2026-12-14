@@ -1,0 +1,6 @@
+package app
+import lym.collections.treemap.*
+import lym.math.nat.order.*
+
+public fun main(): TreeMap<Nat,Nat> =
+    empty<Nat,Nat>({ a,b -> natLess(b,a) }) using (naturalOrder())

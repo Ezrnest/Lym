@@ -1,0 +1,111 @@
+package lym.collections.treemap
+
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.logic.bool.Bool.eq_false_of_not_eq_true
+import lym.logic.bool.Bool.true_eq_false_eq_False
+import lym.math.nat.order.*
+
+public type Order<K: Type> = (K,K) -> Bool
+
+// The relation and its complement are transitive. Incomparability
+// identifies keys, including distinct keys with the same projection.
+public inductive class OrderLaws<K: Type, before: Order<K>>(
+    irreflexive: (x: K) -> before(x,x) == false,
+    transitive: (x: K,y: K,z: K) -> before(x,y) == true -> before(y,z) == true -> before(x,z) == true,
+    negative: (x: K,y: K,z: K) -> before(x,y) == false -> before(y,z) == false -> before(x,z) == false
+): Prop
+
+public ghost fun lawful<K>(before: Order<K>): Prop #transparent = OrderLaws<K,before>
+
+public ghost fun equivalent<K>(before: Order<K>,x: K,y: K): Prop #transparent =
+    And<before(x,y) == false,before(y,x) == false>
+
+public theorem naturalOrder(): lawful<Nat>(natLess) by proof {
+    @exact(OrderLaws<Nat,natLess>(
+        { x -> natLeBoolFalseOfLt(Succ(x),x,natLeBoolComplete(x,x,natLeReflexive(x))) },
+        { x,y,z,xy,yz -> natLeBoolComplete(Succ(x),z,ltTrans(x,y,z,
+            natLeBoolTrue(Succ(x),y,xy),natLeBoolTrue(Succ(y),z,yz))) },
+        { x,y,z,xy,yz -> natLeBoolFalseOfLt(Succ(x),z,natLeBoolComplete(z,x,
+            natLeTransitive(z,y,x,natLeBoolFalseLt(Succ(y),z,yz),natLeBoolFalseLt(Succ(x),y,xy)))) }))
+}
+
+public fun reverseOrder<K>(before: Order<K>): Order<K> #transparent =
+    { x,y -> before(y,x) }
+
+public fun projectOrder<K,A>(key: K -> A,before: Order<A>): Order<K> #transparent =
+    { x,y -> before(key(x),key(y)) }
+
+public theorem reversedOrder<K>(before: Order<K>,laws: lawful(before)):
+    lawful<K>(reverseOrder(before)) by proof {
+    @exact(OrderLaws<K,reverseOrder(before)>(laws.irreflexive,
+        { x,y,z,xy,yz -> laws.transitive(z,y,x,yz,xy) },
+        { x,y,z,xy,yz -> laws.negative(z,y,x,yz,xy) }))
+}
+
+public theorem projectedOrder<K,A>(key: K -> A,before: Order<A>,laws: lawful(before)):
+    lawful<K>(projectOrder(key,before)) by proof {
+    @exact(OrderLaws<K,projectOrder(key,before)>(
+        { x -> laws.irreflexive(key(x)) },
+        { x,y,z,xy,yz -> laws.transitive(key(x),key(y),key(z),xy,yz) },
+        { x,y,z,xy,yz -> laws.negative(key(x),key(y),key(z),xy,yz) }))
+}
+
+public theorem selectedOrder<K>(before: Order<K>,laws: lawful(before),reverse: Bool):
+    lawful<K>({ x,y -> if (reverse) before(y,x) else before(x,y) }) by proof {
+    when (reverse) {
+        case true => @exact(reversedOrder(before,laws))
+        case false => @exact(laws)
+    }
+}
+
+public theorem asymmetric<K>(before: Order<K>,laws: lawful(before),x: K,y: K,
+    xy: before(x,y) == true): before(y,x) == false by proof {
+    @exact(eq_false_of_not_eq_true(before(y,x))({ yx ->
+        true_eq_false_eq_False()(eqTrans(true,before(x,x),false,
+            eqSym(before(x,x),true,laws.transitive(x,y,x,xy,yx)),laws.irreflexive(x))) }))
+}
+
+public theorem equalKey<K>(before: Order<K>,laws: lawful(before),x: K):
+    equivalent(before,x,x) by proof {
+    @exact(And(laws.irreflexive(x),laws.irreflexive(x)))
+}
+
+public theorem exchangeKeys<K>(before: Order<K>,x: K,y: K,eq: equivalent(before,x,y)):
+    equivalent(before,y,x) by proof {
+    @destruct(eq,And(xy,yx))
+    @exact(And(yx,xy))
+}
+
+public theorem equivalentKeysTrans<K>(before: Order<K>,laws: lawful(before),x: K,y: K,z: K,
+    first: equivalent(before,x,y),second: equivalent(before,y,z)):
+    equivalent(before,x,z) by proof {
+    @destruct(first,And(xy,yx))
+    @destruct(second,And(yz,zy))
+    @exact(And(laws.negative(x,y,z,xy,yz),laws.negative(z,y,x,zy,yx)))
+}
+
+private theorem sameResult(a: Bool,b: Bool): (a == false -> b == false) ->
+    (b == false -> a == false) -> a == b by proof {
+    when (a) {
+        case false => { @intro(ab) @intro(ba) @exact(eqSym(b,false,ab(eqRefl(false)))) }
+        case true => {
+            when (b) {
+                case true => { @intro(ab) @intro(ba) @exact(refl) }
+                case false => { @intro(ab) @intro(ba) @exact(ba(eqRefl(false))) }
+            }
+        }
+    }
+}
+
+// Both tests in lookup agree at every pivot, including pruning a subtree.
+public theorem sameBranch<K>(before: Order<K>,laws: lawful(before),x: K,y: K,pivot: K,
+    eq: equivalent(before,x,y)):
+    And<before(x,pivot) == before(y,pivot),before(pivot,x) == before(pivot,y)> by proof {
+    @destruct(eq,And(xy,yx))
+    @exact(And(sameResult(before(x,pivot),before(y,pivot),
+            { h -> laws.negative(y,x,pivot,yx,h) },{ h -> laws.negative(x,y,pivot,xy,h) }),
+        sameResult(before(pivot,x),before(pivot,y),
+            { h -> laws.negative(pivot,x,y,h,xy) },{ h -> laws.negative(pivot,y,x,h,yx) })))
+}

@@ -29,6 +29,11 @@ def check_representation(name, compiler, launcher, provider, directory, environm
     package, body = provider.read_text(encoding="utf-8").split("\n", 1)
     if not package.startswith("package lym.collections."):
         raise RuntimeError(f"unexpected provider package {package}")
+    for companion in provider.parent.glob("*.lymx"):
+        declaration, definitions = companion.read_text(encoding="utf-8").split("\n", 1)
+        if declaration != package:
+            raise RuntimeError(f"unrelated package {declaration} next to {provider}")
+        source.with_name(companion.name).write_text("package audit\n" + definitions, encoding="utf-8")
     source.write_text(
         "package audit\nimport lym.collections.array.*\nimport lym.math.nat.*\n"
         "import lym.math.nat.compare.*\nimport lym.math.nat.order.*\n"

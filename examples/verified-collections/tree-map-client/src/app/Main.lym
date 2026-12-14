@@ -36,7 +36,7 @@ private fun visit(tree: TreeMap<Nat,Nat>): List<Nat> #throws Exception {
 }
 
 private fun updates(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     val emptyOrder = visit(tree)
     val missing = read(tree,3)
     tree.put(3,30)
@@ -65,7 +65,8 @@ private fun updates(): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> if (reverse) natLess(b,a) else natLess(a,b) })
+    val tree = empty<Nat,Nat>({ a,b -> if (reverse) natLess(b,a) else natLess(a,b) }) using (
+        selectedOrder<Nat>(natLess,naturalOrder(),reverse))
     tree.put(7,70)
     tree.put(3,30)
     tree.put(9,90)
@@ -85,7 +86,8 @@ private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Badge,Nat>({ a,b -> natLess(a.id,b.id) })
+    val tree = empty<Badge,Nat>({ a,b -> natLess(a.id,b.id) }) using (
+        projectedOrder<Badge,Nat>({ a -> a.id },natLess,naturalOrder()))
     tree.put(Badge(4,75),10)
     val old = fromOption(tree.put(Badge(4,76),20))
     val live = fromOption(tree.get(Badge(4,77)))
@@ -100,7 +102,7 @@ private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun interruptions(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     tree.put(2,22)
     tree.put(1,10)
     val log = Log(List.nil<Nat>,0)
@@ -145,12 +147,12 @@ private fun count<K: Type,V: Type>(map: TreeMap<K,V>): Size #nothrow #terminatin
     #ensures { result == old(map.length) } = map.size()
 
 private fun initial(): Size #ensures { result == 0 } {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     return tree.size()
 }
 
 private fun lengths(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     val put: Nat = if (changed(tree,5,10)) 1 else 0
     val installed = count(tree)
     val overwrite: Nat = if (changed(tree,5,12)) 1 else 0

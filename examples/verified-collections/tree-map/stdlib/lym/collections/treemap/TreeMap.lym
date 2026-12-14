@@ -2,8 +2,6 @@ package lym.collections.treemap
 
 import lym.core.*
 
-public type Order<K: Type> = (K,K) -> Bool
-
 public inductive class Entry<K: Type,V: Type>(key: K, value: V): Type
 
 private class Node<K: Type,V: Type>(
@@ -331,6 +329,7 @@ public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>, private
 }
 
 public fun empty<K: Type,V: Type>(before: Order<K>): TreeMap<K,V>
+    #requires static { laws: lawful(before) }
     #ensures { result.length == 0 } {
     val tree = Tree<K,V>(Option.none<Node<K,V>>,false,before)
     return TreeMap<K,V>(Storage.store<K,V>(tree),0)

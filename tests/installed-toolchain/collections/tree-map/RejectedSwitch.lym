@@ -1,0 +1,14 @@
+package app
+import lym.collections.treemap.*
+import lym.math.nat.order.*
+
+private class Switch(var reversed: Bool)
+
+public fun main(): Size {
+    val flag = Switch(false)
+    val tree = empty<Nat,Nat>({ a,b -> if (flag.reversed) natLess(b,a) else natLess(a,b) }) using (
+        selectedOrder<Nat>(natLess,naturalOrder(),false))
+    tree.put(1,10)
+    flag.reversed = true
+    return tree.size()
+}
