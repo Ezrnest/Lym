@@ -310,7 +310,8 @@ private fun trace(xs: ArrayList<Nat>,state: VisitState<List<Nat>>): Unit #termin
 
 private fun checkBoth(xs: ArrayList<Nat>,state: VisitState<List<Nat>>): List<Nat> #terminating
     #reads {xs.contents,xs.length,state.value} #modifies {state.value}
-    #ensures { (xs.contents == old(xs.contents)) ∧ (result == state.value) } {
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { result == state.value } {
     val initial = state.value
     val answer = reversed(xs,initial)
     trace(xs,state)
