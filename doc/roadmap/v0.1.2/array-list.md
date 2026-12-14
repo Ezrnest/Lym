@@ -18,6 +18,8 @@ check { ys.size == xs.size }
 check { sum == 63 }
 ```
 
+**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。十组客户结果覆盖四种回调出口与比较器中断。当前用显式下标判定、运行时重入保护、盒装槽位和相邻交换，仍需下面的静态保证、一般证明与成本验收。
+
 ## 从定长到扩容
 
 1. **定长 Buffer。** 沿用[独立发布的 Buffer 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1135-L1152)，验证 `Index<n>`、固定长度替换、别名可见性和浅快照。在此基础上使用 [MutableArray](../../../prelude/lym/collections/array/Mutable.lym) 的单槽读写，验证未修改位置保持。

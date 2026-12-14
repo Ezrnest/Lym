@@ -1,0 +1,198 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.math.nat.*
+import lym.math.nat.compare.*
+import lym.math.nat.order.*
+
+private class Counter(var value: Nat)
+
+private fun base(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    val ys = xs
+    xs.add(20)
+    xs.insert(0,10)
+    xs.insert(2,40)
+    xs.insert(2,30)
+    val first = ys.snapshot()
+    val gone = xs.removeAt(1)
+    xs.set(1,21)
+    xs.reserve(9)
+    xs.addAll(xs)
+    val second = xs.snapshot()
+    val bad = try { xs.get(6) } catch { case caught: Exception => 88 }
+    xs.clear()
+    val zero = xs.snapshot()
+    xs.add(9);
+    [first,second,zero,xs.snapshot(),[gone,bad,xs.size().toNat,xs.capacity().toNat]]
+} catch { case caught: Exception => [[99]] }
+
+private fun transform(stop: Nat): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    xs.add(10)
+    xs.add(20)
+    xs.add(30)
+    xs.add(40)
+    val visits = empty<Nat>()
+    val counter = Counter(0)
+    val issue = RuntimeException("stop")
+    val caught: Nat = try {
+        xs.mapInPlace({ n -> {
+            visits.add(n)
+            counter.value = Nat.Succ(counter.value)
+            if (natEqual(counter.value,stop)) { throw issue }
+            Nat.Succ(n)
+        } })
+        0
+    } catch { case err: Exception => if (sameRef(err,issue)) 1 else 2 }
+    val result = xs.snapshot()
+    xs.add(50);
+    [result,visits.snapshot(),[caught,counter.value],xs.snapshot()]
+} catch { case err: Exception => [[99]] }
+
+private fun folds(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    xs.add(10)
+    xs.add(20)
+    xs.add(30)
+    val ys = xs.map<Bool>({ n -> natEqual(n,20) })
+    val out = empty<Nat>()
+    ys.forEach({ take -> out.add(if (take) 1 else 0) })
+    val sum = xs.fold<Nat>(0,{ acc, x -> acc + x })
+    val hits = ys.fold<Nat>(0,{ acc, found -> if (found) Nat.Succ(acc) else acc })
+    out.add(sum)
+    out.add(hits);
+    [out.snapshot()]
+} catch { case err: Exception => [[99]] }
+
+private fun higher(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    val hits = empty<Nat>()
+    val vacuous = xs.all({ x -> false })
+    val emptyAny = xs.any({ x -> true })
+    val initial = xs.fold<Nat>(9,{ acc,x -> x })
+    xs.add(30)
+    xs.add(10)
+    xs.add(20)
+    xs.add(10)
+    val filtered = xs.filter({ x -> natLess(x,30) })
+    val first = xs.find({ n -> {
+        hits.add(n)
+        natLess(n,30)
+    } })
+    val value: Nat = when (first) {
+        case Option.some(found) => found
+        case Option.none => 0
+    }
+    val less = xs.all({ n -> {
+        hits.add(n)
+        natLess(n,30)
+    } })
+    val any = xs.any({ n -> {
+        hits.add(n)
+        natEqual(n,20)
+    } })
+    xs.sort({ a,b -> natLess(a,b) })
+    val out = empty<Nat>()
+    out.add(if (vacuous) 1 else 0)
+    out.add(if (emptyAny) 1 else 0)
+    out.add(if (less) 1 else 0)
+    out.add(if (any) 1 else 0);
+    [filtered.snapshot(),hits.snapshot(),out.snapshot(),[initial,value],xs.snapshot()]
+} catch { case err: Exception => [[99]] }
+
+private fun windows(): List<List<Nat>> #nothrow = try {
+    val xs = withCapacity<Nat>(5)
+    xs.add(10)
+    xs.add(20)
+    xs.add(30)
+    xs.add(40)
+    xs.add(50)
+    val left = view<Nat>(xs,0,3)
+    val right = view<Nat>(xs,2,5)
+    val snapshot = xs.snapshot()
+    left.set(2,31)
+    val seen = right.get(0)
+    xs.reserve(12)
+    right.set(0,32)
+    val moved = left.get(2)
+    xs.removeAt(4)
+    val resized: Nat = try { right.get(0) } catch { case err: Exception => 88 }
+    val outside: Nat = try { left.get(3) } catch { case err: Exception => 89 }
+    xs.insert(0,1);
+    [snapshot,[seen,moved,resized,outside],xs.snapshot(),[left.get(2),right.get(0)]]
+} catch { case err: Exception => [[99]] }
+
+private fun objects(): List<List<Nat>> #nothrow = try {
+    val cell = Counter(10)
+    val refs = empty<Counter>()
+    refs.add(cell)
+    val saved = refs.snapshot()
+    refs.add(cell)
+    cell.value = 19
+    val oldValue: Nat = when (saved) {
+        case List.cons(c,tail) => c.value
+        case List.nil => 0
+    }
+    val ref = refs.removeAt(0)
+    val same = sameRef(ref,refs.get(0))
+    val options = withCapacity<Option<Nat>>(2)
+    options.add(Option.none<Nat>)
+    options.add(Option.some<Nat>(9))
+    val first: Nat = when (options.removeAt(0)) {
+        case Option.some(x) => x
+        case Option.none => 8
+    }
+    val second: Nat = when (options.removeAt(0)) {
+        case Option.some(x) => x
+        case Option.none => 0
+    }
+    val xs = empty<Nat>()
+    xs.add(20)
+    val ys = empty<Nat>()
+    ys.add(10)
+    ys.add(30)
+    xs.addAll(ys)
+    ys.clear()
+    ys.clear()
+    xs.addAll(ys);
+    [[oldValue,if (same) 1 else 0,first,second,options.size().toNat],xs.snapshot(),ys.snapshot()]
+} catch { case err: Exception => [[99]] }
+
+private fun guards(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    xs.add(30)
+    xs.add(20)
+    xs.add(10)
+    val alias = xs
+    val blocked: Nat = try {
+        xs.forEach({ x -> alias.clear() })
+        0
+    } catch { case err: Exception => 1 }
+    val before = alias.snapshot()
+    val issue = RuntimeException("comparison stopped")
+    val calls = Counter(0)
+    val failed: Nat = try {
+        xs.sort({ x,y -> {
+            calls.value = Nat.Succ(calls.value)
+            if (natEqual(calls.value,2)) { throw issue }
+            natLess(x,y)
+        } })
+        0
+    } catch { case err: Exception => if (sameRef(err,issue)) 1 else 2 }
+    val prefix = alias.snapshot()
+    xs.set(1,40);
+    [[blocked,failed,calls.value],before,prefix,xs.snapshot()]
+} catch { case err: Exception => [[99]] }
+
+public fun main(): List<List<List<Nat>>> #nothrow =
+    [base(),
+     transform(1),
+     transform(3),
+     transform(4),
+     transform(5),
+     folds(),
+     higher(),
+     windows(),
+     objects(),
+     guards()]

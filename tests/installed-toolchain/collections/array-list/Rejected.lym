@@ -1,0 +1,7 @@
+package app
+import lym.collections.arraylist.*
+public fun main(): Size {
+    val items = empty<Nat>()
+    items.count = 1
+    return items.size()
+}

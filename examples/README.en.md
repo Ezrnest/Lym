@@ -37,3 +37,7 @@ out=$(mktemp -d)
 ## Program contracts
 
 The examples cover exceptional transfers, generic containers, a circular list, quicksort with contracts, and a client that uses a program and proofs published by different authors. [Program contract examples](program-contracts/README.en.md)
+
+## Separately published collections
+
+[Collections and standalone clients](verified-collections/README.en.md) demonstrate a growable list, shared views, callback failures and compilation after the library sources have been removed.
