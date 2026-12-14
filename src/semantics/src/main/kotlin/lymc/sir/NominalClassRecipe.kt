@@ -37,6 +37,26 @@ data class NominalParameter(
     val privateToOwner: Boolean = false,
 )
 
+/** Logical property over the values of selected constructor fields at one
+ * heap. Both terms live under the owner parameters. The body additionally
+ * binds the selected fields in input order. It has no executable slot. */
+class NominalObservation(
+    val spelling: String, val privateToOwner: Boolean, inputs: List<Int>,
+    val type: LymTerm, val body: LymTerm,
+) {
+    val inputs: List<Int> = java.util.List.copyOf(inputs)
+}
+
+/** A stable input is selected from the receiver. A mutable one needs an
+ * observation from the heap at which the property was requested. */
+class NominalObservationInput internal constructor(
+    val field: NominalFieldName, val type: LymTerm, val getter: LymTerm?,
+)
+
+class NominalObservationOperand internal constructor(inputs: List<NominalObservationInput>, val body: LymTerm) {
+    val inputs: List<NominalObservationInput> = java.util.List.copyOf(inputs)
+}
+
 /** Preserve the authored type so installation can check its public dependencies before reduction. */
 class NominalParent(val type: LymTerm, arguments: List<LymTerm>) {
     val arguments: List<LymTerm> = java.util.List.copyOf(arguments)
@@ -57,7 +77,9 @@ class NominalClassRecipe(
     typeParameters: List<CoreBinding> = emptyList(),
     universeParameters: List<Int> = emptyList(),
     val referenceProtocol: ReferenceProtocol? = null,
+    observations: List<NominalObservation> = emptyList(),
 ) {
+    val observations: List<NominalObservation> = java.util.List.copyOf(observations)
     val parameters: List<NominalParameter> = java.util.List.copyOf(parameters)
     val typeParameters: List<CoreBinding> = java.util.List.copyOf(typeParameters)
     val universeParameters: List<Int> = java.util.List.copyOf(universeParameters)

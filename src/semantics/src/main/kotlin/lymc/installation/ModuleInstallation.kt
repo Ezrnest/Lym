@@ -48,6 +48,9 @@ import lymc.signature.ParameterField
 import lymc.signature.preludeMember
 import lymc.signature.preludeName
 import lymc.sir.CallableContract
+import lymc.sir.NominalObservationInput
+import lymc.sir.NominalObservationOperand
+import lymc.sir.NominalStorage
 import lymc.sir.RuntimeDecisionProjection
 import lymc.sir.preludeText
 import lymc.sir.purePostconditionOwner
@@ -1143,6 +1146,7 @@ class NominalMemberScope internal constructor(
     val inheritedVirtualArguments: EffectArgumentTelescope?,
     val checksInheritedVirtualEntry: Boolean,
     private val fieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
+    private val observationAt: (CoreContext, LymTerm, String) -> NominalObservationOperand?,
     private val stableFieldAt: (CoreContext, LymTerm, String) -> NominalStableFieldOperand?,
     private val slotAt: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand?,
     private val installPure: (SirFunction, UncheckedDeclaration, UncheckedDeclaration?, Boolean) -> Unit,
@@ -1158,6 +1162,11 @@ class NominalMemberScope internal constructor(
     fun queryField(context: CoreContext, field: NominalFieldName, type: LymTerm): NominalFieldOperand? {
         check(active) { "inactive nominal member scope" }
         return fieldAt(context, field, type)
+    }
+
+    fun queryObservation(scope: CoreContext, receiverType: LymTerm, spelling: String): NominalObservationOperand? {
+        check(active) { "inactive nominal member scope" }
+        return observationAt(scope, receiverType, spelling)
     }
 
     fun queryStableField(scope: CoreContext, receiverType: LymTerm, spelling: String): NominalStableFieldOperand? {
@@ -2117,6 +2126,36 @@ class InstallationTransaction internal constructor(
             receiver = receiver.argument
         }
         return source?.let { CheckedParentViewChain(it.name, checkNotNull(target).name, receiver) }
+    }
+
+    fun queryObservation(scope: CoreContext, receiverType: LymTerm, spelling: String): NominalObservationOperand? {
+        ensureOpen()
+        return findObservation(scope, receiverType, spelling)
+    }
+
+    private fun findObservation(
+        scope: CoreContext, receiverType: LymTerm, spelling: String, memberOwner: CheckedNominalClass? = null,
+    ): NominalObservationOperand? {
+        val owner = nominalTypeHead(receiverType)?.name ?: return null
+        val layout = findNominalClass(owner) ?: return null
+        val observation = layout.observations.singleOrNull { it.spelling == spelling } ?: return null
+        checkReference(owner)
+        if (observation.privateToOwner && memberOwner !== layout) {
+            throw CoreKernelException("logical property '$owner.$spelling' is private to '$owner'")
+        }
+        val instance = CheckedNominalInstance.instantiate(kernel, scope, layout, receiverType) ?: return null
+        val inputs = observation.inputs.map { index ->
+            val parameter = layout.constructor.parameters[index]
+            val field = NominalFieldName(owner, parameter.spelling)
+            val getter = if (parameter.storage == NominalStorage.STABLE) {
+                val stable = checkNotNull(layout.stable).fields.single { it.spelling == parameter.spelling }
+                instance.apply(stable.getter)
+            } else null
+            NominalObservationInput(field, instance.specialize(parameter.type), getter)
+        }
+        val body = observation.body.instantiateLevels(instance.levels)
+            .instantiateArgumentsUnder(instance.arguments, inputs.size)
+        return NominalObservationOperand(inputs, body)
     }
 
     /** Specialize the checked getter at the receiver type already reduced by source lookup. */
@@ -5038,6 +5077,14 @@ class InstallationTransaction internal constructor(
             checkReferences(type)
             if (exported) checkPublicReferences(name, type, declaringType = name.takeIf { recipe.mutableOnly })
         }
+        for (property in recipe.observations) {
+            checkReferences(property.type)
+            checkReferences(property.body)
+            if (exported && !property.privateToOwner) {
+                checkPublicReferences(name, property.type, component = "logical property")
+                checkPublicReferences(name, property.body, component = "logical property")
+            }
+        }
         for (member in recipe.referenceProtocol?.members.orEmpty()) {
             checkReferences(member.type)
             if (exported) checkPublicReferences(name, member.type)
@@ -5077,7 +5124,7 @@ class InstallationTransaction internal constructor(
         check(outer != null) { "a nominal member group belongs to one source declaration" }
         try {
             val names = members.map { it.spelling }
-            if (members.isEmpty() || names.distinct().size != names.size ||
+            if (members.isEmpty() || names.distinct().size != names.size || recipe.observations.any { it.spelling in names } ||
                 names.any { it.isBlank() || it.any { char -> char in ".$/\\" || char.isWhitespace() || char.isISOControl() } } ||
                 !exported && members.any { it.exported }) {
                 throw CoreKernelException("invalid member declarations for class '$name'")
@@ -5104,6 +5151,10 @@ class InstallationTransaction internal constructor(
                     { context, field, type ->
                         ensureOpen()
                         findNominalField(field, type, owner, context = context)
+                    },
+                    { context, type, spelling ->
+                        ensureOpen()
+                        findObservation(context, type, spelling, owner)
                     },
                     { context, type, spelling ->
                         ensureOpen()

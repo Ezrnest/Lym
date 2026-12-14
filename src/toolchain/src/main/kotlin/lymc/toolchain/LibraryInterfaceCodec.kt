@@ -116,7 +116,13 @@ internal object LibraryInterfaceCodec {
                     writeByte(field.storage.ordinal)
                 }
                 optional(nominal.opaqueConstructor, ::name)
-                optional(nominal.referenceProtocol, ::referenceProtocol)
+                when {
+                    nominal.observations.isNotEmpty() -> {
+                        writeByte(2)
+                        observations(nominal.observations)
+                    }
+                    else -> optional(nominal.referenceProtocol, ::referenceProtocol)
+                }
             }
             values(surface.pureNominalOwners.toSortedMap().entries) { (member, owner) ->
                 name(member)
@@ -213,8 +219,13 @@ internal object LibraryInterfaceCodec {
                     NominalParameter(readRequiredString(), term(), readTag(NominalStorage.entries))
                 }
                 val opaqueConstructor = optional(::name)
-                val protocol = optional(::referenceProtocol)
-                PublishedNominalClass(owner, open, fields, parent, parameters, universes, opaqueConstructor, protocol)
+                val tag = readUnsignedByte()
+                format(tag in 0..2, "invalid nominal member encoding")
+                val protocol = if (tag == 1) referenceProtocol() else null
+                val properties = if (tag == 2) observations().also {
+                    format(it.isNotEmpty(), "empty logical property encoding")
+                } else emptyList()
+                PublishedNominalClass(owner, open, fields, parent, parameters, universes, opaqueConstructor, protocol, properties)
             }
             val pureNominalOwners = unique(values { name() to name() })
             val purePostconditions = unique(values { name() to name() })

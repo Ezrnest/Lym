@@ -1207,6 +1207,7 @@ private fun InstallationTransaction.checkRecursiveGroup(
 ): List<ModuleReplayStep> {
     val members = elab.elaborateEffectGroup(declarations, queryKernel(), ::queryCallable, ::queryRecordAccessor,
         ::queryGhostParameters, isNominalClass = { queryNominalClass(it) != null },
+        nominalObservation = ::queryObservation,
         nominalField = ::queryNominalField, nominalAllocation = ::queryNominalAllocation,
         nominalConstructorCall = ::queryEffectNominalConstructor,
         nominalArraySlot = ::queryNominalArraySlot, effectCall = ::queryEffectCall, exceptionClass = ::queryExceptionClass,
@@ -1302,6 +1303,7 @@ private fun InstallationTransaction.elaborateSource(
     member: NominalMemberScope? = null,
 ): DeclarationCandidate = elab.elaborate(decl, queryKernel(), ::queryCallable, ::queryRecordAccessor, ::queryGhostParameters,
     isNominalClass = { queryNominalClass(it) != null },
+    nominalObservation = member?.let { it::queryObservation } ?: ::queryObservation,
     nominalField = member?.let { it::queryField } ?: ::queryNominalField,
     nominalAllocation = ::queryNominalAllocation, nominalParent = ::queryNominalParent,
     nominalConstructorCall = ::queryEffectNominalConstructor,

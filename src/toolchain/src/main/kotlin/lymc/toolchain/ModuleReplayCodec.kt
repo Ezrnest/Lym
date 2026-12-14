@@ -45,6 +45,7 @@ import lymc.signature.RuntimeRequirementFailure
 import lymc.sir.EffectEntryObservation
 import lymc.sir.EffectEntryPath
 import lymc.sir.NominalClassRecipe
+import lymc.sir.NominalObservation
 import lymc.sir.ReferenceProtocol
 import lymc.sir.ReferenceProtocolMember
 import lymc.sir.NominalMemberKind
@@ -299,7 +300,7 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
-    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS,
+    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS, OBSERVED_CLASS,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
@@ -326,9 +327,22 @@ private fun ReplayWriter.nominalRecipe(recipe: NominalClassRecipe) {
         values(parent.arguments, ::term)
     }
     recipe.referenceProtocol?.let(::referenceProtocol)
+    if (recipe.observations.isNotEmpty()) observations(recipe.observations)
 }
 
-private fun ReplayReader.nominalRecipe(hasReferenceProtocol: Boolean): NominalClassRecipe {
+internal fun ReplayWriter.observations(properties: List<NominalObservation>) = values(properties) {
+    writeString(it.spelling)
+    writeBoolean(it.privateToOwner)
+    values(it.inputs, ::writeInt)
+    term(it.type)
+    term(it.body)
+}
+
+internal fun ReplayReader.observations(): List<NominalObservation> = values {
+    NominalObservation(readRequiredString(), flag(), values(::index), term(), term())
+}
+
+private fun ReplayReader.nominalRecipe(tag: CandidateTag): NominalClassRecipe {
     val universes = values(::index)
     val binders = values { CoreBinding(readString(), term()) }
     val open = flag()
@@ -336,8 +350,9 @@ private fun ReplayReader.nominalRecipe(hasReferenceProtocol: Boolean): NominalCl
         NominalParameter(readRequiredString(), term(), readTag(NominalStorage.entries), flag())
     }
     val parent = optional { NominalParent(term(), values(::term)) }
-    val protocol = if (hasReferenceProtocol) referenceProtocol() else null
-    return NominalClassRecipe(parameters, open, parent, binders, universes, protocol)
+    val protocol = if (tag == CandidateTag.NOMINAL_REFERENCE_PROTOCOL) referenceProtocol() else null
+    val properties = if (tag == CandidateTag.OBSERVED_CLASS) observations().also { require(it.isNotEmpty()) } else emptyList()
+    return NominalClassRecipe(parameters, open, parent, binders, universes, protocol, properties)
 }
 
 internal fun ReplayWriter.referenceProtocol(protocol: ReferenceProtocol) = values(protocol.members) {
@@ -378,7 +393,11 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate, proofs: MutableL
             }
         }
         is DeclarationCandidate.NominalClass -> {
-            val tag = if (value.recipe.referenceProtocol == null) CandidateTag.NOMINAL_CLASS else CandidateTag.NOMINAL_REFERENCE_PROTOCOL
+            val tag = when {
+                value.recipe.observations.isNotEmpty() -> CandidateTag.OBSERVED_CLASS
+                value.recipe.referenceProtocol != null -> CandidateTag.NOMINAL_REFERENCE_PROTOCOL
+                else -> CandidateTag.NOMINAL_CLASS
+            }
             writeByte(tag.ordinal)
             name(value.name)
             nominalRecipe(value.recipe)
@@ -484,9 +503,9 @@ private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationC
             format(families.size > 1 && families.first().exported == exported, "invalid mutual inductive group in module replay")
             DeclarationCandidate.MutualInductives(families)
         }
-        CandidateTag.NOMINAL_CLASS, CandidateTag.NOMINAL_REFERENCE_PROTOCOL -> {
+        CandidateTag.NOMINAL_CLASS, CandidateTag.NOMINAL_REFERENCE_PROTOCOL, CandidateTag.OBSERVED_CLASS -> {
             val owner = name()
-            val recipe = nominalRecipe(tag == CandidateTag.NOMINAL_REFERENCE_PROTOCOL)
+            val recipe = nominalRecipe(tag)
             val members = values {
                 val name = name()
                 val kind = readTag(NominalMemberKind.entries)

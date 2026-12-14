@@ -31,6 +31,7 @@ import lymc.sir.CallbackBounds
 import lymc.sir.CallbackGuards
 import lymc.sir.CallbackHeapContract
 import lymc.sir.EffectCallbackType
+import lymc.sir.NominalObservationOperand
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapReceiver
 import lymc.sir.SirHeapProjection
@@ -333,6 +334,7 @@ internal class LogicTerms(
     private val runtimeDecisionProjection: (CoreContext, LName, LymTerm) -> RuntimeDecisionProjection? = { _, _, _ -> null },
     private val purePostcondition: (LName) -> LName? = { null },
     private val referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
+    val nominalObservation: (CoreContext, LymTerm, String) -> NominalObservationOperand? = { _, _, _ -> null },
     private val nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
     private val nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },
     private val nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },

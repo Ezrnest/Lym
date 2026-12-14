@@ -9,6 +9,7 @@ import lymc.signature.CallRequirement
 import lymc.signature.CallableSignature
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
+import lymc.sir.NominalObservation
 import lymc.sir.NominalParameter
 import lymc.sir.NominalStorage
 import lymc.sir.ReferenceProtocol
@@ -120,16 +121,19 @@ class PublishedNominalClass(
     typeParameters: List<CoreBinding> = emptyList(), universeParameters: List<Int> = emptyList(),
     val opaqueConstructor: LName? = null,
     val referenceProtocol: ReferenceProtocol? = null,
+    observations: List<NominalObservation> = emptyList(),
 ) {
+    val observations: List<NominalObservation> = java.util.List.copyOf(observations)
     val fields: List<NominalParameter> = java.util.List.copyOf(fields)
     val typeParameters: List<CoreBinding> = java.util.List.copyOf(typeParameters)
     val universeParameters: List<Int> = java.util.List.copyOf(universeParameters)
     val parametric: Boolean get() = typeParameters.isNotEmpty() || universeParameters.isNotEmpty()
     val parent: LName? = parentType?.let { requireNotNull(nominalTypeHead(it)).name }
     internal val declaredTypes get() = typeParameters.map { it.type } + fields.map { it.type } + listOfNotNull(parentType) +
-        referenceProtocol?.members.orEmpty().map { it.type }
+        referenceProtocol?.members.orEmpty().map { it.type } + observations.flatMap { listOf(it.type, it.body) }
 
     init {
+        require(this.observations.none { it.privateToOwner }) { "published class '$name' exposes a private observation" }
         require(this.fields.none { it.privateToOwner }) { "published class '$name' exposes a private field" }
         if (opaqueConstructor == null) {
             require(parent != null || (open || this.fields.isNotEmpty()) && this.fields.none { it.storage == NominalStorage.ARGUMENT }) {

@@ -1,0 +1,77 @@
+package lymc.backend.jvm
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.JarFile
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import lymc.backend.jvm.abi.providerNominalClassEntry
+import lymc.erasure.lowerEffectToMir
+import lymc.toolchain.CompilationSession
+import lymc.translation.validation.CheckedEffectMir
+import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.Opcodes
+import org.jetbrains.org.objectweb.asm.tree.ClassNode
+import org.junit.jupiter.api.io.TempDir
+
+class NominalObservationJvmTest {
+    @TempDir lateinit var root: Path
+
+    @Test fun projectedStateTracksAliasWritesWithoutAllocatingFieldsOrGetters() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Counter.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Counter(var calls: Nat, val tag: Nat) {
+                public ghost val next: Nat = Nat.Succ(this.calls)
+                public ghost val current: Nat = calls
+                public ghost val combined: Pair<Nat,Nat> = (calls,tag)
+                public fun tick(): Nat #nothrow #ensures { this.current == old(this.next) }
+                    #ensures { result == this.current } {
+                    this.calls = Nat.Succ(this.calls)
+                    return this.calls
+                }
+            }
+        """.trimIndent())
+        val jar = root.resolve("counter.jar")
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, jar, listOf("cells.Counter.tick"))
+        Files.delete(provider)
+        JarFile(jar.toFile()).use { archive ->
+            val counter = assertNotNull(archive.getJarEntry(providerNominalClassEntry("cells.Counter")))
+            val bytes = archive.getInputStream(counter).use { it.readBytes() }
+            val shape = ClassNode()
+            ClassReader(bytes).accept(shape, ClassReader.SKIP_CODE)
+            assertEquals(2, shape.fields.count { it.access and Opcodes.ACC_STATIC == 0 })
+            assertEquals(emptyList(), shape.methods.map { it.name }.filter { it in setOf("next", "current", "combined") })
+        }
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import cells.*
+            public fun advance(c: Counter): Nat #nothrow #ensures { result == c.current }
+                #ensures { c.current == Nat.Succ(old(c.next)) } {
+                val alias = c
+                alias.tick()
+                return c.tick()
+            }
+            public fun main(): List<Nat> #nothrow {
+                val c = Counter(10,8)
+                val alias = c
+                val result = advance(c)
+                return [result,alias.calls,alias.tag]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("main.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[12, 12, 8]", it.display()) }
+    }
+}

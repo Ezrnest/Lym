@@ -56,7 +56,7 @@ public fun replace(first: Nat, second: Nat): Nat #nothrow {
 
 ## 对象字段与引用
 
-普通类在主构造器的参数表中声明堆字段。`x: T` 是不保存为字段的构造参数，`val x: T` 声明稳定字段，`var x: T` 声明可变字段。类体只声明具体成员方法。构造实参从左到右各求值一次。一次成功构造产生一个新对象。构造失败时，在失败前已发生的实参求值效果仍可观察。
+普通类在主构造器的参数表中声明堆字段。`x: T` 是不保存为字段的构造参数，`val x: T` 声明稳定字段，`var x: T` 声明可变字段。类体可以声明具体成员方法和带定义体的只读逻辑属性。构造实参从左到右各求值一次。一次成功构造产生一个新对象。构造失败时，在失败前已发生的实参求值效果仍可观察。
 
 ```lym
 public class Vault(private var value: Nat) {
@@ -69,6 +69,30 @@ public class Vault(private var value: Nat) {
 别名、实参、数组元素和闭包捕获可引用同一对象。写入只更新实际接收者的目标字段，其他别名随即观察到更新。绑定方法保存本次求值得到的接收者，之后的调用在该对象上执行。`#reads` 和 `#modifies` 分别约束读取和写入。对象发布由独立的非逃逸契约约束。 [对象字段的读写范围](08-effects-purity-termination.md#87-对象字段的读写范围) · [非逃逸契约的限制](08-effects-purity-termination.md#89-非逃逸契约)
 
 只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/rings/Nodes.lym)
+
+### 随堆变化的逻辑属性
+
+在封闭类的类体中，`ghost val` 给一个只读观察命名。下面的两个属性都取决于实际接收者当时的 `calls`。写入后再取属性，看到的是新的值。
+
+```lym
+public class Counter(var calls: Nat) {
+    public ghost val current: Nat = this.calls
+    public ghost val next: Nat = Nat.Succ(this.calls)
+}
+
+public fun advance(c: Counter): Nat #nothrow
+    #ensures { c.current == old(c.next) } #ensures { result == c.current } {
+    ghost val before = c.current
+    val alias = c
+    alias.calls = Nat.Succ(c.calls)
+    check { c.current == Nat.Succ(before) } by proof { @exact(refl) }
+    return c.calls
+}
+```
+
+`old(c.next)` 选择本次应用的入口堆。局部 `ghost val before` 固定绑定点的值。将检查改为 `c.current == before` 就无法通过。可在定义中使用普通逻辑表达式、类型参数和直接存储字段。属性体内的 `calls` 和 `this.calls` 指同一个字段。属性没有运行字段，不能赋值或用作运行结果。参数化的计算可以先写成普通的 `ghost fun`，显式传入字段值。
+
+当前支持无继承的封闭类，定义须在给定字段值时独立成立。引用不保存为字段的构造实参、递归引用属性本身、执行带效果的程序或在定义中使用 `old` 都会被拒绝。私有属性仅在所属类内可见。[堆版本、可见性与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt) · [独立客户和 JVM 布局](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 
 ### 方法自身的类型参数
 

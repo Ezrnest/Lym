@@ -33,6 +33,7 @@ import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalExceptionView
+import lymc.sir.NominalObservation
 import lymc.sir.NominalUpcast
 import lymc.sir.NominalParentShape
 import lymc.sir.ReferenceProtocol
@@ -131,7 +132,9 @@ class CheckedNominalClass internal constructor(
     internal val parentType: LymTerm? = parent?.let { LymTerm.Const(it.name) },
     inheritedFields: List<CheckedNominalField> = emptyList(),
     val referenceProtocol: ReferenceProtocol? = null,
+    observations: List<NominalObservation> = emptyList(),
 ) {
+    val observations: List<NominalObservation> = java.util.List.copyOf(observations)
     val fields: List<CheckedNominalField> = java.util.List.copyOf(fields)
     internal val storedFields: List<CheckedNominalField> = java.util.List.copyOf(inheritedFields + fields)
     internal val parentInitializers: Set<LName> = java.util.Set.copyOf(parentInitializers)
@@ -202,18 +205,19 @@ class CheckedNominalClass internal constructor(
         }
 
     internal fun publicLayout(): PublishedNominalClass {
+        val visible = observations.filterNot { it.privateToOwner }
         if (opaqueConstructor != null) {
             val parameters = constructor.parameters.map { it.copy(storage = NominalStorage.ARGUMENT, privateToOwner = false) }
             val universes = referenceConstructor.levels.map { (it as CoreLevel.Param).id }
             return PublishedNominalClass(name, false, parameters, typeParameters = typeParameters,
-                universeParameters = universes, opaqueConstructor = opaqueConstructor)
+                universeParameters = universes, opaqueConstructor = opaqueConstructor, observations = visible)
         }
         if (!hasPublicLayout) {
             throw CoreKernelException("public interface for '$name' needs a separate nominal ABI declaration")
         }
         val universes = referenceConstructor.levels.map { (it as CoreLevel.Param).id }
         return PublishedNominalClass(name, constructor.open, constructor.parameters, parentType, typeParameters, universes,
-            referenceProtocol = referenceProtocol)
+            referenceProtocol = referenceProtocol, observations = visible)
     }
 }
 
@@ -405,7 +409,8 @@ internal fun installNominalClass(
     bundledPrelude: Boolean = false,
 ): CheckedNominalClass = installNominalLayout(name, recipe.parameters, recipe.open, recipe.typeParameters,
     recipe.universeParameters, parent, parentType, recipe.parent?.arguments, kernel, checkLayoutTheorem, declaresVirtualSlots = declaresVirtualSlots,
-    opaqueConstructor = opaqueConstructor, indexed = indexed, bundledPrelude = bundledPrelude, referenceProtocol = recipe.referenceProtocol)
+    opaqueConstructor = opaqueConstructor, indexed = indexed, bundledPrelude = bundledPrelude, referenceProtocol = recipe.referenceProtocol,
+    observations = recipe.observations)
 
 internal fun restoreNominalClass(
     specification: PublishedNominalClass, parent: CheckedNominalClass?, kernel: LymKernel,
@@ -417,7 +422,7 @@ internal fun restoreNominalClass(
     return installNominalLayout(specification.name, specification.fields, specification.open, specification.typeParameters,
         specification.universeParameters, parent, specification.parentType, null, kernel, checkLayoutTheorem, importedInterface = true,
         declaresVirtualSlots = declaresVirtualSlots,
-        opaqueConstructor = specification.opaqueConstructor, referenceProtocol = specification.referenceProtocol)
+        opaqueConstructor = specification.opaqueConstructor, referenceProtocol = specification.referenceProtocol, observations = specification.observations)
 }
 
 private fun installNominalLayout(
@@ -430,6 +435,7 @@ private fun installNominalLayout(
     indexed: Boolean = false,
     bundledPrelude: Boolean = false,
     referenceProtocol: ReferenceProtocol? = null,
+    observations: List<NominalObservation> = emptyList(),
 ): CheckedNominalClass {
     fun reject(detail: String): Nothing = throw CoreKernelException("class '$name': $detail")
     val generatedNames = mutableSetOf<LName>()
@@ -520,6 +526,25 @@ private fun installNominalLayout(
         if (!parametric && fieldRank != level(0)) reject("field '$spelling' must have a closed data type in Type")
         if (indexed || storage != NominalStorage.ARGUMENT) rank = rank.max(fieldRank)
         if (storage == NominalStorage.STABLE) stableRank = stableRank.max(fieldRank)
+    }
+    if (observations.isNotEmpty()) {
+        if (referenceProtocol != null || indexed || open || parent != null) reject("logical properties need a final class without inheritance")
+        val names = parameters.mapTo(hashSetOf()) { it.spelling }
+        for (observation in observations) {
+            val label = observation.spelling
+            if (label.isBlank() || label.any { it in ".$/" || it.isWhitespace() || it.isISOControl() } || !names.add(label)) {
+                reject("invalid or duplicate logical property '$label'")
+            }
+            if (observation.inputs != observation.inputs.distinct().sorted()) reject("invalid inputs for logical property '$label'")
+            if (kernel.whnf(context, kernel.infer(context, observation.type)) !is LymTerm.Sort) reject("invalid type for '$label'")
+            var fields = context
+            for ((depth, index) in observation.inputs.withIndex()) {
+                val field = parameters.getOrNull(index) ?: reject("unknown field input for '$label'")
+                if (field.storage == NominalStorage.ARGUMENT && !referenceOnly) reject("logical property '$label' needs stored fields")
+                fields = fields.extend(field.spelling, field.type.weaken(depth))
+            }
+            kernel.checkTerm(fields, observation.body, observation.type.weaken(observation.inputs.size))
+        }
     }
     val immutable = parameters.filter { it.storage == NominalStorage.STABLE }
     val mutable = parameters.indices.filter { parameters[it].storage == NominalStorage.MUTABLE }
@@ -654,7 +679,8 @@ private fun installNominalLayout(
     if (referenceOnly) {
         return CheckedNominalClass(name, family.constant(reference.constructorName), address, null,
             null, NominalParentShape(false, parameters), null, generics, rank, emptyList(), emptyList(),
-            generatedNames, importedInterface = true, opaqueConstructor = opaqueConstructor, referenceNames = referenceNames)
+            generatedNames, importedInterface = true, opaqueConstructor = opaqueConstructor, referenceNames = referenceNames,
+            observations = observations)
     }
     val stableLayout = stable?.let { storage ->
         val sourceType = family.applied(name)
@@ -797,7 +823,8 @@ private fun installNominalLayout(
         parentInitializers = parentInitializers, virtualAllocationDescriptor = virtualAllocationDescriptor,
         heapRankParameter = heapRankParameter,
         opaqueConstructor = opaqueConstructor?.takeUnless { parameters.any { kernel.isTypeBinding(context, it.type) } },
-        referenceNames = referenceNames, parentType = parentType, inheritedFields = inheritedFields, referenceProtocol = referenceProtocol)
+        referenceNames = referenceNames, parentType = parentType, inheritedFields = inheritedFields, referenceProtocol = referenceProtocol,
+        observations = observations)
 }
 
 private data class StableStorage(

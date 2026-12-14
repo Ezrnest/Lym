@@ -21,6 +21,7 @@ import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.EffectLiteralWorkerCandidate
+import lymc.sir.NominalObservationOperand
 import lymc.sir.PartialLoopWorkerCandidate
 import lymc.sir.EffectBoundMethod
 import lymc.sir.ExceptionAncestry
@@ -330,6 +331,7 @@ class SourceElaborator(
         checkedAccessor: (LName) -> RecordFieldBinding?,
         ghostParametersOf: (LName) -> Set<Int> = { emptySet() },
         isNominalClass: (LName) -> Boolean = { false },
+        nominalObservation: (CoreContext, LymTerm, String) -> NominalObservationOperand? = { _, _, _ -> null },
         nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
         nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },
         nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
@@ -385,7 +387,7 @@ class SourceElaborator(
             pureNominalMember = pureNominalMember, nominalStableField = nominalStableField, nominalUpcast = nominalUpcast,
             knowsNominalClass = knowsNominalClass, effectNominalMember = effectNominalMember,
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
-            runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
+            runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField, nominalObservation = nominalObservation,
             nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
             virtualMembers = virtualMembers,
@@ -460,6 +462,7 @@ class SourceElaborator(
         checkedAccessor: (LName) -> RecordFieldBinding?,
         ghostParametersOf: (LName) -> Set<Int> = { emptySet() },
         isNominalClass: (LName) -> Boolean = { false },
+        nominalObservation: (CoreContext, LymTerm, String) -> NominalObservationOperand? = { _, _, _ -> null },
         nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
         nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },
         nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
@@ -501,7 +504,7 @@ class SourceElaborator(
                 primary, lookup, goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
-                nominalField = nominalField, nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation, linkedEntry = { linkedEntry(it, kernel) },
+                nominalField = nominalField, nominalObservation = nominalObservation, nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
@@ -603,7 +606,7 @@ class SourceElaborator(
                     if (kernel.environment.lookup(layoutRule) == null) throw LogicPendingDeclaration(layoutRule, declaration.span)
                     if (declaration.modality == ClassModality.ABSTRACT ||
                         declaration.interfaces.size > 1 || declaration.parent != null && declaration.interfaces.isNotEmpty() ||
-                        declaration.members.any { it !is ClassMethod } ||
+                        declaration.members.any { it !is ClassMethod && (it !is ClassFieldInitializer || !it.field.parameter.isGhost) } ||
                         declaration.constructor.any { field ->
                             val parameter = field.parameter
                             parameter.isGhost || parameter.isContext || parameter.coercionRoles.isNotEmpty()
@@ -687,10 +690,12 @@ class SourceElaborator(
                         }
                         NominalParent(type, emptyList())
                     }
+                    val observations = elaborateNominalObservations(declaration, parameters, classScope, parameterTerms, kernel)
                     DeclarationCandidate.NominalClass(name,
                         NominalClassRecipe(parameters, declaration.modality == ClassModality.OPEN, parent,
                             typeParameters = classScope.bindings,
-                            universeParameters = (terms.usedUniverses() + parameterTerms.usedUniverses()).distinct()), exported)
+                            universeParameters = (terms.usedUniverses() + parameterTerms.usedUniverses()).distinct(),
+                            observations = observations), exported)
                 }
                 is InductiveClassDecl -> {
                     val header = familySignature(declaration, terms)

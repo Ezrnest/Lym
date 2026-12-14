@@ -16,6 +16,7 @@ import lymc.core.withoutInnerBinders
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.ValStmt
+import lymc.signature.NominalFieldName
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
 import lymc.sir.EffectEntryObservation
@@ -23,6 +24,7 @@ import lymc.sir.IndexedObjectOperand
 import lymc.sir.IndexedOperation
 import lymc.sir.NominalArraySlotOperand
 import lymc.sir.NominalFieldOperand
+import lymc.sir.NominalObservationOperand
 import lymc.sir.SirHeapObservation
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapPost
@@ -107,6 +109,8 @@ internal fun planDeclarationHeapObservations(
         kernel.whnf(scope.context, kernel.infer(scope.context, reference))
 
     val potentials = LinkedHashMap<Pair<SirHeapReceiver, String>, NominalFieldOperand>()
+    val properties = LinkedHashMap<Pair<SirHeapReceiver, String>, NominalObservationOperand>()
+    val inputs = LinkedHashMap<Pair<SirHeapReceiver, NominalFieldName>, LymTerm>()
     val arrays = LinkedHashMap<SirHeapReceiver, IndexedObjectOperand>()
     // Reserve the telescope before elaborating the proposition, then retain only the observations it uses.
     fun collect(candidate: HeapObservationSyntax, shadowed: Set<String>) {
@@ -114,9 +118,16 @@ internal fun planDeclarationHeapObservations(
         if (member != null) {
             val receiver = receiver(member.receiver, source, shadowed) ?: return
             val key = receiver to member.name
-            if (key !in potentials) {
+            if (key !in potentials && key !in properties) {
                 val reference = source.valueAt(position(receiver))
-                checkedField(source, reference, member.name)?.let { potentials[key] = it }
+                val property = terms.nominalObservation(source.context, receiverType(reference, source), member.name)
+                if (property != null) {
+                    properties[key] = property
+                    for (input in property.inputs) if (input.getter == null) inputs[receiver to input.field] = input.type
+                } else checkedField(source, reference, member.name)?.let {
+                    potentials[key] = it
+                    inputs[receiver to it.field] = it.type
+                }
             }
         } else {
             val call = candidate.indexedHeapRead() ?: return
@@ -139,8 +150,8 @@ internal fun planDeclarationHeapObservations(
         }
 
     var scope = source
-    for ((key, field) in potentials) {
-        scope = observe(key.first, SirHeapProjection.Field(field.field), field.type, scope)
+    for ((key, type) in inputs) {
+        scope = observe(key.first, SirHeapProjection.Field(key.second), type, scope)
     }
     for ((receiver, array) in arrays) {
         scope = observe(receiver, SirHeapProjection.IndexedContents, array.arrayType, scope)
@@ -158,7 +169,9 @@ internal fun planDeclarationHeapObservations(
         }
         ast.member()?.let { member ->
             return@LogicalHeapObservationScope receiver(member.receiver, at)?.let { receiver ->
-                potentials[receiver to member.name]?.let { value(receiver, SirHeapProjection.Field(it.field)) }
+                properties[receiver to member.name]?.at(at.valueAt(position(receiver)), at.bindings.size - source.bindings.size) {
+                    value(receiver, SirHeapProjection.Field(it))
+                } ?: potentials[receiver to member.name]?.let { value(receiver, SirHeapProjection.Field(it.field)) }
             }
         }
         val call = ast.indexedHeapRead() ?: return@LogicalHeapObservationScope null
@@ -292,6 +305,17 @@ internal class EffectHeapProofElaborator(
         val observation: SirProofHeapObservation, val type: LymTerm, val receiver: String, val index: HeapObservationSyntax? = null,
     )
 
+    private data class Property(val receiver: String, val slot: SirValue.Local, val operand: NominalObservationOperand)
+
+    private fun property(expression: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String>): Property? {
+        val member = expression.member() ?: return null
+        val receiver = member.receiver.name()?.takeIf { it.resolution == null && it.value !in shadowed }?.value ?: return null
+        val actual = scope.local(receiver) ?: return null
+        val slot = SirValue.Local(scope.localPosition(actual) ?: return null)
+        val type = kernel.whnf(scope.context, kernel.infer(scope.context, actual))
+        return Property(receiver, slot, terms.nominalObservation(scope.context, type, member.name) ?: return null)
+    }
+
     private fun projection(expression: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): Projection? {
         val call = expression.indexedHeapRead()
         val member = call?.member ?: expression.member() ?: return null
@@ -323,6 +347,7 @@ internal class EffectHeapProofElaborator(
     ): PlannedHeapProof {
         val observed = LinkedHashMap<SirProofHeapInput, LymTerm>()
         val direct = java.util.IdentityHashMap<Any, Projection>()
+        val properties = java.util.IdentityHashMap<Any, Property>()
         scan { candidate, shadowed ->
             val name = candidate.bindingName()?.takeUnless { it in shadowed }
             if (name != null && premises != null) source.heapFact(name)?.let { premises.putIfAbsent(name, it) }
@@ -332,6 +357,14 @@ internal class EffectHeapProofElaborator(
                     observed.putIfAbsent(input, type.weaken(source.bindings.size - frozen.depth))
                 }
             } else {
+                property(candidate, source, shadowed)?.let { property ->
+                    properties[candidate.source] = property
+                    for (input in property.operand.inputs) if (input.getter == null) {
+                        val point = SirProofHeapObservation(property.slot, SirHeapProjection.Field(input.field))
+                        observed.putIfAbsent(SirProofHeapInput.Reached(point), input.type)
+                    }
+                    return@scan
+                }
                 val projection = projection(candidate, source, shadowed) ?: return@scan
                 direct[candidate.source] = projection
                 observed.putIfAbsent(SirProofHeapInput.Reached(projection.observation), projection.type)
@@ -353,6 +386,14 @@ internal class EffectHeapProofElaborator(
                 val lexical = List(frozen.depth) { bound(at.bindings.lastIndex - it) }
                 val observed = frozen.types.keys.map { at.valueAt(slots[it] ?: return@LogicalHeapObservationScope null) }
                 return@LogicalHeapObservationScope frozen.value.instantiateArguments(lexical + observed)
+            }
+            properties[ast.source]?.let { property ->
+                val receiver = at.local(property.receiver) ?: return@LogicalHeapObservationScope null
+                if (at.localPosition(receiver) != property.slot.index) return@LogicalHeapObservationScope null
+                return@LogicalHeapObservationScope property.operand.at(receiver, at.bindings.size - source.bindings.size) { field ->
+                    val observation = SirProofHeapObservation(property.slot, SirHeapProjection.Field(field))
+                    at.valueAt(slots.getValue(SirProofHeapInput.Reached(observation)))
+                }
             }
             val planned = direct[ast.source] ?: return@LogicalHeapObservationScope null
             val resolved = at.local(planned.receiver)?.let(at::localPosition)
@@ -415,7 +456,7 @@ internal class PlannedHeapProof(
     }
 }
 
-private fun <T> compactHeapObservations(sourceDepth: Int, inputs: List<T>, terms: List<LymTerm>): Pair<List<T>, List<LymTerm>> {
+internal fun <T> compactHeapObservations(sourceDepth: Int, inputs: List<T>, terms: List<LymTerm>): Pair<List<T>, List<LymTerm>> {
     val indices = inputs.indices.filter { position -> terms.any { it.usesOuterBinder(inputs.lastIndex - position) } }
     val positions = indices.withIndex().associate { it.value to indices.lastIndex - it.index }
     val authored = (sourceDepth - 1 downTo 0).map { bound(it + indices.size) }
