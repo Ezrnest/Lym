@@ -557,7 +557,7 @@ internal class ModuleChecker(
         if (capture.collectWorkers) {
             capture.workers[source.name] = steps.filter {
                 it.candidate is DeclarationCandidate.EffectProgram || it.candidate is DeclarationCandidate.Program ||
-                    it.candidate is DeclarationCandidate.NominalClass && !it.candidate.exported
+                    it.candidate is DeclarationCandidate.NominalClass
             }
         }
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
@@ -991,19 +991,8 @@ internal class ModuleChecker(
                 when {
                     candidate is DeclarationCandidate.EffectProgram ->
                         replayEffect(candidate, checkNotNull(step.effectProofs))
-                    candidate is DeclarationCandidate.NominalClass && candidate.members.isNotEmpty() -> {
-                        val byName = candidate.members.associateBy { it.name }
-                        val effectProofs = candidate.members.filter { it.program is DeclarationCandidate.EffectProgram }
-                            .map { it.name }.zip(step.memberProofs).toMap()
-                        val declarations = candidate.members.map { member ->
-                            NominalMemberDeclaration(member.name.value.substringAfterLast('.'), member.program.exported, member.kind)
-                        }
-                        nominalClassWithMembers(candidate.name, candidate.recipe, candidate.exported, declarations) { member ->
-                            val item = byName[member.name]
-                                ?: throw CoreKernelException("member '${member.name}' differs from its class declaration")
-                            member.installMember(item.program, effectProofs[member.name])
-                        }
-                    }
+                    candidate is DeclarationCandidate.NominalClass && candidate.members.isNotEmpty() ->
+                        replayMembers(candidate, step.memberProofs)
                     else -> installCandidate(candidate, step.file == quotientFile)
                 }
             }
@@ -1336,6 +1325,20 @@ private fun InstallationTransaction.elaborateSource(
     referenceIdentity = ::queryReferenceIdentity, linkedEntry = ::queryLinkedEntry, nominalLayoutEvidence = ::queryNominalLayoutEvidence,
     runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition,
     tacticImplementation = ::queryTacticImplementation, ruleGroup = ::queryRuleGroup, canUseEliminator = ::canUseEliminator)
+
+internal fun InstallationTransaction.replayMembers(
+    candidate: DeclarationCandidate.NominalClass, proofs: List<EffectProofs>,
+) {
+    val declarations = candidate.members.map { member ->
+        NominalMemberDeclaration(member.name.value.substringAfterLast('.'), member.program.exported, member.kind)
+    }
+    val programs = candidate.membersWithProofs(proofs).iterator()
+    nominalClassWithMembers(candidate.name, candidate.recipe, candidate.exported, declarations) { member ->
+        val (item, evidence) = programs.next()
+        if (item.name != member.name) throw CoreKernelException("member '${member.name}' differs from its class declaration")
+        member.installMember(item.program, evidence)
+    }
+}
 
 private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberProgram, supplied: EffectProofs? = null): EffectProofs? =
     when (item) {

@@ -362,6 +362,55 @@ class ProofAuditTest {
         }.message.orEmpty(), "invalid worker declaration")
     }
 
+    @Test fun workerEvidenceReplaysOnlySelectedMembersUnderTheirDeclaredReceivers() {
+        val fixtures = tests.resolve("installed-toolchain/layouts")
+        val source = source("provider/nested/Members.lym", fixtures.resolve("nested/Members.lym"))
+        val library = root.resolve("nested.lymlib")
+        val publication = publish("nested", listOf(source), library)
+        val worker = root.resolve("members.lymworker")
+        val export = listOf("export-worker", "nested.caller", "--output", worker.toString(), "--publication")
+        maintain(export + publication + providerInputs("nested", listOf(source)))
+        val selected = WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
+        val classes = selected.steps.mapNotNull { it.candidate as? DeclarationCandidate.NominalClass }
+        assertEquals(listOf("nested.Vault.read", "nested.Ticket.serial", "nested.Ticket.inspect"),
+            classes.flatMap { it.members }.map { it.name.value })
+        val client = source("client/used/Members.lym", fixtures.resolve("used/Members.lym"))
+        val target = export("used.inspect", clientInputs(client, library, publication))
+        val original = Files.readString(source)
+        fun altered(body: String): WorkerAttachment {
+            Files.writeString(source, body)
+            val pin = publish("nested", listOf(source), library)
+            assertNotEquals(publication, pin)
+            maintain(export + pin + providerInputs("nested", listOf(source)))
+            return WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
+                .copy(publication = selected.publication)
+        }
+        val otherField = altered(original.replace("this.left", "this.right"))
+        val differentAbi = altered(original.replace("number", "renamed"))
+        listOf(client, source, library).forEach(Files::delete)
+        fun check(attachment: WorkerAttachment, expected: Int = 1): String {
+            Files.write(worker, attachment.encode())
+            return maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
+                "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex), expected)
+        }
+        assertContains(check(selected, 0), "verifiedWorker ${selected.target} publication=$publication")
+        assertContains(check(otherField), "worker implementation differs")
+        assertContains(check(differentAbi), "worker contract differs")
+        val (vault, ticket, caller) = selected.steps
+        val missing = vault.copy(memberProofs = listOf(EffectProofs(null, null, emptyList())))
+        assertContains(check(selected.copy(steps = listOf(missing, ticket, caller))), "mismatched #nothrow evidence")
+        val owner = classes.last()
+        val (serial, inspect) = owner.members
+        fun replaceSerial(replacement: DeclarationCandidate.Program?): String {
+            val members = listOfNotNull(replacement?.let { serial.copy(program = it) }, inspect)
+            val group = DeclarationCandidate.NominalClass(owner.name, owner.recipe, owner.exported, members)
+            return check(selected.copy(steps = listOf(vault, ticket.copy(candidate = group), caller)))
+        }
+        assertContains(replaceSerial(null), "serial")
+        val helper = serial.program as DeclarationCandidate.Program
+        assertContains(replaceSerial(helper.copy(exported = false)), "worker implementation differs")
+    }
+
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {
         val logic = byteArrayOf(1, 2, 3)
         val publication = ArtifactIdentity.content(logic)

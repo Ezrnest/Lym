@@ -17,6 +17,7 @@ import lymc.installation.EffectPostconditionException
 import lymc.installation.ProgramPostconditionException
 import lymc.installation.PublishedEffectSignature
 import lymc.installation.PublishedModuleInterface
+import lymc.installation.PublishedNominalClass
 import lymc.installation.VerifiedTheoremEvidence
 import lymc.installation.WorkerDeclaration
 
@@ -34,10 +35,23 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
             declaration.value?.let(terms::add)
         }
         hash(ArtifactIdentity.content(CoreTermCodec().encode(terms)))
-        // The layout also commits to choices such as field visibility and storage
-        // that need not occur in the computation's reachable Core equations.
+        // A method's receiver grants access to the owner's private fields. The same
+        // terms submitted as a top-level function must not bind to that method.
+        val members = declarations.filter { it.member != null }
+        if (members.isNotEmpty()) {
+            text("nominal members")
+            count(members.size)
+            for (method in members) {
+                val member = checkNotNull(method.member)
+                text(method.name.value)
+                text(member.owner.value)
+                flag(member.exported)
+            }
+        }
+        // The layout also commits to field visibility and storage, which need
+        // not occur in the computation's reachable Core equations.
         val layouts = declarations.mapNotNull { declaration ->
-            declaration.privateLayout?.let { DeclarationCandidate.NominalClass(declaration.name, it, exported = false) }
+            declaration.sourceLayout?.let { DeclarationCandidate.NominalClass(declaration.name, it, exported = false) }
         }
         if (layouts.isNotEmpty()) {
             text("private layouts")
@@ -46,6 +60,25 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
             })))
         }
     }.hex
+
+/** Keep members in class order, consuming the original proof slot even for omitted methods. */
+internal fun selectWorkerSteps(steps: List<ModuleReplayStep>, closure: Set<LName>): List<ModuleReplayStep> = buildList {
+    for (step in steps) {
+        val input = step.candidate
+        if (input.replayName !in closure) continue
+        if (input !is DeclarationCandidate.NominalClass) {
+            add(step.copy(file = 0, declaration = size))
+            continue
+        }
+        val selected = input.membersWithProofs(step.memberProofs).filter { (member, _) ->
+            member.program.replayName in closure
+        }
+        // For a public class without selected methods the pinned layout is sufficient.
+        if (input.exported && selected.isEmpty()) continue
+        val owner = DeclarationCandidate.NominalClass(input.name, input.recipe, input.exported, selected.map { it.first })
+        add(ModuleReplayStep(0, size, owner, memberProofs = selected.mapNotNull { it.second }))
+    }
+}
 
 /** Selected, untrusted implementation inputs. No source scopes, tactic bodies or library snapshots. */
 internal data class WorkerAttachment(
@@ -57,14 +90,22 @@ internal data class WorkerAttachment(
             throw LogicInputError("invalid public worker layouts for '$target'")
         }
         val names = mutableSetOf<LName>()
+        fun programAllowed(program: DeclarationCandidate.MemberProgram): Boolean = when (program) {
+            is DeclarationCandidate.EffectProgram -> program.sir.name == program.replayName
+            is DeclarationCandidate.Program -> program.sir.name == program.replayName && program.sir.name != target &&
+                program.intrinsic == null && program.decision == null
+        }
         for ((index, step) in steps.withIndex()) {
             val candidate = step.candidate
             val recognized = when (candidate) {
-                is DeclarationCandidate.EffectProgram -> candidate.sir.name == candidate.replayName
-                is DeclarationCandidate.Program -> candidate.sir.name == candidate.replayName && candidate.sir.name != target &&
-                    candidate.intrinsic == null && candidate.decision == null
-                is DeclarationCandidate.NominalClass -> !candidate.exported && candidate.members.isEmpty() &&
-                    candidate.name != target && candidate.name !in publicLayouts
+                is DeclarationCandidate.MemberProgram -> programAllowed(candidate)
+                is DeclarationCandidate.NominalClass -> candidate.name != target &&
+                    candidate.exported == (candidate.name in publicLayouts) &&
+                    (!candidate.exported || candidate.members.isNotEmpty()) &&
+                    candidate.members.all { method ->
+                        !method.kind.virtual && names.add(method.name) && programAllowed(method.program) &&
+                            (method.program as? DeclarationCandidate.EffectProgram)?.literalWorkers.isNullOrEmpty()
+                    }
                 else -> false
             }
             if (step.file != 0 || step.declaration != index || step.recursiveMemberCount != 0 ||
@@ -91,13 +132,18 @@ internal data class WorkerAttachment(
     fun verify(owner: CheckedModule, surface: PublishedModuleInterface): VerifiedTheoremEvidence {
         val identity = surface.workerIdentities[target] ?: throw LogicInputError("missing worker identity for '$target'")
         val issued = surface.effects.single { it.name == target }
+        val declared = steps.mapNotNullTo(hashSetOf()) {
+            (it.candidate as? DeclarationCandidate.NominalClass)?.takeIf { layout -> layout.exported }?.name
+        }
         val checked = try {
-            owner.verifyWorkerEvidence(target, publicLayouts.toSet()) {
+            owner.verifyWorkerEvidence(target, publicLayouts.toSet(), declared) {
                 for (step in steps) when (val input = step.candidate) {
                     is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
                     is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
                         input.exported, input.exportEquation)
-                    is DeclarationCandidate.NominalClass -> nominalClass(input.name, input.recipe, exported = false)
+                    is DeclarationCandidate.NominalClass -> if (input.members.isEmpty()) {
+                        nominalClass(input.name, input.recipe, exported = false)
+                    } else replayMembers(input, step.memberProofs)
                     else -> throw LogicInputError("invalid worker declaration for '$target'")
                 }
             }
@@ -107,9 +153,10 @@ internal data class WorkerAttachment(
             throw LogicInputError("invalid helper evidence for '$target': ${failure.message}")
         }
         // Include all authored use conditions, paths, observations and captured callback admissions.
-        fun contract(signature: PublishedEffectSignature) = LibraryInterfaceCodec.encode(
-            PublishedModuleInterface(emptyList(), listOf(signature), emptyMap(), emptyList(), emptyMap()))
-        if (!contract(checked.signature).contentEquals(contract(issued))) {
+        fun contract(signature: PublishedEffectSignature, layouts: List<PublishedNominalClass>) = LibraryInterfaceCodec.encode(
+            PublishedModuleInterface(emptyList(), listOf(signature), emptyMap(), emptyList(), emptyMap(), layouts))
+        val expected = contract(issued, surface.nominalClasses.filter { it.name in declared })
+        if (!contract(checked.signature, checked.declaredLayouts).contentEquals(expected)) {
             throw LogicInputError("worker contract differs from the publication for '$target'")
         }
         if (workerIdentity(checked.implementation) != identity) {

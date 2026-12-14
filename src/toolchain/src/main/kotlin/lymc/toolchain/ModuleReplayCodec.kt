@@ -85,6 +85,14 @@ internal data class ModuleReplayStep(
     }
 }
 
+/** Only effect members own a proof slot. Pair it before selecting or replaying members. */
+internal fun DeclarationCandidate.NominalClass.membersWithProofs(
+    proofs: List<EffectProofs>,
+): List<Pair<NominalMemberCandidate, EffectProofs?>> {
+    val supplied = proofs.iterator()
+    return members.map { it to if (it.program is DeclarationCandidate.EffectProgram) supplied.next() else null }
+}
+
 internal fun List<ModuleReplayStep>.recursiveGroupMismatch(): String? {
     var start = 0
     while (start < size) {

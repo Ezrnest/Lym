@@ -461,8 +461,7 @@ class CompilationSession internal constructor(
             throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")
         }
         val closure = selected.owner.workerEvidenceNames(selected.name)
-        val steps = capture.workers.getValue(selected.owner.name).filter { it.candidate.replayName in closure }
-            .mapIndexed { index, step -> step.copy(file = 0, declaration = index) }
+        val steps = selectWorkerSteps(capture.workers.getValue(selected.owner.name), closure)
         val publicLayouts = surface.nominalClasses.mapNotNull { it.name.takeIf(closure::contains) }.sorted()
         val bytes = WorkerAttachment(selected.name, publication, steps, publicLayouts).encode()
         // A local helper or hidden layout may be available only in the issuer's source environment.

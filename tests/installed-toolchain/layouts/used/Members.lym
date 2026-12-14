@@ -1,0 +1,13 @@
+package used
+
+import lym.core.*
+import lym.program.linking.*
+import nested.*
+
+public fun read(box: Vault): Nat #nothrow = box.read()
+
+public theorem inspect(ticket: Ticket, box: Vault, alias: Vault, base: Nat, same: box == alias):
+    (entry(ticket, box).prepare)(base) == (entry(ticket, alias).prepare)(base) by proof {
+    @rewrite(same)
+    @exact(refl)
+}

@@ -16,13 +16,16 @@ internal fun linkedEntryOwner(symbol: LName): LName? =
 /** Evidence for the actual program referenced by a theorem. Never add the replayed worker to the client scope. */
 class VerifiedWorkerEvidence internal constructor(
     val signature: PublishedEffectSignature,
+    val declaredLayouts: List<PublishedNominalClass>,
     val dependencies: VerifiedTheoremEvidence,
     val implementation: List<WorkerDeclaration>,
 )
 
+class WorkerMember internal constructor(val owner: LName, val exported: Boolean)
+
 class WorkerDeclaration internal constructor(
     val name: LName, val universes: List<Int>, val type: LymTerm, val value: LymTerm?, val transparency: CoreTransparency,
-    val privateLayout: NominalClassRecipe?,
+    val sourceLayout: NominalClassRecipe?, val member: WorkerMember?,
 )
 
 /** A generated descriptor or getter can be used without naming the class. Follow the
@@ -32,8 +35,8 @@ internal class WorkerLayouts(classes: Collection<CheckedNominalClass>, private v
         for (layout in classes) for (symbol in layout.generatedNames) put(symbol, layout)
     }
 
-    fun privateRecipe(name: LName): NominalClassRecipe? =
-        owners[name]?.takeIf { it.name == name && name !in exports }?.sourceRecipe
+    fun sourceRecipe(name: LName, memberOwners: Set<LName>): NominalClassRecipe? =
+        owners[name]?.takeIf { it.name == name && (name !in exports || name in memberOwners) }?.sourceRecipe
 
     fun references(symbol: LName): Set<LName> {
         val layout = owners[symbol] ?: return emptySet()
@@ -61,10 +64,11 @@ internal class WorkerLayouts(classes: Collection<CheckedNominalClass>, private v
 internal fun LymEnvironment.workerDeclarations(
     entry: DeclarationShape, workers: Set<LName>, certificates: Map<LName, LymTerm>,
     layouts: WorkerLayouts,
-    postcondition: (LName) -> LName?, imported: (LName) -> Boolean,
+    postcondition: (LName) -> LName?, member: (LName) -> WorkerMember?, imported: (LName) -> Boolean,
 ): List<WorkerDeclaration> {
     val pending = ArrayDeque(workers.sorted())
     val local = sortedMapOf<LName, DeclarationShape>()
+    val members = mutableMapOf<LName, WorkerMember>()
     local[entry.name] = entry
     pending.addAll(termDependencies(entry.type, entry.value))
     while (pending.isNotEmpty()) {
@@ -72,13 +76,18 @@ internal fun LymEnvironment.workerDeclarations(
         if (name in local || imported(name)) continue
         val declaration = lookup(name) ?: throw CoreKernelException("missing worker dependency '$name'")
         local[name] = declaration
+        member(name)?.let {
+            members[name] = it
+            pending.add(it.owner)
+        }
         pending.addAll(layouts.references(name))
         postcondition(name)?.let(pending::add)
         if (declaration.kind == LDeclarationKind.CHECKED_THEOREM) pending.addAll(declaration.proofDependencies)
         else pending.addAll(termDependencies(declaration.type, declaration.value))
     }
+    val memberOwners = members.values.mapTo(hashSetOf()) { it.owner }
     return local.map { (name, declaration) ->
         WorkerDeclaration(name, declaration.universeParameters, declaration.type, declaration.value ?: certificates[name],
-            declaration.transparency, layouts.privateRecipe(name))
+            declaration.transparency, layouts.sourceRecipe(name, memberOwners), members[name])
     }
 }

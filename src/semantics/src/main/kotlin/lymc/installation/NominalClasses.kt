@@ -131,7 +131,7 @@ class CheckedNominalClass internal constructor(
     internal val parentType: LymTerm? = parent?.let { LymTerm.Const(it.name) },
     inheritedFields: List<CheckedNominalField> = emptyList(),
     val referenceProtocol: ReferenceProtocol? = null,
-    /** Checked constructor inputs for committing private layouts to an implementation identity. */
+    /** Checked inputs for committing private layouts and member owners to an implementation identity. */
     internal val sourceRecipe: NominalClassRecipe? = null,
 ) {
     val fields: List<CheckedNominalField> = java.util.List.copyOf(fields)

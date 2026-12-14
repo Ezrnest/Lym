@@ -115,23 +115,21 @@ def worker_case(checker, record, *, profile=False):
                      workers=[worker], paths=[entry])
 
 
-def layouts_case(checker, record, *, profile=False):
-    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
-        target = "used.retained"
-        with audit.issue() as issuer:
-            provider, owner = issuer.publish("nested", LAYOUTS, ["nested/Workers.lym"])
-            worker = issuer.export_worker("nested.caller", provider, owner)
-            shutil.rmtree(issuer.directory / "provider")
-            client = issuer.sources(LAYOUTS, "client", ["used/Client.lymx"], issuer.libraries)
-            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
-                ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
-                ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
-            ])
-            issuer.export(target, client)
-        entry = f"dependency {target} -> nested.entry -> {worker}.$linkedEntry"
-        audit.reject("missingImplementation", target, [], f"unverified worker implementations: [{worker}]")
-        audit.verify("completeEvidence", target, required_workers=[worker], workers=[worker], paths=[entry])
+def implementation_case(provider_path, client_path, target, rejections):
+    def verify(checker, record, *, profile=False):
+        with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+            audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+            with audit.issue() as issuer:
+                provider, owner = issuer.publish("nested", LAYOUTS, [provider_path])
+                worker = issuer.export_worker("nested.caller", provider, owner)
+                shutil.rmtree(issuer.directory / "provider")
+                client = issuer.sources(LAYOUTS, "client", [client_path], issuer.libraries)
+                check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, rejections)
+                issuer.export(target, client)
+            entry = f"dependency {target} -> nested.entry -> {worker}.$linkedEntry"
+            audit.reject("missingImplementation", target, [], f"unverified worker implementations: [{worker}]")
+            audit.verify("completeEvidence", target, required_workers=[worker], workers=[worker], paths=[entry])
+    return verify
 
 
 def polynomial_case(checker, record, *, profile=False):
@@ -270,7 +268,14 @@ CASES = {
     "finiteSets": finite_case,
     "polynomial": polynomial_case,
     "worker": worker_case,
-    "layouts": layouts_case,
+    "layouts": implementation_case("nested/Workers.lym", "used/Client.lymx", "used.retained", [
+        ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
+        ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
+    ]),
+    "members": implementation_case("nested/Members.lym", "used/Members.lym", "used.inspect", [
+        ("privateField", "box.read()", "box.left", ["left"]),
+        ("differentBase", "alias).prepare)(base)", "alias).prepare)(Nat.Succ(base))", ["type mismatch"]),
+    ]),
     "subgroup": subgroup_case,
     "category": category_case,
     "recursion": recursion_case,

@@ -888,7 +888,9 @@ class CheckedModule private constructor(
     private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
         return checked.environment.workerDeclarations(entry, roots, certificates, workerLayouts,
-            { programs[it]?.postcondition }) { name ->
+            { programs[it]?.postcondition }, { name ->
+                (programs[name]?.nominalOwner ?: effectPrograms[name]?.nominalOwner)?.let { WorkerMember(it, name in exports) }
+            }) { name ->
             imports.any { it.checked.environment.lookup(name) != null }
         }
     }
@@ -897,7 +899,7 @@ class CheckedModule private constructor(
      * selected public layouts and declared imports are available before checking the private inputs.
      * Build the computation from the new dispatch image, never from the imported observation. */
     fun verifyWorkerEvidence(
-        target: LName, publicLayouts: Set<LName>, install: InstallationTransaction.() -> Unit,
+        target: LName, publicLayouts: Set<LName>, declaredLayouts: Set<LName>, install: InstallationTransaction.() -> Unit,
     ): VerifiedWorkerEvidence {
         val symbol = target.child("\$linkedEntry")
         val entry = checked.environment.lookup(symbol)
@@ -907,21 +909,27 @@ class CheckedModule private constructor(
         }
         // Regenerate the provider's layouts. Importing the provider itself here would also
         // import the very effect contract and public observation that are being checked.
+        val visibleImports = interfaceImports
+        if (!publicLayouts.containsAll(declaredLayouts) || publicLayouts.any { it !in exports || it !in nominalClasses }) {
+            throw CoreKernelException("unknown public worker layout for '$target'")
+        }
         val layouts = checked.environment.allDeclarations().mapNotNull { nominalClasses[it.name] }
-            .filter { it.name in publicLayouts && it.name in exports }.toList()
-        if (layouts.size != publicLayouts.size) throw CoreKernelException("unknown public worker layout for '$target'")
-        val replay = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
+            .filter { it.name in publicLayouts && it.name !in declaredLayouts }.toList()
+        val replay = check(name, imports, emptySet(), {}, visibleImports, prelude = null) {
             if (layouts.isNotEmpty()) {
                 val support = PublishedModuleInterface(layouts.map { CoreInterfaceEntry.Regenerate(it.name) },
                     emptyList(), emptyMap(), emptyList(), emptyMap(), layouts.map { it.publicLayout() })
                 importPublishedInterface(layouts.mapTo(hashSetOf()) { it.name }, support, publication = null)
             }
-            install()
+            // A class and the selected member bodies are checked in one source transaction.
+            file(visibleImports + layouts.map { it.name }, install)
         }
         val program = replay.effectPrograms[target] as? CheckedEffectProgram
             ?: throw CoreKernelException("missing worker implementation for '$target'")
         val closure = replay.workerClosure(target)
-        if (target !in replay.exports || replay.effectPrograms.keys.any { it !in closure }) {
+        // Installing an owner with private storage necessarily regenerates its public constructor.
+        val constructors = declaredLayouts.mapNotNullTo(hashSetOf()) { nominalClasses[it]?.opaqueConstructor }
+        if (target !in replay.exports || replay.effectPrograms.keys.any { it !in closure && it !in constructors }) {
             throw CoreKernelException("unrelated worker implementation for '$target'")
         }
         val type = logicalEntryType(program.sourceInterface)
@@ -943,10 +951,12 @@ class CheckedModule private constructor(
                 throw CoreKernelException("worker layout '$name' differs from its published visibility")
             }
         }
-        val signature = replay.publicationInterface().effects.single { it.name == target }
+        val surface = replay.publicationInterface()
+        val signature = surface.effects.single { it.name == target }
         val proofs = replay.certificates.keys.intersect(included)
         val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs, replay.workerLayouts)
-        return VerifiedWorkerEvidence(signature, dependencies, implementation)
+        return VerifiedWorkerEvidence(signature, surface.nominalClasses.filter { it.name in declaredLayouts },
+            dependencies, implementation)
     }
 
     /** Export only the local proofs and private equations needed beyond the pinned interface. */

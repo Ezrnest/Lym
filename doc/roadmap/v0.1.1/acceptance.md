@@ -286,6 +286,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--profile --case layouts --case worker --jobs 2` 共用时 39.54 秒。`used.retained` 附件 12,875 字节，`nested.caller` 实现附件 18,755 字节。移走库、源码和缓存后，漏交实现无法通过 `--complete`。补齐后复核用时 2.30 秒，峰值 RSS 473 MiB，无待补定义和公理。客户首次检查 1,272 毫秒，同会话原样复查 3 毫秒，新进程恢复 1,559 毫秒。三次客户定型数依次为 1、0、0。同批重新导出的 `act.record` 附件 4,483 字节，含公开类名，完整复核通过。
 
+### 成员方法的实现证据
+
+[提供方](../../../tests/installed-toolchain/layouts/nested/Members.lym)的 `caller` 通过 `Ticket.inspect` 调用纯方法 `Ticket.serial` 和读取私有字段的 `Vault.read`。附件选中这三个方法，略去 `Vault.other` 和 `Ticket.unused`。[客户](../../../tests/installed-toolchain/layouts/used/Members.lym)可调用 `box.read()`，直接读 `box.left` 会失败。客户证明比较相等接收者在同一起点的准备结果。把右侧的起点换成后继会失败。
+
+安装版 `--profile --case members --case layouts --case worker --jobs 3` 共用 28.01 秒。`used.inspect` 证明附件 14,014 字节，实现附件 9,070 字节。移走库、源码和缓存后，漏交实现时保留待核依赖，补齐后复核用时 2.25 秒，峰值 RSS 453 MiB，三组均无待补定理和公理。成员方法客户首次检查 1,369 毫秒，同会话原样复查 3 毫秒，新进程恢复 1,119 毫秒。三次定型数依次为 2、0、0。
+
+[重新签发回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)把私有的 `left` 换成同类型的 `right`，或把公开字段改名。即使再把附件上的发布标记改回原值并重新计算文件摘要，复核仍会拒绝。删去纯方法、改变其可见性或去掉正常退出证明也被拒绝。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略
