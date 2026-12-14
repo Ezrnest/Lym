@@ -53,6 +53,9 @@ class OpenTermTacticTest {
             public theorem large<A: Type 1>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
                 @applyLaw(A, m, "rightUnit", x)
             }
+            public theorem laterBound<A: Type 1>(r: Retraction<A>): (x: A) -> r.retract(x) == x by proof {
+                @abstractLaw(r, "stable")
+            }
         """.trimIndent()
         val inputs = listOf(strategy, algebra)
         CompilationSession(inputs).use { session ->
@@ -63,7 +66,8 @@ class OpenTermTacticTest {
             val checked = check(source)
             assertEquals(setOf(LName("algebra.monoidFoldAppend")), checked.selectExport("customer.groupedAppend")
                 .owner.replayDependencies(LName("customer.groupedAppend")).opaqueTheorems)
-            for (name in listOf("abstractRightUnit", "additionRightUnit", "multiplicationRightUnit", "later", "large")) {
+            for (name in listOf("abstractRightUnit", "additionRightUnit", "multiplicationRightUnit", "later", "large",
+                "everyRightUnit", "laterBound")) {
                 val theorem = LName("customer.$name")
                 val report = checked.selectExport(theorem.value).owner.replayDependencies(theorem)
                 assertEquals(emptySet(), report.axioms)
@@ -85,6 +89,8 @@ class OpenTermTacticTest {
             reject(abstract, abstract.replace("rightUnit", "leftUnit"), "different conclusion")
             val addition = """@applyLaw(Nat, NatAddition, "rightUnit", x)"""
             reject(addition, addition.replace("NatAddition", "NatMultiplication"), "different conclusion")
+            reject(abstract, """@abstractLaw(m, "rightUnit")""", "expected a binder")
+            reject("""@abstractLaw(m, "rightUnit")""", """@abstractLaw(m, "leftUnit")""", "does not establish this body")
             check(source)
         }
         client.writeText(source.substringBefore("public val") + "public theorem abstractRightUnit" +
@@ -94,6 +100,85 @@ class OpenTermTacticTest {
         }
         assertContains(limited.message.orEmpty(), "@applyLaw failed")
         assertContains(limited.message.orEmpty(), "generation budget exhausted")
+    }
+
+    @Test fun nestedBindersWeakenOnlyTheirOwnAncestorsAndCheckTheDependentResult() {
+        val client = root.resolve("client").createDirectories().resolve("Scope.lymx")
+        val header = """
+            package client
+            import lym.core.*
+            import lym.proof.plan.*
+            universe u
+
+            private fun fail(message: String): ProofStep<Unit, ProofPlan> = ProofStep.fail<Unit, ProofPlan>(message)
+            private fun exact(value: ProofRef): ProofStep<Unit, ProofPlan> =
+                ProofStep.perform<Unit, ProofPlan>(ProofAction.exact(value), unit)
+            private fun get(query: ProofTermQuery, next: ProofRef -> ProofStep<Unit, ProofPlan>): ProofStep<Unit, ProofPlan> =
+                ProofStep.queryTerm<Unit, ProofPlan>(query, { result -> when (result) {
+                    case Option.some(value) => next(value)
+                    case Option.none => fail("ill-typed application")
+                } })
+            private fun enter(term: ProofRef, next: ProofRef -> ProofRef -> ProofStep<Unit, ProofPlan>): ProofStep<Unit, ProofPlan> =
+                ProofStep.openBinder<Unit, ProofPlan>(term, { result -> when (result) {
+                    case Option.some(ProofBinder.pi(_, variable, body)) => next(variable)(body)
+                    case _ => fail("expected pi")
+                } })
+            private fun leave(variable: ProofRef, body: ProofRef, next: ProofRef -> ProofStep<Unit, ProofPlan>): ProofStep<Unit, ProofPlan> =
+                ProofStep.closeBinder<Unit, ProofPlan>(variable, body, { result -> when (result) {
+                    case Option.some(value) => next(value)
+                    case Option.none => fail("invalid abstraction")
+                } })
+        """.trimIndent()
+        val authored = header + "\n" + """
+            @tactic private fun rebuild(f: ProofRef): ProofPlan = proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+                get(ProofTermQuery.target, { t -> enter(t, { x -> { inner -> enter(inner, { p -> { _ ->
+                    get(ProofTermQuery.apply(f, [x, p]), { evidence ->
+                        leave(p, evidence, { body -> leave(x, body, exact) })
+                    })
+                } }) } }) })
+            } })
+            public theorem rebuilt<A: Type u>(P: A -> Prop, Q: A -> Prop, f: (x: A) -> (p: P(x)) -> Q(x)):
+                (x: A) -> (p: P(x)) -> Q(x) by proof { @rebuild(f) }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            fun check(text: String): CheckedCompilation {
+                client.writeText(text)
+                return session.check(listOf(client), listOf(root))
+            }
+            fun reject(text: String, why: String) {
+                val error = assertFailsWith<LogicDiagnostic> { check(text) }
+                assertContains(error.message.orEmpty(), why)
+            }
+            check(authored)
+            reject(authored.replace("leave(p, evidence", "leave(x, evidence"), "innermost open binder")
+            reject(authored.replace("leave(p, evidence", "leave(p, p"), "invalid abstraction")
+            reject(authored.replace("[x, p]", "[p, x]"), "ill-typed application")
+            reject(authored.replace("leave(x, body, exact)", "exact(body)"), "close the open term binder")
+
+            val twice = header + "\n" + """
+                @tactic private fun twice(): ProofPlan = proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+                    get(ProofTermQuery.target, { t -> enter(t, { first -> { _ -> leave(first, first, { _ ->
+                        enter(t, { second -> { _ -> leave(second, second, exact) } })
+                    }) } }) })
+                } })
+                public theorem shadow(P: Prop): (x: P) -> P by proof { @twice() }
+            """.trimIndent()
+            check(twice)
+            reject(twice.replace("second, second, exact", "second, first, exact"), "binder scope")
+            val lambda = header + "\n" + """
+                @tactic private fun copyLambda(f: ProofRef): ProofPlan = proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+                    ProofStep.openBinder<Unit, ProofPlan>(f, { result -> when (result) {
+                        case Option.some(ProofBinder.lambda(_, x, body)) => leave(x, body, exact)
+                        case _ => fail("no visible lambda")
+                    } })
+                } })
+                public theorem rebuilt(P: Prop): (x: P) -> P by proof { @copyLambda({ x: P -> x }) }
+            """.trimIndent()
+            check(lambda)
+            reject(lambda.replace("rebuilt(P: Prop)", "rebuilt(P: Prop, hidden: P -> P)")
+                .replace("@copyLambda({ x: P -> x })", "@copyLambda(hidden)"), "no visible lambda")
+            check(authored)
+        }
     }
 
     @Test fun computedHandlesExpireBeforeTheNextStepEvenWhenTheTypeStillFits() {

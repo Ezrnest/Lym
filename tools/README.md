@@ -68,9 +68,9 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度和预算重试](../tests/installed-toolchain/heuristic)共六个项目，导出十八份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度和预算重试](../tests/installed-toolchain/heuristic)共六个项目，导出十九份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
 
-Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。该证明移走策略实现后须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。
+Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。`abstraction` 记录用 `@abstractLaw` 证明任意输入的右单位律。这两份证明移走策略实现后均须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。
 
 `heuristic` 分别发布策略、见证为 0 的规则包与见证为 1 的规则包。[搜索检查](check_heuristic_search.py)在两个独立进程中使用 `--tactic-trace`，对照实际查询的规则、回退前后的目标和三项消耗。报告中 `tacticTrace` 保留策略记录，`searchSeconds` 另列两次耗时。客户的 `client.reconsider` 只有后一种证据。`clientOnly` 应仅缺 `one.atOne`，`withProvider` 补入该证明后须完整通过。
 

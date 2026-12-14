@@ -1,6 +1,7 @@
 package lymc.elab
 
 import java.math.BigInteger
+import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CoreLiteral
@@ -8,6 +9,7 @@ import lymc.core.CorePrelude
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.level
 import lymc.core.payloadWords
 import lymc.core.weaken
@@ -19,10 +21,12 @@ import lymc.elab.proof.RulePreview
 import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.SourceTermQuery
 import lymc.elab.proof.proofApplicationName
+import lymc.elab.proof.proofBinderName
 import lymc.elab.proof.proofGoalName
 import lymc.elab.proof.proofLocalMatchName
 import lymc.elab.proof.proofPreviewName
 import lymc.elab.proof.proofRuleMatchName
+import lymc.frontend.SourceSpan
 import lymc.signature.proofReferenceName
 
 private val termFamily = LName("lym.proof.plan.ProofTerm")
@@ -38,16 +42,24 @@ internal class SourceProofGoal(
     private val queries: CoreTypeQueries,
     private val visibleNames: Set<LName>,
     private val evaluator: SourceProofPlan,
+    private val span: SourceSpan,
     private val recordField: (LymTerm, String) -> ResolvedProjection?,
 ) {
     private fun charge(work: Int) = evaluator.chargeGeneration(work)
     private val constructors = mutableMapOf<Pair<LName, String>, LName>()
 
+    private class Binder(
+        val context: CoreContext, val variable: Int, val name: String?, val domain: LymTerm, val expected: LymTerm,
+    )
+
     inner class Step(
-        private val goal: ProofProgress.Open<LogicScope>, private val resolve: (Int) -> LymTerm,
-        private val allocate: (LymTerm) -> LymTerm,
+        private val goal: ProofProgress.Open<LogicScope>, private val resolveAt: (Int, CoreContext) -> LymTerm,
+        private val allocate: (CoreContext, LymTerm) -> Pair<Int, LymTerm>,
     ) {
         private val scope = goal.scope
+        private val binders = ArrayDeque<Binder>()
+        private val termContext get() = binders.lastOrNull()?.context ?: scope.context
+        private fun resolve(index: Int) = resolveAt(index, termContext)
         private val positions = scope.proofBindingPositions().also { charge(scope.bindings.size) }
         private val candidates = positions.map(scope::valueAt)
         private val references = positions.zip(candidates.map(::newReference)).toMap()
@@ -60,11 +72,52 @@ internal class SourceProofGoal(
 
         // Queries run in the caller's ordinary logical environment, even if a published tactic
         // is evaluating private helper equations in a separate implementation environment.
+        fun openBinder(index: Int): LymTerm {
+            charge(1)
+            val parent = termContext
+            fun enter(kind: String, name: String?, domain: LymTerm, body: LymTerm, expected: LymTerm): LymTerm {
+                val context = parent.extend(name, domain)
+                val (slot, variable) = newSlot(context, bound(0, name))
+                val outer = referenceAt(parent, domain)
+                binders.addLast(Binder(context, slot, name, domain, expected))
+                return data(proofBinderName, kind, outer, variable, referenceAt(context, body))
+            }
+            val opened = when (val binder = queries.whnf(parent, resolve(index))) {
+                is LymTerm.Pi -> enter("pi", binder.nameHint, binder.domain, binder.codomain, binder)
+                is LymTerm.Lam -> enter("lambda", binder.nameHint, binder.domain, binder.body, queries.infer(parent, binder))
+                else -> null
+            }
+            return option(proofBinderName, opened)
+        }
+
+        fun closeBinder(variable: Int, body: Int): LymTerm {
+            charge(1)
+            val binder = binders.lastOrNull()?.takeIf { it.variable == variable }
+                ?: throw InvalidTacticReference(span, "closeBinder requires the variable of the innermost open binder")
+            val result = LymTerm.Lam(binder.name, binder.domain, resolve(body))
+            binders.removeLast()
+            val parent = termContext
+            val checked = checkedConstruction(result) { queries.checkTerm(parent, result, binder.expected) }
+            return option(proofReferenceName, checked?.let { referenceAt(parent, it) })
+        }
+
+        fun requireGoal() {
+            if (binders.isNotEmpty()) throw InvalidTacticReference(span, "close the open term binder before a proof action")
+        }
+
+        private inline fun checkedConstruction(term: LymTerm, check: () -> Unit): LymTerm? = try {
+            check()
+            term
+        } catch (error: CoreKernelException) {
+            if (error.missingDeclaration != null || evaluator.exhaustion != null) throw error
+            null
+        }
+
         fun queryTerm(query: SourceTermQuery): LymTerm {
             charge(1)
-            val context = scope.context
+            val context = termContext
             val term = when (query) {
-                SourceTermQuery.Target -> goal.goal.proposition
+                SourceTermQuery.Target -> return option(proofReferenceName, reference(goal.goal.proposition))
                 is SourceTermQuery.TypeOf -> queries.infer(context, resolve(query.term))
                 is SourceTermQuery.Project -> {
                     val receiver = resolve(query.receiver)
@@ -77,21 +130,15 @@ internal class SourceProofGoal(
                     // Resolve every handle before trying the application. An expired handle
                     // is an error even if an earlier argument already has the wrong type.
                     val application = query.arguments.fold(function) { head, slot -> LymTerm.App(head, resolve(slot)) }
-                    try {
-                        queries.infer(context, application)
-                        application
-                    } catch (error: CoreKernelException) {
-                        if (error.missingDeclaration != null || evaluator.exhaustion != null) throw error
-                        null
-                    }
+                    checkedConstruction(application) { queries.infer(context, application) }
                 }
             }
-            return option(proofReferenceName, term?.let(::reference))
+            return option(proofReferenceName, term?.let { referenceAt(context, it) })
         }
 
         fun sameTerm(left: Int, right: Int): LymTerm {
             charge(1)
-            val context = scope.context
+            val context = termContext
             val a = resolve(left)
             val b = resolve(right)
             val type = queries.infer(context, a)
@@ -155,9 +202,14 @@ internal class SourceProofGoal(
         private fun reference(term: LymTerm): LymTerm =
             scope.localPosition(term)?.let(references::get) ?: newReference(term)
 
-        private fun newReference(term: LymTerm): LymTerm {
+        private fun referenceAt(context: CoreContext, term: LymTerm): LymTerm =
+            if (context === scope.context) reference(term) else newSlot(context, term).second
+
+        private fun newReference(term: LymTerm): LymTerm = newSlot(scope.context, term).second
+
+        private fun newSlot(context: CoreContext, term: LymTerm): Pair<Int, LymTerm> {
             charge(1)
-            return allocate(term)
+            return allocate(context, term)
         }
     }
 

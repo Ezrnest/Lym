@@ -64,6 +64,8 @@ internal data class SourceTacticCall(
 
 private typealias TacticReference = (Int, CoreContext) -> LymTerm?
 
+internal class InvalidTacticReference(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
 /** Elaborate existing proof syntax within the frontend's lexical scope. */
 internal class LogicProofScripts(
     private val queries: CoreTypeQueries,
@@ -425,7 +427,10 @@ internal class LogicProofScripts(
 
     private data class DeferredProof(val identity: Int, val body: ProofBlock, val scope: LogicScope)
 
-    private class InvalidTacticReference(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+    private class ScopedTerm(val context: CoreContext, val value: LymTerm) {
+        fun at(current: CoreContext): LymTerm? =
+            if (current.extends(context)) value.weaken(current.size - context.size) else null
+    }
 
     private class InvalidProofBranch(span: SourceSpan) :
         LogicDiagnostic(span, "source tactic branch was consumed or belongs to another stepping plan")
@@ -570,7 +575,7 @@ internal class LogicProofScripts(
     ): ProofProgress<LogicScope> {
         var plan = initial
         var open = start
-        val view = SourceProofGoal(queries, visibleNames, run.evaluator) { type, field ->
+        val view = SourceProofGoal(queries, visibleNames, run.evaluator, run.span) { type, field ->
             recordField(type, field, run.span)
         }
         while (true) {
@@ -582,18 +587,17 @@ internal class LogicProofScripts(
                 reached.focus(selectedId) ?: reached.goalIds.getOrNull(position - 1)?.let(reached::focus) ?: reached
             val firstReference = run.evaluator.nextReference
             val (enteredAt, target) = open.goal
-            val locals = ArrayList<LymTerm>()
+            val locals = ArrayList<ScopedTerm>()
             val visible: TacticReference = { index, context ->
-                reference(index, context) ?: if (context.extends(enteredAt)) {
-                    locals.getOrNull(index - firstReference)?.weaken(context.size - enteredAt.size)
-                } else null
+                reference(index, context) ?: locals.getOrNull(index - firstReference)?.at(context)
             }
-            fun evidence(index: Int): LymTerm = tacticEvidence(visible, index, enteredAt, run.span)
+            fun resolve(index: Int, context: CoreContext): LymTerm = tacticEvidence(visible, index, context, run.span)
+            fun evidence(index: Int): LymTerm = resolve(index, enteredAt)
             fun charge() = run.evaluator.chargeGeneration(1)
             val step = run.evaluator.step(plan, run.implementation) {
-                val projection = view.Step(open, ::evidence) { term ->
-                    locals.add(term)
-                    run.evaluator.allocateReference().second
+                val projection = view.Step(open, ::resolve) { context, term ->
+                    locals.add(ScopedTerm(context, term))
+                    run.evaluator.allocateReference()
                 }
                 SourceStepInput(projection.view(), preview = { action, detailed ->
                     val matcher = RuleApplicationMatcher(queries, enteredAt, ::charge)
@@ -617,7 +621,8 @@ internal class LogicProofScripts(
                         groups[it.groupPosition - 1].members[it.memberPosition - 1].value
                     })
                     projection.ruleMatches(matches)
-                }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm)
+                }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm,
+                    openBinder = projection::openBinder, closeBinder = projection::closeBinder, requireGoal = projection::requireGoal)
             }
             when (step) {
                 is SourceTacticStep.Save -> {
@@ -676,7 +681,7 @@ internal class LogicProofScripts(
     }
 
     private fun tacticEvidence(reference: TacticReference, index: Int, context: CoreContext, span: SourceSpan): LymTerm =
-        reference(index, context) ?: throw InvalidTacticReference(span, "source tactic reference is outside the current tactic step")
+        reference(index, context) ?: throw InvalidTacticReference(span, "source tactic reference is outside the current tactic step or binder scope")
 
     private fun matchApplication(
         matcher: RuleApplicationMatcher, target: LymTerm, action: SourcePlanAction.Apply, evidence: (Int) -> LymTerm,

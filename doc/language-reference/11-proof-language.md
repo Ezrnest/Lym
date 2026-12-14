@@ -224,6 +224,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | [`matchLocals`、`preview`、`previewWithDependencies`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，还可读取待补项目之间的依赖。 |
 | [`matchRules`](#按目标查询规则组) | 从本次调用传入的组中选择候选，取得本步可用的定理引用、原位置和预览。 |
 | [`queryTerm`、`sameTerm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
+| [`openBinder`、`closeBinder`](#在绑定器内构造项) | 在查询中引入新变量，核对构造的体，并把函数带回外层。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 | [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
 | [`save`、`restore`](#保存和恢复分支) | 保存当前证明状态，用同一分步计划取得的句柄恢复一次。 |
@@ -252,6 +253,21 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
     @applyLaw(A, m, "rightUnit", x)
 }
 ```
+
+### 在绑定器内构造项
+
+`ProofStep.openBinder(term, resume)` 在客户当前可用的方程下查看项的弱头范式。打开成功时进入一层临时上下文，`resume` 取得 `Option.some` 中的以下一种结果。
+
+| 结果 | 临时上下文内的含义 |
+| --- | --- |
+| `ProofBinder.pi(domain, variable, codomain)` | 函数类型的定义域、新变量和该变量下的结果类型 |
+| `ProofBinder.lambda(domain, variable, body)` | 函数项的定义域、新变量和该变量下的函数体 |
+
+其他项返回 `Option.none`，上下文不变。定义域引用属于进入前的上下文。变量和体只在本层及其内层有效。`queryTerm` 和 `sameTerm` 可使用外层引用，`ProofTermQuery.target` 仍指原证明目标。可以嵌套打开绑定器，打开操作本身不改变证明树。
+
+`ProofStep.closeBinder(variable, body, resume)` 需要最内层打开时取得的变量引用。检查器用 `body` 构造函数，对照原函数类型检查。若打开的是函数项，则用该项的类型检查。无论检查是否匹配都退出本层，成功时交给续体的是外层可用的函数引用，类型不匹配返回 `Option.none`。退出后再次打开同名同类型的变量也不能沿用旧引用。
+
+除显式失败外，须先关闭所有临时绑定器才能执行证明动作、查询真实目标的局部候选或规则、切换分支或结束本步。[跨包示例](../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)中的 `abstractLaw` 打开一个全称目标，用新变量实例化字典中的定理，核对结果与目标的体，再返回抽象后的证据。
 
 ### 查找证据与预览规则
 

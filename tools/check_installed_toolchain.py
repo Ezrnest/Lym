@@ -493,6 +493,8 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
 
     dictionary, dictionary_time = replay_formalization_proof(
         maintenance, "customer.abstractRightUnit", inputs, project, client_state)
+    abstraction, abstraction_time = replay_formalization_proof(
+        maintenance, "customer.everyRightUnit", inputs, project, client_state)
     grouped, grouped_time = replay_formalization_proof(
         maintenance, "customer.groupedAppend", inputs, project, client_state, "algebra.monoidFoldAppend")
 
@@ -507,6 +509,8 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
          '@applyLaw(Nat, NatMultiplication, "rightUnit", x)', "different conclusion"),
         ("wrongCarrier", '@applyLaw(A, m, "rightUnit", x)', '@applyLaw(Nat, m, "rightUnit", x)', "different carrier"),
         ("unknownField", '@applyLaw(A, m, "rightUnit", x)', '@applyLaw(A, m, "absent", x)', "no visible law"),
+        ("wrongBody", '@abstractLaw(m, "rightUnit")', '@abstractLaw(m, "leftUnit")', "does not establish this body"),
+        ("noBinder", '@applyLaw(A, m, "rightUnit", x)', '@abstractLaw(m, "rightUnit")', "expected a binder"),
         ("noRules", "@fromGroup(foldRules)", "@solve()", "no local evidence or supplied rule"),
         ("ambiguousMonoid", "monoidFold(addition, values)", "monoidFold(values)", "ambiguous lexical context"),
         ("hiddenStrategyHelper", "import strategies.applyTo", "import strategies.planFor",
@@ -522,10 +526,10 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
           f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
     return {
         "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices,
-        "abstractRightUnit": dictionary, "groupedAppend": grouped, **trust,
+        "abstractRightUnit": dictionary, "everyRightUnit": abstraction, "groupedAppend": grouped, **trust,
         "seconds": {"providerReplay": proof_time, "publish": publish_time, "check": check_time, "replay": replay_time,
                     "selectedFoldResults": choices_time, "abstractRightUnit": dictionary_time,
-                    "groupedAppend": grouped_time, **rejection_times},
+                    "everyRightUnit": abstraction_time, "groupedAppend": grouped_time, **rejection_times},
     }
 
 

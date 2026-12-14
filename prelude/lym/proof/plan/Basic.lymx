@@ -40,6 +40,12 @@ public inductive class ProofTermQuery: Type {
     case apply(function: ProofRef, arguments: List<ProofRef>): ProofTermQuery
 }
 
+// Opening a binder extends only the current term query, not the proof's actual goal.
+public inductive class ProofBinder: Type {
+    case pi(domain: ProofRef, variable: ProofRef, codomain: ProofRef): ProofBinder
+    case lambda(domain: ProofRef, variable: ProofRef, body: ProofRef): ProofBinder
+}
+
 public inductive class ProofLocalOrigin: Type {
     case ordinary: ProofLocalOrigin
     case inductionHypothesis(constructor: ProofTerm, fieldPosition: Nat, field: Option<ProofRef>): ProofLocalOrigin
@@ -150,6 +156,8 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case previewWithDependencies(rule: ProofAction, resume: Option<ProofPreview> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case save(resume: ProofBranch -> State): ProofStep<State, Plan>
     case restore(branch: ProofBranch, next: State): ProofStep<State, Plan>
+    case openBinder(term: ProofRef, resume: Option<ProofBinder> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case closeBinder(variable: ProofRef, body: ProofRef, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {

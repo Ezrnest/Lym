@@ -44,7 +44,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 开放的类型、层级、项和证据使用受当前上下文约束的引用。普通可直接求值的配置保持闭合。分支退出、预览结束或回滚后，失效的局部引用必须拒绝。恢复分支时从恢复后的目标重新取得有效引用，同名绑定不能替代先前的身份。
 
-**泛型回归。** [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已推广到 `A : Type u`。[分库测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OpenTermTacticTest.kt)先独立发布策略，再发布幺半群。客户在抽象类型、`Type 1`、自然数的两种运算及本地新定义的 `Retraction` 上调用它。换错字典、载体、参数类型或字段名均失败。隐藏记录类型的方程后，策略不能投影该记录。仅切换一次焦点，即使新目标与原目标相同，也不能继续使用旧步骤生成的引用。绑定器内部的项构造和抽象返回仍待实现。
+**泛型回归。** [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已推广到 `A : Type u`。[分库测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OpenTermTacticTest.kt)先独立发布策略，再发布幺半群。客户在抽象类型、`Type 1`、自然数的两种运算及本地新定义的 `Retraction` 上调用它。换错字典、载体、参数类型或字段名均失败。隐藏记录类型的方程后，策略不能投影该记录。仅切换一次焦点，即使新目标与原目标相同，也不能继续使用旧步骤生成的引用。[绑定器查询](../../language-reference/11-proof-language.md#在绑定器内构造项)已能打开函数类型和可见的函数项。在 `(x : A) → (p : P(x)) → Q(x)` 下，策略使用外层的 `f` 构造 `f(x,p)` 并逐层抽象。倒序关闭、用 `P(x)` 的证据代替 `Q(x)`、退出后在同名变量处使用旧引用均被拒绝。
 
 ### 3. 让规则与策略可在库中扩展
 

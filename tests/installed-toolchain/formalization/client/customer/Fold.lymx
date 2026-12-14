@@ -5,6 +5,7 @@ import lym.collections.listAppend
 import algebra.*
 import strategies.applyTo
 import strategies.applyLaw
+import strategies.abstractLaw
 import strategies.fromGroup
 
 universe u
@@ -54,4 +55,8 @@ public theorem multiplicationRightUnit(x: Nat): NatMultiplication.parent.op(x, N
 public theorem groupedAppend<A: Type u>(m: Monoid<A>, xs: List<A>, ys: List<A>):
     monoidFold(m, listAppend(xs, ys)) == m.parent.op(monoidFold(m, xs), monoidFold(m, ys)) by proof {
     @fromGroup(foldRules)
+}
+
+public theorem everyRightUnit<A: Type u>(m: Monoid<A>): (x: A) -> m.parent.op(x, m.identity) == x by proof {
+    @abstractLaw(m, "rightUnit")
 }

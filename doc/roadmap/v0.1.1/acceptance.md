@@ -163,7 +163,7 @@
 | Fold | 发布 [Monoid 与折叠定理](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)和[泛型策略](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)，移走提供方源码。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)调用 `@applyTo<List<Nat>>` 和 `@applyTo.{0}<List<Nat>>` | `customer.explicitUniverse` 重放列出 `opaque=[algebra.monoidFoldAppend]`。`customer.selectedFoldResults` 通过 `refl` 核对 `(5,6)`，`opaque=[]`、`axioms=[]` |
 | Tree | 提供方先从[源码](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)重放 `trees.mapSize`，再发布并移走源码。[客户](../../../tests/installed-toolchain/formalization/client/customer/TreeProofs.lymx)核对叶节点归约、节点方程与映射保持大小 | 提供方重放的 `opaque` 和 `axioms` 都为空。`customer.preservedSize` 的 `opaque=[trees.mapSize]`、`axioms=[]` |
 
-Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入口及私有辅助函数和数据类型。泛型幺半群推广到 `Type u` 后，安装版还调用 `@applyLaw` 验证抽象字典、自然数加法和乘法的右单位律，用 `@fromGroup(foldRules)` 验证拼接律。[验收脚本](../../../tools/check_installed_toolchain.py)逐项核对八个拒绝例的诊断和位置，覆盖层级实参数量错误、证明实参类型错误、误用另一种运算、给错载体、字段不存在、搜索时未选用规则、同时启用加法和乘法后省略字典、客户导入私有的 `planFor`。
+Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入口及私有辅助函数和数据类型。泛型幺半群推广到 `Type u` 后，安装版还调用 `@applyLaw` 验证抽象字典、自然数加法和乘法的右单位律，用 `@fromGroup(foldRules)` 验证拼接律。[验收脚本](../../../tools/check_installed_toolchain.py)逐项核对十个拒绝例的诊断和位置，覆盖层级实参数量错误、证明实参类型错误、误用另一种运算、给错载体、字段不存在、全称目标中误用左单位律、对非绑定器目标请求抽象、搜索时未选用规则、同时启用加法和乘法后省略字典、客户导入私有的 `planFor`。
 
 另有一次以 LymStdlib `a98184f` 的幺半群、列表算法、折叠与自然数实例签发临时扩展的记录，客户通过项目清单选择扩展，并从另一个库取得策略。
 
@@ -185,6 +185,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 对 [Fold 客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)单独运行 `check_published_fold_proof`。提供方发布用时 1.10 秒，移走提供方源码后的客户检查用时 1.10 秒，重放 `customer.abstractRightUnit` 用时 1.68 秒。七个拒绝例均定位到调用或导入行。
 
 同一版检查器运行 [独立复核脚本](../../../tools/check_proof_audit.py) 的 `--jobs 3` 模式，Fold、Tree 和多重集三项共导出九份附件，整组墙钟 15.36 秒。其中 `dictionary` 单凭 25,960 字节的客户附件核验了 `customer.abstractRightUnit`，墙钟 1.64 秒。`verified` 仅列该定理，`opaque`、`opaqueDefinitions`、`packageAxioms`、`axioms` 和 `reportedAxioms` 均为空。上述计时来自单次运行，未覆盖全部发行用例。
+
+### 打开绑定器并抽象返回
+
+[`@abstractLaw`](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx) 打开客户的全称目标，核对变量类型，投影字典中的定理，将新变量用作实参，比较实例化后的结论与目标的体，再把抽象返回的函数作为证据。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx) 的 `everyRightUnit` 对任意 `A : Type u` 和幺半群成立。安装版移走提供方源码后检查用时 1.08 秒，重放该定理用时 1.66 秒。替换为左单位律和去掉目标的绑定器分别在原调用处被拒绝。
+
+移走完整发布物、源码和本机缓存后，28,722 字节的附件单独通过 `--complete`，用时 2.13 秒，无待补定理、不透明定义或公理。含此例的六组安装版审计共十九份附件，`--jobs 3` 整组用时 39.79 秒。以上为单次记录。
 
 ### 规则组的安装版记录
 

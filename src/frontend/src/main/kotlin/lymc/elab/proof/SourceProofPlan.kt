@@ -24,6 +24,7 @@ internal val proofLocalMatchName = LName("lym.proof.plan.ProofLocalMatch")
 internal val proofRuleMatchName = LName("lym.proof.plan.ProofRuleMatch")
 internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
 internal val proofPreviewName = LName("lym.proof.plan.ProofPreview")
+internal val proofBinderName = LName("lym.proof.plan.ProofBinder")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
 private val proofRuleGroupName = LName("lym.proof.plan.ProofRuleGroup")
 private val proofBranchName = LName("lym.proof.plan.ProofBranch")
@@ -56,6 +57,9 @@ internal class SourceStepInput(
     val matchRules: (List<Int>) -> LymTerm,
     val queryTerm: (SourceTermQuery) -> LymTerm,
     val sameTerm: (Int, Int) -> LymTerm,
+    val openBinder: (Int) -> LymTerm,
+    val closeBinder: (Int, Int) -> LymTerm,
+    val requireGoal: () -> Unit,
 )
 
 internal sealed interface SourceRuleEvidence {
@@ -306,16 +310,19 @@ internal class SourceProofPlan(
         while (true) {
             val (answer, type) = when (decision.name) {
                 proofStepName.child("preview"), proofStepName.child("previewWithDependencies") -> {
+                    input.requireGoal()
                     val detailed = decision.name == proofStepName.child("previewWithDependencies")
                     val action = decode(decision.fields[decision.fields.lastIndex - 1], 0) as? SourcePlanAction.Apply
                         ?: throw CoreKernelException("tactic rule preview expects an apply or rule action")
                     input.preview(action, detailed) to queryType(optionName, if (detailed) proofPreviewName else proofApplicationName)
                 }
                 proofStepName.child("matchLocals") -> {
+                    input.requireGoal()
                     val pattern = typePattern(decision.fields[decision.fields.lastIndex - 1])
                     input.matchLocals(pattern) to queryType(listName, proofLocalMatchName)
                 }
                 proofStepName.child("matchRules") -> {
+                    input.requireGoal()
                     val groups = list(decision.fields[decision.fields.lastIndex - 1], ::groupIndex)
                     input.matchRules(groups) to queryType(listName, proofRuleMatchName)
                 }
@@ -327,11 +334,20 @@ internal class SourceProofPlan(
                     val (left, right) = decision.fields.takeLast(3)
                     input.sameTerm(referenceIndex(left), referenceIndex(right)) to CorePrelude.boolType()
                 }
+                proofStepName.child("openBinder") -> {
+                    val slot = referenceIndex(decision.fields[decision.fields.lastIndex - 1])
+                    input.openBinder(slot) to queryType(optionName, proofBinderName)
+                }
+                proofStepName.child("closeBinder") -> {
+                    val (variable, body) = decision.fields.takeLast(3)
+                    input.closeBinder(referenceIndex(variable), referenceIndex(body)) to queryType(optionName, proofReferenceName)
+                }
                 else -> break
             }
             queries.checkTerm(CoreContext.empty, answer, type)
             decision = checkedDecision(LymTerm.App(decision.fields.last(), answer))
         }
+        if (decision.name != proofStepName.child("fail")) input.requireGoal()
         when (decision.name) {
             proofStepName.child("save") -> {
                 if (nextBranch == Int.MAX_VALUE) throw CoreKernelException("source tactic branch limit exhausted")
