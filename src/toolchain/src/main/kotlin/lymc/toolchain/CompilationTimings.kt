@@ -17,7 +17,6 @@ class CompilationTimings(private val output: PrintStream) {
 
     fun started(phase: String): (Boolean) -> Unit {
         output.println("timing $phase started")
-        output.flush()
         val initialBytes = allocations?.currentThreadAllocatedBytes ?: -1L
         val initialCpu = cpu?.currentThreadCpuTime ?: -1L
         val initialProcess = process?.processCpuTime ?: -1L
@@ -34,19 +33,18 @@ class CompilationTimings(private val output: PrintStream) {
                 if (initialCpu >= 0 && threadTime >= initialCpu) append(" threadCpuNs=${threadTime - initialCpu}")
                 if (initialProcess >= 0 && processTime >= initialProcess) append(" processCpuNs=${processTime - initialProcess}")
             })
-            output.flush()
         }
     }
 }
 
 inline fun <T> CompilationTimings?.measurePhase(phase: String, work: () -> T): T {
-    val finished = this?.started(phase) ?: return work()
+    val finished = this?.started(phase)
     var completed = false
     try {
         val result = work()
         completed = true
         return result
     } finally {
-        finished(completed)
+        finished?.invoke(completed)
     }
 }

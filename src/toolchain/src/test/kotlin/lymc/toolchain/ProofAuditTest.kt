@@ -71,8 +71,10 @@ class ProofAuditTest {
         val status = runMaintenance(args + "--timings", PrintStream(report), PrintStream(timings))
         assertEquals(0, status, timings.toString())
         assertFalse("timing " in report.toString())
+        val lines = timings.toString().lines()
         for (stage in listOf("proof-read", "proof-interfaces", "source-check", "proof-evidence")) {
-            assertContains(timings.toString(), "timing $stage finished")
+            assertEquals(1, lines.count { it == "timing $stage started" }, stage)
+            assertEquals(1, lines.count { it.startsWith("timing $stage finished ") }, stage)
         }
         return report.toString()
     }

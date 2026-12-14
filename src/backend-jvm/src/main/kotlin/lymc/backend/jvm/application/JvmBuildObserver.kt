@@ -11,13 +11,13 @@ fun interface JvmBuildObserver {
 }
 
 internal inline fun <T> JvmBuildObserver?.during(phase: JvmBuildPhase, build: () -> T): T {
-    val finished = this?.started(phase) ?: return build()
+    val finished = this?.started(phase)
     var completed = false
     try {
         val result = build()
         completed = true
         return result
     } finally {
-        finished(completed)
+        finished?.invoke(completed)
     }
 }
