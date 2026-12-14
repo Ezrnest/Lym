@@ -299,6 +299,13 @@ internal class ResolvedProjection(val field: RecordFieldBinding, val levels: Lis
         PureValue(SirValue.Projection(field, levels, arguments, receiver.sir), apply(receiver.term))
 }
 
+/** One checked immutable projection before or after a frozen heap read.
+ * Records use the source projection key, stable object fields the name of
+ * the installed getter. The receiver is applied only at the selected heap. */
+internal class HeapPathStep(val key: LName, val accessor: LymTerm) {
+    fun apply(receiver: LymTerm): LymTerm = LymTerm.App(accessor, receiver)
+}
+
 internal sealed interface ResolvedCoercion {
     data class Projected(val binding: LexicalContextBinding, val projection: ResolvedProjection) : ResolvedCoercion
     data class Direct(val callee: LymTerm.Const, val implicit: List<LymTerm>, val signature: CallableSignature) : ResolvedCoercion
@@ -1254,10 +1261,18 @@ internal class LogicTerms(
             onLookup(spelling, span, listOf(checkNotNull(head(it.accessor)).name))
         }
 
-    fun observationProjection(type: LymTerm, member: HeapObservationSyntax.Member): ResolvedProjection? =
-        findProjection(type, member.name, member.span)?.takeUnless { it.field.isGhost }?.also {
-            onLookup(member.name, member.span, listOf(it.field.projection))
+    fun observationProjection(scope: LogicScope, type: LymTerm, member: HeapObservationSyntax.Member): HeapPathStep? {
+        val projection = findProjection(type, member.name, member.span)
+        if (projection != null) {
+            if (projection.field.isGhost) return null
+            val key = projection.field.projection
+            onLookup(member.name, member.span, listOf(key))
+            val accessor: LymTerm = LymTerm.Const(projection.field.accessor, projection.levels)
+            return HeapPathStep(key, projection.arguments.fold(accessor, LymTerm::App))
         }
+        val getter = stableField(scope, type, member.name, member.span)?.accessor ?: return null
+        return HeapPathStep(checkNotNull(head(getter)).name, getter)
+    }
 
     fun programRecordField(receiver: PureValue, receiverType: LymTerm, field: Expr.Field): PureValue? {
         val projection = findProjection(receiverType, field.name, field.span) ?: return null

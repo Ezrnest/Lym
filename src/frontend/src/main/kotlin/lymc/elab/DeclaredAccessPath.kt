@@ -75,13 +75,13 @@ internal fun declaredAccessPaths(
         }
         return SirAccessSelector.Index(position)
     }
-    // Only immutable data projections are stable before the first heap read.
+    // Only immutable projections are stable before the first heap read.
     val projections = mutableListOf<LName>()
     var subject = reference
     while (segments.isNotEmpty()) {
         val member = checkNotNull(HeapObservationSyntax.Expression(segments.last()).member())
-        val field = terms.observationProjection(kernel.whnf(context, receiverType), member) ?: break
-        projections.add(field.field.projection)
+        val field = terms.observationProjection(sourceParameters, kernel.whnf(context, receiverType), member) ?: break
+        projections.add(field.key)
         subject = field.apply(subject)
         receiverType = kernel.infer(context, subject)
         segments.removeAt(segments.lastIndex)
@@ -111,19 +111,19 @@ internal fun declaredAccessPaths(
         val last = index == steps.lastIndex
         if (fields.isNotEmpty()) {
             val member = checkNotNull(HeapObservationSyntax.Expression(segment).member())
-            val first = terms.observationProjection(receiver, member)
+            val first = terms.observationProjection(sourceParameters, receiver, member)
             if (first != null) {
                 // A dependent length is scoped over the record read at entry.
                 // Rebuild every accessor on that one value, including its indices.
                 val entry = sourceParameters.extend(null, receiverType, isGhost = true)
                 val captured = entry.context
-                val selected = mutableListOf(first.field.projection)
-                var value = first.weaken(1).apply(bound(0))
+                val selected = mutableListOf(first.key)
+                var value: LymTerm = LymTerm.App(first.accessor.weaken(1), bound(0))
                 for (next in steps.drop(index + 1)) {
                     val type = kernel.whnf(captured, kernel.infer(captured, value))
-                    val projection = terms.observationProjection(type, checkNotNull(HeapObservationSyntax.Expression(next).member()))
+                    val projection = terms.observationProjection(entry, type, checkNotNull(HeapObservationSyntax.Expression(next).member()))
                         ?: throw LogicDiagnostic(next.span, "#$keyword needs a data projection on the frozen record")
-                    selected.add(projection.field.projection)
+                    selected.add(projection.key)
                     value = projection.apply(value)
                 }
                 return selectedPlace(entry, value, selected)

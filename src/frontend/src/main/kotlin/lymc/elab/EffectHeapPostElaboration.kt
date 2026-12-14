@@ -121,8 +121,8 @@ internal fun planDeclarationHeapObservations(
             if (declaration == null || exitBinding == null) return null
             val origin = receiver(member.receiver, scope, time, shadowed) ?: return null
             val (parent, value) = origin
-            val field = terms.observationProjection(receiverType(value, scope), member)
-            if (field != null) return origin.project(field.field.projection, field.apply(value))
+            val field = terms.observationProjection(scope, receiverType(value, scope), member)
+            if (field != null) return origin.project(field.key, field.apply(value))
             if (parent is SirHeapReceiver.Observed) return null
             val key = parent to member.name
             val identity = potentials[key]?.field ?: properties[key]?.direct?.field ?: return null

@@ -219,6 +219,69 @@ class NominalObservationJvmTest {
         withJvmFixture(application) { assertEquals("[9, 11, 7, 13]", it.display()) }
     }
 
+    @Test fun stableObjectFieldsRetainTheActualReferentAcrossPublishedCalls() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Window.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Box<A: Type>(var slot: A) {}
+            public class Window<A: Type>(val owner: Box<A>, val other: Box<A>) {
+                public fun set(x: A): Unit #nothrow #terminating
+                    #reads {} #modifies {this.owner.slot}
+                    #ensures { this.owner.slot == x } {
+                    this.owner.slot = x
+                }
+                public fun get(): A #nothrow #terminating
+                    #reads {this.owner.slot} #modifies {}
+                    #ensures { result == old(this.owner.slot) } = this.owner.slot
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("window.jar"),
+            listOf("cells.Window.set", "cells.Window.get")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        val source = """
+            package use
+            import cells.*
+            import lym.core.*
+            public fun relay<A: Type>(v: Window<A>, x: A): A #nothrow #terminating
+                #reads {v.owner.slot} #modifies {v.owner.slot}
+                #ensures { result == x } #ensures { v.owner.slot == x } {
+                v.set(x)
+                return v.get()
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val a = Box<Nat>(2)
+                val b = Box<Nat>(3)
+                val x = relay<Nat>(Window<Nat>(a,b),4)
+                val y = b.slot
+                val z = relay<Nat>(Window<Nat>(b,b),5)
+                return [x,y,z,a.slot,b.slot]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("#reads {v.owner.slot}", "#reads {v.other.slot}"),
+                source.replace("#modifies {v.owner.slot}", "#modifies {v.other.slot}"),
+                source.replace("v.owner.slot == x", "v.other.slot == x"),
+                source.replace("v.owner.slot == x", "v.other.slot == old(v.other.slot)"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[4, 3, 5, 4, 5]", it.display()) }
+    }
+
     @Test fun anAccessQualifierRequiresTheSelectedAllocationOnEveryCall() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Container.lym")

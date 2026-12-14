@@ -68,8 +68,8 @@ internal fun elaborateNominalObservations(
         if (member != null) {
             val origin = receiver(member.receiver, shadowed) ?: return null
             val type = kernel.whnf(scope.context, kernel.infer(scope.context, origin.value))
-            val projection = terms.observationProjection(type, member) ?: return null
-            return origin.project(projection.field.projection, projection.apply(origin.value))
+            val projection = terms.observationProjection(scope, type, member) ?: return null
+            return origin.project(projection.key, projection.apply(origin.value))
         }
         val argument = expression.call()?.argument ?: return null
         val origin = receiver(argument, shadowed) ?: return null

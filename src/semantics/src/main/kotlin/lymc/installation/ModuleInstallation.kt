@@ -1333,6 +1333,11 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("invalid published nominal class declarations")
         }
         val restoredClasses = mutableMapOf<LName, CheckedNominalClass>()
+        // During regeneration the module's public classes are staged, so
+        // publicName cannot yet resolve their generated getters. Accept only
+        // getters rebuilt from public fields of preceding checked layouts.
+        val publicGetters = mutableSetOf<LName>()
+        fun visibleSelector(step: LName) = step in publicNames || step in publicGetters || publicName(step)
         val accessors = surface.accessors.associateBy { it.accessor }
         val imported = kernel.installPinnedCoreInterface(surface.core) { name, staged ->
             val specification = pendingClasses.remove(name) ?: throw CoreKernelException("unexpected published nominal class '$name'")
@@ -1345,7 +1350,7 @@ class InstallationTransaction internal constructor(
                 layout ?: throw CoreKernelException("public class '$name' has unavailable parent '$ancestor'")
             }
             for (snapshot in specification.observations.flatMap { it.snapshots }) {
-                for (step in snapshot.projections) if (step !in publicNames && !publicName(step)) {
+                for (step in snapshot.projections) if (!visibleSelector(step)) {
                     throw CoreKernelException("public property of '$name' exposes private declaration '$step'")
                 }
             }
@@ -1357,6 +1362,7 @@ class InstallationTransaction internal constructor(
                 throw CoreKernelException("public interface exposes generated class members of '$name'")
             }
             restoredClasses[name] = layout
+            for (field in layout.stable?.fields.orEmpty()) if (!field.privateToOwner) publicGetters.add(field.getter.name)
             layout.layoutEquations
         }
         if (pendingClasses.isNotEmpty()) throw CoreKernelException("public interface omits a nominal class recipe")
@@ -1481,7 +1487,7 @@ class InstallationTransaction internal constructor(
             })
             val source = CheckedEffectInterface.imported(signature, kernel, errorBound, observationLayouts)
             fun publicSelection(projection: LName) {
-                if (projection !in publicNames && !publicName(projection)) {
+                if (!visibleSelector(projection)) {
                     throw CoreKernelException("public contract '$name' exposes private declaration '$projection'")
                 }
             }
