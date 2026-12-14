@@ -1,0 +1,53 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Or
+import lym.program.computation.PlaceAddress
+
+// Both predicates refer to the entry world of this application. A join
+// combines caps in that world; a callee still has to establish its frame.
+public inductive class Effect<S: Type>(reads: Footprint<S>,modifies: Footprint<S>): Type 1
+
+public ghost fun allPlaces<S: Type>(): Footprint<S> #transparent =
+    { _: PlaceAddress<S> -> True }
+
+public ghost fun emptyEffect<S: Type>(): Effect<S> #transparent =
+    Effect<S>(emptyFootprint<S>(),emptyFootprint<S>())
+
+public ghost fun readEffect<S: Type>(places: Footprint<S>): Effect<S> #transparent =
+    Effect<S>(places,emptyFootprint<S>())
+
+public ghost fun writeEffect<S: Type>(places: Footprint<S>): Effect<S> #transparent =
+    Effect<S>(emptyFootprint<S>(),places)
+
+public ghost fun editEffect<S: Type>(places: Footprint<S>): Effect<S> #transparent =
+    Effect<S>(places,places)
+
+public ghost fun joinEffects<S: Type>(a: Effect<S>,b: Effect<S>): Effect<S> #transparent =
+    Effect<S>(footprintUnion(a.reads,b.reads),footprintUnion(a.modifies,b.modifies))
+
+public type EffectWithin(S: Type,inner: Effect<S>,outer: Effect<S>) =
+    And<Within<S,inner.reads,outer.reads>,Within<S,inner.modifies,outer.modifies>>
+
+public theorem effectWithinTransitive<S: Type>(a: Effect<S>,b: Effect<S>,c: Effect<S>,
+    ab: EffectWithin<S,a,b>,bc: EffectWithin<S,b,c>): EffectWithin<S,a,c> by proof {
+    @exact(And.intro(withinTransitive(a.reads,b.reads,c.reads,ab.left,bc.left),
+        withinTransitive(a.modifies,b.modifies,c.modifies,ab.right,bc.right)))
+}
+
+public theorem effectsJoinWithin<S: Type>(a: Effect<S>,b: Effect<S>,c: Effect<S>,
+    ac: EffectWithin<S,a,c>,bc: EffectWithin<S,b,c>): EffectWithin<S,joinEffects(a,b),c> by proof {
+    @exact(And.intro(unionWithin(a.reads,b.reads,c.reads,ac.left,bc.left),
+        unionWithin(a.modifies,b.modifies,c.modifies,ac.right,bc.right)))
+}
+
+public theorem effectsJoinLeft<S: Type>(a: Effect<S>,b: Effect<S>): EffectWithin<S,a,joinEffects(a,b)> by proof {
+    @exact(And.intro({ p,h -> Or.inl<a.reads(p),b.reads(p)>(h) },
+        { p,h -> Or.inl<a.modifies(p),b.modifies(p)>(h) }))
+}
+
+public theorem effectsJoinRight<S: Type>(a: Effect<S>,b: Effect<S>): EffectWithin<S,b,joinEffects(a,b)> by proof {
+    @exact(And.intro({ p,h -> Or.inr<a.reads(p),b.reads(p)>(h) },
+        { p,h -> Or.inr<a.modifies(p),b.modifies(p)>(h) }))
+}
