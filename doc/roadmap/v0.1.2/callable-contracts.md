@@ -1,6 +1,6 @@
 # 函数契约与高阶组合
 
-[版本计划](README.md) · [可变索引与对象状态](dependent-state.md) · [ArrayList 核心验收](array-list.md) · [TreeMap 核心验收](tree-map.md)
+[版本计划](README.md) · [自定义契约与程序证明](custom-contracts.md) · [可变索引与对象状态](dependent-state.md) · [ArrayList 核心验收](array-list.md) · [TreeMap 核心验收](tree-map.md)
 
 一个库应当能只凭回调的公开契约证明 `twice` 或 `fold`，客户再用自己的闭包实例化这个证明。现有 [CallContract、FnSatisfies 与 refineFnContract](../../../prelude/lym/program/semantics/FunctionContract.lymx) 已给出入口、前缀、出口、终止及精化的语义基础。v0.1.2 要把这些能力贯通到源码函数类型、实际调用与公开工件。
 
@@ -70,7 +70,7 @@ fun twice(f: PositiveTransform, x: Nat): Nat
 
 函数赋值、覆写、回调传参、返回闭包和跨模块替换共用这些条件。经父视图调用时执行父视图的公开判定，以精化证据建立实现前提，实际工作体只调用一次。动态派发须覆盖允许的实现，不能循环借用尚未建立的终止承诺。用[绑定虚方法](../../../examples/program-contracts/bound-slot/virtualcontainer/BoundSlot.lym)和[两个回调实例](../../../tests/fixtures/program-contracts/surface/TwoCallbackEntries.lym)检查接收者与捕获。同签名闭包之间不得互借证据。
 
-具名规格优先用受检的逻辑定义或 `ghost` 函数构造。沿用普通名字解析、导入、泛型和可见性规则。`#sorting(xs, order)`、`#satisfies(C)` 为目标写法。是否增设 `contract` 声明语法另行核定。
+本版选用 `ghost fun` 构造具名规格，沿用普通名字解析、导入、泛型和可见性规则。用 `#name(args)` 加入片段，用 `#satisfies(C)` 采用一份完整公开契约。两种写法都需要核验实际实现。构造器的类型、前提绑定、证明接口和发布规则见[自定义契约与程序证明](custom-contracts.md)。本版不增设 `contract` 声明或用户语法宏。
 
 | 构造 | 合成规则 |
 | --- | --- |
@@ -78,7 +78,7 @@ fun twice(f: PositiveTransform, x: Nat): Nat
 | `Contract(S)` | 一份完整契约确定公开入口。追加保证须有精化证明，不能靠附加前提排除已有合法调用 |
 | 访问与异常上界 | 一个集合中的成员取并集。片段展开后仍须满足每种上界唯一，冲突时诊断两处来源。由作者选定并证明一个上界 |
 
-例如排序规格可组合长度保持、元素与重复次数保持、有序性三个片段。各算法分别证明同一份公开契约。更多组合条件见[统一契约系统](../unified-contract-system.md)。
+例如排序规格可组合长度保持、元素与重复次数保持、有序性三个片段。各算法分别证明同一份公开契约。长期设计中的候选语法见[统一契约系统](../unified-contract-system.md)，本版采用上面的两个入口。
 
 ## 效果与契约多态
 
@@ -86,10 +86,10 @@ fun twice(f: PositiveTransform, x: Nat): Nat
 
 推断可以沿签名和实际调用取得分组、参数、捕获、读写范围和泛型效果实参。任意关系的蕴含和复杂契约变换由显式定理或受检组合器承担。不隐式拆合参数组，不把带前提的函数当作无前提函数，也不从空写范围提升到 `#total`。适配必须保留原定的求值次数和顺序。
 
-以下目标写法把固定输入和输出的契约简记为 `Contract<A, B>`。外层构造闭包，内层每次调用才执行 `f` 与 `g`。
+以下目标写法用 [`Unary<A,B>`](custom-contracts.md#片段和协议) 表示一组单参数、固定返回类型的签名。`F` 和 `G` 是静态契约参数。外层构造闭包，内层每次调用才执行 `f` 与 `g`。
 
 ```text
-fun compose<A, B, D, F: Contract<A, B>, G: Contract<B, D>>(
+fun compose<A, B, D, F: Contract<Unary<A, B>>, G: Contract<Unary<B, D>>>(
     f: (fun(x: A): B #satisfies(F)),
     g: (fun(y: B): D #satisfies(G))
 ): (fun(x: A): D #satisfies(composeContract(F, G))) =
