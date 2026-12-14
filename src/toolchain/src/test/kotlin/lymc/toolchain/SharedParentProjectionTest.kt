@@ -36,7 +36,7 @@ class SharedParentProjectionTest {
             }
 
             val checked = check(client)
-            for (name in listOf("client.shared", "client.addZeroLaw", "client.multiplyInverse", "client.compute")) {
+            for (name in listOf("client.shared", "client.addZeroLaw", "client.multiplyInverse", "client.compute", "client.roundTrip")) {
                 val theorem = checked.selectExport(name)
                 val conversion = theorem.owner.replayDependencies(theorem.name)
                 assertEquals(emptySet(), conversion.opaqueTheorems)
@@ -52,18 +52,28 @@ class SharedParentProjectionTest {
             assertContains(expanded.opaqueTheorems, LName("algebra.squareSum"))
             assertEquals(emptySet(), expanded.axioms)
 
-            val split = client.replace("add(x, r.parent.parent.identity)", "add(x)(r.parent.parent.identity)")
+            val split = client.replace("add(x, r.semiring.parent.identity)", "add(x)(r.semiring.parent.identity)")
             val regrouped = assertFailsWith<LogicDiagnostic> { check(split) }
             assertContains(regrouped.message.orEmpty(), "parameter group")
             assertEquals(split.lines().indexOfFirst { "add(x)(" in it } + 1, regrouped.span.start.line)
 
             val wrongParent = client + "\n" + """
                 public fun wrong<A: Type u>(r: Ring<A>): AddGroup<A> =
-                    AddGroup.mk<A>(r.parent.multiplication, r.neg, r.leftInverse, r.rightInverse)
+                    AddGroup.mk<A>(r.semiring.multiplication, r.additive.neg, r.additive.leftInverse, r.additive.rightInverse)
             """.trimIndent()
             val conflict = assertFailsWith<LogicDiagnostic> { check(wrongParent) }
             assertContains(conflict.message.orEmpty(), "type mismatch")
             assertEquals(wrongParent.lines().size, conflict.span.start.line)
+
+            val disputed = client + "\n" + """
+                public fun conflict<A: Type u>(s: Semiring<A>, g: AddGroup<A>, same: s.parent == g.parent): Ring<A> =
+                    Ring.mk<A>(s, inverseLaws(g))
+            """.trimIndent()
+            val mismatch = assertFailsWith<LogicDiagnostic> { check(disputed) }
+            assertContains(mismatch.message.orEmpty(), "Ring.semiring.parent.op")
+            assertContains(mismatch.message.orEmpty(), "Ring.additive.base.op")
+            assertEquals(disputed.lines().size, mismatch.span.start.line)
+            assertEquals(disputed.lines().last().indexOf("inverseLaws") + 1, mismatch.span.start.column)
 
             fun reject(before: String, after: String, at: String = after) {
                 val invalid = client.replace(before, after)
@@ -92,6 +102,52 @@ class SharedParentProjectionTest {
             assertContains(ambiguous.message.orEmpty(), "addition")
             assertContains(ambiguous.message.orEmpty(), "multiplication")
             assertEquals(omitted.lines().indexOfFirst { "withUnit(x)" in it } + 1, ambiguous.span.start.line)
+        }
+    }
+
+    @Test fun rolesCanRemainIndependentAndAnIndexedRoleComparesTheFirstDifferentField() {
+        val source = root.resolve("client").createDirectories().resolve("Roles.lymx")
+        val program = """
+            package client
+            import lym.core.*
+            import lym.math.nat.*
+            public interface Operations {
+                fun op(x: Nat, y: Nat): Nat
+                context val zero: Nat
+            }
+            public interface Mark<owner: Operations> { context val item: Nat }
+            public interface Linked: Operations as first, Mark<first> as second {
+                theorem member(): first.op(first.zero, second.item) == second.item
+            }
+            public val batch: Linked #transparent =
+                Linked.mk(Operations.mk(plus, 0), Mark.mk<Operations.mk(plus, 0)>(3), eqRefl(3))
+            public theorem stored(): batch.second.item == 3 by proof { @exact(refl) }
+            public interface Pairing: Operations as addition, Operations as multiplication {}
+            public object Distinct: Pairing {
+                context val addition: Operations = Operations.mk(plus, 0)
+                context val multiplication: Operations = Operations.mk(times, 1)
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            fun check(text: String) {
+                source.writeText(text)
+                session.check(listOf(source), listOf(root))
+            }
+            check(program)
+            fun reject(before: String, after: String, vararg reasons: String) {
+                val changed = program.replaceFirst(before, after)
+                val failure = assertFailsWith<LogicDiagnostic>(after) { check(changed) }
+                for (reason in reasons) assertContains(failure.message.orEmpty(), reason)
+                assertEquals(changed.lines().indexOfFirst { after in it } + 1, failure.span.start.line, failure.message)
+            }
+            reject("Mark.mk<Operations.mk(plus, 0)>", "Mark.mk<Operations.mk(plus, 1)>",
+                "Linked.first.zero", "Linked.second.owner.zero")
+            reject("Mark.mk<Operations.mk(plus, 0)>", "Mark.mk<Operations.mk(times, 1)>",
+                "Linked.first.op", "Linked.second.owner.op")
+            reject("as first,", "as first, Mark<first>,", "explicit 'as' role")
+            reject("as multiplication {}", "as addition {}", "Pairing.addition", "conflicts with a record field")
+            reject("Operations as addition,", "Nat as addition,", "parent must be an instance")
+            check(program)
         }
     }
 }

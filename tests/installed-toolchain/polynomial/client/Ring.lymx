@@ -16,7 +16,7 @@ public theorem reuse<A: Type u>(r: Ring<A>, x: A):
 
 public fun addZero<A: Type u>(r: Ring<A>, x: A): A #transparent {
     val add = combine(asSemiring(r).parent)
-    return add(x, r.parent.parent.identity)
+    return add(x, r.semiring.parent.identity)
 }
 
 public theorem addZeroLaw<A: Type u>(r: Ring<A>, x: A): addZero(r, x) == x by proof {
@@ -24,17 +24,30 @@ public theorem addZeroLaw<A: Type u>(r: Ring<A>, x: A): addZero(r, x) == x by pr
 }
 
 public theorem multiplyInverse<A: Type u>(r: Ring<A>, x: A, y: A):
-    r.parent.parent.op(r.parent.multiplication.op(x, y), r.parent.multiplication.op(x, asAddGroup(r).neg(y))) ==
+    r.semiring.parent.op(r.semiring.multiplication.op(x, y), r.semiring.multiplication.op(x, asAddGroup(r).neg(y))) ==
         asAddGroup(r).parent.identity by proof {
-    @rewriteBack(r.parent.leftDistrib(x, y, asAddGroup(r).neg(y)))
+    @rewriteBack(r.semiring.leftDistrib(x, y, asAddGroup(r).neg(y)))
     @rewrite(asAddGroup(r).rightInverse(y))
-    @exact(r.parent.mulZero(x))
+    @exact(r.semiring.mulZero(x))
 }
 
 public fun explicitChoice<A: Type u>(r: Ring<A>, x: A): A =
-    withContext(addition = r.parent.parent, multiplication = r.parent.multiplication) {
+    withContext(addition = r.semiring.parent, multiplication = r.semiring.multiplication) {
         withUnit(addition, withUnit(multiplication, x))
     }
+
+public fun rebuild<A: Type u>(r: Ring<A>): Ring<A> #transparent =
+    Ring.mk<A>(asSemiring(r), inverseLaws(asAddGroup(r)))
+
+public theorem roundTrip<A: Type u>(r: Ring<A>): rebuild(r) == r by proof {
+    when (r) {
+        case Ring.mk(base, inverse) => {
+            when (inverse) {
+                case Inverses.mk(neg, left, right) => @exact(refl)
+            }
+        }
+    }
+}
 
 public val addition: Monoid<Nat> #transparent =
     Monoid.mk<Nat>(plus, Nat.Zero, plusZeroLeft, plusZeroRight, plusAssoc)

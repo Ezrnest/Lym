@@ -101,6 +101,7 @@ internal class LogicApplication(
     explicitLevels: List<CoreLevel>?,
     private val arguments: List<LogicArgument>,
     private val where: SourceSpan,
+    private val fieldConflict: RecordFieldConflict? = null,
 ) {
     private var context = context
     private val inference = TelescopeInference(arguments.size, declaration.universeParameters, environment = kernel.environment) {
@@ -179,7 +180,7 @@ internal class LogicApplication(
                     constrainType(domains[i], actual, i)
                     // This domain is fixed once its preceding arguments and universe levels are solved.
                     domain(i)?.let { type ->
-                        kernel.checkTerm(context, term, type)
+                        checkOperand(i, term, type)
                         checked[i] = true
                     }
                     terms[i] = term
@@ -206,12 +207,17 @@ internal class LogicApplication(
             val value = checkNotNull(terms[i])
             if (!checked[i]) {
                 val type = checkNotNull(domain(i))
-                kernel.checkArgument(context, value, type, arguments[i].span)
+                checkOperand(i, value, type)
             }
             value
         }
         return ResolvedApplication(LymTerm.Const(declaration.name, universes), supplied)
     }
+
+    private fun checkOperand(position: Int, term: LymTerm, type: LymTerm) =
+        kernel.checkArgument(context, term, type, arguments[position].span) {
+            fieldConflict?.describe(context, declaration, position, type, kernel.infer(context, term))
+        }
 
     private fun constrainType(
         formal: LymTerm, actual: LymTerm, arity: Int, sort: LevelRelation = LevelRelation.AT_LEAST,
@@ -248,12 +254,14 @@ internal class LogicApplication(
 
 }
 
-internal fun CoreTypeQueries.checkArgument(context: CoreContext, term: LymTerm, type: LymTerm, span: SourceSpan) {
+internal inline fun CoreTypeQueries.checkArgument(
+    context: CoreContext, term: LymTerm, type: LymTerm, span: SourceSpan, detail: () -> String? = { null },
+) {
     try {
         checkTerm(context, term, type)
     } catch (e: CoreKernelException) {
         if (e.missingDeclaration != null) throw e
-        throw LogicDiagnostic(span, e.message ?: "argument does not have the required type").also { it.initCause(e) }
+        throw LogicDiagnostic(span, detail() ?: e.message ?: "argument does not have the required type").also { it.initCause(e) }
     }
 }
 

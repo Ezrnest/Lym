@@ -60,7 +60,9 @@ internal fun elaborateInterfaceRecord(
     declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms, kernel: LymKernel, hidden: Set<LName>,
 ): DeclarationCandidate.Inductive {
     if (declaration.parents.size > 1) {
-        throw LogicDiagnostic(declaration.span, "multiple interface parents need explicit shared fields")
+        for (parent in declaration.parents) {
+            if (parent.role == null) throw LogicDiagnostic(parent.span, "multiple interface parents require an explicit 'as' role for each parent")
+        }
     }
     val members = declaration.recordMembers()
     if (members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
@@ -157,7 +159,9 @@ internal fun elaborateInterfaceObject(
             ?: throw LogicDiagnostic(member.span, "object member '$field' has no checked interface field")
         val (authored, value) = elaborateObjectMember(member, before, terms, kernel)
         if (!kernel.isTypeDefEq(before.context, expected.domain, authored)) {
-            throw LogicDiagnostic(member.span, "object member '$field' has a different type from the checked field of '${record.name}'")
+            val conflict = terms.fieldConflict.describe(before.context, record.constructors.single().declaration,
+                record.parameterCount + slot, expected.domain, authored)
+            throw LogicDiagnostic(member.span, conflict ?: "object member '$field' has a different type from the checked field of '${record.name}'")
         }
         kernel.checkTerm(before.context, value.term, expected.domain)
         val proof = terms.isProofType(before, expected.domain)

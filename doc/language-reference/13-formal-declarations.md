@@ -187,7 +187,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 接口方法须为无默认体的纯全函数签名。`context val` 字段声明普通值的类型，不带默认值。后续字段和规律可通过字段名引用该值，也可在需要同类型的 `context` 实参时按词法规则选用它。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
 
-普通接口可在冒号后指定一个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
+普通接口可在冒号后指定一个或多个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
 
 ```lym source=../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx
 universe u
@@ -204,7 +204,25 @@ public interface Monoid<A: Type u>: Semigroup<A> {
 }
 ```
 
-父记录对应第一个字段 `context val parent`。`.parent` 读取构造时传入的记录，可以访问它的运算和规律，也可将它显式传给其他函数及 `withContext`。
+单个未命名的父记录对应第一个字段 `context val parent`。`.parent` 读取构造时传入的记录，可以访问它的运算和规律，也可将它显式传给其他函数及 `withContext`。
+
+多个父记录逐个用 `as` 指定角色名。父记录按声明顺序占据开头的字段，后面的类型和规律可以引用前面的角色。若只指定一个父记录，也可用 `as` 给它命名。角色名与其他字段名不得重复。每个字段使用实际传入的值，两个角色的类型相同并不要求它们取值相同。
+
+[环的声明](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)把取负运算及逆元律放在第二个父记录中。类型参数 `base` 指定这些规律使用哪个幺半群。
+
+```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+public interface Inverses<A: Type u, base: Monoid<A>> {
+    fun neg(x: A): A
+    theorem leftInverse(x: A): base.op(neg(x), x) == base.identity
+    theorem rightInverse(x: A): base.op(x, neg(x)) == base.identity
+}
+```
+
+```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.parent> as additive {}
+```
+
+构造 `Ring.mk<A>(s, inverseLaws(g))` 时，`g.parent` 必须和 `s.parent` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/installed-toolchain/polynomial/client/Ring.lymx)
 
 `object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后续成员提供词法候选。`.mk` 按同一字段顺序构造字典。
 

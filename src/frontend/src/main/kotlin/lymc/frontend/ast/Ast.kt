@@ -175,26 +175,20 @@ data class QuotientDecl(
 
 internal val quotientMembers = listOf("mk", "lift", "ind")
 
+data class InterfaceParent(val type: TypeAst, val role: String?, val span: SourceSpan)
+
 data class FormalInterfaceDecl(
     val name: String,
     val typeParams: List<TypeParam>,
-    val parents: List<TypeAst>,
+    val parents: List<InterfaceParent>,
     override val span: SourceSpan,
     val members: List<FormalMember> = emptyList(),
     val visibility: Visibility = Visibility.INTERNAL,
     val reference: Boolean = false,
 ) : Decl
 
-internal const val interfaceParentFieldName = "parent"
-
-internal fun interfaceParentFieldName(count: Int, index: Int): String =
-    if (count == 1) interfaceParentFieldName else "\$parent$index"
-
-internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> {
-    return parents.mapIndexed { index, parent ->
-        FormalContextValMember(interfaceParentFieldName(parents.size, index), parent, null, parent.span)
-    } + members
-}
+internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> =
+    parents.map { FormalContextValMember(it.role ?: "parent", it.type, null, it.span) } + members
 
 data class FormalObjectDecl(
     val name: String,

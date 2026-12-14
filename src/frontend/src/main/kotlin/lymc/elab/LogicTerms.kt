@@ -508,6 +508,7 @@ internal class LogicTerms(
         }
     }
     val grouping = FunctionGrouping(lexicalNames)
+    val fieldConflict = RecordFieldConflict(kernel, visibleNames, recordBinding)
 
     var totalDefinition: TotalDefinition? = null
     private var conditionApplications: IdentityHashMap<LymTerm, List<LogicArgument>>? = null
@@ -1816,7 +1817,7 @@ internal class LogicTerms(
                 }
             }
             val arguments = prefix + premises() + remaining
-            return LogicApplication(kernel, scope.context, decl, universeArguments, arguments, where).solve(expected).also {
+            return LogicApplication(kernel, scope.context, decl, universeArguments, arguments, where, fieldConflict).solve(expected).also {
                 conditionApplications?.put(it, arguments)
             }
         }
@@ -3797,7 +3798,7 @@ internal class LogicTerms(
         // still executes before the operands applied to its returned function.
         val prefix = generics + operands.take(directCount)
         val application = LogicApplication(kernel, scope.context, declaration, levels, if (deferContracts || observedFields.isNotEmpty()) prefix
-            else prefix + requirements + operands.drop(directCount), span)
+            else prefix + requirements + operands.drop(directCount), span, fieldConflict)
         val deferred = if (runtimeProofs != null || deferContracts || observedFields.isNotEmpty())
             declaredRequirements.size + observedFields.size else 0
         val expectedResult = expected.takeIf { !deferContracts || callOperands.size == directCount }

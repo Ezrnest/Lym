@@ -14,6 +14,41 @@ import org.junit.jupiter.api.io.TempDir
 class JvmScopedInstanceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun distinctRolesPreserveTheOrderAndIdentityOfBothValues() {
+        val source = root.resolve("roles").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package roles
+            import lym.core.*
+            public interface Slot<A: Type> { context val item: A }
+            public interface Both<A: Type>: Slot<A> as left, Slot<A> as right {}
+            public interface Next<A: Type, first: Slot<A>> { context val second: Slot<A> }
+            public interface Linked<A: Type>: Slot<A> as first, Next<A, first> as rest {}
+            private fun link<A: Type>(a: Slot<A>, b: Slot<A>): Linked<A> #total =
+                Linked.mk<A>(a, Next.mk<A, a>(b))
+            private class Counter(var n: Nat)
+            private fun next(cell: Counter): Slot<Nat> #nothrow {
+                val value = cell.n
+                cell.n = Nat.Succ(value)
+                return Slot.mk<Nat>(value)
+            }
+            public fun entry(n: Nat): Pair<Nat, Nat> #nothrow {
+                val cell = Counter(n)
+                val pair = Both.mk<Nat>(next(cell), next(cell))
+                val linked = link(pair.right, pair.left)
+                return Pair<Nat, Nat>(linked.first.item, linked.rest.second.item)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("roles.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("roles.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(8, 7)", runtime.display(7))
+            assertEquals("(1, 0)", runtime.display(0))
+        }
+    }
+
     @Test fun nestedBuildersUseTheSavedInputAcrossPureAndEffectCalls() {
         val source = root.resolve("dictionary").createDirectories().resolve("Entry.lym")
         source.writeText("""

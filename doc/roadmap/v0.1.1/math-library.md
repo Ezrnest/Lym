@@ -4,7 +4,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 现有能力
 
-- 普通 `interface` 已定型为依赖记录。可以声明一个父记录、`context val` 和依赖前序字段的规律。`.parent` 读取构造时提供的实际值。[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)仍拒绝多个父记录。[语言参考](../../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
+- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。`.parent` 读取构造时提供的实际值。[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求后者依赖前者时显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
 - 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口父字段可以显式传递，也可以通过本层启用的受检函数取得。自动接口父投影和输出参数仍待实现。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
@@ -20,11 +20,13 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 共享父接口
 
-[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SharedParentProjectionTest.kt)使用单父接口。`Ring<A>` 保存一个半环、取负运算和相对于该半环加法的左右逆元律。`asSemiring(r).parent` 和 `asAddGroup(r).parent` 都归约为 `r.parent.parent`。移走提供方源码后，客户在抽象环上用 `refl` 验证两条路径，沿加法群路径复用单位律，并结合分配律、逆元律和零吸收律证明 `x * y + x * (-y) = 0`。
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SharedParentProjectionTest.kt)使用两个具名父记录。`Ring<A>` 的 `semiring` 保存半环，`additive` 的类型 `Inverses<A, semiring.parent>` 将取负和两条逆元律绑定到半环的实际加法。`asSemiring(r).parent` 和 `asAddGroup(r).parent` 都归约为 `r.semiring.parent`。移走提供方源码后，客户在抽象环上用 `refl` 验证两条路径，沿加法群路径复用单位律，并结合分配律、逆元律和零吸收律证明 `x * y + x * (-y) = 0`。
 
 [独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)再移走客户源码及库。`client.multiplyInverse` 单凭客户附件通过完整复核。`client.reuse` 先报告缺少 `algebra.unitLaw`，补入对应发布的证明后通过，两者均不依赖额外公理。
 
-构造反例覆盖把加法逆元律用于乘法、缺少单位律或任一零吸收律、左右零吸收律调换、遗漏乘法交换律和用加法交换律代替它。客户也不能用 `refl` 合并两个运算，同时启用它们时须显式选择。多父声明和共享冲突的目标如下。
+构造反例覆盖把加法逆元律用于乘法、缺少单位律或任一零吸收律、左右零吸收律调换、遗漏乘法交换律和用加法交换律代替它。客户也不能用 `refl` 合并两个运算，同时启用它们时须显式选择。两个同类型的父角色可以分别保存加法和乘法。共享由声明中对前序父记录的引用指定。
+
+[独立客户](../../../tests/installed-toolchain/polynomial/client/Ring.lymx)用 `inverseLaws(g)` 取出以 `g.parent` 为参数的逆元结构。构造时必须与 `s.parent` 定义相等，否则报告 `Ring.semiring.parent.op` 与 `Ring.additive.base.op` 冲突。另一个用例中运算相同、零元不同，定位到 `zero`。两条共享投影用 `refl` 闭合。整环拆出再构造的 `roundTrip` 分别消去环和逆元结构后用 `refl` 收尾。这里采用显式依赖的布局，以下是验收要求。
 
 1. 结构声明标出共享的父角色。可以只存一份加法幺半群，让两条路径的其余字段依赖这份值，再由受检投影构造两个父视图。另一种布局也须给出同样的公开归约。后续规律引用这些实际投影。
 2. 若构造者分别给出两个父结构，在构造处比较共享部分。不同加法或零元须报冲突，列出两条路径和首个不一致字段。仅附上一条命题等式，不能让两个独立的投影自动定义相等。

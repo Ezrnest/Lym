@@ -209,6 +209,10 @@ def check_polynomial(checker, inputs, issuer, environment, record):
         ("semiringOnly", "s: CommSemiring<A>, x: A, y: A):\n    s.parent.multiplication.op(x, y) == s.parent.multiplication.op(y, x)",
          "s: Semiring<A>, x: A, y: A):\n    s.multiplication.op(x, y) == s.multiplication.op(y, x)",
          ["unresolved argument", "algebra.certificates"]),
+        ("parentConflict", "universe u", """universe u
+            public fun conflict<A: Type u>(s: Semiring<A>, g: AddGroup<A>, same: s.parent == g.parent): Ring<A> =
+                Ring.mk<A>(s, inverseLaws(g))""",
+         ["Ring.semiring.parent.op", "Ring.additive.base.op"]),
     ])
     record("polynomial", searchSeconds=elapsed, tacticTrace=traces)
 

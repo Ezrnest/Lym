@@ -237,6 +237,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 独立客户经半环和加法群两路取得抽象环的加法幺半群，以 `refl` 核对共享投影。另给自然数加法、乘法两个幺半群，把同一列表 `[2,3]` 分别折叠成 `5` 和 `6`。故意给共享父字段提供冲突运算，诊断应指向构造处。将两个独立结构作为同层等优候选再省略实参，诊断应指向调用处。子群场景用原群及封闭性构造群实例，验证同态作用于成员并保持运算。移去封闭性证据后，派生实例应被拒绝。
 
+[环的定义](../../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)把第二个父记录的逆元律索引固定为第一个父记录的加法幺半群。安装版移走库、源码和缓存后，[客户](../../../tests/installed-toolchain/polynomial/client/Ring.lymx)的 `shared` 和 `roundTrip` 分别凭 79,641 和 80,774 字节的附件通过完整复核，无待补定理和额外公理。前者直接用 `refl`，后者先对记录及其逆元律分情况。把同载体的独立加法群传给第二个父位置，即使另有父记录相等的证明，诊断也指向传入的逆元律，列出两条路径的 `op`。此轮九组安装版审计共三十九份附件，`--jobs 3` 一次运行用时 88.75 秒。
+
 先在代数库内独立证明正规化保持求值，对抽象交换半环验证该定理。把证据换成同类型而运算不同的字典所给的规律，须在回填时失败。
 
 [手写客户](../../../tests/installed-toolchain/polynomial/client/Checked.lymx)已在 `A : Type u` 上组合[求值等式](../../../tests/installed-toolchain/polynomial/algebra/Certificates.lymx)验证平方展开式。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)拒绝同编号的两个抽象变量冒充同一因子，也拒绝把另一份结构的证据用在本次乘法中。移走库与源码后，客户附件要求 `algebra.agree`、`algebra.normalizedAdd` 和 `algebra.normalizedMul`。补齐后三份证明共同引用的引理按声明身份核验，共复核七条公开定理，不透明前提及实际公理均为空。
@@ -247,10 +249,10 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 | 平方展开 | 生成 | 输出 | 执行 | 客户附件字节数 |
 | --- | ---: | ---: | ---: | ---: |
-| `client.automatedSquare` | 24683 | 1093 | 4 | 119070 |
-| `client.naturalSquare` | 11942 | 1093 | 4 | 117228 |
+| `client.automatedSquare` | 24674 | 1093 | 4 | 80315 |
+| `client.naturalSquare` | 11933 | 1093 | 4 | 79977 |
 
-多项式组单独用时 31.05 秒。两份客户附件各补入同一组代数证明，待补定理数都从三依次降到零。最终各复核七条公开定理，无公理及不透明定义。[增量回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PolynomialTacticTest.kt)先确认客户可从缓存恢复，再只改私有正规化器，让它用加法证明处理乘法。未改动的客户重新检查并拒绝证书，恢复原策略后通过。客户直接引用 `Expression` 或 `normalize` 均失败。
+表中数值来自加入具名父记录和共享项编码后的安装版复核。两份客户附件各补入同一组代数证明，待补定理数都从三依次降到零。最终各复核七条公开定理，无公理及不透明定义。[增量回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PolynomialTacticTest.kt)先确认客户可从缓存恢复，再只改私有正规化器，让它用加法证明处理乘法。未改动的客户重新检查并拒绝证书，恢复原策略后通过。客户直接引用 `Expression` 或 `normalize` 均失败。
 
 ### 多重集与有限集
 

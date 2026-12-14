@@ -846,10 +846,12 @@ class Parser private constructor(
         val name = expectIdentifier("interface name")
         validateFormalOnlyModifiers(kind = "interface", name = name, modifiers = modifiers, span = SourceSpan(start, previousOrCurrent().span.end))
         val typeParams = parseTypeParams(allowOutput = !reference)
-        val parents = mutableListOf<TypeAst>()
+        val parents = mutableListOf<InterfaceParent>()
         if (matchSymbol(":")) {
             do {
-                parents += parseTypeAstUntil(stopSymbols = setOf(",", "{"))
+                val type = parseTypeAstUntil(stopSymbols = setOf(",", "{"), stopKeywords = topDeclKeywords + "as")
+                val role = if (matchKeyword("as")) expectIdentifier("parent role") else null
+                parents += InterfaceParent(type, role, SourceSpan(type.span.start, previousOrCurrent().span.end))
             } while (matchSymbol(","))
         }
         val members = if (checkSymbol("{")) {

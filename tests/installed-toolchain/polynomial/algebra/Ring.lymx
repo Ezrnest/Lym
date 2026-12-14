@@ -33,16 +33,22 @@ public interface AddGroup<A: Type u>: Monoid<A> {
     theorem rightInverse(x: A): parent.op(x, neg(x)) == parent.identity
 }
 
-public interface Ring<A: Type u>: Semiring<A> {
+public interface Inverses<A: Type u, base: Monoid<A>> {
     fun neg(x: A): A
-    theorem leftInverse(x: A): parent.parent.op(neg(x), x) == parent.parent.identity
-    theorem rightInverse(x: A): parent.parent.op(x, neg(x)) == parent.parent.identity
+    theorem leftInverse(x: A): base.op(neg(x), x) == base.identity
+    theorem rightInverse(x: A): base.op(x, neg(x)) == base.identity
 }
 
-public fun asSemiring<A: Type u>(r: Ring<A>): Semiring<A> #transparent = r.parent
+// The second parent depends on the first parent's actual addition, including its zero.
+public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.parent> as additive {}
+
+public fun inverseLaws<A: Type u>(g: AddGroup<A>): Inverses<A, g.parent> #transparent =
+    Inverses.mk<A, g.parent>(g.neg, g.leftInverse, g.rightInverse)
+
+public fun asSemiring<A: Type u>(r: Ring<A>): Semiring<A> #transparent = r.semiring
 
 public fun asAddGroup<A: Type u>(r: Ring<A>): AddGroup<A> #transparent =
-    AddGroup.mk<A>(r.parent.parent, r.neg, r.leftInverse, r.rightInverse)
+    AddGroup.mk<A>(r.semiring.parent, r.additive.neg, r.additive.leftInverse, r.additive.rightInverse)
 
 public fun combine<A: Type u>(m: Monoid<A>)(left: A, right: A): A #transparent =
     m.op(left, right)

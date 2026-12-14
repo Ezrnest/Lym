@@ -175,6 +175,7 @@ def polynomial_case(checker, record):
                ["client/Ring.lymx", "client/Natural.lymx", "client/Basic.lymx"],
                "algebra.agree", "client.automatedSquare",
                variants=(("natural", "client.naturalSquare"),),
+               controls=(("sharedParents", "client.shared"), ("roundTrip", "client.roundTrip")),
                independent=(("strategy", "strategy/Ring.lymx"),),
                additional_proofs=(("algebra.normalizedAdd", shared),
                                   ("algebra.normalizedMul", (*shared, "algebra.evaluateExpansion"))),
