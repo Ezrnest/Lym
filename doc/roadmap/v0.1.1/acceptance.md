@@ -331,6 +331,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)移走源码后生成两个 JAR，分别从 `run`、`runRight` 执行。对于长度 0、1、2、5 和 9，核对每个元素、共享计数和最后写入的初值。左侧入口的计数为 `3n+2`，右侧入口为 `3n+1`。右侧入口仅在非空时以 29 开头，其余元素都是 17。这些等式用于核对所列输入，尚无任意长度的结果证明。
 
+### 实现附件中的归纳族
+
+[提供方](../../../tests/installed-toolchain/worker-evidence/families/nested/Families.lym)先给对象写入 `Stamp(n, Ticket.empty)`，再由两个带度量的成员返回 `Vec<n>`。种子取自私有记录 `Scratch`。虽然程序只构造 `Ticket.empty`，另一构造器需要互归纳组中的 `Trace`。复核时先检查这组声明、记录和向量，按发布接口重建需要 `Stamp` 的公开类，最后核对程序与终止证据。未使用的私有记录 `Unused` 无须交付。
+
+[客户](../../../tests/installed-toolchain/worker-evidence/families/used/Families.lymx)证明初始位置相等时两次准备得到相等的结果。这个命题没有断言每个返回元素等于 17。[附件回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)重新计算附件摘要后，分别检查构造器和族的顺序、静态参数、逻辑字段、私有可见性、严格正性，以及种子改成 18 的另一份合法实现。还要求拒绝提早重建布局和夹带无关归纳族。
+
+安装版 `--profile --case families --case members --case layouts --jobs 3` 一次运行用时 18.25 秒，三项均通过。安装目录摘要 `43dfc3ed623c616aacc1452b2fea51caa644c9df2c6d986b0bc3eaf085a8769d`。`families` 的证明和实现附件分别为 15,900 和 44,947 字节。客户首次检查、原会话复查、新进程恢复各用 1,326、2、1,357 毫秒，分别定型 1、0、0 条声明。移走源码、库和缓存后的完整复核用时 2.40 秒，峰值 RSS 399 MiB，未留下公理或不透明依赖。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

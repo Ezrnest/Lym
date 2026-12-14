@@ -17,6 +17,8 @@ import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runMaintenance
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.UncheckedConstructor
+import lymc.core.UncheckedInductive
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
@@ -295,8 +297,7 @@ class ProofAuditTest {
             public theorem retained(a: Cell,b: Cell): entry(a,b) == entry(a,b) by proof { @exact(refl) }
         """.trimIndent())
         val target = export("used.retained", clientInputs(client, library, publication))
-        Files.writeString(source, declaration.replace("public fun leaf", "private inductive class Scratch(stored: Nat): Type\npublic fun leaf")
-            .replace("= helper(c.value)", "= Scratch(c.value).stored"))
+        Files.writeString(source, declaration.replace("private fun helper(x: Nat)", "private type Scratch = Nat\nprivate fun helper(x: Scratch)"))
         val changed = publish("nested", listOf(source), library)
         assertContains(maintain(export + changed + inputs, 1), "Scratch")
         assertEquals(hash, ArtifactIdentity.file(worker).hex)
@@ -362,7 +363,7 @@ class ProofAuditTest {
         val selected = fixture.selected
         val client = fixture.client
         fun check(attachment: WorkerAttachment) = fixture.check(attachment)
-        assertEquals(listOf(LName("nested.Cell")), selected.publicLayouts)
+        assertEquals(mapOf(LName("nested.Cell") to 0), selected.publicLayouts)
         assertEquals(listOf("Scratch", "Outer", "leaf", "caller"),
             selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
         Files.writeString(client, Files.readString(client) + "\npublic ghost fun hidden(x: Scratch<Nat>): Nat = 1")
@@ -376,10 +377,10 @@ class ProofAuditTest {
         val rest = selected.steps.drop(1)
         fun ordered(steps: List<ModuleReplayStep>) = selected.copy(steps = steps.mapIndexed { i, step -> step.copy(declaration = i) })
         assertContains(check(ordered(rest)), "Scratch")
-        assertContains(check(selected.copy(publicLayouts = emptyList())), "Cell")
-        assertContains(check(selected.copy(publicLayouts = selected.publicLayouts + LName("nested.Spare"))),
+        assertContains(check(selected.copy(publicLayouts = emptyMap())), "Cell")
+        assertContains(check(selected.copy(publicLayouts = selected.publicLayouts + (LName("nested.Spare") to 0))),
             "unrelated worker layout")
-        assertContains(check(selected.copy(publicLayouts = selected.publicLayouts + LName("nested.Unknown"))),
+        assertContains(check(selected.copy(publicLayouts = selected.publicLayouts + (LName("nested.Unknown") to 0))),
             "unknown public worker layout")
         val unrelated = DeclarationCandidate.NominalClass(LName("nested.Other"), scratch.recipe, exported = false)
         assertContains(check(ordered(selected.steps + first.copy(candidate = unrelated))), "unrelated worker layout")
@@ -486,6 +487,50 @@ class ProofAuditTest {
         fixture.verifyInIsolation()
         val reversed = listOf(caller, finish.copy(declaration = 1), prepare.copy(declaration = 2))
         assertContains(fixture.check(selected.copy(steps = reversed)), "strict decrease in registration order")
+    }
+
+    @Test fun workerEvidenceRechecksFamilyOrderStaticFieldsAndTheActualIndexedCalls() {
+        val fixture = WorkerFixture("families", "Families.lym", "Families.lymx", "indexed")
+        val selected = fixture.selected
+        val families = selected.steps.mapNotNull { it.candidate as? DeclarationCandidate.Inductive }
+        fun name(input: DeclarationCandidate.Inductive) = input.replayName.value.substringAfterLast('.').substringBefore('$')
+        assertEquals(setOf("Stamp", "Scratch", "Vec"), families.map(::name).toSet())
+        val block = selected.steps.mapNotNull { it.candidate as? DeclarationCandidate.MutualInductives }.single()
+        assertEquals(listOf("Trace", "Ticket"), block.families.map(::name))
+        assertEquals(listOf("nested.Ticket.retry", "nested.Trace.extend", "nested.Vec.cons").associate { LName(it) to 1 },
+            selected.constructorParameters)
+        val stamp = families.single { name(it) == "Stamp" }
+        val vector = families.single { name(it) == "Vec" }
+        val scratch = families.single { name(it) == "Scratch" }
+        val counter = LName("nested.Counter")
+        assertEquals(true, selected.publicLayouts.getValue(counter) > selected.steps.indexOfFirst { it.candidate === stamp })
+        fixture.rejectSource(fixture.original.replace("left(k, allowed)", "left(n, allowed)"), "does not return (nested.Vec k")
+        val altered = fixture.altered(fixture.original.replace("Scratch(17)", "Scratch(18)"))
+        fixture.verifyInIsolation()
+        fun substitute(before: DeclarationCandidate.Inductive, after: DeclarationCandidate.Inductive): String =
+            fixture.check(selected.copy(steps = selected.steps.map { if (it.candidate === before) it.copy(candidate = after) else it }))
+        assertContains(fixture.check(altered), "worker implementation differs")
+        assertContains(fixture.check(selected.copy(publicLayouts = mapOf(counter to 0))), "Stamp")
+        assertContains(fixture.check(selected.copy(constructorParameters = selected.constructorParameters - LName("nested.Vec.cons"))),
+            "worker family")
+        assertContains(fixture.check(selected.copy(steps = selected.steps.map {
+            if (it.candidate === block) it.copy(candidate = block.copy(families = block.families.reversed())) else it
+        })), "worker family")
+        assertContains(substitute(stamp, stamp.copy(ghostParameters = emptyMap())), "evaluation changes its checked value")
+        val vec = vector.inductive
+        val reversed = UncheckedInductive(vec.name, vec.type, vec.constructors.reversed(), vec.universeParameters, vec.parameterCount)
+        assertContains(substitute(vector, vector.copy(inductive = reversed)), "worker family")
+        assertContains(substitute(scratch, scratch.copy(exported = true)), "worker family")
+        val name = scratch.replayName
+        val negativeField = LymTerm.Pi(LymTerm.Const(name), LymTerm.Const(LName("lym.core.Nat")))
+        val bad = UncheckedConstructor(name.child("bad"), LymTerm.Pi(negativeField, LymTerm.Const(name)))
+        val invalid = DeclarationCandidate.Inductive(UncheckedInductive(name, scratch.inductive.type, listOf(bad)),
+            false, emptySet(), emptyMap())
+        assertContains(substitute(scratch, invalid), "invalid worker inductive")
+        val unrelated = DeclarationCandidate.Inductive(UncheckedInductive(LName("nested.Surplus"),
+            stamp.inductive.type, emptyList()), false, emptySet(), emptyMap())
+        assertContains(fixture.check(selected.copy(steps = selected.steps + ModuleReplayStep(0, selected.steps.size, unrelated))),
+            "unrelated worker family")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

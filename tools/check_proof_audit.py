@@ -300,6 +300,11 @@ CASES = {
         ("samePhase", "finish(seed, n)", "prepare(n, seed)", ["actual measure decreases"]),
         ("backEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
     ]),
+    "families": implementation_case("families", "nested/Families.lym", "used/Families.lymx", "used.indexed", [
+        ("wrongPreparation", "prepare)(alternate)", "prepare)(Nat.Succ(alternate))", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongIndex", "left(k, allowed)", "left(n, allowed)", ["does not return (nested.Vec k"]),
+    ]),
     "subgroup": subgroup_case,
     "category": category_case,
     "recursion": recursion_case,

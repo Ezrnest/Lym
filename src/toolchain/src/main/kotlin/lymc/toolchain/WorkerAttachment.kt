@@ -9,7 +9,9 @@ import lymc.artifact.CoreTermCodec
 import lymc.artifact.format
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
+import lymc.core.CorePositivityException
 import lymc.core.LName
+import lymc.core.LRecordClass
 import lymc.core.LymTerm
 import lymc.elab.DeclarationCandidate
 import lymc.installation.CheckedModule
@@ -35,6 +37,35 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
             declaration.value?.let(terms::add)
         }
         hash(ArtifactIdentity.content(CoreTermCodec().encode(terms)))
+        // All constructor types are already in the term graph, including unused cases.
+        // Record the information lost by sorting declarations by name.
+        val families = declarations.mapNotNull { it.family }
+        if (families.isNotEmpty()) {
+            text("inductive families")
+            count(families.size)
+            for (checked in families) {
+                val family = checked.family
+                text(family.name.value)
+                count(family.parameterCount)
+                flag(family is LRecordClass)
+                count(family.constructors.size)
+                val block = family.recursor.blockInductiveNames
+                text(block.first().value)
+                if (block.first() == family.name) {
+                    count(block.size)
+                    block.forEach { text(it.value) }
+                }
+                count(checked.members.size)
+                for (member in checked.members) {
+                    text(member.value)
+                    flag(member in checked.publicNames)
+                    count(checked.constructorParameters[member] ?: 0)
+                    val ghosts = checked.ghostParameters[member].orEmpty()
+                    count(ghosts.size)
+                    ghosts.sorted().forEach(::count)
+                }
+            }
+        }
         val groups = declarations.mapNotNull { it.recursiveGroup }
         if (groups.isNotEmpty()) {
             text("recursive deployments")
@@ -71,41 +102,57 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
     }.hex
 
 /** Keep members in class order, consuming the original proof slot even for omitted methods. */
-internal fun selectWorkerSteps(steps: List<ModuleReplayStep>, closure: Set<LName>): List<ModuleReplayStep> = buildList {
+internal fun selectWorker(
+    target: LName, publication: ArtifactIdentity, steps: List<ModuleReplayStep>, declarations: List<WorkerDeclaration>,
+): WorkerAttachment {
+    val closure = declarations.mapTo(hashSetOf()) { it.name }
+    val layouts = linkedMapOf<LName, Int>()
+    val parameters = buildMap {
+        for (declaration in declarations) declaration.family?.let { putAll(it.constructorParameters) }
+    }
+    val selection = mutableListOf<ModuleReplayStep>()
     steps.forEachSubmission { step, group ->
         if (group != null) {
             if (group.none { it.candidate.replayName in closure }) return@forEachSubmission
             check(group.all { it.candidate.replayName in closure }) { "partial checked worker group" }
-            for (member in group) add(member.copy(file = 0, declaration = size))
+            for (member in group) selection.add(member.copy(file = 0, declaration = selection.size))
             return@forEachSubmission
         }
         val input = step.candidate
         if (input.replayName !in closure) return@forEachSubmission
         if (input !is DeclarationCandidate.NominalClass) {
-            add(step.copy(file = 0, declaration = size))
+            selection.add(step.copy(file = 0, declaration = selection.size))
             return@forEachSubmission
         }
         val selected = input.membersWithProofs(step.memberProofs).filter { (member, _) ->
             member.program.replayName in closure
         }
         // For a public class without selected methods the pinned layout is sufficient.
-        if (input.exported && selected.isEmpty()) return@forEachSubmission
+        if (input.exported && selected.isEmpty()) {
+            layouts[input.name] = selection.size
+            return@forEachSubmission
+        }
         val owner = DeclarationCandidate.NominalClass(input.name, input.recipe, input.exported, selected.map { it.first })
-        add(ModuleReplayStep(0, size, owner, memberProofs = selected.mapNotNull { it.second }))
+        selection.add(ModuleReplayStep(0, selection.size, owner, memberProofs = selected.mapNotNull { it.second }))
     }
+    return WorkerAttachment(target, publication, selection, layouts, parameters)
 }
 
 /** Selected, untrusted implementation inputs. No source scopes, tactic bodies or library snapshots. */
 internal data class WorkerAttachment(
     val target: LName, val publication: ArtifactIdentity, val steps: List<ModuleReplayStep>,
-    val publicLayouts: List<LName>,
+    /** Regenerate the pinned layout before the numbered submission, in original declaration order. */
+    val publicLayouts: Map<LName, Int>, val constructorParameters: Map<LName, Int>,
 ) {
     private fun validate() {
         steps.recursiveGroupMismatch()?.let { throw LogicInputError("invalid worker group for '$target': $it") }
-        if (publicLayouts != publicLayouts.distinct().sorted()) {
+        val offsets = hashSetOf<Int>()
+        steps.forEachSubmission { step, _ -> offsets.add(step.declaration) }
+        if (target in publicLayouts || publicLayouts.values.any { it !in offsets } ||
+            publicLayouts.values.zipWithNext().any { it.first > it.second }) {
             throw LogicInputError("invalid public worker layouts for '$target'")
         }
-        val names = mutableSetOf<LName>()
+        val names = publicLayouts.keys.toMutableSet()
         fun programAllowed(program: DeclarationCandidate.MemberProgram): Boolean = when (program) {
             is DeclarationCandidate.EffectProgram -> program.sir.name == program.replayName
             is DeclarationCandidate.Program -> program.sir.name == program.replayName && program.sir.name != target &&
@@ -115,11 +162,15 @@ internal data class WorkerAttachment(
             val candidate = step.candidate
             val recognized = when (candidate) {
                 is DeclarationCandidate.MemberProgram -> programAllowed(candidate)
+                is DeclarationCandidate.Inductive -> candidate.replayName != target
+                is DeclarationCandidate.MutualInductives -> candidate.families.size > 1 &&
+                    candidate.families.none { it.replayName == target } &&
+                    candidate.families.drop(1).all { names.add(it.replayName) }
                 is DeclarationCandidate.NominalClass -> candidate.name != target &&
-                    candidate.exported == (candidate.name in publicLayouts) &&
                     (!candidate.exported || candidate.members.isNotEmpty()) &&
                     candidate.members.all { method ->
-                        !method.kind.virtual && names.add(method.name) && programAllowed(method.program) &&
+                        !method.kind.virtual && method.name == method.program.replayName &&
+                            names.add(method.name) && programAllowed(method.program) &&
                             (method.program as? DeclarationCandidate.EffectProgram)?.literalWorkers.isNullOrEmpty()
                     }
                 else -> false
@@ -138,7 +189,8 @@ internal data class WorkerAttachment(
             writeInt(FORMAT)
             name(target)
             writeString(publication.hex)
-            values(publicLayouts, ::name)
+            values(publicLayouts.entries) { (layout, offset) -> name(layout); writeInt(offset) }
+            values(constructorParameters.toSortedMap().entries) { (case, count) -> name(case); writeInt(count) }
             write(ModuleReplayCodec.encode(steps))
         }
         return bytes.toByteArray()
@@ -150,11 +202,21 @@ internal data class WorkerAttachment(
         val declared = steps.mapNotNullTo(hashSetOf()) {
             (it.candidate as? DeclarationCandidate.NominalClass)?.takeIf { layout -> layout.exported }?.name
         }
+        val families = buildSet {
+            for (step in steps) when (val input = step.candidate) {
+                is DeclarationCandidate.Inductive -> add(input.replayName)
+                is DeclarationCandidate.MutualInductives -> input.families.mapTo(this) { it.replayName }
+                else -> Unit
+            }
+        }
+        val layouts = publicLayouts.entries.groupBy({ it.value }, { it.key })
         val checked = try {
-            owner.verifyWorkerEvidence(target, publicLayouts.toSet(), declared) {
+            owner.verifyWorkerEvidence(target, publicLayouts.keys, declared, families, constructorParameters) { regenerate ->
                 steps.forEachSubmission { step, group ->
+                    layouts[step.declaration]?.forEach(regenerate)
                     if (group != null) replayRecursiveGroup(group)
                     else when (val input = step.candidate) {
+                        is DeclarationCandidate.Inductive, is DeclarationCandidate.MutualInductives -> installCandidate(input)
                         is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
                         is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
                             input.exported, input.exportEquation)
@@ -165,6 +227,8 @@ internal data class WorkerAttachment(
                     }
                 }
             }
+        } catch (failure: CorePositivityException) {
+            throw LogicInputError("invalid worker inductive for '$target': ${failure.message}")
         } catch (failure: EffectPostconditionException) {
             throw LogicInputError("invalid worker evidence for '$target': ${failure.message}")
         } catch (failure: ProgramPostconditionException) {
@@ -184,7 +248,7 @@ internal data class WorkerAttachment(
     }
 
     companion object {
-        private const val FORMAT = 0x4C595702
+        private const val FORMAT = 0x4C595703
 
         fun read(input: ProofInput): WorkerAttachment = decode(input.readBytes("worker"), input.file)
 
@@ -195,8 +259,13 @@ internal data class WorkerAttachment(
                     format(readInt() == FORMAT, "unsupported worker format")
                     val name = name()
                     val publication = ArtifactIdentity.parse(readRequiredString())
-                    val layouts = values(::name)
-                    val attachment = WorkerAttachment(name, publication, ModuleReplayCodec.decode(reader, bytes), layouts)
+                    fun counts(): Map<LName, Int> {
+                        val entries = values { name() to index() }
+                        return entries.toMap().also { format(it.size == entries.size, "duplicate worker metadata") }
+                    }
+                    val layouts = counts()
+                    val parameters = counts()
+                    val attachment = WorkerAttachment(name, publication, ModuleReplayCodec.decode(reader, bytes), layouts, parameters)
                     attachment.validate()
                     return attachment
                 }

@@ -460,10 +460,8 @@ class CompilationSession internal constructor(
         if (expectedPublication != publication.hex) {
             throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")
         }
-        val closure = selected.owner.workerEvidenceNames(selected.name)
-        val steps = selectWorkerSteps(capture.workers.getValue(selected.owner.name), closure)
-        val publicLayouts = surface.nominalClasses.mapNotNull { it.name.takeIf(closure::contains) }.sorted()
-        val bytes = WorkerAttachment(selected.name, publication, steps, publicLayouts).encode()
+        val declarations = selected.owner.workerEvidenceDeclarations(selected.name)
+        val bytes = selectWorker(selected.name, publication, capture.workers.getValue(selected.owner.name), declarations).encode()
         // A local helper or hidden layout may be available only in the issuer's source environment.
         // Commit the output only if the serialized selection is sufficient on the public interface.
         val records = published.interfaces.auditLibraries(destination)

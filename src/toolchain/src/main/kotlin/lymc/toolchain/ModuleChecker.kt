@@ -554,12 +554,8 @@ internal class ModuleChecker(
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
             claim.validateSourceBindings(module)
         }
-        if (capture.collectWorkers) {
-            capture.workers[source.name] = steps.filter {
-                it.candidate is DeclarationCandidate.EffectProgram || it.candidate is DeclarationCandidate.Program ||
-                    it.candidate is DeclarationCandidate.NominalClass
-            }
-        }
+        // Keep the checked order intact until the requested implementation closure is known.
+        if (capture.collectWorkers) capture.workers[source.name] = steps
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
     }
 
@@ -1352,7 +1348,7 @@ private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberPr
 private fun DeclarationCandidate.EffectProgram.normalExitProofSearch() =
     if (noThrow) ScopedProofSearch(sourceNormalExitProofSearch()) else null
 
-private fun InstallationTransaction.installCandidate(item: DeclarationCandidate, quotientDeclaredHere: Boolean = false) {
+internal fun InstallationTransaction.installCandidate(item: DeclarationCandidate, quotientDeclaredHere: Boolean = false) {
     when (item) {
         is DeclarationCandidate.Definition -> define(item.declaration, item.exported, item.exportEquation, item.typeAlias, item.callSignature)
         is DeclarationCandidate.Theorem -> theorem(item.declaration, item.exported)

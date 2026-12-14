@@ -882,17 +882,19 @@ class CheckedModule private constructor(
     private fun workerClosure(target: LName): Set<LName> =
         deployedEffectPrograms(target, listOf(this)).filterIsInstance<CheckedEffectProgram>().mapTo(linkedSetOf()) { it.name }
 
-    fun workerEvidenceNames(target: LName): Set<LName> {
+    fun workerEvidenceDeclarations(target: LName): List<WorkerDeclaration> {
         val entry = checked.environment.lookup(target.child("\$linkedEntry"))
             ?: throw CoreKernelException("no checked linked entry for '$target'")
-        return workerDeclarations(target, entry).mapTo(hashSetOf()) { it.name }
+        return workerDeclarations(target, entry)
     }
 
-    private val workerLayouts by lazy { WorkerLayouts(nominalClasses.values, exports) }
+    private val workerTypes by lazy {
+        WorkerTypes(checked.environment, nominalClasses.values, exports, ghostParameters, constructorParameters, ::ownsDeclaration)
+    }
 
     private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
-        return checked.environment.workerDeclarations(entry, roots, certificates, workerLayouts, programs, effectPrograms, exports) { name ->
+        return checked.environment.workerDeclarations(entry, roots, certificates, workerTypes, programs, effectPrograms, exports) { name ->
             imports.any { it.checked.environment.lookup(name) != null }
         }
     }
@@ -901,7 +903,8 @@ class CheckedModule private constructor(
      * selected public layouts and declared imports are available before checking the private inputs.
      * Build the computation from the new dispatch image, never from the imported observation. */
     fun verifyWorkerEvidence(
-        target: LName, publicLayouts: Set<LName>, declaredLayouts: Set<LName>, install: InstallationTransaction.() -> Unit,
+        target: LName, regenerate: Set<LName>, declaredLayouts: Set<LName>, families: Set<LName>,
+        staticParameters: Map<LName, Int>, install: InstallationTransaction.((LName) -> Unit) -> Unit,
     ): VerifiedWorkerEvidence {
         val symbol = target.child("\$linkedEntry")
         val entry = checked.environment.lookup(symbol)
@@ -912,19 +915,23 @@ class CheckedModule private constructor(
         // Regenerate the provider's layouts. Importing the provider itself here would also
         // import the very effect contract and public observation that are being checked.
         val visibleImports = interfaceImports
-        if (!publicLayouts.containsAll(declaredLayouts) || publicLayouts.any { it !in exports || it !in nominalClasses }) {
+        val publicLayouts = regenerate + declaredLayouts
+        if (regenerate.any { it in declaredLayouts } || publicLayouts.any { it !in exports || it !in nominalClasses }) {
             throw CoreKernelException("unknown public worker layout for '$target'")
         }
-        val layouts = checked.environment.allDeclarations().mapNotNull { nominalClasses[it.name] }
-            .filter { it.name in publicLayouts && it.name !in declaredLayouts }.toList()
+        val layouts = regenerate.associateWith { nominalClasses.getValue(it).publicLayout() }.toMutableMap()
         val replay = check(name, imports, emptySet(), {}, visibleImports, prelude = null) {
-            if (layouts.isNotEmpty()) {
-                val support = PublishedModuleInterface(layouts.map { CoreInterfaceEntry.Regenerate(it.name) },
-                    emptyList(), emptyMap(), emptyList(), emptyMap(), layouts.map { it.publicLayout() })
-                importPublishedInterface(layouts.mapTo(hashSetOf()) { it.name }, support, publication = null)
+            // A public field may itself use a checked local family. Rebuild the pinned class
+            // at its declaration position, between that family and the first worker using it.
+            file(visibleImports) {
+                install { layout ->
+                    val spec = layouts.remove(layout) ?: throw CoreKernelException("unexpected worker layout '$layout'")
+                    workerLayout(spec)
+                }
             }
-            // A class and the selected member bodies are checked in one source transaction.
-            file(visibleImports + layouts.map { it.name }, install)
+            if (layouts.isNotEmpty()) throw CoreKernelException("missing worker layout '${layouts.keys.first()}'")
+            for (family in families) registerConstructorParameters(family, staticParameters)
+            if (constructorParameters != staticParameters) throw CoreKernelException("invalid worker constructor parameters")
         }
         val program = replay.effectPrograms[target] as? CheckedEffectProgram
             ?: throw CoreKernelException("missing worker implementation for '$target'")
@@ -944,6 +951,16 @@ class CheckedModule private constructor(
         }
         val implementation = replay.workerDeclarations(target, rebuilt.declaration)
         val included = implementation.mapTo(hashSetOf()) { it.name }
+        val required = implementation.mapNotNull { it.family }
+        if (required.mapTo(hashSetOf()) { it.family.name } != families) {
+            throw CoreKernelException("missing or unrelated worker family for '$target'")
+        }
+        for (family in required) {
+            val name = family.family.name
+            if (!family.matchesPublication(workerTypes.family(name))) {
+                throw CoreKernelException("worker family '$name' differs from the publication for '$target'")
+            }
+        }
         if (replay.programs.keys.any { it !in included }) {
             throw CoreKernelException("unrelated worker helper for '$target'")
         }
@@ -959,7 +976,7 @@ class CheckedModule private constructor(
         val surface = replay.publicationInterface()
         val signature = surface.effects.single { it.name == target }
         val proofs = replay.certificates.keys.intersect(included)
-        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs, replay.workerLayouts)
+        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs, replay.workerTypes)
         return VerifiedWorkerEvidence(signature, surface.nominalClasses.filter { it.name in declaredLayouts },
             dependencies, implementation)
     }
@@ -2271,6 +2288,16 @@ class InstallationTransaction internal constructor(
     private fun registerNominalLayout(layout: CheckedNominalClass) {
         nominalClasses[layout.name] = layout
         nominalProjections.indexNominalProjections(layout)
+    }
+
+    /** Restore only an authenticated layout, without importing the issuer's worker signatures. */
+    internal fun workerLayout(specification: PublishedNominalClass): Unit = submit {
+        for (type in specification.declaredTypes) checkReferences(type)
+        val parent = specification.parent?.let(::findNominalClass)
+        val layout = restoreNominalClass(specification, parent, kernel, { admitTheorem(it) }, declaresVirtualSlots = false)
+        registerNominalLayout(layout)
+        recordName(layout.name, exported = true)
+        equations.addAll(layout.layoutEquations)
     }
 
     private fun MutableMap<LName, CheckedNominalClass>.indexNominalProjections(layout: CheckedNominalClass) {

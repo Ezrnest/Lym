@@ -1,0 +1,42 @@
+package nested
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.program.linking.LinkedComputation
+
+public inductive class Vec<size: Nat>: Type {
+    case nil: Vec<Zero>
+    case cons<n: Nat>(head: Nat, tail: Vec<n>): Vec<Succ(n)>
+}
+
+mutual {
+    public inductive class Trace<n: Nat>: Type {
+        case extend<b: Bool>(ticket: Ticket<b>): Trace<Zero>
+    }
+    public inductive class Ticket<b: Bool>: Type {
+        case empty: Ticket<true>
+        case retry<n: Nat>(trace: Trace<n>): Ticket<false>
+    }
+}
+
+public inductive class Stamp(value: Nat, ghost ticket: Ticket<true>): Type
+private inductive class Scratch(value: Nat): Type
+private inductive class Unused(value: Nat): Type
+public class Counter(var stamp: Stamp)
+
+mutual {
+    public fun left(n: Nat, enabled: Bool): Vec<n> #terminating #nothrow
+        #requires static { enabled == true } #decreases { n } = right(n, Scratch(17).value, enabled)
+    public fun right(n: Nat, seed: Nat, allowed: Bool): Vec<n> #terminating #nothrow
+        #requires static { allowed == true } #decreases { n } = when (n) {
+            case Zero => Vec.nil
+            case Succ(k) => Vec.cons<k>(seed,left(k, allowed))
+        }
+}
+
+public fun caller(c: Counter, n: Nat): Vec<n> #terminating #nothrow {
+    c.stamp = Stamp(n, Ticket.empty)
+    return left(n, true)
+}
+
+public ghost fun entry(c: Counter, n: Nat): LinkedComputation<Unit, Nothing, Vec<n>> #transparent = caller(c, n)
