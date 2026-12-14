@@ -14,6 +14,40 @@ import org.junit.jupiter.api.io.TempDir
 class JvmScopedInstanceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun infixDictionaryBetweenTheTwoOperandsPreservesTheirOrderAndInferredOutput() {
+        val source = root.resolve("infixop").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package infixop
+            import lym.core.*
+            public interface Add<A: Type, out R: Type> { fun combine(x: A, y: A): R }
+            private operator("+", infixl) fun applyAdd<A: Type, R: Type>(
+                x: A, context add: Add<A, R>, y: A): R #total = add.combine(x, y)
+            private class Counter(var n: Nat)
+            private fun next(cell: Counter): Nat #nothrow {
+                val value = cell.n
+                cell.n = Nat.Succ(value)
+                return value
+            }
+            public fun entry(n: Nat): Pair<Pair<Nat, Nat>, Nat> #nothrow {
+                val cell = Counter(n)
+                val dictionary = Add.mk<Nat, Pair<Nat, Nat>>({ x: Nat, y: Nat -> Pair<Nat, Nat>(x, y) })
+                return withContext(dictionary) {
+                    val both = next(cell) + next(cell)
+                    Pair<Pair<Nat, Nat>, Nat>(both, cell.n)
+                }
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("infixop.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("infixop.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("((0, 1), 2)", runtime.display(0))
+            assertEquals("((7, 8), 9)", runtime.display(7))
+        }
+    }
+
     @Test fun omittedOutputsUseTheSameDictionaryWithoutEvaluatingWrittenOperandsTwice() {
         val source = root.resolve("outputs").createDirectories().resolve("Entry.lym")
         source.writeText("""

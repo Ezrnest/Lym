@@ -886,6 +886,7 @@ internal class LogicTerms(
         val matches = mutableListOf<ContextOverload<OverloadMatch<T>>>()
         var pending: LogicPendingDeclaration? = null
         var failure: LogicDiagnostic? = null
+        var missing: Pair<LName, MissingLexicalContext>? = null
         for (candidate in candidates) {
             val previousTrial = callTrial
             val trial = CallTrial(candidate)
@@ -909,6 +910,9 @@ internal class LogicTerms(
                 if (pending == null) pending = problem
             } catch (problem: LogicDiagnostic) {
                 if (problem is IncompleteInstanceSearch) throw problem
+                if (problem is MissingLexicalContext && problem.span == span && missing == null) {
+                    missing = candidate to problem
+                }
                 if (failure == null || preserveLiteralRange && problem is FixedWidthLiteralOutOfRange) failure = problem
             } catch (problem: CoreKernelException) {
                 if (failure == null) failure = LogicDiagnostic(span, problem.message.orEmpty())
@@ -924,7 +928,8 @@ internal class LogicTerms(
             return finish()
         }
         val problem = failure?.takeIf { candidates.size == 1 || preserveLiteralRange && it is FixedWidthLiteralOutOfRange }
-            ?: LogicDiagnostic(span, "no applicable declaration for '$spelling'")
+            ?: LogicDiagnostic(span, "no applicable declaration for '$spelling'" +
+                missing?.let { (name, reason) -> " (${name.sourceDeclarationSpelling()}: ${reason.message})" }.orEmpty())
         if (fallback != null) return withinCall { fallback(problem) }
         throw problem
     }

@@ -57,6 +57,8 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 [JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)从同一个本地字典调用纯函数、带状态的函数和字典方法，三次输入都从同一个计数器读值并递增。输入 7 和 0 时，返回三个结果与最终计数 `(8, (9, (10, 10)))` 和 `(1, (2, (3, 3)))`。另有带状态的调用先写依赖字典，再写提供其输入的字典，仍可推断结果类型。
 
+[运算符的上下文参数](../../language-reference/13-formal-declarations.md#运算符的上下文参数)已覆盖泛型前缀和中缀调用。客户从薄接口得到 `Add<A, B, out R>`，在任意三个数据层级用 `refl` 核对中缀调用和实际字典的投影。用另一个形参替换比较运算的任一操作数会使反射契约失败。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)把字典放在两个带状态的操作数之间，返回值由字典推断。计数器从 7 开始时得到 `((7, 8), 9)`。
+
 词法查找按以下次序进行。构造规则由调用方显式启用，前提和结果都是普通类型。最终选中的值作为显式核心实参进入类型检查。
 
 | 步骤 | 决策 | 失败边界 |

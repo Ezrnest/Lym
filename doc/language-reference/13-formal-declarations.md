@@ -298,6 +298,19 @@ public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transpar
 
 [`operator` 声明](05-declarations.md#运算符声明)将符号关联到可调用的定义。解析时先依照[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)确定操作数的分组。定型时再根据参数类型、词法上下文和可见性选择定义。仅靠返回类型不能区分重载。没有适用候选或存在歧义时，调用被拒绝。
 
+### 运算符的上下文参数
+
+运算符调用遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。下面的 `x + y` 按两边的类型查找字典，再由字典确定结果类型和层级。需要显式选择时可写 `applyAdd(op, x, y)`。
+
+```lym
+universe u, v, w
+public interface Add<A: Type u, B: Type v, out R: Type w> { fun plus(x: A, y: B): R }
+public operator("+", infixl) fun applyAdd<A: Type u, B: Type v, R: Type w>(
+    context op: Add<A, B, R>, x: A, y: B): R #transparent = op.plus(x, y)
+```
+
+[跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)还覆盖了接口定律中的运算符、缺失和歧义诊断。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。
+
 ### 比较运算符的反射证明
 
 `==`、`<`、`<=`、`≤`、`>`、`>=` 和 `≥` 必须声明为返回 `Bool` 的可执行全函数，并证明后件 `#ensures { Iff<result == true, P> }`。左侧必须是实际返回值与 `true` 的等式，右侧的命题 `P` 不能引用 `result`。

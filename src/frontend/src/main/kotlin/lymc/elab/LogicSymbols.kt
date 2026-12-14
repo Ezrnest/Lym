@@ -255,9 +255,10 @@ private fun logicSymbols(
             ReceiverMember(it.params.size - 1, kind)
         }
         val operator = (decl as? FunDecl)?.takeIf { FunModifier.OPERATOR in it.modifiers }?.let {
-            SourceOperators.forDeclaration(it.name, it.params.size, it.span, it.operatorSpec)
+            val arity = it.operatorOperandPositions().size
+            SourceOperators.forDeclaration(it.name, arity, it.span, it.operatorSpec)
                 ?: throw LogicDiagnostic(it.operatorSpec?.span ?: it.span,
-                    SourceOperators.unsupportedDeclarationMessage(it.params.size, it.operatorSpec))
+                    SourceOperators.unsupportedDeclarationMessage(arity, it.operatorSpec))
         }
         val parameters = when (decl) {
             is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }

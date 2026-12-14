@@ -9,6 +9,7 @@ import lymc.core.weaken
 import lymc.frontend.SourceShape
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.ContextEntry
+import lymc.frontend.ast.FunDecl
 import lymc.signature.CallableSignature
 import lymc.sir.SirValue
 
@@ -25,6 +26,17 @@ internal fun checkContextEntryType(
     }
 }
 
+/** A positional call either supplies every value or omits every context slot. */
+private fun omittedContextSlots(valueCount: Int, operandCount: Int, contexts: List<Int>): Set<Int> =
+    if (operandCount == valueCount) emptySet() else contexts.toSet()
+
+/** Positions in the same telescope as [contextParameterPositions], including the generic prefix. */
+internal fun FunDecl.operatorOperandPositions(): List<Int> {
+    val count = operatorSpec?.fixity?.arity ?: params.size
+    val omitted = omittedContextSlots(params.size, count, contextParameterPositions())
+    return (typeParams.size until typeParams.size + params.size).filterNot { it in omitted }
+}
+
 /** Index written operands in telescope order, with null for an omitted context argument. */
 internal fun contextArgumentPlan(
     signature: CallableSignature, operandCount: Int, span: SourceSpan, capturedValues: Int = 0,
@@ -33,14 +45,13 @@ internal fun contextArgumentPlan(
     val contexts = signature.contextParameters
     if (contexts.isEmpty()) return null
     val valueCount = signature.authoredParameterCount - first
-    if (operandCount == valueCount) return List(valueCount) { it }
-
-    val writtenCount = valueCount - contexts.size
+    val contextSlots = omittedContextSlots(valueCount, operandCount, contexts)
+    if (contextSlots.isEmpty()) return List(valueCount) { it }
+    val writtenCount = valueCount - contextSlots.size
     if (operandCount != writtenCount) {
         throw LogicDiagnostic(span,
             "call needs $writtenCount arguments with lexical context or $valueCount including every context argument")
     }
-    val contextSlots = contexts.toSet()
     var operand = 0
     return List(valueCount) { slot -> if (first + slot in contextSlots) null else operand++ }
 }
@@ -92,6 +103,8 @@ internal sealed class ContextEvidence(val term: LymTerm, val shape: SourceShape?
     }
 }
 
+internal class MissingLexicalContext(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
 internal sealed interface LexicalContextResolution {
     data class Selected(val name: String, val depth: Int, val evidence: ContextEvidence) : LexicalContextResolution
     data class Ambiguous(val names: List<String>, val representative: Selected) : LexicalContextResolution
@@ -102,7 +115,7 @@ internal sealed interface LexicalContextResolution {
     fun requireCandidate(span: SourceSpan, describe: () -> String): Selected = when (this) {
         is Selected -> this
         is Ambiguous -> representative
-        is Missing -> throw LogicDiagnostic(span, "missing lexical context for ${describe()}" +
+        is Missing -> throw MissingLexicalContext(span, "missing lexical context for ${describe()}" +
             (premise?.let { " (required by $it)" } ?: ""))
     }
 
