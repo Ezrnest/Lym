@@ -157,9 +157,12 @@ def publish(name, compiler, directory, release, version, variant):
         if variant == "compatible":
             provider.write_text(alternative(name, body), encoding="utf-8")
         elif variant == "weaker":
-            law = "#ensures { result == old(this.length) }"
+            # ArrayView.length uses ArrayList.size internally. Weaken a
+            # result guarantee that the independent client alone depends on.
+            observation = "limit" if name == "array-list" else "length"
+            law = "#ensures { result == old(this." + observation + ") }"
             if body.count(law) != 1:
-                raise RuntimeError(f"{name} missing size postcondition")
+                raise RuntimeError(f"{name} missing result postcondition for {observation}")
             provider.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
         descriptor, identity, elapsed = publish_extension(
             compiler, publisher, source, release, sources(source), version,

@@ -87,6 +87,40 @@ public final class Costs {
         slots(ys);
     }
 
+    private static void windows() {
+        var xs = $Fns.withCapacity(5);
+        var shared = new Object();
+        var replacement = new Object();
+        for (int i = 0; i < 5; i++) $Fns.add(xs, shared);
+        Object[] original = backing(xs);
+        reset();
+        var left = $Fns.view(xs, 0, 2);
+        var adjacent = $Fns.view(xs, 2, 5);
+        var overlap = $Fns.view(xs, 1, 3);
+        require(left.s0 == xs && left.s1 == 0 && left.s2 == 2 && adjacent.s0 == xs && overlap.s0 == xs,
+                "view must retain the owner and endpoints");
+        require($Fns.length(left) == 2 && $Fns.length(adjacent) == 3 && $Fns.length(overlap) == 2,
+                "window lengths");
+        require(arrays == 0 && reads == 0 && writes == 0 && wrappers == 0 && listCells == 0 && backingReads == 0,
+                "computing a length materialized a snapshot");
+        Object neighbor = original[2];
+        $Fns.set(left, 1, replacement);
+        require($Fns.get(overlap, 0) == replacement && $Fns.get(adjacent, 0) == shared && original[2] == neighbor,
+                "disjoint slots can hold the same reference");
+        require(arrays == 0 && reads == 2 && writes == 1 && wrappers == 1 && listCells == 0 && bulkCopies == 0,
+                "view access must not copy the array");
+        $Fns.reserve(xs, 13);
+        Object[] current = backing(xs);
+        require(original != current && current[2] == neighbor, "growth must preserve references");
+        reset();
+        $Fns.set(overlap, 1, replacement);
+        require($Fns.get(adjacent, 0) == replacement && current[2] != neighbor && original[2] == neighbor,
+                "view must write through the current owner, leaving the old array untouched");
+        require(arrays == 0 && reads == 1 && writes == 1 && wrappers == 1 && listCells == 0 && bulkCopies == 0,
+                "view access after growth");
+        slots(xs);
+    }
+
     private static void edits(int n) {
         var xs = $Fns.withCapacity(n + 1);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
@@ -133,6 +167,7 @@ public final class Costs {
     public static void main(String[] args) {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
+        windows();
         edits(257);
     }
 }
