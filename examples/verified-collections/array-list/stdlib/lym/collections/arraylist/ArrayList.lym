@@ -13,6 +13,8 @@ public inductive class Storage<A: Type>: Type {
 
 public ghost fun capacityOf<A: Type>(storage: Storage<A>): Size = storage.capacity
 
+public ghost fun storageData<A: Type>(storage: Storage<A>): MutableArray<Option<A>,capacityOf<A>(storage)> = storage.slots
+
 private fun allocate<A: Type>(capacity: Size): Storage<A> #nothrow #terminating #modifies {}
     #ensures { capacityOf(result) == capacity } =
     Storage.store<A>(capacity,makeMutableArray<Option<A>>(capacity,Option.none<A>))
@@ -77,6 +79,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
     public ghost val limit: Size = capacityOf(this.backing)
+    public ghost val contents: List<A> = prefixValues(storageData<A>(this.allocation).snapshot(),this.length.toNat)
     public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
         #ensures { this.length == old(this.length) } = this.count
@@ -89,6 +92,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         readSlot<A>(this.backing,i)
 
     public fun reserve(minimum: Size): Unit
+        #ensures { this.contents == old(this.contents) }
+        #ensures throws { this.contents == old(this.contents) }
         #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
             ∧ natLe(old(this.limit).toNat,this.limit.toNat) }
         #ensures throws { (this.length == old(this.length)) ∧ (this.limit == old(this.limit))
@@ -124,7 +129,17 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             val holds = check { natLe(count.toNat,capacity.toNat) } by proof {
                 @exact(natLeTransitive(count.toNat,oldStore.capacity.toNat,capacity.toNat,fits,keepsCapacity(oldStore.capacity,minimum)))
             }
-            copyPrefix(oldStore.slots,slots,count) using (apart = apart, fits = fits, holds = holds)
+            val source = oldStore.slots
+            ghost val before = source.snapshot()
+            ghost val initial = slots.snapshot()
+            copyPrefix(source,slots,count) using (apart = apart, fits = fits, holds = holds)
+            ghost val copied = slots.snapshot()
+            val steps = check { Copied<Option<A>,oldStore.capacity,capacity,before,initial,Nat.Zero,count.toNat,copied> } by proof {
+                @assumption()
+            }
+            check { prefixValues(copied,count.toNat) == prefixValues(before,count.toNat) } by proof {
+                @exact(copiedValues(steps,fits,holds))
+            }
         } else { throw RuntimeException("inconsistent capacity") }
         this.backing = Storage.store<A>(capacity,slots)
     }

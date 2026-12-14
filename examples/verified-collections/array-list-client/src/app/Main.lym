@@ -8,9 +8,11 @@ import lym.math.nat.order.*
 private class Counter(var value: Nat)
 
 private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit
+    #ensures { xs.contents == old(xs.contents) }
     #ensures { xs.length == old(xs.length) }
     #ensures { natLe(minimum.toNat,xs.limit.toNat) }
     #ensures { natLe(old(xs.limit).toNat,xs.limit.toNat) }
+    #ensures throws { xs.contents == old(xs.contents) }
     #ensures throws { xs.length == old(xs.length) }
     #ensures throws { xs.limit == old(xs.limit) }
     #ensures throws { xs.allocation == old(xs.allocation) } {

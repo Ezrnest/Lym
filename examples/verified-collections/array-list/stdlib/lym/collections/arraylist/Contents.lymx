@@ -1,0 +1,62 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.math.nat.order.*
+import lym.collections.array.*
+import lym.collections.listAppend
+
+// The model is total, including on unused or partly initialized storage.
+// Occupation of the live prefix is a separate property.
+internal ghost fun slot<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Nat): Option<A> #transparent =
+    dite<Option<A>>(Lt<i,n.toNat>,ltDecision(i,n.toNat),
+        { valid -> xs.getIndexed(Index<n>(Size(i),valid)) },{ _ -> Option.none<A> })
+
+internal theorem slotRead<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Nat,valid: Lt<i,n.toNat>):
+    slot(xs,i) == xs.getIndexed(Index<n>(Size(i),valid)) by proof {
+    @exact(dif_pos<Option<A>>(Lt<i,n.toNat>,ltDecision(i,n.toNat),
+        { h -> xs.getIndexed(Index<n>(Size(i),h)) },{ _ -> Option.none<A> },valid))
+}
+
+internal ghost fun includeSlot<A: Type>(prefix: List<A>,entry: Option<A>): List<A> #transparent = when (entry) {
+    case Option.some(x) => listAppend(prefix,List.cons<A>(x,List.nil<A>))
+    case Option.none => prefix
+}
+
+public ghost fun prefixValues<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Nat): List<A> = when (length) {
+    case Nat.Zero => List.nil<A>
+    case Nat.Succ(i) => includeSlot(prefixValues(xs,i),slot(xs,i))
+}
+
+internal theorem sameValues<A: Type,n: Size,m: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,m>,length: Nat):
+    ((i: Nat) -> Lt<i,length> -> slot(ys,i) == slot(xs,i)) -> prefixValues(ys,length) == prefixValues(xs,length) by proof {
+    @induct(length) {
+        case Nat.Zero => { @intro(same) @exact(refl) }
+        case Nat.Succ(k) with ih => {
+            @intro(same)
+            @have(earlier, prefixValues(ys,k) == prefixValues(xs,k)) {
+                @exact(ih({ i, below -> same(i)(natLeStep(Nat.Succ(i),k,below)) }))
+            }
+            @have(step, includeSlot(prefixValues(ys,k),slot(ys,k)) == includeSlot(prefixValues(xs,k),slot(xs,k))) {
+                @rewrite(earlier)
+                @rewrite(same(k)(ltSucc(k)))
+                @exact(refl)
+            }
+            @exact(step)
+        }
+    }
+}
+
+internal theorem copiedValues<A: Type,n: Size,m: Size,xs: Array<Option<A>,n>,ys: Array<Option<A>,m>,length: Nat,out: Array<Option<A>,m>>(
+    steps: Copied<Option<A>,n,m,xs,ys,Nat.Zero,length,out>,fits: natLe(length,n.toNat),holds: natLe(length,m.toNat)):
+    prefixValues(out,length) == prefixValues(xs,length) by proof {
+    @apply(sameValues(xs,out,length))
+    @intro(i)
+    @intro(below)
+    @have(left, Lt<i,n.toNat>) { @exact(natLeTransitive(Nat.Succ(i),length,n.toNat,below,fits)) }
+    @have(right, Lt<i,m.toNat>) { @exact(natLeTransitive(Nat.Succ(i),length,m.toNat,below,holds)) }
+    @rewrite(slotRead(xs,i,left))
+    @rewrite(slotRead(out,i,right))
+    @exact(copiedSlot(steps,i)(leZero(i))(below)(left)(right))
+}
