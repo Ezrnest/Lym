@@ -60,6 +60,8 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     val roots = mutableListOf<Path>()
     val files = mutableListOf<Path>()
     val libraries = mutableListOf<LogicLibraryInput>()
+    val nextLibraries = mutableListOf<LogicLibraryInput>()
+    var sessionProof: String? = null
     var reportWork = false
     var reportReads = false
     var reportTactics = false
@@ -89,10 +91,16 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val arg = tail.next()
             when {
                 arg == "--source-root" && tail.hasNext() -> roots.add(Path.of(tail.next()))
-                arg == "--library" && tail.hasNext() -> {
+                (arg == "--library" || sessionReport && arg == "--next-library") && tail.hasNext() -> {
                     val location = Path.of(tail.next())
                     if (!tail.hasNext()) { err.println(usage); return 2 }
-                    libraries.add(LogicLibraryInput(location, tail.next()))
+                    val selection = if (arg == "--library") libraries else nextLibraries
+                    selection.add(LogicLibraryInput(location, tail.next()))
+                }
+                arg == "--proof" && sessionReport && sessionProof == null && tail.hasNext() -> {
+                    val name = tail.next()
+                    if (name.startsWith('-')) { err.println(usage); return 2 }
+                    sessionProof = name
                 }
                 arg == "--output" && (action == "publish" || export) && output == null && tail.hasNext() -> output = Path.of(tail.next())
                 arg == "--publication" && export && expectedPublication == null && tail.hasNext() ->
@@ -200,11 +208,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                     else -> session.check(files, roots)
                 }
                 if (sessionReport) {
-                    val first = timings.measurePhase("session-first") { inspect() }
-                    val repeat = timings.measurePhase("session-repeat") { inspect() }
-                    out.println(jsonObject("first" to renderCheckReport(first, includeWork = true),
-                        "repeat" to renderCheckReport(repeat, includeWork = true)))
-                    return 0
+                    return reportSession(session, ::inspect, nextLibraries, sessionProof, timings, out)
                 }
                 inspect()
             }

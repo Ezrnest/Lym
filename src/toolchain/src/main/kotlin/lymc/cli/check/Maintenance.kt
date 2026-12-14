@@ -3,14 +3,18 @@ package lymc.cli.check
 import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.system.exitProcess
+import lymc.toolchain.CheckedCompilation
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.CompilationTimings
+import lymc.toolchain.LogicLibraryInput
 import lymc.toolchain.ProofInput
+import lymc.toolchain.measurePhase
+import lymc.toolchain.replaySummary
 import lymc.toolchain.verifyProof
 
 private val maintenanceUsage = """
     lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold] [--timings]
-    lym-maintenance check-session [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+    lym-maintenance check-session [--timings] [--proof NAME] [--module NAME] [--source-root DIR] [--library FILE SHA256]... [--next-library FILE SHA256]... SOURCE...
     lym-maintenance replay NAME [--dependencies] [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance export-proof NAME --output FILE [--timings] [--publication SHA256 [--support]] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance export-worker NAME --output FILE --publication SHA256 [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
@@ -23,6 +27,32 @@ internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStre
         runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
     "verify-proof" -> runProofAudit(args.drop(1), out, err)
     else -> { err.println(maintenanceUsage); 2 }
+}
+
+/** A replacement is a complete new selection of pinned libraries in the same session.
+ * Report each checked result before changing the selection. Failed checks never become cache hits. */
+internal fun reportSession(
+    session: CompilationSession, inspect: () -> CheckedCompilation, next: List<LogicLibraryInput>,
+    proof: String?, timings: CompilationTimings?, out: PrintStream,
+): Int {
+    val reports = mutableListOf<Pair<String, String>>()
+    fun check(stage: String, prepare: () -> Unit = {}): Int = logicDiagnostics(reject = { diagnostic, _ ->
+        reports += stage to renderCheckReport(diagnostic = diagnostic)
+        1
+    }) {
+        val result = timings.measurePhase("session-$stage") {
+            prepare()
+            inspect()
+        }
+        val summary = proof?.let { timings.measurePhase("proof-$stage") { result.replaySummary(it) } }
+        reports += stage to renderCheckReport(result, includeWork = true, replay = summary)
+        0
+    }
+    val first = check("first")
+    val repeated = if (first == 0) check("repeat") else 0
+    val replaced = if (next.isEmpty()) 0 else check("replaced") { session.replaceLibraries(next) }
+    out.println(jsonObject(*reports.toTypedArray()))
+    return maxOf(first, repeated, replaced)
 }
 
 private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream): Int =

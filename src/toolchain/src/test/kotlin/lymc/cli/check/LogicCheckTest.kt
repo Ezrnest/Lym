@@ -85,6 +85,65 @@ class LogicCheckTest {
         maintain(2, "check-session", "--tactic-trace", input)
     }
 
+    @Test fun sessionReportReplacesPinnedLibrariesAndReplaysTheSameTheoremAfterEachSelection() {
+        fun rules(order: String, file: String): List<String> {
+            val src = source("provider/laws/Rules.lymx", """
+                package laws
+                public theorem initial(n: Nat): n == n by proof { @exact(refl) }
+                public theorem later(n: Nat): n == n by proof { @exact(refl) }
+                public theorem guarded(n: Nat, premise: n == 0): n == n by proof { @exact(refl) }
+                public rulegroup choose { $order }
+            """)
+            val target = root.resolve("$file.lymlib")
+            val receipt = run(0, "publish", "--module", "laws", "--output", target.toString(), src)
+            Files.delete(Path.of(src))
+            return listOf(target.toString(), receipt.lineSequence().single { it.startsWith("sha256=") }.substringAfter('='))
+        }
+
+        val initial = rules("initial, later", "first")
+        val later = rules("later, initial", "second")
+        val guarded = rules("guarded", "unusable")
+        val src = source("customer/client/Pick.lymx", """
+            package client
+            import laws.choose
+            public theorem pick(n: Nat): n == n by proof { @solve(choose) }
+        """)
+        fun replace(exit: Int, before: List<String>, after: List<String>) = maintain(exit, "check-session",
+            "--library", *before.toTypedArray(), "--next-library", *after.toTypedArray(), "--proof", "client.pick", src)
+        val changed = replace(0, initial, later)
+        val parts = changed.split("\"repeat\":", "\"replaced\":")
+        assertEquals(3, parts.size)
+        val types = parts.map {
+            assertContains(it, "\"proofReplay\":{\"target\":\"client.pick\"")
+            it.substringAfter("\"typeSha256\":\"").substringBefore('"')
+        }
+        assertEquals(64, types.first().length)
+        assertEquals(1, types.distinct().size)
+        assertContains(parts[0], "\"opaque\":[\"laws.initial\"]")
+        assertContains(parts[1], "\"opaque\":[\"laws.initial\"]")
+        assertContains(parts[1], "\"module\":\"client\",\"rebuilt\":false,\"reused\":true")
+        assertContains(parts[2], "\"opaque\":[\"laws.later\"]")
+        assertContains(parts[2], "\"module\":\"client\",\"rebuilt\":true")
+        assertContains(parts[2], later.last())
+        assertFalse(initial.last() in parts[2])
+        val failed = replace(1, initial, guarded).substringAfter("\"replaced\":")
+        assertContains(failed, "\"passed\":false")
+        assertContains(failed, "premise")
+        assertFalse("proofReplay" in failed)
+        val recovered = replace(1, guarded, later)
+        assertFalse("\"repeat\":" in recovered)
+        assertContains(recovered.substringBefore("\"replaced\":"), "\"passed\":false")
+        assertContains(recovered.substringAfter("\"replaced\":"), "\"opaque\":[\"laws.later\"]")
+        val invalid = replace(1, initial, listOf(later.first(), initial.last()))
+        assertContains(invalid.substringAfter("\"replaced\":"), "\"code\":\"check.input\"")
+        run(2, "check", "--next-library", *initial.toTypedArray(), src)
+        run(2, "check", "--proof", "client.pick", src)
+        maintain(2, "check-session", src, "--next-library", later.first())
+        maintain(2, "check-session", "--proof", "client.pick", "--proof", "pick", src)
+        assertContains(maintain(1, "check-session", "--library", *initial.toTypedArray(), "--proof", "other", src),
+            "unknown exported declaration")
+    }
+
     @Test fun checkingASourceIncludesItsPackageAndImportsWithoutUnrelatedPackages() {
         source("lym.project", "source src")
         source("src/support/Api.lymx", """

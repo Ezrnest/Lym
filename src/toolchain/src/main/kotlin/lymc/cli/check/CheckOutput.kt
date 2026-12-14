@@ -8,12 +8,14 @@ import lymc.frontend.SourceSpan
 import lymc.frontend.TacticTrace
 import lymc.toolchain.CheckedCompilation
 import lymc.toolchain.LogicObservations
+import lymc.toolchain.ProofReplaySummary
 
 internal fun renderCheckReport(
     compilation: CheckedCompilation? = null,
     diagnostic: Diagnostic? = null,
     includeWork: Boolean = false,
     observations: LogicObservations? = null,
+    replay: ProofReplaySummary? = null,
 ): String = jsonObject(
     "schemaVersion" to "2",
     "stage" to jsonString("check"),
@@ -58,6 +60,10 @@ internal fun renderCheckReport(
         observations?.dependencyReads?.let { "dependencyReads" to jsonStrings(it) },
         observations?.tacticTrace?.let { "tacticTrace" to jsonArray(it.map(::tacticJson)) },
         observations?.contextTrace?.let { "contextTrace" to jsonArray(it.map(::contextJson)) },
+        replay?.let { "proofReplay" to jsonObject(
+            "target" to jsonString(it.name), "type" to jsonString(it.type), "typeSha256" to jsonString(it.typeSha256),
+            "certificates" to it.certificates.toString(), "opaque" to jsonStrings(it.opaque), "axioms" to jsonStrings(it.axioms),
+        ) },
     ).toTypedArray(),
 )
 
