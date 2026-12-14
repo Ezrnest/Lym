@@ -26,7 +26,7 @@ class CoreInterfaceProjection internal constructor(val entries: List<CoreInterfa
 class CheckedCoreImplementation internal constructor(
     internal val delta: CheckedEnvironmentDelta, internal val signatures: Map<LName, LDeclaration>,
 ) {
-    val externalReferences: Set<LName> get() = delta.requiredDeclarations.mapTo(linkedSetOf()) { it.name }
+    val externalReferences: Set<LName> get() = delta.referencedNames.toSet()
     fun implements(name: LName): Boolean = delta.declarations[name]?.kind == LDeclarationKind.CHECKED_DEFINITION
 }
 

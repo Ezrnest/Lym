@@ -7,6 +7,7 @@ import kotlinx.collections.immutable.toPersistentMap
 internal class CheckedEnvironmentDelta private constructor(
     private val additions: LymEnvironment,
     private val requirements: Map<LName, LDeclaration>,
+    private val layoutSupport: Map<LName, LDeclaration>,
     val termNodes: Long,
     private val requiredQuotient: CoreQuotientPrimitives?,
     private val naturalNumbers: CoreNatPrimitives?,
@@ -17,7 +18,9 @@ internal class CheckedEnvironmentDelta private constructor(
     private val introducedTextLayout: CoreTextPrimitives?,
     val nativeOperations: Map<LName, CoreNativeRule>,
 ) {
-    internal val requiredDeclarations: Collection<LDeclaration> get() = requirements.values
+    /** Lexical checks apply to names actually referenced by terms, proofs and elimination metadata.
+     * Literal layouts additionally pin implementation details which were not named by the author. */
+    internal val referencedNames: Set<LName> get() = requirements.keys
     val declarations: Map<LName, LDeclaration> get() = additions.declarationsByName
     val inductives: Map<LName, LInductiveClass> get() = additions.inductivesByName
     val quotientPrimitives: CoreQuotientPrimitives? get() = additions.quotientPrimitives
@@ -27,6 +30,7 @@ internal class CheckedEnvironmentDelta private constructor(
 
     fun installIn(target: LymEnvironment, prefix: Set<LName>? = null): LymEnvironment? {
         if (requirements.any { (name, declaration) -> target.lookup(name) !== declaration }) return null
+        if (layoutSupport.any { (name, declaration) -> target.lookup(name) !== declaration }) return null
         if (requiredQuotient != null && target.quotientPrimitives?.sameRegistration(requiredQuotient) != true) return null
         if (quotientFamily != null && target.quotientPrimitives != null) return null
         if (naturalNumbers != null && target.natPrimitives?.sameRegistration(naturalNumbers) != true) return null
@@ -202,15 +206,26 @@ internal class CheckedEnvironmentDelta private constructor(
                     }
                 }
             val termNodes = visitConstants(roots, termNodeLimit, ::acceptLiteral, ::requireDeclaration) ?: return null
-            val activeText = introducedText ?: dependencies.textPrimitives
-            if ((needsText || introducedText != null) &&
-                activeText?.requiredNames?.all(::requireDeclaration) != true) {
-                return null
-            }
             if (nativeOperations.values.any { !it.dependencies.keys.all(::requireDeclaration) }) return null
-            if ((neededScalars.values + introducedScalars.values).any { !it.requiredNames.all(::requireDeclaration) }) return null
-            val quotient = dependencies.quotientPrimitives?.takeIf { bundle -> bundle.declarations.any { it.name in requirements } }
-            return CheckedEnvironmentDelta(additions, requirements, termNodes, quotient, naturalNumbers, integers, needsText,
+            val layoutSupport = buildMap {
+                fun requireLayout(name: LName): Boolean {
+                    if (name !in requirements && additions.lookup(name) == null) {
+                        put(name, dependencies.lookup(name) ?: return false)
+                    }
+                    return true
+                }
+                val activeText = introducedText ?: dependencies.textPrimitives
+                if ((needsText || introducedText != null) && activeText?.requiredNames?.all(::requireLayout) != true) {
+                    return null
+                }
+                for (layout in neededScalars.values + introducedScalars.values) {
+                    if (!layout.requiredNames.all(::requireLayout)) return null
+                }
+            }
+            val quotient = dependencies.quotientPrimitives?.takeIf { bundle ->
+                bundle.declarations.any { it.name in requirements || it.name in layoutSupport }
+            }
+            return CheckedEnvironmentDelta(additions, requirements, layoutSupport, termNodes, quotient, naturalNumbers, integers, needsText,
                 neededScalars, introducedScalars, introducedText, nativeOperations)
         }
     }

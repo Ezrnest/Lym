@@ -164,6 +164,8 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 发布物可附带分开编码的编译期策略实现。每个需要私有实现的公开策略保留其受检 Core 闭包。安装器先装入普通逻辑接口，再在独立作用域内检查实现及与原签名的一致性。签发摘要及依赖失效身份包含编译期策略实现，调用时按已安装的声明及依赖身份打开受预算限制的求值作用域。证书生成后按普通逻辑接口核验和重放。 [发布策略测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
 
+安装时区分策略在项、证据和消去信息中引用的声明，以及解释字面量所需的底层布局。前者要通过可见性检查，两者在重新使用时都须匹配原声明的身份。例如，报告失败的字符串可以依赖字符编码用到的受检布局。若同一个实现还在任一子项中显式调用私有构造器，仍须拒绝。[布局依赖回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/TacticLayoutDependencyTest.kt)
+
 ## 构建与信任边界
 
 | 所有者 | 职责 |
