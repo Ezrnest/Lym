@@ -48,7 +48,7 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 [全函数程序](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt) 由 `elaboratePureProgram` 生成 `SirFunction` 和核心定义。存在成功后件时，证书中的 `result` 绑定到该函数的实际应用。[`PureLoopElaboration`](../../src/frontend/src/main/kotlin/lymc/elab/PureLoopElaboration.kt) 把支持的局部赋值和 `while` 转换为新的局部版本与受检循环调用。
 
-结构递归和[关系递归](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)共用[参数抽象](../../src/frontend/src/main/kotlin/lymc/elab/RecursiveParameters.kt)。在泛型前缀之后绑定下降参数，将其余形参和前提按原顺序放入返回族。关系在原词法作用域中解析，再检查它是否只依赖固定的泛型参数。入口处给 `wellFoundedRec` 传入实际索引、`ghost` 见证和步骤函数。步骤函数中只开放本轮的参数和前提。匹配下降参数时，回调与其他依赖它的形参一起在分支内细化。
+结构递归和[关系递归](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)共用[参数抽象](../../src/frontend/src/main/kotlin/lymc/elab/RecursiveParameters.kt)。在泛型前缀之后绑定下降参数，将其余形参和前提按原顺序放入返回族。关系在原词法作用域中解析，再检查它是否只依赖固定的泛型参数。关系形式给 `wellFoundedRec` 传入实际索引、`ghost` 见证和步骤函数。自然数度量形式把度量抽象成下降参数的函数，给 [`measureRec`](../../prelude/lym/math/nat/recursion/Measure.lymx) 传入该函数、实际索引和步骤函数。递归和纯循环共用按度量构造可达性见证的 `measureAccessibility`。步骤函数中只开放本轮的参数和前提。匹配下降参数时，回调与其他依赖它的形参一起在分支内细化。
 
 回调要求先给索引和下降证据，再给返回族中的其余实参。递归调用在源码位置构造普通函数，先按源码顺序绑定实参和前提，再绑定下降证据，最后按回调的签名调用。只有一个索引时直接使用回调。证据使用实例化后的实际索引检查，程序对应检查和内核分别核验 SIR 与核心定义。见[递归语义](../language-reference/08-effects-purity-termination.md#良基关系)。
 

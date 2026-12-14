@@ -1,0 +1,18 @@
+package route
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+public inductive class Cursor(distance: Nat, light: Bool): Type
+
+public ghost fun height(c: Cursor): Nat #transparent = c.distance
+
+public fun finish(c: Cursor): Bool #transparent #decreases { height(c) } = when (c) {
+    case Cursor(n, light) => when (n) {
+        case Zero => light
+        case Succ(k) => finish(Cursor(k, !light))
+    }
+}
+
+public fun route(distance: Nat, light: Bool): Bool #transparent = finish(Cursor(distance, light))

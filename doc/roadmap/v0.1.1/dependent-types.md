@@ -82,7 +82,7 @@
 | --- | --- |
 | 展开构造器形状的可达性树 | `wellFoundedRecStep` 用计算规则。任意树的展开用 `wellFoundedRecUnfold`，递归调用取实际的 `accessibilityBelow` 子树 |
 | 更换同一位置的可达性树 | `wellFoundedRecIndependent` 对第一棵树归纳，在每个子位置比较两棵树的结果。步骤函数须满足 `RespectsCalls`，即调用结果逐点相等时步骤结果相等 |
-| 各递归调用都使用同一个见证生成器 | `wellFoundedRecEquation` 先沿真实子树展开，再用前一条定理比较它和生成器在子位置给出的树。[自然数强递归](../../../prelude/lym/math/nat/recursion/Basic.lymx)的 `natStrongRecUnfold` 取严格小于关系 |
+| 各递归调用都使用同一个见证生成器 | `wellFoundedRecEquation` 先沿真实子树展开，再用前一条定理比较它和生成器在子位置给出的树。[自然数强递归](../../../prelude/lym/math/nat/recursion/Basic.lymx)的 `natStrongRecUnfold` 取严格小于关系。[游标](acceptance.md#按距离递归的游标)在给定度量上使用 `measureRecUnfold`，新旧游标的其余字段可以不同 |
 
 可达性树在 `Type` 中。以上结论不假设所有树相等，也不要求导入函数外延性。[倒数序列](acceptance.md#良基递归的展开方程)按每次下降二步生成带长度的链，客户证明每次只取一步的方程。
 

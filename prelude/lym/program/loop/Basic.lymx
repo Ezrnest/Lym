@@ -6,7 +6,7 @@ import lym.logic.decidable.boolCasesWithEquation
 import lym.logic.wellfounded.*
 import lym.math.nat.*
 import lym.math.nat.order.*
-import lym.math.nat.recursion.natAccessibility
+import lym.math.nat.recursion.measureAccessibility
 public import lym.program.control.*
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
@@ -137,20 +137,15 @@ public theorem runCheckedWhileStepMatchesAccessibility<S: Type u, R: Sort v>(mea
     @exact(checkedLoopBoundMatchesAccessibility<S, R>(measure, step, measure(initial))(initial, natLeReflexive(measure(initial)), tree))
 }
 
-private fun rankedAccess<S: Type u>(measure: S -> Nat, state: S):
-    AccessibilityTree<S, { next: S, at: S -> Lt<measure(next), measure(at)> }, state> =
-    accessibilityPullback<S, Nat, Lt, { next: S, at: S -> Lt<measure(next), measure(at)> }>(
-        measure, { next, at, smaller -> smaller }, state, natAccessibility(measure(state)))
-
 private theorem checkedLoopBoundIndependent<S: Type u, R: Sort v>(measure: S -> Nat,
     step: (state: S) -> LoopStep<Subtype<S, { next: S -> Lt<measure(next), measure(state)> }>, R>,
     state: S, first: Nat, firstBound: natLe(measure(state), first), second: Nat, secondBound: natLe(measure(state), second)
 ): checkedLoopBound<S, R>(measure, step, first, state, firstBound) ==
     checkedLoopBound<S, R>(measure, step, second, state, secondBound) by proof {
     @rewriteBack(checkedLoopBoundMatchesAccessibility<S, R>(measure, step, first)(
-        state, firstBound, rankedAccess(measure, state)))
+        state, firstBound, measureAccessibility(measure, state)))
     @exact(checkedLoopBoundMatchesAccessibility<S, R>(measure, step, second)(
-        state, secondBound, rankedAccess(measure, state)))
+        state, secondBound, measureAccessibility(measure, state)))
 }
 
 private theorem checkedLoopBoundUnfold<S: Type u, R: Sort v>(measure: S -> Nat,

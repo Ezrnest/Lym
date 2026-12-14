@@ -45,7 +45,9 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 用 `#decreases { measure }` 声明普通顶层函数的递归度量。度量在形参和前提的作用域内检查为 `Nat`。每次直接自调用都用实际实参实例化度量与 `#requires`，证明 `natLe(Succ(递归调用度量), 调用者度量)`。下降证据可来自调用所在分支的局部事实或 `check`。递归保持类型参数与层级。
 
-例如，归并排序的两半分别需要长度下降证明。纯函数的度量递归可用源码库的 `natStrongRec` 和等式传输表示。当前检查器接受带 `#terminating` 的普通程序的自然数度量，[`#total` 函数](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt)可使用下述关系形式，尚不接受花括号内的一般度量表达式。
+例如，归并排序的两半分别需要长度下降证明。当前检查器接受带 `#terminating` 的普通程序的自然数度量。对[全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)，度量可以是一个普通数据形参上的表达式，形参的类型在调用之间固定。其余形参和返回类型可依赖它。适用的参数组和前提限制与下述关系形式相同。
+
+[游标](../../tests/installed-toolchain/recursion/route/Trail.lymx)每步重新构造并翻转标志，度量只读剩余距离。`#decreases { height(c) }` 按距离检查新游标，程序仍向下一步传递整个游标。若下降目标按定义化为自然数小于等于自身，检查器可自动给出反身性证明。
 
 ### 良基关系
 
@@ -112,7 +114,7 @@ mutual {
 
 `lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收索引值 `x`、`x` 的 `ghost` 可达性见证和递归步骤。递归步骤接收每次调用的索引作为普通实参。调用递归回调时须证明子索引相对于本次索引下降，返回值可依赖子索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。任意可达性树都能用 `wellFoundedRecUnfold` 展开，此时回调在 `accessibilityBelow(tree, y, edge)` 指定的实际子树上计算。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx)
 
-若希望在每个子位置 `y` 都直接使用 `access(y)`，须证明 `RespectsCalls`。它要求在同一位置给步骤函数两组递归回调，若它们在每个更小的输入及相应下降证据上结果相等，则两次步骤的结果也相等。`wellFoundedRecIndependent` 据此证明换树不改变递归结果，`wellFoundedRecEquation` 给出使用 `access` 的展开方程。自然数情形使用 `natStrongRecUnfold`。[倒数序列](../../tests/installed-toolchain/recursion/stride/Countdown.lymx)只需要比较实际使用的那次调用，没有假设回调函数本身相等。[一步展开的客户证明](../../tests/installed-toolchain/recursion/client/Countdown.lymx)
+若希望在每个子位置 `y` 都直接使用 `access(y)`，须证明 `RespectsCalls`。它要求在同一位置给步骤函数两组递归回调，若它们在每个更小的输入及相应下降证据上结果相等，则两次步骤的结果也相等。`wellFoundedRecIndependent` 据此证明换树不改变递归结果，`wellFoundedRecEquation` 给出使用 `access` 的展开方程。自然数情形使用 `natStrongRecUnfold`。对数据上的自然数度量，[`measureRecUnfold`](../../prelude/lym/math/nat/recursion/Measure.lymx) 给出相同形式的方程。[倒数序列](../../tests/installed-toolchain/recursion/stride/Countdown.lymx)只需要比较实际使用的那次调用，没有假设回调函数本身相等。[一步展开的客户证明](../../tests/installed-toolchain/recursion/client/Countdown.lymx)
 
 `lym.logic.wellfounded.product` 的 `ProductDecrease` 要求两个分量都下降。给定两个分量各自的 `AccessibilityTree` 见证，`productAccessibility` 构造积关系的见证。 [积关系定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/product/Basic.lymx)
 

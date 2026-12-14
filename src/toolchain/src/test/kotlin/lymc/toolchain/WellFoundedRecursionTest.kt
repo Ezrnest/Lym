@@ -70,6 +70,20 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun aNaturalMeasureKeepsTheDependentResultAndTheOtherParameters() {
+        val path = "step/Series.lymx"
+        val text = fixtures.resolve(path).readText()
+            .replace("#decreases (n, Lt, natAccessibility(n))", "#decreases { n }")
+        val file = source(path, text)
+        val customer = source("client/Series.lymx", fixtures.resolve("client/Series.lymx").readText())
+        CompilationSession().use { session ->
+            session.check(listOf(file, customer), roots)
+            file.writeText(text.replace("k, next, true", "k, next, false"))
+            val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+            assertContains(error.message.orEmpty(), "precondition")
+        }
+    }
+
     @Test fun abstractRelationsAndWitnessesCheckBothProgramAndSpecificationCalls() {
         val text = """
             package walk
@@ -118,6 +132,27 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
             public theorem result(): size(7) == 7 by proof { @exact(refl) }
         """.trimIndent())
         CompilationSession().use { it.check(listOf(file), roots).program("single.size").prepare().function }
+    }
+
+    @Test fun aGhostMeasureDecreasesWhenTheActualCursorIsRebuilt() {
+        val path = "route/Trail.lymx"
+        val text = fixtures.resolve(path).readText()
+        val file = source(path, text)
+        val archive = root.resolve("route.lymlib")
+        val publication = CompilationSession().use { session ->
+            val publication = session.publishInterface(listOf(file), roots, archive, "route")
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("Cursor(k, !light)", "Cursor(Succ(k), !light)", "declared decrease")
+            reject("height(c) }", "c.light }", "Nat measure")
+            publication
+        }
+        Files.delete(file)
+        val customer = source("client/Trail.lymx", fixtures.resolve("client/Trail.lymx").readText())
+        CompilationSession(listOf(LogicLibraryInput(archive, publication.sha256))).use { it.check(listOf(customer), roots) }
     }
 
     @Test fun changingOneRecursiveArgumentChecksBothTheEdgeAndItsReturnFamily() {

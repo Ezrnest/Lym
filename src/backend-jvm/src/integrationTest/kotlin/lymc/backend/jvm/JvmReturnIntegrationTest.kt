@@ -196,6 +196,23 @@ class JvmReturnIntegrationTest {
         }
     }
 
+    @Test fun measuredSourceErasesTheGhostDistanceAndKeepsTheRebuiltCursor() {
+        val source = recursionSource("route", "Trail.lymx")
+        val entry = CompilationSession().use {
+            it.check(listOf(source), listOf(output)).program("route.route").prepare()
+        }
+        val candidate = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        assertFalse(candidate.functions.any { it.name.contains("height") || it.name.contains("measureAccessibility") })
+        val jar = output.resolve("route.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 9, 20)) for (start in listOf(false, true)) {
+                assertEquals((start xor (n % 2 == 1)).toString(), executable.display(n, start))
+            }
+        }
+    }
+
     @Test fun wellFoundedCountdownReturnsEveryIndexInOrderAcrossTwoStepCalls() {
         val provider = recursionSource("stride")
         val entry = CompilationSession().use {

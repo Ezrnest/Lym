@@ -1087,12 +1087,8 @@ internal fun elaborateEffectBody(
     val recursionOrder = if (prepared.signature.measure != null) EffectRecursionOrder(peers.keys.toList()) else null
     fun descent(scope: LogicScope, target: LName, child: LymTerm, current: LymTerm, span: SourceSpan): LymTerm {
         val relation = checkNotNull(recursionOrder).relation(prepared.signature.name, target)
-        val reflexive = EffectRecursionOrder.Relation.AT_MOST.goal(child, child)
-        fun direct(goal: LymTerm): LymTerm? {
-            terms.assumption(scope, goal)?.let { return it }
-            if (!kernel.isDefEq(scope.context, prop(), goal, reflexive)) return null
-            return LymTerm.App(LymTerm.Const(EffectRecursionOrder.reflexive), child)
-        }
+        fun direct(goal: LymTerm): LymTerm? =
+            terms.assumption(scope, goal) ?: terms.naturalReflexivity(scope, goal, child)
         fun prove(goal: LymTerm): LymTerm? = direct(goal) ?: scope.localEvidence().firstNotNullOfOrNull { evidence ->
             val equality = Equality.read(kernel.infer(scope.context, evidence)) ?: return@firstNotNullOfOrNull null
             val position = scope.localPosition(equality.left) ?: return@firstNotNullOfOrNull null

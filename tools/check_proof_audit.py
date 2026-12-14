@@ -398,6 +398,29 @@ def series_case(checker, record, *, profile=False):
             audit.verify(f"{label}WithProvider", f"client.{label}", [lower])
 
 
+def trail_case(checker, record, *, profile=False):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        names = ("unfold", "turnOnce", "atZero", "odd", "even")
+        with audit.issue() as issuer:
+            provider, _ = issuer.publish("route", RECURSION, ["route/Trail.lymx"])
+            check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, [
+                ("unchanged", "Cursor(k, !light)", "Cursor(Succ(k), !light)", ["declared decrease"]),
+                ("badRank", "height(c) }", "c.light }", ["Nat measure"]),
+            ])
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(RECURSION, "client", ["client/Trail.lymx"], issuer.libraries)
+            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("noAgreement", "(turn, agrees)", "(turn, turn)", ["type mismatch"]),
+                ("wrongTurn", "== finish(Cursor(k, !light))", "== finish(Cursor(k, light))", ["type mismatch"]),
+                ("wrongResult", "route(9, true) == false", "route(9, true) == true", ["type mismatch"]),
+            ])
+            for name in names:
+                issuer.export(f"client.{name}", client)
+        for name in names:
+            audit.verify(name, f"client.{name}", verified={"client.unfold"} if name == "turnOnce" else ())
+
+
 def finite_case(checker, record, *, profile=False):
     base = "fixture.quotient"
     prop, sound = "lym.logic.extensionality.propExt", "lym.quotient.quotSound"
@@ -534,6 +557,7 @@ CASES = {
     "category": category_case,
     "recursion": recursion_case,
     "series": series_case,
+    "trail": trail_case,
     "levels": example("binary", ["binary/Relation.lymx"],
         "client/Relation.lymx", "binary.swap", "client.joined",
         variants=(("symbolic", "client.symbolic"), ("guarded", "client.guarded"), ("concrete", "client.concrete")),

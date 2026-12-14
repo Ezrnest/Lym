@@ -266,6 +266,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)对单步前驱检查 0、1、8、41 的返回值和见证擦除。对序列检查长度 0、1、2、5、10 的每一项。两例都先核验从受检程序到 MIR 的擦除，再编译运行。
 
+### 按距离递归的游标
+
+[提供方](../../../tests/installed-toolchain/recursion/route/Trail.lymx)用 `ghost` 函数读取游标的剩余距离。每次递归重建游标，距离减一，标志翻转。[客户](../../../tests/installed-toolchain/recursion/client/Trail.lymx)证明步骤函数只依赖实际使用的回调结果，用 [`measureRecUnfold`](../../../prelude/lym/math/nat/recursion/Measure.lymx) 导出任意游标的展开方程，进而证明任意正距离的单步公式。证明无需函数外延。检查器拒绝保持原距离递归、以布尔值作度量、给错回调一致性证明、漏掉翻转及写错结果。
+
+安装版 `--case trail --jobs 1 --profile` 用 22.12 秒。首次检查客户八条声明用 918 毫秒，同会话复查和新进程恢复分别用 2 和 856 毫秒，均未重新定型。移走双方源码、发布库和签发缓存后，五份证明各自完整复核，用时 1.58 至 1.63 秒。展开方程占 21,382 字节，单步定理占 22,176 字节，后者包含展开方程。五份都没有待补定理或公理依赖。
+
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)核对两种初始标志和距离 0、1、2、9、20，并检查度量函数及可达性见证未进入执行代码。
+
 ### 多动机归纳
 
 [生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。

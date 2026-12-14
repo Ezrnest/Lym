@@ -52,7 +52,7 @@ internal fun elaboratePureProgram(
     }
     if (!total ||
         declaration.reads?.places != null || declaration.modifies?.places != null ||
-        declaration.decreases != null || declaration.noThrowProof != null ||
+        declaration.noThrowProof != null ||
         declaration.noEscape.isNotEmpty() || declaration.throwsTypes != null ||
         declaration.tacticAnnotation != null || declaration.coercionRoles.isNotEmpty() ||
         declaration.mutualGroup != null
@@ -144,23 +144,22 @@ internal fun elaboratePureProgram(
                     ?: equalityReflexivity(kernel.whnf(local.context, goal), clause.span)
             }
         }
+    val decrease = declaration.wellFoundedDecrease?.span ?: declaration.decreases?.span
     fun programValue(expression: Expr): PureProgramBody {
-        val clause = declaration.wellFoundedDecrease
+        val span = decrease
             ?: return terms.programDefinition(expression, scope, result, declaration.typeParams.size, name, checkedReturn)
         if (declaration.extensionMemberName != null || observedFields.isNotEmpty() || remaining > 0 ||
             declaration.ghostParameterPositions().isNotEmpty()) {
-            throw LogicDiagnostic(clause.span, "well-founded recursion needs a single group of ordinary top-level parameters")
+            throw LogicDiagnostic(span, "well-founded recursion needs a single group of ordinary top-level parameters")
         }
-        return wellFoundedProgram(terms, kernel.typeQueries(), scope, result, clause, declaration, expression)
+        return wellFoundedProgram(terms, kernel.typeQueries(), scope, result, span, declaration, expression)
     }
 
     val checkedBody = try {
         terms.totalDefinition = TotalDefinition(name, requirements, finalRequirements)
         if (body != null) programValue(body) else {
             val script = checkNotNull(proofBody)
-            declaration.wellFoundedDecrease?.let {
-                throw LogicDiagnostic(it.span, "well-founded recursion requires a program body")
-            }
+            if (decrease != null) throw LogicDiagnostic(decrease, "well-founded recursion requires a program body")
             val elimination = script.statements.singleOrNull() as? ProofStmt.When
             if (elimination != null && elimination.branches.isEmpty()) {
                 programValue(Expr.When(elimination.subject, emptyList(), elimination.span))

@@ -33,6 +33,8 @@ import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallbackType
 import lymc.sir.ExceptionAncestry
 import lymc.sir.EffectCore
+import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.NominalAllocationOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.NominalStableFieldOperand
@@ -263,7 +265,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT64),
     decisionFamily, decisionFamily.child("rec"), decisionFamily.child("isTrue"), decisionFamily.child("isFalse"),
     pullResultFamily, pullResultFamily.child("rec"), pullResultFamily.child("item"), pullResultFamily.child("end"),
-    wellFoundedRecursor,
+    wellFoundedRecursor, measureRecursor, EffectLoopOperands.less, EffectRecursionOrder.reflexive,
     negationFamily, decisionNegation, boolTrueProof, boolFalseRefutation,
     boolNot, reflectNegation, decisionOfBool, decidableOfNotNot,
 ) + defaultLogicConnectiveSpellings.map { LName("lym.logic.$it") }
@@ -2153,6 +2155,19 @@ internal class LogicTerms(
     }
 
     fun implicitEvidence(scope: LogicScope, goal: LymTerm): LymTerm? = proofs.assumption(scope, goal) ?: canonicalEvidence(scope, goal)
+
+    fun decreaseEvidence(scope: LogicScope, goal: LymTerm): LymTerm? {
+        implicitEvidence(scope, goal)?.let { return it }
+        val (head, arguments) = familyApplication(goal)
+        if (head?.name != EffectLoopOperands.less || arguments.size != 2) return null
+        return naturalReflexivity(scope, goal, arguments.first())
+    }
+
+    fun naturalReflexivity(scope: LogicScope, goal: LymTerm, value: LymTerm): LymTerm? {
+        val reflexive = EffectRecursionOrder.Relation.AT_MOST.goal(value, value)
+        if (!kernel.isDefEq(scope.context, prop(), goal, reflexive)) return null
+        return LymTerm.App(LymTerm.Const(EffectRecursionOrder.reflexive), value)
+    }
 
     private fun CallRequirement.displayName(position: Int): String = name?.let { "'$it'" } ?: "#${position + 1}"
 
