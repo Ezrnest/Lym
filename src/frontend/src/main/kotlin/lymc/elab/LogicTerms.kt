@@ -258,7 +258,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
-    CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact,
+    CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     EffectValueRefinement.family, EffectValueRefinement.intro.name,
     EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
@@ -2229,7 +2229,7 @@ internal class LogicTerms(
 
     private fun effectCallableType(ast: TypeAst.Callable, scope: LogicScope): LymTerm {
         if (ast.modifiers.isNotEmpty() ||
-            ast.reads != null || ast.modifies != null || ast.exceptional != null ||
+            ast.reads != null || ast.modifies != null ||
             ast.noEscape.isNotEmpty() || ast.params.any { it.isGhost || it.isContext }) {
             throw LogicDiagnostic(ast.span, "this effect callable type needs ordinary data parameters and no additional guarantees")
         }
@@ -2270,20 +2270,31 @@ internal class LogicTerms(
             }
             EffectCallbackType.errorBound(errors.filter { name -> exceptionLineage(name).drop(1).none { it in errors } })
         }
-        val reply = CallbackOutcome.forBound(bound)?.packet(result, resultRank) ?: result
-        val exit = entry.scope.extend("result", result.weaken(requirements.size))
-        val contract = ast.ensures.foldRight(bound) { clause, rest ->
-            if (!ast.noThrow || clause.proof != null) {
-                throw LogicDiagnostic(clause.span, "a callback value postcondition needs a #nothrow type and no proof body")
+        if (ast.noThrow && ast.exceptional != null) {
+            throw LogicDiagnostic(ast.exceptional.span, "#nothrow cannot declare #ensures throws")
+        }
+        val clauses = ast.ensures + listOfNotNull(ast.exceptional)
+        val outcome = CallbackOutcome.forBound(bound, contracted = clauses.isNotEmpty())
+        val reply = outcome?.packet(result, resultRank) ?: result
+        val returned = result.weaken(requirements.size)
+        val packetScope = entry.scope.extend("result", reply.weaken(requirements.size))
+        val contract = clauses.foldRight(bound) { clause, rest ->
+            val exception = if (clause !is ExceptionalEnsures) null else {
+                checkNotNull(outcome).errors.fold(EffectCallbackType.runtimeError) { prior, name ->
+                    joinFailureCarriers(prior, LymTerm.Const(name), { exceptionLineage(it.name) }, clause.span)
+                }
             }
+            val exit = if (exception == null) entry.scope.extend("result", returned) else entry.scope.extend("error", exception)
             val plan = planDeclarationHeapObservations(listOf(clause.expr), exit, 0 until authored.bindings.size,
                 this, kernel, { at, receiver, member ->
                     resolveNominalField(at.context, kernel.whnf(at.context, kernel.infer(at.context, receiver)), member, nominalField)
-                }, SirHeapPhase.EXIT, exitBinding = exit.bindings.lastIndex, observeResult = true)
+                }, SirHeapPhase.EXIT, exitBinding = exit.bindings.lastIndex, observeResult = outcome == null)
             val goal = proposition(clause.expr, plan.scope)
             kernel.checkTerm(plan.scope.context, goal, prop())
-            val (observations, condition) = plan.close(goal)
-            if (observations.isEmpty()) return@foldRight EffectCallbackType.withPost(rest, exit.pi(condition, scope.bindings.size))
+            val (observations, predicate) = plan.close(goal)
+            val condition = outcome?.post(this, entry.scope, clause.span, predicate, observations.size,
+                returned, resultRank, exception) ?: predicate
+            if (observations.isEmpty()) return@foldRight EffectCallbackType.withPost(rest, packetScope.pi(condition, scope.bindings.size))
             val observed = observations.foldRightIndexed(LymTerm.App(LymTerm.Const(CallbackHeapContract.fact), condition) as LymTerm) {
                     index, item, tail ->
                 val receiver = when (val origin = item.receiver) {
@@ -2295,7 +2306,7 @@ internal class LogicTerms(
                 CallbackHeapContract.observe(rank(exit.context, domain, clause.span), domain.weaken(index), receiver.weaken(index),
                     field, item.phase, plan.domain(item).weaken(index), tail)
             }
-            CallbackHeapContract.withPost(rest, exit.pi(observed, scope.bindings.size))
+            CallbackHeapContract.withPost(rest, packetScope.pi(observed, scope.bindings.size))
         }
         return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, contract, requirements) {
             effectArgumentAccessor(it, ast.span)

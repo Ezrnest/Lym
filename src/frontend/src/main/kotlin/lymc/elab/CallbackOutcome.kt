@@ -4,7 +4,12 @@ import lymc.core.CoreLevel
 import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.bound
+import lymc.core.instantiateArguments
 import lymc.core.level
+import lymc.core.usesOuterBinder
+import lymc.core.weaken
+import lymc.signature.preludeName
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.sir.EffectCallbackType
@@ -25,6 +30,36 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
             throw LogicDiagnostic(span, "an exceptional callback must return its checked outcome packet")
         }
         return applied.argument
+    }
+
+    /** Turn one source clause into a predicate on the worker's tagged reply.
+     * Its payload binder is inside the observations in each selected arm. */
+    fun post(
+        terms: LogicTerms, scope: LogicScope, span: SourceSpan, claim: LymTerm, count: Int,
+        result: LymTerm, rank: CoreLevel, exception: LymTerm.Const?,
+    ): LymTerm {
+        fun cases(left: LymTerm, right: LymTerm, level: CoreLevel, subject: LymTerm, ok: LymTerm, err: LymTerm): LymTerm {
+            val head: LymTerm = LymTerm.Const(predicate, listOf(level))
+            return listOf(left, right, subject, LymTerm.Lam(left, ok), LymTerm.Lam(right, err)).fold(head, LymTerm::App)
+        }
+        fun selected(payload: LymTerm, depth: Int): LymTerm {
+            val fields = (count - 1 downTo 0).map { bound(depth + it) }
+            return claim.weaken(count + 1 + depth, under = count + 1).instantiateArguments(listOf(payload) + fields)
+        }
+        fun raised(type: LymTerm, depth: Int): LymTerm {
+            if (exception == null) return LymTerm.Const(truth)
+            if (!claim.usesOuterBinder(count)) return selected(bound(0), depth)
+            if (type is LymTerm.App) {
+                val left = (type.function as LymTerm.App).argument
+                return cases(left, type.argument, level(0), bound(0), raised(left, depth + 1), raised(type.argument, depth + 1))
+            }
+            val value = if (type == exception) bound(0) else
+                terms.contextProjection(scope.context, type, exception)?.apply(bound(0))
+                    ?: throw LogicDiagnostic(span, "the caught exception cannot be viewed at the callback's public exception bound")
+            return selected(value, depth)
+        }
+        val returned = if (exception == null) selected(bound(0), 1) else LymTerm.Const(truth)
+        return cases(result.weaken(count + 1), carrier, rank, bound(count), returned, raised(carrier, 1))
     }
 
     /** Reuse the same exception injection for an early exit from a guarded application. */
@@ -99,7 +134,7 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
                 }
             }
             val failed = branch("err") {
-                if (depth == 0) split(it, 1) else Expr.Throw(it, span)
+                if (depth == 0 && errors.size > 1) split(it, 1) else Expr.Throw(it, span)
             }
             return Expr.When(value, listOf(normal, failed), span)
         }
@@ -107,9 +142,12 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
     }
 
     companion object {
-        fun forBound(index: LymTerm): CallbackOutcome? {
+        val predicate = preludeName("lym.program.computation.callbackResultPost")
+        val truth = LName("lym.core.True")
+
+        fun forBound(index: LymTerm, contracted: Boolean = EffectCallbackType.hasPosts(index)): CallbackOutcome? {
             val bound = EffectCallbackType.exceptionBound(index)
-            if (bound !is LymTerm.App) return null
+            if (bound !is LymTerm.App && !(contracted && bound == EffectCallbackType.runtimeError)) return null
             val names = mutableListOf<LName>()
             var current: LymTerm = bound
             while (current is LymTerm.App) {

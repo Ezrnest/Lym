@@ -214,7 +214,27 @@ public fun run(c: Counter, n: Nat): Nat #nothrow
 
 回调也可以直接接收被观察的对象。多个形参类型相同，不能据此交换它们的身份。检查器将公开字段与真实的捕获或实参对应，在每次调用中重新核对分配位置和对象描述。后件只约束所写出的观察，不能据此推出其他位置没有写入，也不蕴含终止。
 
-目前这类后件适用于 `#nothrow` 回调，要求可核查字段布局。若要在回调体内使用动态条件，仍须显式包装。 [逐次更新和错用别名反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立发布与执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+这类后件要求可核查字段布局。若要在回调体内使用动态条件，仍须显式包装。 [逐次更新和错用别名反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立发布与执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
+### 程序回调的异常后件
+
+回调可用 `#ensures throws` 约束抛出的 `error` 和抛出时的字段状态。`old` 在每次进入回调时重新取值。正常后件只在正常分支成立，异常后件只在异常分支成立。`#nothrow` 与异常后件冲突。
+
+```lym
+import lym.core.*
+
+public class Count(var value: Nat)
+public fun retry(c: Count, issue: RuntimeException, f: fun(stop: Bool): Nat #throws RuntimeException
+    #ensures { c.value == Nat.Succ(old(c.value)) }
+    #ensures throws { if (stop) ((error == issue) ∧ (c.value == Nat.Succ(old(c.value)))) else False }
+): RuntimeException #nothrow
+    #ensures { result == issue } #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } =
+    try { f(false); f(true); issue } catch { case caught: RuntimeException => caught }
+```
+
+第一次调用的异常后件归约到 `False`，因此到达处理器的异常只能来自第二次调用。第二次可以正常返回，也可以在写入后抛出 `issue`。两种情况下都能证明计数增加两次。若第一次也传 `true`，处理器可能只看到一次写入。
+
+签名允许多种异常时，`error` 按共同异常上界使用。运行时保留实际异常对象。这里验证的是调用方就地处理异常的情形，未处理异常的传播还须符合所在程序的出口证明要求。 [错用异常和漏写反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立客户核对异常身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 部分应用作为程序回调
 

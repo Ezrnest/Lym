@@ -7,6 +7,7 @@ import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ExprStmt
 import lymc.frontend.ast.FieldAssignStmt
+import lymc.frontend.ast.ForStmt
 import lymc.frontend.ast.GhostStmt
 import lymc.frontend.ast.Param
 import lymc.frontend.ast.Pattern
@@ -17,6 +18,7 @@ import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.ValStmt
 import lymc.frontend.ast.VarStmt
+import lymc.frontend.ast.WhileStmt
 
 /** Value syntax in a heap observation, including values authored inside an explicit type argument. */
 internal sealed interface HeapObservationSyntax {
@@ -92,6 +94,20 @@ internal fun Expr.visitHeapObservationSyntax(
             is FieldAssignStmt -> { value(item.target); value(item.value); locals }
             is ExprStmt -> { value(item.expr); locals }
             is ReturnStmt -> { item.value?.let(::value); locals }
+            is WhileStmt -> {
+                value(item.condition)
+                item.contracts.forEach { value(it.expr) }
+                item.decreases?.let { value(it.expr) }
+                value(item.body)
+                locals
+            }
+            is ForStmt -> {
+                value(item.traversal)
+                val head = locals + item.progress?.names.orEmpty()
+                item.contracts.forEach { it.expr.visitHeapObservationSyntax(head, visit) }
+                item.body.visitHeapObservationSyntax(head + item.pattern.heapBindingNames() + item.yielded?.names.orEmpty(), visit)
+                locals + listOfNotNull(item.completion)
+            }
             is GhostStmt -> statement(item.statement, locals)
             else -> locals
         }
@@ -114,6 +130,16 @@ internal fun Expr.visitHeapObservationSyntax(
         is Expr.Lambda -> body.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
         is Expr.Pi -> { type(param.type); body.visitHeapObservationSyntax(shadowed + param.name, visit) }
         is Expr.If -> { scan(condition); scan(thenBranch); scan(elseBranch) }
+        is Expr.Throw -> scan(value)
+        is Expr.Try -> {
+            scan(body)
+            for (handler in handlers) {
+                val locals = shadowed + handler.pattern.heapBindingNames()
+                handler.guard?.visitHeapObservationSyntax(locals, visit)
+                handler.body.visitHeapObservationSyntax(locals, visit)
+            }
+            finalizer?.let(::scan)
+        }
         is Expr.When -> {
             scan(subject)
             motive?.let { it.result.visitHeapObservationSyntax(shadowed + it.binders, visit) }
@@ -177,6 +203,10 @@ internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (H
                 clause.error?.visitHeapObservationSyntax(locals, visit)
                 clause.proofName?.let { locals = locals + it }
             }
+            ensures.forEach { it.expr.visitHeapObservationSyntax(locals + "result", visit) }
+            exceptional?.expr?.visitHeapObservationSyntax(locals + "error", visit)
+            reads?.places?.forEach { it.visitHeapObservationSyntax(locals, visit) }
+            modifies?.places?.forEach { it.visitHeapObservationSyntax(locals, visit) }
         }
         else -> Unit
     }

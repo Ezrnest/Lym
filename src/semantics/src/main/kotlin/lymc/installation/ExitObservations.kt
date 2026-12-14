@@ -271,6 +271,9 @@ internal class ExitObservationProofs(
         val application = reduced.constantApplication()
         val matching = reached.byShape[shape].orEmpty()
         matching.firstOrNull { it.type == reduced }?.let { return it.proof }
+        reached.byShape[shape(CorePrelude.falseType())]?.firstOrNull { it.type == CorePrelude.falseType() }?.let {
+            return applyConstant(LName("lym.logic.falseElimProp"), emptyList(), listOf(goal, it.proof))
+        }
         if (application != null) {
             matching.firstOrNull { sameAppliedPredicate(it.type, application) }?.let { return it.proof }
             val (head, arguments) = application

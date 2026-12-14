@@ -588,7 +588,7 @@ private class ReachedExit(
     val assignments: Set<MutableLocal>,
 )
 
-private fun joinFailureCarriers(
+internal fun joinFailureCarriers(
     previous: LymTerm.Const?, actual: LymTerm.Const, lineage: (LymTerm.Const) -> List<LName>, span: SourceSpan,
 ): LymTerm.Const {
     if (previous == null || previous == actual) return actual

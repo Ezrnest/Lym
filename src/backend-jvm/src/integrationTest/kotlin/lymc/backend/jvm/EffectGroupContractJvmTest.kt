@@ -74,6 +74,53 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("[17, 12]", runtime.display(17)) }
     }
 
+    @Test fun publishedCallbackRethrowsTheOriginalFailureWithBothWritesVisible() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Counter.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Counter(var value: Nat)
+            public fun attempt(c: Counter, issue: RuntimeException, f: fun(stop: Bool): Nat #throws RuntimeException
+                #ensures { c.value == Nat.Succ(old(c.value)) }
+                #ensures throws { if (stop) ((error == issue) ∧ (c.value == Nat.Succ(old(c.value)))) else False }
+            ): Pair<Nat,Bool> #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } {
+                var first: Nat = 0
+                return try {
+                    first = f(false);
+                    (f(true),false)
+                } catch { case caught: RuntimeException => (first,sameRef(caught,issue)) }
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"), listOf("cells.attempt"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import cells.*
+            import lym.core.*
+            public fun entry(n: Nat): Pair<Pair<Nat,Bool>,Nat> #nothrow {
+                val count = Counter(10)
+                val alias = count
+                val issue = RuntimeException("stop")
+                val result = attempt(count, issue, { stop -> {
+                    count.value = Nat.Succ(count.value)
+                    if (stop) { throw issue }
+                    n
+                } })
+                return (result,alias.value)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("((17, true), 12)", runtime.display(17)) }
+    }
+
     @Test fun staticCallbackEvidencePreservesTheResultIndexAndRuntimePayload() {
         val file = root.resolve("indexedcallback").createDirectories().resolve("Entry.lym")
         file.writeText("""

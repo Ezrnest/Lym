@@ -236,6 +236,73 @@ class EffectCallbackContractTest {
         }
     }
 
+    @Test fun aHandlerSeesTheWriteBeforeFailure() {
+        val file = root.resolve("state").createDirectories().resolve("Attempt.lym")
+        val source = """
+            package state
+            import lym.core.*
+            public class Count(var value: Nat)
+            public class Missing(): Exception("missing")
+            public fun attempt(c: Count, f: fun(fail: Bool): Nat #throws Missing
+                #ensures { c.value == Nat.Succ(old(c.value)) }
+                #ensures throws { c.value == Nat.Succ(old(c.value)) }, fail: Bool): Nat #nothrow
+                #ensures { c.value == Nat.Succ(old(c.value)) } =
+                try { f(fail) } catch { case caught: Exception => c.value }
+            public fun run(c: Count, issue: Missing, fail: Bool): Nat #nothrow =
+                attempt(c, { stop -> {
+                    c.value = Nat.Succ(c.value)
+                    if (stop) { throw issue }
+                    7
+                } }, fail)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("state.run")
+            for (bad in listOf(
+                source.replace("c.value = Nat.Succ(c.value)", "").replace("7", "c.value = Nat.Succ(c.value); 7"),
+                source.replace("throw issue", "c.value = 0; throw issue"),
+                source.replace("#ensures throws { c.value == Nat.Succ(old(c.value)) }", ""),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun aSecondFailureRetainsTheFirstWriteAndTheSameException() {
+        val file = root.resolve("state").createDirectories().resolve("Retry.lym")
+        val source = """
+            package state
+            import lym.core.*
+            public class Count(var value: Nat)
+            public fun retry(c: Count, issue: RuntimeException, f: fun(stop: Bool): Nat #throws RuntimeException
+                #ensures { c.value == Nat.Succ(old(c.value)) }
+                #ensures throws { if (stop) ((error == issue) ∧ (c.value == Nat.Succ(old(c.value)))) else False }
+            ): RuntimeException #nothrow
+                #ensures { result == issue } #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } =
+                try { f(false); f(true); issue } catch { case caught: RuntimeException => caught }
+            public fun run(c: Count, issue: RuntimeException, other: RuntimeException): RuntimeException #nothrow =
+                retry(c, issue, { stop -> {
+                    c.value = Nat.Succ(c.value)
+                    if (stop) { throw issue }
+                    7
+                } })
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("state.run")
+            for (bad in listOf(
+                source.replace("throw issue", "throw other"),
+                source.replace("f(false)", "f(true)"),
+                source.replace("if (stop) { throw issue }", "if (true) { throw issue }"),
+                source.replace("error == issue", "error == error"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun resultFollowsTheActualArgumentAndBinding() {
         val file = root.resolve("calls").createDirectories().resolve("Calls.lym")
         val source = """

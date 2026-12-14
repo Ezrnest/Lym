@@ -14,6 +14,7 @@ import lymc.core.instantiateLevels
 import lymc.core.level
 import lymc.core.succ
 import lymc.core.type
+import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.signature.preludeName
 import lymc.sir.EffectCore
@@ -1627,7 +1628,20 @@ private class EffectCompletionProof(
             is EffectProofStep.Handle -> compose(CompletionEdge.Handle, result, step.first, step.handler)
             is EffectProofStep.Elimination -> {
                 val reentry = before.reentry
-                val available = listOfNotNull(reentry?.prior, reentry?.readiness, reentry?.returned?.evidence)
+                val held = listOfNotNull(reentry?.prior, reentry?.readiness, reentry?.returned?.evidence)
+                // A proof about a reply must be specialized with its constructor.
+                // Keep unrelated facts outside the motive to avoid copying the heap.
+                val subject = (step as? EffectProofStep.Selection)?.takeUnless { it.observesSubject }?.subject
+                fun mentions(term: LymTerm): Boolean = when (subject) {
+                    null -> false
+                    is LymTerm.BVar -> term.usesOuterBinder(subject.index)
+                    else -> term.abstractOccurrences(subject) != null
+                }
+                val affected = if (subject == null) emptyList() else before.facts.indices.filter { index ->
+                    val fact = before.facts[index]
+                    mentions(fact) || mentions(kernel.infer(scope, fact))
+                }
+                val available = held + affected.map(before.facts::get)
                 proveObservedSelection(kernel, scope, code, step, { selected ->
                     machine.apply(machine.runProof.proposition, listOf(result, selected, before.value, post))
                 }, available) { inner, specialize, arm, evidence ->
@@ -1639,7 +1653,11 @@ private class EffectCompletionProof(
                         active.copy(prior = known.next(), readiness = active.readiness?.let { known.next() },
                             returned = active.returned?.copy(evidence = known.next()))
                     }
-                    proveAt(inner, actual, reply, arm, reached.copy(reentry = retained), target.map(specialize), saveAtEntry = true)
+                    val facts = if (affected.isEmpty()) reached.facts else reached.facts.toMutableList().apply {
+                        affected.forEachIndexed { index, slot -> this[slot] = evidence[held.size + index] }
+                    }
+                    proveAt(inner, actual, reply, arm, reached.copy(reentry = retained, facts = facts),
+                        target.map(specialize), saveAtEntry = true)
                 } ?: reject("cannot establish completion for the selected computation")
             }
             is EffectProofStep.Request -> proveRequest(scope, machine, result, code, before, target, step)

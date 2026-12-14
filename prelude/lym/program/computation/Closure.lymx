@@ -2,6 +2,7 @@ package lym.program.computation
 
 import lym.core.Unit
 import lym.core.Bool
+import lym.core.Result
 import lym.core.Nat
 import lym.core.Nothing
 import lym.core.String
@@ -34,6 +35,14 @@ public inductive class CallbackEnsures<E: Type, P: Prop>: Type {}
 public inductive class CallbackState<E: Type, P: Prop>: Type {}
 public inductive class CallbackField<R: Type u, receiver: R, owner: String, key: String, entry: Bool, rest: Prop>: Prop {}
 public inductive class CallbackFact<P: Prop>: Prop {}
+
+// Inspect exactly the same reply as the runtime continuation. No handler is
+// run by the predicate and no evidence is asserted about the other exit.
+public ghost fun callbackResultPost<A: Type u,E: Type>(outcome: Result<A,E>,
+    returned: A -> Prop,raised: E -> Prop): Prop #transparent = when (outcome) {
+    case Result.ok(value) => returned(value)
+    case Result.err(error) => raised(error)
+}
 
 // An ordinary source function value carries the handle of this execution. The
 // numeric observations of the explicit registry model are private at this boundary.
