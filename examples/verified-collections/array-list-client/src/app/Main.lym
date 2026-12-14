@@ -122,9 +122,17 @@ private fun initialized(n: Size): Size #nothrow #terminating
     return xs.capacity()
 }
 
-private fun reset<A: Type>(xs: ArrayList<A>): Size
-    #ensures { result == 0 } #ensures { xs.length == 0 } {
-    xs.clear()
+private fun reset<A: Type>(xs: ArrayList<A>): Size #terminating
+    #ensures { result == 0 }
+    #ensures { xs.length == 0 }
+    #ensures { xs.contents == List.nil<A> }
+    #ensures { xs.dense }
+    #ensures { xs.released(old(xs.length)) }
+    #ensures { xs.allocation == old(xs.allocation) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) } {
+    val alias = xs
+    alias.clear()
     return xs.size()
 }
 

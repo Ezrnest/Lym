@@ -54,6 +54,8 @@ python3 tools/check_collections.py array-list
 
 客户依次运行基础更新、四种原地转换、跨类型映射与折叠、筛选与短路、共享视图、引用元素、重入、长度组合和下标边界。转换失败时，处理器收到原异常，已提交的替换和回调写入保持可见。稳定插入排序按相邻逆序对交换，比较器抛错时不会留下半次交换。最坏比较与交换次数均为二次量级。
 
+`clear` 的循环每次将一个原有槽位写成 `none`。[区间证明](array-list/stdlib/lym/collections/arraylist/Clearing.lymx)使用写入后的实际数组，说明此槽已空且后面的已清空槽保持不变。`reset` 通过别名清空后再读取长度，同时验证内容、存储身份和 `released(old(xs.length))`。这只保证列表不再通过这些槽位保留引用，其他持有同一元素的对象仍可使用它。[清空后再次追加](../../tests/installed-toolchain/collections/array-list/RejectedRelease.lym)不能继续声称原区间全空。
+
 客户还通过公开逻辑属性 `length` 和 `limit` 验证正常出口。工厂创建长度为零、容量与指定值相等的列表。`add` 与 `insert` 各增长一项，`removeAt` 减少一项，`clear` 后长度为零，`addAll` 的长度等于双方入口长度之和。`grow` 通过别名连续更新，`twice` 证明自身追加使长度翻倍。`initialized` 用工厂和容量查询的保证证明初始容量。`reset` 证明清空后查询得到零。这些证明适用于任意满足签名的输入，不保证调用必然正常返回。
 
 现场遍历用运行时标记禁止重入写操作，清理路径释放标记。当前实现尚未给出任意输入的内容与异常前缀证明，也未将别名冲突全部提前到静态检查。参见[验收目标](../../doc/roadmap/v0.1.2/array-list.md)。

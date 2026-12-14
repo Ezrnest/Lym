@@ -1,0 +1,36 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.collections.array.*
+
+// This ranges over physical cells, even after the visible length becomes zero.
+public ghost fun releasedBetween<A: Type,n: Size>(xs: Array<Option<A>,n>,start: Nat,end: Nat): Prop #transparent =
+    (i: Nat) -> natLe(start,i) -> Lt<i,end> -> slot(xs,i) == Option.none<A>
+
+internal theorem emptyRelease<A: Type,n: Size>(xs: Array<Option<A>,n>,end: Nat):
+    releasedBetween(xs,end,end) by proof {
+    @intro(i) @intro(low) @intro(high)
+    @have(impossible, False) { @exact(natLeSuccIrreflexive(i,natLeTransitive(Nat.Succ(i),end,i,high,low))) }
+    when (impossible) {}
+}
+
+internal theorem extendRelease<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,end: Nat,valid: Lt<k,n.toNat>,
+    seen: releasedBetween(xs,Nat.Succ(k),end)):
+    releasedBetween(xs.updatedIndexed(Index<n>(Size(k),valid),Option.none<A>),k,end) by proof {
+    @intro(i) @intro(low) @intro(high)
+    when (natDecidableEq(k,i)) {
+        case Decidable.isTrue(same) => {
+            @rewriteBack(same)
+            @rewrite(slotRead(xs.updatedIndexed(Index<n>(Size(k),valid),Option.none<A>),k,valid))
+            @exact(getUpdatedSame(xs,Index<n>(Size(k),valid),Option.none<A>))
+        }
+        case Decidable.isFalse(diff) => {
+            @rewrite(otherSlot(xs,k,valid,Option.none<A>,i,diff))
+            @exact(seen(i)(natLeBeforeSuccessor(Nat.Succ(k),i,low,
+                { eq -> diff(natSuccInjective(k,i,eq)) }))(high))
+        }
+    }
+}

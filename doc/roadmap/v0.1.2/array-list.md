@@ -58,6 +58,8 @@ check { sum == 63 }
 
 [下标读取](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Positions.lymx)和[单点替换](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Replacement.lymx)已经连接实际的 `get`、`set` 与入口序列。两个方法都证明终止。客户通过别名证明了同位置写后读，且不需要知道存储表示。把槽位下标等同于序列下标时仍显式要求入口序列长度等于逻辑计数。写范围目前约束到入口数组，进一步缩小到单槽需要在入口证明该下标也在物理范围内。
 
+`clear` 保持存储身份，归零长度并建立空序列和 `dense`。它还[逐步证明旧的有效区间全部释放](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Clearing.lymx)。释放命题直接观察物理槽位，不能从零长度推出。若遍历期间的重入保护或容量检查拒绝操作，长度和内容不变。
+
 ## 共享视图
 
 用 `ArrayView` 检验两个窗口指向同一存储的情形。设 `left` 覆盖 `[0,3)`，`right` 覆盖 `[2,5)`。通过 `left` 改写其下标 2，`right` 应在下标 0 读到新值。对于 `[0,2)` 和 `[2,5)` 则应证明槽位不相交。若两个槽位保存同一对象的引用，还须另证对象字段上的访问互不干扰。

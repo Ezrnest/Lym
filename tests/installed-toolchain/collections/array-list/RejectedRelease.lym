@@ -1,0 +1,14 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+// A new append can reuse a cell cleared through another alias.
+public fun reused<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures { xs.released(old(xs.length)) } {
+    val alias = xs
+    xs.clear()
+    alias.add(x)
+}
+
+public fun main(): Unit = Unit.unit
