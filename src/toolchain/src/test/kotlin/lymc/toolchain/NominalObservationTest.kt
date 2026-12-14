@@ -15,6 +15,8 @@ import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalObservation
+import lymc.sir.SirEffectTerminator
+import lymc.sir.effectTerminators
 import org.junit.jupiter.api.io.TempDir
 
 class NominalObservationTest {
@@ -146,6 +148,12 @@ class NominalObservationTest {
             import cells.*
             import lym.core.*
             public fun advance(c: Counter,n: Nat): Nat #terminating #ensures { c.current == Nat.Succ(n) } = guarded(c,n)
+            public fun forward(c: Counter,n: Nat): Nat #nothrow #requires static { c.current == n }
+                #ensures { c.current == Nat.Succ(n) } = guarded(c,n)
+            public fun write(c: Counter,n: Nat): Nat #nothrow #ensures { c.current == Nat.Succ(n) } {
+                c.stored = n
+                return guarded(c,n)
+            }
             public fun initialize(c: Counter,n: Nat): Nat #nothrow #ensures { c.current == Nat.Succ(n) } {
                 c.stored = n
                 return checked(c,n)
@@ -154,13 +162,20 @@ class NominalObservationTest {
         for (input in inputs) CompilationSession(listOf(input)).use { compiler ->
             client.writeText(use)
             val checked = compiler.check(listOf(client), listOf(clientRoot))
-            for (name in listOf("use.advance", "use.initialize")) {
+            for (name in listOf("use.advance", "use.forward", "use.write", "use.initialize")) {
                 val entry = checked.selectExport(name)
                 assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+                val program = assertNotNull(entry.owner.effectProgramOf(entry.name))
+                val steps = effectTerminators(program.blocks).toList()
+                val expected = if (name == "use.advance") 1 else 0
+                assertEquals(expected, steps.count { it is SirEffectTerminator.ReadField })
+                assertEquals(expected, steps.count { it is SirEffectTerminator.Decide })
             }
             for (bad in listOf(
                 use.replace("guarded(c,n)", "guarded(c,Nat.Succ(n))"),
                 use.replace("c.stored = n", "c.stored = n; c.stored = 0"),
+                use.replace("= guarded(c,n)", "{ c.tick(); return guarded(c,n) }"),
+                use.replace("c.stored = n", "c.other = n"),
             )) {
                 client.writeText(bad)
                 assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }

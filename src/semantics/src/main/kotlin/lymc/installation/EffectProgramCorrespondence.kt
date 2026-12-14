@@ -59,6 +59,7 @@ import lymc.sir.NominalArraySlotOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.ReachedFieldValue
 import lymc.sir.ReachedFieldLookup
+import lymc.sir.entryFields
 import lymc.sir.preludeText
 import lymc.sir.reachingFieldValue
 import lymc.sir.PartialLoopWorkerCandidate
@@ -4124,7 +4125,8 @@ internal fun checkEffectProgramCorrespondence(
         }
         if (observedCall?.consumed == false) reject("entry heap observations do not reach their checked call")
     }
-    checkRegion(sir.blocks, body, RegionBindings(context, erasedEntrySlots),
+    val entryFields = sir.arguments.entryFields(firstLexicalValue, firstAuthoredValueSlot, context.size)
+    checkRegion(sir.blocks, body, RegionBindings(context, erasedEntrySlots, reachedFields = entryFields),
         RegionCompletion.Ordinary(EffectRegionResult(workerResult, workUniverse = workUniverse)))
     val checkedValues = CheckedEffectValues(java.util.Map.copyOf(checkedPureCalls), applications.mapValues { java.util.List.copyOf(it.value) },
         java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), openFinalizerReplies.freezeOccurrences(),

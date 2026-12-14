@@ -1,6 +1,7 @@
 package lymc.sir
 
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
 
@@ -10,6 +11,17 @@ data class ReachedFieldValue(val value: LymTerm, val depth: Int) {
 }
 
 typealias ReachedFieldLookup = (SirValue.Local, NominalFieldName) -> ReachedFieldValue?
+
+/** Entry operands are valid until the first interfering operation. Lexical
+ * receiver slots omit registration parameters that are present in Core. */
+fun EffectArgumentTelescope.entryFields(firstReceiver: Int, firstValue: Int, depth: Int): ReachedFieldLookup =
+    { receiver, field ->
+        val parameter = receiver.index - firstReceiver
+        val index = entryObservations.indexOfFirst {
+            it.parameter == parameter && (it.projection as? SirHeapProjection.Field)?.field == field
+        }
+        if (index < 0) null else ReachedFieldValue(bound(depth - 1 - firstValue - parameterTypes.size - index), depth)
+    }
 
 fun reachingFieldValue(
     before: Int, receiver: SirValue.Local, field: NominalFieldName,

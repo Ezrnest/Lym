@@ -128,6 +128,7 @@ import lymc.sir.SirFieldPostKind
 import lymc.sir.SirHeapAssertionProof
 import lymc.sir.ReachedFieldValue
 import lymc.sir.ReachedFieldLookup
+import lymc.sir.entryFields
 import lymc.sir.reachingFieldValue
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapPost
@@ -2970,9 +2971,7 @@ internal fun elaborateEffectBody(
             }
             val instance = named?.registration?.instance ?: EffectCallInstance(virtual?.slot ?: invocation.name)
             val observations = telescope.entryObservations.takeIf { it.isNotEmpty() }?.let { paths ->
-                val static = call.isCallbackRefinement || requirements.none { it.callRequirement.runtime != null }
                 fun availableField(position: Int): LymTerm? {
-                    if (!static) return null
                     val path = paths[position]
                     val field = (path.projection as? SirHeapProjection.Field)?.field ?: return null
                     val operand = arguments[path.parameter].sir as? SirValue.Local ?: return null
@@ -5430,7 +5429,7 @@ internal fun elaborateEffectBody(
     }
 
     val region = elaborateRegion(EffectRegionBody.Source(body), parameters, workerResult, functionBody = true, inheritedWriteScope = LocalWriteScope(),
-        indexedIntrinsic = indexedOperation)
+        indexedIntrinsic = indexedOperation, capturedFields = telescope.entryFields(typePrefixDepth, typePrefixDepth, parameters.bindings.size))
     // A value guarantee may depend on the caller's own heap observations or those of a checked callee.
     val observedCalls = authoredPosts.any { it is SirHeapPost } && effectTerminators(region.blocks).any { call ->
         val signature = when (call) {

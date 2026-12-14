@@ -45,12 +45,14 @@ class NominalObservationJvmTest {
             package clients
             import lym.core.*
             import gates.*
+            import lym.math.nat.order.*
             private class View(val owner: Gate)
+            public fun forward(g: Gate,i: Size): Size #nothrow #requires { valid: Lt(i.toNat,g.length.toNat) } = g.admit(i)
             public fun main(): List<Size> #nothrow = try {
                 val g = Gate(9,2)
                 val v = View(g)
                 val alias = v.owner
-                val inRange = g.admit(1)
+                val inRange = forward(g,1)
                 val limit = try { alias.admit(2) } catch { case caught: Exception => 42 }
                 alias.close()
                 val stale = try { g.admit(0) } catch { case caught: Exception => 17 };
@@ -61,9 +63,11 @@ class NominalObservationJvmTest {
             client.writeText(source)
             val checked = compiler.check(listOf(client), listOf(clientRoot))
             for (bad in listOf("g.length", "g.count", "g.tag")) {
-                client.writeText(source.replace("g.admit(1)", bad))
+                client.writeText(source.replace("forward(g,1)", bad))
                 assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
             }
+            client.writeText(source.replace("= g.admit(i)", "{ val alias = g; alias.close(); return g.admit(i) }"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
             checked
         }
         val entry = assertNotNull(compilation.effectExecutionEntry("clients.main"))

@@ -1939,6 +1939,28 @@ internal class LogicTerms(
                     "use an explicit lambda to run the check")
             }
         }
+        // The guard protocol reads its packet in declaration order. Reuse an
+        // erased packet only if all premises hold, so a failed attempt never
+        // feeds a ghost operand to a run-time decision or duplicates a read.
+        val dynamicPacket = observations != null && permitsRuntimeGuard && guard != null && requirements.any { it.runtime != null }
+        if (observations != null && dynamicPacket) {
+            val local = scope()
+            fun provedPacket(): List<PureValue>? {
+                val packet = arguments.toMutableList()
+                for (index in 0 until observations.count) {
+                    val value = observations.current(index) ?: return null
+                    packet.add(PureValue(SirValue.Ghost(value), value))
+                }
+                for ((index, domain) in domains.withIndex()) {
+                    val goal = domain.instantiateArguments(packet.map(PureValue::term))
+                    val proof = requirementProof(explicit[index], local, goal) ?: return null
+                    if (index !in explicit) kernel.checkTerm(local.context, proof, goal)
+                    packet.add(PureValue(SirValue.Proof(proof), proof))
+                }
+                return packet
+            }
+            provedPacket()?.let { return finish(it) }
+        }
         val initialDepth = scope().bindings.size
         data class ReachedObservation(val value: PureValue, val depth: Int)
         val firstObservation = arguments.size
@@ -1966,7 +1988,7 @@ internal class LogicTerms(
             val written = explicit[index]
             val site = RuntimeGuardSite(callee, index)
             val needed = observations?.positionsForRequirement?.invoke(index).orEmpty().filterNot(observed::containsKey)
-            val current = if (needed.isEmpty()) observed else buildMap {
+            val current = if (needed.isEmpty() || dynamicPacket) observed else buildMap {
                 putAll(observed)
                 for (position in needed) {
                     val actual = checkNotNull(observations).current(position) ?: continue
