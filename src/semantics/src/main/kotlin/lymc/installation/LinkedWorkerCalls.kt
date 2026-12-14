@@ -676,25 +676,31 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         scope: CoreContext, system: LymTerm, error: LymTerm, reply: LymTerm, program: LymTerm, site: EffectProofInvocation.Callback,
     ): LinkedValuePost? {
         calls.callbackValuePost(scope, site)?.let { return advanceValuePost(scope, system, error, reply, program, it) }
+        val selected = selectedCallback(scope, site) ?: return null
+        val reached = valuePostAt(scope, selected.call) ?: return null
+        val observed = ExitObservation(reached.predicate, anyValue(error)).predicate(error, reply, universe)
+        val law = selected.lift(selectedClosureObservedExit, listOf(observed, reached.law))
+        return reached.copy(law = law)
+    }
+
+    /** Rebuild the worker packet and obtain its selection at the current registry,
+     * including any intervening closure creations. */
+    fun selectedCallback(scope: CoreContext, site: EffectProofInvocation.Callback): SelectedCallback? {
         val index = issued.indexOfLast { it is IssuedCallback && it.wrapped(scope) == site.handle }
         val created = issued.getOrNull(index) as? IssuedCallback ?: return null
         val origin = created.creationAt(scope) ?: return null
         if (!EffectCallbackType.hasPosts(origin.adapter.shape.errorType)) return null
         val target = origin.origin.instance
-        if (!calls.hasValueLaw(target)) return null
+        if (!calls.hasRegisteredLaw(target)) return null
         val (reference, _) = calls.registeredLaw(scope, target)
         val packet = LymTerm.App(origin.adapter.unpack, site.argument)
         val call = EffectProofInvocation.Named(target, reference.code, reference.name, packet)
-        val reached = valuePostAt(scope, call) ?: return null
         val raw = created.handle(scope)
         val worker = LymTerm.App(origin.adapter.worker, origin.capture)
-        val selected = issuedSelection(scope, index, listOf(system, error, tableAt(scope)) +
+        val selected = issuedSelection(scope, index, listOf(reference.system, reference.error, tableAt(scope)) +
             origin.adapter.signature + listOf(raw, worker))
-        val signature = created.signature(scope)
-        val observed = ExitObservation(reached.predicate, anyValue(error)).predicate(error, reply, universe)
-        val law = applyConstant(selectedClosureObservedExit, signature.levels, signature.indices +
-            listOf(baseAt(scope), worker, site.handle, raw, created.invokes(scope), selected, site.argument, observed, reached.law))
-        return reached.copy(law = law)
+        return SelectedCallback(call, created.signature(scope),
+            listOf(baseAt(scope), worker, site.handle, raw, created.invokes(scope), selected, site.argument))
     }
 
     fun valuePostAt(scope: CoreContext, site: EffectProofInvocation.Named): LinkedValuePost? {
@@ -1198,6 +1204,13 @@ private class IssuedCallback(
     fun wrapped(scope: CoreContext): LymTerm = scope.termAt(scopeDepth)
     fun invokes(scope: CoreContext): LymTerm = scope.termAt(scopeDepth + 5)
     fun admittedAt(scope: CoreContext): EffectProofCallbackCreation? = admitted?.map { it.weaken(scope.size - scopeDepth) }
+}
+
+internal class SelectedCallback(
+    val call: EffectProofInvocation.Named, private val signature: LinkedCallbackReceiptSignature, private val operands: List<LymTerm>,
+) {
+    fun lift(theorem: LName, arguments: List<LymTerm>): LymTerm =
+        applyConstant(theorem, signature.levels, signature.indices + operands + arguments)
 }
 
 internal class LinkedMethodInvocation(

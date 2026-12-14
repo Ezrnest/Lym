@@ -1,6 +1,7 @@
 package lym.program.computation
 
 import lym.core.Unit
+import lym.core.Bool
 import lym.core.Nat
 import lym.core.Nothing
 import lym.core.String
@@ -27,6 +28,12 @@ private inductive class EmptyCallbackArguments: Type {
 // the authored values, their entry evidence and this invocation's result.
 // No proof is manufactured here. Binding checks the actual worker's law.
 public inductive class CallbackEnsures<E: Type, P: Prop>: Type {}
+
+// Mutable observations carry the actual reference, not the spelling of a
+// variable. Each layer binds the value of one projection at the selected heap.
+public inductive class CallbackState<E: Type, P: Prop>: Type {}
+public inductive class CallbackField<R: Type u, receiver: R, owner: String, key: String, entry: Bool, rest: Prop>: Prop {}
+public inductive class CallbackFact<P: Prop>: Prop {}
 
 // An ordinary source function value carries the handle of this execution. The
 // numeric observations of the explicit registry model are private at this boundary.

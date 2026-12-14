@@ -75,7 +75,7 @@ internal fun elaboratePureProgram(
         else declaration.copy(contracts = postconditions)
     val clauses = entryDeclaration.contracts.filterIsInstance<Requires>()
     val plan = planDeclarationHeapObservations(clauses.filter { it.isStatic }.map { it.expr }, parameters,
-        declaration.typeParams.size until parameters.bindings.size, terms, kernel,
+        declaration.typeParams.size until parameters.bindings.size, terms, kernel.typeQueries(),
         { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
     val entry = plan.closeEntryRequirements(terms.bindRequirements(entryDeclaration, plan.scope, runtimeFailure = { clause, prefix ->
         runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)

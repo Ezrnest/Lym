@@ -1,6 +1,7 @@
 package lymc.elab
 
 import lymc.core.CoreContext
+import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -11,6 +12,7 @@ import lymc.core.outerBinders
 import lymc.core.prop
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
+import lymc.core.withoutInnerBinders
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.ValStmt
@@ -56,7 +58,7 @@ internal fun elaborateHeapPost(
     pending: Set<LName>,
     exit: SirPostExit,
 ): SirHeapPost {
-    val plan = planDeclarationHeapObservations(listOf(expression), source, parameters, terms, kernel, checkedField,
+    val plan = planDeclarationHeapObservations(listOf(expression), source, parameters, terms, kernel.typeQueries(), checkedField,
         SirHeapPhase.EXIT, exitBinding = source.bindings.lastIndex, observeResult = exit == SirPostExit.RETURNED,
         indexedObject = indexedObject, indexedSlot = indexedSlot, declaration = declaration,
         declaredOperation = declaredOperation, pending = pending)
@@ -72,7 +74,7 @@ internal fun planDeclarationHeapObservations(
     source: LogicScope,
     parameters: IntRange,
     terms: LogicTerms,
-    kernel: LymKernel,
+    kernel: CoreTypeQueries,
     checkedField: (LogicScope, LymTerm, String) -> NominalFieldOperand?,
     livePhase: SirHeapPhase,
     exitBinding: Int? = null,
@@ -182,6 +184,11 @@ internal class PlannedDeclarationHeapObservations(
     private val sourceDepth = source.bindings.size
     data class Closed(val observations: List<SirHeapObservation>, val proposition: LymTerm)
     data class EntryRequirements(val observations: List<EffectEntryObservation>, val requirements: BoundCallRequirements)
+
+    fun domain(observation: SirHeapObservation): LymTerm {
+        val offset = observations.indexOf(observation)
+        return checkNotNull(scope.bindings[sourceDepth + offset].type.withoutInnerBinders(offset))
+    }
 
     fun close(proposition: LymTerm): Closed {
         val (kept, actual) = compactHeapObservations(sourceDepth, observations, listOf(proposition))

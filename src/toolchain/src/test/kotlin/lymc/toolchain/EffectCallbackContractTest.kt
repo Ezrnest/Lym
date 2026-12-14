@@ -123,6 +123,119 @@ class EffectCallbackContractTest {
         }
     }
 
+    @Test fun eachInvocationUsesTheHeapAtItsOwnEntry() {
+        val file = root.resolve("state").createDirectories().resolve("Counter.lym")
+        val source = """
+            package state
+            import lym.core.*
+            public class Counter(var value: Nat)
+            public fun twice(c: Counter, f: fun(x: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(old(c.value)) }, n: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } = f(f(n))
+            public fun run(c: Counter, n: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } =
+                twice(c, { x -> { c.value = Nat.Succ(c.value); x } }, n)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("state.run")
+            for (bad in listOf(
+                source.replace("f(f(n))", "f(n)"),
+                source.replace("c.value = Nat.Succ(c.value)", "c.value = 0"),
+                source.replace("c.value = Nat.Succ(c.value); ", ""),
+                source.replace("run(c: Counter,", "run(c: Counter, d: Counter,").replace("c.value = Nat.Succ(c.value)", "d.value = Nat.Succ(d.value)"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun callbacksUseTheActualObjectOperandAcrossPublication() {
+        val file = root.resolve("state").createDirectories().resolve("Counter.lym")
+        file.writeText("""
+            package state
+            import lym.core.*
+            public class Counter(var value: Nat)
+            public type Step = fun(c: Counter, n: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(old(c.value)) }
+                #ensures { result == n }
+            public fun apply(f: Step, c: Counter, x: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) }
+                #ensures { result == x } = f(c, f(c, x))
+        """.trimIndent())
+        val header = root.resolve("counter.lymi")
+        val publication = CompilationSession().use { it.publishInterface(listOf(file), listOf(root), header) }
+        Files.delete(file)
+        val client = root.resolve("client").createDirectories().resolve("Entry.lym")
+        val program = """
+            package client
+            import state.*
+            import lym.core.*
+            public fun run(c: Counter, d: Counter, x: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == x } =
+                apply({ box, y -> { box.value = Nat.Succ(box.value); y } }, c, x)
+        """.trimIndent()
+        CompilationSession(listOf(LogicLibraryInput(header, publication.sha256))).use { session ->
+            client.writeText(program)
+            val checked = session.check(listOf(client), listOf(root)).selectExport("client.run")
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            for (bad in listOf(
+                program.replace("}, c, x)", "}, d, x)"),
+                program.replace("; y }", "; 0 }"),
+                program.replace("box.value =", "c.value ="),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(client), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun aLocalClosureRetainsItsActualCaptureAfterAnotherBinding() {
+        val file = root.resolve("state").createDirectories().resolve("Local.lym")
+        val source = """
+            package state
+            import lym.core.*
+            public class Cell(var value: Nat)
+            public fun local(c: Cell, d: Cell, x: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } {
+                val tick: fun(n: Nat): Nat #nothrow #ensures { c.value == Nat.Succ(old(c.value)) } =
+                    { n -> { c.value = Nat.Succ(c.value); n } }
+                val other: fun(n: Nat): Nat #nothrow #ensures { d.value == Nat.Succ(old(d.value)) } =
+                    { n -> { d.value = Nat.Succ(d.value); n } }
+                return tick(tick(x))
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("state.local")
+            file.writeText(source.replace("tick(tick(x))", "tick(other(x))"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+        }
+    }
+
+    @Test fun aCallbackCanRelateTheReachedFieldToTheActualReply() {
+        val file = root.resolve("state").createDirectories().resolve("Cell.lym")
+        val source = """
+            package state
+            public class Cell(var value: Nat)
+            public fun read(c: Cell, f: fun(): Nat #nothrow #ensures { c.value == result }): Nat
+                #nothrow #ensures { c.value == result } = f()
+            public fun unchanged(c: Cell, f: fun(): Nat #nothrow #ensures { c.value == old(c.value) }): Nat
+                #nothrow #ensures { c.value == old(c.value) } = f()
+            public fun use(c: Cell): Nat #nothrow {
+                val n = unchanged(c, { -> 0 })
+                return read(c, { -> c.value })
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("state.use")
+            file.writeText(source.replace("-> c.value", "-> 0"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+        }
+    }
+
     @Test fun resultFollowsTheActualArgumentAndBinding() {
         val file = root.resolve("calls").createDirectories().resolve("Calls.lym")
         val source = """

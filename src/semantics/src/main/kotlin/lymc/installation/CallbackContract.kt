@@ -10,6 +10,7 @@ import lymc.core.weaken
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallbackType
+import lymc.sir.SirHeapPost
 import lymc.sir.SirValuePost
 
 /** Reopen the installed worker's laws at this exact specialization and capture.
@@ -21,7 +22,8 @@ internal fun checkCallbackContract(
     val levels = worker.universeParameters.zip(instance.universeArguments).toMap()
     val fixed = instance.typeArguments.map { it.weaken(added) } + captures
     val n = view.parameterTypes.size + view.requirements.size + 1
-    val installed = worker.contract?.postconditions.orEmpty().filterIsInstance<SirValuePost>().map { post ->
+    val posts = worker.contract?.postconditions.orEmpty()
+    val installed = posts.filterIsInstance<SirValuePost>().map { post ->
         post.proposition.instantiateLevels(levels).instantiateArgumentsUnder(fixed, n)
     }
     var inner = scope
@@ -29,6 +31,14 @@ internal fun checkCallbackContract(
     for (requirement in view.requirements) inner = inner.extend(null, requirement.proposition)
     val actuals = view.parameterTypes.indices.reversed().map { lymc.core.bound(it + view.requirements.size) }
     inner = inner.extend("result", view.weaken(n - 1).resultFor(actuals))
+    for (clause in view.contractPosts(captures).filterIsInstance<SirHeapPost>()) {
+        val depth = n + clause.observations.size
+        val matched = posts.filterIsInstance<SirHeapPost>().any { post ->
+            post.exit == clause.exit && post.observations == clause.observations &&
+                post.proposition.instantiateLevels(levels).instantiateArgumentsUnder(fixed, depth) == clause.proposition
+        }
+        if (!matched) throw CoreKernelException("callback binding of '${worker.name}' lacks the requested heap #ensures for the actual capture")
+    }
     for (clause in view.valuePosts()) {
         kernel.checkTerm(inner, clause.proposition, lymc.core.prop())
         if (installed.none { kernel.isTypeDefEq(inner, it, clause.proposition) }) {

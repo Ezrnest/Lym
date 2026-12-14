@@ -2,6 +2,7 @@ package lymc.sir
 
 import lymc.core.CoreBinding
 import lymc.core.CoreContext
+import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
@@ -29,7 +30,10 @@ object EffectCallbackType {
     fun withPost(bound: LymTerm, clause: LymTerm): LymTerm = apply(ensures, emptyList(), listOf(bound, clause))
 
     private fun LymTerm.contractLayer(): List<LymTerm>? =
-        callbackApplication(ensures, 2)?.takeIf { it.first.isEmpty() }?.second
+        (callbackApplication(ensures, 2) ?: callbackApplication(CallbackHeapContract.state, 2))
+            ?.takeIf { it.first.isEmpty() }?.second
+
+    private fun LymTerm.stateClause(): Boolean = callbackApplication(CallbackHeapContract.state, 2) != null
 
     fun exceptionBound(index: LymTerm): LymTerm {
         var current = index
@@ -276,18 +280,30 @@ object EffectCallbackType {
     ) {
         val hasSupportedBound: Boolean get() = supportsBound(errorType)
         /** Open each proposition over the same telescope as this packet and the actual reply. */
-        fun valuePosts(): List<SirValuePost> = buildList {
+        private fun clauses(): List<Pair<Boolean, LymTerm>> = buildList {
             var current = errorType
             while (true) {
                 val (rest, clause) = current.contractLayer() ?: break
                 var goal = clause
                 repeat(parameterTypes.size + requirements.size + 1) {
                     goal = (goal as? LymTerm.Pi)?.codomain
-                        ?: throw lymc.core.CoreKernelException("a callback postcondition needs its full invocation telescope")
+                        ?: throw CoreKernelException("a callback postcondition needs its full invocation telescope")
                 }
-                add(SirValuePost(goal))
+                add(current.stateClause() to goal)
                 current = rest
             }
+        }
+
+        fun valuePosts(): List<SirValuePost> = clauses().mapNotNull { (heap, goal) ->
+            if (heap) null else SirValuePost(goal)
+        }
+
+        val observesHeap: Boolean get() = clauses().any { it.first }
+
+        /** Captures and outer parameters precede the callback data in a lifted worker. */
+        fun contractPosts(prefix: List<LymTerm>): List<SirEffectPost> = clauses().map { (heap, goal) ->
+            if (heap) CallbackHeapContract.decode(goal, prefix, parameterTypes.size, requirements.size)
+            else SirValuePost(goal)
         }
 
         val argumentType: LymTerm get() = layout.type
@@ -360,6 +376,7 @@ object EffectCallbackType {
             val packed = actual.pack(fields)
             val result = target.resultAt(bound(0))
             if (!types.isTypeDefEq(local, actual.resultAt(packed), result)) return null
+            if (target.observesHeap && !types.isTypeDefEq(scope, source.errorType, errorType)) return null
             if (hasPosts(target.errorType)) {
                 // Relate predicates after reordering the evidence, including dependencies on
                 // preceding proofs. A view can forget clauses, but cannot create new ones.

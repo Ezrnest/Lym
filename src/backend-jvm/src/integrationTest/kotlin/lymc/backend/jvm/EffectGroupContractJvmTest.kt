@@ -1,5 +1,6 @@
 package lymc.backend.jvm
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -34,6 +35,43 @@ class EffectGroupContractJvmTest {
         val jar = root.resolve("post.jar")
         generateJvmFixture(checked).compile().writeJar(jar)
         withJvmFixture(jar) { runtime -> assertEquals("[17, 2]", runtime.display(17)) }
+    }
+
+    @Test fun publishedStatefulCallbackPreservesTheClientsAliasAndBothWrites() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Counter.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Counter(var value: Nat)
+            public fun twice(c: Counter, f: fun(x: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(old(c.value)) } #ensures { result == x }, n: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == n } = f(f(n))
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"), listOf("cells.twice"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import cells.*
+            import lym.core.*
+            private fun apply(c: Counter, n: Nat): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == n } =
+                twice(c, { x -> { c.value = Nat.Succ(c.value); x } }, n)
+            public fun entry(n: Nat): List<Nat> #nothrow {
+                val count = Counter(10)
+                val alias = count
+                val result = apply(count,n)
+                return [result,alias.value]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[17, 12]", runtime.display(17)) }
     }
 
     @Test fun staticCallbackEvidencePreservesTheResultIndexAndRuntimePayload() {

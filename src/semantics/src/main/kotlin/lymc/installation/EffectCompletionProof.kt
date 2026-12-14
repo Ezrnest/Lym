@@ -20,6 +20,7 @@ import lymc.sir.EffectCore
 import lymc.sir.CallableContract
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallInstance
+import lymc.sir.EffectCallbackType
 import lymc.sir.EffectCallPacketArguments
 import lymc.sir.EffectLoopOperands
 import lymc.sir.EffectRegionResult
@@ -145,7 +146,7 @@ internal val effectCompletionReferences = setOf(codeSpec, machineType, hasComple
     linkedCallReferences + linkedRecursiveLoopReferences + linkedFactoryReferences + completionHeapReferences +
     CompletionEdge.entries.flatMap { listOf(it.post, it.rule) }
 
-internal val effectExitReferences = setOf(exitPost, unconstrainedExitPost, returnedExitPost, raisedExitPost, invokeExit, bindFactoryExit,
+internal val effectExitReferences = setOf(selectedClosureExitPostAt, exitPost, unconstrainedExitPost, returnedExitPost, raisedExitPost, invokeExit, bindFactoryExit,
     linkedAllocatedExitPost, linkedAllocatedCaptureExitPost, entryHeapRequestExitPost, bindKnownDoneExitPost, bindObservedDoneExitPost,
     cleanupObservedExitCondition, continueAfterCleanupExitPost, measuredStateExitPost) +
     CompletionEdge.entries.flatMap { listOf(it.exitPost, it.exitRule) }
@@ -347,10 +348,11 @@ internal fun effectCompletionGoal(
                 if (ownObjects.openEntries.isNotEmpty() || callObjects.values.any { it.openEntries.isNotEmpty() }) {
                     completionBorrowedFieldProjections.associateWithTo(this, accessor)
                 }
-                if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.calls.hasVirtualCalls) {
+                if (measured || body.registeredCalls.isNotEmpty() || createsFactories || body.calls.hasVirtualCalls ||
+                    body.calls.callbackInvocations.isNotEmpty()) {
                     completionTransportProjections.associateWithTo(this, accessor)
                 }
-                if (createsFactories || usesVirtualAdmissions || body.registeredCalls.keys.any { call ->
+                if (createsFactories || usesVirtualAdmissions || body.calls.callbackInvocations.isNotEmpty() || body.registeredCalls.keys.any { call ->
                         linkedWorkers.callee(call.target).returnedCompletion(runProof) != null
                     }) put(liveRegistryProjection, accessor(liveRegistryProjection))
             } else emptyMap()
@@ -446,7 +448,19 @@ private fun linkedCompletionGoal(
         else linkedHeapCompletionLaw(kernel, scope, reference, objects, admissions, accessor, post, runProof)
     }
     val registry = calls.registry()
-    val initial = calls.context
+    var prepared = calls.context
+    val callbackLaws = mutableMapOf<Int, CallbackHeapLaw>()
+    if (heapLayouts != null && runProof == RunProof.Exit) {
+        val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
+        for ((index, shape) in body.arguments.callbackParameters) {
+            if (index !in invoked || !EffectCallbackType.hasPosts(shape.errorType)) continue
+            val law = callbackHeapLaw(kernel, prepared, linkedWorkers, calls, index, shape,
+                admissions, accessor, heapLayouts, recordCalledPost)
+            callbackLaws[index] = law
+            prepared = prepared.extend("callbackExit", law.type)
+        }
+    }
+    val initial = prepared
     val system = linkedWorkers.systemAt(initial)
     val error = linkedWorkers.errorAt(initial)
     val link = CompletionLink(registry, calls.tableAt(initial), calls.baseAt(initial))
@@ -477,7 +491,7 @@ private fun linkedCompletionGoal(
     val demand = returned ?: CompletionDemand.Finish
     val proof = EffectCompletionProof(kernel, heapAccessors, admissions, callObjects,
         trackProjectionChanges = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof,
-        callPosts = posts, argumentAccessor = accessor,
+        callPosts = posts, argumentAccessor = accessor, callbackLaws = callbackLaws,
         heapLayouts = heapLayouts, savePoint = savePoint)
     if (valuePosts.isNotEmpty()) {
         val authoredSlots = body.typeSlots + (body.context.size - body.arguments.workerDomains.size until body.context.size)
@@ -841,6 +855,60 @@ private fun linkedCompletionEntryLaw(
         LymTerm.Pi(binding.nameHint, binding.type, tail)
     }
     return LymTerm.Pi("before", machine.stateType, LymTerm.Pi("grew", growth, admitted))
+}
+
+private class CallbackHeapLaw(
+    val slot: Int, val first: Int, val parameter: Int, val shape: EffectCallbackType.Shape,
+    val objects: CompletionObjectSignature, val posts: CompletionCallPosts, val type: LymTerm,
+)
+
+/** Use exactly the invoking worker's type arguments and preceding values. The heap
+ * and its allocation witnesses are quantified anew on each callback invocation. */
+private fun callbackHeapLaw(
+    kernel: LymKernel, scope: CoreContext, workers: CheckedLinkedWorkers, calls: LinkedWorkerCalls,
+    parameter: Int, declaration: EffectCallbackType.Shape, admissions: NominalCompletionAdmissions,
+    accessor: (LName) -> LName, layouts: HeapObservationLayouts, record: (SirHeapPost) -> Unit,
+): CallbackHeapLaw {
+    val body = workers.body
+    val first = body.context.size - body.arguments.workerDomains.size
+    val prefix = (first until first + parameter).map(scope::termAt)
+    val types = body.typeSlots.map(scope::termAt)
+    val shape = checkNotNull(body.arguments.callbackShapeAt(parameter, prefix, types))
+    val clauses = declaration.contractPosts((0 until parameter).reversed().map(::bound)).map {
+        when (it) {
+            is SirValuePost -> SirHeapPost(emptyList(), it.proposition)
+            is SirHeapPost -> it
+            else -> throw CoreKernelException("a callback needs a checked exit observation")
+        }.also(record)
+    }
+    val posts = CompletionCallPosts(clauses, layouts)
+    val inputs = body.arguments.parameterTypes.take(parameter) + declaration.parameterTypes
+    val receivers = clauses.flatMap { it.observations }.mapNotNullTo(sortedSetOf()) {
+        (it.receiver as? SirHeapReceiver.Parameter)?.index
+    }
+    val entries = receivers.associateWith { position ->
+        admissions.layoutOf(inputs[position]) ?: throw CoreKernelException("callback observation needs a known receiver layout")
+    }
+    val domains = shape.parameterTypes + shape.requirements.map { it.proposition }
+    val entered = domains.fold(scope) { at, domain -> at.extend(null, domain) }
+    val operands = domains.indices.reversed().map(::bound)
+    val opened = shape.weaken(domains.size)
+    val packet = opened.pack(operands)
+    val reply = opened.resultAt(packet)
+    val returned = if (clauses.any { it.observesResult }) admissions.layoutOf(reply) else null
+    val objects = CompletionObjectSignature(entries, returned, emptyMap())
+    val argumentCount = parameter + shape.parameterTypes.size
+    val decoded = EffectCallPacketArguments(body.typeSlots.map(entered::termAt),
+        (first until first + parameter).map(entered::termAt) + operands, 0, argumentCount, argumentCount)
+    val world = workers.systemAt(entered)
+    val error = workers.errorAt(entered)
+    val program = opened.invoke(body.workUniverse, world, error, entered.termAt(first + parameter), packet)
+    val invocation = HeapCompletionInvocation(program, decoded, reply, reply, null)
+    val machine = linkedCompletionMachine(world, error, body.workUniverse,
+        CompletionLink(null, calls.tableAt(entered), calls.baseAt(entered)), RunProof.Exit)
+    val entry = linkedHeapCompletionEntryLaw(kernel, entered, machine, invocation, objects, admissions, accessor, posts)
+    return CallbackHeapLaw(scope.size, first, parameter, shape, objects, posts,
+        domains.foldRight(entry) { domain, tail -> LymTerm.Pi(domain, tail) })
 }
 
 private fun linkedHeapCompletionLaw(
@@ -1445,6 +1513,7 @@ private class EffectCompletionProof(
     private val heapLayouts: HeapObservationLayouts? = null,
     private val savePoint: SaveCompletionPoint? = null,
     private val recursiveHypothesis: RecursiveCompletionHypothesis? = null,
+    private val callbackLaws: Map<Int, CallbackHeapLaw> = emptyMap(),
 ) {
     private fun saveReached(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, before: CompletionState,
@@ -1524,6 +1593,10 @@ private class EffectCompletionProof(
                 boundCall != null -> proveBoundCall(scope, machine, input, first, boundCall, before, continuation)
                 recursive != null -> proveRecursiveCall(scope, machine, captured?.reply ?: input,
                     captured?.call ?: first, recursive, before, continuation, capturesFailure = captured != null)
+                callback != null && callback.parameter in callbackLaws -> proveCallbackExit(scope, machine, input, first, callback,
+                    callbackLaws.getValue(checkNotNull(callback.parameter)), before, continuation)
+                callback != null && machine.runProof == RunProof.Exit && callback.parameter == null ->
+                    proveLocalCallbackExit(scope, machine, input, first, callback, before, continuation)
                 callback != null -> proveMeasuredFieldCall(scope, machine, input, first, callback, before, continuation)
                 else -> proveAt(scope, machine, input, code.first(first), before, continuation)
             }
@@ -1540,7 +1613,8 @@ private class EffectCompletionProof(
                     val invocation = step.capturedInvocation?.site ?: step.invocation
                     if (invocation != null && invocation !is EffectProofInvocation.Named && invocation !is EffectProofInvocation.Bound &&
                         !(invocation is EffectProofInvocation.Recursive && recursiveHypothesis?.target == invocation.target) &&
-                        !(invocation is EffectProofInvocation.Callback && (before.reentry != null || before.issuedCallbacks.isNotEmpty()))) {
+                        !(invocation is EffectProofInvocation.Callback && (invocation.parameter in callbackLaws ||
+                            machine.runProof == RunProof.Exit && invocation.parameter == null || before.reentry != null || before.issuedCallbacks.isNotEmpty()))) {
                         reject("a call needs a checked termination guarantee at the selected invocation")
                     }
                     when (val loop = step.loop) {
@@ -2328,7 +2402,13 @@ private class EffectCompletionProof(
     private fun callPositions(
         scope: CoreContext, machine: CompletionMachine, before: CompletionState, target: LName, arguments: List<LymTerm>,
     ): Map<Int, CompletionObject> {
-        val positions = callObjects[target]?.entries.orEmpty()
+        return callPositions(scope, machine, before, target.value, arguments, callObjects[target]?.entries.orEmpty())
+    }
+
+    private fun callPositions(
+        scope: CoreContext, machine: CompletionMachine, before: CompletionState, target: String,
+        arguments: List<LymTerm>, positions: Map<Int, CheckedNominalClass>,
+    ): Map<Int, CompletionObject> {
         if (positions.isEmpty()) return emptyMap()
         val places = checkNotNull(admissions).places(scope, machine.levels.first(), positions, arguments)
         return positions.keys.zip(places.map { required ->
@@ -2374,6 +2454,13 @@ private class EffectCompletionProof(
         if (post == null) return returned?.let {
             ObservedCallExit(it.normalPost(machine, call.normalType, call.outcomeCarrier), emptyMap(), it)
         }
+        return observedExit(scope, machine, completed, post, known, returned)
+    }
+
+    private fun observedExit(
+        scope: CoreContext, machine: CompletionMachine, completed: LymTerm, post: CompletionCallPosts,
+        known: Map<Int, CompletionObject>, returned: CompletionDemand.ReturnedPosition?,
+    ): ObservedCallExit {
         // Use the predicate specialized by the registered law at the actual operands.
         val (head, operands) = kernel.infer(scope, completed).constantApplication()
             ?: reject("signed heap postcondition lacks its checked completion predicate")
@@ -2536,6 +2623,50 @@ private class EffectCompletionProof(
             call.invokeArguments + listOf(call.selection, before.value, checkNotNull(before.growth), predicate, finished))
         return composeInvocationAtExit(scope, machine, result, program, before, target, completion, observation,
             returnsOutcome = invocation.checked.outcomeCarrier != null)
+    }
+
+    private fun proveLocalCallbackExit(
+        scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm,
+        site: EffectProofInvocation.Callback, before: CompletionState, target: RequiredCompletion,
+    ): LymTerm {
+        val registry = checkNotNull(machine.linked?.registry)
+        val selected = registry.selectedCallback(scope, site)
+            ?: reject("a callback needs a checked exit contract for its actual binding")
+        val call = registry.registered(scope, selected.call)
+        val reference = call.reference
+        val post = callPosts[reference.instance] ?: reject("a callback needs an installed heap postcondition")
+        // Open the checked adapter's nested capture and argument packets. Keep
+        // projections out of the equality search for the reached heap.
+        val args = reference.arguments.decode(call.argument, checkNotNull(argumentAccessor)).map { kernel.whnf(scope, it) }
+        val known = callPositions(scope, machine, before, reference.instance.target, args.values)
+        val growth = growthFor(scope, machine, before, reference.base)
+        val readiness = callReadiness(machine, before, known, post)
+        val worker = (args.workerOperands + listOf(before.value, growth) + readiness).fold(call.law, LymTerm::App)
+        val observed = checkNotNull(callObservation(scope, machine, reference.instance.target,
+            CheckedCallOperands(args, result, null), worker, post, known))
+        val actual = selected.lift(selectedClosureExitPostAt,
+            listOf(before.value, checkNotNull(before.growth), observed.predicate, worker))
+        return composeInvocationAtExit(scope, machine, result, program, before, target, actual, observed)
+    }
+
+    private fun proveCallbackExit(
+        scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm,
+        site: EffectProofInvocation.Callback, law: CallbackHeapLaw, before: CompletionState, target: RequiredCompletion,
+    ): LymTerm {
+        val handle = law.first + law.parameter
+        if (site.handle != scope.termAt(handle)) reject("callback postcondition needs the actual parameter handle")
+        val prefix = (law.first until handle).map(scope::termAt)
+        val shape = law.shape.weaken(scope.size - law.slot)
+        val data = site.actualArguments
+        val operands = if (shape.requirements.isEmpty()) data else
+            data + shape.unpack(site.argument, checkNotNull(argumentAccessor)).drop(data.size)
+        val known = callPositions(scope, machine, before, "callback", prefix + data, law.objects.entries)
+        val readiness = callReadiness(machine, before, known, law.posts)
+        val completed = (operands + listOf(before.value, growthFor(scope, machine, before)) + readiness)
+            .fold(scope.termAt(law.slot), LymTerm::App)
+        val returned = law.objects.result?.let { callResultPosition(scope, machine, it, result) }
+        val observation = observedExit(scope, machine, completed, law.posts, known, returned)
+        return composeInvocationAtExit(scope, machine, result, program, before, target, completed, observation)
     }
 
     private fun proveCall(

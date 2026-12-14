@@ -196,6 +196,26 @@ public fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } =
 
 调用方的证明以传入句柄的契约为条件。建立绑定时，检查器核对实际函数、捕获、前提和结果保证。重放时，即使同时移除私有函数的后件和对应证明，也无法保留原回调保证。运行时只执行实际的回调和副作用。[绑定、跨库调用与证书重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [JVM 计数器](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
+### 回调入口和出口的字段观察
+
+回调的 `old` 在每次应用时重新取值。下例的 `c` 是外层传进来的同一个对象，第二次应用以第一次应用的出口堆为起点。
+
+```lym
+public class Counter(var value: Nat)
+
+public fun twice(c: Counter, f: fun(x: Nat): Nat #nothrow
+    #ensures { c.value == Nat.Succ(old(c.value)) }, n: Nat): Nat #nothrow
+    #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } = f(f(n))
+
+public fun run(c: Counter, n: Nat): Nat #nothrow
+    #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } =
+    twice(c, { x -> { c.value = Nat.Succ(c.value); x } }, n)
+```
+
+回调也可以直接接收被观察的对象。多个形参类型相同，不能据此交换它们的身份。检查器将公开字段与真实的捕获或实参对应，在每次调用中重新核对分配位置和对象描述。后件只约束所写出的观察，不能据此推出其他位置没有写入，也不蕴含终止。
+
+目前这类后件适用于 `#nothrow` 回调，要求可核查字段布局。若要在回调体内使用动态条件，仍须显式包装。 [逐次更新和错用别名反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立发布与执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
 ### 部分应用作为程序回调
 
 当带契约的分组程序函数已经接收了前几组实参，可以用程序回调类型标注局部 `val`，也可以把部分应用传给接受回调的函数，或从函数返回。检查器按目标回调类型核验所有后续调用。创建回调时保留已求值的实参，调用时不会重算它们。

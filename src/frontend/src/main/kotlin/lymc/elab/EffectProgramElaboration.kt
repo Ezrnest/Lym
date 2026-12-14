@@ -627,7 +627,7 @@ private data class CheckedCatchArm(
     val type: LymTerm.Const, val view: NominalExceptionView?, val upcast: NominalUpcast?, val region: CheckedEffectRegion,
 )
 
-private fun resolveNominalField(
+internal fun resolveNominalField(
     context: CoreContext, receiverType: LymTerm, name: String,
     lookup: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
 ): NominalFieldOperand? {
@@ -684,7 +684,7 @@ internal fun prepareEffectSource(
     val (contractParameters, requirements, entryObservations) = if (inheritedArguments == null ||
         checksInheritedVirtualEntry && clauses.isNotEmpty()) {
         val plan = planDeclarationHeapObservations(clauses.map { it.expr }, parameters,
-            typeParameters.size until parameters.bindings.size, terms, kernel,
+            typeParameters.size until parameters.bindings.size, terms, kernel.typeQueries(),
             { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
         val bound = terms.bindRequirements(declaration, plan.scope, runtimeFailure, entryObservationCount = plan.observations.size)
         val entry = plan.closeEntryRequirements(bound, kernel)
@@ -3298,10 +3298,17 @@ internal fun elaborateEffectBody(
             return bindResolvedCallback(callback, binding, view.errorType)
         }
 
-        fun literalCaptures(expression: Expr.Lambda): List<Pair<String, Int>> {
+        fun literalCaptures(expression: Expr.Lambda, contract: LymTerm): List<Pair<String, Int>> {
             val names = linkedSetOf<String>()
             expression.visitHeapObservationSyntax { occurrence, shadowed ->
                 occurrence.bindingName()?.takeIf { it !in shadowed }?.let(names::add)
+            }
+            // The body may preserve a receiver without ever loading it. Its identity
+            // still belongs to the proof of the contract at this binding.
+            for (slot in scope.bindings.indices) {
+                if (slot !in sourceTypeSlots && contract.usesOuterBinder(scope.bindings.lastIndex - slot)) {
+                    scope.bindings[slot].nameHint?.let(names::add)
+                }
             }
             return names.mapNotNull { name ->
                 val value = scope.local(name) ?: return@mapNotNull null
@@ -3326,7 +3333,7 @@ internal fun elaborateEffectBody(
                 sourceShape.parameterTypes.size != expression.params.size) {
                 throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of its callback signature")
             }
-            val captures = adapter?.captures ?: literalCaptures(expression)
+            val captures = adapter?.captures ?: literalCaptures(expression, sourceShape.errorType)
             var parameters = bindTypeParameters(LogicScope())
             val mapped = sourceTypeSlots.withIndex().associate { it.value to it.index }.toMutableMap()
             fun rebase(term: LymTerm, originalDepth: Int): LymTerm {
@@ -3383,7 +3390,7 @@ internal fun elaborateEffectBody(
             }
             val definition = region.close(null)
             val candidate = EffectLiteralWorkerCandidate(definition.sir, definition.definition, definition.loopWorkers,
-                shape.valuePosts())
+                shape.contractPosts(captures.indices.reversed().map(::bound)))
             val signature = candidate.callSignature(accessor(EffectCore.publishedCode.child("owner")))
                 .instantiate(callerTypesAt(typePrefix), candidate.sir.universeParameters.map(::universeParam))
             val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context, captures.size)
@@ -5431,11 +5438,12 @@ internal fun elaborateEffectBody(
         (it.exit == SirPostExit.RAISED || it.observations.isNotEmpty()) }
     // The measured-loop rule proves all exit observations together. Keep the same
     // proposition for a field equality as for any other clause referring to that field.
-    val observesLoop = authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
-        it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured
+    val needsHeapProof = authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
+        it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured ||
+            it is SirEffectTerminator.InvokeCallback && authoredPosts.any { post -> post is SirFieldPost }
     }
     val postconditions: List<SirEffectPost> = when {
-        observesLoop -> authoredPosts.mapIndexed { index, post ->
+        needsHeapProof -> authoredPosts.mapIndexed { index, post ->
             if (post is SirFieldPost) heapPost(authoredClauses[index].expr, normalScope, SirPostExit.RETURNED) else post
         }
         hasObservedExits -> authoredPosts

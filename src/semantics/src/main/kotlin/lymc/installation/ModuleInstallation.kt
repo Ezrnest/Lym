@@ -3424,7 +3424,8 @@ class InstallationTransaction internal constructor(
             compilerReferences.add(AdaptedEffectCallback.bindNativeClosureFactory)
         }
         if (callbackBindings.isNotEmpty() || invokesCallback || adaptsCallback) {
-            val observesInvocationResult = postconditions.all { it is SirValuePost } && (terminating || !adaptsCallback)
+            val observesInvocationResult = postconditions.all { it is SirValuePost || it is SirHeapPost } &&
+                (terminating || !adaptsCallback)
             if (sir.pure || boundedAccess != null || postconditions.isNotEmpty() && !observesInvocationResult) {
                 throw CoreKernelException("program '${sir.name}' needs checked contract composition for callback bindings and calls")
             }
@@ -4639,7 +4640,7 @@ class InstallationTransaction internal constructor(
         val boundPosts = bound.filterTo(linkedSetOf(), ::hasValuePost)
         val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
         val parameters = body.arguments.callbackParameters.filter { (index, shape) ->
-            index in invoked && EffectCallbackType.hasPosts(shape.errorType)
+            index in invoked && shape.valuePosts().isNotEmpty()
         }.keys.toList()
         val callbacks = body.calls.callbackBindings.keys.toList()
         if (targets.isEmpty() && boundPosts.isEmpty() && parameters.isEmpty() && callbacks.isEmpty()) return null

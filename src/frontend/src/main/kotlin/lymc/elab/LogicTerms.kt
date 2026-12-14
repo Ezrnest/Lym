@@ -27,7 +27,11 @@ import lymc.signature.ScopedCallRequirement
 import lymc.signature.preludeName
 import lymc.signature.proofPlanName
 import lymc.sir.EffectCallSignature
+import lymc.sir.CallbackHeapContract
 import lymc.sir.EffectCallbackType
+import lymc.sir.SirHeapPhase
+import lymc.sir.SirHeapReceiver
+import lymc.sir.SirHeapProjection
 import lymc.sir.ExceptionAncestry
 import lymc.sir.EffectCore
 import lymc.sir.EffectRequirement
@@ -254,6 +258,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
+    CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact,
     EffectValueRefinement.family, EffectValueRefinement.intro.name,
     EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
@@ -2271,9 +2276,26 @@ internal class LogicTerms(
             if (!ast.noThrow || clause.proof != null) {
                 throw LogicDiagnostic(clause.span, "a callback value postcondition needs a #nothrow type and no proof body")
             }
-            val goal = proposition(clause.expr, exit)
-            kernel.checkTerm(exit.context, goal, prop())
-            EffectCallbackType.withPost(rest, exit.pi(goal, scope.bindings.size))
+            val plan = planDeclarationHeapObservations(listOf(clause.expr), exit, 0 until authored.bindings.size,
+                this, kernel, { at, receiver, member ->
+                    resolveNominalField(at.context, kernel.whnf(at.context, kernel.infer(at.context, receiver)), member, nominalField)
+                }, SirHeapPhase.EXIT, exitBinding = exit.bindings.lastIndex, observeResult = true)
+            val goal = proposition(clause.expr, plan.scope)
+            kernel.checkTerm(plan.scope.context, goal, prop())
+            val (observations, condition) = plan.close(goal)
+            if (observations.isEmpty()) return@foldRight EffectCallbackType.withPost(rest, exit.pi(condition, scope.bindings.size))
+            val observed = observations.foldRightIndexed(LymTerm.App(LymTerm.Const(CallbackHeapContract.fact), condition) as LymTerm) {
+                    index, item, tail ->
+                val receiver = when (val origin = item.receiver) {
+                    is SirHeapReceiver.Parameter -> exit.valueAt(origin.index)
+                    SirHeapReceiver.Result -> bound(0)
+                }
+                val domain = kernel.infer(exit.context, receiver)
+                val field = (item.projection as SirHeapProjection.Field).field
+                CallbackHeapContract.observe(rank(exit.context, domain, clause.span), domain.weaken(index), receiver.weaken(index),
+                    field, item.phase, plan.domain(item).weaken(index), tail)
+            }
+            CallbackHeapContract.withPost(rest, exit.pi(observed, scope.bindings.size))
         }
         return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, contract, requirements) {
             effectArgumentAccessor(it, ast.span)
