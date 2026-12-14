@@ -36,7 +36,7 @@ python3 tools/check_collections.py array-list
 
 [序列模型](array-list/stdlib/lym/collections/arraylist/Contents.lymx)从本次观察的实际存储读取前 `length` 个槽位，按顺序收集每个 `some` 的载荷。嵌套选项中的 `some(none)` 会贡献一个元素。模型对含空槽的中间状态也有定义。序列相等本身不能证明前缀无空槽，或计数等于序列长度。
 
-`add(x)` 正常返回时长度加一，内容等于入口序列在尾部追加 `x`。抛出时保持长度和内容。证明先在扩容前后对齐两份逻辑快照，再用 `getUpdatedOther` 证明前面的槽位都不变，用 `getUpdatedSame` 证明新增的最后一个槽位就是 `some(x)`。客户 `appendTwice` 连续通过两个别名调用，正常返回时追加顺序为 `x`、`y`，抛出时保留零次或一次追加。交换两个元素的[错误后件](../../tests/installed-toolchain/collections/array-list/RejectedAppend.lym)无法成立。客户 `grow` 还使用入口序列长度不超过入口计数的保证。尾插仍检查实际容量，证明用的逻辑快照不复制数组。
+`add(x)` 正常返回时长度加一，内容等于入口序列在尾部追加 `x`。抛出时保持长度和内容。证明先在扩容前后对齐两份逻辑快照，再用 `getUpdatedOther` 证明前面的槽位都不变，用 `getUpdatedSame` 证明新增的最后一个槽位就是 `some(x)`。客户 `appendTwice` 连续通过两个别名调用，正常返回时追加顺序为 `x`、`y`，抛出时保留零次或一次追加。交换两个元素的[错误后件](../../tests/installed-toolchain/collections/array-list/RejectedAppend.lym)无法成立。客户 `grow` 还使用入口序列长度不超过入口计数的保证。尾插用 `ghost val initial = this.contents` 保存入口序列。字节码计数检查每次追加至多读取两次存储字段，一次用于预留容量，一次用于向当前数组写入。保存逻辑快照不额外读取存储或复制数组。
 
 扩容先检查两处存储分离、长度不超过旧容量，再由新容量不减推出目标界限。`copyPrefix` 在这三个静态前提下证明终止、无异常、只读源数组和只写目标数组。它把两份入口快照、剩余区间和每一轮的真实写后快照联系起来。退出时源数组不变，[区间定理](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)保证目标前缀逐项等于入口的源值，尾段仍为目标入口值。前缀可以为空，源和目标的容量可以不同。更换为[正向复制](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)也须满足同一后件。把赋值改成写入空槽即使保留所有证明语句，仍会在回边失败。
 

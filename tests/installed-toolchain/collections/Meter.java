@@ -22,7 +22,7 @@ import static java.lang.constant.ConstantDescs.*;
  * instructions, including those in local workers and generated field accessors. */
 public final class Meter {
     public static int arrays, slots, initialized, reads, writes, bulkCopies, wrappers, cells, rotations;
-    public static int nodeReads, nodeWrites, listCells;
+    public static int nodeReads, nodeWrites, listCells, backingReads;
     static final IdentityHashMap<Object, Boolean> visited = new IdentityHashMap<>();
     private static final IdentityHashMap<Object, BitSet> filled = new IdentityHashMap<>();
     private static final ClassDesc SELF = ClassDesc.of("audit.Meter");
@@ -30,7 +30,7 @@ public final class Meter {
 
     public static void reset() {
         arrays = slots = initialized = reads = writes = bulkCopies = wrappers = cells = rotations = 0;
-        nodeReads = nodeWrites = listCells = 0;
+        nodeReads = nodeWrites = listCells = backingReads = 0;
         visited.clear();
         filled.clear();
     }
@@ -64,6 +64,7 @@ public final class Meter {
     }
 
     public static void read() { reads++; }
+    public static void backingRead() { backingReads++; }
     public static void copy() { bulkCopies++; }
     public static void box() { wrappers++; }
     public static void newNode() { cells++; }
@@ -118,6 +119,9 @@ public final class Meter {
             if (type.equals("lym/core/Option$some")) count(code, "box");
             if (type.equals("lym/core/List$cons")) count(code, "cons");
         }
+        if (element instanceof FieldInstruction access && access.opcode() == Opcode.GETFIELD &&
+                access.owner().asInternalName().equals("lym/collections/arraylist/ArrayList") &&
+                access.name().equalsString("f0")) count(code, "backingRead");
         if (element instanceof FieldInstruction access && access.owner().asInternalName().equals(node)) {
             if (access.opcode() == Opcode.GETFIELD) {
                 code.dup().invokestatic(SELF, "readNode", MethodTypeDesc.of(CD_void, CD_Object));

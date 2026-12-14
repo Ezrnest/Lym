@@ -159,9 +159,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures throws { this.length == old(this.length) }
         #ensures throws { this.contents == old(this.contents) } {
         val i = this.count
-        val original = this.backing.slots
-        ghost val initial = original.snapshot()
-        check { natLe(listSize(prefixValues(initial,i.toNat)),i.toNat) } by proof { @exact(prefixBound(initial,i.toNat)) }
+        ghost val initial = this.contents
         val next = i + 1
         this.reserve(next)
         val store = this.backing
@@ -173,10 +171,14 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             }
             val j = Index<store.capacity>(i,inside)
             ghost val before = slots.snapshot()
-            val preserved = check { prefixValues(before,i.toNat) == prefixValues(initial,i.toNat) } by proof { @assumption() }
+            val preserved = check { prefixValues(before,i.toNat) == initial } by proof { @assumption() }
+            check { natLe(listSize(initial),i.toNat) } by proof {
+                @rewriteBack(preserved)
+                @exact(prefixBound(before,i.toNat))
+            }
             slots.setIndexed(j,Option.some<A>(element))
             check { prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat) ==
-                listAppend(prefixValues(initial,i.toNat),List.cons<A>(element,List.nil<A>)) } by proof {
+                listAppend(initial,List.cons<A>(element,List.nil<A>)) } by proof {
                 @rewriteBack(preserved)
                 @exact(appendedAtSize(before,i,element)(inside))
             }

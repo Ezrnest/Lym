@@ -31,7 +31,10 @@ public final class Costs {
         reset();
         int copies = 0, expansions = 0, allocated = 0;
         for (int i = 0; i < n; i++) {
+            int before = backingReads;
             $Fns.add(xs, i);
+            // Reserve inspects the old store, then add writes through the current one.
+            require(backingReads > before && backingReads <= before + 2, "extra backing read for the logical snapshot");
             var prior = data;
             data = backing(xs);
             if (i == prior.length) {
