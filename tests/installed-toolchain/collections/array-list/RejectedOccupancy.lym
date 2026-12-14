@@ -1,0 +1,9 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun arbitrary<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
+    #reads {xs} #modifies {}
+    #ensures { old(xs.dense) } = xs.size()
+
+public fun main(): Unit = Unit.unit

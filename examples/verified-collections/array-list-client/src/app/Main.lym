@@ -1,6 +1,7 @@
 package app
 import lym.collections.arraylist.*
 import lym.core.*
+import lym.logic.*
 import lym.collections.listAppend
 import lym.collections.listSize
 import lym.collections.optionSomeInjective
@@ -67,6 +68,47 @@ private fun count<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
     #noescape(xs) #reads {xs} #modifies {}
     #ensures { result == old(xs.length) }
     #ensures { xs.limit == old(xs.limit) } = xs.size()
+
+private fun measuredSize<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
+    #reads {xs} #modifies {}
+    #ensures { result == old(xs.length) }
+    #ensures { old(xs.dense) -> occupied(result,old(xs.at)) }
+    #ensures { describes(old(xs.contents),result,old(xs.limit),old(xs.at)) } {
+    check { describes(xs.contents,xs.length,xs.limit,xs.at) } by proof { @exact(xs.model.agreement) }
+    check { complete(xs.contents,xs.length) -> occupied(xs.length,xs.at) } by proof {
+        @destruct(xs.model.criterion,And(forward,_))
+        @exact(forward)
+    }
+    return xs.size()
+}
+
+private fun one<A: Type>(x: A): ArrayList<A> #terminating
+    #ensures { result.dense }
+    #ensures { result.contents == List.cons<A>(x,List.nil<A>) }
+    #ensures { result.length == 1 } {
+    val xs = empty<A>()
+    xs.add(x)
+    return xs
+}
+
+private fun changed<A: Type>(x: A,y: A): ArrayList<A> #terminating
+    #ensures { result.dense }
+    #ensures { result.contents == List.cons<A>(y,List.nil<A>) }
+    #ensures { result.length == 1 }
+    #ensures { result.at(0) == Option.some<A>(y) } {
+    val xs = one(x)
+    ghost val before = xs.contents
+    val initial = check { before == List.cons<A>(x,List.nil<A>) } by proof { @assumption() }
+    xs.set(0,y)
+    ghost val after = xs.contents
+    val updated = check { after == replaced(before,Nat.Zero,y) } by proof { @assumption() }
+    check { after == List.cons<A>(y,List.nil<A>) } by proof {
+        @rewrite(updated)
+        @rewrite(initial)
+        @exact(replacedSingleton(x,y))
+    }
+    return xs
+}
 
 private fun fresh<A: Type>(n: Size): ArrayList<A> #nothrow #terminating
     #reads {} #modifies {}
@@ -251,16 +293,14 @@ private fun objects(): List<List<Nat>> #nothrow = try {
         case Option.some(x) => x
         case Option.none => 0
     }
-    val xs = empty<Nat>()
-    xs.add(20)
-    val ys = empty<Nat>()
-    ys.add(10)
+    val xs = changed<Nat>(1,20)
+    val ys = one<Nat>(10)
     ys.add(30)
     xs.addAll(ys)
     ys.clear()
     ys.clear()
     xs.addAll(ys);
-    [[oldValue,if (same) 1 else 0,first,second,options.size().toNat],xs.snapshot(),ys.snapshot()]
+    [[oldValue,if (same) 1 else 0,first,second,measuredSize(options).toNat],xs.snapshot(),ys.snapshot()]
 } catch { case err: Exception => [[99]] }
 
 private fun guards(): List<List<Nat>> #nothrow = try {

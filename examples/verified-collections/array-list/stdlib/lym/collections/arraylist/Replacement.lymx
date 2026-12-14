@@ -19,6 +19,9 @@ public ghost fun replaced<A: Type>(items: List<A>,i: Nat,x: A): List<A> = when (
     }
 }
 
+public theorem replacedSingleton<A: Type>(x: A,y: A):
+    replaced(List.cons<A>(x,List.nil<A>),Nat.Zero,y) == List.cons<A>(y,List.nil<A>) by proof { @exact(refl) }
+
 public theorem replacedSize<A: Type>(items: List<A>,x: A): (i: Nat) ->
     listSize(replaced(items,i,x)) == listSize(items) by proof {
     @induct(items) {

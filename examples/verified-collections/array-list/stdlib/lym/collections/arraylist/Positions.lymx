@@ -124,15 +124,23 @@ public ghost fun liveElement<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Siz
     dite<Option<A>>(Lt<i.toNat,length.toNat>,ltDecision(i.toNat,length.toNat),
         { _ -> slot(xs,i.toNat) },{ _ -> Option.none<A> })
 
+internal theorem liveCell<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,live: Lt<i.toNat,length.toNat>):
+    liveElement(xs,length,i) == slot(xs,i.toNat) by proof {
+    @exact(dif_pos<Option<A>>(Lt<i.toNat,length.toNat>,ltDecision(i.toNat,length.toNat),
+        { _ -> slot(xs,i.toNat) },{ _ -> Option.none<A> },live))
+}
+
+public theorem outsideCell<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,rejected: Not<Lt<i.toNat,length.toNat>>):
+    liveElement(xs,length,i) == Option.none<A> by proof {
+    @exact(dif_neg<Option<A>>(Lt<i.toNat,length.toNat>,ltDecision(i.toNat,length.toNat),
+        { _ -> slot(xs,i.toNat) },{ _ -> Option.none<A> },rejected))
+}
+
 internal theorem readCell<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,x: A):
     (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,length.toNat> -> xs.getIndexed(Index<n>(i,inside)) == Option.some<A>(x) ->
     liveElement(xs,length,i) == Option.some<A>(x) by proof {
     @intro(inside) @intro(live) @intro(seen)
-    @have(equal, liveElement(xs,length,i) == slot(xs,i.toNat)) {
-        @exact(dif_pos<Option<A>>(Lt<i.toNat,length.toNat>,ltDecision(i.toNat,length.toNat),
-            { _ -> slot(xs,i.toNat) },{ _ -> Option.none<A> },live))
-    }
-    @rewrite(equal)
+    @rewrite(liveCell(xs,length,i,live))
     @exact(slotCell(xs,i,x,inside,seen))
 }
 
