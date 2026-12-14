@@ -28,7 +28,7 @@ internal class LoopInvariantPosition(
 )
 
 internal class CheckedLoopInvariants(
-    clauses: List<LoopInvariantClause>, private val entryDepth: Int? = null, bind: (LymTerm) -> LymTerm.Lam,
+    clauses: List<LoopInvariantClause>, private val entryDepth: Int, bind: (LymTerm) -> LymTerm.Lam,
 ) {
     private class Part(
         val source: LoopInvariantClause,
@@ -43,13 +43,11 @@ internal class CheckedLoopInvariants(
     val proposition: LymTerm = LoopConjunction(clauses.map(LoopInvariantClause::proposition)).type
     val predicate: LymTerm.Lam = bind(proposition)
 
-    private fun goal(scope: LogicScope, part: Part, packet: LymTerm): LymTerm {
-        val offset = entryDepth?.let { scope.bindings.size - it } ?: 0
-        return LymTerm.App(part.predicate.weaken(offset), packet)
-    }
+    private fun atPacket(scope: LogicScope, function: LymTerm.Lam, packet: LymTerm): LymTerm =
+        LymTerm.App(function.weaken(scope.bindings.size - entryDepth), packet)
 
     fun prove(terms: LogicTerms, scope: LogicScope, packet: LymTerm, initial: Boolean = false): LymTerm? {
-        val goals = parts.map { goal(scope, it, packet) }
+        val goals = parts.map { atPacket(scope, it.predicate, packet) }
         val proofs = parts.zip(goals).map { (part, goal) ->
             val proof = part.source.initialize?.takeIf { initial }?.invoke(scope, goal)
                 ?: terms.implicitEvidence(scope, goal)
@@ -65,8 +63,8 @@ internal class CheckedLoopInvariants(
 
     private fun proveAtPosition(terms: LogicTerms, at: LogicScope, part: Part, packet: LymTerm, initial: Boolean): LymTerm? {
         val view = part.source.position ?: return null
-        val model = LymTerm.App(checkNotNull(part.positionModel), packet)
-        val family = LymTerm.App(checkNotNull(part.positionFamily), packet)
+        val model = atPacket(at, checkNotNull(part.positionModel), packet)
+        val family = atPacket(at, checkNotNull(part.positionFamily), packet)
         val (position, toModel) = if (initial) view.initial(at) else {
             val observed = view.followingAlias?.let(at::local) ?: return null
             val equality = terms.implicitEvidence(at, CorePrelude.eqType(view.type, model, observed)) ?: return null
@@ -78,16 +76,16 @@ internal class CheckedLoopInvariants(
     }
 
     fun expose(scope: LogicScope, packet: LymTerm, proof: LymTerm): LogicScope {
-        val goals = parts.map { goal(scope, it, packet) }
+        val goals = parts.map { atPacket(scope, it.predicate, packet) }
         return LoopConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
     }
 
     fun exposePosition(terms: LogicTerms, scope: LogicScope, packet: LymTerm,
                        initializer: LymTerm, value: LymTerm, equality: LymTerm): LogicScope = parts.fold(scope) { at, part ->
         val view = part.source.position ?: return@fold at
-        val goal = LymTerm.App(part.predicate, packet)
+        val goal = atPacket(at, part.predicate, packet)
         val proof = checkNotNull(terms.assumption(at, goal)) { "missing checked loop invariant at its header" }
-        val family = LymTerm.App(checkNotNull(part.positionFamily), packet)
+        val family = atPacket(at, checkNotNull(part.positionFamily), packet)
         at.withFact(transport(view.type, family, initializer, value, equality, proof))
     }
 

@@ -153,7 +153,6 @@ import lymc.sir.VirtualEffectCall
 import lymc.sir.effectBoundTargets
 import lymc.sir.effectCallbackInstances
 import lymc.sir.effectPartialLoops
-import lymc.sir.lexicalState
 import lymc.sir.effectRegionExitsAtCalls
 import lymc.sir.effectCallInstances
 import lymc.sir.effectPayloadUniverse
@@ -356,14 +355,7 @@ private data class LoopState(
     val accessibility: SirLoopAccessibility? = null,
     val refinement: EffectValueRefinement? = null,
 ) {
-    val types = variables.map { it.typeAt(outerDepth) }
-    private val invariantArguments = invariant?.refinement?.arguments(types, outerDepth)
-    fun originalValues(depth: Int): List<LymTerm> = types.indices.map { bound(depth - 1 - outerDepth - it) }
-
-    fun invariantInput(depth: Int, value: LymTerm, accessor: (LName) -> LName): LymTerm {
-        val frozen = checkNotNull(invariant).refinement.frozen.map { bound(depth - 1 - it.local.index) }
-        return checkNotNull(invariantArguments).pack(frozen + EffectCallOperands.unpack(variables.map { it.typeAt(depth) }, value, accessor))
-    }
+    fun originalValues(depth: Int): List<LymTerm> = variables.indices.map { bound(depth - 1 - outerDepth - it) }
 
     fun back(depth: Int): EffectLoopBack {
         val added = depth - outerDepth
@@ -371,7 +363,7 @@ private data class LoopState(
         val state = packet.weaken(added)
         if (measure == null) return EffectLoopBack(state, refined?.predicate)
         val raw = EffectCallOperands.pack(variables.map { it.typeAt(depth) }, originalValues(depth))
-        val current = refined?.pack(raw, bound(added - types.size - 1)) ?: raw
+        val current = refined?.pack(raw, bound(added - variables.size - 1)) ?: raw
         val decrease = EffectLoopOperands.decreasing(refined?.type ?: state, measure.weaken(added), current)
         return EffectLoopBack(state, refined?.predicate, decrease)
     }
@@ -4145,8 +4137,7 @@ internal fun elaborateEffectBody(
             return proveOnEdge(at, value, observed, { back.weaken(1).goal(it) }) { packet ->
                 val preserved = loop.invariant?.let {
                     failure = LoopBackProof.INVARIANT
-                    val input = loop.invariantInput(at.bindings.size, packet, ::accessor)
-                    it.proofs.prove(terms, at, input) ?: return@proveOnEdge null
+                    it.proofs.prove(terms, at, packet) ?: return@proveOnEdge null
                 }
                 val decreased = back.decrease?.let {
                     failure = LoopBackProof.DECREASE
@@ -4346,6 +4337,7 @@ internal fun elaborateEffectBody(
             val carried = variables.fold(scope) { current, variable -> current.extend(variable.name, variable.typeAt(current.bindings.size)) }
             val packet = EffectCallOperands.argumentType(types)
             val initialValues = initial.map { it.term }
+            val rawInitial = EffectCallOperands.pack(types, initialValues)
             val checkedInvariants = invariants(carried)
             val clauses = checkedInvariants.values
             val invariant = clauses.takeIf { it.isNotEmpty() }?.let { clauses ->
@@ -4367,20 +4359,22 @@ internal fun elaborateEffectBody(
                 }.toMap()
                 val carriedBinders = types.indices.reversed().map(::bound)
                 val values = List(depth) { frozenBinders[it] ?: unitValue } + carriedBinders
-                val arguments = SirLoopRefinement.arguments(captures, types, depth)
-                val invariants = CheckedLoopInvariants(clauses) { arguments.bind(it.instantiateArguments(values), ::accessor) }
-                val actual = arguments.pack(captures.map { bound(depth - 1 - it.local.index) } + initialValues)
-                val proof = checkNotNull(proveOnEdge(scope, actual, initial,
+                // Fixed inputs stay in the lexical scope. Only the carried state varies
+                // between the entry, the loop header and each back edge.
+                val fields = EffectCallOperands.unpack(types.map { it.weaken(1) }, bound(0), ::accessor)
+                val invariants = CheckedLoopInvariants(clauses, depth) { body ->
+                    LymTerm.Lam(packet, body.instantiateArguments(fields, addedBinders = 1))
+                }
+                val proof = checkNotNull(proveOnEdge(scope, rawInitial, initial,
                     { body -> LymTerm.App(invariants.predicate.weaken(1), body) }, initial = true) { packet ->
                     invariants.prove(terms, scope, packet, initial = true)
                 })
-                kernel.checkTerm(scope.context, proof, LymTerm.App(invariants.predicate, actual))
+                kernel.checkTerm(scope.context, proof, LymTerm.App(invariants.predicate, rawInitial))
                 val proposition = invariants.proposition.instantiateArguments(values)
                 LoopInvariantState(SirLoopRefinement(proposition, SirValue.Proof(proof), captures), invariants)
             }
             val refinement = invariant?.refinement
-            val lexicalRefinement = refinement?.lexicalState(types,
-                refinement.frozen.map { bound(depth - 1 - it.local.index) }, ::accessor)
+            val lexicalRefinement = invariant?.let { EffectValueRefinement(packet, it.proofs.predicate) }
             val conclusion = exitClauses.takeIf { it.isNotEmpty() }?.let { clauses ->
                 val checked = clauses.map { clause -> clause to terms.proposition(clause.expr, carried) }
                 CheckedLoopExits(checked, packet, depth) { packetLambda(types, it) }
@@ -4389,11 +4383,9 @@ internal fun elaborateEffectBody(
             val carriedVersions = variables.withIndex().associate { (index, variable) -> variable to depth + index }
             val iterationScope = if (refinement == null) carried else {
                 val values = types.indices.reversed().map(::bound)
-                val frozen = refinement.frozen.map { bound(carried.bindings.lastIndex - it.local.index) }
-                val invariantInput = refinement.arguments(types, depth).pack(frozen + values)
                 val raw = EffectCallOperands.pack(types.map { it.weaken(types.size) }, values)
                 val domain = checkNotNull(lexicalRefinement).weaken(types.size).goal(raw)
-                checkNotNull(invariant).proofs.expose(carried.extend(null, domain, isGhost = true), invariantInput.weaken(1), bound(0))
+                checkNotNull(invariant).proofs.expose(carried.extend(null, domain, isGhost = true), raw.weaken(1), bound(0))
             }
             fun bindMeasuredHeader(body: LymTerm): LymTerm.Lam {
                 if (lexicalRefinement == null) return packetLambda(types, body)
@@ -4428,7 +4420,6 @@ internal fun elaborateEffectBody(
             val emit: () -> EffectStepCore
             if (measure != null) {
                 control = SirLoopControl.Measured(measure, refinement)
-                val rawInitial = EffectCallOperands.pack(types, initialValues)
                 val initialPacket = lexicalRefinement?.pack(rawInitial, checkNotNull(refinement).initial.term) ?: rawInitial
                 val measured = checkNotNull(measureFunction)
                 emit = {
@@ -4476,7 +4467,6 @@ internal fun elaborateEffectBody(
                 emit = {
                     val (_, flow, signature, operands) = encoded.core
                     val captured = signature.captures.map { bound(depth - 1 - (it as SirValue.Local).index) }
-                    val rawInitial = EffectCallOperands.pack(types, initialValues)
                     val initialState = operands.stateRefinement(captured)?.pack(rawInitial, checkNotNull(refinement).initial.term) ?: rawInitial
                     EffectStepCore.Action(coreCall(EffectCore.invoke, ambientTypes + operands.argumentType + operands.resultFamily +
                         bound(depth + slot) + operands.pack(captured, initialState)), flow)
@@ -5221,8 +5211,7 @@ internal fun elaborateEffectBody(
             if (head != null && loop?.invariant != null) {
                 val depth = scope.bindings.size
                 val raw = EffectCallOperands.pack(loop.variables.map { it.typeAt(depth) }, loop.originalValues(depth))
-                val packet = loop.invariantInput(depth, raw, ::accessor)
-                scope = loop.invariant.proofs.exposePosition(terms, scope, packet,
+                scope = loop.invariant.proofs.exposePosition(terms, scope, raw,
                     head.initializer(scope), head.local(scope).term, head.equality(scope))
             }
             val subject = checkedMatchSubject(matchEntry.match)

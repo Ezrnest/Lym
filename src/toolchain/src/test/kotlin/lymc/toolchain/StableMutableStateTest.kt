@@ -10,8 +10,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import lymc.core.termDependencies
 import lymc.elab.LogicDiagnostic
 import lymc.installation.RuntimeDataType
+import lymc.sir.EffectLoopArguments
 import lymc.sir.SirEffectTerminator
 import lymc.sir.effectTerminators
 import org.junit.jupiter.api.io.TempDir
@@ -116,8 +118,11 @@ class StableMutableStateTest {
             public fun select(n: Nat, k: Nat): Nat #nothrow #requires static (same: n == k) {
                 val i = Index<k>(n,same)
                 check { i.value == k } by proof { @exact(i.valid) }
+                check { k == k } by proof { @exact(refl) }
                 var value = k
-                while (true) #decreases { n } #invariant { i.value == k } {
+                while (true) #decreases { n }
+                    #invariant { i.value == k }
+                    #invariant { value == k } {
                     value = i.value
                     break
                 }
@@ -139,8 +144,13 @@ class StableMutableStateTest {
             val worker = assertNotNull(caller.calleeOf(name))
             val loop = effectTerminators(worker.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
             assertIs<RuntimeDataType>(worker.runtimeLocalStateTypeOf(loop, loop.carriedTypes.indices.single()))
+            val refinement = assertNotNull(loop.control.refinement)
+            assertTrue(refinement.frozen.isNotEmpty())
+            // The input proof combines both clauses over a single Nat state. It need not
+            // pack the dependent index and its evidence alongside that state.
+            assertTrue(EffectLoopArguments.sigma !in termDependencies(refinement.initial.term, null))
         }
-        file.writeText(source.replace("#decreases { n } ", ""))
+        file.writeText(source.replace("#decreases { n }", ""))
         CompilationSession().use { compiler ->
             val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
             assertContains(failure.message.orEmpty(), "a loop capture needs a Type 0 data value")
