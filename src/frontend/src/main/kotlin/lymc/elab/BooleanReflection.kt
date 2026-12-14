@@ -1,5 +1,6 @@
 package lymc.elab
 
+import lymc.core.CoreKernelException
 import lymc.core.CorePrelude
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
@@ -34,8 +35,19 @@ private fun LogicScope.reflectedProposition(kernel: CoreTypeQueries, flag: LymTe
     val same = reflection(kernel.infer(context, proof)) ?: return null
     val accepted = Equality.read(same.left) ?: return null
     if (accepted.carrier != CorePrelude.boolType() || accepted.right != LymTerm.Const(trueConstructor)) return null
-    if (!kernel.isDefEq(context, accepted.carrier, flag, accepted.left)) return null
-    return same.right
+    if (kernel.hasSameStructure(flag, accepted.left)) return same.right
+    // A previous comparison may share the same visible operator while its
+    // arguments compute something quite different. Conversion is a search
+    // here. Missing an optional fact must not spend an unbounded reduction
+    // on that earlier call, or hide a later exact match.
+    val attempt = kernel.normalizationBudget(maxTransformNodes = 4096, maxSteps = 4096)
+    val applies = try {
+        attempt.run { kernel.isDefEq(context, accepted.carrier, flag, accepted.left) }
+    } catch (failure: CoreKernelException) {
+        if (!attempt.exhausted) throw failure
+        false
+    }
+    return same.right.takeIf { applies }
 }
 
 /** Preserve the certificate when storing the result of a negated comparison. */

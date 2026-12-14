@@ -36,6 +36,33 @@ class BooleanReflectionTest {
         CompilationSession().use { it.check(listOf(source), listOf(root)) }
     }
 
+    @Test fun unrelatedRecursiveFlagsDoNotPreventReusingTheActualComparison() {
+        val source = root.resolve("comparison").createDirectories().resolve("Guard.lymx")
+        val definitions = """
+            package comparison
+            import lym.core.*
+            import lym.math.nat.compare.natEqual
+
+            private fun descend(n: Nat): Bool #transparent = when (n) {
+                case Zero => false
+                case Succ(k) => descend(k)
+            }
+            private fun needsSame(x: Nat, y: Nat): Bool #requires static { same: x == y } = true
+            public fun check(x: Nat, y: Nat): Bool {
+                val match = natEqual(x, y)
+                if (descend(1000000000)) true
+                else if (match) needsSame(x, y) else false
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            source.writeText(definitions)
+            session.check(listOf(source), listOf(root))
+            source.writeText(definitions.replace("if (match)", "if (natEqual(x, 0))"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "missing static evidence for precondition 'same'")
+        }
+    }
+
     @Test fun comparisonEvidenceAppliesToTheTwoComparedValues() {
         val source = root.resolve("comparison").createDirectories().resolve("Guard.lym")
         val definitions = """
