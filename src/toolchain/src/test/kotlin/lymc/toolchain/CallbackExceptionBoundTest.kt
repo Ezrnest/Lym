@@ -127,6 +127,32 @@ class CallbackExceptionBoundTest {
         }
     }
 
+    @Test fun anOpenExceptionBoundPropagatesWithoutPromisingNormalReturn() {
+        val file = root.resolve("forward").createDirectories().resolve("Apply.lym")
+        val source = """
+            package forward
+            public class Missing(): Exception("missing")
+            public fun apply(f: fun(Nat): Nat #throws Exception, n: Nat): Nat #throws Exception = f(n)
+            public fun relay(f: fun(Nat): Nat #throws Exception, n: Nat): Nat #throws Exception = apply(f, n)
+            public fun recover(n: Nat): Nat #nothrow =
+                try { relay({ x -> throw Missing() }, n) } catch { case caught: Exception => n }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val compiled = session.check(listOf(file), listOf(root))
+            for (name in listOf("forward.apply", "forward.relay")) {
+                assertEquals(false, assertNotNull(compiled.effectExecutionEntry(name)).sourceInterface.noThrow)
+            }
+            val entry = compiled.selectExport("forward.recover")
+            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+            file.writeText(source.replace("case caught: Exception", "case caught: Missing"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            file.writeText(source.replace("#throws Exception", "#throws Missing"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "normal-exit proof")
+        }
+    }
+
     @Test fun rejectsNonExceptionRootsInAGroupedSignature() {
         val file = root.resolve("bad").createDirectories().resolve("Use.lym")
         file.writeText("package bad\npublic type Action = fun(Nat)(Nat): Nat #throws Bool")

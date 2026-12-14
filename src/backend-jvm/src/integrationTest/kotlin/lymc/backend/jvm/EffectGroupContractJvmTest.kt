@@ -311,6 +311,37 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("[1, 1, 2, 3, 2, 3]", runtime.display()) }
     }
 
+    @Test fun forwardingAUnitCallbackConsumesItsPayloadAndPreservesFailures() {
+        val source = root.resolve("forward").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package forward
+            import lym.core.*
+            public class Count(var n: Nat)
+            private fun each(f: fun(Bool): Unit #throws Exception): Unit #throws Exception {
+                f(false)
+                f(true)
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val c = Count(0)
+                val issue = RuntimeException("stop")
+                val caught: Nat = try {
+                    each({ stop -> {
+                        c.n = Nat.Succ(c.n)
+                        if (stop) { throw issue }
+                    } })
+                    0
+                } catch { case err: Exception => if (sameRef(err,issue)) 1 else 2 }
+                return [caught,c.n]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("forward.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("forward.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[1, 2]", runtime.display()) }
+    }
+
     @Test fun exceptionalCallbackRaisesOnlyOnApplication() {
         val source = root.resolve("exceptional").createDirectories().resolve("Entry.lym")
         source.writeText("""

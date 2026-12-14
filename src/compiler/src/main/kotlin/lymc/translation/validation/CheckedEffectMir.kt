@@ -293,7 +293,11 @@ class CheckedEffectMir private constructor(
                 if (handlerPayload != null) sourceLocals[sourceSlot++] = block.parameters.first().slot
                 fun bindReplies(types: List<MirEffectType?>, start: Int = 0) {
                     val bindings = block.parameters.listIterator(start)
-                    for (type in types) sourceLocals[sourceSlot++] = if (type == null) null else bindings.next().slot
+                    for (type in types) {
+                        // Consume every physical parameter before erasing a singleton field.
+                        val binding = if (type == null) null else bindings.next()
+                        sourceLocals[sourceSlot++] = binding?.takeUnless { it.type == MirEffectType.Data(effectUnitType) }?.slot
+                    }
                 }
                 bindReplies(stateOnEntry, entryParameterTypes.size)
 

@@ -204,7 +204,7 @@ public fun entry(): List<Nat> {
 
 `read(cell)` 只保存引用。第一次调用读出 `7`。第二次调用把同一对象的 `count` 改为 `29` 再抛出，处理器和调用者读到相同的值，`entry()` 返回 `[7, 29, 29]`。
 
-当前检查器要求调用回调形参的函数能够建立正常退出证据。上例的 `apply` 处理两类异常，包括隐含的 `RuntimeException`。单靠在 `apply` 上标注 `#throws Missing` 不能把回调形参的异常直接转交给外层。
+上例的 `apply` 处理两类异常，包括隐含的 `RuntimeException`。需要原样传播时，普通非递归程序和方法可显式写 `#throws Exception`，例如 `fun relay(f: fun(Nat): Nat #throws Exception, n: Nat): Nat #throws Exception = f(n)`。调用和继续转交都检查实际句柄的来源及参数包。传播路径不产生无异常证明。两个较窄异常的公共载荷即使也是 `Exception`，也不表示允许全部异常。当前对较窄的上界仍须建立正常退出证据，不能只在 `apply` 标注 `#throws Missing` 就直接转交回调形参的异常。[传播与漏接反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallbackExceptionBoundTest.kt)
 
 **当前检查器对绑定的要求**
 

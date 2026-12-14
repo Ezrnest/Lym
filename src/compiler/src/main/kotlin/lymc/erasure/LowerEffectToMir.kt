@@ -345,7 +345,11 @@ private fun lowerEffectFunction(
     }
 
     fun sourceSlots(replies: List<MirEffectBinding?>): List<SourceSlot> =
-        replies.map { if (it == null) SourceSlot.UnitValue else SourceSlot.Retained(it) }
+        // A retained constructor payload (e.g. Result.ok(Unit)) occupies an
+        // incoming slot. Once unpacked it has the same unique value as an erased reply.
+        replies.map {
+            if (it == null || it.type == MirEffectType.Data(effectUnitType)) SourceSlot.UnitValue else SourceSlot.Retained(it)
+        }
 
     fun lowerRegion(
         region: List<SirEffectBlock>, first: Int, initialParameters: List<MirEffectBinding>,

@@ -3732,7 +3732,10 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("program '${sir.name}' needs a #nothrow call with checked nominal arguments")
         }
         val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }
-            .mapValues { (target, _) -> checkedCallees.getValue(target).hasNormalExitProof } +
+            .mapValues { (target, _) ->
+                val callee = checkedCallees.getValue(target)
+                callee.hasNormalExitProof || callee.sourceInterface.contract.exceptions.singleOrNull() == exceptionRoot
+            } +
             group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
         // A handler may consume every failure even though the body needs a failure carrier.
         // Control flow decides whether to *attempt* the local proof. Only certifyNormalExits
@@ -3747,7 +3750,13 @@ class InstallationTransaction internal constructor(
             body.calls.directSites.any { it.target in callbackCallees }
         val localReceiptProof = !noThrow && needsReceipts && group == null && memberOwner == null &&
             constructorOwner == null && !escapesWithoutProof
-        if (!noThrow && !localReceiptProof && body.calls.callbackInvocations.values.any { it.parameter != null }) {
+        // An open Exception bound can forward every exit of an admitted argument.
+        // Match the declared alternative, never the common carrier of narrower siblings.
+        // Correspondence still requires an issued handle or an actual callback parameter.
+        // This path creates no normal-exit certificate and cannot discharge a narrower bound.
+        val acceptsCallbackExits = noThrow || localReceiptProof ||
+            (group == null && declaredErrors.singleOrNull() == exceptionRoot)
+        if (!acceptsCallbackExits && body.calls.callbackInvocations.values.any { it.parameter != null }) {
             throw CoreKernelException("invoking an effect callback parameter needs a normal-exit proof to carry its receipt")
         }
         if (!noThrow && body.calls.callbackInvocations.values.any { it.fieldRead != null }) {
@@ -3758,7 +3767,7 @@ class InstallationTransaction internal constructor(
         }
         if (callbackCallees.isNotEmpty()) for (call in body.calls.directSites) {
             val signed = callbackCallees[call.target] ?: continue
-            if ((!noThrow && !localReceiptProof) || !signed || call !is SirEffectTerminator.Invoke) {
+            if (!acceptsCallbackExits || !signed || call !is SirEffectTerminator.Invoke) {
                 throw CoreKernelException("call to '${call.target}' needs checked #nothrow argument receipts for the actual callbacks")
             }
         }
