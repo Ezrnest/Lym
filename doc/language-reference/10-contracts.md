@@ -236,6 +236,10 @@ public fun entry(): Nat #nothrow = twice(Counter(0),tick)
 
 [独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)把一个计数器和异常对象交给两次调用。第二次先更新计数器再抛出。客户核对了第一次的返回值、两个别名看到的最终计数和异常对象的身份。删去更新、在第一次调用时抛出，或改抛相同消息的新对象均无法通过。[方法、签名冲突和证明重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/CustomContractTest.kt)
 
+在[有状态的组合器](../../examples/program-contracts/composition/pipeline/Compose.lym)中，第一步返回 `Subtype<B,{ y: B -> stable(x,y) }>`。其中的证明只涉及输入和返回值。第二步使用这份证明和调用者给出的 `ready`，无需再次求值或判定。堆关系随第一次入口、中间状态和最后出口分别核验。依赖具体堆的局部证据只能用于相应的程序点，不能当作对返回值永久成立的证明传给下一次调用。
+
+组合后件用存在量词隐藏中间值和中间状态。正常出口要求两步的返回关系都成立。第一步抛出时只要求它的异常关系。第二步抛出时需要第一步的正常关系和第二步的异常关系。两步的交界使用同一份状态，处理器重新抛出收到的那个对象。[客户证明与三条执行路径](../../examples/program-contracts/composition/issueclient/Client.lym) · [独立发布和反例](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
 在程序逻辑中，`stateCallContract` 把协议选择、观察、请求限制和终止要求组成 `CallContract`。`stateCallPost` 在给定此句柄的 `FnSatisfies` 证据和本次实际完成的执行后，取得对应出口的关系。
 
 ### 全函数回调的静态前提与后件

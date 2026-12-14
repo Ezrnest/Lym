@@ -15,6 +15,19 @@ out=$(mktemp -d)
 "$lym" "$out/main.jar"
 ```
 
+## Composing stateful callbacks that can throw
+
+The [combinator](composition/pipeline/Compose.lym) takes a shared cell and two callbacks. It starts the first call when it receives the input. The [client](composition/issueclient/Client.lym) proves that success increments the ticket number once and the counter twice. Failure increments the counter once or twice. The handler returns 1 or 2 by comparing the exception with the original objects.
+
+```sh
+project=examples/program-contracts/composition
+out=$(mktemp -d)
+"$lymc" effects --project "$project" --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
+The counter starts at 10. The output `[(42, 12), (1, 11), (2, 12)]` covers success, both callbacks set to fail, and only the second callback set to fail. If the first callback throws, the second is skipped.
+
 ## One sorting contract, two algorithms
 
 The [sorting contract](sorting/sortlaw/Sorting.lymx) uses the [total preorder and permutation definitions](../../prelude/lym/collections/sorting/Order.lymx) from Prelude. The supplied comparison determines sortedness. A permutation proof accounts for every element. [Insertion sort](sorting/insertion/Insertion.lymx) inserts each element into a sorted suffix. [Selection sort](sorting/selection/Selection.lymx) scans for a minimum and uses length preservation to show that the next round has exactly one fewer element. Each proves `#satisfies(sorting(o))`.

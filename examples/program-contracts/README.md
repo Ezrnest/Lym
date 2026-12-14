@@ -15,6 +15,19 @@ out=$(mktemp -d)
 "$lym" "$out/main.jar"
 ```
 
+## 带状态和异常的组合
+
+[状态组合器](composition/pipeline/Compose.lym)先接收状态对象和两个回调，稍后收到输入才开始调用。[客户](composition/issueclient/Client.lym)从公开契约证明成功时票号加一、计数加二。失败时根据哪个回调抛出，计数加一或加二。处理器按原异常对象的身份返回 1 或 2。
+
+```sh
+project=examples/program-contracts/composition
+out=$(mktemp -d)
+"$lymc" effects --project "$project" --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
+初始计数为 10。输出 `[(42, 12), (1, 11), (2, 12)]` 依次对应正常完成、两步都设置为失败、只有第二步设置为失败。第一步抛出时不会调用第二步。
+
 ## 一份排序协议，两种算法
 
 [排序协议](sorting/sortlaw/Sorting.lymx)使用 Prelude 的[全预序和排列关系](../../prelude/lym/collections/sorting/Order.lymx)。有序性由实际比较器决定，保留、交换和复合给出元素未增未减的证据。[插入排序](sorting/insertion/Insertion.lymx)把元素插到有序后缀中。[选择排序](sorting/selection/Selection.lymx)每轮扫描选出最小元素，利用排列保持长度的定理证明下一轮恰少一个元素。两者各自证明 `#satisfies(sorting(o))`。

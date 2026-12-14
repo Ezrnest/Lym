@@ -1,0 +1,109 @@
+package issueclient
+
+import pipeline.*
+import lym.core.*
+import lym.logic.*
+import lym.program.semantics.*
+
+public inductive class Ticket(number: Nat, valid: Bool)
+
+public ghost fun issueSpec(): Protocol<Nat,Nat,Ticket> #transparent =
+    StateContract<unary<Nat,Ticket>(),Nat,RuntimeException>({ _ -> True },
+        { x,b,y,t -> (t == Nat.Succ(b)) ∧ (y.number == Nat.Succ(x)) },
+        { _,b,_,t -> t == Nat.Succ(b) })
+public ghost fun readSpec(): Protocol<Nat,Ticket,Nat> #transparent =
+    StateContract<unary<Ticket,Nat>(),Nat,RuntimeException>({ p -> p.valid == true },
+        { p,b,z,t -> (t == Nat.Succ(b)) ∧ (z == p.number) },
+        { _,b,_,t -> t == Nat.Succ(b) })
+public ghost fun valid(x: Nat, y: Ticket): Prop #transparent = y.valid == true
+public theorem usable(x: Nat, start: issueSpec().accepts(x), y: Ticket, ok: valid(x,y)): readSpec().accepts(y) by proof {
+    @exact(ok)
+}
+
+public ghost fun counted(): Protocol<Nat,Nat,Nat> #transparent =
+    sequence<Nat,Nat,Ticket,Nat>(issueSpec(),readSpec())
+
+private theorem twice(start: Nat, mid: Nat, end: Nat, a: mid == Nat.Succ(start), b: end == Nat.Succ(mid)):
+    end == Nat.Succ(Nat.Succ(start)) by proof {
+    @exact(eqTrans(end,Nat.Succ(mid),Nat.Succ(Nat.Succ(start)),b,
+        congrArg({ t: Nat -> Nat.Succ(t) },mid,Nat.Succ(start),a)))
+}
+
+public theorem success(x: Nat, s: Nat, z: Nat, t: Nat, h: counted().returned(x,s,z,t)):
+    (t == Nat.Succ(Nat.Succ(s))) ∧ (z == Nat.Succ(x)) by proof {
+    @destruct(h, Exists(p,links))
+    @destruct(links, Exists(mid,both))
+    @exact(And(twice(s,mid,t,both.left.left,both.right.left),
+        eqTrans(z,p.number,Nat.Succ(x),both.right.right,both.left.right)))
+}
+
+public theorem failure(x: Nat, s: Nat, e: RuntimeException, t: Nat, h: counted().raised(x,s,e,t)):
+    Or<t == Nat.Succ(s),t == Nat.Succ(Nat.Succ(s))> by proof {
+    when (h) {
+        case Or.inl(left) => @exact(Or.inl(left))
+        case Or.inr(later) => proof {
+            @destruct(later, Exists(p,links))
+            @destruct(links, Exists(mid,both))
+            @exact(Or.inr(twice(s,mid,t,both.left.left,both.right)))
+        }
+    }
+}
+
+// The only information about work here is its public contract.
+public fun verify(c: Cell<Nat>, work: Action<Nat,Nat,Nat,c,counted()>, n: Nat): Nat
+    #terminating #throws RuntimeException #effects(editEffect([c.value]))
+    #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) }
+    #ensures { result == Nat.Succ(n) }
+    #ensures throws { Or<c.value == Nat.Succ(old(c.value)),c.value == Nat.Succ(Nat.Succ(old(c.value)))> } {
+    ghost val before = c.value
+    val z = try { work(n) } catch {
+        case e: RuntimeException => {
+            ghost val failed = c.value
+            val h = check { counted().raised(n,before,e,failed) }
+            check { Or<failed == Nat.Succ(before),failed == Nat.Succ(Nat.Succ(before))> } by proof {
+                @exact(failure(n,before,e,failed,h))
+            }
+            throw e
+        }
+    }
+    ghost val after = c.value
+    val h = check { counted().returned(n,before,z,after) }
+    check { (after == Nat.Succ(Nat.Succ(before))) ∧ (z == Nat.Succ(n)) } by proof {
+        @exact(success(n,before,z,after,h))
+    }
+    return z
+}
+
+public fun issueAndRead(
+    c: Cell<Nat>, n: Nat, first: Bool, second: Bool, issue: RuntimeException, other: RuntimeException): Nat
+    #throws RuntimeException #terminating #effects(editEffect([c.value]))
+    #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) }
+    #ensures { result == Nat.Succ(n) }
+    #ensures throws { Or<c.value == Nat.Succ(old(c.value)),c.value == Nat.Succ(Nat.Succ(old(c.value)))> } {
+    val work: Action<Nat,Nat,Nat,c,counted()> = compose<Nat,Nat,Ticket,Nat,issueSpec(),readSpec(),valid,usable>(
+        c,{ x ->
+            c.value = Nat.Succ(c.value)
+            if (first) { throw issue }
+            Subtype<Ticket,{ t: Ticket -> valid(x,t) }>(Ticket(Nat.Succ(x),true),Eq.refl<Bool>(true))
+        },{ p ->
+            c.value = Nat.Succ(c.value)
+            if (second) { throw other }
+            p.number
+        })
+    return verify(c,work,n)
+}
+
+public fun execute(n: Nat, first: Bool, second: Bool): Pair<Nat,Nat> #nothrow {
+    val c = Cell<Nat>(10)
+    val alias = c
+    val issue = RuntimeException("first")
+    val other = RuntimeException("second")
+    val value = try { issueAndRead(c,n,first,second,issue,other) } catch {
+        case caught: RuntimeException =>
+            if (sameRef(caught,issue)) 1 else if (sameRef(caught,other)) 2 else 3
+    }
+    return (value,alias.value)
+}
+
+public fun sample(): List<Pair<Nat,Nat>> #nothrow =
+    [execute(41,false,false),execute(41,true,true),execute(41,false,true)]

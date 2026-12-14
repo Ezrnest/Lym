@@ -3,6 +3,7 @@ package lymc.backend.jvm
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -19,6 +20,51 @@ import org.junit.jupiter.api.io.TempDir
 
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun anIssuedPipelineKeepsBothExitLawsAndHandsTheActualReplyToTheSecondStage() {
+        val example = Path.of("../../examples/program-contracts/composition")
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("pipeline").createDirectories().resolve("Compose.lym")
+        val body = example.resolve("pipeline/Compose.lym").readText()
+        CompilationSession().use { session ->
+            for (bad in listOf(
+                body.replace(" using (ready(x,start,v.value,v.property))", ""),
+                body.replace("second.raised(v.value,middle,e,failed)", "second.raised(v.value,before,e,failed)"),
+                body.replace("second.returned(v.value,middle,z,after)", "second.returned(v.value,before,z,after)"),
+            )) {
+                provider.writeText(bad)
+                assertFailsWith<IllegalArgumentException>(bad) { session.check(listOf(provider), listOf(providerRoot)) }
+            }
+        }
+        provider.writeText(body)
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("pipeline.jar"),
+            listOf("pipeline.compose")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val abi = LibrarySnapshot.read(library).exports.getValue(functions["pipeline.compose"])
+        assertEquals(4, Type.getArgumentTypes(abi.getValue("descriptor")).size)
+
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("issueclient").createDirectories().resolve("Client.lym")
+        val source = example.resolve("issueclient/Client.lym").readText()
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(source)
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("Ticket(Nat.Succ(x),true)", "Ticket(Nat.Succ(x),false)"),
+                source.replace("if (second) { throw other }", "if (second) { c.value = Nat.Succ(c.value); throw other }"),
+                source.replace("return verify(c,work,n)", "return verify(c,work,0)"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<IllegalArgumentException>(bad) { session.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("issueclient.sample"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[(42, 12), (1, 11), (2, 12)]", runtime.display()) }
+    }
 
     @Test fun anAbstractStateProtocolAndItsLemmaAreStaticWhileEachCallChoosesItsIndex() {
         val providerRoot = root.resolve("provider")

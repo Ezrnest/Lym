@@ -1,0 +1,104 @@
+package pipeline
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.Signature
+import lym.program.semantics.*
+
+public class Cell<S: Type>(var value: S)
+
+public ghost fun unary<A: Type, B: Type>(): Signature.{0} #transparent =
+    Signature.{0}(A, { _ -> B })
+
+public type Protocol(S: Type, A: Type, B: Type) = StateContract<unary<A,B>(),S,RuntimeException>
+public type Action(S: Type, A: Type, B: Type, c: Cell<S>, law: Protocol<S,A,B>) =
+    fun(x: A): B #terminating #throws RuntimeException #satisfies(law, state = c.value) #effects(editEffect([c.value]))
+
+public ghost fun sequence<S: Type, A: Type, B: Type, D: Type>(
+    first: Protocol<S,A,B>, second: Protocol<S,B,D>): Protocol<S,A,D>
+    #transparent = StateContract<unary<A,D>(),S,RuntimeException>(
+    first.accepts,
+    { x,before,z,after -> Exists<B,{ y: B -> Exists<S,{ middle: S ->
+        And<first.returned(x,before,y,middle),second.returned(y,middle,z,after)> }> }> },
+    { x,before,e,after -> Or<first.raised(x,before,e,after),
+        Exists<B,{ y: B -> Exists<S,{ middle: S ->
+            And<first.returned(x,before,y,middle),second.raised(y,middle,e,after)> }> }>> })
+
+public theorem both<S: Type, A: Type, B: Type, D: Type>(
+    first: Protocol<S,A,B>, second: Protocol<S,B,D>, x: A, before: S,
+    y: B, middle: S, z: D, after: S,
+    left: first.returned(x,before,y,middle), right: second.returned(y,middle,z,after)):
+    sequence<S,A,B,D>(first,second).returned(x,before,z,after) by proof {
+    @exact(Exists(y,Exists(middle,And(left,right))))
+}
+
+public theorem stopped<S: Type, A: Type, B: Type, D: Type>(
+    first: Protocol<S,A,B>, second: Protocol<S,B,D>, x: A, before: S,
+    e: RuntimeException, after: S, fail: first.raised(x,before,e,after)):
+    sequence<S,A,B,D>(first,second).raised(x,before,e,after) by proof {
+    @exact(Or.inl(fail))
+}
+
+public theorem interrupted<S: Type, A: Type, B: Type, D: Type>(
+    first: Protocol<S,A,B>, second: Protocol<S,B,D>, x: A, before: S,
+    y: B, middle: S, e: RuntimeException, after: S,
+    left: first.returned(x,before,y,middle), fail: second.raised(y,middle,e,after)):
+    sequence<S,A,B,D>(first,second).raised(x,before,e,after) by proof {
+    @exact(Or.inr(Exists(y,Exists(middle,And(left,fail)))))
+}
+
+// The value proof travels with the actual reply. The two heap observations
+// are available at their own program points through the state contract.
+public ghost fun reply<A: Type, B: Type>(stable: (A,B) -> Prop): Signature.{0}
+    #transparent = Signature.{0}(A, { x -> Subtype<B,{ y: B -> stable(x,y) }> })
+
+public ghost fun withEvidence<S: Type, A: Type, B: Type>(first: Protocol<S,A,B>,stable: (A,B) -> Prop):
+    StateContract<reply<A,B>(stable),S,RuntimeException> #transparent =
+    StateContract<reply<A,B>(stable),S,RuntimeException>(
+        first.accepts,{ x,before,v,after -> first.returned(x,before,v.value,after) },first.raised)
+
+public type Producer(S: Type, A: Type, B: Type, c: Cell<S>, law: Protocol<S,A,B>, stable: (A,B) -> Prop) =
+    fun(x: A): Subtype<B,{ y: B -> stable(x,y) }> #terminating #throws RuntimeException
+        #satisfies(withEvidence<S,A,B>(law,stable), state = c.value) #effects(editEffect([c.value]))
+
+// The first group evaluates the captures. Each application of the second
+// group takes a fresh entry snapshot and calls the producer exactly once.
+public fun compose<S: Type, A: Type, B: Type, D: Type,
+    first: Protocol<S,A,B>, second: Protocol<S,B,D>,
+    stable: (A,B) -> Prop, ready: (x: A,first.accepts(x),y: B,stable(x,y)) -> second.accepts(y)>(
+    c: Cell<S>, f: Producer<S,A,B,c,first,stable>, g: Action<S,B,D,c,second>)(x: A): D
+    #terminating #throws RuntimeException #requires static { start: first.accepts(x) } #effects(editEffect([c.value]))
+    #ensures { sequence<S,A,B,D>(first,second).returned(x,old(c.value),result,c.value) }
+    #ensures throws { sequence<S,A,B,D>(first,second).raised(x,old(c.value),error,c.value) } {
+    ghost val before = c.value
+    val v = try { f(x) } catch {
+        case e: RuntimeException => {
+            ghost val failed = c.value
+            val h = check { first.raised(x,before,e,failed) }
+            check { sequence<S,A,B,D>(first,second).raised(x,before,e,failed) } by proof {
+                @exact(stopped<S,A,B,D>(first,second,x,before,e,failed,h))
+            }
+            throw e
+        }
+    }
+    ghost val middle = c.value
+    val left = check { first.returned(x,before,v.value,middle) }
+    val z = try {
+        g(v.value) using (ready(x,start,v.value,v.property))
+    } catch {
+        case e: RuntimeException => {
+            ghost val failed = c.value
+            val h = check { second.raised(v.value,middle,e,failed) }
+            check { sequence<S,A,B,D>(first,second).raised(x,before,e,failed) } by proof {
+                @exact(interrupted<S,A,B,D>(first,second,x,before,v.value,middle,e,failed,left,h))
+            }
+            throw e
+        }
+    }
+    ghost val after = c.value
+    val right = check { second.returned(v.value,middle,z,after) }
+    check { sequence<S,A,B,D>(first,second).returned(x,before,z,after) } by proof {
+        @exact(both<S,A,B,D>(first,second,x,before,v.value,middle,z,after,left,right))
+    }
+    return z
+}

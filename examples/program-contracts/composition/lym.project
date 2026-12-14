@@ -1,2 +1,3 @@
 source .
 run sample ticketclient/Client.lym sample
+run effects issueclient/Client.lym sample
