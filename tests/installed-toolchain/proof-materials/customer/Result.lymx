@@ -1,0 +1,7 @@
+package customer
+import lym.core.*
+import second.shifted
+
+public theorem commute(x: Nat, y: Nat, h: x == y): Nat.Succ(y) == Nat.Succ(x) by proof {
+    @exact(eqSym(Nat.Succ(x), Nat.Succ(y), shifted(x, y, h)))
+}

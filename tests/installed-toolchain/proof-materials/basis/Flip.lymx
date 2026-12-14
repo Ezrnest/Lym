@@ -1,0 +1,6 @@
+package basis
+import lym.core.*
+
+public theorem flip(x: Nat, y: Nat, h: x == y): y == x by proof {
+    @exact(eqSym(x, y, h))
+}

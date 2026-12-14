@@ -159,7 +159,7 @@ class ProofAudit:
             yield Issuer(self, Path(staging))
 
     def command(self, name, additions, complete, workers=()):
-        args = ["verify-proof", name, *self.proofs[name]]
+        args = ["verify-proof", self.files[name].get("target", name), *self.proofs[name]]
         for dependency in additions:
             args.extend(["--with-proof", *self.proofs[dependency]])
         for worker in workers:

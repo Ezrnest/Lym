@@ -28,24 +28,6 @@ internal data class ProofInput(val file: Path, val sha256: String) {
 
 internal data class ProofExportReceipt(val target: LName, val publication: String, val sha256: String)
 
-/** Both exporters must see exactly the logic the independent receiver will install. */
-internal class AuditPublication(val contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>) {
-    val publication: ArtifactIdentity
-    val interfaces: Map<ArtifactIdentity, ByteArray>
-
-    init {
-        val archive = LogicLibraryCodec.encode(contents)
-        publication = ArtifactIdentity.content(archive)
-        interfaces = buildMap {
-            val hasTactics = contents.modules.values.any { it.surface?.tacticImplementations?.isNotEmpty() == true }
-            put(publication, if (hasTactics) LogicLibraryCodec.encode(contents, includeTactics = false) else archive)
-            for (library in imports) {
-                put(library.publication, LogicLibraryCodec.encode(library.contents, includeTactics = false))
-            }
-        }
-    }
-}
-
 internal fun Map<ArtifactIdentity, ByteArray>.auditLibraries(origin: Path): List<PublishedLogicLibrary> =
     map { (identity, bytes) -> PublishedLogicLibrary.forProofAudit(origin, identity, bytes) }
 
@@ -103,7 +85,10 @@ internal data class ProofAttachment(
             return ProofAttachment(selected.name, published.publication, published.interfaces, selected.owner.kernelRules.sorted(), evidence)
         }
 
-        fun read(input: ProofInput, root: ProofAttachment? = null): ProofAttachment {
+        fun read(
+            input: ProofInput,
+            pinnedFor: ((LName, ArtifactIdentity) -> Map<ArtifactIdentity, ByteArray>)? = null,
+        ): ProofAttachment {
             val bytes = input.readBytes("proof")
             try {
                 val stream = DataInputStream(bytes.inputStream())
@@ -112,14 +97,15 @@ internal data class ProofAttachment(
                 with(ReplayReader(stream, roots)) {
                     val target = name()
                     val publication = ArtifactIdentity.parse(readRequiredString())
+                    val expected = pinnedFor?.invoke(target, publication)
                     val materials = values {
                         val identity = ArtifactIdentity.parse(readRequiredString())
                         val size = readCount(available() - Int.SIZE_BYTES)
-                        if (root == null) {
+                        if (expected == null) {
                             identity to ByteArray(size).also(::readFully)
                         } else {
-                            // Supplements may only repeat logical bytes already pinned by the root.
-                            val pinned = root.interfaces[identity]
+                            // Never decode or install an interface supplied by a supplement.
+                            val pinned = expected[identity]
                             val offset = bytes.size - available()
                             if (pinned == null || !java.util.Arrays.equals(bytes, offset, offset + size, pinned, 0, pinned.size)) {
                                 throw LogicInputError("mismatched publication ${identity.hex} for '$target'")
@@ -130,6 +116,9 @@ internal data class ProofAttachment(
                     }
                     val interfaces = materials.toMap()
                     format(materials.size == interfaces.size && publication in interfaces, "invalid proof publication records")
+                    if (expected != null && interfaces.keys != expected.keys) {
+                        throw LogicInputError("mismatched publication set for '$target'")
+                    }
                     val rules = values(::readRequiredString)
                     val evidence = values {
                         val blocks = values { UncheckedInductiveBlock(values(::inductive)) }

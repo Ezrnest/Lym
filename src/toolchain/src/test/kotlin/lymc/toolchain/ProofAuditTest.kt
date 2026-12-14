@@ -89,7 +89,7 @@ class ProofAuditTest {
         assertEquals(0, status, timings.toString())
         assertFalse("timing " in report.toString())
         val lines = timings.toString().lines()
-        for (stage in listOf("proof-read", "proof-interfaces", "source-check", "proof-evidence")) {
+        for (stage in listOf("proof-read", "proof-interfaces", "source-check", "proof-supplements", "proof-evidence")) {
             assertEquals(1, lines.count { it == "timing $stage started" }, stage)
             assertEquals(1, lines.count { it.startsWith("timing $stage finished ") }, stage)
         }
@@ -876,7 +876,8 @@ class ProofAuditTest {
         val attachment = ProofAttachment(LName("laws.first"), publication, mapOf(publication to logic), emptyList(), emptyList())
         fun read(bytes: ByteArray, pinned: ProofAttachment? = null): ProofAttachment {
             val file = Files.write(root.resolve("record.lymproof"), bytes)
-            return ProofAttachment.read(ProofInput(file, ArtifactIdentity.content(bytes).hex), pinned)
+            val input = ProofInput(file, ArtifactIdentity.content(bytes).hex)
+            return if (pinned == null) ProofAttachment.read(input) else ProofAttachment.read(input) { _, _ -> pinned.interfaces }
         }
         val encoded = attachment.encode()
         val pinned = read(encoded)
@@ -901,6 +902,67 @@ class ProofAuditTest {
         val file = root.resolve("$side/$name.lymx")
         Files.createDirectories(file.parent)
         return Files.writeString(file, checkNotNull(javaClass.getResource("/$name.lymx")).readText())
+    }
+
+    @Test fun moduleProjectionsRetainTransitiveImportsAndReconstructOnlyPinnedSupplements() {
+        val fixture = tests.resolve("installed-toolchain/proof-materials")
+        val files = mutableListOf<Path>()
+        fun sources(side: String, vararg names: String): List<Path> = names.map { name ->
+            source("$side/$name.lymx", fixture.resolve("$name.lymx")).also { files.add(it) }
+        }
+        fun inputs(side: String, sources: List<Path>) =
+            listOf("--source-root", root.resolve(side).toString()) + sources.map(Path::toString)
+        val origin = sources("origin", "basis/Flip", "spare/Other")
+        val library = root.resolve("basis.lymlib")
+        val base = CompilationSession().use { it.publish(origin, listOf(root.resolve("origin")), library) }
+        val flip = export("basis.flip", inputs("origin", origin) + listOf("--publication", base))
+        val libraries = listOf("--library", library.toString(), base)
+        val bundle = sources("bundle", "first/Invert", "second/Shift", "extra/Discard")
+        val archive = root.resolve("stages.lymlib")
+        val release = CompilationSession(listOf(LogicLibraryInput(library, base))).use {
+            it.publish(bundle, listOf(root.resolve("bundle")), archive)
+        }
+        val stageInputs = inputs("bundle", bundle) + libraries + listOf("--publication", release)
+        val early = export("first.invert", stageInputs)
+        val late = export("second.shifted", stageInputs)
+        val other = export("extra.elsewhere", stageInputs)
+        val client = sources("client", "customer/Result")
+        val goal = export("customer.commute", inputs("client", client) + libraries +
+            listOf("--library", archive.toString(), release))
+        val original = Files.readAllBytes(archive)
+        (files + listOf(library, archive)).forEach(Files::delete)
+
+        fun read(proof: Proof) = ProofAttachment.read(ProofInput(proof.file, proof.digest))
+        fun modules(proof: Proof) = read(proof).interfaces.auditLibraries(proof.file).associate {
+            it.publication.hex to it.contents.modules.keys
+        }
+        assertEquals(mapOf(base to setOf("basis")), modules(flip))
+        assertEquals(mapOf(base to setOf("basis"), release to setOf("first")), modules(early))
+        assertEquals(mapOf(base to setOf("basis"), release to setOf("first", "second")), modules(late))
+        assertEquals(mapOf(base to setOf("spare"), release to setOf("extra")), modules(other))
+        val root = read(goal)
+        assertEquals(modules(late) + (root.publication.hex to setOf("customer")), modules(goal))
+        val stageId = ArtifactIdentity.parse(release)
+        val stageBytes = root.interfaces.getValue(stageId)
+        assertTrue(stageBytes.size < original.size)
+        assertTrue(read(early).interfaces.getValue(stageId).size < stageBytes.size)
+        val command = listOf("verify-proof", goal.target, goal.file.toString(), goal.digest, "--materials")
+        val materials = maintain(command)
+        assertContains(materials, "interface publication=$release sha256=${ArtifactIdentity.content(stageBytes).hex} " +
+            "bytes=${stageBytes.size} modules=[first, second] packages=[first, second]")
+        assertFalse("spare" in materials || "extra" in materials)
+        assertReport(verify(goal), late.target, goal.target)
+        assertReport(verify(goal, late), early.target, goal.target, late.target)
+        assertReport(verify(goal, late, early), flip.target, goal.target, late.target, early.target)
+        assertReport(verify(goal, early, flip, late, complete = true), "", goal.target, late.target, early.target, flip.target)
+        // Even a full authentic release, an unrelated selection with the same pin,
+        // or the larger projection from the root cannot replace the expected bytes.
+        for (replacement in listOf(original, read(other).interfaces.getValue(stageId), stageBytes)) {
+            val forged = tamper(early) { it.copy(interfaces = it.interfaces + (stageId to replacement)) }
+            assertContains(verify(goal, late, forged, flip, expected = 1), "mismatched publication")
+        }
+        val missing = tamper(early) { it.copy(interfaces = it.interfaces - ArtifactIdentity.parse(base)) }
+        assertContains(verify(goal, late, missing, flip, expected = 1), "mismatched publication set")
     }
 
     @Test fun proofAfterBudgetedRetryNeedsNoStrategyImplementation() {
@@ -977,7 +1039,7 @@ class ProofAuditTest {
         issuer.issue("paths/Types.lymx")
         val nested = issuer.customers("client/Children.lymx", "byChildren")
         val paired = issuer.customers("client/Paths.lymx", "fromLeft", "fromRight", "atZero", "atOne",
-            "zeroByPlan", "unmarkedByPlan")
+            "zeroByPlan", "unmarkedByPlan", "reversed", "onlyZero", "noReturn", "onlyZeroByPlan")
         issuer.remove()
         for (proof in nested + paired) {
             assertNoTacticImplementations(proof)

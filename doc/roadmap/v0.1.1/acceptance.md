@@ -189,6 +189,19 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 两组补证后均通过 `--complete`。`customer.selectedFoldResults` 单独通过 `--complete`。五次复核的不透明定义、包公理、实际公理和签发方申报的公理清单均为空。
 
+### 按模块裁剪证明材料
+
+`--case materials` 分两次发布[五个模块](../../../tests/installed-toolchain/proof-materials)。客户只导入 `second.shifted`，补证依次需要 `first.invert` 和 `basis.flip`。另一条路径 `extra → spare` 不进入客户的附件。移走源码、完整库和生成缓存后，`verify-proof --materials` 列出以下接口。表内字节数只计算逻辑接口，未计入证明及附件头。
+
+| 发布内的模块 | 原库字节 | 客户所需模块 | 接口字节 | 补交 `first.invert` 所需模块 | 接口字节 |
+| --- | ---: | --- | ---: | --- | ---: |
+| `basis`、`spare` | 2,005 | `basis` | 1,440 | `basis` | 1,440 |
+| `first`、`second`、`extra` | 3,087 | `first`、`second` | 2,348 | `first` | 1,626 |
+
+只改动 `extra` 并重新发布，`first` 的 1,626 字节及摘要完全相同，原客户仍拒绝另一版的补证。[附件回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还分别换入同一发布的完整库、另一条路径或客户的较大接口，以及删去底层接口。重新计算附件摘要后均被拒绝。选中模块内仍保留完整声明，包括未被目标定理引用的部分。
+
+与 `deployment`、`privateProofs` 合跑 `--profile --jobs 3` 共 31.76 秒。客户附件 9,748 字节，按乱序补齐三份证明后用时 2.04 秒，核对四条定理，无待补依赖和公理。进程内读入及核对三份补证的接口占 1 毫秒，证据核验占 21 毫秒。
+
 ### 私有归纳类型与普通证明
 
 `--case privateProofs` 将[提供方](../../../tests/installed-toolchain/private-proofs/laws/Seal.lymx)和[客户](../../../tests/installed-toolchain/private-proofs/client/Seal.lymx)分别检查。客户 `used` 对自然数后继应用 `returned`，`higher` 对类型构造器 `List` 应用同一定理。原始接口只提供定理签名。移走源码和接口后，两个目标各自仅待补 `laws.returned`。加入同一份补证，检查器重新建立记录、类型别名、递归类型与互归纳关系，再检查引理和原公开定理。两个目标均通过 `--complete`，没有公理依赖。

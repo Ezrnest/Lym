@@ -62,13 +62,15 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 "$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha" --with-proof tree.lymproof "$tree_sha" --complete
 ```
 
+给 `verify-proof` 加上 `--materials`，每行 `interface` 分别给出原逻辑发布身份、随附接口的 SHA-256 和字节数、模块及包名。接口按根目标所在模块的导入关系选取。补交定理可以只带其中一部分。检查器从已固定的材料重建这条定理所需的完整模块集合，并比对原发布和接口内容。指定 `--timings` 时，`proof-supplements` 单列读取和比对补证的时间。
+
 `verified` 仅列已核验的公开定理。私有引理和定义在独立作用域内检查，它们引用的公理仍会计入报告。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
 
 公开方程有时依赖私有定理，例如 `card` 用到的长度不变性证明。若报告出现 `opaque NAME publication=SHA256`，且该定理只有接口签名、没有公开名字，提供方可按报告中的完整规范名导出补证。命令形如 `lym-maintenance export-proof "$name" --support --publication "$publication" --output support.lymproof --module "$module" --source-root "$root" "$source"`。沿用签发时的源码路径和导入参数。用 `--with-proof` 把附件加入原客户目标的复核。`--support` 不接受短名、公开定理或不在原发布接口中的私有引理。补证本身不能用作公开根目标。
 
 每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
 
-导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)含可还原的源文件路径，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
+导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)包含编码后的源文件名，同包有重名文件时另含次序，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
 
 ### 复核公开计算入口
 
@@ -83,13 +85,15 @@ provider=examples/program-contracts/user-proofs/provider
   --with-worker record.lymworker "$worker_sha" --complete
 ```
 
-`verifiedWorker` 列出已重建并核对的计算入口，`--complete` 要求没有待核的实现。实现附件会披露所选工作体的代码、证据、所需归纳类型的完整声明、本地逻辑定义与证明、私有类构造声明和所用成员方法的所属类布局，以及运行时一同登记的整组递归成员。私有声明的规范名可能含编码后的源文件路径，提供方须确认允许交付。普通接口只增记实现摘要。已有的公开计算入口需用新工具链重新发布，原有实现附件须重新导出。支持范围和局限见[工作体与公开证明附件](../doc/implementation/declaration-evidence.md#工作体与公开证明附件)。
+`verifiedWorker` 列出已重建并核对的计算入口，`--complete` 要求没有待核的实现。实现附件会披露所选工作体的代码、证据、所需归纳类型的完整声明、本地逻辑定义与证明、私有类构造声明和所用成员方法的所属类布局，以及运行时一同登记的整组递归成员。私有声明的规范名含编码后的源文件名和可能的重名次序，提供方须确认允许交付。普通接口只增记实现摘要。已有的公开计算入口需用新工具链重新发布，原有实现附件须重新导出。支持范围和局限见[工作体与公开证明附件](../doc/implementation/declaration-evidence.md#工作体与公开证明附件)。
 
 ### 单独验收安装版证明附件
 
 通过 `--case recursion --case series` 分别检查[库递归的展开方程](../tests/installed-toolchain/recursion/stride/Countdown.lymx)和[带依赖返回的关系递归](../tests/installed-toolchain/recursion/step/Series.lymx)。客户独立核对结果，另需提供方补交被透明计算引用的私有下降证明。`--case trail` 对[按距离更新的游标](../tests/installed-toolchain/recursion/route/Trail.lymx)验证全函数度量、一般展开方程、单步递归及具体结果，核对客户证明内含的同包定理。`--case blocks` 分别发布索引序列和[按两段长度之和递归的函数](../tests/installed-toolchain/recursion/fill/Blocks.lymx)，移走提供方源码再核对两段的长度、次序和空段。
 
 脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[符号层级与声明身份](../tests/installed-toolchain/levels)、[树高与行列索引归纳](../tests/installed-toolchain/indexed)、[良基递归](../tests/installed-toolchain/recursion)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类、方法、递归组与归纳族](../tests/installed-toolchain/worker-evidence)和[子群与函子范畴](../tests/installed-toolchain/structures)等项目。项目及附件清单以本次报告为准。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
+
+通过 `--case materials` 核对[按模块裁剪的证明材料](../doc/roadmap/v0.1.1/acceptance.md#按模块裁剪证明材料)。脚本比较客户、提供方和另一版提供方所需的逻辑接口，逐条补证，并检查相同的局部内容不能替代另一版发布的补证。
 
 通过 `--case relocation` 在两个目录独立签发同一份逻辑接口、普通定理附件和工作体附件，逐项核对摘要，再用第二次的附件复核第一次的客户。[文件身份与迁移范围](../doc/implementation/declaration-lookup.md#私有声明的文件身份)
 

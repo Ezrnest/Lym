@@ -19,7 +19,7 @@ private val maintenanceUsage = """
     lym-maintenance replay NAME [--dependencies] [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance export-proof NAME --output FILE [--timings] [--publication SHA256 [--support]] [--module NAME] [--source-root DIR] [--library FILE SHA256]... [--with-worker FILE SHA256]... SOURCE...
     lym-maintenance export-worker NAME --output FILE --publication SHA256 [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... [--with-worker FILE SHA256]... SOURCE...
-    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--with-worker FILE SHA256]... [--complete] [--timings]
+    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--with-worker FILE SHA256]... [--complete] [--materials] [--timings]
 """.trimIndent()
 
 internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
@@ -67,12 +67,14 @@ private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream
         val additions = mutableListOf<ProofInput>()
         val workers = mutableListOf<ProofInput>()
         var complete = false
+        var materials = false
         var timings: CompilationTimings? = null
         var i = 3
         while (i < args.size) {
             when (val option = args[i++]) {
                 "--timings" -> if (timings != null) return usage() else timings = CompilationTimings(err)
                 "--complete" -> if (complete) return usage() else complete = true
+                "--materials" -> if (materials) return usage() else materials = true
                 "--with-proof", "--with-worker" -> {
                     if (i + 1 >= args.size) return usage()
                     val inputs = if (option == "--with-worker") workers else additions
@@ -84,6 +86,10 @@ private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream
         }
         val report = verifyProof(args.first(), input, additions, complete, timings, workers)
         out.println("verified proof ${args.first()} publication=${report.publication}")
+        if (materials) for (item in report.materials) {
+            out.println("interface publication=${item.publication} sha256=${item.sha256} bytes=${item.bytes} " +
+                "modules=${item.modules} packages=${item.packages}")
+        }
         out.println("verified=${report.verified.sorted()}")
         out.println("opaque=${report.opaque.sorted()}")
         for ((name, publication) in report.pending.toSortedMap()) out.println("opaque $name publication=$publication")

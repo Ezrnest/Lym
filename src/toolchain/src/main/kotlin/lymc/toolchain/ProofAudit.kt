@@ -1,5 +1,6 @@
 package lymc.toolchain
 
+import lymc.artifact.ArtifactIdentity
 import lymc.core.CorePositivityException
 import lymc.core.LName
 import lymc.installation.CheckedModule
@@ -17,6 +18,7 @@ internal data class ProofAuditReport(
     val dependencyPaths: Map<LName, List<LName>>,
     val pendingWorkers: Map<LName, String>,
     val verifiedWorkers: Map<LName, String>,
+    val materials: List<ProofMaterial>,
 ) {
     val opaque: Set<LName> get() = pending.keys
     val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
@@ -71,16 +73,27 @@ internal fun verifyProof(
         val main = ProofAttachment.read(input)
         if (main.target.value != target) throw LogicInputError("proof is for '${main.target}', expected '$target'")
         attachments[main.target] = main
-        for (extra in additions) {
-            val proof = ProofAttachment.read(extra, main)
-            if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
-        }
         main to WorkerAttachment.readAll(workerInputs)
     }
     val records = timings.measurePhase("proof-interfaces") {
         root.interfaces.auditLibraries(input.file)
     }
     val checked = CompilationSession.forProofAudit(records, timings).use { it.checkLibraryFor(target) }
+    if (additions.isNotEmpty()) timings.measurePhase("proof-supplements") {
+        val index = AuditInterfaces(records.associate { it.publication to it.contents })
+        val projections = mutableMapOf<CheckedModule, Map<ArtifactIdentity, ByteArray>>()
+        for (extra in additions) {
+            val proof = ProofAttachment.read(extra) { name, identity ->
+                if (identity !in root.interfaces) throw LogicInputError("mismatched publication ${identity.hex} for '$name'")
+                val owner = checked.proofOwner(name)
+                if (checked.libraryPublicationOf(owner) != identity.hex) {
+                    throw LogicInputError("mismatched publication ${identity.hex} for '$name'")
+                }
+                projections.getOrPut(owner) { index.select(identity, owner.name, root.interfaces) }
+            }
+            if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
+        }
+    }
     return timings.measurePhase("proof-evidence") {
         val selected = checked.selectExport(target)
         if (selected.name != root.target) throw LogicInputError("expected the original declaration '$target'")
@@ -180,6 +193,9 @@ internal fun verifyProof(
         ProofAuditReport(root.publication.hex, publicProofs, pending, definitions, axioms, reported,
             selected.owner.trustedAxioms, root.rules, paths.filterKeys {
                 it in pending || it in definitions || it in axioms || it in linked
-            }, pendingWorkers, verifiedWorkers)
+            }, pendingWorkers, verifiedWorkers, records.map { record ->
+                ProofMaterial(record.publication.hex, record.fileIdentity.hex, root.interfaces.getValue(record.publication).size,
+                    record.contents.modules.keys.sorted(), record.contents.packageModules.keys.sorted())
+            }.sortedBy(ProofMaterial::publication))
     }
 }

@@ -436,9 +436,9 @@ class CompilationSession internal constructor(
         checkpoint: () -> Unit = {},
     ): LibraryInterfacePublication = publishSurface(files, roots, output, module, checkpoint, project = null)
 
-    private fun auditPublication(checked: CheckedCompilation, contents: LogicLibraryContents): AuditPublication {
+    private fun auditPublication(checked: CheckedCompilation, contents: LogicLibraryContents, module: String): AuditPublication {
         val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
-        return AuditPublication(contents, libraries.values.distinct().filter { it.fileIdentity.hex in used })
+        return AuditPublication(contents, libraries.values.distinct().filter { it.fileIdentity.hex in used }, module)
     }
 
     @Synchronized internal fun exportProof(
@@ -455,7 +455,7 @@ class CompilationSession internal constructor(
                 ?: throw LogicInputError("expected the exact identity of a local non-exported theorem for --support: '$target'")
             CheckedDeclaration(name, owner)
         } else checked.selectExport(target)
-        val attachment = ProofAttachment.create(selected, auditPublication(checked, capture.contents()))
+        val attachment = ProofAttachment.create(selected, auditPublication(checked, capture.contents(), selected.owner.name))
         val publication = attachment.publication.hex
         if (expectedPublication != null && expectedPublication != publication) {
             throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
@@ -473,7 +473,7 @@ class CompilationSession internal constructor(
         if (surface == null || selected.name !in surface.workerIdentities) {
             throw LogicInputError("no published linked computation for '${selected.name}'")
         }
-        val published = auditPublication(checked, contents)
+        val published = auditPublication(checked, contents, selected.owner.name)
         val publication = published.publication
         if (expectedPublication != publication.hex) {
             throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")

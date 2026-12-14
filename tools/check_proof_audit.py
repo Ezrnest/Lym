@@ -88,6 +88,71 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             audit.verify(stage, name, package=package)
 
 
+def materials_case(checker, record, *, profile=False):
+    """Issue a three-module chain with a disconnected branch in each of two releases."""
+    project = TESTS / "installed-toolchain/proof-materials"
+    goal, late, early, leaf = "customer.commute", "second.shifted", "first.invert", "basis.flip"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            origin = issuer.sources(project, "origin", ["basis/Flip.lymx", "spare/Other.lymx"])
+            base = issuer.publish_inputs("base", origin, "publish_base")
+            issuer.export(leaf, origin, base)
+            shutil.rmtree(issuer.directory / "origin")
+            bundle = issuer.sources(project, "bundle", [
+                "first/Invert.lymx", "second/Shift.lymx", "extra/Discard.lymx",
+            ], issuer.libraries)
+            edition = issuer.publish_inputs("stages", bundle)
+            for name in (early, late):
+                issuer.export(name, bundle, edition)
+            originals = {pin: (issuer.directory / f"{name}.lymlib").stat().st_size
+                         for name, pin in [("base", base), ("stages", edition)]}
+            customer = issuer.sources(project, "client", ["customer/Result.lymx"], issuer.libraries)
+            issuer.export(goal, customer)
+            owner = audit.files[goal]["publication"]
+            # Only change the discarded module. The selected bytes stay the same but the pin changes.
+            with Path(bundle[-1]).open("a", encoding="utf-8") as changed:
+                changed.write("\npublic theorem more(x: Nat): x == x by proof { @exact(refl) }\n")
+            replacement = issuer.publish_inputs("changed", bundle, "publish_other")
+            if edition == replacement:
+                raise RuntimeError("an edit to an unselected module must change the original publication")
+            issuer.export(early, bundle, replacement, label="otherEdition")
+
+        def materials(stage, name, modules):
+            command = audit.command(name, [], False) + ["--materials"]
+            lines = audit.run(stage, audit.maintenance, command, audit.receiver, audit.environment)
+            rows = {}
+            for line in lines:
+                if not line.startswith("interface "):
+                    continue
+                fields = re.fullmatch(r"interface publication=([0-9a-f]{64}) sha256=([0-9a-f]{64}) bytes=(\d+) "
+                                      r"modules=\[([^]]+)\] packages=\[([^]]+)\]", line)
+                if not fields:
+                    raise RuntimeError(f"invalid proof interface summary: {line}")
+                pin, digest, size, selected, packages = fields.groups()
+                if pin in rows or selected != modules.get(pin) or selected != packages:
+                    raise RuntimeError(f"incorrect proof selection: {line}")
+                rows[pin] = {"sha256": digest, "bytes": int(size), "modules": selected.split(", ")}
+            if rows.keys() != modules.keys():
+                raise RuntimeError(f"missing proof interface records: {rows}")
+            audit.record(stage, **{stage: rows})
+            return rows
+
+        client = materials("clientMaterials", goal, {owner: "customer", edition: "first, second", base: "basis"})
+        provider = materials("providerMaterials", early, {edition: "first", base: "basis"})
+        changed = materials("otherMaterials", "otherEdition", {replacement: "first", base: "basis"})
+        if (client[base] != provider[base] or provider[edition] != changed[replacement]
+                or not provider[edition]["bytes"] < client[edition]["bytes"] < originals[edition]
+                or client[base]["bytes"] >= originals[base]):
+            raise RuntimeError("incorrect projection of pinned library modules")
+        audit.record("selection", originalBytes=originals)
+        audit.verify("clientOnly", goal, pending={late: edition})
+        audit.verify("outer", goal, [late], pending={early: edition}, verified=[late])
+        audit.verify("inner", goal, [late, early], pending={leaf: base}, verified=[late, early])
+        audit.reject("sameLogic", goal, [late, "otherEdition", leaf], "mismatched publication")
+        audit.verify("completeEvidence", goal, [early, leaf, late], verified=[late, early, leaf])
+
+
 def worker_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
@@ -589,6 +654,7 @@ def example(*args, **kwargs):
 
 
 CASES = {
+    "materials": materials_case,
     "finiteSets": finite_case,
     "polynomial": polynomial_case,
     "worker": worker_case,

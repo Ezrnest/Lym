@@ -6,9 +6,9 @@
 
 [普通发布](../../implementation/logical-bootstrap.md#独立发布与无源码导入)仍把策略实现计入整个发布物的摘要，签发定理只公开命题。维护入口 `replay` 使用客户源码和完整库。[安装版对照](../../../tools/check_installed_toolchain.py)分别记录提供方和客户的结果。
 
-`export-proof` 针对普通定理导出[证明附件](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAttachment.kt)，携带选定的核心证书、本模块所需的辅助定理、私有计算定义和私有归纳类型、规则清单、原发布身份及去掉策略执行段的逻辑接口。逻辑接口以整个归档为单位保留，尚未缩减为逐声明的最小集合。提供方可在导出时通过 `--publication` 核对原逻辑发布摘要。外部依赖沿用各自的逻辑发布身份，接收方分别核对原发布及随附的逻辑内容。接收方须预先选定根附件摘要。这份摘要绑定原发布身份和裁剪结果，不能由原库摘要单独推导出这种对应关系。
+`export-proof` 针对普通定理导出[证明附件](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAttachment.kt)，携带选定的核心证书、本模块所需的辅助定理、私有计算定义和私有归纳类型、规则清单、原发布身份及去掉策略执行段的逻辑接口。[接口选取](../../../src/toolchain/src/main/kotlin/lymc/toolchain/AuditInterfaces.kt)从目标所在模块出发，沿每次发布的导入记录递归保留完整模块及其用到的引导包。一个模块可包含多个包，模块内尚未逐声明裁剪。提供方可在导出时通过 `--publication` 核对原逻辑发布摘要。外部依赖沿用各自的逻辑发布身份，接收方分别核对原发布及随附的逻辑内容。接收方须预先选定根附件摘要。这份摘要绑定原发布身份和裁剪结果，不能由原库摘要单独推导出这种对应关系。
 
-`verify-proof` 在[新会话](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAudit.kt)中安装根附件指定的逻辑接口。补充附件只能核验已有依赖，不能替换根附件列出的逻辑内容。[独立检查](../../../src/semantics/src/main/kotlin/lymc/installation/TheoremEvidence.kt)从实际命题和证明中取得引用，逐项核对公开命题及层级。每次检查一条证明或定义前，按公开权限补入该步需要的定义、归纳块和方程。方程引用的本地引理须已在本次复核中通过检查。例如先检查私有的 `sizeStable`，再安装引用它的 `card` 方程，最后检查 `cardOfList`。即使经由透明定义间接引用，也不能用本地定理的签名占位。
+`verify-proof` 在[新会话](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAudit.kt)中安装根附件指定的逻辑接口。补证所需的接口可以更小。检查器从根附件中确定该定理的所属模块和原发布，按同一规则重建补证应含的各份接口并逐字节比对。补证不能加入或替换接口。即使接口内容相同，来自另一发布的证明也会被拒绝。[按模块裁剪的验收](acceptance.md#按模块裁剪证明材料)覆盖跨发布与同一发布内的两级导入。[独立检查](../../../src/semantics/src/main/kotlin/lymc/installation/TheoremEvidence.kt)从实际命题和证明中取得引用，逐项核对公开命题及层级。每次检查一条证明或定义前，按公开权限补入该步需要的定义、归纳块和方程。方程引用的本地引理须已在本次复核中通过检查。例如先检查私有的 `sizeStable`，再安装引用它的 `card` 方程，最后检查 `cardOfList`。即使经由透明定义间接引用，也不能用本地定理的签名占位。
 
 ### 公开方程用到的私有定理
 
