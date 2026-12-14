@@ -33,24 +33,29 @@ internal fun proveInsideFrozenReceiver(kernel: LymKernel, scope: CoreContext, co
     if (head.name != insideFrozenReceiver || arguments.size != 3) return null
     val (system, receiver, request) = arguments
     val natural = LymTerm.Const(CorePrelude.NAT)
-    fun belongs(address: LymTerm): LymTerm? {
+    // A slot parent exposed by reduction can still contain the recursor
+    // of resolvePlace. Rebuild each certified path from the same receiver,
+    // fields and indices so the proof uses only the public address syntax.
+    class Member(val address: LymTerm, val proof: LymTerm)
+    fun belongs(address: LymTerm): Member? {
         val (kind, operands) = kernel.whnf(scope, address).constantApplication() ?: return null
         val prefix = listOf(system, receiver)
-        return when (kind.name) {
-            placeAddress.child("whole") -> if (kernel.isDefEq(scope, natural, receiver, operands[1]))
-                applyConstant(insideFrozenReceiver.child("whole"), emptyList(), prefix) else null
-            placeAddress.child("field") -> {
-                if (!kernel.isDefEq(scope, natural, receiver, operands[1])) return null
-                val field = operands.drop(2).map { kernel.whnf(scope, it) }
-                applyConstant(insideFrozenReceiver.child("field"), emptyList(), prefix + field)
-            }
-            placeAddress.child("slot") -> belongs(operands[1])?.let { parent ->
-                applyConstant(insideFrozenReceiver.child("slot"), emptyList(), prefix + operands.drop(1) + parent)
-            }
-            else -> null
+        if (kind.name == placeAddress.child("slot")) {
+            val parent = belongs(operands[1]) ?: return null
+            val path = listOf(parent.address, operands[2])
+            return Member(applyConstant(kind.name, emptyList(), listOf(system) + path),
+                applyConstant(insideFrozenReceiver.child("slot"), emptyList(), prefix + path + parent.proof))
         }
+        val (rule, arguments) = when (kind.name) {
+            placeAddress.child("whole") -> "whole" to prefix
+            placeAddress.child("field") -> "field" to (prefix + operands.drop(2).map { kernel.whnf(scope, it) })
+            else -> return null
+        }
+        if (!kernel.isDefEq(scope, natural, receiver, operands[1])) return null
+        return Member(applyConstant(kind.name, emptyList(), arguments),
+            applyConstant(insideFrozenReceiver.child(rule), emptyList(), arguments))
     }
-    belongs(request)?.let { return it }
+    belongs(request)?.let { return it.proof }
     // Inclusion quantifies over an arbitrary address and supplies its receiver membership as a premise.
     for (index in 0 until scope.size) {
         val type = checkNotNull(scope.lookup(index)).type

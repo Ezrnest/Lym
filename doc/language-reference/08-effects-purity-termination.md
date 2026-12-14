@@ -364,7 +364,7 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 [定长缓冲区](../../examples/program-contracts/buffer/buffers/Buffer.lym)把私有数组公开为 `contents`，用 `synced` 观察两个标记是否相等。`#modifies {b.contents[i], b.changed}` 允许更新一个槽位和一个标记，`#modifies {b.synced}` 允许更新两个标记。范围使用属性定义的全部可变输入，包含只在某个分支用到的输入。没有可变输入的属性不能用来选择位置。只有直接观察单个可变字段的属性才能继续选择下标或后续路径，避免把计算结果当作原存储。[独立客户](../../examples/program-contracts/buffer/bufferclient/Main.lym)可以在函数和回调类型里使用这些名字，仍须通过公开方法执行读取和更新。
 
-[可变数组的范围](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)区分接收者和单个槽位。例如 `#reads {src} #modifies {dst}` 允许从 `src` 的下标读取并写入 `dst` 的下标。两次调用仍各自需要合法下标。反过来，仅有 `#reads {src[i]}` 不能取得整个数组的快照。
+[可变数组的范围](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)区分接收者和单个槽位。例如 `#reads {src} #modifies {dst}` 允许从 `src` 的下标读取并写入 `dst` 的下标。两次调用仍各自需要合法下标。反过来，仅有 `#reads {src[i]}` 不能取得整个数组的快照。用 `Index` 直接读写槽位时，若要同时证明来源数组的快照保持，还需证明目标写入不会影响该快照。例如 `sameRef(src,dst) == false` 能在两个数组的长度参数不同的情况下也给出所需分离依据。
 
 对一个数组字段的槽位写入，证明时可以把它表示成用写入前的实际数组更新该槽位，再将结果写回原字段。这样可证明同一对象的其他字段保持，包括另一个数组字段。这一逻辑等式无需在运行时复制原数组。
 

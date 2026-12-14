@@ -77,6 +77,45 @@ class IndexedEffectProgramTest {
         }
     }
 
+    @Test fun directSlotTransfersRespectFrozenReceiversAndNeedActualSeparation() {
+        val file = root.resolve("indexed/Transfer.lym")
+        file.parent.createDirectories()
+        val source = """
+            package indexed
+            import lym.core.*
+            import lym.collections.array.*
+            import lym.math.nat.order.*
+            public fun copy<A: Type,n: Size,m: Size>(src: MutableArray<A,n>,dst: MutableArray<A,m>,i: Index<n>,j: Index<m>): Unit
+                #nothrow #terminating
+                #requires static { apart: sameRef(src,dst) == false }
+                #reads {src} #modifies {dst}
+                #ensures { src.snapshot() == old(src.snapshot()) }
+                #ensures { dst.snapshot() == old(dst.snapshot()).updatedIndexed(j,old(src.snapshot()).getIndexed(i)) } {
+                val v = src.getIndexed(i)
+                dst.setIndexed(j,v)
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            fun check(text: String): CheckedCompilation {
+                Files.writeString(file, text)
+                return compiler.check(listOf(file), listOf(root))
+            }
+            val entry = check(source).selectExport("indexed.copy")
+            entry.owner.replay(entry.name)
+            val claims = entry.owner.replayDependencies(entry.name)
+            assertTrue(claims.axioms.isEmpty())
+            assertContains(claims.certificates.keys, entry.name.child("\$dataAccess"))
+            for ((bad, reason) in listOf(
+                source.replace("#modifies {dst}", "#modifies {src}") to "#reads/#modifies",
+                source.replace("#requires static { apart: sameRef(src,dst) == false }", "") to "#ensures",
+                source.replace("src,dst) == false", "src,dst) == true") to "#ensures",
+            )) {
+                val failure = assertFailsWith<LogicDiagnostic> { check(bad) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+        }
+    }
+
     @Test fun anIndexedReceiverCoversItsBodyAndSlotsButNoOtherArray() {
         val source = root.resolve("indexed/Range.lym")
         source.parent.createDirectories()
