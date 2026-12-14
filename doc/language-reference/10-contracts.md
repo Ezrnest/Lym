@@ -279,7 +279,9 @@ public fun use(c: Cell): Nat #nothrow =
 
 检查器对实际绑定的程序建立访问与终止证据。可在本地展开的简单函数体能直接参与证明。只有公开接口时，调用外部程序须使用已发布的保证。重放还会把被捕获的对象和实参与实际程序逐一核对，单独删去私有工作体的保证和证明不能保留原回调签名。[绑定、独立客户和重放反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt)
 
-当前已核验绑定时的对象与字段路径。回调类型中的索引区间和外层程序依靠回调签名建立自身的访问或终止保证仍待接通。
+给 `run` 也加上 `#terminating` 时，外层证明会使用 `op` 在实际句柄、实参与当前堆上的完成保证。这个条件在每次调用时分别实例化。若只保留 `#nothrow` 或后件，调用可能永远不返回，外层不能据此承诺终止。正常返回和异常退出都属于完成。局部创建的回调还要从实际登记的工作体取得证据。[连续调用、异常和局部选择](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
+当前已核验绑定时的对象与字段路径。回调类型中的索引区间和外层程序依靠回调签名建立自身的访问范围仍待接通。
 
 ### 部分应用作为程序回调
 

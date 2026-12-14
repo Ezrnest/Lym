@@ -19,6 +19,69 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun repeatedCompletionUsesEachSelectedHandleAndTheReachedHeap() {
+        val file = root.resolve("finish").createDirectories().resolve("Library.lym")
+        val source = """
+            package finish
+            import lym.core.*
+            public class Cell(var value: Nat)
+            public type End = fun(x: Nat): Nat #nothrow #terminating
+            public fun twice(f: End, n: Nat): Nat #terminating #nothrow = f(f(n))
+            public fun keep(f: fun(x: Nat): Nat #nothrow #terminating #ensures { result == x }, n: Nat): Nat
+                #terminating #nothrow #ensures { result == n } = f(f(n))
+            public fun two(c: Cell, op: fun(): Nat #terminating #nothrow
+                #ensures { c.value == Nat.Succ(old(c.value)) }): Nat
+                #terminating #nothrow #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } {
+                val a = op()
+                return op()
+            }
+            public fun keepLocal(n: Nat): Nat #terminating #nothrow #ensures { result == n } {
+                val cb: fun(x: Nat): Nat #nothrow #terminating #ensures { result == x } = { x -> x }
+                return cb(cb(n))
+            }
+            public fun local(n: Nat): Nat #terminating #nothrow {
+                val h: End = { x -> x }
+                val g: End = { x -> 0 }
+                return h(g(n))
+            }
+            public fun attempt(c: Cell, issue: RuntimeException, f: fun(stop: Bool): Nat #throws RuntimeException #terminating
+                #ensures { c.value == Nat.Succ(old(c.value)) }
+                #ensures throws { if (stop) ((error == issue) ∧ (c.value == Nat.Succ(old(c.value)))) else False }
+            ): RuntimeException #terminating #nothrow
+                #ensures { result == issue } #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } =
+                try { f(false); f(true); issue } catch { case caught: RuntimeException => caught }
+            public fun count(c: Cell): Nat #terminating #nothrow
+                #ensures { c.value == Nat.Succ(old(c.value)) } {
+                val h: fun(): Nat #terminating #nothrow #ensures { c.value == Nat.Succ(old(c.value)) } =
+                    { -> { c.value = Nat.Succ(c.value); 1 } }
+                return h()
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val snapshot = root.resolve("finish.snapshot")
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.delete(file)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use {
+                val checked = it.checkLibraryFor("finish.twice").selectExport("finish.twice")
+                assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            }
+            for (bad in listOf(
+                source.replace("End = fun(x: Nat): Nat #nothrow #terminating", "End = fun(x: Nat): Nat #nothrow"),
+                source.replace("op: fun(): Nat #terminating", "op: fun(): Nat"),
+                source.replace("val a = op()", "val a = 0"),
+                source.replace("f(false)", "f(true)"),
+                source.replace("return cb(cb(n))", "return cb(cb(0))"),
+                source.replace("#throws RuntimeException #terminating", "#throws RuntimeException"),
+                source.replace("val g: End", "val g: fun(x: Nat): Nat #nothrow"),
+                source.replace("= f(f(n))", "= f(f(0))"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun accessAndTerminationAreCheckedAgainstTheLiftedWorker() {
         val file = root.resolve("bounds").createDirectories().resolve("Library.lym")
         val source = """

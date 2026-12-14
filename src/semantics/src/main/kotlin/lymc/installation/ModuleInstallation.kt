@@ -4130,7 +4130,11 @@ class InstallationTransaction internal constructor(
     ): EffectCompletionCertificates = try {
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
-        val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty()
+        val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty() ||
+            valueClaims.isNotEmpty() && body.calls.callbackInvocations.isNotEmpty() ||
+            body.calls.callbackInvocations.values.any { site ->
+                site.parameter?.let { body.arguments.callbackParameters[it]?.bounds?.terminating } == true
+            }
         val references = (compilerReferences + effectCompletionReferences +
             if (observesHeap) heapPostconditionReferences + completionFrameReferences else emptySet()).toMutableSet()
         val returnedCompletions = body.registeredCalls.keys.mapNotNull { call ->

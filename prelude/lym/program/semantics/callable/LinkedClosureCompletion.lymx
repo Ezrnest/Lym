@@ -37,6 +37,24 @@ public theorem linkedClosureInvokeCompletion<S: Type,E: Type,F: Type,A: Type a,B
     })
 }
 
+// Both the worker law and the equality refer to this issued handle and packet.
+public theorem selectedClosureCompletionPostAt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,issued: LinkedRegistry<S,E,table>,
+    worker: (x: A) -> Computation.{max(max(a,b),h)}<S,E,B(x)>>(
+    wrapped: ClosureHandle.{a,b}<A,B,F>,raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+    calls: (x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) ==
+        Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
+    selected: SelectedWorkerFrom<S,E,table,A,B,raw,worker,issued>,x: A,
+    at: EntryState.{max(max(a,b),h)}<S,E,table>,more: LinkedCompletionGrowth<S,E,table,issued,at>,
+    post: Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    checked: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),worker(x),at,post)):
+    LinkedClosureCompletionAt.{h,a,b}<S,E,F,A,B,table,wrapped,x,at,post> by proof {
+    @exact(linkedClosureInvokeCompletion.{h,a,b}<S,E,F,A,B,table,wrapped,raw>(x,at,post,calls(x),
+        linkedWorkerInvokeCompletion.{max(max(a,b),h)}<S,E,table,issued,A,B>(
+            raw,worker,x,selected,at,more,post,checked)))
+}
+
 public type LinkedSmallerClosureCompletion(S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,handle: ClosureHandle.{a,b}<A,B,F>,
     base: LinkedRegistry<S,E,table>,measure: A -> Nat,

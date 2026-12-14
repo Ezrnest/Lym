@@ -53,7 +53,7 @@
 
 **当前进度**　[全函数回调](../../language-reference/10-contracts.md#全函数回调的静态前提与后件)已能在程序里用第一次调用的后件证明第二次调用的前提。[跨库用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)用同一个 `positive()` 定义回调的前后件和实际函数的满足证明。移走提供方源码后，客户显式传证，编译并链接已发布的 `advance` 和 `twice`。改传恒零函数却沿用原证明时，客户检查失败。
 
-[无异常程序回调](../../language-reference/10-contracts.md#程序回调的正常后件)已能保留正常值后件，覆盖局部绑定、转发、独立客户和证书重放。[回调字段观察](../../language-reference/10-contracts.md#回调入口和出口的字段观察)已能证明两次调用的计数器更新，独立 JVM 客户通过别名核对了两次写入的结果。[回调异常后件](../../language-reference/10-contracts.md#程序回调的异常后件)已能排除第一次调用的异常路径，证明第二次抛出时仍保留两次写入，独立客户核对了原异常的身份。程序回调还须用第一次结果证明下一次静态前提。现有[组合定理](../../language-reference/02-language-layers.md#用库定理组合两次调用)还需要显式使用。[自定义值契约](../../language-reference/10-contracts.md#自定义值契约)已支持最后一组为单参数的完整全函数协议和正常后件片段。[程序回调的读写和终止保证](../../language-reference/10-contracts.md#程序回调的读写和终止保证)已在实际绑定处检查。程序回调的动态前提、外层效果组合和完整的读写与异常协议仍待实现。
+[无异常程序回调](../../language-reference/10-contracts.md#程序回调的正常后件)已能保留正常值后件，覆盖局部绑定、转发、独立客户和证书重放。[回调字段观察](../../language-reference/10-contracts.md#回调入口和出口的字段观察)已能证明两次调用的计数器更新，独立 JVM 客户通过别名核对了两次写入的结果。[回调异常后件](../../language-reference/10-contracts.md#程序回调的异常后件)已能排除第一次调用的异常路径，证明第二次抛出时仍保留两次写入，独立客户核对了原异常的身份。程序回调还须用第一次结果证明下一次静态前提。现有[组合定理](../../language-reference/02-language-layers.md#用库定理组合两次调用)还需要显式使用。[自定义值契约](../../language-reference/10-contracts.md#自定义值契约)已支持最后一组为单参数的完整全函数协议和正常后件片段。[程序回调的读写和终止保证](../../language-reference/10-contracts.md#程序回调的读写和终止保证)已在实际绑定处检查，外层可依靠回调的完成保证证明连续调用的终止。程序回调的动态前提、外层读写组合和完整的读写与异常协议仍待实现。
 
 ## 配套验收
 

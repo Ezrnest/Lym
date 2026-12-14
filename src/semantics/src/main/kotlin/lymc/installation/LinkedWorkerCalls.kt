@@ -690,7 +690,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         val index = issued.indexOfLast { it is IssuedCallback && it.wrapped(scope) == site.handle }
         val created = issued.getOrNull(index) as? IssuedCallback ?: return null
         val origin = created.creationAt(scope) ?: return null
-        if (!EffectCallbackType.hasPosts(origin.adapter.shape.errorType)) return null
+        if (!EffectCallbackType.hasContract(origin.adapter.shape.errorType)) return null
         val target = origin.origin.instance
         if (!calls.hasRegisteredLaw(target)) return null
         val (reference, _) = calls.registeredLaw(scope, target)

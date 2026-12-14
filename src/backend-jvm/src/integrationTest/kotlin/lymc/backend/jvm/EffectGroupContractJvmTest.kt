@@ -37,15 +37,23 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("[17, 2]", runtime.display(17)) }
     }
 
+    @Test fun terminatingCallbackUsesThePublishedWorkerOnEachInvocation() {
+        checkPublishedTwice("#terminating", "#reads {c.value} #modifies {c.value}")
+    }
+
     @Test fun publishedStatefulCallbackPreservesTheClientsAliasAndBothWrites() {
+        checkPublishedTwice("", "")
+    }
+
+    private fun checkPublishedTwice(completion: String, footprint: String) {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Counter.lym")
         provider.writeText("""
             package cells
             import lym.core.*
             public class Counter(var value: Nat)
-            public fun twice(c: Counter, f: fun(x: Nat): Nat #nothrow
-                #ensures { c.value == Nat.Succ(old(c.value)) } #ensures { result == x }, n: Nat): Nat #nothrow
+            public fun twice(c: Counter, f: fun(x: Nat): Nat #nothrow $completion $footprint
+                #ensures { c.value == Nat.Succ(old(c.value)) } #ensures { result == x }, n: Nat): Nat #nothrow $completion
                 #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == n } = f(f(n))
         """.trimIndent())
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"), listOf("cells.twice"))
@@ -56,7 +64,7 @@ class EffectGroupContractJvmTest {
             package use
             import cells.*
             import lym.core.*
-            private fun apply(c: Counter, n: Nat): Nat #nothrow
+            private fun apply(c: Counter, n: Nat): Nat #nothrow $completion
                 #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == n } =
                 twice(c, { x -> { c.value = Nat.Succ(c.value); x } }, n)
             public fun entry(n: Nat): List<Nat> #nothrow {
