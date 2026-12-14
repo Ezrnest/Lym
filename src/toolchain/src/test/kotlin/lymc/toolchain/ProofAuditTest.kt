@@ -316,6 +316,9 @@ class ProofAuditTest {
         val digest = publish("trees", listOf(tree), library)
         val inputs = providerInputs("trees", listOf(tree))
         val provider = export("trees.mapSize", inputs)
+        val evidence = ProofAttachment.read(ProofInput(provider.file, provider.digest)).evidence
+        assertEquals(listOf("mapSizeConsStep", "mapSizeNodeStep", "mapSize"),
+            evidence.map { it.name.value.substringAfterLast('.') })
         val unrelated = export("trees.mapNode", inputs)
         Files.delete(tree)
 
