@@ -201,6 +201,8 @@ internal class ModuleChecker(
             }
         }
     }
+    // A fully reused or replayed request never needs elaborator metadata.
+    private val pendingSymbols = mutableListOf<Map<String, List<LogicSymbol>>>()
     private val implicitParameters = mutableMapOf<LName, Int>()
     private val primaryConstructors = mutableSetOf<LName>()
     private val jvmNames = mutableMapOf<String, Pair<String, String?>>()
@@ -410,7 +412,7 @@ internal class ModuleChecker(
             return reuse(source.name, cached)
         }
         val scopes = plan.scopes.values
-        scopes.forEach { registerSymbols(it.symbolsByFile) }
+        scopes.forEach { pendingSymbols.add(it.symbolsByFile) }
         val fileScopes = scopes.flatMap { it.files }
         val resourceOrigins = if (bundled) fileScopes.map { it.origin } else emptyList()
         val quotientOrigin = sources.workspacePrelude?.resolve(quotientSource)?.toString() ?: quotientSource
@@ -718,7 +720,7 @@ internal class ModuleChecker(
         return packages.mapValues { (pkg, spec) ->
             val files = if (library == null) scopes.getValue(pkg).symbolsByFile else publishedOrigins(library, spec)
             val origins = files.withoutUnavailableSymbols(unavailable)
-            registerSymbols(origins)
+            pendingSymbols.add(origins)
             LogicPackage(pkg, module, exports.getValue(pkg).withoutUnavailable(unavailable), origins)
         }
     }
@@ -767,7 +769,7 @@ internal class ModuleChecker(
 
     private fun reuse(name: String, snapshot: CheckedModuleSnapshot): CheckedModuleSnapshot {
         installation.reuse(snapshot.module)
-        for (pkg in snapshot.packages.values) registerSymbols(pkg.symbolsByFile)
+        for (pkg in snapshot.packages.values) pendingSymbols.add(pkg.symbolsByFile)
         reused.add(name)
         return snapshot
     }
@@ -786,8 +788,13 @@ internal class ModuleChecker(
                 }
             }
         }.mapTo(hashSetOf()) { it.name }
-        // All declarations of this module are registered. Each file sees the same
-        // immutable metadata, while lexical visibility remains specific to that file.
+        // Consume each provider and the current scopes once. All files of this
+        // module share the frozen tables, with separate lexical visibility.
+        for (files in pendingSymbols) for (declarations in files.values) for (symbol in declarations) {
+            implicitParameters[symbol.name] = symbol.implicitParameters
+            if (symbol.primaryConstructor) primaryConstructors.add(symbol.name)
+        }
+        pendingSymbols.clear()
         val generics = java.util.Map.copyOf(implicitParameters)
         val primary = java.util.Set.copyOf(primaryConstructors)
         val activeReads = arrayOfNulls<ProofGroupReads>(plan.files.size)
@@ -1038,13 +1045,6 @@ internal class ModuleChecker(
                     failure !is CoreResourceException && failure !is EffectPostconditionException && failure !is LogicDiagnostic)) throw failure
             val detail = if (failure is LogicDiagnostic) "${failure.span}: ${failure.message}" else failure.message
             request.reject(name, ArtifactRestoreFailure.INSTALLATION, detail)
-        }
-    }
-
-    private fun registerSymbols(symbols: Map<String, List<LogicSymbol>>) {
-        for (declarations in symbols.values) for (symbol in declarations) {
-            implicitParameters[symbol.name] = symbol.implicitParameters
-            if (symbol.primaryConstructor) primaryConstructors.add(symbol.name)
         }
     }
 }
