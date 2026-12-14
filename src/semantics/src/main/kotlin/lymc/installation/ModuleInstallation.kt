@@ -402,6 +402,7 @@ class CheckedModule private constructor(
     private val ghostParameters: Map<LName, Set<Int>>,
     private val constructorParameters: Map<LName, Int>,
     private val tacticImplementations: Map<LName, CheckedCoreImplementation>,
+    private val ruleGroups: Map<LName, List<LName>>,
     internal val imports: List<CheckedModule>,
     private val interfaceImports: Set<LName>?,
 ) {
@@ -447,7 +448,7 @@ class CheckedModule private constructor(
 
     /** Includes checked private and generated declarations needed to track ownership at publication. */
     fun ownsDeclaration(name: LName): Boolean {
-        if (name in effectPrograms || name in recordAccessors) return true
+        if (name in effectPrograms || name in recordAccessors || name in ruleGroups) return true
         val declaration = checked.environment.lookup(name) ?: return false
         return imports.none { it.checked.environment.lookup(name) === declaration }
     }
@@ -610,7 +611,7 @@ class CheckedModule private constructor(
         val purePostconditions = pureCalls.mapNotNull { call ->
             call.postcondition?.let { call.name to it }
         }.toMap()
-        val coreRoots = (exports - effects.map { it.name }.toSet()) + effectAxioms + purePostconditions.values
+        val coreRoots = (exports - effects.map { it.name }.toSet() - ruleGroups.keys) + effectAxioms + purePostconditions.values
         val accessors = recordAccessors.values.filter { it.projection in exports }.distinct()
         val signatures = buildMap {
             putAll(logicalSignatures.filterKeys { it in exports })
@@ -638,7 +639,8 @@ class CheckedModule private constructor(
         }
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
-            constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies)
+            constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies,
+            ruleGroups = ruleGroups.filterKeys { it in exports })
         return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences)
     }
 
@@ -774,6 +776,7 @@ class CheckedModule private constructor(
     private fun declarationAxioms(name: LName): Set<LName> {
         (effectPrograms[name] as? ImportedEffectCall)?.let { return it.axioms }
         if (trustedAxioms.isEmpty()) return emptySet()
+        ruleGroups[name]?.let { return checked.environment.trustedAxiomsOf(it.toSet()) }
         val modules = executionModules()
         val roots = certificatesOf(name, modules).ifEmpty { listOf(recordAccessors[name]?.accessor ?: name) }.toMutableSet()
         // A thin interface retains the postcondition's trust dependencies without a replayable certificate.
@@ -991,11 +994,19 @@ class CheckedModule private constructor(
             }
             val importedExports = imports.flatMapTo(mutableSetOf()) { it.exports }
             if (visibleImports != null) importedExports.retainAll(visibleImports)
+            val importedGroups = buildMap {
+                for (dependency in imports) for ((group, members) in dependency.ruleGroups) {
+                    if (group !in dependency.exports || group !in importedExports) continue
+                    if (kernel.environment.lookup(group) != null || put(group, members) != null) {
+                        throw CoreKernelException("conflicting imported rule group '$group'")
+                    }
+                }
+            }
             val tx = InstallationTransaction(kernel, importedExports,
                 explicitAxioms, checkpoint, importedPrograms = importedPrograms, importedAccessors = importedAccessors,
                 importedLogicalSignatures = importedLogicalSignatures, importedGhosts = importedGhosts, importedClasses = importedClasses,
                 importedEffects = importedEffects, importedDecisions = importedDecisions, importedPureCalls = importedPureCalls,
-                prelude = prelude, importedTacticImplementations = importedTacticImplementations)
+                prelude = prelude, importedTacticImplementations = importedTacticImplementations, importedRuleGroups = importedGroups)
             try {
                 tx.build()
                 val publication = tx.seal()
@@ -1015,7 +1026,7 @@ class CheckedModule private constructor(
                     buildMap {
                         for (dependency in imports) putAll(dependency.constructorParameters)
                         putAll(tx.constructorParameters)
-                    }, java.util.Map.copyOf(tx.tacticImplementations), imports, visibleImports)
+                    }, java.util.Map.copyOf(tx.tacticImplementations), java.util.Map.copyOf(tx.ruleGroups), imports, visibleImports)
             } finally {
                 tx.close()
             }
@@ -1134,6 +1145,7 @@ class InstallationFileScope internal constructor(
     private val opaque = mutableSetOf<LName>()
 
     internal operator fun contains(name: LName): Boolean = name in names || name in shared
+    internal fun shared(name: LName): Boolean = name in shared
 
     internal fun visibleNames(): Sequence<LName> = names.asSequence() + shared.asSequence().filterNot(names::contains)
 
@@ -1224,6 +1236,7 @@ class InstallationTransaction internal constructor(
     private val importedPureCalls: Map<LName, ImportedPureCall> = emptyMap(),
     private val prelude: PreludeOrigin? = outer?.prelude,
     private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
+    private val importedRuleGroups: Map<LName, List<LName>> = emptyMap(),
 ) {
     private val bundledPrelude get() = prelude != null
     private val priorEnvironment = kernel.environment
@@ -1237,6 +1250,7 @@ class InstallationTransaction internal constructor(
     internal val effectPrograms = linkedMapOf<LName, EffectCallBinding>()
     internal val logicalSignatures = linkedMapOf<LName, CallableSignature>()
     internal val tacticImplementations = linkedMapOf<LName, CheckedCoreImplementation>()
+    internal val ruleGroups = linkedMapOf<LName, List<LName>>()
     internal val recordAccessors = linkedMapOf<LName, RecordFieldBinding>()
     internal val nominalClasses = linkedMapOf<LName, CheckedNominalClass>()
     private val nominalProjections = mutableMapOf<LName, CheckedNominalClass>()
@@ -1528,7 +1542,11 @@ class InstallationTransaction internal constructor(
             localNames.add(name)
         }
         if (constructors.isNotEmpty()) throw CoreKernelException("public interface omits a nominal constructor signature")
-        if (publicNames.any { it !in imported && it !in effectPrograms && it !in recordAccessors }) {
+        for ((group, members) in surface.ruleGroups) {
+            if (group !in publicNames) throw CoreKernelException("rule group '$group' outside the public interface")
+            installRuleGroup(group, members, exported = true, publishedNames = publicNames)
+        }
+        if (publicNames.any { it !in imported && it !in effectPrograms && it !in recordAccessors && it !in ruleGroups }) {
             throw CoreKernelException("public interface omits a declaration")
         }
         if (surface.constructorParameters.isNotEmpty()) {
@@ -1600,6 +1618,22 @@ class InstallationTransaction internal constructor(
     fun queryTacticImplementation(name: LName): CheckedCoreImplementation? {
         ensureOpen()
         return findTacticImplementation(name)
+    }
+
+    fun queryRuleGroup(name: LName): List<LName>? {
+        ensureOpen()
+        return if (visibleInFile(name)) findRuleGroup(name) else null
+    }
+
+    private fun findRuleGroup(name: LName): List<LName>? =
+        ruleGroups[name] ?: outer?.findRuleGroup(name) ?: importedRuleGroups[name]
+
+    /** A group authorizes only its checked theorem constants, never their short names or private dependencies. */
+    private fun visibleRuleMember(name: LName): Boolean {
+        if (priorEnvironment.lookup(name)?.kind?.theorem != true) return false
+        val owner = outer ?: this
+        return owner.ruleGroups.any { (group, members) -> visibleInFile(group) && name in members } ||
+            owner.importedRuleGroups.any { (group, members) -> visibleInFile(group) && name in members }
     }
 
     fun canUseEliminator(name: LName): Boolean {
@@ -2532,7 +2566,7 @@ class InstallationTransaction internal constructor(
                 val owner = findPureCallBinding(source)?.nominalOwner ?: findEffectProgram(source)?.nominalOwner
                 val visibleMember = owner != null && visibleInFile(owner) && publicName(name)
                 val visibleLayout = nominalLayoutTheoremOwner(name)?.let(::visibleInFile) == true
-                if (!visibleMember && !visibleLayout && !visibleEliminator(name)) return false
+                if (!visibleMember && !visibleLayout && !visibleEliminator(name) && !visibleRuleMember(name)) return false
             }
         }
         return outer?.referenceVisible(name) != false
@@ -2590,6 +2624,7 @@ class InstallationTransaction internal constructor(
     }
 
     private fun recordName(name: LName, exported: Boolean) {
+        if (findRuleGroup(name) != null) throw CoreKernelException("declaration '$name' conflicts with a rule group")
         if (findEffectProgram(name)?.virtualMethod != null && kernel.environment.lookup(name) != null) {
             throw CoreKernelException("declaration '$name' conflicts with an installed virtual member")
         }
@@ -2661,6 +2696,35 @@ class InstallationTransaction internal constructor(
         }
         recordName(declaration.name, exported)
         if (declaration.value != null) (if (exportEquation) equations else opaque).add(declaration.name)
+    }
+
+    /** Ordered search metadata has no type, equation, proof term or entry in the kernel. */
+    fun ruleGroup(name: LName, members: List<LName>, exported: Boolean = true): Unit = submit {
+        installRuleGroup(name, members, exported)
+    }
+
+    private fun installRuleGroup(
+        name: LName, members: List<LName>, exported: Boolean, publishedNames: Set<LName>? = null,
+    ) {
+        if (kernel.environment.lookup(name) != null || findEffectProgram(name) != null || name in localNames ||
+            name in outer?.localNames.orEmpty()) throw CoreKernelException("duplicate declaration '$name'")
+        val ordered = java.util.List.copyOf(members)
+        if (ordered.isEmpty() || ordered.toSet().size != ordered.size) {
+            throw CoreKernelException("rule group '$name' requires distinct, nonempty theorem references")
+        }
+        for (member in ordered) {
+            if (kernel.environment.lookup(member)?.kind?.theorem != true) {
+                throw CoreKernelException("rule group '$name' expects a checked theorem, found '$member'")
+            }
+            val publishedHere = member in publishedNames.orEmpty()
+            if (!publishedHere && !visibleInFile(member)) rejectInvisibleReference(member)
+            if (!publishedHere && !publicName(member) &&
+                (exported || fileScope?.shared(name) == true && !fileScope.shared(member))) {
+                throw CoreKernelException("theorem '$member' is less visible than rule group '$name'")
+            }
+        }
+        recordName(name, exported)
+        ruleGroups[name] = ordered
     }
 
     fun theorem(declaration: UncheckedDeclaration, exported: Boolean = true): Unit =
@@ -5168,6 +5232,7 @@ class InstallationTransaction internal constructor(
             programs.putAll(child.programs)
             effectPrograms.putAll(child.effectPrograms)
             logicalSignatures.putAll(child.logicalSignatures)
+            ruleGroups.putAll(child.ruleGroups)
             recordAccessors.putAll(child.recordAccessors)
             nominalClasses.putAll(child.nominalClasses)
             nominalProjections.putAll(child.nominalProjections)
@@ -5204,6 +5269,7 @@ class InstallationTransaction internal constructor(
 
     internal fun seal() = submit {
         for (name in exports) {
+            if (name in ruleGroups) continue
             val source = effectPrograms[name]?.sourceInterface
             val accessor = recordAccessors[name]?.accessor
             if (source != null) checkPublicEffectInterface(name, source)

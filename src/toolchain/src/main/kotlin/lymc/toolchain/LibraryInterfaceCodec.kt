@@ -33,6 +33,7 @@ import lymc.sir.RecordFieldBinding
 /** Source interface metadata and separately encoded compile-time Core support. */
 internal object LibraryInterfaceCodec {
     private const val tacticImplementationVersion = 1
+    private const val ruleGroupVersion = 2
 
     fun encode(surface: PublishedModuleInterface, includeTactics: Boolean = true): ByteArray {
         val implementations = if (includeTactics) surface.tacticImplementations else emptyMap()
@@ -127,20 +128,25 @@ internal object LibraryInterfaceCodec {
                 name(theorem)
             }
             val admitted = surface.effects.filter { it.callbackFieldAdmissions.isNotEmpty() }.sortedBy { it.name }
-            if (admitted.isNotEmpty() || implementations.isNotEmpty()) values(admitted) { effect ->
+            val hasGroups = surface.ruleGroups.isNotEmpty()
+            if (admitted.isNotEmpty() || implementations.isNotEmpty() || hasGroups) values(admitted) { effect ->
                 name(effect.name)
                 values(effect.callbackFieldAdmissions) { field ->
                     writeInt(field.parameter)
                     nominalField(field.field)
                 }
             }
-            if (implementations.isNotEmpty()) {
-                writeInt(tacticImplementationVersion)
+            if (implementations.isNotEmpty() || hasGroups) {
+                writeInt(if (hasGroups) ruleGroupVersion else tacticImplementationVersion)
                 values(implementations.toSortedMap().entries) { (entry, implementation) ->
                     name(entry)
                     val bytes = CoreInterfaceCodec().encode(implementation)
                     writeInt(bytes.size)
                     write(bytes)
+                }
+                if (hasGroups) values(surface.ruleGroups.toSortedMap().entries) { (group, members) ->
+                    name(group)
+                    values(members, ::name)
                 }
             }
         }
@@ -223,14 +229,19 @@ internal object LibraryInterfaceCodec {
             })
             format(effects.mapTo(hashSetOf()) { it.name }.containsAll(callbackFields.keys) &&
                 callbackFields.values.all { it.isNotEmpty() && it.toSet().size == it.size }, "invalid public callback field admissions")
-            val tacticImplementations = if (available() == 0) emptyMap() else {
-                format(readInt() == tacticImplementationVersion, "unsupported source tactic implementation format")
+            val extension = if (available() == 0) null else readInt()
+            val tacticImplementations = if (extension == null) emptyMap() else {
+                format(extension == tacticImplementationVersion || extension == ruleGroupVersion,
+                    "unsupported source tactic implementation format")
                 unique(values {
                     val entry = name()
                     val implementation = CoreInterfaceCodec().decode(readNBytes(readCount(available())))
                     format(implementation.isNotEmpty(), "empty implementation for source tactic '$entry'")
                     entry to implementation
-                }).also { format(it.isNotEmpty(), "empty source tactic implementation section") }
+                }).also { format(extension == ruleGroupVersion || it.isNotEmpty(), "empty source tactic implementation section") }
+            }
+            val groups = if (extension != ruleGroupVersion) emptyMap() else {
+                unique(values { name() to values(::name) }).also { format(it.isNotEmpty(), "empty rule group section") }
             }
             // The public source table already carries each constructor's authored generic prefix.
             val constructorParameters = buildMap {
@@ -247,7 +258,7 @@ internal object LibraryInterfaceCodec {
                 callbackFields[effect.name]?.let { effect.copy(callbackFieldAdmissions = it) } ?: effect
             }
             PublishedModuleInterface(core, admittedEffects, signatures, accessors, ghosts, nominalClasses, pureNominalOwners,
-                purePostconditions, constructorParameters, tacticImplementations)
+                purePostconditions, constructorParameters, tacticImplementations, groups)
         }
     }
 

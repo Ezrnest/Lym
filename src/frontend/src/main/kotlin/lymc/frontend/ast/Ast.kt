@@ -61,7 +61,7 @@ data class ImportDecl(
     val span: SourceSpan,
 )
 
-data class RuleGroupMember(val name: String, val span: SourceSpan, val resolvedName: String? = null)
+data class RuleGroupMember(val name: String, val span: SourceSpan)
 
 data class RuleGroupDecl(
     val name: String,

@@ -11,7 +11,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 | [源码策略](../../language-reference/11-proof-language.md#115-自定义-tactic) | `@tactic` 把返回 `ProofPlan` 的顶层全函数注册为策略。分步计划可查询目标、局部证据和归纳假设，预览规则，执行子计划并回溯。[列表归纳](../../../examples/proof-tactics/listindex/Main.lym) · [前缀访问](../../../examples/proof-tactics/prefix/Main.lym) | 带作用域的项构造，依赖目标间的约束传播，以及可恢复的分支 |
 | [项视图](../../../src/frontend/src/main/kotlin/lymc/elab/SourceProofGoal.kt)与[策略调用](../../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) | `ProofTerm` 是有界只读视图，绑定器只显示定义域，`sort` 未携带层级，部分子项可显示为 `opaque`。[查询](../../language-reference/11-proof-language.md#当前目标中的项)能在抽象类型和实际字典下构造投影和应用、查类型并比较定义相等 | 打开绑定器并抽象返回，读取符号层级的结构，区分看不到的结构和确定不匹配的结构 |
 | [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | 已接通生成的 `cases` 与 `induction`，使用单族普通消去器。手写 `@induct` 另支持互归纳和一层列表形嵌套归纳 | 生成多个动机和内层假设，保留依赖索引及后继目标的精化 |
-| [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 可显式列出定理，`@simp()` 按定义相等收尾，`@simpOnly` 以给定的 Eq 或 Iff 规则改写 | `rulegroup` 可解析。[计划类型](../../../prelude/lym/proof/plan/Basic.lymx)已有 `ProofAction.solve` 构造器，[执行器](../../../src/frontend/src/main/kotlin/lymc/elab/proof/SourceProofPlan.kt)尚未接通这类动作和受检规则组 |
+| [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 支持单条定理和[显式规则组](../../language-reference/13-formal-declarations.md#规则组)。策略可接收组并生成 `ProofAction.solve`。`@simp()` 按定义相等收尾，`@simpOnly` 以给定的 Eq 或 Iff 规则改写 | 局部启用与动态查询、逐条预览、按目标筛选和带条件简化 |
 
 ## 跨包策略的公开边界
 
@@ -48,7 +48,11 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 ### 3. 让规则与策略可在库中扩展
 
-以下为设计目标。先接通一个具名组从声明到发布和消费的完整路径，再加入按目标筛选和策略查询。
+**显式组已接通。** [跨库回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)分别发布策略、定理、组和重导出入口。客户只导入组也能应用原定理。两个定理结论相同时，用证书中的实际依赖核对首次出现的位置。调整组内次序或只留下缺少前提的规则之后，持久缓存重查客户。改写发布物中的成员并重新计算摘要，仍须通过安装器的定理种类、可见性和唯一性检查。
+
+组是有序的声明身份表，存入[公开接口](../../../src/semantics/src/main/kotlin/lymc/installation/PublishedModuleInterface.kt)和本地重放记录。组名没有内核方程。策略接收本次调用传入的组引用，手写与生成动作共用[规则搜索](../../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleSearch.kt)。[安装版记录](acceptance.md#规则组的安装版记录)核对客户证明实际使用的定理。当前尚未接通策略定义体内静态捕获的组名和动态启用集合。
+
+以下要求覆盖已支持的显式用法和后续查询设计。
 
 1. **定义处绑定。** 组至少有一个成员，按声明顺序解析已检查的可见定理。成员可见性须覆盖组的可见性。组内经不同别名重复列出同一声明，或把普通函数列为规则，均在声明处拒绝。导入、别名和重导出保留原始声明身份。
 2. **调用处启用。** 导入提供可用的组，调用者在模块或局部证明中选择启用范围。静态写入策略的组引用在定义处检查。动态查询只看调用处可见且已启用的组。退出局部范围后恢复原集合。公开组不能泄漏私有定理的名字或扩大透明性。

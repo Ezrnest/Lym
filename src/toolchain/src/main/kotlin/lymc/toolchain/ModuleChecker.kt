@@ -1322,7 +1322,7 @@ private fun InstallationTransaction.elaborateSource(
     nominalUpcast = ::queryNominalUpcast, knowsNominalClass = ::knowsNominalClass,
     referenceIdentity = ::queryReferenceIdentity, linkedEntry = ::queryLinkedEntry, nominalLayoutEvidence = ::queryNominalLayoutEvidence,
     runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition,
-    tacticImplementation = ::queryTacticImplementation, canUseEliminator = ::canUseEliminator)
+    tacticImplementation = ::queryTacticImplementation, ruleGroup = ::queryRuleGroup, canUseEliminator = ::canUseEliminator)
 
 private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberProgram, supplied: EffectProofs? = null): EffectProofs? =
     when (item) {
@@ -1346,6 +1346,7 @@ private fun InstallationTransaction.installCandidate(item: DeclarationCandidate,
     when (item) {
         is DeclarationCandidate.Definition -> define(item.declaration, item.exported, item.exportEquation, item.typeAlias, item.callSignature)
         is DeclarationCandidate.Theorem -> theorem(item.declaration, item.exported)
+        is DeclarationCandidate.RuleGroup -> ruleGroup(item.name, item.members, item.exported)
         is DeclarationCandidate.Quotient -> {
             if (!quotientDeclaredHere) {
                 throw CoreKernelException("the quotient primitive must be declared in the Prelude's $quotientSource")

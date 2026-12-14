@@ -229,10 +229,12 @@ class ProofAuditTest {
         val application = export("customer.explicitUniverse", client)
         val computation = export("customer.selectedFoldResults", client)
         val dictionary = export("customer.abstractRightUnit", client)
+        val grouped = export("customer.groupedAppend", client)
         Files.delete(fold)
         Files.delete(library)
 
         checkDependency(application, provider)
+        checkDependency(grouped, provider)
         assertReport(verify(computation, complete = true), "", computation.target)
         assertReport(verify(dictionary, complete = true), "", dictionary.target)
         val materials = ProofAttachment.read(ProofInput(application.file, application.digest))

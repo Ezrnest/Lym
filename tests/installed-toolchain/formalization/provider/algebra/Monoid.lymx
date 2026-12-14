@@ -54,3 +54,5 @@ public theorem monoidFoldAppend<A: Type u>(context ctx: Monoid<A>, xs: List<A>):
         }
     }
 }
+
+public rulegroup foldRules { monoidFoldAppend }

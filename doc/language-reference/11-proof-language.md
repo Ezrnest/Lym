@@ -21,7 +21,7 @@ theorem keep<A: Type>(x: A): x == x by proof {
 | `@intro(x)` | 若目标是 `(x: A) -> B(x)`，引入 `x: A`，新目标为 `B(x)`。对 `P -> Q`，引入的是 `P` 的证据。 |
 | `@have(h, P) { … }` | 在内层证明块中证明 `P`，再带着 `h: P` 继续证明原目标。内层的其他名字只在块内有效。 |
 | `@apply(rule)` | 用规则的结论匹配目标。尚待提供的实参和前提成为子目标。 |
-| `@solve(rule1, rule2)` | 在局部证据和所列规则中递归搜索，成功时关闭当前目标。 |
+| `@solve(rule1, group, rule2)` | 在局部证据、所列规则和[规则组](13-formal-declarations.md#规则组)中递归搜索，成功时关闭当前目标。 |
 
 内置动作使用未限定的名字，实参可以引用限定名，例如 `@apply(lib.rule)`。自定义策略按普通导入和可见性规则解析。
 
@@ -33,7 +33,9 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 `@apply` 从规则结论和目标推断实参。必要时在预算内展开透明定义，包括规则类型中隐藏的函数参数。其余实参和前提按声明顺序排列。前一个实参通过检查后，依赖它的目标使用填入的实际值。动作、组合块及分步计划看到的都是更新后的目标。
 
-`@solve()` 只查找当前局部证据。列出规则时，搜索仍优先匹配局部证据，再按给定顺序尝试规则，重复规则只取首次出现的位置。搜索按目标的头部和形状筛选候选，先尝试原目标，必要时展开目标头部或不匹配的透明子项。每次匹配都按 `@apply` 的规则推断实参，再用同一组规则递归处理前提。失败时恢复目标和候选实参，报告未解决的前提或搜索界限。
+`@solve()` 只查找当前局部证据。列出规则时，搜索仍优先匹配局部证据。规则组在参数所在位置按声明顺序展开。单独指定、通过别名或通过多个组引入同一定理时，保留首次出现的位置。只导入规则组不会自动启用它。局部同名绑定遮蔽导入的组名。
+
+搜索按目标的头部和形状筛选候选，先尝试原目标，必要时展开目标头部或不匹配的透明子项。每次匹配都按 `@apply` 的规则推断实参，再用同一组规则递归处理前提。失败时恢复目标和候选实参，报告未解决的前提或搜索界限。
 
 ### 组合动作与选择目标
 
@@ -137,7 +139,6 @@ public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
 | --- | --- |
 | `@show(P) { … }` | 若 `P` 与目标定义相等，用 `@have(h, P) { … }` 后接 `@exact(h)`。 |
 | `@subst(e)` | 用 [`subst` 定理或沿等式重写](#112-等式与计算)完成依赖替换。 |
-| `@solve(group)` 中展开 [`rulegroup`](13-formal-declarations.md#规则组) | 在 `@solve` 中按顺序逐个列出可见的定理名。 |
 
 无论手写动作还是策略生成的动作，完成的证据都须在原目标的作用域中具有所要求的类型。搜索不能临时引入受信定理或算术公理，最终证书中也不能留下未解占位。显式使用的公理计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)。
 
@@ -180,7 +181,17 @@ theorem finish(flag: Bool, given: flag == true): flag == true by proof {
 
 基本动作包括 `refl`、`assumption`，以及使用显式引用的 `exact` 和 `apply`。`proofRule(theorem)` 生成定理应用，`proofRuleAt(theorem, ref)` 先给定理传入一个调用处的参数。可用普通 `if`、`when`、循环和递归选择规则、生成动作或组合备选。
 
-Prelude 中的 `ProofRuleGroup` 和 `ProofAction.solve` 保留了数据表示，当前没有生成受检规则组并执行该动作的源码路径。
+显式传给策略的组名在调用处解析。策略通过 `ProofRuleGroup` 接收仅对本次调用有效的引用。例如下面的策略使用与 `@solve(rules)` 相同的搜索，展开每个成员都消耗执行额度。
+
+```lym
+import lym.core.*
+import lym.proof.plan.*
+
+@tactic
+public fun fromGroup(rules: ProofRuleGroup): ProofPlan = ProofPlan.sequence([ProofAction.solve(rules)])
+```
+
+[折叠用例](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用 `@fromGroup(foldRules)` 调用这一策略。证书只保留实际使用的定理。当前不自动枚举导入的组，也不能把组名当作普通证明项。
 
 ### 分步计划
 

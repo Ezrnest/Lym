@@ -10,7 +10,7 @@ public inductive class ProofRef: Type {
     private case slot(position: Nat): ProofRef
 }
 
-// A reference to a checked rule group resolved in the strategy's source scope.
+// The invocation supplies an ordered group of theorem identities bound at its declaration.
 public inductive class ProofRuleGroup: Type {
     private case checked(identity: Nat): ProofRuleGroup
 }

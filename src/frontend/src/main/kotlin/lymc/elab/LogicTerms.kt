@@ -319,6 +319,7 @@ internal class LogicTerms(
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
+    private val ruleGroup: (LName) -> List<LName>? = { null },
     canUseEliminator: (LName) -> Boolean = { true },
     private val exceptionClass: (LName) -> ExceptionAncestry? = { null },
     private val exceptionLineage: (LName) -> List<LName> = { emptyList() },
@@ -513,7 +514,7 @@ internal class LogicTerms(
             isNominalClass, ::expr) { ast, scope ->
             typeTerm(ast, scope)
         }
-    private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, visibleNames, onGoal,
+    private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, ::namedRuleGroup, visibleNames, onGoal,
         ::proofAlternative, ::sourceTacticPlan, tacticLimits) { type, field, span ->
             val projection = findProjection(type, field, span)
             onLookup(field, span, listOfNotNull(projection?.field?.projection))
@@ -635,6 +636,7 @@ internal class LogicTerms(
         }
         var callScope = scope
         val references = linkedMapOf<Int, LymTerm>()
+        val groups = linkedMapOf<Int, List<LName>>()
         val deferred = body?.let { evaluator.defer() }
         val written = call.args.iterator()
         val arguments = parameterSlots.map { slot ->
@@ -644,11 +646,18 @@ internal class LogicTerms(
                 Expr.Name(slotName, checkNotNull(body).span)
             } else {
                 val argument = written.next()
-                if (slot !in referenceParameters) argument else {
+                if (slot in referenceParameters) {
                     val (identity, reference) = evaluator.allocateReference()
                     val slotName = "\$proofReference$identity"
                     callScope = callScope.withAlias(slotName, reference)
                     references[identity] = expr(argument, scope)
+                    Expr.Name(slotName, argument.span)
+                } else {
+                    val members = namedRuleGroup(argument, scope) ?: return@map argument
+                    val (identity, handle) = evaluator.allocateGroup()
+                    val slotName = "\$proofGroup$identity"
+                    callScope = callScope.withAlias(slotName, handle)
+                    groups[identity] = members
                     Expr.Name(slotName, argument.span)
                 }
             }
@@ -658,7 +667,7 @@ internal class LogicTerms(
         if (program.maxLooseBVarIndex >= 0 || program.maxUniverseParameterId >= 0) {
             throw LogicDiagnostic(call.span, "source tactic configuration must be closed; pass symbolic terms through ProofRef")
         }
-        return SourceTacticCall(evaluator.start(program, implementation), references, deferred?.first, implementation)
+        return SourceTacticCall(evaluator.start(program, implementation), references, deferred?.first, implementation, groups)
     }
 
     /** A lexical context can supply a value whose checked initializer is available at the call site. */
@@ -672,11 +681,37 @@ internal class LogicTerms(
         return configuration.instantiateArguments(bindings)
     }
 
+    fun ruleGroupMembers(name: LName, group: RuleGroupDecl): List<LName> {
+        val seen = hashSetOf<LName>()
+        return group.members.map { member ->
+            val target = resolve(member.name, member.span)
+            if (target == name || ruleGroup(target) != null) {
+                throw LogicDiagnostic(member.span, "rule group '$name' expects a checked theorem, found rule group '${member.name}'")
+            }
+            val declaration = kernel.environment.lookup(target) ?: throw LogicPendingDeclaration(target, member.span)
+            if (!declaration.kind.theorem) {
+                throw LogicDiagnostic(member.span, "rule group '$name' expects a checked theorem, found '${member.name}'")
+            }
+            if (!seen.add(target)) throw LogicDiagnostic(member.span, "duplicate theorem '${member.name}' in rule group '$name'")
+            target
+        }
+    }
+
+    private fun namedRuleGroup(argument: Expr, scope: LogicScope): List<LName>? {
+        val spelling = logicName(argument) ?: return null
+        if (scope.local(spelling.substringBefore('.')) != null) return null
+        val target = lexicalCandidates(spelling, argument.span).singleOrNull()?.name ?: return null
+        val members = ruleGroup(target) ?: return null
+        onLookup(spelling, argument.span, listOf(target))
+        return members
+    }
+
     private fun rewriteRule(argument: Expr, scope: LogicScope): RewriteRule {
         val spelling = logicName(argument)
         if (spelling != null && scope.local(spelling.substringBefore('.')) == null &&
             (argument is Expr.Name || qualifiedField(spelling, scope, argument.span))) {
             val target = resolve(spelling, argument.span)
+            if (ruleGroup(target) != null) throw LogicDiagnostic(argument.span, "rule group '$spelling' requires @solve")
             val global = checkedAccessor(target)?.accessor ?: target
             if (global != totalDefinition?.name && global !in provisional) {
                 val declaration = kernel.environment.lookup(global) ?: throw LogicPendingDeclaration(global, argument.span)
@@ -1717,7 +1752,12 @@ internal class LogicTerms(
             }
             throw LogicDiagnostic(where, "effectful function '$name' needs a checked computation call")
         }
-        val source = kernel.environment.lookup(global) ?: throw LogicPendingDeclaration(global, where)
+        val source = kernel.environment.lookup(global) ?: run {
+            if (ruleGroup(global) != null) {
+                throw LogicDiagnostic(where, "rule group '$name' is not a term; use @solve or pass it to a tactic")
+            }
+            throw LogicPendingDeclaration(global, where)
+        }
         val decl = if (postcondition) {
             val certificate = purePostcondition(global)
                 ?: throw LogicDiagnostic(where, "'$global' has no checked success postcondition")

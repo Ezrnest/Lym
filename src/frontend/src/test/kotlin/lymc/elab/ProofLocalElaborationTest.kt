@@ -433,6 +433,7 @@ class ProofLocalElaborationTest {
                     programs[item.sir.name] = item.sir
                 }
                 is DeclarationCandidate.NominalClass -> error("unexpected ordinary class in proof local test")
+                is DeclarationCandidate.RuleGroup -> error("unexpected rule group in proof local test")
                 is DeclarationCandidate.Quotient -> error("unexpected quotient in proof local test")
                 is DeclarationCandidate.EffectProgram -> onEffect(item.sir)
             }

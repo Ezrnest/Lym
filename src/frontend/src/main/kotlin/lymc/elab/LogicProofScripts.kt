@@ -55,6 +55,7 @@ import lymc.frontend.ast.proofArgumentPattern
 
 internal data class SourceTacticCall(
     val plan: SourcePlan, val references: Map<Int, LymTerm>, val deferred: Int?, val implementation: CheckedCoreImplementation?,
+    val groups: Map<Int, List<LName>>,
 )
 
 private typealias TacticReference = (Int, CoreContext) -> LymTerm?
@@ -65,6 +66,7 @@ internal class LogicProofScripts(
     private val elimination: LogicElimination,
     private val term: (Expr, LogicScope, LymTerm?) -> LymTerm,
     private val rule: (Expr, LogicScope) -> RewriteRule,
+    private val ruleGroup: (Expr, LogicScope) -> List<LName>?,
     private val visibleNames: Set<LName>,
     private val observeGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
     private val tryAlternative: (() -> ProofProgress<LogicScope>?) -> ProofProgress<LogicScope>?,
@@ -236,18 +238,11 @@ internal class LogicProofScripts(
                     finish(evidence, check = false)
                 }
                 "solve" -> {
-                    val rules = action.args.map { argument -> rule(argument, scope) }
-                    val evidence = try {
-                        RuleSearch(queries, execution, scope.context, rules) { wanted ->
-                            scope.localEvidence { queries.whnf(scope.context, queries.infer(scope.context, wanted)) != prop() }
-                        }.solve(target)
-                    } catch (error: RuleSearchFailure) {
-                        throw LogicDiagnostic(action.span, "@solve failed: ${error.message}")
-                    } catch (error: CoreKernelException) {
-                        error.missingDeclaration?.let { throw LogicPendingDeclaration(it, action.span) }
-                        throw LogicDiagnostic(action.span, "@solve failed: ${error.message}")
+                    val rules = action.args.flatMap { argument ->
+                        val group = ruleGroup(argument, scope)
+                        if (group == null) listOf(rule(argument, scope)) else groupRules(group, execution, argument.span)
                     }
-                    finish(evidence, check = false)
+                    solve(state, rules, execution, action.span)
                 }
                 "rewrite", "rewriteBack" -> {
                     val argument = singleArgument(action)
@@ -383,7 +378,7 @@ internal class LogicProofScripts(
         try {
             val tactic = sourceTactic(action, start.scope, evaluator)
             val deferred = tactic.deferred?.let { DeferredProof(it, checkNotNull(action.body), start.scope) }
-            val run = TacticRun(evaluator, tacticExecution, action.span, deferred, tactic.implementation)
+            val run = TacticRun(evaluator, tacticExecution, action.span, deferred, tactic.implementation, tactic.groups)
             return executeSourcePlan(start, tactic.plan, run, depth) { index, context ->
                 if (context.extends(start.goal.context)) {
                     tactic.references[index]?.weaken(context.size - start.goal.context.size)
@@ -412,7 +407,7 @@ internal class LogicProofScripts(
 
     private data class TacticRun(
         val evaluator: SourceProofPlan, val execution: ProofExecution, val span: SourceSpan, val deferred: DeferredProof?,
-        val implementation: CheckedCoreImplementation?,
+        val implementation: CheckedCoreImplementation?, val groups: Map<Int, List<LName>>,
     ) {
         fun <T> withBudget(limits: TacticLimits, execute: (TacticRun) -> T): T = evaluator.withBudget(limits) {
             val child = copy(execution = execution.withLimit(limits.execution))
@@ -619,6 +614,29 @@ internal class LogicProofScripts(
         }
     }
 
+    private fun groupRules(members: List<LName>, execution: ProofExecution, span: SourceSpan): List<RewriteRule> =
+        members.map { name ->
+            execution.spend()
+            val theorem = queries.environment.lookup(name) ?: throw LogicPendingDeclaration(name, span)
+            RewriteRule(theorem.type, theorem.universeParameters, name.value) { levels -> LymTerm.Const(name, levels) }
+        }
+
+    private fun solve(
+        open: ProofProgress.Open<LogicScope>, rules: List<RewriteRule>, execution: ProofExecution, span: SourceSpan,
+    ): ProofProgress<LogicScope> = try {
+        val (context, target) = open.goal
+        val evidence = RuleSearch(queries, execution, context, rules) { wanted ->
+            open.scope.localEvidence { queries.whnf(context, queries.infer(context, wanted)) != prop() }
+        }.solve(target)
+        open.close(evidence, execution)
+    } catch (error: RuleSearchFailure) {
+        throw LogicDiagnostic(span, "@solve failed: ${error.message}")
+    } catch (error: CoreKernelException) {
+        if (execution.exhausted) throw error
+        error.missingDeclaration?.let { throw LogicPendingDeclaration(it, span) }
+        throw LogicDiagnostic(span, "@solve failed: ${error.message}")
+    }
+
     private fun executePlanAction(
         open: ProofProgress.Open<LogicScope>, action: SourcePlanAction, run: TacticRun, reference: TacticReference,
     ): ProofProgress<LogicScope> {
@@ -650,6 +668,11 @@ internal class LogicProofScripts(
                 matchApplication(matcher, target, action, ::evidence)
             }
             is SourcePlanAction.Rewrite -> rewrite(open, checkedRule(action.reference), action.direction, execution, span)
+            is SourcePlanAction.Solve -> {
+                val members = run.groups[action.group]
+                    ?: throw InvalidTacticReference(span, "rule group is outside its tactic invocation")
+                solve(open, groupRules(members, execution, span), execution, span)
+            }
             is SourcePlanAction.Simplify -> {
                 if (action.references.isEmpty()) checkTacticEvidence(open, execution, reflexiveGoal(open.scope, target, span))
                 else simplify(open, action.references.map(::checkedRule), execution) { span }

@@ -61,6 +61,8 @@ class OpenTermTacticTest {
                 return session.check(listOf(client), listOf(consumer))
             }
             val checked = check(source)
+            assertEquals(setOf(LName("algebra.monoidFoldAppend")), checked.selectExport("customer.groupedAppend")
+                .owner.replayDependencies(LName("customer.groupedAppend")).opaqueTheorems)
             for (name in listOf("abstractRightUnit", "additionRightUnit", "multiplicationRightUnit", "later", "large")) {
                 val theorem = LName("customer.$name")
                 val report = checked.selectExport(theorem.value).owner.replayDependencies(theorem)

@@ -85,6 +85,7 @@ sealed interface DeclarationCandidate {
         val callSignature: CallableSignature? = null,
     ) : DeclarationCandidate
     data class Theorem(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
+    data class RuleGroup(val name: LName, val members: List<LName>, override val exported: Boolean) : DeclarationCandidate
     data class Quotient(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
     data class Inductive(
         val inductive: UncheckedInductive,
@@ -489,6 +490,7 @@ class SourceElaborator(
         linkedEntry: (LName, LymKernel) -> LName? = { _, _ -> null },
         nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
         tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
+        ruleGroup: (LName) -> List<LName>? = { null },
         canUseEliminator: (LName) -> Boolean = { true },
     ): DeclarationCandidate {
         fun termElaborator(
@@ -505,7 +507,7 @@ class SourceElaborator(
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
-                tacticImplementation = tacticImplementation, canUseEliminator = canUseEliminator)
+                tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC
@@ -564,6 +566,10 @@ class SourceElaborator(
         }
         try {
             return when (declaration) {
+                is RuleGroupDecl -> {
+                    val name = qualified(declaration.name)
+                    DeclarationCandidate.RuleGroup(name, terms.ruleGroupMembers(name, declaration), exported)
+                }
                 is ProofDecl -> {
                     val scope = terms.bind(root, declaration.typeParams, declaration.params)
                     val goal = terms.proposition(declaration.proposition, scope)

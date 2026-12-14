@@ -32,6 +32,7 @@ class PublishedModuleInterface(
     purePostconditions: Map<LName, LName> = emptyMap(),
     constructorParameters: Map<LName, Int> = emptyMap(),
     tacticImplementations: Map<LName, List<CoreInterfaceEntry>> = emptyMap(),
+    ruleGroups: Map<LName, List<LName>> = emptyMap(),
 ) {
     val core: List<CoreInterfaceEntry> = java.util.List.copyOf(core)
     val pureNominalOwners: Map<LName, LName> = java.util.Map.copyOf(pureNominalOwners)
@@ -39,6 +40,8 @@ class PublishedModuleInterface(
     val constructorParameters: Map<LName, Int> = java.util.Map.copyOf(constructorParameters)
     val tacticImplementations: Map<LName, List<CoreInterfaceEntry>> =
         java.util.Map.copyOf(tacticImplementations.mapValues { java.util.List.copyOf(it.value) })
+    val ruleGroups: Map<LName, List<LName>> =
+        java.util.Map.copyOf(ruleGroups.mapValues { java.util.List.copyOf(it.value) })
 }
 
 internal fun CoreInterfaceEntry.providedName(): LName = when (this) {
@@ -71,6 +74,7 @@ class ModuleInterfaceProjection internal constructor(
             }
         }
         yieldAll(externalCoreReferences)
+        for (members in surface.ruleGroups.values) yieldAll(members)
         yieldAll(surface.pureNominalOwners.values)
         for (accessor in surface.accessors) {
             yield(accessor.family)

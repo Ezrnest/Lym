@@ -222,6 +222,7 @@ private fun logicSymbols(
 ): List<LogicSymbol> {
     val spelling = when (decl) {
         is ProofDecl -> decl.name
+        is RuleGroupDecl -> decl.name
         is AxiomDecl -> decl.name
         is FunDecl -> ordinaryCallableSpelling(program, decl, scope) ?: decl.name
         is TopValDecl -> decl.name

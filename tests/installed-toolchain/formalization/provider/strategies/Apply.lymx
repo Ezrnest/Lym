@@ -5,6 +5,9 @@ import lym.proof.plan.*
 
 universe u
 
+@tactic
+public fun fromGroup(rules: ProofRuleGroup): ProofPlan = ProofPlan.sequence([ProofAction.solve(rules)])
+
 private inductive class Application: Type {
     case arguments(evidence: ProofRef, argument: ProofRef): Application
 }

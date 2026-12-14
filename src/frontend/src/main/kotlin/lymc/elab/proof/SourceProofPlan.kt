@@ -21,6 +21,7 @@ internal val proofGoalName = LName("lym.proof.plan.ProofGoal")
 internal val proofLocalMatchName = LName("lym.proof.plan.ProofLocalMatch")
 internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
+private val proofRuleGroupName = LName("lym.proof.plan.ProofRuleGroup")
 private val proofPlanResultName = LName("lym.proof.plan.ProofPlanResult")
 private val proofStepName = LName("lym.proof.plan.ProofStep")
 private val proofTermQueryName = LName("lym.proof.plan.ProofTermQuery")
@@ -64,6 +65,7 @@ internal sealed interface SourcePlanAction {
     data class Apply(val rule: SourceRuleEvidence, val arguments: List<Int>) : SourcePlanAction
     data class Rewrite(val reference: Int, val direction: RewriteDirection) : SourcePlanAction
     data class Simplify(val references: List<Int>) : SourcePlanAction
+    data class Solve(val group: Int) : SourcePlanAction
     data class Eliminate(val subject: Int, val induction: Boolean) : SourcePlanAction
     data class Sequence(val actions: List<SourcePlanAction>) : SourcePlanAction
     data class First(val alternatives: List<List<SourcePlanAction>>) : SourcePlanAction
@@ -122,6 +124,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     var nextReference = 0
         private set
     private var nextDeferred = 0
+    private var nextGroup = 0
     val exhaustion: SourcePlanResult? get() = when {
         active.exhaustedGeneration() != null -> SourcePlanResult.GENERATION_EXHAUSTED
         active.output.exhausted -> SourcePlanResult.OUTPUT_EXHAUSTED
@@ -146,13 +149,22 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
         throw CoreKernelException("source tactic generation budget exhausted (limit ${owner.generationLimit})")
     }
 
-    private val referenceConstructor by lazy(LazyThreadSafetyMode.NONE) {
-        val name = proofReferenceName.child("slot")
-        val family = queries.environment.lookupInductive(proofReferenceName)
+    private fun handleConstructor(type: LName, variant: String): LymTerm.Const {
+        val name = type.child(variant)
+        val family = queries.environment.lookupInductive(type)
         if (family?.constructors?.singleOrNull()?.name != name) {
-            throw CoreKernelException("source tactics need the checked Prelude ProofRef type")
+            throw CoreKernelException("source tactics need the checked Prelude $type type")
         }
-        LymTerm.Const(name)
+        return LymTerm.Const(name)
+    }
+
+    private val referenceConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofReferenceName, "slot") }
+    private val groupConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofRuleGroupName, "checked") }
+
+    fun allocateGroup(): Pair<Int, LymTerm> {
+        if (nextGroup == Int.MAX_VALUE) throw CoreKernelException("source tactic rule group limit exhausted")
+        val identity = nextGroup++
+        return identity to token(groupConstructor, identity)
     }
 
     private val deferredConstructor by lazy(LazyThreadSafetyMode.NONE) {
@@ -376,6 +388,8 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
             proofActionName.child("rewrite") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.FORWARD)
             proofActionName.child("rewriteBack") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.BACKWARD)
             proofActionName.child("simpOnly") -> SourcePlanAction.Simplify(references(action.fields.single()))
+            proofActionName.child("solve") -> SourcePlanAction.Solve(naturalIndex(variant(proofRuleGroupName,
+                action.fields.single()).fields.single()))
             proofActionName.child("cases") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = false)
             proofActionName.child("induction") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = true)
             proofActionName.child("sequence") -> sequence(action.fields.single(), depth)

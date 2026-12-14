@@ -32,17 +32,19 @@ fun main(): Bool = selected
 
 ### 规则组
 
-`rulegroup` 的语法把一组定理按声明顺序命名，供证明搜索引用。**当前工具链只解析这一声明，尚不能在 `@solve` 中展开规则组。** 可用的写法是直接列出定理名，如 `@solve(laws.lookupEmpty, laws.lookupInsertOther)`。 [应用规则与搜索](11-proof-language.md#应用规则与搜索)
-
-以下语法片段假定 `collections.laws` 导出两个定理。
+`rulegroup` 把一个或多个已检查的定理按声明顺序命名。默认可见性为 `internal`。成员按声明所在文件的名字解析规则绑定，成员的可见范围须覆盖整组。普通函数、公理、另一规则组和重复定理都不能作为成员。两个别名指向同一定理时也算重复。
 
 ```lym
-import collections.laws as laws
+package laws
+universe u
 
-public rulegroup lookupRules { laws.lookupEmpty, laws.lookupInsertOther }
+public theorem same<A: Type u>(x: A): x == x by proof { @exact(refl) }
+public rulegroup generic { same }
+
+public theorem use(n: Nat): n == n by proof { @solve(generic) }
 ```
 
-成员的可见性、导入、重导出和失效规则见[规则组设计](../roadmap/v0.1.1/proof-automation.md#3-让规则与策略可在库中扩展)。
+导入 `laws.generic as chosen` 后可以写 `@solve(chosen)`。组保留成员的原声明身份，别名和公开重导出不会重新绑定成员。只导入组时，调用者无法直接通过 `same` 引用成员。规则组没有逻辑类型或展开方程。用法见[应用规则与搜索](11-proof-language.md#应用规则与搜索)及[策略参数](11-proof-language.md#115-自定义-tactic)。
 
 ### 策略声明
 

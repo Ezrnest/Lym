@@ -124,6 +124,7 @@ internal fun DeclarationCandidate.EffectProgram.supportsRecursiveEffectGroup(): 
 internal val DeclarationCandidate.replayName: LName get() = when (this) {
     is DeclarationCandidate.Definition -> declaration.name
     is DeclarationCandidate.Theorem -> declaration.name
+    is DeclarationCandidate.RuleGroup -> name
     is DeclarationCandidate.Quotient -> declaration.name
     is DeclarationCandidate.Inductive -> inductive.name
     is DeclarationCandidate.MutualInductives -> families.first().inductive.name
@@ -294,7 +295,7 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     EFFECT_REQUIREMENTS, PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
-    MUTUAL_INDUCTIVES,
+    MUTUAL_INDUCTIVES, RULE_GROUP,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
@@ -355,6 +356,11 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate, proofs: MutableL
         is DeclarationCandidate.Theorem -> {
             writeByte(CandidateTag.THEOREM.ordinal)
             declaration(value.declaration, proofs)
+        }
+        is DeclarationCandidate.RuleGroup -> {
+            writeByte(CandidateTag.RULE_GROUP.ordinal)
+            name(value.name)
+            values(value.members, ::name)
         }
         is DeclarationCandidate.Quotient -> {
             writeByte(CandidateTag.QUOTIENT.ordinal)
@@ -463,6 +469,7 @@ private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationC
             DeclarationCandidate.Definition(declaration, exported, equation, alias, signature)
         }
         CandidateTag.THEOREM -> DeclarationCandidate.Theorem(declaration(proofs), exported)
+        CandidateTag.RULE_GROUP -> DeclarationCandidate.RuleGroup(name(), values(::name), exported)
         CandidateTag.QUOTIENT -> DeclarationCandidate.Quotient(declaration(), exported)
         CandidateTag.INDUCTIVE -> inductiveCandidate(exported)
         CandidateTag.MUTUAL_INDUCTIVES -> {

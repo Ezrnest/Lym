@@ -27,7 +27,7 @@ def isolated_environment(directory):
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
-               provider_control=None, theorem_axiom=""):
+               provider_control=None, theorem_axiom="", variants=()):
     maintenance = maintenance_tool(checker)
     elapsed = {}
     files = {}
@@ -83,6 +83,7 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             inputs = ["--source-root", str(issuer / "client"), "--library", str(library), digest,
                       copy(client_root, "client", client)]
             customer = export(target, inputs)
+            customers = [(stage, name, export(name, inputs)) for stage, name in variants]
             computations = [(stage, name, export(name, inputs)) for stage, name in controls]
 
         # Only the independent digests and attachments survive. Each invocation gets a new JVM.
@@ -105,8 +106,8 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                     or [line for line in lines if line.startswith("issuer ")] != claims):
                 raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
             if theorem_axiom:
-                path = [f"dependency {target} -> {theorem}"] if dependencies else (
-                    [f"dependency {target} -> {theorem} -> {actual}"] if actual else [])
+                path = [f"dependency {name} -> {theorem}"] if dependencies else (
+                    [f"dependency {name} -> {theorem} -> {actual}"] if actual else [])
                 if [line for line in lines if line.startswith("dependency ")] != path:
                     raise RuntimeError(f"unexpected {stage} dependency path: {lines}")
             if dependencies and f"opaque {dependencies} publication={publication}" not in lines:
@@ -115,9 +116,10 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
 
         if provider_control:
             verify("computation", provider_control, [*provider_computation, "--complete"], "", {provider_control})
-        verify("clientOnly", target, customer, theorem, {target}, reported=theorem_axiom)
-        verify("withProvider", target, [*customer, "--with-proof", *supplement, "--complete"], "",
-               {target, theorem}, actual=theorem_axiom)
+        for stage, name, proof in [("", target, customer), *customers]:
+            verify(f"{stage}Only" if stage else "clientOnly", name, proof, theorem, {name}, reported=theorem_axiom)
+            verify(f"{stage}WithProvider" if stage else "withProvider", name,
+                   [*proof, "--with-proof", *supplement, "--complete"], "", {name, theorem}, actual=theorem_axiom)
         for stage, name, proof in computations:
             verify(stage, name, [*proof, "--complete"], "", {name})
 
@@ -152,8 +154,8 @@ def main():
         tasks = [
             pool.submit(check_case, checker, reporter("publishedFoldProof"), "formalization",
                         ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
-                        "customer.explicitUniverse", controls=(("computation", "customer.selectedFoldResults"),
-                                                               ("dictionary", "customer.abstractRightUnit"))),
+                        "customer.explicitUniverse", variants=(("group", "customer.groupedAppend"),),
+                        controls=(("computation", "customer.selectedFoldResults"), ("dictionary", "customer.abstractRightUnit"))),
             pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
                         "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
