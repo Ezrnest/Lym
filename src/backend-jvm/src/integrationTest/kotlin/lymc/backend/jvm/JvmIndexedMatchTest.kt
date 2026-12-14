@@ -1,5 +1,6 @@
 package lymc.backend.jvm
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -8,11 +9,59 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import lymc.erasure.lowerEffectToMir
 import lymc.toolchain.CompilationSession
+import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedEffectMir
 import org.junit.jupiter.api.io.TempDir
 
 class JvmIndexedMatchTest {
     @TempDir lateinit var root: Path
+
+    @Test fun transportedHeadersSelectTheSecondPieceAfterOneEffectfulEvaluation() {
+        val indexed = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/installed-toolchain/indexed") }.first { Files.isDirectory(it) }
+        val library = root.resolve("induction.lymlib")
+        val publication = CompilationSession().use {
+            it.publishInterface(listOf(indexed.resolve("induction/Fixed.lymx")), listOf(indexed), library, "induction")
+        }
+        for (name in listOf("frame/Frame.lymx", "client/Frame.lymx")) {
+            val destination = root.resolve(name)
+            destination.parent.createDirectories()
+            Files.copy(indexed.resolve(name), destination)
+        }
+        val source = root.resolve("stream").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package stream
+            import lym.core.*
+            import frame.*
+            import client.second
+            private class Counter(var n: Nat)
+            private fun produce(c: Counter): Frame<Nat, Stage.active, Header.pair(2, 7)> #nothrow {
+                val old = c.n
+                c.n = Nat.Succ(old)
+                return Frame.data<Nat, 2, 7>(Piece.at<Nat>(2, old), Piece.at<Nat>(7, c.n))
+            }
+            private fun read<A: Type>(p: Piece<A, 7>): A #total = when (p) { case Piece.at(i, x) => x }
+            public fun entry(n: Nat, flag: Bool): Pair<Pair<Nat, Nat>, Pair<Bool, Nat>> #nothrow {
+                val c = Counter(n)
+                val p = second<Nat, 2, 7>(produce(c))
+                val bits = Frame.data<Bool, 3, 7>(Piece.at<Bool>(3, false), Piece.at<Bool>(7, flag))
+                val q = second<Bool, 3, 7>(bits)
+                return Pair<Pair<Nat, Nat>, Pair<Bool, Nat>>(
+                    Pair<Nat, Nat>(indexOf<Nat, 7>(p), read<Nat>(p)), Pair<Bool, Nat>(read<Bool>(q), c.n))
+            }
+        """.trimIndent())
+        val checked = CompilationSession(listOf(LogicLibraryInput(library, publication.sha256))).use {
+            it.check(listOf(source), listOf(root))
+        }
+        val entry = assertNotNull(checked.effectExecutionEntry("stream.entry"))
+        val mir = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("pieces.jar")
+        generateJvmFixture(mir).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("((7, 1), (true, 1))", runtime.display(0, true))
+            assertEquals("((7, 12), (false, 12))", runtime.display(11, false))
+        }
+    }
 
     @Test fun dependentDataAfterBothProofsRetainTheirOwnArgumentOrder() {
         val source = root.resolve("labels").createDirectories().resolve("Entry.lym")

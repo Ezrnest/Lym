@@ -235,6 +235,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 移走签发目录后复核七份附件。客户定理 `secondIndex` 为 23977 字节，只缺帧库的 `pieceIndex`。补入 9787 字节的证明后完整复核用时约 1.85 秒。其余五份客户证明分别覆盖公开计算方程、固定端点、从属参数和两种开放程度的归纳，均可单独完整复核。七份证明均无公理依赖。
 
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)直接复用这两份帧源码和独立发布的归纳策略。构造自然数帧时，先读取计数器，再把它加一。左项保留旧值，右项保留新值。布尔帧采用同一个泛型取值函数。输入 `(0, true)`、`(11, false)` 分别得到 `((7, 1), (true, 1))`、`((7, 12), (false, 12))`。输出依次记录右项的索引、自然数值、布尔值和最终计数器。这项检查覆盖擦除核验和实际执行。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

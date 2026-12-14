@@ -58,6 +58,22 @@ class JvmAbiNamesTest {
         }
     }
 
+    @Test fun nestedGenericFieldsShareCarriersButReadTheirInstantiatedTypes() {
+        fun wrap(name: String, type: JvmValueType, erased: Boolean) = JvmValueType.Variant(name, listOf(
+            JvmVariantConstructor("$name.wrap", listOf(JvmVariantField.Stored(type, erased))),
+        ))
+        fun frame(type: JvmValueType, erased: Boolean = true) = wrap("model.Frame", wrap("model.Piece", type, erased), false)
+        val flags = frame(JvmValueType.Scalar.BOOLEAN)
+        val ints = frame(JvmValueType.Scalar.INT)
+        assertNotEquals(flags.fieldTypes(0), ints.fieldTypes(0))
+        assertEquals(flags.carrierLayout, ints.carrierLayout)
+        assertNotEquals(flags.carrierLayout, frame(JvmValueType.Scalar.BOOLEAN, erased = false).carrierLayout)
+        val abi = JvmValueAbi.forSignatures(emptyList(), storedTypes = listOf(flags, ints))
+        assertEquals("model.Frame", abi.className(flags))
+        assertEquals(abi.className(flags), abi.className(ints))
+        assertEquals(4, abi.classes.size)
+    }
+
     @Test fun virtualMethodsEscapeHostConflictsWithoutStealingOtherSpellings() {
         assertEquals("inspect", virtualSlotMethodName("model.Counter.inspect"))
         assertNotEquals("hashCode", virtualSlotMethodName("model.Counter.hashCode"))

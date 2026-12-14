@@ -551,7 +551,7 @@ private fun LymKernel.runtimeVariant(
     if ((family.parameterCount > 0 || family.indexCount > 0) && familySort.normalize().dataUniverse() != null) {
         val template = runtimeVariantTemplate(family, bindings, enclosingTypes)
         if (template != null) {
-            val retainedParameters = template.storedFields().mapNotNull { it.familyParameter }.toSet()
+            val retainedParameters = runtimeTypeParametersOf(template.storedFields().map { it.type }.asIterable())
             val runtimeArguments = buildMap {
                 for (index in retainedParameters) {
                     val argument = arguments[index]
@@ -595,6 +595,24 @@ private fun LymKernel.runtimeVariantTemplate(
         if (!isAbstractRuntimeTypeBinder(parameters, binding.type)) return null
         parameters = parameters.extend(binding.nameHint, binding.type)
     }
+    val typeSlots = (0 until parameters.size).associateWith { it }
+    // An indexed constructor can carry a second family at one of its local
+    // indices. Only the outer family's uniform type parameters may escape
+    // through that field. Never choose a carrier by inspecting an index.
+    fun nestedVariant(scope: CoreContext, domain: LymTerm): RuntimeDataType? {
+        if (family.indexCount == 0) return null
+        val (head, arguments) = domain.constantApplication() ?: return null
+        val nested = environment.lookupInductive(head.name) ?: return null
+        if (nested is LRecordClass || nested.name == family.name) return null
+        for (argument in arguments.take(nested.parameterCount)) {
+            if (argument.maxLooseBVarIndex < 0 && argument.maxUniverseParameterId < 0) continue
+            if (argument !is LymTerm.BVar || scope.size - 1 - argument.index !in typeSlots) return null
+        }
+        val data = runtimeType(scope, domain, bindings, enclosingTypes, typeParameters = typeSlots) as? RuntimeDataType
+            ?: return null
+        val layout = data.variant ?: return null
+        return data.takeUnless { layout.specialized || layout.opaque }
+    }
     return family.variantConstructors(bindings) { declaration, recursive, prefix ->
         var telescope = declaration.type
         repeat(parameters.size) { telescope = (telescope as LymTerm.Pi).codomain }
@@ -610,7 +628,7 @@ private fun LymKernel.runtimeVariantTemplate(
                     authored.maxLooseBVarIndex < 0 && authored.maxUniverseParameterId < 0 ->
                         runtimeType(CoreContext.empty, authored, bindings, enclosingTypes)
                             ?.let { RuntimeVariantField.Stored(index, it) }
-                    else -> null
+                    else -> nestedVariant(scope, authored)?.let { RuntimeVariantField.Stored(index, it) }
                 }
             }
         }

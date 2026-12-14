@@ -153,6 +153,22 @@ class RuntimeVariantTest {
             "changes the checked boundary between type arguments and fields")
     }
 
+    @Test fun anExistentialFieldCannotSelectTheElementTypeOfANestedVariant() {
+        val name = LName("fixture.Package")
+        val packed = lccTerm { const(name)(natural(0)) }
+        val module = ModuleInstallation().install("fixture") {
+            basis()
+            val pack = lccTerm {
+                pi("T", type(0)) { pi("xs", const(sequence, concrete)("T".v)) { packed } }
+            }
+            inductive(UncheckedInductive(name, LymTerm.Pi(nat, type(1)),
+                listOf(UncheckedConstructor(name.child("pack"), pack)), parameterCount = 0))
+            publish(SirFunction(remaining, emptyList(), listOf(packed), packed, SirValue.Local(0), 0), bound(0))
+        }
+        val entry = checkNotNull(module.programOf(remaining)).prepare()
+        assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "has no supported runtime data type")
+    }
+
     @Test fun higherOrderRecursionRequiresAnotherRuntimeLayout() {
         val name = LName("fixture.Delay")
         val delayed = lccTerm { const(name, concrete)(nat) }

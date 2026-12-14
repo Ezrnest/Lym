@@ -51,7 +51,7 @@ sealed interface JvmValueType : JvmResultType {
         val constructors: List<JvmVariantConstructor> = java.util.List.copyOf(constructors)
 
         internal val carrierLayout: Variant by lazy {
-            if (this.constructors.none { constructor -> constructor.fields.any { it is JvmVariantField.Stored && it.erasedByFamily } }) {
+            if (this.constructors.none { it.fields.any { field -> field is JvmVariantField.Stored && field.needsErasure } }) {
                 this
             } else Variant(classifier, this.constructors.map { constructor ->
                 JvmVariantConstructor(constructor.name, constructor.fields.map { field ->
@@ -201,8 +201,10 @@ sealed interface JvmVariantField {
     data class Stored(val type: JvmResultType, val erasedByFamily: Boolean = false) : JvmVariantField {
         init { require(erasedByFamily || type is JvmValueType) { "a JVM variant object field needs erased family storage" } }
 
-        internal val storageType: JvmValueType get() = if (erasedByFamily) JvmValueType.Erased else type as JvmValueType
-        internal val fromErased: JvmResultType? get() = type.takeIf { it != storageType }
+        // A nested variant already has the right JVM class. Only an Object slot needs a read conversion.
+        internal val storageType: JvmValueType get() = if (erasedByFamily) JvmValueType.Erased else type.recordStorage()
+        internal val needsErasure: Boolean get() = erasedByFamily || type !== storageType
+        internal val fromErased: JvmResultType? get() = type.takeIf { erasedByFamily && it != JvmValueType.Erased }
     }
     data object Self : JvmVariantField
 }
