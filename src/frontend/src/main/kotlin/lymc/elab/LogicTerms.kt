@@ -76,6 +76,7 @@ internal fun weakenStaticOperand(input: SirValue, added: Int): SirValue {
 internal data class PureProgramBody(val value: PureValue, val postconditionProof: LymTerm? = null)
 internal data class TotalDefinition(
     val name: LName, val requirements: List<CallRequirement>, val finalRequirementNames: List<String?> = emptyList(),
+    val wellFounded: WellFoundedCall? = null,
 )
 internal class BoundCallRequirements(val scope: LogicScope, val clauses: List<ScopedCallRequirement>) {
     val signatures: List<CallRequirement> get() = clauses.map { it.declaration }
@@ -262,6 +263,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT64),
     decisionFamily, decisionFamily.child("rec"), decisionFamily.child("isTrue"), decisionFamily.child("isFalse"),
     pullResultFamily, pullResultFamily.child("rec"), pullResultFamily.child("item"), pullResultFamily.child("end"),
+    wellFoundedRecursor,
     negationFamily, decisionNegation, boolTrueProof, boolFalseRefutation,
     boolNot, reflectNegation, decisionOfBool, decidableOfNotNot,
 ) + defaultLogicConnectiveSpellings.map { LName("lym.logic.$it") }
@@ -1687,20 +1689,21 @@ internal class LogicTerms(
         return contextual
     }
 
-    private fun structuralCall(
-        scope: LogicScope, target: LName, arity: Int, generics: List<LogicArgument>, levels: List<LevelAst>?, where: SourceSpan,
-    ): StructuralCall {
-        val recursion = scope.recursion?.takeIf { it.target == target }
-            ?: throw LogicDiagnostic(where, "total function '$target' requires a termination proof for its recursive reference")
+    private fun recursiveCall(
+        scope: LogicScope, self: TotalDefinition, arity: Int, generics: List<LogicArgument>, levels: List<LevelAst>?, where: SourceSpan,
+    ): RecursiveTarget {
+        val recursion = self.wellFounded ?: scope.recursion?.takeIf { it.target == self.name }
+            ?: throw LogicDiagnostic(where, "total function '${self.name}' requires a termination proof for its recursive reference")
+        val kind = if (recursion is StructuralCall) "structural" else "well-founded"
         if (generics.size > recursion.genericParameterCount || arity != recursion.arity) {
-            throw LogicDiagnostic(where, "structural recursive call requires the same type arguments and all value arguments")
+            throw LogicDiagnostic(where, "$kind recursive call requires the same type arguments and all value arguments")
         }
         for ((position, supplied) in generics.withIndex()) {
             val build = supplied.build ?: continue
             val fixed = bound(scope.bindings.lastIndex - position)
             val type = kernel.infer(scope.context, fixed)
             if (!kernel.isDefEq(scope.context, type, fixed, build(type))) {
-                throw LogicDiagnostic(supplied.span, "structural recursive call must keep its type arguments")
+                throw LogicDiagnostic(supplied.span, "$kind recursive call must keep its type arguments")
             }
         }
         // The body and postcondition may still contribute declaration universes.
@@ -1758,7 +1761,13 @@ internal class LogicTerms(
         if (!postcondition && global == self?.name) {
             rejectNamedArguments(labels, where)
             val requirements = requirementArguments(name, self.requirements, using, scope, where)
-            val recursion = structuralCall(scope, global, operands.size + requirements.size, generics, levels, where)
+            val recursion = recursiveCall(scope, self, operands.size + requirements.size, generics, levels, where)
+            if (recursion is WellFoundedCall) {
+                val call = recursion.reference(scope, kernel, where, ::caseOperand)
+                val edge = recursion.edge(this, scope, operands[recursion.subjectOperand].span)
+                return applyChecked(kernel, scope.context, call.term, operands + requirements + edge)
+            }
+            check(recursion is StructuralCall)
             if (recursion.subjectOperand !in operands.indices) {
                 throw LogicDiagnostic(where, "structural recursion requires a smaller value argument")
             }
@@ -2832,7 +2841,7 @@ internal class LogicTerms(
         return SirValue.IndexUse(position, name, SirSourcePoint(point.sourcePath, point.line, point.column))
     }
 
-    private fun caseOperand(scope: LogicScope, position: Int, span: SourceSpan, genericCount: Int): SirValue {
+    internal fun caseOperand(scope: LogicScope, position: Int, span: SourceSpan, genericCount: Int): SirValue {
         val name = scope.bindings[position].nameHint
         val term = bound(scope.bindings.lastIndex - position, name)
         val type = kernel.infer(scope.context, term)
@@ -3625,7 +3634,17 @@ internal class LogicTerms(
                 }
             }
             val generics = applied?.args.orEmpty().map { sourceType(it, scope) }
-            val recursion = structuralCall(scope, target, arguments.size + requirements.size, generics, applied?.universeArgs, span)
+            val recursion = recursiveCall(scope, self, arguments.size + requirements.size, generics, applied?.universeArgs, span)
+            if (recursion is WellFoundedCall) {
+                val call = recursion.reference(scope, kernel, span, ::caseOperand)
+                val edge = recursion.edge(this, scope, arguments[recursion.subjectOperand].span)
+                val proof = ProgramOperand(edge.span) { type ->
+                    val term = checkNotNull(edge.build)(type)
+                    PureValue(SirValue.Proof(term), term)
+                }
+                return applyProgram(call.term, arguments + requirements + proof, scope) { SirValue.Apply(call.sir, it) }
+            }
+            check(recursion is StructuralCall)
             if (recursion.subjectOperand !in arguments.indices) {
                 throw LogicDiagnostic(span, "structural recursion requires a smaller value argument")
             }

@@ -256,6 +256,16 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)逐项核对长度 0、1、2、5、10 的生成结果。客户对尾部作[结构递归](../../language-reference/18-erasure-semantics.md#类型索引的默认擦除)，分别读出逐项加一的变长链和固定长度为 3 的链。独立核验拒绝把尾部换回原序列。[安装层反例](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)的终点分支直接读取初始索引。在不同索引处重新进入函数会改变结果，因此拒绝这种执行。
 
+### 自定义关系与直接递归
+
+[单步前驱](../../../tests/fixtures/language/checked-well-founded-recursion.lym)定义自己的关系和可达性见证。手写库调用及源码 `#decreases` 都以反身性核对具体值。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还使用任意层级的载体、关系和见证检查程序里的自调用，以及局部证明里的同一调用。更换入口见证、用原参数递归、传入不满足前提的值和让同名形参遮蔽全局关系都被拒绝。
+
+[序列库](../../../tests/installed-toolchain/recursion/step/Series.lymx)把长度放在第二个参数，按严格小于关系每次少二，并把种子更新两次。下降证明与调用前提均查到具体递归实参，返回的 `Series<A, k>` 再补回两项。[客户](../../../tests/installed-toolchain/recursion/client/Series.lymx)证明任意初值和函数生成的前三项为 `x, f(x), f(f(x))`，并核对从 8 开始的五项。改动下降位置、调用前提、第二次迭代或输出次序均被拒绝。
+
+安装版 `--case series --jobs 1` 普通运行与 `--profile` 共用 37.00 秒。后者首次检查四条客户声明用 934 毫秒，同会话复查和新进程恢复分别 3 和 868 毫秒，均未重新定型客户。移走签发输入后，`client.three` 和 `client.five` 的附件分别为 19,283 和 19,004 字节，都只缺同一发布的私有引理 `lower`。提供 13,392 字节的引理后两次完整复核分别用 1.61 和 1.62 秒，无公理依赖。
+
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)对单步前驱检查 0、1、8、41 的返回值和见证擦除。对序列检查长度 0、1、2、5、10 的每一项。两例都先核验从受检程序到 MIR 的擦除，再编译运行。
+
 ### 多动机归纳
 
 [生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。

@@ -16,6 +16,110 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
     private val fixtures = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
         .map { it.resolve("tests/installed-toolchain/recursion") }.first { Files.isDirectory(it) }
 
+    @Test fun surfaceRecursionChecksTheOriginalProgramAndItsPublicComputation() {
+        val example = fixtures.parent.parent.resolve("fixtures/language/checked-well-founded-recursion.lym")
+        val text = example.readText()
+        val file = source("examples/wellfounded/Entry.lym", text)
+        CompilationSession().use { session ->
+            session.check(listOf(file), roots)
+            fun reject(before: String, after: String, message: String, where: String = before) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+                assertEquals(text.lines().indexOfFirst { where in it } + 1, error.span.start.line)
+            }
+            reject("Previous, access(x))", "Previous, access(Zero))", "AccessibilityTree")
+            reject("decreases (x", "decreases (unknown", "value parameter")
+            reject("x: Nat, allowed: Bool", "x: Nat, allowed: Bool, Previous: (Nat, Nat) -> Prop",
+                "relation must be fixed", "#decreases")
+            reject("checkedDepth(previous, true)", "checkedDepth(Succ(previous), true)", "declared decrease")
+            reject("checkedDepth(previous, true)", "checkedDepth(previous, false)", "precondition")
+            reject("surfaceDepth(8) == 48", "surfaceDepth(8) == 49", "type mismatch")
+            file.writeText(text)
+            session.check(listOf(file), roots)
+        }
+    }
+
+    @Test fun nonLeadingIndexChecksTheActualRecursiveEdgeWhilePreservingOtherArguments() {
+        val path = "step/Series.lymx"
+        val text = fixtures.resolve(path).readText()
+        val file = source(path, text)
+        val archive = root.resolve("step.lymlib")
+        val publication = CompilationSession().use { session ->
+            val publication = session.publishInterface(listOf(file), roots, archive, "step")
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("generate<A>(next(second), k", "generate<A>(next(second), Succ(Succ(k))", "declared decrease")
+            reject("generate<A>(next(second)", "generate<Nat>(next(second)", "must keep its type arguments")
+            reject("k, next, true", "k, next, false", "precondition")
+            reject("Series.more<A, k>(second, rest)", "Series.more<A, k>(second, Series.empty<A>)", "type mismatch")
+            publication
+        }
+        Files.delete(file)
+        val customer = source("client/Series.lymx", fixtures.resolve("client/Series.lymx").readText())
+        CompilationSession(listOf(LogicLibraryInput(archive, publication.sha256))).use { session ->
+            val checked = session.check(listOf(customer), roots)
+            for (name in listOf("client.three", "client.five")) {
+                val dependencies = checked.selectExport(name).owner.replayDependencies(LName(name))
+                assertEquals(emptySet(), dependencies.axioms)
+                assertEquals("lower", dependencies.opaqueTheorems.single().value.substringAfterLast('.'))
+            }
+        }
+    }
+
+    @Test fun abstractRelationsAndWitnessesCheckBothProgramAndSpecificationCalls() {
+        val text = """
+            package walk
+            import lym.core.*
+            import lym.logic.wellfounded.AccessibilityTree
+            universe u
+            public inductive class Hop<A: Type u, r: (A, A) -> Prop, x: A>: Type u {
+                case stop: Hop<A, r, x>
+                case move(y: A, edge: r(y, x)): Hop<A, r, x>
+            }
+            public fun follow<A: Type u, r: (A, A) -> Prop, access: (z: A) -> AccessibilityTree<A, r, z>>(
+                x: A, hop: (z: A) -> Hop<A, r, z>): A #decreases (x, r, access(x)) = when (hop(x)) {
+                case Hop.stop => x
+                case Hop.move(y, edge) => {
+                    check { follow(y, hop) == follow(y, hop) } by proof { @exact(refl) }
+                    follow(y, hop)
+                }
+            }
+        """.trimIndent()
+        val file = source("walk/Entry.lymx", text)
+        CompilationSession().use { session ->
+            session.check(listOf(file), roots)
+            val call = "follow(y, hop)"
+            for (bad in listOf(text.replaceFirst(call, "follow(x, hop)"),
+                text.replaceRange(text.lastIndexOf(call), text.lastIndexOf(call) + call.length, "follow(x, hop)"))) {
+                file.writeText(bad)
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), "declared decrease")
+            }
+        }
+    }
+
+    @Test fun singleArgumentUsesTheCallbackDirectlyWithAnExplicitDescentProof() {
+        val file = source("single/Depth.lymx", """
+            package single
+            import lym.core.*
+            import lym.math.nat.order.*
+            import lym.math.nat.recursion.natAccessibility
+            public fun size(n: Nat): Nat #decreases (n, Lt, natAccessibility(n)) = when (n) {
+                case Nat.Zero => 0
+                case Nat.Succ(k) => {
+                    check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                    Nat.Succ(size(k))
+                }
+            }
+            public theorem result(): size(7) == 7 by proof { @exact(refl) }
+        """.trimIndent())
+        CompilationSession().use { it.check(listOf(file), roots).program("single.size").prepare().function }
+    }
+
     @Test fun changingOneRecursiveArgumentChecksBothTheEdgeAndItsReturnFamily() {
         val path = "stride/Countdown.lymx"
         val text = fixtures.resolve(path).readText()

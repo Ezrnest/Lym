@@ -156,15 +156,48 @@ class JvmReturnIntegrationTest {
         }
     }
 
-    private fun countdownSource(owner: String): Path {
+    private fun recursionSource(owner: String, file: String = "Countdown.lymx"): Path {
         val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/recursion/$owner/Countdown.lymx") }
+            .map { it.resolve("tests/installed-toolchain/recursion/$owner/$file") }
             .first { Files.isRegularFile(it) }
         return Files.copy(source, Files.createDirectories(output.resolve(owner)).resolve(source.fileName))
     }
 
+    @Test fun wellFoundedSourceUsesTheSelectedIndexAndEvaluatesTheNextSeed() {
+        val provider = recursionSource("step", "Series.lymx")
+        val client = recursionSource("client", "Series.lymx")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider, client), listOf(output)).program("client.runSeries").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("series.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) {
+                assertEquals((8 until 8 + n).toList().toString(), executable.display(8, n))
+            }
+        }
+    }
+
+    @Test fun wellFoundedSourceErasesTheCustomWitnessAndEvaluatesTheOriginalExample() {
+        val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/fixtures/language/checked-well-founded-recursion.lym") }.first { Files.isRegularFile(it) }
+        val file = Files.copy(source, Files.createDirectories(output.resolve("examples/wellfounded")).resolve("Depth.lym"))
+        val entry = CompilationSession().use {
+            it.check(listOf(file), listOf(output)).program("examples.wellfounded.surfaceDepth").prepare()
+        }
+        val candidate = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        assertFalse(candidate.functions.any { it.name.substringAfterLast('.').substringBefore('$') == "access" })
+        val jar = output.resolve("depth.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 8, 41)) assertEquals((40 + n).toString(), executable.display(n))
+        }
+    }
+
     @Test fun wellFoundedCountdownReturnsEveryIndexInOrderAcrossTwoStepCalls() {
-        val provider = countdownSource("stride")
+        val provider = recursionSource("stride")
         val entry = CompilationSession().use {
             it.check(listOf(provider), listOf(output)).program("stride.countdown").prepare()
         }
@@ -180,8 +213,8 @@ class JvmReturnIntegrationTest {
     }
 
     @Test fun changingErasedIndicesUseTheCheckedTailAtEachStructuralCall() {
-        val provider = countdownSource("stride")
-        val client = countdownSource("client")
+        val provider = recursionSource("stride")
+        val client = recursionSource("client")
         val entry = CompilationSession().use {
             it.check(listOf(provider, client), listOf(output)).program("client.run").prepare()
         }

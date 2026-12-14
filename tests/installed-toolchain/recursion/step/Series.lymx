@@ -1,0 +1,34 @@
+package step
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.order.*
+import lym.math.nat.recursion.natAccessibility
+
+universe u
+
+public inductive class Series<A: Type u, n: Nat>: Type u {
+    case empty: Series<A, Zero>
+    case more<k: Nat>(head: A, rest: Series<A, k>): Series<A, Succ(k)>
+}
+
+private theorem lower(k: Nat): Lt<k, Succ(Succ(k))> by proof {
+    @exact(ltTrans(k, Succ(k), Succ(Succ(k)), ltSucc(k), ltSucc(Succ(k))))
+}
+
+public fun generate<A: Type u>(seed: A, n: Nat, next: A -> A, ready: Bool): Series<A, n> #transparent
+    #requires { ready == true }
+    #decreases (n, Lt, natAccessibility(n))
+= when (n) {
+    case Zero => Series.empty<A>
+    case Succ(previous) => when (previous) {
+        case Zero => Series.more<A, Zero>(seed, Series.empty<A>)
+        case Succ(k) => {
+            check { Lt<k, Succ(Succ(k))> } by proof { @exact(lower(k)) }
+            val second = next(seed)
+            val rest = generate<A>(next(second), k, next, true)
+            Series.more<A, Succ(k)>(seed, Series.more<A, k>(second, rest))
+        }
+    }
+}

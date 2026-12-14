@@ -371,6 +371,33 @@ def recursion_case(checker, record, *, profile=False):
         audit.verify("withProvider", target, [decrease, unfold], verified={unfold})
 
 
+def series_case(checker, record, *, profile=False):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        with audit.issue() as issuer:
+            provider, owner = issuer.publish("step", RECURSION, ["step/Series.lymx"])
+            check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongWitness", "natAccessibility(n)", "natAccessibility(Zero)", ["AccessibilityTree"]),
+                ("wrongIndex", "next(second), k", "next(second), Succ(Succ(k))", ["declared decrease"]),
+                ("wrongPremise", "k, next, true", "k, next, false", ["precondition"]),
+            ])
+            client = issuer.sources(RECURSION, "client", ["client/Series.lymx"], issuer.libraries)
+            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongStep", "f(f(x))", "f(x)", ["type mismatch"]),
+                ("wrongOutput", "10, 11, 12", "10, 12, 11", ["type mismatch"]),
+            ])
+            issuer.export("client.three", client)
+            issuer.export("client.five", client)
+            requests = issuer.dependencies("client.three")
+            lower, = requests
+            if not lower.startswith("step.$private") or not lower.endswith(".lower") or requests[lower] != owner:
+                raise RuntimeError(f"unexpected descent support for client.three: {requests}")
+            issuer.export(lower, provider, owner, support=True)
+        for label in ("three", "five"):
+            audit.verify(f"{label}Only", f"client.{label}", pending={lower: owner})
+            audit.verify(f"{label}WithProvider", f"client.{label}", [lower])
+
+
 def finite_case(checker, record, *, profile=False):
     base = "fixture.quotient"
     prop, sound = "lym.logic.extensionality.propExt", "lym.quotient.quotSound"
@@ -506,6 +533,7 @@ CASES = {
     "premises": premise_case,
     "category": category_case,
     "recursion": recursion_case,
+    "series": series_case,
     "levels": example("binary", ["binary/Relation.lymx"],
         "client/Relation.lymx", "binary.swap", "client.joined",
         variants=(("symbolic", "client.symbolic"), ("guarded", "client.guarded"), ("concrete", "client.concrete")),

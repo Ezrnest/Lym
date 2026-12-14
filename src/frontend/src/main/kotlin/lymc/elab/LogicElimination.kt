@@ -48,12 +48,12 @@ internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm
 
 internal class StructuralCall(
     val target: LName,
-    val arity: Int,
-    val genericParameterCount: Int,
-    val subjectOperand: Int,
+    override val arity: Int,
+    override val genericParameterCount: Int,
+    override val subjectOperand: Int,
     val match: Int,
     private val hypotheses: Map<Int, Int>,
-) {
+) : RecursiveTarget {
     fun smallerField(scope: LogicScope, operand: LymTerm?, where: SourceSpan): Int {
         val local = operand as? LymTerm.BVar
             ?: throw LogicDiagnostic(where, "recursive call needs a direct smaller constructor field")
@@ -65,18 +65,7 @@ internal class StructuralCall(
     fun hypothesis(scope: LogicScope, field: Int): LymTerm = bound(scope.bindings.lastIndex - hypotheses.getValue(field))
 }
 
-internal class StructuralMatch(
-    val syntax: Expr.When,
-    val scope: LogicScope,
-    val prefix: LogicScope,
-    val subjectPosition: Int,
-    val subject: CoreBinding,
-    val otherParameters: List<Int>,
-    /** The result and generalized value parameters scoped under the static prefix and the subject. */
-    val resultFamily: LymTerm,
-) {
-    fun parameter(position: Int): LymTerm = bound(scope.bindings.lastIndex - position)
-}
+internal class StructuralMatch(val syntax: Expr.When, val parameters: RecursiveParameters)
 
 internal sealed interface EffectRegionBody {
     val span: SourceSpan
@@ -1244,83 +1233,67 @@ internal class LogicElimination(
         val binding = scope.bindings[position]
         if (binding.nameHint != name) return null
 
-        // The recursor binds its subject before the generalized ordinary parameters.
-        val subjectType = binding.type.withoutInnerBinders(position - staticCount) ?: return null
-        val prefix = scope.bindings.take(staticCount).foldIndexed(LogicScope()) { index, current, parameter ->
-            val depth = scope.contextDepthOf(index)
-            current.extend(parameter.nameHint, parameter.type, isContext = depth != null, contextBinderDepth = depth ?: 0)
-        }
-        val target = matchedFamily(prefix, subjectType, syntax.subject.span)
+        val parameters = recursiveParameters(scope, result, staticCount, position) ?: return null
+        val target = matchedFamily(parameters.prefix, parameters.subject.type, syntax.subject.span)
         val recursive = target.family.recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }
         if (target.hasFixedIndex() && (!recursive || syntax.cases.size < target.family.recursor.constructorCases.size &&
                 syntax.cases.all { it.pattern.withoutAlias() is Pattern.Constructor })) return null
-        val others = (staticCount until scope.bindings.size).filter { it != position }
-        fun afterSubjectMove(index: Int): Int = when {
-            index == position -> staticCount
-            index in staticCount until position -> index + 1
-            else -> index
-        }
-        fun rebase(term: LymTerm, oldDepth: Int, newDepth: Int): LymTerm {
-            if (position == staticCount) return term
-            return term.instantiateArguments(List(oldDepth) { index -> bound(newDepth - 1 - afterSubjectMove(index)) })
-        }
-        val output = rebase(result, scope.bindings.size, scope.bindings.size)
-        val family = others.foldRight(output) { index, rest ->
-            val parameter = scope.bindings[index]
-            LymTerm.Pi(parameter.nameHint, rebase(parameter.type, index, afterSubjectMove(index)), rest)
-        }
-        return StructuralMatch(syntax, scope, prefix, position, CoreBinding(binding.nameHint, subjectType), others, family)
+        return StructuralMatch(syntax, parameters)
     }
 
     fun structuralDefinition(
-        root: StructuralMatch,
+        match: StructuralMatch,
         function: LName,
         elaborateCase: (Expr, LogicScope, LymTerm?) -> LymTerm,
     ): LymTerm {
+        val root = match.parameters
         if (root.subjectPosition == root.prefix.bindings.size) {
-            val lowered = structuralElimination(root, root.prefix, function, ::logicalGuard, elaborateCase, logicalMatch)
+            val lowered = structuralElimination(match, root.prefix, function, ::logicalGuard, elaborateCase, logicalMatch)
             return root.prefix.lambda(lowered.term)
         }
-        val lowered = structuralElimination(root, root.scope, function, ::logicalGuard, elaborateCase, logicalMatch)
+        val lowered = structuralElimination(match, root.scope, function, ::logicalGuard, elaborateCase, logicalMatch)
         return root.scope.lambda(lowered.select(root.parameter(root.subjectPosition), root.scope))
     }
 
     fun structuralProgram(
-        root: StructuralMatch,
+        match: StructuralMatch,
         function: LName,
         elaborateGuard: (Expr, LogicScope) -> PureValue,
         elaborateValue: (Expr, LogicScope, LymTerm?) -> PureValue,
     ): PureValue {
-        val lowered = structuralElimination(root, root.scope, function, elaborateGuard, elaborateValue, executableMatch)
+        val root = match.parameters
+        val lowered = structuralElimination(match, root.scope, function, elaborateGuard, elaborateValue, executableMatch)
         val subject = PureValue(SirValue.Local(root.subjectPosition), root.parameter(root.subjectPosition))
         return lowered.programMatch(subject, root.scope, structural = true) { SirValue.Local(it) }
     }
 
     private fun <T> structuralElimination(
-        root: StructuralMatch,
+        match: StructuralMatch,
         outer: LogicScope,
         function: LName,
         elaborateGuard: (Expr, LogicScope) -> T,
         elaborateCase: (Expr, LogicScope, LymTerm?) -> T,
         emitter: MatchEmitter<T>,
     ): Elimination<T> {
+        val root = match.parameters
         val prefix = root.prefix
-        val family = matchedFamily(prefix, root.subject.type, root.syntax.subject.span)
+        val family = matchedFamily(prefix, root.subject.type, match.syntax.subject.span)
         val added = outer.bindings.size - prefix.bindings.size
         val liftedFamily = family.copy(
             parameters = family.parameters.map { it.weaken(added) },
             indices = family.indices.map { it.weaken(added) },
         )
-        val motive = structuralMotive(root, family).let { it.copy(term = it.term.weaken(added)) }
+        val motive = structuralMotive(match, family).let { it.copy(term = it.term.weaken(added)) }
         val definition = StructuralDefinition(function, root.subjectPosition - prefix.bindings.size, prefix.bindings.size)
-        val selection = expressionSelection(root.syntax, outer, elaborateGuard, elaborateCase)
+        val selection = expressionSelection(match.syntax, outer, elaborateGuard, elaborateCase)
         val coverage = constructorBranches(selection, family.family)
         return cases(selection, outer, liftedFamily, motive, definition, emitter, coverage)
     }
 
-    private fun structuralMotive(root: StructuralMatch, family: MatchedFamily): Motive {
+    private fun structuralMotive(match: StructuralMatch, family: MatchedFamily): Motive {
+        val root = match.parameters
         val prefix = root.prefix
-        val span = root.syntax.span
+        val span = match.syntax.span
         val depth = prefix.bindings.size
         val motiveScope = bindMotive(prefix, family, List(family.indices.size + 1) { null }, span)
         val generalized = family.indexBinders(depth)

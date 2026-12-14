@@ -1,0 +1,23 @@
+package client
+
+import lym.core.*
+import lym.collections.*
+import step.*
+
+universe u
+
+public theorem three<A: Type u>(x: A, f: A -> A):
+    generate<A>(x, 3, f, true) ==
+        Series.more<A, 2>(x, Series.more<A, 1>(f(x), Series.more<A, 0>(f(f(x)), Series.empty<A>))) by proof {
+    @exact(refl)
+}
+
+public fun entries<A: Type u, n: Nat>(items: Series<A, n>): List<A> #transparent = when (items) {
+    case Series.empty => []
+    case Series.more(k, x, tail) => List.cons<A>(x, entries(tail))
+}
+
+public fun runSeries(start: Nat, n: Nat): List<Nat> #transparent =
+    entries<Nat, n>(generate<Nat>(start, n, { x: Nat -> Nat.Succ(x) }, true))
+
+public theorem five(): runSeries(8, 5) == [8, 9, 10, 11, 12] by proof { @exact(refl) }

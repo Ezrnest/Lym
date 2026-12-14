@@ -45,7 +45,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 用 `#decreases { measure }` 声明普通顶层函数的递归度量。度量在形参和前提的作用域内检查为 `Nat`。每次直接自调用都用实际实参实例化度量与 `#requires`，证明 `natLe(Succ(递归调用度量), 调用者度量)`。下降证据可来自调用所在分支的局部事实或 `check`。递归保持类型参数与层级。
 
-例如，归并排序的两半分别需要长度下降证明。纯函数的度量递归可用源码库的 `natStrongRec` 和等式传输表示。当前检查器接受带 `#terminating` 的普通程序的自然数度量，[`#total` 函数](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt)尚不接受显式下降子句。
+例如，归并排序的两半分别需要长度下降证明。纯函数的度量递归可用源码库的 `natStrongRec` 和等式传输表示。当前检查器接受带 `#terminating` 的普通程序的自然数度量，[`#total` 函数](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt)可使用下述关系形式，尚不接受花括号内的一般度量表达式。
 
 ### 良基关系
 
@@ -55,7 +55,9 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 按语义，有状态的直接自递归也可使用这三种下降方式。例如，可以指定按游标 `Pair<Nat,Bool>` 的第一分量下降的关系。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。抛出异常时保留此前的写入。 [完成规则](../../prelude/lym/program/semantics/MeasuredGroup.lymx) · [前缀权限](../../prelude/lym/program/semantics/GroupDataAccess.lymx)
 
-**当前检查器的限制。** 前端能解析关系形式的 `#decreases`，但[程序函数的检查](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)和[全函数的检查](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt)均不接受该子句。显式传递关系与可达性见证的库接口见 [`wellFoundedRec`](#库提供的递归函数与关系)。
+**当前支持范围。** [全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)的单组普通形参可用关系形式，含前提和依赖返回值。下降参数须有数据类型。载体和关系可使用固定的泛型参数，不能依赖每次重新传入的值形参。见证在入口的完整上下文检查，递归调用沿实际子树继续。必要的下降证明可以是局部事实或定义相等的反身性证明。递归调用须传入全部普通实参，调用前提也须静态成立。[序列](../../tests/installed-toolchain/recursion/step/Series.lymx)把下降参数放在种子值之后，返回类型带有同一长度索引。
+
+带堆观察的前提、`ghost` 值形参、扩展方法、分组形参、互递归和[有状态程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)暂未接入关系子句。显式传递关系与可达性见证的库接口见 [`wellFoundedRec`](#库提供的递归函数与关系)。
 
 ### 互递归
 

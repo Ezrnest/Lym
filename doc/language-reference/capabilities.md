@@ -27,7 +27,7 @@
 | [分组程序函数的契约](10-contracts.md#分组程序函数的契约) | 普通顶层程序函数可在末组使用 `#requires static`、`#requires` 和正常返回的 `#ensures`。此时各组使用位置实参。可用局部 `val` 保留前几组的实参，在末组传证或运行判定。 |
 | [部分应用作为程序回调](10-contracts.md#部分应用作为程序回调) | 带契约的部分应用可按目标回调类型绑定、传递和返回。剩余分组须匹配，异常范围须被覆盖。静态前提须对所有后续实参成立。带运行前提或值索引参数的部分应用暂限直接调用。 |
 | [分组全函数的契约](10-contracts.md#分组全函数的运行判定) | 普通分组全函数可声明多条静态前提和一条正常后置条件。`.lym` 中还可声明普通 `#requires`，此时所有组须使用普通值参数，调用不支持入口堆字段观察。局部 `val` 和跨库导入都保留末组的前提。 |
-| [递归](08-effects-purity-termination.md#81-结构递归) | 可用结构递归，承诺终止的普通程序可用自然数度量。带度量的[互递归](08-effects-purity-termination.md#互递归)要求组内调用严格下降。自定义关系可用 [`wellFoundedRec`](08-effects-purity-termination.md#良基关系)。 |
+| [递归](08-effects-purity-termination.md#81-结构递归) | 可用结构递归，承诺终止的普通程序可用自然数度量。带度量的[互递归](08-effects-purity-termination.md#互递归)按度量和成员阶段的字典序下降。单组全函数可用[自定义关系](08-effects-purity-termination.md#良基关系)检查直接自调用，也可显式使用 `wellFoundedRec`。 |
 | [全函数类型](06-types-and-propositions.md#全函数与参数分组) | 每组须非空。`(A, B) -> C` 要求 `f(a, b)`，`A -> B -> C` 要求 `f(a)(b)`。局部别名保留分组。 |
 | [程序回调](08-effects-purity-termination.md#回调签名与异常上界) | 形参须为普通数据参数，允许空参数组。`#throws` 额外列出业务异常时，回调可抛出上界内的异常。仅有默认异常范围或声明 `#nothrow` 时，当前仍要求绑定的函数通过无异常检查。 |
 | [调用前提](10-contracts.md#前提何时检查) | 在允许动态判定的 `.lym` 调用中，可执行声明绑定的判定。`#requires static`、`.lymx` 中的调用及逻辑位置都要求静态证据。 |
