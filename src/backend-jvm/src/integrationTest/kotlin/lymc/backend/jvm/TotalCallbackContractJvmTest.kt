@@ -3,10 +3,12 @@ package lymc.backend.jvm
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import lymc.backend.jvm.application.LibrarySnapshot
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerToMir
@@ -17,6 +19,59 @@ import org.junit.jupiter.api.io.TempDir
 
 class TotalCallbackContractJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun composedClosureUsesTheActualIntermediateAndBothIndependentLibraries() {
+        val example = Path.of("../../examples/program-contracts/composition")
+        fun copy(base: Path, path: String): Path {
+            val file = base.resolve(path)
+            file.parent.createDirectories()
+            return Files.copy(example.resolve(path), file)
+        }
+        val providers = root.resolve("providers")
+        val composition = copy(providers, "composition/Compose.lymx")
+        val body = composition.readText()
+        CompilationSession().use { session ->
+            for (bad in listOf(
+                body.replace(" using (ready(x,start,y,left))", ""),
+                body.replace("f: Checked", "other: D, f: Checked").replace("\n    z\n}", "\n    other\n}"),
+                body.replace("And.intro(left,right)", "And.intro(right,left)"),
+            )) {
+                composition.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(composition), listOf(providers)) }
+            }
+        }
+        composition.writeText(body)
+        val functions = publishJvmFixtureLibrary(composition, providers, root.resolve("compose.jar"),
+            listOf("composition.compose")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(composition)
+        val abi = LibrarySnapshot.read(functions.jvm).exports.getValue(functions.functions["composition.compose"])
+        assertEquals(2, Type.getArgumentTypes(abi.getValue("descriptor")).size)
+
+        val source = copy(providers, "tickets/Tickets.lymx")
+        val tickets = publishJvmFixtureLibrary(source, providers, root.resolve("tickets.jar"),
+            listOf("tickets.issue", "tickets.read"), listOf(functions.logic)) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(source)
+        val clientRoot = root.resolve("client")
+        val client = copy(clientRoot, "ticketclient/Client.lym")
+        val compilation = CompilationSession(listOf(functions.logic, tickets.logic)).use { session ->
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            val valid = client.readText()
+            for (bad in listOf(valid.replace("h(n)", "h(0)"), valid.replace("issue,read,", "issue,{ p -> n },"))) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val program = compilation.program("ticketclient.run").prepare()
+        val checked = CheckedMir.verifyErasure(program, lowerToMir(program))
+        val output = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(functions.jvm, tickets.jvm), compilation.libraryOrigins)
+            .compile().writeJar(output)
+        withJvmFixture(output) { runtime ->
+            assertEquals("1", runtime.display(0))
+            assertEquals("42", runtime.display(41))
+        }
+    }
 
     @Test fun checkedGroupPacketsDoNotReachThePublishedRuntimeSignature() {
         val providerRoot = root.resolve("provider")

@@ -3143,7 +3143,7 @@ internal class LogicTerms(
         tailPosition: Boolean,
         imperative: PureLoopElaboration? = null,
         finish: ((LogicScope) -> PureValue)? = null,
-        provePostcondition: ((LogicScope, PureValue) -> LymTerm)? = null,
+        provePostcondition: ((BlockFrame<PureValue>, PureValue) -> LymTerm)? = null,
     ): PureProgramBody {
         val frame = pureBlockFrame(scope)
         val statements = imperative ?: ast.statements.takeIf { list ->
@@ -3247,7 +3247,7 @@ internal class LogicTerms(
         let: (BlockBinding<T>, T) -> T,
         statementExtension: ((Stmt) -> Boolean)? = null,
         finish: ((LogicScope) -> T)? = null,
-        provePostcondition: ((LogicScope, T) -> LymTerm)? = null,
+        provePostcondition: ((BlockFrame<T>, T) -> LymTerm)? = null,
     ): Pair<T, LymTerm?> {
         val body = ast.checkAsStatementIf {
             finish != null || expected != null && kernel.whnf(frame.scope.context, expected) == CorePrelude.unitType()
@@ -3344,7 +3344,7 @@ internal class LogicTerms(
         }
         val local = frame.scope
         val result = elaborate(tail, local, expected?.weaken(frame.bindings.size), tailPosition)
-        val proof = provePostcondition?.invoke(local, result)?.let { frame.closeTerm(it, termOf) }
+        val proof = provePostcondition?.invoke(frame, result)?.let { frame.closeTerm(it, termOf) }
         val value = if (finish == null) result else {
             if (body.result != null) frame.append(null, kernel.infer(local.context, termOf(result)), result)
             finish(frame.scope)
@@ -4401,11 +4401,19 @@ internal class LogicTerms(
         val bound = bindLambda(ast, scope, packet?.data ?: expected, ghostParameter)
         val (bodyScope, result) = if (contract == null) bound
             else bound.first.openFinalRequirements(bound.second, contract.requirements, ast.span)
-        val body = programValue(ast.body, bodyScope, result, genericCount, tailPosition = ast.isParameterGroup)
         val binders = bodyScope.bindings.drop(scope.bindings.size).map { it.type }
         if (binders.isEmpty()) throw LogicDiagnostic(ast.span, "a program lambda needs a parameter")
-        val lambda = PureValue(SirValue.Lambda(binders, body.sir), bodyScope.lambda(body.term, scope.bindings.size))
-        return if (packet == null) lambda else certifyTotalCallback(kernel, scope, bodyScope, body, lambda, packet, ast.span)
+        val body = if (packet == null) {
+            PureProgramBody(programValue(ast.body, bodyScope, result, genericCount, tailPosition = ast.isParameterGroup))
+        } else {
+            val block = ast.body as? Expr.Block ?: Expr.Block(emptyList(), ast.body, ast.body.span)
+            pureBlock(block, bodyScope, result, genericCount, ast.isParameterGroup) { frame, returned ->
+                totalCallbackEvidence(kernel, scope, bodyScope, frame, returned, packet, ast.span)
+            }
+        }
+        val start = scope.bindings.size
+        val lambda = PureValue(SirValue.Lambda(binders, body.value.sir), bodyScope.lambda(body.value.term, start))
+        return if (packet == null) lambda else packet.certified(lambda, bodyScope.lambda(checkNotNull(body.postconditionProof), start))
     }
 
     private fun bindLambda(
@@ -4442,7 +4450,7 @@ internal class LogicTerms(
         onImperativePostcondition: ((LogicScope, PureValue) -> LymTerm)? = null,
     ): PureProgramBody {
         if (body is Expr.Block) return pureBlock(body, scope, result, staticCount, tailPosition = true,
-            provePostcondition = onImperativePostcondition)
+            provePostcondition = onImperativePostcondition?.let { prove -> { frame, value -> prove(frame.scope, value) } })
         // The structural recursor currently generalizes ordinary parameters as runtime lambda binders.
         if (scope.bindings.indices.any(scope::isGhostBinding)) {
             return PureProgramBody(programValue(body, scope, result, staticCount, tailPosition = true))

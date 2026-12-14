@@ -1,0 +1,16 @@
+package ticketclient
+
+import composition.*
+import tickets.*
+import lym.core.*
+import lym.program.semantics.*
+
+public fun run(n: Nat): Nat #total #ensures { result == Nat.Succ(n) } {
+    val h = compose<Nat,Ticket,Nat>(issueSpec(),readSpec(),issue,read,accepted())
+    val z = h(n)
+    val both = check { combined<Nat,Ticket,Nat>(issueSpec(),readSpec()).guarantees(n,z) }
+    check { z == Nat.Succ(n) } by proof { @exact(decoded(n,z,both)) }
+    return z
+}
+
+public fun sample(): Nat #total = run(41)

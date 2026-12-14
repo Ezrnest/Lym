@@ -66,19 +66,20 @@ internal fun checkedResultRefinement(
         ?: throw LogicDiagnostic(span, "a total callback postcondition needs evidence for the selected function")
 }
 
-internal fun LogicTerms.certifyTotalCallback(
-    kernel: CoreTypeQueries, outer: LogicScope, entry: LogicScope, result: PureValue, lambda: PureValue,
+/** Apply the public law to the closed function, then prove its result while the
+ * local witnesses are in scope. The block closes the proof over the same lets. */
+internal fun LogicTerms.totalCallbackEvidence(
+    kernel: CoreTypeQueries, outer: LogicScope, entry: LogicScope, frame: BlockFrame<PureValue>, result: PureValue,
     refinement: EffectValueRefinement, span: SourceSpan,
-): PureValue {
-    var claim = kernel.whnf(outer.context, refinement.goal(lambda.term))
+): LymTerm {
+    val function = entry.lambda(frame.closeTerm(result.term, PureValue::term), outer.bindings.size)
+    var claim = kernel.whnf(outer.context, refinement.goal(function))
     for (index in outer.bindings.size until entry.bindings.size) {
         claim = (claim as? LymTerm.Pi)?.codomain
             ?: throw LogicDiagnostic(span, "total callback postcondition does not match the argument group")
     }
-    val proof = returnEvidence(entry, result, claim)
+    return returnEvidence(frame.scope, result, claim.weaken(frame.bindings.size))
         ?: throw LogicDiagnostic(span, "cannot establish the total callback postcondition for this result")
-    val law = entry.lambda(proof, outer.bindings.size)
-    return refinement.certified(lambda, law)
 }
 
 internal fun EffectValueRefinement.certified(lambda: PureValue, law: LymTerm): PureValue {

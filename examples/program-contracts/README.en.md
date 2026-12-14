@@ -4,6 +4,17 @@
 
 Run from the repository root using the `$lymc` and `$lym` variables from the installation instructions. Standalone examples require only the bundled Prelude. [Build and install from source](../../doc/getting-started.en.md#build-and-install-from-source)
 
+## Composing two total functions
+
+The [combinator](composition/composition/Compose.lymx) takes a proof that the first callback produces an input accepted by the second one. The [ticket module](composition/tickets/Tickets.lymx) proves that each issued ticket is valid for reading. The [client](composition/ticketclient/Client.lym) uses the public postcondition to prove that the ticket number increases by one. The example returns 42 for input 41.
+
+```sh
+project=examples/program-contracts/composition
+out=$(mktemp -d)
+"$lymc" sample --project "$project" --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
 ## One sorting contract, two algorithms
 
 The [sorting contract](sorting/sortlaw/Sorting.lymx) uses the [total preorder and permutation definitions](../../prelude/lym/collections/sorting/Order.lymx) from Prelude. The supplied comparison determines sortedness. A permutation proof accounts for every element. [Insertion sort](sorting/insertion/Insertion.lymx) inserts each element into a sorted suffix. [Selection sort](sorting/selection/Selection.lymx) scans for a minimum and uses length preservation to show that the next round has exactly one fewer element. Each proves `#satisfies(sorting(o))`.

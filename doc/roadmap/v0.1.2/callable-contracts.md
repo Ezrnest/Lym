@@ -111,6 +111,8 @@ fun compose<A, B, D, F: Contract<Unary<A, B>>, G: Contract<Unary<B, D>>>(
     { x -> g(f(x)) }
 ```
 
+[全函数组合器](../../../examples/program-contracts/composition/composition/Compose.lymx)已用显式 `ghost` 参数实现。组合器只接收两个满足约定的实际函数，以及把第一步结果送入第二步的证明。[票据模块](../../../examples/program-contracts/composition/tickets/Tickets.lymx)要求第二步读到有效票据，并从两段关系推出最终号码。两个库独立发布后，[客户测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)移走源码，核对组合器的运行参数、拒绝错配和实际结果。
+
 `composeContract` 必须证明 `f` 的每个可达正常结果及其后堆足以满足 `g` 的入口条件。`f` 抛出时跳过 `g`。`g` 抛出时保留两次已发生的效果。若有动态判定或调用适配，还要计入相应的读取和失败分支。创建闭包时产生的效果单独计入外层。
 
 ### 遍历与回调

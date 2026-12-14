@@ -4,6 +4,17 @@
 
 从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。独立运行的示例只依赖随附的 Prelude。 [从源码安装](../../doc/getting-started.md#从源码安装)
 
+## 两个全函数的组合
+
+[组合器](composition/composition/Compose.lymx)要求一份证明，确保第一个回调的结果满足第二个回调的前提。[出票与读票](composition/tickets/Tickets.lymx)通过有效标记衔接。[客户](composition/ticketclient/Client.lym)从公开后件证明票号恰好加一，输入 41 得到 42。
+
+```sh
+project=examples/program-contracts/composition
+out=$(mktemp -d)
+"$lymc" sample --project "$project" --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
 ## 一份排序协议，两种算法
 
 [排序协议](sorting/sortlaw/Sorting.lymx)使用 Prelude 的[全预序和排列关系](../../prelude/lym/collections/sorting/Order.lymx)。有序性由实际比较器决定，保留、交换和复合给出元素未增未减的证据。[插入排序](sorting/insertion/Insertion.lymx)把元素插到有序后缀中。[选择排序](sorting/selection/Selection.lymx)每轮扫描选出最小元素，利用排列保持长度的定理证明下一轮恰少一个元素。两者各自证明 `#satisfies(sorting(o))`。

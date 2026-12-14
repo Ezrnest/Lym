@@ -1,0 +1,37 @@
+package composition
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.Signature
+import lym.program.semantics.*
+
+public ghost fun unary<A: Type, B: Type>(): Signature.{0} #transparent =
+    Signature.{0}(A, { _ -> B })
+public type Spec(A: Type, B: Type) = Contract<unary<A,B>()>
+public type Checked(A: Type, B: Type, c: Spec<A,B>) = fun(x: A): B #satisfies(c)
+
+public type Ready(A: Type, B: Type, D: Type, first: Spec<A,B>, second: Spec<B,D>) =
+    (x: A, first.accepts(x), y: B, first.guarantees(x,y)) -> second.accepts(y)
+
+public ghost fun combined<A: Type, B: Type, D: Type>(
+    first: Spec<A,B>, second: Spec<B,D>
+): Spec<A,D> #transparent =
+    ValueContract<unary<A,D>()>(first.accepts,
+        { x,z -> Exists<B, { y: B -> And<first.guarantees(x,y), second.guarantees(y,z)> }> })
+
+public fun compose<A: Type, B: Type, D: Type>(
+    ghost first: Spec<A,B>, ghost second: Spec<B,D>,
+    f: Checked<A,B,first>, g: Checked<B,D,second>,
+    ghost ready: Ready<A,B,D,first,second>
+): Checked<A,D,combined<A,B,D>(first,second)> #total = { x ->
+    val start = check { first.accepts(x) }
+    val y = f(x)
+    val left = check { first.guarantees(x,y) }
+    val z = g(y) using (ready(x,start,y,left))
+    val right = check { second.guarantees(y,z) }
+    check { combined<A,B,D>(first,second).guarantees(x,z) } by proof {
+        @exact(Exists.intro<B, { b: B -> And<first.guarantees(x,b), second.guarantees(b,z)> }>(
+            y, And.intro(left,right)))
+    }
+    z
+}

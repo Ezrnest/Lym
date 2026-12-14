@@ -260,6 +260,10 @@ public fun twice(f: Positive, x: Nat): Nat #total
 
 绑定具名全函数或 lambda 时，检查器在目标前提下检查函数体或转发调用，并要求证明目标后件。只接受大于 10 的输入的函数不能传给 `twice`，即使某次传给 `twice` 的数恰好是 11。
 
+若 lambda 有多条语句，最后一条表达式的后件可以用块内取得的事实和 `check` 证明。检查器将后件应用于实际构造的闭包，在局部绑定仍可用时证明结论，再用相同的绑定封闭证明。换一个返回值时仍须为它建立后件。
+
+[通用组合器](../../examples/program-contracts/composition/composition/Compose.lymx)用两个 `ghost` 契约实参说明 `A → B`、`B → D` 两个回调的约束。调用者还给出 `Ready`，由第一个回调的入口和正常结果推得第二个回调的入口。组合后的后件用存在量词隐藏中间值，同时保存两个关系对同一中间值成立的证据。[客户](../../examples/program-contracts/composition/ticketclient/Client.lym)可以在证明中使用这份证据，运行时只调用两个回调各一次。
+
 带契约的全函数回调使用普通值参数，每组非空。连续分组时，末尾的前提和后件在最后一组生效。前提只接受 `#requires static`，可省略前提或后件。调用时擦除证据，保留实际的函数应用。 [泛型、分组和跨库调用](../../src/toolchain/src/test/kotlin/lymc/toolchain/TotalCallbackContractTest.kt) · [擦除和 JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)
 
 上述自动传证适用于程序中的嵌套调用。在独立证明中，可显式使用[全函数契约的组合定理](02-language-layers.md#用库定理组合两次调用)。如果库用 `positive()` 定义了接受条件和结果关系，回调类型可以直接引用 `positive().accepts(x)` 和 `positive().guarantees(x,result)`。客户从 `ValueSatisfies` 取得的证明须对应本次传入的函数。

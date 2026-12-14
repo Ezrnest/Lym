@@ -1,0 +1,27 @@
+package tickets
+
+import composition.*
+import lym.core.*
+import lym.logic.*
+import lym.program.semantics.*
+
+public inductive class Ticket(number: Nat, valid: Bool)
+
+public ghost fun issueSpec(): Spec<Nat,Ticket> #transparent =
+    ValueContract<unary<Nat,Ticket>()>({ _ -> True },
+        { x,p -> And<p.number == Nat.Succ(x),p.valid == true> })
+public ghost fun readSpec(): Spec<Ticket,Nat> #transparent =
+    ValueContract<unary<Ticket,Nat>()>({ p -> p.valid == true },{ p,z -> z == p.number })
+
+public theorem accepted(): Ready<Nat,Ticket,Nat,issueSpec(),readSpec()> by proof {
+    @intro(x) @intro(start) @intro(p) @intro(issued) @exact(issued.right)
+}
+
+public theorem decoded(n: Nat, z: Nat, both: combined<Nat,Ticket,Nat>(issueSpec(),readSpec()).guarantees(n,z)):
+    z == Nat.Succ(n) by proof {
+    @destruct(both, Exists(p, facts))
+    @exact(eqTrans<Nat>(z,p.number,Nat.Succ(n),facts.right,facts.left.left))
+}
+
+public fun issue(n: Nat): Ticket #total #satisfies(issueSpec()) = Ticket(Nat.Succ(n),true)
+public fun read(t: Ticket): Nat #total #satisfies(readSpec()) = t.number
