@@ -45,6 +45,9 @@ internal class CheckedFieldPaths(
 
     fun parameterType(position: Int): LymTerm? = domains.getOrNull(position)?.let { kernel.whnf(scope, it) }
 
+    fun freeze(root: SirHeapReceiver.Parameter, path: List<NominalFieldName>, checked: CheckedFieldPath) =
+        checkedPrefixes.getOrPut(root to path) { CheckedFieldPrefix(domains.size + checkedPrefixes.size, checked) }
+
     fun resolve(root: SirHeapReceiver.Parameter, path: List<NominalFieldName>, projected: LymTerm? = null): CheckedFieldPath {
         var type = projected?.let { kernel.infer(scope, it) } ?: domains.getOrNull(root.index)
             ?: throw CoreKernelException("field contract must start at an authored parameter")
@@ -58,10 +61,7 @@ internal class CheckedFieldPaths(
             }
             val checked = CheckedFieldPath(receiverSlot, field, if (index == 0) projected else null)
             if (index == path.lastIndex) return checked
-            val prefix = checkedPrefixes.getOrPut(root to path.subList(0, index + 1)) {
-                CheckedFieldPrefix(domains.size + checkedPrefixes.size, checked)
-            }
-            receiverSlot = prefix.valueSlot
+            receiverSlot = freeze(root, path.subList(0, index + 1), checked).valueSlot
             type = field.type
         }
         error("empty access path")

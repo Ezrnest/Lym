@@ -31,6 +31,81 @@ import org.junit.jupiter.api.io.TempDir
 class EffectAccessTest {
     @TempDir lateinit var root: Path
 
+    @Test fun theArraySelectedFromAFrozenRecordRetainsItsAddressAtCallbackBinding() {
+        val providerRoot = root.resolve("provider")
+        val provider = file("provider/api/Apply.lym", """
+            package api
+            import lym.collections.array.*
+            public inductive class Buffers(xs: MutableArray<Nat,3>,ys: MutableArray<Nat,3>)
+            public inductive class Bundle(b: Buffers)
+            public class Container(var store: Bundle)
+            public fun apply(box: Container,i: Index<3>,x: Nat,
+                action: (fun(p: Container,j: Index<3>,n: Nat): Unit #nothrow
+                    #reads {p.store,p.store.b.xs[j]} #modifies {p.store.b.xs[j]})): Unit
+                #nothrow #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]} { action(box,i,x) }
+        """.trimIndent())
+        val api = root.resolve("api.lymi")
+        val issued = CompilationSession().use { it.publishInterface(listOf(provider), listOf(providerRoot), api) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val source = """
+            package client
+            import api.*
+            import lym.collections.array.*
+            public fun set(box: Container,i: Index<3>,x: Nat): Unit #nothrow
+                #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]} {
+                box.store.b.xs.setIndexed(i,x)
+            }
+            public fun use(box: Container,i: Index<3>,x: Nat): Unit #nothrow
+                #reads {box.store,box.store.b.xs[0..<3]} #modifies {box.store.b.xs[0..<3]} { apply(box,i,x,set) }
+        """.trimIndent()
+        val client = file("client/client/Use.lym", source)
+        CompilationSession(listOf(LogicLibraryInput(api, issued.sha256))).use { session ->
+            fun checkSource() = session.check(listOf(client), listOf(clientRoot))
+            assertNotNull(checkSource().selectExport("client.use"))
+            for (bad in listOf(
+                source.replaceBefore("public fun use", source.substringBefore("public fun use").replace("b.xs", "b.ys")),
+                source.replace("b.xs[0..<3]", "b.ys[0..<3]"),
+                source.replace("box.store,box.store.b.xs[i]", "box.store.b.xs[i]"),
+            )) {
+                client.writeText(bad)
+                assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#modifies")
+            }
+            client.writeText(source.replace("[0..<3]", "[0..<4]"))
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "range")
+        }
+    }
+
+    @Test fun replacingTheRecordCannotRetargetTheFrozenArray() {
+        val source = """
+            package api
+            import lym.collections.array.*
+            public inductive class Storage<A: Type>(n: Size,data: MutableArray<A,n>)
+            public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+            public class Container<A: Type>(private var backing: Storage<A>) {
+                public ghost val store: Storage<A> = this.backing
+                public fun touch(): Unit #nothrow #terminating #reads {this.store,this.store.data} #modifies {}
+                    #ensures { Image<A>(this.store.n,this.store.data.snapshot()) == old(Image<A>(this.store.n,this.store.data.snapshot())) } {
+                    val oldStore = this.backing
+                    val xs = oldStore.data.snapshot()
+                }
+                public fun swap(next: Storage<A>): Unit #nothrow
+                    #reads {this.store,next.data} #modifies {this.store} {
+                    this.backing = next
+                    val xs = this.backing.data.snapshot()
+                }
+            }
+        """.trimIndent()
+        val provider = file("provider/api/Swap.lym", source)
+        CompilationSession().use { session ->
+            fun checkSource() = session.check(listOf(provider), listOf(root.resolve("provider")))
+            val entry = checkSource().selectExport("api.Container.touch")
+            assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+            provider.writeText(source.replace("next.data}", "this.store.data}"))
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#reads")
+        }
+    }
+
     @Test fun theSamePositionsAreAvailableToAllPartialExitProofs() {
         val source = """
             package api

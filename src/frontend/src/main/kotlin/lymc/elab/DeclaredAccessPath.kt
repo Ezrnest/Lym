@@ -6,6 +6,7 @@ import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
+import lymc.core.weaken
 import lymc.frontend.ast.Expr
 import lymc.signature.NominalFieldName
 import lymc.sir.NominalArraySlotOperand
@@ -59,7 +60,7 @@ internal fun declaredAccessPaths(
         }
         return SirAccessBound.Parameter(position)
     }
-    fun checkedSelector(selection: Expr, indexType: LymTerm): SirAccessSelector {
+    fun checkedSelector(selection: Expr, indexType: LymTerm, scope: CoreContext = context): SirAccessSelector {
         if (selection is Expr.Range) {
             return SirAccessSelector.Range(rangeBound(selection.start), rangeBound(selection.end))
         }
@@ -67,7 +68,7 @@ internal fun declaredAccessPaths(
         val (position, argument) = declaredParameter(name)
         val offsetType = kernel.whnf(context, kernel.infer(context, argument))
         if (offsetType != LymTerm.Const(CorePrelude.NAT) && offsetType != LymTerm.Const(CorePrelude.SIZE) &&
-            !kernel.isTypeDefEq(context, offsetType, indexType)) {
+            !kernel.isTypeDefEq(scope, offsetType.weaken(scope.size - context.size), indexType)) {
             throw LogicDiagnostic(selection.span, "#$keyword needs a Nat or Size offset or an index of the actual array length")
         }
         return SirAccessSelector.Index(position)
@@ -93,9 +94,34 @@ internal fun declaredAccessPaths(
         return listOf(path(emptyList(), checkedSelector(selection.index, slot.indexType)))
     }
     val fields = mutableListOf<NominalFieldName>()
-    for (segment in segments.asReversed()) {
+    val steps = segments.asReversed()
+    for ((index, segment) in steps.withIndex()) {
         val receiver = kernel.whnf(context, receiverType)
-        val last = segment === segments.first()
+        val last = index == steps.lastIndex
+        if (fields.isNotEmpty()) {
+            val member = checkNotNull(HeapObservationSyntax.Expression(segment).member())
+            val first = project(receiver, member)
+            if (first != null) {
+                // A dependent length is scoped over the record read at entry.
+                // Rebuild every accessor on that one value, including its indices.
+                val captured = context.extend("entryField", receiverType)
+                val selected = mutableListOf(first.field.projection)
+                var value = first.weaken(1).apply(bound(0))
+                for (next in steps.drop(index + 1)) {
+                    val type = kernel.whnf(captured, kernel.infer(captured, value))
+                    val projection = project(type, checkNotNull(HeapObservationSyntax.Expression(next).member()))
+                        ?: throw LogicDiagnostic(next.span, "#$keyword needs a data projection on the frozen record")
+                    selected.add(projection.field.projection)
+                    value = projection.apply(value)
+                }
+                val selector = indexed?.let {
+                    val slot = nominalArraySlot(captured, null, kernel.infer(captured, value))
+                        ?: throw LogicDiagnostic(it.span, "#$keyword slot needs a checked indexed object")
+                    checkedSelector(it.index, slot.indexType, captured)
+                }
+                return listOf(SirAccessPath(parameter, fields, selector, projections, selected))
+            }
+        }
         // The footprint of a logical observation is its mutable input set.
         // Only a direct projection preserves the identity of an array or of
         // a receiver on which the rest of the path is to be interpreted.

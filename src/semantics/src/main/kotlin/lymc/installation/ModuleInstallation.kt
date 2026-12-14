@@ -2658,13 +2658,13 @@ class InstallationTransaction internal constructor(
         for ((position, shape) in source.arguments.callbackParameters) {
             val bound = shape.bounds?.access((0 until position).reversed().map(::bound)) ?: continue
             for (path in bound.reads.orEmpty() + bound.modifies.orEmpty()) {
-                for (member in path.root.projections) checkPublicReferences(name, LymTerm.Const(member), component = "contract")
+                for (member in path.recordProjections) checkPublicReferences(name, LymTerm.Const(member), component = "contract")
             }
         }
         fun publicObservation(field: NominalFieldName) =
             publicName(field.owner) && findNominalClass(field.owner)?.publicProjectionFields?.contains(field) == true
         val paths = access?.reads.orEmpty() + access?.modifies.orEmpty()
-        for (path in paths) for (member in path.root.projections) {
+        for (path in paths) for (member in path.recordProjections) {
             checkPublicReferences(name, LymTerm.Const(member), component = "contract")
         }
         val fields = paths.flatMap { it.fields }.filterNot(::publicObservation).toMutableSet()
@@ -3125,7 +3125,7 @@ class InstallationTransaction internal constructor(
         }
         val boundedAccess = access?.takeIf { it.reads != null || it.modifies != null }
         for (path in boundedAccess?.reads.orEmpty() + boundedAccess?.modifies.orEmpty()) {
-            path.root.projections.forEach(::checkReference)
+            path.recordProjections.forEach(::checkReference)
         }
         val reads = boundedAccess?.reads
         if (reads != null && sir.arguments.entryObservations.isNotEmpty()) {
@@ -4964,7 +4964,7 @@ class InstallationTransaction internal constructor(
         val access = policy?.contract
         val places = (access?.reads.orEmpty() + access?.modifies.orEmpty()).distinct()
         val parameter = places.firstOrNull()?.parameter
-        if (!normal || places.any { it.parameter != parameter || it.root.projections.isNotEmpty() || it.selector != null || it.fields.size != 1 }) {
+        if (!normal || places.any { it.parameter != parameter || it.recordProjections.isNotEmpty() || it.selector != null || it.fields.size != 1 }) {
             throw CoreKernelException("public higher-universe worker '${sir.name}' needs a checked nonthrowing observation with no requests or direct fields on one receiver")
         }
         val operands = places.map { place ->

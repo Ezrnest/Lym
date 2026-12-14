@@ -144,24 +144,24 @@ internal fun linkedFactoryWorkerAccessType(
     boundary: LinkedAccessBoundary, universe: CoreLevel, accessor: (LName) -> LName,
 ): LymTerm = linkedFactoryWorkerType(method, accessor) { receiver, packet ->
     val data = method.sourceArguments(receiver, packet, accessor).take(method.signature.parameterTypes.size)
-    val selectorTypes = boundary.selectorTypesAt(emptyList(), data)
-    val added = selectorTypes.size
-    val actualReceiver = receiver.weaken(added)
-    val argument = packet.weaken(added)
-    val result = LymTerm.App(method.resultFamily(actualReceiver, accessor), argument)
-    val depth = added + 2
-    val program = LymTerm.App(LymTerm.App(worker.weaken(depth), actualReceiver), argument)
-    boundary.invocationLaw(universe, listOf(system.weaken(depth), error.weaken(depth), result, table.weaken(depth), base.weaken(depth)),
-        program, data.map { it.weaken(added) }, emptyList(), selectorTypes)
+    val result = LymTerm.App(method.resultFamily(receiver, accessor), packet)
+    val program = LymTerm.App(LymTerm.App(worker.weaken(2), receiver), packet)
+    boundary.invocationLaw(universe, listOf(system.weaken(2), error.weaken(2), result, table.weaken(2), base.weaken(2)),
+        program, data, emptyList())
 }
 
 internal fun LinkedAccessBoundary.invocationLaw(
     universe: CoreLevel, parameters: List<LymTerm>, program: LymTerm, arguments: List<LymTerm>, typeArguments: List<LymTerm>,
-    selectorTypes: List<LymTerm>, levels: Map<Int, CoreLevel> = emptyMap(),
 ): LymTerm {
+    val selectorTypes = selectorTypesAt(typeArguments, arguments)
+    // The packet and the handle are fixed before freezing any qualifiers.
+    // Enter the same selector telescope for bound methods and callbacks.
+    val depth = selectorTypes.size
     val frozen = selectorTypes.indices.reversed().map(::bound)
-    val terms = at(universe, parameters.first(), arguments, frozen, typeArguments, levels)
-    val law = applyConstant(linkedWorkerDataAccessFrom, listOf(universe), parameters + listOf(terms.reads, terms.writes, program, terms.pre))
+    val inputs = parameters.map { it.weaken(depth) }
+    val terms = at(universe, inputs.first(), arguments.map { it.weaken(depth) }, frozen, typeArguments.map { it.weaken(depth) })
+    val law = applyConstant(linkedWorkerDataAccessFrom, listOf(universe),
+        inputs + listOf(terms.reads, terms.writes, program.weaken(depth), terms.pre))
     return selectorTypes.foldRightIndexed(law) { index, selector, rest -> LymTerm.Pi(selector.weaken(index), rest) }
 }
 

@@ -145,7 +145,7 @@ internal fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 66
+    internal const val formatVersion = 67
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
@@ -595,6 +595,7 @@ private fun ReplayWriter.declaredAccess(access: SirDeclaredAccess, tag: Candidat
         writeInt(path.parameter)
         values(path.root.projections, ::name)
         values(path.fields, ::nominalField)
+        values(path.selection, ::name)
         if (tag == CandidateTag.INDEXED_EFFECT_ACCESS) {
             optional((path.selector as? SirAccessSelector.Index)?.parameter, ::writeInt)
         }
@@ -624,6 +625,8 @@ private fun ReplayReader.declaredAccess(tag: CandidateTag): SirDeclaredAccess {
         val parameter = index()
         val projections = values(::name)
         val fields = values(::nominalField)
+        val selected = values(::name)
+        format(fields.isNotEmpty() || selected.isEmpty(), "a frozen record selection needs a field")
         val selector = when (tag) {
             CandidateTag.INDEXED_EFFECT_ACCESS -> optional { SirAccessSelector.Index(index()) }
             CandidateTag.RANGED_EFFECT_ACCESS -> optional {
@@ -631,7 +634,7 @@ private fun ReplayReader.declaredAccess(tag: CandidateTag): SirDeclaredAccess {
             }
             else -> null
         }
-        return SirAccessPath(parameter, fields, selector, projections)
+        return SirAccessPath(parameter, fields, selector, projections, selected)
     }
     val prefix = readUnsignedByte()
     val protected = if (prefix == 2) values(::index).also {

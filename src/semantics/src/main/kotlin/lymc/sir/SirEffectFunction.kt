@@ -46,15 +46,24 @@ sealed interface SirAccessSelector {
 /** A field or indexed object rooted in an authored parameter and frozen at function entry. */
 class SirAccessPath(
     parameter: Int, fields: List<NominalFieldName>, val selector: SirAccessSelector? = null, projections: List<LName> = emptyList(),
+    selection: List<LName> = emptyList(),
 ) {
     val root = SirHeapReceiver.Parameter(parameter, projections)
     val parameter: Int get() = root.index
     val fields: List<NominalFieldName> = java.util.List.copyOf(fields)
 
-    override fun equals(other: Any?): Boolean =
-        other is SirAccessPath && root == other.root && fields == other.fields && selector == other.selector
+    /** Immutable record projections on the value read from the last field.
+     * With a selection that field is a qualifier, not a granted location. */
+    val selection: List<LName> = java.util.List.copyOf(selection)
+    val recordProjections: List<LName> get() = root.projections + selection
 
-    override fun hashCode(): Int = 31 * (31 * root.hashCode() + fields.hashCode()) + (selector?.hashCode() ?: 0)
+    init { require(fields.isNotEmpty() || selection.isEmpty()) { "a frozen record selection needs a field" } }
+
+    override fun equals(other: Any?): Boolean =
+        other is SirAccessPath && root == other.root && fields == other.fields && selection == other.selection && selector == other.selector
+
+    override fun hashCode(): Int =
+        31 * (31 * (31 * root.hashCode() + fields.hashCode()) + selection.hashCode()) + (selector?.hashCode() ?: 0)
 }
 
 class SirDeclaredAccess(reads: List<SirAccessPath>?, modifies: List<SirAccessPath>?, noEscape: List<Int> = emptyList()) {

@@ -20,6 +20,7 @@ import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
 import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirHeapReceiver
 
 private val workerDataAccess = LName("lym.program.semantics.WorkerDataAccess")
 private val checkedWorkerDataAccess = LName("lym.program.semantics.checkedWorkerDataAccess")
@@ -177,13 +178,20 @@ internal class CheckedAccessPolicy(
 
 private sealed interface FrozenArraySelection {
     /** Raw numeric offsets must separately prove that the selected slot exists. */
-    data class Index(val offset: FrozenBound.Parameter, val length: LymTerm? = null) : FrozenArraySelection
+    data class Index(val offset: FrozenBound.Parameter, val length: FrozenBound.Length? = null) : FrozenArraySelection
 
-    data class Range(val lower: FrozenBound, val upper: FrozenBound, val length: LymTerm) : FrozenArraySelection
+    data class Range(val lower: FrozenBound, val upper: FrozenBound, val length: FrozenBound.Length) : FrozenArraySelection
 }
 
 private sealed interface FrozenBound {
     fun term(at: (Int) -> LymTerm, added: Int): LymTerm
+
+    /** Length may be a function of the selected record, scoped over the
+     * source arguments and a single binder for that entry value. */
+    data class Length(val magnitude: LymTerm, val captured: Int?) : FrozenBound {
+        override fun term(at: (Int) -> LymTerm, added: Int) = if (captured == null) magnitude.weaken(added)
+            else magnitude.weaken(added, 1).instantiateArguments(listOf(at(captured)))
+    }
 
     data class Constant(val value: LymTerm) : FrozenBound {
         override fun term(at: (Int) -> LymTerm, added: Int) = value
@@ -229,23 +237,25 @@ internal fun checkedAccessPolicy(
         }
     }
 
-    fun arraySelection(selector: SirAccessSelector, arrayType: LymTerm): FrozenArraySelection {
-        val indexType = nominalArrayIndexType(kernel, scope, arrayType)
+    fun arraySelection(
+        selector: SirAccessSelector, arrayType: LymTerm, context: CoreContext = scope, captured: Int? = null,
+    ): FrozenArraySelection {
+        val indexType = nominalArrayIndexType(kernel, context, arrayType)
             ?: throw CoreKernelException("contract slot selection needs a checked array layout")
+        fun length() = FrozenBound.Length(sizeMagnitude(checkNotNull(slotIndexLength(indexType))), captured)
         return when (selector) {
             is SirAccessSelector.Index -> {
                 val actual = paths.parameterType(selector.parameter)
                 when {
                     actual == LymTerm.Const(CorePrelude.NAT) || actual == LymTerm.Const(CorePrelude.SIZE) ->
-                        FrozenArraySelection.Index(FrozenBound.Parameter(selector.parameter, actual),
-                            sizeMagnitude(checkNotNull(slotIndexLength(indexType))))
-                    actual != null && kernel.isTypeDefEq(scope, actual, indexType) ->
-                        FrozenArraySelection.Index(FrozenBound.Parameter(selector.parameter, indexType))
+                        FrozenArraySelection.Index(FrozenBound.Parameter(selector.parameter, actual), length())
+                    actual != null && kernel.isTypeDefEq(context, actual.weaken(context.size - scope.size), indexType) ->
+                        FrozenArraySelection.Index(FrozenBound.Parameter(selector.parameter, actual))
                     else -> throw CoreKernelException("field contract needs a Nat or Size offset or an entry index of the actual array length")
                 }
             }
             is SirAccessSelector.Range -> FrozenArraySelection.Range(
-                rangeBound(selector.lower), rangeBound(selector.upper), sizeMagnitude(checkNotNull(slotIndexLength(indexType))),
+                rangeBound(selector.lower), rangeBound(selector.upper), length(),
             )
         }
     }
@@ -268,6 +278,21 @@ internal fun checkedAccessPolicy(
             return AccessPlace(path.parameter, address, AccessProjection.Receiver, projected)
         }
         val checked = paths.resolve(path.root, path.fields, projected)
+        if (path.selection.isNotEmpty()) {
+            val slot = paths.freeze(path.root, path.fields, checked).valueSlot
+            val captured = scope.extend("entryField", checked.field.type)
+            val selected = SirHeapReceiver.Parameter(0, path.selection).select(kernel, captured, bound(0), recordAccessor)
+            val type = kernel.whnf(captured, kernel.infer(captured, selected))
+            val indexed = indexedAt(captured, type)
+            val address = indexed?.addressAccessor ?: receiverAddressAt(captured, type)
+                ?: throw CoreKernelException("record selection needs a checked receiver or indexed object")
+            val projection = path.selector?.let {
+                if (indexed == null) throw CoreKernelException("slot selection needs a checked indexed object")
+                AccessProjection.Indexed(arraySelection(it, indexed.arrayType, captured, slot))
+            }
+            return AccessPlace(slot, LymTerm.Lam(checked.field.type, LymTerm.App(address, selected)),
+                projection ?: AccessProjection.Receiver, null)
+        }
         return AccessPlace(checked.receiverSlot, checked.field.addressAccessor,
             AccessProjection.Field(checked.field.key, path.selector?.let { arraySelection(it, checked.field.type) }), checked.projectedReceiver)
     }
@@ -335,12 +360,12 @@ internal fun checkedAccessPolicy(
         .mapNotNull { it.projection.selection }.distinct().flatMap { selection ->
             when (selection) {
                 is FrozenArraySelection.Index -> listOfNotNull(selection.length?.let { length ->
-                    nextSlot(selection.offset.term(::inputAt, added)) to length.weaken(added)
+                    nextSlot(selection.offset.term(::inputAt, added)) to length.term(::inputAt, added)
                 })
                 is FrozenArraySelection.Range -> {
                     val lower = selection.lower.term(::inputAt, added)
                     val upper = selection.upper.term(::inputAt, added)
-                    listOf(lower to upper, upper to selection.length.weaken(added))
+                    listOf(lower to upper, upper to selection.length.term(::inputAt, added))
                 }
             }
         }.distinct()

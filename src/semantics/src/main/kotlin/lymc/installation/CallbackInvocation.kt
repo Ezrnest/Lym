@@ -90,6 +90,6 @@ internal class CallbackAccess(
         val data = invocation.decoded.values
         val boundary = policy.boundary
         law = invocation.quantify(boundary.invocationLaw(workers.body.workUniverse, signature, invocation.program,
-            data, types, boundary.selectorTypesAt(types, data)))
+            data, types))
     }
 }
